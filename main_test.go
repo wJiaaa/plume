@@ -1,27 +1,666 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+	"plume/internal/magpie"
+	"plume/internal/session"
 )
 
-// The view runs without a window in tests, which click and type as a user
-// would.
-func TestView(t *testing.T) {
-	a := &app{}
-	tt := ui.NewTester(a.view, 480, 360)
-	if err := tt.Click("+"); err != nil {
+// scriptedModel 每收到 next 里的一段就吐一段，next 关掉时答完，ctx 取消时按停下收尾。
+type scriptedModel struct {
+	next chan string
+}
+
+func (m *scriptedModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	text := ""
+	reply := func(stopReason string) (llm.Message, error) {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: text}}, StopReason: stopReason, Timestamp: time.Now().UnixMilli()}, nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return reply(llm.StopAborted)
+		case part, ok := <-m.next:
+			if !ok {
+				return reply(llm.StopDone)
+			}
+			text += part
+			onText(part)
+		}
+	}
+}
+
+// harness 把后台送回主线程的更新排成队，由测试在自己的 goroutine 上执行，模拟 Window.Update。
+type harness struct {
+	t       *testing.T
+	app     *app
+	tester  *ui.Tester
+	store   *session.Store
+	model   *scriptedModel
+	usedIDs []string
+	updates chan func()
+}
+
+var testGateway = magpie.Gateway{
+	Connected:    true,
+	BaseURL:      "http://127.0.0.1:1",
+	APIKey:       "k",
+	Models:       []magpie.Model{{ID: "company/a", Name: "模型 A", Context: 400_000}, {ID: "company/b", Name: "模型 B"}},
+	DefaultModel: "company/b",
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	dataDir := t.TempDir()
+	store, err := session.Open(context.Background(), filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if a.count != 1 || !tt.HasText("1") {
-		t.Errorf("count %d after a click, texts %q", a.count, tt.Texts())
+	t.Cleanup(func() { store.Close() })
+	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
+	h.app = newApp(dataDir, store, defaultPreferences(), func(fn func()) { h.updates <- fn })
+	h.app.newModel = func(gateway magpie.Gateway, modelID string) agent.Model {
+		h.usedIDs = append(h.usedIDs, modelID)
+		return h.model
 	}
-	if err := tt.Click("Name"); err != nil {
+	h.tester = ui.NewTester(h.app.view, 1240, 760)
+	return h
+}
+
+// applyUntil 在“主线程”上执行送回来的更新，直到 done 成立。
+func (h *harness) applyUntil(what string, done func() bool) {
+	h.t.Helper()
+	deadline := time.After(5 * time.Second)
+	for !done() {
+		select {
+		case fn := <-h.updates:
+			fn()
+		case <-deadline:
+			h.t.Fatalf("等不到%s", what)
+		}
+	}
+	h.tester.Frame()
+}
+
+// settle 让动效和渐显走完。
+func (h *harness) settle() {
+	h.tester.Advance(3 * time.Second)
+	h.tester.Frame()
+}
+
+func (h *harness) sendByEnter(text string) {
+	h.t.Helper()
+	h.tester.Type(text)
+	h.tester.Key(0, ui.KeyEnter)
+	if view := h.app.currentView(); view == nil || view.cancel == nil {
+		h.t.Fatalf("按 Enter 没有发出去，输入框里是 %q", h.app.input)
+	}
+}
+
+func TestWithoutMagpie(t *testing.T) {
+	h := newHarness(t)
+	if !h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") {
+		t.Errorf("没接 Magpie 时欢迎页应说明，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.Type("你好")
+	h.tester.Key(0, ui.KeyEnter)
+	if h.app.currentView() != nil {
+		t.Error("没有模型时不应发出消息")
+	}
+	if err := h.tester.Click("连接 Magpie"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("Ada")
-	if !tt.HasText("Hello, Ada!") {
-		t.Errorf("texts %q after typing a name", tt.Texts())
+	h.settle()
+	if !h.app.settingsOpen || !h.tester.HasText(magpie.AgentDir(h.app.dataDir)) {
+		t.Errorf("应打开设置的模型页并写出 Agent 插件文件夹，画面上是 %q", h.tester.Texts())
+	}
+}
+
+func TestSendFromWelcome(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.tester.Frame()
+	if !h.tester.HasText("模型 B") || h.app.prefs.Model != "magpie/company/b" {
+		t.Errorf("应选上 Magpie 给的默认模型，偏好 %+v，画面上是 %q", h.app.prefs, h.tester.Texts())
+	}
+
+	h.sendByEnter("第一句话")
+	if !h.tester.HasText("第一句话") || !h.tester.HasText("Thinking…") {
+		t.Errorf("发出后画面上是 %q", h.tester.Texts())
+	}
+	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
+	h.model.next <- "**流式**"
+	h.model.next <- "回复"
+	close(h.model.next)
+	h.applyUntil("回复答完", func() bool { return h.app.currentView().cancel == nil })
+	h.applyUntil("侧栏拿到标题", func() bool { return len(h.app.sessions) == 1 && h.app.sessions[0].Title == "第一句话" })
+	h.settle()
+
+	if len(h.usedIDs) != 1 || h.usedIDs[0] != "company/b" {
+		t.Errorf("用的模型 %q", h.usedIDs)
+	}
+	reply := h.app.currentView().messages[1]
+	if reply.text != "**流式**回复" || h.tester.HasText("Thinking…") || h.tester.HasText("Writing…") || h.tester.HasText("tokens") {
+		t.Errorf("回复 %q，画面上是 %q", reply.text, h.tester.Texts())
+	}
+	stored, err := h.store.Messages(context.Background(), h.app.currentID)
+	if err != nil || len(stored) != 2 || stored[1].Text() != "**流式**回复" {
+		t.Errorf("会话库里 %+v，错误 %v", stored, err)
+	}
+
+	// 回到新对话，再从侧栏点回来：消息从会话库里读。
+	sessionID := h.app.currentID
+	h.app.openSession("")
+	h.tester.Frame()
+	if !h.tester.HasText(greeting(h.tester.Now())) {
+		t.Errorf("新对话应是欢迎页，画面上是 %q", h.tester.Texts())
+	}
+	delete(h.app.views, sessionID)
+	h.app.openSession(sessionID)
+	h.applyUntil("读出会话", func() bool { return !h.app.currentView().loading })
+	h.settle()
+	if !h.tester.HasText("第一句话") || len(h.app.currentView().messages) != 2 {
+		t.Errorf("重新打开的会话，画面上是 %q", h.tester.Texts())
+	}
+	h.app.stepHistory(-1)
+	if h.app.currentID != "" {
+		t.Errorf("后退应回到新对话，现在是 %q", h.app.currentID)
+	}
+}
+
+func TestStop(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.tester.Frame()
+	h.sendByEnter("写长一点")
+	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
+	h.model.next <- "开头"
+	h.applyUntil("第一段", func() bool { return h.app.currentView().messages[1].text == "开头" })
+	if err := h.tester.Click("停止"); err != nil {
+		t.Fatal(err)
+	}
+	h.applyUntil("停下", func() bool { return h.app.currentView().cancel == nil })
+	h.settle()
+	if !h.tester.HasText("已停止") {
+		t.Errorf("画面上是 %q", h.tester.Texts())
+	}
+	stored, _ := h.store.Messages(context.Background(), h.app.currentID)
+	if len(stored) != 2 || stored[1].StopReason != llm.StopAborted {
+		t.Errorf("停下的回复应照样存下：%+v", stored)
+	}
+}
+
+func TestRunningIndicatorLifecycle(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.tester.Frame()
+
+	h.sendByEnter("讲一下运行行")
+	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
+
+	// 等首字期间显示运行行；纯空白还不算正文开口，满 15 秒提示「静候回音」。
+	if !h.tester.HasText("Thinking…") || h.tester.HasText("tokens") || h.tester.HasText("tok/s") {
+		t.Fatalf("等首字时应只显示思考短语与耗时，画面上是 %q", h.tester.Texts())
+	}
+	h.model.next <- "   \n"
+	h.applyUntil("收到空白", func() bool { return h.app.currentView().messages[1].text == "   \n" })
+	if !h.tester.HasText("Thinking…") || h.tester.HasText("tokens") {
+		t.Fatalf("纯空白不应提前隐藏运行行，也不应报 token，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.Advance(15 * time.Second)
+	if !h.tester.HasText("静候回音") {
+		t.Fatalf("等首字满 15 秒应提示静候回音，画面上是 %q", h.tester.Texts())
+	}
+
+	// 正文开始流式输出：当帧隐藏运行行；持续出字超过 1.2s 攒稳速率期间仍保持隐藏。
+	sendChunk := func(part string) {
+		t.Helper()
+		want := h.app.currentView().messages[1].text + part
+		h.model.next <- part
+		h.applyUntil("收到正文增量", func() bool { return h.app.currentView().messages[1].text == want })
+	}
+	sendChunk("第一段正文内容")
+	if h.tester.HasText("Thinking…") || h.tester.HasText("Writing…") || h.tester.HasText("tokens") || h.tester.HasText("tok/s") || h.tester.HasText("静候回音") {
+		t.Fatalf("正文开始输出后应立即隐藏运行行，画面上是 %q", h.tester.Texts())
+	}
+	for range 3 {
+		h.tester.Advance(500 * time.Millisecond)
+		sendChunk("继续流式输出更多字数")
+		if h.tester.HasText("Writing…") || h.tester.HasText("tokens") || h.tester.HasText("tok/s") {
+			t.Fatalf("持续出字时运行行应保持隐藏，画面上是 %q", h.tester.Texts())
+		}
+	}
+
+	// 停顿未满 2 秒仍隐藏；满 2 秒后运行行淡入，带 token 数与速率。
+	h.tester.Advance(1500 * time.Millisecond)
+	if h.tester.HasText("tokens") || h.tester.HasText("tok/s") {
+		t.Fatalf("断流不足 2 秒不应显示运行行，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.Advance(500 * time.Millisecond)
+	if !h.tester.HasText("tokens") || !h.tester.HasText("tok/s") {
+		t.Fatalf("断流满 2 秒应重新显出运行行与读数，画面上是 %q", h.tester.Texts())
+	}
+
+	// 断流满 4 秒：收起 tok/s，行尾提示「静候下文 4 秒」。
+	h.tester.Advance(2 * time.Second)
+	if h.tester.HasText("tok/s") || !h.tester.HasText("静候下文 4 秒") {
+		t.Fatalf("断流满 4 秒应收起 tok/s 并提示静候下文，画面上是 %q", h.tester.Texts())
+	}
+
+	// 恢复出字后当帧再次隐藏；回复结束、末尾渐显期间也不闪回运行行。
+	sendChunk("收尾一句")
+	if h.tester.HasText("静候下文") || h.tester.HasText("tokens") || h.tester.HasText("tok/s") {
+		t.Fatalf("恢复出字后应立即隐藏运行行，画面上是 %q", h.tester.Texts())
+	}
+	close(h.model.next)
+	h.applyUntil("回复答完", func() bool { return h.app.currentView().cancel == nil })
+	if h.tester.HasText("tokens") || h.tester.HasText("tok/s") || h.tester.HasText("静候下文") {
+		t.Fatalf("答完淡入收尾期间不应闪回运行行，画面上是 %q", h.tester.Texts())
+	}
+	h.settle()
+}
+
+func TestGatewayModelChoice(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.chooseModel(h.app.modelIndexByID("magpie/company/a"))
+
+	// Magpie 没换默认模型时，重读网关不会把人选的盖回去。
+	h.app.setGateway(testGateway)
+	if model, _ := h.app.activeModel(); model.modelID != "company/a" {
+		t.Errorf("人选的模型被盖掉了：%q", model.modelID)
+	}
+	// Magpie 在 Agent 页换了模型，跟着换。
+	changed := testGateway
+	changed.DefaultModel = "company/a"
+	changed.Models = changed.Models[:1]
+	h.app.setGateway(changed)
+	if model, _ := h.app.activeModel(); model.modelID != "company/a" || model.window != "400K" {
+		t.Errorf("模型 %+v", model)
+	}
+	h.app.setGateway(magpie.Gateway{})
+	if _, ok := h.app.activeModel(); ok {
+		t.Error("Magpie 断开后不应还有模型")
+	}
+
+	// 偏好按顺序写盘。
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := os.ReadFile(preferencesPath(h.app.dataDir))
+		var saved preferences
+		if json.Unmarshal(raw, &saved) == nil && saved.MagpieDefault == "company/a" && saved.Model == "magpie/company/a" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("偏好没写对：%s", raw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSidebarResize(t *testing.T) {
+	h := newHarness(t)
+	h.settle()
+
+	waitSavedWidth := func(want float32) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			saved, err := loadPreferences(h.app.dataDir)
+			if err == nil && saved.SidebarWidth == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				raw, _ := os.ReadFile(preferencesPath(h.app.dataDir))
+				t.Fatalf("落盘侧栏宽度应为 %v，文件是 %s", want, raw)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// 悬停在分界处显示左右调宽光标，移开恢复默认。
+	h.tester.Move(sidebarDefaultWidth, 300)
+	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("悬停侧栏边界应显示调宽光标，实际是 %v", got)
+	}
+	h.tester.Move(400, 300)
+	if got := h.tester.Cursor(); got != ui.CursorDefault {
+		t.Fatalf("移开后应恢复默认光标，实际是 %v", got)
+	}
+
+	// 拖宽 100px，侧栏开关位置同步右移，松手后落盘。
+	toggleBefore, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok {
+		t.Fatal("找不到侧栏开关")
+	}
+	h.tester.Move(sidebarDefaultWidth, 300)
+	h.tester.Press(sidebarDefaultWidth, 300)
+	h.tester.Move(sidebarDefaultWidth+100, 300)
+	if h.app.prefs.SidebarWidth != sidebarDefaultWidth+100 {
+		t.Fatalf("拖宽后宽度应为 %v，实际 %v", sidebarDefaultWidth+100, h.app.prefs.SidebarWidth)
+	}
+	toggleAfter, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok || toggleAfter.X != toggleBefore.X+100 {
+		t.Fatalf("侧栏开关应跟着右移 100px：之前 %v，之后 %v", toggleBefore, toggleAfter)
+	}
+	h.tester.Release(sidebarDefaultWidth+100, 300)
+	waitSavedWidth(sidebarDefaultWidth + 100)
+
+	// 拖过上限后回拉：指针回到边界内之前保持上限，过线后重新跟手。
+	startX := h.app.prefs.SidebarWidth
+	h.tester.Press(startX, 300)
+	h.tester.Move(sidebarMaxWidth+40, 300)
+	if h.app.prefs.SidebarWidth != sidebarMaxWidth {
+		t.Fatalf("拖过上限应夹在 %v，实际 %v", sidebarMaxWidth, h.app.prefs.SidebarWidth)
+	}
+	h.tester.Move(sidebarMaxWidth+20, 300)
+	if h.app.prefs.SidebarWidth != sidebarMaxWidth {
+		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.prefs.SidebarWidth)
+	}
+	h.tester.Move(400, 300)
+	if h.app.prefs.SidebarWidth != 400 {
+		t.Fatalf("指针回到边界内后应跟到 400，实际 %v", h.app.prefs.SidebarWidth)
+	}
+	h.tester.Release(400, 300)
+	waitSavedWidth(400)
+
+	// 窗口缩窄只临时收窄实际显示宽度，不改写偏好；窗口拉宽后恢复。
+	h.tester.SetSize(760, 760)
+	h.tester.Frame()
+	if h.app.prefs.SidebarWidth != 400 {
+		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.prefs.SidebarWidth)
+	}
+	if shown, _ := h.app.sidebarWidthFor(760); shown != 340 {
+		t.Fatalf("760px 窗口下侧栏显示宽度应夹到 340，实际 %v", shown)
+	}
+	toggleNarrow, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok || toggleNarrow.X != 340-10-28 {
+		t.Fatalf("窄窗下侧栏开关应停在 %v，实际 %v", 340-10-28, toggleNarrow)
+	}
+	h.tester.SetSize(1240, 760)
+	h.tester.Frame()
+	toggleWide, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok || toggleWide.X != 400-10-28 {
+		t.Fatalf("窗口拉宽后侧栏开关应回到 %v，实际 %v", 400-10-28, toggleWide)
+	}
+
+	// 拖过下限夹在 sidebarMinWidth。
+	h.tester.Press(400, 300)
+	h.tester.Move(180, 300)
+	if h.app.prefs.SidebarWidth != sidebarMinWidth {
+		t.Fatalf("拖过下限应夹在 %v，实际 %v", sidebarMinWidth, h.app.prefs.SidebarWidth)
+	}
+	h.tester.Release(180, 300)
+	waitSavedWidth(sidebarMinWidth)
+
+	// 双击边界恢复默认宽度。
+	h.tester.ClickAt(sidebarMinWidth, 300)
+	h.tester.ClickAt(sidebarMinWidth, 300)
+	if h.app.prefs.SidebarWidth != sidebarDefaultWidth {
+		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", sidebarDefaultWidth, h.app.prefs.SidebarWidth)
+	}
+	waitSavedWidth(sidebarDefaultWidth)
+
+	// 先拖到 310，再收起侧栏：收起后边界不再响应，重新展开后保持 310。
+	h.tester.Press(sidebarDefaultWidth, 300)
+	h.tester.Move(310, 300)
+	h.tester.Release(310, 300)
+	waitSavedWidth(310)
+
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	h.tester.Move(310, 300)
+	if got := h.tester.Cursor(); got == ui.CursorResizeColumn {
+		t.Fatal("侧栏收起后不应再命中调宽热区")
+	}
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	if h.app.prefs.SidebarWidth != 310 {
+		t.Fatalf("重新展开后宽度应保持 310，实际 %v", h.app.prefs.SidebarWidth)
+	}
+	toggleRestored, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok || toggleRestored.X != 310-10-28 {
+		t.Fatalf("重新展开后侧栏开关应在 %v，实际 %v", 310-10-28, toggleRestored)
+	}
+}
+
+func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
+	h.settle()
+
+	back, ok := h.tester.Find("后退")
+	if !ok {
+		t.Fatal("找不到后退按钮")
+	}
+	forward, ok := h.tester.Find("前进")
+	if !ok {
+		t.Fatal("找不到前进按钮")
+	}
+	toggle, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok {
+		t.Fatal("找不到侧栏开关")
+	}
+	if back.X != 82 || forward.X != back.X+28+4 {
+		t.Fatalf("后退/前进应紧挨红绿灯右侧（x=82 起）：back=%v forward=%v", back, forward)
+	}
+	if back.Y != toggle.Y || forward.Y != toggle.Y {
+		t.Fatalf("后退/前进应与侧栏开关垂直对齐：back=%v forward=%v toggle=%v", back, forward, toggle)
+	}
+	if forward.X+forward.W >= toggle.X {
+		t.Fatalf("展开时后退/前进不应压到侧栏开关：forward=%v toggle=%v", forward, toggle)
+	}
+
+	// 收起侧栏：后退/前进位置不变，侧栏开关退到前进按钮右侧且不重叠。
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	backCollapsed, ok := h.tester.Find("后退")
+	if !ok || backCollapsed.X != back.X {
+		t.Fatalf("收起后后退按钮位置不应变化：before=%v after=%v", back, backCollapsed)
+	}
+	toggleCollapsed, ok := h.tester.Find("展开侧边栏 (" + shortcutLabel("B") + ")")
+	if !ok || toggleCollapsed.X != forward.X+forward.W+4 {
+		t.Fatalf("收起后侧栏开关应在前进按钮右侧 4px：forward=%v toggle=%v", forward, toggleCollapsed)
+	}
+}
+
+func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetDark(true)
+	h.app.setGateway(testGateway)
+
+	// 准备一段足够长、可滚多屏的对话，使列表初始停在底部。
+	view := &sessionView{id: "long-chat"}
+	base := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	for i := range 24 {
+		mine := i%2 == 0
+		text := "这是一条用于填充消息流高度的历史消息，用来保证对话高度远超一屏。\n第二行内容继续撑开高度，让向上滚动超过阈值后可以验证回到底部按钮的位置与滑行。"
+		if i == 0 {
+			text = "最早一条消息"
+		}
+		if i == 23 {
+			text = "最新一条消息"
+		}
+		view.messages = append(view.messages, &chatMessage{
+			id:        i + 1,
+			mine:      mine,
+			text:      text,
+			done:      true,
+			createdAt: base.Add(time.Duration(i) * time.Minute),
+		})
+	}
+	h.app.views[view.id] = view
+	h.app.currentID = view.id
+	h.settle()
+
+	if !view.listState.AtEnd() {
+		t.Fatal("初始应停在消息流底部")
+	}
+	if _, ok := h.tester.Find("回到底部"); ok {
+		t.Fatal("在底部时不应显示回到底部按钮")
+	}
+
+	// 在对话区中央向上轻滚一格（<= 160px）：离开底部但未达显现门槛，按钮不应出现。
+	paneLeft := sidebarDefaultWidth
+	paneRight := float32(1240) - cardInset
+	paneCenterX := (paneLeft + paneRight) / 2
+	h.tester.Move(paneCenterX, 320)
+	h.tester.Scroll(paneCenterX, 320, 0, -80)
+	h.tester.Frame()
+	if view.listState.AtEnd() {
+		t.Fatal("向上滚动 80px 后应离开底部")
+	}
+	if _, ok := h.tester.Find("回到底部"); ok {
+		t.Fatal("距底部未超过 160px 时不应显示回到底部按钮")
+	}
+
+	// 再向上滚出一大截（远超 160px）：按钮出现，且水平居中在对话区底部（而非靠右）。
+	h.tester.Scroll(paneCenterX, 320, 0, -900)
+	h.tester.Advance(300 * time.Millisecond)
+	back, ok := h.tester.Find("回到底部")
+	if !ok {
+		t.Fatal("距底部超过 160px 后应显示回到底部按钮")
+	}
+	if back.W != 32 || back.H != 32 {
+		t.Fatalf("回到底部按钮尺寸应为 32×32，实际 %v", back)
+	}
+	btnCenterX := back.X + back.W/2
+	if diff := btnCenterX - paneCenterX; diff < -2 || diff > 2 {
+		t.Fatalf("回到底部按钮应水平居中在对话区（期望中心 %.1f，实际 %.1f，rect=%v）", paneCenterX, btnCenterX, back)
+	}
+	// 居中容器设了 PassThrough，按钮左右空白处滚轮仍能正常滚到消息流。
+	beforePassY := view.scrollState.Y
+	h.tester.Scroll(back.X-60, back.Y+back.H/2, 0, -40)
+	h.tester.Frame()
+	if view.scrollState.Y >= beforePassY {
+		t.Fatalf("按钮旁空白区域应穿透滚轮事件：before=%.1f after=%.1f", beforePassY, view.scrollState.Y)
+	}
+
+	// 点击回到底部：按钮立即开始原地退场，列表在 420ms 内按三次缓出单调平滑滑行而不是单帧瞬跳。
+	btnSampleX, btnSampleY := int(back.X+back.W/2), int(back.Y)+2
+	beforeExitR := h.tester.Image().RGBAAt(btnSampleX, btnSampleY).R
+	startY := view.scrollState.Y
+	targetY := view.scrollState.MaxY
+	if err := h.tester.Click("回到底部"); err != nil {
+		t.Fatal(err)
+	}
+	if view.listState.AtEnd() {
+		t.Fatal("点击回到底部后应平滑滑行，不应在点击当帧瞬跳到底部")
+	}
+	if _, ok := h.tester.Find("回到底部"); ok {
+		t.Fatal("点击回到底部后按钮应立即进入退场，不应继续留在交互层")
+	}
+
+	// 逐段推进检查单调性与三次缓出节奏（前快后慢，无回跳），并在第 1 步（30ms）验证按钮副本留在原位淡出而非塌陷下移。
+	prevY := startY
+	var halfY float32
+	for step := 1; step <= 14; step++ {
+		h.tester.Advance(30 * time.Millisecond)
+		if step == 1 {
+			midExitR := h.tester.Image().RGBAAt(btnSampleX, btnSampleY).R
+			if midExitR <= 26 || midExitR >= beforeExitR {
+				t.Fatalf("点击后 30ms 按钮应在原像素位置淡出（期望亮度介于底色 25 与原值 %d 之间，实际 %d）", beforeExitR, midExitR)
+			}
+		}
+		curY := view.scrollState.Y
+		if curY < prevY-0.5 {
+			t.Fatalf("第 %d 步（%dms）滑行出现回跳：prev=%.1f cur=%.1f", step, step*30, prevY, curY)
+		}
+		prevY = curY
+		if step == 7 { // 210ms = 420ms 一半
+			halfY = curY
+			if view.listState.AtEnd() {
+				t.Fatalf("滑行到一半（210ms）不应已经落底：y=%.1f max=%.1f", curY, view.scrollState.MaxY)
+			}
+		}
+	}
+	// 三次缓出在 50% 时间处走了 1 - 0.5^3 = 87.5%，应明显超过线性中点 50% 且未越界。
+	progressAtHalf := (halfY - startY) / (targetY - startY)
+	if progressAtHalf < 0.70 || progressAtHalf > 0.96 {
+		t.Fatalf("210ms 处应符合三次缓出节奏（约 0.875），实际进度 %.3f（start=%.1f half=%.1f target=%.1f）", progressAtHalf, startY, halfY, targetY)
+	}
+	h.tester.Advance(80 * time.Millisecond)
+	if !view.listState.AtEnd() || view.returning || view.scrollState.Scrolling() {
+		t.Fatalf("滑行结束后应准确落底并恢复跟随：atEnd=%v returning=%v scrolling=%v y=%.1f max=%.1f",
+			view.listState.AtEnd(), view.returning, view.scrollState.Scrolling(), view.scrollState.Y, view.scrollState.MaxY)
+	}
+
+	// 滑行途中流式输出拉长最后一条回复，仍应平滑追到新的真实底部。
+	h.tester.Scroll(paneCenterX, 320, 0, -900)
+	h.tester.Advance(300 * time.Millisecond)
+	if err := h.tester.Click("回到底部"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Advance(150 * time.Millisecond)
+	lastMsg := view.messages[len(view.messages)-1]
+	lastMsg.done = false
+	for range 12 {
+		lastMsg.text += "\n流式新增的一行回复内容，用来在回底滑行途中撑高消息流底部。"
+	}
+	h.tester.Frame()
+	h.tester.Advance(400 * time.Millisecond)
+	if !view.listState.AtEnd() || view.returning {
+		t.Fatalf("滑行途中内容继续长高，结束后仍应落到新的真实底部：atEnd=%v returning=%v y=%.1f max=%.1f",
+			view.listState.AtEnd(), view.returning, view.scrollState.Y, view.scrollState.MaxY)
+	}
+	lastMsg.done = true
+	h.tester.Frame()
+
+	// 窗口调宽重排（清除旧行高缓存）后再从高处点击回到底部，滑行途中测量变高行也不应卡在半路。
+	h.tester.Scroll(paneCenterX, 320, 0, -1400)
+	h.tester.Advance(300 * time.Millisecond)
+	h.tester.SetSize(1020, 760)
+	h.tester.Frame()
+	if err := h.tester.Click("回到底部"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Advance(500 * time.Millisecond)
+	if !view.listState.AtEnd() || view.returning {
+		t.Fatalf("重排清缓存后点击回到底部仍应准确落底：atEnd=%v returning=%v y=%.1f max=%.1f",
+			view.listState.AtEnd(), view.returning, view.scrollState.Y, view.scrollState.MaxY)
+	}
+	h.tester.SetSize(1240, 760)
+	h.tester.Frame()
+
+	// 滑行途中用户向上滚动应立即打断，不再继续拉回底部。
+	h.tester.Scroll(paneCenterX, 320, 0, -900)
+	h.tester.Advance(300 * time.Millisecond)
+	if err := h.tester.Click("回到底部"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Advance(120 * time.Millisecond)
+	h.tester.Scroll(paneCenterX, 320, 0, -60)
+	h.tester.Advance(600 * time.Millisecond)
+	if view.listState.AtEnd() {
+		t.Fatal("滑行途中用户向上滚动应打断回底，不应再被拉到底部")
+	}
+
+	// 开启减少动态效果时，点击直接一步到位。
+	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	h.tester.Frame()
+	if err := h.tester.Click("回到底部"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.listState.AtEnd() {
+		t.Fatal("减少动态效果下点击回到底部应一步到位")
+	}
+
+	// 退场过渡原地纯淡出（不往下掉），入场从下方 6px 上浮淡入。
+	tr := backToLatestTransition()
+	if tr.Enter == nil || tr.Enter.Y != 6 || tr.Enter.Opacity != 0 {
+		t.Fatalf("入场过渡应从下方 6px 淡入，实际 %+v", tr.Enter)
+	}
+	if tr.Exit == nil || tr.Exit.Y != 0 || tr.Exit.Opacity != 0 {
+		t.Fatalf("退场过渡应原地纯淡出（Y=0），实际 %+v", tr.Exit)
 	}
 }

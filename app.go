@@ -1,0 +1,516 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+	"plume/internal/magpie"
+	"plume/internal/session"
+)
+
+// chatMessage 是对话里画出来的一条消息。
+type chatMessage struct {
+	id   int
+	mine bool
+	text string
+	// done 为假时回复还在流，用 markdown.Stream 画。
+	done bool
+	// stopped、failed 说明回复怎么结束的，画在回复下面。
+	stopped bool
+	failed  string
+
+	createdAt time.Time
+	// sentAt 非零时是刚发出的气泡，播一次入场动效；从会话库读出来的没有。
+	sentAt time.Time
+	// 这一轮的计时，驱动运行行和回复下面的耗时；从会话库读出来的回复没有。
+	startedAt    time.Time
+	firstWordAt  time.Time
+	finishedAt   time.Time
+	outputTokens int
+	copiedUntil  time.Time
+
+	// 运行行在流式期间的进展、滑动窗口采样和到达记录（按视图时钟 c.Now 记）。
+	runStartedAt time.Time
+	progressLen  int
+	progressAt   time.Time
+	rateSamples  []rateSample
+	liveRate     float64
+	arrivals     []textArrival
+	traceChars   int
+}
+
+// sessionView 是一个打开过的会话：消息、在不在跑、滚到哪里。
+type sessionView struct {
+	// id 为空时是还没存进会话库的新对话。
+	id       string
+	messages []*chatMessage
+	loading  bool
+	// cancel 不为 nil 时有一轮在跑，调用它停下这一轮。
+	cancel      context.CancelFunc
+	listState   ui.ListState
+	scrollState ui.ScrollState
+	// returning 为真时正在执行点「回到底部」后的 420ms 平滑滑行。
+	returning   bool
+	returnEndAt time.Time
+	returnGoal  float32
+}
+
+// modelFactory 按网关和模型 id 给出一轮用的模型，测试里换成假的。
+type modelFactory func(gateway magpie.Gateway, modelID string) agent.Model
+
+func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
+	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，哪个模型都能走 Messages 协议。
+	return llm.NewAnthropic(llm.AnthropicConfig{BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Model: modelID})
+}
+
+// app 是窗口显示的状态，只在主线程上读写；后台的活经 update 把结果送回主线程。
+type app struct {
+	dataDir  string
+	store    *session.Store
+	agent    *agent.Agent
+	newModel modelFactory
+	// update 把 fn 送到主线程跑并重画：窗口里是 Window.Update，测试里换成自己排的队。
+	update           func(fn func())
+	preferenceWrites chan []byte
+
+	// errorText 不为空时画在窗口顶上。
+	errorText string
+	prefs     preferences
+
+	gateway      magpie.Gateway
+	gatewayError string
+	models       []composerModel
+	modelIdx     int
+
+	sessions   []session.Summary
+	views      map[string]*sessionView
+	draft      *sessionView
+	currentID  string
+	history    []string
+	historyIdx int
+	nextMsgID  int
+
+	sidebarOpen          bool
+	sidebarDragging      bool
+	sidebarDragDirty     bool
+	sidebarDragOvershoot float32
+	recentCollapsed      bool
+	sidebarScroll        ui.ScrollState
+
+	settingsOpen    bool
+	settingsSection settingsSectionID
+	settingsScroll  ui.ScrollState
+
+	input       string
+	inputHandle ui.Handle
+	// welcomeShown 每回到一次新对话加一，欢迎页按它换 key，好重播入场。
+	welcomeShown     int
+	composerArriveAt time.Time
+	md               markdown.Options
+	mdTheme          *markdown.Theme
+	mdThemePalette   palette
+	codeCopiedAt     map[string]time.Time
+
+	modelMenuOpen         bool
+	modelMenuFromSettings bool
+	modelBtnBounds        ui.Rect
+	modelBtnHovered       bool
+	modelSelectBounds     ui.Rect
+	modelSelectHovered    bool
+	modelMenuCollapsed    map[string]bool
+	modelMenuQuery        string
+	modelMenuPrevQuery    string
+	modelMenuPick         modelRailPick
+	modelMenuActive       int
+	modelMenuKeyed        bool
+	modelMenuLastPtr      ui.Point
+	modelMenuScroll       ui.ScrollState
+	modelSearchHandle     ui.Handle
+}
+
+// newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
+func newApp(dataDir string, store *session.Store, prefs preferences, update func(fn func())) *app {
+	prefs.SidebarWidth = normalizeSidebarWidth(prefs.SidebarWidth)
+	a := &app{
+		dataDir:          dataDir,
+		store:            store,
+		newModel:         anthropicModel,
+		update:           update,
+		preferenceWrites: make(chan []byte, 16),
+		prefs:            prefs,
+		views:            map[string]*sessionView{},
+		history:          []string{""},
+		sidebarOpen:      true,
+		settingsSection:  secAppearance,
+		modelMenuPick:    railPickAll,
+		modelMenuLastPtr: ui.Point{X: -1, Y: -1},
+	}
+	if store != nil {
+		a.agent = agent.New(store)
+	}
+	go a.writePreferencesInOrder()
+	return a
+}
+
+// setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：Magpie 在 Agent 页换了模型就跟着换，否则留着人选的。
+func (a *app) setGateway(gateway magpie.Gateway) {
+	a.gateway = gateway
+	a.models = nil
+	if gateway.Connected {
+		for _, model := range gateway.Models {
+			a.models = append(a.models, composerModel{
+				id:       "magpie/" + model.ID,
+				modelID:  model.ID,
+				name:     model.Name,
+				provider: "Magpie",
+				window:   formatWindow(model.Context),
+			})
+		}
+	}
+	if gateway.DefaultModel != "" && gateway.DefaultModel != a.prefs.MagpieDefault {
+		a.prefs.MagpieDefault = gateway.DefaultModel
+		a.prefs.Model = "magpie/" + gateway.DefaultModel
+		a.savePreferences()
+	}
+	a.modelIdx = a.modelIndexByID(a.prefs.Model)
+	if a.modelIdx < 0 {
+		a.modelIdx = a.modelIndexByID("magpie/" + gateway.DefaultModel)
+	}
+	if a.modelIdx < 0 {
+		a.modelIdx = 0
+	}
+}
+
+// chooseModel 是人在模型菜单里选了一个。
+func (a *app) chooseModel(index int) {
+	a.modelIdx = index
+	a.prefs.Model = a.models[index].id
+	a.savePreferences()
+}
+
+// activeModel 是下一轮用的模型；没接上 Magpie 或网关里没有模型时 ok 为假。
+func (a *app) activeModel() (model composerModel, ok bool) {
+	if !a.gateway.Connected || len(a.models) == 0 {
+		return composerModel{}, false
+	}
+	return a.currentComposerModel(a.modelIdx), true
+}
+
+// formatWindow 对齐旧 Plume 的 formatWindow：400K、1M。
+func formatWindow(tokens int) string {
+	switch {
+	case tokens <= 0:
+		return ""
+	case tokens >= 1_000_000 && tokens%100_000 == 0:
+		return fmt.Sprintf("%gM", float64(tokens)/1_000_000)
+	case tokens >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(tokens)/1_000_000)
+	}
+	return fmt.Sprintf("%dK", tokens/1000)
+}
+
+func (a *app) currentView() *sessionView {
+	if a.currentID == "" {
+		return a.draft
+	}
+	return a.views[a.currentID]
+}
+
+func (a *app) currentTitle() string {
+	for _, summary := range a.sessions {
+		if summary.ID == a.currentID && summary.Title != "" {
+			return summary.Title
+		}
+	}
+	return "新对话"
+}
+
+func (a *app) isRunning(sessionID string) bool {
+	view := a.views[sessionID]
+	return view != nil && view.cancel != nil
+}
+
+// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进的记录跟着走。
+func (a *app) openSession(sessionID string) {
+	if a.currentID == sessionID {
+		return
+	}
+	a.currentID = sessionID
+	if a.historyIdx < len(a.history)-1 {
+		a.history = a.history[:a.historyIdx+1]
+	}
+	a.history = append(a.history, sessionID)
+	a.historyIdx = len(a.history) - 1
+	a.showSession(sessionID)
+}
+
+func (a *app) stepHistory(delta int) {
+	next := a.historyIdx + delta
+	if next < 0 || next >= len(a.history) {
+		return
+	}
+	a.historyIdx = next
+	a.currentID = a.history[next]
+	a.showSession(a.currentID)
+}
+
+// showSession 准备好要显示的会话：新对话重播欢迎页，没打开过的会话去会话库里读。
+func (a *app) showSession(sessionID string) {
+	if sessionID == "" {
+		a.welcomeShown++
+		return
+	}
+	if a.views[sessionID] != nil {
+		return
+	}
+	view := &sessionView{id: sessionID, loading: true}
+	a.views[sessionID] = view
+	store, update := a.store, a.update
+	go func() {
+		messages, err := store.Messages(context.Background(), sessionID)
+		update(func() {
+			view.loading = false
+			if err != nil {
+				// 下次点开时再读一次。
+				delete(a.views, sessionID)
+				a.errorText = err.Error()
+				return
+			}
+			for _, message := range messages {
+				view.messages = append(view.messages, a.storedMessage(message))
+			}
+		})
+	}()
+}
+
+func (a *app) newMessage(mine bool, text string, at time.Time) *chatMessage {
+	a.nextMsgID++
+	return &chatMessage{id: a.nextMsgID, mine: mine, text: text, createdAt: at}
+}
+
+func (a *app) storedMessage(message llm.Message) *chatMessage {
+	m := a.newMessage(message.Role == llm.RoleUser, message.Text(), time.UnixMilli(message.Timestamp))
+	m.done = true
+	m.stopped = message.StopReason == llm.StopAborted
+	m.failed = message.ErrorMessage
+	return m
+}
+
+// reloadSessions 重读侧栏的会话列表：新建会话、一轮结束后标题和顺序会变。
+func (a *app) reloadSessions() {
+	store, update := a.store, a.update
+	go func() {
+		list, err := store.List(context.Background())
+		update(func() {
+			if err != nil {
+				a.errorText = err.Error()
+				return
+			}
+			a.sessions = list
+		})
+	}()
+}
+
+// send 发一句话，在后台跑一轮；在新对话里发的，先在会话库里建会话。
+func (a *app) send(text string) {
+	model, ok := a.activeModel()
+	if !ok || a.agent == nil {
+		return
+	}
+	view := a.currentView()
+	if view == nil {
+		view = &sessionView{}
+		a.draft = view
+		a.composerArriveAt = time.Now()
+	}
+	if view.cancel != nil || view.loading {
+		return
+	}
+	now := time.Now()
+	user := a.newMessage(true, text, now)
+	user.done = true
+	user.sentAt = now
+	reply := a.newMessage(false, "", now)
+	reply.startedAt = now
+	view.messages = append(view.messages, user, reply)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	view.cancel = cancel
+	sessionID := view.id
+	store, turnAgent, update := a.store, a.agent, a.update
+	turnModel := a.newModel(a.gateway, model.modelID)
+	go func() {
+		if sessionID == "" {
+			summary, err := store.Create(context.Background())
+			if err != nil {
+				update(func() { a.finishReply(view, reply, llm.Message{}, err) })
+				return
+			}
+			sessionID = summary.ID
+			update(func() { a.adoptDraft(view, summary) })
+		}
+		stored, err := turnAgent.Send(ctx, turnModel, sessionID, text, func(delta string) {
+			update(func() {
+				if reply.firstWordAt.IsZero() {
+					reply.firstWordAt = time.Now()
+				}
+				reply.text += delta
+			})
+		})
+		update(func() {
+			a.finishReply(view, reply, stored, err)
+			a.reloadSessions()
+		})
+	}()
+}
+
+// adoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它。
+func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
+	view.id = summary.ID
+	a.views[summary.ID] = view
+	a.sessions = append([]session.Summary{summary}, a.sessions...)
+	if a.draft != view {
+		return
+	}
+	a.draft = nil
+	if a.currentID == "" {
+		a.currentID = summary.ID
+		// 后退不回到一个已经发出去的空白新对话。
+		a.history[a.historyIdx] = summary.ID
+	}
+}
+
+func (a *app) finishReply(view *sessionView, reply *chatMessage, stored llm.Message, err error) {
+	reply.done = true
+	reply.finishedAt = time.Now()
+	reply.stopped = stored.StopReason == llm.StopAborted
+	if err != nil {
+		reply.failed = err.Error()
+	}
+	if stored.Usage != nil {
+		reply.outputTokens = stored.Usage.Output
+	}
+	view.cancel()
+	view.cancel = nil
+}
+
+func (a *app) stopCurrent() {
+	if view := a.currentView(); view != nil && view.cancel != nil {
+		view.cancel()
+	}
+}
+
+func (a *app) view(c *ui.Context) {
+	accent := accentPresets[a.prefs.Accent].color
+	p := plumePalette(c.Theme().Dark, accent, 0.6)
+
+	// ⌘, 设置，⌘B 侧栏，⌘N 新对话，Esc 停下这一轮。
+	if !a.settingsOpen {
+		if c.Shortcut(ui.Cmd, ui.KeyComma) {
+			a.settingsOpen = true
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyB) {
+			a.sidebarOpen = !a.sidebarOpen
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyN) {
+			a.openSession("")
+		}
+		if c.Shortcut(0, ui.KeyEscape) && !a.modelMenuOpen {
+			a.stopCurrent()
+		}
+	}
+
+	c.Root().Background(p.windowBg)
+	bar := c.TitleBar()
+	topBarH := max(bar.Height, mainToolbarHeight)
+	// 后退、前进固定排在红绿灯右侧；侧栏收起时侧栏开关退到前进按钮右边。
+	var navStartX float32
+	if runtime.GOOS == "darwin" {
+		// macOS：排在红绿灯右侧；全屏或未回报红绿灯时按默认红绿灯宽度留位。
+		if bar.Left > 0 {
+			navStartX = bar.Left + 10
+		} else {
+			navStartX = 86
+		}
+	} else {
+		// Windows、Linux：系统按钮在右上角，左端直接排后退、前进和侧栏开关。
+		navStartX = max(bar.Left+10, float32(10))
+	}
+	const navButtonsWidth float32 = 28*2 + 4
+	toggleCollapsedX := navStartX + navButtonsWidth + 4
+
+	root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch).Background(p.windowBg)
+	target := float32(0)
+	if a.sidebarOpen {
+		target = 1
+	}
+	// 弹簧参数取自 go-motion demo：半路反向时接着当前速度走。Bounce 0.06 只冲过约 0.02%，
+	// 宽度多出不到 0.1px，收起时冲到 0 以下的那点由 buildSidebar 的 0 宽分支接住。
+	openProgress := root.AnimateTo("sidebar-open", target, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}})
+	winW, _ := c.Size()
+	sidebarW, maxSidebarW := a.sidebarWidthFor(winW)
+
+	root.Children(func() {
+		var resizeEdgeActive bool
+		sidebarW, resizeEdgeActive = a.buildSidebarResizer(c, winW, sidebarW, maxSidebarW, openProgress)
+
+		a.buildSidebar(c, p, topBarH, sidebarW, openProgress)
+
+		// 右边一整块圆角卡片，顶行是标题；侧栏收起时卡片左边留出外圈，标题右移让开浮着的导航按钮和侧栏开关。
+		ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
+			Padding(cardInset, cardInset, cardInset, cardInset*(1-openProgress)).Children(func() {
+			// 收起时顶行标题要让开红绿灯、后退/前进和浮着的侧栏开关：开关右边再空 10px。
+			cardLeft := cardInset * (1 - openProgress)
+			collapsedPad := max(float32(14), toggleCollapsedX+28+10-cardLeft-1)
+			titlePadLeft := 14 + (1-openProgress)*(collapsedPad-14)
+			titlePadRight := max(float32(10), bar.Right+8-cardInset)
+
+			mainFrame := ui.Column(c.Key("main-frame")).Grow(1).MinHeight(0).FillWidth().
+				Radius(p.rCard).Border(1, p.lineFloat).Background(p.shell).Clip()
+			edgeTarget := float32(0)
+			if resizeEdgeActive {
+				edgeTarget = 1
+			}
+			edgeAlpha := mainFrame.AnimateTo("sidebar-resize-edge", edgeTarget, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+			if edgeAlpha > 0.005 {
+				maxAlpha := float32(0.14)
+				if p.dark {
+					maxAlpha = 0.16
+				}
+				edgeColor := p.ink.Alpha(maxAlpha * edgeAlpha)
+				// 悬停或拖动分界时只在卡片左侧直边和圆角内侧微提对比度，不画额外拖拽把手。
+				mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+					painter.Clip(r, p.rCard, func() {
+						painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, edgeColor, 0)
+					})
+				})
+			}
+			mainFrame.Children(func() {
+				// 顶行和红绿灯垂直居中对齐：卡片顶上让出了 cardInset，这里再少 cardInset。
+				ui.Row(c.Key("chat-top-row")).Height(topBarH-2*cardInset).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(10).
+					Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
+					ui.Text(c, a.currentTitle()).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+				})
+				a.buildChatPane(c, p)
+			})
+		})
+
+		a.buildNavButtons(c, p, navStartX, topBarH)
+		a.buildSidebarToggle(c, p, toggleCollapsedX, topBarH, sidebarW, openProgress)
+	})
+
+	// mygo 只在这一帧调过 ui.Overlay 时才建浮层的根节点。关掉最后一个弹层的那一帧要是没有它，
+	// 弹层连父元素一起没了，退场就不播；所以每帧都要一次，让关掉的弹层在里面播完 Exit。
+	ui.Overlay(c, func() {})
+	a.buildModelMenu(c, p, false)
+	a.buildSettingsOverlay(c, p)
+	a.buildModelMenu(c, p, true)
+}

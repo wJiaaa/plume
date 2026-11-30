@@ -1,0 +1,216 @@
+// Package magpie 把 Magpie 的模型网关接给 Plume，做法照旧插件 plume.magpie（plume-plugins 的 `plugins/magpie`）：
+//
+// 在数据目录里写一个 Magpie 用的 Agent 插件文件夹，人在 Magpie 的「设置 → 插件」里添加它，再在 Agent 页给 Plume 选模型；
+// Magpie 就把网关地址、key、模型列表和选中的模型写进旁边的 `credentials.json`。Plume 只读这份文件，不写。
+//
+// Agent 插件的格式没有文档，照旧插件 `magpie-agent.ts` 写的那份来；旧插件还给 Magpie 登记了资源库（全局指令、MCP、技能），
+// 这边还没有消费它们的地方，所以没登记。
+package magpie
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// 都在数据目录的 `magpie/` 下。
+const (
+	dirName         = "magpie"
+	agentDirName    = "plume-mygo"
+	credentialsName = "credentials.json"
+)
+
+// 模型引用 `magpie/<网关里的模型 id>` 的前缀，Magpie 写 defaultModel 时带着它。
+const modelPrefix = "magpie/"
+
+// Model 是网关里的一个模型。
+type Model struct {
+	// ID 是网关认的模型名，如 `company/gpt-5.6-sol`。
+	ID   string
+	Name string
+	// Context 是上下文窗口的 token 数，Magpie 不知道时是 0。
+	Context int
+}
+
+// Gateway 是 Magpie 写进来的网关。Magpie 断开时只留下空的 `magpie` 块，这时 Connected 为假。
+type Gateway struct {
+	Connected bool
+	BaseURL   string
+	APIKey    string
+	Models    []Model
+	// DefaultModel 是 Magpie 在 Agent 页给 Plume 选的模型 id（去掉了 `magpie/` 前缀），没选时为空。
+	DefaultModel string
+}
+
+// Dir 是 dataDir 下放 Agent 插件文件夹和 credentials.json 的目录。
+func Dir(dataDir string) string {
+	return filepath.Join(dataDir, dirName)
+}
+
+// AgentDir 是人要在 Magpie 里添加的 Agent 插件文件夹。
+func AgentDir(dataDir string) string {
+	return filepath.Join(Dir(dataDir), agentDirName)
+}
+
+// CredentialsPath 是 Magpie 写网关的文件。
+func CredentialsPath(dataDir string) string {
+	return filepath.Join(Dir(dataDir), credentialsName)
+}
+
+// Setup 写出 Agent 插件文件夹，并建好只给本人读写的空 credentials.json：Magpie 原地改这个文件、不改权限，
+// 先建好它里面的 key 就不会是别人可读的。内容没变的文件不重写：Magpie 可能盯着它们。
+func Setup(dataDir string) error {
+	agentDir := AgentDir(dataDir)
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		return err
+	}
+	credentials := CredentialsPath(dataDir)
+	file, err := os.OpenFile(credentials, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	switch {
+	case err == nil:
+		_, err = file.WriteString("{}\n")
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+	case !errors.Is(err, os.ErrExist):
+		return err
+	}
+
+	home, _ := os.UserHomeDir()
+	files, err := agentFiles(Dir(dataDir), credentials, home)
+	if err != nil {
+		return err
+	}
+	for name, content := range files {
+		path := filepath.Join(agentDir, name)
+		if existing, err := os.ReadFile(path); err == nil && string(existing) == content {
+			continue
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// agentFiles 是 Agent 插件的文件：文件名 → 内容。路径写成 `~/…`，和旧插件一样。
+func agentFiles(dir, credentials, home string) (map[string]string, error) {
+	tilde := func(path string) string {
+		if home != "" && (path == home || strings.HasPrefix(path, home+string(filepath.Separator))) {
+			return "~" + path[len(home):]
+		}
+		return path
+	}
+	agent := map[string]any{
+		// 和旧 Plume 的 `plume` 分开：两个都装着时，Magpie 的 Agent 页里是两行，各选各的模型。
+		"id":   "plume-mygo",
+		"name": "Plume (mygo)",
+		"icon": agentIcon,
+		// Magpie 按这个目录判断装没装。
+		"dir":    tilde(dir),
+		"config": tilde(credentials),
+		"model":  "defaultModel",
+		"prefix": modelPrefix,
+		"notice": "Plume uses the new model from its next turn.",
+	}
+	agentJSON, err := json.MarshalIndent(agent, "", "\t")
+	if err != nil {
+		return nil, err
+	}
+	script := strings.Join([]string{
+		"// Written by Plume (mygo) each time it starts; edits here are overwritten.",
+		"// Plume as a Magpie agent: pick one of Magpie's models for it on the Agents page.",
+		"",
+		"export const agent = " + string(agentJSON) + ";",
+		"",
+		"export function connect({ gateway, models }) {",
+		"\treturn {",
+		// 不带 /v1：拼请求地址时会处理。Magpie 看 apiKey 还是不是它给的那个，判断这一行是否仍然接着。
+		`		"magpie.baseUrl": gateway.url,`,
+		`		"magpie.apiKey": gateway.key,`,
+		`		"magpie.models": models,`,
+		"\t};",
+		"}",
+		"",
+	}, "\n")
+	manifest, err := json.MarshalIndent(map[string]any{
+		"name":        "@magpie-community/agent-plume-mygo",
+		"version":     "0.1.0",
+		"private":     true,
+		"description": "Plume (mygo) as a magpie agent: pick one of magpie's models for it on the Agents page",
+		"type":        "module",
+		"files":       []string{"plume-mygo.agent.js", "README.md"},
+		"keywords":    []string{"magpie", "magpie-agent", "plume"},
+		"magpie":      map[string]string{"agent": "./plume-mygo.agent.js"},
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	readme := strings.Join([]string{
+		"# Plume (mygo)",
+		"",
+		"Plume (mygo) as a Magpie agent: pick one of Magpie's models for it on the Agents page, and its next turn goes through Magpie's gateway.",
+		"",
+		"Plume writes this folder each time it starts; edits here are overwritten.",
+		"Add this folder in Magpie under Settings → Plugins.",
+		"",
+		"Magpie writes the gateway and the chosen model to `" + tilde(credentials) + "`.",
+		"",
+	}, "\n")
+	return map[string]string{
+		"package.json":        string(manifest) + "\n",
+		"plume-mygo.agent.js": script,
+		"README.md":           readme,
+	}, nil
+}
+
+// Read 读 credentials.json。读不了、读不懂时返回错误，错误里不转述文件内容：里面有 key。
+func Read(dataDir string) (Gateway, error) {
+	path := CredentialsPath(dataDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Gateway{}, fmt.Errorf("读不了 %s：%w", path, err)
+	}
+	var file struct {
+		Magpie *struct {
+			BaseURL string `json:"baseUrl"`
+			APIKey  string `json:"apiKey"`
+			Models  []struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Context int    `json:"context"`
+			} `json:"models"`
+		} `json:"magpie"`
+		DefaultModel any `json:"defaultModel"`
+	}
+	if strings.TrimSpace(string(raw)) != "" {
+		if err := json.Unmarshal(raw, &file); err != nil {
+			return Gateway{}, fmt.Errorf("%s 不是有效的 JSON", path)
+		}
+	}
+	// 缺字段是常态：Magpie 断开时逐键删掉，留下空的 `magpie` 块。
+	if file.Magpie == nil || file.Magpie.BaseURL == "" || file.Magpie.APIKey == "" {
+		return Gateway{}, nil
+	}
+	gateway := Gateway{Connected: true, BaseURL: file.Magpie.BaseURL, APIKey: file.Magpie.APIKey}
+	for _, model := range file.Magpie.Models {
+		if model.ID == "" {
+			continue
+		}
+		name := model.Name
+		if name == "" {
+			name = model.ID
+		}
+		gateway.Models = append(gateway.Models, Model{ID: model.ID, Name: name, Context: model.Context})
+	}
+	if value, ok := file.DefaultModel.(string); ok && strings.HasPrefix(value, modelPrefix) {
+		gateway.DefaultModel = strings.TrimPrefix(value, modelPrefix)
+	}
+	return gateway, nil
+}

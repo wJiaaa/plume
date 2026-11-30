@@ -1,59 +1,120 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/magpie"
+	"plume/internal/session"
 )
 
-// app is the state the window shows. Its view builds the interface from
-// it, on the main thread, whenever the window needs a frame: after input,
-// after Window.Update, and while something animates.
-type app struct {
-	name  string
-	count int
-}
-
-func (a *app) view(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Fill().Center().Gap(16).Padding(24).Children(func() {
-		ui.Text(c, "plume").FontSize(26).Bold()
-		ui.TextInput(c, &a.name).Placeholder("Your name").Label("Name").Width(240)
-		greeting := "Hello!"
-		if a.name != "" {
-			greeting = fmt.Sprintf("Hello, %s!", a.name)
-		}
-		ui.Text(c, greeting).TextColor(t.TextMuted)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c, "−").Width(44).Clicked() {
-				a.count--
-			}
-			ui.Textf(c, "%d", a.count).FontSize(20).Width(48).TextAlign(ui.Center)
-			if ui.PrimaryButton(c, "+").Width(44).Clicked() {
-				a.count++
-			}
-		})
-	})
-}
-
 func main() {
-	a := &app{}
+	dataDir, err := resolveDataDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	prefs, prefsErr := loadPreferences(dataDir)
+	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
+
+	// 后台送回主线程的更新都在窗口开出来之后：读网关在开窗之后才起，写偏好要先有人在窗口里改了什么。
+	var window *mygo.Window
+	update := func(fn func()) { window.Update(fn) }
+	store, storeErr := openStore(dataDir)
+	a := newApp(dataDir, store, prefs, update)
+	if prefsErr != nil {
+		a.errorText = prefsErr.Error()
+	}
+	if storeErr != nil {
+		a.errorText = storeErr.Error()
+	} else {
+		defer store.Close()
+		sessions, err := store.List(context.Background())
+		if err != nil {
+			a.errorText = err.Error()
+		}
+		a.sessions = sessions
+	}
+	if err := magpie.Setup(dataDir); err != nil {
+		a.errorText = "写不了 Magpie 用的 Agent 插件文件夹：" + err.Error()
+	}
+
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Plume",
-			Width:     480,
-			Height:    360,
-			MinWidth:  320,
-			MinHeight: 280,
-			// Opens where the user left it last time.
+		options := mygo.WindowOptions{
+			Title:          "Plume",
+			Width:          1240,
+			Height:         760,
+			MinWidth:       760,
+			MinHeight:      500,
+			TitleBarStyle:  mygo.TitleBarHidden,
+			TitleBarHeight: int(mainToolbarHeight),
+			// 打开在上次关掉的位置。
 			StateKey: "main",
-			// The window shows the interface MyGo draws, not a web page.
-			Content: ui.View(a.view),
-		})
+			Content:  ui.View(a.view),
+		}
+		if runtime.GOOS == "darwin" {
+			options.TitleBarStyle = mygo.TitleBarHiddenInset
+			options.TrafficLightPosition = &mygo.Point{X: 16, Y: 13}
+		}
+		window = mygo.NewWindow(options)
+		go watchGateway(dataDir, window.Update, a)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// resolveDataDir 是数据目录：`~/.plume-mygo`，设了 PLUME_MYGO_HOME 就用它（验证时用一个临时目录，不碰真实数据）。
+// 不读旧 Plume 的 `~/.plume`。
+func resolveDataDir() (string, error) {
+	dataDir := os.Getenv("PLUME_MYGO_HOME")
+	if dataDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dataDir = filepath.Join(home, ".plume-mygo")
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return "", err
+	}
+	return dataDir, nil
+}
+
+func openStore(dataDir string) (*session.Store, error) {
+	sessionsDir := filepath.Join(dataDir, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		return nil, err
+	}
+	return session.Open(context.Background(), filepath.Join(sessionsDir, "sessions.db"))
+}
+
+// watchGateway 每秒看一眼 credentials.json，变了就重读：Magpie 在 Agent 页换模型、改网关，下一轮就用上。
+// 读不了、读不懂时保留上一次读到的网关，原因显示在设置的模型页。
+func watchGateway(dataDir string, update func(fn func()), a *app) {
+	path := magpie.CredentialsPath(dataDir)
+	var seen os.FileInfo
+	for {
+		info, err := os.Stat(path)
+		changed := err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size())
+		if changed || (err != nil && seen != nil) {
+			seen = info
+			gateway, readErr := magpie.Read(dataDir)
+			update(func() {
+				if readErr != nil {
+					a.gatewayError = readErr.Error()
+					return
+				}
+				a.gatewayError = ""
+				a.setGateway(gateway)
+			})
+		}
+		time.Sleep(time.Second)
 	}
 }

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# 提交前的检查：gofmt、go vet、go test。
+#
+# 启用（每个克隆一次）：git config core.hooksPath .githooks
+# 临时跳过：git commit --no-verify
+#
+# gofmt 查的是暂存区里的内容，部分暂存的文件也按要提交的版本判断；
+# go vet 和 go test 跑的是工作区，没暂存的改动也会参与。
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+unformatted=()
+while IFS= read -r -d '' file; do
+	if [ -n "$(git show ":$file" | gofmt -l)" ]; then
+		unformatted+=("$file")
+	fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.go')
+
+if [ ${#unformatted[@]} -gt 0 ]; then
+	echo "pre-commit: 这些文件没有 gofmt，先 gofmt -w 再重新暂存：" >&2
+	printf '  %s\n' "${unformatted[@]}" >&2
+	exit 1
+fi
+
+echo "pre-commit: go vet ./..."
+go vet ./...
+
+# 和 .agents/skills/mygo-maintenance 的验证方式一致，测试不依赖 cgo。
+echo "pre-commit: go test ./..."
+CGO_ENABLED=0 go test ./...
