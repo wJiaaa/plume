@@ -16,6 +16,9 @@ coverage.*
 .env
 .env.*
 
+# Swift 编译工具的缓存（写 macOS 原生模块时生成）
+.build/
+
 # 系统和编辑器
 .DS_Store
 .idea/
