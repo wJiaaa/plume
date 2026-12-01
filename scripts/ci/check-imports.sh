@@ -73,6 +73,16 @@ word_in_list() {
 	return 1
 }
 
+if ! list_out="$(go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...)"; then
+	echo "FAIL: go list 执行失败，无法校验依赖白名单。" >&2
+	exit 1
+fi
+
+if [ -z "$list_out" ]; then
+	echo "FAIL: go list 未返回任何包" >&2
+	exit 1
+fi
+
 errors=0
 checked=0
 
@@ -91,12 +101,14 @@ while IFS= read -r line; do
 		continue
 	fi
 
+	pkg_errors=0
 	local_used=""
 	for imp in $imports; do
 		# 规则 2：禁止任何包反向 import 根 plume
 		if [ "$imp" = "plume" ]; then
 			echo "FAIL: $pkg 禁止反向依赖根包 plume" >&2
 			errors=$((errors + 1))
+			pkg_errors=$((pkg_errors + 1))
 			continue
 		fi
 
@@ -111,9 +123,11 @@ while IFS= read -r line; do
 			if [ "$pkg" = "plume/internal/ui/design" ]; then
 				echo "FAIL: plume/internal/ui/design 禁止依赖任何本地包: $imp" >&2
 				errors=$((errors + 1))
+				pkg_errors=$((pkg_errors + 1))
 			elif ! word_in_list "$imp" "$allow_list"; then
 				echo "FAIL: 越层或未允许的本地依赖: $pkg -> $imp" >&2
 				errors=$((errors + 1))
+				pkg_errors=$((pkg_errors + 1))
 			fi
 			;;
 		esac
@@ -122,15 +136,18 @@ while IFS= read -r line; do
 		if is_domain_or_base_pkg "$pkg" && is_forbidden_ui_import "$imp"; then
 			echo "FAIL: 领域/基础包 $pkg 禁止依赖 UI/动效库: $imp" >&2
 			errors=$((errors + 1))
+			pkg_errors=$((pkg_errors + 1))
 		fi
 	done
 
-	if [ -z "$local_used" ]; then
-		echo "OK  $pkg -> (无本地依赖)"
-	else
-		echo "OK  $pkg -> $local_used"
+	if [ "$pkg_errors" -eq 0 ]; then
+		if [ -z "$local_used" ]; then
+			echo "OK  $pkg -> (无本地依赖)"
+		else
+			echo "OK  $pkg -> $local_used"
+		fi
 	fi
-done < <(go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...)
+done <<< "$list_out"
 
 if [ "$checked" -eq 0 ]; then
 	echo "FAIL: go list 未返回任何包" >&2
