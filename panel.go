@@ -6,9 +6,12 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 // 右侧边面板（对齐旧 Plume 的 PanelArea.tsx）：
@@ -45,7 +48,7 @@ type panelCatalogEntry struct {
 }
 
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
-func listedPanelCatalog() []panelCatalogEntry {
+func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
 	gitKeys := []string{"Ctrl", "Shift", "G"}
 	gitHint := "Ctrl+Shift+G"
@@ -65,7 +68,7 @@ func listedPanelCatalog() []panelCatalogEntry {
 		{
 			kind:         panelGit,
 			title:        "Git",
-			description:  "查看改动、历史和分支，提交与同步",
+			description:  m.PanelGitDesc(),
 			icon:         iconGitBranch,
 			shortcutKeys: gitKeys,
 			shortcutHint: gitHint,
@@ -74,8 +77,8 @@ func listedPanelCatalog() []panelCatalogEntry {
 		},
 		{
 			kind:         panelFiles,
-			title:        "项目文件",
-			description:  "浏览、搜索和管理项目里的文件",
+			title:        m.MenuProjectFiles(),
+			description:  m.PanelFilesDesc(),
 			icon:         iconFolder,
 			shortcutKeys: filesKeys,
 			shortcutHint: filesHint,
@@ -84,8 +87,8 @@ func listedPanelCatalog() []panelCatalogEntry {
 		},
 		{
 			kind:         panelTerminal,
-			title:        "终端",
-			description:  "在会话工作区运行命令",
+			title:        m.PanelTerminalTitle(),
+			description:  m.PanelTerminalDesc(),
 			icon:         iconSquareTerminal,
 			shortcutKeys: termKeys,
 			shortcutHint: termHint,
@@ -121,20 +124,24 @@ type panelTab struct {
 }
 
 func (tab *panelTab) label() string {
+	return tab.labelFor(locales.In(i18n.Locale()))
+}
+
+func (tab *panelTab) labelFor(m locales.Messages) string {
 	switch tab.kind {
 	case panelStart:
-		return "开始"
+		return m.PanelStartTab()
 	case panelFiles:
-		return "项目文件"
+		return m.MenuProjectFiles()
 	case panelPreview:
 		if tab.preview != nil && tab.preview.path != "" {
 			return filepath.Base(tab.preview.path)
 		}
-		return "文件预览"
+		return m.PanelPreviewTab()
 	case panelGit:
 		return "Git"
 	default:
-		return fmt.Sprintf("终端 %d", tab.number)
+		return m.PanelTerminalTabTitle(tab.number)
 	}
 }
 
@@ -163,7 +170,7 @@ func (tab *panelTab) icon() *ui.SVG {
 	}
 }
 
-func (tab *panelTab) tooltip() string {
+func (tab *panelTab) tooltip(m locales.Messages) string {
 	switch tab.kind {
 	case panelStart:
 		return ""
@@ -171,7 +178,7 @@ func (tab *panelTab) tooltip() string {
 		if tab.files != nil {
 			return shortenHomePath(tab.files.rootPath)
 		}
-		return "项目文件"
+		return m.MenuProjectFiles()
 	case panelPreview:
 		if tab.preview != nil {
 			return shortenHomePath(tab.preview.path)
@@ -257,9 +264,10 @@ func (a *app) finishPanelDrag() {
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
 func (a *app) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
+	m := locales.In(c.Locale())
 	return buildEdgeResizer(c, &a.panelResizer, edgeResizerSpec{
 		key:          "panel-resizer",
-		label:        "调整面板宽度",
+		label:        m.PanelResizeLabel(),
 		enabled:      a.panelOpen && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
 		topInset:     topInset,
 		curWidth:     panelW,
@@ -621,7 +629,7 @@ func (a *app) runCommandInTerminal(c *ui.Context, raw string) {
 		tab = a.newTerminalTab()
 	}
 	if tab == nil || tab.term == nil {
-		a.pushToast(ui.Toast{Title: "终端未就绪，无法执行命令", Type: "error"})
+		a.pushToast(ui.Toast{Title: locales.PanelTerminalNotReadyToast(), Type: "error"})
 		return
 	}
 	tab.term.Paste(cmd)
@@ -722,9 +730,10 @@ func (a *app) syncOpenPanelsWorkspace(force bool) {
 
 // buildPanelToggle 画钉在工作区右上角的单颗面板开关，开合时留在原处，图标右侧那格随开合淡入淡出。
 func (a *app) buildPanelToggle(c *ui.Context, p palette, top, right float32) {
-	label := "打开面板"
+	m := locales.In(c.Locale())
+	label := m.PanelToggleOpen()
 	if a.panelOpen {
-		label = "收起面板"
+		label = m.PanelToggleClose()
 	}
 	splitPaneToggleButton(c, "panel-toggle", label, label, a.panelOpen, true, a.reduceMotion(c), p, func() {
 		a.togglePanel(c)
@@ -772,13 +781,14 @@ func (a *app) buildPanelTopRow(c *ui.Context, p palette, panelW, panelProgress, 
 
 // buildPanelHeaderControls 画多类型面板标签条和「+」添加面板菜单按钮（对齐旧 Plume PanelArea.tsx）。
 func (a *app) buildPanelHeaderControls(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	active := a.activePanelTab()
 	activeID := 0
 	if active != nil {
 		activeID = active.id
 	}
 	ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.panelTabScroll).
-		Role(ui.RoleTabList).Label("面板标签").
+		Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
 		Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
 		for _, tab := range a.panelTabs {
 			a.buildPanelTabChip(c, tab, tab.id == activeID, p)
@@ -788,7 +798,7 @@ func (a *app) buildPanelHeaderControls(c *ui.Context, p palette) {
 	iconButton(c, p, iconButtonSpec{
 		key:        "panel-add-tab",
 		icon:       iconPlus,
-		label:      "添加面板",
+		label:      m.PanelAddLabel(),
 		size:       24,
 		iconSize:   13,
 		radius:     p.rSM,
@@ -808,7 +818,7 @@ func (a *app) buildPanelHeaderControls(c *ui.Context, p palette) {
 
 	if active != nil && active.kind != panelStart {
 		popID := active.id
-		a.panelHeaderIconButton(c, "panel-popout-tab", "在独立窗口中打开", "在独立窗口中打开", iconExternalLink, p, func() {
+		a.panelHeaderIconButton(c, "panel-popout-tab", m.PanelPopoutLabel(), m.PanelPopoutLabel(), iconExternalLink, p, func() {
 			a.popoutPanelTab(c, popID)
 		})
 	}
@@ -830,7 +840,8 @@ func (a *app) panelHeaderIconButton(c *ui.Context, key, label, tip string, icon 
 
 // buildPanelTabChip 对齐旧 Plume 的 ClosableTab：图标 + 名字 + 仅当前/悬停显露的关闭按钮。
 func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p palette) {
-	label := tab.label()
+	m := locales.In(c.Locale())
+	label := tab.labelFor(m)
 	chip := ui.Row(c.Key(fmt.Sprintf("panel-tab-%d", tab.id))).Height(26).Shrink(0).AlignItems(ui.Center).
 		Padding(0, 3, 0, 8).Gap(2).Radius(p.rBtn)
 	chipHovered := chip.Hovered()
@@ -850,7 +861,7 @@ func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p pa
 	chip.Children(func() {
 		sel := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-sel-%d", tabID))).FillHeight().AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Role(ui.RoleTab).AccessSelected(current).Label(label)
-		if tip := tab.tooltip(); tip != "" {
+		if tip := tab.tooltip(m); tip != "" {
 			sel.Tooltip(tip)
 		}
 		sel.Children(func() {
@@ -861,8 +872,9 @@ func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p pa
 		})
 		sel.OnClick(func() { a.selectPanelTab(c, tabID) })
 
+		closeLabel := m.PanelCloseTabLabel(label)
 		closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-close-%d", tabID))).Size(18, 18).Shrink(0).Radius(p.rSM).
-			Center().Cursor(ui.CursorPointer).Label("关闭" + label).Tooltip("关闭" + label)
+			Center().Cursor(ui.CursorPointer).Label(closeLabel).Tooltip(closeLabel)
 		closeHovered := closeBtn.Hovered()
 		closeBg := ui.Transparent
 		closeFg := p.inkMuted
@@ -953,7 +965,8 @@ func (a *app) buildSinglePanelTabContent(c *ui.Context, tab *panelTab, p palette
 // buildPanelStartPane 画对齐旧 Plume PanelStart 的开始页：
 // 居中展示所有可用面板卡片，含主题浅底图标块、标题与说明、右侧键帽式快捷键；点击一项即在当前标签启动该面板。
 func (a *app) buildPanelStartPane(c *ui.Context, tab *panelTab, p palette) {
-	entries := listedPanelCatalog()
+	m := locales.In(c.Locale())
+	entries := listedPanelCatalog(m)
 	key := "panel-start-scroll"
 	if tab != nil {
 		key = fmt.Sprintf("panel-start-scroll-%d", tab.id)
@@ -976,7 +989,7 @@ func (a *app) buildPanelStartPane(c *ui.Context, tab *panelTab, p palette) {
 			ui.Column(c.Key("panel-start-inner")).FillWidth().MaxWidth(400).AlignItems(ui.Center).Gap(14).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Icon(c, iconCompass).Size(14, 14).TextColor(p.inkFaint)
-					ui.Text(c, "打开面板").FontSize(13).TextColor(p.inkFaint).SingleLine()
+					ui.Text(c, m.PanelToggleOpen()).FontSize(13).TextColor(p.inkFaint).SingleLine()
 				})
 				ui.Column(c.Key("panel-start-card")).FillWidth().Radius(p.rCard).Border(1, p.line).Background(p.card).Clip().Children(func() {
 					for i, item := range entries {
@@ -1040,7 +1053,8 @@ func (a *app) buildPanelAddMenu(c *ui.Context, p palette) {
 		a.closePanelAddMenu()
 		return
 	}
-	entries := listedPanelCatalog()
+	m := locales.In(c.Locale())
+	entries := listedPanelCatalog(m)
 	enabled := make([]bool, len(entries))
 	enabledIdx := make([]int, 0, len(entries))
 	for i, entry := range entries {
@@ -1067,7 +1081,7 @@ func (a *app) buildPanelAddMenu(c *ui.Context, p palette) {
 		maxHeight:    popoverMaxHeight,
 		surface:      popoverSurfaceMenu,
 		role:         ui.RoleMenu,
-		label:        "添加面板菜单",
+		label:        m.PanelAddMenuLabel(),
 		handleEscape: true,
 		onClose:      func() { a.closePanelAddMenu() },
 		onCard: func(card ui.Element) {
@@ -1138,15 +1152,16 @@ func (a *app) buildPanelAddMenu(c *ui.Context, p palette) {
 }
 
 func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW float32) {
+	m := locales.In(c.Locale())
 	if tab.initErr != "" {
 		panelPlaceholder(c, p, placeholderSpec{
 			key:       fmt.Sprintf("panel-err-%d", tab.id),
 			icon:      iconSquareTerminal,
-			title:     "终端无法启动",
+			title:     m.PanelTerminalStartFailed(),
 			subtitle:  tab.initErr,
 			padBottom: 20,
 			actions: func() {
-				a.panelActionButton(c, fmt.Sprintf("panel-retry-%d", tab.id), "重试", p, func() { a.restartTerminalTab(c, tab) })
+				a.panelActionButton(c, fmt.Sprintf("panel-retry-%d", tab.id), m.CommonRetry(), p, func() { a.restartTerminalTab(c, tab) })
 			},
 		})
 		return
@@ -1168,8 +1183,8 @@ func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW
 		if tab.exited {
 			ui.Row(c.Key(fmt.Sprintf("panel-exited-%d", tab.id))).Shrink(0).FillWidth().AlignItems(ui.Center).
 				Padding(8, 12).Gap(10).BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft).Children(func() {
-				ui.Text(c, fmt.Sprintf("shell 已退出（代码 %d）。", tab.exitCode)).FontSize(12.5).TextColor(p.inkFaint).Grow(1).MinWidth(0)
-				a.panelActionButton(c, fmt.Sprintf("panel-restart-%d", tab.id), "新建终端", p, func() { a.restartTerminalTab(c, tab) })
+				ui.Text(c, m.PanelTerminalExited(tab.exitCode)).FontSize(12.5).TextColor(p.inkFaint).Grow(1).MinWidth(0)
+				a.panelActionButton(c, fmt.Sprintf("panel-restart-%d", tab.id), m.PanelTerminalNew(), p, func() { a.restartTerminalTab(c, tab) })
 			})
 		}
 	})
