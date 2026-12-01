@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 // StorageStats 汇总会话库的磁盘大小与条目数量，供设置 › 存储页展示。
@@ -49,14 +49,14 @@ func (s *Store) StorageInfo(ctx context.Context) (StorageStats, error) {
 func (s *Store) PurgeBefore(ctx context.Context, cutoffMs int64) (int, error) {
 	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at < ?", cutoffMs)
 	if err != nil {
-		return 0, fmt.Errorf("筛选过期会话：%w", err)
+		return 0, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
 	}
 	count := len(rows.Values)
 	if count == 0 {
 		return 0, nil
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE updated_at < ?", cutoffMs); err != nil {
-		return 0, fmt.Errorf("清理过期会话：%w", err)
+		return 0, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
 	}
 	return count, nil
 }
@@ -81,7 +81,7 @@ func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
 		stmts[i] = sqlite.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}}
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
-		return nil, fmt.Errorf("清空已归档会话：%w", err)
+		return nil, locales.Wrap(locales.SessionErrClearArchived(err.Error()), err)
 	}
 	return ids, nil
 }
@@ -98,19 +98,19 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 	}
 	title := strings.TrimSpace(summary.Title)
 	if title == "" {
-		title = "未命名会话"
+		title = locales.SessionExportUntitled()
 	}
 	var b strings.Builder
 	b.WriteString("# ")
 	b.WriteString(title)
 	b.WriteString("\n\n")
 	if summary.CreatedAt > 0 {
-		b.WriteString(fmt.Sprintf("- 创建时间：%s\n", time.UnixMilli(summary.CreatedAt).Format("2006-01-02 15:04:05")))
+		b.WriteString("- " + locales.SessionExportCreatedAt(time.UnixMilli(summary.CreatedAt).Format("2006-01-02 15:04:05")) + "\n")
 	}
 	if summary.UpdatedAt > 0 {
-		b.WriteString(fmt.Sprintf("- 更新时间：%s\n", time.UnixMilli(summary.UpdatedAt).Format("2006-01-02 15:04:05")))
+		b.WriteString("- " + locales.SessionExportUpdatedAt(time.UnixMilli(summary.UpdatedAt).Format("2006-01-02 15:04:05")) + "\n")
 	}
-	b.WriteString(fmt.Sprintf("- 会话 ID：`%s`\n\n---\n\n", summary.ID))
+	b.WriteString("- " + locales.SessionExportSessionID(summary.ID) + "\n\n---\n\n")
 
 	for _, msg := range messages {
 		text := strings.TrimSpace(msg.Text())
@@ -119,9 +119,9 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 			continue
 		}
 		if msg.Role == llm.RoleUser {
-			b.WriteString("## 用户\n\n")
+			b.WriteString("## " + locales.SessionExportRoleUser() + "\n\n")
 		} else {
-			header := "## 助手"
+			header := "## " + locales.SessionExportRoleAssistant()
 			if msg.Model != "" {
 				header += "（" + msg.Model + "）"
 			}
@@ -133,18 +133,18 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 				name = img.Path
 			}
 			if name == "" {
-				name = "图片附件"
+				name = locales.ChatImageAttachmentFallback()
 			}
-			b.WriteString(fmt.Sprintf("> [附件：%s]\n\n", name))
+			b.WriteString("> " + locales.SessionExportAttachment(name) + "\n\n")
 		}
 		if text != "" {
 			b.WriteString(text)
 			b.WriteString("\n\n")
 		}
 		if msg.StopReason == llm.StopAborted {
-			b.WriteString("_（已停止）_\n\n")
+			b.WriteString("_" + locales.SessionExportStopped() + "_\n\n")
 		} else if msg.ErrorMessage != "" {
-			b.WriteString(fmt.Sprintf("_（出错：%s）_\n\n", msg.ErrorMessage))
+			b.WriteString("_" + locales.SessionExportError(msg.ErrorMessage) + "_\n\n")
 		}
 	}
 	return b.String(), nil
@@ -258,7 +258,7 @@ func writeExportSQLite(ctx context.Context, dstPath string, bundles []exportSess
 		if _, err := out.db.Transaction(ctx, stmts); err != nil {
 			out.Close()
 			cleanup()
-			return fmt.Errorf("写入导出库失败：%w", err)
+			return locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err)
 		}
 	}
 	// 导出成单文件（DELETE journal），确保目标文件独立可读。

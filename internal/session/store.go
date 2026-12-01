@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 // mygo 的 sqlite 一次只执行一条语句，所以按条列。
@@ -104,13 +106,13 @@ type Store struct {
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("打不开会话库 %s：%w", path, err)
+		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
 	}
 	for _, statement := range setup {
 		// PRAGMA journal_mode 会返回一行，Execute 不收返回行的语句，统一用 Query。
 		if _, err := db.Query(ctx, statement); err != nil {
 			db.Close()
-			return nil, fmt.Errorf("初始化会话库 %s：%w", path, err)
+			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 		}
 	}
 	return &Store{db: db, path: path}, nil
@@ -145,7 +147,7 @@ func (s *Store) CreateInProject(ctx context.Context, projectID, cwd string) (Sum
 	}
 	_, err = s.db.Execute(ctx, "INSERT INTO sessions (id, updated_at, summary) VALUES (?, ?, ?)", summary.ID, now, string(body))
 	if err != nil {
-		return Summary{}, fmt.Errorf("新建会话：%w", err)
+		return Summary{}, locales.Wrap(locales.SessionErrCreate(err.Error()), err)
 	}
 	return summary, nil
 }
@@ -168,13 +170,13 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 		ORDER BY s.updated_at DESC, s.rowid DESC
 	`)
 	if err != nil {
-		return nil, fmt.Errorf("读会话列表：%w", err)
+		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
 	}
 	summaries := make([]Summary, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		var summary Summary
 		if err := json.Unmarshal([]byte(row[0].(string)), &summary); err != nil {
-			return nil, fmt.Errorf("读会话摘要：%w", err)
+			return nil, locales.Wrap(locales.SessionErrReadSummary(err.Error()), err)
 		}
 		summary.MessageCount = asInt(row[1])
 		summaries = append(summaries, summary)
@@ -186,7 +188,7 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, error) {
 	trimmed := strings.TrimSpace(title)
 	if trimmed == "" {
-		return Summary{}, fmt.Errorf("会话标题不能为空")
+		return Summary{}, errors.New(locales.SessionErrEmptyTitle())
 	}
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
 		summary.Title = trimmed
@@ -235,7 +237,7 @@ func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (S
 // Delete 永久删除会话及其全部消息与队列记录（由外键 ON DELETE CASCADE 级联清理）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
-		return fmt.Errorf("删除会话 %s：%w", sessionID, err)
+		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
 	}
 	return nil
 }
@@ -274,14 +276,14 @@ func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int
 		WHERE s.id = ?
 	`, sessionID)
 	if err != nil {
-		return Summary{}, 0, fmt.Errorf("读会话 %s：%w", sessionID, err)
+		return Summary{}, 0, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
 	}
 	if len(rows.Values) == 0 {
-		return Summary{}, 0, fmt.Errorf("没有会话 %s", sessionID)
+		return Summary{}, 0, errors.New(locales.SessionErrNotFound(sessionID))
 	}
 	var summary Summary
 	if err := json.Unmarshal([]byte(rows.Values[0][0].(string)), &summary); err != nil {
-		return Summary{}, 0, fmt.Errorf("读会话 %s 的摘要：%w", sessionID, err)
+		return Summary{}, 0, locales.Wrap(locales.SessionErrReadSessionSummary(sessionID, err.Error()), err)
 	}
 	return summary, asInt(rows.Values[0][1]), nil
 }
@@ -298,7 +300,7 @@ func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func
 		return Summary{}, err
 	}
 	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
-		return Summary{}, fmt.Errorf("更新会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return summary, nil
 }
@@ -307,13 +309,13 @@ func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func
 func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error) {
 	rows, err := s.db.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("读会话 %s 的消息：%w", sessionID, err)
+		return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
 	}
 	records := make([]Record, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		var message llm.Message
 		if err := json.Unmarshal([]byte(row[1].(string)), &message); err != nil {
-			return nil, fmt.Errorf("读会话 %s 的消息：%w", sessionID, err)
+			return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
 		}
 		records = append(records, Record{Seq: asInt(row[0]), Message: message})
 	}
@@ -347,7 +349,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	}
 	seqRows, err := s.db.Query(ctx, "SELECT COALESCE(MAX(seq), -1) + 1 FROM records WHERE session_id = ?", sessionID)
 	if err != nil {
-		return 0, fmt.Errorf("读会话 %s 序号：%w", sessionID, err)
+		return 0, locales.Wrap(locales.SessionErrReadSeq(sessionID, err.Error()), err)
 	}
 	seq := 0
 	if len(seqRows.Values) > 0 {
@@ -359,7 +361,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser {
 		title := titleOf(message.Text())
 		if title == "" && len(message.Images()) > 0 {
-			title = "图片消息"
+			title = locales.ChatImageMessageFallback()
 		}
 		summary.Title = title
 	}
@@ -383,7 +385,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 		},
 	})
 	if err != nil {
-		return 0, fmt.Errorf("往会话 %s 里写消息：%w", sessionID, err)
+		return 0, locales.Wrap(locales.SessionErrAppendMessage(sessionID, err.Error()), err)
 	}
 	return seq, nil
 }
@@ -415,7 +417,7 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("更新会话 %s 第 %d 条消息：%w", sessionID, seq, err)
+		return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, seq, err.Error()), err)
 	}
 	return nil
 }
@@ -427,7 +429,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		return Summary{}, err
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM records WHERE session_id = ? AND seq >= ?", sessionID, fromSeq); err != nil {
-		return Summary{}, fmt.Errorf("截断会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 	}
 	_, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
@@ -440,7 +442,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		return Summary{}, err
 	}
 	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
-		return Summary{}, fmt.Errorf("更新截断后会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 	}
 	return summary, nil
 }
@@ -465,10 +467,11 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 	now := time.Now().UnixMilli()
 	title := strings.TrimSpace(srcSummary.Title)
 	if title == "" {
-		title = "新会话"
+		title = locales.TrayNewSessionFallback()
 	}
-	if !strings.HasSuffix(title, "（分叉）") {
-		title += "（分叉）"
+	suffix := locales.SessionForkSuffix()
+	if !strings.HasSuffix(title, suffix) {
+		title += suffix
 	}
 	forkSummary := Summary{
 		ID:           newID(),
@@ -501,7 +504,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		})
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
-		return Summary{}, fmt.Errorf("分叉会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrFork(sessionID, err.Error()), err)
 	}
 	return forkSummary, nil
 }
@@ -510,13 +513,13 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueueItem, error) {
 	rows, err := s.db.Query(ctx, "SELECT body FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("读会话 %s 队列：%w", sessionID, err)
+		return nil, locales.Wrap(locales.SessionErrReadQueue(sessionID, err.Error()), err)
 	}
 	items := make([]QueueItem, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		var item QueueItem
 		if err := json.Unmarshal([]byte(row[0].(string)), &item); err != nil {
-			return nil, fmt.Errorf("解析排队消息：%w", err)
+			return nil, locales.Wrap(locales.SessionErrParseQueue(err.Error()), err)
 		}
 		items = append(items, item)
 	}
@@ -540,7 +543,7 @@ func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (
 		VALUES (?, ?, (SELECT COALESCE(MAX(seq), -1) + 1 FROM queue WHERE session_id = ?), ?, ?)
 	`, item.ID, sessionID, sessionID, string(body), item.CreatedAt)
 	if err != nil {
-		return QueueItem{}, fmt.Errorf("写入排队消息：%w", err)
+		return QueueItem{}, locales.Wrap(locales.SessionErrWriteQueue(err.Error()), err)
 	}
 	return item, nil
 }
@@ -549,7 +552,7 @@ func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (
 func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool, error) {
 	rows, err := s.db.Query(ctx, "SELECT id, body FROM queue WHERE session_id = ? ORDER BY seq LIMIT 1", sessionID)
 	if err != nil {
-		return QueueItem{}, false, fmt.Errorf("读取队首消息：%w", err)
+		return QueueItem{}, false, locales.Wrap(locales.SessionErrReadQueueHead(err.Error()), err)
 	}
 	if len(rows.Values) == 0 {
 		return QueueItem{}, false, nil
@@ -557,10 +560,10 @@ func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool,
 	id := rows.Values[0][0].(string)
 	var item QueueItem
 	if err := json.Unmarshal([]byte(rows.Values[0][1].(string)), &item); err != nil {
-		return QueueItem{}, false, fmt.Errorf("解析队首消息：%w", err)
+		return QueueItem{}, false, locales.Wrap(locales.SessionErrParseQueueHead(err.Error()), err)
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM queue WHERE id = ? AND session_id = ?", id, sessionID); err != nil {
-		return QueueItem{}, false, fmt.Errorf("移除队首消息：%w", err)
+		return QueueItem{}, false, locales.Wrap(locales.SessionErrRemoveQueueHead(err.Error()), err)
 	}
 	return item, true, nil
 }
@@ -568,7 +571,7 @@ func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool,
 // RemoveQueueItem 删除指定 id 的排队消息。
 func (s *Store) RemoveQueueItem(ctx context.Context, sessionID, itemID string) error {
 	if _, err := s.db.Execute(ctx, "DELETE FROM queue WHERE id = ? AND session_id = ?", itemID, sessionID); err != nil {
-		return fmt.Errorf("删除排队消息：%w", err)
+		return locales.Wrap(locales.SessionErrDeleteQueue(err.Error()), err)
 	}
 	return nil
 }
@@ -580,7 +583,7 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 	}
 	rows, err := s.db.Query(ctx, "SELECT id, seq FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
-		return fmt.Errorf("读排队顺序：%w", err)
+		return locales.Wrap(locales.SessionErrReadQueueOrder(err.Error()), err)
 	}
 	type entry struct {
 		id  string

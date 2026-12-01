@@ -5,7 +5,6 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"plume/internal/locales"
 	"plume/internal/workspace"
 )
 
@@ -33,8 +33,12 @@ type Policy struct {
 	WorkspaceRoot string
 }
 
+type unavailableError struct{}
+
+func (unavailableError) Error() string { return locales.SandboxUnavailable() }
+
 // ErrUnavailable 表示当前平台或环境无法兑现所请求的沙箱约束（fail-closed）。
-var ErrUnavailable = errors.New("当前环境不支持或无法启动命令沙箱")
+var ErrUnavailable error = unavailableError{}
 
 // handsOff 拒绝可能替子进程在沙箱外执行写入的系统守护进程（对齐旧版 policy.ts）。
 const handsOff = `(deny mach-lookup` +
@@ -156,7 +160,7 @@ func Command(ctx context.Context, policy Policy, command, cwd string) (*exec.Cmd
 	} else {
 		bin, ok := ProbeSeatbelt()
 		if !ok {
-			return nil, fmt.Errorf("%w（%s 需要确认提权后运行）", ErrUnavailable, runtime.GOOS)
+			return nil, fmt.Errorf("%w%s", ErrUnavailable, locales.SandboxUnavailablePlatform(runtime.GOOS))
 		}
 		args := append(SeatbeltArgs(policy), shellBin)
 		args = append(args, shellArgs...)

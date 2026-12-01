@@ -7,13 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"plume/internal/locales"
 )
 
 // Anthropic 的 Messages 协议，`api` 字段记的名字和旧实现一致。
@@ -227,7 +228,7 @@ func (a *Anthropic) streamOnce(
 		if err := json.Unmarshal(data, &payload); err != nil {
 			return Failure{
 				Kind:    FailureUpstream,
-				Summary: fmt.Sprintf("读不懂模型服务发来的 %s 事件", event),
+				Summary: locales.LlmBadStreamEvent(event),
 				Detail:  err.Error(),
 			}
 		}
@@ -327,7 +328,7 @@ func (a *Anthropic) streamOnce(
 	}
 	switch stopReason {
 	case "":
-		return failed(Failure{Kind: FailureUpstream, Summary: "模型服务没发 stop_reason 就断开了"})
+		return failed(Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
 	case "tool_use":
 		return finish(StopToolUse, nil)
 	case "max_tokens":
@@ -438,7 +439,7 @@ func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContent
 					if errors.Is(err, os.ErrNotExist) {
 						continue
 					}
-					return nil, fmt.Errorf("读取附件图片失败：%w", err)
+					return nil, locales.Wrap(locales.LlmReadImageFailed(err.Error()), err)
 				}
 				data = base64.StdEncoding.EncodeToString(raw)
 			}
@@ -513,7 +514,7 @@ func readEvents(body io.Reader, handle func(event string, data []byte) error) er
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return classifyTransportError(fmt.Errorf("读模型服务的回复时断开：%w", err))
+		return classifyTransportError(locales.Wrap(locales.LlmReadStreamDisconnected(err.Error()), err))
 	}
 	return dispatch()
 }

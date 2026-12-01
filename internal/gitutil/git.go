@@ -5,6 +5,7 @@ package gitutil
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"plume/internal/locales"
 )
 
 const (
@@ -54,7 +57,7 @@ type BranchList struct {
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
-		return "", fmt.Errorf("未指定目录")
+		return "", errors.New(locales.GitErrEmptyDir())
 	}
 	runCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -354,7 +357,7 @@ func ListBranches(ctx context.Context, dir string) (BranchList, error) {
 func SwitchBranch(ctx context.Context, dir, branch string) error {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
-		return fmt.Errorf("分支名不能为空")
+		return errors.New(locales.GitErrEmptyBranch())
 	}
 	rootOut, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -424,7 +427,7 @@ func Discard(ctx context.Context, root string, change FileChange) error {
 func Commit(ctx context.Context, root, message string) error {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
-		return fmt.Errorf("提交信息不能为空")
+		return errors.New(locales.GitErrEmptyCommitMessage())
 	}
 	_, err := runGit(ctx, root, "commit", "-m", msg)
 	return err

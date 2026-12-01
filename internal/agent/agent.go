@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/session"
 	"plume/internal/workspace"
 )
@@ -401,7 +402,7 @@ func (a *Agent) executeToolBatch(
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
 	if ctx.Err() != nil {
-		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: "已停止"}
+		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
 	}
 	for _, h := range hooks {
 		if h.BeforeTool != nil {
@@ -415,7 +416,7 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 		return ToolOutput{
 			Content: fmt.Sprintf("未注册的工具：%s", call.Name),
 			IsError: true,
-			Summary: "未知工具 " + call.Name,
+			Summary: locales.AgentUnknownToolSummary(call.Name),
 		}
 	}
 	in := call.Input

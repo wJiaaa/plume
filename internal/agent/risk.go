@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"plume/internal/locales"
 	"plume/internal/workspace"
 )
 
@@ -44,7 +45,7 @@ func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 		if strings.Contains(slashCmd, normData) || strings.Contains(slashCmd, "~/"+baseData) || strings.Contains(slashCmd, "$HOME/"+baseData) {
 			return CommandRisk{
 				Risky:        true,
-				Reason:       "命令试图修改 Plume 数据目录",
+				Reason:       locales.RiskModifyDataDir(),
 				MustAskHuman: true,
 				AllowAlways:  false,
 			}
@@ -55,7 +56,7 @@ func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 	if workspace.IsSecretPath(cmd) {
 		return CommandRisk{
 			Risky:        true,
-			Reason:       "命令涉及本机密钥或凭据路径",
+			Reason:       locales.RiskTouchSecret(),
 			MustAskHuman: true,
 			AllowAlways:  false,
 		}
@@ -64,21 +65,21 @@ func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 	// 3. 明确危险命令规则。
 	switch {
 	case privEscPattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令包含提权操作（sudo/su）", AllowAlways: false}
+		return CommandRisk{Risky: true, Reason: locales.RiskPrivEsc(), AllowAlways: false}
 	case diskDestructPattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令包含磁盘或系统级危险操作", AllowAlways: false}
+		return CommandRisk{Risky: true, Reason: locales.RiskDiskDestruct(), AllowAlways: false}
 	case pipeToShellPattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令将远程下载内容直接交给脚本解释器执行", AllowAlways: false}
+		return CommandRisk{Risky: true, Reason: locales.RiskPipeToShell(), AllowAlways: false}
 	case gitForcePushPattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令会强制推送覆盖远端 Git 历史", AllowAlways: false}
+		return CommandRisk{Risky: true, Reason: locales.RiskGitForcePush(), AllowAlways: false}
 	case gitHardResetPattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令会丢弃未提交的工作区改动", AllowAlways: true}
+		return CommandRisk{Risky: true, Reason: locales.RiskGitHardReset(), AllowAlways: true}
 	case rmRecursivePattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令包含递归删除（rm -r）", AllowAlways: true}
+		return CommandRisk{Risky: true, Reason: locales.RiskRmRecursive(), AllowAlways: true}
 	case findDeletePattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令会批量删除匹配到的文件", AllowAlways: true}
+		return CommandRisk{Risky: true, Reason: locales.RiskFindDelete(), AllowAlways: true}
 	case writeRedirectPattern.MatchString(cmd) && shellStartupPattern.MatchString(cmd):
-		return CommandRisk{Risky: true, Reason: "命令可能修改 shell 启动脚本或系统目录", AllowAlways: false}
+		return CommandRisk{Risky: true, Reason: locales.RiskShellStartup(), AllowAlways: false}
 	}
 	return CommandRisk{}
 }

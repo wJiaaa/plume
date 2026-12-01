@@ -20,6 +20,7 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/sandbox"
 	"plume/internal/workspace"
 )
@@ -68,7 +69,7 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 	}
 	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 		ToolName:    toolName,
-		Title:       "允许读取文件？",
+		Title:       locales.ToolAskReadTitle(),
 		Summary:     shown,
 		Reason:      dec.Reason,
 		Detail:      dec.Path,
@@ -80,7 +81,7 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 		if ctx.Err() != nil {
 			status = "stopped"
 		}
-		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: "已拒绝读取 " + filepath.Base(shown)}
+		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRead(filepath.Base(shown))}
 	}
 	return dec.Path, nil
 }
@@ -97,7 +98,7 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 	}
 	reason := dec.Reason
 	if reason == "" {
-		reason = "当前为「请求批准」模式，修改文件前需要确认"
+		reason = locales.ToolAskWriteReasonModeAsk()
 	}
 	allowAlways := dec.AllowAlways && !dec.MustAskHuman
 	subj := ""
@@ -108,9 +109,13 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 			subj = "write:" + filepath.Dir(dec.Path)
 		}
 	}
+	title := locales.ToolAskEditTitle()
+	if toolName == "write" {
+		title = locales.ToolAskWriteTitle()
+	}
 	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 		ToolName:    toolName,
-		Title:       fmt.Sprintf("允许%s文件？", map[string]string{"write": "写入", "edit": "修改"}[toolName]),
+		Title:       title,
 		Summary:     shown,
 		Reason:      reason,
 		Detail:      dec.Path,
@@ -125,7 +130,7 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 		if ctx.Err() != nil {
 			status = "stopped"
 		}
-		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: "已拒绝修改 " + filepath.Base(shown)}
+		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
 	}
 	return dec.Path, nil
 }
@@ -159,7 +164,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Limit  int    `json:"limit"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
-		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: "read 参数错误"}
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("read")}
 	}
 	abs, denied := checkReadApproval(ctx, tc, "read", args.Path)
 	if denied != nil {
@@ -167,13 +172,13 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	raw, err := os.ReadFile(abs)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取失败 " + filepath.Base(abs)}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 	}
 	if !utf8.Valid(raw) {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("二进制文件（%d 字节），无法按文本读取。", len(raw)),
 			IsError: true,
-			Summary: "无法读取二进制文件 " + filepath.Base(abs),
+			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
 		}
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
@@ -189,7 +194,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if start > len(lines) {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("%s 共 %d 行，offset=%d 超出范围。", shown, len(lines), start),
-			Summary: fmt.Sprintf("查看 %s", shown),
+			Summary: locales.ToolSummaryReadPath(shown),
 		}
 	}
 	end := min(len(lines), start-1+limit)
@@ -202,7 +207,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: truncateOutput(b.String()),
-		Summary: fmt.Sprintf("查看 %s（%d 行）", shown, end-(start-1)),
+		Summary: locales.ToolSummaryReadPathLines(shown, end-(start-1)),
 	}
 }
 
@@ -233,7 +238,7 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		Content string `json:"content"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
-		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: "write 参数错误"}
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("write")}
 	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
 	oldBytes, _ := os.ReadFile(abs)
@@ -244,20 +249,20 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		return *denied
 	}
 	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "创建目录失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
 	}
 	tmp := approvedPath + ".plume.tmp"
 	if err := os.WriteFile(tmp, []byte(args.Content), 0o644); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "写入失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryWriteFailed()}
 	}
 	if err := os.Rename(tmp, approvedPath); err != nil {
 		_ = os.Remove(tmp)
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "保存文件失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
 	return agent.ToolOutput{
 		Content:  fmt.Sprintf("已写入 %s（%d 字节）。", shown, len(args.Content)),
-		Summary:  "写入 " + shown,
+		Summary:  locales.ToolSummaryWritePath(shown),
 		DiffPath: shown,
 		DiffOld:  oldText,
 		DiffNew:  args.Content,
@@ -295,23 +300,23 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		ReplaceAll bool   `json:"replace_all"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" || args.OldString == "" {
-		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: "edit 参数错误"}
+		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("edit")}
 	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
 	raw, err := os.ReadFile(abs)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取待改文件失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
 	}
 	oldText := string(raw)
 	count := strings.Count(oldText, args.OldString)
 	if count == 0 {
-		return agent.ToolOutput{Content: "在文件中未找到完全匹配的 old_string。", IsError: true, Summary: "未找到匹配文本"}
+		return agent.ToolOutput{Content: "在文件中未找到完全匹配的 old_string。", IsError: true, Summary: locales.ToolSummaryMatchNotFound()}
 	}
 	if count > 1 && !args.ReplaceAll {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("old_string 在文件中出现了 %d 次，请提供更多上下文使其唯一，或设置 replace_all=true。", count),
 			IsError: true,
-			Summary: "匹配不唯一",
+			Summary: locales.ToolSummaryMatchNotUnique(),
 		}
 	}
 	var newText string
@@ -327,16 +332,16 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	tmp := approvedPath + ".plume.tmp"
 	if err := os.WriteFile(tmp, []byte(newText), 0o644); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "写入失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryWriteFailed()}
 	}
 	if err := os.Rename(tmp, approvedPath); err != nil {
 		_ = os.Remove(tmp)
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "保存失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
 	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
 	return agent.ToolOutput{
 		Content:  fmt.Sprintf("已更新 %s（替换 %d 处）。", shown, map[bool]int{true: count, false: 1}[args.ReplaceAll]),
-		Summary:  "修改 " + shown,
+		Summary:  locales.ToolSummaryEditPath(shown),
 		DiffPath: shown,
 		DiffOld:  oldText,
 		DiffNew:  newText,
@@ -373,7 +378,7 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "列目录失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryListDirFailed()}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].IsDir() != entries[j].IsDir() {
@@ -397,7 +402,7 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
 	return agent.ToolOutput{
 		Content: strings.TrimRight(b.String(), "\n"),
-		Summary: fmt.Sprintf("浏览 %s（%d 项）", shown, len(entries)),
+		Summary: locales.ToolSummaryListDir(shown, len(entries)),
 	}
 }
 
@@ -432,7 +437,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Path    string `json:"path"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Pattern) == "" {
-		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: "glob 参数错误"}
+		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("glob")}
 	}
 	root, denied := checkReadApproval(ctx, tc, "glob", args.Path)
 	if denied != nil {
@@ -440,7 +445,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	re, err := globToRegexp(args.Pattern)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "glob 表达式无效"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 	}
 	var matches []string
 	const maxMatches = 200
@@ -474,7 +479,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: out,
-		Summary: fmt.Sprintf("查找 %s（%d 个文件）", args.Pattern, len(matches)),
+		Summary: locales.ToolSummaryGlobMatches(args.Pattern, len(matches)),
 	}
 }
 
@@ -535,7 +540,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Glob    string `json:"glob"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Pattern) == "" {
-		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: "grep 参数错误"}
+		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("grep")}
 	}
 	root, denied := checkReadApproval(ctx, tc, "grep", args.Path)
 	if denied != nil {
@@ -543,13 +548,13 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	re, err := regexp.Compile(args.Pattern)
 	if err != nil {
-		return agent.ToolOutput{Content: "正则表达式无效：" + err.Error(), IsError: true, Summary: "grep 正则无效"}
+		return agent.ToolOutput{Content: "正则表达式无效：" + err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidRegex()}
 	}
 	var fileRe *regexp.Regexp
 	if strings.TrimSpace(args.Glob) != "" {
 		fileRe, err = globToRegexp(args.Glob)
 		if err != nil {
-			return agent.ToolOutput{Content: "glob 过滤无效：" + err.Error(), IsError: true, Summary: "grep 过滤无效"}
+			return agent.ToolOutput{Content: "glob 过滤无效：" + err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlobFilter()}
 		}
 	}
 
@@ -582,7 +587,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 
 	info, err := os.Stat(root)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "grep 路径无效"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
 	}
 	if !info.IsDir() {
 		searchFile(root, workspace.DisplayPath(tc.Scope.CWD, root))
@@ -614,7 +619,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: truncateOutput(out),
-		Summary: fmt.Sprintf("搜索 %s（%d 处）", args.Pattern, len(hits)),
+		Summary: locales.ToolSummaryGrepMatches(args.Pattern, len(hits)),
 	}
 }
 
@@ -651,7 +656,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Reason      string `json:"reason"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Command) == "" {
-		return agent.ToolOutput{Content: "缺少 command 参数", IsError: true, Summary: "bash 参数错误"}
+		return agent.ToolOutput{Content: "缺少 command 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("bash")}
 	}
 
 	desc := strings.TrimSpace(args.Description)
@@ -667,7 +672,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	risk := agent.AssessCommand(args.Command, tc.Scope)
 	policy := sandbox.Policy{WorkspaceRoot: tc.Scope.CWD}
 	needAsk := false
-	askTitle := "允许运行命令？"
+	askTitle := locales.ToolAskBashTitle()
 	askReason := risk.Reason
 	allowAlways := risk.AllowAlways
 	subject := "bash:" + firstCommandWord(args.Command)
@@ -677,10 +682,10 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		// 提权离开沙箱：任何档位都必须人点头且不允许「以后不再问」。
 		policy.Mode = sandbox.ModeFullAccess
 		needAsk = true
-		askTitle = "申请离开沙箱运行命令？"
+		askTitle = locales.ToolAskBashEscalateTitle()
 		askReason = strings.TrimSpace(args.Reason)
 		if askReason == "" {
-			askReason = "命令申请脱离沙箱以完全权限运行"
+			askReason = locales.ToolAskBashEscalateReason()
 		}
 		allowAlways = false
 		subject = ""
@@ -700,7 +705,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			needAsk = true
 			policy.Mode = sandbox.ModeWorkspaceWrite
 			if askReason == "" {
-				askReason = "当前为「请求批准」模式，非只读命令需确认"
+				askReason = locales.ToolAskBashReasonModeAsk()
 			}
 			allowAlways = !risk.Risky || risk.AllowAlways
 		}
@@ -726,7 +731,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			if ctx.Err() != nil {
 				status = "stopped"
 			}
-			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Status: status, Summary: "已拒绝运行 " + label}
+			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRun(label)}
 		}
 	}
 
@@ -743,10 +748,10 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			return agent.ToolOutput{
 				Content: err.Error() + "。如确实需要运行，可带 escalate=true 并说明理由向用户申请提权。",
 				IsError: true,
-				Summary: "沙箱不可用 " + label,
+				Summary: locales.ToolSummarySandboxUnavailable(label),
 			}
 		}
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "启动命令失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryStartCmdFailed()}
 	}
 
 	streamW := &liveToolWriter{emit: tc.EmitOutput}
@@ -765,14 +770,14 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 				Content: output,
 				IsError: true,
 				Status:  "stopped",
-				Summary: "已停止 " + label,
+				Summary: locales.ToolSummaryStoppedCmd(label),
 			}
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
 			return agent.ToolOutput{
 				Content: fmt.Sprintf("命令超时（%s）：\n%s", timeout, output),
 				IsError: true,
-				Summary: "超时 " + label,
+				Summary: locales.ToolSummaryTimeoutCmd(label),
 			}
 		}
 		if policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
@@ -781,10 +786,10 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("命令退出失败（%v）：\n%s", runErr, output),
 			IsError: true,
-			Summary: "失败 " + label,
+			Summary: locales.ToolSummaryFailedCmd(label),
 		}
 	}
-	summary := "运行 " + label
+	summary := locales.ToolSummaryRanCmd(label)
 	if desc != "" {
 		summary = desc
 	}
