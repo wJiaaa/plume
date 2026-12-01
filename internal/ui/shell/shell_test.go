@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"context"
@@ -46,10 +46,38 @@ func (m *scriptedModel) Stream(ctx context.Context, history []llm.Message, onTex
 	}
 }
 
+type testBackend struct {
+	store   *session.Store
+	agent   *agent.Agent
+	model   *scriptedModel
+	usedIDs *[]string
+}
+
+func (b *testBackend) ListSessions(ctx context.Context) ([]session.Summary, error) {
+	return b.store.List(ctx)
+}
+
+func (b *testBackend) CreateSession(ctx context.Context) (session.Summary, error) {
+	return b.store.Create(ctx)
+}
+
+func (b *testBackend) LoadMessages(ctx context.Context, sessionID string) ([]llm.Message, error) {
+	return b.store.Messages(ctx, sessionID)
+}
+
+func (b *testBackend) PrepareTurn(modelID string) TurnFunc {
+	*b.usedIDs = append(*b.usedIDs, modelID)
+	turnAgent := b.agent
+	turnModel := b.model
+	return func(ctx context.Context, sessionID, text string, onDelta func(string)) (llm.Message, error) {
+		return turnAgent.Send(ctx, turnModel, sessionID, text, onDelta)
+	}
+}
+
 // harness 把后台送回主线程的更新排成队，由测试在自己的 goroutine 上执行，模拟 Window.Update。
 type harness struct {
 	t       *testing.T
-	app     *app
+	app     *App
 	tester  *ui.Tester
 	store   *session.Store
 	model   *scriptedModel
@@ -57,11 +85,9 @@ type harness struct {
 	updates chan func()
 }
 
-var testGateway = magpie.Gateway{
+var testGateway = GatewayStatus{
 	Connected:    true,
-	BaseURL:      "http://127.0.0.1:1",
-	APIKey:       "k",
-	Models:       []magpie.Model{{ID: "company/a", Name: "模型 A", Context: 400_000}, {ID: "company/b", Name: "模型 B"}},
+	Models:       []GatewayModel{{ID: "company/a", Name: "模型 A", Context: 400_000}, {ID: "company/b", Name: "模型 B"}},
 	DefaultModel: "company/b",
 }
 
@@ -74,12 +100,21 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { store.Close() })
 	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
-	h.app = newApp(dataDir, store, defaultPreferences(), func(fn func()) { h.updates <- fn })
-	h.app.newModel = func(gateway magpie.Gateway, modelID string) agent.Model {
-		h.usedIDs = append(h.usedIDs, modelID)
-		return h.model
+	backend := &testBackend{
+		store:   store,
+		agent:   agent.New(store),
+		model:   h.model,
+		usedIDs: &h.usedIDs,
 	}
-	h.tester = ui.NewTester(h.app.view, 1240, 760)
+	h.app = New(Options{
+		DataDir:      dataDir,
+		AgentDir:     magpie.AgentDir(dataDir),
+		InitialPrefs: DefaultPreferences(),
+		Backend:      backend,
+		Update:       func(fn func()) { h.updates <- fn },
+	})
+	t.Cleanup(func() { h.app.Close() })
+	h.tester = ui.NewTester(h.app.View, 1240, 760)
 	return h
 }
 
@@ -134,7 +169,7 @@ func TestWithoutMagpie(t *testing.T) {
 
 func TestSendFromWelcome(t *testing.T) {
 	h := newHarness(t)
-	h.app.setGateway(testGateway)
+	h.app.SetGateway(testGateway)
 	h.tester.Frame()
 	if !h.tester.HasText("模型 B") || h.app.prefs.Model != "magpie/company/b" {
 		t.Errorf("应选上 Magpie 给的默认模型，偏好 %+v，画面上是 %q", h.app.prefs, h.tester.Texts())
@@ -186,7 +221,7 @@ func TestSendFromWelcome(t *testing.T) {
 
 func TestStop(t *testing.T) {
 	h := newHarness(t)
-	h.app.setGateway(testGateway)
+	h.app.SetGateway(testGateway)
 	h.tester.Frame()
 	h.sendByEnter("写长一点")
 	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
@@ -208,7 +243,7 @@ func TestStop(t *testing.T) {
 
 func TestRunningIndicatorLifecycle(t *testing.T) {
 	h := newHarness(t)
-	h.app.setGateway(testGateway)
+	h.app.SetGateway(testGateway)
 	h.tester.Frame()
 
 	h.sendByEnter("讲一下运行行")
@@ -278,11 +313,11 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 
 func TestGatewayModelChoice(t *testing.T) {
 	h := newHarness(t)
-	h.app.setGateway(testGateway)
+	h.app.SetGateway(testGateway)
 	h.app.chooseModel(modelpicker.IndexByID(h.app.models, "magpie/company/a"))
 
 	// Magpie 没换默认模型时，重读网关不会把人选的盖回去。
-	h.app.setGateway(testGateway)
+	h.app.SetGateway(testGateway)
 	if model, _ := h.app.activeModel(); model.ModelID != "company/a" {
 		t.Errorf("人选的模型被盖掉了：%q", model.ModelID)
 	}
@@ -290,11 +325,11 @@ func TestGatewayModelChoice(t *testing.T) {
 	changed := testGateway
 	changed.DefaultModel = "company/a"
 	changed.Models = changed.Models[:1]
-	h.app.setGateway(changed)
+	h.app.SetGateway(changed)
 	if model, _ := h.app.activeModel(); model.ModelID != "company/a" || model.Window != "400K" {
 		t.Errorf("模型 %+v", model)
 	}
-	h.app.setGateway(magpie.Gateway{})
+	h.app.SetGateway(GatewayStatus{})
 	if _, ok := h.app.activeModel(); ok {
 		t.Error("Magpie 断开后不应还有模型")
 	}
@@ -322,7 +357,7 @@ func TestSidebarResize(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			saved, err := loadPreferences(h.app.dataDir)
+			saved, err := LoadPreferences(h.app.dataDir)
 			if err == nil && saved.SidebarWidth == want {
 				return
 			}
@@ -483,7 +518,7 @@ func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
 func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(true)
-	h.app.setGateway(testGateway)
+	h.app.SetGateway(testGateway)
 
 	// 准备一段足够长、可滚多屏的对话，使列表初始停在底部。
 	view := &chat.SessionState{ID: "long-chat"}
@@ -671,9 +706,28 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 }
 
+func findRepoManifest(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		candidate := filepath.Join(dir, "mygo.json")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("未找到仓库根目录 mygo.json")
+		}
+		dir = parent
+	}
+}
+
 func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 	// 核对 mygo.json 中应用名与代码常量保持一致（大写 Plume）。
-	rawManifest, err := os.ReadFile("mygo.json")
+	rawManifest, err := os.ReadFile(findRepoManifest(t))
 	if err != nil {
 		t.Fatalf("读取 mygo.json 失败：%v", err)
 	}
@@ -685,13 +739,13 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		t.Fatalf("解析 mygo.json 失败：%v", err)
 	}
 	if design.AppName != "Plume" {
-		t.Fatalf("design.AppName 应为 Plume，实际 %q", design.AppName)
+		t.Fatalf("AppName 应为 Plume，实际 %q", design.AppName)
 	}
 	if manifest.Name != design.AppName {
 		t.Fatalf("mygo.json 应用名应为 %q，实际 %q", design.AppName, manifest.Name)
 	}
 	if manifest.Version != design.AppVersion {
-		t.Fatalf("mygo.json 版本 %q 与 design.AppVersion %q 不一致", manifest.Version, design.AppVersion)
+		t.Fatalf("mygo.json 版本 %q 与 AppVersion %q 不一致", manifest.Version, design.AppVersion)
 	}
 
 	assertLogoRendered := func(t *testing.T, tester *ui.Tester, rect ui.Rect, dark bool, scene string) {
@@ -737,7 +791,7 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		h := newHarness(t)
 		h.tester.SetDark(dark)
-		h.app.setGateway(testGateway)
+		h.app.SetGateway(testGateway)
 		h.settle()
 
 		// 1. 欢迎页：Plume 品牌名、问候语、56×56 透明羽灵标志水平居中。
