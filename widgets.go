@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 // widgets.go 集中管理 Plume 的通用基础控件：
@@ -362,7 +364,7 @@ func copyIconButton(c *ui.Context, p palette, spec copyButtonSpec) (ui.Element, 
 	}
 	label := spec.label
 	if label == "" {
-		label = "复制"
+		label = locales.In(c.Locale()).CommonCopy()
 	}
 	tip := spec.tooltip
 	if tip == "" {
@@ -454,7 +456,7 @@ func searchInputBox(c *ui.Context, p palette, spec searchInputSpec) ui.Element {
 	}
 	clearLabel := spec.clearLabel
 	if clearLabel == "" {
-		clearLabel = "清空搜索"
+		clearLabel = locales.In(c.Locale()).CommonClearSearch()
 	}
 
 	field := ui.Row(c.Key(spec.boxKey)).Grow(1).MinWidth(0).Height(h).Padding(0, padX).Gap(6).

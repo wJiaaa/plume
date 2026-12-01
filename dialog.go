@@ -3,6 +3,8 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 // dialog.go 集中管理 Plume 的模态弹窗与确认框原语：
@@ -125,7 +127,7 @@ func (a *app) buildConfirmDialog(c *ui.Context, p palette, spec confirmDialogSpe
 	}
 	cancelLabel := spec.cancelLabel
 	if cancelLabel == "" {
-		cancelLabel = "取消"
+		cancelLabel = locales.In(c.Locale()).CommonCancel()
 	}
 	gap := float32(8)
 	if spec.icon != nil || spec.body != nil {

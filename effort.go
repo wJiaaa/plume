@@ -3,10 +3,12 @@ package main
 import (
 	"math"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 // effort.go 对齐旧 Plume EffortTrigger.tsx / EffortMenu.tsx / models.css：
@@ -21,16 +23,32 @@ const (
 
 type thinkingOption struct {
 	value  llm.ThinkingEffort
-	label  string
-	detail string
+	label  func(locales.Messages) string
+	detail func(locales.Messages) string
 }
 
 // thinkingOptions 对齐旧 Plume DEFAULT_THINKING_OPTIONS 与 zh-CN.ts 文案。
 var thinkingOptions = []thinkingOption{
-	{value: llm.ThinkingOff, label: "关", detail: "不推理，直接作答。最快。"},
-	{value: llm.ThinkingLow, label: "低", detail: "简单任务够用。"},
-	{value: llm.ThinkingMedium, label: "中", detail: "日常编码的默认档。"},
-	{value: llm.ThinkingHigh, label: "高", detail: "复杂重构、疑难排查。"},
+	{
+		value:  llm.ThinkingOff,
+		label:  func(m locales.Messages) string { return m.SettingsThinkingOff() },
+		detail: func(m locales.Messages) string { return m.EffortOffDetail() },
+	},
+	{
+		value:  llm.ThinkingLow,
+		label:  func(m locales.Messages) string { return m.SettingsThinkingLow() },
+		detail: func(m locales.Messages) string { return m.EffortLowDetail() },
+	},
+	{
+		value:  llm.ThinkingMedium,
+		label:  func(m locales.Messages) string { return m.SettingsThinkingMedium() },
+		detail: func(m locales.Messages) string { return m.EffortMediumDetail() },
+	},
+	{
+		value:  llm.ThinkingHigh,
+		label:  func(m locales.Messages) string { return m.SettingsThinkingHigh() },
+		detail: func(m locales.Messages) string { return m.EffortHighDetail() },
+	},
 }
 
 func thinkingEffortIndex(e llm.ThinkingEffort) int {
@@ -48,7 +66,7 @@ func thinkingEffortOption(e llm.ThinkingEffort) thinkingOption {
 }
 
 func thinkingEffortLabel(e llm.ThinkingEffort) string {
-	return thinkingEffortOption(e).label
+	return thinkingEffortOption(e).label(locales.In(i18n.Locale()))
 }
 
 // effortThrustPulse 对齐旧 Plume models.css @keyframes plume-thrust：
@@ -75,8 +93,10 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 
 // buildThinkingTrigger 画输入框右侧与模型选择器成对的推理强度按钮。
 func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	opt := thinkingEffortOption(a.prefs.thinkingEffort())
-	tip := "推理强度：" + opt.label
+	optLabel := opt.label(m)
+	tip := m.EffortTriggerTooltip(optLabel)
 	btn := ui.ButtonBase(c.Key("thinking-btn")).Height(28).Padding(0, 6).Radius(p.rBtn).Gap(4).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).
 		Bind(&a.thinkingBtnHandle)
@@ -90,7 +110,7 @@ func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 	btn.Children(func() {
 		ui.Icon(c, iconBrain).Size(16, 16).TextColor(p.ink).Shrink(0)
 		ui.Box(c.Key("effort-trigger-label-" + string(opt.value))).Transition(roll).Children(func() {
-			ui.Text(c, opt.label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
+			ui.Text(c, optLabel).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
 		})
 		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
 	})
@@ -110,6 +130,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 	if !a.thinkingMenuOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 	curIdx := thinkingEffortIndex(a.prefs.thinkingEffort())
 	curOpt := thinkingOptions[curIdx]
 	maxIdx := len(thinkingOptions) - 1
@@ -124,14 +145,14 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 	const contentW float32 = popoverWidthDefault - 2 - 24 // 224 卡片宽 - 2px 边框 - 左右各 12px 内衬
 
 	// 预先量出所有档位说明的最大高度，换档时下面高度不变、滑杆不上下跳动。
-	_, singleLineH := c.MeasureText(0, ui.Span{Text: "测", Size: 13})
+	_, singleLineH := c.MeasureText(0, ui.Span{Text: "Ag", Size: 13})
 	if singleLineH <= 0 {
 		singleLineH = 13
 	}
 	const detailLineH float32 = 13 * 1.5
 	detailMinH := detailLineH
 	for _, opt := range thinkingOptions {
-		_, h := c.MeasureText(contentW, ui.Span{Text: opt.detail, Size: 13})
+		_, h := c.MeasureText(contentW, ui.Span{Text: opt.detail(m), Size: 13})
 		lines := max(1, int(math.Ceil(float64(h)/float64(singleLineH)-0.1)))
 		if need := float32(lines) * detailLineH; need > detailMinH {
 			detailMinH = need
@@ -147,7 +168,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 		width:        popoverWidthDefault,
 		surface:      popoverSurfacePanel,
 		role:         ui.RoleGroup,
-		label:        "推理强度",
+		label:        m.EffortTitle(),
 		onClose: func() {
 			a.thinkingMenuOpen = false
 			a.thinkingHelpOpen = false
@@ -156,20 +177,20 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 			ui.Column(c).FillWidth().Padding(10, 12).Children(func() {
 				// 标题行：推理强度 + 当前档位（普通蓝 / 最高档紫）+ 右侧「?」帮助按钮。
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, "推理强度").FontSize(14).TextColor(p.inkMuted).SingleLine()
+					ui.Text(c, m.EffortTitle()).FontSize(14).TextColor(p.inkMuted).SingleLine()
 					valColor := p.accent
 					if atMax {
 						valColor = p.violet
 					}
 					ui.Box(c.Key("effort-menu-val-" + string(curOpt.value))).Transition(roll).Children(func() {
-						ui.Text(c, curOpt.label).FontSize(14).FontWeight(500).TextColor(valColor).SingleLine()
+						ui.Text(c, curOpt.label(m)).FontSize(14).FontWeight(500).TextColor(valColor).SingleLine()
 					})
 					ui.Spacer(c)
 
 					iconButton(c, p, iconButtonSpec{
 						key:      "effort-help-btn",
 						icon:     iconCircleHelp,
-						label:    "各档位说明",
+						label:    m.EffortHelpButton(),
 						size:     22,
 						iconSize: 13,
 						radius:   p.rBtn,
@@ -182,17 +203,17 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 
 				// 方向标注：更快 ↔ 更聪明。
 				ui.Row(c).FillWidth().Margin(8, 0, 6, 0).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "更快").FontSize(13).TextColor(p.inkFaint).SingleLine()
-					ui.Text(c, "更聪明").FontSize(13).TextColor(p.inkFaint).SingleLine()
+					ui.Text(c, m.EffortFaster()).FontSize(13).TextColor(p.inkFaint).SingleLine()
+					ui.Text(c, m.EffortSmarter()).FontSize(13).TextColor(p.inkFaint).SingleLine()
 				})
 
 				// 点阵分档滑杆（19 列 × 3 行，支持点击、拖拽与方向键切档）。
-				a.buildEffortDotSlider(c, curIdx, maxIdx, atMax, p)
+				a.buildEffortDotSlider(c, m, curIdx, maxIdx, atMax, p)
 
 				// 当前档位说明，固定为最大说明高度避免换档抖动。
 				ui.Box(c).FillWidth().Margin(8, 0, 0, 0).MinHeight(detailMinH).Children(func() {
 					ui.Box(c.Key("effort-detail-" + string(curOpt.value))).FillWidth().Transition(roll).Children(func() {
-						ui.Text(c, curOpt.detail).FontSize(13).LineHeight(1.5).TextColor(p.inkFaint)
+						ui.Text(c, curOpt.detail(m)).FontSize(13).LineHeight(1.5).TextColor(p.inkFaint)
 					})
 				})
 
@@ -206,11 +227,11 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 								entryCol = p.ink
 							}
 							ui.Row(c.Key("effort-help-" + string(entry.value))).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-								ui.Text(c, entry.label).Width(28).Shrink(0).FontSize(12).LineHeight(1.5).TextColor(entryCol)
-								ui.Text(c, entry.detail).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.inkFaint)
+								ui.Text(c, entry.label(m)).MinWidth(28).Shrink(0).FontSize(12).LineHeight(1.5).TextColor(entryCol)
+								ui.Text(c, entry.detail(m)).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.inkFaint)
 							})
 						}
-						ui.Text(c, "供应商对推理档位的支持不一；「关闭」始终显式要求不要推理。").
+						ui.Text(c, m.EffortProviderNote()).
 							Padding(4, 0, 0, 0).FontSize(12).LineHeight(1.5).TextColor(p.inkFaint)
 					})
 				})
@@ -219,10 +240,10 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildEffortDotSlider(c *ui.Context, curIdx, maxIdx int, atMax bool, p palette) {
+func (a *app) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, maxIdx int, atMax bool, p palette) {
 	slider := ui.SliderBase(c.Key("effort-slider"), &a.thinkingSliderVal, 0, float64(maxIdx)).
 		Step(1).FillWidth().Height(24).Padding(0, 8).
-		Cursor(ui.CursorPointer).Label("调整推理强度")
+		Cursor(ui.CursorPointer).Label(m.EffortSliderLabel())
 
 	reduced := a.reduceMotion(c)
 	targetRatio := float32(0)

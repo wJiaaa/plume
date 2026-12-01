@@ -5,6 +5,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 // popover.go 提供全应用共用的锚点浮层组件（对齐旧 Plume packages/client/ui/src/overlay/Popover.tsx）：
@@ -396,7 +398,7 @@ func buildPopoverSearchBar(c *ui.Context, key string, query *string, handle *ui.
 		query:       query,
 		handle:      handle,
 		placeholder: placeholder,
-		clearLabel:  "清空搜索",
+		clearLabel:  locales.In(c.Locale()).CommonClearSearch(),
 		fontSize:    13.5,
 		autoFocus:   true,
 		onEscape:    onEscape,
@@ -410,7 +412,7 @@ func buildPopoverSearchBarEx(c *ui.Context, p palette, spec popoverSearchBarSpec
 	}
 	clearLabel := spec.clearLabel
 	if clearLabel == "" {
-		clearLabel = "清空搜索"
+		clearLabel = locales.In(c.Locale()).CommonClearSearch()
 	}
 	ui.Row(c.Key(spec.barKey)).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).
 		AlignItems(ui.Center).Children(func() {
