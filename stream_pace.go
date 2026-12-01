@@ -21,8 +21,10 @@ type streamPace struct {
 	// births[i] 是第 i 个字的放出时刻，offsets[i] 是它在原文里的字节起点。
 	births  []float64
 	offsets []int
-	// seenBytes 是已经排进时间线的原文字节数，seenAt 是最近一次来字的时刻。
+	// seenBytes 是已经排进时间线的原文字节数，maxShown 记录已放出过的最大字节前缀（绝不回退，对齐 useSmoothText.ts），
+	// seenAt 是最近一次来字的时刻。
 	seenBytes int
+	maxShown  int
 	seenAt    float64
 	// startedAt 是这条流开始的时刻，recent 是按 paceRateTau 衰减的最近字数（除以时间窗就是平均速度）。
 	startedAt float64
@@ -74,6 +76,7 @@ func (sp *streamPace) present(text string, now time.Time) {
 	}
 	at := sp.ms(now) - float64(paceFade/time.Millisecond) - 1
 	sp.appendRunes(text, func() float64 { return at })
+	sp.maxShown = sp.seenBytes
 	sp.seenAt = math.Inf(-1)
 }
 
@@ -166,25 +169,32 @@ func (sp *streamPace) nextBirth(n int) time.Time {
 }
 
 // shownBytes 返回 now 时 text 该画出的字节前缀长度。holdWord 时不切在一个拉丁词的中间：
-// 正在打的半个词不放出来（对齐旧 Plume wordCut），HOLD_CHARS 以内找不到词的边界就照常放。
+// 正在打的半个词不放出来（对齐旧 Plume wordCut），HOLD_CHARS 以内找不到词的边界就照常放；
+// 放出来的字节位置只增不减（对齐 useSmoothText.ts Math.max(here.cut, ...)），避免停顿后 holdsWord 翻回 true 导致前缀倒退闪实。
 func (sp *streamPace) shownBytes(text string, now time.Time, holdWord bool) int {
 	n := sp.cut(now)
 	end := sp.seenBytes
 	if n < len(sp.offsets) {
 		end = sp.offsets[n]
 	}
-	if !holdWord || n == 0 {
-		return end
-	}
-	// 正好切在已到原文末尾也一样：末尾那个词多半还没打完，后面的字还在来。
-	if !paceWordRuneAt(text, sp.offsets[n-1]) || (end < len(text) && !paceWordRuneAt(text, end)) {
-		return end
-	}
-	for k := n - 1; k > 0 && k > n-paceHoldChars; k-- {
-		if !paceWordRuneAt(text, sp.offsets[k-1]) || !paceWordRuneAt(text, sp.offsets[k]) {
-			return sp.offsets[k]
+	if holdWord && n > 0 {
+		// 正好切在已到原文末尾也一样：末尾那个词多半还没打完，后面的字还在来。
+		if paceWordRuneAt(text, sp.offsets[n-1]) && (end >= len(text) || paceWordRuneAt(text, end)) {
+			for k := n - 1; k > 0 && k > n-paceHoldChars; k-- {
+				if !paceWordRuneAt(text, sp.offsets[k-1]) || !paceWordRuneAt(text, sp.offsets[k]) {
+					end = sp.offsets[k]
+					break
+				}
+			}
 		}
 	}
+	if sp.maxShown > len(text) {
+		sp.maxShown = len(text)
+	}
+	if end < sp.maxShown {
+		end = sp.maxShown
+	}
+	sp.maxShown = end
 	return end
 }
 

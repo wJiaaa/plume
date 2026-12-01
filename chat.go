@@ -4,15 +4,18 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
 // freshWindow 内发生的变化才播入场：消息流是 List，行滚出再滚回来会重新构建，不能每次都重播。
@@ -36,6 +39,63 @@ const (
 	selectionQuoteGap float32 = 6
 )
 
+// transcriptFollowFlow 跟踪转录内容长高速率，对齐 Electron useFollowBottom.ts 的自适应刚度公式
+// （FLOW_TAU=800ms、CHASE_LAG=36px、TAU_MIN=12ms、TAU_MAX=60ms、BOOST=1400）：
+// 慢速逐行输出时给更柔和的长周期（~430ms）把每行台阶连成平缓上移；高速突发输出时自动收紧周期（最低 120ms）不落后。
+type transcriptFollowFlow struct {
+	lastMaxY float32
+	amount   float64
+	at       time.Time
+	since    time.Time
+	anim     ui.Animation
+}
+
+const (
+	followFlowTauMs = 800.0
+	followChaseLag  = 36.0
+	followChaseMax  = 200.0
+	followTauMinMs  = 12.0
+	followTauMaxMs  = 60.0
+	followBoost     = 1400.0
+	followDurMin    = 120 * time.Millisecond
+	followDurMax    = 440 * time.Millisecond
+)
+
+func (v *sessionView) updateFollowAnimation(now time.Time) *ui.Animation {
+	f := &v.followFlow
+	maxY := v.scrollState.MaxY
+	grew := float64(maxY - f.lastMaxY)
+	if f.at.IsZero() {
+		f.at = now
+		f.since = now
+	}
+	dtMs := max(0.0, float64(now.Sub(f.at))/float64(time.Millisecond))
+	kept := f.amount * math.Exp(-dtMs/followFlowTauMs)
+	added := 0.0
+	if f.lastMaxY > 0 && grew >= 1 && grew <= followChaseMax {
+		added = grew
+	}
+	if added > 0 && kept < 1 {
+		f.since = now
+	}
+	f.amount = kept + added
+	f.at = now
+	f.lastMaxY = maxY
+
+	elapsedMs := max(150.0, float64(now.Sub(f.since))/float64(time.Millisecond))
+	windowMs := followFlowTauMs * (1 - math.Exp(-elapsedMs/followFlowTauMs))
+	rate := f.amount / windowMs // px/ms
+	lag := max(0.0, float64(v.scrollState.MaxY-v.scrollState.Y))
+
+	omega := min(1.0/followTauMinMs, max(1.0/followTauMaxMs, (3.0*rate)/followChaseLag, (lag-followChaseLag)/followBoost))
+	// Electron 为双级弹簧（omega + 2*omega），等效单级临界阻尼周期约为 2π * 1.15 / omega。
+	durMs := (2 * math.Pi * 1.15) / omega
+	dur := time.Duration(math.Round(durMs)) * time.Millisecond
+	dur = min(followDurMax, max(followDurMin, dur))
+	f.anim = ui.Animation{Spring: ui.SpringOptions{Duration: dur}}
+	return &f.anim
+}
+
 // 对话区：消息流（含时间分隔线、回合归并、顶部/底部渐隐、左侧放大镜问题导航、划词引用、
 // 用户气泡 Markdown+折叠+原地编辑、无框思考流水行、工具组、连接重试/继续行、底部统一运行行）
 // 和输入框（含无套娃排队条、多引文签、56px 图片/32px 文件附件条、拖放蒙版、上下文圆环、思考档位）。
@@ -43,6 +103,7 @@ const (
 
 // buildChatPane 画右边的对话卡片：没有消息时是欢迎页，有了是消息流加底部输入框，整区支持文件拖放蒙版。
 func (a *app) buildChatPane(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	view := a.currentView()
 	pane := ui.Column(c.Key("chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.shell).Bind(&a.chatPaneHandle)
 	if files := pane.DroppedFiles(); len(files) > 0 {
@@ -55,7 +116,7 @@ func (a *app) buildChatPane(c *ui.Context, p palette) {
 			ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.danger.Alpha(0.10)).
 				Transition(motion.Collapse()).Children(func() {
 				ui.Text(c, a.errorText).FontSize(12.5).TextColor(p.danger).Selectable().Grow(1).MinWidth(0)
-				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label("关闭提示")
+				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
 				dismiss.Children(func() {
 					ui.Icon(c, iconClose).Size(12, 12).TextColor(p.danger)
 				})
@@ -82,7 +143,7 @@ func (a *app) buildChatPane(c *ui.Context, p palette) {
 				Background(overlayBg).IgnoreInput(true).Transition(motion.BackdropFade()).Children(func() {
 				ui.Box(c).Padding(7, 16).Radius(p.rBtn).Background(pillBg).
 					Border(1, p.accent.Alpha(0.60)).Shadow(0, 8, 32, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
-					ui.Text(c, "松开即可添加").FontSize(14).FontWeight(500).TextColor(ui.RGB(255, 255, 255))
+					ui.Text(c, m.ChatDropToAttach()).FontSize(14).FontWeight(500).TextColor(ui.RGB(255, 255, 255))
 				})
 			})
 		}
@@ -129,8 +190,9 @@ type transcriptItem struct {
 	isTurnTail    bool
 	turnStats     *turnFooterStats
 	thinkingLive  bool
-	turnMessages  []*chatMessage // 供 itemTail 计算运行行与暂停/失败续写状态
-	lastReplyMsg  *chatMessage   // 供 itemTail 追踪流式进度与失败/停止状态
+	hasTail       bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
+	turnMessages  []*chatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
+	lastReplyMsg  *chatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
 	sessionActive bool
 }
 
@@ -233,7 +295,7 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 				if isUnclassifiedPendingTool(tc) {
 					continue
 				}
-				cat := toolKindCategory(tc.name, tc.effectiveInput())
+				cat := tc.category()
 				if len(pendingMembers) > 0 && pendingCat != cat && !(toolCategoryMerges(pendingCat) && toolCategoryMerges(cat)) {
 					flushTools()
 				}
@@ -369,14 +431,33 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 	}
 	needTail := running || (lastReply != nil && (!lastReply.done || lastReply.stopped || lastReply.failed != ""))
 	if needTail {
-		items = append(items, transcriptItem{
-			kind:          itemTail,
-			key:           "transcript-tail",
-			topGap:        8,
-			turnMessages:  lastTurn,
-			lastReplyMsg:  lastReply,
-			sessionActive: running,
-		})
+		// 当末尾行是本轮活跃内容块（回复/工具组/思考/重试）时，将运行行/续写槽嵌在该行底部，
+		// 保持 PaddingTop(6) + Height(24) = 30dp（与操作栏 Gap(4)+Height(26)=30dp 等高）。
+		// 这样流式折行、工具加行直接增大 items[n-1] 高度，ui.List.glideToEnd 的 FollowAnimation 才能全程平滑滑行，
+		// 避免独立 itemTail 占据 items[n-1] 导致上方长高被忽略而每行单帧硬顶。
+		embeddable := false
+		if len(items) > 0 {
+			switch items[len(items)-1].kind {
+			case itemReply, itemToolGroup, itemThinking, itemRetry:
+				embeddable = true
+			}
+		}
+		if embeddable {
+			last := &items[len(items)-1]
+			last.hasTail = true
+			last.turnMessages = lastTurn
+			last.lastReplyMsg = lastReply
+			last.sessionActive = running
+		} else {
+			items = append(items, transcriptItem{
+				kind:          itemTail,
+				key:           "transcript-tail",
+				topGap:        6,
+				turnMessages:  lastTurn,
+				lastReplyMsg:  lastReply,
+				sessionActive: running,
+			})
+		}
 	}
 	return items
 }
@@ -488,28 +569,82 @@ func chatColumnInsets(width, maxW float32) (left, right float32) {
 	return 48, min(max(width-maxW-48, 24), 48)
 }
 
+func transcriptItemsSignature(messages []*chatMessage, running, showThinking bool) uint64 {
+	h := uint64(14695981039346656037)
+	h = fnvMixBool(h, running)
+	h = fnvMixBool(h, showThinking)
+	h = fnvMixUint64(h, uint64(len(messages)))
+	for _, m := range messages {
+		h = fnvMixUint64(h, uint64(m.id))
+		h = fnvMixBool(h, m.mine)
+		h = fnvMixBool(h, m.done)
+		h = fnvMixBool(h, m.stopped)
+		h = fnvMixBool(h, m.failed != "")
+		h = fnvMixUint64(h, uint64(len(m.text)))
+		h = fnvMixBool(h, strings.TrimSpace(m.text) != "")
+		h = fnvMixBool(h, m.thinking != "")
+		h = fnvMixBool(h, hasVisibleRetryRows(m))
+		h = fnvMixUint64(h, uint64(m.createdAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.startedAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.firstWordAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.finishedAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.outputTokens))
+		h = fnvMixUint64(h, uint64(len(m.toolCalls)))
+		for _, tc := range m.toolCalls {
+			h = fnvMixString(h, tc.id)
+			h = fnvMixString(h, tc.name)
+			h = fnvMixBool(h, tc.pending)
+			h = fnvMixBool(h, tc.done)
+			h = fnvMixBool(h, isUnclassifiedPendingTool(tc))
+			h = fnvMixString(h, tc.category())
+		}
+	}
+	return h
+}
+
+func (v *sessionView) transcriptItemsCached(running, showThinking bool) []transcriptItem {
+	sig := transcriptItemsSignature(v.messages, running, showThinking)
+	if v.transcriptCacheValid && v.transcriptCacheSig == sig && v.transcriptCacheCount == len(v.messages) {
+		return v.transcriptCacheItems[:len(v.transcriptCacheItems):len(v.transcriptCacheItems)]
+	}
+	items := buildTranscriptItems(v.messages, running, showThinking)
+	v.transcriptCacheItems = items
+	v.transcriptCacheSig = sig
+	v.transcriptCacheCount = len(v.messages)
+	v.transcriptCacheValid = true
+	return items[:len(items):len(items)]
+}
+
 // buildTranscript 画消息流：时间分隔线、回合归并、顶部/底部轻渐隐、左侧放大镜问题导航、划词引用和正圆「回到底部」。
 func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
+	msgs := locales.In(c.Locale())
 	a.md.Theme = a.replyMarkdownTheme(p)
 	a.md.WrapCode = true
 	a.md.ShareSelection = true
-	// 出字的节奏归 streamPace（buildReplySegment 只交给它放出来的前缀）：Reveal 只管放出来的字淡入，
-	// 自己不再按积压量追——它那样追，上游一阵一阵来时屏幕也一阵一阵出。
+	// 出字的节奏归 streamPace（buildReplySegment 只交给它放出来的前缀）：
+	// Direct 直接放出当前前缀、不叠第二层 CatchUp/carry 抖动；
+	// CompleteTail 对齐 Electron stream-tail.ts 补齐/暂缓末尾未闭合标记并在露出时从 0% 起淡入；
+	// Phrase=32ms 配合 Fade=400ms 让 60/120Hz 屏上新字首帧透明度压在 ≤8%（消除 100ms 大组末字 25–30% 实色蹦出）；
+	// Rush=120ms 在流式结束时干净收尾。
 	a.md.Reveal = &markdown.Reveal{
-		Unit:    markdown.ByCharacter,
-		CatchUp: time.Millisecond,
-		Fade:    paceFade,
+		Unit:         markdown.ByCharacter,
+		Fade:         paceFade,
+		Phrase:       32 * time.Millisecond,
+		Rush:         120 * time.Millisecond,
+		Direct:       true,
+		CompleteTail: true,
 	}
 	now := c.Now()
 	a.syncReturnToBottom(view, now)
 	running := view.cancel != nil
-	items := buildTranscriptItems(view.messages, running, a.prefs.ShowThinking)
+	items := view.transcriptItemsCached(running, a.prefs.ShowThinking)
 
 	maxW := a.chatMaxWidth()
+	sessionKey := view.uiKey()
 	wrap := ui.Box(c.Key("transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
 	// 记录上一帧 itemSlack 是否实际参与构建与测量：若在视口和 overscan 之外，它未按 view.slack 计入 MaxY，
 	// 此时视口下方已有足够正文，锁定结束后可直接清零，避免用虚拟列表估算行高算出假余量。
-	slackMeasured := ui.Local(wrap, "slack-measured-"+view.id, func() float32 { return 0 })
+	slackMeasured := ui.Local(wrap, "slack-measured-"+sessionKey, func() float32 { return 0 })
 
 	// 读者刚点开、收起了一段时按住位置；末尾还垫着空白时也不跟，新内容先填进空白，填满了才往下推。
 	holding := now.Before(view.holdUntil)
@@ -542,7 +677,7 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 		return i
 	}
 	view.listState.FollowEnd = !holding && view.slack == 0
-	view.listState.FollowAnimation = &ui.Smooth
+	view.listState.FollowAnimation = view.updateFollowAnimation(now)
 
 	// 从欢迎页刚切回会话的首帧，新挂载的 transcript-wrap 尚未提交几何尺寸，回退到常驻的 chat-pane 宽度，
 	// 避免首帧按 0 宽度退化到窄窗留白 (28,28) 与 240px 气泡宽度并在下一帧水平/滚动闪跳。
@@ -563,69 +698,79 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 
 	*slackMeasured = 0
 	wrap.Children(func() {
-		listEl := ui.List(c.Key("transcript-"+view.id), &view.listState, len(items), func(i int) {
-			it := items[i]
-			if it.kind == itemSlack {
-				*slackMeasured = view.slack
-				ui.Box(c).FillWidth().Height(view.slack)
-				return
-			}
-			rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(it.topGap, padRight, 0, padLeft)
-			if it.kind != itemUser && rowEl.Hovered() {
-				hoveredTurn = it.turn
-			}
-			if rowEl.FocusWithin() {
-				if it.kind == itemUser {
-					selectedFrom = "user"
+		sessionHost := ui.Box(c.Key("transcript-session-" + sessionKey)).Fill()
+		freshMount := isFreshMount(c, sessionHost)
+		var listEl ui.Element
+		sessionHost.Children(func() {
+			listEl = ui.List(c.Key("transcript-"+sessionKey), &view.listState, len(items), func(i int) {
+				it := items[i]
+				if it.kind == itemSlack {
+					*slackMeasured = view.slack
+					ui.Box(c).FillWidth().Height(view.slack)
+					return
 				}
-				focusedRowRect = rowEl.Bounds()
-			}
-			rowEl.Children(func() {
-				ui.Column(c).Grow(1).MaxWidth(maxW).Children(func() {
-					switch it.kind {
-					case itemUser:
-						if it.showTimeSep {
-							a.buildConversationTime(c, it.msg.createdAt, now, p)
-						}
-						a.buildUserBubble(c, view, it.msg, it.isLastUser, running, bubbleColMaxW, p)
-					case itemThinking:
-						a.buildThinkingBlock(c, view, it.msg, it.thinkingLive, p)
-					case itemToolGroup:
-						a.buildToolGroup(c, view, it.groupKey, it.groupMembers, p)
-					case itemRetry:
-						a.buildRetryRow(c, view, it.msg, p)
-					case itemReply:
-						revealed := a.buildReplySegment(c, it.msg, it.showActions, it.turnStats, running, p)
-						if it.isTurnTail {
-							lastReplyRevealed = revealed
-						}
-					case itemFooter:
-						footer := ui.Column(c.Key(fmt.Sprintf("footer-wrap-%d", it.msg.id))).FillWidth()
-						turnHovered := hoveredTurn == it.turn
-						footer.Children(func() {
-							a.buildReplyActions(c, it.msg, footer, turnHovered, it.turnStats, running, p)
-						})
-					case itemTail:
-						a.buildTranscriptTail(c, view, it.turnMessages, it.lastReplyMsg, it.sessionActive, lastReplyRevealed, p)
+				rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(it.topGap, padRight, 0, padLeft)
+				if it.kind != itemUser && rowEl.Hovered() {
+					hoveredTurn = it.turn
+				}
+				if rowEl.FocusWithin() {
+					if it.kind == itemUser {
+						selectedFrom = "user"
 					}
+					focusedRowRect = rowEl.Bounds()
+				}
+				rowEl.Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).MaxWidth(maxW).Children(func() {
+						switch it.kind {
+						case itemUser:
+							if it.showTimeSep {
+								a.buildConversationTime(c, it.msg.createdAt, now, p)
+							}
+							a.buildUserBubble(c, view, it.msg, it.isLastUser, running, freshMount, bubbleColMaxW, p)
+						case itemThinking:
+							a.buildThinkingBlock(c, view, it.msg, it.thinkingLive, p)
+						case itemToolGroup:
+							a.buildToolGroup(c, view, it.groupKey, it.groupMembers, p)
+						case itemRetry:
+							a.buildRetryRow(c, view, it.msg, p)
+						case itemReply:
+							revealed := a.buildReplySegment(c, it.msg, it.showActions, it.turnStats, running, p)
+							if it.isTurnTail {
+								lastReplyRevealed = revealed
+							}
+						case itemFooter:
+							footer := ui.Column(c.Key(fmt.Sprintf("footer-wrap-%d", it.msg.id))).FillWidth()
+							turnHovered := hoveredTurn == it.turn
+							footer.Children(func() {
+								a.buildReplyActions(c, it.msg, footer, turnHovered, it.turnStats, running, p)
+							})
+						case itemTail:
+							a.buildTranscriptTail(c, view, it.turnMessages, it.lastReplyMsg, it.sessionActive, lastReplyRevealed, p)
+						}
+						if it.hasTail {
+							ui.Column(c.Key("embedded-tail")).FillWidth().Padding(6, 0, 0, 0).Children(func() {
+								a.buildTranscriptTail(c, view, it.turnMessages, it.lastReplyMsg, it.sessionActive, lastReplyRevealed, p)
+							})
+						}
+					})
 				})
-			})
-		}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&view.scrollState).Selectable().
-			Scrollbars(false)
+			}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&view.scrollState).Selectable().
+				Scrollbars(false)
+		})
 		listRect := listEl.Bounds()
 		view.selQuote.listRect = listRect
 		listEl.ObserveInput(func(ev ui.InputEvent) {
 			view.selQuote.observeListInput(ev, view.scrollState.Y)
 		})
 		// 内置滚动条悬停不加宽，换成自绘的 .plume-thumb（见 plumeScrollThumb）。
-		plumeScrollThumb(c, "transcript-thumb-"+view.id, &view.scrollState, listRect.H, wrap.Hovered(), a.reduceMotion(c), p)
+		plumeScrollThumb(c, "transcript-thumb-"+sessionKey, &view.scrollState, listRect.H, wrap.Hovered(), a.reduceMotion(c), p)
 
 		// 划词右键菜单：有选中文字时首项提供「引用到输入框」，并保留原生复制与全选（对齐 QuoteMenu）。
 		selectedParts := listEl.SelectedTexts()
 		selectedQuote := joinSelectedTexts(selectedParts)
 		listEl.ContextMenu(func(m *ui.Menu) {
 			if selectedQuote != "" {
-				if m.Item("引用到输入框").Chosen() {
+				if m.Item(msgs.ChatQuoteToComposer()).Chosen() {
 					a.addQuote(c, selectedQuote, selectedFrom)
 					view.selQuote.dismiss()
 				}
@@ -673,15 +818,15 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 			if !away {
 				return
 			}
-			tip := "回到最新"
+			tip := msgs.ChatScrollLatest()
 			if view.unreadWhileAway > 0 {
-				tip = "有新内容"
+				tip = msgs.ChatScrollNewContent()
 			}
 			back := ui.ButtonBase(c.Key("scroll-bottom")).Size(32, 32).Radius(16).
 				Background(p.float).Center().Cursor(ui.CursorPointer).
 				Shadow(0, 20, 25, -5, ui.RGBA(0, 0, 0, 0.05)).
 				Shadow(0, 8, 10, -6, ui.RGBA(0, 0, 0, 0.05)).
-				Label("回到底部").Tooltip(tip).
+				Label(msgs.ChatScrollBottomLabel()).Tooltip(tip).
 				Transition(backToLatestTransition())
 			borderCol := p.lineSoft
 			iconCol := p.inkMuted
@@ -972,6 +1117,7 @@ func (a *app) buildSelectionQuotePopover(
 		anchorWinX = min(max(anchorWinX, minX), maxX)
 	}
 
+	m := locales.In(c.Locale())
 	q.lastQuote = selectedQuote
 	ui.Overlay(c, func() {
 		target := ui.Box(c.Key("selection-quote-anchor")).Absolute().
@@ -981,7 +1127,7 @@ func (a *app) buildSelectionQuotePopover(
 			AttachEdgeMargin(popoverEdgeMargin).
 			AttachedOrigin().
 			Radius(p.rBtn).Background(p.float).Border(1, p.lineFloat).Clip().
-			KeepFocus().Role(ui.RoleMenu).Label("引用选中内容").
+			KeepFocus().Role(ui.RoleMenu).Label(m.ChatQuoteSelectionLabel()).
 			Transition(popoverMotion(placement))
 		if placement == popoverBottom {
 			card.Margin(selectionQuoteGap, 0, 0, 0)
@@ -998,14 +1144,14 @@ func (a *app) buildSelectionQuotePopover(
 		card.Children(func() {
 			qBtn := ui.ButtonBase(c.Key("selection-quote-btn")).Height(28).Padding(0, 10).Gap(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).KeepFocus().
-				Role(ui.RoleMenuItem).Label("引用到输入框").
+				Role(ui.RoleMenuItem).Label(m.ChatQuoteToComposer()).
 				Transition(motion.HoverColors())
 			if qBtn.Hovered() {
 				qBtn.Background(p.cardHover)
 			}
 			qBtn.Children(func() {
 				ui.Icon(c, iconClipboardPen).Size(12.5, 12.5).TextColor(p.inkMuted)
-				ui.Text(c, "引用到输入框").FontSize(12).FontWeight(500).TextColor(p.ink).SingleLine()
+				ui.Text(c, m.ChatQuoteToComposer()).FontSize(12).FontWeight(500).TextColor(p.ink).SingleLine()
 			})
 			qBtn.OnClick(func() {
 				a.addQuote(c, selectedQuote, selectedFrom)
@@ -1020,24 +1166,29 @@ func (a *app) buildSelectionQuotePopover(
 
 // buildConversationTime 对齐旧 Plume QuestionNav.tsx 的 ConversationTime：居中极淡时间分隔线。
 func (a *app) buildConversationTime(c *ui.Context, at, now time.Time, p palette) {
+	m := locales.In(c.Locale())
 	ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.Center).Children(func() {
-		ui.Text(c, formatConversationTime(at, now)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
+		ui.Text(c, formatConversationTimeFor(m, at, now)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
 	})
 }
 
 // formatConversationTime 对齐旧 Plume conversationTime：「今天 14:28」「昨天 9:05」「3月2日 9:05」，非今年带年份。
 func formatConversationTime(at, now time.Time) string {
+	return formatConversationTimeFor(locales.In(i18n.Locale()), at, now)
+}
+
+func formatConversationTimeFor(m locales.Messages, at, now time.Time) string {
 	timePart := fmt.Sprintf("%d:%02d", at.Hour(), at.Minute())
 	if sameCalendarDay(at, now) {
-		return "今天 " + timePart
+		return m.ChatTimeToday(timePart)
 	}
 	if sameCalendarDay(at, now.AddDate(0, 0, -1)) {
-		return "昨天 " + timePart
+		return m.ChatTimeYesterday(timePart)
 	}
 	if at.Year() != now.Year() {
-		return fmt.Sprintf("%d年%d月%d日 %s", at.Year(), at.Month(), at.Day(), timePart)
+		return m.ChatDateWithYear(at, timePart)
 	}
-	return fmt.Sprintf("%d月%d日 %s", at.Month(), at.Day(), timePart)
+	return m.ChatDateThisYear(at, timePart)
 }
 
 type navQuestion struct {
@@ -1047,6 +1198,10 @@ type navQuestion struct {
 }
 
 func collectNavQuestions(items []transcriptItem, messages []*chatMessage) []navQuestion {
+	return collectNavQuestionsFor(locales.In(i18n.Locale()), items, messages)
+}
+
+func collectNavQuestionsFor(msgs locales.Messages, items []transcriptItem, messages []*chatMessage) []navQuestion {
 	// 按消息对象找到每条用户提问后面的最后一段助手正文作为预览回答。
 	answerByUserID := map[int]string{}
 	lastUserID := 0
@@ -1072,7 +1227,7 @@ func collectNavQuestions(items []transcriptItem, messages []*chatMessage) []navQ
 		}
 		text := strings.TrimSpace(it.msg.text)
 		if text == "" && len(it.msg.images) > 0 {
-			text = "图片消息"
+			text = msgs.ChatImageMessageFallback()
 		}
 		out = append(out, navQuestion{
 			itemIdx: idx,
@@ -1094,7 +1249,8 @@ func questionWindowBounds(total, center int) (start, end int) {
 // - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
 // - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
 func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcriptItem, paneW float32, p palette) {
-	questions := collectNavQuestions(items, view.messages)
+	m := locales.In(c.Locale())
+	questions := collectNavQuestionsFor(m, items, view.messages)
 	if len(questions) < 2 {
 		return
 	}
@@ -1123,7 +1279,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		left = 12
 	}
 	nav := ui.Box(c.Key("question-nav-rail")).Absolute().Left(left).Top(12).Bottom(12).
-		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label("用户问题导航")
+		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label(m.ChatQuestionNavLabel())
 
 	nav.Children(func() {
 		rail := ui.Column(c.Key("qnav-rail")).FillWidth().AlignItems(ui.Start)
@@ -1162,7 +1318,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		rail.Children(func() {
 			if start > 0 && railHovered {
 				upBtn := ui.ButtonBase(c.Key("qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("更早的问题")
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavEarlier())
 				upBtn.Children(func() {
 					ui.Icon(c, iconChevronUp).Size(10, 10).TextColor(p.inkFaint)
 				})
@@ -1177,7 +1333,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 				q := questions[at]
 				btn := ui.ButtonBase(c.Key(fmt.Sprintf("qnav-mark-%d", q.itemIdx))).Size(28, 12).
 					Padding(0, 0, 0, 6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Label(fmt.Sprintf("跳转到第 %d 个问题：%s", at+1, q.text))
+					Label(m.ChatQuestionNavJump(at+1, q.text))
 				if btn.Hovered() {
 					hoveredThisFrame = at
 				}
@@ -1223,7 +1379,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 
 			if end < len(questions) && railHovered {
 				dnBtn := ui.ButtonBase(c.Key("qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("更晚的问题")
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavLater())
 				dnBtn.Children(func() {
 					ui.Icon(c, iconChevronDown).Size(10, 10).TextColor(p.inkFaint)
 				})
@@ -1341,24 +1497,19 @@ func (a *app) syncReturnToBottom(view *sessionView, now time.Time) {
 // - 气泡内支持 Markdown 渲染，超过 14 行自动折叠至 10 行并化开底部 3 行；
 // - 点击编辑直接在气泡原地切换内嵌编辑框；
 // - 底部操作行按钮常驻不消失（顺序：时间、复制、撤回、编辑、分叉），不可用时置灰并悬停说明原因。
-func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, isLastUser, sessionRunning bool, colW float32, p palette) {
+func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, isLastUser, sessionRunning, freshMount bool, colW float32, p palette) {
+	msgs := locales.In(c.Locale())
 	row := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.id))).FillWidth().AlignItems(ui.End)
-	if !m.sentAt.IsZero() && !a.reduceMotion(c) {
-		from := ui.Pose{}
-		if c.Now().Sub(m.sentAt) < freshWindow {
-			from = ui.Pose{Y: 6, Scale: 0.92}
-		}
-		row.TransformOrigin(1, 0.5)
-		animateFrom(c, row, from, ui.Pose{}, ui.Animation{Duration: 450 * time.Millisecond, Ease: easePlumeOvershoot})
-	}
 
-	// 原地编辑模式（对齐 MessageEditor.tsx）。
+	// 原地编辑模式（对齐 MessageEditor.tsx，编辑框不播气泡入场动画）。
 	if m.inlineEditing {
 		row.Children(func() {
 			a.buildInlineMessageEditor(c, m, p)
 		})
 		return
 	}
+
+	applyUserBubbleArrive(c, row, m, freshMount, a.reduceMotion(c))
 
 	bodySize := a.prefs.fontSizeValue()
 	lineH := bodySize * (24.0 / 14.0)
@@ -1374,28 +1525,32 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 			for _, img := range m.images {
 				name := img.Name
 				if name == "" {
-					name = "图片附件"
+					name = msgs.ChatImageAttachmentFallback()
 				}
 				lbImages = append(lbImages, lightboxImage{title: name, path: img.Path})
 			}
 			ui.Row(c).Wrap().GapX(8).GapY(12).Justify(ui.End).Padding(0, 0, 8, 0).MaxWidthPercent(85).Children(func() {
 				for idx, img := range m.images {
 					imgIdx := idx
-					if bmp := a.mediaBitmap(img.Path); bmp != nil {
+					if bmp, imgLoading := a.mediaBitmapState(img.Path); bmp != nil || imgLoading {
 						tile := ui.ButtonBase(c.Key(fmt.Sprintf("uimg-%d-%d", m.id, idx))).Size(80, 80).Radius(p.rBtn).
-							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).
-							Label("查看图片：" + lbImages[idx].title).Tooltip(lbImages[idx].title)
+							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).Center().
+							Label(msgs.ChatViewImageLabel(lbImages[idx].title)).Tooltip(lbImages[idx].title)
 						if tile.Hovered() {
 							tile.Border(1, p.lineFloat).Opacity(0.92)
 						}
 						tile.Children(func() {
-							ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							if bmp != nil {
+								ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							} else {
+								ui.Icon(c, iconImage).Size(18, 18).TextColor(p.inkFaint)
+							}
 						})
 						tile.OnClick(func() { a.openImageLightbox(lbImages, imgIdx) })
 					} else {
 						name := img.Name
 						if name == "" {
-							name = "图片附件"
+							name = msgs.ChatImageAttachmentFallback()
 						}
 						ui.Row(c).Height(32).Padding(0, 10, 0, 8).Gap(6).Radius(p.rBtn).Background(p.card).Border(1, p.line).AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, iconImage).Size(14, 14).TextColor(p.inkMuted)
@@ -1409,7 +1564,13 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 		if m.text != "" {
 			// 计算是否超过 14 行需要自动折叠（对齐 BubbleText.tsx FOLD_AT=14, FOLD_TO=10）。
 			innerTextW := max(float32(140), bubbleMaxW-32)
-			_, measuredH := c.MeasureText(innerTextW, ui.Span{Text: m.text, Size: bodySize})
+			if m.bubbleMeasureText != m.text || math.Abs(float64(m.bubbleMeasureWidth-innerTextW)) > 0.5 || m.bubbleMeasureSize != bodySize {
+				_, m.bubbleMeasuredH = c.MeasureText(innerTextW, ui.Span{Text: m.text, Size: bodySize})
+				m.bubbleMeasureText = m.text
+				m.bubbleMeasureWidth = innerTextW
+				m.bubbleMeasureSize = bodySize
+			}
+			measuredH := m.bubbleMeasuredH
 			explicitLines := strings.Count(m.text, "\n") + 1
 			estLines := max(float32(explicitLines), measuredH/max(float32(12), bodySize*1.25))
 			foldable := estLines > bubbleFoldAt
@@ -1437,9 +1598,9 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 				})
 
 				if foldable {
-					toggleLabel := "展开全文"
+					toggleLabel := msgs.ChatExpandFull()
 					if m.bubbleExpanded {
-						toggleLabel = "收起"
+						toggleLabel = msgs.ChatCollapse()
 					}
 					btn := ui.ButtonBase(c.Key(fmt.Sprintf("ubfold-%d", m.id))).AlignSelf(ui.Start).
 						Margin(6, 0, 0, -6).Height(22).Padding(0, 6).Radius(p.rSM).
@@ -1473,11 +1634,12 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 
 // buildInlineMessageEditor 对齐旧 Plume MessageEditor.tsx：在用户气泡原地展开与主输入框同源的编辑框。
 func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette) {
+	msgs := locales.In(c.Locale())
 	box := ui.Column(c.Key(fmt.Sprintf("msgedit-%d", m.id))).FillWidth().Radius(min(2*p.rBtn, 16)).
 		Border(1, p.lineSoft).Background(ui.Transparent).Padding(12, 16).Gap(8)
 	box.Children(func() {
 		in := ui.TextAreaBase(c.Key(fmt.Sprintf("msgedit-in-%d", m.id)), &m.inlineEditDraft).
-			Label("编辑消息").FontSize(a.prefs.fontSizeValue()).LineHeight(1.6).
+			Label(msgs.ChatEditMessageLabel()).FontSize(a.prefs.fontSizeValue()).LineHeight(1.6).
 			TextColor(p.ink).CaretColor(p.ink).Lines(1, 12).AutoFocus().
 			Bind(&m.inlineEditHandle)
 		if m.inlineEditFocus {
@@ -1502,7 +1664,7 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 		canSubmit := strings.TrimSpace(m.inlineEditDraft) != "" || len(m.images) > 0
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
 			cancelBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-cancel-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Cursor(ui.CursorPointer).Label("取消").Tooltip("取消 (Esc)").
+				Center().Cursor(ui.CursorPointer).Label(msgs.CommonCancel()).Tooltip(msgs.ChatCancelShortcut()).
 				Transition(motion.HoverColors())
 			cancelFg := p.inkMuted
 			if cancelBtn.Hovered() {
@@ -1511,13 +1673,13 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 			}
 			cancelBtn.Children(func() {
 				ui.Icon(c, iconClose).Size(13, 13).TextColor(cancelFg).Shrink(0)
-				ui.Text(c, "取消").FontSize(12.5).FontWeight(500).TextColor(cancelFg).SingleLine()
+				ui.Text(c, msgs.CommonCancel()).FontSize(12.5).FontWeight(500).TextColor(cancelFg).SingleLine()
 			})
 			cancelBtn.OnClick(func() { a.cancelInlineEdit(m) })
 
 			// 对齐旧 Plume MessageEditor Button variant="primary" size="sm"：bg-ink text-shell 克制黑底。
 			okBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-ok-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Label("发送").Tooltip("发送 (Enter)").Disabled(!canSubmit).
+				Center().Label(msgs.CommonSend()).Tooltip(msgs.ChatSendShortcut()).Disabled(!canSubmit).
 				Transition(motion.HoverColors())
 			okBg := p.ink
 			if okBtn.Hovered() && canSubmit {
@@ -1530,7 +1692,7 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 			}
 			okBtn.Background(okBg).Children(func() {
 				ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.shell).Shrink(0)
-				ui.Text(c, "发送").FontSize(12.5).FontWeight(500).TextColor(p.shell).SingleLine()
+				ui.Text(c, msgs.CommonSend()).FontSize(12.5).FontWeight(500).TextColor(p.shell).SingleLine()
 			})
 			okBtn.OnClick(func() { a.submitInlineEdit(m) })
 		})
@@ -1562,7 +1724,8 @@ func (a *app) buildReplySegment(c *ui.Context, m *chatMessage, showActions bool,
 			shown := m.pace.shownBytes(m.text, now, holdWord)
 			paced := shown < len(m.text)
 			if paced {
-				// 下一个字放出的时刻再画一帧；扣着半个词时，到点放掉它也要一帧。
+				// 下一批字就在近两帧内时直接对齐屏幕 vsync（c.AnimationFrame），避免离拍 micro-timer 抖动；
+				// 较长等待（如扣着半个拉丁词等释放）仍按精确时刻 c.After 唤醒。
 				wake := m.pace.nextBirth(m.pace.cut(now))
 				if holdWord {
 					release := m.pace.releaseAt()
@@ -1571,7 +1734,12 @@ func (a *app) buildReplySegment(c *ui.Context, m *chatMessage, showActions bool,
 					}
 				}
 				if !wake.IsZero() {
-					c.After(max(time.Millisecond, wake.Sub(now)))
+					wait := wake.Sub(now)
+					if wait <= 25*time.Millisecond {
+						c.AnimationFrame()
+					} else {
+						c.After(wait)
+					}
 				}
 			}
 			var body ui.Element
@@ -1583,8 +1751,13 @@ func (a *app) buildReplySegment(c *ui.Context, m *chatMessage, showActions bool,
 			}
 			revealed = m.done && !paced && markdown.Revealed(body)
 		}
-		if showActions && revealed && strings.TrimSpace(m.text) != "" {
-			a.buildReplyActions(c, m, col, false, stats, sessionRunning, p)
+		if showActions && strings.TrimSpace(m.text) != "" {
+			if revealed {
+				a.buildReplyActions(c, m, col, false, stats, sessionRunning, p)
+			} else {
+				// 流式淡入收尾期间先占住与操作栏等高的透明槽，避免淡入完成后突然撑高 30dp 把对话往上顶。
+				ui.Box(c.Key(fmt.Sprintf("actions-slot-%d", m.id))).Height(26)
+			}
 		}
 	})
 	return revealed
@@ -1594,6 +1767,7 @@ func (a *app) buildReplySegment(c *ui.Context, m *chatMessage, showActions bool,
 // - 极简无框 24px 流水行：Brain 图标 + 阶梯扫光词与秒数（进行中）/ 「思考了 N 秒」（完成后）+ 紧跟箭头；
 // - 默认收起，展开后是左侧 2px 细竖线缩进 + 限高滚动 + Markdown 渲染。
 func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessage, live bool, p palette) {
+	msgs := locales.In(c.Locale())
 	stateKey := fmt.Sprintf("think-%d", m.id)
 	open := view.isGroupOpen(stateKey) || m.thinkingOpen
 
@@ -1606,15 +1780,15 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 			c.After(250 * time.Millisecond)
 			elapsedText = formatElapsed(elapsed)
 		}
-		summaryText = liveThinkingWord(elapsed)
+		summaryText = liveThinkingWordFor(msgs, elapsed)
 	} else {
-		summaryText = thoughtDurationLabel(m.thinkingDurationMs)
+		summaryText = thoughtDurationLabelFor(msgs, m.thinkingDurationMs)
 	}
 
 	reduced := a.reduceMotion(c)
 	ui.Column(c.Key("think-wrap-" + stateKey)).FillWidth().Children(func() {
 		hdr := ui.ButtonBase(c.Key("think-hdr-" + stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
-			Padding(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("思考过程：" + summaryText)
+			Padding(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(msgs.ChatThinkingLabel(summaryText))
 		fg := p.inkFaint
 		if hdr.Hovered() {
 			fg = p.inkMuted
@@ -1678,7 +1852,7 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 						shown, omitted := liveThinkingTail(m.thinking, 16000, 4000)
 						ui.Column(c).FillWidth().Gap(6).Children(func() {
 							if omitted > 0 {
-								ui.Text(c, fmt.Sprintf("前面还有 %d 字，想完后可看全文", omitted)).
+								ui.Text(c, msgs.ChatThinkingOmitted(omitted)).
 									FontSize(12).Italic().TextColor(p.inkFaint)
 							}
 							ui.Text(c, shown).FontSize(max(float32(12), a.prefs.fontSizeValue()-1)).
@@ -1698,40 +1872,48 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 
 // liveThinkingWord 对齐旧 Plume LiveThought.tsx 的 LIVE_STEPS 阶梯词（间隔越拉越长，不噪）。
 func liveThinkingWord(elapsed time.Duration) string {
+	return liveThinkingWordFor(locales.In(i18n.Locale()), elapsed)
+}
+
+func liveThinkingWordFor(m locales.Messages, elapsed time.Duration) string {
 	ms := elapsed.Milliseconds()
 	steps := []struct {
 		at   int64
-		word string
+		word func() string
 	}{
-		{0, "正在思考"},
-		{8_000, "琢磨一下"},
-		{20_000, "头脑风暴中"},
-		{40_000, "理理思路"},
-		{70_000, "掂量掂量"},
-		{110_000, "想想怎么办"},
+		{0, m.ChatThinkingPhase0},
+		{8_000, m.ChatThinkingPhase1},
+		{20_000, m.ChatThinkingPhase2},
+		{40_000, m.ChatThinkingPhase3},
+		{70_000, m.ChatThinkingPhase4},
+		{110_000, m.ChatThinkingPhase5},
 	}
 	last := len(steps) - 1
 	if ms >= steps[last].at {
 		round := int((ms - steps[last].at) / 20_000)
-		return steps[1+((last-1+round)%last)].word
+		return steps[1+((last-1+round)%last)].word()
 	}
 	idx := 0
 	for idx < last && ms >= steps[idx+1].at {
 		idx++
 	}
-	return steps[idx].word
+	return steps[idx].word()
 }
 
 // thoughtDurationLabel 对齐旧 Plume ThinkingBlock.tsx 的 thoughtFor：不满 1 秒不报假数字。
 func thoughtDurationLabel(durationMs int64) string {
+	return thoughtDurationLabelFor(locales.In(i18n.Locale()), durationMs)
+}
+
+func thoughtDurationLabelFor(m locales.Messages, durationMs int64) string {
 	if durationMs < 1000 {
-		return "思考了一会儿"
+		return m.ChatThinkingDurationBrief()
 	}
 	secs := int(durationMs / 1000)
 	if secs < 60 {
-		return fmt.Sprintf("思考了 %d 秒", secs)
+		return m.ChatThinkingDurationSec(secs)
 	}
-	return fmt.Sprintf("思考了 %d 分 %d 秒", secs/60, secs%60)
+	return m.ChatThinkingDurationMinSec(secs/60, secs%60)
 }
 
 // liveThinkingTail 对齐旧 Plume ThinkingBlock thinkingTail：流式展开只画最后 keepRunes 字，按 step 对齐换行裁切。
@@ -1757,6 +1939,7 @@ func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitt
 // buildRetryRow 对齐旧 Plume HiccupRow.tsx：
 // 持久保留 waiting（每秒实时倒计时+重复提示）/ recovered / stopped 留痕，无框安静灰字行，带展开详情箭头。
 func (a *app) buildRetryRow(c *ui.Context, view *sessionView, m *chatMessage, p palette) {
+	msgs := locales.In(c.Locale())
 	entries := m.retries
 	// 兼容直接设置 m.retry 而未走 recordRetryWaiting 的调用路径（如旧单测）。
 	if len(entries) == 0 && m.retry != nil {
@@ -1787,9 +1970,9 @@ func (a *app) buildRetryRow(c *ui.Context, view *sessionView, m *chatMessage, p 
 			var summary string
 			switch entry.outcome {
 			case "recovered":
-				summary = fmt.Sprintf("重试后已恢复（第 %d 次）· %s", entry.attempt, entry.reason)
+				summary = msgs.ChatRetryRecovered(entry.attempt, entry.reason)
 			case "stopped":
-				summary = fmt.Sprintf("重试已中止（第 %d/%d 次）· %s", entry.attempt, entry.maxTries, entry.reason)
+				summary = msgs.ChatRetryStopped(entry.attempt, entry.maxTries, entry.reason)
 			default: // waiting
 				remSec := int(math.Ceil(max(1.0, entry.deadline.Sub(c.Now()).Seconds())))
 				if !entry.deadline.IsZero() {
@@ -1797,9 +1980,9 @@ func (a *app) buildRetryRow(c *ui.Context, view *sessionView, m *chatMessage, p 
 				}
 				reason := entry.reason
 				if entry.repeated >= 3 {
-					reason = fmt.Sprintf("连续 %d 次遇到相同错误：%s", entry.repeated, reason)
+					reason = msgs.ChatRetryRepeatedReason(entry.repeated, reason)
 				}
-				summary = fmt.Sprintf("正在重试（第 %d/%d 次）· %s · %ds 后重发", entry.attempt, entry.maxTries, reason, remSec)
+				summary = msgs.ChatRetryWaiting(entry.attempt, entry.maxTries, reason, remSec)
 			}
 			expandable := strings.TrimSpace(entry.detail) != "" && strings.TrimSpace(entry.detail) != strings.TrimSpace(entry.reason)
 			rowKey := fmt.Sprintf("retry-%d-%d", m.id, idx)
@@ -1870,6 +2053,7 @@ func (a *app) buildTranscriptTail(c *ui.Context, view *sessionView, turnMsgs []*
 		return
 	}
 
+	m := locales.In(c.Locale())
 	// 失败态：对齐旧 Plume HiccupRow gave_up 中性卡片（无红字、按 hint 给设置或继续入口，不再叠加重复 ResumeRow）。
 	if last.failed != "" {
 		card := ui.Column(c.Key(fmt.Sprintf("fail-card-%d", last.id))).FillWidth().MaxWidth(540).
@@ -1879,17 +2063,17 @@ func (a *app) buildTranscriptTail(c *ui.Context, view *sessionView, turnMsgs []*
 				ui.Icon(c, iconCircleAlert).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
 				ui.Text(c, last.failed).FontSize(13.5).LineHeight(1.45).TextColor(p.inkMuted).Selectable().Grow(1).MinWidth(0)
 				if last.failedHint == "check-key" || last.failedHint == "check-model" {
-					tip := "前往模型设置检查连接与密钥"
+					tip := m.ChatOpenSettingsCheckKey()
 					if last.failedHint == "check-model" {
-						tip = "前往设置检查可用模型"
+						tip = m.ChatOpenSettingsCheckModel()
 					}
-					a.quietIconButton(c, fmt.Sprintf("fail-settings-%d", last.id), iconSettings, "前往设置", tip, p, func() {
+					a.quietIconButton(c, fmt.Sprintf("fail-settings-%d", last.id), iconSettings, m.ChatGoToSettings(), tip, p, func() {
 						a.settingsSection = secModels
 						a.settingsOpen = true
 					})
 				}
-				a.quietIconButton(c, fmt.Sprintf("fail-cont-%d", last.id), iconPlay, "继续", "接着做完没做完的部分", p, a.continueCurrent)
-				a.quietIconButton(c, fmt.Sprintf("fail-retry-%d", last.id), iconRotateCcw, "重新生成", "丢掉这次的回答，重新生成", p, func() {
+				a.quietIconButton(c, fmt.Sprintf("fail-cont-%d", last.id), iconPlay, m.ChatContinue(), m.ChatContinueTooltip(), p, a.continueCurrent)
+				a.quietIconButton(c, fmt.Sprintf("fail-retry-%d", last.id), iconRotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, func() {
 					a.retryConfirm = true
 				})
 			})
@@ -1898,17 +2082,18 @@ func (a *app) buildTranscriptTail(c *ui.Context, view *sessionView, turnMsgs []*
 	}
 
 	if last.stopped {
-		a.buildResumeRow(c, "已暂停", last.id, p)
+		a.buildResumeRow(c, m.ChatPaused(), last.id, p)
 	}
 }
 
 // buildResumeRow 对齐旧 Plume ResumeRow.tsx：页面上最安静的注脚（20px 轻量图标按钮，重试带确认弹窗）。
 func (a *app) buildResumeRow(c *ui.Context, note string, msgID int, p palette) {
+	m := locales.In(c.Locale())
 	ui.Row(c.Key(fmt.Sprintf("resume-%d", msgID))).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, note).FontSize(13).TextColor(p.inkFaint).SingleLine()
 		ui.Text(c, "·").FontSize(13).TextColor(p.line).SingleLine()
-		a.quietIconButton(c, fmt.Sprintf("resume-cont-%d", msgID), iconPlay, "继续", "接着做完没做完的部分", p, a.continueCurrent)
-		a.quietIconButton(c, fmt.Sprintf("resume-retry-%d", msgID), iconRotateCcw, "重新生成", "丢掉这次的回答，重新生成", p, func() {
+		a.quietIconButton(c, fmt.Sprintf("resume-cont-%d", msgID), iconPlay, m.ChatContinue(), m.ChatContinueTooltip(), p, a.continueCurrent)
+		a.quietIconButton(c, fmt.Sprintf("resume-retry-%d", msgID), iconRotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, func() {
 			a.retryConfirm = true
 		})
 	})
@@ -1930,34 +2115,35 @@ func (a *app) quietIconButton(c *ui.Context, key string, icon *ui.SVG, label, ti
 // buildUserMessageActions 对齐旧 Plume UserBubble.tsx：
 // 顺序：时间 → 复制 → 撤回 → 编辑 → 分叉；悬停或键盘焦点落入时显现，按钮 26×26、间距 6px。
 func (a *app) buildUserMessageActions(c *ui.Context, m *chatMessage, hoverTarget ui.Element, isLastUser, sessionRunning bool, p palette) {
+	msgs := locales.In(c.Locale())
 	reveal := fadeRevealPose(hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.copiedUntil))
 	actions := ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(26).Gap(6).AlignItems(ui.Center).
 		AnimatePose(reveal, hoverFadeAnimation(a.reduceMotion(c)))
 	actions.Children(func() {
-		ui.Text(c, formatSentAt(m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
+		ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
 			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
 		a.copyMiniButton(c, m, p)
 		if m.seq >= 0 {
-			undoTip := "撤回并重新编辑"
+			undoTip := msgs.ChatRevertEditLabel()
 			if sessionRunning {
-				undoTip = "回合进行中，无法撤销"
+				undoTip = msgs.ChatRevertDisabledRunning()
 			}
-			a.miniActionButtonDisabled(c, fmt.Sprintf("revert-%d", m.id), iconUndo, "撤回并重新编辑", undoTip, sessionRunning, false, p, func() {
+			a.miniActionButtonDisabled(c, fmt.Sprintf("revert-%d", m.id), iconUndo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, p, func() {
 				a.requestRevertMessage(c, m, isLastUser)
 			})
 
-			editTip := "编辑并重新发送"
+			editTip := msgs.ChatEditResendLabel()
 			if sessionRunning {
-				editTip = "回合进行中，无法编辑"
+				editTip = msgs.ChatEditDisabledRunning()
 			} else if !isLastUser {
-				editTip = "只能编辑最后一条消息"
+				editTip = msgs.ChatEditDisabledNotLast()
 			}
-			a.miniActionButtonDisabled(c, fmt.Sprintf("edit-%d", m.id), iconPencil, "编辑并重新发送", editTip, sessionRunning || !isLastUser, false, p, func() {
+			a.miniActionButtonDisabled(c, fmt.Sprintf("edit-%d", m.id), iconPencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, p, func() {
 				a.beginInlineEdit(c, m)
 			})
 
 			// 分叉不动原会话，运行中也允许（对齐 ForkAction.tsx：Split 旋转 90°）。
-			a.miniActionButtonDisabled(c, fmt.Sprintf("fork-user-%d", m.id), iconSplit, "从这里分叉", "从这里分叉", false, true, p, func() {
+			a.miniActionButtonDisabled(c, fmt.Sprintf("fork-user-%d", m.id), iconSplit, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
 				a.forkAtMessage(m)
 			})
 		}
@@ -1967,12 +2153,13 @@ func (a *app) buildUserMessageActions(c *ui.Context, m *chatMessage, hoverTarget
 // buildReplyActions 对齐旧 Plume MessageActions.tsx：时间 → 耗时与速率（带明细 Tooltip）→ 复制 → 分叉（移除多余整条引用键，保持克制）。
 // turnHovered 为真时（单独成行的收尾页脚所在那一轮正被悬停）也显出来。
 func (a *app) buildReplyActions(c *ui.Context, m *chatMessage, hoverTarget ui.Element, turnHovered bool, stats *turnFooterStats, sessionRunning bool, p palette) {
+	msgs := locales.In(c.Locale())
 	reveal := fadeRevealPose(turnHovered || hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.copiedUntil))
-	badge, badgeTip := formatTurnStatsBadge(stats)
+	badge, badgeTip := formatTurnStatsBadgeFor(msgs, stats)
 	actions := ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(26).Gap(6).AlignItems(ui.Center).
 		AnimatePose(reveal, hoverFadeAnimation(a.reduceMotion(c)))
 	actions.Children(func() {
-		ui.Text(c, formatSentAt(m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
+		ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
 			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
 		if badge != "" {
 			t := ui.Text(c, badge).Font("monospace").FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").Padding(2, 4)
@@ -1982,7 +2169,7 @@ func (a *app) buildReplyActions(c *ui.Context, m *chatMessage, hoverTarget ui.El
 		}
 		a.copyMiniButton(c, m, p)
 		if m.seq >= 0 && len(m.toolCalls) == 0 && m.done {
-			a.miniActionButtonDisabled(c, fmt.Sprintf("fork-%d", m.id), iconSplit, "从这里分叉", "从这里分叉", false, true, p, func() {
+			a.miniActionButtonDisabled(c, fmt.Sprintf("fork-%d", m.id), iconSplit, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
 				a.forkAtMessage(m)
 			})
 		}
@@ -1990,6 +2177,10 @@ func (a *app) buildReplyActions(c *ui.Context, m *chatMessage, hoverTarget ui.El
 }
 
 func formatTurnStatsBadge(stats *turnFooterStats) (badge, tip string) {
+	return formatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)
+}
+
+func formatTurnStatsBadgeFor(m locales.Messages, stats *turnFooterStats) (badge, tip string) {
 	if stats == nil || stats.totalDuration <= 0 {
 		return "", ""
 	}
@@ -2004,10 +2195,10 @@ func formatTurnStatsBadge(stats *turnFooterStats) (badge, tip string) {
 	}
 	var lines []string
 	if stats.modelDuration > 0 && stats.requestCount > 0 {
-		lines = append(lines, fmt.Sprintf("这一轮 %s，模型应答 %s，%d 次请求", formatSpan(stats.totalDuration), formatSpan(stats.modelDuration), stats.requestCount))
+		lines = append(lines, m.ChatTurnMetaSummary(formatSpan(stats.totalDuration), formatSpan(stats.modelDuration), stats.requestCount))
 	}
 	if stats.outputTokens > 0 && decode > 0 {
-		lines = append(lines, fmt.Sprintf("%d tokens ÷ 纯出字 %s", stats.outputTokens, formatSpan(decode)))
+		lines = append(lines, m.ChatTurnMetaDecode(stats.outputTokens, formatSpan(decode)))
 	}
 	return badge, strings.Join(lines, "\n")
 }
@@ -2033,10 +2224,14 @@ func (a *app) miniActionButtonDisabled(c *ui.Context, key string, icon *ui.SVG, 
 
 // formatSentAt 对齐旧 Plume 的 formatSentAt：月、日、时刻，年份只在不是今年时才写。
 func formatSentAt(at, now time.Time) string {
+	return formatSentAtFor(locales.In(i18n.Locale()), at, now)
+}
+
+func formatSentAtFor(m locales.Messages, at, now time.Time) string {
 	if at.Year() != now.Year() {
-		return fmt.Sprintf("%d年%d月%d日 %s", at.Year(), at.Month(), at.Day(), at.Format("15:04"))
+		return m.ChatDateWithYear(at, at.Format("15:04"))
 	}
-	return fmt.Sprintf("%d月%d日 %s", at.Month(), at.Day(), at.Format("15:04"))
+	return m.ChatDateThisYear(at, at.Format("15:04"))
 }
 
 func formatSpan(d time.Duration) string {
@@ -2105,9 +2300,11 @@ var (
 		"searching":  {"Hunting", "Rummaging", "Casting about", "Following the thread", "Combing through"},
 		"solving":    {"Proving it", "Running the gauntlet", "Making sure", "Putting it through its paces"},
 		"connecting": {"Having a look", "Reaching out"},
+		"weaving":    {"Plotting", "Lining it up", "Sketching the order", "Working out the steps"},
 		"breathing":  {"Thinking", "Mulling", "Turning it over", "Chewing on it", "Working it out", "Pondering"},
 	}
-	longPhrases = []string{"Still at it", "This one's stubborn", "Taking its time", "Nearly there", "Wrestling with it"}
+	longPhrases     = []string{"Still at it", "This one's stubborn", "Taking its time", "Nearly there", "Wrestling with it"}
+	runningTestHint = regexp.MustCompile(`(?i)\b(test|jest|vitest|pytest|spec|coverage)\b`)
 )
 
 type rateSample struct {
@@ -2265,21 +2462,29 @@ func runningMood(toolName, summary string, retrying, writing bool) string {
 	if retrying {
 		return "connecting"
 	}
-	lower := strings.ToLower(summary)
-	if lower != "" && (strings.Contains(lower, "test") || strings.Contains(lower, "vitest") || strings.Contains(lower, "pytest") || strings.Contains(lower, "jest")) {
+	if summary != "" && runningTestHint.MatchString(summary) {
 		return "solving"
 	}
-	switch toolName {
-	case "read":
-		return "listening"
-	case "write":
-		return "composing"
-	case "edit":
-		return "shaping"
-	case "bash":
-		return "working"
-	case "ls", "glob", "grep":
-		return "searching"
+	name := strings.ToLower(strings.TrimSpace(toolName))
+	if name != "" {
+		if strings.Contains(name, "todo") || strings.Contains(name, "checklist") || name == "plan" || strings.HasSuffix(name, "_plan") {
+			return "weaving"
+		}
+		switch name {
+		case "read", "view":
+			return "listening"
+		case "write", "create":
+			return "composing"
+		case "edit", "modify":
+			return "shaping"
+		case "bash", "command", "watch":
+			return "working"
+		case "ls", "glob", "grep", "find", "search", "list":
+			return "searching"
+		case "job":
+			return "breathing"
+		}
+		return "breathing"
 	}
 	if writing {
 		return "composing"
@@ -2300,14 +2505,18 @@ func runningPhraseForMood(mood string, elapsed time.Duration) string {
 }
 
 func runningStageStatus(awaiting bool, quiet time.Duration) (text string, warn bool) {
+	return runningStageStatusFor(locales.In(i18n.Locale()), awaiting, quiet)
+}
+
+func runningStageStatusFor(m locales.Messages, awaiting bool, quiet time.Duration) (text string, warn bool) {
 	if awaiting {
 		if quiet >= runningSilentThreshold {
-			return "静候回音", true
+			return m.ChatRunningIdleInitial(), true
 		}
 		return "", false
 	}
 	if quiet >= runningStreamStall {
-		return fmt.Sprintf("静候下文 %d 秒", int(quiet.Seconds())), quiet >= runningSilentThreshold
+		return m.ChatRunningIdleQuiet(int(quiet.Seconds())), quiet >= runningSilentThreshold
 	}
 	return "", false
 }
@@ -2345,11 +2554,12 @@ func nextRunningWake(elapsed, quietFor time.Duration, awaiting bool) time.Durati
 // - 思考与流式工具参数均驱动进展、心电图、估算 token 与速率，不再满 15s 误报静候回音；
 // - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + CountUp 缓走。
 func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs []*chatMessage, m *chatMessage, p palette) {
+	msgs := locales.In(c.Locale())
 	reduced := a.reduceMotion(c)
 	if a.hasPendingApprovalForCurrent() {
 		ui.Row(c.Key("run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 			drawStatusSpinner(c, 14, p.inkMuted, reduced)
-			ui.Text(c, "等待你的确认").FontSize(13).TextColor(p.inkMuted).SingleLine()
+			ui.Text(c, msgs.ChatWaitingApproval()).FontSize(13).TextColor(p.inkMuted).SingleLine()
 		})
 		return
 	}
@@ -2396,17 +2606,25 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	c.After(nextRunningWake(elapsed, quietFor, awaiting))
 
 	mood := "breathing"
-	var phraseText string
-	var phraseGlide bool
+	var idlePhrase string
+	var factKey string
+	var factText string
 	if retrying {
 		mood = "connecting"
-		phraseText = ""
+		factKey = "idle"
 	} else if toolsBusy {
 		toolName := activeCalls[len(activeCalls)-1].name
 		toolSum := summarizeToolInput(toolName, activeCalls[len(activeCalls)-1].effectiveInput())
 		mood = runningMood(toolName, toolSum, false, false)
-		phraseText = describeRunningCalls(activeCalls, a.currentSessionCWD())
-		phraseGlide = true
+		factText = describeRunningCallsFor(msgs, activeCalls, a.currentSessionCWD())
+		if len(activeCalls) == 1 && activeCalls[0].id != "" {
+			factKey = activeCalls[0].id
+		} else if len(activeCalls) > 1 {
+			factKey = "parallel"
+		} else {
+			factKey = "tool:" + factText
+		}
+		idlePhrase = runningPhraseForMood(mood, elapsed)
 	} else {
 		toolHintName, toolHintSummary := "", ""
 		if !view.lastToolFinishedAt.IsZero() && now.Sub(view.lastToolFinishedAt) < runningToolHold {
@@ -2414,7 +2632,8 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 			toolHintSummary = view.lastToolSummary
 		}
 		mood = runningMood(toolHintName, toolHintSummary, retrying, answering)
-		phraseText = runningPhraseForMood(mood, elapsed)
+		factKey = "idle"
+		idlePhrase = runningPhraseForMood(mood, elapsed)
 	}
 
 	// 本轮累计已输出 token（含思考与工具参数估算；纯空白未开口时不计入）。
@@ -2441,7 +2660,7 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	var statusText string
 	var statusWarn bool
 	if !toolsBusy && !retrying {
-		statusText, statusWarn = runningStageStatus(awaiting, quietFor)
+		statusText, statusWarn = runningStageStatusFor(msgs, awaiting, quietFor)
 	}
 
 	readout := func(text string, sep bool) {
@@ -2454,9 +2673,29 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).Gap(8).AlignItems(ui.Center).Clip()
 	animateArrivalFade(c, row, motion.DurationSmall, motion.EaseOut, reduced)
 
-	shownPhrase := phraseText
-	if toolsBusy {
-		shownPhrase = plumeHeldKey(c, row, "run-phrase", phraseText, 650*time.Millisecond, reduced)
+	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
+	said := ui.Local(row, "run-fact-texts", func() map[string]string { return map[string]string{} })
+	heldFactKey := plumeHeldKey(c, row, "run-fact-key", factKey, 650*time.Millisecond, reduced)
+	if factKey != "idle" && factText != "" {
+		(*said)[factKey] = factText
+	}
+	for k := range *said {
+		if k != heldFactKey && k != factKey {
+			delete(*said, k)
+		}
+	}
+	shownPhrase := ""
+	phraseGlide := false
+	if !retrying {
+		if heldFactKey != "idle" {
+			if heldText := (*said)[heldFactKey]; heldText != "" {
+				shownPhrase = heldText
+				phraseGlide = true
+			}
+		}
+		if shownPhrase == "" {
+			shownPhrase = idlePhrase
+		}
 	}
 	shownTokens := tokens
 	if tokens > 0 {
@@ -2468,13 +2707,9 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	}
 
 	row.Children(func() {
-		drawThinkingOrbForMood(c, 20, mood, p, reduced)
+		drawThinkingOrbForMood(c.Key("run-orb"), 20, mood, p, reduced)
 		if shownPhrase != "" {
-			if phraseGlide {
-				plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), shownPhrase, 13, p.inkMuted, p.ink, true, reduced)
-			} else {
-				ui.Text(c, shownPhrase).FontSize(13).TextColor(p.inkMuted).SingleLine().Shrink(1).MinWidth(0)
-			}
+			plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), shownPhrase, 13, p.inkMuted, p.ink, phraseGlide, reduced)
 		}
 		readout(formatElapsed(elapsed), shownPhrase != "")
 		if shownTokens > 0 {
@@ -2500,10 +2735,11 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 }
 
 func (a *app) copyMiniButton(c *ui.Context, m *chatMessage, p palette) {
+	msgs := locales.In(c.Locale())
 	copyIconButton(c, p, copyButtonSpec{
 		key:      fmt.Sprintf("copy-%d", m.id),
-		label:    "复制",
-		tooltip:  "复制这条消息",
+		label:    msgs.CommonCopy(),
+		tooltip:  msgs.ChatCopyMessageTooltip(),
 		text:     m.text,
 		until:    &m.copiedUntil,
 		size:     26,
@@ -2578,6 +2814,7 @@ func (a *app) currentContextUsage() (contextUsageInfo, bool) {
 
 // buildComposer 对齐旧 Plume Composer.tsx + ComposerShell.tsx + QueuedMessages.tsx + QuoteChip.tsx + AttachmentStrip.tsx。
 func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
+	m := locales.In(c.Locale())
 	view := a.currentView()
 	loading := view != nil && view.loading
 	running := view != nil && view.cancel != nil
@@ -2605,7 +2842,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 	}
 
 	outer.Children(func() {
-		ui.Column(c.Key("composer-stack")).Grow(1).MaxWidth(maxW).Gap(8).Children(func() {
+		ui.Column(c.Key("composer-stack")).Grow(1).MinWidth(0).MaxWidth(maxW).Gap(8).Children(func() {
 			a.buildApprovalBanner(c, p)
 			if view != nil && len(view.queue) > 0 {
 				a.buildQueueStrip(c, view, p)
@@ -2633,7 +2870,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 							if a.inputHistoryCursor >= 0 {
 								hist := a.userInputHistory()
 								ui.Row(c.Key("history-banner")).FillWidth().Padding(10, 16, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, fmt.Sprintf("历史 %d/%d", a.inputHistoryCursor+1, len(hist))).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
+									ui.Text(c, m.ChatHistoryPosition(a.inputHistoryCursor+1, len(hist))).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
 								})
 							}
 
@@ -2644,12 +2881,12 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								a.buildAttachmentStrip(c, p)
 							}
 
-							placeholder := "输入消息，/ 命令，$ 技能，@ 引用"
+							placeholder := m.ChatComposerPlaceholder()
 							if running {
-								placeholder = "正在生成…（Enter 加入排队，Esc 停止）"
+								placeholder = m.ChatComposerPlaceholderBusy()
 							}
 							input := ui.TextAreaBase(c.Key("composer-input"), &a.input).
-								Label("消息").Placeholder(placeholder).
+								Label(m.ChatComposerLabel()).Placeholder(placeholder).
 								PlaceholderColor(p.inkFaint).
 								FontSize(a.prefs.fontSizeValue()).LineHeight(20.0/14.0).TextColor(p.ink).CaretColor(p.ink).
 								Padding(12, 16, 12, 16).Lines(2, 8).AutoFocus().
@@ -2748,7 +2985,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 							ui.Row(c).Padding(0, 16, 12, 12).AlignItems(ui.Center).Gap(4).Children(func() {
 								// 左侧工具栏：+ 添加附件按钮（对齐 useComposerAttachments Plus 16px）+ 权限签。
 								attBtn := ui.ButtonBase(c.Key("composer-attach")).Size(28, 28).Radius(p.rBtn).Center().
-									Cursor(ui.CursorPointer).Label("添加附件").Tooltip("添加附件文件或图片").
+									Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip()).
 									Transition(motion.HoverColors())
 								attFg := p.ink
 								if attBtn.Hovered() {
@@ -2782,7 +3019,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									if action.Hovered() {
 										bg = p.cardHover
 									}
-									action.Background(bg).Cursor(ui.CursorPointer).Label("停止").Tooltip("停止")
+									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
 									icon, iconSize, iconColor = iconStop, 18, p.ink
 									action.OnClick(a.stopCurrent)
 								case canSend:
@@ -2790,10 +3027,10 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									if action.Hovered() {
 										bg = p.ink.Alpha(0.80)
 									}
-									action.Background(bg).Cursor(ui.CursorPointer).Label("发送").Tooltip("发送")
+									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
 									action.OnClick(submit)
 								default:
-									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label("发送").Tooltip("发送")
+									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
 								}
 								action.Children(func() {
 									ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)
@@ -2819,18 +3056,19 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 // 外圈单层轻描边卡片（rounded-xl bg-card/40 border-line-soft），无多余标题和每行套娃边框；
 // 每行 32px，含拖拽排序手柄、截断预览文本与右侧紧凑图标按钮（现在就发 / 删除 / 编辑）。
 func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
+	m := locales.In(c.Locale())
 	running := view.cancel != nil
-	statusText := "这一轮已停止；点「现在就发」，或再说一句把队伍推起来"
-	nowTip := "现在就发"
+	statusText := m.ChatQueuePausedStatus()
+	nowTip := m.ChatQueueSendNow()
 	if running {
-		statusText = "等这一轮结束后发出"
-		nowTip = "现在就发：停下正在跑的这一轮，拿这条重新开始"
+		statusText = m.ChatQueueWaitingStatus()
+		nowTip = m.ChatQueueSendNowBusyTooltip()
 	}
 	sortable := len(view.queue) > 1
 	const rowH float32 = 32
 
 	ui.Column(c.Key("queue-strip")).FillWidth().Radius(p.rCard).Background(p.card.Alpha(0.65)).
-		Border(1, p.lineSoft).Clip().Transition(motion.Collapse()).Role(ui.RoleList).Label("排队中的消息").Children(func() {
+		Border(1, p.lineSoft).Clip().Transition(motion.Collapse()).Role(ui.RoleList).Label(m.ChatQueueListLabel()).Children(func() {
 		for i, item := range view.queue {
 			q := item
 			idx := i
@@ -2839,7 +3077,7 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 				preview = preview[:nl]
 			}
 			if preview == "" && len(q.Attachments) > 0 {
-				preview = fmt.Sprintf("[%d 个附件]", len(q.Attachments))
+				preview = m.ChatQueueAttachmentsPreview(len(q.Attachments))
 			}
 
 			// 拖拽排序偏移量（对齐 QueuedMessages.tsx offsetOf）。
@@ -2874,9 +3112,9 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 			row.Children(func() {
 				// 拖拽手柄（多条时支持拖动排序与 ↑↓ 键调整顺序）。
 				grip := ui.ButtonBase(c.Key("qgrip-"+q.ID)).Size(16, 24).Center().Disabled(!sortable).
-					Label("拖动调整顺序，也可以用 ↑↓")
+					Label(m.ChatQueueDragTooltip())
 				if sortable {
-					grip.Cursor(ui.CursorGrab).Tooltip("拖动调整顺序，也可以用 ↑↓")
+					grip.Cursor(ui.CursorGrab).Tooltip(m.ChatQueueDragTooltip())
 				}
 				gripFg := p.inkFaint
 				if sortable && grip.Hovered() {
@@ -2922,13 +3160,13 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 					Tooltip(preview + "\n\n" + statusText)
 
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-					a.queueIconButton(c, "qnow-"+q.ID, iconCornerDownLeft, "现在就发", nowTip, false, p, func() {
+					a.queueIconButton(c, "qnow-"+q.ID, iconCornerDownLeft, m.ChatQueueSendNow(), nowTip, false, p, func() {
 						a.sendQueueItemNow(view, q.ID)
 					})
-					a.queueIconButton(c, "qdel-"+q.ID, iconTrash2, "删除这一条", "删除这一条", true, p, func() {
+					a.queueIconButton(c, "qdel-"+q.ID, iconTrash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, p, func() {
 						a.removeQueueItem(view, q.ID)
 					})
-					a.queueIconButton(c, "qedit-"+q.ID, iconPencil, "编辑消息", "编辑消息", false, p, func() {
+					a.queueIconButton(c, "qedit-"+q.ID, iconPencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, p, func() {
 						a.editQueueItem(c, view, q.ID)
 					})
 				})
@@ -2958,6 +3196,7 @@ func (a *app) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, ti
 // buildQuoteStrip 对齐旧 Plume QuoteChip.tsx：
 // 多条引用横向紧凑排列（每枚高 32px、最宽 240px、ClipboardPen 图标 + 首行截断 + 右侧 ×），点击签打开 6 行完整引文预览弹层。
 func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	ui.Row(c.Key("composer-quotes")).FillWidth().Wrap().Padding(10, 16, 0, 16).Gap(6).Children(func() {
 		for i := range a.quotes {
 			q := a.quotes[i]
@@ -2979,7 +3218,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 			chip.Children(func() {
 				openBtn := ui.ButtonBase(c.Key("quote-open-"+q.id)).FillHeight().Padding(0, 4, 0, 8).
 					Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).
-					Label("查看引用：" + firstLine)
+					Label(m.ChatViewQuoteLabel(firstLine))
 				openBtn.Children(func() {
 					ui.Icon(c, iconClipboardPen).Size(12, 12).TextColor(fg).Shrink(0)
 					ui.Text(c, firstLine).FontSize(12).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
@@ -2994,7 +3233,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 				})
 
 				rmBtn := ui.ButtonBase(c.Key("quote-clear-"+q.id)).FillHeight().Padding(0, 6).Center().
-					Cursor(ui.CursorPointer).Shrink(0).Label("删除这条引用").Tooltip("删除这条引用")
+					Cursor(ui.CursorPointer).Shrink(0).Label(m.ChatRemoveQuote()).Tooltip(m.ChatRemoveQuote())
 				rmFg := p.inkFaint
 				if rmBtn.Hovered() {
 					rmFg = p.ink
@@ -3013,6 +3252,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 // - 文件为 32px 高横签（按扩展名显示图标 + 中间截断保留扩展名）；
 // - 移除按钮 × 仅在悬停附件时在右上角淡入显现，平时无遮挡。
 func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	var lbImages []lightboxImage
 	imgIndexByID := map[string]int{}
 	for _, item := range a.attachments {
@@ -3029,16 +3269,20 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 			hovered := wrap.Hovered()
 			wrap.Children(func() {
 				if att.isImage {
-					if bmp := a.mediaBitmap(att.mediaPath); bmp != nil {
+					if bmp, imgLoading := a.mediaBitmapState(att.mediaPath); bmp != nil || imgLoading {
 						imgIdx := imgIndexByID[att.id]
 						tile := ui.ButtonBase(c.Key("att-tile-"+att.id)).Size(56, 56).Radius(p.rBtn).
-							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).
-							Label("预览图片：" + att.name).Tooltip(att.name)
+							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).Center().
+							Label(m.ChatPreviewImageLabel(att.name)).Tooltip(att.name)
 						if tile.Hovered() {
 							tile.Border(1, p.lineFloat).Opacity(0.92)
 						}
 						tile.Children(func() {
-							ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							if bmp != nil {
+								ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							} else {
+								ui.Icon(c, iconImage).Size(16, 16).TextColor(p.inkFaint)
+							}
 						})
 						tile.OnClick(func() { a.openImageLightbox(lbImages, imgIdx) })
 					} else {
@@ -3052,7 +3296,7 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 				rmReveal := fadeRevealPose(hovered)
 				rm := ui.ButtonBase(c.Key("att-rm-"+att.id)).Absolute().Top(-6).Right(-6).Size(18, 18).
 					Radius(9).Background(p.float).Border(1, p.line).Center().Cursor(ui.CursorPointer).
-					Label("移除附件 "+att.name).Tooltip("移除 "+att.name).
+					Label(m.ChatRemoveAttachmentLabel(att.name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.name)).
 					AnimatePose(rmReveal, hoverFadeAnimation(a.reduceMotion(c)))
 				rmFg := p.inkMuted
 				if rm.Hovered() {
@@ -3087,10 +3331,11 @@ func (a *app) buildFileAttachmentChip(c *ui.Context, att pendingAttachment, p pa
 
 // buildContextRingTrigger 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
 func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p palette) {
+	m := locales.In(c.Locale())
 	pct := int(math.Round(min(max(info.ratio, 0), 1) * 100))
-	tip := fmt.Sprintf("上下文占用 %d%%（%s / %s）", pct, formatTokens(info.usedTokens), formatTokens(info.windowTotal))
+	tip := m.ChatContextUsageTooltip(pct, formatTokens(info.usedTokens), formatTokens(info.windowTotal))
 	btn := ui.ButtonBase(c.Key("ctx-meter-btn")).Size(28, 28).Radius(p.rBtn).Center().
-		Cursor(ui.CursorPointer).Label("上下文用量").Tooltip(tip).Transition(motion.HoverColors()).
+		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).Transition(motion.HoverColors()).
 		Bind(&a.contextBtnHandle)
 	if a.contextMenuOpen || btn.Hovered() {
 		btn.Opacity(1.0)
@@ -3124,14 +3369,15 @@ func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p pa
 
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。
 func (a *app) buildConnectMagpieButton(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("连接 Magpie").Transition(motion.HoverColors())
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatConnectMagpie()).Transition(motion.HoverColors())
 	if button.Hovered() {
 		button.Background(p.cardHover)
 	}
 	button.Children(func() {
 		ui.Icon(c, iconLayers).Size(13, 13).TextColor(p.inkMuted)
-		ui.Text(c, "连接 Magpie").FontSize(13).TextColor(p.inkMuted).SingleLine()
+		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.inkMuted).SingleLine()
 	})
 	button.OnClick(func() {
 		a.settingsSection = secModels

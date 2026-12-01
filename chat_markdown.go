@@ -2,19 +2,24 @@ package main
 
 import (
 	"fmt"
+	"html"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
 type codeThemePreset struct {
@@ -23,7 +28,7 @@ type codeThemePreset struct {
 }
 
 var codeThemePresets = []codeThemePreset{
-	{id: "default", name: "Plume 默认"},
+	{id: "default", name: "Plume Default"},
 	{id: "github", name: "GitHub"},
 	{id: "one", name: "One"},
 	{id: "tokyo", name: "Tokyo Night"},
@@ -65,6 +70,7 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		FontSize:            bodyFontSize,
 		LineHeight:          1.6,
 		CodeLineHeight:      1.6,
+		LetterSpacing:       0.012,
 		Text:                p.shell.Mix(p.ink, 0.88),
 		Muted:               p.inkMuted,
 		Link:                p.accent,
@@ -96,13 +102,15 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	sizes := [6]float32{1.33333, 1.2, 1.06667, 1, 1, 1}
 	margins := [6]float32{0.65, 0.6, 0.55, 0.35, 0, 0}
 	bottoms := [6]float32{0.05, 0.05, 0.05, 0, 0, 0}
+	letterSpacings := [6]float32{-0.015, -0.012, -0.01, -0.005, 0, 0}
 	for i := range th.Headings {
 		th.Headings[i] = markdown.HeadingStyle{
-			Size:   sizes[i],
-			Weight: 600,
-			Color:  p.ink,
-			Top:    gap + margins[i]*sizes[i],
-			Bottom: gap + bottoms[i]*sizes[i],
+			Size:          sizes[i],
+			Weight:        600,
+			LetterSpacing: letterSpacings[i],
+			Color:         p.ink,
+			Top:           gap + margins[i]*sizes[i],
+			Bottom:        gap + bottoms[i]*sizes[i],
 		}
 	}
 	return th
@@ -188,6 +196,7 @@ func (a *app) bubbleMarkdownTheme(p palette) *markdown.Theme {
 	}
 	th := *base
 	th.LineHeight = 24.0 / 14.0
+	th.LetterSpacing = 0
 	th.Text = p.ink
 	th.Strong = p.ink
 	a.bubbleMDTheme = &th
@@ -490,6 +499,8 @@ func applyTooltipLook(c *ui.Context, tip ui.Element) {
 
 // configureMarkdownOptions 为回复/气泡 Markdown 接通文件芯片、内嵌图片、右键菜单、悬停预览与极简表格钩子。
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
+	msgs := locales.In(c.Locale())
+	svc := c.Services()
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
 		a.buildCodeBlock(c, b, p, msgID)
 	}
@@ -543,7 +554,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			_ = mygo.Shell.OpenExternal(dest)
+			svc.OpenURL(dest)
 		}
 	}
 	// 文件签悬停时显示相对路径（对齐旧 Plume MarkdownLink 的 FileLink 路径提示）。
@@ -563,37 +574,37 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			relText := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
 			absText := formatPathWithLine(ref.absPath, ref.line, ref.endLine)
 			if ref.isDir {
-				if m.Item("打开").Chosen() {
+				if m.Item(msgs.MdContextOpen()).Chosen() {
 					_ = mygo.Shell.OpenPath(ref.absPath)
 				}
 			} else {
-				if m.Item("在文件面板中打开").Chosen() {
+				if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
 					a.openFilePreviewAtLine(c, ref.absPath, ref.line)
 				}
-				if m.Item("在默认应用中打开").Chosen() {
+				if m.Item(msgs.MdContextOpenDefault()).Chosen() {
 					_ = mygo.Shell.OpenPath(ref.absPath)
 				}
 			}
-			if m.Item("在访达中显示").Chosen() {
+			if m.Item(msgs.SettingsRevealInFinder()).Chosen() {
 				mygo.Shell.ShowItemInFolder(ref.absPath)
 			}
 			m.Separator()
-			if m.Item("复制相对路径").Chosen() {
-				mygo.Clipboard.WriteText(relText)
+			if m.Item(msgs.MdContextCopyRelPath()).Chosen() {
+				svc.WriteClipboard(relText)
 			}
-			if m.Item("复制绝对路径").Chosen() {
-				mygo.Clipboard.WriteText(absText)
+			if m.Item(msgs.MdContextCopyAbsPath()).Chosen() {
+				svc.WriteClipboard(absText)
 			}
 			m.Separator()
 			m.EditItems()
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			if m.Item("在浏览器中打开").Chosen() {
-				_ = mygo.Shell.OpenExternal(dest)
+			if m.Item(msgs.MdContextOpenBrowser()).Chosen() {
+				svc.OpenURL(dest)
 			}
-			if m.Item("复制链接").Chosen() {
-				mygo.Clipboard.WriteText(dest)
+			if m.Item(msgs.MdContextCopyLink()).Chosen() {
+				svc.WriteClipboard(dest)
 			}
 			m.Separator()
 		}
@@ -626,18 +637,35 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		return ui.DecodeBitmap(data)
 	}
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
-		if d.Block(i).Kind != parser.Table {
+		switch d.Block(i).Kind {
+		case parser.Table:
+			a.buildMarkdownTable(c, d, i, p, msgID)
+			return true
+		case parser.HTMLBlock:
+			return a.buildMarkdownDetails(c, d, i, opts, p, msgID)
+		default:
 			return false
 		}
-		a.buildMarkdownTable(c, d, i, p, msgID)
-		return true
 	}
 }
 
-// buildMarkdownTable 对齐旧 Plume MarkdownTable.tsx + markdown.css：
+type tableColWidthKey struct {
+	gen int
+	col int
+}
+
+type tableGrowState struct {
+	wasStreaming bool
+	peakCols     []float32
+	lastWrapped  bool
+	wrapGen      int
+}
+
+// buildMarkdownTable 对齐旧 Plume MarkdownTable.tsx + growing-width.ts + markdown.css：
 // - 外框 1px solid line + 6px 圆角画在撑满栏宽的外层容器上，仅表头底边有横线与行间轻分隔线；
-// - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动，仅溢出悬停或已换行时在表头右上角浮出渐变遮罩与切换按钮；
-// - 单元格保留加粗、斜体、删除线、行内代码与链接高亮，数值用 tabular-nums。
+// - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动并绘制底边悬停细横滚滑块；
+// - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留完整行内格式、可点击链接、文件芯片、悬停预览、右键菜单与流式逐字淡入，数值用 tabular-nums；
+// - 流式阶段列宽只增不缩并按 200ms easePlumeOut 平滑过渡，静态历史表格直接按计算宽排版不播动画。
 func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int, p palette, msgID int) {
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
@@ -647,38 +675,40 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 	th := a.replyMarkdownTheme(p)
 	tableKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 	wrapped := a.mdTableWrap[tableKey]
+	reduced := a.reduceMotion(c)
+	streaming := markdown.StreamingActive(c)
 
-	type cellData struct {
-		spans []ui.Span
-		width float32
-	}
 	type rowData struct {
 		header bool
-		cells  []cellData
+		cells  []int
 	}
 
 	colWidths := make([]float32, cols)
 	var rows []rowData
 	const padX, padY float32 = 11, 6
+	const minCellW = 2*padX + 2
 	for r := tableIdx + 1; r < b.Next; r = d.Block(r).Next {
 		rb := d.Block(r)
-		rd := rowData{header: rb.Header, cells: make([]cellData, cols)}
+		cells := make([]int, cols)
+		for k := range cells {
+			cells[k] = -1
+		}
 		k := 0
 		for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-			spans := markdownInlinesToSpans(d.Inlines(cell), th, p, rb.Header)
-			w, _ := c.MeasureText(0, spans...)
-			rd.cells[k] = cellData{spans: spans, width: w}
+			w := markdown.MeasureCell(c, cell, rb.Header)
+			cells[k] = cell
 			colWidths[k] = max(colWidths[k], w+2*padX+2)
 			k++
 		}
-		rows = append(rows, rd)
+		rows = append(rows, rowData{header: rb.Header, cells: cells})
 	}
 	if len(rows) == 0 {
 		return
 	}
-	var naturalW float32
-	for _, w := range colWidths {
-		naturalW += w
+	for k := range colWidths {
+		if colWidths[k] < minCellW {
+			colWidths[k] = minCellW
+		}
 	}
 
 	wrapBox := ui.Box(c.Key("mdtbl-wrap-"+tableKey)).FillWidth().Margin(2, 0).
@@ -693,9 +723,66 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 			c.AnimationFrame()
 		}
 	}
-	overflow := availW > 0 && naturalW > availW+1
+
+	// 对齐 Electron growing-width.ts：流式未换行时记忆每列历史最大宽并用 AnimateTo 平滑增长；
+	// 静态历史表格不触发动画，减少动态效果或切换换行时立即落位。
+	displayWidths := colWidths
+	growing := false
+	gs := ui.Local(wrapBox, "mdtbl-grow", func() tableGrowState { return tableGrowState{} })
+	if wrapped || reduced {
+		if gs.wasStreaming || gs.lastWrapped != wrapped {
+			gs.wrapGen++
+		}
+		gs.wasStreaming = false
+		gs.peakCols = nil
+		gs.lastWrapped = wrapped
+	} else if streaming || gs.wasStreaming {
+		if gs.lastWrapped != wrapped {
+			gs.wrapGen++
+			gs.peakCols = nil
+		}
+		targetWidths := colWidths
+		if streaming {
+			gs.wasStreaming = true
+			if len(gs.peakCols) != cols {
+				gs.wrapGen++
+				gs.peakCols = append(gs.peakCols[:0], colWidths...)
+			} else {
+				for k := range colWidths {
+					gs.peakCols[k] = max(gs.peakCols[k], colWidths[k])
+				}
+			}
+			targetWidths = gs.peakCols
+		}
+		displayWidths = make([]float32, cols)
+		anim := ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}
+		anyMoving := false
+		for k := range cols {
+			w := wrapBox.AnimateTo(tableColWidthKey{gen: gs.wrapGen, col: k}, targetWidths[k], anim)
+			displayWidths[k] = w
+			if math.Abs(float64(w-targetWidths[k])) > 0.5 {
+				anyMoving = true
+			}
+		}
+		growing = anyMoving
+		if !streaming && !anyMoving {
+			gs.wasStreaming = false
+			gs.peakCols = nil
+			gs.wrapGen++
+		}
+		gs.lastWrapped = wrapped
+	} else {
+		gs.lastWrapped = wrapped
+	}
+
+	var displayNaturalW float32
+	for _, w := range displayWidths {
+		displayNaturalW += w
+	}
+	overflow := availW > 0 && displayNaturalW > availW+1
 	// 仅在真的横向溢出时悬停显示切换按钮；已进入换行态则常驻，方便随时切回横滚。
 	showActions := (overflow && hovered) || wrapped
+	hscroll := ui.Local(wrapBox, "mdtbl-hscroll", func() ui.ScrollState { return ui.ScrollState{} })
 
 	wrapBox.Children(func() {
 		var headRowH float32
@@ -738,19 +825,24 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 								rightPad = 44
 							}
 							cellEl := ui.Column(c).Padding(padY, rightPad, padY, padX).Role(role)
+							if growing {
+								// 列宽过渡期间裁剪溢出字形，让新字从右沿顺滑露出来而不压到下一列。
+								cellEl.Clip()
+							}
+							colW := displayWidths[k]
 							switch {
 							case wrapCells:
-								minW := min(float32(84), colWidths[k])
+								minW := min(float32(84), colW)
 								if k == cols-1 {
 									// 各行对末列用相同的最小宽且大于表头右侧避让内边距，避免 Basis 被 pad 抬高导致表头与正文错列。
 									minW = max(minW, padX+44+12)
 								}
-								cellEl.Basis(minW).Grow(max(float32(1), colWidths[k])).MinWidth(minW)
+								cellEl.Basis(minW).Grow(max(float32(1), colW)).MinWidth(minW)
 							case fillParent:
 								// 未溢出时按自然列宽起步并按比例分配剩余空间，既不折行又铺满整栏外框。
-								cellEl.Basis(colWidths[k]).MinWidth(colWidths[k]).Grow(max(float32(1), colWidths[k]))
+								cellEl.Basis(colW).MinWidth(colW).Grow(max(float32(1), colW))
 							default:
-								cellEl.Width(colWidths[k]).Shrink(0)
+								cellEl.Width(colW).Shrink(0)
 							}
 							align := ui.Start
 							switch b.Align[k] {
@@ -759,11 +851,10 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 							case parser.AlignRight:
 								align = ui.End
 							}
-							spans := rd.cells[k].spans
+							cellIdx := rd.cells[k]
 							cellEl.Children(func() {
-								rt := ui.RichText(c, spans...).TextAlign(align).FontFeatures("tnum")
-								if !wrapCells {
-									rt.NoWrap()
+								if cellIdx >= 0 {
+									markdown.RenderCell(c, cellIdx, rd.header, align, wrapCells)
 								}
 							})
 						}
@@ -773,18 +864,22 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 		}
 
 		if wrapped {
+			hscroll.X = 0
 			renderGrid(true, true)
 		} else if !overflow {
+			hscroll.X = 0
 			renderGrid(true, false)
 		} else {
 			ui.ScrollHorizontal(c.Key("mdtbl-scroll-" + tableKey)).FillWidth().
-				ScrollbarStyle(plumeSubtleScrollbarStyle(p, 6)).Children(func() {
+				TrackScroll(hscroll).Scrollbars(false).Children(func() {
 				renderGrid(false, false)
 			})
+			markdownTableHScrollThumb(c, "mdtbl-hthumb-"+tableKey, hscroll, availW, displayNaturalW, hovered, reduced, p)
 		}
 
 		// 溢出悬停或已开启换行时，在表格外框右上角表头内浮现渐变遮罩 + 切换按钮（对齐 MarkdownTable.tsx）。
 		if showActions {
+			m := locales.In(c.Locale())
 			actionsH := headRowH
 			if actionsH <= 0 {
 				actionsH = th.FontSize*th.LineHeight + 2*padY
@@ -801,10 +896,10 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 					}, 0)
 				}).Children(func() {
 				ic := iconWrapText
-				tip := "自动换行"
+				tip := m.PreviewWrapTooltip()
 				if wrapped {
 					ic = iconMoveHorizontal
-					tip = "横向滚动"
+					tip = m.MdTableScrollX()
 				}
 				iconButton(c, p, iconButtonSpec{
 					key:      "mdtbl-wrapbtn-" + tableKey,
@@ -827,65 +922,227 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 	})
 }
 
-func markdownInlinesToSpans(in []parser.Inline, th *markdown.Theme, p palette, header bool) []ui.Span {
-	if len(in) == 0 {
-		return []ui.Span{{Text: " ", Size: th.FontSize, Color: th.Text}}
+// markdownTableHScrollThumb 在横向溢出的表格外框底边自绘 4px 细横滚滑块，对齐旧 Plume
+// OverlayScrollbar + scroll.css .plume-hthumb 与 plumeScrollThumb：
+// 悬停表格淡入，悬停滑块或拖动时加深并加宽至 6px，支持直接拖拽水平滚动。
+func markdownTableHScrollThumb(c *ui.Context, key string, st *ui.ScrollState, viewW, contentW float32, hostHovered, reduced bool, p palette) {
+	maxX := st.MaxX
+	if maxX <= 1 && contentW > viewW+1 {
+		maxX = contentW - viewW
 	}
-	baseColor := th.Text
-	baseWeight := 0
-	if header {
-		baseColor = p.ink
-		baseWeight = 600
+	if viewW <= 16 || maxX <= 1 {
+		return
 	}
-	var out []ui.Span
-	var walk func(from, to int, weight int, italic, strike bool, col ui.Color)
-	walk = func(from, to int, weight int, italic, strike bool, col ui.Color) {
-		for k := from; k < to; k = in[k].Next {
-			n := &in[k]
-			switch n.Kind {
-			case parser.Text:
-				out = append(out, ui.Span{
-					Text:          n.Text,
-					Size:          th.FontSize,
-					Weight:        weight,
-					Italic:        italic,
-					Strikethrough: strike,
-					Color:         col,
-				})
-			case parser.SoftBreak, parser.LineBreak:
-				out = append(out, ui.Span{Text: " ", Size: th.FontSize, Color: col})
-			case parser.Code:
-				out = append(out, ui.Span{
-					Text:       n.Text,
-					Font:       "monospace",
-					Size:       th.FontSize * th.CodeSize,
-					Color:      th.Code,
-					Background: th.CodeBackground,
-				})
-			case parser.Strong:
-				w := th.StrongWeight
-				if header {
-					w = 600
-				}
-				walk(k+1, n.Next, w, italic, strike, th.Strong)
-			case parser.Emphasis:
-				walk(k+1, n.Next, weight, true, strike, col)
-			case parser.Strikethrough:
-				walk(k+1, n.Next, weight, italic, true, p.inkMuted)
-			case parser.Link:
-				walk(k+1, n.Next, max(weight, 500), italic, strike, th.Link)
-			default:
-				if txt := parser.PlainText(in[k:n.Next]); txt != "" {
-					out = append(out, ui.Span{Text: txt, Size: th.FontSize, Weight: weight, Color: col})
-				}
+	const inset float32 = 4
+	trackW := max(float32(0), viewW-2*inset)
+	if trackW <= 0 {
+		return
+	}
+	thumbW := min(trackW, max(float32(28), viewW/(maxX+viewW)*trackW))
+	travel := max(float32(0), trackW-thumbW)
+	left := inset + travel*min(1, max(0, st.X/maxX))
+
+	grab := ui.Box(c.Key(key)).Absolute().Left(left - 4).Bottom(0).Width(thumbW + 8).Height(14).ZIndex(20)
+	dx, _, dragging := grab.Dragged()
+	if dragging && dx != 0 && travel > 0 {
+		st.X = min(maxX, max(0, st.X+dx*maxX/travel))
+		left = inset + travel*min(1, max(0, st.X/maxX))
+		grab.Left(left - 4)
+	}
+	hot := grab.Hovered() || grab.Pressed() || dragging
+	targetOpacity := float32(0)
+	if hostHovered {
+		targetOpacity = 0.55
+	}
+	targetHeight := float32(4)
+	if hot {
+		targetOpacity = 0.85
+		targetHeight = 6
+	}
+	opacity := targetOpacity
+	height := targetHeight
+	if !reduced {
+		opacity = grab.AnimateTo("hthumb-opacity", targetOpacity, ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut})
+		height = grab.AnimateTo("hthumb-height", targetHeight, ui.Animation{Duration: motion.DurationInstant, Ease: easePlumeOut})
+	}
+	grab.Children(func() {
+		ui.Box(c).Absolute().Left(4).Bottom(2 - (height-4)/2).Width(thumbW).Height(height).
+			Radius(height / 2).Background(p.inkFaint).Opacity(opacity).IgnoreInput(true)
+	})
+}
+
+// buildMarkdownDetails 对单块完整闭合的 <details>...</details> HTMLBlock 渲染轻量折叠卡片
+// （对齐旧 Plume Disclosure variant="framed"）。被空行拆分成多块的片段返回 false 交由默认渲染。
+func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options, p palette, msgID int) bool {
+	b := d.Block(blockIdx)
+	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
+	summary, body, defaultOpen, ok := parseDetailsHTML(raw)
+	if !ok {
+		return false
+	}
+	if summary == "" {
+		if strings.HasPrefix(strings.ToLower(c.Locale()), "en") {
+			summary = "Details"
+		} else {
+			summary = "详情"
+		}
+	}
+	th := a.replyMarkdownTheme(p)
+	reduced := a.reduceMotion(c)
+	now := c.Now()
+	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
+
+	card := ui.Column(c.Key("mddetails-"+detailsKey)).FillWidth().Margin(2, 0).
+		Radius(p.rBtn).Border(1, p.lineSoft).Clip()
+	open := ui.Local(card, "details-open", func() bool { return defaultOpen })
+	card.Children(func() {
+		hdr := ui.ButtonBase(c.Key("mddetails-hdr-"+detailsKey)).FillWidth().
+			Padding(8, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
+		arrowCol := p.inkFaint
+		titleCol := p.inkMuted
+		if hdr.Hovered() {
+			arrowCol = p.inkMuted
+			titleCol = p.ink
+		}
+		hdr.Children(func() {
+			rotatingChevron(c, *open, 13, arrowCol, 0, reduced)
+			ui.Text(c, summary).FontSize(th.FontSize).TextColor(titleCol).Grow(1).MinWidth(0)
+		})
+		var bodyShown float32
+		hdr.OnClick(func() {
+			next := !*open
+			shrinking := float32(0)
+			if !next {
+				shrinking = bodyShown
+			}
+			if view := a.currentView(); view != nil {
+				view.holdTranscript(now, shrinking)
+			}
+			*open = next
+		})
+		bodyShown = plumeCollapse(c, "mddetails-body-"+detailsKey, *open, reduced, func() {
+			if body == "" {
+				return
+			}
+			ui.Column(c).FillWidth().Padding(0, 12, 12, 12).Children(func() {
+				markdown.View(c.Key("mddetails-md-"+detailsKey), body, opts)
+			})
+		})
+	})
+	return true
+}
+
+// parseDetailsHTML 仅解析完整闭合在同一 HTMLBlock 内的单个 <details>...</details> 块。
+// 按 CommonMark Type 6 规则，中间含空行的 <details> 会被解析器拆成多个块，此类片段返回 ok=false。
+func parseDetailsHTML(raw string) (summary, body string, defaultOpen, ok bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) < len("<details></details>") {
+		return "", "", false, false
+	}
+	lower := strings.ToLower(s)
+	if !strings.HasPrefix(lower, "<details") || !isDetailsTagBoundary(lower, len("<details")) {
+		return "", "", false, false
+	}
+	openEnd := strings.IndexByte(s, '>')
+	if openEnd < 0 || !strings.HasSuffix(lower, "</details>") {
+		return "", "", false, false
+	}
+	depth := 0
+	for i := 0; i < len(lower); {
+		lt := strings.IndexByte(lower[i:], '<')
+		if lt < 0 {
+			break
+		}
+		i += lt
+		switch {
+		case strings.HasPrefix(lower[i:], "<details") && isDetailsTagBoundary(lower, i+len("<details")):
+			depth++
+			i += len("<details")
+		case strings.HasPrefix(lower[i:], "</details>"):
+			depth--
+			endPos := i + len("</details>")
+			if depth < 0 {
+				return "", "", false, false
+			}
+			if depth == 0 && endPos < len(lower) {
+				return "", "", false, false
+			}
+			i = endPos
+		default:
+			i++
+		}
+	}
+	if depth != 0 {
+		return "", "", false, false
+	}
+
+	openAttrs := lower[len("<details"):openEnd]
+	defaultOpen = hasHTMLBoolAttr(openAttrs, "open")
+
+	inner := s[openEnd+1 : len(s)-len("</details>")]
+	innerLower := strings.ToLower(inner)
+	trimmedStart := len(inner) - len(strings.TrimLeft(inner, " \t\r\n"))
+	if strings.HasPrefix(innerLower[trimmedStart:], "<summary") && isDetailsTagBoundary(innerLower, trimmedStart+len("<summary")) {
+		if sumOpenEnd := strings.IndexByte(inner[trimmedStart:], '>'); sumOpenEnd >= 0 {
+			sumContentStart := trimmedStart + sumOpenEnd + 1
+			if sumClose := strings.Index(innerLower[sumContentStart:], "</summary>"); sumClose >= 0 {
+				rawSummary := inner[sumContentStart : sumContentStart+sumClose]
+				summary = strings.TrimSpace(html.UnescapeString(stripInlineHTMLTags(rawSummary)))
+				body = inner[sumContentStart+sumClose+len("</summary>"):]
+			} else {
+				body = inner
+			}
+		} else {
+			body = inner
+		}
+	} else {
+		body = inner
+	}
+	body = strings.Trim(body, "\r\n")
+	return summary, body, defaultOpen, true
+}
+
+func isDetailsTagBoundary(s string, pos int) bool {
+	if pos >= len(s) {
+		return false
+	}
+	switch s[pos] {
+	case '>', ' ', '\t', '\n', '\r', '/':
+		return true
+	}
+	return false
+}
+
+func hasHTMLBoolAttr(attrs, name string) bool {
+	for _, tok := range strings.Fields(attrs) {
+		if tok == name || strings.HasPrefix(tok, name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+func stripInlineHTMLTags(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inTag := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			inTag = true
+		case '>':
+			if inTag {
+				inTag = false
+				continue
+			}
+			b.WriteByte(s[i])
+		default:
+			if !inTag {
+				b.WriteByte(s[i])
 			}
 		}
 	}
-	walk(0, len(in), baseWeight, false, false, baseColor)
-	if len(out) == 0 {
-		out = append(out, ui.Span{Text: " ", Size: th.FontSize, Color: baseColor})
-	}
-	return out
+	return b.String()
 }
 
 // markdownExcerpt 剥离常见 Markdown 语法符号，供左侧问题导航预览卡显示干净的回答前几行（对齐旧 Plume markdownExcerpt）。
@@ -959,51 +1216,192 @@ func isRunnableShellLang(lang string) bool {
 	}
 }
 
-// buildCodeBlock 对齐 Plume .markdown-code：没有标题栏、默认自动换行、流式未闭合也允许复制；
+type codeBlockWidthKey int
+
+type codeBlockGrowState struct {
+	wasStreaming bool
+	peakW        float32
+	measuredLen  int
+	longestW     float32
+	lastParentW  float32
+	gen          int
+}
+
+// buildCodeBlock 对齐 Plume .markdown-code + growing-width.ts：没有标题栏、默认自动换行、流式未闭合也允许复制；
+// 流式写入期间平滑缓动代码框宽度增长（不超过父栏宽），结束后放开为自然自适应宽；
 // 右上角提供复制按钮，可执行 shell 代码块在复制左侧增加「在终端运行」▶ 按钮。
 func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette, msgID int) {
+	m := locales.In(c.Locale())
 	th := a.replyMarkdownTheme(p)
 	bodySize := a.prefs.fontSizeValue()
 	codeSize := a.prefs.codeFontSizeValue()
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
-	runnable := isRunnableShellLang(b.Language) && cleanShellCommand(b.Code()) != ""
+	code := b.Code()
+	runnable := isRunnableShellLang(b.Language) && cleanShellCommand(code) != ""
+	reduced := a.reduceMotion(c)
 
-	box := ui.Row(c).AlignSelf(ui.Start).MaxWidthPercent(100).AlignItems(ui.Start).Margin(3, 0).
-		Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().
-		// mygo 的代码体顶上只留 0.25em，补到上下各 12px。
-		Padding(12-0.25*bodySize, 0, 0, 0)
-	box.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).FontSize(codeSize).Children(func() {
-			b.Body(c)
-		})
+	host := ui.Column(c.Key("mdcode-host-" + copyKey)).FillWidth().AlignItems(ui.Start)
+	parentW := host.LayoutBounds().W
+	streaming := markdown.StreamingActive(c) && b.Open
+	gs := ui.Local(host, "mdcode-grow", func() codeBlockGrowState { return codeBlockGrowState{} })
 
-		// 按钮与第一行代码居中对齐。
-		topPad := max(float32(0), 10.5-(12-0.25*bodySize))
-		ui.Row(c).Shrink(0).Padding(topPad, 8, 0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
-			if runnable {
-				runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(24, 24).Radius(p.rSM).Center().
-					Cursor(ui.CursorPointer).Label("在终端运行").Tooltip("在终端运行").Disabled(b.Open).
-					Transition(motion.HoverColors())
-				if runBtn.Hovered() && !b.Open {
-					runBtn.Background(p.ink.Alpha(0.08))
-				}
-				runBtn.Children(func() {
-					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.ink.Alpha(0.70))
-				})
-				if runBtn.Clicked() && !b.Open {
-					a.runCommandInTerminal(c, b.Code())
+	var boxWidth, codeTargetW float32
+	growing := false
+	if reduced {
+		gs.wasStreaming = false
+		gs.peakW = 0
+		gs.measuredLen = 0
+		gs.longestW = 0
+	} else if streaming || gs.wasStreaming {
+		capW := parentW
+		if capW <= 0 {
+			capW = a.chatMaxWidth()
+		}
+		pad := th.FontSize * th.CodeBlockPadding
+		buttonsW := float32(36) // 右侧按钮簇：左距 4 + 复制 24 + 右距 8
+		if runnable {
+			buttonsW += 26 // 终端运行 24 + 间距 2
+		}
+		extraW := 2*pad + buttonsW + 4 // 左右边框 2 + 亚像素余量 2
+		codeFont := th.CodeFont
+		if codeFont == "" {
+			codeFont = "monospace"
+		}
+		measureSize := th.FontSize * th.CodeSize
+		if len(code) < gs.measuredLen || (parentW > 0 && gs.lastParentW > 0 && parentW > gs.lastParentW+1 && gs.longestW+extraW >= gs.lastParentW) {
+			gs.measuredLen = 0
+			gs.longestW = 0
+		}
+		if len(code) > gs.measuredLen && (capW <= 0 || gs.longestW+extraW < capW) {
+			start := gs.measuredLen
+			if start > 0 {
+				if nl := strings.LastIndexByte(code[:start], '\n'); nl >= 0 {
+					start = nl + 1
+				} else {
+					start = 0
 				}
 			}
+			for start < len(code) {
+				end := strings.IndexByte(code[start:], '\n')
+				var line string
+				if end < 0 {
+					line = code[start:]
+					start = len(code)
+				} else {
+					line = code[start : start+end]
+					start += end + 1
+				}
+				line = strings.TrimRight(line, "\r")
+				if line != "" {
+					w, _ := c.MeasureText(0, ui.Span{Text: line, Font: codeFont, Size: measureSize})
+					if w > gs.longestW {
+						gs.longestW = w
+					}
+					if capW > 0 && gs.longestW+extraW >= capW {
+						break
+					}
+				}
+			}
+			gs.measuredLen = len(code)
+		}
+		naturalW := gs.longestW + extraW
+		if streaming {
+			gs.wasStreaming = true
+			gs.peakW = max(gs.peakW, naturalW)
+		}
+		targetW := gs.peakW
+		if !streaming {
+			targetW = max(gs.peakW, naturalW)
+		}
+		if capW > 0 && targetW > capW {
+			targetW = capW
+		}
+		if parentW > 0 && gs.lastParentW > 0 && math.Abs(float64(parentW-gs.lastParentW)) > 1 {
+			gs.gen++
+		}
+		if parentW > 0 {
+			gs.lastParentW = parentW
+		}
+		animW := host.AnimateTo(codeBlockWidthKey(gs.gen), targetW, ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut})
+		moving := math.Abs(float64(animW-targetW)) > 0.5
+		if streaming || moving {
+			boxWidth = animW
+			growing = moving
+			codeTargetW = max(float32(0), targetW-buttonsW-2)
+		} else {
+			gs.wasStreaming = false
+			gs.peakW = 0
+			gs.measuredLen = 0
+			gs.longestW = 0
+			gs.gen++
+		}
+	}
 
-			copyIconButton(c, p, copyButtonSpec{
-				key:      "code-copy-" + copyKey,
-				label:    "复制代码",
-				text:     b.Code(),
-				size:     24,
-				iconSize: 13.5,
-				radius:   p.rSM,
-				hoverBg:  p.ink.Alpha(0.08),
-				idleFg:   p.ink.Alpha(0.65),
+	host.Children(func() {
+		box := ui.Row(c.Key("mdcode-"+copyKey)).AlignSelf(ui.Start).MaxWidthPercent(100).AlignItems(ui.Start).Margin(3, 0).
+			Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().
+			// mygo 的代码体顶上只留 0.25em，补到上下各 12px。
+			Padding(12-0.25*bodySize, 0, 0, 0)
+		if boxWidth > 0 {
+			box.Width(boxWidth)
+		}
+		box.Children(func() {
+			codeCol := ui.Column(c).Grow(1).MinWidth(0).FontSize(codeSize)
+			if growing && codeTargetW > 0 {
+				// 宽度过渡期间按目标宽排版并裁切右沿，避免过渡中途被夹出多余折行把高度顶跳（对齐 markdown.css）。
+				codeCol.Clip().Children(func() {
+					ui.Column(c).Width(codeTargetW).Shrink(0).Children(func() {
+						b.Body(c)
+					})
+				})
+			} else {
+				codeCol.Children(func() {
+					b.Body(c)
+				})
+			}
+
+			// 按钮与第一行代码居中对齐。
+			topPad := max(float32(0), 10.5-(12-0.25*bodySize))
+			ui.Row(c).Shrink(0).Padding(topPad, 8, 0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
+				if runnable {
+					runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(24, 24).Radius(p.rSM).Center().
+						Cursor(ui.CursorPointer).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal()).Disabled(b.Open).
+						Transition(motion.HoverColors())
+					if runBtn.Hovered() && !b.Open {
+						runBtn.Background(p.ink.Alpha(0.08))
+					}
+					runBtn.Children(func() {
+						ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.ink.Alpha(0.70))
+					})
+					if runBtn.Clicked() && !b.Open {
+						a.runCommandInTerminal(c, code)
+					}
+				}
+
+				copyBtn := ui.ButtonBase(c.Key("code-copy-"+copyKey)).Size(24, 24).Radius(p.rSM).Center().
+					Cursor(ui.CursorPointer).Label(m.MdCopyCode()).Tooltip(m.MdCopyCode()).Transition(motion.HoverColors())
+				copiedUntil := ui.Local(copyBtn, "copy-until", func() time.Time { return time.Time{} })
+				if copyBtn.Clicked() {
+					c.WriteClipboard(code)
+					*copiedUntil = c.Now().Add(copyFeedbackDuration)
+				}
+				copied := c.Now().Before(*copiedUntil)
+				if copied {
+					c.After(copiedUntil.Sub(c.Now()))
+				}
+				copyFg := p.ink.Alpha(0.65)
+				if copyBtn.Hovered() {
+					copyBtn.Background(p.ink.Alpha(0.08))
+					copyFg = p.ink
+				}
+				copyIcon := iconCopy
+				if copied {
+					copyIcon = iconCheck
+					copyFg = p.ok
+				}
+				copyBtn.Children(func() {
+					ui.Icon(c, copyIcon).Size(13.5, 13.5).TextColor(copyFg)
+				})
 			})
 		})
 	})

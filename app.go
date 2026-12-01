@@ -13,12 +13,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"plume/internal/agent"
 	"plume/internal/gitutil"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/magpie"
+	"plume/internal/markdown"
 	"plume/internal/project"
 	"plume/internal/session"
 	"plume/internal/tools"
@@ -37,8 +38,12 @@ type chatMessage struct {
 	thinkingDurationMs int64
 	thinkingScroll     ui.ScrollState
 	thinkingPinned     bool
-	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态。
-	bubbleExpanded bool
+	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态；以下字段缓存测字高度避免每帧重测。
+	bubbleExpanded     bool
+	bubbleMeasureText  string
+	bubbleMeasureWidth float32
+	bubbleMeasureSize  float32
+	bubbleMeasuredH    float32
 	// inlineEditing 与 inlineEditDraft 承载用户气泡原地编辑状态（对齐旧 Plume MessageEditor）。
 	inlineEditing    bool
 	inlineEditDraft  string
@@ -131,7 +136,9 @@ type sessionDraft struct {
 // sessionView 是一个打开过的会话：消息、队列、在不在跑、滚到哪里。
 type sessionView struct {
 	// id 为空时是还没存进会话库的新对话。
-	id       string
+	id string
+	// viewKey 是稳定的界面节点 key，避免新对话 adoptDraft 拿到正式 id 时重建整棵转录树。
+	viewKey  string
 	messages []*chatMessage
 	queue    []session.QueueItem
 	loading  bool
@@ -142,6 +149,8 @@ type sessionView struct {
 
 	listState   ui.ListState
 	scrollState ui.ScrollState
+	// followFlow 跟踪流式长高速率并驱动速率自适应临界阻尼跟底弹簧（对齐 Electron useFollowBottom.ts）。
+	followFlow transcriptFollowFlow
 	// returning 为真时正在执行点「回到底部」后的 420ms 平滑滑行。
 	returning   bool
 	returnEndAt time.Time
@@ -176,6 +185,27 @@ type sessionView struct {
 	touchedFiles map[string]bool
 	// selQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。
 	selQuote selectionQuoteState
+	// transcriptCache 按轻量签名缓存 buildTranscriptItems 结果，避免每帧全量扫描历史消息与重算回合统计。
+	transcriptCacheValid bool
+	transcriptCacheSig   uint64
+	transcriptCacheCount int
+	transcriptCacheItems []transcriptItem
+}
+
+// uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：
+// 同一新对话从草稿落盘拿到正式 id 时保持不变，切换不同 sessionView 时变化。
+func (v *sessionView) uiKey() string {
+	if v == nil {
+		return ""
+	}
+	if v.viewKey == "" {
+		if v.id != "" {
+			v.viewKey = v.id
+		} else {
+			v.viewKey = fmt.Sprintf("draft-%p", v)
+		}
+	}
+	return v.viewKey
 }
 
 type revertConfirmState struct {
@@ -209,6 +239,8 @@ type app struct {
 	refreshTray        func()
 	openAtLogin        func() bool
 	setOpenAtLogin     func(bool) error
+	chosenLocale       func() string
+	setLocale          func(string)
 	updater            appUpdater
 	upd                updateState
 	newPopoutWindow    popoutWindowFactory
@@ -279,8 +311,8 @@ type app struct {
 	sessionMenuAnchorHandle ui.Handle
 	chatTitleMenuHandle     ui.Handle
 	chatPaneHandle          ui.Handle
-	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度），见 buildUnifiedFrame。
-	chatColumnLayout [5]float32
+	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度、正文上限宽），见 buildUnifiedFrame。
+	chatColumnLayout [6]float32
 
 	newTerminal        terminalFactory
 	panelOpen          bool
@@ -303,15 +335,24 @@ type app struct {
 	panelWindows   []*panelPopoutWindow
 	nextPanelWinID int
 
-	settingsOpen    bool
-	settingsSection settingsSectionID
-	settingsScroll  ui.ScrollState
+	settingsOpen          bool
+	settingsSection       settingsSectionID
+	settingsScroll        ui.ScrollState
+	settingsGeneralActive bool
+	openAtLoginState      bool
+	openAtLoginLoaded     bool
 
 	// 已归档页面搜索与批量选择状态
 	archivedQuery        string
 	archivedSelectMode   bool
 	archivedSelected     map[string]bool
 	archivedClearConfirm bool
+	archivedListState    ui.ListState
+	archivedCacheValid   bool
+	archivedCacheSig     uint64
+	archivedCacheCount   int
+	archivedAllCount     int
+	archivedFiltered     []session.Summary
 
 	// 存储设置页状态
 	storageStats     session.StorageStats
@@ -325,7 +366,7 @@ type app struct {
 	composerHandle     ui.Handle
 	attachments        []pendingAttachment
 	nextAttachmentID   int
-	mediaBitmaps       map[string]*ui.Bitmap
+	mediaBitmaps       mediaBitmapCache
 	quotes             []draftQuote
 	nextQuoteID        int
 	quotePreviewID     string
@@ -587,19 +628,20 @@ func (a *app) currentView() *sessionView {
 	return a.views[a.currentID]
 }
 
-func (a *app) currentTitle() string {
+func (a *app) currentTitle(m locales.Messages) string {
 	for _, summary := range a.sessions {
 		if summary.ID == a.currentID && summary.Title != "" {
 			return summary.Title
 		}
 	}
-	return "新会话"
+	return m.TrayNewSessionFallback()
 }
 
 // buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）：
 // 左侧 15×15 文件夹图标 + 常规字重纯文本标题（不响应点击、保留顶行拖窗与长标题截断让位）+ 右侧 28×28 的「⋯」会话操作按钮。
 func (a *app) buildChatTitleControl(c *ui.Context, p palette) {
-	title := a.currentTitle()
+	m := locales.In(c.Locale())
+	title := a.currentTitle(m)
 	ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkFaint).Shrink(0)
 	ui.Text(c, title).FontSize(a.prefs.fontSizeValue()).FontWeight(400).TextColor(p.ink).SingleLine().Shrink(1).MinWidth(0)
 	if a.currentID == "" {
@@ -610,8 +652,8 @@ func (a *app) buildChatTitleControl(c *ui.Context, p palette) {
 	iconButton(c, p, iconButtonSpec{
 		key:         "chat-title-menu",
 		icon:        iconMoreHorizontal,
-		label:       "会话操作",
-		tooltip:     "会话操作",
+		label:       m.SidebarSessionActions(),
+		tooltip:     m.SidebarSessionActions(),
 		noTooltip:   menuOpen,
 		size:        28,
 		iconSize:    15,
@@ -906,16 +948,29 @@ func (a *app) sendFromComposer(text string) {
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
 	delete(a.drafts, a.currentID)
-	if len(atts) == 0 && len(qs) == 0 {
-		expanded, handled := a.expandComposerText(text)
-		if handled {
+	if trimmed := strings.TrimSpace(text); trimmed == "/clear" {
+		a.openSession("")
+		return
+	}
+	if text != "" {
+		snap, needsIO := a.captureComposerExpandSnapshot(text)
+		if needsIO && a.update != nil {
+			update := a.update
+			rawText := text
+			go func() {
+				expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(rawText, snap)
+				update(func() {
+					if scanned {
+						a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
+					}
+					a.sendMessageWithQuotes(expanded, atts, qs)
+				})
+			}()
 			return
 		}
-		text = expanded
-	} else if text != "" {
-		expanded, handled := a.expandComposerText(text)
-		if handled {
-			return
+		expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(text, snap)
+		if scanned {
+			a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
 		}
 		text = expanded
 	}
@@ -977,7 +1032,7 @@ func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content
 		saved, err := store.Enqueue(context.Background(), sid, item)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "写入排队消息失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			for i := range view.queue {
@@ -1100,7 +1155,7 @@ func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, im
 		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "更新历史失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.replaceSessionSummary(updated)
@@ -1112,12 +1167,16 @@ func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, im
 func (a *app) startTurn(view *sessionView, text string, images []llm.Content, isContinue bool, model composerModel) {
 	now := time.Now()
 	wasFirstTurn := len(view.messages) == 0 && !isContinue
+	fromWelcome := view.id == "" && wasFirstTurn
 	var user *chatMessage
 	if !isContinue {
 		user = a.newMessage(true, text, now)
 		user.images = images
 		user.done = true
-		user.sentAt = now
+		// 欢迎页发出的新对话首句随整页一起挂上，那时只演输入框入场，不演气泡动画（对齐旧 Plume UserBubble.tsx）。
+		if !fromWelcome {
+			user.sentAt = now
+		}
 		view.messages = append(view.messages, user)
 		// 发出一句新话立刻贴回底部（对齐旧 Plume Transcript.tsx：回答在末尾，不等留在高处）。
 		view.returning = false
@@ -1563,7 +1622,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "撤回消息失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.replaceSessionSummary(updated)
@@ -1593,7 +1652,7 @@ func (a *app) forkAtMessage(msg *chatMessage) {
 		forked, err := store.Fork(context.Background(), sid, throughSeq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "分叉失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppForkFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.sessions = append([]session.Summary{forked}, a.sessions...)
@@ -1784,26 +1843,26 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 				a.setSessionActivity(sessionID, activityFailed)
 				a.pushToast(ui.Toast{
 					ID:       "session-done-" + sessionID,
-					Title:    fmt.Sprintf("「%s」执行失败", title),
+					Title:    locales.AppSessionFailedToast(title),
 					Type:     "error",
-					Action:   "跳转",
+					Action:   locales.AppToastJump(),
 					OnAction: func() { a.openSession(sessionID) },
 				})
 			} else {
 				a.setSessionActivity(sessionID, activityDone)
 				a.pushToast(ui.Toast{
 					ID:       "session-done-" + sessionID,
-					Title:    fmt.Sprintf("「%s」已完成", title),
+					Title:    locales.AppSessionDoneToast(title),
 					Type:     "success",
-					Action:   "跳转",
+					Action:   locales.AppToastJump(),
 					OnAction: func() { a.openSession(sessionID) },
 				})
 			}
 		}
 		if a.prefs.notificationsEnabled() && a.notifyDesktop != nil {
-			body := "已完成回复"
+			body := locales.AppNotifyReplyDone()
 			if failed {
-				body = "执行失败"
+				body = locales.NotifyStatusFailed()
 			}
 			a.notifyDesktop(sessionID, title, body)
 		}
@@ -1820,7 +1879,7 @@ func (a *app) sessionTitleByID(id string) string {
 			return s.Title
 		}
 	}
-	return "新会话"
+	return locales.TrayNewSessionFallback()
 }
 
 func (a *app) stopCurrent() {
@@ -1839,7 +1898,7 @@ func (a *app) exportSessionMarkdown(sessionID string) {
 	store, saveDlg, update := a.store, a.saveFileDialog, a.update
 	go func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       "导出会话为 Markdown",
+			Title:       locales.AppExportMarkdownTitle(),
 			DefaultPath: title + ".md",
 			Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
 		})
@@ -1852,14 +1911,14 @@ func (a *app) exportSessionMarkdown(sessionID string) {
 		}
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "导出 Markdown 失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppExportMarkdownFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			out := dst
 			a.pushToast(ui.Toast{
-				Title:    "已导出为 Markdown",
+				Title:    locales.AppExportMarkdownDoneToast(),
 				Type:     "success",
-				Action:   "在访达中显示",
+				Action:   locales.SettingsRevealInFinder(),
 				OnAction: func() { mygo.Shell.ShowItemInFolder(out) },
 			})
 		})
@@ -1875,9 +1934,9 @@ func (a *app) exportSessionSQLite(sessionID string) {
 	store, saveDlg, update := a.store, a.saveFileDialog, a.update
 	go func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       "导出会话为 SQLite",
+			Title:       locales.AppExportSQLiteTitle(),
 			DefaultPath: title + ".db",
-			Filters:     []mygo.FileFilter{{Name: "SQLite 数据库", Extensions: []string{"db", "sqlite"}}},
+			Filters:     []mygo.FileFilter{{Name: locales.AppFileFilterSQLite(), Extensions: []string{"db", "sqlite"}}},
 		})
 		if err != nil || dst == "" {
 			return
@@ -1885,14 +1944,14 @@ func (a *app) exportSessionSQLite(sessionID string) {
 		err = store.ExportSessionSQLite(context.Background(), sessionID, dst)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "导出 SQLite 失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppExportSQLiteFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			out := dst
 			a.pushToast(ui.Toast{
-				Title:    "已导出为 SQLite",
+				Title:    locales.AppExportSQLiteDoneToast(),
 				Type:     "success",
-				Action:   "在访达中显示",
+				Action:   locales.SettingsRevealInFinder(),
 				OnAction: func() { mygo.Shell.ShowItemInFolder(out) },
 			})
 		})
@@ -1907,9 +1966,9 @@ func (a *app) exportAllSQLite() {
 	store, saveDlg, update := a.store, a.saveFileDialog, a.update
 	go func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       "导出全部会话",
+			Title:       locales.AppExportAllTitle(),
 			DefaultPath: "plume-sessions.db",
-			Filters:     []mygo.FileFilter{{Name: "SQLite 数据库", Extensions: []string{"db", "sqlite"}}},
+			Filters:     []mygo.FileFilter{{Name: locales.AppFileFilterSQLite(), Extensions: []string{"db", "sqlite"}}},
 		})
 		if err != nil || dst == "" {
 			return
@@ -1917,14 +1976,14 @@ func (a *app) exportAllSQLite() {
 		err = store.ExportAllSQLite(context.Background(), dst)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "导出全部会话失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppExportAllFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			out := dst
 			a.pushToast(ui.Toast{
-				Title:    "已导出全部会话记录",
+				Title:    locales.AppExportAllDoneToast(),
 				Type:     "success",
-				Action:   "在访达中显示",
+				Action:   locales.SettingsRevealInFinder(),
 				OnAction: func() { mygo.Shell.ShowItemInFolder(out) },
 			})
 		})
@@ -1948,11 +2007,11 @@ func (a *app) addAttachmentsFromDialog() {
 	openDlg, update := a.openFileDialog, a.update
 	go func() {
 		paths, err := openDlg(mygo.OpenDialogOptions{
-			Title:    "添加附件",
+			Title:    locales.AppAttachDialogTitle(),
 			Multiple: true,
 			Filters: []mygo.FileFilter{
-				{Name: "图片与文本", Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
-				{Name: "所有文件", Extensions: []string{"*"}},
+				{Name: locales.AppFileFilterMediaAndText(), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
+				{Name: locales.AppFileFilterAllFiles(), Extensions: []string{"*"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {
@@ -2089,7 +2148,7 @@ func (a *app) view(c *ui.Context) {
 		curPanelW := max(float32(0), innerPanelW*panelProgress)
 		// 消息流和输入框的左右留白按 Bounds 量列宽，拿到的是上一帧的布局；mygo 改完尺寸只建一帧，
 		// 列宽变了就再要一帧，拖完或改完窗口时留白落在最终列宽上，不停在差一步的那个宽度。
-		chatColumnLayout := [5]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress}
+		chatColumnLayout := [6]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress, a.chatMaxWidth()}
 		if chatColumnLayout != a.chatColumnLayout {
 			a.chatColumnLayout = chatColumnLayout
 			c.AnimationFrame()
@@ -2331,6 +2390,7 @@ func classifyFailureHint(msg string) string {
 	switch {
 	case strings.Contains(lower, "401") || strings.Contains(lower, "403") ||
 		strings.Contains(lower, "api key") || strings.Contains(lower, "unauthorized") ||
+		strings.Contains(lower, "authentication") || strings.Contains(lower, "disconnected") ||
 		strings.Contains(lower, "密钥") || strings.Contains(lower, "鉴权") || strings.Contains(lower, "未连接"):
 		return "check-key"
 	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") || strings.Contains(lower, "invalid") || strings.Contains(lower, "不支持") || strings.Contains(lower, "不存在")):
