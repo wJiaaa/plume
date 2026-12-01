@@ -1,0 +1,56 @@
+# Plume 统一本地工程入口（与 CI 保持完全一致，显式 GOWORK=off）
+
+SHELL := /usr/bin/env bash
+export GOWORK := off
+
+.PHONY: help fmt vet lint check check-gates check-size test race build dev clean
+
+help: ## 显示全部可用命令
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+fmt: ## 使用 gofmt 格式化双模块全部 Go 源码
+	gofmt -s -w . pkg
+
+vet: ## 运行双模块 go vet 与 mygo vet
+	go vet ./...
+	go tool mygo vet .
+	cd pkg && go vet ./...
+
+lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
+	@if command -v golangci-lint >/dev/null 2>&1; then \
+		golangci-lint run ./...; \
+	else \
+		echo "提示: 未检测到 golangci-lint，跳过（可执行 brew install golangci-lint 安装）"; \
+	fi
+
+check-size: ## 检查生产 Go 文件 400 行红线与棘轮基线
+	bash scripts/ci/check-file-size.sh
+
+check-gates: ## 仅执行格式、vet、依赖白名单、主题同步、文件行数与离线 SDK 门禁
+	@unformatted="$$(gofmt -l . pkg)"; \
+	if [ -n "$$unformatted" ]; then echo "$$unformatted"; exit 1; fi
+	$(MAKE) vet
+	bash scripts/ci/check-imports.sh
+	bash scripts/ci/check-theme-transitions.sh
+	bash scripts/ci/check-file-size.sh
+	bash scripts/ci/check-plugin-sdk.sh
+
+check: ## 运行与 CI 完全一致的 8 步全量门禁与无头单测
+	bash scripts/ci/check.sh
+
+test: ## 运行双模块无头单元测试
+	cd pkg && CGO_ENABLED=0 go test -count=1 ./...
+	CGO_ENABLED=0 go test -p 1 -count=1 ./...
+
+race: ## 运行契约模块、插件微内核与主题包的竞态检测测试
+	cd pkg && go test -race -count=1 ./...
+	go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface ./internal/prefs ./internal/assets
+
+build: ## 构建当前平台原生桌面安装包（跳过 DMG）
+	GOFLAGS="" go tool mygo build -skip-dmg
+
+dev: ## 启动本地开发模式桌面端
+	GOFLAGS="" go tool mygo dev
+
+clean: ## 清理本地构建产物与缓存
+	rm -rf build .mygo coverage.out

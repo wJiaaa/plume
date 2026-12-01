@@ -1,0 +1,77 @@
+# Plume 工程与协作规范（AGENTS.md）
+
+本文件是 Plume 仓库面向**人类开发者与 AI 编程助手**的权威工程规范单一事实源。所有新增代码、重构与评审均须以本规范为准，并接受 `bash scripts/ci/check.sh` 自动化验证。
+
+---
+
+## 1. 核心架构与模块边界（CI 强制）
+
+1. **双模块结构（严禁提交 `go.work`）**
+   - 根模块 `module plume`（Go `1.27.4`）承载桌面端与全部 `internal/*` 包。
+   - 独立契约子模块 `pkg/go.mod`（`module github.com/wJiaaa/plume/pkg`，Go `1.22.0`）必须保持**纯 Go 标准库、零第三方依赖、零 cgo、无 `replace`/`tool`**。
+   - 所有 Go 命令必须显式设置 `GOWORK=off`。
+2. **单向依赖白名单（`scripts/ci/check-imports.sh`）**
+   - 任何包不得反向引用根包 `plume`。
+   - 领域与基础包（`agent`、`tools`、`workspace`、`sandbox`、`project`、`gitutil`、`llm`、`session`、`magpie`、`prefs`、`assets`、`pluginhost`）严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `session` 允许 `mygo/plugins/sqlite`）。
+   - `internal/ui/*`（含 `theme`、`pluginsurface`）严禁引用 `internal/pluginhost` 或 `pkg/pluginsdk`。
+   - 根包 `plume` 严禁直引 `internal/pluginhost` 或 `pkg/pluginsdk`，必须经 `internal/pluginruntime` 装配。
+   - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。
+3. **原生插件生产安全红线（ADR-0002）**
+   - 生产装配固定注入拒绝型 `DenySandboxLauncher`（无 OS 隔离后端时零 PID 返回 `isolation_unavailable`），禁止以普通 `exec.Command` 降级。
+   - 未签名开发开关仅在 `-tags plumeplugindev` 且 `PLUME_ALLOW_UNSIGNED_PLUGINS=1` 时生效；坏签名绝不当作未签放行。
+
+---
+
+## 2. 文件规模、命名与可读性规范（CI 强制）
+
+1. **单文件 ≤ 400 行硬红线（`scripts/ci/check-file-size.sh`）**
+   - 所有新增生产 `.go` 文件不得超过 **400 行**（含注释与空行）。
+   - 历史超限文件受 `scripts/ci/file-size-baseline.txt` 棘轮约束：**只允许缩减、禁止增加哪怕 1 行**；缩减至 ≤ 400 行后立即移出基线。
+   - 测试文件建议控制在 **600 行以内**，按场景拆分独立测试文件。
+2. **函数与结构体高内聚**
+   - 业务逻辑/算法函数目标 **≤ 80 行**，UI 布局构建函数目标 **≤ 120 行**，嵌套深度不超过 4 层；超过时优先提取语义清晰的子函数或纯计算辅助函数。
+   - 避免继续向根包 `app` 结构体堆叠散落字段：新增模块状态应封装为独立命名子结构体（如 `sidebarState`、`composerState`、`panelState`），将状态与行为聚合在对应文件簇中。
+3. **文件命名即模块位置**
+   - 根包与大型包统一按 `<领域前缀>_<子职责>.go` 命名（例如 `chat_transcript.go`、`chat_composer.go`、`chat_queue.go`、`tool_read.go`、`tool_bash.go`、`registry_lifecycle.go`），确保仅浏览目录树即可秒定位源码。
+   - 每个独立 Go 包提供清晰的包级注释（`doc.go` 或主文件顶部），每个生产文件顶部用 1–3 行中文注释说明该文件的单一职责与核心入口。
+4. **注释与代码风格**
+   - 全仓库使用 `gofmt` 标准格式，注释使用简洁准确的中文，聚焦**职责边界、设计意图、非显而易见的不变量与陷阱原因**（不写复述代码的废话注释）。
+   - 所有跨包导出的类型、常量、函数与方法必须有规范 GoDoc 注释。
+
+---
+
+## 3. UI 主题、动效与 MyGo 约束（CI 强制）
+
+所有 UI 生产代码（根包 `*.go` 与 `internal/ui/**`，除 `internal/ui/theme/` 外）必须遵守以下四条红线，由 `scripts/ci/check-theme-transitions.sh` 自动检查：
+
+1. **悬停/聚焦颜色过渡**：使用 `p.hover(el)` / `p.hoverWith(el, tr)`，禁止裸调 `el.Transition(motion.HoverColors())`。
+2. **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `p.motion(el, tr)` 或 `theme.ApplyMotion(el, tr)`，禁止裸调 `el.Transition(...)`。
+3. **离屏 GPU 缓存**：使用 `p.cacheLayer(el)`，禁止裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）。
+4. **局部前景/图标色动画与明暗插值**：使用 `p.animateColor(el, key, target, anim)`（带 `Epoch` 世代防回闪）以及连续 `p.darkMix` + `lerpFloat32`/`theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.dark` 布尔硬切。
+
+---
+
+## 4. 错误处理、并发与测试纪律
+
+1. **禁止静默吞掉关键错误**：文件读写、进程清理、桌面桥接与用户交互操作（打开文件/链接等）不得无故 `_ = fn(...)`；用户触发失败应反馈 Toast/提示，后台清理失败应记录诊断信息或向上传播；确属无害忽略的调用需附简短原因注释。
+2. **并发与时钟**：后台协程必须绑定 `context.Context` 或显式停止通道，确保进程退出可回收无泄漏；轮询优先使用 `time.Ticker` 配合 `select <-ctx.Done()`，避免裸 `time.Sleep`。
+3. **测试无 Magic Sleep**：测试同步等待异步状态时必须使用通道信号或有界条件轮询（`waitUntil` / `applyUntil`），禁止用固定 `time.Sleep` 猜测异步完成时间。
+4. **缺陷修复必须带回归测试**：修复逻辑/并发/UI 视觉缺陷时，必须补充在旧代码上会失败、在新代码上稳定通过的自动化测试（并发修复需跑通 `-race -count=3`）。
+
+---
+
+## 5. 标准验证命令（提交前必跑）
+
+```bash
+# 全量 8 步双模块 CI 门禁与无头单元测试
+make check
+# 等价于：bash scripts/ci/check.sh
+
+# 核心与插件包竞态校验
+make race
+
+# 打包 macOS 原生应用包验证（确认干净 GOFLAGS=""）
+make build
+```
+
+任何改动合并或提交前，必须保证 `make check` 全部绿灯且 `git status` 无未追踪临时产物。

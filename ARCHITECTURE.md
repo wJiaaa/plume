@@ -2,7 +2,7 @@
 
 Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo）原生界面：界面由 mygo 在 GPU 上绘制，整个应用是一个 Go 程序。旧实现在 `main` 分支，旧的架构说明是 `git show main:ARCHITECTURE.md`。
 
-目录与依赖边界决策见 [docs/adr/0001-directory-layout.md](docs/adr/0001-directory-layout.md)，原生插件微内核与独立纯标准库契约子模块的窄例外边界见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md) 与 [docs/plugins/v1.md](docs/plugins/v1.md)。
+目录与依赖边界决策见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)、[docs/adr/0003-engineering-standards-and-modularization.md](docs/adr/0003-engineering-standards-and-modularization.md) 与 [docs/plugins/v1.md](docs/plugins/v1.md)，日常研发与 AI 协作硬规范见 [AGENTS.md](AGENTS.md)。
 
 ## 定下来的事
 
@@ -44,7 +44,7 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | `internal/agent` | 多步 Agent 循环（相邻只读工具并发、写入/命令串行）、内部 `Tool`/`Hook`/`Registry` 骨架、系统提示词组装、三档权限与高风险命令规则（`AssessCommand`）、续写与智能标题生成 | `packages/core/agent`、`packages/core/loop`、`builtin/approval`、`builtin/prompt` |
 | `internal/tools` | 内置编程工具包（`read` / `write` / `edit` / `ls` / `glob` / `grep` / `bash`），接入工作区边界、权限审批、Diff 元数据与 macOS Seatbelt 沙箱提权 | `packages/builtin/tools` |
 | `internal/session` | 会话库：SQLite（`sessions` 含 `project_id`/`cwd`、`records`、`queue`），支持项目归属与移动、增量更新、截断、分叉、队列持久化、存储统计清理、Markdown / SQLite 导出 | `packages/core/agent/src/session-db.ts` |
-| `scripts/ci/`、`.github/workflows/ci.yml` | 统一双模块 CI 入口（`check.sh`）、生产包直接导入白名单与标签隔离门禁（`check-imports.sh`）、主题过渡同步一致性静态门禁（`check-theme-transitions.sh`）、离线 `file://` 代理冷构建与 7 项仓库外反例门禁（`check-plugin-sdk.sh`） | CI 门禁 |
+| `scripts/ci/`、`.github/workflows/ci.yml` | 统一双模块 8 步 CI 入口（`check.sh`）、生产包直接导入白名单与标签隔离门禁（`check-imports.sh`）、主题过渡同步一致性静态门禁（`check-theme-transitions.sh`）、生产 Go 单文件 400 行红线与棘轮基线门禁（`check-file-size.sh`）、离线 `file://` 代理冷构建与 7 项仓库外反例门禁（`check-plugin-sdk.sh`） | CI 门禁 |
 
 ## 分层与依赖边界（由 `scripts/ci/check-imports.sh` 自动强制）
 
@@ -83,7 +83,7 @@ plume (root main & desktop UI)
 
 ## 验证
 
-- 统一双模块 CI 入口：`bash scripts/ci/check.sh`（由 `.github/workflows/ci.yml` 单 job 调用），依次覆盖 `gofmt -l . pkg`、双模块 `GOWORK=off go vet`、`go tool mygo vet .`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-theme-transitions.sh`、`bash scripts/ci/check-plugin-sdk.sh`、双模块 `CGO_ENABLED=0 go test` 以及 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c` 跨平台测试编译校验。
+- 统一双模块 CI 入口：`make check`（即 `bash scripts/ci/check.sh`，由 `.github/workflows/ci.yml` 调用），依次覆盖 `gofmt -l . pkg`、双模块 `GOWORK=off go vet`、`go tool mygo vet .`、`check-imports.sh`、`check-theme-transitions.sh`、`check-file-size.sh`、`check-plugin-sdk.sh`、双模块 `CGO_ENABLED=0 go test` 以及 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c` 跨平台测试编译校验。
 - 定向竞态检查：`(cd pkg && GOWORK=off go test -race -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface`。
 - 构建标签隔离校验：干净 `GOFLAGS=""` 下 `go list -deps .` 不含 `github.com/egoist/mygo/plugins/automation`，`go list -tags=e2e -deps .` 恰含一份。
 - 在真实窗口里验证：带 `-tags e2e` 构建会引入 mygo 的 Automation 插件（`automation_e2e.go`，正常构建和发布版不带），设好 `MYGO_AUTOMATION=<socket 路径>` 再运行后可用 `mygo-automation` 读界面元素、输入、截图。

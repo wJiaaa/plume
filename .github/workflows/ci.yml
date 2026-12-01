@@ -20,5 +20,24 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Format, vet, dual-module import/SDK gates, headless tests, and Windows test compile
+      - name: Format, vet, dual-module gates, file-size ratchet, headless tests, and Windows test compile
         run: bash scripts/ci/check.sh
+
+  macos-race:
+    name: macOS race tests (pkg & core/plugin/theme packages)
+    runs-on: macos-latest
+    env:
+      GOWORK: "off"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Race tests on macOS
+        run: |
+          (cd pkg && go test -race -count=1 ./...)
+          go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface ./internal/prefs ./internal/assets ./internal/sandbox ./internal/workspace

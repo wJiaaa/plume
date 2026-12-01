@@ -1,0 +1,119 @@
+# Plume
+
+Plume 是一款基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的原生 GPU 渲染 AI 编程与对话桌面应用。整个主体采用单进程原生二进制形态，不依赖 Electron 或内嵌浏览器，同时通过独立纯标准库契约子模块 `pkg/` 为外部原生插件提供强隔离扩展能力。
+
+---
+
+## 核心特性
+
+- **原生 GPU 渲染与丝滑主题体系**：基于 MyGo GPU 绘制与 Oklab 连续色彩插值实现全界面 `190ms` 零滞后明暗切换、4 阶量化原生控件同步、毛玻璃窗口缓冲与「减少动态效果」适配；由独立包 `internal/ui/theme/` 与 CI 静态门禁永久保证零组件撕裂。
+- **多步编程 Agent 与工作区安全边界**：内置 `read` / `write` / `edit` / `ls` / `glob` / `grep` / `bash` 七大工具，结合符号链接防逃逸、密钥与数据目录保护（`internal/workspace`）、macOS Seatbelt fail-closed 沙箱（`internal/sandbox`）及三档权限审批流。
+- **原生多面板工作台**：支持按会话持久化的多标签右侧边面板（原生终端、项目文件树、`editor.View` 代码预览、`editor.DiffView` Git 分栏/统一 Diff），以及独立会话窗口与弹出面板窗口。
+- **高效对话与输入体验**：流式出字节奏控制、无框思考块折叠、工具组 Diff 预览、排队条与拖拽重排、划词引用、问题导航、`@` / `/` / `$` 自动补全、附件与全屏看图器。
+- **原生插件微内核（Wave 1）**：独立纯标准库契约模块 `pkg/`（`pluginapi` / `uischema` / `pluginsdk`）、Ed25519 签名验真、不可变私有 staging、双向 LF-JSON stdio 线协议、60Hz 声明式 UI 合批投影与生产默认拒绝型沙箱装配。
+
+---
+
+## 目录结构与模块地图
+
+开发者可通过目录与文件名前缀快速定位任意功能模块：
+
+```text
+plume/
+├── main.go / desktop.go / windows.go / updater.go   应用入口、原生菜单/托盘、多窗口与自动更新
+├── app*.go / preferences.go                         主壳状态、偏好设置与主视图调度
+├── chat*.go / welcome.go / stream_pace.go           欢迎页、消息流、Markdown、工具组审批与输入框
+├── composer_*.go / attachments.go / effort.go       输入自动补全、附件处理与思考档位
+├── sidebar*.go / projects_ui.go                     活动栏、会话侧栏分组拖拽与多源项目管理 UI
+├── panel*.go                                        右侧多标签面板（终端、项目文件、预览、Git）
+├── model_*.go / settings.go                         模型选择器、厂商标映射与设置弹窗
+├── popover.go / overlays.go / dialog.go / widgets.go 浮层、命令面板、看图器、通用弹窗与控件原语
+├── theme.go / motion.go                             根包主题薄适配、线形图标与 Plume 特有动效
+│
+├── internal/
+│   ├── ui/
+│   │   ├── theme/          高内聚主题与过渡安全封装包（零业务依赖：色板、Oklab、Hover/Motion/CacheLayer）
+│   │   └── pluginsurface/  编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings）
+│   ├── agent/              多步 Agent 主循环、Tool/Hook/Registry 接口与权限风险评估
+│   ├── tools/              内置 7 大编程工具实现（按工具职责拆文件）
+│   ├── llm/                中立消息模型、历史清洗与 Anthropic Messages 流式客户端
+│   ├── session/            SQLite 会话/记录/队列持久化与导出
+│   ├── workspace/          多源目录边界校验、符号链接防逃逸与密钥/数据目录保护
+│   ├── sandbox/            命令沙箱策略与 macOS Seatbelt fail-closed 封装
+│   ├── project/            项目注册表与 .plume/config.json 只收紧不放宽配置
+│   ├── gitutil/            本地 Git 状态、双侧 Diff、暂存/放弃/提交封装
+│   ├── magpie/             Magpie 网关与模型凭据热同步
+│   ├── prefs/              preferences.json 0600 原子落盘
+│   ├── assets/             //go:embed 内嵌厂商 SVG 与品牌标志
+│   ├── pluginhost/         原生插件统一宿主（发现、Ed25519 验签、生命周期、线协议、60Hz UI 合批）
+│   └── pluginruntime/      桌面端插件运行时装配与主窗口桥接
+│
+├── pkg/                    独立纯标准库契约子模块（github.com/wJiaaa/plume/pkg，零第三方依赖/零 cgo）
+│   ├── pluginapi/          插件清单、错误码、线协议帧与 Schema
+│   ├── uischema/           声明式 UI 四种表面模型与严格校验
+│   └── pluginsdk/          外部原生插件 Go 服务端 SDK
+│
+├── scripts/ci/             双模块 CI 门禁（依赖白名单、主题同步、单文件 400 行红线、离线 SDK 冷构建）
+├── docs/                   架构决策记录（ADR）与原生插件协议规范
+├── ARCHITECTURE.md         完整架构说明与依赖矩阵
+└── AGENTS.md               工程规范、代码红线与开发/AI 协作手册
+```
+
+---
+
+## 环境要求与快速开始
+
+### 环境要求
+
+- **Go**：`1.27.4`（与 `go.mod` 及 `mygo v0.10.0` 工具链对齐；独立契约子模块 `pkg/` 兼容 Go `1.22.0+`）
+- **操作系统**：macOS `13.0+`（当前主力开发与打包平台；CI 同时在 Linux 跑全量无头单测并校验 Windows 交叉编译）
+- **模型网关**：启动后在「设置 › 模型」中连接 [Magpie](https://github.com/wJiaaa/plume) 即可自动同步模型网关与模型列表（本地数据目录独立存放于 `~/.plume-mygo`，可通过 `PLUME_MYGO_HOME` 覆盖）。
+
+### 常用开发命令
+
+项目提供统一 [Makefile](Makefile) 入口（内部固定 `GOWORK=off` 避免双模块工作区污染）：
+
+```bash
+# 查看全部可用命令
+make help
+
+# 开发模式启动桌面端
+make dev
+
+# 构建 macOS 原生应用包（build/darwin-arm64/Plume.app）
+make build
+
+# 运行全套双模块 CI 门禁与全量无头单测（提交前必跑）
+make check
+
+# 仅跑双模块单元测试 / 核心包竞态测试
+make test
+make race
+
+# 仅检查代码格式、依赖边界、主题过渡门禁与 400 行文件预算
+make fmt
+make vet
+make check-gates
+```
+
+---
+
+## 工程规范与质量门禁
+
+所有贡献与迭代均需遵守 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 定义的硬性工程规范，并由 [scripts/ci/check.sh](scripts/ci/check.sh) 自动校验：
+
+1. **单文件规模红线**：生产 Go 文件严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 实行棘轮门禁，禁止新增超限文件、存量历史文件只降不升直至清零）。
+2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 19 个双模块生产包白名单、领域包零 GUI 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
+3. **主题过渡零撕裂约束**：UI 生产代码禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，必须统一经 `internal/ui/theme` 门面调用（由 `scripts/ci/check-theme-transitions.sh` 强制校验）。
+4. **离线 SDK 契约校验**：由 `scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 7 项违禁反例。
+
+---
+
+## 文档导航
+
+- [ARCHITECTURE.md](ARCHITECTURE.md)：系统架构、双模块依赖图与能力清单
+- [AGENTS.md](AGENTS.md)：面向开发者与 AI 代理的代码规范、封装约束与工作流红线
+- [CONTRIBUTING.md](CONTRIBUTING.md)：贡献指南、提交规范与 PR 自检清单
+- [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)：原生插件微内核与双模块安全边界决策
+- [docs/adr/0003-engineering-standards-and-modularization.md](docs/adr/0003-engineering-standards-and-modularization.md)：工程规范、单文件 400 行红线与模块化演进决策
+- [docs/plugins/v1.md](docs/plugins/v1.md)：原生插件 v1 协议与声明式 UI 规范

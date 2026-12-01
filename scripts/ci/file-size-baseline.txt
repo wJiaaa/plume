@@ -1,0 +1,35 @@
+# 存量超 400 行生产 Go 文件棘轮基线（格式：<相对路径> <当前最大允许行数>）
+# 规则：新增生产 Go 文件一律不得超过 400 行；本表中历史文件只允许缩减，拆至 ≤ 400 行后立即移除，目标清零。
+app.go 2398
+chat.go 3155
+chat_markdown.go 1028
+chat_tools.go 2439
+composer_autocomplete.go 1067
+desktop.go 428
+internal/agent/agent.go 490
+internal/gitutil/git.go 431
+internal/llm/anthropic.go 595
+internal/pluginhost/process.go 760
+internal/pluginhost/registry.go 2028
+internal/pluginhost/transport.go 800
+internal/pluginhost/ui_batch.go 405
+internal/session/store.go 652
+internal/tools/tools.go 850
+internal/ui/pluginsurface/surface.go 483
+model_menu.go 805
+motion.go 893
+overlays.go 877
+panel.go 1185
+panel_files.go 1140
+panel_git.go 584
+pkg/pluginapi/manifest.go 1214
+pkg/pluginapi/wire.go 869
+pkg/pluginsdk/peer.go 877
+pkg/uischema/validate.go 1116
+popover.go 715
+projects_ui.go 1472
+settings.go 1054
+sidebar.go 1019
+sidebar_session.go 1112
+widgets.go 759
+windows.go 817
