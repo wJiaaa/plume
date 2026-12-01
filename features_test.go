@@ -59,15 +59,128 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	h.app.openSession(s2.ID)
 	h.settle()
 
-	// 点击顶行会话标题打开下拉会话菜单。
-	if err := h.tester.Click("会话菜单：会话二"); err != nil {
+	// 点击顶行纯文本标题本身不弹菜单（仅用于显示与拖窗），点击右侧 28×28 的「⋯」按钮才打开下拉会话菜单。
+	titleRect, ok := h.tester.Find("会话二")
+	if !ok || titleRect.Y >= mainToolbarHeight {
+		t.Fatalf("找不到顶行会话标题：rect=%v ok=%v", titleRect, ok)
+	}
+	h.tester.Move(titleRect.X+titleRect.W/2, titleRect.Y+titleRect.H/2)
+	h.tester.Frame()
+	if h.tester.Cursor() == ui.CursorPointer {
+		t.Fatal("悬停顶行纯文本标题不应切换为指针光标")
+	}
+	h.tester.ClickAt(titleRect.X+titleRect.W/2, titleRect.Y+titleRect.H/2)
+	h.settle()
+	if _, ok := h.tester.Find("会话选项"); ok {
+		t.Fatal("点击顶行纯文本标题不应打开会话菜单")
+	}
+
+	actionBtn, ok := h.tester.Find("会话操作")
+	if !ok || actionBtn.Y >= mainToolbarHeight || actionBtn.W != 28 || actionBtn.H != 28 {
+		t.Fatalf("顶行会话操作按钮应为 28×28：rect=%v ok=%v", actionBtn, ok)
+	}
+	if actionBtn.X < titleRect.X+titleRect.W {
+		t.Fatalf("会话操作按钮应位于标题右侧：title=%v btn=%v", titleRect, actionBtn)
+	}
+	if err := h.tester.Click("会话操作"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
 	if !h.tester.HasText("导出为 Markdown") || !h.tester.HasText("导出为 SQLite") {
 		t.Fatalf("顶行会话菜单应包含导出项，画面上是 %q", h.tester.Texts())
 	}
+	// 再次点击顶行「⋯」按钮收起菜单。
+	if err := h.tester.Click("会话操作"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if _, ok := h.tester.Find("会话选项"); ok {
+		t.Fatal("再次点击顶行会话操作按钮应关闭会话菜单")
+	}
+
+	// 键盘回车打开菜单、Esc 关闭后焦点回到「⋯」按钮。
+	if !h.tester.Focused("会话操作") {
+		t.Fatal("点击切换后焦点应停在顶行会话操作按钮")
+	}
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
+	if _, ok := h.tester.Find("会话选项"); !ok {
+		t.Fatal("回车应打开顶行会话菜单")
+	}
 	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if _, ok := h.tester.Find("会话选项"); ok {
+		t.Fatal("按 Esc 应关闭顶行会话菜单")
+	}
+	if !h.tester.Focused("会话操作") {
+		t.Fatal("按 Esc 关闭顶行会话菜单后焦点应回到「⋯」按钮")
+	}
+
+	// 通过顶行「⋯」菜单重命名为长标题，验证窄窗与矮窗下标题自动截断让位、按钮保持完整 28px 可见、菜单不越出窗口边界。
+	longTitle := "这是一段用于验证窄窗口标题让位的很长会话标题，菜单按钮必须始终可见"
+	if err := h.tester.Click("会话操作"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if err := h.tester.Click("重命名"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.tester.Type(longTitle)
+	h.tester.Key(0, ui.KeyEnter)
+	h.applyUntil("顶行重命名落库", func() bool {
+		got, found := h.app.findSession(s2.ID)
+		return found && got.Title == longTitle && h.app.sessionList.rename == nil
+	})
+	h.settle()
+	if err := h.tester.Click("会话操作"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	for _, size := range [][2]int{{380, 760}, {900, 440}, {380, 440}} {
+		h.tester.SetSize(size[0], size[1])
+		h.settle()
+		menuRect, ok := h.tester.Find("会话选项")
+		if !ok {
+			t.Fatalf("窗口缩至 %dx%d 后顶行菜单消失", size[0], size[1])
+		}
+		btnRect, ok := h.tester.Find("会话操作")
+		if !ok {
+			t.Fatalf("窗口缩至 %dx%d 后找不到顶行会话操作按钮", size[0], size[1])
+		}
+		curTitle, ok := h.tester.Find(longTitle)
+		if !ok {
+			t.Fatalf("窗口缩至 %dx%d 后找不到顶行长标题", size[0], size[1])
+		}
+		if btnRect.W != 28 || btnRect.X+btnRect.W > float32(size[0]) {
+			t.Fatalf("窗口 %dx%d 下顶行按钮应完整保持 28px 且不越界：btn=%v", size[0], size[1], btnRect)
+		}
+		if curTitle.X+curTitle.W > btnRect.X+0.5 {
+			t.Fatalf("窗口 %dx%d 下长标题应截断让位给按钮：title=%v btn=%v", size[0], size[1], curTitle, btnRect)
+		}
+		if menuRect.X < 0 || menuRect.X+menuRect.W > float32(size[0])+0.5 || menuRect.Y+menuRect.H > float32(size[1])+0.5 {
+			t.Fatalf("窗口 %dx%d 下顶行菜单越出窗口边界：menu=%v", size[0], size[1], menuRect)
+		}
+	}
+	h.tester.SetSize(1280, 820)
+	h.settle()
+
+	// 切到新对话时关闭菜单并隐藏顶行入口，再切回会话不带回旧菜单。
+	h.tester.Key(ui.Cmd, ui.KeyN)
+	h.settle()
+	if _, ok := h.tester.Find("会话选项"); ok {
+		t.Fatal("切到新对话后应关闭旧会话菜单")
+	}
+	if _, ok := h.tester.Find("会话操作"); ok {
+		t.Fatal("新对话欢迎页不应显示顶行会话操作按钮")
+	}
+	h.app.openSession(s2.ID)
+	h.settle()
+	if _, ok := h.tester.Find("会话选项"); ok {
+		t.Fatal("切回会话不应带回旧菜单")
+	}
+	h.app.openSession(s1.ID)
+	h.app.openSession(s2.ID)
 	h.settle()
 
 	// 键盘快捷键与鼠标侧键后退/前进。
@@ -131,6 +244,7 @@ func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.chooseModel(0) // 模型 A，400K 上下文
 	h.app.prefs.ThinkingEffort = string(llm.ThinkingMedium)
+	h.app.prefs.ShowThinking = true
 
 	retryGate := make(chan struct{})
 	finishGate := make(chan struct{})
@@ -188,8 +302,11 @@ func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 	})
 	h.settle()
 
-	if !h.tester.HasText("已思考") || !h.tester.HasText("已停止") || !h.tester.HasText("继续") {
-		t.Fatalf("结束后应展示折叠思考块与继续按钮，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("思考了一会儿") || !h.tester.HasText("已暂停") {
+		t.Fatalf("结束后应展示折叠思考流水行与已暂停注脚，画面上是 %q", h.tester.Texts())
+	}
+	if _, ok := h.tester.Find("继续"); !ok {
+		t.Fatalf("结束后应展示继续图标按钮，画面上是 %q", h.tester.Texts())
 	}
 	// 上下文用量圆环应出现，点开能看详细统计。
 	if err := h.tester.Click("上下文用量"); err != nil {
@@ -230,11 +347,11 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 	})
 	h.settle()
 
-	// 引用回复到输入框。
+	// 引用回复到输入框（多引用签 + 点击预览弹层）。
 	h.app.quoteMessage(&ui.Context{}, h.app.views[s.ID].messages[1])
 	h.settle()
-	if !strings.Contains(h.app.quoteText, "原始回答内容") || !h.tester.HasText("原始回答内容") {
-		t.Fatalf("引用芯片未生效：quote=%q", h.app.quoteText)
+	if len(h.app.quotes) != 1 || !strings.Contains(h.app.quotes[0].text, "原始回答内容") || !h.tester.HasText("原始回答内容") {
+		t.Fatalf("引用芯片未生效：quotes=%+v", h.app.quotes)
 	}
 
 	// 从回复分叉会话。
@@ -250,10 +367,10 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 	h.settle()
 	h.app.openRevertConfirm(h.app.views[s.ID].messages[0])
 	h.settle()
-	if !h.tester.HasText("撤回这条消息？") {
-		t.Fatalf("应弹出撤回确认框，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("撤销这轮对话？") {
+		t.Fatalf("应弹出撤销确认框，画面上是 %q", h.tester.Texts())
 	}
-	if err := h.tester.Click("撤回"); err != nil {
+	if err := h.tester.Click("撤销"); err != nil {
 		t.Fatal(err)
 	}
 	h.applyUntil("撤回落盘", func() bool {
@@ -294,8 +411,8 @@ func TestQueueAutoDrainAndSendNow(t *testing.T) {
 	h.app.sendMessage("排队一", nil, "")
 	h.app.sendMessage("排队二", nil, "")
 	h.settle()
-	if len(h.app.views[sid].queue) != 2 || !h.tester.HasText("待发送队列（2）") {
-		t.Fatalf("运行期间发送应加入排队条：queue=%+v", h.app.views[sid].queue)
+	if len(h.app.views[sid].queue) != 2 || !h.tester.HasText("排队一") || !h.tester.HasText("排队二") {
+		t.Fatalf("运行期间发送应加入排队条：queue=%+v texts=%q", h.app.views[sid].queue, h.tester.Texts())
 	}
 
 	// 对「排队二」点「现在就发」：打断第一条并直接发出排队二。

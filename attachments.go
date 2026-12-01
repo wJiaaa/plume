@@ -133,12 +133,23 @@ func (a *app) mediaBitmap(relPath string) *ui.Bitmap {
 	return bmp
 }
 
-// composeOutgoingPayload 把用户文字、引用文本和待发附件整理成最终发给 agent 的文本与图片块。
+// composeOutgoingPayload 把用户文字、单条引用文本和待发附件整理成最终发给 agent 的文本与图片块。
 func composeOutgoingPayload(text, quote string, atts []pendingAttachment) (outText string, images []llm.Content) {
-	var parts []string
+	var quotes []draftQuote
 	if q := strings.TrimSpace(quote); q != "" {
-		quoted := "> " + strings.ReplaceAll(q, "\n", "\n> ")
-		parts = append(parts, quoted)
+		quotes = []draftQuote{{text: q}}
+	}
+	return composeOutgoingPayloadWithQuotes(text, quotes, atts)
+}
+
+// composeOutgoingPayloadWithQuotes 把用户文字、多条对话引用和待发附件整理成最终发给 agent 的文本与图片块。
+func composeOutgoingPayloadWithQuotes(text string, quotes []draftQuote, atts []pendingAttachment) (outText string, images []llm.Content) {
+	var parts []string
+	for _, item := range quotes {
+		if q := strings.TrimSpace(item.text); q != "" {
+			quoted := "> " + strings.ReplaceAll(q, "\n", "\n> ")
+			parts = append(parts, quoted)
+		}
 	}
 	for _, att := range atts {
 		if att.isImage {

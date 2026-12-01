@@ -198,10 +198,10 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 	// 尝试切到「完全访问」必须弹确认对话框。
 	h.app.requestPermissionModeChange(agent.PermissionFull)
 	h.settle()
-	if !h.app.fullAccessConfirm || !h.tester.HasText("切换到「完全访问」模式？") {
+	if !h.app.fullAccessConfirm || !h.tester.HasText("开启完全访问？") {
 		t.Fatalf("切到完全访问前应弹确认框，fullAccessConfirm=%v texts=%q", h.app.fullAccessConfirm, h.tester.Texts())
 	}
-	if err := h.tester.Click("确认切换"); err != nil {
+	if err := h.tester.Click("确认开启"); err != nil {
 		t.Fatal(err)
 	}
 	h.applyUntil("项目配置重新计算", func() bool { return h.app.projectCfgLoaded })
@@ -468,22 +468,23 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 		t.Fatalf("edit 工具应修改磁盘文件，实际内容：%q err=%v", string(gotDisk), err)
 	}
 
-	// 对话区应渲染折叠工具组卡片与最终回复。
-	if !h.tester.HasText("已查看 1 处，修改 1 个文件") {
-		t.Fatalf("应显示折叠工具组摘要，画面上是 %q", h.tester.Texts())
+	// 对话区应将连续的工具调用合并为一个无框 Step 标题行（「查看 1 个文件，修改 1 个文件 +1 −1」）与最终回复。
+	if !h.tester.HasText("查看 1 个文件，修改 1 个文件") || !h.tester.HasText("+1") || !h.tester.HasText("−1") {
+		t.Fatalf("应显示对齐旧版的合并 Step 标题与增删行数，画面上是 %q", h.tester.Texts())
 	}
 	if !h.tester.HasText("已读取并完成更新。") {
 		t.Fatalf("应显示第 2 步回复正文，画面上是 %q", h.tester.Texts())
 	}
 
-	// 展开工具组卡片，再展开「编辑文件」查看内嵌 Diff。
-	if err := h.tester.Click("已查看 1 处，修改 1 个文件"); err != nil {
-		t.Fatal(err)
+	// 先展开合并后的 Step 组，再点击其中的「修改 app.txt」展开内嵌 Diff 详情。
+	if err := h.tester.Click("查看 1 个文件，修改 1 个文件"); err != nil {
+		t.Fatalf("点击合并 Step 标题展开步骤列表失败：%v（画面上是 %q）", err, h.tester.Texts())
 	}
 	h.settle()
-	if !h.tester.HasText("读取文件") || !h.tester.HasText("编辑文件") {
-		t.Fatalf("展开工具组应显示具体工具行，画面上是 %q", h.tester.Texts())
+	if err := h.tester.Click("修改 app.txt"); err != nil {
+		t.Fatalf("点击「修改 app.txt」展开详情失败：%v（画面上是 %q）", err, h.tester.Texts())
 	}
+	h.settle()
 	view := h.app.currentView()
 	var editEntry *toolCallEntry
 	for _, msg := range view.messages {
@@ -496,10 +497,8 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	if editEntry == nil {
 		t.Fatal("找不到 edit 工具调用记录")
 	}
-	editEntry.expanded = true
-	h.tester.Frame()
 	if editEntry.diffState == nil {
-		t.Fatal("展开 edit 工具详情应构造内嵌 DiffState")
+		t.Fatal("点击展开单次 edit 工具组应直接构造内嵌 DiffState")
 	}
 
 	// 模拟重启从 SQLite 重新加载会话：tool_result 不应画成用户气泡，工具组卡片保留完整 diff。

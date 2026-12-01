@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -12,7 +14,6 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
 	"plume/internal/gitutil"
@@ -29,23 +30,39 @@ type chatMessage struct {
 	seq  int
 	mine bool
 	text string
-	// thinking 存模型的思考过程；thinkingOpen 控制展开/折叠。
-	thinking     string
-	thinkingOpen bool
+	// thinking 存模型的思考过程；thinkingOpen 控制展开/折叠，默认收起（对齐旧 Plume ThinkingBlock）。
+	thinking           string
+	thinkingOpen       bool
+	thinkingStartedAt  time.Time
+	thinkingDurationMs int64
+	thinkingScroll     ui.ScrollState
+	thinkingPinned     bool
+	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态。
+	bubbleExpanded bool
+	// inlineEditing 与 inlineEditDraft 承载用户气泡原地编辑状态（对齐旧 Plume MessageEditor）。
+	inlineEditing    bool
+	inlineEditDraft  string
+	inlineEditHandle ui.Handle
+	inlineEditFocus  bool
 	// images 存用户消息附带的图片块。
 	images []llm.Content
-	// toolCalls 存这一步助手调用的工具和配对结果；toolsExpanded 控制组卡片展开。
+	// toolCalls 存这一步助手调用的工具和配对结果；toolsExpanded 保留向后兼容。
 	toolCalls     []*toolCallEntry
 	toolsExpanded bool
 	// done 为假时回复还在流，用 markdown.Stream 画。
 	done bool
+	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
+	pace *streamPace
 	// stopped、failed 说明回复怎么结束的，画在回复下面。
-	stopped bool
-	failed  string
+	stopped        bool
+	failed         string
+	failedHint     string
+	failedExpanded bool
 
-	// retry 在请求重试等待期间非空，供转录区渲染重试状态行。
+	// retry 在请求重试等待期间非空，retries 保留本步完整重试留痕（对齐旧 Plume HiccupRow）。
 	retry         *llm.RetryNotice
 	retryExpanded bool
+	retries       []*retryEntry
 
 	createdAt time.Time
 	// sentAt 非零时是刚发出的气泡，播一次入场动效；从会话库读出来的没有。
@@ -68,12 +85,47 @@ type chatMessage struct {
 	traceChars   int
 }
 
+// draftQuote 是输入框上方挂着的一条对话引用（对齐旧 Plume DraftQuote）。
+type draftQuote struct {
+	id     string
+	text   string
+	from   string // "user" | "assistant"
+	handle ui.Handle
+}
+
+// retryEntry 记录一次请求波动的完整生命周期（对齐旧 Plume HiccupRow）。
+type retryEntry struct {
+	outcome  string // "waiting" | "recovered" | "stopped" | "gave_up"
+	attempt  int
+	maxTries int
+	reason   string
+	detail   string
+	hint     string // "check-key" | "check-model" | ""
+	repeated int
+	deadline time.Time
+	expanded bool
+}
+
+// lightboxImage 是全屏看图器中的一张图片。
+type lightboxImage struct {
+	title string
+	path  string
+}
+
+type imageLightboxState struct {
+	images      []lightboxImage
+	index       int
+	scale       float32
+	offsetX     float32
+	offsetY     float32
+	copiedUntil time.Time
+}
+
 // sessionDraft 保存某个会话输入框里未发出的草稿状态，切换会话不丢。
 type sessionDraft struct {
 	text        string
 	attachments []pendingAttachment
-	quote       string
-	editingSeq  int
+	quotes      []draftQuote
 }
 
 // sessionView 是一个打开过的会话：消息、队列、在不在跑、滚到哪里。
@@ -94,6 +146,36 @@ type sessionView struct {
 	returning   bool
 	returnEndAt time.Time
 	returnGoal  float32
+	// holdUntil 之前转录不跟随底部：读者刚点开、收起了里面的一段，眼前这块留在原处（对齐旧 Plume useFollowBottom HOLD_MS）。
+	holdUntil time.Time
+	// slack 是贴底收起时垫在转录末尾的空白：内容变短、下面又没东西往上补时，整页不跟着往下掉。
+	// 往上滚、新内容进来都让它缩，回到底部时撤掉（对齐旧 Plume useFollowBottom slackRef）。
+	slack float32
+	// unreadWhileAway 记录用户滚离底部后新到的回复片段/消息，用于回到底部按钮右上角提示点。
+	unreadWhileAway int
+	// groupExpanded 按工具组/思考块稳定 key 记住开合状态（对齐旧 Plume useTranscriptDisclosure）。
+	groupExpanded map[string]bool
+	// 左侧放大镜式问题导航状态（对齐旧 Plume QuestionNav）。
+	qnavHovered   int
+	qnavCenter    int
+	qnavEngaged   bool
+	qnavDismissed bool
+	qnavLastCount int
+	// 排队条拖拽换位状态。
+	queueDragID     string
+	queueDragFrom   int
+	queueDragTo     int
+	queueDragStartY float32
+	queueDragDeltaY float32
+	queueDragging   bool
+	// 最近完成的工具名与完成时间（供运行行在 2s 内延续语境，对齐 TOOL_HOLD_MS）。
+	lastToolName       string
+	lastToolSummary    string
+	lastToolFinishedAt time.Time
+	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
+	touchedFiles map[string]bool
+	// selQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。
+	selQuote selectionQuoteState
 }
 
 type revertConfirmState struct {
@@ -228,19 +310,21 @@ type app struct {
 	storageLoading   bool
 	storagePurgeBusy bool
 
-	// 输入框、附件、引文、编辑态与输入历史
+	// 输入框、附件、引文与输入历史
 	input              string
 	inputHandle        ui.Handle
 	composerHandle     ui.Handle
 	attachments        []pendingAttachment
 	nextAttachmentID   int
 	mediaBitmaps       map[string]*ui.Bitmap
-	quoteText          string
-	editingSeq         int
+	quotes             []draftQuote
+	nextQuoteID        int
+	quotePreviewID     string
 	inputHistoryCursor int
 	inputHistoryBackup string
-	// pendingDraft、pendingFocusEnd、pendingFocus 在下一次构建输入框时写入草稿并调整光标和焦点。
+	// pendingDraft、pendingDraftSet、pendingFocusEnd、pendingFocus 在下一次构建输入框时写入草稿并调整光标和焦点。
 	pendingDraft    string
+	pendingDraftSet bool
 	pendingFocusEnd bool
 	pendingFocus    bool
 	// welcomeShown 每回到一次新对话加一，欢迎页按它换 key，好重播入场。
@@ -248,9 +332,15 @@ type app struct {
 	welcomeScroll    ui.ScrollState
 	composerArriveAt time.Time
 	md               markdown.Options
+	bubbleMD         markdown.Options
+	thinkingMD       markdown.Options
 	mdTheme          *markdown.Theme
+	bubbleMDTheme    *markdown.Theme
+	thinkingMDTheme  *markdown.Theme
 	mdThemeKey       mdThemeKey
-	codeCopiedAt     map[string]time.Time
+	mdTableWrap      map[string]bool
+	fileExistCache   map[string]workspacePathKind
+	fileExistCWD     string
 
 	modelMenuOpen         bool
 	modelMenuFromSettings bool
@@ -266,29 +356,31 @@ type app struct {
 	modelMenuScroll       ui.ScrollState
 	modelSearchHandle     ui.Handle
 
-	// 命令面板、通知菜单、上下文用量与思考档位弹层、撤回确认框
-	cmdKOpen            bool
-	cmdKQuery           string
-	cmdKPrevQuery       string
-	cmdKActive          int
-	cmdKInputHandle     ui.Handle
-	cmdKScroll          ui.ScrollState
-	notifyMenuOpen      bool
-	notifyBtnHandle     ui.Handle
-	contextMenuOpen     bool
-	contextBtnHandle    ui.Handle
-	thinkingMenuOpen    bool
-	thinkingHelpOpen    bool
-	thinkingSliderVal   float64
-	thinkingBtnHandle   ui.Handle
-	revertConfirm       *revertConfirmState
-	questionNavExpanded bool
+	// 命令面板、通知菜单、上下文用量与思考档位弹层、撤回/重试确认框、图片看图器
+	cmdKOpen          bool
+	cmdKQuery         string
+	cmdKPrevQuery     string
+	cmdKActive        int
+	cmdKInputHandle   ui.Handle
+	cmdKScroll        ui.ScrollState
+	notifyMenuOpen    bool
+	notifyBtnHandle   ui.Handle
+	contextMenuOpen   bool
+	contextBtnHandle  ui.Handle
+	thinkingMenuOpen  bool
+	thinkingHelpOpen  bool
+	thinkingSliderVal float64
+	thinkingBtnHandle ui.Handle
+	revertConfirm     *revertConfirmState
+	retryConfirm      bool
+	lightbox          *imageLightboxState
 
 	// 审批队列与权限档位选择弹层
-	approvals         []*pendingApproval
-	permMenuOpen      bool
-	permBtnHandle     ui.Handle
-	fullAccessConfirm bool
+	approvals           []*pendingApproval
+	collapsedApprovalID string
+	permMenuOpen        bool
+	permBtnHandle       ui.Handle
+	fullAccessConfirm   bool
 }
 
 // newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
@@ -300,6 +392,7 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		store:              store,
 		newModel:           anthropicModel,
 		newTerminal:        terminal.New,
+		updater:            mygoUpdaterAdapter{},
 		openFileDialog:     mygo.Dialog.Open,
 		openDirDialog:      mygo.Dialog.Open,
 		saveFileDialog:     mygo.Dialog.Save,
@@ -316,7 +409,6 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		settingsSection:    secAppearance,
 		modelMenuPick:      railPickAll,
 		modelMenuLastPtr:   ui.Point{X: -1, Y: -1},
-		editingSeq:         -1,
 		inputHistoryCursor: -1,
 		archivedSelected:   map[string]bool{},
 	}
@@ -378,7 +470,8 @@ func (a *app) syncKeepAwake() {
 func (a *app) hasAnyOverlayOpen() bool {
 	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.projectMenu != nil ||
 		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
-		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen || a.revertConfirm != nil
+		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen || a.revertConfirm != nil || a.retryConfirm ||
+		a.lightbox != nil || a.quotePreviewID != ""
 }
 
 func (a *app) closeTransientPopovers() {
@@ -395,6 +488,10 @@ func (a *app) closeTransientPopovers() {
 	a.thinkingHelpOpen = false
 	a.panelAddMenuOpen = false
 	a.panelAddMenuIdx = -1
+	a.quotePreviewID = ""
+	if v := a.currentView(); v != nil {
+		v.selQuote.dismiss()
+	}
 }
 
 // setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：Magpie 在 Agent 页换了模型就跟着换，否则留着人选的。
@@ -481,39 +578,40 @@ func (a *app) currentTitle() string {
 			return summary.Title
 		}
 	}
-	return "新对话"
+	return "新会话"
 }
 
-// buildChatTitleControl 画顶行对话标题：有已存会话时可点击打开会话菜单，标题文字左缘不加额外偏移。
+// buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）：
+// 左侧 15×15 文件夹图标 + 常规字重纯文本标题（不响应点击、保留顶行拖窗与长标题截断让位）+ 右侧 28×28 的「⋯」会话操作按钮。
 func (a *app) buildChatTitleControl(c *ui.Context, p palette) {
 	title := a.currentTitle()
+	ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkFaint).Shrink(0)
+	ui.Text(c, title).FontSize(a.prefs.fontSizeValue()).FontWeight(400).TextColor(p.ink).SingleLine().Shrink(1).MinWidth(0)
 	if a.currentID == "" {
-		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
 		return
 	}
 	menuOpen := a.sessionList.menu != nil && a.sessionList.menu.sessionID == a.currentID && a.sessionList.menu.belowAnchor
-	btn := ui.ButtonBase(c.Key("chat-title-menu")).Height(26).Padding(0, 6, 0, 0).Radius(p.rBtn).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("会话菜单：" + title).Tooltip("会话操作").
-		MaxWidthPercent(100).Bind(&a.chatTitleMenuHandle)
-	fg := p.ink
-	iconCol := p.inkFaint
-	if menuOpen || btn.Hovered() {
-		btn.Background(p.cardHover)
-		iconCol = p.inkMuted
-	}
-	btn.Transition(motion.HoverColors()).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(4).MaxWidthPercent(100).Children(func() {
-			ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
-			ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(iconCol).Shrink(0)
-		})
-	})
 	sessionID := a.currentID
-	btn.OnClick(func() {
-		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == sessionID && a.sessionList.menu.belowAnchor {
-			a.closeSessionMenu()
-			return
-		}
-		a.openSessionMenuBelowAnchor(sessionID)
+	iconButton(c, p, iconButtonSpec{
+		key:         "chat-title-menu",
+		icon:        iconMoreHorizontal,
+		label:       "会话操作",
+		tooltip:     "会话操作",
+		noTooltip:   menuOpen,
+		size:        28,
+		iconSize:    15,
+		radius:      p.rBtn,
+		active:      menuOpen,
+		expanded:    menuOpen,
+		hasExpanded: true,
+		handle:      &a.chatTitleMenuHandle,
+		onClick: func() {
+			if a.sessionList.menu != nil && a.sessionList.menu.sessionID == sessionID && a.sessionList.menu.belowAnchor {
+				a.closeSessionMenu()
+				return
+			}
+			a.openSessionMenuBelowAnchor(sessionID)
+		},
 	})
 }
 
@@ -534,43 +632,44 @@ func (a *app) saveCurrentDraft() {
 	if a.drafts == nil {
 		a.drafts = map[string]sessionDraft{}
 	}
-	if a.input == "" && len(a.attachments) == 0 && a.quoteText == "" && a.editingSeq < 0 {
+	if a.input == "" && len(a.attachments) == 0 && len(a.quotes) == 0 {
 		delete(a.drafts, a.currentID)
 		return
 	}
 	atts := make([]pendingAttachment, len(a.attachments))
 	copy(atts, a.attachments)
+	qs := make([]draftQuote, len(a.quotes))
+	copy(qs, a.quotes)
 	a.drafts[a.currentID] = sessionDraft{
 		text:        a.input,
 		attachments: atts,
-		quote:       a.quoteText,
-		editingSeq:  a.editingSeq,
+		quotes:      qs,
 	}
 }
 
 func (a *app) restoreDraft(sessionID string) {
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
+	a.quotePreviewID = ""
 	if d, ok := a.drafts[sessionID]; ok {
 		a.input = d.text
 		a.attachments = make([]pendingAttachment, len(d.attachments))
 		copy(a.attachments, d.attachments)
-		a.quoteText = d.quote
-		a.editingSeq = d.editingSeq
+		a.quotes = make([]draftQuote, len(d.quotes))
+		copy(a.quotes, d.quotes)
 		return
 	}
 	a.input = ""
 	a.attachments = nil
-	a.quoteText = ""
-	a.editingSeq = -1
+	a.quotes = nil
 }
 
-// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进与各会话草稿跟着走。
+// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进、各会话草稿与面板状态跟着走。
 func (a *app) openSession(sessionID string) {
 	a.closeTransientPopovers()
 	if sessionID != "" {
-		a.markSessionViewed(sessionID)
 		a.expandParentForSession(sessionID)
+		a.markSessionViewed(sessionID)
 	}
 	if a.currentID == sessionID {
 		if sessionID == "" {
@@ -601,8 +700,8 @@ func (a *app) stepHistory(delta int) {
 	a.currentID = a.history[next]
 	a.restoreDraft(a.currentID)
 	if a.currentID != "" {
-		a.markSessionViewed(a.currentID)
 		a.expandParentForSession(a.currentID)
+		a.markSessionViewed(a.currentID)
 	}
 	a.showSession(a.currentID)
 	a.onWorkspaceChanged()
@@ -619,7 +718,12 @@ func (a *app) showSession(sessionID string) {
 	if a.views[sessionID] != nil {
 		return
 	}
-	view := &sessionView{id: sessionID, loading: true}
+	view := &sessionView{
+		id:            sessionID,
+		loading:       true,
+		groupExpanded: map[string]bool{},
+		qnavHovered:   -1,
+	}
 	a.views[sessionID] = view
 	store, update := a.store, a.update
 	go func() {
@@ -653,11 +757,16 @@ func (a *app) showSession(sessionID string) {
 							tc.summary = rb.Summary
 							tc.result = rb.Result
 							tc.isError = rb.IsError
+							tc.status = rb.Status
 							tc.durationMs = rb.DurationMs
 							tc.diffPath = rb.DiffPath
 							tc.diffOld = rb.DiffOld
 							tc.diffNew = rb.DiffNew
+							if rb.DiffPath != "" && (rb.DiffOld != "" || rb.DiffNew != "") {
+								tc.diffAdded, tc.diffRemoved = computeDiffCounts(rb.DiffOld, rb.DiffNew)
+							}
 						}
+						a.recordTouchedFile(view, a.currentSessionCWD(), tc.name, tc.input, tc.diffPath)
 					}
 					i++
 				}
@@ -668,9 +777,35 @@ func (a *app) showSession(sessionID string) {
 	}()
 }
 
+func (v *sessionView) isGroupOpen(key string) bool {
+	if v == nil || v.groupExpanded == nil {
+		return false
+	}
+	return v.groupExpanded[key]
+}
+
+func (v *sessionView) setGroupOpen(key string, open bool) {
+	if v == nil {
+		return
+	}
+	if v.groupExpanded == nil {
+		v.groupExpanded = map[string]bool{}
+	}
+	v.groupExpanded[key] = open
+}
+
+func (v *sessionView) recordUnreadIfAway() {
+	if v == nil {
+		return
+	}
+	if !v.listState.AtEnd() && v.scrollState.MaxY-v.scrollState.Y > 8 {
+		v.unreadWhileAway++
+	}
+}
+
 func (a *app) newMessage(mine bool, text string, at time.Time) *chatMessage {
 	a.nextMsgID++
-	return &chatMessage{id: a.nextMsgID, seq: -1, mine: mine, text: text, createdAt: at}
+	return &chatMessage{id: a.nextMsgID, seq: -1, mine: mine, text: text, createdAt: at, thinkingPinned: true}
 }
 
 func (a *app) storedMessage(rec session.Record) *chatMessage {
@@ -690,6 +825,9 @@ func (a *app) storedMessage(rec session.Record) *chatMessage {
 	m.done = true
 	m.stopped = msg.StopReason == llm.StopAborted
 	m.failed = msg.ErrorMessage
+	if m.failed != "" {
+		m.failedHint = classifyFailureHint(m.failed)
+	}
 	if msg.StartedAt > 0 {
 		m.startedAt = time.UnixMilli(msg.StartedAt)
 	}
@@ -733,22 +871,32 @@ func (a *app) send(text string) {
 	a.sendMessage(text, nil, "")
 }
 
-// sendFromComposer 提交输入框里的文字、引文与附件；若会话正在跑则排进队列，若处于编辑态则先截断再发。
+// sendFromComposer 提交输入框里的文字、引文与附件；若会话正在跑则排进队列。
 func (a *app) sendFromComposer(text string) {
 	atts := make([]pendingAttachment, len(a.attachments))
 	copy(atts, a.attachments)
-	quote := a.quoteText
+	qs := make([]draftQuote, len(a.quotes))
+	copy(qs, a.quotes)
 	a.input = ""
 	a.attachments = nil
-	a.quoteText = ""
+	a.quotes = nil
+	a.quotePreviewID = ""
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
 	delete(a.drafts, a.currentID)
-	a.sendMessage(text, atts, quote)
+	a.sendMessageWithQuotes(text, atts, qs)
 }
 
 func (a *app) sendMessage(rawText string, atts []pendingAttachment, quote string) {
-	outText, images := composeOutgoingPayload(rawText, quote, atts)
+	var qs []draftQuote
+	if q := strings.TrimSpace(quote); q != "" {
+		qs = []draftQuote{{text: q}}
+	}
+	a.sendMessageWithQuotes(rawText, atts, qs)
+}
+
+func (a *app) sendMessageWithQuotes(rawText string, atts []pendingAttachment, quotes []draftQuote) {
+	outText, images := composeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
 		return
 	}
@@ -758,7 +906,10 @@ func (a *app) sendMessage(rawText string, atts []pendingAttachment, quote string
 	}
 	view := a.currentView()
 	if view == nil {
-		view = &sessionView{}
+		view = &sessionView{
+			groupExpanded: map[string]bool{},
+			qnavHovered:   -1,
+		}
 		a.draft = view
 		a.composerArriveAt = time.Now()
 	}
@@ -769,14 +920,6 @@ func (a *app) sendMessage(rawText string, atts []pendingAttachment, quote string
 	// 会话正在跑时：按队列排到本轮之后（有已存会话时持久化到 SQLite）。
 	if view.cancel != nil {
 		a.enqueueToView(view, outText, images)
-		return
-	}
-
-	// 若处于编辑上一条消息的状态：先截断数据库与内存消息，再按新内容发出。
-	editSeq := a.editingSeq
-	a.editingSeq = -1
-	if editSeq >= 0 && view.id != "" {
-		a.truncateAndRunTurn(view, editSeq, outText, images, model)
 		return
 	}
 
@@ -941,10 +1084,17 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 		user.done = true
 		user.sentAt = now
 		view.messages = append(view.messages, user)
+		// 发出一句新话立刻贴回底部（对齐旧 Plume Transcript.tsx：回答在末尾，不等留在高处）。
+		view.returning = false
+		view.unreadWhileAway = 0
+		view.slack = 0
+		view.holdUntil = time.Time{}
+		view.listState.ScrollToEnd()
 	}
 	reply := a.newMessage(false, "", now)
 	reply.startedAt = now
-	reply.thinkingOpen = true
+	// 思考块默认收起（对齐旧 Plume ThinkingBlock）。
+	reply.thinkingOpen = false
 	view.messages = append(view.messages, reply)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -978,6 +1128,11 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 	globalPermSnap := a.prefs.permissionMode()
 	// curReply 只在 update 回调（主线程）里读写，多步工具调用时随 OnStepStart 切到新一步。
 	curReply := reply
+	closeThinkingTimer := func(msg *chatMessage) {
+		if msg != nil && !msg.thinkingStartedAt.IsZero() && msg.thinkingDurationMs == 0 {
+			msg.thinkingDurationMs = max(int64(1), time.Since(msg.thinkingStartedAt).Milliseconds())
+		}
+	}
 
 	go func() {
 		if sessionID == "" {
@@ -1036,16 +1191,16 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 		}, agent.TurnCallbacks{
 			OnStepStart: func(_ int, replySeq int) {
 				update(func() {
+					closeThinkingTimer(curReply)
 					curReply.done = true
 					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
 					curReply.finishedAt = time.Now()
-					if curReply.thinking != "" {
-						curReply.thinkingOpen = false
-					}
 					next := a.newMessage(false, "", time.Now())
 					next.seq = replySeq
 					next.startedAt = time.Now()
-					next.thinkingOpen = true
+					next.thinkingOpen = false
+					next.thinkingPinned = true
 					view.messages = append(view.messages, next)
 					curReply = next
 				})
@@ -1053,41 +1208,112 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			OnText: func(delta string) {
 				update(func() {
 					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					closeThinkingTimer(curReply)
 					if curReply.firstWordAt.IsZero() {
 						curReply.firstWordAt = time.Now()
 					}
-					if curReply.thinking != "" {
-						curReply.thinkingOpen = false
-					}
 					curReply.text += delta
+					view.recordUnreadIfAway()
 				})
 			},
 			OnThinking: func(delta string) {
 				update(func() {
 					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					if curReply.thinkingStartedAt.IsZero() {
+						curReply.thinkingStartedAt = time.Now()
+					}
 					curReply.thinking += delta
+				})
+			},
+			OnToolUseStart: func(id, name string) {
+				update(func() {
+					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					closeThinkingTimer(curReply)
+					for _, tc := range curReply.toolCalls {
+						if tc.id == id {
+							return
+						}
+					}
+					curReply.toolCalls = append(curReply.toolCalls, &toolCallEntry{
+						id:      id,
+						name:    name,
+						pending: true,
+						done:    false,
+					})
+				})
+			},
+			OnToolUseDelta: func(id, partialJSON string) {
+				update(func() {
+					for _, tc := range curReply.toolCalls {
+						if tc.id == id {
+							tc.partialInput += partialJSON
+							return
+						}
+					}
+				})
+			},
+			OnToolUse: func(call llm.Content) {
+				cCopy := call
+				update(func() {
+					for _, tc := range curReply.toolCalls {
+						if tc.id == cCopy.ID {
+							tc.input = cCopy.Input
+							tc.partialInput = string(cCopy.Input)
+							return
+						}
+					}
+					curReply.toolCalls = append(curReply.toolCalls, &toolCallEntry{
+						id:           cCopy.ID,
+						name:         cCopy.Name,
+						input:        cCopy.Input,
+						partialInput: string(cCopy.Input),
+						pending:      true,
+						done:         false,
+					})
 				})
 			},
 			OnToolStart: func(call llm.Content) {
 				cCopy := call
 				update(func() {
 					curReply.retry = nil
-					if curReply.thinking != "" {
-						curReply.thinkingOpen = false
-					}
+					markWaitingRetries(curReply, "recovered")
+					closeThinkingTimer(curReply)
+					started := time.Now()
 					for _, tc := range curReply.toolCalls {
 						if tc.id == cCopy.ID {
 							tc.input = cCopy.Input
+							tc.pending = false
 							tc.done = false
+							if tc.startedAt.IsZero() {
+								tc.startedAt = started
+							}
 							return
 						}
 					}
 					curReply.toolCalls = append(curReply.toolCalls, &toolCallEntry{
-						id:    cCopy.ID,
-						name:  cCopy.Name,
-						input: cCopy.Input,
-						done:  false,
+						id:        cCopy.ID,
+						name:      cCopy.Name,
+						input:     cCopy.Input,
+						pending:   false,
+						done:      false,
+						startedAt: started,
 					})
+					view.recordUnreadIfAway()
+				})
+			},
+			OnToolOutputDelta: func(id, chunk string) {
+				update(func() {
+					for _, tc := range curReply.toolCalls {
+						if tc.id == id {
+							if len(tc.liveOutput) < 24*1024 {
+								tc.liveOutput += chunk
+							}
+							return
+						}
+					}
 				})
 			},
 			OnToolDone: func(call llm.Content, tr llm.Content) {
@@ -1104,16 +1330,27 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 						target = &toolCallEntry{id: cCopy.ID, name: cCopy.Name, input: cCopy.Input}
 						curReply.toolCalls = append(curReply.toolCalls, target)
 					}
+					target.pending = false
 					target.summary = rCopy.Summary
 					target.result = rCopy.Result
 					target.isError = rCopy.IsError
+					target.status = rCopy.Status
 					target.durationMs = rCopy.DurationMs
 					target.diffPath = rCopy.DiffPath
 					target.diffOld = rCopy.DiffOld
 					target.diffNew = rCopy.DiffNew
+					if rCopy.DiffPath != "" && (rCopy.DiffOld != "" || rCopy.DiffNew != "") {
+						target.diffAdded, target.diffRemoved = computeDiffCounts(rCopy.DiffOld, rCopy.DiffNew)
+					}
 					target.done = true
+					target.finishedAt = time.Now()
+					view.lastToolName = cCopy.Name
+					view.lastToolSummary = summarizeToolInput(cCopy.Name, cCopy.Input)
+					view.lastToolFinishedAt = target.finishedAt
+					a.recordTouchedFile(view, scopeSnap.CWD, cCopy.Name, cCopy.Input, rCopy.DiffPath)
 
 					if !rCopy.IsError && (cCopy.Name == "write" || cCopy.Name == "edit" || cCopy.Name == "bash") {
+						a.invalidateFileExistCache()
 						if scopeSnap.CWD != "" {
 							a.refreshGitStatusFor(scopeSnap.CWD, true)
 						}
@@ -1125,10 +1362,12 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				n := notice
 				update(func() {
 					curReply.retry = &n
+					recordRetryWaiting(curReply, n, time.Now())
 				})
 			},
 		})
 		update(func() {
+			closeThinkingTimer(curReply)
 			if user != nil && res.UserSeq >= 0 {
 				user.seq = res.UserSeq
 			}
@@ -1168,27 +1407,62 @@ func (a *app) retryLastTurn() {
 	a.truncateAndRunTurn(view, lastUser.seq, lastUser.text, lastUser.images, model)
 }
 
-// beginEditUserMessage 把最后一条用户消息放回输入框进入编辑重发模式。
-func (a *app) beginEditUserMessage(c *ui.Context, msg *chatMessage) {
+// beginInlineEdit 让最后一条用户消息在气泡原地切换成内嵌编辑框（对齐旧 Plume UserBubble + MessageEditor）。
+func (a *app) beginInlineEdit(c *ui.Context, msg *chatMessage) {
 	view := a.currentView()
 	if view == nil || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
 		return
 	}
-	a.editingSeq = msg.seq
-	a.pendingDraft = msg.text
-	a.pendingFocusEnd = true
-	a.attachments = nil
-	for _, img := range msg.images {
-		a.nextAttachmentID++
-		a.attachments = append(a.attachments, pendingAttachment{
-			id:        fmt.Sprintf("att-%d", a.nextAttachmentID),
-			name:      img.Name,
-			isImage:   true,
-			mediaType: img.MediaType,
-			mediaPath: img.Path,
-		})
+	for _, m := range view.messages {
+		m.inlineEditing = false
 	}
-	a.inputHandle.Focus(c)
+	msg.inlineEditing = true
+	msg.inlineEditDraft = msg.text
+	msg.inlineEditFocus = true
+	if c != nil {
+		msg.inlineEditHandle.Focus(c)
+	}
+}
+
+func (a *app) cancelInlineEdit(msg *chatMessage) {
+	if msg == nil {
+		return
+	}
+	msg.inlineEditing = false
+	msg.inlineEditDraft = ""
+}
+
+func (a *app) submitInlineEdit(msg *chatMessage) {
+	view := a.currentView()
+	model, ok := a.activeModel()
+	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
+		return
+	}
+	edited := strings.TrimSpace(msg.inlineEditDraft)
+	msg.inlineEditing = false
+	msg.inlineEditDraft = ""
+	if edited == "" && len(msg.images) == 0 {
+		return
+	}
+	a.truncateAndRunTurn(view, msg.seq, edited, msg.images, model)
+}
+
+// requestRevertMessage 撤回指定用户消息：最后一条直接撤回并放回输入框，更早的弹确认框（对齐旧 Plume RevertAction）。
+func (a *app) requestRevertMessage(c *ui.Context, msg *chatMessage, isLastUser bool) {
+	view := a.currentView()
+	if view == nil || view.id == "" || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
+		return
+	}
+	if isLastUser {
+		a.revertConfirm = &revertConfirmState{
+			sessionID: view.id,
+			seq:       msg.seq,
+			restore:   msg.text,
+		}
+		a.confirmRevertMessage(c)
+		return
+	}
+	a.openRevertConfirm(msg)
 }
 
 func (a *app) openRevertConfirm(msg *chatMessage) {
@@ -1229,7 +1503,6 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		}
 	}
 	view.messages = kept
-	a.editingSeq = -1
 	a.pendingDraft = st.restore
 	a.pendingFocusEnd = true
 	a.attachments = nil
@@ -1243,7 +1516,9 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 			mediaPath: img.Path,
 		})
 	}
-	a.inputHandle.Focus(c)
+	if c != nil {
+		a.inputHandle.Focus(c)
+	}
 
 	store, update, sid, seq := a.store, a.update, st.sessionID, st.seq
 	go func() {
@@ -1254,30 +1529,91 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 				return
 			}
 			a.replaceSessionSummary(updated)
-			a.pushToast(ui.Toast{Title: "已撤回消息并放回输入框", Type: "success"})
 		})
 	}()
 }
 
-// forkAtMessage 从指定回复分叉出一个新会话并切换过去。
+// forkAtMessage 从指定消息分叉出一个新会话并切换过去（对齐旧 Plume ForkAction）：
+// - 在助手回复上分叉：新会话保留到该回复，输入框空；
+// - 在用户问题上分叉：新会话停在它之前，把该问题文字和图片放回新会话输入框；
+// 原会话不动，运行中也照样可用。
 func (a *app) forkAtMessage(msg *chatMessage) {
 	view := a.currentView()
-	if view == nil || view.id == "" || view.cancel != nil || msg == nil || msg.seq < 0 || a.store == nil {
+	if view == nil || view.id == "" || msg == nil || msg.seq < 0 || a.store == nil {
 		return
 	}
-	store, update, sid, seq := a.store, a.update, view.id, msg.seq
+	throughSeq := msg.seq
+	var restoreText string
+	var restoreImages []llm.Content
+	if msg.mine {
+		throughSeq = msg.seq - 1
+		restoreText = msg.text
+		restoreImages = append([]llm.Content(nil), msg.images...)
+	}
+	store, update, sid := a.store, a.update, view.id
 	go func() {
-		forked, err := store.Fork(context.Background(), sid, seq)
+		forked, err := store.Fork(context.Background(), sid, throughSeq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "分叉会话失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: "分叉失败：" + err.Error(), Type: "error"})
 				return
 			}
 			a.sessions = append([]session.Summary{forked}, a.sessions...)
 			a.openSession(forked.ID)
-			a.pushToast(ui.Toast{Title: "已从此处分叉出新会话", Type: "success"})
+			if restoreText != "" || len(restoreImages) > 0 {
+				a.pendingDraft = restoreText
+				a.pendingFocusEnd = true
+				a.pendingFocus = true
+				a.attachments = nil
+				for _, img := range restoreImages {
+					a.nextAttachmentID++
+					a.attachments = append(a.attachments, pendingAttachment{
+						id:        fmt.Sprintf("att-%d", a.nextAttachmentID),
+						name:      img.Name,
+						isImage:   true,
+						mediaType: img.MediaType,
+						mediaPath: img.Path,
+					})
+				}
+			}
 		})
 	}()
+}
+
+// addQuote 追加一条对话引用签（支持多引用，来自划词引用或整条消息引用）。
+func (a *app) addQuote(c *ui.Context, rawText, from string) {
+	text := strings.TrimSpace(rawText)
+	if text == "" {
+		return
+	}
+	if r := []rune(text); len(r) > 600 {
+		text = string(r[:600]) + "…"
+	}
+	if from != "user" {
+		from = "assistant"
+	}
+	a.nextQuoteID++
+	a.quotes = append(a.quotes, draftQuote{
+		id:   fmt.Sprintf("q-%d", a.nextQuoteID),
+		text: text,
+		from: from,
+	})
+	if c != nil {
+		a.inputHandle.Focus(c)
+	}
+}
+
+func (a *app) removeQuote(id string) {
+	if a.quotePreviewID == id {
+		a.quotePreviewID = ""
+	}
+	next := a.quotes[:0]
+	for _, q := range a.quotes {
+		if q.id != id {
+			next = append(next, q)
+		}
+	}
+	a.quotes = next
 }
 
 // quoteMessage 把一条消息摘要引用到输入框上方。
@@ -1285,15 +1621,28 @@ func (a *app) quoteMessage(c *ui.Context, msg *chatMessage) {
 	if msg == nil {
 		return
 	}
-	text := strings.TrimSpace(msg.text)
-	if text == "" {
+	from := "assistant"
+	if msg.mine {
+		from = "user"
+	}
+	a.addQuote(c, msg.text, from)
+}
+
+func (a *app) openImageLightbox(images []lightboxImage, index int) {
+	if len(images) == 0 {
 		return
 	}
-	if r := []rune(text); len(r) > 400 {
-		text = string(r[:400]) + "…"
+	if index < 0 || index >= len(images) {
+		index = 0
 	}
-	a.quoteText = text
-	a.inputHandle.Focus(c)
+	a.closeTransientPopovers()
+	cp := make([]lightboxImage, len(images))
+	copy(cp, images)
+	a.lightbox = &imageLightboxState{images: cp, index: index, scale: 1}
+}
+
+func (a *app) closeImageLightbox() {
+	a.lightbox = nil
 }
 
 // adoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它。
@@ -1341,6 +1690,12 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 	reply.stopped = stored.StopReason == llm.StopAborted
 	if err != nil {
 		reply.failed = err.Error()
+		reply.failedHint = classifyFailureHint(reply.failed)
+		markWaitingRetries(reply, "gave_up")
+	} else if reply.stopped {
+		markWaitingRetries(reply, "stopped")
+	} else {
+		markWaitingRetries(reply, "recovered")
 	}
 	if stored.Usage != nil {
 		u := *stored.Usage
@@ -1603,6 +1958,7 @@ func (a *app) tryPasteClipboardImage() bool {
 }
 
 func (a *app) view(c *ui.Context) {
+	applyPlumeScrollbarWidth(c)
 	// 把后台或事件里排队的 Toast 冲进 MyGo 原生 Toast 管理器。
 	if len(a.pendingToasts) > 0 {
 		for _, t := range a.pendingToasts {
@@ -1615,7 +1971,7 @@ func (a *app) view(c *ui.Context) {
 	p := plumePalette(c.Theme().Dark, accent, a.prefs.contrastValue())
 
 	// 全局快捷键：⌘K 命令面板，⌘, 设置，⌘B 侧栏，⌘N 新对话，⌃` 终端面板，⌘P 项目文件，⌥⌘P 文件预览，⇧⌘G Git 面板，⌘[/⌘] 后退/前进，Esc 停止。
-	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.fullAccessConfirm && a.revertConfirm == nil {
+	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.fullAccessConfirm && a.revertConfirm == nil && !a.retryConfirm && a.lightbox == nil {
 		if c.Shortcut(ui.Cmd, ui.KeyK) {
 			a.toggleCmdK(c)
 		}
@@ -1665,7 +2021,9 @@ func (a *app) view(c *ui.Context) {
 	if c.Vibrancy() {
 		outerBg = p.windowTint
 	}
-	c.Root().Background(outerBg)
+	c.Root().Background(outerBg).ObserveInput(func(ev ui.InputEvent) {
+		a.observeSelectionQuoteRootInput(ev)
+	})
 	bar := c.TitleBar()
 	hasHeaderBar := runtime.GOOS != "darwin"
 	winW, _ := c.Size()
@@ -1687,6 +2045,8 @@ func (a *app) view(c *ui.Context) {
 	buildUnifiedFrame := func(sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive bool, chatContent func()) {
 		innerSidebarW := max(float32(0), sidebarWidth-1)
 		innerPanelW := max(float32(0), panelWidth-1)
+		curSidebarW := max(float32(0), innerSidebarW*openProgress)
+		curPanelW := max(float32(0), innerPanelW*panelProgress)
 		// 消息流和输入框的左右留白按 Bounds 量列宽，拿到的是上一帧的布局；mygo 改完尺寸只建一帧，
 		// 列宽变了就再要一帧，拖完或改完窗口时留白落在最终列宽上，不停在差一步的那个宽度。
 		chatColumnLayout := [5]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress}
@@ -1704,10 +2064,9 @@ func (a *app) view(c *ui.Context) {
 		if panelEdgeActive {
 			panelEdgeTarget = 1
 		}
-		sidebarEdgeAlpha := mainFrame.AnimateTo("sidebar-resize-edge", sidebarEdgeTarget, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
-		panelEdgeAlpha := mainFrame.AnimateTo("panel-resize-edge", panelEdgeTarget, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
-		curSidebarW := max(float32(0), innerSidebarW*openProgress)
-		curPanelW := max(float32(0), innerPanelW*panelProgress)
+		edgeAnim := hoverFadeAnimation(a.reduceMotion(c))
+		sidebarEdgeAlpha := mainFrame.AnimateTo("sidebar-resize-edge", sidebarEdgeTarget, edgeAnim)
+		panelEdgeAlpha := mainFrame.AnimateTo("panel-resize-edge", panelEdgeTarget, edgeAnim)
 		showSidebarEdge := sidebarEdgeAlpha > 0.005 && curSidebarW >= 1
 		showPanelEdge := panelEdgeAlpha > 0.005 && curPanelW >= 1
 		if showSidebarEdge || showPanelEdge {
@@ -1749,6 +2108,7 @@ func (a *app) view(c *ui.Context) {
 		root := ui.Column(c.Key("app-root")).Fill()
 		openProgress := root.AnimateTo("sidebar-open", target, slideAnim)
 		panelProgress := root.AnimateTo("panel-open", panelTarget, slideAnim)
+
 		root.Children(func() {
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
@@ -1771,8 +2131,8 @@ func (a *app) view(c *ui.Context) {
 					buildUnifiedFrame(sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, func() {
 						showTitle := a.hasActiveChatTitle()
 						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Background(p.shell).Children(func() {
-							topRow := ui.Row(c.Key("chat-top-row")).Height(mainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(10).
-								Padding(0, chatPadRight, 0, 14)
+							topRow := ui.Row(c.Key("chat-top-row")).Height(mainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(6).
+								Padding(0, chatPadRight, 0, 10)
 							if showTitle {
 								topRow.BorderWidth(0, 0, 1, 0).BorderColor(p.lineFloat)
 							}
@@ -1798,7 +2158,7 @@ func (a *app) view(c *ui.Context) {
 		} else {
 			navStartX = 86
 		}
-		collapsedPad := max(float32(14), navStartX+topToolbarWidth+10-railWidth)
+		collapsedPad := max(float32(10), navStartX+topToolbarWidth+10-railWidth)
 
 		root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch)
 		openProgress := root.AnimateTo("sidebar-open", target, slideAnim)
@@ -1817,13 +2177,13 @@ func (a *app) view(c *ui.Context) {
 			a.buildRail(c, p, topBarH)
 
 			ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				titlePadLeft := 14 + (1-openProgress)*(collapsedPad-14)
+				titlePadLeft := 10 + (1-openProgress)*(collapsedPad-10)
 				titlePadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
 					Padding(0, cardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
 					showTitle := a.hasActiveChatTitle()
 					a.buildSidebarTopRow(c, p, topBarH, sidebarW, openProgress, navStartX+topToolbarWidth, showTitle)
-					ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(10).
+					ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
 						Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
 						if showTitle {
 							a.buildChatTitleControl(c, p)
@@ -1859,6 +2219,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildPermissionMenu(c, p)
 	a.buildNotifyMenu(c, p)
 	a.buildContextPopover(c, p)
+	a.buildQuotePreviewPopover(c, p)
 	a.buildThinkingMenu(c, p)
 	a.buildPanelAddMenu(c, p)
 	a.buildModelMenu(c, p, false)
@@ -1872,6 +2233,93 @@ func (a *app) view(c *ui.Context) {
 	a.buildProjectCreateDialog(c, p)
 	a.buildFullAccessConfirmDialog(c, p)
 	a.buildRevertConfirmDialog(c, p)
+	a.buildRetryConfirmDialog(c, p)
 	a.buildArchivedClearDialog(c, p)
+	a.buildImageLightbox(c, p)
 	a.buildToastViewport(c, p)
+}
+
+func recordRetryWaiting(m *chatMessage, notice llm.RetryNotice, now time.Time) {
+	if m == nil {
+		return
+	}
+	delay := notice.Delay
+	if delay < time.Second {
+		delay = time.Second
+	}
+	if n := len(m.retries); n > 0 && m.retries[n-1].outcome == "waiting" {
+		prev := m.retries[n-1]
+		if strings.TrimSpace(prev.reason) == strings.TrimSpace(notice.Reason) {
+			prev.repeated++
+		} else {
+			prev.repeated = 1
+		}
+		prev.attempt = notice.Attempt
+		prev.maxTries = notice.MaxAttempts
+		prev.reason = notice.Reason
+		prev.detail = notice.Detail
+		prev.hint = classifyFailureHint(notice.Reason + " " + notice.Detail)
+		prev.deadline = now.Add(delay)
+		return
+	}
+	m.retries = append(m.retries, &retryEntry{
+		outcome:  "waiting",
+		attempt:  notice.Attempt,
+		maxTries: notice.MaxAttempts,
+		reason:   notice.Reason,
+		detail:   notice.Detail,
+		hint:     classifyFailureHint(notice.Reason + " " + notice.Detail),
+		repeated: 1,
+		deadline: now.Add(delay),
+	})
+}
+
+func markWaitingRetries(m *chatMessage, outcome string) {
+	if m == nil {
+		return
+	}
+	for _, r := range m.retries {
+		if r.outcome == "waiting" {
+			r.outcome = outcome
+		}
+	}
+}
+
+func classifyFailureHint(msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "401") || strings.Contains(lower, "403") ||
+		strings.Contains(lower, "api key") || strings.Contains(lower, "unauthorized") ||
+		strings.Contains(lower, "密钥") || strings.Contains(lower, "鉴权") || strings.Contains(lower, "未连接"):
+		return "check-key"
+	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") || strings.Contains(lower, "invalid") || strings.Contains(lower, "不支持") || strings.Contains(lower, "不存在")):
+		return "check-model"
+	default:
+		return ""
+	}
+}
+
+func (a *app) recordTouchedFile(view *sessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
+	if view == nil {
+		return
+	}
+	raw := diffPath
+	if raw == "" && (toolName == "read" || toolName == "write" || toolName == "edit") {
+		raw = extractToolJSONString(input, "path")
+	}
+	if raw == "" {
+		return
+	}
+	abs := raw
+	if !filepath.IsAbs(abs) {
+		if cwd == "" {
+			return
+		}
+		abs = filepath.Join(cwd, filepath.FromSlash(raw))
+	}
+	abs = filepath.Clean(abs)
+	if view.touchedFiles == nil {
+		view.touchedFiles = map[string]bool{}
+	}
+	view.touchedFiles[abs] = true
 }

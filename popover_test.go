@@ -269,22 +269,24 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 		t.Fatalf("通知菜单越出窗口底边：card=%v", notifyCard)
 	}
 
-	// 2. 顶行标题会话菜单：贴在标题按钮下方 8px、左缘对齐。
-	titleBtn, ok := h.tester.Find("会话菜单：侧栏弹层会话")
+	// 2. 顶行标题右侧「⋯」会话菜单：贴在 28×28 按钮下方 8px、左缘对齐。
+	titleBtn, ok := h.tester.Find("会话操作")
 	if !ok {
-		t.Fatal("找不到顶行标题菜单按钮")
+		t.Fatal("找不到顶行会话操作按钮")
 	}
-	if err := h.tester.Click("会话菜单：侧栏弹层会话"); err != nil {
+	assertNear(t, "顶行会话操作按钮宽度", titleBtn.W, 28)
+	assertNear(t, "顶行会话操作按钮高度", titleBtn.H, 28)
+	if err := h.tester.Click("会话操作"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
 	titleMenu, ok := h.tester.Find("会话选项")
 	if !ok {
-		t.Fatal("点击顶行标题未弹出会话菜单")
+		t.Fatal("点击顶行会话操作按钮未弹出会话菜单")
 	}
 	assertNear(t, "顶行会话菜单宽度", titleMenu.W, popoverWidthCompact)
-	assertNear(t, "顶行会话菜单左对齐标题按钮", titleMenu.X, titleBtn.X)
-	assertNear(t, "顶行会话菜单顶边距标题底边间距", titleMenu.Y, titleBtn.Y+titleBtn.H+popoverGap)
+	assertNear(t, "顶行会话菜单左对齐操作按钮", titleMenu.X, titleBtn.X)
+	assertNear(t, "顶行会话菜单顶边距按钮底边间距", titleMenu.Y, titleBtn.Y+titleBtn.H+popoverGap)
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 

@@ -42,6 +42,8 @@ type preferences struct {
 	MagpieDefault string `json:"magpieDefault,omitempty"`
 	// ThinkingEffort 是默认思考档位（off / low / medium / high）。
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
+	// ShowThinking 控制对话里画不画模型的推理，默认不画（对齐旧 Plume conversation/prefs.ts）。
+	ShowThinking bool `json:"showThinking,omitempty"`
 
 	// AutoTitle 控制首条长消息是否后台生成智能标题，默认开。
 	AutoTitle *bool `json:"autoTitle,omitempty"`

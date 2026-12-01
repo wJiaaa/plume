@@ -552,6 +552,12 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
+		a.settingsRow(c, "显示思考过程", "在对话里显示模型的推理，点开能看全文。关闭时只在底部看到它正在思考。", p, func() {
+			a.settingsSwitch(c, "set-show-thinking", "显示思考过程", a.prefs.ShowThinking, p, func(on bool) {
+				a.prefs.ShowThinking = on
+				a.savePreferences()
+			})
+		})
 		a.settingsRow(c, "默认权限模式", "控制编程 Agent 读写文件与执行命令的审批与沙箱级别（项目 .plume/config.json 只可收紧）", p, func() {
 			selected := 1
 			cur := a.prefs.permissionMode()

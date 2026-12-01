@@ -202,7 +202,7 @@ func TestStop(t *testing.T) {
 	}
 	h.applyUntil("停下", func() bool { return h.app.currentView().cancel == nil })
 	h.settle()
-	if !h.tester.HasText("已停止") {
+	if !h.tester.HasText("已暂停") {
 		t.Errorf("画面上是 %q", h.tester.Texts())
 	}
 	stored, _ := h.store.Messages(context.Background(), h.app.currentID)
@@ -492,13 +492,18 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatalf("后退/前进应与侧栏开关垂直对齐：back=%v forward=%v toggle=%v", back, forward, toggle)
 	}
 
-	// 对话标题位于卡片外圈的 40px 顶行中，展开时紧跟侧栏右侧。
+	// 对话标题位于卡片外圈的 40px 顶行中：展开时左缘留白 10px + 15px 文件夹图标 + 6px 间距，右侧紧跟 28×28 的「⋯」按钮。
 	titleOpen, ok := h.tester.Find("外壳测试会话")
 	if !ok {
 		t.Fatal("找不到顶行对话标题")
 	}
-	if titleOpen.Y >= mainToolbarHeight || titleOpen.X != railWidth+sidebarDefaultWidth+14 {
-		t.Fatalf("展开时对话标题应位于顶行且在侧栏右侧 14px：title=%v", titleOpen)
+	const folderOffset float32 = 15 + 6
+	if titleOpen.Y >= mainToolbarHeight || titleOpen.X != railWidth+sidebarDefaultWidth+10+folderOffset {
+		t.Fatalf("展开时对话标题应位于顶行且紧跟侧栏右侧 10px 留白与 15px 图标：title=%v", titleOpen)
+	}
+	titleActionOpen, ok := h.tester.Find("会话操作")
+	if !ok || titleActionOpen.Y >= mainToolbarHeight || titleActionOpen.W != 28 || titleActionOpen.H != 28 || titleActionOpen.X != titleOpen.X+titleOpen.W+6 {
+		t.Fatalf("展开时会话操作按钮应为 28×28 并位于标题右侧 6px：title=%v action=%v", titleOpen, titleActionOpen)
 	}
 
 	// 侧栏展开时，侧栏内「新对话」落在活动栏右侧、顶行下方的合体圆角卡片左半边。
@@ -510,7 +515,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatalf("新对话按钮应在活动栏右侧、顶行下方的卡片侧栏内：newChat=%v", newChat)
 	}
 
-	// 收起侧栏：后退/前进/侧栏开关与活动栏按钮位置全部不变，顶行标题左移并避开侧栏开关右侧 10px。
+	// 收起侧栏：后退/前进/侧栏开关与活动栏按钮位置全部不变，顶行图标与标题左移并避开侧栏开关右侧 10px。
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
 	backCollapsed, ok := h.tester.Find("后退")
@@ -522,8 +527,8 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatalf("收起后侧栏开关位置不应变化：before=%v after=%v", toggle, toggleCollapsed)
 	}
 	titleCollapsed, ok := h.tester.Find("外壳测试会话")
-	if !ok || titleCollapsed.Y >= mainToolbarHeight || titleCollapsed.X != toggleCollapsed.X+toggleCollapsed.W+10 {
-		t.Fatalf("收起后标题应留在顶行且在侧栏开关右侧 10px：toggle=%v title=%v", toggleCollapsed, titleCollapsed)
+	if !ok || titleCollapsed.Y >= mainToolbarHeight || titleCollapsed.X != toggleCollapsed.X+toggleCollapsed.W+10+folderOffset {
+		t.Fatalf("收起后标题应留在顶行且在侧栏开关右侧 10px 留白与 15px 图标之后：toggle=%v title=%v", toggleCollapsed, titleCollapsed)
 	}
 	railSettingsCollapsed, ok := h.tester.Find("设置")
 	if !ok || railSettingsCollapsed.X != railSettings.X || railSettingsCollapsed.Y != railSettings.Y {
