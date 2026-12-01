@@ -218,12 +218,24 @@ func plumePalette(dark bool, accent ui.Color, contrast float64) palette {
 }
 
 const (
-	// themeTransitionDuration 控制明暗主题切换的总时长：起步柔和不刺眼，收尾轻柔落定。
-	themeTransitionDuration    = 340 * time.Millisecond
-	themeAccentDuration        = 240 * time.Millisecond
-	themeContrastDuration      = 140 * time.Millisecond
+	// themeTransitionDuration 控制明暗主题切换的总时长：快起柔收，首帧即有明显响应，190ms 干脆落定。
+	themeTransitionDuration    = 190 * time.Millisecond
+	themeAccentDuration        = 140 * time.Millisecond
+	themeContrastDuration      = 90 * time.Millisecond
 	themeTransitionSnapEpsilon = float32(0.001)
 )
+
+// quantizedDarkMix 将过渡中的 darkMix 量化为 4 阶步进（0/0.25/0.5/0.75/1），
+// 用于会触发整块重排/重新词法高亮的 Markdown 与原生 ui.Theme，兼顾顺滑视觉与极低 CPU 开销。
+func quantizedDarkMix(d float32) float32 {
+	if d <= themeTransitionSnapEpsilon {
+		return 0
+	}
+	if d >= 1-themeTransitionSnapEpsilon {
+		return 1
+	}
+	return float32(math.Round(float64(d)*4)) / 4
+}
 
 func lerpFloat32(a, b, t float32) float32 {
 	if t <= 0 {
@@ -309,7 +321,7 @@ func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color,
 	} else {
 		darkMix = root.AnimateTo("plume-theme-dark", wantDark, ui.Animation{
 			Duration:  themeTransitionDuration,
-			Ease:      easePlumeSoft,
+			Ease:      motion.EaseOutStrong,
 			NonMotion: true,
 		})
 	}
@@ -321,7 +333,7 @@ func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color,
 	} else {
 		contrast = root.AnimateTo("plume-theme-contrast", float32(targetContrast), ui.Animation{
 			Duration:  themeContrastDuration,
-			Ease:      easePlumeOut,
+			Ease:      motion.EaseOut,
 			NonMotion: true,
 		})
 	}
@@ -343,7 +355,7 @@ func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color,
 		}
 		k := root.AnimateTo("plume-theme-accent-k", 1, ui.Animation{
 			Duration:  themeAccentDuration,
-			Ease:      easePlumeSoft,
+			Ease:      motion.EaseOutStrong,
 			NonMotion: true,
 		})
 		if k >= 1-themeTransitionSnapEpsilon {

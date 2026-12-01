@@ -244,7 +244,10 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 
 		card := ui.Column(c.Key("cmdk-card")).Absolute().Left((winW-panelW)/2).Top(max(float32(56), winH*0.14)).
 			Width(panelW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Cache().Modal().Transition(withoutColorLag(motion.CmdK())).Role(ui.RoleDialog).Label("命令面板")
+			Modal().Transition(withoutColorLag(motion.CmdK())).Role(ui.RoleDialog).Label("命令面板")
+		if !p.animating {
+			card.Cache()
+		}
 		a.applyDialogShadow(card, p)
 
 		if card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK) {

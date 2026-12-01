@@ -579,6 +579,19 @@ func (a *app) chooseModel(index int) {
 	a.savePreferences()
 }
 
+// resolvedDarkTarget 返回本帧目标明暗：显式固定为浅色/深色时当帧零等待生效（不等 macOS AppKit 异步 KVO 回调），
+// 跟随系统时读取原生窗口主题 c.Theme().Dark。
+func (a *app) resolvedDarkTarget(c *ui.Context) bool {
+	switch mygo.ThemeSource(a.prefs.Theme) {
+	case mygo.ThemeDark:
+		return true
+	case mygo.ThemeLight:
+		return false
+	default:
+		return c.Theme().Dark
+	}
+}
+
 // setThemeSource 统一所有明暗主题切换入口：写入偏好、通知原生外观并同步刷新所有独立弹出窗口。
 func (a *app) setThemeSource(source mygo.ThemeSource) {
 	a.prefs.Theme = string(source)
@@ -2050,7 +2063,7 @@ func (a *app) view(c *ui.Context) {
 	}
 
 	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, c.Theme().Dark, accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
 	applyPlumeThemeContext(c, p)
 
 	// 全局快捷键：⌘K 命令面板，⌘, 设置，⌘B 侧栏，⌘N 新对话，⌃` 终端面板，⌘P 项目文件，⌥⌘P 文件预览，⇧⌘G Git 面板，⌘[/⌘] 后退/前进，Esc 停止。

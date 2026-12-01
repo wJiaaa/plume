@@ -9,6 +9,7 @@ import (
 	_ "image/png"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -52,31 +53,42 @@ var (
 	welcomeMarkLightOnce sync.Once
 	welcomeMarkLight     *ui.Bitmap
 
-	welcomeMarkDarkOnce sync.Once
-	welcomeMarkDark     *ui.Bitmap
+	welcomeMarkDarkStart sync.Once
+	welcomeMarkDarkReady atomic.Pointer[ui.Bitmap]
 )
 
-// welcomeMarkBitmap 返回趴在输入框右上沿的半身像位图：
-// 浅色直接解码原图；深色预烘焙一圈 1.5px 柔光外轮廓（对齐 composer.css 的 drop-shadow），避免黑发黑衣与暗底融成一片。
-func welcomeMarkBitmap(dark bool) *ui.Bitmap {
-	if !dark {
-		welcomeMarkLightOnce.Do(func() {
-			bmp, err := ui.DecodeBitmap(welcomeMarkPNG)
-			if err == nil {
-				welcomeMarkLight = bmp
+// prewarmDarkWelcomeMark 在后台协程异步预烘焙深色柔光外轮廓，避免首次切暗色时阻塞主 UI 线程。
+func prewarmDarkWelcomeMark() {
+	welcomeMarkDarkStart.Do(func() {
+		go func() {
+			src, _, err := image.Decode(bytes.NewReader(welcomeMarkPNG))
+			if err != nil {
+				return
 			}
-		})
+			if bmp := buildDarkWelcomeMark(src); bmp != nil {
+				welcomeMarkDarkReady.Store(bmp)
+			}
+		}()
+	})
+}
+
+// welcomeMarkBitmap 返回趴在输入框右上沿的半身像位图：
+// 浅色直接解码原图并顺带在后台预烘焙深色柔光版；深色立即可用时返回柔光图，极端早帧回落原图绝不阻塞。
+func welcomeMarkBitmap(dark bool) *ui.Bitmap {
+	welcomeMarkLightOnce.Do(func() {
+		bmp, err := ui.DecodeBitmap(welcomeMarkPNG)
+		if err == nil {
+			welcomeMarkLight = bmp
+		}
+	})
+	prewarmDarkWelcomeMark()
+	if !dark {
 		return welcomeMarkLight
 	}
-	welcomeMarkDarkOnce.Do(func() {
-		src, _, err := image.Decode(bytes.NewReader(welcomeMarkPNG))
-		if err != nil {
-			welcomeMarkDark = welcomeMarkBitmap(false)
-			return
-		}
-		welcomeMarkDark = buildDarkWelcomeMark(src)
-	})
-	return welcomeMarkDark
+	if bmp := welcomeMarkDarkReady.Load(); bmp != nil {
+		return bmp
+	}
+	return welcomeMarkLight
 }
 
 // buildDarkWelcomeMark 对齐 composer.css：filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--plume-ink) 35%, transparent))。

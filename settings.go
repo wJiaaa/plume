@@ -229,8 +229,11 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
 			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
-			Cache().Modal().Transition(withoutColorLag(motion.Dialog())).
+			Modal().Transition(withoutColorLag(motion.Dialog())).
 			Role(ui.RoleDialog).Label("设置")
+		if !p.animating {
+			card.Cache()
+		}
 		a.applyDialogShadow(card, p)
 		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm &&
 			(card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {

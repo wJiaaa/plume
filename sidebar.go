@@ -116,7 +116,7 @@ func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
 // buildRailThemeButton 画活动栏底部的快捷明暗主题切换按钮：
 // 太阳与月亮图标随 p.darkMix 同步交叉旋转淡入淡出，点击即刻触发全屏丝滑 Oklab 主题过渡。
 func (a *app) buildRailThemeButton(c *ui.Context, p palette) {
-	isDark := c.Theme().Dark
+	isDark := a.resolvedDarkTarget(c)
 	tip := "切换到深色主题"
 	if isDark {
 		tip = "切换到浅色主题"
@@ -143,7 +143,7 @@ func (a *app) buildRailThemeButton(c *ui.Context, p palette) {
 			ui.Icon(c.Key("rail-theme-icon"), ic).Size(17, 17).TextColor(fg)
 			return
 		}
-		glyphAnim := ui.Animation{Duration: themeTransitionDuration, Ease: easePlumeSoft, NonMotion: true}
+		glyphAnim := ui.Animation{Duration: themeTransitionDuration, Ease: motion.EaseOutStrong, NonMotion: true}
 		sunPose := ui.Pose{}
 		moonPose := ui.Pose{Rotate: -90, Scale: 0.82, Fade: 1}
 		if isDark {

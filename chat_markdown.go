@@ -180,7 +180,16 @@ func plumeSyntaxColors(p palette, background ui.Color, themeID string) *editor.T
 }
 
 // replyMarkdownTheme 返回当前色板与排版偏好对应的回复主题，并按值键缓存避免每帧失效排版缓存。
+// 主题过渡期间将 darkMix 量化到 4 阶步进，大幅削减 Markdown 全文重排与语法高亮重建次数。
 func (a *app) replyMarkdownTheme(p palette) *markdown.Theme {
+	if p.animating {
+		q := quantizedDarkMix(p.darkMix)
+		p = mixPalette(
+			plumePalette(false, p.accent, a.prefs.contrastValue()),
+			plumePalette(true, p.accent, a.prefs.contrastValue()),
+			q,
+		)
+	}
 	key := mdThemeKey{
 		palette:      p,
 		fontSize:     a.prefs.fontSizeValue(),

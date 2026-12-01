@@ -30,64 +30,64 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 		t.Fatalf("初始浅色对话底色 = %v, want %+v", startChat, lightPal.shell)
 	}
 
-	// 1. 切换到深色后，在不同时间采样，确认像素按 Oklab 单调柔和变暗而非一帧硬切。
+	// 1. 切换到深色后，在不同时间采样，确认首帧迅速响应并按 Oklab 单调柔和变暗，190ms 内干脆落定。
 	h.tester.SetDark(true)
-	h.tester.Advance(90 * time.Millisecond)
+	h.tester.Advance(32 * time.Millisecond)
 	h.tester.Frame()
 	mid1Img := h.tester.Image()
 	mid1Chat := mid1Img.RGBAAt(chatX, chatY)
 	mid1Side := mid1Img.RGBAAt(sideX, sideY)
 
-	h.tester.Advance(90 * time.Millisecond)
+	h.tester.Advance(55 * time.Millisecond)
 	h.tester.Frame()
 	mid2Img := h.tester.Image()
 	mid2Chat := mid2Img.RGBAAt(chatX, chatY)
 	mid2Side := mid2Img.RGBAAt(sideX, sideY)
 
 	lStart, lMid1, lMid2, lDark := pixelLuma(startChat), pixelLuma(mid1Chat), pixelLuma(mid2Chat), pixelLuma(color.RGBA{R: darkPal.shell.R, G: darkPal.shell.G, B: darkPal.shell.B, A: 255})
-	if !(lStart > lMid1+8 && lMid1 > lMid2+8 && lMid2 > lDark+4) {
-		t.Fatalf("浅→深过渡期间对话底色应严格单调柔和变暗，实际亮度 start=%.1f -> 90ms=%.1f -> 180ms=%.1f -> dark=%.1f",
+	if !(lStart > lMid1+25 && lMid1 > lMid2+10 && lMid2 > lDark+2) {
+		t.Fatalf("浅→深过渡期间对话底色应迅速起步且单调柔和变暗，实际亮度 start=%.1f -> 32ms=%.1f -> 87ms=%.1f -> dark=%.1f",
 			lStart, lMid1, lMid2, lDark)
 	}
-	if !(pixelLuma(startSide) > pixelLuma(mid1Side)+5 && pixelLuma(mid1Side) > pixelLuma(mid2Side)+5) {
-		t.Fatalf("浅→深过渡期间侧栏应与主区域同步平滑变暗，实际 start=%v -> 90ms=%v -> 180ms=%v",
+	if !(pixelLuma(startSide) > pixelLuma(mid1Side)+10 && pixelLuma(mid1Side) > pixelLuma(mid2Side)+5) {
+		t.Fatalf("浅→深过渡期间侧栏应与主区域同步迅速变暗，实际 start=%v -> 32ms=%v -> 87ms=%v",
 			startSide, mid1Side, mid2Side)
 	}
 
 	// 2. 过渡中途反向切回浅色：应从当前中间亮度顺滑回升，不得先瞬跳深色或瞬跳纯白。
 	h.tester.SetDark(false)
-	h.tester.Advance(80 * time.Millisecond)
+	h.tester.Advance(45 * time.Millisecond)
 	h.tester.Frame()
 	revMid := h.tester.Image().RGBAAt(chatX, chatY)
 	lRevMid := pixelLuma(revMid)
-	if !(lRevMid > lMid2+4 && lRevMid < lStart-4) {
-		t.Fatalf("中途反向切回浅色应从中间色顺滑回升：mid2=%.1f -> rev80ms=%.1f -> light=%.1f", lMid2, lRevMid, lStart)
+	if !(lRevMid > lMid2+8 && lRevMid < lStart-4) {
+		t.Fatalf("中途反向切回浅色应从中间色顺滑回升：mid2=%.1f -> rev45ms=%.1f -> light=%.1f", lMid2, lRevMid, lStart)
 	}
 
-	h.tester.Advance(500 * time.Millisecond)
+	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
 	settledLight := h.tester.Image().RGBAAt(chatX, chatY)
 	if settledLight.R != lightPal.shell.R || settledLight.G != lightPal.shell.G || settledLight.B != lightPal.shell.B {
 		t.Fatalf("过渡完成后应精准落定浅色底色：%v, want %+v", settledLight, lightPal.shell)
 	}
 
-	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步变暗，无滞后撕裂，且完成后精准落定。
+	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步迅速变暗，无滞后撕裂，且 240ms 内精准落定。
 	h.app.settingsOpen = true
 	h.app.settingsSection = secAppearance
 	h.settle()
 	h.tester.SetDark(true)
-	h.tester.Advance(140 * time.Millisecond)
+	h.tester.Advance(50 * time.Millisecond)
 	h.tester.Frame()
 	midSetImg := h.tester.Image()
 	headerPx := midSetImg.RGBAAt(620, 81)
 	cardPx := midSetImg.RGBAAt(620, 380)
-	if lHdr := pixelLuma(headerPx); !(lHdr < lStart-10 && lHdr > lDark+10) {
-		t.Fatalf("设置弹窗顶栏在明暗过渡中应平滑同步变色，140ms 亮度=%.1f (light=%.1f dark=%.1f)", lHdr, lStart, lDark)
+	if lHdr := pixelLuma(headerPx); !(lHdr < lStart-25 && lHdr > lDark+10) {
+		t.Fatalf("设置弹窗顶栏在明暗过渡中应迅速同步变色，50ms 亮度=%.1f (light=%.1f dark=%.1f)", lHdr, lStart, lDark)
 	}
-	if lCard := pixelLuma(cardPx); !(lCard < lStart-10 && lCard > lDark+10) {
-		t.Fatalf("设置弹窗内容卡片在明暗过渡中应平滑同步变色，140ms 亮度=%.1f (light=%.1f dark=%.1f)", lCard, lStart, lDark)
+	if lCard := pixelLuma(cardPx); !(lCard < lStart-25 && lCard > lDark+10) {
+		t.Fatalf("设置弹窗内容卡片在明暗过渡中应迅速同步变色，50ms 亮度=%.1f (light=%.1f dark=%.1f)", lCard, lStart, lDark)
 	}
-	h.tester.Advance(500 * time.Millisecond)
+	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
 	settledSetImg := h.tester.Image()
 	settledHdrPx := settledSetImg.RGBAAt(620, 81)
@@ -148,14 +148,14 @@ func TestRailThemeQuickToggleButton(t *testing.T) {
 	if h.app.prefs.Theme != string(mygo.ThemeDark) {
 		t.Fatalf("浅色下点击活动栏明暗切换应切为深色，实际 %q", h.app.prefs.Theme)
 	}
-	// 点击后 120ms 应处于平滑过渡中，500ms 后精准落定深色。
-	h.tester.Advance(120 * time.Millisecond)
+	// 点击后 48ms 应迅速推进到明显过渡态，240ms 内精准落定深色。
+	h.tester.Advance(48 * time.Millisecond)
 	h.tester.Frame()
 	midLuma := pixelLuma(h.tester.Image().RGBAAt(chatX, chatY))
-	if !(midLuma < float64(lightPal.shell.R)-10 && midLuma > float64(darkPal.shell.R)+10) {
-		t.Fatalf("点击活动栏明暗切换后应播放平滑过渡，120ms 亮度=%.1f", midLuma)
+	if !(midLuma < float64(lightPal.shell.R)-25 && midLuma > float64(darkPal.shell.R)+10) {
+		t.Fatalf("点击活动栏明暗切换后应迅速响应并平滑过渡，48ms 亮度=%.1f", midLuma)
 	}
-	h.tester.Advance(500 * time.Millisecond)
+	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
 	if got := h.tester.Image().RGBAAt(chatX, chatY); got.R != darkPal.shell.R {
 		t.Fatalf("点击切换深色后应落定深色底色：got=%v want=%+v", got, darkPal.shell)
@@ -167,7 +167,7 @@ func TestRailThemeQuickToggleButton(t *testing.T) {
 	if h.app.prefs.Theme != string(mygo.ThemeLight) {
 		t.Fatalf("深色下点击活动栏明暗切换应切为浅色，实际 %q", h.app.prefs.Theme)
 	}
-	h.tester.Advance(500 * time.Millisecond)
+	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
 	if got := h.tester.Image().RGBAAt(chatX, chatY); got.R != lightPal.shell.R {
 		t.Fatalf("再次点击切换浅色后应落定浅色底色：got=%v want=%+v", got, lightPal.shell)

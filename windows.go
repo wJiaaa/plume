@@ -459,7 +459,7 @@ func (a *app) closeSessionWindow(sessionID string) {
 
 func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, c.Theme().Dark, accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
 	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 
@@ -736,7 +736,7 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 
 func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, c.Theme().Dark, accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
 	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 

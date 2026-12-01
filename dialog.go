@@ -81,8 +81,11 @@ func (a *app) buildModalDialog(c *ui.Context, p palette, spec modalDialogSpec) {
 
 		card := ui.Column(c.Key(spec.dialogKey)).Absolute().Width(dialogW).
 			Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Cache().Modal().Transition(withoutColorLag(motion.Dialog())).
+			Modal().Transition(withoutColorLag(motion.Dialog())).
 			Role(ui.RoleDialog).Label(spec.label)
+		if !p.animating {
+			card.Cache()
+		}
 		a.applyDialogShadow(card, p)
 
 		estH := spec.estHeight

@@ -702,9 +702,8 @@ func applyPlumeThemeContext(c *ui.Context, p palette) {
 	theme := *c.Theme()
 	theme.ScrollbarStyle.TrackWidth = 8
 	theme.ScrollbarStyle.ThumbWidth = 4
-	if p.darkMix > themeTransitionSnapEpsilon && p.darkMix < 1-themeTransitionSnapEpsilon {
+	if d := quantizedDarkMix(p.darkMix); d > 0 && d < 1 {
 		lt, dt := nativeLightTheme, nativeDarkTheme
-		d := p.darkMix
 		theme.Background = lt.Background.MixOklab(dt.Background, d)
 		theme.Surface = lt.Surface.MixOklab(dt.Surface, d)
 		theme.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, d)
