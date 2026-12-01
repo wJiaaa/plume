@@ -16,19 +16,19 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 
 | 位置 | 职责 | 对应旧实现 |
 | --- | --- | --- |
-| `main.go`、`desktop.go` | 数据目录、单实例锁、原生应用菜单栏、系统托盘、`plume://` 深链、文件拖放、系统通知、防休眠、开窗口、载入 `projects.json` 与监听 `credentials.json` | `apps/desktop/src/main` |
-| `app.go` | 界面状态：会话与项目列表、消息与工具调用配对、按会话草稿、队列与编辑/撤回/分叉、顶行标题菜单、全局快捷键、审批队列调度与整个窗口布局 | `apps/desktop/src/renderer` |
-| `preferences.go` | 界面与运行偏好（主题、强调色、对比度、字号、对话宽度、代码主题/字号、运行指示、减少动效、思考档位、权限模式、默认选中项目、Diff 分栏/换行、智能标题、重试策略、通知与防休眠、毛玻璃、模型收藏、侧栏/面板宽与折叠状态），存成 `preferences.json` | `settings.json` 与 `appearance.json` |
-| `projects_ui.go` | 项目与多源目录 UI：添加/移除项目、管理多源目录弹窗、侧栏项目操作菜单、输入框托盘顶部工作区条（项目切换、Git 分支切换与未提交改动计数）、`.plume/config.json` 收紧状态加载 | `projects.ts`、`ProjectMenu.tsx`、`ProjectPicker.tsx`、`plume.git` composer |
-| `sidebar.go`、`sidebar_session.go` | 左侧 48px 活动栏、顶行后退/前进/侧栏开关、可调宽与窄窗抽屉侧栏（置顶 / 项目分组 / 聊天分组）、状态点、悬停操作、右键菜单（含移到项目与导出）、重命名/删除确认 | `Rail.tsx`、`window-controls.tsx`、`Sidebar.tsx`、`sidebar/*` |
-| `panel.go` | 顶行右上角面板开关、多类型标签条（终端 / 项目文件 / 文件预览 / Git）、可调宽右侧边面板、原生终端（`plugins/terminal`，默认绑定当前项目工作目录）与代码块「在终端运行」 | `PanelArea.tsx`、`plume.terminal` |
+| `main.go`、`desktop.go`、`updater.go` | 数据目录、单实例锁、原生应用菜单栏、系统托盘（含动态「最近会话」子菜单、「检查更新…」「开机时启动」）、`plume://` 深链、文件拖放、系统通知、防休眠、`mygo.Updater` 自动更新与定时检查、开窗口、载入 `projects.json` 与监听 `credentials.json` | `apps/desktop/src/main` |
+| `app.go`、`windows.go` | 界面状态：会话与项目列表、消息与工具调用配对、按会话草稿、队列与编辑/撤回/分叉、顶行标题菜单、全局快捷键、审批队列调度、按会话保存/恢复面板标签页，以及基于 `mygo.NewWindow` 的会话独立窗口与面板独立窗口 | `apps/desktop/src/renderer` |
+| `preferences.go` | 界面与运行偏好（主题、强调色、对比度、字号、对话宽度、代码主题/字号、运行指示、减少动效、思考档位、是否显示思考过程、权限模式、默认选中项目、项目排序方式、Diff 分栏/换行、智能标题、重试策略、通知与防休眠、毛玻璃、模型收藏、侧栏/面板宽与折叠状态、按会话可恢复面板配置、自动检查更新频率），存成 `preferences.json` | `settings.json` 与 `appearance.json` |
+| `projects_ui.go` | 项目与多源目录 UI：添加/移除项目、管理多源目录弹窗、项目与项目内会话拖拽重排、侧栏项目操作菜单、输入框托盘顶部工作区条（项目切换、Git 分支切换与未提交改动计数）、`.plume/config.json` 收紧状态加载 | `projects.ts`、`ProjectMenu.tsx`、`ProjectPicker.tsx`、`plume.git` composer |
+| `sidebar.go`、`sidebar_session.go` | 左侧 48px 活动栏（含新版本更新指示点）、顶行后退/前进/侧栏开关、可调宽与窄窗抽屉侧栏（置顶 / 项目分组 / 聊天分组）、项目与项目内会话手动拖拽排序、`forkedFrom`/`spawnedFrom` 父子折叠嵌套、状态点、悬停操作、右键菜单（含新窗口打开、移到项目与导出）、重命名/删除确认 | `Rail.tsx`、`window-controls.tsx`、`Sidebar.tsx`、`sidebar/*` |
+| `panel.go` | 顶行右上角面板开关、多类型标签条（终端 / 项目文件 / 文件预览 / Git，支持弹出到独立窗口并收回与重启恢复）、可调宽右侧边面板、原生终端（`plugins/terminal`，默认绑定当前项目工作目录）与代码块「在终端运行」 | `PanelArea.tsx`、`plume.terminal` |
 | `panel_files.go` | 「项目文件」树面板（MyGo `ui.TreeBase` 懒加载、多源目录、过滤搜索、新建文件与 `mygo.WatchFiles` 实时监听）与「文件预览」面板（MyGo `ui/editor` 只读高亮+查找、`ui/markdown` 渲染/源码切换、`ui.Image` 图片与 macOS PDF 首页预览） | `plume.files`、`plume.preview` |
 | `panel_git.go` | 「Git」面板：分支状态、暂存/未暂存改动列表、暂存/取消暂存/放弃确认/提交，以及基于 MyGo `editor.DiffView` 的原生统一/分栏语法高亮 Diff | `plume.git` |
-| `welcome.go`、`chat.go`、`chat_markdown.go`、`chat_tools.go`、`attachments.go` | 对话区：欢迎页、消息流、思考块折叠、可折叠工具组卡片（内嵌 `editor.DiffView`）、排队式审批卡（含 Diff 预览与风险说明）、三档权限选择器与完全访问确认框、重试行、继续/重试、编辑/撤回/分叉/引用、问题导航、Markdown 与多主题代码块、输入框（排队条、工作区条、附件、引文、历史翻阅、上下文圆环、思考档位） | `Welcome.tsx`、`Transcript.tsx`、`Composer.tsx`、`ToolGroup`、`ApprovalCard` |
+| `welcome.go`、`chat.go`、`chat_markdown.go`、`chat_tools.go`、`composer_autocomplete.go`、`attachments.go` | 对话区：欢迎页、消息流、思考块折叠、可折叠工具组卡片（内嵌 `editor.DiffView`）、排队式审批卡（含 Diff 预览与风险说明）、三档权限选择器与完全访问确认框、重试行、继续/重试、编辑/撤回/分叉/引用、问题导航、Markdown 与多主题代码块、输入框（`@` 文件与历史会话引用、`/` 命令含 `/clear` 与本地自定义命令展开、`$` 技能补全、排队条、工作区条、附件、引文、历史翻阅、上下文圆环、思考档位） | `Welcome.tsx`、`Transcript.tsx`、`Composer.tsx`、`ToolGroup`、`ApprovalCard` |
 | `popover.go` | 全应用共用的锚点浮层组件：基于 MyGo `AttachTo` 按真实尺寸单帧贴边、四档标准宽度、自动翻边与列边界约束、固定 `header / aside / footer` + 滚动正文槽位与自适应方向动效 | `packages/client/ui/src/overlay/Popover.tsx` |
 | `overlays.go` | 全局浮层：MyGo 原生 `ToastViewportBase` 提示条、Cmd+K 命令面板（含项目/面板直达）、通知铃菜单、上下文用量弹层、思考档位菜单、撤回/清空归档确认框 | 命令面板、通知菜单、提示条与弹层 |
 | `model_menu.go`、`model_brands.go` | 输入框和设置共用的模型菜单、厂商图标 | 模型菜单 |
-| `settings.go` | 设置弹窗：外观、常规（含默认权限模式、思考档位、智能标题、重试、通知、防休眠）、模型、存储、已归档的聊天、关于 | `SettingsDialog.tsx`、`ArchivedSettings.tsx` |
+| `settings.go` | 设置弹窗：外观、常规（含默认权限模式、思考档位、显示思考过程、智能标题、重试、通知、防休眠）、模型、存储、已归档的聊天、关于 | `SettingsDialog.tsx`、`ArchivedSettings.tsx` |
 | `theme.go`、`motion.go` | 色板、图标；satin 没有的几样动效：扫光、呼吸点、思考球、滚动长名字、分段器 | `packages/client/styles`、`motion.css` |
 | `internal/project` | 项目注册表（`projects.json`）、多源目录增删/主目录切换、`<cwd>/.plume/config.json` 权限只收紧不放宽与违规键告警 | `packages/core/projects`、`project-config` |
 | `internal/workspace` | 工作区读写边界（主目录 + 额外源目录）、符号链接穿透解析、密钥文件拦截（`.env`/`.ssh`/`id_rsa` 等）与 `~/.plume-mygo` 数据目录强制保护 | `packages/core/workspace` |
