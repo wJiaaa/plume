@@ -2,14 +2,14 @@
 
 Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo）原生界面：界面由 mygo 在 GPU 上绘制，整个应用是一个 Go 程序。旧实现在 `main` 分支，旧的架构说明是 `git show main:ARCHITECTURE.md`。
 
-目录结构与依赖边界的定型决策见 [docs/adr/0001-directory-layout.md](docs/adr/0001-directory-layout.md)。
+目录结构与依赖边界的定型决策见 [docs/adr/0001-directory-layout.md](docs/adr/0001-directory-layout.md)，原生插件微内核与独立纯标准库契约子模块的窄例外边界见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md) 与 [docs/plugins/v1.md](docs/plugins/v1.md)。
 
 ## 定下来的事
 
 | 问题 | 旧实现 | 现在 |
 | --- | --- | --- |
 | 进程 | 渲染、agent、主进程三个进程，经 `@plume/rpc` 通信；拆开主要是为了隔离同进程跑的 JS 插件 | 单进程。一轮对话在 goroutine 里跑，结果经 `Window.Update` 回到主线程 |
-| 插件 | 插件是 JS：逻辑入口跑在 agent 进程、界面入口跑在 React 渲染进程，内置插件也走这套公开接口 | 内置插件改成 Go 包编进程序，保留「钩子 + 工具注册」这套内部接口，按以后能对外开放来设计；第三方插件怎么跑（子进程还是嵌入 JS 运行时）以后再定 |
+| 插件 | 插件是 JS：逻辑入口跑在 agent 进程、界面入口跑在 React 渲染进程，内置插件也走这套公开接口 | 公开纯标准库契约子模块 `pkg/`（`pluginapi`/`uischema`/`pluginsdk`）与内部宿主 `internal/pluginhost/` 统一路由内置与外部插件；外部插件采用独立可执行文件 + 双向 LF-JSON stdio 线协议 + 声明式 UI 合批投影；无 OS 隔离后端时生产默认拒绝启动任何外部二进制 |
 | 数据 | `~/.plume`：`sessions/sessions.db`、`settings.json`、`credentials.json` 加 `vault.key` | 单独的 `~/.plume-mygo`，不读写 `~/.plume`，见下面的「数据目录」 |
 | 模型配置 | 在 Plume 设置里填服务商和 key，或经 plume.magpie 插件从 Magpie 拿 | 只从 Magpie 拿，见下面的「模型配置」 |
 | 动效 | `motion.css` 和组件里各自的 CSS 过渡 | 曲线、时长和过渡预设统一用 `github.com/kittors/satin-mygo/motion`，不另定一套，见下面的「动效」 |
@@ -20,7 +20,9 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | --- | --- | --- |
 | `main.go`、`automation_e2e.go` | 根包薄入口（仅调用 `desktop.Run`）与唯一 `e2e` 构建标签的 automation 空白导入 | 进程入口 |
 | `resources/icon.png` | 交给 MyGo 打包器的唯一应用图标源（生成 macOS `AppIcon.icns` 等） | 安装包图标 |
-| `internal/desktop/` | 唯一进程装配层：`run.go` 定数据目录、开会话库与主窗口，`gateway.go` 监听 `credentials.json` 并按发起时网关构造当轮模型 | `apps/desktop/src/main` |
+| `pkg/` | 独立纯标准库 Go 契约子模块（`module github.com/wJiaaa/plume/pkg`，`go 1.22.0`，零第三方依赖与 cgo）：`pluginapi/`（清单、错误码、线协议、Schema）、`uischema/`（四种声明式 UI 表面与校验）、`pluginsdk/`（外部插件 Go 服务端 SDK） | 插件公开契约与 SDK |
+| `internal/desktop/` | 唯一进程装配层：`run.go` 定数据目录、开会话库与主窗口，`gateway.go` 监听 `credentials.json` 并按发起时网关构造当轮模型，`plugins.go` 装配插件宿主（生产默认拒绝型启动器）、60Hz 按帧 UI 合批器与生命周期关停 | `apps/desktop/src/main` |
+| `internal/pluginhost/` | 插件统一宿主（纯标准库 + `P/pluginapi` + `P/uischema`，无 GUI 依赖）：`discovery.go`、`verify.go`（Ed25519 验签）、`registry.go`、`process.go`（staging、隔离边界、心跳/空闲/熔断）、`transport.go`、`ui_batch.go`；含独立外部二进制夹具 `testdata/external/` | 插件运行时宿主 |
 | `internal/prefs/` | `store.go` 管 `preferences.json` 编解码、串行 FIFO 写入队列与 0600 临时文件原子替换（零本地包依赖） | `settings.json` 持久化 |
 | `internal/assets/` | `embed.go` 内嵌 11 份模型厂商 SVG（`brands/*.svg`）与透明去底品牌标志 `logo.png`（不依赖 UI） | 内嵌视觉资产 |
 | `internal/ui/design/` | `theme.go`、`icons.go`、`motion.go`：色板、稳定强调色下标、几何尺寸、通用线形图标与 Plume 自绘动效（零本地包依赖） | `packages/client/styles`、`motion.css` |
@@ -28,13 +30,16 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | `internal/ui/sidebar/` | `sidebar.go`：红绿灯旁后退/前进、侧栏开关、可调宽和折叠的通高会话侧栏 | `window-controls.tsx`、`Sidebar.tsx` |
 | `internal/ui/chat/` | `pane.go`、`composer.go`、`transcript.go`、`running.go`、`markdown.go`、`state.go`：欢迎页、消息流、回到底部、运行行、输入框与 Markdown/代码块渲染 | `Transcript.tsx`、`composer.css`、`markdown.css` |
 | `internal/ui/settings/` | `dialog.go`：设置弹窗（外观、模型、关于三页），通过槽复用共用模型选择器 | `SettingsDialog.tsx` |
-| `internal/ui/shell/` | `state.go`、`view.go`、`preferences.go`、`shell_test.go`：主壳状态、布局、导航、偏好归一化、弹层绘制顺序与全套无头集成测试 | `apps/desktop/src/renderer` |
+| `internal/ui/shell/` | `state.go`、`view.go`、`preferences.go`、`plugin_surface.go`、`shell_test.go`、`plugin_surface_test.go`：主壳状态、布局、导航、偏好归一化、弹层绘制顺序、声明式插件 UI 投影（仅引 `P/uischema`）与全套无头集成测试 | `apps/desktop/src/renderer` |
 | `internal/magpie/` | 写 Magpie 用的 Agent 插件文件夹，读 Magpie 写进来的网关和模型 | plume.magpie 插件 |
 | `internal/llm/` | 调模型：中立的消息类型，Anthropic Messages 协议的流式调用 | `packages/core/llm` |
 | `internal/agent/` | 一轮对话：写人的话、带历史调模型、写回复 | `packages/core/agent`、`packages/core/loop` |
 | `internal/session/` | 会话库：SQLite，每个会话一行摘要，消息只往后追加 | `packages/core/agent/src/session-db.ts` |
-| `scripts/ci/check-imports.sh` | 基于 `go list` 的生产包直接导入白名单门禁脚本 | — |
+| `scripts/ci/check-imports.sh` | 基于双根 `GOWORK=off go list -json` 的双模块生产包直接导入白名单、外部夹具与 `e2e` 标签隔离门禁脚本 | — |
+| `scripts/ci/check-plugin-sdk.sh` | 离线 `file://` Go module proxy 冷构建与仓库外 7 项依赖反例自动化校验门禁脚本 | — |
 | `docs/adr/0001-directory-layout.md` | 目录结构、资源消费方与包依赖白名单 ADR | — |
+| `docs/adr/0002-native-plugin-boundary.md` | 原生插件微内核、安全边界与双模块生产依赖矩阵 ADR | — |
+| `docs/plugins/v1.md` | v1 插件清单、Ed25519 签名、stdio 线协议、UI Schema 与 SDK 规范文档 | — |
 
 ## 分层与依赖规则
 
@@ -42,17 +47,21 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 
 ```text
 main → desktop → ui/shell → ui/{chat, sidebar, settings, modelpicker} → ui/design
-                       ├──→ prefs / session / llm / assets (仅解码注入 logo.png)
+                       ├──→ prefs / session / llm / assets / P/uischema
                        │                                   modelpicker → assets
+       desktop → pluginhost → P/pluginapi, P/uischema
        desktop → agent → session → llm
                     └──────→ llm
-       desktop → prefs / session / llm / magpie
+       desktop → prefs / session / llm / magpie / P/pluginapi / P/uischema
+
+独立公共模块 P (github.com/wJiaaa/plume/pkg，纯标准库、零 cgo)：
+  P/pluginsdk → P/pluginapi, P/uischema   (后两者彼此无依赖)
 ```
 
 - 任何包不得反向引用根 `plume`。
-- `internal/ui/design`、`internal/assets`、`internal/prefs` 保持零本地包依赖。
-- 领域与基础包（`agent`、`llm`、`session`、`magpie`、`prefs`、`assets`）禁止直接引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（`session` 允许 `mygo/plugins/sqlite`）。
-- 全量网关凭据（含 `BaseURL`、`APIKey`）留在 `internal/desktop`，`internal/ui/shell` 只持有只读连接状态、模型清单与窄 `Backend` 操作契约，不引用 `desktop`、`agent` 或 `magpie`。
+- `internal/ui/design`、`internal/assets`、`internal/prefs`、`P/pluginapi`、`P/uischema` 保持零项目内依赖。
+- 领域与基础包（`agent`、`llm`、`session`、`magpie`、`prefs`、`assets`、`pluginhost`）禁止直接引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（`session` 允许 `mygo/plugins/sqlite`）。
+- 全量网关凭据（含 `BaseURL`、`APIKey`）与 `*pluginhost.Host` 留在 `internal/desktop`，`internal/ui/shell` 只持有只读状态、窄 `Backend` 契约、按帧合批后的不可变 `uischema.Document` 快照与纯值动作回调，严禁引用 `desktop`、`agent`、`magpie`、`pluginhost` 或 `P/pluginsdk`。
 - `ui/{chat,sidebar,settings}` 互不引用，仅依赖 `ui/design`；输入框和设置的模型选择器触发器均由 `ui/shell` 注入渲染槽。
 
 ## 现在能做什么
@@ -68,8 +77,8 @@ main → desktop → ui/shell → ui/{chat, sidebar, settings, modelpicker} → 
 
 ## 验证
 
-- 静态与依赖门禁：`gofmt -l .`、`go vet ./...`、`go tool mygo vet .`、`bash scripts/ci/check-imports.sh`。
-- 单元与无头集成测试：`CGO_ENABLED=0 go test -count=1 ./...`。跨组件界面场景位于 `internal/ui/shell/shell_test.go`，使用 `ui.Tester`、实际临时 SQLite 与脚本替身模型。
+- 静态与依赖门禁：`gofmt -l . pkg`、`GOWORK=off go vet ./...`、`GOWORK=off go tool mygo vet .`、`(cd pkg && GOWORK=off go vet ./...)`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-plugin-sdk.sh`。
+- 单元、无头集成与定向竞态测试：`GOWORK=off CGO_ENABLED=0 go test -count=1 ./...`、`(cd pkg && GOWORK=off CGO_ENABLED=0 go test -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost`、`(cd pkg && GOWORK=off go test -race -count=1 ./pluginsdk)`。跨组件界面场景位于 `internal/ui/shell/shell_test.go`、`internal/ui/shell/plugin_surface_test.go` 与 `internal/desktop/plugins_test.go`。
 - 构建标签隔离校验：干净 `GOFLAGS=""` 下 `go list -deps .` 不含 `github.com/egoist/mygo/plugins/automation`，`go list -tags=e2e -deps .` 恰含一份。
 - 原生打包校验：`GOFLAGS="" go tool mygo build -skip-dmg` 产出 `build/darwin-arm64/Plume.app`（不含 `logo.png` 散落资源文件）。
 - 在真实窗口里验证：带 `-tags e2e` 构建会引入 mygo 的 Automation 插件（`automation_e2e.go`，正常构建和发布版不带），设好 `MYGO_AUTOMATION=<socket 路径>` 再运行，就能用 `mygo-automation`（`go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation`）读界面元素、输入、截图。
