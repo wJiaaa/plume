@@ -10,15 +10,36 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
+	"plume/internal/locales"
 )
 
 // chat_tools.go 对齐旧 Plume ToolGroup.tsx / ToolBody.tsx / call-words.ts / shell-reads.ts /
 // streamed-arguments.ts / ApprovalFrame.tsx / ApprovalOverlay.tsx / PermissionPicker.tsx。
+
+type parsedToolArgs struct {
+	valid       bool
+	name        string
+	inputPtr    *byte
+	inputLen    int
+	partial     string
+	effective   json.RawMessage
+	category    string
+	path        string
+	command     string
+	pattern     string
+	description string
+	offset      int
+	hasOffset   bool
+	limit       int
+	hasLimit    bool
+	bashSummary string
+}
 
 type toolCallEntry struct {
 	id             string
@@ -50,6 +71,7 @@ type toolCallEntry struct {
 	readEdTailNote string
 	copiedUntil    time.Time
 	outCopiedUntil time.Time
+	parsedArgs     parsedToolArgs
 }
 
 // toolGroupMember 是聚合工具组内的单个成员：一次工具调用或穿插在其中的思考块。
@@ -79,14 +101,107 @@ func (tc *toolCallEntry) isRealFailure() bool {
 	return tc.done && tc.isError && tc.status != "stopped" && tc.status != "denied"
 }
 
-func (tc *toolCallEntry) effectiveInput() json.RawMessage {
+func (tc *toolCallEntry) ensureParsedArgs() *parsedToolArgs {
+	p := &tc.parsedArgs
+	var ptr *byte
 	if len(tc.input) > 0 {
-		return tc.input
+		ptr = &tc.input[0]
 	}
-	if strings.TrimSpace(tc.partialInput) != "" && json.Valid([]byte(tc.partialInput)) {
-		return json.RawMessage(tc.partialInput)
+	if p.valid && p.name == tc.name && p.inputPtr == ptr && p.inputLen == len(tc.input) && p.partial == tc.partialInput {
+		return p
 	}
-	return nil
+	var eff json.RawMessage
+	if len(tc.input) > 0 {
+		eff = tc.input
+	} else if strings.TrimSpace(tc.partialInput) != "" && json.Valid([]byte(tc.partialInput)) {
+		eff = json.RawMessage(tc.partialInput)
+	}
+	next := parsedToolArgs{
+		valid:     true,
+		name:      tc.name,
+		inputPtr:  ptr,
+		inputLen:  len(tc.input),
+		partial:   tc.partialInput,
+		effective: eff,
+	}
+	var effCmd string
+	if len(eff) > 0 {
+		var m map[string]any
+		if json.Unmarshal(eff, &m) == nil {
+			if s, ok := m["path"].(string); ok {
+				next.path = s
+			}
+			if s, ok := m["command"].(string); ok {
+				effCmd = s
+				next.command = s
+			}
+			if s, ok := m["pattern"].(string); ok {
+				next.pattern = s
+			}
+			if s, ok := m["description"].(string); ok {
+				next.description = s
+			}
+			if f, ok := m["offset"].(float64); ok {
+				next.offset, next.hasOffset = int(f), true
+			}
+			if f, ok := m["limit"].(float64); ok {
+				next.limit, next.hasLimit = int(f), true
+			}
+		}
+	}
+	if tc.partialInput != "" {
+		if next.path == "" {
+			next.path = extractStreamedJSONString(tc.partialInput, "path")
+		}
+		if next.command == "" {
+			next.command = extractStreamedJSONString(tc.partialInput, "command")
+		}
+		if next.pattern == "" {
+			next.pattern = extractStreamedJSONString(tc.partialInput, "pattern")
+		}
+		if next.description == "" {
+			next.description = extractStreamedJSONString(tc.partialInput, "description")
+		}
+	}
+	switch tc.name {
+	case "read", "ls", "glob", "grep":
+		next.category = "explore"
+	case "write", "edit":
+		next.category = "files"
+	case "bash":
+		if isReadOnlyShellCommand(effCmd) {
+			next.category = "explore"
+		} else {
+			next.category = "terminal"
+		}
+		if cmd := strings.TrimSpace(next.command); cmd != "" {
+			if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
+				cmd = cmd[:idx] + " …"
+			}
+			if r := []rune(cmd); len(r) > 60 {
+				cmd = string(r[:60]) + "…"
+			}
+			next.bashSummary = cmd
+		}
+	default:
+		next.category = tc.name
+	}
+	*p = next
+	return p
+}
+
+func (tc *toolCallEntry) effectiveInput() json.RawMessage {
+	if tc == nil {
+		return nil
+	}
+	return tc.ensureParsedArgs().effective
+}
+
+func (tc *toolCallEntry) category() string {
+	if tc == nil {
+		return ""
+	}
+	return tc.ensureParsedArgs().category
 }
 
 // extractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值（对齐 streamed-arguments.ts）。
@@ -188,32 +303,36 @@ func isUnclassifiedPendingTool(tc *toolCallEntry) bool {
 	if tc.name != "bash" {
 		return false
 	}
-	cmd := extractToolJSONString(tc.effectiveInput(), "command")
-	if cmd == "" {
-		cmd = extractStreamedJSONString(tc.partialInput, "command")
-	}
-	return strings.TrimSpace(cmd) == ""
+	return strings.TrimSpace(tc.ensureParsedArgs().command) == ""
 }
 
 func permissionModeLabel(mode agent.PermissionMode) string {
+	return permissionModeLabelFor(locales.In(i18n.Locale()), mode)
+}
+
+func permissionModeLabelFor(m locales.Messages, mode agent.PermissionMode) string {
 	switch agent.NormalizePermissionMode(mode) {
 	case agent.PermissionAsk:
-		return "请求批准"
+		return m.SettingsPermissionAsk()
 	case agent.PermissionFull:
-		return "完全访问"
+		return m.SettingsPermissionFull()
 	default:
-		return "帮我批准"
+		return m.SettingsPermissionAuto()
 	}
 }
 
 func permissionModeDesc(mode agent.PermissionMode) string {
+	return permissionModeDescFor(locales.In(i18n.Locale()), mode)
+}
+
+func permissionModeDescFor(m locales.Messages, mode agent.PermissionMode) string {
 	switch agent.NormalizePermissionMode(mode) {
 	case agent.PermissionAsk:
-		return "编辑文件和运行会改动东西的命令时始终询问"
+		return m.PermAskDetail()
 	case agent.PermissionFull:
-		return "可不受限制地访问网络和你电脑上的任何文件"
+		return m.PermFullDetail()
 	default:
-		return "仅对检测到的风险操作请求批准"
+		return m.PermAutoDetail()
 	}
 }
 
@@ -741,7 +860,7 @@ func (a *app) confirmEnableFullAccess() {
 	if cwd := a.currentSessionCWD(); cwd != "" {
 		a.refreshProjectConfigFor(cwd)
 	}
-	a.pushToast(ui.Toast{Title: "已切换为「完全访问」权限模式"})
+	a.pushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
 }
 
 func relativeDisplayPath(cwd, rawPath string) string {
@@ -758,157 +877,144 @@ func relativeDisplayPath(cwd, rawPath string) string {
 }
 
 func formatToolCallLabel(tc *toolCallEntry, running bool, cwd string) toolCallLabel {
-	raw := tc.effectiveInput()
-	strField := func(k string) string {
-		if v := extractToolJSONString(raw, k); v != "" {
-			return v
-		}
-		return extractStreamedJSONString(tc.partialInput, k)
-	}
+	return formatToolCallLabelFor(locales.In(i18n.Locale()), tc, running, cwd)
+}
+
+func formatToolCallLabelFor(m locales.Messages, tc *toolCallEntry, running bool, cwd string) toolCallLabel {
+	args := tc.ensureParsedArgs()
 
 	switch tc.name {
 	case "read":
-		fp := relativeDisplayPath(cwd, strField("path"))
+		fp := relativeDisplayPath(cwd, args.path)
 		if fp == "" {
 			if running {
-				return toolCallLabel{verb: "正在查看文件"}
+				return toolCallLabel{verb: m.ToolReadingFile()}
 			}
-			return toolCallLabel{verb: "查看文件"}
+			return toolCallLabel{verb: m.ToolReadFile()}
 		}
-		verb := "查看"
+		verb := m.ToolVerbRead()
 		if running {
-			verb = "正在查看"
+			verb = m.ToolVerbReading()
 		}
 		var note string
-		if offset, ok := extractToolJSONInt(raw, "offset"); ok && offset > 0 {
-			if limit, ok2 := extractToolJSONInt(raw, "limit"); ok2 && limit > 0 {
-				note = fmt.Sprintf("(%d–%d)", offset, offset+limit-1)
+		if args.hasOffset && args.offset > 0 {
+			if args.hasLimit && args.limit > 0 {
+				note = fmt.Sprintf("(%d–%d)", args.offset, args.offset+args.limit-1)
 			} else {
-				note = fmt.Sprintf("(%d–)", offset)
+				note = fmt.Sprintf("(%d–)", args.offset)
 			}
 		}
 		return toolCallLabel{verb: verb, subject: fp, note: note}
 	case "write":
-		fp := strField("path")
+		fp := args.path
 		if fp != "" {
 			fp = filepath.Base(fp)
 		}
 		var note string
 		if tc.pending && !tc.done {
 			if lines := countStreamedContentLines(tc.partialInput); lines > 0 {
-				note = fmt.Sprintf("已写 %d 行", lines)
+				note = m.ToolWriteLinesNote(lines)
 			}
 		}
 		if fp == "" {
 			if running {
-				return toolCallLabel{verb: "正在新建文件", note: note}
+				return toolCallLabel{verb: m.ToolCreatingFile(), note: note}
 			}
-			return toolCallLabel{verb: "新建文件", note: note}
+			return toolCallLabel{verb: m.ToolCreatedFile(), note: note}
 		}
-		verb := "新建"
+		verb := m.ToolVerbCreate()
 		if running {
-			verb = "正在新建"
+			verb = m.ToolVerbCreating()
 		}
 		return toolCallLabel{verb: verb, subject: fp, note: note}
 	case "edit":
-		fp := strField("path")
+		fp := args.path
 		if fp != "" {
 			fp = filepath.Base(fp)
 		}
 		if fp == "" {
 			if running {
-				return toolCallLabel{verb: "正在修改文件"}
+				return toolCallLabel{verb: m.ToolEditingFile()}
 			}
-			return toolCallLabel{verb: "修改文件"}
+			return toolCallLabel{verb: m.ToolEditedFile()}
 		}
-		verb := "修改"
+		verb := m.ToolVerbEdit()
 		if running {
-			verb = "正在修改"
+			verb = m.ToolVerbEditing()
 		}
 		return toolCallLabel{verb: verb, subject: fp}
 	case "ls":
-		fp := relativeDisplayPath(cwd, strField("path"))
+		fp := relativeDisplayPath(cwd, args.path)
 		if fp == "" {
 			// 参数还在写且尚未收到目录时，不先猜成 ./（对齐 call-words.ts locationOf）。
 			if tc.pending && !tc.done {
-				return toolCallLabel{verb: "正在浏览目录"}
+				return toolCallLabel{verb: m.ToolListingDir()}
 			}
 			fp = "./"
 		} else if !strings.HasSuffix(fp, "/") {
 			fp += "/"
 		}
-		verb := "浏览"
+		verb := m.ToolVerbList()
 		if running {
-			verb = "正在浏览"
+			verb = m.ToolVerbListing()
 		}
 		return toolCallLabel{verb: verb, subject: fp}
 	case "glob":
 		// 对齐旧 Plume call-words.ts（lineNote）：模型写了 description 就直接说它，不拼动作前缀。
-		if desc := strings.TrimSpace(strField("description")); desc != "" {
+		if desc := strings.TrimSpace(args.description); desc != "" {
 			return toolCallLabel{verb: desc}
 		}
-		pat := strings.TrimSpace(strField("pattern"))
+		pat := strings.TrimSpace(args.pattern)
 		if pat == "" {
 			if running {
-				return toolCallLabel{verb: "正在查找文件"}
+				return toolCallLabel{verb: m.ToolFindingFiles()}
 			}
-			return toolCallLabel{verb: "查找文件"}
+			return toolCallLabel{verb: m.ToolFoundFiles()}
 		}
-		verb := "查找"
+		verb := m.ToolVerbFind()
 		if running {
-			verb = "正在查找"
+			verb = m.ToolVerbFinding()
 		}
 		return toolCallLabel{verb: verb, subject: pat}
 	case "grep":
-		if desc := strings.TrimSpace(strField("description")); desc != "" {
+		if desc := strings.TrimSpace(args.description); desc != "" {
 			return toolCallLabel{verb: desc}
 		}
-		pat := strings.TrimSpace(strField("pattern"))
+		pat := strings.TrimSpace(args.pattern)
 		if pat == "" {
 			if running {
-				return toolCallLabel{verb: "正在搜索内容"}
+				return toolCallLabel{verb: m.ToolSearchingContent()}
 			}
-			return toolCallLabel{verb: "搜索内容"}
+			return toolCallLabel{verb: m.ToolSearchedContent()}
 		}
-		verb := "搜索"
+		verb := m.ToolVerbSearch()
 		if running {
-			verb = "正在搜索"
+			verb = m.ToolVerbSearching()
 		}
 		return toolCallLabel{verb: verb, subject: pat}
 	case "bash":
 		// 对齐旧 Plume call-words.ts（lineNote）：模型写了 description 就直接说它，不拼「运行 / 正在运行」前缀。
-		if desc := strings.TrimSpace(strField("description")); desc != "" {
+		if desc := strings.TrimSpace(args.description); desc != "" {
 			return toolCallLabel{verb: desc}
 		}
-		sub := ""
-		if len(raw) > 0 {
-			sub = summarizeToolInput("bash", raw)
-		} else if cmd := strings.TrimSpace(strField("command")); cmd != "" {
-			if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
-				cmd = cmd[:idx] + " …"
-			}
-			if r := []rune(cmd); len(r) > 60 {
-				cmd = string(r[:60]) + "…"
-			}
-			sub = cmd
-		}
+		sub := args.bashSummary
 		if sub == "" {
 			if running {
-				return toolCallLabel{verb: "正在运行命令"}
+				return toolCallLabel{verb: m.ToolRunningCommand()}
 			}
-			return toolCallLabel{verb: "运行命令"}
+			return toolCallLabel{verb: m.ToolRanCommand()}
 		}
-		verb := "运行"
+		verb := m.ToolVerbRun()
 		if running {
-			verb = "正在运行"
+			verb = m.ToolVerbRunning()
 		}
 		return toolCallLabel{verb: verb, subject: sub}
 	default:
-		verb := toolDisplayName(tc.name)
+		verb := toolDisplayNameFor(m, tc.name)
 		if running {
-			verb = "正在" + verb
+			verb = m.ToolVerbRunningGeneric(verb)
 		}
-		return toolCallLabel{verb: verb, subject: summarizeToolInput(tc.name, raw)}
+		return toolCallLabel{verb: verb, subject: summarizeToolInput(tc.name, args.effective)}
 	}
 }
 
@@ -985,15 +1091,16 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 	}
 
 	// 只有一次调用时标题说它；跑着的这一段前面挂着推理也还是说它，跑完才收成总的那一句（对齐 ToolGroup.tsx want）。
+	m := locales.In(c.Locale())
 	showOne := single || (isLive && len(calls) == 1)
 	var headlinePlain string
 	var singleLbl toolCallLabel
 	if showOne {
-		singleLbl = formatToolCallLabel(calls[0], !calls[0].done, cwd)
+		singleLbl = formatToolCallLabelFor(m, calls[0], !calls[0].done, cwd)
 		headlinePlain = singleLbl.plainText()
 	} else {
 		thoughtFirst := members[0].thinkingMsg != nil
-		headlinePlain = toolGroupHeadlineWithThoughts(calls, completedThoughts, thoughtFirst)
+		headlinePlain = toolGroupHeadlineWithThoughtsFor(m, calls, completedThoughts, thoughtFirst)
 	}
 
 	reduced := a.reduceMotion(c)
@@ -1034,9 +1141,9 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 
 				if isLive {
 					if single {
-						plumeGlideText(c, shownHeadline, 13.5, p.inkMuted, p.ink, reduced)
+						plumeGlideText(c, shownHeadline, 13.5, p.inkFaint, p.ink, reduced)
 					} else {
-						plumeSwapText(c, "grp-swap-"+groupKey, shownHeadline, 13.5, p.inkMuted, p.ink, true, reduced)
+						plumeSwapText(c, "grp-swap-"+groupKey, shownHeadline, 13.5, p.inkFaint, p.ink, true, reduced)
 					}
 				} else if single {
 					a.renderToolLabelWords(c, singleLbl, baseFg, p.ink, p.inkFaint, 13.5)
@@ -1073,9 +1180,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 					a.renderToolMarks(c, statusMark, totalAdded, totalRemoved, p)
 				}
 
-				if expandable {
-					rotatingChevron(c, open, 12, baseFg.Alpha(0.80), 0.25, reduced)
-				}
+				toolChevron(c, "toolgrp-chev-"+groupKey, open, expandable, baseFg, reduced)
 			})
 		})
 		// 卡片上一帧露出的高度；OnClick 在这次构建完才跑，读得到下面赋的值。
@@ -1108,30 +1213,44 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 							})
 							return
 						}
-						// 卡片打开时已经有几行：之后在跑的这一轮里新来的行才淡入（对齐旧 Plume useArrival）。
+						// 卡片打开时已经有几行：之后在跑的这一轮里新来的行经卡片级双级临界阻尼弹簧平滑露出并淡入
+						// （对齐旧 Plume scroll/reveal.ts useRevealRows + .tool-fade-in）。
 						rowsAtOpen := ui.Local(card, "rows-at-open", func() int { return -1 })
-						rowIdx := 0
+						visibleRows := 0
 						for _, mb := range members {
 							isCall := mb.call != nil && !isUnclassifiedPendingTool(mb.call)
 							isThought := mb.call == nil && mb.thinkingMsg != nil
-							if !isCall && !isThought {
-								continue
+							if isCall || isThought {
+								visibleRows++
 							}
-							idx := rowIdx
-							rowIdx++
-							rowWrap := ui.Box(c.Key(fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
-							if isLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen {
-								animateArrivalFade(c, rowWrap, plumeDurationSlow, easePlumeOut, reduced)
-							}
-							rowWrap.Children(func() {
-								if isCall {
-									a.buildToolCallRow(c, view, groupKey, idx, mb.call, cwd, p)
-								} else {
-									a.buildInlineGroupThought(c, view, groupKey, idx, mb.thinkingMsg, mb.thinkingLive, p)
-								}
-							})
 						}
-						*rowsAtOpen = max(*rowsAtOpen, rowIdx)
+						plumeRevealRows(c, "toolgrp-rows-"+groupKey, visibleRows, open && isLive, reduced, func() {
+							rowIdx := 0
+							for _, mb := range members {
+								isCall := mb.call != nil && !isUnclassifiedPendingTool(mb.call)
+								isThought := mb.call == nil && mb.thinkingMsg != nil
+								if !isCall && !isThought {
+									continue
+								}
+								idx := rowIdx
+								rowIdx++
+								fresh := open && isLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen
+								rowWrap := ui.Column(c.Key(fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
+								if fresh {
+									animateArrivalFade(c, rowWrap, plumeDurationBase, easePlumeOut, reduced)
+								}
+								rowWrap.Children(func() {
+									if isCall {
+										a.buildToolCallRow(c, view, groupKey, idx, mb.call, cwd, p)
+									} else {
+										a.buildInlineGroupThought(c, view, groupKey, idx, mb.thinkingMsg, mb.thinkingLive, p)
+									}
+								})
+							}
+						})
+						if *rowsAtOpen < 0 {
+							*rowsAtOpen = visibleRows
+						}
 					})
 				})
 			})
@@ -1169,13 +1288,14 @@ func (a *app) renderToolLabelWords(c *ui.Context, lbl toolCallLabel, verbCol, su
 }
 
 func (a *app) renderToolMarks(c *ui.Context, status string, added, removed int, p palette) {
+	m := locales.In(c.Locale())
 	switch status {
 	case "failed":
-		ui.Text(c, "失败").FontSize(12.5).TextColor(p.danger).SingleLine().Shrink(0)
+		ui.Text(c, m.ToolStatusFailed()).FontSize(12.5).TextColor(p.danger).SingleLine().Shrink(0)
 	case "stopped":
-		ui.Text(c, "已停止").FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
+		ui.Text(c, m.ToolStatusStopped()).FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
 	case "denied":
-		ui.Text(c, "已取消").FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
+		ui.Text(c, m.ToolStatusCanceled()).FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
 	}
 	diffStat(c, p, added, removed, 12, 4, false, false)
 }
@@ -1184,7 +1304,8 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 	itemKey := fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.id)
 	running := !tc.done
 	expandable := !tc.pending || tc.done
-	lbl := formatToolCallLabel(tc, running, cwd)
+	m := locales.In(c.Locale())
+	lbl := formatToolCallLabelFor(m, tc, running, cwd)
 
 	reduced := a.reduceMotion(c)
 	item := ui.Column(c.Key(itemKey)).FillWidth()
@@ -1223,7 +1344,7 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 				}
 
 				if running {
-					plumeGlideText(c, lbl.plainText(), 13.5, p.inkMuted, p.ink, reduced)
+					plumeGlideText(c, lbl.plainText(), 13.5, p.inkFaint, p.ink, reduced)
 				} else {
 					a.renderToolLabelWords(c, lbl, verbCol, subjectCol, p.inkFaint, 13.5)
 					statusMark := tc.status
@@ -1233,9 +1354,7 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 					a.renderToolMarks(c, statusMark, tc.diffAdded, tc.diffRemoved, p)
 				}
 
-				if expandable {
-					rotatingChevron(c, tc.expanded, 11.5, p.inkFaint, 0.25, reduced)
-				}
+				toolChevron(c, itemKey+"-chev", tc.expanded, expandable, verbCol, reduced)
 
 				// 跑着的那一行行尾数着跑了几秒，靠右（对齐 .tool-row-elapsed）。
 				if running && !tc.startedAt.IsZero() {
@@ -1270,6 +1389,7 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 }
 
 func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEntry, cwd string, p palette) {
+	m := locales.In(c.Locale())
 	rawInput := tc.effectiveInput()
 	ui.Column(c.Key(itemKey + "-detail")).FillWidth().Gap(6).Children(func() {
 		// 1. edit / write 带前后文本：路径行 + 内嵌 DiffView（DiffBars 左缘色条 + 词级差异）。
@@ -1294,7 +1414,7 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 				}
 			})
 			if tc.diffTruncated > 0 {
-				ui.Text(c, fmt.Sprintf("改动较长，已省略后 %d 行，点击上方路径可在文件面板查看完整内容。", tc.diffTruncated)).
+				ui.Text(c, m.ToolDiffTruncatedNotice(tc.diffTruncated)).
 					FontSize(11.5).TextColor(p.inkFaint)
 			}
 			return
@@ -1302,7 +1422,7 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 
 		// 2. read 工具：路径头 + 语法高亮只读 editor.View（带独立行号栏，复制不粘行号）。
 		if tc.name == "read" {
-			fp := extractToolJSONString(rawInput, "path")
+			fp := tc.ensureParsedArgs().path
 			resolved := fp
 			if resolved != "" && !filepath.IsAbs(resolved) && cwd != "" {
 				resolved = filepath.Join(cwd, resolved)
@@ -1363,10 +1483,7 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 
 		// 3. bash 命令框（对齐 CommandBox：$ 淡色前缀 + shell 词法着色 + 悬停复制按钮）。
 		if tc.name == "bash" {
-			cmd := extractToolJSONString(rawInput, "command")
-			if cmd == "" {
-				cmd = extractStreamedJSONString(tc.partialInput, "command")
-			}
+			cmd := tc.ensureParsedArgs().command
 			if cmd != "" {
 				a.buildCommandCodeBox(c, itemKey+"-cmd", cmd, &tc.copiedUntil, p)
 			}
@@ -1381,11 +1498,11 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 			if tc.liveOutput != "" {
 				a.buildToolOutputBox(c, itemKey+"-liveout", tc.liveOutput, false, &tc.outCopiedUntil, maxOutputRunes, p)
 			}
-			elapsedText := "等待输出…"
+			elapsedText := m.ToolWaitingOutput()
 			if !tc.startedAt.IsZero() {
 				elapsed := max(time.Duration(0), c.Now().Sub(tc.startedAt))
 				c.After(time.Second - elapsed%time.Second)
-				elapsedText = "运行中 · " + formatElapsed(elapsed)
+				elapsedText = m.ToolRunningElapsed(formatElapsed(elapsed))
 			}
 			ui.Text(c, elapsedText).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
 			return
@@ -1396,19 +1513,20 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 		}
 		switch tc.status {
 		case "stopped":
-			ui.Text(c, "已停止").FontSize(12).TextColor(p.inkFaint)
+			ui.Text(c, m.ToolStatusStopped()).FontSize(12).TextColor(p.inkFaint)
 		case "denied":
-			ui.Text(c, "已取消").FontSize(12).TextColor(p.inkFaint)
+			ui.Text(c, m.ToolStatusCanceled()).FontSize(12).TextColor(p.inkFaint)
 		default:
-			ui.Text(c, "没有输出").FontSize(12).TextColor(p.inkFaint)
+			ui.Text(c, m.ToolNoOutput()).FontSize(12).TextColor(p.inkFaint)
 		}
 	})
 }
 
 func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, copiedUntil *time.Time, maxRunes int, p palette) {
+	m := locales.In(c.Locale())
 	out := raw
 	if r := []rune(out); len(r) > maxRunes {
-		out = string(r[:maxRunes]) + "\n…（输出过长，已截断显示）"
+		out = string(r[:maxRunes]) + "\n" + m.ToolOutputTruncatedNotice()
 	}
 	col := p.ink
 	if isErr {
@@ -1434,7 +1552,7 @@ func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, cop
 		if hovered || copied {
 			btn, _ := copyIconButton(c, p, copyButtonSpec{
 				key:      key + "-copy",
-				label:    "复制输出",
+				label:    m.ToolCopyOutput(),
 				text:     raw,
 				until:    copiedUntil,
 				size:     22,
@@ -1447,8 +1565,9 @@ func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, cop
 }
 
 func (a *app) buildToolPathHeader(c *ui.Context, key, shownPath, openPath string, p palette) {
+	m := locales.In(c.Locale())
 	btn := ui.ButtonBase(c.Key(key)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(22).Padding(0, 4).
-		Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("打开文件：" + shownPath).Tooltip("在预览面板打开").
+		Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ToolOpenFileLabel(shownPath)).Tooltip(m.ToolOpenInPreviewTooltip()).
 		Transition(motion.HoverColors())
 	fg := p.inkFaint
 	if btn.Hovered() {
@@ -1462,6 +1581,7 @@ func (a *app) buildToolPathHeader(c *ui.Context, key, shownPath, openPath string
 }
 
 func (a *app) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *time.Time, p palette) {
+	m := locales.In(c.Locale())
 	// 右侧常驻留出复制按钮的位置：按钮悬停才出现，若参与排版会挤窄命令文字、让折行来回跳。
 	// 对齐旧 Plume CommandBox：沿用页面底色，不铺 Markdown 代码块的下沉灰底。
 	box := ui.Row(c.Key(key)).FillWidth().Padding(6, 32, 6, 10).Gap(6).Radius(p.rBtn).
@@ -1478,7 +1598,7 @@ func (a *app) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *t
 		if box.Hovered() || copied {
 			btn, _ := copyIconButton(c, p, copyButtonSpec{
 				key:      key + "-copy",
-				label:    "复制命令",
+				label:    m.ToolCopyCommand(),
 				text:     cmd,
 				until:    copiedUntil,
 				size:     22,
@@ -1897,15 +2017,19 @@ func tokenizeJSONSpans(src string, size float32, ct *editor.Theme, p palette) []
 }
 
 func approvalKindLabel(toolName string) string {
+	return approvalKindLabelFor(locales.In(i18n.Locale()), toolName)
+}
+
+func approvalKindLabelFor(m locales.Messages, toolName string) string {
 	switch toolName {
 	case "bash":
-		return "执行命令"
+		return m.ApprovalKindCommand()
 	case "write":
-		return "写入文件"
+		return m.ApprovalKindWrite()
 	case "edit":
-		return "修改文件"
+		return m.ApprovalKindEdit()
 	case "read", "ls", "glob", "grep":
-		return "读取文件"
+		return m.ApprovalKindRead()
 	default:
 		return ""
 	}
@@ -1917,6 +2041,7 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	if len(a.approvals) == 0 {
 		return
 	}
+	m := locales.In(c.Locale())
 	var current []*pendingApproval
 	var other *pendingApproval
 	for _, pa := range a.approvals {
@@ -1934,9 +2059,9 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 			Background(p.float).Border(1, p.line).AlignItems(ui.Center).
 			Transition(plumeCollapseTransition()).Children(func() {
 			ui.Icon(c, iconTriangleAlert).Size(15, 15).TextColor(p.accent).Shrink(0)
-			ui.Text(c, fmt.Sprintf("来自「%s」的请求：%s", title, other.req.Title)).
+			ui.Text(c, m.ApprovalOtherSessionBanner(title, other.req.Title)).
 				FontSize(13).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
-			a.gitSmallPillButton(c, "approval-jump", "前往审批", p, false, func() {
+			a.gitSmallPillButton(c, "approval-jump", m.ApprovalJumpButton(), p, false, func() {
 				a.openSession(sid)
 			})
 		})
@@ -1950,21 +2075,21 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	req := pa.req
 	extraCount := len(current) - 1
 	collapsed := a.collapsedApprovalID == req.ID
-	kindLabel := approvalKindLabel(req.ToolName)
+	kindLabel := approvalKindLabelFor(m, req.ToolName)
 
 	var expiryText string
 	if !pa.expiresAt.IsZero() {
 		rem := pa.expiresAt.Sub(c.Now())
 		if rem > 0 {
 			secs := int(rem.Seconds())
-			expiryText = fmt.Sprintf("%d:%02d 后失效", secs/60, secs%60)
+			expiryText = m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
 			c.After(time.Second - rem%time.Second)
 		}
 	}
 
 	card := ui.Column(c.Key("approval-card-"+req.ID)).FillWidth().Radius(p.rCard).
 		Border(1, p.line).Clip().
-		Transition(plumeCollapseTransition()).Role(ui.RoleDialog).Label("操作审批：" + req.Title)
+		Transition(plumeCollapseTransition()).Role(ui.RoleDialog).Label(m.ApprovalDialogLabel(req.Title))
 	if p.dark {
 		card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.50)).
 			Shadow(0, 1, 6, -2, ui.RGBA(0, 0, 0, 0.38))
@@ -1983,9 +2108,9 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	})
 
 	card.Children(func() {
-		toggleLabel := "收起确认卡片"
+		toggleLabel := m.ApprovalCollapseCard()
 		if collapsed {
-			toggleLabel = "展开确认卡片"
+			toggleLabel = m.ApprovalExpandCard()
 		}
 		hdr := ui.ButtonBase(c.Key("approval-head-"+req.ID)).FillWidth().Padding(10, 16).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Tooltip(req.Title)
@@ -2056,7 +2181,7 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 			// 按钮栏：「拒绝」推到最左，「允许一次」采用原版克制 bg-ink text-shell 实底。
 			reqID := req.ID
 			ui.Row(c).FillWidth().Padding(4, 16, 12, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-				a.approvalButton(c, "approve-deny-"+reqID, iconClose, "拒绝", "", false, pa.answering, p, func() {
+				a.approvalButton(c, "approve-deny-"+reqID, iconClose, m.ApprovalDeny(), "", false, pa.answering, p, func() {
 					a.resolveApproval(reqID, agent.DecisionDeny)
 					if len(a.approvals) == 0 {
 						a.inputHandle.Focus(c)
@@ -2064,18 +2189,18 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 				})
 				ui.Spacer(c)
 				if req.AllowAlways {
-					alwaysTip := "以后不再询问此类操作"
+					alwaysTip := m.ApprovalAllowAlwaysTooltip()
 					if req.Subject != "" {
-						alwaysTip = "本次会话不再询问：" + req.Subject
+						alwaysTip = m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)
 					}
-					a.approvalButton(c, "approve-always-"+reqID, iconShieldCheck, "以后不再问", alwaysTip, false, pa.answering, p, func() {
+					a.approvalButton(c, "approve-always-"+reqID, iconShieldCheck, m.ApprovalAllowAlways(), alwaysTip, false, pa.answering, p, func() {
 						a.resolveApproval(reqID, agent.DecisionAlwaysAllow)
 						if len(a.approvals) == 0 {
 							a.inputHandle.Focus(c)
 						}
 					})
 				}
-				a.approvalButton(c, "approve-once-"+reqID, iconCheck, "允许一次", "", true, pa.answering, p, func() {
+				a.approvalButton(c, "approve-once-"+reqID, iconCheck, m.ApprovalAllowOnce(), "", true, pa.answering, p, func() {
 					a.resolveApproval(reqID, agent.DecisionAllowOnce)
 					if len(a.approvals) == 0 {
 						a.inputHandle.Focus(c)
@@ -2108,17 +2233,18 @@ func (a *app) approvalButton(c *ui.Context, key string, icon *ui.SVG, label, tip
 // buildPermissionTrigger 对齐旧 Plume PermissionChip（PermissionPicker.tsx）：
 // 14px 字号 + 下拉箭头；项目收紧用 FolderLock，其余用 CircleAlert；完全访问用红色 danger。
 func (a *app) buildPermissionTrigger(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	eff, tightened, _ := a.effectivePermission()
-	label := permissionModeLabel(eff)
+	label := permissionModeLabelFor(m, eff)
 	tip := label
 	icon := iconCircleAlert
 	if tightened {
 		icon = iconFolderLock
-		tip = fmt.Sprintf("%s（由项目配置限定）", label)
+		tip = m.PermRestrictedTooltip(label)
 	}
 	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Label("权限模式：" + label).Tooltip(tip).
+		Label(m.PermTriggerLabel(label)).Tooltip(tip).
 		Bind(&a.permBtnHandle).Transition(motion.HoverColors())
 	fg := p.inkMuted
 	if a.permMenuOpen || btn.Hovered() {
@@ -2153,6 +2279,7 @@ func (a *app) buildPermissionMenu(c *ui.Context, p palette) {
 	if !a.permMenuOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 	eff, tightened, warnings := a.effectivePermission()
 	globalMode := a.prefs.permissionMode()
 	opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
@@ -2166,27 +2293,27 @@ func (a *app) buildPermissionMenu(c *ui.Context, p palette) {
 		align:        popoverAlignStart,
 		width:        popoverWidthWide,
 		role:         ui.RoleMenu,
-		label:        "选择权限模式",
+		label:        m.PermMenuLabel(),
 		onClose:      func() { a.permMenuOpen = false },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				popoverMenuSectionLabel(c, "", "权限模式", 4, p)
+				popoverMenuSectionLabel(c, "", m.PermSectionTitle(), 4, p)
 				if tightened {
 					ui.Row(c).FillWidth().Padding(6, 10).Gap(6).Radius(rowRadius).Background(p.card).AlignItems(ui.Start).Children(func() {
 						ui.Icon(c, iconFolderLock).Size(13, 13).TextColor(p.inkMuted).Shrink(0)
-						ui.Text(c, fmt.Sprintf("这个项目的 .plume/config.json 要求「%s」，这里的对话都按它来。", permissionModeLabel(eff))).
+						ui.Text(c, m.PermProjectConstraintNote(permissionModeLabelFor(m, eff))).
 							FontSize(12).LineHeight(1.4).TextColor(p.inkMuted).Grow(1).MinWidth(0)
 					})
 				}
-				for _, m := range opts {
-					mode := m
+				for _, opt := range opts {
+					mode := opt
 					popoverMenuItem(c, p, popoverMenuItemSpec{
 						key:               "perm-opt-" + string(mode),
 						icon:              permissionMenuIcon(mode),
 						iconSize:          14,
 						iconSlotWidth:     -1,
-						title:             permissionModeLabel(mode),
-						subtitle:          permissionModeDesc(mode),
+						title:             permissionModeLabelFor(m, mode),
+						subtitle:          permissionModeDescFor(m, mode),
 						multilineSubtitle: true,
 						titleSize:         13.5,
 						selected:          mode == globalMode,
@@ -2212,6 +2339,7 @@ func (a *app) buildFullAccessConfirmDialog(c *ui.Context, p palette) {
 	if !a.fullAccessConfirm {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey: "fullaccess-backdrop",
 		dialogKey:   "fullaccess-dialog",
@@ -2221,9 +2349,9 @@ func (a *app) buildFullAccessConfirmDialog(c *ui.Context, p palette) {
 		icon:        iconTriangleAlert,
 		iconSize:    17,
 		iconColor:   p.danger,
-		title:       "开启完全访问？",
+		title:       m.PermFullConfirmTitle(),
 		titleSize:   15,
-		detail:      "Plume 将直接执行操作，不再逐项请求批准。",
+		detail:      m.PermFullConfirmDetail(),
 		detailSize:  13.5,
 		body: func() {
 			scopeRow := func(ic *ui.SVG, icCol ui.Color, title, detail string) {
@@ -2238,15 +2366,15 @@ func (a *app) buildFullAccessConfirmDialog(c *ui.Context, p palette) {
 				})
 			}
 			ui.Column(c).FillWidth().Gap(12).Padding(14, 16).Radius(p.rCard).Background(p.card).Children(func() {
-				scopeRow(iconFolder, p.accent, "文件和文件夹", "读写、上传或删除此电脑上的文件，不限于当前项目。")
-				scopeRow(iconTerminal, p.inkMuted, "终端与 Git", "运行命令、安装软件、更改系统设置与 Git 历史。")
-				scopeRow(iconGlobe, p.accent, "网络与插件", "访问网络、发送数据及调用已连接的工具。")
+				scopeRow(iconFolder, p.accent, m.PermFullScopeFilesTitle(), m.PermFullScopeFilesDetail())
+				scopeRow(iconTerminal, p.inkMuted, m.PermFullScopeTerminalTitle(), m.PermFullScopeTerminalDetail())
+				scopeRow(iconGlobe, p.accent, m.PermFullScopeNetworkTitle(), m.PermFullScopeNetworkDetail())
 			})
-			ui.Text(c, "可能造成数据丢失或泄露。可随时切回「帮我批准」。").FontSize(12).LineHeight(1.45).TextColor(p.inkFaint)
+			ui.Text(c, m.PermFullConfirmWarning()).FontSize(12).LineHeight(1.45).TextColor(p.inkFaint)
 		},
 		cancelKey:    "fullaccess-cancel",
 		confirmKey:   "fullaccess-ok",
-		confirmLabel: "确认开启",
+		confirmLabel: m.PermFullConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.fullAccessConfirm = false },
 		onConfirm:    a.confirmEnableFullAccess,
@@ -2254,21 +2382,25 @@ func (a *app) buildFullAccessConfirmDialog(c *ui.Context, p palette) {
 }
 
 func toolDisplayName(name string) string {
+	return toolDisplayNameFor(locales.In(i18n.Locale()), name)
+}
+
+func toolDisplayNameFor(m locales.Messages, name string) string {
 	switch name {
 	case "read":
-		return "查看"
+		return m.ToolVerbRead()
 	case "write":
-		return "新建"
+		return m.ToolVerbCreate()
 	case "edit":
-		return "修改"
+		return m.ToolVerbEdit()
 	case "ls":
-		return "浏览"
+		return m.ToolVerbList()
 	case "glob":
-		return "查找文件"
+		return m.ToolFoundFiles()
 	case "grep":
-		return "搜索"
+		return m.ToolVerbSearch()
 	case "bash":
-		return "运行"
+		return m.ToolVerbRun()
 	default:
 		return name
 	}
@@ -2282,6 +2414,10 @@ func toolGroupHeadline(calls []*toolCallEntry, running bool) string {
 // 按种类计数，文件类按路径去重，失败附注（N 个失败），夹带思考附注「思考 N 次」；不再硬拼「正在」前缀。
 // thoughtFirst：这一段从推理开头，「思考 N 次」排在最前——先有的那半句不被后来的挤开。
 func toolGroupHeadlineWithThoughts(calls []*toolCallEntry, thoughts int, thoughtFirst bool) string {
+	return toolGroupHeadlineWithThoughtsFor(locales.In(i18n.Locale()), calls, thoughts, thoughtFirst)
+}
+
+func toolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*toolCallEntry, thoughts int, thoughtFirst bool) string {
 	type bucket struct {
 		kind   string
 		seen   map[string]bool
@@ -2312,13 +2448,9 @@ func toolGroupHeadlineWithThoughts(calls []*toolCallEntry, thoughts int, thought
 
 	for _, tc := range calls {
 		failed := tc.isRealFailure()
-		raw := tc.effectiveInput()
 		switch tc.name {
 		case "read", "write", "edit":
-			fp := extractToolJSONString(raw, "path")
-			if fp == "" {
-				fp = extractStreamedJSONString(tc.partialInput, "path")
-			}
+			fp := tc.ensureParsedArgs().path
 			// 流式 pending 还未出路径时不先占虚位，防数字回跳
 			if fp == "" && tc.pending && !tc.done {
 				continue
@@ -2340,47 +2472,51 @@ func toolGroupHeadlineWithThoughts(calls []*toolCallEntry, thoughts int, thought
 		var phrase string
 		switch kind {
 		case "read":
-			phrase = fmt.Sprintf("查看 %d 个文件", b.count)
+			phrase = m.ToolGroupReadFiles(b.count)
 		case "ls":
-			phrase = fmt.Sprintf("浏览 %d 个目录", b.count)
+			phrase = m.ToolGroupListDirs(b.count)
 		case "glob":
-			phrase = fmt.Sprintf("查找文件 %d 次", b.count)
+			phrase = m.ToolGroupFindFiles(b.count)
 		case "grep":
-			phrase = fmt.Sprintf("搜索 %d 次", b.count)
+			phrase = m.ToolGroupSearch(b.count)
 		case "write":
-			phrase = fmt.Sprintf("新建 %d 个文件", b.count)
+			phrase = m.ToolGroupCreateFiles(b.count)
 		case "edit":
-			phrase = fmt.Sprintf("修改 %d 个文件", b.count)
+			phrase = m.ToolGroupEditFiles(b.count)
 		case "bash":
-			phrase = fmt.Sprintf("运行 %d 个命令", b.count)
+			phrase = m.ToolGroupRunCommands(b.count)
 		default:
-			phrase = fmt.Sprintf("另外 %d 个调用", b.count)
+			phrase = m.ToolGroupOtherCalls(b.count)
 		}
 		if b.failed > 0 {
-			phrase += fmt.Sprintf("（%d 个失败）", b.failed)
+			phrase += m.ToolGroupFailedSuffix(b.failed)
 		}
 		parts = append(parts, phrase)
 	}
 	if thoughts > 0 {
-		thought := fmt.Sprintf("思考 %d 次", thoughts)
+		thought := m.ToolGroupThoughts(thoughts)
 		if thoughtFirst {
 			parts = append([]string{thought}, parts...)
 		} else {
 			parts = append(parts, thought)
 		}
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, m.ToolGroupListSep())
 }
 
 // describeRunningCalls 对齐旧 Plume RunningIndicator 的工具进行态短语。
 func describeRunningCalls(active []*toolCallEntry, cwd string) string {
+	return describeRunningCallsFor(locales.In(i18n.Locale()), active, cwd)
+}
+
+func describeRunningCallsFor(m locales.Messages, active []*toolCallEntry, cwd string) string {
 	if len(active) == 0 {
 		return ""
 	}
 	if len(active) == 1 {
-		return formatToolCallLabel(active[0], true, cwd).plainText()
+		return formatToolCallLabelFor(m, active[0], true, cwd).plainText()
 	}
-	return "正在" + toolGroupHeadlineWithThoughts(active, 0, false)
+	return m.ToolGroupActivePrefix(toolGroupHeadlineWithThoughtsFor(m, active, 0, false))
 }
 
 func extractToolJSONString(raw json.RawMessage, key string) string {
