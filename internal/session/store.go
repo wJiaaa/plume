@@ -50,6 +50,8 @@ type Summary struct {
 	TitleEdited  bool   `json:"titleEdited,omitempty"`
 	ProjectID    string `json:"projectId,omitempty"`
 	CWD          string `json:"cwd,omitempty"`
+	ForkedFrom   string `json:"forkedFrom,omitempty"`
+	SpawnedFrom  string `json:"spawnedFrom,omitempty"`
 	Pinned       bool   `json:"pinned,omitempty"`
 	Archived     bool   `json:"archived,omitempty"`
 	Unread       bool   `json:"unread,omitempty"`
@@ -57,6 +59,14 @@ type Summary struct {
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
 	CreatedAt int64 `json:"createdAt"`
 	UpdatedAt int64 `json:"updatedAt"`
+}
+
+// ParentID 返回派生来源会话 ID（优先 SpawnedFrom，其次 ForkedFrom）。
+func (s Summary) ParentID() string {
+	if s.SpawnedFrom != "" {
+		return s.SpawnedFrom
+	}
+	return s.ForkedFrom
 }
 
 // Record 是会话里带数据库序号的一条消息，用于流式更新、撤回、编辑和分叉定位。
@@ -77,6 +87,7 @@ type QueueItem struct {
 type Stats struct {
 	MessageCount int
 	Turns        int
+	Steps        int
 	Input        int
 	Output       int
 	CacheRead    int
@@ -229,17 +240,22 @@ func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// Stats 统计单个会话的消息数、轮次与已记录的 token 用量。
+// Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。
 func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
 	messages, err := s.Messages(ctx, sessionID)
 	if err != nil {
 		return Stats{}, err
 	}
 	var stats Stats
-	stats.MessageCount = len(messages)
 	for _, m := range messages {
+		if m.IsToolResultOnly() {
+			continue
+		}
+		stats.MessageCount++
 		if m.Role == llm.RoleUser {
 			stats.Turns++
+		} else if m.Role == llm.RoleAssistant {
+			stats.Steps++
 		}
 		if m.Usage != nil {
 			stats.Input += m.Usage.Input
@@ -460,6 +476,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		TitleEdited:  srcSummary.TitleEdited,
 		ProjectID:    srcSummary.ProjectID,
 		CWD:          srcSummary.CWD,
+		ForkedFrom:   sessionID,
 		MessageCount: len(copied),
 		CreatedAt:    now,
 		UpdatedAt:    now,

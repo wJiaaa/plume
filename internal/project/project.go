@@ -55,12 +55,15 @@ func EffectivePermission(globalMode, projectMode string) (effective string, tigh
 
 // Project 是登记在 projects.json 里的一个项目。
 type Project struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Path      string   `json:"path"`
-	Folders   []string `json:"folders"`
-	CreatedAt int64    `json:"createdAt"`
-	UpdatedAt int64    `json:"updatedAt"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Path         string   `json:"path"`
+	Folders      []string `json:"folders"`
+	SessionOrder []string `json:"sessionOrder,omitempty"`
+	// SortMode 为空表示跟随全局偏好，为 "manual" 表示该项目已切为手动排序。
+	SortMode  string `json:"sortMode,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 // ExtraFolders 返回除主目录之外的额外源目录列表。
@@ -292,6 +295,21 @@ func normalizeProject(p Project) Project {
 	}
 	if strings.TrimSpace(p.Name) == "" && p.Path != "" {
 		p.Name = filepath.Base(p.Path)
+	}
+	if len(p.SessionOrder) > 0 {
+		seenOrd := make(map[string]bool, len(p.SessionOrder))
+		cleanOrd := make([]string, 0, len(p.SessionOrder))
+		for _, id := range p.SessionOrder {
+			id = strings.TrimSpace(id)
+			if id != "" && !seenOrd[id] {
+				seenOrd[id] = true
+				cleanOrd = append(cleanOrd, id)
+			}
+		}
+		p.SessionOrder = cleanOrd
+	}
+	if p.SortMode != "" && p.SortMode != "manual" && p.SortMode != "updated" && p.SortMode != "created" {
+		p.SortMode = ""
 	}
 	return p
 }
