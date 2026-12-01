@@ -7,7 +7,10 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/egoist/mygo v0.10.0
 	github.com/kittors/satin-mygo v0.1.0
+	github.com/wJiaaa/plume/pkg v1.0.0
 )
+
+replace github.com/wJiaaa/plume/pkg => ./pkg
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect

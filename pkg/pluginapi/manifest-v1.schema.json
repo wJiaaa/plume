@@ -1,0 +1,30 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"urn:plume:pluginapi:v1:manifest",
+  "title":"Plume native plugin manifest 1.0",
+  "type":"object","additionalProperties":false,
+  "required":["manifestVersion","id","version","displayName","api","artifacts","tools","hooks","capabilities"],
+  "properties":{
+    "manifestVersion":{"const":1},
+    "id":{"type":"string","minLength":3,"maxLength":96,"pattern":"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)+$"},
+    "version":{"type":"string","maxLength":35,"pattern":"^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
+    "displayName":{"type":"string","minLength":1,"maxLength":80},
+    "api":{"type":"object","additionalProperties":false,"required":["major","minMinor","maxMinor"],"properties":{"major":{"const":1},"minMinor":{"type":"integer","minimum":0,"maximum":65535},"maxMinor":{"type":"integer","minimum":0,"maximum":65535}}},
+    "artifacts":{"type":"object","minProperties":1,"maxProperties":6,"propertyNames":{"enum":["darwin-arm64","darwin-amd64","windows-amd64","windows-arm64","linux-amd64","linux-arm64"]},"additionalProperties":{"$ref":"#/$defs/artifact"}},
+    "tools":{"type":"array","maxItems":32,"items":{"$ref":"#/$defs/tool"}},
+    "hooks":{"type":"array","maxItems":3,"uniqueItems":true,"items":{"enum":["session.opened","session.closed","turn.finished"]}},
+    "capabilities":{"type":"array","maxItems":5,"uniqueItems":true,"items":{"enum":["ui.publish","workspace.read","workspace.write","process.exec","approval.request"]}}
+  },
+  "$defs":{
+    "localName":{"type":"string","maxLength":32,"pattern":"^[a-z][a-z0-9_]{0,31}$"},
+    "artifact":{"type":"object","additionalProperties":false,"required":["path","sha256"],"properties":{"path":{"type":"string","pattern":"^bin/(darwin|windows|linux)-(arm64|amd64)/plugin(\\.exe)?$"},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$","minLength":64,"maxLength":64}}},
+    "objectSpec":{
+      "type":"object","additionalProperties":false,"required":["type","properties","required","additionalProperties"],
+      "properties":{
+        "type":{"const":"object"},"additionalProperties":{"const":false},
+        "properties":{"type":"object","maxProperties":32,"propertyNames":{"$ref":"#/$defs/localName"},"additionalProperties":{"type":"object","additionalProperties":false,"required":["type"],"properties":{"type":{"enum":["string","boolean","integer"]}}}},
+        "required":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"$ref":"#/$defs/localName"}}
+    }},
+    "tool":{"type":"object","additionalProperties":false,"required":["name","title","description","inputSchema","outputSchema"],"properties":{"name":{"$ref":"#/$defs/localName"},"title":{"type":"string","minLength":1,"maxLength":80},"description":{"type":"string","minLength":1,"maxLength":512},"inputSchema":{"$ref":"#/$defs/objectSpec"},"outputSchema":{"$ref":"#/$defs/objectSpec"},"timeoutMs":{"type":"integer","minimum":50,"maximum":30000}}}
+  }
+}

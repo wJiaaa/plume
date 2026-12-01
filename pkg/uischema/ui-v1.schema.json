@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:plume:uischema:v1:document",
+  "title": "Plume UI document v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "id", "title"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "kind": {"enum": ["card", "panel", "form", "settings"]},
+    "id": {"$ref": "#/$defs/id"},
+    "title": {"$ref": "#/$defs/label"},
+    "body": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/block"}},
+    "fields": {"type": "array", "minItems": 1, "maxItems": 24, "items": {"$ref": "#/$defs/field"}},
+    "actions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/$defs/action"}}
+  },
+  "allOf": [{
+    "if": {"properties": {"kind": {"enum": ["card", "panel"]}}},
+    "then": {"required": ["body"], "not": {"required": ["fields"]}},
+    "else": {"required": ["fields", "actions"], "not": {"required": ["body"]}}
+  }],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 128},
+    "text": {"type": "string", "maxLength": 2048},
+    "block": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "text"],
+      "properties": {"kind": {"enum": ["text", "badge"]}, "text": {"$ref": "#/$defs/text"}, "tone": {"enum": ["neutral", "info", "success", "warning"]}},
+      "if": {"properties": {"kind": {"const": "text"}}},
+      "then": {"not": {"required": ["tone"]}},
+      "else": {"properties": {"text": {"$ref": "#/$defs/label"}}}
+    },
+    "option": {
+      "type": "object", "additionalProperties": false, "required": ["id", "label"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/label"}}
+    },
+    "field": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "id", "label", "value"],
+      "properties": {
+        "kind": {"enum": ["text", "toggle", "select"]}, "id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/label"},
+        "required": {"type": "boolean"}, "value": {},
+        "options": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"$ref": "#/$defs/option"}}
+      },
+      "oneOf": [
+        {"properties": {"kind": {"const": "text"}, "value": {"$ref": "#/$defs/text"}}, "not": {"required": ["options"]}},
+        {"properties": {"kind": {"const": "toggle"}, "value": {"type": "boolean"}}, "not": {"required": ["options"]}},
+        {"properties": {"kind": {"const": "select"}, "value": {"$ref": "#/$defs/id"}}, "required": ["options"]}
+      ]
+    },
+    "action": {
+      "type": "object", "additionalProperties": false, "required": ["id", "label"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/label"}, "style": {"enum": ["primary", "secondary"]}}
+    }
+  }
+}
