@@ -23,9 +23,18 @@ const (
 	decorativeFrameRate = 60
 
 	// 对齐旧 Plume theme.css 的自定义时长档位。
+	plumeDurationQuick  = 120 * time.Millisecond // --plume-t-quick
 	plumeDurationBase   = 200 * time.Millisecond // --plume-t-base
 	plumeDurationReveal = 260 * time.Millisecond // --plume-t-reveal
 	plumeDurationSlow   = 300 * time.Millisecond // --plume-t-slow
+	plumeDurationArrive = 450 * time.Millisecond // --plume-t-arrive
+
+	// userBubbleSentWindow 对齐旧 Plume UserBubble.tsx 的 SENT_JUST_NOW（3000ms）。
+	userBubbleSentWindow = 3 * time.Second
+
+	// 对齐旧 Plume motion.css .plume-glide：2.6s 周期，前 48% 扫过文字，后 52% 保持安静底色留白。
+	plumeGlidePeriodMs   = 2600.0
+	plumeGlideActiveFrac = 0.48
 
 	// returnGlideDuration 对齐旧 Plume useFollowBottom.ts 的 GLIDE_MS（点「回到底部」的滑行时长）。
 	returnGlideDuration = 420 * time.Millisecond
@@ -107,21 +116,23 @@ func hoverRevealTransition() ui.ElementTransition {
 	}
 }
 
-// drawActionSpinner 画对齐旧 Plume ActionSpinner 的旋转圆弧：淡圆轨 + 1/4 亮弧 900ms 匀速旋转。
+// drawActionSpinner 对齐原版 Plume ActionSpinner（motion.css .plume-arc）：
+// 0.18 淡圆轨 + 110° 亮弧 1100ms 匀速旋转；减少动态效果时隐藏亮弧并把轨道提亮到 0.5。
 func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
 	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		strokeW := max(float32(1.4), size*0.115)
-		rad := max(float32(1), (min(r.W, r.H)-strokeW)/2)
+		boxSize := min(r.W, r.H)
+		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
+		rad := max(float32(1), boxSize*(10.0/24.0))
 		track := (&ui.Path{}).Circle(cx, cy, rad)
-		painter.StrokePath(track, strokeW, col.Alpha(0.22))
-
-		start := float32(0)
-		if !reduced {
-			painter.AnimationFrameRate(decorativeFrameRate)
-			start = float32(math.Mod(float64(painter.Now().UnixMilli()), 900.0) / 900.0)
+		if reduced {
+			painter.StrokePath(track, strokeW, col.Alpha(0.5))
+			return
 		}
-		const arcLen float32 = 0.28
+		painter.StrokePath(track, strokeW, col.Alpha(0.18))
+		painter.AnimationFrameRate(thinkingOrbFrameRate)
+		start := float32(math.Mod(float64(painter.Now().UnixMilli()), 1100.0) / 1100.0)
+		const arcLen float32 = 19.2 / (2 * math.Pi * 10)
 		end := start + arcLen
 		if end <= 1 {
 			arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(start, end)
@@ -135,17 +146,135 @@ func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) 
 	})
 }
 
+type poseFromState struct {
+	armed         bool
+	armedAt       time.Time
+	hadZeroBounds bool
+	started       bool
+}
+
 // animateFrom 让元素第一次构建时摆在 from，下一帧起按 anim 走向 to。mygo 第一次拿到姿态会直接摆上去，
-// 所以要先摆起点、再要一帧给终点。动画只重绘，不重跑视图；减少动态效果时直接到位，只有 Fade 照样淡入。
+// 所以要先摆起点、再要一帧给终点。若同一帧内因事件消费或悬停节点消失触发多轮 pass，须继续保持在 from，
+// 直到该帧真正提交后再切到 to，避免 Pass 2 在 samplePose 首次提交前把动画覆写吞掉。
 func animateFrom(c *ui.Context, el ui.Element, from, to ui.Pose, anim ui.Animation) {
-	started := ui.Local(el, "plume-pose-started", func() bool { return false })
-	pose := to
-	if !*started {
-		pose = from
-		*started = true
-		c.Invalidate()
+	st := ui.Local(el, "plume-pose-started", func() poseFromState { return poseFromState{} })
+	now := c.Now()
+	b := el.Bounds()
+	if !st.armed {
+		st.armed = true
+		st.armedAt = now
+		st.hadZeroBounds = b.W == 0 && b.H == 0
+		el.AnimatePose(from, anim)
+		c.AnimationFrame()
+		return
 	}
-	el.AnimatePose(pose, anim)
+	if !st.started {
+		sameFrame := !now.After(st.armedAt) && (!st.hadZeroBounds || (b.W == 0 && b.H == 0))
+		if sameFrame {
+			el.AnimatePose(from, anim)
+			c.AnimationFrame()
+			return
+		}
+		st.started = true
+	}
+	el.AnimatePose(to, anim)
+}
+
+type mountFreshState struct {
+	seenAt        time.Time
+	hadZeroBounds bool
+	settled       bool
+}
+
+// isFreshMount 判断容器是否正处于首次挂载的同一帧（含该帧内的多轮 pass），对齐旧 Plume Arrival.fresh：
+// 打开、切回会话或新开独立窗口时已有消息不播入场动画；下一帧起返回 false，再发出的消息按实时到达处理。
+func isFreshMount(c *ui.Context, container ui.Element) bool {
+	st := ui.Local(container, "plume-fresh-mount", func() mountFreshState { return mountFreshState{} })
+	if st.settled {
+		return false
+	}
+	now := c.Now()
+	b := container.Bounds()
+	if st.seenAt.IsZero() {
+		st.seenAt = now
+		st.hadZeroBounds = b.W == 0 && b.H == 0
+		return true
+	}
+	sameFrame := !now.After(st.seenAt) && (!st.hadZeroBounds || (b.W == 0 && b.H == 0))
+	if sameFrame {
+		return true
+	}
+	st.settled = true
+	return false
+}
+
+type userBubbleArriveState struct {
+	startAt time.Time
+	sentAt  time.Time
+	done    bool
+}
+
+// userBubbleArriveTransform 计算用户消息气泡入场在时刻 elapsed 下的位移与缩放，
+// 严格对齐旧 Plume conversation.css .plume-user-arrive + theme.css：
+// 450ms、cubic-bezier(0.34, 1.3, 0.64, 1)、translateY(6px) scale(0.92) -> 原位、无淡入。
+func userBubbleArriveTransform(elapsed time.Duration) (y, scale float32, done bool) {
+	if elapsed <= 0 {
+		return 6, 0.92, false
+	}
+	if elapsed >= plumeDurationArrive {
+		return 0, 1, true
+	}
+	frac := float32(elapsed) / float32(plumeDurationArrive)
+	p := easePlumeOvershoot(frac)
+	return 6 * (1 - p), 0.92 + 0.08*p, false
+}
+
+// applyUserBubbleArrive 对齐旧 Plume UserBubble.tsx + conversation.css .plume-user-arrive：
+// 1. 变换原点 (1, 0.5)，自 translateY(6px) scale(0.92) 按 450ms cubic-bezier(0.34, 1.3, 0.64, 1) 落定微弹，不淡入；
+// 2. 直接按视图时钟从第 0 帧推进，避免 AnimatePose 首两帧停在起点造成的起步发沉感与同帧多 pass 吞动画；
+// 3. 按窗口独立跟踪单次播放，且尊重应用三态 ReduceMotion（含「关闭」覆盖系统减少动态效果）；
+// 4. 首次挂载帧（freshMount，对应旧版 Arrival.fresh）、超时消息（>=3s）与虚拟列表重挂均不重播。
+func applyUserBubbleArrive(c *ui.Context, row ui.Element, m *chatMessage, freshMount, reduced bool) {
+	if m == nil || m.sentAt.IsZero() {
+		return
+	}
+	tracker := *ui.Local(c.Root(), "plume-user-arrive-tracker", func() map[int]*userBubbleArriveState {
+		return map[int]*userBubbleArriveState{}
+	})
+	bound := ui.Local(row, "plume-user-arrive-bound", func() bool { return false })
+	st, exists := tracker[m.id]
+	if !exists {
+		// 顺手清理早已超过新鲜窗口的已完成记录，避免长会话无限增长。
+		if len(tracker) > 32 {
+			for id, item := range tracker {
+				if item.done && time.Since(item.sentAt) >= userBubbleSentWindow {
+					delete(tracker, id)
+				}
+			}
+		}
+		if reduced || freshMount || time.Since(m.sentAt) >= userBubbleSentWindow {
+			tracker[m.id] = &userBubbleArriveState{sentAt: m.sentAt, done: true}
+			return
+		}
+		st = &userBubbleArriveState{startAt: c.Now(), sentAt: m.sentAt}
+		tracker[m.id] = st
+		*bound = true
+	} else {
+		if st.done || reduced || !*bound {
+			// 已播完、开启减少动态效果或元素卸载重挂（滚出回收/切走切回）时不再重播。
+			st.done = true
+			return
+		}
+	}
+
+	y, scale, done := userBubbleArriveTransform(c.Now().Sub(st.startAt))
+	if done {
+		st.done = true
+		return
+	}
+	// 先 Scale 再 Translate 对应矩阵 T(0, y) * S(scale, scale)，与 CSS translateY(y) scale(scale) 完全一致。
+	row.TransformOrigin(1, 0.5).Scale(scale, scale).Translate(0, y)
+	c.AnimationFrame()
 }
 
 // animateArrivalFade 让新出现在实时消息流里的元素按 dur 轻柔淡入；减少动态效果时直接到位。
@@ -161,14 +290,40 @@ func staggerAnimation(index int) ui.Animation {
 	return *motion.Stagger(index).Animation
 }
 
-// rotatingChevron 画 0°→90° 旋转的展开/折叠小箭头，统一曲线与基线微调。
+// rotatingChevron 画 0°→90° 旋转的展开/折叠小箭头，统一曲线（200ms --plume-e-out）与基线微调。
 func rotatingChevron(c *ui.Context, open bool, size float32, col ui.Color, offsetY float32, reduced bool) ui.Element {
 	pose := ui.Pose{Y: offsetY}
 	if open {
 		pose.Rotate = 90
 	}
 	return ui.Icon(c, iconChevron).Size(size, size).TextColor(col).Shrink(0).
-		AnimatePose(pose, animOrInstant(ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced))
+		AnimatePose(pose, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
+}
+
+// toolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px、下沉 0.25px 居中、
+// 旋转走 200ms --plume-e-out，显隐走 120ms --plume-e-soft（可展开时 0.80 透明度，不可展开时透明占位防行内跳动）。
+func toolChevron(c *ui.Context, key string, open, shown bool, col ui.Color, reduced bool) ui.Element {
+	ic := ui.Icon(c.Key(key), iconChevron).Size(12, 12).TextColor(col).Shrink(0)
+	targetAlpha := float32(0)
+	if shown {
+		targetAlpha = 0.80
+	}
+	alpha := targetAlpha
+	if !reduced {
+		alpha = ic.AnimateTo("tool-chev-alpha", targetAlpha, ui.Animation{
+			Duration:  plumeDurationQuick,
+			Ease:      easePlumeSoft,
+			NonMotion: true,
+		})
+	} else {
+		ic.Jump("tool-chev-alpha", targetAlpha)
+	}
+	ic.Opacity(alpha)
+	pose := ui.Pose{Y: 0.25}
+	if open {
+		pose.Rotate = 90
+	}
+	return ic.AnimatePose(pose, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
 }
 
 // rotatingChevronReveal 画带悬停显隐的 0°→90° 折叠箭头（用于侧栏分组头）。
@@ -194,23 +349,59 @@ func rotatingDropdownChevron(c *ui.Context, open bool, size float32, col ui.Colo
 		AnimatePose(pose, animOrInstant(ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced))
 }
 
-// plumeGlideShader 让 100° 倾斜光带在 2.6s 内自左向右匀速扫过一行文字，字始终可读，只让经过处更亮。
+// plumeGlidePhase 返回全局同步的 2.6s 线性循环相位 [0, 1)，保证换句或同行元素扫光连续不断光。
+func plumeGlidePhase(now time.Time) float32 {
+	ms := math.Mod(float64(now.UnixMilli()), plumeGlidePeriodMs)
+	if ms < 0 {
+		ms += plumeGlidePeriodMs
+	}
+	return float32(ms / plumeGlidePeriodMs)
+}
+
+// plumeGlideFallbackGlow 是软件渲染降级路径的同节奏亮度曲线（前 48% 扫亮，后 52% 安静底色）。
+func plumeGlideFallbackGlow(phase float32) float32 {
+	if phase <= 0 || phase >= plumeGlideActiveFrac {
+		return 0
+	}
+	s := math.Sin(float64(phase/plumeGlideActiveFrac) * math.Pi)
+	return float32(s * s)
+}
+
+// plumeGlideShader 对齐 Electron .plume-glide（100deg 倾斜、2.6s 线性循环、300% 扫程留出清晰呼吸留白）：
+// 光带半宽按文字有效宽度在 [28, 56] DIP 内受控封顶，短文案不挤成光点、长文案不拉成宽糊块；
+// 前 48% 周期干脆扫过文字，后 52% 保持安静底色；钟形曲线 pow(smoothstep, 1.5) 核心纯亮、边缘干净收口。
 var plumeGlideShader = shader.MustCompile(`package main
 
 var BaseColor vec4
 var LitColor vec4
 var Phase float
+var SpanWidth float
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	sz := rectSize()
-	u := pos.x / max(sz.x, 1.0)
-	v := pos.y / max(sz.y, 1.0)
-	// 100deg 轻微前倾光带
-	diag := u - (v-0.5)*0.12
-	center := -0.35 + Phase*1.70
+	w := SpanWidth
+	if w <= 0.0 {
+		w = sz.x
+	}
+	w = max(w, 1.0)
+	h := max(sz.y, 1.0)
+
+	// 100deg 倾斜（tan(10deg) ≈ 0.1763），按 DIP 垂直偏移确保倾角不随文长变形。
+	slant := h * 0.17632698
+	diag := pos.x + (pos.y-h*0.5)*0.17632698
+
+	band := clamp(w*0.18, 28.0, 56.0)
+	start := -band - slant*0.5
+	end := w + band + slant*0.5
+
+	// 前 48% 周期从 -band 扫到 w+band，余下 52% 留在文字右侧之外保持安静底色。
+	sweep := Phase / 0.48
+	center := start + sweep*(end-start)
 	dist := abs(diag - center)
-	glow := clamp(1.0 - dist/0.22, 0.0, 1.0)
-	glow = glow * glow * (3.0 - 2.0*glow)
+	t := clamp(1.0-dist/band, 0.0, 1.0)
+	s := t * t * (3.0 - 2.0*t)
+	glow := s * sqrt(max(s, 0.0))
+
 	col := mix(BaseColor, LitColor, glow)
 	return vec4(col.rgb*col.a, col.a)
 }
@@ -309,32 +500,44 @@ func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color, red
 	})
 }
 
-// plumeGlideText 画 2.6s 一遍的扫光文字。
+// plumeGlideText 画 2.6s 一遍的扫光文字，支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
 func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, reduced bool) {
 	if reduced {
-		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine()
+		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
 		return
 	}
-	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
-	h := fontSize * 1.45
+	textW, textH := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
+	h := max(textH, fontSize*1.45)
+	boxW := float32(0)
+	if textW > 0 {
+		boxW = textW + 2
+	}
 
 	// 字是着色器画的，读屏和自动化读这个标签。
-	ui.Box(c).Size(textW+2, h).Shrink(0).Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
+	ui.Box(c).Size(boxW, h).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
+		if text == "" || r.W <= 0 {
+			return
+		}
 		painter.AnimationFrameRate(decorativeFrameRate)
-		phase := float32(math.Mod(float64(painter.Now().UnixMilli()), 2600.0) / 2600.0)
+		phase := plumeGlidePhase(painter.Now())
+		drawY := r.Y + (r.H-textH)/2
 		if painter.Accelerated() {
-			plumeGlideShader.Text(painter, r.X, r.Y+1, text, fontSize, shader.Options{
+			spanW := max(float32(1), min(r.W, textW))
+			plumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{
 				Uniforms: map[string]any{
 					"BaseColor": baseCol,
 					"LitColor":  litCol,
 					"Phase":     phase,
+					"SpanWidth": spanW,
 				},
+			}, func() {
+				painter.Text(r.X, drawY, text, fontSize, ui.RGB(255, 255, 255))
 			})
 			return
 		}
-		// 没有 GPU（如 headless Tester）时退化成整行明暗起伏。
-		col := baseCol.Mix(litCol, float32(0.5+0.5*math.Sin(float64(phase)*2*math.Pi)))
-		painter.Text(r.X, r.Y+1, text, fontSize, col)
+		// 没有 GPU（如 headless Tester）时退化成同节奏的整行明暗起伏。
+		col := baseCol.Mix(litCol, plumeGlideFallbackGlow(phase))
+		painter.Text(r.X, drawY, text, fontSize, col)
 	})
 }
 
@@ -344,6 +547,14 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 // 整个过程只重绘，不重跑视图。
 func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced bool) {
 	plumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0, reduced)
+}
+
+type scrollTextMeasureCache struct {
+	text     string
+	fontSize float32
+	weight   int
+	width    float32
+	valid    bool
 }
 
 // plumeScrollTextWithClear 在 plumeScrollText 基础上支持悬停控件让位（对齐旧 Plume HoverRow + ScrollText）：
@@ -357,7 +568,12 @@ func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	wrap := ui.Box(c.Key(key)).Grow(1).MinWidth(0).Height(fontSize * 1.45).Justify(ui.Center).Clip()
 	bounds := wrap.Bounds()
 	boxW := bounds.W
-	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
+	mc := ui.Local(wrap, "plume-scroll-tw", func() scrollTextMeasureCache { return scrollTextMeasureCache{} })
+	if !mc.valid || mc.text != text || mc.fontSize != fontSize || mc.weight != weight {
+		mc.width, _ = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
+		mc.text, mc.fontSize, mc.weight, mc.valid = text, fontSize, weight, true
+	}
+	textW := mc.width
 	clipped := boxW > 10 && textW > boxW+1
 	clearPx := max(float32(0), hoverClear)
 	unread := boxW > 10 && textW > max(float32(0), boxW-clearPx)+1
@@ -521,95 +737,50 @@ func drawThinkingOrb(c *ui.Context, size float32, p palette, reduced bool) {
 	drawThinkingOrbForMood(c, size, "breathing", p, reduced)
 }
 
-// drawThinkingOrbForMood 对齐旧 Plume ThinkingOrb 9 种 Mood 的几何波形与速度预设。
+// drawThinkingOrbForMood 使用完整移植的 thinking-orbs@0.3.2 引擎画 9 种 Mood 的纯单色思考球。
 func drawThinkingOrbForMood(c *ui.Context, size float32, mood string, p palette, reduced bool) {
-	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
-		seconds := 0.6
+	box := ui.Box(c).Size(size, size).Shrink(0)
+	origin := *ui.Local(box, "orb-t0", func() time.Time { return c.Now() })
+	resolved := resolveOrbPreset(mood, float64(size))
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		orbSize := float64(min(r.W, r.H))
+		if orbSize <= 0 {
+			return
+		}
+		t := thinkingOrbStaticSeconds
 		if !reduced {
-			painter.AnimationFrameRate(decorativeFrameRate)
-			seconds = float64(painter.Now().UnixMilli()) / 1000.0
+			painter.AnimationFrameRate(thinkingOrbFrameRate)
+			elapsed := max(0.0, painter.Now().Sub(origin).Seconds())
+			t = elapsed * resolved.speed
 		}
-		const grid = 7
-		step := r.W / grid
-		radius := r.W / 2
-		for row := 0; row < grid; row++ {
-			for col := 0; col < grid; col++ {
-				x := (float32(col) + 0.5) * step
-				y := (float32(row) + 0.5) * step
-				dx, dy := x-radius, y-radius
-				dist := float32(math.Hypot(float64(dx), float64(dy)))
-				if dist > radius-step*0.25 {
-					continue
-				}
-				nx := float64(dx) / float64(max(radius, 1))
-				ny := float64(dy) / float64(max(radius, 1))
-				nd := float64(dist) / float64(max(radius, 1))
-
-				var wave float64
-				switch mood {
-				case "listening": // 自左向右阅读扫描波
-					wave = 0.5 + 0.5*math.Sin(nx*3.6-seconds*4.2+ny*0.5)
-				case "searching": // 双脉冲雷达回波
-					ang := math.Atan2(ny, nx)
-					wave = 0.5 + 0.5*math.Sin(ang*2-seconds*3.8+nd*2.4)
-				case "working": // 快节奏双斜波带
-					wave = 0.5 + 0.5*math.Sin((nx+ny)*3.8-seconds*5.2)
-				case "solving": // 中心汇聚星波
-					wave = 0.5 + 0.5*math.Sin(nd*5.6-seconds*4.4)
-				case "connecting": // 对角闪烁连接信号
-					wave = 0.5 + 0.5*math.Sin((nx-ny)*2.6-seconds*2.8)
-				case "composing": // 逐行书写脉冲
-					wave = 0.5 + 0.5*math.Sin(ny*4.0-seconds*3.4+nx*1.8)
-				case "shaping": // 交叉塑形波
-					wave = 0.5 + 0.5*math.Sin(nx*3.2+seconds*2.6)*math.Cos(ny*3.2-seconds*2.6)
-				case "weaving": // 旋转编织网
-					ang := seconds * 2.8
-					along := nx*math.Cos(ang) + ny*math.Sin(ang)
-					cross := -nx*math.Sin(ang) + ny*math.Cos(ang)
-					wave = 0.5 + 0.5*math.Sin(along*3.4)*math.Cos(cross*3.4-seconds*2.4)
-				default: // breathing：柔和旋转亮带
-					ang := seconds * 2.1
-					along := nx*math.Cos(ang) + ny*math.Sin(ang)
-					wave = 0.5 + 0.5*math.Sin(along*3.2-seconds*3.0)
-				}
-				w := float32(wave)
-				depth := 1 - dist/radius*0.55
-				alpha := (0.18 + 0.82*w) * depth
-				dot := step * (0.27 + 0.14*w)
-				color := p.violet.Mix(p.accent, w)
-				painter.Fill(ui.Rect{X: r.X + x - dot, Y: r.Y + y - dot, W: dot * 2, H: dot * 2}, color.Alpha(alpha), dot)
-			}
-		}
+		frame := buildThinkingOrbFrame(mood, orbSize, t)
+		paintThinkingOrbFrame(painter, r, frame, p.dark)
 	})
 }
 
-// drawStatusSpinner 对齐旧 Plume StatusSpinner：6 段等分虚线旋转环（工具运行、审批等待、重试行）。
+// drawStatusSpinner 对齐原版 Plume StatusSpinner（motion.css .plume-dash）：
+// 6 段等分圆头等亮度虚线环，1100ms 匀速旋转（无渐亮旋转头）；减少动态效果时切为 0.5 透明度实线圆。
 func drawStatusSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
 	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		strokeW := max(float32(1.3), size*0.115)
-		rad := max(float32(1), (min(r.W, r.H)-strokeW)/2)
-		offset := float32(0)
-		if !reduced {
-			painter.AnimationFrameRate(decorativeFrameRate)
-			offset = float32(math.Mod(float64(painter.Now().UnixMilli()), 1100.0) / 1100.0)
+		boxSize := min(r.W, r.H)
+		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
+		rad := max(float32(1), boxSize*(10.0/24.0))
+		if reduced {
+			circle := (&ui.Path{}).Circle(cx, cy, rad)
+			painter.StrokePath(circle, strokeW, col.Alpha(0.5))
+			return
 		}
-		const segs = 6
-		const segFrac = 0.085
-		for i := 0; i < segs; i++ {
-			a := float32(math.Mod(float64(offset+float32(i)/segs), 1.0))
-			b := a + segFrac
-			alpha := float32(0.32 + 0.68*(float64(i+1)/segs))
-			if b <= 1 {
-				arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(a, b)
-				painter.StrokePath(arc, strokeW, col.Alpha(alpha))
-			} else {
-				arc1 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(a, 1)
-				arc2 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(0, b-1)
-				painter.StrokePath(arc1, strokeW, col.Alpha(alpha))
-				painter.StrokePath(arc2, strokeW, col.Alpha(alpha))
-			}
+		painter.AnimationFrameRate(thinkingOrbFrameRate)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), 1100.0)
+		if ms < 0 {
+			ms += 1100.0
 		}
+		progress := float32(ms / 1100.0)
+		circum := float32(2 * math.Pi * float64(rad))
+		dash := circum / 12.0
+		ring := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Dash(-progress*circum, dash, dash)
+		painter.StrokePath(ring, strokeW, col)
 	})
 }
 
@@ -670,6 +841,142 @@ func plumeCollapse(c *ui.Context, key string, open, reduced bool, fn func()) flo
 		clip.ClipY().Height(grow * body.Bounds().H)
 	}
 	return shown
+}
+
+type critSpring struct {
+	at    float64
+	speed float64
+}
+
+// advanceCritSpring 对齐 Electron packages/client/ui/src/scroll/spring.ts：
+// 临界阻尼弹簧朝 target 推进 dtMs 毫秒的精确解析解，步长再大也不会过冲或发散。
+func advanceCritSpring(s *critSpring, target, omega, dtMs float64) {
+	offset := s.at - target
+	decay := math.Exp(-omega * dtMs)
+	pull := s.speed + omega*offset
+	s.at = target + (offset+pull*dtMs)*decay
+	s.speed = (s.speed - omega*pull*dtMs) * decay
+}
+
+type revealRowsState struct {
+	initialized bool
+	seenRows    int
+	pendingRows int
+	lastTotalH  float64
+	ramp        critSpring
+	shown       critSpring
+	lastAt      time.Time
+	active      bool
+}
+
+const (
+	// revealRowsTauMs 对齐 Electron scroll/reveal.ts REVEAL_TAU（70ms）：
+	// 前一级弹簧时间常数 70ms，后一级 35ms（2*omega），连续来行时速度无缝衔接不落零。
+	revealRowsTauMs = 70.0
+)
+
+// plumeRevealRows 对齐 Electron packages/client/ui/src/scroll/reveal.ts（useRevealRows）：
+// 整张工具卡片共用同一个负底裁切露出量 + 双级串联临界阻尼弹簧（ramp → shown），
+// 而不是每行独立起停的高度曲线：连续工具调用到来时把新增高度直接叠加到两级弹簧上，
+// 位置、速度与加速度全程连续，消除“来一行顶一下、停一下”；打开历史卡片或减少动态效果时首帧满高显示。
+func plumeRevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn func()) {
+	clip := ui.Column(c.Key(key)).FillWidth().Shrink(0)
+	st := ui.Local(clip, "reveal-rows", func() revealRowsState { return revealRowsState{} })
+
+	var inner ui.Element
+	clip.Children(func() {
+		inner = ui.Column(c.Key(key + "-inner")).FillWidth().Shrink(0)
+		inner.Children(fn)
+	})
+
+	now := c.Now()
+	innerH := float64(inner.Bounds().H)
+
+	if reduced {
+		st.initialized = true
+		st.seenRows = rowCount
+		st.pendingRows = 0
+		st.lastTotalH = innerH
+		st.ramp = critSpring{}
+		st.shown = critSpring{}
+		st.lastAt = now
+		st.active = false
+		return
+	}
+
+	if !st.initialized {
+		st.initialized = true
+		st.seenRows = rowCount
+		st.lastTotalH = innerH
+		st.lastAt = now
+		return
+	}
+
+	// 新行刚追加的那一帧，inner.Bounds().H 仍是上一帧的旧高：先标记待吸收并按旧高度锁住外框，
+	// 下一帧量到真实新高后把增量无缝叠加到两级弹簧里（对齐 Electron useLayoutEffect 先藏新行）。
+	if rowCount > st.seenRows {
+		if live && st.lastTotalH > 0 {
+			st.pendingRows += rowCount - st.seenRows
+			st.active = true
+			if st.lastAt.IsZero() {
+				st.lastAt = now
+			}
+			c.AnimationFrame()
+		} else {
+			st.lastTotalH = innerH
+		}
+		st.seenRows = rowCount
+	} else if rowCount < st.seenRows {
+		st.seenRows = rowCount
+		st.pendingRows = 0
+		st.lastTotalH = innerH
+		st.ramp = critSpring{}
+		st.shown = critSpring{}
+		st.active = false
+		st.lastAt = now
+		return
+	}
+
+	if !st.active {
+		if innerH > 0 {
+			st.lastTotalH = innerH
+		}
+		st.lastAt = now
+		return
+	}
+
+	// 下一帧量到 inner 新高度后，把多出来的高度加进两级弹簧（不破坏当前速度）。
+	if st.pendingRows > 0 && innerH > st.lastTotalH+0.5 {
+		added := innerH - st.lastTotalH
+		st.ramp.at += added
+		st.shown.at += added
+		st.lastTotalH = innerH
+		st.pendingRows = 0
+	}
+
+	dtMs := float64(now.Sub(st.lastAt)) / float64(time.Millisecond)
+	if dtMs > 50 {
+		dtMs = 50
+	}
+	st.lastAt = now
+
+	if st.pendingRows == 0 && dtMs > 0 {
+		omega := 1.0 / revealRowsTauMs
+		advanceCritSpring(&st.ramp, 0, omega, dtMs)
+		advanceCritSpring(&st.shown, st.ramp.at, 2*omega, dtMs)
+		if st.shown.at < 0.5 && st.ramp.at < 0.5 {
+			st.ramp = critSpring{}
+			st.shown = critSpring{}
+			st.active = false
+			st.lastTotalH = innerH
+			return
+		}
+	}
+
+	visibleH := max(0.0, st.lastTotalH-st.shown.at)
+	inner.Absolute().Top(0).Left(0).Right(0)
+	clip.ClipY().Height(float32(visibleH))
+	c.AnimationFrame()
 }
 
 // plumeScrollbarStyle 对齐旧 Plume scroll.css .plume-thumb：4px 细条离边 2px，指针移进滚动面时以
@@ -794,7 +1101,24 @@ func verticalFadeMask(topFrac, bottomFrac float32) ui.LinearGradient {
 	return ui.LinearGradient{Angle: 180, Stops: stops}
 }
 
-// plumeAnimatedText 统一 plumeRollText 与 plumeSwapText 的宽度缓动与词切换淡入内核。
+type swapTextState struct {
+	initialized  bool
+	current      string
+	curGlide     bool
+	curBase      ui.Color
+	curLit       ui.Color
+	seq          int
+	leaving      string
+	leaveGlide   bool
+	leaveBase    ui.Color
+	leaveLit     ui.Color
+	leaveSeq     int
+	leaveStarted bool
+	leaveStart   time.Time
+	leaveDur     time.Duration
+}
+
+// plumeAnimatedText 统一 plumeRollText 与 plumeSwapText 的宽度缓动、右沿 18px 渐隐遮罩与真实交叉淡入淡出内核。
 func plumeAnimatedText(
 	c *ui.Context,
 	key, slot, text string,
@@ -802,41 +1126,153 @@ func plumeAnimatedText(
 	baseCol, litCol ui.Color,
 	glide, shrinkable, reduced bool,
 	widthDur, enterDur time.Duration,
+	enterEase ui.Easing,
 	enterY float32,
 ) {
-	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
-	targetW := textW + 2
-	wrap := ui.Box(c.Key(key)).Height(fontSize * 1.45).Justify(ui.Center).Clip()
+	textW, textH := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
+	boxH := max(textH, fontSize*1.45)
+	targetW := float32(0)
+	if textW > 0 {
+		targetW = textW + 2
+	}
+
+	wrap := ui.Box(c.Key(key)).Height(boxH).Justify(ui.Center).AlignItems(ui.Start).Clip()
 	if shrinkable {
 		wrap.Shrink(1).MinWidth(0)
 	} else {
 		wrap.Shrink(0)
 	}
-	w := wrap.AnimateTo(slot, targetW, animOrInstant(ui.Animation{Duration: widthDur, Ease: easePlumeOut}, reduced))
+
+	now := c.Now()
+	st := ui.Local(wrap, "swap-text", func() swapTextState { return swapTextState{} })
+	if !st.initialized {
+		st.initialized = true
+		st.current = text
+		st.curGlide = glide
+		st.curBase = baseCol
+		st.curLit = litCol
+		st.seq = 1
+	} else if text != st.current {
+		if !reduced && st.current != "" {
+			st.leaving = st.current
+			st.leaveGlide = st.curGlide
+			st.leaveBase = st.curBase
+			st.leaveLit = st.curLit
+			st.leaveSeq = st.seq
+			st.leaveStarted = false
+			st.leaveStart = time.Time{}
+			st.leaveDur = plumeDurationQuick
+		} else {
+			st.leaving = ""
+			st.leaveStarted = false
+			st.leaveStart = time.Time{}
+		}
+		st.seq++
+		st.current = text
+		st.curGlide = glide
+		st.curBase = baseCol
+		st.curLit = litCol
+	} else {
+		st.curGlide = glide
+		st.curBase = baseCol
+		st.curLit = litCol
+	}
+	if reduced {
+		st.leaving = ""
+		st.leaveStarted = false
+		st.leaveStart = time.Time{}
+	}
+
+	showLeaving := false
+	if st.leaving != "" {
+		if !st.leaveStarted {
+			showLeaving = true
+		} else {
+			if st.leaveStart.IsZero() {
+				st.leaveStart = now
+			}
+			elapsed := now.Sub(st.leaveStart)
+			if elapsed >= st.leaveDur {
+				st.leaving = ""
+				st.leaveStarted = false
+				st.leaveStart = time.Time{}
+			} else {
+				showLeaving = true
+				c.After(st.leaveDur - elapsed)
+			}
+		}
+	}
+
+	w := targetW
+	if !reduced {
+		w = wrap.AnimateTo(slot, targetW, ui.Animation{Duration: widthDur, Ease: easePlumeOut})
+	} else {
+		wrap.Jump(slot, targetW)
+	}
 	wrap.Width(w)
+
+	// 宽度过渡期间右端 18px 柔化渐隐，宽度稳定后自动撤掉（对齐 .tool-swap[data-moving]）。
+	moving := !reduced && math.Abs(float64(w-targetW)) > 0.5
+	if moving && w > 4 {
+		solid := ui.RGB(0, 0, 0)
+		fadeStart := max(float32(0), 1-18.0/w)
+		wrap.MaskLinearGradient(ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: solid, At: 0},
+				{Color: solid, At: fadeStart},
+				{Color: ui.Transparent, At: 1},
+			},
+		})
+	}
+
 	wrap.Children(func() {
-		inner := ui.Box(c.Key(key + ":" + text)).AlignItems(ui.Center)
-		if !reduced {
-			animateFrom(c, inner, ui.Pose{Y: enterY, Fade: 1}, ui.Pose{}, ui.Animation{Duration: enterDur, Ease: easePlumeOut})
+		if showLeaving {
+			out := ui.Row(c.Key(fmt.Sprintf("%s-out-%d", key, st.leaveSeq))).
+				Absolute().Top(0).Left(0).Height(boxH).AlignItems(ui.Center).IgnoreInput(true)
+			outAnim := ui.Animation{Duration: st.leaveDur, Ease: easePlumeSoft}
+			if !st.leaveStarted {
+				st.leaveStarted = true
+			}
+			animateFrom(c, out, ui.Pose{}, ui.Pose{Fade: 1}, outAnim)
+			out.Children(func() {
+				if st.leaveGlide {
+					plumeGlideText(c, st.leaving, fontSize, st.leaveBase, st.leaveLit, reduced)
+				} else {
+					ui.Text(c, st.leaving).FontSize(fontSize).TextColor(st.leaveBase).NoWrap()
+				}
+			})
+		}
+
+		inner := ui.Row(c.Key(fmt.Sprintf("%s-in-%d", key, st.seq))).Height(boxH).AlignItems(ui.Center)
+		if !moving {
+			inner.FillWidth()
+		}
+		if !reduced && st.seq > 1 {
+			animateFrom(c, inner, ui.Pose{Y: enterY, Fade: 1}, ui.Pose{}, ui.Animation{Duration: enterDur, Ease: enterEase})
 		}
 		inner.Children(func() {
 			if glide {
 				plumeGlideText(c, text, fontSize, baseCol, litCol, reduced)
+			} else if moving {
+				ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).NoWrap()
 			} else {
-				ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine()
+				ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
 			}
 		})
 	})
 }
 
-// plumeRollText 对齐旧 Plume RollWords：换词时从上方 5px 柔和落入，并平滑缓动外框宽度推开后续内容。
+// plumeRollText 对齐旧 Plume RollWords：换词时旧词 120ms 柔和淡出、新词从上方 5px 以 200ms 柔和落入，
+// 并平滑缓动外框宽度推开后续内容（变宽期间右沿 18px 渐隐）。
 func plumeRollText(c *ui.Context, key, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) {
-	plumeAnimatedText(c, key, "roll-w", text, fontSize, baseCol, litCol, glide, false, reduced, plumeDurationReveal, plumeDurationReveal, -5)
+	plumeAnimatedText(c, key, "roll-w", text, fontSize, baseCol, litCol, glide, false, reduced, plumeDurationReveal, plumeDurationBase, easePlumeOut, -5)
 }
 
-// plumeSwapText 对齐旧 Plume SwapText：短语切换时平滑缓动宽度并轻柔淡入，防止推挤后续箭头与读数跳动。
+// plumeSwapText 对齐旧 Plume SwapText：短语切换时原地交叉淡入淡出（旧句 120ms 淡出、新句 200ms 淡入），
+// 平滑缓动宽度并附带右沿 18px 渐隐遮罩，防止推挤后续箭头与读数跳动。
 func plumeSwapText(c *ui.Context, key, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) {
-	plumeAnimatedText(c, key, "swap-w", text, fontSize, baseCol, litCol, glide, true, reduced, plumeDurationBase, motion.DurationSmall, 0)
+	plumeAnimatedText(c, key, "swap-w", text, fontSize, baseCol, litCol, glide, true, reduced, plumeDurationBase, plumeDurationBase, easePlumeSoft, 0)
 }
 
 type heldKeyState struct {
