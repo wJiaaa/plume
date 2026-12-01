@@ -1,4 +1,4 @@
-package main
+package chat
 
 import (
 	"fmt"
@@ -120,20 +120,20 @@ func plumeSyntaxColors(p design.Palette, background ui.Color) *editor.Theme {
 
 // replyMarkdownTheme 返回当前色板的回复主题。markdown 视图按值比较主题、变了就丢掉排版缓存，
 // CodeColors 又是指针，所以按色板缓存一份，色板不变就复用同一个指针。
-func (a *app) replyMarkdownTheme(p design.Palette) *markdown.Theme {
-	if a.mdTheme == nil || a.mdThemePalette != p {
-		a.mdTheme = plumeMarkdownTheme(p)
-		a.mdThemePalette = p
+func (s *State) replyMarkdownTheme(p design.Palette) *markdown.Theme {
+	if s.mdTheme == nil || s.mdThemePalette != p {
+		s.mdTheme = plumeMarkdownTheme(p)
+		s.mdThemePalette = p
 	}
-	return a.mdTheme
+	return s.mdTheme
 }
 
 // buildCodeBlock 对齐 Plume .markdown-code：没有标题栏、不显示语言名，默认自动换行；
 // 复制按钮在右列，单行时和代码同一行居中，多行时停在右上角；框宽跟着代码、不超过正文栏。
-func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p design.Palette, msgID int) {
-	th := a.replyMarkdownTheme(p)
+func (s *State) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p design.Palette, msgID int) {
+	th := s.replyMarkdownTheme(p)
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
-	copied := c.Now().Sub(a.codeCopiedAt[copyKey]) < 1500*time.Millisecond
+	copied := c.Now().Sub(s.codeCopiedAt[copyKey]) < 1500*time.Millisecond
 
 	box := ui.Row(c).AlignSelf(ui.Start).MaxWidthPercent(100).AlignItems(ui.Start).
 		Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().
@@ -162,10 +162,10 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p design.
 			})
 			if btn.Clicked() && !b.Open {
 				mygo.Clipboard.WriteText(b.Code())
-				if a.codeCopiedAt == nil {
-					a.codeCopiedAt = map[string]time.Time{}
+				if s.codeCopiedAt == nil {
+					s.codeCopiedAt = map[string]time.Time{}
 				}
-				a.codeCopiedAt[copyKey] = c.Now()
+				s.codeCopiedAt[copyKey] = c.Now()
 				c.After(1500 * time.Millisecond)
 			}
 		})

@@ -15,8 +15,10 @@ import (
 	"plume/internal/magpie"
 	"plume/internal/prefs"
 	"plume/internal/session"
+	"plume/internal/ui/chat"
 	"plume/internal/ui/design"
 	"plume/internal/ui/modelpicker"
+	"plume/internal/ui/settings"
 	"plume/internal/ui/sidebar"
 )
 
@@ -106,8 +108,8 @@ func (h *harness) sendByEnter(text string) {
 	h.t.Helper()
 	h.tester.Type(text)
 	h.tester.Key(0, ui.KeyEnter)
-	if view := h.app.currentView(); view == nil || view.cancel == nil {
-		h.t.Fatalf("按 Enter 没有发出去，输入框里是 %q", h.app.input)
+	if view := h.app.currentView(); !h.app.isViewRunning(view) {
+		h.t.Fatalf("按 Enter 没有发出去，输入框里是 %q", h.app.chat.Input)
 	}
 }
 
@@ -125,7 +127,7 @@ func TestWithoutMagpie(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.settingsOpen || !h.tester.HasText(magpie.AgentDir(h.app.dataDir)) {
+	if !h.app.settings.Open || !h.tester.HasText(magpie.AgentDir(h.app.dataDir)) {
 		t.Errorf("应打开设置的模型页并写出 Agent 插件文件夹，画面上是 %q", h.tester.Texts())
 	}
 }
@@ -146,16 +148,16 @@ func TestSendFromWelcome(t *testing.T) {
 	h.model.next <- "**流式**"
 	h.model.next <- "回复"
 	close(h.model.next)
-	h.applyUntil("回复答完", func() bool { return h.app.currentView().cancel == nil })
+	h.applyUntil("回复答完", func() bool { return !h.app.isViewRunning(h.app.currentView()) })
 	h.applyUntil("侧栏拿到标题", func() bool { return len(h.app.sessions) == 1 && h.app.sessions[0].Title == "第一句话" })
 	h.settle()
 
 	if len(h.usedIDs) != 1 || h.usedIDs[0] != "company/b" {
 		t.Errorf("用的模型 %q", h.usedIDs)
 	}
-	reply := h.app.currentView().messages[1]
-	if reply.text != "**流式**回复" || h.tester.HasText("Thinking…") || h.tester.HasText("Writing…") || h.tester.HasText("tokens") {
-		t.Errorf("回复 %q，画面上是 %q", reply.text, h.tester.Texts())
+	reply := h.app.currentView().Messages[1]
+	if reply.Text != "**流式**回复" || h.tester.HasText("Thinking…") || h.tester.HasText("Writing…") || h.tester.HasText("tokens") {
+		t.Errorf("回复 %q，画面上是 %q", reply.Text, h.tester.Texts())
 	}
 	stored, err := h.store.Messages(context.Background(), h.app.currentID)
 	if err != nil || len(stored) != 2 || stored[1].Text() != "**流式**回复" {
@@ -166,14 +168,14 @@ func TestSendFromWelcome(t *testing.T) {
 	sessionID := h.app.currentID
 	h.app.openSession("")
 	h.tester.Frame()
-	if !h.tester.HasText(greeting(h.tester.Now())) {
+	if !h.tester.HasText(chat.Greeting(h.tester.Now())) {
 		t.Errorf("新对话应是欢迎页，画面上是 %q", h.tester.Texts())
 	}
 	delete(h.app.views, sessionID)
 	h.app.openSession(sessionID)
-	h.applyUntil("读出会话", func() bool { return !h.app.currentView().loading })
+	h.applyUntil("读出会话", func() bool { return !h.app.currentView().Loading })
 	h.settle()
-	if !h.tester.HasText("第一句话") || len(h.app.currentView().messages) != 2 {
+	if !h.tester.HasText("第一句话") || len(h.app.currentView().Messages) != 2 {
 		t.Errorf("重新打开的会话，画面上是 %q", h.tester.Texts())
 	}
 	h.app.stepHistory(-1)
@@ -189,11 +191,11 @@ func TestStop(t *testing.T) {
 	h.sendByEnter("写长一点")
 	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
 	h.model.next <- "开头"
-	h.applyUntil("第一段", func() bool { return h.app.currentView().messages[1].text == "开头" })
+	h.applyUntil("第一段", func() bool { return h.app.currentView().Messages[1].Text == "开头" })
 	if err := h.tester.Click("停止"); err != nil {
 		t.Fatal(err)
 	}
-	h.applyUntil("停下", func() bool { return h.app.currentView().cancel == nil })
+	h.applyUntil("停下", func() bool { return !h.app.isViewRunning(h.app.currentView()) })
 	h.settle()
 	if !h.tester.HasText("已停止") {
 		t.Errorf("画面上是 %q", h.tester.Texts())
@@ -217,7 +219,7 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 		t.Fatalf("等首字时应只显示思考短语与耗时，画面上是 %q", h.tester.Texts())
 	}
 	h.model.next <- "   \n"
-	h.applyUntil("收到空白", func() bool { return h.app.currentView().messages[1].text == "   \n" })
+	h.applyUntil("收到空白", func() bool { return h.app.currentView().Messages[1].Text == "   \n" })
 	if !h.tester.HasText("Thinking…") || h.tester.HasText("tokens") {
 		t.Fatalf("纯空白不应提前隐藏运行行，也不应报 token，画面上是 %q", h.tester.Texts())
 	}
@@ -229,9 +231,9 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 	// 正文开始流式输出：当帧隐藏运行行；持续出字超过 1.2s 攒稳速率期间仍保持隐藏。
 	sendChunk := func(part string) {
 		t.Helper()
-		want := h.app.currentView().messages[1].text + part
+		want := h.app.currentView().Messages[1].Text + part
 		h.model.next <- part
-		h.applyUntil("收到正文增量", func() bool { return h.app.currentView().messages[1].text == want })
+		h.applyUntil("收到正文增量", func() bool { return h.app.currentView().Messages[1].Text == want })
 	}
 	sendChunk("第一段正文内容")
 	if h.tester.HasText("Thinking…") || h.tester.HasText("Writing…") || h.tester.HasText("tokens") || h.tester.HasText("tok/s") || h.tester.HasText("静候回音") {
@@ -267,7 +269,7 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 		t.Fatalf("恢复出字后应立即隐藏运行行，画面上是 %q", h.tester.Texts())
 	}
 	close(h.model.next)
-	h.applyUntil("回复答完", func() bool { return h.app.currentView().cancel == nil })
+	h.applyUntil("回复答完", func() bool { return !h.app.isViewRunning(h.app.currentView()) })
 	if h.tester.HasText("tokens") || h.tester.HasText("tok/s") || h.tester.HasText("静候下文") {
 		t.Fatalf("答完淡入收尾期间不应闪回运行行，画面上是 %q", h.tester.Texts())
 	}
@@ -484,7 +486,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	h.app.setGateway(testGateway)
 
 	// 准备一段足够长、可滚多屏的对话，使列表初始停在底部。
-	view := &sessionView{id: "long-chat"}
+	view := &chat.SessionState{ID: "long-chat"}
 	base := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	for i := range 24 {
 		mine := i%2 == 0
@@ -495,19 +497,19 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		if i == 23 {
 			text = "最新一条消息"
 		}
-		view.messages = append(view.messages, &chatMessage{
-			id:        i + 1,
-			mine:      mine,
-			text:      text,
-			done:      true,
-			createdAt: base.Add(time.Duration(i) * time.Minute),
+		view.Messages = append(view.Messages, &chat.Message{
+			ID:        i + 1,
+			Mine:      mine,
+			Text:      text,
+			Done:      true,
+			CreatedAt: base.Add(time.Duration(i) * time.Minute),
 		})
 	}
-	h.app.views[view.id] = view
-	h.app.currentID = view.id
+	h.app.views[view.ID] = view
+	h.app.currentID = view.ID
 	h.settle()
 
-	if !view.listState.AtEnd() {
+	if !view.ListState.AtEnd() {
 		t.Fatal("初始应停在消息流底部")
 	}
 	if _, ok := h.tester.Find("回到底部"); ok {
@@ -521,7 +523,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	h.tester.Move(paneCenterX, 320)
 	h.tester.Scroll(paneCenterX, 320, 0, -80)
 	h.tester.Frame()
-	if view.listState.AtEnd() {
+	if view.ListState.AtEnd() {
 		t.Fatal("向上滚动 80px 后应离开底部")
 	}
 	if _, ok := h.tester.Find("回到底部"); ok {
@@ -543,22 +545,22 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatalf("回到底部按钮应水平居中在对话区（期望中心 %.1f，实际 %.1f，rect=%v）", paneCenterX, btnCenterX, back)
 	}
 	// 居中容器设了 PassThrough，按钮左右空白处滚轮仍能正常滚到消息流。
-	beforePassY := view.scrollState.Y
+	beforePassY := view.ScrollState.Y
 	h.tester.Scroll(back.X-60, back.Y+back.H/2, 0, -40)
 	h.tester.Frame()
-	if view.scrollState.Y >= beforePassY {
-		t.Fatalf("按钮旁空白区域应穿透滚轮事件：before=%.1f after=%.1f", beforePassY, view.scrollState.Y)
+	if view.ScrollState.Y >= beforePassY {
+		t.Fatalf("按钮旁空白区域应穿透滚轮事件：before=%.1f after=%.1f", beforePassY, view.ScrollState.Y)
 	}
 
 	// 点击回到底部：按钮立即开始原地退场，列表在 420ms 内按三次缓出单调平滑滑行而不是单帧瞬跳。
 	btnSampleX, btnSampleY := int(back.X+back.W/2), int(back.Y)+2
 	beforeExitR := h.tester.Image().RGBAAt(btnSampleX, btnSampleY).R
-	startY := view.scrollState.Y
-	targetY := view.scrollState.MaxY
+	startY := view.ScrollState.Y
+	targetY := view.ScrollState.MaxY
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
 	}
-	if view.listState.AtEnd() {
+	if view.ListState.AtEnd() {
 		t.Fatal("点击回到底部后应平滑滑行，不应在点击当帧瞬跳到底部")
 	}
 	if _, ok := h.tester.Find("回到底部"); ok {
@@ -576,15 +578,15 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 				t.Fatalf("点击后 30ms 按钮应在原像素位置淡出（期望亮度介于底色 25 与原值 %d 之间，实际 %d）", beforeExitR, midExitR)
 			}
 		}
-		curY := view.scrollState.Y
+		curY := view.ScrollState.Y
 		if curY < prevY-0.5 {
 			t.Fatalf("第 %d 步（%dms）滑行出现回跳：prev=%.1f cur=%.1f", step, step*30, prevY, curY)
 		}
 		prevY = curY
 		if step == 7 { // 210ms = 420ms 一半
 			halfY = curY
-			if view.listState.AtEnd() {
-				t.Fatalf("滑行到一半（210ms）不应已经落底：y=%.1f max=%.1f", curY, view.scrollState.MaxY)
+			if view.ListState.AtEnd() {
+				t.Fatalf("滑行到一半（210ms）不应已经落底：y=%.1f max=%.1f", curY, view.ScrollState.MaxY)
 			}
 		}
 	}
@@ -594,9 +596,9 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatalf("210ms 处应符合三次缓出节奏（约 0.875），实际进度 %.3f（start=%.1f half=%.1f target=%.1f）", progressAtHalf, startY, halfY, targetY)
 	}
 	h.tester.Advance(80 * time.Millisecond)
-	if !view.listState.AtEnd() || view.returning || view.scrollState.Scrolling() {
-		t.Fatalf("滑行结束后应准确落底并恢复跟随：atEnd=%v returning=%v scrolling=%v y=%.1f max=%.1f",
-			view.listState.AtEnd(), view.returning, view.scrollState.Scrolling(), view.scrollState.Y, view.scrollState.MaxY)
+	if !view.ListState.AtEnd() || view.ScrollState.Scrolling() {
+		t.Fatalf("滑行结束后应准确落底并恢复跟随：atEnd=%v scrolling=%v y=%.1f max=%.1f",
+			view.ListState.AtEnd(), view.ScrollState.Scrolling(), view.ScrollState.Y, view.ScrollState.MaxY)
 	}
 
 	// 滑行途中流式输出拉长最后一条回复，仍应平滑追到新的真实底部。
@@ -606,18 +608,18 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tester.Advance(150 * time.Millisecond)
-	lastMsg := view.messages[len(view.messages)-1]
-	lastMsg.done = false
+	lastMsg := view.Messages[len(view.Messages)-1]
+	lastMsg.Done = false
 	for range 12 {
-		lastMsg.text += "\n流式新增的一行回复内容，用来在回底滑行途中撑高消息流底部。"
+		lastMsg.Text += "\n流式新增的一行回复内容，用来在回底滑行途中撑高消息流底部。"
 	}
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
-	if !view.listState.AtEnd() || view.returning {
-		t.Fatalf("滑行途中内容继续长高，结束后仍应落到新的真实底部：atEnd=%v returning=%v y=%.1f max=%.1f",
-			view.listState.AtEnd(), view.returning, view.scrollState.Y, view.scrollState.MaxY)
+	if !view.ListState.AtEnd() || view.ScrollState.Scrolling() {
+		t.Fatalf("滑行途中内容继续长高，结束后仍应落到新的真实底部：atEnd=%v scrolling=%v y=%.1f max=%.1f",
+			view.ListState.AtEnd(), view.ScrollState.Scrolling(), view.ScrollState.Y, view.ScrollState.MaxY)
 	}
-	lastMsg.done = true
+	lastMsg.Done = true
 	h.tester.Frame()
 
 	// 窗口调宽重排（清除旧行高缓存）后再从高处点击回到底部，滑行途中测量变高行也不应卡在半路。
@@ -629,9 +631,9 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tester.Advance(500 * time.Millisecond)
-	if !view.listState.AtEnd() || view.returning {
-		t.Fatalf("重排清缓存后点击回到底部仍应准确落底：atEnd=%v returning=%v y=%.1f max=%.1f",
-			view.listState.AtEnd(), view.returning, view.scrollState.Y, view.scrollState.MaxY)
+	if !view.ListState.AtEnd() || view.ScrollState.Scrolling() {
+		t.Fatalf("重排清缓存后点击回到底部仍应准确落底：atEnd=%v scrolling=%v y=%.1f max=%.1f",
+			view.ListState.AtEnd(), view.ScrollState.Scrolling(), view.ScrollState.Y, view.ScrollState.MaxY)
 	}
 	h.tester.SetSize(1240, 760)
 	h.tester.Frame()
@@ -645,7 +647,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	h.tester.Advance(120 * time.Millisecond)
 	h.tester.Scroll(paneCenterX, 320, 0, -60)
 	h.tester.Advance(600 * time.Millisecond)
-	if view.listState.AtEnd() {
+	if view.ListState.AtEnd() {
 		t.Fatal("滑行途中用户向上滚动应打断回底，不应再被拉到底部")
 	}
 
@@ -655,7 +657,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
 	}
-	if !view.listState.AtEnd() {
+	if !view.ListState.AtEnd() {
 		t.Fatal("减少动态效果下点击回到底部应一步到位")
 	}
 
@@ -739,7 +741,7 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		h.settle()
 
 		// 1. 欢迎页：Plume 品牌名、问候语、56×56 透明羽灵标志水平居中。
-		if !h.tester.HasText("Plume") || !h.tester.HasText(greeting(h.tester.Now())) {
+		if !h.tester.HasText("Plume") || !h.tester.HasText(chat.Greeting(h.tester.Now())) {
 			t.Fatalf("欢迎页（dark=%v）应显示 Plume 与问候语，画面上是 %q", dark, h.tester.Texts())
 		}
 		welcomeLogo, ok := h.tester.Find("Plume 标志")
@@ -764,9 +766,9 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		h.settle()
 
 		// 2. 设置 › 关于页：切到非空会话以卸下欢迎页，确保 Find 唯一命中关于页的 Plume 标志。
-		h.app.views["about-check"] = &sessionView{
-			id:       "about-check",
-			messages: []*chatMessage{{id: 1, mine: true, text: "hello", done: true, createdAt: h.tester.Now()}},
+		h.app.views["about-check"] = &chat.SessionState{
+			ID:       "about-check",
+			Messages: []*chat.Message{{ID: 1, Mine: true, Text: "hello", Done: true, CreatedAt: h.tester.Now()}},
 		}
 		h.app.currentID = "about-check"
 		h.settle()
@@ -776,7 +778,7 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 
 		h.tester.Key(ui.Cmd, ui.KeyComma)
 		h.settle()
-		if !h.app.settingsOpen {
+		if !h.app.settings.Open {
 			t.Fatalf("按 ⌘, 应打开设置弹窗（dark=%v）", dark)
 		}
 		// 左侧设置导航中「关于」分组标题紧邻「关于」导航项，点击其下方一行命中导航按钮。
@@ -786,8 +788,8 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		}
 		h.tester.ClickAt(aboutHeader.X+aboutHeader.W/2, aboutHeader.Y+aboutHeader.H+16)
 		h.settle()
-		if h.app.settingsSection != secAbout {
-			t.Fatalf("点击关于导航项后应切到关于页，实际 %q（dark=%v）", h.app.settingsSection, dark)
+		if h.app.settings.Section != settings.SecAbout {
+			t.Fatalf("点击关于导航项后应切到关于页，实际 %q（dark=%v）", h.app.settings.Section, dark)
 		}
 		if !h.tester.HasText("Plume") || !h.tester.HasText("v"+design.AppVersion) || !h.tester.HasText(h.app.dataDir) {
 			t.Fatalf("关于页（dark=%v）应显示 Plume、版本号与数据目录，画面上是 %q", dark, h.tester.Texts())

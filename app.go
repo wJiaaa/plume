@@ -5,65 +5,31 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
+	"plume/internal/assets"
 	"plume/internal/llm"
 	"plume/internal/magpie"
 	"plume/internal/prefs"
 	"plume/internal/session"
+	"plume/internal/ui/chat"
 	"plume/internal/ui/design"
 	"plume/internal/ui/modelpicker"
+	"plume/internal/ui/settings"
 	"plume/internal/ui/sidebar"
 )
 
-// chatMessage 是对话里画出来的一条消息。
-type chatMessage struct {
-	id   int
-	mine bool
-	text string
-	// done 为假时回复还在流，用 markdown.Stream 画。
-	done bool
-	// stopped、failed 说明回复怎么结束的，画在回复下面。
-	stopped bool
-	failed  string
+var brandLogoBitmap = mustDecodeBrandLogo()
 
-	createdAt time.Time
-	// sentAt 非零时是刚发出的气泡，播一次入场动效；从会话库读出来的没有。
-	sentAt time.Time
-	// 这一轮的计时，驱动运行行和回复下面的耗时；从会话库读出来的回复没有。
-	startedAt    time.Time
-	firstWordAt  time.Time
-	finishedAt   time.Time
-	outputTokens int
-	copiedUntil  time.Time
-
-	// 运行行在流式期间的进展、滑动窗口采样和到达记录（按视图时钟 c.Now 记）。
-	runStartedAt time.Time
-	progressLen  int
-	progressAt   time.Time
-	rateSamples  []rateSample
-	liveRate     float64
-	arrivals     []textArrival
-	traceChars   int
-}
-
-// sessionView 是一个打开过的会话：消息、在不在跑、滚到哪里。
-type sessionView struct {
-	// id 为空时是还没存进会话库的新对话。
-	id       string
-	messages []*chatMessage
-	loading  bool
-	// cancel 不为 nil 时有一轮在跑，调用它停下这一轮。
-	cancel      context.CancelFunc
-	listState   ui.ListState
-	scrollState ui.ScrollState
-	// returning 为真时正在执行点「回到底部」后的 420ms 平滑滑行。
-	returning   bool
-	returnEndAt time.Time
-	returnGoal  float32
+func mustDecodeBrandLogo() *ui.Bitmap {
+	bmp, err := ui.DecodeBitmap(assets.BrandLogoPNG())
+	if err != nil {
+		panic(err)
+	}
+	return bmp
 }
 
 // modelFactory 按网关和模型 id 给出一轮用的模型，测试里换成假的。
@@ -94,46 +60,35 @@ type app struct {
 	modelIdx     int
 
 	sessions   []session.Summary
-	views      map[string]*sessionView
-	draft      *sessionView
+	views      map[string]*chat.SessionState
+	cancels    map[*chat.SessionState]context.CancelFunc
+	draft      *chat.SessionState
 	currentID  string
 	history    []string
 	historyIdx int
 	nextMsgID  int
 
-	sidebar sidebar.State
-
-	settingsOpen    bool
-	settingsSection settingsSectionID
-	settingsScroll  ui.ScrollState
-
-	input       string
-	inputHandle ui.Handle
-	// welcomeShown 每回到一次新对话加一，欢迎页按它换 key，好重播入场。
-	welcomeShown     int
-	composerArriveAt time.Time
-	md               markdown.Options
-	mdTheme          *markdown.Theme
-	mdThemePalette   design.Palette
-	codeCopiedAt     map[string]time.Time
-
-	picker modelpicker.State
+	sidebar  sidebar.State
+	settings settings.State
+	chat     chat.State
+	picker   modelpicker.State
 }
 
 // newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
 func newApp(dataDir string, store *session.Store, initialPrefs prefs.Value, update func(fn func())) *app {
 	initialPrefs = normalizePreferences(initialPrefs)
 	a := &app{
-		dataDir:         dataDir,
-		store:           store,
-		newModel:        anthropicModel,
-		update:          update,
-		prefs:           initialPrefs,
-		views:           map[string]*sessionView{},
-		history:         []string{""},
-		sidebar:         sidebar.NewState(),
-		settingsSection: secAppearance,
-		picker:          modelpicker.NewState(),
+		dataDir:  dataDir,
+		store:    store,
+		newModel: anthropicModel,
+		update:   update,
+		prefs:    initialPrefs,
+		views:    map[string]*chat.SessionState{},
+		cancels:  map[*chat.SessionState]context.CancelFunc{},
+		history:  []string{""},
+		sidebar:  sidebar.NewState(),
+		settings: settings.NewState(),
+		picker:   modelpicker.NewState(),
 	}
 	a.prefStore = prefs.NewStore(dataDir, func(err error) {
 		message := "保存偏好设置失败：" + err.Error()
@@ -199,10 +154,10 @@ func (a *app) pickerProps() modelpicker.Props {
 		Models:        a.models,
 		Selected:      a.modelIdx,
 		Starred:       a.prefs.StarredModels,
-		SettingsOpen:  a.settingsOpen,
+		SettingsOpen:  a.settings.Open,
 		OnSelect:      a.chooseModel,
 		OnToggleStar:  a.toggleModelStar,
-		OnReturnFocus: a.inputHandle.Focus,
+		OnReturnFocus: a.chat.FocusInput,
 	}
 }
 
@@ -214,7 +169,7 @@ func (a *app) activeModel() (model modelpicker.Model, ok bool) {
 	return modelpicker.Current(a.models, a.modelIdx), true
 }
 
-func (a *app) currentView() *sessionView {
+func (a *app) currentView() *chat.SessionState {
 	if a.currentID == "" {
 		return a.draft
 	}
@@ -230,9 +185,12 @@ func (a *app) currentTitle() string {
 	return "新对话"
 }
 
+func (a *app) isViewRunning(view *chat.SessionState) bool {
+	return view != nil && a.cancels[view] != nil
+}
+
 func (a *app) isRunning(sessionID string) bool {
-	view := a.views[sessionID]
-	return view != nil && view.cancel != nil
+	return a.isViewRunning(a.views[sessionID])
 }
 
 // openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进的记录跟着走。
@@ -262,19 +220,19 @@ func (a *app) stepHistory(delta int) {
 // showSession 准备好要显示的会话：新对话重播欢迎页，没打开过的会话去会话库里读。
 func (a *app) showSession(sessionID string) {
 	if sessionID == "" {
-		a.welcomeShown++
+		a.chat.WelcomeShown++
 		return
 	}
 	if a.views[sessionID] != nil {
 		return
 	}
-	view := &sessionView{id: sessionID, loading: true}
+	view := &chat.SessionState{ID: sessionID, Loading: true}
 	a.views[sessionID] = view
 	store, update := a.store, a.update
 	go func() {
 		messages, err := store.Messages(context.Background(), sessionID)
 		update(func() {
-			view.loading = false
+			view.Loading = false
 			if err != nil {
 				// 下次点开时再读一次。
 				delete(a.views, sessionID)
@@ -282,22 +240,22 @@ func (a *app) showSession(sessionID string) {
 				return
 			}
 			for _, message := range messages {
-				view.messages = append(view.messages, a.storedMessage(message))
+				view.Messages = append(view.Messages, a.storedMessage(message))
 			}
 		})
 	}()
 }
 
-func (a *app) newMessage(mine bool, text string, at time.Time) *chatMessage {
+func (a *app) newMessage(mine bool, text string, at time.Time) *chat.Message {
 	a.nextMsgID++
-	return &chatMessage{id: a.nextMsgID, mine: mine, text: text, createdAt: at}
+	return &chat.Message{ID: a.nextMsgID, Mine: mine, Text: text, CreatedAt: at}
 }
 
-func (a *app) storedMessage(message llm.Message) *chatMessage {
+func (a *app) storedMessage(message llm.Message) *chat.Message {
 	m := a.newMessage(message.Role == llm.RoleUser, message.Text(), time.UnixMilli(message.Timestamp))
-	m.done = true
-	m.stopped = message.StopReason == llm.StopAborted
-	m.failed = message.ErrorMessage
+	m.Done = true
+	m.Stopped = message.StopReason == llm.StopAborted
+	m.Failed = message.ErrorMessage
 	return m
 }
 
@@ -324,24 +282,24 @@ func (a *app) send(text string) {
 	}
 	view := a.currentView()
 	if view == nil {
-		view = &sessionView{}
+		view = &chat.SessionState{}
 		a.draft = view
-		a.composerArriveAt = time.Now()
+		a.chat.ComposerArriveAt = time.Now()
 	}
-	if view.cancel != nil || view.loading {
+	if a.isViewRunning(view) || view.Loading {
 		return
 	}
 	now := time.Now()
 	user := a.newMessage(true, text, now)
-	user.done = true
-	user.sentAt = now
+	user.Done = true
+	user.SentAt = now
 	reply := a.newMessage(false, "", now)
-	reply.startedAt = now
-	view.messages = append(view.messages, user, reply)
+	reply.StartedAt = now
+	view.Messages = append(view.Messages, user, reply)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	view.cancel = cancel
-	sessionID := view.id
+	a.cancels[view] = cancel
+	sessionID := view.ID
 	store, turnAgent, update := a.store, a.agent, a.update
 	turnModel := a.newModel(a.gateway, model.ModelID)
 	go func() {
@@ -356,10 +314,10 @@ func (a *app) send(text string) {
 		}
 		stored, err := turnAgent.Send(ctx, turnModel, sessionID, text, func(delta string) {
 			update(func() {
-				if reply.firstWordAt.IsZero() {
-					reply.firstWordAt = time.Now()
+				if reply.FirstWordAt.IsZero() {
+					reply.FirstWordAt = time.Now()
 				}
-				reply.text += delta
+				reply.Text += delta
 			})
 		})
 		update(func() {
@@ -370,8 +328,8 @@ func (a *app) send(text string) {
 }
 
 // adoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它。
-func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
-	view.id = summary.ID
+func (a *app) adoptDraft(view *chat.SessionState, summary session.Summary) {
+	view.ID = summary.ID
 	a.views[summary.ID] = view
 	a.sessions = append([]session.Summary{summary}, a.sessions...)
 	if a.draft != view {
@@ -385,23 +343,27 @@ func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
 	}
 }
 
-func (a *app) finishReply(view *sessionView, reply *chatMessage, stored llm.Message, err error) {
-	reply.done = true
-	reply.finishedAt = time.Now()
-	reply.stopped = stored.StopReason == llm.StopAborted
+func (a *app) finishReply(view *chat.SessionState, reply *chat.Message, stored llm.Message, err error) {
+	reply.Done = true
+	reply.FinishedAt = time.Now()
+	reply.Stopped = stored.StopReason == llm.StopAborted
 	if err != nil {
-		reply.failed = err.Error()
+		reply.Failed = err.Error()
 	}
 	if stored.Usage != nil {
-		reply.outputTokens = stored.Usage.Output
+		reply.OutputTokens = stored.Usage.Output
 	}
-	view.cancel()
-	view.cancel = nil
+	if cancel := a.cancels[view]; cancel != nil {
+		cancel()
+		delete(a.cancels, view)
+	}
 }
 
 func (a *app) stopCurrent() {
-	if view := a.currentView(); view != nil && view.cancel != nil {
-		view.cancel()
+	if view := a.currentView(); view != nil {
+		if cancel := a.cancels[view]; cancel != nil {
+			cancel()
+		}
 	}
 }
 
@@ -410,9 +372,9 @@ func (a *app) view(c *ui.Context) {
 	p := design.PlumePalette(c.Theme().Dark, accent, 0.6)
 
 	// ⌘, 设置，⌘B 侧栏，⌘N 新对话，Esc 停下这一轮。
-	if !a.settingsOpen {
+	if !a.settings.Open {
 		if c.Shortcut(ui.Cmd, ui.KeyComma) {
-			a.settingsOpen = true
+			a.settings.Open = true
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyB) {
 			a.sidebar.Open = !a.sidebar.Open
@@ -454,6 +416,8 @@ func (a *app) view(c *ui.Context) {
 	openProgress := root.AnimateTo("sidebar-open", target, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}})
 	winW, _ := c.Size()
 	sidebarW, maxSidebarW := sidebar.WidthFor(a.prefs.SidebarWidth, winW)
+	pickerProps := a.pickerProps()
+	_, hasModel := a.activeModel()
 
 	root.Children(func() {
 		var resizeEdgeActive bool
@@ -476,11 +440,11 @@ func (a *app) view(c *ui.Context) {
 			Width:            sidebarW,
 			OpenProgress:     openProgress,
 			CurrentID:        a.currentID,
-			SettingsOpen:     a.settingsOpen,
+			SettingsOpen:     a.settings.Open,
 			Items:            items,
 			OnNewChat:        func() { a.openSession("") },
 			OnSelectSession:  a.openSession,
-			OnToggleSettings: func() { a.settingsOpen = !a.settingsOpen },
+			OnToggleSettings: func() { a.settings.Open = !a.settings.Open },
 		})
 
 		// 右边一整块圆角卡片，顶行是标题；侧栏收起时卡片左边留出外圈，标题右移让开浮着的导航按钮和侧栏开关。
@@ -518,7 +482,25 @@ func (a *app) view(c *ui.Context) {
 					Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
 					ui.Text(c, a.currentTitle()).FontSize(14).FontWeight(600).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				})
-				a.buildChatPane(c, p)
+				current := a.currentView()
+				a.chat.BuildPane(c, p, chat.PaneProps{
+					Session:   current,
+					Running:   a.isViewRunning(current),
+					HasModel:  hasModel,
+					CanSend:   hasModel && a.agent != nil,
+					ErrorText: a.errorText,
+					BrandLogo: brandLogoBitmap,
+					ModelTrigger: func(c *ui.Context, p design.Palette) {
+						a.picker.BuildTrigger(c, p, pickerProps)
+					},
+					OnDismissError: func() { a.errorText = "" },
+					OnSend:         a.send,
+					OnStop:         a.stopCurrent,
+					OnConnectMagpie: func() {
+						a.settings.Section = settings.SecModels
+						a.settings.Open = true
+					},
+				})
 			})
 		})
 
@@ -534,8 +516,44 @@ func (a *app) view(c *ui.Context) {
 	// mygo 只在这一帧调过 ui.Overlay 时才建浮层的根节点。关掉最后一个弹层的那一帧要是没有它，
 	// 弹层连父元素一起没了，退场就不播；所以每帧都要一次，让关掉的弹层在里面播完 Exit。
 	ui.Overlay(c, func() {})
-	pickerProps := a.pickerProps()
 	a.picker.BuildMenu(c, p, false, pickerProps)
-	a.buildSettingsOverlay(c, p)
+
+	modelSummaries := make([]settings.ModelSummary, len(a.models))
+	defaultID := "magpie/" + a.gateway.DefaultModel
+	for i, m := range a.models {
+		modelSummaries[i] = settings.ModelSummary{
+			ID:        m.ID,
+			ModelID:   m.ModelID,
+			Name:      m.Name,
+			Window:    m.Window,
+			IsDefault: m.ID == defaultID,
+		}
+	}
+	a.settings.BuildOverlay(c, p, settings.Props{
+		Theme:             a.prefs.Theme,
+		Accent:            a.prefs.Accent,
+		ModelMenuOpen:     a.picker.Open(),
+		Connected:         a.gateway.Connected,
+		GatewayModelCount: len(a.gateway.Models),
+		GatewayError:      a.gatewayError,
+		AgentDir:          magpie.AgentDir(a.dataDir),
+		DataDir:           a.dataDir,
+		HasActiveModel:    hasModel,
+		Models:            modelSummaries,
+		BrandLogo:         brandLogoBitmap,
+		ModelSelect: func(c *ui.Context, p design.Palette) {
+			a.picker.BuildSettingsSelect(c, p, pickerProps)
+		},
+		OnClose: a.picker.Close,
+		OnChangeTheme: func(theme string) {
+			a.prefs.Theme = theme
+			mygo.Theme.SetSource(mygo.ThemeSource(theme))
+			a.savePreferences()
+		},
+		OnChangeAccent: func(index int) {
+			a.prefs.Accent = index
+			a.savePreferences()
+		},
+	})
 	a.picker.BuildMenu(c, p, true, pickerProps)
 }
