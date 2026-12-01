@@ -168,12 +168,14 @@ type externalPlugin struct {
 	tools       map[string]pluginapi.ToolDef
 	hooks       map[pluginapi.Hook]struct{}
 
-	activeInst  *runningInstance
-	retired     []*runningInstance
-	startCancel context.CancelFunc
-	slotBusy    bool
-	breaker     circuitBreaker
-	restarts    uint64
+	activeInst       *runningInstance
+	retired          []*runningInstance
+	startCancel      context.CancelFunc
+	startingKeyID    string
+	startingUnsigned bool
+	slotBusy         bool
+	breaker          circuitBreaker
+	restarts         uint64
 }
 
 // Host 是 Plume 插件统一调度与生命周期宿主，内置与外部插件共用同一注册表与校验链路。
@@ -193,6 +195,10 @@ type Host struct {
 	externals     map[string]*externalPlugin
 	catalog       Catalog
 	reservedProcs int // 原子追踪从 Starting 入口直至 child.Wait() 结束的全局进程名额
+	allInsts      map[*runningInstance]struct{}
+	zeroProcsCh   chan struct{}
+	closeStarted  bool
+	closeDone     chan struct{}
 	nextStartID   uint64
 	pendingStarts map[uint64]*pendingStart
 	startWG       sync.WaitGroup
@@ -267,6 +273,7 @@ func New(cfg Config) *Host {
 		uiBatch:       cfg.UIBatch,
 		builtins:      make(map[string]*builtinEntry),
 		externals:     make(map[string]*externalPlugin),
+		allInsts:      make(map[*runningInstance]struct{}),
 		pendingStarts: make(map[uint64]*pendingStart),
 	}
 	h.rebuildCatalogLocked()
@@ -371,7 +378,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		if ep.stagedImage != nil {
 			oldStagedToVerify[cand.id] = *ep.stagedImage
 		}
-		if hasLiveOrStaged && oldCand != nil && !oldCand.disabled() && !cand.disabled() && cand.generation != oldCand.generation {
+		if hasLiveOrStaged && oldCand != nil && !oldCand.disabled() && !cand.disabled() &&
+			(cand.generation != oldCand.generation || cand.keyID != oldCand.keyID || cand.unsigned != oldCand.unsigned) {
 			var oi *VerifiedImage
 			if ep.stagedImage != nil {
 				cp := *ep.stagedImage
@@ -433,18 +441,50 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}
 
 		existing.mu.Lock()
+
+		// 1. 按各代自身签名身份独立重核：无论磁盘新候选如何，已撤销/不再受信的退役实例、活跃实例与在途启动必须立即摘除停止。
+		if len(existing.retired) > 0 {
+			keptRetired := existing.retired[:0]
+			for _, ri := range existing.retired {
+				if !isPolicyTrustingManifest(h.cfg.TrustPolicy, ri.signerKeyID, existing.id, ri.devUnsigned) {
+					toStop = append(toStop, ri)
+				} else {
+					keptRetired = append(keptRetired, ri)
+				}
+			}
+			existing.retired = keptRetired
+		}
+		if existing.startCancel != nil && !isPolicyTrustingManifest(h.cfg.TrustPolicy, existing.startingKeyID, existing.id, existing.startingUnsigned) {
+			toCancels = append(toCancels, existing.startCancel)
+			existing.startCancel = nil
+			existing.startingKeyID = ""
+			existing.startingUnsigned = false
+		}
+		if existing.activeInst != nil && !isPolicyTrustingManifest(h.cfg.TrustPolicy, existing.activeInst.signerKeyID, existing.id, existing.activeInst.devUnsigned) {
+			toStop = append(toStop, existing.activeInst)
+			existing.activeInst = nil
+			if existing.state == StateReady {
+				existing.state = StateDiscovered
+			}
+		}
+
 		oldCand := existing.current
 		oldTrustOK := oldCand != nil && !oldCand.disabled() && isPolicyTrustingManifest(h.cfg.TrustPolicy, oldCand.keyID, oldCand.id, oldCand.unsigned)
+		if !oldTrustOK {
+			existing.stagedImage = nil
+		}
 		oldUsable := oldTrustOK && (existing.activeInst != nil || oldStagedValid[cand.id])
 
+		// 2. 独立评估磁盘新候选 cand（绝不用 cand.disabledReason 文本反推在用旧代的信任状态）。
 		if cand.disabled() {
-			// 若原签名 key 已撤销或不再受信，或新候选明确因 revoked 失败，或旧已验证映像已不可用，则立即撤旧禁用；
-			// 若旧映像仍受信且可用（例如磁盘上的升级候选未写完或签坏），保留旧映像继续服务。
-			revokedReason := strings.Contains(strings.ToLower(cand.disabledReason), "revoked")
-			if !oldUsable || revokedReason {
+			// 仅当在用旧代自身已不再受信或无可用已验证映像时，才切换为禁用并撤旧；
+			// 若在用旧代仍受信且可用（例如新候选签坏、未写完，或使用了另一把已撤销密钥），则仅拒绝新候选并保留旧代继续服务。
+			if !oldUsable {
 				if existing.startCancel != nil {
 					toCancels = append(toCancels, existing.startCancel)
 					existing.startCancel = nil
+					existing.startingKeyID = ""
+					existing.startingUnsigned = false
 				}
 				existing.current = cand
 				existing.stagedImage = nil
@@ -461,7 +501,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}
 
 		// 新候选清单与签名均合法。
-		if oldCand == nil || oldCand.disabled() || oldCand.generation != cand.generation {
+		if oldCand == nil || oldCand.disabled() || !oldTrustOK || oldCand.generation != cand.generation || oldCand.keyID != cand.keyID || oldCand.unsigned != cand.unsigned {
 			// 若正在替换已有激活实例或已暂存映像的旧代，必须验证预暂存结果成功后再原子交接。
 			if ps, checked := preStaged[cand.id]; checked && ps.gen == cand.generation {
 				if ps.err != nil {
@@ -474,6 +514,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 					if existing.startCancel != nil {
 						toCancels = append(toCancels, existing.startCancel)
 						existing.startCancel = nil
+						existing.startingKeyID = ""
+						existing.startingUnsigned = false
 					}
 					bad := *cand
 					bad.disabledCode = codeFromErr(ps.err, pluginapi.CodeUntrusted)
@@ -509,6 +551,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			if existing.startCancel != nil {
 				toCancels = append(toCancels, existing.startCancel)
 				existing.startCancel = nil
+				existing.startingKeyID = ""
+				existing.startingUnsigned = false
 			}
 			if existing.activeInst != nil {
 				oldInst := existing.activeInst
@@ -534,6 +578,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			if existing.startCancel != nil {
 				toCancels = append(toCancels, existing.startCancel)
 				existing.startCancel = nil
+				existing.startingKeyID = ""
+				existing.startingUnsigned = false
 			}
 			bad := *cand
 			bad.disabledCode = pluginapi.CodeUntrusted
@@ -560,6 +606,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		if ep.startCancel != nil {
 			toCancels = append(toCancels, ep.startCancel)
 			ep.startCancel = nil
+			ep.startingKeyID = ""
+			ep.startingUnsigned = false
 		}
 		if ep.activeInst != nil {
 			toStop = append(toStop, ep.activeInst)
@@ -580,8 +628,18 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	for _, cancel := range toCancels {
 		cancel()
 	}
-	for _, inst := range toStop {
-		_ = inst.terminate(true, h.cfg.ShutdownGrace)
+	if len(toStop) == 1 {
+		_ = toStop[0].terminate(true, h.cfg.ShutdownGrace)
+	} else if len(toStop) > 1 {
+		var stopWG sync.WaitGroup
+		for _, inst := range toStop {
+			stopWG.Add(1)
+			go func(ri *runningInstance) {
+				defer stopWG.Done()
+				_ = ri.terminate(true, h.cfg.ShutdownGrace)
+			}(inst)
+		}
+		stopWG.Wait()
 	}
 	return cat, nil
 }
@@ -1057,39 +1115,81 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 	return nil
 }
 
-// Close 拒绝所有新请求，取消全部在途启动，关闭 UI 合批器，有界（默认 <=2s）等待全部在途启动与已启动子进程回收完才返回成功。
+// Close 拒绝所有新请求，取消全部在途启动，关闭 UI 合批器；
+// 所有首次、并发或重复调用均共享等待同一后台全量清理（涵盖活跃实例、在途启动、退役实例及 Refresh 摘表收尾中的实例），
+// 仅当全部进程名额归零且清理完成后才返回 nil；调用方 ctx 或 CloseBudget 先耗尽时必须返回错误，绝不提前返回 nil。
 func (h *Host) Close(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	closeCtx, cancel := context.WithTimeout(ctx, h.cfg.CloseBudget)
+	waitCtx, cancel := context.WithTimeout(ctx, h.cfg.CloseBudget)
 	defer cancel()
 
-	h.mu.Lock()
-	if h.closed.Swap(true) {
-		h.mu.Unlock()
-		return nil
+	doneCh := h.startCloseOnce()
+
+	// 若清理此前已彻底完成，直接确定性核对归零并返回 nil。
+	select {
+	case <-doneCh:
+		return h.verifyCloseSettled()
+	default:
 	}
 
+	select {
+	case <-doneCh:
+		return h.verifyCloseSettled()
+	case <-waitCtx.Done():
+		return fmt.Errorf("plugin host close exceeded budget: %w", waitCtx.Err())
+	}
+}
+
+func (h *Host) verifyCloseSettled() error {
+	h.mu.RLock()
+	rem := h.reservedProcs
+	h.mu.RUnlock()
+	if rem != 0 {
+		return fmt.Errorf("plugin host close finished with %d outstanding process reservations", rem)
+	}
+	return nil
+}
+
+func (h *Host) startCloseOnce() <-chan struct{} {
+	h.mu.Lock()
+	if h.closeStarted {
+		doneCh := h.closeDone
+		h.mu.Unlock()
+		return doneCh
+	}
+	h.closed.Store(true)
+	h.closeStarted = true
+	doneCh := make(chan struct{})
+	h.closeDone = doneCh
+
+	instSet := make(map[*runningInstance]struct{}, len(h.allInsts))
 	var (
-		insts        []*runningInstance
 		startCancels []context.CancelFunc
 		builtins     []*builtinEntry
 	)
 	for _, ps := range h.pendingStarts {
 		startCancels = append(startCancels, ps.cancel)
 	}
+	for inst := range h.allInsts {
+		instSet[inst] = struct{}{}
+	}
 	for _, ep := range h.externals {
 		ep.mu.Lock()
 		if ep.startCancel != nil {
 			startCancels = append(startCancels, ep.startCancel)
 			ep.startCancel = nil
+			ep.startingKeyID = ""
+			ep.startingUnsigned = false
 		}
 		if ep.activeInst != nil {
-			insts = append(insts, ep.activeInst)
+			instSet[ep.activeInst] = struct{}{}
 			ep.activeInst = nil
 		}
-		insts = append(insts, ep.retired...)
+		for _, ri := range ep.retired {
+			instSet[ri] = struct{}{}
+		}
 		ep.retired = nil
 		ep.state = StateStopping
 		ep.mu.Unlock()
@@ -1097,7 +1197,23 @@ func (h *Host) Close(ctx context.Context) error {
 	for _, b := range h.builtins {
 		builtins = append(builtins, b)
 	}
+	insts := make([]*runningInstance, 0, len(instSet))
+	for inst := range instSet {
+		insts = append(insts, inst)
+	}
 	h.mu.Unlock()
+
+	go h.runCloseOnce(doneCh, insts, startCancels, builtins)
+	return doneCh
+}
+
+func (h *Host) runCloseOnce(
+	doneCh chan struct{},
+	insts []*runningInstance,
+	startCancels []context.CancelFunc,
+	builtins []*builtinEntry,
+) {
+	defer close(doneCh)
 
 	for _, cfn := range startCancels {
 		cfn()
@@ -1109,52 +1225,59 @@ func (h *Host) Close(ctx context.Context) error {
 		b.stop()
 	}
 
-	var (
-		wg    sync.WaitGroup
-		errMu sync.Mutex
-		errs  []error
-	)
+	grace := h.cfg.ShutdownGrace
+	if half := h.cfg.CloseBudget / 2; half < grace {
+		grace = half
+	}
+	if grace < 0 {
+		grace = 0
+	}
+
+	var wg sync.WaitGroup
 	for _, inst := range insts {
 		wg.Add(1)
 		go func(ri *runningInstance) {
 			defer wg.Done()
-			grace := h.cfg.ShutdownGrace
-			if dl, ok := closeCtx.Deadline(); ok {
-				rem := time.Until(dl) / 2
-				if rem < grace {
-					grace = rem
-				}
+			var timer *time.Timer
+			if grace > 0 {
+				timer = time.AfterFunc(grace, func() {
+					ri.forceKill()
+				})
+			} else {
+				ri.forceKill()
 			}
-			if grace < 0 {
-				grace = 0
-			}
-			if err := ri.terminate(grace > 0, grace); err != nil {
-				errMu.Lock()
-				errs = append(errs, err)
-				errMu.Unlock()
+			_ = ri.terminate(grace > 0, grace)
+			if timer != nil {
+				timer.Stop()
 			}
 		}(inst)
 	}
 
-	// 必须同时等待已启动进程回收、在途启动协程彻底退出（含其启动后立即终止的进程 Wait）以及内置 hook 协程退出。
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		h.startWG.Wait()
-		for _, b := range builtins {
-			<-b.doneCh
-		}
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-closeCtx.Done():
-		errMu.Lock()
-		errs = append(errs, fmt.Errorf("plugin host close exceeded budget: %w", closeCtx.Err()))
-		errMu.Unlock()
+	wg.Wait()
+	h.startWG.Wait()
+	for _, b := range builtins {
+		<-b.doneCh
 	}
-	return errors.Join(errs...)
+
+	// 兜底强杀在途启动尾声新登记的实例，并严格等待全部全局进程名额（含 Refresh 摘表中的退役实例 Wait）归零。
+	for {
+		h.mu.Lock()
+		rem := h.reservedProcs
+		zeroCh := h.zeroProcsCh
+		var leftover []*runningInstance
+		for inst := range h.allInsts {
+			leftover = append(leftover, inst)
+		}
+		h.mu.Unlock()
+
+		for _, ri := range leftover {
+			ri.forceKill()
+		}
+		if rem == 0 || zeroCh == nil {
+			return
+		}
+		<-zeroCh
+	}
 }
 
 // Stats 返回宿主非敏感观测统计。
@@ -1232,6 +1355,7 @@ func (h *Host) tryBeginExternalStart(callCtx context.Context, pluginID string) (
 	startID uint64,
 	startCtx context.Context,
 	startCancel context.CancelFunc,
+	bindInst func(*runningInstance),
 	releaseGlobal func(),
 	finishStart func(),
 	err *pluginapi.Error,
@@ -1239,10 +1363,13 @@ func (h *Host) tryBeginExternalStart(callCtx context.Context, pluginID string) (
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed.Load() {
-		return 0, nil, nil, nil, nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+		return 0, nil, nil, nil, nil, nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
 	if h.reservedProcs >= h.cfg.MaxRunning {
-		return 0, nil, nil, nil, nil, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached")
+		return 0, nil, nil, nil, nil, nil, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached")
+	}
+	if h.reservedProcs == 0 {
+		h.zeroProcsCh = make(chan struct{})
 	}
 	h.reservedProcs++
 	h.nextStartID++
@@ -1251,12 +1378,33 @@ func (h *Host) tryBeginExternalStart(callCtx context.Context, pluginID string) (
 	h.pendingStarts[startID] = &pendingStart{pluginID: pluginID, cancel: startCancel}
 	h.startWG.Add(1)
 
-	var relOnce sync.Once
+	var (
+		relOnce   sync.Once
+		boundInst atomic.Pointer[runningInstance]
+	)
+	bindInst = func(inst *runningInstance) {
+		boundInst.Store(inst)
+		h.mu.Lock()
+		h.allInsts[inst] = struct{}{}
+		alreadyClosed := h.closed.Load()
+		h.mu.Unlock()
+		if alreadyClosed {
+			inst.forceKill()
+		}
+	}
 	releaseGlobal = func() {
 		relOnce.Do(func() {
+			inst := boundInst.Load()
 			h.mu.Lock()
+			if inst != nil {
+				delete(h.allInsts, inst)
+			}
 			if h.reservedProcs > 0 {
 				h.reservedProcs--
+				if h.reservedProcs == 0 && h.zeroProcsCh != nil {
+					close(h.zeroProcsCh)
+					h.zeroProcsCh = nil
+				}
 			}
 			h.mu.Unlock()
 		})
@@ -1271,7 +1419,7 @@ func (h *Host) tryBeginExternalStart(callCtx context.Context, pluginID string) (
 			h.startWG.Done()
 		})
 	}
-	return startID, startCtx, startCancel, releaseGlobal, finishStart, nil
+	return startID, startCtx, startCancel, bindInst, releaseGlobal, finishStart, nil
 }
 
 func (h *Host) rebuildCatalogLocked() {
@@ -1473,7 +1621,7 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 	}
 
 	// 2. 在未持 p.mu 时先取 L1 原子预留全局进程名额并登记在途启动，确保并发冷启动绝不超全局上限且 Close 可接管。
-	_, startCtx, startCancel, releaseGlobal, finishStart, resErr := p.host.tryBeginExternalStart(callCtx, p.id)
+	_, startCtx, startCancel, bindInst, releaseGlobal, finishStart, resErr := p.host.tryBeginExternalStart(callCtx, p.id)
 	if resErr != nil {
 		p.finishNeutralProbe(isProbe)
 		return nil, resErr
@@ -1487,7 +1635,7 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 		}
 	}()
 
-	// 3. 登记本次在途启动取消句柄并复核候选未过时。
+	// 3. 登记本次在途启动取消句柄与签名身份并复核候选未过时。
 	p.mu.Lock()
 	if p.current == nil || p.current.disabled() || p.current.generation != snap.generation {
 		p.breaker.releaseProbeNeutral(isProbe)
@@ -1495,12 +1643,16 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded before launch")
 	}
 	p.startCancel = startCancel
+	p.startingKeyID = snap.keyID
+	p.startingUnsigned = snap.unsigned
 	p.state = StateStarting
 	p.mu.Unlock()
 
 	clearStartCancel := func() {
 		p.mu.Lock()
 		p.startCancel = nil
+		p.startingKeyID = ""
+		p.startingUnsigned = false
 		p.mu.Unlock()
 	}
 	defer clearStartCancel()
@@ -1581,7 +1733,7 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 
 	// Child 已拉起：全局名额所有权移交给 runningInstance 的唯一 Wait 协程，确保 Wait 结束前不释放名额。
 	instanceGen := fmt.Sprintf("inst:%s:%d", p.id, p.host.nextInstanceGen.Add(1))
-	inst := newRunningInstance(p.host, p, snap.manifest, img, instanceGen, childTmp, child, releaseGlobal)
+	inst := newRunningInstance(p.host, p, snap.manifest, img, instanceGen, snap.keyID, snap.unsigned, childTmp, child, bindInst, releaseGlobal)
 	handedOffToInstance = true
 	inst.mu.Lock()
 	inst.activeBusiness = true
@@ -1604,7 +1756,7 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 		return nil, toHostPluginErr(err, pluginapi.CodeProtocolError)
 	}
 
-	// 7. 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关且候选代际未过时，防止过时代际或 Close 后进程进入 Ready。
+	// 7. 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关、签名仍受信且候选代际未过时，防止过时代际或 Close 后进程进入 Ready。
 	h := p.host
 	h.mu.Lock()
 	p.mu.Lock()
@@ -1612,7 +1764,8 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 		h.externals[p.id] == p &&
 		p.current != nil &&
 		!p.current.disabled() &&
-		p.current.generation == snap.generation
+		p.current.generation == snap.generation &&
+		isPolicyTrustingManifest(h.cfg.TrustPolicy, snap.keyID, p.id, snap.unsigned)
 	if validToPublish {
 		if p.restarts > 0 {
 			h.totalRestarts.Add(1)
@@ -1623,6 +1776,8 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 		p.activeInst = inst
 		p.state = StateReady
 		p.startCancel = nil
+		p.startingKeyID = ""
+		p.startingUnsigned = false
 	}
 	p.mu.Unlock()
 	h.mu.Unlock()

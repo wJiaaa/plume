@@ -202,3 +202,81 @@ func TestPluginSurfacesFourKindsLightDarkDraftAndValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
+	var submitted []struct {
+		owner string
+		gen   string
+		ev    uischema.ActionEvent
+	}
+	app := New(Options{
+		DataDir:      t.TempDir(),
+		InitialPrefs: DefaultPreferences(),
+		OnPluginAction: func(owner, generation string, ev uischema.ActionEvent) error {
+			submitted = append(submitted, struct {
+				owner string
+				gen   string
+				ev    uischema.ActionEvent
+			}{owner: owner, gen: generation, ev: ev})
+			return nil
+		},
+	})
+	t.Cleanup(app.Close)
+
+	tester := ui.NewTester(app.View, 1240, 760)
+	makeCard := func(rev uint64, text string) []PluginSurface {
+		return []PluginSurface{{
+			Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: rev,
+			Document: uischema.Document{
+				SchemaVersion: 1,
+				Kind:          uischema.KindCard,
+				ID:            "card_1",
+				Title:         "卡片摘要",
+				Body:          []uischema.Block{{Kind: uischema.BlockText, Text: text}},
+				Actions:       []uischema.Action{{ID: "ack", Label: "确认操作", Style: uischema.StylePrimary}},
+			},
+		}}
+	}
+
+	// 1. 屏幕绘制第 1 版并按下按钮，但不松手。
+	app.SetPluginSurfaces(makeCard(1, "第 1 版内容"))
+	tester.Frame()
+	btnRect, ok := tester.Find("确认操作")
+	if !ok {
+		t.Fatalf("cannot find rev=1 action button, texts=%q", tester.Texts())
+	}
+	cx, cy := btnRect.X+btnRect.W/2, btnRect.Y+btnRect.H/2
+	tester.Press(cx, cy)
+
+	// 2. 后台合批将同一实例同一文档更新到第 2 版，但界面尚未重绘，此时松开旧按钮。
+	app.SetPluginSurfaces(makeCard(2, "第 2 版内容"))
+	tester.Release(cx, cy)
+
+	if len(submitted) != 0 {
+		t.Fatalf("old rendered rev=1 button must not dispatch background rev=2, got %+v", submitted)
+	}
+
+	// 直接携带过时 revision=1 提交也必须被拒绝且不触发回调。
+	if err := app.SubmitPluginActionForRevision("fixture.ui", "g1", "card_1", 1, "ack"); err == nil {
+		t.Fatal("stale revision=1 submission must be rejected")
+	}
+	if len(submitted) != 0 {
+		t.Fatalf("stale revision submission must not invoke callback, got %+v", submitted)
+	}
+
+	// 3. 真正重绘第 2 版后再点击新按钮，必须恰提交一次 revision=2。
+	tester.Frame()
+	if !tester.HasText("第 2 版内容") {
+		t.Fatalf("expected rev=2 content rendered after Frame, texts=%q", tester.Texts())
+	}
+	if err := tester.Click("确认操作"); err != nil {
+		t.Fatalf("click fresh rev=2 button failed: %v", err)
+	}
+	if len(submitted) != 1 {
+		t.Fatalf("expected exactly 1 submission from fresh rev=2 button, got %+v", submitted)
+	}
+	got := submitted[0]
+	if got.owner != "fixture.ui" || got.gen != "g1" || got.ev.DocumentID != "card_1" || got.ev.Revision != 2 || got.ev.ActionID != "ack" {
+		t.Fatalf("unexpected fresh rev=2 submission: %+v", got)
+	}
+}

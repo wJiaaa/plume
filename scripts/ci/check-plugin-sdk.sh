@@ -77,7 +77,7 @@ func main() {
 		Version: "1.0.0",
 		API:     pluginapi.V1Range,
 	})
-	_ = srv.Tool("ping_echo", func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
+	_ = srv.ToolWithSchema("ping_echo", pluginapi.ObjectSpec{Type: "object"}, func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
 		doc := uischema.Document{
 			SchemaVersion: 1,
 			Kind:          uischema.KindCard,

@@ -122,7 +122,7 @@ func (a *App) syncSurfaceDraft(key string, s PluginSurface) {
 // SubmitPluginAction 根据当前最新快照与本地表单草稿构造 ActionEvent，
 // 先经 uischema.ValidateAction 校验，全部合法后携带绘制时的实例代际调用注入的动作回调；绝不改写 preferences.json。
 func (a *App) SubmitPluginAction(owner, docID, actionID string) error {
-	return a.submitPluginAction(owner, "", docID, actionID)
+	return a.submitPluginAction(owner, "", 0, docID, actionID)
 }
 
 // SubmitPluginActionForGeneration 按点击发生时屏幕快照的实例代际 expectedGeneration 提交动作；
@@ -131,10 +131,22 @@ func (a *App) SubmitPluginActionForGeneration(owner, expectedGeneration, docID, 
 	if expectedGeneration == "" {
 		return fmt.Errorf("plugin surface generation is empty")
 	}
-	return a.submitPluginAction(owner, expectedGeneration, docID, actionID)
+	return a.submitPluginAction(owner, expectedGeneration, 0, docID, actionID)
 }
 
-func (a *App) submitPluginAction(owner, expectedGeneration, docID, actionID string) error {
+// SubmitPluginActionForRevision 按按钮绘制时屏幕快照的实例代际 expectedGeneration 与文档修订 expectedRevision 提交动作；
+// 若后台已更新到更新修订或换代则直接拒绝，绝不让旧绘制按钮提交未曾展示给用户的后台新修订。
+func (a *App) SubmitPluginActionForRevision(owner, expectedGeneration, docID string, expectedRevision uint64, actionID string) error {
+	if expectedGeneration == "" {
+		return fmt.Errorf("plugin surface generation is empty")
+	}
+	if expectedRevision == 0 {
+		return fmt.Errorf("plugin surface revision must be positive")
+	}
+	return a.submitPluginAction(owner, expectedGeneration, expectedRevision, docID, actionID)
+}
+
+func (a *App) submitPluginAction(owner, expectedGeneration string, expectedRevision uint64, docID, actionID string) error {
 	var (
 		target PluginSurface
 		found  bool
@@ -143,6 +155,9 @@ func (a *App) submitPluginAction(owner, expectedGeneration, docID, actionID stri
 		if s.Owner == owner && s.Document.ID == docID {
 			if expectedGeneration != "" && s.Generation != expectedGeneration {
 				return fmt.Errorf("plugin surface %s/%s generation mismatch: displayed=%s current=%s", owner, docID, expectedGeneration, s.Generation)
+			}
+			if expectedRevision != 0 && s.Revision != expectedRevision {
+				return fmt.Errorf("plugin surface %s/%s revision mismatch: displayed=%d current=%d", owner, docID, expectedRevision, s.Revision)
 			}
 			target = s
 			found = true
@@ -241,7 +256,8 @@ func (a *App) buildPluginSurfaces(c *ui.Context, p design.Palette) {
 
 func (a *App) buildSinglePluginSurface(c *ui.Context, p design.Palette, s PluginSurface) {
 	doc := s.Document
-	keyPrefix := fmt.Sprintf("psurf-%s-%s", s.Owner, doc.ID)
+	// 控件键纳入实例代际与文档修订，确保后台换代/换修订后旧按下按钮不会复用新控件身份触发新修订动作。
+	keyPrefix := fmt.Sprintf("psurf-%s-%s-%s-r%d", s.Owner, s.Generation, doc.ID, s.Revision)
 	ownerLabel := strings.TrimSpace(s.OwnerName)
 	if ownerLabel == "" {
 		ownerLabel = s.Owner
@@ -293,9 +309,9 @@ func (a *App) buildSinglePluginSurface(c *ui.Context, p design.Palette, s Plugin
 							ui.Text(c, act.Label).FontSize(12.5).TextColor(p.Ink).SingleLine()
 						})
 					}
-					owner, gen, docID, actID := s.Owner, s.Generation, doc.ID, act.ID
+					owner, gen, docID, displayedRev, actID := s.Owner, s.Generation, doc.ID, s.Revision, act.ID
 					btn.OnClick(func() {
-						_ = a.SubmitPluginActionForGeneration(owner, gen, docID, actID)
+						_ = a.SubmitPluginActionForRevision(owner, gen, docID, displayedRev, actID)
 					})
 				}
 			})

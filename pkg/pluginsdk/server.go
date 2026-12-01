@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -65,13 +66,14 @@ func (s *Server) WithManifest(manifest pluginapi.Manifest) error {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot bind manifest while server is running")
 	}
 	for _, td := range manifest.Tools {
-		s.toolSpecs[td.Name] = td.InputSchema
+		s.toolSpecs[td.Name] = cloneObjectSpec(td.InputSchema)
 	}
 	return nil
 }
 
 // Tool 注册本地工具名对应的处理函数。name 必须满足 localName 格式且不可重复注册。
-// 若已通过 WithManifest 绑定清单，该工具将自动启用对应的 InputSchema 入参校验。
+// 注意：Server.Serve 要求每一个已注册工具都已通过 WithManifest 或 ToolWithSchema 绑定合法的输入 ObjectSpec；
+// 未绑定输入 Schema 的工具会在 Serve 启动前被拒绝，且运行时分派绝不会跳过 Schema 校验。
 func (s *Server) Tool(name string, fn ToolHandler) error {
 	if !pluginapi.IsValidLocalName(name) {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid tool name %q", name))
@@ -112,8 +114,25 @@ func (s *Server) ToolWithSchema(name string, inputSchema pluginapi.ObjectSpec, f
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate tool handler %q", name))
 	}
 	s.tools[name] = fn
-	s.toolSpecs[name] = inputSchema
+	s.toolSpecs[name] = cloneObjectSpec(inputSchema)
 	return nil
+}
+
+func cloneObjectSpec(spec pluginapi.ObjectSpec) pluginapi.ObjectSpec {
+	cp := pluginapi.ObjectSpec{
+		Type:                 spec.Type,
+		AdditionalProperties: spec.AdditionalProperties,
+	}
+	if len(spec.Properties) > 0 {
+		cp.Properties = make(map[string]pluginapi.FieldSpec, len(spec.Properties))
+		for k, v := range spec.Properties {
+			cp.Properties[k] = v
+		}
+	}
+	if len(spec.Required) > 0 {
+		cp.Required = append([]string(nil), spec.Required...)
+	}
+	return cp
 }
 
 // On 注册只读生命周期钩子处理函数。
@@ -198,6 +217,10 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		s.mu.Unlock()
 		return pluginapi.NewError(pluginapi.CodeBusy, "server is already serving")
 	}
+	if err := s.validateRegisteredToolSchemasLocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.serving = true
 	s.mu.Unlock()
 	defer func() {
@@ -242,4 +265,25 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 // Run 封装 os.Stdin 与 os.Stdout 调用 Serve。
 func (s *Server) Run(ctx context.Context) error {
 	return s.Serve(ctx, os.Stdin, os.Stdout)
+}
+
+func (s *Server) validateRegisteredToolSchemasLocked() error {
+	if len(s.tools) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(s.tools))
+	for name := range s.tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		spec, ok := s.toolSpecs[name]
+		if !ok {
+			return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("tool %q is missing an input schema; bind it via ToolWithSchema or WithManifest before Serve", name))
+		}
+		if err := spec.Validate(); err != nil {
+			return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("tool %q has invalid input schema: %v", name, err))
+		}
+	}
+	return nil
 }

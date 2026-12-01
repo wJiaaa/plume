@@ -20,6 +20,15 @@ import (
 const testManifestSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const testNonce = "0123456789abcdef0123456789abcdef"
 
+var (
+	testEmptyObjectSpec = pluginapi.ObjectSpec{Type: "object"}
+	testEchoTextSpec    = pluginapi.ObjectSpec{
+		Type:       "object",
+		Properties: map[string]pluginapi.FieldSpec{"text": {Type: "string"}},
+		Required:   []string{"text"},
+	}
+)
+
 type pipeHarness struct {
 	t      *testing.T
 	hostW  *io.PipeWriter
@@ -108,12 +117,12 @@ func TestServerHandshakeToolPingBusyCancelPanicAndShutdown(t *testing.T) {
 
 	blockStarted := make(chan struct{})
 	blockCancelled := make(chan struct{})
-	if err := srv.Tool("echo", func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
+	if err := srv.ToolWithSchema("echo", testEchoTextSpec, func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
 		return pluginapi.ToolResult{Output: call.Input}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Tool("wait", func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
+	if err := srv.ToolWithSchema("wait", testEmptyObjectSpec, func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
 		close(blockStarted)
 		<-ctx.Done()
 		close(blockCancelled)
@@ -121,7 +130,7 @@ func TestServerHandshakeToolPingBusyCancelPanicAndShutdown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Tool("boom", func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
+	if err := srv.ToolWithSchema("boom", testEmptyObjectSpec, func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
 		panic("secret stack value")
 	}); err != nil {
 		t.Fatal(err)
@@ -259,7 +268,7 @@ func TestServerHandshakeToolPingBusyCancelPanicAndShutdown(t *testing.T) {
 
 func TestServerCapabilityRequestCancelAndTombstone(t *testing.T) {
 	srv := New(pluginapi.Identity{ID: "fixture.cap", Version: "1.0.0", API: pluginapi.V1Range})
-	if err := srv.Tool("req_cap", func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
+	if err := srv.ToolWithSchema("req_cap", testEmptyObjectSpec, func(ctx context.Context, call pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
 		cctx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 		defer cancel()
 		_, err := host.Request(cctx, pluginapi.CapWorkspaceRead, json.RawMessage(`{}`))
@@ -509,12 +518,172 @@ func TestTypedToolRejectsWrongInputBeforeHandler(t *testing.T) {
 			t.Fatalf("handler must not be invoked on invalid input, got %d", invocations.Load())
 		}
 	})
+
+	t.Run("ToolThenWithManifest", func(t *testing.T) {
+		srv := New(pluginapi.Identity{ID: "fixture.typed", Version: "1.0.0", API: pluginapi.V1Range})
+		var invocations atomic.Int32
+		if err := srv.Tool("echo", func(_ context.Context, call pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+			invocations.Add(1)
+			return pluginapi.ToolResult{Output: call.Input}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m := pluginapi.Manifest{
+			ManifestVersion: 1,
+			ID:              "fixture.typed",
+			Version:         "1.0.0",
+			DisplayName:     "Typed",
+			API:             pluginapi.V1Range,
+			Artifacts: map[string]pluginapi.Artifact{
+				"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: testManifestSHA},
+			},
+			Tools: []pluginapi.ToolDef{{
+				Name: "echo", Title: "Echo", Description: "Echo",
+				InputSchema: echoSpec, OutputSchema: echoSpec,
+			}},
+		}
+		if err := srv.WithManifest(m); err != nil {
+			t.Fatal(err)
+		}
+		h := startServer(t, srv)
+		h.handshake("fixture.typed", "1.0.0")
+
+		h.send(pluginapi.Envelope{
+			V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+			Body: json.RawMessage(`{"callId":"h:2","tool":"echo","input":{"text":true}}`),
+		})
+		resp := h.read()
+		if resp.OK == nil || *resp.OK || resp.Error == nil || resp.Error.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("expected invalid_argument when Tool precedes WithManifest, got %+v err=%+v", resp, resp.Error)
+		}
+		if invocations.Load() != 0 {
+			t.Fatalf("handler must not be invoked on invalid input, got %d", invocations.Load())
+		}
+
+		// 合法类型入参必须通过校验并恰调用一次 handler。
+		h.send(pluginapi.Envelope{
+			V: 1, Kind: pluginapi.KindRequest, ID: "h:3", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+			Body: json.RawMessage(`{"callId":"h:3","tool":"echo","input":{"text":"ok"}}`),
+		})
+		okResp := h.read()
+		if okResp.OK == nil || !*okResp.OK || string(okResp.Body) != `{"output":{"text":"ok"}}` || invocations.Load() != 1 {
+			t.Fatalf("expected valid input to succeed once, got resp=%+v err=%+v invocations=%d", okResp, okResp.Error, invocations.Load())
+		}
+	})
+
+	t.Run("UnboundToolRefusedAtServe", func(t *testing.T) {
+		srv := New(pluginapi.Identity{ID: "fixture.unbound", Version: "1.0.0", API: pluginapi.V1Range})
+		var invocations atomic.Int32
+		if err := srv.Tool("echo", func(_ context.Context, call pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+			invocations.Add(1)
+			return pluginapi.ToolResult{Output: call.Input}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		defer func() {
+			_ = inR.Close()
+			_ = inW.Close()
+			_ = outR.Close()
+			_ = outW.Close()
+		}()
+		err := srv.Serve(context.Background(), inR, outW)
+		var perr *pluginapi.Error
+		if !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidManifest {
+			t.Fatalf("Serve must refuse tool without bound input schema with invalid_manifest, got %v", err)
+		}
+		if invocations.Load() != 0 {
+			t.Fatalf("unbound handler must never run, got %d", invocations.Load())
+		}
+	})
+
+	t.Run("ManifestMissingRegisteredToolRefusedAtServe", func(t *testing.T) {
+		srv := New(pluginapi.Identity{ID: "fixture.partial", Version: "1.0.0", API: pluginapi.V1Range})
+		m := pluginapi.Manifest{
+			ManifestVersion: 1,
+			ID:              "fixture.partial",
+			Version:         "1.0.0",
+			DisplayName:     "Partial",
+			API:             pluginapi.V1Range,
+			Artifacts: map[string]pluginapi.Artifact{
+				"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: testManifestSHA},
+			},
+			Tools: []pluginapi.ToolDef{{
+				Name: "other", Title: "Other", Description: "Other",
+				InputSchema: echoSpec, OutputSchema: echoSpec,
+			}},
+		}
+		if err := srv.WithManifest(m); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.Tool("echo", func(_ context.Context, call pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+			return pluginapi.ToolResult{Output: call.Input}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		defer func() {
+			_ = inR.Close()
+			_ = inW.Close()
+			_ = outR.Close()
+			_ = outW.Close()
+		}()
+		err := srv.Serve(context.Background(), inR, outW)
+		var perr *pluginapi.Error
+		if !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidManifest {
+			t.Fatalf("Serve must refuse when manifest omits schema for registered tool, got %v", err)
+		}
+	})
+
+	t.Run("DispatchRefusesUnboundSpecDirectly", func(t *testing.T) {
+		// 即使绕过 Serve 直接构造 peer 分派 OpToolCall，缺失输入 Schema 也必须返回 invalid_manifest 且绝不调用 handler。
+		srv := New(pluginapi.Identity{ID: "fixture.direct", Version: "1.0.0", API: pluginapi.V1Range})
+		var invocations atomic.Int32
+		if err := srv.Tool("echo", func(_ context.Context, call pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+			invocations.Add(1)
+			return pluginapi.ToolResult{Output: call.Input}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		outR, outW := io.Pipe()
+		defer func() {
+			_ = outR.Close()
+			_ = outW.Close()
+		}()
+		p := newPeer(context.Background(), srv, outW)
+		defer func() {
+			p.writer.close()
+			<-p.writer.done
+		}()
+		reqCtx, reqCancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.dispatchBusiness(pluginapi.Envelope{
+				V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+				Body: json.RawMessage(`{"callId":"h:2","tool":"echo","input":{"text":true}}`),
+			}, reqCtx, reqCancel)
+		}()
+		resp, err := pluginapi.ReadFrame(bufio.NewReader(outR))
+		if err != nil {
+			t.Fatalf("ReadFrame failed: %v", err)
+		}
+		<-done
+		if resp.OK == nil || *resp.OK || resp.Error == nil || resp.Error.Code != pluginapi.CodeInvalidManifest {
+			t.Fatalf("expected invalid_manifest for unbound tool dispatch, got %+v err=%+v", resp, resp.Error)
+		}
+		if invocations.Load() != 0 {
+			t.Fatalf("handler must not be invoked without bound schema, got %d", invocations.Load())
+		}
+	})
 }
 
 func TestUnexpectedGoErrorRedactedOnWire(t *testing.T) {
 	const sentinel = "SECRET_USER_INPUT_MARKER_9911"
 	srv := New(pluginapi.Identity{ID: "fixture.err", Version: "1.0.0", API: pluginapi.V1Range})
-	if err := srv.Tool("fail_plain", func(_ context.Context, _ pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+	if err := srv.ToolWithSchema("fail_plain", testEmptyObjectSpec, func(_ context.Context, _ pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
 		return pluginapi.ToolResult{}, fmt.Errorf("failed parsing input %s at /private/secret/path", sentinel)
 	}); err != nil {
 		t.Fatal(err)
@@ -541,7 +710,7 @@ func TestUnexpectedGoErrorRedactedOnWire(t *testing.T) {
 func TestConcurrentOutboundCapabilityRequestsStrictlyMonotone(t *testing.T) {
 	srv := New(pluginapi.Identity{ID: "fixture.mono", Version: "1.0.0", API: pluginapi.V1Range})
 	const nReqs = 12
-	if err := srv.Tool("burst_caps", func(ctx context.Context, _ pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
+	if err := srv.ToolWithSchema("burst_caps", testEmptyObjectSpec, func(ctx context.Context, _ pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
 		var wg sync.WaitGroup
 		for i := 0; i < nReqs; i++ {
 			wg.Add(1)

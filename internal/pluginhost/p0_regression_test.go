@@ -839,3 +839,514 @@ func TestP0_5_IncompleteUpdateRetainsGoodImageAndRevokeDeleteTakeEffect(t *testi
 		t.Fatalf("revoked key plugin expected untrusted, got %v", err)
 	}
 }
+
+// P0-1c：阻塞启动期间，所有并发/重复 Close 调用（含第二次调用）均必须共享等待全部启动与进程预留归零，
+// 绝不可提前返回 nil；短超时调用者必须返回错误且不得破坏其他调用者与后台继续完成回收。
+func TestP0_1_AllCloseCallersWaitForCleanup(t *testing.T) {
+	binBytes, binSHA, tpl := buildExternalFixture(t)
+	pub, priv := generateTestKeypair(t)
+
+	dataDir := t.TempDir()
+	pluginsDir := filepath.Join(dataDir, "plugins")
+	stagingDir := filepath.Join(dataDir, ".plugin-staging")
+	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{ID: "fixture.closeall", KeyID: "k1", PrivateKey: priv})
+
+	base := newTestControlledLauncher(stagingDir, binSHA)
+	inLaunch := make(chan struct{})
+	unblockLaunch := make(chan struct{})
+	gl := &gatedLauncher{
+		inner: base,
+		onLaunch: func(_ context.Context, _ VerifiedImage) error {
+			close(inLaunch)
+			<-unblockLaunch
+			return nil
+		},
+	}
+
+	host := New(Config{
+		DataDir:     dataDir,
+		StagingDir:  stagingDir,
+		Launcher:    gl,
+		CloseBudget: 4 * time.Second,
+		TrustPolicy: TrustPolicy{
+			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"fixture."}}},
+		},
+	})
+	if _, err := host.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	callErrCh := make(chan error, 1)
+	go func() {
+		_, err := host.Call(context.Background(), "fixture.closeall/echo", json.RawMessage(`{"text":"pending"}`))
+		callErrCh <- err
+	}()
+	<-inLaunch
+
+	if got := host.Stats().RunningProcs; got != 1 {
+		t.Fatalf("expected 1 startup reservation before Close, got %d", got)
+	}
+
+	// 第一个长超时 Close 与第二个并发长超时 Close 同时发起。
+	close1Ch := make(chan error, 1)
+	go func() {
+		close1Ch <- host.Close(context.Background())
+	}()
+	close2Ch := make(chan error, 1)
+	go func() {
+		close2Ch <- host.Close(context.Background())
+	}()
+
+	// 第三个短超时 Close 在清理未完成时必须返回超时错误，绝不能提前返回 nil。
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer shortCancel()
+	if err := host.Close(shortCtx); err == nil {
+		t.Fatalf("short-budget Close returned nil while startup reservation=%d still active", host.Stats().RunningProcs)
+	}
+
+	// 阻塞启动尚未放行前，第一与第二个 Close 均不得提前返回。
+	select {
+	case err := <-close1Ch:
+		t.Fatalf("first Close returned early before cleanup settled: err=%v reserved=%d", err, host.Stats().RunningProcs)
+	case err := <-close2Ch:
+		t.Fatalf("second Close returned early before cleanup settled: err=%v reserved=%d", err, host.Stats().RunningProcs)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 放行启动器后，两个 Close 均等待全部回收并归零后返回 nil。
+	close(unblockLaunch)
+	for i, ch := range []chan error{close1Ch, close2Ch} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatalf("Close caller #%d failed after unblock: %v", i+1, err)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatalf("Close caller #%d timed out waiting for cleanup", i+1)
+		}
+	}
+	if err := <-callErrCh; err == nil {
+		t.Fatal("in-flight Call during Close must fail")
+	}
+	if got := host.Stats().RunningProcs; got != 0 {
+		t.Fatalf("expected 0 reservations after all Close callers finished, got %d", got)
+	}
+	// 全部收尾完成后再次调用 Close 必须幂等返回 nil。
+	if err := host.Close(context.Background()); err != nil {
+		t.Fatalf("idempotent Close after cleanup failed: %v", err)
+	}
+	base.assertZeroResidualProcesses(t)
+}
+
+type slowWaitChild struct {
+	Child
+	waitEntered chan struct{}
+	releaseWait chan struct{}
+	enterOnce   sync.Once
+}
+
+func (c *slowWaitChild) Wait() error {
+	c.enterOnce.Do(func() {
+		close(c.waitEntered)
+	})
+	<-c.releaseWait
+	return c.Child.Wait()
+}
+
+type slowWaitLauncher struct {
+	inner       *testControlledLauncher
+	waitEntered chan struct{}
+	releaseWait chan struct{}
+}
+
+func (l *slowWaitLauncher) Available() bool { return l.inner.Available() }
+
+func (l *slowWaitLauncher) Launch(ctx context.Context, img VerifiedImage, policy LaunchPolicy) (Child, error) {
+	ch, err := l.inner.Launch(ctx, img, policy)
+	if err != nil {
+		return nil, err
+	}
+	return &slowWaitChild{
+		Child:       ch,
+		waitEntered: l.waitEntered,
+		releaseWait: l.releaseWait,
+	}, nil
+}
+
+// P0-1d：Refresh 锁内摘表后正在锁外慢回收旧实例期间调用 Close，Close 必须汇入并等待该实例 Wait 释放预留后才返回 nil。
+func TestP0_1_CloseJoinsRefreshCleanup(t *testing.T) {
+	binBytes, binSHA, tpl := buildExternalFixture(t)
+	pub, priv := generateTestKeypair(t)
+
+	dataDir := t.TempDir()
+	pluginsDir := filepath.Join(dataDir, "plugins")
+	stagingDir := filepath.Join(dataDir, ".plugin-staging")
+	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{ID: "fixture.refclose", KeyID: "k1", PrivateKey: priv})
+
+	base := newTestControlledLauncher(stagingDir, binSHA)
+	waitEntered := make(chan struct{})
+	releaseWait := make(chan struct{})
+	swl := &slowWaitLauncher{
+		inner:       base,
+		waitEntered: waitEntered,
+		releaseWait: releaseWait,
+	}
+
+	host := New(Config{
+		DataDir:       dataDir,
+		StagingDir:    stagingDir,
+		Launcher:      swl,
+		ShutdownGrace: 150 * time.Millisecond,
+		CloseBudget:   4 * time.Second,
+		TrustPolicy: TrustPolicy{
+			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"fixture."}}},
+		},
+	})
+	t.Cleanup(func() {
+		select {
+		case <-releaseWait:
+		default:
+			close(releaseWait)
+		}
+		_ = host.Close(context.Background())
+		base.assertZeroResidualProcesses(t)
+	})
+	if _, err := host.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// 启动实例并确认已进入 Wait 协程。
+	if _, err := host.Call(context.Background(), "fixture.refclose/echo", json.RawMessage(`{"text":"hi"}`)); err != nil {
+		t.Fatalf("initial echo failed: %v", err)
+	}
+	<-waitEntered
+
+	// 删除目录并后台发起 Refresh：Refresh 锁内摘除实例，锁外 terminate 阻塞在 Wait 未放行。
+	if err := os.RemoveAll(filepath.Join(pluginsDir, "fixture.refclose")); err != nil {
+		t.Fatal(err)
+	}
+	refreshDone := make(chan error, 1)
+	go func() {
+		_, err := host.Refresh(context.Background())
+		refreshDone <- err
+	}()
+
+	// 等到 Refresh 已把插件从目录摘除，但实例预留仍为 1。
+	waitUntil(t, 2*time.Second, func() bool {
+		return len(host.List().Plugins) == 0
+	}, "Refresh removed deleted plugin from catalog")
+	if got := host.Stats().RunningProcs; got != 1 {
+		t.Fatalf("expected 1 outstanding reservation during Refresh cleanup, got %d", got)
+	}
+
+	// 短预算 Close 必须报错，绝不能在 Refresh 清理未完成时误报 nil。
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer shortCancel()
+	if err := host.Close(shortCtx); err == nil {
+		t.Fatalf("short Close returned nil during Refresh cleanup; outstanding reservations=%d", host.Stats().RunningProcs)
+	}
+
+	// 两个长预算 Close 均必须阻塞直到 Refresh 摘除的实例真正 Wait 返回并释放预留。
+	close1Ch := make(chan error, 1)
+	close2Ch := make(chan error, 1)
+	go func() { close1Ch <- host.Close(context.Background()) }()
+	go func() { close2Ch <- host.Close(context.Background()) }()
+
+	select {
+	case err := <-close1Ch:
+		t.Fatalf("first Close returned early during Refresh cleanup: err=%v reserved=%d", err, host.Stats().RunningProcs)
+	case err := <-close2Ch:
+		t.Fatalf("second Close returned early during Refresh cleanup: err=%v reserved=%d", err, host.Stats().RunningProcs)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 放行 Wait，Close 与 Refresh 必须全部干净完成且预留归 0。
+	close(releaseWait)
+	for i, ch := range []chan error{close1Ch, close2Ch} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatalf("Close caller #%d failed after Wait released: %v", i+1, err)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatalf("Close caller #%d timed out after Wait released", i+1)
+		}
+	}
+	select {
+	case err := <-refreshDone:
+		if err != nil {
+			t.Fatalf("Refresh returned error: %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("Refresh did not finish after Wait released")
+	}
+	if got := host.Stats().RunningProcs; got != 0 {
+		t.Fatalf("expected 0 reservations after Close joined Refresh cleanup, got %d", got)
+	}
+	base.assertZeroResidualProcesses(t)
+}
+
+// P0-5b：签名撤销必须按各代自身 signerKeyID 精准处理：
+// 1. 撤销旧代签名 key 时，即便旧代正处于忙退役（retired）也必须立即摘除停止，不等在途调用自然结束；
+// 2. 在用当前代签名 key 仍受信时，磁盘出现用另一把已撤销 key 签名的新候选被拒，绝不可误停或退休仍在服务的受信当前代。
+func TestP0_5_RefreshTrustAcrossGenerations(t *testing.T) {
+	binBytes, binSHA, tpl := buildExternalFixture(t)
+
+	t.Run("retired_shutdown", func(t *testing.T) {
+		pubA, privA := generateTestKeypair(t)
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.retire", Version: "1.0.0", KeyID: "keyA", PrivateKey: privA,
+		})
+
+		launcher := newTestControlledLauncher(stagingDir, binSHA)
+		host := New(Config{
+			DataDir:       dataDir,
+			StagingDir:    stagingDir,
+			Launcher:      launcher,
+			ShutdownGrace: 500 * time.Millisecond,
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{{KeyID: "keyA", PublicKey: pubA, AllowedPrefixes: []string{"fixture."}}},
+			},
+		})
+		t.Cleanup(func() {
+			_ = host.Close(context.Background())
+			launcher.assertZeroResidualProcesses(t)
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		// 启动 v1.0.0 并发起一个不会自行结束的忙调用（wait_cancel）。
+		if _, err := host.Call(context.Background(), "fixture.retire/echo", json.RawMessage(`{"text":"boot"}`)); err != nil {
+			t.Fatalf("v1.0.0 boot failed: %v", err)
+		}
+		busyCallCh := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, err := host.Call(ctx, "fixture.retire/wait_cancel", json.RawMessage(`{}`))
+			busyCallCh <- err
+		}()
+		waitUntil(t, 2*time.Second, func() bool {
+			host.mu.RLock()
+			ep := host.externals["fixture.retire"]
+			host.mu.RUnlock()
+			if ep == nil {
+				return false
+			}
+			ep.mu.Lock()
+			busy := ep.slotBusy
+			ep.mu.Unlock()
+			return busy
+		}, "v1.0.0 entered busy wait_cancel call")
+
+		// 升级到同密钥 keyA 签名的 v1.0.1 并 Refresh：忙中的 v1.0.0 进入 ep.retired 等待排干。
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.retire", Version: "1.0.1", KeyID: "keyA", PrivateKey: privA,
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		host.mu.RLock()
+		ep := host.externals["fixture.retire"]
+		host.mu.RUnlock()
+		ep.mu.Lock()
+		retiredCount := len(ep.retired)
+		ep.mu.Unlock()
+		if retiredCount != 1 {
+			t.Fatalf("expected 1 busy retired generation before revoke, got %d", retiredCount)
+		}
+
+		// 撤销 keyA 并 Refresh：目录禁用且忙退役实例必须被立即摘除并停止。
+		host.cfg.TrustPolicy.Keys[0].Revoked = true
+		cat, err := host.Refresh(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusDisabled {
+			t.Fatalf("expected revoked plugin disabled in catalog, got %+v", cat.Plugins)
+		}
+		ep.mu.Lock()
+		retiredAfter := len(ep.retired)
+		ep.mu.Unlock()
+		if retiredAfter != 0 {
+			t.Fatalf("revoked retired generation was not removed and stopped: retired=%d", retiredAfter)
+		}
+		select {
+		case err := <-busyCallCh:
+			if err == nil {
+				t.Fatal("busy call on revoked retired generation must fail")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("busy call on revoked retired generation was not terminated promptly")
+		}
+		if got := host.Stats().RunningProcs; got != 0 {
+			t.Fatalf("expected 0 running procs after revoking retired generation, got %d", got)
+		}
+	})
+
+	t.Run("retired_shutdown_keep_trusted_v2", func(t *testing.T) {
+		pubA, privA := generateTestKeypair(t)
+		pubB, privB := generateTestKeypair(t)
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.split", Version: "1.0.0", KeyID: "keyA", PrivateKey: privA,
+		})
+
+		launcher := newTestControlledLauncher(stagingDir, binSHA)
+		host := New(Config{
+			DataDir:       dataDir,
+			StagingDir:    stagingDir,
+			Launcher:      launcher,
+			ShutdownGrace: 500 * time.Millisecond,
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{
+					{KeyID: "keyA", PublicKey: pubA, AllowedPrefixes: []string{"fixture."}},
+					{KeyID: "keyB", PublicKey: pubB, AllowedPrefixes: []string{"fixture."}},
+				},
+			},
+		})
+		t.Cleanup(func() {
+			_ = host.Close(context.Background())
+			launcher.assertZeroResidualProcesses(t)
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.Call(context.Background(), "fixture.split/echo", json.RawMessage(`{"text":"v1"}`)); err != nil {
+			t.Fatal(err)
+		}
+		busyCallCh := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, err := host.Call(ctx, "fixture.split/wait_cancel", json.RawMessage(`{}`))
+			busyCallCh <- err
+		}()
+		waitUntil(t, 2*time.Second, func() bool {
+			host.mu.RLock()
+			ep := host.externals["fixture.split"]
+			host.mu.RUnlock()
+			ep.mu.Lock()
+			busy := ep.slotBusy
+			ep.mu.Unlock()
+			return busy
+		}, "v1.0.0 busy")
+
+		// 用仍受信的 keyB 部署 v1.0.1，v1.0.0 (keyA) 退入 retired。
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.split", Version: "1.0.1", KeyID: "keyB", PrivateKey: privB,
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		// 仅撤销旧代 keyA，保留新代 keyB：v1.0.0 忙退役实例必须立即停止，而 v1.0.1 (keyB) 继续可用。
+		host.cfg.TrustPolicy.Keys[0].Revoked = true
+		cat, err := host.Refresh(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusEnabled || cat.Plugins[0].Version != "1.0.1" {
+			t.Fatalf("trusted keyB v1.0.1 must remain enabled, got %+v", cat.Plugins)
+		}
+		select {
+		case err := <-busyCallCh:
+			if err == nil {
+				t.Fatal("revoked keyA retired call must fail")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("revoked keyA retired instance was not terminated")
+		}
+		// keyB 的 v1.0.1 仍可正常调用。
+		if _, err := host.Call(context.Background(), "fixture.split/echo", json.RawMessage(`{"text":"v2_ok"}`)); err != nil {
+			t.Fatalf("trusted keyB v1.0.1 call failed: %v", err)
+		}
+	})
+
+	t.Run("keep_trusted_current", func(t *testing.T) {
+		pubA, privA := generateTestKeypair(t)
+		pubB, privB := generateTestKeypair(t)
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.keep", Version: "1.0.0", KeyID: "keyA", PrivateKey: privA,
+		})
+
+		launcher := newTestControlledLauncher(stagingDir, binSHA)
+		host := New(Config{
+			DataDir:    dataDir,
+			StagingDir: stagingDir,
+			Launcher:   launcher,
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{
+					{KeyID: "keyA", PublicKey: pubA, AllowedPrefixes: []string{"fixture."}, Revoked: false},
+					{KeyID: "keyB", PublicKey: pubB, AllowedPrefixes: []string{"fixture."}, Revoked: true},
+				},
+			},
+		})
+		t.Cleanup(func() {
+			_ = host.Close(context.Background())
+			launcher.assertZeroResidualProcesses(t)
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.Call(context.Background(), "fixture.keep/echo", json.RawMessage(`{"text":"v1"}`)); err != nil {
+			t.Fatalf("initial trusted call failed: %v", err)
+		}
+		oldPID, ok := host.RunningPID("fixture.keep")
+		if !ok || oldPID <= 0 {
+			t.Fatal("expected live PID for trusted keyA v1.0.0")
+		}
+		oldGen, ok := host.InstanceGeneration("fixture.keep")
+		if !ok {
+			t.Fatal("expected instance generation for trusted keyA v1.0.0")
+		}
+
+		// 磁盘写入由已撤销 keyB 签名的新候选 v1.0.1，刷新必须仅拒绝候选，完整保留 keyA 的在用实例继续服务。
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.keep", Version: "1.0.1", KeyID: "keyB", PrivateKey: privB,
+		})
+		cat, err := host.Refresh(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusEnabled || cat.Plugins[0].Version != "1.0.0" {
+			t.Fatalf("trusted keyA v1.0.0 must stay enabled in catalog after rejecting revoked keyB candidate, got %+v", cat.Plugins)
+		}
+		nowPID, alive := host.RunningPID("fixture.keep")
+		nowGen, _ := host.InstanceGeneration("fixture.keep")
+		if !alive || nowPID != oldPID || nowGen != oldGen {
+			t.Fatalf("trusted current instance must not be stopped or retired: old=(%d,%s) now=(%d,%s,alive=%v)", oldPID, oldGen, nowPID, nowGen, alive)
+		}
+		host.mu.RLock()
+		ep := host.externals["fixture.keep"]
+		host.mu.RUnlock()
+		ep.mu.Lock()
+		retiredCount := len(ep.retired)
+		ep.mu.Unlock()
+		if retiredCount != 0 {
+			t.Fatalf("trusted current instance must not be retired, got retired=%d", retiredCount)
+		}
+
+		res, err := host.Call(context.Background(), "fixture.keep/echo", json.RawMessage(`{"text":"still_trusted"}`))
+		if err != nil {
+			t.Fatalf("trusted keyA v1.0.0 must continue serving: %v", err)
+		}
+		var out struct {
+			Text string `json:"text"`
+			PID  int    `json:"pid"`
+		}
+		_ = json.Unmarshal(res.Output, &out)
+		if out.PID != oldPID || out.Text != "still_trusted" {
+			t.Fatalf("expected continued service from oldPID=%d, got %+v", oldPID, out)
+		}
+	})
+}

@@ -486,11 +486,14 @@ func (p *peer) dispatchBusiness(env pluginapi.Envelope, reqCtx context.Context, 
 				callErr = pluginapi.NewError(pluginapi.CodeNotFound, "tool not registered")
 				return
 			}
-			if spec, hasSpec := p.server.getToolSpec(call.Tool); hasSpec {
-				if err := spec.ValidateValue(call.Input); err != nil {
-					callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool input failed schema validation")
-					return
-				}
+			spec, hasSpec := p.server.getToolSpec(call.Tool)
+			if !hasSpec || spec.Validate() != nil {
+				callErr = pluginapi.NewError(pluginapi.CodeInvalidManifest, "tool input schema is not bound")
+				return
+			}
+			if err := spec.ValidateValue(call.Input); err != nil {
+				callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool input failed schema validation")
+				return
 			}
 			scope := &callScope{parentID: env.ID, allowCapability: true, allowPublish: true}
 			scope.active.Store(true)

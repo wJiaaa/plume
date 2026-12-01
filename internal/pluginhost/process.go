@@ -339,6 +339,8 @@ type runningInstance struct {
 	plugin      *externalPlugin
 	imageGen    string
 	instanceGen string
+	signerKeyID string
+	devUnsigned bool
 	manifest    pluginapi.Manifest
 	child       Child
 	pid         int
@@ -358,6 +360,8 @@ type runningInstance struct {
 	activeBusiness   bool
 	inflightBusiness int
 	stopOnce         sync.Once
+	forceKillOnce    sync.Once
+	forceKillCh      chan struct{}
 	stopSupervisor   chan struct{}
 	supervisorDone   chan struct{}
 	hookQueue        chan pluginapi.HookEvent
@@ -374,8 +378,11 @@ func newRunningInstance(
 	manifest pluginapi.Manifest,
 	img VerifiedImage,
 	instanceGen string,
+	signerKeyID string,
+	devUnsigned bool,
 	tempDir string,
 	child Child,
+	bindInst func(*runningInstance),
 	releaseGlobal func(),
 ) *runningInstance {
 	now := host.clock.Now()
@@ -384,6 +391,8 @@ func newRunningInstance(
 		plugin:            p,
 		imageGen:          img.Generation,
 		instanceGen:       instanceGen,
+		signerKeyID:       signerKeyID,
+		devUnsigned:       devUnsigned,
 		manifest:          manifest,
 		child:             child,
 		pid:               child.PID(),
@@ -391,6 +400,7 @@ func newRunningInstance(
 		releaseGlobal:     releaseGlobal,
 		waitDone:          make(chan struct{}),
 		lastBusinessAt:    now,
+		forceKillCh:       make(chan struct{}),
 		stopSupervisor:    make(chan struct{}),
 		supervisorDone:    make(chan struct{}),
 		hookQueue:         make(chan pluginapi.HookEvent, defaultHookQueueCapacity),
@@ -424,9 +434,17 @@ func newRunningInstance(
 		},
 	})
 
+	// 在启动唯一 Wait 协程前先将实例登记到宿主全局受管表，确保 Close 绝不漏掉已被摘表或仍在握手的实例。
+	if bindInst != nil {
+		bindInst(inst)
+	}
+
 	// 唯一 Wait 协程：对每个子进程恰调用一次 Wait()，完成后才释放原子预留的全局进程名额。
 	go func() {
 		defer func() {
+			if inst.tempDir != "" {
+				_ = os.RemoveAll(inst.tempDir)
+			}
 			inst.releaseGlobalSlot()
 			close(inst.waitDone)
 		}()
@@ -483,6 +501,16 @@ func (inst *runningInstance) crashAndCleanup(protocolFault bool, explicitToken s
 	}
 }
 
+// forceKill 立即打断可能正在进行的优雅关闭宽限等待，并在尚未启动停机时以非优雅模式触发强杀，不阻塞等待 Wait。
+func (inst *runningInstance) forceKill() {
+	inst.forceKillOnce.Do(func() {
+		close(inst.forceKillCh)
+	})
+	go func() {
+		_ = inst.terminate(false, 0)
+	}()
+}
+
 // terminate 幂等关闭子进程并确保 Wait 回收完成。graceful=true 时先发 shutdown 最多等 grace。
 func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error {
 	var termErr error
@@ -499,11 +527,21 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 
 		if graceful && grace > 0 {
 			sctx, cancel := context.WithTimeout(context.Background(), grace)
+			stopWatch := make(chan struct{})
+			go func() {
+				select {
+				case <-inst.forceKillCh:
+					cancel()
+				case <-stopWatch:
+				}
+			}()
 			_, _, _ = inst.transport.request(sctx, pluginapi.OpShutdown, json.RawMessage(`{}`), int(grace/time.Millisecond), true, nil, nil)
+			close(stopWatch)
 			cancel()
 
 			select {
 			case <-inst.waitDone:
+			case <-inst.forceKillCh:
 			case <-time.After(grace):
 			}
 		}
@@ -535,8 +573,12 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 		case <-time.After(200 * time.Millisecond):
 		}
 
-		if inst.tempDir != "" {
-			_ = os.RemoveAll(inst.tempDir)
+		select {
+		case <-inst.waitDone:
+			if inst.tempDir != "" {
+				_ = os.RemoveAll(inst.tempDir)
+			}
+		default:
 		}
 	})
 	return termErr
