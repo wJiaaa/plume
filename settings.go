@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
@@ -19,20 +18,6 @@ import (
 	"plume/internal/magpie"
 	"plume/internal/session"
 )
-
-// settingsFrostShader 复刻旧 Plume 的 .plume-scrim-frost：原生画布上 4px 实时毛玻璃，混上窗口底色（深色 64%、浅色 60%）。
-var settingsFrostShader = shader.MustCompile(`package main
-
-var Tint vec4
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	b := backdropSample(pos)
-	srcRGB := b.rgb / max(b.a, 0.001)
-	blurLayer := vec4(mix(srcRGB, Tint.rgb, Tint.a), 1.0)
-	holeLayer := vec4(Tint.rgb*Tint.a, Tint.a)
-	return mix(holeLayer, blurLayer, b.a)
-}
-`)
 
 type settingsSectionID string
 
@@ -239,14 +224,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Transition(motion.BackdropFade()).
 			Draw(func(painter *ui.Painter, r ui.Rect) {
-				if painter.Accelerated() {
-					settingsFrostShader.Draw(painter, r, shader.Options{
-						BackdropBlur: 4,
-						Uniforms:     map[string]any{"Tint": tint},
-					})
-					return
-				}
-				painter.Fill(r, tint, 0)
+				drawFrostedSurface(painter, r, 4, tint, tint, 0)
 			})
 
 		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
@@ -271,21 +249,19 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 					ui.Text(c, "/").FontSize(14).TextColor(p.inkFaint)
 					ui.Text(c, settingsSectionName(a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
 					ui.Spacer(c)
-					closeButton := ui.ButtonBase(c.Key("settings-close")).Size(30, 30).Radius(p.rBtn).Center().
-						Cursor(ui.CursorPointer).Label("关闭设置").Tooltip("关闭 (Esc)")
-					background := ui.Transparent
-					foreground := p.inkMuted
-					if closeButton.Hovered() {
-						background = p.cardHover
-						foreground = p.ink
-					}
-					closeButton.Background(background).Transition(motion.HoverColors())
-					closeButton.Children(func() {
-						ui.Icon(c, iconClose).Size(15, 15).TextColor(foreground)
-					})
-					closeButton.OnClick(func() {
-						a.modelMenuOpen = false
-						a.settingsOpen = false
+					iconButton(c, p, iconButtonSpec{
+						key:      "settings-close",
+						icon:     iconClose,
+						label:    "关闭设置",
+						tooltip:  "关闭 (Esc)",
+						size:     30,
+						iconSize: 15,
+						radius:   p.rBtn,
+						tone:     iconToneMuted,
+						onClick: func() {
+							a.modelMenuOpen = false
+							a.settingsOpen = false
+						},
 					})
 				})
 				ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
@@ -375,6 +351,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 }
 
 func (a *app) buildAppearancePage(c *ui.Context, p palette) {
+	reduced := a.reduceMotion(c)
 	a.settingsSectionBlock(c, "主题与配色", p, func() {
 		a.settingsRow(c, "界面主题", "跟随系统，或固定浅色、深色", p, func() {
 			selected := 0
@@ -383,7 +360,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-theme", &selected, themeLabels, false, p) {
+			if plumeSegmented(c, "set-theme", &selected, themeLabels, false, reduced, p) {
 				a.prefs.Theme = string(themeSources[selected])
 				mygo.Theme.SetSource(themeSources[selected])
 				a.savePreferences()
@@ -421,8 +398,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW, H: 4}, p.line, 2)
 					painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW * ratio, H: 4}, p.accent, 2)
 					cx := trackX + trackW*ratio
-					painter.Fill(ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, ui.RGB(255, 255, 255), 7)
-					painter.Stroke(ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, p.ink.Alpha(0.22), 7, 1)
+					drawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, p.dark)
 				})
 				if s.Changed() {
 					rounded := math.Round(val*20) / 20
@@ -448,7 +424,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-fontsize", &selected, fontSizeLabels, false, p) {
+			if plumeSegmented(c, "set-fontsize", &selected, fontSizeLabels, false, reduced, p) {
 				a.prefs.FontSize = fontSizeOptions[selected]
 				a.savePreferences()
 			}
@@ -458,7 +434,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 			if a.prefs.WideChat {
 				selected = 1
 			}
-			if plumeSegmented(c, "set-chatwidth", &selected, widthLabels, false, p) {
+			if plumeSegmented(c, "set-chatwidth", &selected, widthLabels, false, reduced, p) {
 				a.prefs.WideChat = selected == 1
 				a.savePreferences()
 			}
@@ -500,7 +476,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-codefontsize", &selected, codeFontSizeLabels, false, p) {
+			if plumeSegmented(c, "set-codefontsize", &selected, codeFontSizeLabels, false, reduced, p) {
 				a.prefs.CodeFontSize = codeFontSizeOptions[selected]
 				a.savePreferences()
 			}
@@ -513,7 +489,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 			if a.prefs.runningIndicatorStyle() == "spinner" {
 				selected = 1
 			}
-			if plumeSegmented(c, "set-runstyle", &selected, runStyleLabels, false, p) {
+			if plumeSegmented(c, "set-runstyle", &selected, runStyleLabels, false, reduced, p) {
 				a.prefs.RunningIndicator = runStyleValues[selected]
 				a.savePreferences()
 			}
@@ -526,7 +502,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-reducemotion", &selected, reduceMotionLabels, false, p) {
+			if plumeSegmented(c, "set-reducemotion", &selected, reduceMotionLabels, false, reduced, p) {
 				a.prefs.ReduceMotion = reduceMotionValues[selected]
 				a.savePreferences()
 			}
@@ -555,6 +531,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 }
 
 func (a *app) buildGeneralPage(c *ui.Context, p palette) {
+	reduced := a.reduceMotion(c)
 	a.settingsSectionBlock(c, "对话与模型行为", p, func() {
 		a.settingsRow(c, "智能标题总结", "首条长消息发出后，后台自动概括简短会话标题（不覆盖手动改过的名）", p, func() {
 			a.settingsSwitch(c, "set-autotitle", "智能标题总结", a.prefs.autoTitleEnabled(), p, func(on bool) {
@@ -570,7 +547,7 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-thinking", &selected, thinkingLabels, false, p) {
+			if plumeSegmented(c, "set-thinking", &selected, thinkingLabels, false, reduced, p) {
 				a.prefs.ThinkingEffort = string(thinkingValues[selected])
 				a.savePreferences()
 			}
@@ -583,7 +560,7 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-permission", &selected, permissionLabels, false, p) {
+			if plumeSegmented(c, "set-permission", &selected, permissionLabels, false, reduced, p) {
 				a.requestPermissionModeChange(permissionValues[selected])
 			}
 		})
@@ -605,7 +582,7 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 						selected = i
 					}
 				}
-				if plumeSegmented(c, "set-retry-max", &selected, retryAttemptLabels, false, p) {
+				if plumeSegmented(c, "set-retry-max", &selected, retryAttemptLabels, false, reduced, p) {
 					a.prefs.RetryMaxAttempts = retryAttemptOptions[selected]
 					a.savePreferences()
 				}
@@ -642,7 +619,7 @@ func (a *app) buildModelsPage(c *ui.Context, p palette) {
 				text, color = fmt.Sprintf("已连接 · %d 个模型", len(a.gateway.Models)), p.ok
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(7, 7).Radius(3.5).Background(color)
+				statusDot(c, 7, color, false)
 				ui.Text(c, text).FontSize(12.5).TextColor(color).SingleLine()
 			})
 		})
@@ -761,18 +738,18 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 	// 顶部搜索与批量工具栏
 	if len(allArchived) > 0 {
 		ui.Row(c.Key("arch-toolbar")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			field := ui.Row(c.Key("arch-search-box")).Grow(1).MinWidth(0).Height(32).Padding(0, 10).Gap(6).
-				Radius(p.rBtn).Background(p.card).Border(1, p.lineSoft).AlignItems(ui.Center)
-			field.Children(func() {
-				ui.Icon(c, iconSearch).Size(13.5, 13.5).TextColor(p.inkFaint).Shrink(0)
-				ui.TextInputBase(c.Key("arch-search-input"), &a.archivedQuery).
-					Label("搜索已归档聊天").Placeholder("按标题筛选已归档聊天…").PlaceholderColor(p.inkFaint).
-					FontSize(13).TextColor(p.ink).Grow(1).MinWidth(0)
-				if a.archivedQuery != "" {
-					clr := ui.ButtonBase(c.Key("arch-search-clear")).Size(18, 18).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label("清空搜索")
-					clr.Children(func() { ui.Icon(c, iconClose).Size(11, 11).TextColor(p.inkFaint) })
-					clr.OnClick(func() { a.archivedQuery = "" })
-				}
+			searchInputBox(c, p, searchInputSpec{
+				boxKey:      "arch-search-box",
+				inputKey:    "arch-search-input",
+				clearKey:    "arch-search-clear",
+				query:       &a.archivedQuery,
+				label:       "搜索已归档聊天",
+				placeholder: "按标题筛选已归档聊天…",
+				clearLabel:  "清空搜索",
+				height:      32,
+				fontSize:    13,
+				iconSize:    13.5,
+				padX:        10,
 			})
 			if len(allArchived) > 1 {
 				selLabel := "批量选择"
@@ -920,22 +897,13 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 }
 
 func (a *app) settingsDangerButton(c *ui.Context, key, label string, p palette, onClick func()) {
-	button := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 10).Radius(p.rBtn).Center().
-		Cursor(ui.CursorPointer).Label(label)
-	bg := ui.Transparent
-	borderCol := p.line
-	if button.Pressed() {
-		bg = p.danger.Alpha(0.15)
-		borderCol = p.danger.Alpha(0.50)
-	} else if button.Hovered() {
-		bg = p.danger.Alpha(0.10)
-		borderCol = p.danger.Alpha(0.50)
-	}
-	button.Background(bg).Border(1, borderCol).Transition(motion.HoverColors())
-	button.Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(p.danger).SingleLine()
+	actionButton(c, p, actionButtonSpec{
+		key:     key,
+		label:   label,
+		tone:    actionToneDangerOutline,
+		size:    actionSizeMD,
+		onClick: onClick,
 	})
-	button.OnClick(onClick)
 }
 
 func (a *app) settingsSectionBlock(c *ui.Context, title string, p palette, rows func()) {
@@ -959,50 +927,15 @@ func (a *app) settingsRow(c *ui.Context, title, detail string, p palette, contro
 }
 
 func (a *app) settingsButton(c *ui.Context, key, label string, p palette, onClick func()) {
-	button := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 10).Radius(p.rBtn).Center().
-		Border(1, p.line).Cursor(ui.CursorPointer).Label(label)
-	background := ui.Transparent
-	if button.Hovered() {
-		background = p.cardHover
-	}
-	button.Background(background).Transition(motion.HoverColors())
-	button.Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(p.ink).SingleLine()
+	actionButton(c, p, actionButtonSpec{
+		key:     key,
+		label:   label,
+		tone:    actionToneOutline,
+		size:    actionSizeMD,
+		onClick: onClick,
 	})
-	button.OnClick(onClick)
 }
 
 func (a *app) settingsSwitch(c *ui.Context, key, label string, checked bool, p palette, onChange func(bool)) {
-	on := checked
-	sw := ui.SwitchBase(c.Key(key), &on).Size(38, 22).Radius(11).
-		Cursor(ui.CursorPointer).Label(label)
-	if sw.Changed() {
-		sw.Checked(on)
-		onChange(on)
-	}
-	trackBg := p.line
-	if on {
-		trackBg = p.accent
-	}
-	sw.Background(trackBg).Transition(ui.ElementTransition{
-		Duration: motion.DurationSmall,
-		Ease:     motion.EaseOut,
-		Colors:   true,
-	})
-	knobX := float32(0)
-	if on {
-		knobX = 16
-	}
-	knobBorder := ui.RGBA(0, 0, 0, 0.14)
-	shadowBlur, shadowAlpha := float32(2.5), float32(0.16)
-	if p.dark {
-		knobBorder = ui.RGBA(0, 0, 0, 0.32)
-		shadowBlur, shadowAlpha = 3, 0.55
-	}
-	sw.Children(func() {
-		ui.Box(c.Key(key+"-knob")).Absolute().Left(3).Top(3).Size(16, 16).Radius(8).
-			Background(ui.RGB(255, 255, 255)).Border(1, knobBorder).
-			Shadow(0, 1, shadowBlur, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
-			AnimatePose(ui.Pose{X: knobX}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOut})
-	})
+	plumeSwitch(c, key, label, checked, a.reduceMotion(c), p, onChange)
 }

@@ -462,7 +462,7 @@ func (a *app) closeProjectPicker(c *ui.Context) {
 	a.projectPickerOpen = false
 	a.projectPickerQuery = ""
 	if c != nil {
-		a.inputHandle.Focus(c)
+		a.projectSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }
@@ -486,7 +486,7 @@ func (a *app) closeBranchMenu(c *ui.Context) {
 	a.branchMenuOpen = false
 	a.branchMenuQuery = ""
 	if c != nil {
-		a.inputHandle.Focus(c)
+		a.branchSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }

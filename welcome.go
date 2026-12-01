@@ -48,11 +48,6 @@ var welcomePrompts = []welcomePrompt{
 	},
 }
 
-const (
-	welcomeSlowDuration   = 300 * time.Millisecond // --plume-t-slow
-	welcomeRevealDuration = 260 * time.Millisecond // --plume-t-reveal
-)
-
 var (
 	welcomeMarkLightOnce sync.Once
 	welcomeMarkLight     *ui.Bitmap
@@ -198,7 +193,7 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 
 	winW, winH := c.Size()
 	compact := winW > 0 && winW < compactWindowWidth
-	reduced := c.Preferences().ReduceMotion
+	reduced := a.reduceMotion(c)
 
 	headerPadRight := float32(176) // pr-44
 	heroSize, heroLH, heroTracking := float32(36), float32(1.15), float32(-0.9)
@@ -228,7 +223,7 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 						FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).TextColor(p.inkMuted)
 					if !reduced {
 						animateFrom(c, line, ui.Pose{Y: 6, Fade: 1}, ui.Pose{}, ui.Animation{
-							Duration: welcomeSlowDuration,
+							Duration: plumeDurationSlow,
 							Ease:     easePlumeOut,
 						})
 					}
@@ -275,7 +270,7 @@ func (a *app) buildWelcomePeek(c *ui.Context, p palette) {
 		mark := ui.Image(c.Key("welcome-mark"), bmp).Size(markSize, markSize).Fit(ui.Contain)
 		if !reduced {
 			animateFrom(c, mark, ui.Pose{YPercent: 24}, ui.Pose{}, ui.Animation{
-				Duration: welcomeSlowDuration,
+				Duration: plumeDurationSlow,
 				Ease:     easePlumeOut,
 			})
 		}
@@ -297,9 +292,9 @@ func (a *app) buildWelcomePromptChip(c *ui.Context, index int, item welcomePromp
 		}
 		chip.Border(1, borderCol).Background(bgCol).Transition(motion.HoverColors())
 		if !reduced {
-			delay := time.Duration(index) * (welcomeRevealDuration / 4)
+			delay := time.Duration(index) * (plumeDurationReveal / 4)
 			animateFrom(c, chip, ui.Pose{Y: -12, Fade: 1}, ui.Pose{}, ui.Animation{
-				Duration: welcomeRevealDuration,
+				Duration: plumeDurationReveal,
 				Ease:     easePlumeOut,
 				Delay:    delay,
 			})

@@ -587,3 +587,169 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		t.Fatalf("翻到左侧后的子菜单不应越过窗口左边界：sub=%v", flippedSub)
 	}
 }
+
+func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+
+	repo := initTempGitRepo(t)
+	if out, err := exec.Command("git", "-C", repo, "branch", "feature-focus").CombinedOutput(); err != nil {
+		t.Fatalf("git branch 失败：%v\n%s", err, out)
+	}
+	h.app.addProjectPath(repo)
+	h.applyUntil("项目与 Git 状态就绪", func() bool {
+		return h.app.gitStatus != nil && h.app.gitStatus.IsRepo
+	})
+
+	now := time.Now().UnixMilli()
+	s := seedTestSession(t, h, "浮层关闭焦点回归", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查焦点"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "收到"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.openSession(s.ID)
+	h.app.selectWorkspaceProject("")
+	h.applyUntil("会话就绪", func() bool {
+		v := h.app.views[s.ID]
+		return v != nil && !v.loading && h.app.currentProject() == nil
+	})
+	h.settle()
+
+	// 先点对话区空白使消息输入框失焦（附带正例校验 Focused("消息") 可被测出 true/false）。
+	if !h.tester.Focused("消息") {
+		t.Fatal("初始进入会话时消息输入框应处于聚焦态（正例校验）")
+	}
+	h.tester.ClickAt(450, 120)
+	h.settle()
+	if h.tester.Focused("消息") {
+		t.Fatal("点击空白后消息输入框应失焦")
+	}
+
+	// 1. 无项目态「聊天」项目签：点开 -> 再点一次关闭，不应聚焦消息输入框。
+	if err := h.tester.Click("项目：聊天"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.app.projectPickerOpen {
+		t.Fatal("点击「聊天」应打开项目选择器")
+	}
+	if err := h.tester.Click("项目：聊天"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.app.projectPickerOpen {
+		t.Fatal("再次点击「聊天」应关闭项目选择器")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("再次点击「聊天」关闭项目选择器后不应聚焦消息输入框")
+	}
+
+	// 2. 打开项目选择器后点外部空白关闭、或选中项目关闭，都不应聚焦消息输入框。
+	if err := h.tester.Click("项目：聊天"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.tester.ClickAt(450, 120)
+	h.settle()
+	if h.app.projectPickerOpen {
+		t.Fatal("点击外部空白应关闭项目选择器")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("点击外部关闭项目选择器后不应聚焦消息输入框")
+	}
+
+	if err := h.tester.Click("项目：聊天"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	projName := filepath.Base(repo)
+	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, projName)
+	if !ok {
+		t.Fatalf("项目选择器中找不到项目项 %q", projName)
+	}
+	h.tester.ClickAt(projItem.Bounds.X+projItem.Bounds.W/2, projItem.Bounds.Y+projItem.Bounds.H/2)
+	h.applyUntil("选中项目后 Git 就绪", func() bool {
+		return h.app.currentProject() != nil && h.app.gitStatus != nil && h.app.gitStatus.IsRepo
+	})
+	h.settle()
+	if h.app.projectPickerOpen {
+		t.Fatal("选中项目后应关闭项目选择器")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("选中项目关闭项目选择器后不应聚焦消息输入框")
+	}
+
+	// 3. 已选项目态：点击项目签左侧打开 -> 再点一次关闭，不应聚焦消息输入框。
+	projChip, ok := h.tester.Find("项目：" + projName)
+	if !ok {
+		t.Fatalf("找不到项目签 %q", "项目："+projName)
+	}
+	chipX, chipY := projChip.X+16, projChip.Y+projChip.H/2
+	h.tester.ClickAt(chipX, chipY)
+	h.settle()
+	if !h.app.projectPickerOpen {
+		t.Fatal("点击项目签应打开项目选择器")
+	}
+	h.tester.ClickAt(chipX, chipY)
+	h.settle()
+	if h.app.projectPickerOpen {
+		t.Fatal("再次点击项目签应关闭项目选择器")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("已选项目态再次点击项目签关闭后不应聚焦消息输入框")
+	}
+
+	// 4. 打开项目选择器后转点「权限模式」，焦点不应被抢回消息输入框。
+	h.tester.ClickAt(chipX, chipY)
+	h.settle()
+	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.app.projectPickerOpen || !h.app.permMenuOpen {
+		t.Fatalf("转点权限模式应关闭项目选择器并打开权限菜单：proj=%v perm=%v", h.app.projectPickerOpen, h.app.permMenuOpen)
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("从项目选择器转点权限模式按钮后不应聚焦消息输入框")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+
+	// 5. Git 分支菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
+	if err := h.tester.Click("Git 分支：main"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.app.branchMenuOpen {
+		t.Fatal("点击分支签应打开分支菜单")
+	}
+	if err := h.tester.Click("Git 分支：main"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.app.branchMenuOpen {
+		t.Fatal("再次点击分支签应关闭分支菜单")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("再次点击分支签关闭分支菜单后不应聚焦消息输入框")
+	}
+
+	// 6. 模型菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
+	modelName := testGateway.Models[1].Name
+	if err := h.tester.Click(modelName); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.app.modelMenuOpen {
+		t.Fatal("点击模型按钮应打开模型菜单")
+	}
+	if err := h.tester.Click(modelName); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.app.modelMenuOpen {
+		t.Fatal("再次点击模型按钮应关闭模型菜单")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("再次点击模型按钮关闭模型菜单后不应聚焦消息输入框")
+	}
+}

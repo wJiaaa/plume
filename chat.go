@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -401,7 +400,7 @@ func (a *app) buildThinkingBlock(c *ui.Context, m *chatMessage, p palette) {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconSparkles).Size(13, 13).TextColor(p.inkMuted)
 				if thinkingActive {
-					plumeGlideText(c, label, 12.5, p.inkMuted, p.ink)
+					plumeGlideText(c, label, 12.5, p.inkMuted, p.ink, a.reduceMotion(c))
 				} else {
 					ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.inkMuted)
 				}
@@ -803,40 +802,6 @@ func nextRunningWake(elapsed, quietFor time.Duration, awaiting bool) time.Durati
 	return wait
 }
 
-func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color) {
-	snapshot := slices.Clone(arrivals)
-	ui.Box(c).Size(streamTraceWidth, streamTraceHeight).Shrink(0).Clip().Draw(func(painter *ui.Painter, r ui.Rect) {
-		if !painter.Preferences().ReduceMotion {
-			painter.AnimationFrameRate(decorativeFrameRate)
-		}
-		nowMs := painter.Now().UnixMilli()
-		spanMs := streamTraceSpan.Milliseconds()
-		binMs := streamTraceBin.Milliseconds()
-		bins := make(map[int64]int, len(snapshot))
-		for _, a := range snapshot {
-			atMs := a.at.UnixMilli()
-			if nowMs-atMs > spanMs+binMs {
-				continue
-			}
-			bins[atMs/binMs] += a.chars
-		}
-		for bin, count := range bins {
-			endMs := min(nowMs, (bin+1)*binMs)
-			ageMs := max(int64(0), nowMs-endMs)
-			if ageMs >= spanMs {
-				continue
-			}
-			barH := float32(2) + min(float32(1), float32(count)/streamTraceFullChars)*9.5
-			grow := min(float32(1), max(float32(0), float32(nowMs-bin*binMs))/250.0)
-			alpha := max(float32(0), 1-float32(ageMs)/float32(spanMs)) * 0.95
-			h := barH * grow
-			x := r.X + r.W - (float32(ageMs)/1000.0)*streamTracePxPerSec - 1.5
-			y := r.Y + r.H - 1.5 - h
-			painter.Fill(ui.Rect{X: x, Y: y, W: 1.5, H: h}, accent.Alpha(alpha), 0)
-		}
-	})
-}
-
 func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
 	now := c.Now()
 	if !m.done {
@@ -873,8 +838,9 @@ func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
 
 	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).Gap(8).AlignItems(ui.Center).Clip()
 	animateFrom(c, row, ui.Pose{Fade: 1}, ui.Pose{}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOut})
+	reduced := a.reduceMotion(c)
 	row.Children(func() {
-		drawThinkingOrb(c, 20, p)
+		drawThinkingOrb(c, 20, p, reduced)
 		ui.Text(c, phrase).FontSize(13).TextColor(p.inkMuted).SingleLine()
 		readout(formatElapsed(elapsed))
 		if !awaiting && tokens > 0 {
@@ -885,7 +851,7 @@ func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
 		}
 		if streaming && len(m.arrivals) > 0 {
 			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint)
-			drawStreamTrace(c, m.arrivals, p.accent)
+			drawStreamTrace(c, m.arrivals, p.accent, reduced)
 		}
 		if statusText != "" {
 			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint)
@@ -894,7 +860,7 @@ func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
 				baseCol = p.warning
 				litCol = p.warning.Mix(p.ink, 0.45)
 			}
-			plumeGlideText(c, statusText, 13, baseCol, litCol)
+			plumeGlideText(c, statusText, 13, baseCol, litCol, reduced)
 		}
 	})
 }

@@ -246,12 +246,11 @@ func (a *app) closeModelMenu(c *ui.Context) {
 	if !a.modelMenuOpen {
 		return
 	}
-	fromSettings := a.modelMenuFromSettings
 	a.modelMenuOpen = false
-	if !fromSettings && !a.settingsOpen {
-		a.inputHandle.Focus(c)
+	if c != nil {
+		a.modelSearchHandle.CancelFocus(c)
+		c.Invalidate()
 	}
-	c.Invalidate()
 }
 
 // buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
@@ -266,7 +265,8 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	brand := brandOfModel(model.modelID, model.name)
 	tip := fmt.Sprintf("%s · %s · %s 上下文", model.provider, model.name, model.window)
 
-	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
+	// ButtonBase 默认 Shrink(0)；输入框变窄时要由模型名先截断让位，否则发送按钮会被挤出卡片。
+	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
 	background := ui.Transparent
 	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
@@ -275,15 +275,7 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	btn.Background(background).Transition(motion.HoverColors())
 
 	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
-	roll := ui.ElementTransition{
-		Duration:     motion.DurationSmall,
-		Ease:         motion.EaseOutStrong,
-		ExitDuration: motion.DurationSmallOut,
-		ExitEase:     motion.EaseIn,
-		Colors:       true,
-		Enter:        &ui.Motion{Y: -7},
-		Exit:         &ui.Motion{Y: 7},
-	}
+	roll := verticalRollTransition()
 	btn.Children(func() {
 		ui.Row(c.Key("composer-model-" + model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0).Transition(roll).Children(func() {
 			buildModelBrandIcon(c, brand, 13, p)
@@ -319,14 +311,10 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 		bg = p.cardHover
 	}
 	btn.Background(bg).Transition(motion.HoverColors())
-	chevron := ui.Pose{}
-	if openHere {
-		chevron.Rotate = 180
-	}
+	reduced := a.reduceMotion(c)
 	btn.Children(func() {
-		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered())
-		ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(p.inkFaint).Shrink(0).
-			AnimatePose(chevron, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong})
+		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered(), reduced)
+		rotatingDropdownChevron(c, openHere, 12, p.inkFaint, reduced)
 	})
 	if btn.Clicked() {
 		if openHere {
@@ -508,9 +496,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	}
 	spec.body = func(_ ui.Element) {
 		if len(sections) == 0 {
-			ui.Box(c).FillWidth().Padding(24, 8).Center().Children(func() {
-				ui.Text(c, "没有匹配的模型").FontSize(13).TextColor(p.inkFaint)
-			})
+			popoverMenuEmpty(c, "没有匹配的模型", p)
 			return
 		}
 		for _, section := range sections {
@@ -539,23 +525,26 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	a.buildPopover(c, p, spec)
 }
 
-// buildModelMenuSearch 对齐 Plume MenuSearch：34px 高、13px 放大镜、无内框单行输入、清除钮、方向键/回车/Esc。
+// buildModelMenuSearch 对齐 Plume MenuSearch：复用 buildPopoverSearchBarEx 并接管 ↑↓/回车/Esc 键。
 // 下方的分隔线由 buildPopover 的 header 槽位统一绘制。
 func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at int) {
-	ui.Row(c.Key("model-menu-search-bar")).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).
-		AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.inkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key("model-menu-search-input"), &a.modelMenuQuery).
-			Label("搜索模型或供应商").
-			Placeholder("搜索模型或供应商").
-			PlaceholderColor(p.inkFaint).
-			FontSize(14).TextColor(p.ink).
-			Grow(1).MinWidth(0).
-			Bind(&a.modelSearchHandle)
-		if a.modelMenuOpen {
-			in.AutoFocus()
-		}
-		in.OnTextKey(func(k ui.TextKey) bool {
+	resetList := func() {
+		a.modelMenuPrevQuery = ""
+		a.modelMenuActive = 0
+		a.modelMenuScroll.Y = 0
+	}
+	buildPopoverSearchBarEx(c, p, popoverSearchBarSpec{
+		barKey:      "model-menu-search-bar",
+		inputKey:    "model-menu-search-input",
+		clearKey:    "model-search-clear",
+		query:       &a.modelMenuQuery,
+		handle:      &a.modelSearchHandle,
+		placeholder: "搜索模型或供应商",
+		clearLabel:  "清除搜索",
+		fontSize:    14,
+		autoFocus:   a.modelMenuOpen,
+		onClear:     resetList,
+		onKey: func(k ui.TextKey) bool {
 			if k.Mods != 0 {
 				return false
 			}
@@ -575,46 +564,20 @@ func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at
 			case ui.KeyEnter:
 				if at >= 0 && at < len(reachable) {
 					a.chooseModel(reachable[at])
-					a.modelMenuOpen = false
-					if !a.modelMenuFromSettings && !a.settingsOpen {
-						a.inputHandle.Focus()
-					}
+					a.closeModelMenu(c)
 				}
 				return true
 			case ui.KeyEscape:
 				if k.Text() != "" {
 					k.SetText("")
 					a.modelMenuQuery = ""
-					a.modelMenuPrevQuery = ""
-					a.modelMenuActive = 0
-					a.modelMenuScroll.Y = 0
+					resetList()
 					return true
 				}
 				return false
 			}
 			return false
-		})
-		if a.modelMenuQuery != "" {
-			clr := ui.ButtonBase(c.Key("model-search-clear")).Size(16, 16).Radius(min(p.rSM, 8)).Center().
-				Cursor(ui.CursorPointer).Label("清除搜索").Tooltip("清除搜索")
-			bg := ui.Transparent
-			fg := p.inkFaint
-			if clr.Hovered() {
-				bg = p.cardHover
-				fg = p.ink
-			}
-			clr.Background(bg).Transition(motion.HoverColors())
-			clr.Children(func() {
-				ui.Icon(c, iconClose).Size(10.5, 10.5).TextColor(fg)
-			})
-			if clr.Clicked() {
-				a.modelMenuQuery = ""
-				a.modelMenuPrevQuery = ""
-				a.modelMenuActive = 0
-				a.modelMenuScroll.Y = 0
-				a.modelSearchHandle.Focus(c)
-			}
-		}
+		},
 	})
 }
 
@@ -664,7 +627,7 @@ func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool
 		fg = p.ink
 	}
 	btn.Background(bg).Transition(motion.HoverColors())
-	fg = btn.AnimateColor("fg", fg, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+	fg = btn.AnimateColor("fg", fg, hoverFadeAnimation(a.reduceMotion(c)))
 	btn.Children(func() {
 		icon(fg)
 	})
@@ -697,15 +660,11 @@ func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, fol
 		color = p.inkMuted
 		background = p.cardHover
 	}
-	color = head.AnimateColor("color", color, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+	reduced := a.reduceMotion(c)
+	color = head.AnimateColor("color", color, hoverFadeAnimation(reduced))
 	head.Background(background).Transition(motion.HoverColors())
-	chevron := ui.Pose{Rotate: 90}
-	if folded {
-		chevron.Rotate = 0
-	}
 	head.Children(func() {
-		ui.Icon(c, iconChevron).Size(11, 11).TextColor(color).Shrink(0).
-			AnimatePose(chevron, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong})
+		rotatingChevron(c, !folded, 11, color, 0, reduced)
 		ui.Text(c, section.title).FontSize(12).TextColor(color).SingleLine().Grow(1).MinWidth(0)
 		ui.Text(c, count).FontSize(12).TextColor(color).FontFeatures("tnum").Shrink(0)
 	})
@@ -770,8 +729,9 @@ func (a *app) buildModelMenuRow(
 	}
 
 	row.Background(background).Transition(motion.HoverColors())
+	reduced := a.reduceMotion(c)
 	// 悬停时上下文窗口往上淡出、收藏星从下面浮进来；用姿态做，只重绘。
-	swapAnim := ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut}
+	swapAnim := hoverFadeAnimation(reduced)
 	windowPose := ui.Pose{}
 	starPose := ui.Pose{Y: 4, Fade: 1}
 	if hovered {
@@ -792,7 +752,7 @@ func (a *app) buildModelMenuRow(
 			ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
 				buildModelBrandIcon(c, brand, 14, p)
 			})
-			plumeScrollText(c, key+"-name", displayLabel, 14, 400, p.ink, hovered)
+			plumeScrollText(c, key+"-name", displayLabel, 14, 400, p.ink, hovered, reduced)
 		})
 
 		if !searchable && a.modelMenuQuery == "" {
@@ -843,34 +803,4 @@ func (a *app) buildModelMenuRow(
 		})
 	})
 	return row.Clicked() && !starClicked
-}
-
-// verticalFadeMask 生成与 Plume scroll.css .plume-fade-y 相同 ease-out 曲线的竖向遮罩。
-func verticalFadeMask(topFrac, bottomFrac float32) ui.LinearGradient {
-	solid := ui.RGB(0, 0, 0)
-	stops := make([]ui.GradientStop, 0, 16)
-	if topFrac > 0.002 {
-		stops = append(stops,
-			ui.GradientStop{Color: ui.Transparent, At: 0},
-			ui.GradientStop{Color: solid.Alpha(0.19), At: topFrac * 0.26},
-			ui.GradientStop{Color: solid.Alpha(0.60), At: topFrac * 0.57},
-			ui.GradientStop{Color: solid.Alpha(0.94), At: topFrac * 0.86},
-			ui.GradientStop{Color: solid, At: topFrac},
-		)
-	} else {
-		stops = append(stops, ui.GradientStop{Color: solid, At: 0})
-	}
-	if bottomFrac > 0.002 {
-		bStart := max(topFrac, 1-bottomFrac)
-		stops = append(stops,
-			ui.GradientStop{Color: solid, At: bStart},
-			ui.GradientStop{Color: solid.Alpha(0.94), At: 1 - bottomFrac*0.86},
-			ui.GradientStop{Color: solid.Alpha(0.60), At: 1 - bottomFrac*0.57},
-			ui.GradientStop{Color: solid.Alpha(0.19), At: 1 - bottomFrac*0.26},
-			ui.GradientStop{Color: ui.Transparent, At: 1},
-		)
-	} else {
-		stops = append(stops, ui.GradientStop{Color: solid, At: 1})
-	}
-	return ui.LinearGradient{Angle: 180, Stops: stops}
 }

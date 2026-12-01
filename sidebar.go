@@ -533,7 +533,7 @@ func (a *app) buildGroupActivity(c *ui.Context, sessions []session.Summary, coun
 	case groupMarkRunning:
 		tip := fmt.Sprintf("%d 个会话正在执行", runCount)
 		ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
-			drawActionSpinner(c, 14, p.accent)
+			drawActionSpinner(c, 14, p.accent, a.reduceMotion(c))
 		})
 	case groupMarkFailed:
 		a.groupActivityDot(c, "执行失败 · 未查看", p.danger)
@@ -595,7 +595,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		mainBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				a.sessionStatusMark(c, summary, p)
-				tb := plumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, p.ink, hovered && !menuOpen, reveal, hoverClear)
+				tb := plumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, a.reduceMotion(c))
 				if tb.W > 0 {
 					*prevTitleRight = tb.X + tb.W
 				}
@@ -665,12 +665,13 @@ func (a *app) sessionStatusMark(c *ui.Context, summary session.Summary, p palett
 	slot := ui.Box(c).Size(14, 14).Shrink(0).Center()
 	switch {
 	case running:
+		reduced := a.reduceMotion(c)
 		slot.Tooltip("正在执行").Children(func() {
 			if a.prefs.runningIndicatorStyle() == "spinner" {
-				drawActionSpinner(c, 12, p.accent)
+				drawActionSpinner(c, 12, p.accent, reduced)
 				return
 			}
-			drawPlumeBreathe(c, 12, p.accent, p.violet)
+			drawPlumeBreathe(c, 12, p.accent, p.violet, reduced)
 		})
 	case act == activityDone:
 		slot.Tooltip("已完成 · 未查看").Draw(func(painter *ui.Painter, r ui.Rect) {

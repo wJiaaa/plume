@@ -185,7 +185,7 @@ func (a *app) buildToolGroupCard(c *ui.Context, m *chatMessage, p palette) {
 			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 				switch {
 				case runningCount > 0:
-					drawActionSpinner(c, 13, p.accent)
+					drawActionSpinner(c, 13, p.accent, a.reduceMotion(c))
 				case failedCount > 0:
 					ui.Icon(c, iconXCircle).Size(13.5, 13.5).TextColor(p.danger).Shrink(0)
 				default:
@@ -193,7 +193,7 @@ func (a *app) buildToolGroupCard(c *ui.Context, m *chatMessage, p palette) {
 				}
 
 				if runningCount > 0 {
-					plumeGlideText(c, headline, 12.5, p.inkMuted, p.ink)
+					plumeGlideText(c, headline, 12.5, p.inkMuted, p.ink, a.reduceMotion(c))
 				} else {
 					ui.Text(c, headline).FontSize(12.5).FontWeight(500).TextColor(p.inkMuted).SingleLine()
 				}
@@ -240,7 +240,7 @@ func (a *app) buildToolCallItem(c *ui.Context, msgID, idx int, tc *toolCallEntry
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				switch {
 				case !tc.done:
-					drawActionSpinner(c, 12, p.accent)
+					drawActionSpinner(c, 12, p.accent, a.reduceMotion(c))
 				case tc.isError:
 					ui.Icon(c, iconXCircle).Size(12.5, 12.5).TextColor(p.danger).Shrink(0)
 				default:

@@ -2,7 +2,6 @@ package main
 
 import (
 	"math"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
@@ -19,8 +18,6 @@ const (
 	effortSliderCols = 19
 	effortSliderRows = 3
 )
-
-var easePlumeSoft = ui.CubicBezier(0.4, 0, 0.2, 1)
 
 type thinkingOption struct {
 	value  llm.ThinkingEffort
@@ -52,18 +49,6 @@ func thinkingEffortOption(e llm.ThinkingEffort) thinkingOption {
 
 func thinkingEffortLabel(e llm.ThinkingEffort) string {
 	return thinkingEffortOption(e).label
-}
-
-func effortRollTransition() ui.ElementTransition {
-	return ui.ElementTransition{
-		Duration:     motion.DurationSmall,
-		Ease:         motion.EaseOutStrong,
-		ExitDuration: motion.DurationSmallOut,
-		ExitEase:     motion.EaseIn,
-		Colors:       true,
-		Enter:        &ui.Motion{Y: -7},
-		Exit:         &ui.Motion{Y: 7},
-	}
 }
 
 // effortThrustPulse 对齐旧 Plume models.css @keyframes plume-thrust：
@@ -101,7 +86,7 @@ func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 	}
 	btn.Background(bg).Transition(motion.HoverColors())
 
-	roll := effortRollTransition()
+	roll := verticalRollTransition()
 	btn.Children(func() {
 		ui.Icon(c, iconBrain).Size(16, 16).TextColor(p.ink).Shrink(0)
 		ui.Box(c.Key("effort-trigger-label-" + string(opt.value))).Transition(roll).Children(func() {
@@ -135,7 +120,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 		a.thinkingSliderVal = float64(curIdx)
 	}
 
-	roll := effortRollTransition()
+	roll := verticalRollTransition()
 	const contentW float32 = popoverWidthDefault - 2 - 24 // 224 卡片宽 - 2px 边框 - 左右各 12px 内衬
 
 	// 预先量出所有档位说明的最大高度，换档时下面高度不变、滑杆不上下跳动。
@@ -181,23 +166,17 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 					})
 					ui.Spacer(c)
 
-					helpBtn := ui.ButtonBase(c.Key("effort-help-btn")).Size(22, 22).Radius(p.rBtn).Center().
-						Cursor(ui.CursorPointer).Label("各档位说明").Tooltip("各档位说明")
-					helpBg := ui.Transparent
-					helpFg := p.inkFaint
-					if a.thinkingHelpOpen || helpBtn.Hovered() {
-						helpBg = p.cardHover
-						helpFg = p.ink
-					}
-					if helpBtn.Pressed() {
-						helpBg = p.elevated
-					}
-					helpBtn.Background(helpBg).Transition(motion.HoverColors())
-					helpBtn.Children(func() {
-						ui.Icon(c, iconCircleHelp).Size(13, 13).TextColor(helpFg)
-					})
-					helpBtn.OnClick(func() {
-						a.thinkingHelpOpen = !a.thinkingHelpOpen
+					iconButton(c, p, iconButtonSpec{
+						key:      "effort-help-btn",
+						icon:     iconCircleHelp,
+						label:    "各档位说明",
+						size:     22,
+						iconSize: 13,
+						radius:   p.rBtn,
+						active:   a.thinkingHelpOpen,
+						onClick: func() {
+							a.thinkingHelpOpen = !a.thinkingHelpOpen
+						},
 					})
 				})
 
@@ -218,7 +197,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 				})
 
 				// 可折叠的各档位说明（点击右上角「?」展开/收起）。
-				a.collapsibleBlock(c, "effort-help", a.thinkingHelpOpen, func() {
+				plumeCollapsibleBlock(c, "effort-help", a.thinkingHelpOpen, a.reduceMotion(c), func() {
 					ui.Column(c).FillWidth().Margin(10, 0, 0, 0).Padding(10, 0, 0, 0).
 						BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft).Gap(4).Children(func() {
 						for _, entry := range thinkingOptions {
@@ -245,14 +224,15 @@ func (a *app) buildEffortDotSlider(c *ui.Context, curIdx, maxIdx int, atMax bool
 		Step(1).FillWidth().Height(24).Padding(0, 8).
 		Cursor(ui.CursorPointer).Label("调整推理强度")
 
+	reduced := a.reduceMotion(c)
 	targetRatio := float32(0)
 	if maxIdx > 0 {
 		targetRatio = float32(curIdx) / float32(maxIdx)
 	}
-	animRatio := slider.AnimateTo("effort-knob-ratio", targetRatio, ui.Animation{
-		Duration: 200 * time.Millisecond,
+	animRatio := slider.AnimateTo("effort-knob-ratio", targetRatio, animOrInstant(ui.Animation{
+		Duration: plumeDurationBase,
 		Ease:     easePlumeOut,
-	})
+	}, reduced))
 	litCols := int(math.Round(float64(animRatio) * effortSliderCols))
 
 	slider.Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -276,7 +256,7 @@ func (a *app) buildEffortDotSlider(c *ui.Context, curIdx, maxIdx int, atMax bool
 			litColor = p.violet
 		}
 		dimColor := p.inkFaint.Alpha(0.30)
-		animateThrust := atMax && litCols > 0 && !painter.Preferences().ReduceMotion
+		animateThrust := atMax && litCols > 0 && !reduced
 		var nowMs float64
 		if animateThrust {
 			painter.AnimationFrameRate(decorativeFrameRate)
@@ -308,16 +288,7 @@ func (a *app) buildEffortDotSlider(c *ui.Context, curIdx, maxIdx int, atMax bool
 		knobCX := r.X + 8 + animRatio*max(float32(0), r.W-16)
 		knobCY := r.Y + r.H/2
 		knobRect := ui.Rect{X: knobCX - 7.5, Y: knobCY - 7.5, W: 15, H: 15}
-		knobRadius := p.rXS
-		if p.dark {
-			painter.Shadow(knobRect, knobRadius, 0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.55))
-			painter.Fill(knobRect, ui.RGB(255, 255, 255), knobRadius)
-			painter.Stroke(knobRect, ui.RGBA(0, 0, 0, 0.32), knobRadius, 1)
-		} else {
-			painter.Shadow(knobRect, knobRadius, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, 0.16))
-			painter.Fill(knobRect, ui.RGB(255, 255, 255), knobRadius)
-			painter.Stroke(knobRect, ui.RGBA(0, 0, 0, 0.14), knobRadius, 1)
-		}
+		drawWhiteKnob(painter, knobRect, p.rXS, p.dark)
 	})
 
 	slider.OnChange(func() {
