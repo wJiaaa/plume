@@ -327,6 +327,7 @@ type app struct {
 	pendingDraftSet bool
 	pendingFocusEnd bool
 	pendingFocus    bool
+	ac              composerAutocompleteState
 	// welcomeShown 每回到一次新对话加一，欢迎页按它换 key，好重播入场。
 	welcomeShown     int
 	welcomeScroll    ui.ScrollState
@@ -411,6 +412,7 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		modelMenuLastPtr:   ui.Point{X: -1, Y: -1},
 		inputHistoryCursor: -1,
 		archivedSelected:   map[string]bool{},
+		ac:                 composerAutocompleteState{pendingCursor: -1},
 	}
 	if store != nil {
 		reg := agent.NewRegistry()
@@ -471,7 +473,7 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.projectMenu != nil ||
 		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
 		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen || a.revertConfirm != nil || a.retryConfirm ||
-		a.lightbox != nil || a.quotePreviewID != ""
+		a.lightbox != nil || a.quotePreviewID != "" || a.ac.open
 }
 
 func (a *app) closeTransientPopovers() {
@@ -489,6 +491,7 @@ func (a *app) closeTransientPopovers() {
 	a.panelAddMenuOpen = false
 	a.panelAddMenuIdx = -1
 	a.quotePreviewID = ""
+	a.ac.open = false
 	if v := a.currentView(); v != nil {
 		v.selQuote.dismiss()
 	}
@@ -881,9 +884,24 @@ func (a *app) sendFromComposer(text string) {
 	a.attachments = nil
 	a.quotes = nil
 	a.quotePreviewID = ""
+	a.ac.open = false
+	a.ac.items = nil
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
 	delete(a.drafts, a.currentID)
+	if len(atts) == 0 && len(qs) == 0 {
+		expanded, handled := a.expandComposerText(text)
+		if handled {
+			return
+		}
+		text = expanded
+	} else if text != "" {
+		expanded, handled := a.expandComposerText(text)
+		if handled {
+			return
+		}
+		text = expanded
+	}
 	a.sendMessageWithQuotes(text, atts, qs)
 }
 
@@ -2220,6 +2238,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildNotifyMenu(c, p)
 	a.buildContextPopover(c, p)
 	a.buildQuotePreviewPopover(c, p)
+	a.buildComposerAutocompletePopover(c, p)
 	a.buildThinkingMenu(c, p)
 	a.buildPanelAddMenu(c, p)
 	a.buildModelMenu(c, p, false)

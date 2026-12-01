@@ -2664,7 +2664,11 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								a.pendingDraft = ""
 								a.pendingDraftSet = false
 							}
-							if a.pendingFocusEnd {
+							if a.ac.pendingCursor >= 0 {
+								pos := a.ac.pendingCursor
+								input.SetTextSelection(pos, pos)
+								a.ac.pendingCursor = -1
+							} else if a.pendingFocusEnd {
 								n := utf8.RuneCountInString(a.input)
 								input.SetTextSelection(n, n)
 								a.pendingFocusEnd = false
@@ -2673,7 +2677,11 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								a.inputHandle.Focus(c)
 								a.pendingFocus = false
 							}
+							a.syncComposerAutocomplete(c, input)
 							input.OnTextKey(func(key ui.TextKey) bool {
+								if a.handleAutocompleteTextKey(key) {
+									return true
+								}
 								if key.Key == ui.KeyV && key.Mods == ui.Cmd {
 									if a.tryPasteClipboardImage() {
 										return true

@@ -456,6 +456,7 @@ func (a *app) onWorkspaceChanged() {
 		a.branchMenuOpen = false
 		a.branchSwitching = false
 	}
+	a.invalidateAutocompleteCaches()
 	a.refreshGitStatusFor(cwd, false)
 	a.refreshProjectConfigFor(cwd)
 	a.syncOpenPanelsWorkspace(false)
