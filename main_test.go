@@ -13,7 +13,9 @@ import (
 	"plume/internal/agent"
 	"plume/internal/llm"
 	"plume/internal/magpie"
+	"plume/internal/prefs"
 	"plume/internal/session"
+	"plume/internal/ui/design"
 )
 
 // scriptedModel 每收到 next 里的一段就吐一段，next 关掉时答完，ctx 取消时按停下收尾。
@@ -296,8 +298,8 @@ func TestGatewayModelChoice(t *testing.T) {
 	// 偏好按顺序写盘。
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		raw, _ := os.ReadFile(preferencesPath(h.app.dataDir))
-		var saved preferences
+		raw, _ := os.ReadFile(prefs.Path(h.app.dataDir))
+		var saved prefs.Value
 		if json.Unmarshal(raw, &saved) == nil && saved.MagpieDefault == "company/a" && saved.Model == "magpie/company/a" {
 			break
 		}
@@ -321,7 +323,7 @@ func TestSidebarResize(t *testing.T) {
 				return
 			}
 			if time.Now().After(deadline) {
-				raw, _ := os.ReadFile(preferencesPath(h.app.dataDir))
+				raw, _ := os.ReadFile(prefs.Path(h.app.dataDir))
 				t.Fatalf("落盘侧栏宽度应为 %v，文件是 %s", want, raw)
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -329,7 +331,7 @@ func TestSidebarResize(t *testing.T) {
 	}
 
 	// 悬停在分界处显示左右调宽光标，移开恢复默认。
-	h.tester.Move(sidebarDefaultWidth, 300)
+	h.tester.Move(design.SidebarDefaultWidth, 300)
 	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
 		t.Fatalf("悬停侧栏边界应显示调宽光标，实际是 %v", got)
 	}
@@ -339,32 +341,32 @@ func TestSidebarResize(t *testing.T) {
 	}
 
 	// 拖宽 100px，侧栏开关位置同步右移，松手后落盘。
-	toggleBefore, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	toggleBefore, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok {
 		t.Fatal("找不到侧栏开关")
 	}
-	h.tester.Move(sidebarDefaultWidth, 300)
-	h.tester.Press(sidebarDefaultWidth, 300)
-	h.tester.Move(sidebarDefaultWidth+100, 300)
-	if h.app.prefs.SidebarWidth != sidebarDefaultWidth+100 {
-		t.Fatalf("拖宽后宽度应为 %v，实际 %v", sidebarDefaultWidth+100, h.app.prefs.SidebarWidth)
+	h.tester.Move(design.SidebarDefaultWidth, 300)
+	h.tester.Press(design.SidebarDefaultWidth, 300)
+	h.tester.Move(design.SidebarDefaultWidth+100, 300)
+	if h.app.prefs.SidebarWidth != design.SidebarDefaultWidth+100 {
+		t.Fatalf("拖宽后宽度应为 %v，实际 %v", design.SidebarDefaultWidth+100, h.app.prefs.SidebarWidth)
 	}
-	toggleAfter, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	toggleAfter, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok || toggleAfter.X != toggleBefore.X+100 {
 		t.Fatalf("侧栏开关应跟着右移 100px：之前 %v，之后 %v", toggleBefore, toggleAfter)
 	}
-	h.tester.Release(sidebarDefaultWidth+100, 300)
-	waitSavedWidth(sidebarDefaultWidth + 100)
+	h.tester.Release(design.SidebarDefaultWidth+100, 300)
+	waitSavedWidth(design.SidebarDefaultWidth + 100)
 
 	// 拖过上限后回拉：指针回到边界内之前保持上限，过线后重新跟手。
 	startX := h.app.prefs.SidebarWidth
 	h.tester.Press(startX, 300)
-	h.tester.Move(sidebarMaxWidth+40, 300)
-	if h.app.prefs.SidebarWidth != sidebarMaxWidth {
-		t.Fatalf("拖过上限应夹在 %v，实际 %v", sidebarMaxWidth, h.app.prefs.SidebarWidth)
+	h.tester.Move(design.SidebarMaxWidth+40, 300)
+	if h.app.prefs.SidebarWidth != design.SidebarMaxWidth {
+		t.Fatalf("拖过上限应夹在 %v，实际 %v", design.SidebarMaxWidth, h.app.prefs.SidebarWidth)
 	}
-	h.tester.Move(sidebarMaxWidth+20, 300)
-	if h.app.prefs.SidebarWidth != sidebarMaxWidth {
+	h.tester.Move(design.SidebarMaxWidth+20, 300)
+	if h.app.prefs.SidebarWidth != design.SidebarMaxWidth {
 		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.prefs.SidebarWidth)
 	}
 	h.tester.Move(400, 300)
@@ -383,36 +385,36 @@ func TestSidebarResize(t *testing.T) {
 	if shown, _ := h.app.sidebarWidthFor(760); shown != 340 {
 		t.Fatalf("760px 窗口下侧栏显示宽度应夹到 340，实际 %v", shown)
 	}
-	toggleNarrow, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	toggleNarrow, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok || toggleNarrow.X != 340-10-28 {
 		t.Fatalf("窄窗下侧栏开关应停在 %v，实际 %v", 340-10-28, toggleNarrow)
 	}
 	h.tester.SetSize(1240, 760)
 	h.tester.Frame()
-	toggleWide, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	toggleWide, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok || toggleWide.X != 400-10-28 {
 		t.Fatalf("窗口拉宽后侧栏开关应回到 %v，实际 %v", 400-10-28, toggleWide)
 	}
 
-	// 拖过下限夹在 sidebarMinWidth。
+	// 拖过下限夹在 design.SidebarMinWidth。
 	h.tester.Press(400, 300)
 	h.tester.Move(180, 300)
-	if h.app.prefs.SidebarWidth != sidebarMinWidth {
-		t.Fatalf("拖过下限应夹在 %v，实际 %v", sidebarMinWidth, h.app.prefs.SidebarWidth)
+	if h.app.prefs.SidebarWidth != design.SidebarMinWidth {
+		t.Fatalf("拖过下限应夹在 %v，实际 %v", design.SidebarMinWidth, h.app.prefs.SidebarWidth)
 	}
 	h.tester.Release(180, 300)
-	waitSavedWidth(sidebarMinWidth)
+	waitSavedWidth(design.SidebarMinWidth)
 
 	// 双击边界恢复默认宽度。
-	h.tester.ClickAt(sidebarMinWidth, 300)
-	h.tester.ClickAt(sidebarMinWidth, 300)
-	if h.app.prefs.SidebarWidth != sidebarDefaultWidth {
-		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", sidebarDefaultWidth, h.app.prefs.SidebarWidth)
+	h.tester.ClickAt(design.SidebarMinWidth, 300)
+	h.tester.ClickAt(design.SidebarMinWidth, 300)
+	if h.app.prefs.SidebarWidth != design.SidebarDefaultWidth {
+		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", design.SidebarDefaultWidth, h.app.prefs.SidebarWidth)
 	}
-	waitSavedWidth(sidebarDefaultWidth)
+	waitSavedWidth(design.SidebarDefaultWidth)
 
 	// 先拖到 310，再收起侧栏：收起后边界不再响应，重新展开后保持 310。
-	h.tester.Press(sidebarDefaultWidth, 300)
+	h.tester.Press(design.SidebarDefaultWidth, 300)
 	h.tester.Move(310, 300)
 	h.tester.Release(310, 300)
 	waitSavedWidth(310)
@@ -428,7 +430,7 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.prefs.SidebarWidth != 310 {
 		t.Fatalf("重新展开后宽度应保持 310，实际 %v", h.app.prefs.SidebarWidth)
 	}
-	toggleRestored, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	toggleRestored, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok || toggleRestored.X != 310-10-28 {
 		t.Fatalf("重新展开后侧栏开关应在 %v，实际 %v", 310-10-28, toggleRestored)
 	}
@@ -447,7 +449,7 @@ func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到前进按钮")
 	}
-	toggle, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
+	toggle, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok {
 		t.Fatal("找不到侧栏开关")
 	}
@@ -468,7 +470,7 @@ func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
 	if !ok || backCollapsed.X != back.X {
 		t.Fatalf("收起后后退按钮位置不应变化：before=%v after=%v", back, backCollapsed)
 	}
-	toggleCollapsed, ok := h.tester.Find("展开侧边栏 (" + shortcutLabel("B") + ")")
+	toggleCollapsed, ok := h.tester.Find("展开侧边栏 (" + design.ShortcutLabel("B") + ")")
 	if !ok || toggleCollapsed.X != forward.X+forward.W+4 {
 		t.Fatalf("收起后侧栏开关应在前进按钮右侧 4px：forward=%v toggle=%v", forward, toggleCollapsed)
 	}
@@ -511,8 +513,8 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 
 	// 在对话区中央向上轻滚一格（<= 160px）：离开底部但未达显现门槛，按钮不应出现。
-	paneLeft := sidebarDefaultWidth
-	paneRight := float32(1240) - cardInset
+	paneLeft := design.SidebarDefaultWidth
+	paneRight := float32(1240) - design.CardInset
 	paneCenterX := (paneLeft + paneRight) / 2
 	h.tester.Move(paneCenterX, 320)
 	h.tester.Scroll(paneCenterX, 320, 0, -80)
@@ -656,7 +658,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 
 	// 退场过渡原地纯淡出（不往下掉），入场从下方 6px 上浮淡入。
-	tr := backToLatestTransition()
+	tr := design.BackToLatestTransition()
 	if tr.Enter == nil || tr.Enter.Y != 6 || tr.Enter.Opacity != 0 {
 		t.Fatalf("入场过渡应从下方 6px 淡入，实际 %+v", tr.Enter)
 	}
@@ -678,14 +680,14 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &manifest); err != nil {
 		t.Fatalf("解析 mygo.json 失败：%v", err)
 	}
-	if appName != "Plume" {
-		t.Fatalf("appName 应为 Plume，实际 %q", appName)
+	if design.AppName != "Plume" {
+		t.Fatalf("design.AppName 应为 Plume，实际 %q", design.AppName)
 	}
-	if manifest.Name != appName {
-		t.Fatalf("mygo.json 应用名应为 %q，实际 %q", appName, manifest.Name)
+	if manifest.Name != design.AppName {
+		t.Fatalf("mygo.json 应用名应为 %q，实际 %q", design.AppName, manifest.Name)
 	}
-	if manifest.Version != appVersion {
-		t.Fatalf("mygo.json 版本 %q 与 appVersion %q 不一致", manifest.Version, appVersion)
+	if manifest.Version != design.AppVersion {
+		t.Fatalf("mygo.json 版本 %q 与 design.AppVersion %q 不一致", manifest.Version, design.AppVersion)
 	}
 
 	assertLogoRendered := func(t *testing.T, tester *ui.Tester, rect ui.Rect, dark bool, scene string) {
@@ -742,7 +744,7 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		if !ok {
 			t.Fatalf("欢迎页（dark=%v）找不到 Plume 标志", dark)
 		}
-		paneCenterX := (sidebarDefaultWidth + (1240 - cardInset)) / 2
+		paneCenterX := (design.SidebarDefaultWidth + (1240 - design.CardInset)) / 2
 		logoCenterX := welcomeLogo.X + welcomeLogo.W/2
 		if diff := logoCenterX - paneCenterX; diff < -2 || diff > 2 {
 			t.Fatalf("欢迎页标志应水平居中在对话区（期望 %.1f，实际 %.1f，rect=%v）", paneCenterX, logoCenterX, welcomeLogo)
@@ -785,7 +787,7 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		if h.app.settingsSection != secAbout {
 			t.Fatalf("点击关于导航项后应切到关于页，实际 %q（dark=%v）", h.app.settingsSection, dark)
 		}
-		if !h.tester.HasText("Plume") || !h.tester.HasText("v"+appVersion) || !h.tester.HasText(h.app.dataDir) {
+		if !h.tester.HasText("Plume") || !h.tester.HasText("v"+design.AppVersion) || !h.tester.HasText(h.app.dataDir) {
 			t.Fatalf("关于页（dark=%v）应显示 Plume、版本号与数据目录，画面上是 %q", dark, h.tester.Texts())
 		}
 		aboutLogo, ok := h.tester.Find("Plume 标志")

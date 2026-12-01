@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/design"
 )
 
 // composerModel 是输入框模型菜单里的一个模型，来自 Magpie 网关（见 app.setGateway）。
@@ -256,7 +258,7 @@ func (a *app) closeModelMenu(c *ui.Context) {
 
 // buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
 // 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
-func (a *app) buildModelTrigger(c *ui.Context, p palette) {
+func (a *app) buildModelTrigger(c *ui.Context, p design.Palette) {
 	model := a.currentComposerModel(a.modelIdx)
 	clashes := a.ambiguousModelNames(a.modelGroupsAll())
 	label := model.name
@@ -266,11 +268,11 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	brand := brandOfModel(model.modelID, model.name)
 	tip := fmt.Sprintf("%s · %s · %s 上下文", model.provider, model.name, model.window)
 
-	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
+	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.RBtn).Gap(4).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 	background := ui.Transparent
 	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
-		background = p.cardHover
+		background = p.CardHover
 	}
 	btn.Background(background).Transition(motion.HoverColors())
 
@@ -287,9 +289,9 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	btn.Children(func() {
 		ui.Row(c.Key("composer-model-" + model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0).Transition(roll).Children(func() {
 			buildModelBrandIcon(c, brand, 13, p)
-			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().MinWidth(0)
+			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine().MinWidth(0)
 		})
-		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
+		ui.Icon(c, design.IconChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
 	})
 	a.modelBtnBounds = btn.Bounds()
 	a.modelBtnHovered = btn.Hovered()
@@ -303,7 +305,7 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 }
 
 // buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「默认模型」下拉按钮，点开共用同一份 ModelMenu。
-func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
+func (a *app) buildSettingsModelSelect(c *ui.Context, p design.Palette) {
 	model := a.currentComposerModel(a.modelIdx)
 	clashes := a.ambiguousModelNames(a.modelGroupsAll())
 	label := model.name
@@ -313,11 +315,11 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 	tip := fmt.Sprintf("%s · %s · %s 上下文", model.provider, model.name, model.window)
 
 	openHere := a.modelMenuOpen && a.modelMenuFromSettings
-	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 12, 0, 14).Radius(p.rBtn).Gap(8).
+	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 12, 0, 14).Radius(p.RBtn).Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).Tooltip(tip)
-	bg := p.card
+	bg := p.Card
 	if openHere || btn.Hovered() {
-		bg = p.cardHover
+		bg = p.CardHover
 	}
 	btn.Background(bg).Transition(motion.HoverColors())
 	chevron := ui.Pose{}
@@ -325,8 +327,8 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 		chevron.Rotate = 180
 	}
 	btn.Children(func() {
-		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered())
-		ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(p.inkFaint).Shrink(0).
+		design.PlumeScrollText(c, "settings-model-select-label", label, 14, 400, p.Ink, btn.Hovered())
+		ui.Icon(c, design.IconChevronDown).Size(12, 12).TextColor(p.InkFaint).Shrink(0).
 			AnimatePose(chevron, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong})
 	})
 	a.modelSelectBounds = btn.Bounds()
@@ -344,7 +346,7 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 // - 模型 >= 8 时顶部固定 34px 搜索框（MenuSearch）+ 固定高度 420px 避免过滤时卡片上下跳动；
 // - 厂商 >= 2 且可搜索时左侧加一列厂商标（ModelRail），卡片宽度 380px（否则 272px）；
 // - 支持方向键 / 回车 / Escape（先清搜索再关闭）、鼠标悬停与键盘共享高亮且滚动不抢焦点、长模型名右边渐隐与悬停跑马灯、悬停窗口↔收藏星交换。
-func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
+func (a *app) buildModelMenu(c *ui.Context, p design.Palette, forSettings bool) {
 	// 关上时不再构建卡片，退场由卡片自己的过渡播完（只重绘）。
 	if a.modelMenuFromSettings != forSettings || !a.modelMenuOpen {
 		return
@@ -456,7 +458,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 		triggerHovered = a.modelSelectHovered
 	}
 
-	topEdge := max(modelMenuEdgeMargin, mainToolbarHeight+modelMenuGap)
+	topEdge := max(modelMenuEdgeMargin, design.MainToolbarHeight+modelMenuGap)
 	spaceAbove := max(float32(120), anchor.Y-modelMenuGap-topEdge)
 	spaceBelow := max(float32(120), winH-(anchor.Y+anchor.H)-modelMenuGap-modelMenuEdgeMargin)
 
@@ -491,11 +493,11 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	}
 
 	shadowAlpha := [2]float32{0.12, 0.08}
-	if p.dark {
+	if p.Dark {
 		shadowAlpha = [2]float32{0.32, 0.20}
 	}
 	// 行圆角取卡片圆角减去 4px 内衬，与卡片同心（Plume: calc(--plume-radius-menu - --plume-menu-inset)）。
-	rowRadius := max(float32(0), p.rCard-modelMenuInset)
+	rowRadius := max(float32(0), p.RCard-modelMenuInset)
 
 	// satin 的浮层过渡：从触发按钮那一侧轻轻滑出、放大、淡入。卡片在按钮上方时往上出，在下方时往下出。
 	pop := motion.Popover()
@@ -508,7 +510,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("model-pop-card")).Absolute().Left(left).Width(menuW).
-			Radius(p.rCard).Background(p.float).Border(1, p.lineFloat).Clip().
+			Radius(p.RCard).Background(p.Float).Border(1, p.LineFloat).Clip().
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, shadowAlpha[0])).Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, shadowAlpha[1])).
 			TransformOrigin(originX, originY).Transition(pop)
 		if placeBottom {
@@ -595,9 +597,9 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 							TrackWidth: 8,
 							ThumbWidth: 4,
 							MinLength:  24,
-							Thumb:      p.ink.Alpha(0.18),
-							Hover:      p.ink.Alpha(0.36),
-							Active:     p.ink.Alpha(0.50),
+							Thumb:      p.Ink.Alpha(0.18),
+							Hover:      p.Ink.Alpha(0.36),
+							Active:     p.Ink.Alpha(0.50),
 						})
 					scroller.Children(func() {
 						list := ui.Column(c.Key("model-menu-list")).FillWidth()
@@ -607,7 +609,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 						list.Children(func() {
 							if len(sections) == 0 {
 								ui.Box(c).FillWidth().Padding(24, 8).Center().Children(func() {
-									ui.Text(c, "没有匹配的模型").FontSize(13).TextColor(p.inkFaint)
+									ui.Text(c, "没有匹配的模型").FontSize(13).TextColor(p.InkFaint)
 								})
 								return
 							}
@@ -642,15 +644,15 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 }
 
 // buildModelMenuSearch 对齐 Plume MenuSearch：34px 高、13px 放大镜、无内框单行输入、清除钮、方向键/回车/Esc。
-func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at int) {
+func (a *app) buildModelMenuSearch(c *ui.Context, p design.Palette, reachable []int, at int) {
 	ui.Row(c.Key("model-menu-search-bar")).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.lineFloat).Children(func() {
-		ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.inkFaint).Shrink(0)
+		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
+		ui.Icon(c, design.IconSearch).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
 		in := ui.TextInputBase(c.Key("model-menu-search-input"), &a.modelMenuQuery).
 			Label("搜索模型或供应商").
 			Placeholder("搜索模型或供应商").
-			PlaceholderColor(p.inkFaint).
-			FontSize(14).TextColor(p.ink).
+			PlaceholderColor(p.InkFaint).
+			FontSize(14).TextColor(p.Ink).
 			Grow(1).MinWidth(0).
 			Bind(&a.modelSearchHandle)
 		if a.modelMenuOpen {
@@ -696,17 +698,17 @@ func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at
 			return false
 		})
 		if a.modelMenuQuery != "" {
-			clr := ui.ButtonBase(c.Key("model-search-clear")).Size(16, 16).Radius(min(p.rSM, 8)).Center().
+			clr := ui.ButtonBase(c.Key("model-search-clear")).Size(16, 16).Radius(min(p.RSM, 8)).Center().
 				Cursor(ui.CursorPointer).Label("清除搜索").Tooltip("清除搜索")
 			bg := ui.Transparent
-			fg := p.inkFaint
+			fg := p.InkFaint
 			if clr.Hovered() {
-				bg = p.cardHover
-				fg = p.ink
+				bg = p.CardHover
+				fg = p.Ink
 			}
 			clr.Background(bg).Transition(motion.HoverColors())
 			clr.Children(func() {
-				ui.Icon(c, iconClose).Size(10.5, 10.5).TextColor(fg)
+				ui.Icon(c, design.IconClose).Size(10.5, 10.5).TextColor(fg)
 			})
 			if clr.Clicked() {
 				a.modelMenuQuery = ""
@@ -720,24 +722,24 @@ func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at
 }
 
 // buildModelRail 对齐 Plume ModelRail：左侧一列厂商筛选标（全部、可选收藏、分隔线、各厂商标），隐藏滚动条仍支持滚轮。
-func (a *app) buildModelRail(c *ui.Context, houses []modelBrand, hasStarred bool, view modelRailPick, p palette) {
-	ui.Box(c.Key("model-rail-aside")).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.lineFloat).Children(func() {
+func (a *app) buildModelRail(c *ui.Context, houses []modelBrand, hasStarred bool, view modelRailPick, p design.Palette) {
+	ui.Box(c.Key("model-rail-aside")).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.LineFloat).Children(func() {
 		ui.Scroll(c.Key("model-rail-scroll")).FillHeight().Scrollbars(false).Children(func() {
 			ui.Column(c).Padding(6).Gap(2).AlignItems(ui.Center).Children(func() {
 				a.buildModelRailButton(c, "rail-all", "全部模型", view == railPickAll, p, func(fg ui.Color) {
-					ui.Icon(c, iconGrid2x2).Size(15, 15).TextColor(fg)
+					ui.Icon(c, design.IconGrid2x2).Size(15, 15).TextColor(fg)
 				}, func() {
 					a.modelMenuPick = railPickAll
 				})
 				if hasStarred {
 					a.buildModelRailButton(c, "rail-fav", "收藏", view == railPickFavourites, p, func(fg ui.Color) {
-						ui.Icon(c, iconStar).Size(15, 15).TextColor(fg)
+						ui.Icon(c, design.IconStar).Size(15, 15).TextColor(fg)
 					}, func() {
 						a.modelMenuPick = railPickFavourites
 					})
 				}
 				// 分隔线：my-1 h-px w-5 shrink-0 bg-line-float
-				ui.Box(c).Margin(4, 0).Size(20, 1).Shrink(0).Background(p.lineFloat)
+				ui.Box(c).Margin(4, 0).Size(20, 1).Shrink(0).Background(p.LineFloat)
 
 				for _, house := range houses {
 					h := house
@@ -752,17 +754,17 @@ func (a *app) buildModelRail(c *ui.Context, houses []modelBrand, hasStarred bool
 	})
 }
 
-func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool, p palette, icon func(fg ui.Color), onPress func()) {
-	btn := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(p.rBtn).Center().
+func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool, p design.Palette, icon func(fg ui.Color), onPress func()) {
+	btn := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(p.RBtn).Center().
 		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
 	bg := ui.Transparent
-	fg := p.inkFaint
+	fg := p.InkFaint
 	if active {
-		bg = p.cardHover
-		fg = p.ink
+		bg = p.CardHover
+		fg = p.Ink
 	} else if btn.Hovered() {
-		bg = p.cardHover
-		fg = p.ink
+		bg = p.CardHover
+		fg = p.Ink
 	}
 	btn.Background(bg).Transition(motion.HoverColors())
 	fg = btn.AnimateColor("fg", fg, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
@@ -779,24 +781,24 @@ func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool
 
 // buildModelSectionHead 对齐 Plume SectionHead：收藏列表是一行带实心星的小标题；供应商的标题也是它的折叠开关，
 // 折起来时数量仍然显示，只有箭头会动。
-func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, folded bool, rowRadius float32, p palette) {
+func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, folded bool, rowRadius float32, p design.Palette) {
 	count := fmt.Sprintf("%d", len(section.models))
 	if !section.foldable {
 		ui.Row(c).FillWidth().Padding(6, 8, 4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconStarFilled).Size(10, 10).TextColor(p.inkFaint).Shrink(0)
-			ui.Text(c, section.title).FontSize(12).TextColor(p.inkFaint)
-			ui.Text(c, count).FontSize(12).TextColor(p.inkFaint.Alpha(0.7)).FontFeatures("tnum")
+			ui.Icon(c, design.IconStarFilled).Size(10, 10).TextColor(p.InkFaint).Shrink(0)
+			ui.Text(c, section.title).FontSize(12).TextColor(p.InkFaint)
+			ui.Text(c, count).FontSize(12).TextColor(p.InkFaint.Alpha(0.7)).FontFeatures("tnum")
 		})
 		return
 	}
 
 	head := ui.ButtonBase(c.Key("model-section-"+section.key)).FillWidth().Padding(4, 8).Gap(6).Radius(rowRadius).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	color := p.inkFaint
+	color := p.InkFaint
 	background := ui.Transparent
 	if head.Hovered() {
-		color = p.inkMuted
-		background = p.cardHover
+		color = p.InkMuted
+		background = p.CardHover
 	}
 	color = head.AnimateColor("color", color, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
 	head.Background(background).Transition(motion.HoverColors())
@@ -805,7 +807,7 @@ func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, fol
 		chevron.Rotate = 0
 	}
 	head.Children(func() {
-		ui.Icon(c, iconChevron).Size(11, 11).TextColor(color).Shrink(0).
+		ui.Icon(c, design.IconChevron).Size(11, 11).TextColor(color).Shrink(0).
 			AnimatePose(chevron, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong})
 		ui.Text(c, section.title).FontSize(12).TextColor(color).SingleLine().Grow(1).MinWidth(0)
 		ui.Text(c, count).FontSize(12).TextColor(color).FontFeatures("tnum").Shrink(0)
@@ -831,7 +833,7 @@ func (a *app) buildModelMenuRow(
 	clashes map[string]bool,
 	shortcut int,
 	rowRadius float32,
-	p palette,
+	p design.Palette,
 ) bool {
 	model := a.models[modelIndex]
 	selected := a.modelIdx == modelIndex
@@ -853,20 +855,20 @@ func (a *app) buildModelMenuRow(
 	if searchable {
 		switch {
 		case selected && isActive:
-			background = p.accent.Alpha(0.20)
+			background = p.Accent.Alpha(0.20)
 		case selected:
-			background = p.accent.Alpha(0.12)
+			background = p.Accent.Alpha(0.12)
 		case isActive:
-			background = p.cardHover
+			background = p.CardHover
 		}
 	} else {
 		switch {
 		case selected && hovered:
-			background = p.accent.Alpha(0.20)
+			background = p.Accent.Alpha(0.20)
 		case selected:
-			background = p.accent.Alpha(0.12)
+			background = p.Accent.Alpha(0.12)
 		case hovered:
-			background = p.cardHover
+			background = p.CardHover
 		}
 	}
 
@@ -893,7 +895,7 @@ func (a *app) buildModelMenuRow(
 			ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
 				buildModelBrandIcon(c, brand, 14, p)
 			})
-			plumeScrollText(c, key+"-name", displayLabel, 14, 400, p.ink, hovered)
+			design.PlumeScrollText(c, key+"-name", displayLabel, 14, 400, p.Ink, hovered)
 		})
 
 		if !searchable && a.modelMenuQuery == "" {
@@ -903,36 +905,36 @@ func (a *app) buildModelMenuRow(
 			}
 			ui.Box(c).Width(13).FillHeight().Shrink(0).Center().Children(func() {
 				if digit != "" {
-					ui.Text(c, digit).Font("monospace").FontSize(12).TextColor(p.inkFaint)
+					ui.Text(c, digit).Font("monospace").FontSize(12).TextColor(p.InkFaint)
 				}
 			})
 		}
 
 		// 一格两用：宽度由窗口那几个字决定，星叠在上面，每行右边缘仍在一条线上。
 		ui.Box(c).FillHeight().Shrink(0).Padding(0, 12, 0, 10).Justify(ui.Center).Children(func() {
-			ui.Text(c, model.window).Font("monospace").FontSize(12).TextColor(p.inkFaint).
+			ui.Text(c, model.window).Font("monospace").FontSize(12).TextColor(p.InkFaint).
 				AnimatePose(windowPose, swapAnim).IgnoreInput(true)
 
 			tip := "收藏"
 			if starred {
 				tip = "取消收藏"
 			}
-			star := ui.ButtonBase(c.Key(key+"-star")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(p.rSM).
+			star := ui.ButtonBase(c.Key(key+"-star")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(p.RSM).
 				Padding(0, 12, 0, 0).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer).
 				Label(tip+" "+model.name).Tooltip(tip).
 				AnimatePose(starPose, swapAnim)
 			if !hovered {
 				star.IgnoreInput(true)
 			}
-			starColor := p.inkFaint
+			starColor := p.InkFaint
 			if starred {
-				starColor = p.accent
+				starColor = p.Accent
 			} else if star.Hovered() {
-				starColor = p.ink
+				starColor = p.Ink
 			}
-			starIcon := iconStar
+			starIcon := design.IconStar
 			if starred {
-				starIcon = iconStarFilled
+				starIcon = design.IconStarFilled
 			}
 			star.Children(func() {
 				ui.Icon(c, starIcon).Size(12.5, 12.5).TextColor(starColor)

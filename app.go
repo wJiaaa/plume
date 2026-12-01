@@ -13,7 +13,9 @@ import (
 	"plume/internal/agent"
 	"plume/internal/llm"
 	"plume/internal/magpie"
+	"plume/internal/prefs"
 	"plume/internal/session"
+	"plume/internal/ui/design"
 )
 
 // chatMessage 是对话里画出来的一条消息。
@@ -78,12 +80,12 @@ type app struct {
 	agent    *agent.Agent
 	newModel modelFactory
 	// update 把 fn 送到主线程跑并重画：窗口里是 Window.Update，测试里换成自己排的队。
-	update           func(fn func())
-	preferenceWrites chan []byte
+	update    func(fn func())
+	prefStore *prefs.Store
 
 	// errorText 不为空时画在窗口顶上。
 	errorText string
-	prefs     preferences
+	prefs     prefs.Value
 
 	gateway      magpie.Gateway
 	gatewayError string
@@ -116,7 +118,7 @@ type app struct {
 	composerArriveAt time.Time
 	md               markdown.Options
 	mdTheme          *markdown.Theme
-	mdThemePalette   palette
+	mdThemePalette   design.Palette
 	codeCopiedAt     map[string]time.Time
 
 	modelMenuOpen         bool
@@ -137,15 +139,14 @@ type app struct {
 }
 
 // newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
-func newApp(dataDir string, store *session.Store, prefs preferences, update func(fn func())) *app {
-	prefs.SidebarWidth = normalizeSidebarWidth(prefs.SidebarWidth)
+func newApp(dataDir string, store *session.Store, initialPrefs prefs.Value, update func(fn func())) *app {
+	initialPrefs = normalizePreferences(initialPrefs)
 	a := &app{
 		dataDir:          dataDir,
 		store:            store,
 		newModel:         anthropicModel,
 		update:           update,
-		preferenceWrites: make(chan []byte, 16),
-		prefs:            prefs,
+		prefs:            initialPrefs,
 		views:            map[string]*sessionView{},
 		history:          []string{""},
 		sidebarOpen:      true,
@@ -153,10 +154,13 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		modelMenuPick:    railPickAll,
 		modelMenuLastPtr: ui.Point{X: -1, Y: -1},
 	}
+	a.prefStore = prefs.NewStore(dataDir, func(err error) {
+		message := "保存偏好设置失败：" + err.Error()
+		update(func() { a.errorText = message })
+	})
 	if store != nil {
 		a.agent = agent.New(store)
 	}
-	go a.writePreferencesInOrder()
 	return a
 }
 
@@ -409,8 +413,8 @@ func (a *app) stopCurrent() {
 }
 
 func (a *app) view(c *ui.Context) {
-	accent := accentPresets[a.prefs.Accent].color
-	p := plumePalette(c.Theme().Dark, accent, 0.6)
+	accent := design.AccentPresets[a.prefs.Accent].Color
+	p := design.PlumePalette(c.Theme().Dark, accent, 0.6)
 
 	// ⌘, 设置，⌘B 侧栏，⌘N 新对话，Esc 停下这一轮。
 	if !a.settingsOpen {
@@ -428,9 +432,9 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 
-	c.Root().Background(p.windowBg)
+	c.Root().Background(p.WindowBg)
 	bar := c.TitleBar()
-	topBarH := max(bar.Height, mainToolbarHeight)
+	topBarH := max(bar.Height, design.MainToolbarHeight)
 	// 后退、前进固定排在红绿灯右侧；侧栏收起时侧栏开关退到前进按钮右边。
 	var navStartX float32
 	if runtime.GOOS == "darwin" {
@@ -447,7 +451,7 @@ func (a *app) view(c *ui.Context) {
 	const navButtonsWidth float32 = 28*2 + 4
 	toggleCollapsedX := navStartX + navButtonsWidth + 4
 
-	root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch).Background(p.windowBg)
+	root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch).Background(p.WindowBg)
 	target := float32(0)
 	if a.sidebarOpen {
 		target = 1
@@ -466,15 +470,15 @@ func (a *app) view(c *ui.Context) {
 
 		// 右边一整块圆角卡片，顶行是标题；侧栏收起时卡片左边留出外圈，标题右移让开浮着的导航按钮和侧栏开关。
 		ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
-			Padding(cardInset, cardInset, cardInset, cardInset*(1-openProgress)).Children(func() {
+			Padding(design.CardInset, design.CardInset, design.CardInset, design.CardInset*(1-openProgress)).Children(func() {
 			// 收起时顶行标题要让开红绿灯、后退/前进和浮着的侧栏开关：开关右边再空 10px。
-			cardLeft := cardInset * (1 - openProgress)
+			cardLeft := design.CardInset * (1 - openProgress)
 			collapsedPad := max(float32(14), toggleCollapsedX+28+10-cardLeft-1)
 			titlePadLeft := 14 + (1-openProgress)*(collapsedPad-14)
-			titlePadRight := max(float32(10), bar.Right+8-cardInset)
+			titlePadRight := max(float32(10), bar.Right+8-design.CardInset)
 
 			mainFrame := ui.Column(c.Key("main-frame")).Grow(1).MinHeight(0).FillWidth().
-				Radius(p.rCard).Border(1, p.lineFloat).Background(p.shell).Clip()
+				Radius(p.RCard).Border(1, p.LineFloat).Background(p.Shell).Clip()
 			edgeTarget := float32(0)
 			if resizeEdgeActive {
 				edgeTarget = 1
@@ -482,22 +486,22 @@ func (a *app) view(c *ui.Context) {
 			edgeAlpha := mainFrame.AnimateTo("sidebar-resize-edge", edgeTarget, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
 			if edgeAlpha > 0.005 {
 				maxAlpha := float32(0.14)
-				if p.dark {
+				if p.Dark {
 					maxAlpha = 0.16
 				}
-				edgeColor := p.ink.Alpha(maxAlpha * edgeAlpha)
+				edgeColor := p.Ink.Alpha(maxAlpha * edgeAlpha)
 				// 悬停或拖动分界时只在卡片左侧直边和圆角内侧微提对比度，不画额外拖拽把手。
 				mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-					painter.Clip(r, p.rCard, func() {
+					painter.Clip(r, p.RCard, func() {
 						painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, edgeColor, 0)
 					})
 				})
 			}
 			mainFrame.Children(func() {
 				// 顶行和红绿灯垂直居中对齐：卡片顶上让出了 cardInset，这里再少 cardInset。
-				ui.Row(c.Key("chat-top-row")).Height(topBarH-2*cardInset).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(10).
+				ui.Row(c.Key("chat-top-row")).Height(topBarH-2*design.CardInset).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(10).
 					Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
-					ui.Text(c, a.currentTitle()).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+					ui.Text(c, a.currentTitle()).FontSize(14).FontWeight(600).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				})
 				a.buildChatPane(c, p)
 			})

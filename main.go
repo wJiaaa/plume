@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/magpie"
 	"plume/internal/session"
+	"plume/internal/ui/design"
 )
 
 func main() {
@@ -47,13 +48,13 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		options := mygo.WindowOptions{
-			Title:          appName,
+			Title:          design.AppName,
 			Width:          1240,
 			Height:         760,
 			MinWidth:       760,
 			MinHeight:      500,
 			TitleBarStyle:  mygo.TitleBarHidden,
-			TitleBarHeight: int(mainToolbarHeight),
+			TitleBarHeight: int(design.MainToolbarHeight),
 			// 打开在上次关掉的位置。
 			StateKey: "main",
 			Content:  ui.View(a.view),

@@ -9,6 +9,7 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/magpie"
+	"plume/internal/ui/design"
 )
 
 // 设置弹窗，取自 go-motion 验证 demo 的 settings.go（对齐旧 Plume 的 SettingsDialog.tsx、overlay.css）。
@@ -50,25 +51,12 @@ type settingsNavGroup struct {
 
 var settingsNavGroups = []settingsNavGroup{
 	{title: "基础设置", items: []settingsNavItem{
-		{id: secAppearance, label: "外观", icon: iconPalette},
-		{id: secModels, label: "模型", icon: iconLayers},
+		{id: secAppearance, label: "外观", icon: design.IconPalette},
+		{id: secModels, label: "模型", icon: design.IconLayers},
 	}},
 	{title: "关于", items: []settingsNavItem{
-		{id: secAbout, label: "关于", icon: iconInfo},
+		{id: secAbout, label: "关于", icon: design.IconInfo},
 	}},
-}
-
-type accentPreset struct {
-	name  string
-	color ui.Color
-}
-
-var accentPresets = []accentPreset{
-	{name: "Plume 蓝", color: ui.Hex("#339cff")},
-	{name: "紫罗兰", color: ui.Hex("#8b5cf6")},
-	{name: "翡翠绿", color: ui.Hex("#10b981")},
-	{name: "琥珀橙", color: ui.Hex("#f59e0b")},
-	{name: "玫瑰红", color: ui.Hex("#f43f5e")},
 }
 
 var (
@@ -90,7 +78,7 @@ func settingsSectionName(id settingsSectionID) string {
 // buildSettingsOverlay 对齐旧 Plume 的 SettingsDialog：磨砂遮罩上一张卡片。点卡片外、Esc、⌘, 关掉。
 // 遮罩和卡片是浮层里并列的两个元素，各带 satin 的过渡（遮罩 BackdropFade，卡片 Dialog）：
 // 打开时它们刚出现、播 Enter；关上时不再构建，副本自己播完 Exit，退场途中不拦点击，整个过程只重绘。
-func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
+func (a *app) buildSettingsOverlay(c *ui.Context, p design.Palette) {
 	if !a.settingsOpen {
 		return
 	}
@@ -112,10 +100,10 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 
 	ui.Overlay(c, func() {
 		tintAlpha := float32(0.60)
-		if p.dark {
+		if p.Dark {
 			tintAlpha = 0.64
 		}
-		tint := p.shell.Alpha(tintAlpha)
+		tint := p.Shell.Alpha(tintAlpha)
 		ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Transition(motion.BackdropFade()).
 			Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -132,10 +120,10 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		// 卡片自己是模态的：焦点关在里面，点到外面（遮罩上）就关。整张缓存成一张位图合成，过渡淡入时里面的控件不互相透底。
 		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
-			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
+			Radius(p.RDialog).Background(p.Shell).Border(1, p.LineSoft).Clip().
 			Cache().Modal().Transition(motion.Dialog()).
 			Role(ui.RoleDialog).Label("设置")
-		if p.dark {
+		if p.Dark {
 			card.Shadow(0, 4, 8, 0, ui.RGBA(0, 0, 0, 0.24)).Shadow(0, 12, 28, -2, ui.RGBA(0, 0, 0, 0.24))
 		} else {
 			card.Shadow(0, 4, 8, 0, ui.RGBA(11, 11, 11, 0.08)).Shadow(0, 12, 28, -2, ui.RGBA(11, 11, 11, 0.08))
@@ -150,22 +138,22 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 			ui.Column(c.Key("settings-right")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
 					Padding(0, 10, 0, 20).Gap(10).DragWindow().
-					BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
-					ui.Text(c, "设置").FontSize(14).FontWeight(500).TextColor(p.inkMuted)
-					ui.Text(c, "/").FontSize(14).TextColor(p.inkFaint)
-					ui.Text(c, settingsSectionName(a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
+					BorderWidth(0, 0, 1, 0).BorderColor(p.Line).Children(func() {
+					ui.Text(c, "设置").FontSize(14).FontWeight(500).TextColor(p.InkMuted)
+					ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint)
+					ui.Text(c, settingsSectionName(a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine()
 					ui.Spacer(c)
-					closeButton := ui.ButtonBase(c.Key("settings-close")).Size(30, 30).Radius(p.rBtn).Center().
+					closeButton := ui.ButtonBase(c.Key("settings-close")).Size(30, 30).Radius(p.RBtn).Center().
 						Cursor(ui.CursorPointer).Label("关闭设置").Tooltip("关闭 (Esc)")
 					background := ui.Transparent
-					foreground := p.inkMuted
+					foreground := p.InkMuted
 					if closeButton.Hovered() {
-						background = p.cardHover
-						foreground = p.ink
+						background = p.CardHover
+						foreground = p.Ink
 					}
 					closeButton.Background(background).Transition(motion.HoverColors())
 					closeButton.Children(func() {
-						ui.Icon(c, iconClose).Size(15, 15).TextColor(foreground)
+						ui.Icon(c, design.IconClose).Size(15, 15).TextColor(foreground)
 					})
 					closeButton.OnClick(func() {
 						a.modelMenuOpen = false
@@ -195,7 +183,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
+func (a *app) buildSettingsNav(c *ui.Context, p design.Palette, compact bool) {
 	navWidth := float32(236)
 	padX := float32(14)
 	if compact {
@@ -203,17 +191,17 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 		padX = 8
 	}
 	ui.Column(c.Key("settings-nav")).Width(navWidth).Shrink(0).FillHeight().
-		Background(p.sidebar).BorderWidth(0, 1, 0, 0).BorderColor(p.line).Children(func() {
+		Background(p.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(p.Line).Children(func() {
 		ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(10, padX, 16, padX).Gap(10).Children(func() {
 				for _, group := range settingsNavGroups {
 					ui.Column(c.Key("sgrp-" + group.title)).Gap(2).Children(func() {
 						if !compact {
-							ui.Text(c, group.title).FontSize(12).TextColor(p.inkMuted).Padding(8, 8, 4, 8)
+							ui.Text(c, group.title).FontSize(12).TextColor(p.InkMuted).Padding(8, 8, 4, 8)
 						}
 						for _, item := range group.items {
 							selected := a.settingsSection == item.id
-							button := ui.ButtonBase(c.Key("snav-" + string(item.id))).Height(32).FillWidth().Radius(p.rBtn).
+							button := ui.ButtonBase(c.Key("snav-" + string(item.id))).Height(32).FillWidth().Radius(p.RBtn).
 								Cursor(ui.CursorPointer).Label(item.label)
 							if compact {
 								button.Center().Tooltip(item.label)
@@ -222,18 +210,18 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 							}
 							background := ui.Transparent
 							if selected || button.Hovered() {
-								background = p.cardHover
+								background = p.CardHover
 							}
 							button.Background(background).Transition(motion.HoverColors())
 							button.Children(func() {
 								if compact {
-									ui.Icon(c, item.icon).Size(16, 16).TextColor(p.inkMuted)
+									ui.Icon(c, item.icon).Size(16, 16).TextColor(p.InkMuted)
 									return
 								}
 								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
-									ui.Icon(c, item.icon).Size(15.5, 15.5).TextColor(p.inkMuted)
+									ui.Icon(c, item.icon).Size(15.5, 15.5).TextColor(p.InkMuted)
 									// 选中不加粗，底色已经说明了是哪一章（对齐旧 Plume 的 pages.tsx）。
-									ui.Text(c, item.label).FontSize(13.5).TextColor(p.ink).SingleLine()
+									ui.Text(c, item.label).FontSize(13.5).TextColor(p.Ink).SingleLine()
 								})
 							})
 							id := item.id
@@ -251,7 +239,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 	})
 }
 
-func (a *app) buildAppearancePage(c *ui.Context, p palette) {
+func (a *app) buildAppearancePage(c *ui.Context, p design.Palette) {
 	a.settingsSectionBlock(c, "主题与配色", p, func() {
 		a.settingsRow(c, "界面主题", "跟随系统，或固定浅色、深色", p, func() {
 			selected := 0
@@ -260,7 +248,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					selected = i
 				}
 			}
-			if plumeSegmented(c, "set-theme", &selected, themeLabels, false, p) {
+			if design.PlumeSegmented(c, "set-theme", &selected, themeLabels, false, p) {
 				a.prefs.Theme = string(themeSources[selected])
 				mygo.Theme.SetSource(themeSources[selected])
 				a.savePreferences()
@@ -268,14 +256,14 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 		})
 		a.settingsRow(c, "强调色", "按钮、选中和运行中的呼吸点都用这个颜色", p, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				for i, preset := range accentPresets {
-					dot := ui.ButtonBase(c.Key(fmt.Sprintf("accent-%d", i))).Size(24, 24).Radius(p.rSM).Center().
-						Cursor(ui.CursorPointer).Label(preset.name).Tooltip(preset.name)
+				for i, preset := range design.AccentPresets {
+					dot := ui.ButtonBase(c.Key(fmt.Sprintf("accent-%d", i))).Size(24, 24).Radius(p.RSM).Center().
+						Cursor(ui.CursorPointer).Label(preset.Name).Tooltip(preset.Name)
 					if a.prefs.Accent == i {
-						dot.Border(2, p.ink)
+						dot.Border(2, p.Ink)
 					}
 					dot.Children(func() {
-						ui.Box(c).Size(15, 15).Radius(p.rXS).Background(preset.color)
+						ui.Box(c).Size(15, 15).Radius(p.RXS).Background(preset.Color)
 					})
 					index := i
 					dot.OnClick(func() {
@@ -288,16 +276,16 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildModelsPage(c *ui.Context, p palette) {
+func (a *app) buildModelsPage(c *ui.Context, p design.Palette) {
 	agentDir := magpie.AgentDir(a.dataDir)
 	a.settingsSectionBlock(c, "Magpie", p, func() {
 		a.settingsRow(c, "连接状态", "模型都来自 Magpie 的网关：Magpie 在 Agent 页换了模型或改了网关，Plume 当场跟上", p, func() {
-			text, color := "未连接", p.inkFaint
+			text, color := "未连接", p.InkFaint
 			switch {
 			case a.gatewayError != "":
-				text, color = "读不了网关配置", p.danger
+				text, color = "读不了网关配置", p.Danger
 			case a.gateway.Connected:
-				text, color = fmt.Sprintf("已连接 · %d 个模型", len(a.gateway.Models)), p.ok
+				text, color = fmt.Sprintf("已连接 · %d 个模型", len(a.gateway.Models)), p.Ok
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(3.5).Background(color)
@@ -306,7 +294,7 @@ func (a *app) buildModelsPage(c *ui.Context, p palette) {
 		})
 		if a.gatewayError != "" {
 			ui.Row(c).FillWidth().Padding(0, 16, 14, 16).Children(func() {
-				ui.Text(c, a.gatewayError).FontSize(12).TextColor(p.danger).Selectable()
+				ui.Text(c, a.gatewayError).FontSize(12).TextColor(p.Danger).Selectable()
 			})
 		}
 		a.settingsRow(c, "Agent 插件文件夹", agentDir, p, func() {
@@ -316,9 +304,9 @@ func (a *app) buildModelsPage(c *ui.Context, p palette) {
 			})
 		})
 		ui.Column(c).FillWidth().Padding(14, 16).Gap(4).Children(func() {
-			ui.Text(c, "怎么连接").FontSize(13.5).FontWeight(500).TextColor(p.ink)
-			ui.Text(c, "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。").FontSize(12.5).TextColor(p.inkMuted)
-			ui.Text(c, "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。").FontSize(12.5).TextColor(p.inkMuted)
+			ui.Text(c, "怎么连接").FontSize(13.5).FontWeight(500).TextColor(p.Ink)
+			ui.Text(c, "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。").FontSize(12.5).TextColor(p.InkMuted)
+			ui.Text(c, "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。").FontSize(12.5).TextColor(p.InkMuted)
 		})
 	})
 	if _, ok := a.activeModel(); !ok {
@@ -341,15 +329,15 @@ func (a *app) buildModelsPage(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildAboutPage(c *ui.Context, p palette) {
+func (a *app) buildAboutPage(c *ui.Context, p design.Palette) {
 	ui.Row(c.Key("about-brand")).FillWidth().Padding(4, 2).Gap(16).AlignItems(ui.Center).Children(func() {
 		plumeBrandLogo(c, "about-logo", 56)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, appName).FontSize(20).FontWeight(600).TextColor(p.ink).SingleLine()
-				ui.Text(c, "v"+appVersion).FontSize(12.5).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine()
+				ui.Text(c, design.AppName).FontSize(20).FontWeight(600).TextColor(p.Ink).SingleLine()
+				ui.Text(c, "v"+design.AppVersion).FontSize(12.5).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
 			})
-			ui.Text(c, "原生桌面对话客户端").FontSize(13).TextColor(p.inkMuted)
+			ui.Text(c, "原生桌面对话客户端").FontSize(13).TextColor(p.InkMuted)
 		})
 	})
 	a.settingsSectionBlock(c, "存储", p, func() {
@@ -359,20 +347,20 @@ func (a *app) buildAboutPage(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) settingsSectionBlock(c *ui.Context, title string, p palette, rows func()) {
+func (a *app) settingsSectionBlock(c *ui.Context, title string, p design.Palette, rows func()) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.inkMuted).Padding(0, 2)
-		ui.Column(c).FillWidth().Radius(p.rCard).Background(p.card).Border(1, p.lineSoft).
-			Dividers(1, p.lineSoft).Gap(1).Children(rows)
+		ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.InkMuted).Padding(0, 2)
+		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
+			Dividers(1, p.LineSoft).Gap(1).Children(rows)
 	})
 }
 
-func (a *app) settingsRow(c *ui.Context, title, detail string, p palette, control func()) {
+func (a *app) settingsRow(c *ui.Context, title, detail string, p design.Palette, control func()) {
 	ui.Row(c).FillWidth().Padding(14, 16).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink)
+			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
 			if detail != "" {
-				ui.Text(c, detail).FontSize(12).TextColor(p.inkFaint).Selectable()
+				ui.Text(c, detail).FontSize(12).TextColor(p.InkFaint).Selectable()
 			}
 		})
 		ui.Box(c).Shrink(0).Children(control)
@@ -380,16 +368,16 @@ func (a *app) settingsRow(c *ui.Context, title, detail string, p palette, contro
 }
 
 // settingsButton 是设置页里的次要按钮：描边、悬停时填底。
-func (a *app) settingsButton(c *ui.Context, key, label string, p palette, onClick func()) {
-	button := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 10).Radius(p.rBtn).Center().
-		Border(1, p.line).Cursor(ui.CursorPointer).Label(label)
+func (a *app) settingsButton(c *ui.Context, key, label string, p design.Palette, onClick func()) {
+	button := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 10).Radius(p.RBtn).Center().
+		Border(1, p.Line).Cursor(ui.CursorPointer).Label(label)
 	background := ui.Transparent
 	if button.Hovered() {
-		background = p.cardHover
+		background = p.CardHover
 	}
 	button.Background(background).Transition(motion.HoverColors())
 	button.Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(p.ink).SingleLine()
+		ui.Text(c, label).FontSize(12.5).TextColor(p.Ink).SingleLine()
 	})
 	button.OnClick(onClick)
 }

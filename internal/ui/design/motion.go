@@ -1,4 +1,4 @@
-package main
+package design
 
 import (
 	"fmt"
@@ -16,41 +16,41 @@ import (
 // 动画帧只重绘不重跑视图；装饰性的循环用 AnimationFrameRate 封顶 60 帧，ProMotion 屏上不跑满 120 帧。
 // 入场和位移用 AnimatePose，同样只重绘。
 
-// decorativeFrameRate 是装饰性循环动画的帧率上限。
-const decorativeFrameRate = 60
+// DecorativeFrameRate 是装饰性循环动画的帧率上限。
+const DecorativeFrameRate = 60
 
-// returnGlideDuration 对齐旧 Plume useFollowBottom.ts 的 GLIDE_MS（点「回到底部」的滑行时长）。
-const returnGlideDuration = 420 * time.Millisecond
+// ReturnGlideDuration 对齐旧 Plume useFollowBottom.ts 的 GLIDE_MS（点「回到底部」的滑行时长）。
+const ReturnGlideDuration = 420 * time.Millisecond
 
 var (
-	easeSineInOut = ui.CubicBezier(0.455, 0.03, 0.515, 0.955)
-	// easePlumeOut 对齐旧 Plume theme.css 的 --plume-e-out。
-	easePlumeOut = ui.CubicBezier(0.165, 0.84, 0.44, 1)
+	EaseSineInOut = ui.CubicBezier(0.455, 0.03, 0.515, 0.955)
+	// EasePlumeOut 对齐旧 Plume theme.css 的 --plume-e-out。
+	EasePlumeOut = ui.CubicBezier(0.165, 0.84, 0.44, 1)
 )
 
-// easeOutCubic 对齐旧 Plume useFollowBottom.ts 的 1 - (1 - progress)^3。
-func easeOutCubic(t float32) float32 {
+// EaseOutCubic 对齐旧 Plume useFollowBottom.ts 的 1 - (1 - progress)^3。
+func EaseOutCubic(t float32) float32 {
 	u := 1 - t
 	return 1 - u*u*u
 }
 
-// backToLatestTransition 对齐旧 Plume BackToLatest.tsx：
+// BackToLatestTransition 对齐旧 Plume BackToLatest.tsx：
 // 出现时从下方 6px 上浮淡入（200ms），离开时原地纯淡出（120ms），不往下掉。
-func backToLatestTransition() ui.ElementTransition {
+func BackToLatestTransition() ui.ElementTransition {
 	return ui.ElementTransition{
 		Duration:     200 * time.Millisecond,
-		Ease:         easePlumeOut,
+		Ease:         EasePlumeOut,
 		ExitDuration: motion.DurationInstant,
-		ExitEase:     easePlumeOut,
+		ExitEase:     EasePlumeOut,
 		Colors:       true,
 		Enter:        &ui.Motion{Y: 6, Opacity: 0},
 		Exit:         &ui.Motion{Opacity: 0},
 	}
 }
 
-// animateFrom 让元素第一次构建时摆在 from，下一帧起按 anim 走向 to。mygo 第一次拿到姿态会直接摆上去，
+// AnimateFrom 让元素第一次构建时摆在 from，下一帧起按 anim 走向 to。mygo 第一次拿到姿态会直接摆上去，
 // 所以要先摆起点、再要一帧给终点。动画只重绘，不重跑视图；减少动态效果时直接到位，只有 Fade 照样淡入。
-func animateFrom(c *ui.Context, el ui.Element, from, to ui.Pose, anim ui.Animation) {
+func AnimateFrom(c *ui.Context, el ui.Element, from, to ui.Pose, anim ui.Animation) {
 	started := ui.Local(el, "plume-pose-started", func() bool { return false })
 	pose := to
 	if !*started {
@@ -61,8 +61,8 @@ func animateFrom(c *ui.Context, el ui.Element, from, to ui.Pose, anim ui.Animati
 	el.AnimatePose(pose, anim)
 }
 
-// staggerAnimation 是错峰进入里第 index 个元素的动画（satin 的 Stagger：180ms EaseOutStrong，每项晚 40ms）。
-func staggerAnimation(index int) ui.Animation {
+// StaggerAnimation 是错峰进入里第 index 个元素的动画（satin 的 Stagger：180ms EaseOutStrong，每项晚 40ms）。
+func StaggerAnimation(index int) ui.Animation {
 	return *motion.Stagger(index).Animation
 }
 
@@ -88,9 +88,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 }
 `)
 
-// drawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
+// DrawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
 // + 核心微胀（0.58→0.62）+ accent ↔ violet 色相流动。
-func drawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color) {
+func DrawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color) {
 	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		if painter.Preferences().ReduceMotion {
@@ -98,14 +98,14 @@ func drawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color) {
 			painter.Fill(ui.Rect{X: cx - coreR, Y: cy - coreR, W: coreR * 2, H: coreR * 2}, accent, coreR)
 			return
 		}
-		painter.AnimationFrameRate(decorativeFrameRate)
+		painter.AnimationFrameRate(DecorativeFrameRate)
 		t := float32(math.Mod(float64(painter.Now().UnixMilli()), 2400.0) / 2400.0)
 		col := accent.MixOklab(violet, plumeBreatheHueMix(t))
 
 		// 两道差半周期（0.5）的扩散波纹
 		for _, offset := range []float32{0, 0.5} {
 			wt := float32(math.Mod(float64(t+offset), 1.0))
-			k := easeSineInOut(wt)
+			k := EaseSineInOut(wt)
 			waveR := (size * 0.5) * (0.30 + 0.70*k)
 			waveAlpha := 0.55 * (1.0 - k)
 			waveCol := accent.MixOklab(violet, plumeBreatheHueMix(wt))
@@ -123,11 +123,11 @@ func drawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color) {
 		var coreScale float32
 		switch {
 		case t < 0.33:
-			coreScale = 0.58 + 0.04*easeSineInOut(t/0.33)
+			coreScale = 0.58 + 0.04*EaseSineInOut(t/0.33)
 		case t < 0.66:
-			coreScale = 0.62 - 0.02*easeSineInOut((t-0.33)/0.33)
+			coreScale = 0.62 - 0.02*EaseSineInOut((t-0.33)/0.33)
 		default:
-			coreScale = 0.60 - 0.02*easeSineInOut((t-0.66)/0.34)
+			coreScale = 0.60 - 0.02*EaseSineInOut((t-0.66)/0.34)
 		}
 		coreR := (size * 0.5) * coreScale
 		painter.Fill(ui.Rect{X: cx - coreR, Y: cy - coreR, W: coreR * 2, H: coreR * 2}, col, coreR)
@@ -140,14 +140,14 @@ func plumeBreatheHueMix(t float32) float32 {
 	case t <= 0.33:
 		return 0
 	case t <= 0.66:
-		return easeSineInOut((t - 0.33) / 0.33)
+		return EaseSineInOut((t - 0.33) / 0.33)
 	default:
-		return 1 - easeSineInOut((t-0.66)/0.34)
+		return 1 - EaseSineInOut((t-0.66)/0.34)
 	}
 }
 
-// plumeGlideText 画 2.6s 一遍的扫光文字。
-func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color) {
+// PlumeGlideText 画 2.6s 一遍的扫光文字。
+func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color) {
 	if c.Preferences().ReduceMotion {
 		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine()
 		return
@@ -157,7 +157,7 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 
 	// 字是着色器画的，读屏和自动化读这个标签。
 	ui.Box(c).Size(textW+2, h).Shrink(0).Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
-		painter.AnimationFrameRate(decorativeFrameRate)
+		painter.AnimationFrameRate(DecorativeFrameRate)
 		phase := float32(math.Mod(float64(painter.Now().UnixMilli()), 2600.0) / 2600.0)
 		if painter.Accelerated() {
 			plumeGlideShader.Text(painter, r.X, r.Y+1, text, fontSize, shader.Options{
@@ -175,11 +175,11 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 	})
 }
 
-// plumeScrollText 画一行可能装不下的名字：装不下时右缘 22px 柔化渐隐（不画省略号）；
+// PlumeScrollText 画一行可能装不下的名字：装不下时右缘 22px 柔化渐隐（不画省略号）；
 // active（所在行悬停）时停 300ms，再以 46px/s 向左滚两遍（间隔 44px），滚动期间左边补 13px 渐隐接住滚出的字。
 // 滚动用 AnimatePose：三份同样的字排成一行，一次平移两份的距离，停下时第三份正好落在原位，看上去是循环了两遍；
 // 整个过程只重绘，不重跑视图。
-func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active bool) {
+func PlumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active bool) {
 	const gap float32 = 44
 	const speed = 46.0
 	const startDelay = 300 * time.Millisecond
@@ -225,7 +225,7 @@ func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight i
 		cycle := time.Duration(max(2.2, float64(distance)/speed) * float64(time.Second))
 		// 不再悬停时这一排不再构建，下次悬停是新元素，又从原位开始。
 		track := ui.Row(c.Key("scroll-track")).Gap(gap).AlignItems(ui.Center)
-		animateFrom(c, track, ui.Pose{}, ui.Pose{X: -2 * distance},
+		AnimateFrom(c, track, ui.Pose{}, ui.Pose{X: -2 * distance},
 			ui.Animation{Duration: 2 * cycle, Ease: ui.Linear, Delay: startDelay})
 		track.Children(func() {
 			for range 3 {
@@ -240,10 +240,10 @@ type segmentedState struct {
 	edge motion.EdgeTrack
 }
 
-// plumeSegmented 是 Plume 的分段器：无外描边，2px 同心内衬，compact（24px）与常规（30px）两档。
+// PlumeSegmented 是 Plume 的分段器：无外描边，2px 同心内衬，compact（24px）与常规（30px）两档。
 // 选中块用 satin 的 EdgeTrack：前缘先伸向目标，后缘稍后跟上，落定时轻压一下；途中再点会从当前位置续接。
 // 指示块在 Draw 里按 painter.Now() 推进，动画帧只重绘。
-func plumeSegmented(c *ui.Context, key string, selected *int, labels []string, compact bool, p palette) (changed bool) {
+func PlumeSegmented(c *ui.Context, key string, selected *int, labels []string, compact bool, p Palette) (changed bool) {
 	n := len(labels)
 	if n == 0 {
 		return false
@@ -252,7 +252,7 @@ func plumeSegmented(c *ui.Context, key string, selected *int, labels []string, c
 		*selected = 0
 	}
 
-	outerR := p.rBtn
+	outerR := p.RBtn
 	trackH := float32(30)
 	cellH := float32(26)
 	padX := float32(12)
@@ -262,11 +262,11 @@ func plumeSegmented(c *ui.Context, key string, selected *int, labels []string, c
 		cellH = 20
 		padX = 8
 		fontSize = 11.5
-		outerR = p.rSM
+		outerR = p.RSM
 	}
 	railR := max(float32(0), outerR-2)
 
-	track := ui.Row(c.Key(key)).Height(trackH).Padding(2).Gap(2).Radius(outerR).Background(p.ink.Alpha(0.06)).AlignItems(ui.Center)
+	track := ui.Row(c.Key(key)).Height(trackH).Padding(2).Gap(2).Radius(outerR).Background(p.Ink.Alpha(0.06)).AlignItems(ui.Center)
 	st := ui.Local(track, "plume-seg", func() segmentedState { return segmentedState{} })
 	trackRect := track.Bounds()
 
@@ -276,9 +276,9 @@ func plumeSegmented(c *ui.Context, key string, selected *int, labels []string, c
 			act := *selected == i
 			btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).Height(cellH).Padding(0, padX).Radius(railR).
 				Center().Cursor(ui.CursorPointer).Label(label)
-			fg := p.inkMuted
+			fg := p.InkMuted
 			if act || btn.Hovered() {
-				fg = p.ink
+				fg = p.Ink
 			}
 			btn.Children(func() {
 				ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine()
@@ -314,24 +314,24 @@ func plumeSegmented(c *ui.Context, key string, selected *int, labels []string, c
 		}
 		h := (tr.H - 4) * scaleY
 		kr := ui.Rect{X: tr.X + l, Y: tr.Y + (tr.H-h)/2, W: r - l, H: h}
-		if p.dark {
-			painter.Fill(kr, p.elevated, railR)
+		if p.Dark {
+			painter.Fill(kr, p.Elevated, railR)
 		} else {
 			painter.Shadow(kr, railR, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, 0.14))
-			painter.Fill(kr, p.shell, railR)
-			painter.Stroke(kr, p.ink.Alpha(0.06), railR, 0.5)
+			painter.Fill(kr, p.Shell, railR)
+			painter.Stroke(kr, p.Ink.Alpha(0.06), railR, 0.5)
 		}
 	})
 	return changed
 }
 
-// drawThinkingOrb 画运行行的 20px 点阵思考球：圆内一格格小点，一道亮带绕着球心转，亮处偏 accent、暗处偏 violet。
+// DrawThinkingOrb 画运行行的 20px 点阵思考球：圆内一格格小点，一道亮带绕着球心转，亮处偏 accent、暗处偏 violet。
 // 减少动态效果时停在 0.6s 那一帧。
-func drawThinkingOrb(c *ui.Context, size float32, p palette) {
+func DrawThinkingOrb(c *ui.Context, size float32, p Palette) {
 	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
 		seconds := 0.6
 		if !painter.Preferences().ReduceMotion {
-			painter.AnimationFrameRate(decorativeFrameRate)
+			painter.AnimationFrameRate(DecorativeFrameRate)
 			seconds = float64(painter.Now().UnixMilli()) / 1000.0
 		}
 		const grid = 7
@@ -353,7 +353,7 @@ func drawThinkingOrb(c *ui.Context, size float32, p palette) {
 				depth := 1 - dist/radius*0.55
 				alpha := (0.18 + 0.82*wave) * depth
 				dot := step * (0.28 + 0.14*wave)
-				color := p.violet.Mix(p.accent, wave)
+				color := p.Violet.Mix(p.Accent, wave)
 				painter.Fill(ui.Rect{X: r.X + x - dot, Y: r.Y + y - dot, W: dot * 2, H: dot * 2}, color.Alpha(alpha), dot)
 			}
 		}

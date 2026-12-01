@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/design"
 )
 
 // freshWindow 内发生的变化才播入场：消息流是 List，行滚出再滚回来会重新构建，不能每次都重播。
@@ -27,16 +29,16 @@ const (
 // 对话区：欢迎页、消息流和输入框，取自 go-motion 验证 demo 的 chat.go（对齐旧 Plume 的 Transcript.tsx、composer.css）。
 
 // buildChatPane 画右边的对话卡片：没有消息时是欢迎页，有了是消息流加底部输入框。
-func (a *app) buildChatPane(c *ui.Context, p palette) {
+func (a *app) buildChatPane(c *ui.Context, p design.Palette) {
 	view := a.currentView()
-	ui.Column(c.Key("chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.shell).Children(func() {
+	ui.Column(c.Key("chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Children(func() {
 		if a.errorText != "" {
-			ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.danger.Alpha(0.10)).
+			ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)).
 				Transition(motion.Collapse()).Children(func() {
-				ui.Text(c, a.errorText).FontSize(12.5).TextColor(p.danger).Selectable().Grow(1).MinWidth(0)
-				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label("关闭提示")
+				ui.Text(c, a.errorText).FontSize(12.5).TextColor(p.Danger).Selectable().Grow(1).MinWidth(0)
+				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label("关闭提示")
 				dismiss.Children(func() {
-					ui.Icon(c, iconClose).Size(12, 12).TextColor(p.danger)
+					ui.Icon(c, design.IconClose).Size(12, 12).TextColor(p.Danger)
 				})
 				dismiss.OnClick(func() { a.errorText = "" })
 			})
@@ -54,7 +56,7 @@ func (a *app) buildChatPane(c *ui.Context, p palette) {
 }
 
 // buildWelcome 画新对话的欢迎页：问候、副标题和居中的输入框，每次回到新对话按 satin 的错峰节奏依次浮入。
-func (a *app) buildWelcome(c *ui.Context, p palette) {
+func (a *app) buildWelcome(c *ui.Context, p design.Palette) {
 	subtitle := "今天想做点什么？"
 	if _, ok := a.activeModel(); !ok {
 		subtitle = "先在设置 › 模型里把 Plume 接到 Magpie"
@@ -65,20 +67,20 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 	ui.Column(c.Key(screenKey)).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 28, 48, 28).Gap(24).Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			brand := ui.Column(c.Key("welcome-brand")).AlignItems(ui.Center).Gap(8)
-			animateFrom(c, brand, enterFrom, ui.Pose{}, staggerAnimation(0))
+			design.AnimateFrom(c, brand, enterFrom, ui.Pose{}, design.StaggerAnimation(0))
 			brand.Children(func() {
 				plumeBrandLogo(c, "welcome-logo", 56)
-				ui.Text(c, appName).FontSize(13).FontWeight(500).TextColor(p.inkMuted).SingleLine()
+				ui.Text(c, design.AppName).FontSize(13).FontWeight(500).TextColor(p.InkMuted).SingleLine()
 			})
 			ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				title := ui.Text(c, greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.ink)
-				animateFrom(c, title, enterFrom, ui.Pose{}, staggerAnimation(1))
-				line := ui.Text(c, subtitle).FontSize(13.5).TextColor(p.inkFaint)
-				animateFrom(c, line, enterFrom, ui.Pose{}, staggerAnimation(2))
+				title := ui.Text(c, greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.Ink)
+				design.AnimateFrom(c, title, enterFrom, ui.Pose{}, design.StaggerAnimation(1))
+				line := ui.Text(c, subtitle).FontSize(13.5).TextColor(p.InkFaint)
+				design.AnimateFrom(c, line, enterFrom, ui.Pose{}, design.StaggerAnimation(2))
 			})
 		})
 		composer := ui.Box(c).FillWidth().MaxWidth(720)
-		animateFrom(c, composer, enterFrom, ui.Pose{}, staggerAnimation(3))
+		design.AnimateFrom(c, composer, enterFrom, ui.Pose{}, design.StaggerAnimation(3))
 		composer.Children(func() {
 			a.buildComposer(c, p, true)
 		})
@@ -97,7 +99,7 @@ func greeting(now time.Time) string {
 
 // buildTranscript 画消息流：跟着末尾走，人往上滚时停下，滚离底部时浮出「回到底部」。
 // 左右留白对齐旧 Plume 的 .plume-transcript-view：栏窄于 520 时两边 28px；放得开时左边 48px，右边按剩余空间补到 48px。
-func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
+func (a *app) buildTranscript(c *ui.Context, view *sessionView, p design.Palette) {
 	a.md.Theme = a.replyMarkdownTheme(p)
 	a.md.WrapCode = true
 	a.md.ShareSelection = true
@@ -120,7 +122,7 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 	padLeft, padRight := float32(28), float32(28)
 	if width >= 520 {
 		padLeft = 48
-		padRight = min(max(width-contentMaxWidth-48, 24), 48)
+		padRight = min(max(width-design.ContentMaxWidth-48, 24), 48)
 	}
 	wrap.Children(func() {
 		ui.List(c.Key("transcript-"+view.id), &view.listState, len(messages), func(i int) {
@@ -134,7 +136,7 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 				top = 0
 			}
 			ui.Row(c).FillWidth().Justify(ui.Center).Padding(top, padRight, 0, padLeft).Children(func() {
-				ui.Column(c).Grow(1).MaxWidth(contentMaxWidth).Children(func() {
+				ui.Column(c).Grow(1).MaxWidth(design.ContentMaxWidth).Children(func() {
 					if m.mine {
 						a.buildUserBubble(c, m, p)
 					} else {
@@ -157,19 +159,19 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 			if !showBack {
 				return
 			}
-			back := ui.ButtonBase(c.Key("scroll-bottom")).Size(32, 32).Radius(p.rBtn).
-				Background(p.float).Center().Cursor(ui.CursorPointer).
+			back := ui.ButtonBase(c.Key("scroll-bottom")).Size(32, 32).Radius(p.RBtn).
+				Background(p.Float).Center().Cursor(ui.CursorPointer).
 				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.18)).Label("回到底部").Tooltip("回到底部").
-				Transition(backToLatestTransition())
-			borderCol := p.lineFloat
-			iconCol := p.inkMuted
+				Transition(design.BackToLatestTransition())
+			borderCol := p.LineFloat
+			iconCol := p.InkMuted
 			if back.Hovered() {
-				borderCol = p.ink.Alpha(0.15)
-				iconCol = p.ink
+				borderCol = p.Ink.Alpha(0.15)
+				iconCol = p.Ink
 			}
 			back.Border(1, borderCol)
 			back.Children(func() {
-				ui.Icon(c, iconArrowDown).Size(14, 14).TextColor(iconCol).Transition(motion.HoverColors())
+				ui.Icon(c, design.IconArrowDown).Size(14, 14).TextColor(iconCol).Transition(motion.HoverColors())
 			})
 			reduced := c.Preferences().ReduceMotion
 			back.OnClick(func() {
@@ -187,11 +189,11 @@ func (a *app) returnToBottom(view *sessionView, now time.Time, reduced bool) {
 		return
 	}
 	view.returning = true
-	view.returnEndAt = now.Add(returnGlideDuration)
+	view.returnEndAt = now.Add(design.ReturnGlideDuration)
 	view.returnGoal = view.scrollState.MaxY
 	view.scrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
-		Duration: returnGlideDuration,
-		Ease:     easeOutCubic,
+		Duration: design.ReturnGlideDuration,
+		Ease:     design.EaseOutCubic,
 	})
 }
 
@@ -219,13 +221,13 @@ func (a *app) syncReturnToBottom(view *sessionView, now time.Time) {
 	view.returnGoal = view.scrollState.MaxY
 	view.scrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
 		Duration: remaining,
-		Ease:     easeOutCubic,
+		Ease:     design.EaseOutCubic,
 	})
 }
 
 // buildUserBubble 对齐旧 Plume 的 UserBubble：靠右、最宽 75%、无描边。
 // 刚发出的从右边中点轻轻放大上浮落定，字首帧就是实色。
-func (a *app) buildUserBubble(c *ui.Context, m *chatMessage, p palette) {
+func (a *app) buildUserBubble(c *ui.Context, m *chatMessage, p design.Palette) {
 	row := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.id))).FillWidth().AlignItems(ui.End)
 	if !m.sentAt.IsZero() {
 		from := ui.Pose{}
@@ -233,12 +235,12 @@ func (a *app) buildUserBubble(c *ui.Context, m *chatMessage, p palette) {
 			from = ui.Pose{Y: 8, Scale: 0.96}
 		}
 		row.TransformOrigin(1, 0.5)
-		animateFrom(c, row, from, ui.Pose{}, ui.Animation{Duration: motion.DurationMedium, Ease: motion.EaseOutStrong})
+		design.AnimateFrom(c, row, from, ui.Pose{}, ui.Animation{Duration: motion.DurationMedium, Ease: motion.EaseOutStrong})
 	}
 	row.Children(func() {
 		// 旧 Plume 是 rounded-2xl（16px）；按钮圆角固定 8px，正好 16。
-		ui.Box(c).MaxWidthPercent(75).Padding(10, 16).Radius(min(2*p.rBtn, 16)).Background(p.bubbleUserBg).Children(func() {
-			ui.Text(c, m.text).FontSize(14).LineHeight(24.0 / 14.0).TextColor(p.ink).Selectable()
+		ui.Box(c).MaxWidthPercent(75).Padding(10, 16).Radius(min(2*p.RBtn, 16)).Background(p.BubbleUserBg).Children(func() {
+			ui.Text(c, m.text).FontSize(14).LineHeight(24.0 / 14.0).TextColor(p.Ink).Selectable()
 		})
 		ui.Box(c).Padding(4, 4, 0, 0).Children(func() {
 			a.buildMessageActions(c, m, row, "", p)
@@ -247,7 +249,7 @@ func (a *app) buildUserBubble(c *ui.Context, m *chatMessage, p palette) {
 }
 
 // buildReply 画回复：流式的 Markdown，在跑时下面是运行行，答完换成悬停才显出的操作行。
-func (a *app) buildReply(c *ui.Context, m *chatMessage, isLast bool, p palette) {
+func (a *app) buildReply(c *ui.Context, m *chatMessage, isLast bool, p design.Palette) {
 	col := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.id))).FillWidth().Gap(10)
 	col.Children(func() {
 		var body ui.Element
@@ -268,16 +270,16 @@ func (a *app) buildReply(c *ui.Context, m *chatMessage, isLast bool, p palette) 
 			return
 		}
 		if m.failed != "" {
-			ui.Text(c, "出错了："+m.failed).FontSize(12.5).TextColor(p.danger).Selectable()
+			ui.Text(c, "出错了："+m.failed).FontSize(12.5).TextColor(p.Danger).Selectable()
 		} else if m.stopped {
-			ui.Text(c, "已停止").FontSize(12.5).TextColor(p.inkFaint)
+			ui.Text(c, "已停止").FontSize(12.5).TextColor(p.InkFaint)
 		}
 		a.buildMessageActions(c, m, col, replyDurationBadge(m), p)
 	})
 }
 
 // buildMessageActions 对齐旧 Plume 的 MessageActions：时间 · 耗时 · 复制。悬停整条消息才显出来，不显时也占着 24px。
-func (a *app) buildMessageActions(c *ui.Context, m *chatMessage, hoverTarget ui.Element, badge string, p palette) {
+func (a *app) buildMessageActions(c *ui.Context, m *chatMessage, hoverTarget ui.Element, badge string, p design.Palette) {
 	reveal := ui.Pose{Fade: 1}
 	if hoverTarget.Hovered() || c.Now().Before(m.copiedUntil) {
 		reveal.Fade = 0
@@ -285,10 +287,10 @@ func (a *app) buildMessageActions(c *ui.Context, m *chatMessage, hoverTarget ui.
 	actions := ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(24).Gap(6).AlignItems(ui.Center).
 		AnimatePose(reveal, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
 	actions.Children(func() {
-		ui.Text(c, formatSentAt(m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
+		ui.Text(c, formatSentAt(m.createdAt, c.Now())).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").
 			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
 		if badge != "" {
-			ui.Text(c, badge).Font("monospace").FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").Padding(2, 4)
+			ui.Text(c, badge).Font("monospace").FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").Padding(2, 4)
 		}
 		a.copyMiniButton(c, m, p)
 	})
@@ -574,7 +576,7 @@ func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color) {
 	snapshot := slices.Clone(arrivals)
 	ui.Box(c).Size(streamTraceWidth, streamTraceHeight).Shrink(0).Clip().Draw(func(painter *ui.Painter, r ui.Rect) {
 		if !painter.Preferences().ReduceMotion {
-			painter.AnimationFrameRate(decorativeFrameRate)
+			painter.AnimationFrameRate(design.DecorativeFrameRate)
 		}
 		nowMs := painter.Now().UnixMilli()
 		spanMs := streamTraceSpan.Milliseconds()
@@ -607,7 +609,7 @@ func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color) {
 // buildRunningIndicator 对齐旧 Plume 的 RunningRow + RunningIndicator：
 // 首次调工具前的正文一旦出字就当帧隐去（保留 24px 占位不抖动），断流满 2 秒再淡入回来；
 // 显出时画思考球 · 轮换短语 · 耗时 · ↓ N tokens · 滑动窗口 tok/s · 真实到达心电图 · 断流状态扫光。
-func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
+func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p design.Palette) {
 	now := c.Now()
 	if !m.done {
 		observeReplyProgress(m, now)
@@ -638,15 +640,15 @@ func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
 	statusText, statusWarn := runningStageStatus(awaiting, quietFor)
 
 	readout := func(text string) {
-		ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint)
-		ui.Text(c, text).FontSize(13).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(13).TextColor(p.InkFaint)
+		ui.Text(c, text).FontSize(13).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
 	}
 
 	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).Gap(8).AlignItems(ui.Center).Clip()
-	animateFrom(c, row, ui.Pose{Fade: 1}, ui.Pose{}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOut})
+	design.AnimateFrom(c, row, ui.Pose{Fade: 1}, ui.Pose{}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOut})
 	row.Children(func() {
-		drawThinkingOrb(c, 20, p)
-		ui.Text(c, phrase).FontSize(13).TextColor(p.inkMuted).SingleLine()
+		design.DrawThinkingOrb(c, 20, p)
+		ui.Text(c, phrase).FontSize(13).TextColor(p.InkMuted).SingleLine()
 		readout(formatElapsed(elapsed))
 		if !awaiting && tokens > 0 {
 			readout("↓ " + formatTokens(tokens) + " tokens")
@@ -655,25 +657,25 @@ func (a *app) buildRunningIndicator(c *ui.Context, m *chatMessage, p palette) {
 			readout(fmt.Sprintf("%.1f tok/s", m.liveRate))
 		}
 		if streaming && len(m.arrivals) > 0 {
-			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint)
-			drawStreamTrace(c, m.arrivals, p.accent)
+			ui.Text(c, "·").FontSize(13).TextColor(p.InkFaint)
+			drawStreamTrace(c, m.arrivals, p.Accent)
 		}
 		if statusText != "" {
-			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint)
-			baseCol, litCol := p.inkFaint, p.inkMuted
+			ui.Text(c, "·").FontSize(13).TextColor(p.InkFaint)
+			baseCol, litCol := p.InkFaint, p.InkMuted
 			if statusWarn {
-				baseCol = p.warning
-				litCol = p.warning.Mix(p.ink, 0.45)
+				baseCol = p.Warning
+				litCol = p.Warning.Mix(p.Ink, 0.45)
 			}
-			plumeGlideText(c, statusText, 13, baseCol, litCol)
+			design.PlumeGlideText(c, statusText, 13, baseCol, litCol)
 		}
 	})
 }
 
 // copyMiniButton 对齐旧 Plume 的 IconButton（24px，图标 12.5）：复制这条消息，复制后 1.5s 显示对勾。
 // 复制图标和对勾之间用内容过渡互换（只重绘），到点只重跑一次视图换回来。
-func (a *app) copyMiniButton(c *ui.Context, m *chatMessage, p palette) {
-	button := ui.ButtonBase(c.Key(fmt.Sprintf("copy-%d", m.id))).Size(24, 24).Radius(p.rBtn).Center().Cursor(ui.CursorPointer).
+func (a *app) copyMiniButton(c *ui.Context, m *chatMessage, p design.Palette) {
+	button := ui.ButtonBase(c.Key(fmt.Sprintf("copy-%d", m.id))).Size(24, 24).Radius(p.RBtn).Center().Cursor(ui.CursorPointer).
 		Label("复制").Tooltip("复制这条消息").Transition(motion.HoverColors())
 	if button.Clicked() {
 		mygo.Clipboard.WriteText(m.text)
@@ -684,11 +686,11 @@ func (a *app) copyMiniButton(c *ui.Context, m *chatMessage, p palette) {
 		c.After(m.copiedUntil.Sub(c.Now()))
 	}
 	if button.Hovered() {
-		button.Background(p.cardHover)
+		button.Background(p.CardHover)
 	}
-	icon, color := iconCopy, p.inkFaint
+	icon, color := design.IconCopy, p.InkFaint
 	if copied {
-		icon, color = iconCheck, p.ok
+		icon, color = design.IconCheck, p.Ok
 	}
 	button.Children(func() {
 		ui.Icon(c, icon).Size(12.5, 12.5).TextColor(color).ContentTransition(ui.ContentTransition{})
@@ -697,7 +699,7 @@ func (a *app) copyMiniButton(c *ui.Context, m *chatMessage, p palette) {
 
 // buildComposer 画输入框（对齐旧 Plume 的 composer-tray）：Enter 发送，Shift+Enter 换行；在跑时发送键换成停止键。
 // 从欢迎页发出第一句时播 .plume-composer-arrive（200ms 上浮淡入）。
-func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
+func (a *app) buildComposer(c *ui.Context, p design.Palette, centered bool) {
 	view := a.currentView()
 	running := view != nil && view.cancel != nil
 	_, hasModel := a.activeModel()
@@ -720,18 +722,18 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 			if c.Now().Sub(a.composerArriveAt) < freshWindow {
 				from = ui.Pose{Y: 16, Fade: 1}
 			}
-			animateFrom(c, outer, from, ui.Pose{}, ui.Animation{Duration: motion.DurationMedium, Ease: motion.EaseOutStrong})
+			design.AnimateFrom(c, outer, from, ui.Pose{}, ui.Animation{Duration: motion.DurationMedium, Ease: motion.EaseOutStrong})
 		}
 	}
 	outer.Children(func() {
-		tray := ui.Column(c.Key("composer-tray")).Grow(1).MaxWidth(contentMaxWidth).Radius(p.rDialog).
-			Background(p.input).Border(1, p.lineFloat).
+		tray := ui.Column(c.Key("composer-tray")).Grow(1).MaxWidth(design.ContentMaxWidth).Radius(p.RDialog).
+			Background(p.Input).Border(1, p.LineFloat).
 			Shadow(0, 10, 24, -6, ui.RGBA(0, 0, 0, 0.18))
 		tray.Children(func() {
 			input := ui.TextAreaBase(c.Key("composer-input"), &a.input).
 				Label("消息").Placeholder("输入消息…（Enter 发送，Shift+Enter 换行）").
-				PlaceholderColor(p.inkFaint).
-				FontSize(14).LineHeight(1.5).TextColor(p.ink).
+				PlaceholderColor(p.InkFaint).
+				FontSize(14).LineHeight(1.5).TextColor(p.Ink).
 				Padding(12, 16, 8, 16).Lines(2, 8).AutoFocus().
 				Bind(&a.inputHandle)
 			input.OnTextKey(func(key ui.TextKey) bool {
@@ -750,20 +752,20 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 				}
 				ui.Spacer(c)
 				// 发送和停止是同一颗按钮：底色随状态过渡，图标用内容过渡缩放互换，都只重绘。
-				action := ui.ButtonBase(c.Key("send-stop")).Size(30, 30).Radius(p.rBtn).Center().
+				action := ui.ButtonBase(c.Key("send-stop")).Size(30, 30).Radius(p.RBtn).Center().
 					Transition(motion.ButtonTransition())
-				icon, iconSize, iconColor := iconSend, float32(15), p.inkFaint
+				icon, iconSize, iconColor := design.IconSend, float32(15), p.InkFaint
 				switch {
 				case running:
-					action.Background(p.ink).Cursor(ui.CursorPointer).Label("停止").Tooltip("停止生成 (Esc)")
-					icon, iconSize, iconColor = iconStop, 13, p.shell
+					action.Background(p.Ink).Cursor(ui.CursorPointer).Label("停止").Tooltip("停止生成 (Esc)")
+					icon, iconSize, iconColor = design.IconStop, 13, p.Shell
 					action.OnClick(a.stopCurrent)
 				case canSend:
-					action.Background(p.accent).Cursor(ui.CursorPointer).Label("发送").Tooltip("发送 (Enter)")
+					action.Background(p.Accent).Cursor(ui.CursorPointer).Label("发送").Tooltip("发送 (Enter)")
 					iconColor = ui.RGB(255, 255, 255)
 					action.OnClick(submit)
 				default:
-					action.Background(p.cardHover).Disabled(true).Label("发送").Tooltip("发送 (Enter)")
+					action.Background(p.CardHover).Disabled(true).Label("发送").Tooltip("发送 (Enter)")
 				}
 				action.Children(func() {
 					ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor).ContentTransition(ui.ContentTransition{})
@@ -774,15 +776,15 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 }
 
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。
-func (a *app) buildConnectMagpieButton(c *ui.Context, p palette) {
-	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
+func (a *app) buildConnectMagpieButton(c *ui.Context, p design.Palette) {
+	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Padding(0, 8).Radius(p.RBtn).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("连接 Magpie").Transition(motion.HoverColors())
 	if button.Hovered() {
-		button.Background(p.cardHover)
+		button.Background(p.CardHover)
 	}
 	button.Children(func() {
-		ui.Icon(c, iconLayers).Size(13, 13).TextColor(p.inkMuted)
-		ui.Text(c, "连接 Magpie").FontSize(13).TextColor(p.inkMuted).SingleLine()
+		ui.Icon(c, design.IconLayers).Size(13, 13).TextColor(p.InkMuted)
+		ui.Text(c, "连接 Magpie").FontSize(13).TextColor(p.InkMuted).SingleLine()
 	})
 	button.OnClick(func() {
 		a.settingsSection = secModels

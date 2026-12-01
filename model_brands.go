@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/design"
 )
 
 // modelBrand 对应 Plume apps/desktop/src/renderer/models/model-brand.ts 认出的厂商键。
@@ -121,15 +123,15 @@ func brandDisplayName(brand modelBrand) string {
 	return "其他"
 }
 
-// buildModelBrandIcon 对齐 Plume ModelIcon：单色标用满墨色 p.ink，彩色标自带颜色，未知厂商退到 Box 图标。
-func buildModelBrandIcon(c *ui.Context, brand modelBrand, size float32, p palette) ui.Element {
+// buildModelBrandIcon 对齐 Plume ModelIcon：单色标用满墨色 p.Ink，彩色标自带颜色，未知厂商退到 Box 图标。
+func buildModelBrandIcon(c *ui.Context, brand modelBrand, size float32, p design.Palette) ui.Element {
 	spec, ok := brandMarks[brand]
 	if !ok || spec.svg == nil {
-		return ui.Icon(c, iconBox).Size(size, size).TextColor(p.inkFaint).Shrink(0)
+		return ui.Icon(c, design.IconBox).Size(size, size).TextColor(p.InkFaint).Shrink(0)
 	}
 	img := ui.Image(c, spec.svg).Size(size, size).Shrink(0)
 	if spec.mono {
-		img.TextColor(p.ink)
+		img.TextColor(p.Ink)
 	}
 	return img
 }

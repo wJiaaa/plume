@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/design"
 )
 
 // 回复正文字号：对齐 Plume --text-body（界面字号 14px）。
@@ -20,18 +22,18 @@ const replyFontSize float32 = 14
 //
 // mygo 的 Theme 只有一个 CodeSize 同时管行内代码和代码块：Plume 行内是 12px（13 × 0.92）、代码块 13px，这里折中取 0.9em（12.6px）。
 // 标题上下留白在 mygo 里替换块间距，所以写成「块间距 + 标题自己的 margin」折算回正文 em。
-func plumeMarkdownTheme(p palette) *markdown.Theme {
-	strong, strongWeight := p.shell.Mix(p.ink, 0.95), 600
+func plumeMarkdownTheme(p design.Palette) *markdown.Theme {
+	strong, strongWeight := p.Shell.Mix(p.Ink, 0.95), 600
 	// macOS 的苹方 / SF Pro 有真 500，配满色不发肥；其他平台用 600。
 	if runtime.GOOS == "darwin" {
-		strong, strongWeight = p.ink, 500
+		strong, strongWeight = p.Ink, 500
 	}
 
-	inlineCodeBg := p.ink.Alpha(0.075)
-	sunk := p.shell.Mix(ui.RGB(0, 0, 0), 0.04)
-	if p.dark {
-		inlineCodeBg = p.ink.Alpha(0.10)
-		sunk = p.shell.Mix(ui.RGB(0, 0, 0), 0.18)
+	inlineCodeBg := p.Ink.Alpha(0.075)
+	sunk := p.Shell.Mix(ui.RGB(0, 0, 0), 0.04)
+	if p.Dark {
+		inlineCodeBg = p.Ink.Alpha(0.10)
+		sunk = p.Shell.Mix(ui.RGB(0, 0, 0), 0.18)
 	}
 
 	const gap = 0.65
@@ -39,30 +41,30 @@ func plumeMarkdownTheme(p palette) *markdown.Theme {
 		FontSize:            replyFontSize,
 		LineHeight:          1.6,
 		CodeLineHeight:      1.6,
-		Text:                p.shell.Mix(p.ink, 0.88),
-		Muted:               p.inkMuted,
-		Link:                p.accent,
+		Text:                p.Shell.Mix(p.Ink, 0.88),
+		Muted:               p.InkMuted,
+		Link:                p.Accent,
 		Strong:              strong,
 		StrongWeight:        strongWeight,
-		Code:                p.ink,
+		Code:                p.Ink,
 		CodeBackground:      inlineCodeBg,
 		CodeSize:            0.9,
 		BlockSpacing:        gap,
 		ItemSpacing:         0.3333,
 		ListIndent:          1.3333,
-		QuoteBar:            p.lineSoft,
-		QuoteText:           p.inkMuted,
+		QuoteBar:            p.LineSoft,
+		QuoteText:           p.InkMuted,
 		QuoteBarWidth:       2,
-		Rule:                p.ink.Alpha(0.20),
+		Rule:                p.Ink.Alpha(0.20),
 		CodeBlockBackground: sunk,
-		CodeBlockBorder:     p.ink.Alpha(0.10),
-		CodeBlockRadius:     p.rBtn,
+		CodeBlockBorder:     p.Ink.Alpha(0.10),
+		CodeBlockRadius:     p.RBtn,
 		CodeBlockPadding:    12 / replyFontSize,
 		CodeColors:          plumeSyntaxColors(p, sunk),
-		TableBorder:         p.line,
-		TableHeader:         p.card,
+		TableBorder:         p.Line,
+		TableHeader:         p.Card,
 		TableCellPadding:    [2]float32{0.75, 0.4375},
-		Checkbox:            p.ok,
+		Checkbox:            p.Ok,
 	}
 
 	sizes := [6]float32{1.33333, 1.2, 1.06667, 1, 1, 1}
@@ -72,7 +74,7 @@ func plumeMarkdownTheme(p palette) *markdown.Theme {
 		th.Headings[i] = markdown.HeadingStyle{
 			Size:   sizes[i],
 			Weight: 600,
-			Color:  p.ink,
+			Color:  p.Ink,
 			Top:    gap + margins[i]*sizes[i],
 			Bottom: gap + bottoms[i]*sizes[i],
 		}
@@ -81,10 +83,10 @@ func plumeMarkdownTheme(p palette) *markdown.Theme {
 }
 
 // plumeSyntaxColors 对齐 Plume theme.css 的 --plume-syntax-* 两套配色。
-func plumeSyntaxColors(p palette, background ui.Color) *editor.Theme {
-	ct := &editor.Theme{Background: background, Text: p.ink}
+func plumeSyntaxColors(p design.Palette, background ui.Color) *editor.Theme {
+	ct := &editor.Theme{Background: background, Text: p.Ink}
 	set := func(kind editor.TokenKind, color ui.Color) { ct.Tokens[kind].Color = color }
-	if p.dark {
+	if p.Dark {
 		set(editor.TokenKeyword, ui.Hex("#ff678d"))
 		set(editor.TokenString, ui.Hex("#5dcd70"))
 		set(editor.TokenRegexp, ui.Hex("#5dcd70"))
@@ -108,7 +110,7 @@ func plumeSyntaxColors(p palette, background ui.Color) *editor.Theme {
 	set(editor.TokenComment, ui.Hex("#6b7280"))
 	set(editor.TokenFunction, ui.Hex("#6d28d9"))
 	set(editor.TokenType, ui.Hex("#0e7490"))
-	set(editor.TokenVariable, p.ink)
+	set(editor.TokenVariable, p.Ink)
 	set(editor.TokenOperator, ui.Hex("#6d28d9"))
 	set(editor.TokenPunctuation, ui.Hex("#6b7280"))
 	set(editor.TokenTag, ui.Hex("#a21caf"))
@@ -118,7 +120,7 @@ func plumeSyntaxColors(p palette, background ui.Color) *editor.Theme {
 
 // replyMarkdownTheme 返回当前色板的回复主题。markdown 视图按值比较主题、变了就丢掉排版缓存，
 // CodeColors 又是指针，所以按色板缓存一份，色板不变就复用同一个指针。
-func (a *app) replyMarkdownTheme(p palette) *markdown.Theme {
+func (a *app) replyMarkdownTheme(p design.Palette) *markdown.Theme {
 	if a.mdTheme == nil || a.mdThemePalette != p {
 		a.mdTheme = plumeMarkdownTheme(p)
 		a.mdThemePalette = p
@@ -128,7 +130,7 @@ func (a *app) replyMarkdownTheme(p palette) *markdown.Theme {
 
 // buildCodeBlock 对齐 Plume .markdown-code：没有标题栏、不显示语言名，默认自动换行；
 // 复制按钮在右列，单行时和代码同一行居中，多行时停在右上角；框宽跟着代码、不超过正文栏。
-func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette, msgID int) {
+func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p design.Palette, msgID int) {
 	th := a.replyMarkdownTheme(p)
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
 	copied := c.Now().Sub(a.codeCopiedAt[copyKey]) < 1500*time.Millisecond
@@ -144,16 +146,16 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 
 		// 22px 按钮和第一行代码（13px × 1.6）居中：上边距 12 + (20.8 − 22) / 2 ≈ 11.4，减掉上面补的那截。
 		ui.Column(c).Shrink(0).Padding(11.4-(12-0.25*replyFontSize), 8, 0, 0).Children(func() {
-			btn := ui.ButtonBase(c.Key("code-copy-"+copyKey)).Size(22, 22).Radius(p.rSM).Center().
+			btn := ui.ButtonBase(c.Key("code-copy-"+copyKey)).Size(22, 22).Radius(p.RSM).Center().
 				Cursor(ui.CursorPointer).Label("复制代码").Tooltip("复制代码").Disabled(b.Open).
 				Transition(motion.HoverColors())
 			if btn.Hovered() && !b.Open {
-				btn.Background(p.ink.Alpha(0.08))
+				btn.Background(p.Ink.Alpha(0.08))
 			}
 			// 复制图标和对勾用内容过渡互换，只重绘。
-			icon, color := iconCopy, p.ink.Alpha(0.65)
+			icon, color := design.IconCopy, p.Ink.Alpha(0.65)
 			if copied {
-				icon, color = iconCheck, p.ok
+				icon, color = design.IconCheck, p.Ok
 			}
 			btn.Children(func() {
 				ui.Icon(c, icon).Size(12.5, 12.5).TextColor(color).ContentTransition(ui.ContentTransition{})
