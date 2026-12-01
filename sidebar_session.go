@@ -39,19 +39,24 @@ const (
 	sectionKeyPinned = "§pinned"
 	sectionKeyRecent = "§recent"
 
-	sessionMenuWidth               = popoverWidthCompact // MENU_WIDTH.compact
-	sessionMenuInset               = popoverMenuInset    // --plume-menu-inset
-	sessionMenuRowHeight           = popoverMenuRowH     // --plume-menu-row
-	sessionRenameDialogW   float32 = 420                 // RENAME_DIALOG_WIDTH
-	sessionDeleteDialogW   float32 = 400                 // CONFIRM_WIDTH
-	sessionTimeRefreshStep         = 30 * time.Second    // TimeAgo TICK_MS
+	sessionMenuWidth                 = popoverWidthCompact    // MENU_WIDTH.compact
+	sessionMenuInset                 = popoverMenuInset       // --plume-menu-inset
+	sessionMenuRowHeight             = popoverMenuRowH        // --plume-menu-row
+	sessionRenameDialogW     float32 = 420                    // RENAME_DIALOG_WIDTH
+	sessionDeleteDialogW     float32 = 400                    // CONFIRM_WIDTH
+	sessionTimeRefreshStep           = 30 * time.Second       // TimeAgo TICK_MS
+	sessionSubmenuLeaveDelay         = 160 * time.Millisecond // 对齐旧 Plume SessionMenu.tsx：离开后留 160ms 宽限，斜移进子菜单不误关
 )
 
 type sessionMenuState struct {
-	sessionID   string
-	fromPoint   bool
-	belowAnchor bool
-	point       ui.Point
+	sessionID         string
+	fromPoint         bool
+	belowAnchor       bool
+	point             ui.Point
+	moveAnchorHandle  ui.Handle
+	moveLeaveAt       time.Time
+	movePointerInside bool
+	moveRowWasHovered bool
 }
 
 type sessionRenameState struct {
@@ -514,6 +519,18 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		return
 	}
 
+	hasMoveSubmenu := !summary.Archived && len(a.projects) > 0
+	if !hasMoveSubmenu {
+		a.sessionMoveSubmenu = false
+		menu.moveLeaveAt = time.Time{}
+		menu.movePointerInside = false
+		menu.moveRowWasHovered = false
+	} else if a.sessionMoveSubmenu && !menu.moveLeaveAt.IsZero() && c.Now().Sub(menu.moveLeaveAt) >= sessionSubmenuLeaveDelay {
+		a.sessionMoveSubmenu = false
+		menu.moveLeaveAt = time.Time{}
+		menu.movePointerInside = false
+	}
+
 	spec := popoverSpec{
 		key:       "session-menu-" + summary.ID,
 		placement: popoverRight,
@@ -535,6 +552,16 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		spec.anchorHandle = a.sessionMenuAnchorHandle
 	}
 
+	var parentCardHovered bool
+	prevOnCard := spec.onCard
+	spec.onCard = func(card ui.Element) {
+		parentCardHovered = card.Hovered()
+		if prevOnCard != nil {
+			prevOnCard(card)
+		}
+	}
+
+	var moveRowHovered bool
 	rowRadius := popoverRowRadius(p)
 	spec.body = func(_ ui.Element) {
 		if !summary.Archived {
@@ -567,37 +594,29 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 				a.closeSessionMenu()
 				a.setSessionUnread(summary.ID, !summary.Unread)
 			})
-			if len(a.projects) > 0 {
-				moveLabel := "移到项目 ▸"
-				if a.sessionMoveSubmenu {
-					moveLabel = "移到项目 ▾"
-				}
-				a.sessionMenuItem(c, "smenu-move-toggle", iconFolderInput, moveLabel, false, rowRadius, p, func() {
-					a.sessionMoveSubmenu = !a.sessionMoveSubmenu
+			if hasMoveSubmenu {
+				moveBtn := a.sessionMenuItemEx(c, "smenu-move-toggle", iconFolderInput, "移到项目", rowRadius, p, sessionMenuItemOptions{
+					active:        a.sessionMoveSubmenu,
+					trailingIcon:  iconChevron,
+					trailingSize:  13,
+					trailingColor: p.inkFaint,
+					anchor:        &menu.moveAnchorHandle,
+				}, func() {
+					a.sessionMoveSubmenu = true
+					menu.moveLeaveAt = time.Time{}
+					menu.movePointerInside = moveRowHovered
 				})
-				if a.sessionMoveSubmenu {
-					ui.Column(c.Key("smenu-move-list")).FillWidth().Padding(2, 0, 2, 16).Gap(1).Children(func() {
-						noneLbl := "无项目"
-						if summary.ProjectID == "" {
-							noneLbl = "✓ 无项目"
-						}
-						a.sessionMenuItem(c, "smenu-move-none", iconMessagesSquare, noneLbl, false, rowRadius, p, func() {
-							a.closeSessionMenu()
-							a.moveSessionToProject(summary.ID, "")
-						})
-						for _, proj := range a.projects {
-							prj := proj
-							lbl := prj.Name
-							if summary.ProjectID == prj.ID {
-								lbl = "✓ " + prj.Name
-							}
-							a.sessionMenuItem(c, "smenu-move-"+prj.ID, iconFolderOpen, lbl, false, rowRadius, p, func() {
-								a.closeSessionMenu()
-								a.moveSessionToProject(summary.ID, prj.ID)
-							})
-						}
-					})
+				moveRowHovered = moveBtn.Hovered()
+				if moveRowHovered {
+					if !menu.moveRowWasHovered {
+						a.sessionMoveSubmenu = true
+					}
+					if a.sessionMoveSubmenu {
+						menu.moveLeaveAt = time.Time{}
+						menu.movePointerInside = true
+					}
 				}
+				menu.moveRowWasHovered = moveRowHovered
 			}
 		}
 
@@ -622,17 +641,97 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		})
 	}
 	a.buildPopover(c, p, spec)
+
+	if a.sessionList.menu != menu || !hasMoveSubmenu || !a.sessionMoveSubmenu {
+		return
+	}
+
+	var submenuHovered bool
+	a.buildPopover(c, p, popoverSpec{
+		key:          "session-move-submenu-" + summary.ID,
+		anchorHandle: menu.moveAnchorHandle,
+		placement:    popoverRight,
+		align:        popoverAlignStart,
+		width:        sessionMenuWidth,
+		maxHeight:    popoverMaxHeight,
+		role:         ui.RoleMenu,
+		label:        "选择目标项目",
+		onClose: func() {
+			a.sessionMoveSubmenu = false
+			menu.moveLeaveAt = time.Time{}
+			menu.movePointerInside = false
+		},
+		onCard: func(card ui.Element) {
+			submenuHovered = card.Hovered()
+		},
+		body: func(_ ui.Element) {
+			noneOpts := sessionMenuItemOptions{}
+			if summary.ProjectID == "" {
+				noneOpts.trailingIcon = iconCheck
+				noneOpts.trailingSize = 14
+				noneOpts.trailingColor = p.accent
+			}
+			a.sessionMenuItemEx(c, "smenu-move-none", iconMessagesSquare, "无项目", rowRadius, p, noneOpts, func() {
+				a.closeSessionMenu()
+				a.moveSessionToProject(summary.ID, "")
+			})
+			for _, proj := range a.projects {
+				prj := proj
+				opts := sessionMenuItemOptions{}
+				if summary.ProjectID == prj.ID {
+					opts.trailingIcon = iconCheck
+					opts.trailingSize = 14
+					opts.trailingColor = p.accent
+				}
+				a.sessionMenuItemEx(c, "smenu-move-"+prj.ID, iconFolderOpen, prj.Name, rowRadius, p, opts, func() {
+					a.closeSessionMenu()
+					a.moveSessionToProject(summary.ID, prj.ID)
+				})
+			}
+		},
+	})
+
+	if a.sessionList.menu != menu || !a.sessionMoveSubmenu {
+		return
+	}
+	if moveRowHovered || submenuHovered {
+		menu.movePointerInside = true
+		menu.moveLeaveAt = time.Time{}
+	} else if menu.movePointerInside || parentCardHovered {
+		if menu.moveLeaveAt.IsZero() {
+			menu.moveLeaveAt = c.Now()
+			c.After(sessionSubmenuLeaveDelay)
+		} else if elapsed := c.Now().Sub(menu.moveLeaveAt); elapsed < sessionSubmenuLeaveDelay {
+			c.After(sessionSubmenuLeaveDelay - elapsed)
+		}
+	}
+}
+
+type sessionMenuItemOptions struct {
+	danger        bool
+	active        bool
+	trailingIcon  *ui.SVG
+	trailingSize  float32
+	trailingColor ui.Color
+	anchor        *ui.Handle
 }
 
 func (a *app) sessionMenuItem(c *ui.Context, key string, icon *ui.SVG, label string, danger bool, radius float32, p palette, onClick func()) {
+	a.sessionMenuItemEx(c, key, icon, label, radius, p, sessionMenuItemOptions{danger: danger}, onClick)
+}
+
+func (a *app) sessionMenuItemEx(c *ui.Context, key string, icon *ui.SVG, label string, radius float32, p palette, opts sessionMenuItemOptions, onClick func()) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).FillWidth().Height(sessionMenuRowHeight).Padding(0, 8).Radius(radius).
 		Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(label)
+	if opts.anchor != nil {
+		btn.Bind(opts.anchor)
+	}
 	hovered := btn.Hovered()
 	pressed := btn.Pressed()
 	bg := ui.Transparent
 	textCol := p.ink
 	iconCol := p.inkMuted
-	if danger {
+	if opts.danger {
 		textCol = p.danger
 		iconCol = p.danger
 		if pressed {
@@ -644,7 +743,7 @@ func (a *app) sessionMenuItem(c *ui.Context, key string, icon *ui.SVG, label str
 		if pressed {
 			bg = p.elevated
 			iconCol = p.ink
-		} else if hovered {
+		} else if hovered || opts.active {
 			bg = p.cardHover
 			iconCol = p.ink
 		}
@@ -656,9 +755,21 @@ func (a *app) sessionMenuItem(c *ui.Context, key string, icon *ui.SVG, label str
 				ui.Icon(c, icon).Size(15, 15).TextColor(iconCol)
 			})
 			ui.Text(c, label).FontSize(14).TextColor(textCol).SingleLine().Grow(1).MinWidth(0)
+			if opts.trailingIcon != nil {
+				sz := opts.trailingSize
+				if sz <= 0 {
+					sz = 13
+				}
+				col := opts.trailingColor
+				if col == (ui.Color{}) {
+					col = p.inkFaint
+				}
+				ui.Icon(c, opts.trailingIcon).Size(sz, sz).TextColor(col).Shrink(0)
+			}
 		})
 	})
 	btn.OnClick(onClick)
+	return btn
 }
 
 func (a *app) sessionMenuSeparator(c *ui.Context, p palette) {

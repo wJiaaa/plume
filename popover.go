@@ -266,7 +266,13 @@ func (a *app) buildPopover(c *ui.Context, p palette, spec popoverSpec) {
 			case popoverBottom:
 				card.Margin(gap, 0, 0, 0)
 			case popoverRight:
-				card.Margin(0, 0, 0, gap)
+				bottomMargin := float32(0)
+				if spec.align == popoverAlignStart && spec.surface == popoverSurfaceMenu && spec.header == nil {
+					// 补偿卡片 1px 边框 + 4px 内衬，使右侧弹出的菜单首行与触发行水平平齐；
+					// 靠近窗口底边翻边时 AttachTo 会对称镜像该偏移。
+					bottomMargin = popoverMenuInset + 1
+				}
+				card.Margin(0, 0, bottomMargin, gap)
 			}
 		}
 

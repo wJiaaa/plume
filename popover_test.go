@@ -432,3 +432,158 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 		t.Fatalf("右侧面板展开时模型菜单不应跨进右侧面板：card=%v (right=%.1f)", modelCard, modelCard.X+modelCard.W)
 	}
 }
+
+func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+
+	projA := filepath.Join(t.TempDir(), "alpha-proj")
+	projB := filepath.Join(t.TempDir(), "beta-proj")
+	for _, dir := range []string{projA, projB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h.app.addProjectPath(dir)
+	}
+	pA := h.app.projects[0]
+
+	now := time.Now().UnixMilli()
+	s := seedTestSession(t, h, "移到项目子菜单测试", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.openSession(s.ID)
+	h.settle()
+
+	// 1. 打开侧栏会话菜单，悬停「移到项目」后子菜单浮在右侧且不撑高父菜单。
+	rowRect := findSidebarSessionRow(t, h, "移到项目子菜单测试")
+	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.settle()
+
+	parentBefore, ok := h.tester.Find("会话选项")
+	if !ok {
+		t.Fatal("右键未弹出会话菜单")
+	}
+	moveRow, ok := h.tester.Find("移到项目")
+	if !ok {
+		t.Fatalf("会话菜单缺少「移到项目」项，画面上是 %q", h.tester.Texts())
+	}
+	if _, subEarly := h.tester.Find("选择目标项目"); subEarly {
+		t.Fatal("未悬停或点击「移到项目」前不应弹出子菜单")
+	}
+
+	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.settle()
+
+	parentAfter, ok := h.tester.Find("会话选项")
+	if !ok {
+		t.Fatal("悬停「移到项目」后父菜单不应关闭")
+	}
+	assertNear(t, "子菜单右侧弹出不应改变父菜单高度", parentAfter.H, parentBefore.H)
+
+	subCard, ok := h.tester.Find("选择目标项目")
+	if !ok {
+		t.Fatal("悬停「移到项目」后应在右侧弹出目标项目子菜单")
+	}
+	assertNear(t, "子菜单宽度", subCard.W, sessionMenuWidth)
+	assertNear(t, "子菜单贴在触发行右侧 8px", subCard.X, moveRow.X+moveRow.W+popoverGap)
+
+	noneRow, ok := h.tester.Find("无项目")
+	if !ok {
+		t.Fatal("子菜单中找不到「无项目」行")
+	}
+	assertNear(t, "子菜单首行应与「移到项目」水平对齐", noneRow.Y, moveRow.Y)
+
+	// 2. 指针从「移到项目」经间隙移进子菜单（< 160ms）应保持打开。
+	gapX := (parentAfter.X + parentAfter.W + subCard.X) / 2
+	h.tester.Move(gapX, moveRow.Y+moveRow.H/2)
+	h.tester.Advance(80 * time.Millisecond)
+	if !h.app.sessionMoveSubmenu {
+		t.Fatal("在 160ms 宽限内穿过间隙时子菜单不应提前关闭")
+	}
+	h.tester.Move(noneRow.X+noneRow.W/2, noneRow.Y+noneRow.H/2)
+	h.settle()
+	if !h.app.sessionMoveSubmenu {
+		t.Fatal("指针进入子菜单后应保持打开")
+	}
+
+	// 3. 离开子菜单移回父菜单其他项，超过 160ms 后仅收起子菜单，父菜单保持打开。
+	renameRow, ok := h.tester.Find("重命名")
+	if !ok {
+		t.Fatal("找不到「重命名」菜单项")
+	}
+	h.tester.Move(renameRow.X+renameRow.W/2, renameRow.Y+renameRow.H/2)
+	h.tester.Advance(200 * time.Millisecond)
+	h.settle()
+	if h.app.sessionMoveSubmenu {
+		t.Fatal("离开子菜单超过 160ms 后应自动关闭子菜单")
+	}
+	if _, still := h.tester.Find("选择目标项目"); still {
+		t.Fatal("子菜单关闭后不应残留浮层")
+	}
+	if h.app.sessionList.menu == nil {
+		t.Fatal("收起子菜单不应关闭父级会话菜单")
+	}
+
+	// 4. 再次悬停打开子菜单，按一次 Escape 仅关子菜单（即使指针仍在行上也不反弹），再按一次关父菜单。
+	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.settle()
+	if !h.app.sessionMoveSubmenu {
+		t.Fatal("再次悬停「移到项目」应重新打开子菜单")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.sessionMoveSubmenu {
+		t.Fatal("首次按 Escape 应关闭子菜单且不因指针仍在行上立即反弹")
+	}
+	if h.app.sessionList.menu == nil {
+		t.Fatal("首次按 Escape 只应关闭子菜单，保留父级会话菜单")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.sessionList.menu != nil {
+		t.Fatal("再次按 Escape 应关闭父级会话菜单")
+	}
+
+	// 5. 在子菜单中点击项目项：不被父菜单 PressedOutside 拦截，成功移动会话并关闭两层菜单。
+	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.settle()
+	moveRow, ok = h.tester.Find("移到项目")
+	if !ok {
+		t.Fatal("重新打开菜单后找不到「移到项目」")
+	}
+	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.settle()
+	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "alpha-proj")
+	if !ok {
+		t.Fatal("子菜单中找不到 RoleMenuItem「alpha-proj」")
+	}
+	h.tester.ClickAt(projItem.Bounds.X+projItem.Bounds.W/2, projItem.Bounds.Y+projItem.Bounds.H/2)
+	h.applyUntil("会话已移到 alpha-proj", func() bool {
+		cur, found := h.app.findSession(s.ID)
+		return found && cur.ProjectID == pA.ID
+	})
+	h.settle()
+	if h.app.sessionList.menu != nil || h.app.sessionMoveSubmenu {
+		t.Fatalf("选中目标项目后应关闭两层菜单：menu=%v sub=%v", h.app.sessionList.menu != nil, h.app.sessionMoveSubmenu)
+	}
+
+	// 6. 靠近窗口右边缘时，子菜单应自动翻到父菜单左侧而不溢出窗口。
+	h.app.openSessionMenuAtPoint(s.ID, ui.Point{X: 1120, Y: 200})
+	h.tester.Frame()
+	h.settle()
+	moveRow, ok = h.tester.Find("移到项目")
+	if !ok {
+		t.Fatal("右侧菜单中找不到「移到项目」")
+	}
+	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.settle()
+	flippedSub, ok := h.tester.Find("选择目标项目")
+	if !ok {
+		t.Fatal("窗口右侧打开子菜单失败")
+	}
+	assertNear(t, "右侧空间不足时子菜单应翻到触发行左侧 8px", flippedSub.X+flippedSub.W, moveRow.X-popoverGap)
+	if flippedSub.X < popoverEdgeMargin-1 {
+		t.Fatalf("翻到左侧后的子菜单不应越过窗口左边界：sub=%v", flippedSub)
+	}
+}
