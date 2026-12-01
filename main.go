@@ -12,10 +12,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/magpie"
+	"plume/internal/project"
 	"plume/internal/session"
 )
 
 func main() {
+	// 正常启动启用单实例锁，重复启动时唤醒已有窗口；设了 PLUME_MYGO_HOME（隔离验证/测试实例）时不互锁。
+	if os.Getenv("PLUME_MYGO_HOME") == "" && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
 	dataDir, err := resolveDataDir()
 	if err != nil {
 		log.Fatal(err)
@@ -28,6 +34,11 @@ func main() {
 	update := func(fn func()) { window.Update(fn) }
 	store, storeErr := openStore(dataDir)
 	a := newApp(dataDir, store, prefs, update)
+	if projects, projErr := project.Load(dataDir); projErr != nil {
+		a.errorText = projErr.Error()
+	} else {
+		a.projects = projects
+	}
 	if prefsErr != nil {
 		a.errorText = prefsErr.Error()
 	}
@@ -53,16 +64,30 @@ func main() {
 			MinWidth:       760,
 			MinHeight:      500,
 			TitleBarStyle:  mygo.TitleBarHidden,
-			TitleBarHeight: int(mainToolbarHeight),
+			TitleBarHeight: int(nativeHeaderHeight),
 			// 打开在上次关掉的位置。
 			StateKey: "main",
 			Content:  ui.View(a.view),
 		}
 		if runtime.GOOS == "darwin" {
 			options.TitleBarStyle = mygo.TitleBarHiddenInset
+			options.TitleBarHeight = int(mainToolbarHeight)
 			options.TrafficLightPosition = &mygo.Point{X: 16, Y: 13}
+			if prefs.vibrancyEnabled() {
+				options.Vibrancy = mygo.VibrancyUnderWindow
+			}
 		}
 		window = mygo.NewWindow(options)
+		if runtime.GOOS == "darwin" {
+			a.setVibrancy = func(on bool) {
+				if on {
+					window.SetVibrancy(mygo.VibrancyUnderWindow)
+					return
+				}
+				window.SetVibrancy(mygo.VibrancyNone)
+			}
+		}
+		_ = setupDesktopBridge(window, a)
 		go watchGateway(dataDir, window.Update, a)
 	})
 	if err := mygo.App.Run(); err != nil {
