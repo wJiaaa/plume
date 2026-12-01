@@ -62,20 +62,29 @@ type Approver func(ctx context.Context, req ApprovalRequest) (ApprovalDecision, 
 type ToolOutput struct {
 	Content  string
 	IsError  bool
+	Status   string // "stopped" | "denied" | ""
 	Summary  string
 	DiffPath string
 	DiffOld  string
 	DiffNew  string
 }
 
-// ToolContext 为一次工具调用提供工作区边界、权限档与审批入口。
+// ToolContext 为一次工具调用提供工作区边界、权限档、审批与实时输出回调。
 type ToolContext struct {
 	SessionID   string
 	Scope       workspace.Scope
 	Permission  PermissionMode
+	OnOutput    func(chunk string)
 	approver    Approver
 	alwaysMu    *sync.Mutex
 	alwaysAllow map[string]bool
+}
+
+// EmitOutput 向界面推送工具执行期间的增量输出。
+func (tc *ToolContext) EmitOutput(chunk string) {
+	if tc != nil && tc.OnOutput != nil && chunk != "" {
+		tc.OnOutput(chunk)
+	}
 }
 
 // Approve 请求人工审批；命中本次会话已记住的「以后不再问」且允许跳过时直接放行。

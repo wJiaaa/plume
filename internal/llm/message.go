@@ -85,6 +85,8 @@ type Content struct {
 	ToolUseID string `json:"toolUseId,omitempty"`
 	Result    string `json:"content,omitempty"`
 	IsError   bool   `json:"isError,omitempty"`
+	// Status 细化工具结果终态："stopped"（用户中止）、"denied"（用户拒批），空串表示正常成功或常规失败。
+	Status string `json:"status,omitempty"`
 	// 工具结果的展示元数据（仅持久化用于前端 Diff 卡片展示，不发给模型 API）。
 	Summary    string `json:"summary,omitempty"`
 	DiffPath   string `json:"diffPath,omitempty"`
@@ -219,10 +221,12 @@ type RetryNotice struct {
 
 // StreamCallbacks 接收流式回复过程中的增量与重试通知；未设置的回调会安全忽略。
 type StreamCallbacks struct {
-	OnText     func(string)
-	OnThinking func(string)
-	OnToolUse  func(Content)
-	OnRetry    func(RetryNotice)
+	OnText         func(string)
+	OnThinking     func(string)
+	OnToolUseStart func(id, name string)
+	OnToolUseDelta func(id, partialJSON string)
+	OnToolUse      func(Content)
+	OnRetry        func(RetryNotice)
 }
 
 // StreamOptions 控制单次模型请求的附加参数。

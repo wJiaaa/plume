@@ -47,13 +47,16 @@ type TurnRequest struct {
 // TurnCallbacks 接收一轮多步对话中的流式增量、工具起止与重试通知。
 type TurnCallbacks struct {
 	// OnStepStart 在第 2 步及之后的模型调用开始时触发（第 1 步由界面预先建好占位回复）。
-	OnStepStart func(step int, replySeq int)
-	OnText      func(string)
-	OnThinking  func(string)
-	OnToolUse   func(llm.Content)
-	OnToolStart func(call llm.Content)
-	OnToolDone  func(call llm.Content, result llm.Content)
-	OnRetry     func(llm.RetryNotice)
+	OnStepStart       func(step int, replySeq int)
+	OnText            func(string)
+	OnThinking        func(string)
+	OnToolUseStart    func(id, name string)
+	OnToolUseDelta    func(id, partialJSON string)
+	OnToolUse         func(llm.Content)
+	OnToolStart       func(call llm.Content)
+	OnToolOutputDelta func(id, chunk string)
+	OnToolDone        func(call llm.Content, result llm.Content)
+	OnRetry           func(llm.RetryNotice)
 }
 
 // TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号与最终回复。
@@ -291,10 +294,12 @@ func (a *Agent) streamStep(
 	var modelErr error
 	if rich, ok := model.(RichModel); ok {
 		reply, modelErr = rich.StreamWithOptions(ctx, history, opts, llm.StreamCallbacks{
-			OnText:     onText,
-			OnThinking: onThinking,
-			OnToolUse:  cb.OnToolUse,
-			OnRetry:    cb.OnRetry,
+			OnText:         onText,
+			OnThinking:     onThinking,
+			OnToolUseStart: cb.OnToolUseStart,
+			OnToolUseDelta: cb.OnToolUseDelta,
+			OnToolUse:      cb.OnToolUse,
+			OnRetry:        cb.OnRetry,
 		})
 	} else {
 		reply, modelErr = model.Stream(ctx, history, onText)
@@ -331,13 +336,23 @@ func (a *Agent) executeToolBatch(
 			cbMu.Unlock()
 		}
 		start := time.Now()
-		out := a.runSingleTool(ctx, tc, call, hooks)
+		callTC := *tc
+		if cb.OnToolOutputDelta != nil {
+			callID := call.ID
+			callTC.OnOutput = func(chunk string) {
+				cbMu.Lock()
+				cb.OnToolOutputDelta(callID, chunk)
+				cbMu.Unlock()
+			}
+		}
+		out := a.runSingleTool(ctx, &callTC, call, hooks)
 		res := llm.Content{
 			Type:       "tool_result",
 			ToolUseID:  call.ID,
 			Name:       call.Name,
 			Result:     out.Content,
 			IsError:    out.IsError,
+			Status:     out.Status,
 			Summary:    out.Summary,
 			DiffPath:   out.DiffPath,
 			DiffOld:    out.DiffOld,
@@ -386,7 +401,7 @@ func (a *Agent) executeToolBatch(
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
 	if ctx.Err() != nil {
-		return ToolOutput{Content: "已停止执行。", IsError: true, Summary: "已停止"}
+		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: "已停止"}
 	}
 	for _, h := range hooks {
 		if h.BeforeTool != nil {

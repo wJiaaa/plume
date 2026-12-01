@@ -247,8 +247,14 @@ func (a *Anthropic) streamOnce(
 				if cbStart.Type == "tool_use" {
 					b.id = cbStart.ID
 					b.name = cbStart.Name
+					if cb.OnToolUseStart != nil && b.id != "" {
+						cb.OnToolUseStart(b.id, b.name)
+					}
 					if len(cbStart.Input) > 0 && string(cbStart.Input) != "{}" && string(cbStart.Input) != "null" {
 						b.inputJSON.Write(cbStart.Input)
+						if cb.OnToolUseDelta != nil && b.id != "" {
+							cb.OnToolUseDelta(b.id, string(cbStart.Input))
+						}
 					}
 					emitted = true
 				}
@@ -286,6 +292,9 @@ func (a *Anthropic) streamOnce(
 					emitted = true
 					b := ensureBlock(payload.Index, "tool_use")
 					b.inputJSON.WriteString(payload.Delta.PartialJSON)
+					if cb.OnToolUseDelta != nil && b.id != "" {
+						cb.OnToolUseDelta(b.id, payload.Delta.PartialJSON)
+					}
 				}
 			}
 		case "content_block_stop":

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -75,7 +76,11 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 		AllowAlways: dec.AllowAlways,
 	})
 	if err != nil || !ok {
-		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Summary: "已拒绝读取 " + filepath.Base(shown)}
+		status := "denied"
+		if ctx.Err() != nil {
+			status = "stopped"
+		}
+		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: "已拒绝读取 " + filepath.Base(shown)}
 	}
 	return dec.Path, nil
 }
@@ -116,7 +121,11 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 		AllowAlways: allowAlways,
 	})
 	if err != nil || !ok {
-		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Summary: "已拒绝修改 " + filepath.Base(shown)}
+		status := "denied"
+		if ctx.Err() != nil {
+			status = "stopped"
+		}
+		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: "已拒绝修改 " + filepath.Base(shown)}
 	}
 	return dec.Path, nil
 }
@@ -645,7 +654,8 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{Content: "缺少 command 参数", IsError: true, Summary: "bash 参数错误"}
 	}
 
-	label := strings.TrimSpace(args.Description)
+	desc := strings.TrimSpace(args.Description)
+	label := desc
 	if label == "" {
 		label = args.Command
 		if r := []rune(label); len(r) > 42 {
@@ -712,7 +722,11 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			AllowAlways: allowAlways,
 		})
 		if err != nil || !ok {
-			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Summary: "已拒绝运行 " + label}
+			status := "denied"
+			if ctx.Err() != nil {
+				status = "stopped"
+			}
+			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Status: status, Summary: "已拒绝运行 " + label}
 		}
 	}
 
@@ -735,16 +749,25 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "启动命令失败"}
 	}
 
-	var combined bytes.Buffer
-	cmd.Stdout = &combined
-	cmd.Stderr = &combined
+	streamW := &liveToolWriter{emit: tc.EmitOutput}
+	cmd.Stdout = streamW
+	cmd.Stderr = streamW
 	runErr := cmd.Run()
-	output := truncateOutput(strings.TrimRight(combined.String(), "\n"))
+	streamW.Flush()
+	output := truncateOutput(strings.TrimRight(streamW.String(), "\n"))
 	if output == "" {
 		output = "（没有输出）"
 	}
 
 	if runErr != nil {
+		if ctx.Err() != nil {
+			return agent.ToolOutput{
+				Content: output,
+				IsError: true,
+				Status:  "stopped",
+				Summary: "已停止 " + label,
+			}
+		}
 		if runCtx.Err() == context.DeadlineExceeded {
 			return agent.ToolOutput{
 				Content: fmt.Sprintf("命令超时（%s）：\n%s", timeout, output),
@@ -761,10 +784,61 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			Summary: "失败 " + label,
 		}
 	}
+	summary := "运行 " + label
+	if desc != "" {
+		summary = desc
+	}
 	return agent.ToolOutput{
 		Content: output,
-		Summary: "运行 " + label,
+		Summary: summary,
 	}
+}
+
+type liveToolWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	pending bytes.Buffer
+	last    time.Time
+	emit    func(string)
+}
+
+func (w *liveToolWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.buf.Write(p)
+	var flush string
+	if w.emit != nil {
+		w.pending.Write(p)
+		now := time.Now()
+		if now.Sub(w.last) >= 80*time.Millisecond || w.pending.Len() >= 1024 {
+			flush = w.pending.String()
+			w.pending.Reset()
+			w.last = now
+		}
+	}
+	w.mu.Unlock()
+	if flush != "" {
+		w.emit(flush)
+	}
+	return len(p), nil
+}
+
+func (w *liveToolWriter) Flush() {
+	w.mu.Lock()
+	var flush string
+	if w.emit != nil && w.pending.Len() > 0 {
+		flush = w.pending.String()
+		w.pending.Reset()
+	}
+	w.mu.Unlock()
+	if flush != "" {
+		w.emit(flush)
+	}
+}
+
+func (w *liveToolWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
 }
 
 func firstCommandWord(cmd string) string {
