@@ -165,6 +165,7 @@ type app struct {
 	projectPickerScroll     ui.ScrollState
 	projectFoldersModal     string
 	projectRemoveConfirm    *projectRemoveState
+	projectCreate           *projectCreateState
 	sessionMoveSubmenu      bool
 	branchMenuOpen          bool
 	branchChipHandle        ui.Handle
@@ -177,6 +178,7 @@ type app struct {
 	branchLoadGen           int
 	gitStatusPath           string
 	gitStatus               *gitutil.Status
+	gitStatusCache          map[string]gitutil.Status
 	gitStatusBusy           bool
 	gitStatusGen            int
 	projectCfgCWD           string
@@ -185,9 +187,7 @@ type app struct {
 	projectCfgGen           int
 
 	sidebarOpen             bool
-	sidebarDragging         bool
-	sidebarDragDirty        bool
-	sidebarDragOvershoot    float32
+	sidebarResizer          edgeResizerState
 	sidebarScroll           ui.ScrollState
 	sidebarDrawerScroll     ui.ScrollState
 	sessionList             sessionListState
@@ -374,13 +374,14 @@ func (a *app) syncKeepAwake() {
 
 func (a *app) hasAnyOverlayOpen() bool {
 	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.projectMenu != nil ||
-		a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
+		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
 		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.revertConfirm != nil
 }
 
 func (a *app) closeTransientPopovers() {
 	a.closeSessionMenu()
 	a.projectMenu = nil
+	a.sessionList.projectSortMenuOpen = false
 	a.projectPickerOpen = false
 	a.branchMenuOpen = false
 	a.permMenuOpen = false
@@ -564,6 +565,7 @@ func (a *app) openSession(sessionID string) {
 	a.closeTransientPopovers()
 	if sessionID != "" {
 		a.markSessionViewed(sessionID)
+		a.expandParentForSession(sessionID)
 	}
 	if a.currentID == sessionID {
 		if sessionID == "" {
@@ -595,6 +597,7 @@ func (a *app) stepHistory(delta int) {
 	a.restoreDraft(a.currentID)
 	if a.currentID != "" {
 		a.markSessionViewed(a.currentID)
+		a.expandParentForSession(a.currentID)
 	}
 	a.showSession(a.currentID)
 	a.onWorkspaceChanged()
@@ -1845,6 +1848,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildSidebarDrawer(c, p, drawerTop)
 	a.buildSessionMenu(c, p)
 	a.buildProjectMenu(c, p)
+	a.buildProjectSortMenu(c, p)
 	a.buildProjectPickerPopover(c, p)
 	a.buildBranchMenuPopover(c, p)
 	a.buildPermissionMenu(c, p)
@@ -1859,6 +1863,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildSessionDeleteDialog(c, p)
 	a.buildProjectFoldersDialog(c, p)
 	a.buildProjectRemoveDialog(c, p)
+	a.buildProjectCreateDialog(c, p)
 	a.buildFullAccessConfirmDialog(c, p)
 	a.buildRevertConfirmDialog(c, p)
 	a.buildArchivedClearDialog(c, p)

@@ -101,7 +101,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 		}
 		h.app.addProjectPath(dir)
 	}
-	h.app.selectWorkspaceProject(repoProjID)
+	h.app.moveSessionToProject(s.ID, repoProjID)
 	h.applyUntil("切回 Git 仓库项目", func() bool {
 		return h.app.currentProject() != nil && h.app.currentProject().ID == repoProjID
 	})

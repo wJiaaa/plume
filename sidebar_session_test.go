@@ -680,3 +680,68 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	}
 	waitPref(true)
 }
+
+func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
+	h := newHarness(t)
+	pA := h.app.createProject("alpha", []string{t.TempDir()})
+	pB := h.app.createProject("beta", []string{t.TempDir()})
+	if pA == nil || pB == nil {
+		t.Fatal("创建测试项目失败")
+	}
+	h.settle()
+
+	if h.tester.HasText("暂无会话") {
+		t.Fatalf("空项目不应显示「暂无会话」，画面上是 %q", h.tester.Texts())
+	}
+	rowA, okA := h.tester.Find("项目 alpha")
+	rowBExpanded, okB := h.tester.Find("项目 beta")
+	if !okA || !okB {
+		t.Fatalf("侧栏应显示两个项目行：okA=%v okB=%v texts=%q", okA, okB, h.tester.Texts())
+	}
+	// 收起空项目不应改变高度（不额外插入 Gap 或空子容器）。
+	if err := h.tester.Click("项目 alpha"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	rowBCollapsed, ok := h.tester.Find("项目 beta")
+	if !ok || rowBCollapsed.Y != rowBExpanded.Y {
+		t.Fatalf("空项目展开与收起高度应一致：expanded beta.Y=%.1f collapsed beta.Y=%.1f (alpha=%v)", rowBExpanded.Y, rowBCollapsed.Y, rowA)
+	}
+
+	// 再次展开并加入一条会话，应显示会话并下推后续项目；归档清空后恢复原高度且不出现「暂无会话」。
+	if err := h.tester.Click("项目 alpha"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s, err := h.store.CreateInProject(ctx, pA.ID, pA.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Rename(ctx, s.ID, "项目内首条会话"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.sessions = list
+	h.settle()
+	if !h.tester.HasText("项目内首条会话") {
+		t.Fatalf("项目新增会话后应在侧栏显示，画面上是 %q", h.tester.Texts())
+	}
+	rowBWithSession, ok := h.tester.Find("项目 beta")
+	if !ok || rowBWithSession.Y <= rowBExpanded.Y {
+		t.Fatalf("有会话时后续项目应下移：withSession=%.1f empty=%.1f", rowBWithSession.Y, rowBExpanded.Y)
+	}
+
+	h.app.setSessionArchived(s.ID, true)
+	h.settle()
+	h.tester.Frame()
+	if h.tester.HasText("项目内首条会话") || h.tester.HasText("暂无会话") {
+		t.Fatalf("清空项目会话后不应显示会话或「暂无会话」，画面上是 %q", h.tester.Texts())
+	}
+	rowBAfterEmpty, ok := h.tester.Find("项目 beta")
+	if !ok || rowBAfterEmpty.Y != rowBExpanded.Y {
+		t.Fatalf("清空项目会话后高度应恢复到空项目高度：got=%.1f want=%.1f", rowBAfterEmpty.Y, rowBExpanded.Y)
+	}
+}

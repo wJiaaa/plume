@@ -734,3 +734,139 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 		t.Fatalf("清除项目后应恢复显示「项目：聊天」，画面上是 %q", h.tester.Texts())
 	}
 }
+
+func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+
+	dirA := filepath.Join(t.TempDir(), "proj-alpha")
+	dirB := filepath.Join(t.TempDir(), "proj-beta")
+	for _, dir := range []string{dirA, dirB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pA := h.app.addProjectPath(dirA)
+	pB := h.app.addProjectPath(dirB)
+	if pA == nil || pB == nil {
+		t.Fatal("添加测试项目失败")
+	}
+
+	now := time.Now().UnixMilli()
+	s := seedTestSession(t, h, "项目内已有会话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "在项目里提问"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "在项目里回复"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.moveSessionToProject(s.ID, pA.ID)
+	h.app.openSession(s.ID)
+	h.applyUntil("项目会话加载并落盘完成", func() bool {
+		v := h.app.views[s.ID]
+		cur, ok := h.app.findSession(s.ID)
+		return v != nil && !v.loading && ok && cur.ProjectID == pA.ID && h.app.currentProject() != nil && h.app.currentProject().ID == pA.ID
+	})
+	h.settle()
+
+	assertSessionStillInA := func(step string) {
+		t.Helper()
+		cur, ok := h.app.findSession(s.ID)
+		if !ok || cur.ProjectID != pA.ID || filepath.Clean(cur.CWD) != filepath.Clean(pA.Path) {
+			t.Fatalf("%s：内存中的原会话应仍归属项目 A，实际 %+v（want project=%s cwd=%s）", step, cur, pA.ID, pA.Path)
+		}
+		list, err := h.store.List(context.Background())
+		if err != nil {
+			t.Fatalf("%s：读取会话列表失败：%v", step, err)
+		}
+		found := false
+		for _, item := range list {
+			if item.ID == s.ID {
+				found = true
+				if item.ProjectID != pA.ID || filepath.Clean(item.CWD) != filepath.Clean(pA.Path) {
+					t.Fatalf("%s：数据库中的原会话应仍归属项目 A，实际 %+v（want project=%s cwd=%s）", step, item, pA.ID, pA.Path)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s：数据库中找不到原会话 %s", step, s.ID)
+		}
+	}
+
+	// 1. 在项目会话里打开项目选择器，点击菜单底部「不在项目中工作」：应新开无项目会话，原会话留在项目 A。
+	chipLabelA := "项目：" + pA.Name
+	projChip, ok := h.tester.Find(chipLabelA)
+	if !ok {
+		t.Fatalf("找不到项目签 %q，画面上是 %q", chipLabelA, h.tester.Texts())
+	}
+	h.tester.ClickAt(projChip.X+16, projChip.Y+projChip.H/2)
+	h.settle()
+	if !h.app.projectPickerOpen {
+		t.Fatal("点击项目签后应打开项目选择器")
+	}
+	noneItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "不在项目中工作")
+	if !ok {
+		t.Fatalf("项目选择器菜单中找不到「不在项目中工作」，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.ClickAt(noneItem.Bounds.X+noneItem.Bounds.W/2, noneItem.Bounds.Y+noneItem.Bounds.H/2)
+	h.settle()
+	if h.app.currentID != "" {
+		t.Fatalf("点击「不在项目中工作」后应切到新会话，实际 currentID=%q", h.app.currentID)
+	}
+	if h.app.currentProject() != nil {
+		t.Fatalf("新开的会话不应归属任何项目，实际 %+v", h.app.currentProject())
+	}
+	if _, ok := h.tester.Find("项目：聊天"); !ok {
+		t.Fatalf("新开无项目会话后项目签应显示「项目：聊天」，画面上是 %q", h.tester.Texts())
+	}
+	if !h.tester.HasText("想聊点什么？") {
+		t.Fatalf("新开无项目会话后应展示无项目欢迎语，画面上是 %q", h.tester.Texts())
+	}
+	if !h.tester.Focused("消息") {
+		t.Fatal("新开无项目会话后消息输入框应自动聚焦")
+	}
+	assertSessionStillInA("菜单点击不在项目中工作")
+
+	// 2. 切回原会话，悬停项目签点击 ×「不在项目中工作」：同样应新开无项目会话，不挪走原会话。
+	h.app.openSession(s.ID)
+	h.settle()
+	projChip, ok = h.tester.Find(chipLabelA)
+	if !ok {
+		t.Fatalf("切回原会话后找不到项目签 %q，画面上是 %q", chipLabelA, h.tester.Texts())
+	}
+	h.tester.Move(projChip.X+projChip.W/2, projChip.Y+projChip.H/2)
+	h.settle()
+	clearBtn, ok := h.tester.AccessByRole(ui.RoleButton, "不在项目中工作")
+	if !ok {
+		t.Fatalf("悬停项目签后找不到 ×「不在项目中工作」按钮，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.ClickAt(clearBtn.Bounds.X+clearBtn.Bounds.W/2, clearBtn.Bounds.Y+clearBtn.Bounds.H/2)
+	h.settle()
+	if h.app.currentID != "" || h.app.currentProject() != nil {
+		t.Fatalf("点击 ×「不在项目中工作」后应处于无项目新会话，实际 currentID=%q proj=%+v", h.app.currentID, h.app.currentProject())
+	}
+	assertSessionStillInA("悬停点击清除按钮")
+
+	// 3. 切回原会话，在项目选择器里点选项目 B：应新开项目 B 的会话，原会话仍留在项目 A。
+	h.app.openSession(s.ID)
+	h.settle()
+	projChip, ok = h.tester.Find(chipLabelA)
+	if !ok {
+		t.Fatalf("切回原会话后找不到项目签 %q", chipLabelA)
+	}
+	h.tester.ClickAt(projChip.X+16, projChip.Y+projChip.H/2)
+	h.settle()
+	itemB, ok := h.tester.AccessByRole(ui.RoleMenuItem, pB.Name)
+	if !ok {
+		t.Fatalf("项目选择器中找不到项目 %q", pB.Name)
+	}
+	h.tester.ClickAt(itemB.Bounds.X+itemB.Bounds.W/2, itemB.Bounds.Y+itemB.Bounds.H/2)
+	h.settle()
+	if h.app.currentID != "" {
+		t.Fatalf("在已有会话中选择其他项目应新开会话，实际 currentID=%q", h.app.currentID)
+	}
+	if h.app.currentProject() == nil || h.app.currentProject().ID != pB.ID {
+		t.Fatalf("新开的会话应归属项目 B，实际 %+v", h.app.currentProject())
+	}
+	if !h.tester.HasText("要在 " + pB.Name + " 里开发什么？") {
+		t.Fatalf("新开项目 B 会话后应展示项目 B 欢迎语，画面上是 %q", h.tester.Texts())
+	}
+	assertSessionStillInA("选择器点选其他项目")
+}

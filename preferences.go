@@ -70,6 +70,8 @@ type preferences struct {
 	DiffSplit bool `json:"diffSplit,omitempty"`
 	// DiffWrap 控制 Git Diff 面板是否自动换行。
 	DiffWrap bool `json:"diffWrap,omitempty"`
+	// ProjectSortMode 控制项目分组内会话默认排序："updated"（默认，最近更新）、"created"（最近创建）、"manual"（手动顺序）。
+	ProjectSortMode string `json:"projectSortMode,omitempty"`
 	// UpdateCheckHours 控制自动检查更新频率（小时，0 表示仅手动，nil 表示默认 6 小时）。
 	UpdateCheckHours *int `json:"updateCheckHours,omitempty"`
 }
@@ -157,6 +159,15 @@ func (p preferences) keepAwakeEnabled() bool {
 
 func (p preferences) permissionMode() agent.PermissionMode {
 	return agent.NormalizePermissionMode(agent.PermissionMode(p.PermissionMode))
+}
+
+func (p preferences) projectSortMode() string {
+	switch p.ProjectSortMode {
+	case "created", "manual":
+		return p.ProjectSortMode
+	default:
+		return "updated"
+	}
 }
 
 func (p preferences) updateCheckHours() int {

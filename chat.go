@@ -415,7 +415,7 @@ func (a *app) buildThinkingBlock(c *ui.Context, m *chatMessage, p palette) {
 		})
 		hdr.OnClick(func() { m.thinkingOpen = !m.thinkingOpen })
 
-		a.collapsibleBlock(c, fmt.Sprintf("think-body-%d", m.id), m.thinkingOpen, func() {
+		plumeCollapsibleBlock(c, fmt.Sprintf("think-body-%d", m.id), m.thinkingOpen, a.reduceMotion(c), func() {
 			ui.Box(c).FillWidth().Padding(8, 12, 10, 12).BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft).Children(func() {
 				ui.Text(c, m.thinking).FontSize(12.5).LineHeight(1.55).TextColor(p.inkMuted).Selectable()
 			})

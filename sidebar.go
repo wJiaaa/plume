@@ -31,60 +31,29 @@ func (a *app) sidebarWidthFor(windowWidth float32) (width, maxWidth float32) {
 }
 
 func (a *app) finishSidebarDrag() {
-	if !a.sidebarDragging && !a.sidebarDragDirty {
-		return
-	}
-	dirty := a.sidebarDragDirty
-	a.sidebarDragging = false
-	a.sidebarDragDirty = false
-	a.sidebarDragOvershoot = 0
-	if dirty {
-		a.savePreferences()
-	}
+	a.sidebarResizer.finish(a.savePreferences)
 }
 
 // buildSidebarResizer 在侧栏与对话区交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
 func (a *app) buildSidebarResizer(c *ui.Context, winW, sidebarW, maxSidebarW, openProgress, topInset float32) (width float32, active bool) {
-	if !a.sidebarOpen || openProgress < 0.99 {
-		a.finishSidebarDrag()
-		return sidebarW, false
-	}
-	handle := ui.Box(c.Key("sidebar-resizer")).Absolute().Top(topInset).Bottom(cardInset).Width(8).ZIndex(25).
-		Cursor(ui.CursorResizeColumn).Role(ui.RoleSplitter).Label("调整侧边栏宽度")
-	hovered := handle.Hovered()
-	doubleClicked := handle.DoubleClicked()
-	dx, _, held := handle.Dragged()
-
-	if doubleClicked {
-		a.sidebarDragging = false
-		a.sidebarDragDirty = false
-		a.sidebarDragOvershoot = 0
-		if a.prefs.SidebarWidth != sidebarDefaultWidth {
-			a.prefs.SidebarWidth = sidebarDefaultWidth
-			a.savePreferences()
-		}
-		sidebarW, _ = a.sidebarWidthFor(winW)
-	} else if held {
-		if !a.sidebarDragging {
-			a.sidebarDragging = true
-			a.sidebarDragOvershoot = 0
-		}
-		if dx != 0 {
-			want := sidebarW + dx + a.sidebarDragOvershoot
-			clamped := min(max(want, sidebarMinWidth), maxSidebarW)
-			a.sidebarDragOvershoot = want - clamped
-			if clamped != a.prefs.SidebarWidth {
-				a.prefs.SidebarWidth = clamped
-				a.sidebarDragDirty = true
-			}
-			sidebarW, _ = a.sidebarWidthFor(winW)
-		}
-	} else if a.sidebarDragging {
-		a.finishSidebarDrag()
-	}
-
-	handle.Left(railWidth + sidebarW - 3)
-	return sidebarW, held || hovered
+	return buildEdgeResizer(c, &a.sidebarResizer, edgeResizerSpec{
+		key:          "sidebar-resizer",
+		label:        "调整侧边栏宽度",
+		enabled:      a.sidebarOpen && openProgress >= 0.99,
+		topInset:     topInset,
+		curWidth:     sidebarW,
+		minWidth:     sidebarMinWidth,
+		maxWidth:     maxSidebarW,
+		defaultWidth: sidebarDefaultWidth,
+		prefWidth:    &a.prefs.SidebarWidth,
+		leftX:        func(w float32) float32 { return railWidth + w - 3 },
+		recompute: func() float32 {
+			w, _ := a.sidebarWidthFor(winW)
+			return w
+		},
+		onReset:  a.savePreferences,
+		onCommit: a.savePreferences,
+	})
 }
 
 // buildRail 画窗口最左端的 48px 活动栏（对齐旧 Plume 的 Rail.tsx）：不随侧栏开合移动，顶部放对话，底部放设置。
@@ -160,7 +129,7 @@ func (a *app) buildRailNotifyButton(c *ui.Context, p palette) {
 	button.Children(func() {
 		ui.Icon(c, iconBell).Size(17, 17).TextColor(fg)
 		if unread > 0 {
-			ui.Box(c).Absolute().Right(5).Top(5).Size(7, 7).Radius(3.5).Background(p.accent)
+			statusDot(c, 7, p.accent, false).Absolute().Right(5).Top(5)
 		}
 	})
 	button.OnClick(func() {
@@ -171,18 +140,18 @@ func (a *app) buildRailNotifyButton(c *ui.Context, p palette) {
 }
 
 func (a *app) railIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, active bool, p palette, onClick func()) {
-	button := ui.ButtonBase(c.Key(key)).Size(32, 32).Radius(p.rBtn).Center().Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
-	background := ui.Transparent
-	foreground := p.inkMuted
-	if active || button.Hovered() {
-		background = p.cardHover
-		foreground = p.ink
-	}
-	button.Background(background).Transition(motion.HoverColors()).TextColor(foreground)
-	button.Children(func() {
-		ui.Icon(c, icon).Size(17, 17).TextColor(foreground)
+	iconButton(c, p, iconButtonSpec{
+		key:      key,
+		icon:     icon,
+		label:    label,
+		tooltip:  tip,
+		size:     32,
+		iconSize: 17,
+		radius:   p.rBtn,
+		tone:     iconToneMuted,
+		active:   active,
+		onClick:  onClick,
 	})
-	button.OnClick(onClick)
 }
 
 // buildTopToolbar 画浮在 macOS 顶行红绿灯右侧的后退、前进和侧栏开关：位置固定，不随侧栏开合移动。
@@ -210,51 +179,23 @@ func (a *app) buildSidebarToggleButton(c *ui.Context, p palette) {
 	if !a.sidebarOpen {
 		tip = "展开侧边栏 (" + shortcutLabel("B") + ")"
 	}
-	toggle := ui.ButtonBase(c.Key("sidebar-toggle")).Size(28, 28).Radius(p.rBtn).Center().Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
-	background := ui.Transparent
-	foreground := p.inkFaint
-	if toggle.Hovered() {
-		background = p.cardHover
-		foreground = p.ink
-	}
-	toggle.Background(background).Transition(motion.HoverColors()).TextColor(foreground)
-	fillTarget := float32(0)
-	if a.sidebarOpen {
-		fillTarget = 0.55
-	}
-	fillAlpha := toggle.AnimateTo("fill", fillTarget, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseInOut})
-	iconColor := foreground
-	toggle.Draw(func(painter *ui.Painter, r ui.Rect) {
-		iconWidth, iconHeight := float32(15), float32(12.5)
-		iconX := r.X + (r.W-iconWidth)/2
-		iconY := r.Y + (r.H-iconHeight)/2
-		if fillAlpha > 0.01 {
-			painter.Fill(ui.Rect{X: iconX + 0.8, Y: iconY + 0.8, W: 4.8, H: iconHeight - 1.6}, iconColor.Alpha(fillAlpha), 1.5)
-		}
-		painter.Stroke(ui.Rect{X: iconX, Y: iconY, W: iconWidth, H: iconHeight}, iconColor, 2.4, 1.4)
-		painter.Line(iconX+5.4, iconY+0.7, iconX+5.4, iconY+iconHeight-0.7, 1.3, iconColor)
+	splitPaneToggleButton(c, "sidebar-toggle", tip, tip, a.sidebarOpen, false, a.reduceMotion(c), p, func() {
+		a.sidebarOpen = !a.sidebarOpen
 	})
-	toggle.OnClick(func() { a.sidebarOpen = !a.sidebarOpen })
 }
 
 func (a *app) toolbarIconButton(c *ui.Context, key, tip string, icon *ui.SVG, disabled bool, p palette, onClick func()) {
-	button := ui.ButtonBase(c.Key(key)).Size(28, 28).Radius(p.rBtn).Center().Label(tip).Tooltip(tip).Disabled(disabled)
-	if !disabled {
-		button.Cursor(ui.CursorPointer)
-	}
-	background := ui.Transparent
-	foreground := p.inkFaint
-	if disabled {
-		foreground = p.inkFaint.Alpha(0.50)
-	} else if button.Hovered() {
-		background = p.cardHover
-		foreground = p.ink
-	}
-	button.Background(background).Transition(motion.HoverColors()).TextColor(foreground)
-	button.Children(func() {
-		ui.Icon(c, icon).Size(15, 15)
+	iconButton(c, p, iconButtonSpec{
+		key:      key,
+		icon:     icon,
+		label:    tip,
+		tooltip:  tip,
+		size:     28,
+		iconSize: 15,
+		radius:   p.rBtn,
+		disabled: disabled,
+		onClick:  onClick,
 	})
-	button.OnClick(onClick)
 }
 
 // buildSidebarTopRow 画 macOS 顶行里侧栏上方的那一段：能拖窗口；右侧有对话标题时在右端画 20px 竖向分隔线，
@@ -295,40 +236,11 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 		a.newChatRow(c, p)
 	})
 	// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
+	reduced := a.reduceMotion(c)
 	ui.Scroll(c.Key(keyPrefix + "sidebar-scroll")).Grow(1).MinHeight(0).TrackScroll(scroll).
-		ScrollbarStyle(ui.ScrollbarStyle{
-			TrackWidth: 8,
-			ThumbWidth: 4,
-			MinLength:  24,
-			Thumb:      p.ink.Alpha(0.18),
-			Hover:      p.ink.Alpha(0.36),
-			Active:     p.ink.Alpha(0.50),
-		}).Children(func() {
+		ScrollbarStyle(plumeSubtleScrollbarStyle(p, 8)).Children(func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Children(func() {
 			pinned, byProject, loose := a.groupedSidebarSessions()
-			if len(a.projects) == 0 && len(pinned) == 0 && len(loose) == 0 {
-				ui.Column(c.Key(keyPrefix+"sidebar-empty")).FillWidth().Padding(24, 8).AlignItems(ui.Center).Gap(2).Children(func() {
-					ui.Text(c, "还没有会话。").FontSize(13).LineHeight(1.55).TextColor(p.inkFaint)
-					ui.Text(c, "点击「新对话」开始。").FontSize(13).LineHeight(1.55).TextColor(p.inkFaint)
-					ui.Box(c).Height(10)
-					addProj := ui.ButtonBase(c.Key(keyPrefix+"empty-add-project")).Height(28).Padding(0, 10).Radius(p.rBtn).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("添加项目").Border(1, p.lineSoft).
-						Transition(motion.HoverColors())
-					bg := p.card
-					if addProj.Hovered() {
-						bg = p.cardHover
-					}
-					addProj.Background(bg).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-							ui.Icon(c, iconFolderPlus).Size(13.5, 13.5).TextColor(p.inkMuted)
-							ui.Text(c, "添加项目").FontSize(12.5).TextColor(p.inkMuted).SingleLine()
-						})
-					})
-					addProj.OnClick(a.addProjectFromDialog)
-				})
-				return
-			}
-
 			now := c.Now()
 			c.After(sessionTimeRefreshStep)
 			firstSection := true
@@ -337,18 +249,15 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 				open := !a.isSectionCollapsed(sectionKeyPinned)
 				a.sectionHeader(c, keyPrefix+"sec-pinned", "置顶", firstSection, false, open, pinned, p, func() {
 					a.toggleSectionCollapsed(sectionKeyPinned)
-				}, "", nil)
-				a.collapsibleBlock(c, keyPrefix+"col-pinned", open, func() {
-					ui.Column(c).FillWidth().Gap(2).Children(func() {
-						for _, summary := range pinned {
-							a.sessionRow(c, keyPrefix+"pin-", summary, now, p)
-						}
-					})
+				}, "", nil, nil)
+				plumeCollapsibleBlock(c, keyPrefix+"col-pinned", open, reduced, func() {
+					a.buildSessionTreeRows(c, keyPrefix+"pin-", "", pinned, false, now, p)
 				})
 				firstSection = false
 			}
 
-			if len(a.projects) > 0 {
+			// 「项目」分区在没有项目时也保留，创建第一个项目不必离开侧栏（对齐旧 Plume ProjectList.tsx）。
+			{
 				var allProjectSessions []session.Summary
 				for _, proj := range a.projects {
 					allProjectSessions = append(allProjectSessions, byProject[proj.ID]...)
@@ -361,11 +270,18 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 					open := !a.isSectionCollapsed(sectionKeyProjects)
 					a.sectionHeader(c, keyPrefix+"sec-projects", "项目", true, false, open, allProjectSessions, p, func() {
 						a.toggleSectionCollapsed(sectionKeyProjects)
-					}, "添加项目", a.addProjectFromDialog)
-					a.collapsibleBlock(c, keyPrefix+"col-projects", open, func() {
+					}, "新建项目", a.openProjectCreateDialog, func() {
+						sortBtn := a.sidebarSmallIconButton(c, keyPrefix+"sec-projects-sort", "列表设置", "列表设置", iconListFilter, a.sessionList.projectSortMenuOpen, p, func() {
+							next := !a.sessionList.projectSortMenuOpen
+							a.closeTransientPopovers()
+							a.sessionList.projectSortMenuOpen = next
+						}, nil)
+						sortBtn.Bind(&a.sessionList.projectSortBtnHandle)
+					})
+					plumeCollapsibleBlock(c, keyPrefix+"col-projects", open, reduced, func() {
 						ui.Column(c).FillWidth().Gap(4).Children(func() {
-							for _, proj := range a.projects {
-								a.buildSidebarProjectGroup(c, keyPrefix, proj, byProject[proj.ID], now, p)
+							for idx, proj := range a.projects {
+								a.buildSidebarProjectGroup(c, keyPrefix, idx, proj, byProject[proj.ID], now, p)
 							}
 						})
 					})
@@ -384,37 +300,22 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 						a.toggleSectionCollapsed(sectionKeyRecent)
 					}, "新建聊天", func() {
 						a.openSession("")
-					})
-					a.collapsibleBlock(c, keyPrefix+"col-recent", open, func() {
-						ui.Column(c).FillWidth().Gap(2).Children(func() {
-							for _, summary := range loose {
-								a.sessionRow(c, keyPrefix+"sess-", summary, now, p)
-							}
-						})
+					}, nil)
+					plumeCollapsibleBlock(c, keyPrefix+"col-recent", open, reduced, func() {
+						a.buildSessionTreeRows(c, keyPrefix+"sess-", "", loose, false, now, p)
 					})
 				})
 			}
 
-			if len(a.projects) == 0 {
-				ui.Box(c).FillWidth().Padding(14, 0, 4, 0).Children(func() {
-					addBtn := ui.ButtonBase(c.Key(keyPrefix+"sidebar-add-project")).FillWidth().Height(28).Padding(0, 8).Radius(p.rBtn).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("添加项目").Transition(motion.HoverColors())
-					fg := p.inkFaint
-					if addBtn.Hovered() {
-						addBtn.Background(p.cardHover)
-						fg = p.ink
-					}
-					addBtn.Children(func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, iconFolderPlus).Size(13.5, 13.5).TextColor(fg).Shrink(0)
-							ui.Text(c, "添加项目").FontSize(12.5).TextColor(fg).SingleLine()
-						})
-					})
-					addBtn.OnClick(a.addProjectFromDialog)
+			if len(pinned) == 0 && len(a.projects) == 0 && len(loose) == 0 {
+				ui.Column(c.Key(keyPrefix+"sidebar-empty")).FillWidth().Padding(24, 8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "还没有会话。").FontSize(13).LineHeight(1.625).TextColor(p.inkFaint)
+					ui.Text(c, "点击「新对话」开始。").FontSize(13).LineHeight(1.625).TextColor(p.inkFaint)
 				})
 			}
 		})
 	})
+	a.sessionList.suppressNextClick = false
 }
 
 // buildSidebarDrawer 在窄窗口（< compactWindowWidth）下把侧栏画成覆盖正文的浮层抽屉，不挤压对话列。
@@ -504,6 +405,7 @@ func (a *app) sectionHeader(
 	onToggle func(),
 	actionLabel string,
 	onAction func(),
+	extraActions func(),
 ) {
 	wrap := ui.Box(c.Key("box-" + key)).FillWidth()
 	if !first {
@@ -518,6 +420,7 @@ func (a *app) sectionHeader(
 		foreground = p.inkMuted
 	}
 
+	reduced := a.reduceMotion(c)
 	wrap.Children(func() {
 		header := ui.ButtonBase(c.Key(key)).FillWidth().Height(28).Padding(0, 8).Radius(p.rBtn).
 			Cursor(ui.CursorPointer).Label(title)
@@ -525,23 +428,15 @@ func (a *app) sectionHeader(
 			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(foreground).SingleLine()
 				// 紧跟标题后的小箭头：平时完全隐藏，悬停时出现，展开旋转 90°。
-				pose := ui.Pose{Fade: 1}
-				if open {
-					pose.Rotate = 90
-				}
-				if hovered {
-					pose.Fade = 0
-				}
-				ui.Icon(c, iconChevron).Size(12, 12).TextColor(foreground).Shrink(0).
-					AnimatePose(pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong})
+				rotatingChevronReveal(c, open, hovered, 12, foreground, reduced)
 				ui.Spacer(c)
 				if !open {
 					summaryAlpha := float32(1)
-					if onAction != nil && hovered {
+					if (onAction != nil || extraActions != nil) && hovered {
 						summaryAlpha = 0
 					}
 					summaryBox := ui.Row(c.Key(key + "-summary")).MinWidth(20).Justify(ui.End).AlignItems(ui.Center)
-					alpha := summaryBox.AnimateTo("alpha", summaryAlpha, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+					alpha := summaryBox.AnimateTo("alpha", summaryAlpha, hoverFadeAnimation(reduced))
 					summaryBox.Opacity(alpha).Children(func() {
 						a.buildGroupActivity(c, sessions, foreground, p)
 					})
@@ -550,10 +445,15 @@ func (a *app) sectionHeader(
 		})
 		header.OnClick(onToggle)
 
-		if onAction != nil && hovered {
+		if (onAction != nil || extraActions != nil) && (hovered || (extraActions != nil && a.sessionList.projectSortMenuOpen)) {
 			ui.Row(c.Key(key + "-actions")).Absolute().Right(6).Bottom(0).Height(28).AlignItems(ui.Center).Gap(2).
 				Transition(hoverRevealTransition()).Children(func() {
-				a.sidebarSmallIconButton(c, key+"-add", actionLabel, "新对话", iconPlus, false, p, onAction, nil)
+				if extraActions != nil {
+					extraActions()
+				}
+				if onAction != nil {
+					a.sidebarSmallIconButton(c, key+"-add", actionLabel, actionLabel, iconPlus, false, p, onAction, nil)
+				}
 			})
 		}
 	})
@@ -579,16 +479,111 @@ func (a *app) buildGroupActivity(c *ui.Context, sessions []session.Summary, coun
 }
 
 func (a *app) groupActivityDot(c *ui.Context, tip string, col ui.Color) {
-	ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Draw(func(painter *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		painter.Fill(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, col, 3.5)
+	ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
+		statusDot(c, 7, col, false)
 	})
+}
+
+// buildSessionTreeRows 按父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
+func (a *app) buildSessionTreeRows(
+	c *ui.Context,
+	keyPrefix string,
+	projectID string,
+	list []session.Summary,
+	draggable bool,
+	now time.Time,
+	p palette,
+) {
+	nodes := buildSessionTree(list)
+	rootIDs := make([]string, len(nodes))
+	for i, n := range nodes {
+		rootIDs[i] = n.summary.ID
+	}
+	canDrag := draggable && projectID != "" && len(nodes) > 1
+	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		for idx, node := range nodes {
+			n := node
+			i := idx
+			dragTargetBefore := canDrag && a.sessionList.sessDrag.started &&
+				a.sessionList.sessDrag.projectID == projectID &&
+				a.sessionList.sessDrag.to == i && a.sessionList.sessDrag.from > i
+			dragTargetAfter := canDrag && a.sessionList.sessDrag.started &&
+				a.sessionList.sessDrag.projectID == projectID &&
+				a.sessionList.sessDrag.to == i && a.sessionList.sessDrag.from < i
+
+			if dragTargetBefore {
+				ui.Box(c.Key(keyPrefix + "drop-before-" + n.summary.ID)).FillWidth().Height(2).Radius(1).Background(p.accent)
+			}
+
+			nodeWrap := ui.Column(c.Key(keyPrefix + "node-" + n.summary.ID)).FillWidth().Gap(2)
+			if canDrag {
+				if r := nodeWrap.Bounds(); r.H > 0 {
+					a.sessionList.sessRects[projectID+":"+n.summary.ID] = r
+				}
+			}
+			nodeWrap.Children(func() {
+				a.sessionRow(c, keyPrefix, n.summary, now, p, sessionRowOpts{
+					childCount: len(n.children),
+					projectID:  projectID,
+					dragIndex:  i,
+					canDrag:    canDrag,
+					rootIDs:    rootIDs,
+				})
+				if len(n.children) > 0 && !a.isParentSessionCollapsed(n.summary.ID) {
+					ui.Column(c.Key(keyPrefix+"children-"+n.summary.ID)).FillWidth().
+						Padding(0, 0, 2, 14).Gap(2).
+						BorderWidth(0, 0, 0, 1).BorderColor(p.lineSoft).Children(func() {
+						for _, child := range n.children {
+							a.sessionRow(c, keyPrefix+"child-", child, now, p, sessionRowOpts{
+								nested: true,
+							})
+						}
+					})
+				}
+			})
+
+			if dragTargetAfter {
+				ui.Box(c.Key(keyPrefix + "drop-after-" + n.summary.ID)).FillWidth().Height(2).Radius(1).Background(p.accent)
+			}
+		}
+	})
+}
+
+type sessionRowOpts struct {
+	nested     bool
+	childCount int
+	projectID  string
+	dragIndex  int
+	canDrag    bool
+	rootIDs    []string
+}
+
+func computeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix string, from int, pointerY float32) int {
+	target := from
+	for idx, id := range ids {
+		r, ok := rects[keyPrefix+id]
+		if !ok || r.H <= 0 {
+			continue
+		}
+		mid := r.Y + r.H/2
+		if pointerY < mid {
+			if idx < from {
+				return idx
+			}
+			if idx > from {
+				return idx - 1
+			}
+			return from
+		}
+		target = idx
+	}
+	return target
 }
 
 // sessionRow 对齐旧 Plume SessionRow.tsx + HoverRow.tsx：
 // 外层行承载悬停与底色（含按下 p.elevated）；标题 14px 常规字重满色（选中不加粗），悬停时右侧浮出置顶、归档、更多三颗图标按钮，
-// 行尾时间淡出、标题右缘自动清空让位并在读不全时延迟 300ms 滚两遍；支持右键打开会话菜单。
-func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summary, now time.Time, p palette) {
+// 行尾时间淡出、标题右缘自动清空让位并在读不全时延迟 300ms 滚两遍；支持右键打开会话菜单与项目内拖拽排序。
+func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summary, now time.Time, p palette, opts sessionRowOpts) {
 	selected := a.currentID == summary.ID
 	title := summary.Title
 	if title == "" {
@@ -616,6 +611,11 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		a.openSessionMenuAtPoint(summary.ID, ui.Point{X: b.X + px, Y: b.Y + py})
 	}
 
+	draggingThis := opts.canDrag && a.sessionList.sessDrag.started && a.sessionList.sessDrag.sessionID == summary.ID
+	if draggingThis {
+		shell.Opacity(0.55)
+	}
+
 	pressed := false
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(32).Padding(0, 6, 0, 10).Radius(p.rBtn).
@@ -624,19 +624,78 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		if mainBtn.RightClicked() {
 			openContextMenu(mainBtn)
 		}
+		if opts.canDrag {
+			if _, dy, ok := mainBtn.Dragged(); ok {
+				sd := &a.sessionList.sessDrag
+				if !sd.active {
+					b := shell.Bounds()
+					sd.active = true
+					sd.started = false
+					sd.projectID = opts.projectID
+					sd.sessionID = summary.ID
+					sd.from = opts.dragIndex
+					sd.to = opts.dragIndex
+					sd.startY = b.Y + b.H/2
+					sd.deltaY = 0
+					sd.rootIDs = opts.rootIDs
+				}
+				if sd.sessionID == summary.ID {
+					sd.deltaY += dy
+					if !sd.started && float32(math.Abs(float64(sd.deltaY))) >= sidebarDragThreshold {
+						sd.started = true
+					}
+					if sd.started {
+						sd.to = computeDropTargetIndex(opts.rootIDs, a.sessionList.sessRects, opts.projectID+":", sd.from, sd.startY+sd.deltaY)
+					}
+				}
+			}
+			if _, _, ended := mainBtn.DragEnded(); ended && a.sessionList.sessDrag.active && a.sessionList.sessDrag.sessionID == summary.ID {
+				sd := a.sessionList.sessDrag
+				a.sessionList.sessDrag = sidebarSessionDragState{}
+				if sd.started {
+					a.sessionList.suppressNextClick = true
+					if sd.from != sd.to {
+						a.reorderProjectSession(sd.projectID, sd.rootIDs, sd.from, sd.to)
+					}
+				}
+			}
+		}
+		reduced := a.reduceMotion(c)
 		mainBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				a.sessionStatusMark(c, summary, p)
-				tb := plumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, a.reduceMotion(c))
+				fontSize := float32(14)
+				if opts.nested {
+					fontSize = 13.5
+				}
+				tb := plumeScrollTextWithClear(c, rowKey+"-title", title, fontSize, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, reduced)
 				if tb.W > 0 {
 					*prevTitleRight = tb.X + tb.W
+				}
+				if opts.childCount > 0 && !reveal {
+					collapsed := a.isParentSessionCollapsed(summary.ID)
+					tip := fmt.Sprintf("收起 %d 个衍生会话", opts.childCount)
+					if collapsed {
+						tip = fmt.Sprintf("展开 %d 个衍生会话", opts.childCount)
+					}
+					badge := ui.ButtonBase(c.Key(rowKey+"-children-toggle")).Height(18).Padding(0, 5).Radius(p.rSM).
+						Center().Cursor(ui.CursorPointer).Background(p.card).Border(1, p.lineSoft).
+						Label(tip).Tooltip(tip).Shrink(0)
+					badge.Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
+							ui.Icon(c, iconGitFork).Size(10.5, 10.5).TextColor(p.inkFaint)
+							ui.Text(c, fmt.Sprintf("%d", opts.childCount)).FontSize(11).TextColor(p.inkFaint).SingleLine()
+						})
+					})
+					sid := summary.ID
+					badge.OnClick(func() { a.toggleParentSessionCollapsed(sid) })
 				}
 				tailTarget := float32(1)
 				if reveal {
 					tailTarget = 0
 				}
 				tailBox := ui.Box(c.Key(rowKey + "-tail")).Shrink(0)
-				tailAlpha := tailBox.AnimateTo("op", tailTarget, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+				tailAlpha := tailBox.AnimateTo("op", tailTarget, hoverFadeAnimation(reduced))
 				tailBox.Opacity(tailAlpha).Children(func() {
 					at := time.UnixMilli(summary.UpdatedAt)
 					ui.Text(c, sessionAge(at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Tooltip(sessionExactTime(at))
@@ -644,7 +703,12 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 			})
 		})
 		sessionID := summary.ID
-		mainBtn.OnClick(func() { a.openSession(sessionID) })
+		mainBtn.OnClick(func() {
+			if a.sessionList.suppressNextClick {
+				return
+			}
+			a.openSession(sessionID)
+		})
 
 		if reveal {
 			ui.Row(c.Key(rowKey + "-actions")).Absolute().Right(6).Top(5).Height(22).Gap(2).AlignItems(ui.Center).
@@ -706,25 +770,13 @@ func (a *app) sessionStatusMark(c *ui.Context, summary session.Summary, p palett
 			drawPlumeBreathe(c, 12, p.accent, p.violet, reduced)
 		})
 	case act == activityDone:
-		slot.Tooltip("已完成 · 未查看").Draw(func(painter *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			painter.Fill(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, p.ok, 3.5)
-		})
+		slot.Tooltip("已完成 · 未查看").Children(func() { statusDot(c, 7, p.ok, false) })
 	case act == activityFailed:
-		slot.Tooltip("执行失败 · 未查看").Draw(func(painter *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			painter.Fill(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, p.danger, 3.5)
-		})
+		slot.Tooltip("执行失败 · 未查看").Children(func() { statusDot(c, 7, p.danger, false) })
 	case summary.Unread:
-		slot.Tooltip("未读").Draw(func(painter *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			painter.Fill(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, p.accent, 3.5)
-		})
+		slot.Tooltip("未读").Children(func() { statusDot(c, 7, p.accent, false) })
 	default:
-		slot.Draw(func(painter *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			painter.Stroke(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, p.lineFloat, 3.5, 1.2)
-		})
+		slot.Children(func() { statusDot(c, 7, p.lineFloat, true) })
 	}
 }
 
@@ -738,48 +790,57 @@ func (a *app) sidebarSmallIconButton(
 	onClick func(),
 	onRightClick func(ui.Element),
 ) ui.Element {
-	btn := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(p.rBtn).Center().
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
-	bg := ui.Transparent
-	fg := p.inkFaint
-	if btn.Pressed() {
-		bg = p.elevated
-		fg = p.ink
-	} else if active || btn.Hovered() {
-		bg = p.cardHover
-		fg = p.ink
-	}
-	btn.Background(bg).Transition(motion.HoverColors())
-	btn.Children(func() {
-		ui.Icon(c, icon).Size(13, 13).TextColor(fg)
-	})
-	if onRightClick != nil && btn.RightClicked() {
-		onRightClick(btn)
-	}
-	if onClick != nil {
-		btn.OnClick(onClick)
-	}
-	return btn
-}
-
-// collapsibleBlock 用 satin 的折叠过渡做分组的展开收起；里面增删会话时高度也跟着过渡。
-func (a *app) collapsibleBlock(c *ui.Context, key string, open bool, body func()) {
-	transition := motion.Collapse()
-	transition.Height = true
-	ui.Column(c.Key(key)).FillWidth().Clip().Children(func() {
-		if open {
-			ui.Column(c.Key(key + "-inner")).FillWidth().Transition(transition).Children(body)
-		}
+	return iconButton(c, p, iconButtonSpec{
+		key:          key,
+		icon:         icon,
+		label:        label,
+		tooltip:      tip,
+		size:         22,
+		iconSize:     13,
+		radius:       p.rBtn,
+		active:       active,
+		onClick:      onClick,
+		onRightClick: onRightClick,
 	})
 }
 
-// buildSidebarProjectGroup 画侧栏里单个项目的折叠分组头与下属会话列表。
-func (a *app) buildSidebarProjectGroup(c *ui.Context, keyPrefix string, proj project.Project, sessions []session.Summary, now time.Time, p palette) {
+// buildSidebarProjectGroup 画侧栏里单个项目的折叠分组头与下属会话列表，支持项目拖拽排序与项目内会话拖拽排序。
+func (a *app) buildSidebarProjectGroup(
+	c *ui.Context,
+	keyPrefix string,
+	projIdx int,
+	proj project.Project,
+	sessions []session.Summary,
+	now time.Time,
+	p palette,
+) {
 	secKey := projectKeyPrefix + proj.ID
 	open := !a.isSectionCollapsed(secKey)
 	rowKey := keyPrefix + "proj-" + proj.ID
+	canDragProj := len(a.projects) > 1
+	projIDs := make([]string, len(a.projects))
+	for i, pr := range a.projects {
+		projIDs[i] = pr.ID
+	}
 
-	ui.Column(c.Key(rowKey + "-wrap")).FillWidth().Gap(2).Children(func() {
+	dropBefore := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from > projIdx
+	dropAfter := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from < projIdx
+	draggingThis := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.projID == proj.ID
+
+	if dropBefore {
+		ui.Box(c.Key(rowKey + "-drop-before")).FillWidth().Height(2).Radius(1).Background(p.accent)
+	}
+
+	wrap := ui.Column(c.Key(rowKey + "-wrap")).FillWidth().Gap(2)
+	if canDragProj {
+		if r := wrap.Bounds(); r.H > 0 {
+			a.sessionList.projRects[proj.ID] = r
+		}
+	}
+	if draggingThis {
+		wrap.Opacity(0.55)
+	}
+	wrap.Children(func() {
 		shell := ui.Box(c.Key(rowKey)).FillWidth().Height(30).Radius(p.rBtn)
 		hovered := shell.Hovered()
 		menuOpen := a.projectMenu != nil && a.projectMenu.projectID == proj.ID
@@ -802,6 +863,40 @@ func (a *app) buildSidebarProjectGroup(c *ui.Context, keyPrefix string, proj pro
 			if btn.RightClicked() {
 				openMenuAtPoint(btn)
 			}
+			if canDragProj {
+				if _, dy, ok := btn.Dragged(); ok {
+					pd := &a.sessionList.projDrag
+					if !pd.active {
+						b := shell.Bounds()
+						pd.active = true
+						pd.started = false
+						pd.projID = proj.ID
+						pd.from = projIdx
+						pd.to = projIdx
+						pd.startY = b.Y + b.H/2
+						pd.deltaY = 0
+					}
+					if pd.projID == proj.ID {
+						pd.deltaY += dy
+						if !pd.started && float32(math.Abs(float64(pd.deltaY))) >= sidebarDragThreshold {
+							pd.started = true
+						}
+						if pd.started {
+							pd.to = computeDropTargetIndex(projIDs, a.sessionList.projRects, "", pd.from, pd.startY+pd.deltaY)
+						}
+					}
+				}
+				if _, _, ended := btn.DragEnded(); ended && a.sessionList.projDrag.active && a.sessionList.projDrag.projID == proj.ID {
+					pd := a.sessionList.projDrag
+					a.sessionList.projDrag = sidebarProjectDragState{}
+					if pd.started {
+						a.sessionList.suppressNextClick = true
+						if pd.from != pd.to {
+							a.moveProject(pd.from, pd.to)
+						}
+					}
+				}
+			}
 			btn.Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					folderIcon := iconFolder
@@ -819,7 +914,12 @@ func (a *app) buildSidebarProjectGroup(c *ui.Context, keyPrefix string, proj pro
 				})
 			})
 			pid := proj.ID
-			btn.OnClick(func() { a.toggleSectionCollapsed(secKey) })
+			btn.OnClick(func() {
+				if a.sessionList.suppressNextClick {
+					return
+				}
+				a.toggleSectionCollapsed(secKey)
+			})
 
 			if reveal {
 				ui.Row(c.Key(rowKey + "-actions")).Absolute().Right(4).Top(4).Height(22).Gap(2).AlignItems(ui.Center).
@@ -842,18 +942,17 @@ func (a *app) buildSidebarProjectGroup(c *ui.Context, keyPrefix string, proj pro
 			}
 		})
 
-		a.collapsibleBlock(c, rowKey+"-children", open, func() {
-			if len(sessions) == 0 {
-				ui.Box(c).FillWidth().Padding(4, 8, 4, 24).Children(func() {
-					ui.Text(c, "暂无会话").FontSize(12).TextColor(p.inkFaint)
+		// 没有会话时不挂子节点：不显示空状态文案，也避免 Gap 让空项目展开时多出高度（对齐旧 Plume ProjectList.tsx）。
+		if len(sessions) > 0 {
+			plumeCollapsibleBlock(c, rowKey+"-children", open, a.reduceMotion(c), func() {
+				ui.Column(c).FillWidth().Padding(0, 0, 0, 8).Children(func() {
+					a.buildSessionTreeRows(c, keyPrefix+"psess-", proj.ID, sessions, true, now, p)
 				})
-				return
-			}
-			ui.Column(c).FillWidth().Padding(0, 0, 0, 8).Gap(2).Children(func() {
-				for _, summary := range sessions {
-					a.sessionRow(c, keyPrefix+"psess-", summary, now, p)
-				}
 			})
-		})
+		}
 	})
+
+	if dropAfter {
+		ui.Box(c.Key(rowKey + "-drop-after")).FillWidth().Height(2).Radius(1).Background(p.accent)
+	}
 }
