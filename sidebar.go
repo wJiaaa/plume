@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/locales"
 	"plume/internal/project"
 	"plume/internal/session"
 )
@@ -36,9 +37,10 @@ func (a *app) finishSidebarDrag() {
 
 // buildSidebarResizer 在侧栏与对话区交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
 func (a *app) buildSidebarResizer(c *ui.Context, winW, sidebarW, maxSidebarW, openProgress, topInset float32) (width float32, active bool) {
+	m := locales.In(c.Locale())
 	return buildEdgeResizer(c, &a.sidebarResizer, edgeResizerSpec{
 		key:          "sidebar-resizer",
-		label:        "调整侧边栏宽度",
+		label:        m.SidebarResizeLabel(),
 		enabled:      a.sidebarOpen && openProgress >= 0.99,
 		topInset:     topInset,
 		curWidth:     sidebarW,
@@ -58,24 +60,25 @@ func (a *app) buildSidebarResizer(c *ui.Context, winW, sidebarW, maxSidebarW, op
 
 // buildRail 画窗口最左端的 48px 活动栏（对齐旧 Plume 的 Rail.tsx）：不随侧栏开合移动，顶部放对话，底部放设置。
 func (a *app) buildRail(c *ui.Context, p palette, topSpacerH float32) {
+	m := locales.In(c.Locale())
 	ui.Column(c.Key("app-rail")).Width(railWidth).Shrink(0).FillHeight().AlignItems(ui.Center).Children(func() {
 		if topSpacerH > 0 {
 			ui.Box(c.Key("rail-top")).FillWidth().Height(topSpacerH).Shrink(0).DragWindow()
 		}
 		ui.Column(c.Key("rail-primary")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(4, 0).Gap(6).Children(func() {
-			a.railIconButton(c, "rail-chat", "对话", "对话", iconMessagesSquare, true, p, func() {
+			a.railIconButton(c, "rail-chat", m.RailChat(), m.RailChat(), iconMessagesSquare, true, p, func() {
 				a.settingsOpen = false
 			})
 		})
 		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {
-			a.railIconButton(c, "rail-search", "搜索", "命令面板 ("+shortcutLabel("K")+")", iconSearch, a.cmdKOpen, p, func() {
+			a.railIconButton(c, "rail-search", m.RailSearch(), m.RailCommandPaletteTooltip(shortcutLabel("K")), iconSearch, a.cmdKOpen, p, func() {
 				a.toggleCmdK(c)
 			})
 			a.buildRailNotifyButton(c, p)
 			if a.hasUpdateIndicator() {
 				a.buildRailUpdateButton(c, p)
 			}
-			a.railIconButton(c, "btn-settings", "设置", "设置 ("+shortcutLabel(",")+")", iconSettings, a.settingsOpen, p, func() {
+			a.railIconButton(c, "btn-settings", m.SettingsTitle(), m.RailSettingsTooltip(shortcutLabel(",")), iconSettings, a.settingsOpen, p, func() {
 				a.closeTransientPopovers()
 				a.settingsOpen = !a.settingsOpen
 			})
@@ -84,19 +87,20 @@ func (a *app) buildRail(c *ui.Context, p palette, topSpacerH float32) {
 }
 
 func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	col := p.accent
-	tip := fmt.Sprintf("发现新版本 v%s", a.upd.version)
+	tip := m.SettingsAboutStatusAvailable(a.upd.version)
 	switch a.upd.status {
 	case updateDownloading:
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
-		tip = fmt.Sprintf("正在下载 v%s（%d%%）", a.upd.version, pct)
+		tip = m.SettingsAboutStatusDownloading(a.upd.version, pct)
 	case updateReady:
 		col = p.ok
-		tip = fmt.Sprintf("v%s 已就绪，点击前往重启更新", a.upd.version)
+		tip = m.RailUpdateReadyTooltip(a.upd.version)
 	}
 	btn := ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
 		Cursor(ui.CursorPointer).Background(col.Alpha(0.16)).Border(1, col.Alpha(0.45)).
-		Label("应用更新").Tooltip(tip).Transition(motion.HoverColors())
+		Label(m.RailUpdateLabel()).Tooltip(tip).Transition(motion.HoverColors())
 	if btn.Hovered() {
 		btn.Background(col.Alpha(0.26))
 	}
@@ -112,13 +116,14 @@ func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
 }
 
 func (a *app) buildRailNotifyButton(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	unread := a.unreadNotificationCount()
-	tip := "通知"
+	tip := m.RailNotifications()
 	if unread > 0 {
-		tip = fmt.Sprintf("通知（%d 条未查看）", unread)
+		tip = m.RailNotificationsUnread(unread)
 	}
 	button := ui.ButtonBase(c.Key("rail-notify")).Size(32, 32).Radius(p.rBtn).Center().
-		Cursor(ui.CursorPointer).Label("通知").Tooltip(tip).Bind(&a.notifyBtnHandle)
+		Cursor(ui.CursorPointer).Label(m.RailNotifications()).Tooltip(tip).Bind(&a.notifyBtnHandle)
 	bg := ui.Transparent
 	fg := p.inkMuted
 	if a.notifyMenuOpen || button.Hovered() {
@@ -164,20 +169,22 @@ func (a *app) buildTopToolbar(c *ui.Context, p palette, left, topBarH float32) {
 
 // buildTopToolbarControls 画顶行左端并排的后退、前进和侧栏开关，供 macOS 浮层顶行与 Windows/Linux 顶带共用。
 func (a *app) buildTopToolbarControls(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	canBack := a.canStepHistory(-1)
 	canForward := a.canStepHistory(1)
 	ui.Row(c.Key("nav-buttons")).Height(28).AlignItems(ui.Center).Gap(6).Children(func() {
-		a.toolbarIconButton(c, "nav-back", "后退", iconArrowLeft, !canBack, p, func() { a.stepHistory(-1) })
-		a.toolbarIconButton(c, "nav-forward", "前进", iconArrowRight, !canForward, p, func() { a.stepHistory(1) })
+		a.toolbarIconButton(c, "nav-back", m.ToolbarBack(), iconArrowLeft, !canBack, p, func() { a.stepHistory(-1) })
+		a.toolbarIconButton(c, "nav-forward", m.ToolbarForward(), iconArrowRight, !canForward, p, func() { a.stepHistory(1) })
 	})
 	a.buildSidebarToggleButton(c, p)
 }
 
 // buildSidebarToggleButton 画侧栏开关图标按钮，图标左侧那格随侧栏开合淡入淡出（对齐 window-controls.tsx 的 SidebarIcon）。
 func (a *app) buildSidebarToggleButton(c *ui.Context, p palette) {
-	tip := "收起侧边栏 (" + shortcutLabel("B") + ")"
+	m := locales.In(c.Locale())
+	tip := m.ToolbarCollapseSidebar(shortcutLabel("B"))
 	if !a.sidebarOpen {
-		tip = "展开侧边栏 (" + shortcutLabel("B") + ")"
+		tip = m.ToolbarExpandSidebar(shortcutLabel("B"))
 	}
 	splitPaneToggleButton(c, "sidebar-toggle", tip, tip, a.sidebarOpen, false, a.reduceMotion(c), p, func() {
 		a.sidebarOpen = !a.sidebarOpen
@@ -232,6 +239,7 @@ func (a *app) buildSidebarTopRow(c *ui.Context, p palette, topBarH, sidebarW, op
 
 // buildSidebarInner 画侧栏内部的新对话按钮与可滚动会话列表，供常规卡片侧栏和窄窗抽屉共用。
 func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scroll *ui.ScrollState) {
+	m := locales.In(c.Locale())
 	ui.Box(c).Shrink(0).Padding(6, 10, 4, 10).Children(func() {
 		a.newChatRow(c, p)
 	})
@@ -240,38 +248,35 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 	ui.Scroll(c.Key(keyPrefix + "sidebar-scroll")).Grow(1).MinHeight(0).TrackScroll(scroll).
 		ScrollbarStyle(plumeSubtleScrollbarStyle(p, 8)).Children(func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Children(func() {
-			pinned, byProject, loose := a.groupedSidebarSessions()
+			groups := a.sidebarGroups()
+			pinned, byProject, loose := groups.pinned, groups.byProject, groups.loose
 			now := c.Now()
 			c.After(sessionTimeRefreshStep)
 			firstSection := true
 
 			if len(pinned) > 0 {
 				open := !a.isSectionCollapsed(sectionKeyPinned)
-				a.sectionHeader(c, keyPrefix+"sec-pinned", "置顶", firstSection, false, open, pinned, p, func() {
+				a.sectionHeader(c, keyPrefix+"sec-pinned", m.SidebarSectionPinned(), firstSection, false, open, pinned, p, func() {
 					a.toggleSectionCollapsed(sectionKeyPinned)
 				}, "", nil, nil)
 				plumeCollapsibleBlock(c, keyPrefix+"col-pinned", open, reduced, func() {
-					a.buildSessionTreeRows(c, keyPrefix+"pin-", "", pinned, false, now, p)
+					a.buildSessionTreeNodes(c, keyPrefix+"pin-", "", groups.pinnedTree, groups.pinnedRootIDs, false, now, p)
 				})
 				firstSection = false
 			}
 
 			// 「项目」分区在没有项目时也保留，创建第一个项目不必离开侧栏（对齐旧 Plume ProjectList.tsx）。
 			{
-				var allProjectSessions []session.Summary
-				for _, proj := range a.projects {
-					allProjectSessions = append(allProjectSessions, byProject[proj.ID]...)
-				}
 				projWrap := ui.Column(c.Key(keyPrefix + "sec-wrap-projects")).FillWidth()
 				if !firstSection {
 					projWrap.Padding(16, 0, 0, 0)
 				}
 				projWrap.Children(func() {
 					open := !a.isSectionCollapsed(sectionKeyProjects)
-					a.sectionHeader(c, keyPrefix+"sec-projects", "项目", true, false, open, allProjectSessions, p, func() {
+					a.sectionHeader(c, keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, false, open, groups.allProjectSessions, p, func() {
 						a.toggleSectionCollapsed(sectionKeyProjects)
-					}, "新建项目", a.openProjectCreateDialog, func() {
-						sortBtn := a.sidebarSmallIconButton(c, keyPrefix+"sec-projects-sort", "列表设置", "列表设置", iconListFilter, a.sessionList.projectSortMenuOpen, p, func() {
+					}, m.SidebarNewProject(), a.openProjectCreateDialog, func() {
+						sortBtn := a.sidebarSmallIconButton(c, keyPrefix+"sec-projects-sort", m.SidebarProjectListSettings(), m.SidebarProjectListSettings(), iconListFilter, a.sessionList.projectSortMenuOpen, p, func() {
 							next := !a.sessionList.projectSortMenuOpen
 							a.closeTransientPopovers()
 							a.sessionList.projectSortMenuOpen = next
@@ -281,7 +286,7 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 					plumeCollapsibleBlock(c, keyPrefix+"col-projects", open, reduced, func() {
 						ui.Column(c).FillWidth().Gap(4).Children(func() {
 							for idx, proj := range a.projects {
-								a.buildSidebarProjectGroup(c, keyPrefix, idx, proj, byProject[proj.ID], now, p)
+								a.buildSidebarProjectGroup(c, keyPrefix, idx, proj, byProject[proj.ID], groups.projectTrees[proj.ID], groups.projectRootIDs[proj.ID], now, p)
 							}
 						})
 					})
@@ -296,21 +301,21 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 				}
 				looseWrap.Children(func() {
 					open := !a.isSectionCollapsed(sectionKeyRecent)
-					a.sectionHeader(c, keyPrefix+"sec-recent", "聊天", true, true, open, loose, p, func() {
+					a.sectionHeader(c, keyPrefix+"sec-recent", m.SidebarSectionChats(), true, true, open, loose, p, func() {
 						a.toggleSectionCollapsed(sectionKeyRecent)
-					}, "新建聊天", func() {
+					}, m.SidebarNewLooseChat(), func() {
 						a.openSession("")
 					}, nil)
 					plumeCollapsibleBlock(c, keyPrefix+"col-recent", open, reduced, func() {
-						a.buildSessionTreeRows(c, keyPrefix+"sess-", "", loose, false, now, p)
+						a.buildSessionTreeNodes(c, keyPrefix+"sess-", "", groups.looseTree, groups.looseRootIDs, false, now, p)
 					})
 				})
 			}
 
 			if len(pinned) == 0 && len(a.projects) == 0 && len(loose) == 0 {
 				ui.Column(c.Key(keyPrefix+"sidebar-empty")).FillWidth().Padding(24, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "还没有会话。").FontSize(13).LineHeight(1.625).TextColor(p.inkFaint)
-					ui.Text(c, "点击「新对话」开始。").FontSize(13).LineHeight(1.625).TextColor(p.inkFaint)
+					ui.Text(c, m.SidebarEmptyLine1()).FontSize(13).LineHeight(1.625).TextColor(p.inkFaint)
+					ui.Text(c, m.SidebarEmptyLine2()).FontSize(13).LineHeight(1.625).TextColor(p.inkFaint)
 				})
 			}
 		})
@@ -324,6 +329,7 @@ func (a *app) buildSidebarDrawer(c *ui.Context, p palette, topInset float32) {
 	if !a.sidebarOpen || winW <= 0 || winW >= compactWindowWidth {
 		return
 	}
+	m := locales.In(c.Locale())
 	drawerW := min(sidebarDefaultWidth, max(float32(220), winW-railWidth-48))
 	scrimAlpha := float32(0.24)
 	if p.dark {
@@ -336,7 +342,7 @@ func (a *app) buildSidebarDrawer(c *ui.Context, p palette, topInset float32) {
 			Width(drawerW).Height(max(float32(0), winH-topInset-cardInset)).
 			Radius(p.rCard).Background(p.sidebarSurface).Border(1, p.lineFloat).Clip().
 			Transition(motion.Drawer(false)).
-			Role(ui.RoleNavigation).Label("会话侧栏")
+			Role(ui.RoleNavigation).Label(m.SidebarNavLabel())
 		a.applyDialogShadow(drawer, p)
 		if !a.hasSessionOverlay() && (drawer.PressedOutside() || drawer.OverlayShortcut(0, ui.KeyEscape)) {
 			a.sidebarOpen = false
@@ -376,8 +382,9 @@ func (a *app) buildSidebar(c *ui.Context, p palette, innerSidebarW, openProgress
 
 // newChatRow 对齐旧 Plume nav-item.tsx：新对话是动作而非选中态，无常亮底色，字色满色（p.ink）14px，按下 p.elevated。
 func (a *app) newChatRow(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	row := ui.ButtonBase(c.Key("btn-new-chat")).FillWidth().Height(32).Padding(0, 10).Radius(p.rBtn).
-		Cursor(ui.CursorPointer).Label("新对话").Tooltip("新对话 (" + shortcutLabel("N") + ")")
+		Cursor(ui.CursorPointer).Label(m.MenuNewChat()).Tooltip(m.SidebarNewChatTooltip(shortcutLabel("N")))
 	background := ui.Transparent
 	if row.Pressed() {
 		background = p.elevated
@@ -388,7 +395,7 @@ func (a *app) newChatRow(c *ui.Context, p palette) {
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconSquarePen).Size(16, 16).TextColor(p.ink).Shrink(0)
-			ui.Text(c, "新对话").FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
+			ui.Text(c, m.MenuNewChat()).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
 		})
 	})
 	row.OnClick(func() { a.openSession("") })
@@ -460,17 +467,18 @@ func (a *app) sectionHeader(
 }
 
 func (a *app) buildGroupActivity(c *ui.Context, sessions []session.Summary, countColor ui.Color, p palette) {
+	m := locales.In(c.Locale())
 	mark, runCount := a.groupActivityOf(sessions)
 	switch mark {
 	case groupMarkRunning:
-		tip := fmt.Sprintf("%d 个会话正在执行", runCount)
+		tip := m.SidebarGroupRunning(runCount)
 		ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
 			drawActionSpinner(c, 14, p.accent, a.reduceMotion(c))
 		})
 	case groupMarkFailed:
-		a.groupActivityDot(c, "执行失败 · 未查看", p.danger)
+		a.groupActivityDot(c, m.SidebarStatusFailedUnread(), p.danger)
 	case groupMarkDone:
-		a.groupActivityDot(c, "已完成 · 未查看", p.ok)
+		a.groupActivityDot(c, m.SidebarStatusDoneUnread(), p.ok)
 	default:
 		if len(sessions) > 0 {
 			ui.Text(c, fmt.Sprintf("%d", len(sessions))).FontSize(12).TextColor(countColor).SingleLine()
@@ -484,21 +492,17 @@ func (a *app) groupActivityDot(c *ui.Context, tip string, col ui.Color) {
 	})
 }
 
-// buildSessionTreeRows 按父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
-func (a *app) buildSessionTreeRows(
+// buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
+func (a *app) buildSessionTreeNodes(
 	c *ui.Context,
 	keyPrefix string,
 	projectID string,
-	list []session.Summary,
+	nodes []sessionTreeNode,
+	rootIDs []string,
 	draggable bool,
 	now time.Time,
 	p palette,
 ) {
-	nodes := buildSessionTree(list)
-	rootIDs := make([]string, len(nodes))
-	for i, n := range nodes {
-		rootIDs[i] = n.summary.ID
-	}
 	canDrag := draggable && projectID != "" && len(nodes) > 1
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for idx, node := range nodes {
@@ -584,10 +588,11 @@ func computeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix st
 // 外层行承载悬停与底色（含按下 p.elevated）；标题 14px 常规字重满色（选中不加粗），悬停时右侧浮出置顶、归档、更多三颗图标按钮，
 // 行尾时间淡出、标题右缘自动清空让位并在读不全时延迟 300ms 滚两遍；支持右键打开会话菜单与项目内拖拽排序。
 func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summary, now time.Time, p palette, opts sessionRowOpts) {
+	m := locales.In(c.Locale())
 	selected := a.isSessionHighlightedInSidebar(summary.ID)
 	title := summary.Title
 	if title == "" {
-		title = "新会话"
+		title = m.TrayNewSessionFallback()
 	}
 	rowKey := keyPrefix + summary.ID
 	shell := ui.Box(c.Key(rowKey)).FillWidth().Height(32).Radius(p.rBtn)
@@ -674,9 +679,9 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 				}
 				if opts.childCount > 0 && !reveal {
 					collapsed := a.isParentSessionCollapsed(summary.ID)
-					tip := fmt.Sprintf("收起 %d 个衍生会话", opts.childCount)
+					tip := m.SidebarCollapseChildren(opts.childCount)
 					if collapsed {
-						tip = fmt.Sprintf("展开 %d 个衍生会话", opts.childCount)
+						tip = m.SidebarExpandChildren(opts.childCount)
 					}
 					badge := ui.ButtonBase(c.Key(rowKey+"-children-toggle")).Height(18).Padding(0, 5).Radius(p.rSM).
 						Center().Cursor(ui.CursorPointer).Background(p.card).Border(1, p.lineSoft).
@@ -698,7 +703,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 				tailAlpha := tailBox.AnimateTo("op", tailTarget, hoverFadeAnimation(reduced))
 				tailBox.Opacity(tailAlpha).Children(func() {
 					at := time.UnixMilli(summary.UpdatedAt)
-					ui.Text(c, sessionAge(at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Tooltip(sessionExactTime(at))
+					ui.Text(c, sessionAgeFor(m, at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Tooltip(sessionExactTime(at))
 				})
 			})
 		})
@@ -714,22 +719,22 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 			ui.Row(c.Key(rowKey + "-actions")).Absolute().Right(6).Top(5).Height(22).Gap(2).AlignItems(ui.Center).
 				Transition(hoverRevealTransition()).Children(func() {
 				pinIcon := iconPin
-				pinTip := "置顶会话"
-				pinLabel := fmt.Sprintf("置顶会话「%s」", title)
+				pinTip := m.SidebarPinSession()
+				pinLabel := m.SidebarPinSessionLabel(title)
 				if summary.Pinned {
 					pinIcon = iconPinOff
-					pinTip = "取消置顶"
-					pinLabel = fmt.Sprintf("取消置顶「%s」", title)
+					pinTip = m.SessionMenuUnpin()
+					pinLabel = m.SidebarUnpinSessionLabel(title)
 				}
 				a.sidebarSmallIconButton(c, rowKey+"-pin", pinLabel, pinTip, pinIcon, false, p, func() {
 					a.setSessionPinned(sessionID, !summary.Pinned)
 				}, openContextMenu)
 
-				a.sidebarSmallIconButton(c, rowKey+"-archive", fmt.Sprintf("归档会话「%s」", title), "归档会话", iconArchive, false, p, func() {
+				a.sidebarSmallIconButton(c, rowKey+"-archive", m.SidebarArchiveSessionLabel(title), m.SidebarArchiveSession(), iconArchive, false, p, func() {
 					a.setSessionArchived(sessionID, true)
 				}, openContextMenu)
 
-				moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", fmt.Sprintf("「%s」的会话操作", title), "会话操作", iconMoreHorizontal, menuOpen, p, nil, openContextMenu)
+				moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", m.SidebarSessionActionsLabel(title), m.SidebarSessionActions(), iconMoreHorizontal, menuOpen, p, nil, openContextMenu)
 				if menuOpen && !a.sessionList.menu.fromPoint {
 					moreBtn.Bind(&a.sessionMenuAnchorHandle)
 				}
@@ -756,13 +761,14 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽：
 // 在跑是 12px 呼吸点；跑完没看是 7px 绿点；出错没看是 7px 红点；手动未读是 7px 强调色点；空闲是 7px lineFloat 空心圈。
 func (a *app) sessionStatusMark(c *ui.Context, summary session.Summary, p palette) {
+	m := locales.In(c.Locale())
 	running := a.isRunning(summary.ID)
 	act := a.sessionActivity(summary.ID)
 	slot := ui.Box(c).Size(14, 14).Shrink(0).Center()
 	switch {
 	case running:
 		reduced := a.reduceMotion(c)
-		slot.Tooltip("正在执行").Children(func() {
+		slot.Tooltip(m.SidebarStatusRunning()).Children(func() {
 			if a.prefs.runningIndicatorStyle() == "spinner" {
 				drawActionSpinner(c, 12, p.accent, reduced)
 				return
@@ -770,11 +776,11 @@ func (a *app) sessionStatusMark(c *ui.Context, summary session.Summary, p palett
 			drawPlumeBreathe(c, 12, p.accent, p.violet, reduced)
 		})
 	case act == activityDone:
-		slot.Tooltip("已完成 · 未查看").Children(func() { statusDot(c, 7, p.ok, false) })
+		slot.Tooltip(m.SidebarStatusDoneUnread()).Children(func() { statusDot(c, 7, p.ok, false) })
 	case act == activityFailed:
-		slot.Tooltip("执行失败 · 未查看").Children(func() { statusDot(c, 7, p.danger, false) })
+		slot.Tooltip(m.SidebarStatusFailedUnread()).Children(func() { statusDot(c, 7, p.danger, false) })
 	case summary.Unread:
-		slot.Tooltip("未读").Children(func() { statusDot(c, 7, p.accent, false) })
+		slot.Tooltip(m.SidebarStatusUnread()).Children(func() { statusDot(c, 7, p.accent, false) })
 	default:
 		slot.Children(func() { statusDot(c, 7, p.lineFloat, true) })
 	}
@@ -811,17 +817,16 @@ func (a *app) buildSidebarProjectGroup(
 	projIdx int,
 	proj project.Project,
 	sessions []session.Summary,
+	nodes []sessionTreeNode,
+	rootIDs []string,
 	now time.Time,
 	p palette,
 ) {
+	m := locales.In(c.Locale())
 	secKey := projectKeyPrefix + proj.ID
 	open := !a.isSectionCollapsed(secKey)
 	rowKey := keyPrefix + "proj-" + proj.ID
 	canDragProj := len(a.projects) > 1
-	projIDs := make([]string, len(a.projects))
-	for i, pr := range a.projects {
-		projIDs[i] = pr.ID
-	}
 
 	dropBefore := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from > projIdx
 	dropAfter := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from < projIdx
@@ -859,7 +864,7 @@ func (a *app) buildSidebarProjectGroup(
 
 		shell.Children(func() {
 			btn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(30).Padding(0, 8, 0, 8).Radius(p.rBtn).
-				Cursor(ui.CursorPointer).Label("项目 " + proj.Name).Tooltip(shortenHomePath(proj.Path))
+				Cursor(ui.CursorPointer).Label(m.SidebarProjectLabel(proj.Name)).Tooltip(shortenHomePath(proj.Path))
 			if btn.RightClicked() {
 				openMenuAtPoint(btn)
 			}
@@ -882,6 +887,10 @@ func (a *app) buildSidebarProjectGroup(
 							pd.started = true
 						}
 						if pd.started {
+							projIDs := make([]string, len(a.projects))
+							for i, pr := range a.projects {
+								projIDs[i] = pr.ID
+							}
 							pd.to = computeDropTargetIndex(projIDs, a.sessionList.projRects, "", pd.from, pd.startY+pd.deltaY)
 						}
 					}
@@ -924,10 +933,10 @@ func (a *app) buildSidebarProjectGroup(
 			if reveal {
 				ui.Row(c.Key(rowKey + "-actions")).Absolute().Right(4).Top(4).Height(22).Gap(2).AlignItems(ui.Center).
 					Transition(hoverRevealTransition()).Children(func() {
-					a.sidebarSmallIconButton(c, rowKey+"-new", fmt.Sprintf("在「%s」新建会话", proj.Name), "新建会话", iconPlus, false, p, func() {
+					a.sidebarSmallIconButton(c, rowKey+"-new", m.SidebarProjectNewSessionLabel(proj.Name), m.SidebarProjectNewSession(), iconPlus, false, p, func() {
 						a.newChatInProject(pid)
 					}, openMenuAtPoint)
-					moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", fmt.Sprintf("「%s」的项目操作", proj.Name), "项目操作", iconMoreHorizontal, menuOpen, p, nil, openMenuAtPoint)
+					moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", m.SidebarProjectActionsLabel(proj.Name), m.SidebarProjectActions(), iconMoreHorizontal, menuOpen, p, nil, openMenuAtPoint)
 					if menuOpen && !a.projectMenu.fromPoint {
 						moreBtn.Bind(&a.projectMenuAnchorHandle)
 					}
@@ -946,7 +955,7 @@ func (a *app) buildSidebarProjectGroup(
 		if len(sessions) > 0 {
 			plumeCollapsibleBlock(c, rowKey+"-children", open, a.reduceMotion(c), func() {
 				ui.Column(c).FillWidth().Padding(0, 0, 0, 8).Children(func() {
-					a.buildSessionTreeRows(c, keyPrefix+"psess-", proj.ID, sessions, true, now, p)
+					a.buildSessionTreeNodes(c, keyPrefix+"psess-", proj.ID, nodes, rootIDs, true, now, p)
 				})
 			})
 		}

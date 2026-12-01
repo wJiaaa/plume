@@ -2,16 +2,17 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/locales"
 	"plume/internal/project"
 	"plume/internal/session"
 )
@@ -103,6 +104,24 @@ type sessionTreeNode struct {
 	children []session.Summary
 }
 
+// sidebarGroupsCache 缓存侧栏分组、排序与父子会话树，签名未变时每帧零排序零重分配。
+type sidebarGroupsCache struct {
+	valid              bool
+	sig                uint64
+	sessionCount       int
+	projectCount       int
+	pinned             []session.Summary
+	pinnedTree         []sessionTreeNode
+	pinnedRootIDs      []string
+	byProject          map[string][]session.Summary
+	projectTrees       map[string][]sessionTreeNode
+	projectRootIDs     map[string][]string
+	allProjectSessions []session.Summary
+	loose              []session.Summary
+	looseTree          []sessionTreeNode
+	looseRootIDs       []string
+}
+
 type sessionListState struct {
 	activity         map[string]sessionActivity
 	menu             *sessionMenuState
@@ -118,6 +137,8 @@ type sessionListState struct {
 	projRects         map[string]ui.Rect
 	sessRects         map[string]ui.Rect
 	suppressNextClick bool
+
+	groupsCache sidebarGroupsCache
 }
 
 func newSessionListState() sessionListState {
@@ -192,14 +213,86 @@ func (a *app) toggleSectionCollapsed(key string) {
 	a.savePreferences()
 }
 
-// groupedSidebarSessions 把未归档会话分成「置顶」、各「项目」分组和未归属项目的「聊天」三段。
-// 置顶和聊天按最近更新倒序排；项目内会话按项目自身或全局排序方式（最近更新 / 最近创建 / 手动顺序）排列。
-func (a *app) groupedSidebarSessions() (pinned []session.Summary, byProject map[string][]session.Summary, loose []session.Summary) {
+func fnvMixUint64(h, v uint64) uint64 {
+	const prime = 1099511628211
+	h ^= v
+	return h * prime
+}
+
+func fnvMixString(h uint64, s string) uint64 {
+	const prime = 1099511628211
+	h = fnvMixUint64(h, uint64(len(s)))
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime
+	}
+	return h
+}
+
+func fnvMixBool(h uint64, b bool) uint64 {
+	if b {
+		return fnvMixUint64(h, 1)
+	}
+	return fnvMixUint64(h, 0)
+}
+
+func sidebarGroupsSignature(sessions []session.Summary, projects []project.Project, globalSort string) uint64 {
+	h := uint64(14695981039346656037)
+	h = fnvMixString(h, globalSort)
+	h = fnvMixUint64(h, uint64(len(projects)))
+	for i := range projects {
+		pr := &projects[i]
+		h = fnvMixString(h, pr.ID)
+		h = fnvMixString(h, pr.SortMode)
+		h = fnvMixUint64(h, uint64(len(pr.SessionOrder)))
+		for _, id := range pr.SessionOrder {
+			h = fnvMixString(h, id)
+		}
+	}
+	h = fnvMixUint64(h, uint64(len(sessions)))
+	for i := range sessions {
+		s := &sessions[i]
+		h = fnvMixString(h, s.ID)
+		h = fnvMixString(h, s.Title)
+		h = fnvMixString(h, s.ProjectID)
+		h = fnvMixString(h, s.ForkedFrom)
+		h = fnvMixString(h, s.SpawnedFrom)
+		h = fnvMixBool(h, s.Pinned)
+		h = fnvMixBool(h, s.Archived)
+		h = fnvMixBool(h, s.Unread)
+		h = fnvMixUint64(h, uint64(s.MessageCount))
+		h = fnvMixUint64(h, uint64(s.CreatedAt))
+		h = fnvMixUint64(h, uint64(s.UpdatedAt))
+	}
+	return h
+}
+
+func sessionTreeRootIDs(nodes []sessionTreeNode) []string {
+	if len(nodes) == 0 {
+		return nil
+	}
+	ids := make([]string, len(nodes))
+	for i, n := range nodes {
+		ids[i] = n.summary.ID
+	}
+	return ids
+}
+
+// sidebarGroups 返回带签名缓存的侧栏分组与父子会话树；会话/项目/排序方式未变化时直接复用。
+func (a *app) sidebarGroups() *sidebarGroupsCache {
+	globalSort := a.prefs.projectSortMode()
+	sig := sidebarGroupsSignature(a.sessions, a.projects, globalSort)
+	c := &a.sessionList.groupsCache
+	if c.valid && c.sig == sig && c.sessionCount == len(a.sessions) && c.projectCount == len(a.projects) {
+		return c
+	}
+
 	validProjects := make(map[string]*project.Project, len(a.projects))
 	for i := range a.projects {
 		validProjects[a.projects[i].ID] = &a.projects[i]
 	}
-	byProject = make(map[string][]session.Summary, len(a.projects))
+	byProject := make(map[string][]session.Summary, len(a.projects))
+	var pinned, loose []session.Summary
 	for _, s := range a.sessions {
 		if s.Archived {
 			continue
@@ -215,7 +308,8 @@ func (a *app) groupedSidebarSessions() (pinned []session.Summary, byProject map[
 		loose = append(loose, s)
 	}
 	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].UpdatedAt > pinned[j].UpdatedAt })
-	globalSort := a.prefs.projectSortMode()
+	projectTrees := make(map[string][]sessionTreeNode, len(byProject))
+	projectRootIDs := make(map[string][]string, len(byProject))
 	for pid := range byProject {
 		list := byProject[pid]
 		proj := validProjects[pid]
@@ -225,9 +319,42 @@ func (a *app) groupedSidebarSessions() (pinned []session.Summary, byProject map[
 		}
 		sortProjectSessions(list, mode, proj)
 		byProject[pid] = list
+		tree := buildSessionTree(list)
+		projectTrees[pid] = tree
+		projectRootIDs[pid] = sessionTreeRootIDs(tree)
 	}
 	sort.SliceStable(loose, func(i, j int) bool { return loose[i].UpdatedAt > loose[j].UpdatedAt })
-	return pinned, byProject, loose
+	pinnedTree := buildSessionTree(pinned)
+	looseTree := buildSessionTree(loose)
+	var allProjectSessions []session.Summary
+	for _, proj := range a.projects {
+		allProjectSessions = append(allProjectSessions, byProject[proj.ID]...)
+	}
+
+	*c = sidebarGroupsCache{
+		valid:              true,
+		sig:                sig,
+		sessionCount:       len(a.sessions),
+		projectCount:       len(a.projects),
+		pinned:             pinned,
+		pinnedTree:         pinnedTree,
+		pinnedRootIDs:      sessionTreeRootIDs(pinnedTree),
+		byProject:          byProject,
+		projectTrees:       projectTrees,
+		projectRootIDs:     projectRootIDs,
+		allProjectSessions: allProjectSessions,
+		loose:              loose,
+		looseTree:          looseTree,
+		looseRootIDs:       sessionTreeRootIDs(looseTree),
+	}
+	return c
+}
+
+// groupedSidebarSessions 把未归档会话分成「置顶」、各「项目」分组和未归属项目的「聊天」三段。
+// 置顶和聊天按最近更新倒序排；项目内会话按项目自身或全局排序方式（最近更新 / 最近创建 / 手动顺序）排列。
+func (a *app) groupedSidebarSessions() (pinned []session.Summary, byProject map[string][]session.Summary, loose []session.Summary) {
+	g := a.sidebarGroups()
+	return g.pinned, g.byProject, g.loose
 }
 
 func sortProjectSessions(list []session.Summary, mode string, proj *project.Project) {
@@ -271,33 +398,49 @@ func buildSessionTree(list []session.Summary) []sessionTreeNode {
 	for _, s := range list {
 		byID[s.ID] = s
 	}
-	rootOf := func(id string) string {
-		cur := id
-		visited := map[string]bool{cur: true}
+	var visited map[string]bool
+	rootOf := func(s session.Summary) string {
+		pid := s.ParentID()
+		if pid == "" {
+			return s.ID
+		}
+		if _, exists := byID[pid]; !exists {
+			return s.ID
+		}
+		if visited == nil {
+			visited = make(map[string]bool, 4)
+		} else {
+			clear(visited)
+		}
+		cur := s.ID
+		visited[cur] = true
 		for {
-			s, ok := byID[cur]
+			item, ok := byID[cur]
 			if !ok {
-				return id
+				return s.ID
 			}
-			pid := s.ParentID()
-			if pid == "" {
+			parent := item.ParentID()
+			if parent == "" {
 				return cur
 			}
-			if _, exists := byID[pid]; !exists || visited[pid] {
+			if _, exists := byID[parent]; !exists || visited[parent] {
 				return cur
 			}
-			visited[pid] = true
-			cur = pid
+			visited[parent] = true
+			cur = parent
 		}
 	}
 
-	childrenByRoot := map[string][]session.Summary{}
+	var childrenByRoot map[string][]session.Summary
 	roots := make([]session.Summary, 0, len(list))
 	for _, s := range list {
-		r := rootOf(s.ID)
+		r := rootOf(s)
 		if r == s.ID {
 			roots = append(roots, s)
 		} else {
+			if childrenByRoot == nil {
+				childrenByRoot = map[string][]session.Summary{}
+			}
 			childrenByRoot[r] = append(childrenByRoot[r], s)
 		}
 	}
@@ -355,6 +498,7 @@ func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 	if !a.sessionList.projectSortMenuOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 	curMode := a.prefs.projectSortMode()
 	a.buildPopover(c, p, popoverSpec{
 		key:          "project-sort-menu",
@@ -363,27 +507,27 @@ func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 		align:        popoverAlignEnd,
 		width:        popoverWidthCompact,
 		role:         ui.RoleMenu,
-		label:        "项目列表设置",
+		label:        m.ProjectSortMenuLabel(),
 		onClose:      func() { a.sessionList.projectSortMenuOpen = false },
 		body: func(_ ui.Element) {
 			sortOpts := []struct {
 				mode  string
 				label string
 			}{
-				{"updated", "按最近更新"},
-				{"created", "按最近创建"},
-				{"manual", "按手动顺序"},
+				{"updated", m.ProjectSortUpdated()},
+				{"created", m.ProjectSortCreated()},
+				{"manual", m.ProjectSortManual()},
 			}
 			for _, opt := range sortOpts {
-				m := opt.mode
+				mode := opt.mode
 				popoverMenuItem(c, p, popoverMenuItemSpec{
-					key:      "psort-" + m,
+					key:      "psort-" + mode,
 					icon:     iconListOrdered,
 					title:    opt.label,
-					selected: curMode == m,
+					selected: curMode == mode,
 					onClick: func() {
 						a.sessionList.projectSortMenuOpen = false
-						a.setGlobalProjectSortMode(m)
+						a.setGlobalProjectSortMode(mode)
 					},
 				})
 			}
@@ -391,7 +535,7 @@ func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 			popoverMenuItem(c, p, popoverMenuItemSpec{
 				key:   "psort-expand-all",
 				icon:  iconFolderOpen,
-				title: "展开全部项目",
+				title: m.ProjectExpandAll(),
 				onClick: func() {
 					a.sessionList.projectSortMenuOpen = false
 					a.setAllProjectsCollapsed(false)
@@ -400,7 +544,7 @@ func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 			popoverMenuItem(c, p, popoverMenuItemSpec{
 				key:   "psort-collapse-all",
 				icon:  iconFolder,
-				title: "收起全部项目",
+				title: m.ProjectCollapseAll(),
 				onClick: func() {
 					a.sessionList.projectSortMenuOpen = false
 					a.setAllProjectsCollapsed(true)
@@ -489,7 +633,7 @@ func (a *app) openSessionDeleteConfirm(s session.Summary) {
 	a.closeSessionMenu()
 	title := s.Title
 	if title == "" {
-		title = "新会话"
+		title = locales.TrayNewSessionFallback()
 	}
 	count := s.MessageCount
 	if view := a.views[s.ID]; view != nil && len(view.messages) > count {
@@ -761,6 +905,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		a.closeSessionMenu()
 		return
 	}
+	m := locales.In(c.Locale())
 
 	hasMoveSubmenu := !summary.Archived && len(a.projects) > 0
 	if !hasMoveSubmenu {
@@ -780,7 +925,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		align:     popoverAlignStart,
 		width:     sessionMenuWidth,
 		role:      ui.RoleMenu,
-		label:     "会话选项",
+		label:     m.SessionMenuLabel(),
 		onClose:   func() { a.closeSessionMenu() },
 	}
 	switch {
@@ -816,30 +961,30 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 	rowRadius := popoverRowRadius(p)
 	spec.body = func(_ ui.Element) {
 		if !summary.Archived {
-			pinIcon, pinLabel := iconPin, "置顶"
+			pinIcon, pinLabel := iconPin, m.SessionMenuPin()
 			if summary.Pinned {
-				pinIcon, pinLabel = iconPinOff, "取消置顶"
+				pinIcon, pinLabel = iconPinOff, m.SessionMenuUnpin()
 			}
 			a.sessionMenuItem(c, "smenu-pin", pinIcon, pinLabel, false, rowRadius, p, func() {
 				a.closeSessionMenu()
 				a.setSessionPinned(summary.ID, !summary.Pinned)
 			})
 		}
-		a.sessionMenuItem(c, "smenu-rename", iconPencil, "重命名", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-rename", iconPencil, m.SessionMenuRename(), false, rowRadius, p, func() {
 			a.openSessionRename(c, summary)
 		})
-		archiveIcon, archiveLabel := iconArchive, "归档"
+		archiveIcon, archiveLabel := iconArchive, m.SessionMenuArchive()
 		if summary.Archived {
-			archiveIcon, archiveLabel = iconArchiveRestore, "取消归档"
+			archiveIcon, archiveLabel = iconArchiveRestore, m.SettingsArchivedRestore()
 		}
 		a.sessionMenuItem(c, "smenu-archive", archiveIcon, archiveLabel, false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.setSessionArchived(summary.ID, !summary.Archived)
 		})
 		if !summary.Archived {
-			readIcon, readLabel := iconMail, "标记为未读"
+			readIcon, readLabel := iconMail, m.SessionMenuMarkUnread()
 			if summary.Unread {
-				readIcon, readLabel = iconMailOpen, "标记为已读"
+				readIcon, readLabel = iconMailOpen, m.SessionMenuMarkRead()
 			}
 			a.sessionMenuItem(c, "smenu-unread", readIcon, readLabel, false, rowRadius, p, func() {
 				a.closeSessionMenu()
@@ -849,7 +994,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 				moveBtn := popoverMenuItem(c, p, popoverMenuItemSpec{
 					key:           "smenu-move-toggle",
 					icon:          iconFolderInput,
-					title:         "移到项目",
+					title:         m.SessionMenuMoveToProject(),
 					active:        a.sessionMoveSubmenu,
 					trailingIcon:  iconChevron,
 					trailingSize:  13,
@@ -876,28 +1021,28 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		}
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-open-window", iconExternalLink, "在新窗口中打开", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-open-window", iconExternalLink, m.SessionMenuOpenInNewWindow(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.openSessionWindow(summary.ID)
 		})
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-export-md", iconFileText, "导出为 Markdown", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-export-md", iconFileText, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.exportSessionMarkdown(summary.ID)
 		})
-		a.sessionMenuItem(c, "smenu-export-db", iconDownload, "导出为 SQLite", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-export-db", iconDownload, m.SessionMenuExportSQLite(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.exportSessionSQLite(summary.ID)
 		})
-		a.sessionMenuItem(c, "smenu-copy-id", iconCopy, "复制会话 ID", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-copy-id", iconCopy, m.SessionMenuCopyID(), false, rowRadius, p, func() {
 			c.WriteClipboard(summary.ID)
 			a.closeSessionMenu()
-			a.pushToast(ui.Toast{Title: "已复制会话 ID", Type: "success"})
+			a.pushToast(ui.Toast{Title: m.SessionMenuCopiedIDToast(), Type: "success"})
 		})
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-delete", iconTrash2, "删除", true, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-delete", iconTrash2, m.CommonDelete(), true, rowRadius, p, func() {
 			a.openSessionDeleteConfirm(summary)
 		})
 	}
@@ -916,7 +1061,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		width:        sessionMenuWidth,
 		maxHeight:    popoverMaxHeight,
 		role:         ui.RoleMenu,
-		label:        "选择目标项目",
+		label:        m.SessionMoveTargetLabel(),
 		onClose: func() {
 			a.sessionMoveSubmenu = false
 			menu.moveLeaveAt = time.Time{}
@@ -929,7 +1074,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 			popoverMenuItem(c, p, popoverMenuItemSpec{
 				key:          "smenu-move-none",
 				icon:         iconMessagesSquare,
-				title:        "无项目",
+				title:        m.SessionMoveNoProject(),
 				selected:     summary.ProjectID == "",
 				trailingSize: 14,
 				onClick: func() {
@@ -986,6 +1131,7 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 	if st == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	estH := float32(196)
 	if st.errText != "" {
 		estH = 220
@@ -995,17 +1141,17 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 	a.buildModalDialog(c, p, modalDialogSpec{
 		backdropKey: "rename-backdrop",
 		dialogKey:   "rename-dialog",
-		label:       "重命名会话",
+		label:       m.SessionRenameTitle(),
 		width:       sessionRenameDialogW,
 		estHeight:   estH,
 		blockClose:  st.saving,
 		onClose:     func() { a.sessionList.rename = nil },
 		body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 0, 20).Children(func() {
-				ui.Text(c, "重命名会话").FontSize(14).FontWeight(500).TextColor(p.ink)
+				ui.Text(c, m.SessionRenameTitle()).FontSize(14).FontWeight(500).TextColor(p.ink)
 			})
 			ui.Column(c).FillWidth().Padding(16, 20, 0, 20).Gap(6).Children(func() {
-				ui.Text(c, "会话标题").FontSize(13).FontWeight(500).TextColor(p.ink)
+				ui.Text(c, m.SessionRenameFieldLabel()).FontSize(13).FontWeight(500).TextColor(p.ink)
 				field := ui.Row(c.Key("rename-input-box")).FillWidth().Height(34).Padding(0, 12).Radius(p.rBtn).AlignItems(ui.Center)
 				borderCol := p.lineFloat
 				if st.errText != "" {
@@ -1016,7 +1162,7 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 				field.Border(1, borderCol).Transition(motion.FieldFocus()).Children(func() {
 					prev := st.draft
 					in := ui.TextInputBase(c.Key("rename-input"), &st.draft).
-						Label("会话标题").Placeholder("输入会话标题").PlaceholderColor(p.inkFaint).
+						Label(m.SessionRenameFieldLabel()).Placeholder(m.SessionRenamePlaceholder()).PlaceholderColor(p.inkFaint).
 						FontSize(14).TextColor(p.ink).Grow(1).MinWidth(0).
 						Disabled(st.saving).Bind(&st.input)
 					in.OnTextKey(func(k ui.TextKey) bool {
@@ -1040,10 +1186,10 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 			})
 			ui.Row(c).FillWidth().Padding(20).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
-				a.dialogActionButton(c, "rename-cancel", "取消", dialogToneSecondary, st.saving, p, func() {
+				a.dialogActionButton(c, "rename-cancel", m.CommonCancel(), dialogToneSecondary, st.saving, p, func() {
 					a.sessionList.rename = nil
 				})
-				a.dialogActionButton(c, "rename-save", "保存", dialogTonePrimary, !canSave, p, func() {
+				a.dialogActionButton(c, "rename-save", m.CommonSave(), dialogTonePrimary, !canSave, p, func() {
 					a.submitSessionRename()
 				})
 			})
@@ -1057,6 +1203,7 @@ func (a *app) buildSessionDeleteDialog(c *ui.Context, p palette) {
 	if st == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	sessionID := st.sessionID
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "delete-backdrop",
@@ -1066,13 +1213,13 @@ func (a *app) buildSessionDeleteDialog(c *ui.Context, p palette) {
 		icon:         iconTriangleAlert,
 		iconSize:     20,
 		iconColor:    p.danger,
-		title:        "删除这个会话？",
-		detail:       fmt.Sprintf("「%s」的 %d 条消息会被永久删除，拿不回来。", st.title, st.messages),
+		title:        m.SessionDeleteTitle(),
+		detail:       m.SessionDeleteDetail(st.title, st.messages),
 		detailSize:   14,
 		detailLH:     1.55,
 		cancelKey:    "delete-cancel",
 		confirmKey:   "delete-confirm",
-		confirmLabel: "删除",
+		confirmLabel: m.CommonDelete(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.sessionList.confirmDelete = nil },
 		onConfirm: func() {
@@ -1088,25 +1235,29 @@ func sessionExactTime(at time.Time) string {
 
 // sessionAge 对齐旧 Plume relative-time.ts 的 shortRelativeTime：分钟/小时/天/个月/年，不带「前」。
 func sessionAge(at, now time.Time) string {
+	return sessionAgeFor(locales.In(i18n.Locale()), at, now)
+}
+
+func sessionAgeFor(m locales.Messages, at, now time.Time) string {
 	minutes := int(math.Round(now.Sub(at).Minutes()))
 	if minutes < 1 {
-		return "刚刚"
+		return m.RelativeTimeJustNow()
 	}
 	if minutes < 60 {
-		return fmt.Sprintf("%d 分钟", minutes)
+		return m.RelativeTimeMinutes(minutes)
 	}
 	hours := int(math.Round(float64(minutes) / 60.0))
 	if hours < 24 {
-		return fmt.Sprintf("%d 小时", hours)
+		return m.RelativeTimeHours(hours)
 	}
 	days := int(math.Round(float64(hours) / 24.0))
 	if days < 30 {
-		return fmt.Sprintf("%d 天", days)
+		return m.RelativeTimeDays(days)
 	}
 	months := int(math.Round(float64(days) / 30.0))
 	if months < 12 {
-		return fmt.Sprintf("%d 个月", months)
+		return m.RelativeTimeMonths(months)
 	}
 	years := int(math.Round(float64(months) / 12.0))
-	return fmt.Sprintf("%d 年", years)
+	return m.RelativeTimeYears(years)
 }
