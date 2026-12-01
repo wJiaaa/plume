@@ -118,10 +118,10 @@ ALLOWED_MATRIX = {
     "plume": {
         "plume/internal/agent",
         "plume/internal/assets",
-        "plume/internal/desktop",
         "plume/internal/gitutil",
         "plume/internal/llm",
         "plume/internal/magpie",
+        "plume/internal/pluginruntime",
         "plume/internal/prefs",
         "plume/internal/project",
         "plume/internal/session",
@@ -129,7 +129,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/pluginsurface",
         "plume/internal/workspace",
     },
-    "plume/internal/desktop": {
+    "plume/internal/pluginruntime": {
         "plume/internal/pluginhost",
         "plume/internal/ui/pluginsurface",
         f"{P}/pluginapi",

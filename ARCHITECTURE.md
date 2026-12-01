@@ -18,7 +18,7 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 
 | 位置 | 职责 | 对应旧实现 |
 | --- | --- | --- |
-| `main.go`、`automation_e2e.go`、`desktop.go`、`updater.go` | 数据目录、单实例锁、原生应用菜单栏、系统托盘（含动态「最近会话」子菜单、「检查更新…」「开机时启动」）、`plume://` 深链、文件拖放、系统通知、防休眠、`mygo.Updater` 自动更新与定时检查、开窗口、载入 `projects.json`、监听 `credentials.json`、接入 `internal/desktop` 插件运行时与 `-tags e2e` 自动化钩子 | `apps/desktop/src/main` |
+| `main.go`、`automation_e2e.go`、`desktop.go`、`updater.go` | 数据目录、单实例锁、原生应用菜单栏、系统托盘（含动态「最近会话」子菜单、「检查更新…」「开机时启动」）、`plume://` 深链、文件拖放、系统通知、防休眠、`mygo.Updater` 自动更新与定时检查、开窗口、载入 `projects.json`、监听 `credentials.json`、接入 `internal/pluginruntime` 插件运行时与 `-tags e2e` 自动化钩子 | `apps/desktop/src/main` |
 | `app.go`、`windows.go` | 界面状态：会话与项目列表、消息与工具调用配对、按会话草稿、队列与编辑/撤回/分叉、顶行标题菜单、全局快捷键、审批队列调度、按会话保存/恢复面板标签页、声明式插件 UI 表面停靠区投影，以及基于 `mygo.NewWindow` 的会话独立窗口与面板独立窗口 | `apps/desktop/src/renderer` |
 | `preferences.go`、`internal/prefs/` | 界面与运行偏好（主题、强调色、对比度、字号、对话宽度、代码主题/字号、运行指示、减少动效、思考档位、是否显示思考过程、权限模式、默认选中项目、项目排序方式、Diff 分栏/换行、智能标题、重试策略、通知与防休眠、毛玻璃、模型收藏、侧栏/面板宽与折叠状态、按会话可恢复面板配置、自动检查更新频率），经 `internal/prefs` 的 0600 临时文件原子替换顺序落盘至 `preferences.json` | `settings.json` 与 `appearance.json` |
 | `projects_ui.go` | 项目与多源目录 UI：添加/移除项目、管理多源目录弹窗、项目与项目内会话拖拽重排、侧栏项目操作菜单、输入框托盘顶部工作区条（项目切换、Git 分支切换与未提交改动计数）、`.plume/config.json` 收紧状态加载 | `projects.ts`、`ProjectMenu.tsx`、`ProjectPicker.tsx`、`plume.git` composer |
@@ -33,7 +33,7 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | `theme.go`、`motion.go` | 色板、毛玻璃着色器、图标；satin 没有的几样动效：扫光、呼吸点、思考球、滚动长名字、分段器 | `packages/client/styles`、`motion.css` |
 | `pkg/` | 独立纯标准库 Go 契约子模块（`module github.com/wJiaaa/plume/pkg`，`go 1.22.0`，零第三方依赖与 cgo）：`pluginapi/`（清单、错误码、线协议、Schema）、`uischema/`（四种声明式 UI 表面与校验）、`pluginsdk/`（外部插件 Go 服务端 SDK） | 插件公开契约与 SDK |
 | `internal/pluginhost/` | 统一插件运行时宿主（纯标准库 + `P/pluginapi` + `P/uischema`，无 GUI 依赖）：`discovery.go`、`verify.go`（Ed25519 验签）、`registry.go`、`process.go`（staging、隔离边界、心跳/空闲/熔断）、`transport.go`、`ui_batch.go`；含独立外部二进制夹具 `testdata/external/` | 插件运行时宿主 |
-| `internal/desktop/` | 桌面端插件运行时装配层（`plugins.go`）：固定注入生产默认拒绝型 `DenySandboxLauncher`、桥接 60Hz 按帧 UI 合批器至主窗口并负责退出关停清理 | 插件宿主装配层 |
+| `internal/pluginruntime/` | 桌面端插件运行时装配层（`plugins.go`）：固定注入生产默认拒绝型 `DenySandboxLauncher`、桥接 60Hz 按帧 UI 合批器至主窗口并负责退出关停清理 | 插件宿主装配层 |
 | `internal/ui/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影包（仅依赖 `mygo/ui`、`satin-mygo/motion` 与 `P/uischema`，严禁引用 `pluginhost` / `pluginsdk`）：原生渲染 `card`/`panel`/`form`/`settings`、本地表单校验与代际/修订严格防串投 | 声明式插件 UI 表面 |
 | `internal/project` | 项目注册表（`projects.json`）、多源目录增删/主目录切换、`<cwd>/.plume/config.json` 权限只收紧不放宽与违规键告警 | `packages/core/projects`、`project-config` |
 | `internal/workspace` | 工作区读写边界（主目录 + 额外源目录）、符号链接穿透解析、密钥文件拦截（`.env`/`.ssh`/`id_rsa` 等）与 `~/.plume-mygo` 数据目录强制保护 | `packages/core/workspace` |
@@ -50,7 +50,7 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 
 ```text
 plume (root main & desktop UI)
-  ├──→ internal/desktop ──→ internal/pluginhost ──→ P/pluginapi, P/uischema
+  ├──→ internal/pluginruntime ──→ internal/pluginhost ──→ P/pluginapi, P/uischema
   │         └──→ internal/ui/pluginsurface ──→ P/uischema   (严禁依赖 pluginhost / pluginsdk)
   ├──→ internal/ui/pluginsurface
   ├──→ internal/tools ──→ internal/agent, internal/sandbox, internal/workspace, internal/llm
@@ -73,7 +73,7 @@ plume (root main & desktop UI)
 
 编程 Agent 主循环已就位：`internal/llm` 支持完整 `tool_use`/`tool_result` 流式协议与历史清洗；`internal/agent` 提供多步循环和可扩展 Go `Tool`/`Hook`/`Registry` 接口；`internal/tools` 提供 `read`/`write`/`edit`/`ls`/`glob`/`grep`/`bash` 7 个内置工具，配合 `internal/workspace`（边界、符号链接防逃逸、密钥与 `~/.plume-mygo` 保护）与 `internal/sandbox`（macOS Seatbelt 只读/工作区写沙箱与拒绝后人工提权）。对话区以可折叠工具组卡片展示执行过程（`edit`/`write` 内嵌 `editor.DiffView`），需要确认的操作在输入框上方排队展示审批卡（带实时 Diff 与风险说明），左下角与设置页均可切换「请求批准 / 帮我批准 / 完全访问」三档权限并受项目 `.plume/config.json` 收紧约束。
 
-原生插件微内核 Wave 1 已完整就位：独立纯标准库契约子模块 `pkg/`、Ed25519 验签与不可变私有 staging、`internal/pluginhost/` 统一宿主与 60Hz 按帧 UI 合批、`internal/desktop/` 默认拒绝型装配（无 OS 沙箱后端时零 PID 返回 `isolation_unavailable`）以及 `internal/ui/pluginsurface/` 四种声明式表面投影。
+原生插件微内核 Wave 1 已完整就位：独立纯标准库契约子模块 `pkg/`、Ed25519 验签与不可变私有 staging、`internal/pluginhost/` 统一宿主与 60Hz 按帧 UI 合批、`internal/pluginruntime/` 默认拒绝型装配（无 OS 沙箱后端时零 PID 返回 `isolation_unavailable`）以及 `internal/ui/pluginsurface/` 四种声明式表面投影。
 
 - **数据目录**是 `~/.plume-mygo`（设了 `PLUME_MYGO_HOME` 就用它，验证时指向临时目录），不读写旧 Plume 的 `~/.plume`。里面有 `sessions/sessions.db`、`session-media/`、`preferences.json`、`projects.json`、`magpie/`、`plugins/`。
 - **模型配置**只从 Magpie 拿：启动时在 `magpie/plume-mygo/` 写 Agent 插件文件夹，每秒检查 `magpie/credentials.json` 变更并热更新网关和模型列表。
@@ -83,7 +83,7 @@ plume (root main & desktop UI)
 ## 验证
 
 - 统一双模块 CI 入口：`bash scripts/ci/check.sh`（由 `.github/workflows/ci.yml` 单 job 调用），依次覆盖 `gofmt -l . pkg`、双模块 `GOWORK=off go vet`、`go tool mygo vet .`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-plugin-sdk.sh`、双模块 `CGO_ENABLED=0 go test` 以及 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c` 跨平台测试编译校验。
-- 定向竞态检查：`(cd pkg && GOWORK=off go test -race -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost ./internal/desktop ./internal/ui/pluginsurface`。
+- 定向竞态检查：`(cd pkg && GOWORK=off go test -race -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/pluginsurface`。
 - 构建标签隔离校验：干净 `GOFLAGS=""` 下 `go list -deps .` 不含 `github.com/egoist/mygo/plugins/automation`，`go list -tags=e2e -deps .` 恰含一份。
 - 在真实窗口里验证：带 `-tags e2e` 构建会引入 mygo 的 Automation 插件（`automation_e2e.go`，正常构建和发布版不带），设好 `MYGO_AUTOMATION=<socket 路径>` 再运行后可用 `mygo-automation` 读界面元素、输入、截图。
 - 动效开销：设 `MYGO_FRAME_STATS=all` 运行观察重绘与重排情况。

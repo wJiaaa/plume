@@ -30,14 +30,14 @@ ADR-0001 确定了 Plume 的单应用根入口（`module plume`）、单进程�
 
 - 外部插件只能通过 `ui.publish` 通知推送符合 `pkg/uischema`（`ui-v1.schema.json`）的四种受限表面（`card`、`panel`、`form`、`settings`），禁止 HTML/Markdown 可执行内容、CSS、脚本、远程 URL 或原生绘图句柄。
 - `internal/pluginhost/ui_batch.go` 在后台以最高 60Hz（16⅔ms）、每窗口单 pending ticket、每插件 ≤ 8 文档、总待投递字节 ≤ 1 MiB 合并快照，仅在消费回调完成后再释放 ticket；渲染、滚动、hover 与流式消息追加只读最近不可变快照，绝不查进程或等待 RPC。
-- `internal/desktop/plugins.go` 负责私有装配与 `Window.Update` 桥接，严禁将 `*pluginhost.Host` 传入 `internal/ui/*`；`internal/ui/pluginsurface` 仅消费 `pkg/uischema` 不可变值与纯值动作回调。
+- `internal/pluginruntime/plugins.go` 负责私有装配与 `Window.Update` 桥接，严禁将 `*pluginhost.Host` 传入 `internal/ui/*`；`internal/ui/pluginsurface` 仅消费 `pkg/uischema` 不可变值与纯值动作回调。
 
 ### 4. 双模块生产依赖矩阵（由 CI 门禁强制）
 
 | 引用方 | 允许引用的本项目/契约包 | 硬边界 |
 | --- | --- | --- |
 | `plume`（根 `main` 与桌面 UI） | `internal/{agent,assets,desktop,gitutil,llm,magpie,prefs,project,session,tools,workspace}`、`internal/ui/pluginsurface` | 禁止反向依赖根包；不直引 `internal/pluginhost` 或 `P/pluginsdk` |
-| `plume/internal/desktop` | `internal/pluginhost`、`internal/ui/pluginsurface`、`P/pluginapi`、`P/uischema` | 禁止引用 `P/pluginsdk` |
+| `plume/internal/pluginruntime` | `internal/pluginhost`、`internal/ui/pluginsurface`、`P/pluginapi`、`P/uischema` | 禁止引用 `P/pluginsdk` |
 | `plume/internal/ui/pluginsurface` | `P/uischema` | 严禁引用 `pluginhost` / `pluginsdk` / `desktop` |
 | `plume/internal/{assets,prefs,llm,magpie,project,gitutil,workspace}` | 无 | 保持零项目内依赖、零 GUI/动效库依赖 |
 | `plume/internal/sandbox` | `internal/workspace` | 零 GUI/动效库依赖 |

@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/desktop"
+	"plume/internal/pluginruntime"
 	"plume/internal/session"
 )
 
@@ -177,7 +177,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 	})
 }
 
-func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *desktop.PluginRuntime) *desktopBridge {
+func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Runtime) *desktopBridge {
 	b := &desktopBridge{window: window, app: a, stopUpdate: make(chan struct{})}
 
 	showMain := func() {

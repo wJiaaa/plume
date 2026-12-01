@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/desktop"
 	"plume/internal/magpie"
+	"plume/internal/pluginruntime"
 	"plume/internal/project"
 	"plume/internal/session"
 )
@@ -35,7 +35,7 @@ func main() {
 	update := func(fn func()) { window.Update(fn) }
 	store, storeErr := openStore(dataDir)
 	a := newApp(dataDir, store, prefs, update)
-	pluginRT := desktop.NewPluginRuntime(dataDir, update)
+	pluginRT := pluginruntime.New(dataDir, update)
 	a.pluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.pluginSurfaces.SetSurfaces)
 	defer func() {

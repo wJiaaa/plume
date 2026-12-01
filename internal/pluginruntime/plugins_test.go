@@ -1,4 +1,4 @@
-package desktop
+package pluginruntime
 
 import (
 	"context"
@@ -300,7 +300,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	}
 
 	// 1. 核对生产装配默认拒绝启动任何外部二进制（即便空 keyring / 真实签名）。
-	prodRT := NewPluginRuntime(dataDir, func(fn func()) { fn() })
+	prodRT := New(dataDir, func(fn func()) { fn() })
 	defer prodRT.Close(context.Background())
 	if _, err := prodRT.Host().Refresh(context.Background()); err != nil {
 		t.Fatalf("prod refresh failed: %v", err)
@@ -334,7 +334,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	}
 
 	launcher := &desktopTestLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: binSHA}
-	rt := NewPluginRuntimeWithConfig(pluginhost.Config{
+	rt := NewWithConfig(pluginhost.Config{
 		DataDir:    dataDir,
 		StagingDir: stagingDir,
 		Launcher:   launcher,
