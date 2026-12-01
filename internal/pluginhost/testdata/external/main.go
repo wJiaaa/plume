@@ -53,7 +53,15 @@ func main() {
 		lastRev     atomic.Uint64
 	)
 
-	must(srv.Tool("echo", func(ctx context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	emptySpec := pluginapi.ObjectSpec{Type: "object", Properties: map[string]pluginapi.FieldSpec{}, Required: []string{}}
+	must(srv.ToolWithSchema("echo", pluginapi.ObjectSpec{
+		Type: "object",
+		Properties: map[string]pluginapi.FieldSpec{
+			"text":     {Type: "string"},
+			"delay_ms": {Type: "integer"},
+		},
+		Required: []string{"text"},
+	}, func(ctx context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
 		var in struct {
 			Text    string `json:"text"`
 			DelayMs int    `json:"delay_ms"`
@@ -82,24 +90,42 @@ func main() {
 		return pluginapi.ToolResult{Output: out}, nil
 	}))
 
-	must(srv.Tool("wait_cancel", func(ctx context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.ToolWithSchema("wait_cancel", emptySpec, func(ctx context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
 		<-ctx.Done()
 		return pluginapi.ToolResult{}, ctx.Err()
 	}))
 
-	must(srv.Tool("hang", func(_ context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.ToolWithSchema("hang", emptySpec, func(_ context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
 		// 故意忽略 ctx.Done()，验证宿主在 250ms 宽限期后强杀并回收进程。
 		time.Sleep(10 * time.Minute)
 		return pluginapi.ToolResult{}, nil
 	}))
 
-	must(srv.Tool("crash", func(_ context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.ToolWithSchema("crash", emptySpec, func(_ context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
 		// 真实进程异常退出。
 		os.Exit(42)
 		return pluginapi.ToolResult{}, nil
 	}))
 
-	must(srv.Tool("req_cap", func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.ToolWithSchema("return_err", pluginapi.ObjectSpec{
+		Type:       "object",
+		Properties: map[string]pluginapi.FieldSpec{"code": {Type: "string"}},
+		Required:   []string{"code"},
+	}, func(_ context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+		var in struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(call.Input, &in); err != nil {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad return_err input")
+		}
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.Code(in.Code), "peer terminal error")
+	}))
+
+	must(srv.ToolWithSchema("req_cap", pluginapi.ObjectSpec{
+		Type:       "object",
+		Properties: map[string]pluginapi.FieldSpec{"capability": {Type: "string"}},
+		Required:   []string{"capability"},
+	}, func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
 		var in struct {
 			Capability string `json:"capability"`
 		}
@@ -125,7 +151,16 @@ func main() {
 		return pluginapi.ToolResult{Output: out}, nil
 	}))
 
-	must(srv.Tool("publish_ui", func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.ToolWithSchema("publish_ui", pluginapi.ObjectSpec{
+		Type: "object",
+		Properties: map[string]pluginapi.FieldSpec{
+			"kind":      {Type: "string"},
+			"doc_id":    {Type: "string"},
+			"count":     {Type: "integer"},
+			"start_rev": {Type: "integer"},
+		},
+		Required: []string{"kind"},
+	}, func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
 		var in struct {
 			Kind     string `json:"kind"`
 			DocID    string `json:"doc_id"`
@@ -171,7 +206,11 @@ func main() {
 		return pluginapi.ToolResult{Output: out}, nil
 	}))
 
-	must(srv.Tool("spam_stderr", func(_ context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.ToolWithSchema("spam_stderr", pluginapi.ObjectSpec{
+		Type:       "object",
+		Properties: map[string]pluginapi.FieldSpec{"bytes": {Type: "integer"}},
+		Required:   []string{},
+	}, func(_ context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
 		var in struct {
 			Bytes int `json:"bytes"`
 		}

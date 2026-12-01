@@ -252,6 +252,26 @@ func (b *UIBatch) Close() {
 	b.mu.Unlock()
 }
 
+// Lookup 按 (pluginID, instanceGeneration, docID) 精确返回指定实例代际的当前文档快照副本，
+// 供宿主在 UI 点击回传时严格核对原实例代际，阻止旧代点击串投至新代进程。
+func (b *UIBatch) Lookup(pluginID, generation, docID string) (PublishedDocument, bool) {
+	if pluginID == "" || generation == "" || docID == "" {
+		return PublishedDocument{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return PublishedDocument{}, false
+	}
+	v, ok := b.docs[docKey{pluginID: pluginID, generation: generation, docID: docID}]
+	if !ok {
+		return PublishedDocument{}, false
+	}
+	out := v.pub
+	out.Document = out.Document.Clone()
+	return out, true
+}
+
 // LookupCurrent 返回指定插件与文档 ID 当前已生效的最新快照副本，供 DispatchAction 验证 revision 与字段。
 func (b *UIBatch) LookupCurrent(pluginID, docID string) (PublishedDocument, bool) {
 	b.mu.Lock()

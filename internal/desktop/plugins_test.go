@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -134,25 +133,27 @@ type desktopTestChild struct {
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
 	stderr io.ReadCloser
+	exited atomic.Bool
 }
 
 func (c *desktopTestChild) PID() int              { return c.pid }
 func (c *desktopTestChild) Stdin() io.WriteCloser { return c.stdin }
 func (c *desktopTestChild) Stdout() io.ReadCloser { return c.stdout }
 func (c *desktopTestChild) Stderr() io.ReadCloser { return c.stderr }
-func (c *desktopTestChild) Wait() error           { return c.cmd.Wait() }
+func (c *desktopTestChild) Wait() error {
+	err := c.cmd.Wait()
+	c.exited.Store(true)
+	return err
+}
 func (c *desktopTestChild) Kill() error {
-	if err := syscall.Kill(-c.pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
-		return c.cmd.Process.Kill()
-	}
-	return nil
+	return killDesktopTestChild(c.cmd, c.pid)
 }
 
 type desktopTestLauncher struct {
 	stagingRoot string
 	wantHash    string
 	mu          sync.Mutex
-	pids        []int
+	children    []*desktopTestChild
 }
 
 func (l *desktopTestLauncher) Available() bool { return true }
@@ -169,7 +170,7 @@ func (l *desktopTestLauncher) Launch(_ context.Context, img pluginhost.VerifiedI
 		"FIXTURE_ID=" + img.PluginID,
 		"FIXTURE_VERSION=" + img.Version,
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureDesktopTestCmd(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -191,25 +192,26 @@ func (l *desktopTestLauncher) Launch(_ context.Context, img pluginhost.VerifiedI
 		_ = stderr.Close()
 		return nil, err
 	}
+	ch := &desktopTestChild{cmd: cmd, pid: cmd.Process.Pid, stdin: stdin, stdout: stdout, stderr: stderr}
 	l.mu.Lock()
-	l.pids = append(l.pids, cmd.Process.Pid)
+	l.children = append(l.children, ch)
 	l.mu.Unlock()
-	return &desktopTestChild{cmd: cmd, pid: cmd.Process.Pid, stdin: stdin, stdout: stdout, stderr: stderr}, nil
+	return ch, nil
 }
 
 func (l *desktopTestLauncher) assertZeroResidual(t *testing.T) {
 	t.Helper()
 	l.mu.Lock()
-	pids := append([]int(nil), l.pids...)
+	children := append([]*desktopTestChild(nil), l.children...)
 	l.mu.Unlock()
-	for _, pid := range pids {
+	for _, ch := range children {
 		deadline := time.Now().Add(2 * time.Second)
 		for {
-			if err := syscall.Kill(pid, 0); err != nil {
+			if ch.exited.Load() && !isDesktopTestPIDAlive(ch.pid) {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Errorf("desktop test left residual process pid=%d", pid)
+				t.Errorf("desktop test left residual process pid=%d waited=%v", ch.pid, ch.exited.Load())
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -368,9 +370,9 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		InitialPrefs: shell.DefaultPreferences(),
 		Backend:      &desktopStreamBackend{deltas: streamDelta},
 		Update:       enqueueWindowUpdate,
-		OnPluginAction: func(owner string, ev uischema.ActionEvent) error {
+		OnPluginAction: func(owner, generation string, ev uischema.ActionEvent) error {
 			actionRPCs.Add(1)
-			return rt.onAction(owner, ev)
+			return rt.onAction(owner, generation, ev)
 		},
 	})
 	rt.attachShell(app)

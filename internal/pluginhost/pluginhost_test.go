@@ -130,9 +130,7 @@ func TestDiscoveryLazyLaunchConcurrencyAndUnifiedRegistry(t *testing.T) {
 	if host.Stats().LaunchAttempts != 0 || host.Stats().RunningProcs != 0 {
 		t.Fatalf("discovery/list/hook must not spawn processes: stats=%+v", host.Stats())
 	}
-	if bi.hookCalls.Load() != 1 {
-		t.Fatalf("builtin should have received hook, got %d", bi.hookCalls.Load())
-	}
+	waitUntil(t, 1*time.Second, func() bool { return bi.hookCalls.Load() == 1 }, "builtin async hook delivery")
 	// 确认 plume.spoof 未进入可执行工具目录。
 	for _, qt := range cat.Tools {
 		if qt.PluginID == "plume.spoof" {

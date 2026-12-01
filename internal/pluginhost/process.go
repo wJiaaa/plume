@@ -53,7 +53,7 @@ type VerifiedImage struct {
 	Version        string
 	ManifestSHA256 string
 	BinarySHA256   string
-	Generation     string
+	Generation     string // 安装映像摘要（manifestSha256:binarySha256）
 	StagedPath     string
 	Size           int64
 }
@@ -95,6 +95,19 @@ func (DenySandboxLauncher) Available() bool { return false }
 // Launch 在执行任何外部指令前返回 isolation_unavailable。
 func (DenySandboxLauncher) Launch(_ context.Context, _ VerifiedImage, _ LaunchPolicy) (Child, error) {
 	return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "OS isolation backend is unavailable in Wave 1 production build")
+}
+
+// verifyStagedImage 校验私有 staging 中的不可变文件是否仍存在且与预期 SHA-256 一致。
+func verifyStagedImage(img VerifiedImage) bool {
+	if img.StagedPath == "" || img.BinarySHA256 == "" {
+		return false
+	}
+	info, err := os.Lstat(img.StagedPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	sum, _, err := hashRegularFile(img.StagedPath, MaxBinaryBytes)
+	return err == nil && sum == img.BinarySHA256
 }
 
 // stageVerifiedBinary 将源插件二进制逐字节复制到仅宿主可写的私有 staging 目录，
@@ -320,15 +333,20 @@ func (cb *circuitBreaker) recordInfraFailure(now time.Time, token string, wasPro
 }
 
 // runningInstance 封装单个存活外部子进程及其协议连接、心跳、空闲回收与唯一 Wait。
+// 严格区分安装映像身份 imageGen 与每次启动唯一的运行时实例代际 instanceGen。
 type runningInstance struct {
-	host       *Host
-	plugin     *externalPlugin
-	generation string
-	manifest   pluginapi.Manifest
-	child      Child
-	pid        int
-	tempDir    string
-	transport  *hostTransport
+	host        *Host
+	plugin      *externalPlugin
+	imageGen    string
+	instanceGen string
+	manifest    pluginapi.Manifest
+	child       Child
+	pid         int
+	tempDir     string
+	transport   *hostTransport
+
+	releaseGlobalOnce sync.Once
+	releaseGlobal     func()
 
 	waitDone chan struct{}
 	waitErr  error
@@ -350,16 +368,27 @@ type runningInstance struct {
 	failRecorded      atomic.Bool
 }
 
-func newRunningInstance(host *Host, p *externalPlugin, img VerifiedImage, tempDir string, child Child) *runningInstance {
+func newRunningInstance(
+	host *Host,
+	p *externalPlugin,
+	manifest pluginapi.Manifest,
+	img VerifiedImage,
+	instanceGen string,
+	tempDir string,
+	child Child,
+	releaseGlobal func(),
+) *runningInstance {
 	now := host.clock.Now()
 	inst := &runningInstance{
 		host:              host,
 		plugin:            p,
-		generation:        img.Generation,
-		manifest:          p.current.manifest,
+		imageGen:          img.Generation,
+		instanceGen:       instanceGen,
+		manifest:          manifest,
 		child:             child,
 		pid:               child.PID(),
 		tempDir:           tempDir,
+		releaseGlobal:     releaseGlobal,
 		waitDone:          make(chan struct{}),
 		lastBusinessAt:    now,
 		stopSupervisor:    make(chan struct{}),
@@ -379,7 +408,7 @@ func newRunningInstance(host *Host, p *externalPlugin, img VerifiedImage, tempDi
 	inst.transport = newHostTransport(child, transportCallbacks{
 		pluginID:       p.id,
 		displayName:    inst.manifest.DisplayName,
-		generation:     img.Generation,
+		generation:     instanceGen, // UI 快照绑定本次启动唯一的运行时实例代际
 		allowUIPublish: allowUI,
 		uiBatch:        host.uiBatch,
 		clock:          host.clock,
@@ -395,13 +424,24 @@ func newRunningInstance(host *Host, p *externalPlugin, img VerifiedImage, tempDi
 		},
 	})
 
-	// 唯一 Wait 协程：对每个子进程恰调用一次 Wait()。
+	// 唯一 Wait 协程：对每个子进程恰调用一次 Wait()，完成后才释放原子预留的全局进程名额。
 	go func() {
-		defer close(inst.waitDone)
+		defer func() {
+			inst.releaseGlobalSlot()
+			close(inst.waitDone)
+		}()
 		inst.waitErr = child.Wait()
 		inst.handleChildExited()
 	}()
 	return inst
+}
+
+func (inst *runningInstance) releaseGlobalSlot() {
+	inst.releaseGlobalOnce.Do(func() {
+		if inst.releaseGlobal != nil {
+			inst.releaseGlobal()
+		}
+	})
 }
 
 func (inst *runningInstance) startBackgroundLoops() {
@@ -434,7 +474,7 @@ func (inst *runningInstance) crashAndCleanup(protocolFault bool, explicitToken s
 	if tok == "" {
 		tok = inst.instanceFailToken
 	}
-	// 非预期崩溃/协议错：终止进程、作废 UI 快照、记一次基础设施失败并从运行表中摘除。
+	// 非预期崩溃/协议错：终止进程、仅作废本实例 UI 代际、记一次基础设施失败并从运行表中摘除。
 	_ = inst.terminate(false, 0)
 	if inst.failRecorded.CompareAndSwap(false, true) {
 		inst.plugin.onInstanceFailure(inst, tok, protocolFault)
@@ -452,13 +492,14 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 		inst.mu.Unlock()
 
 		close(inst.stopSupervisor)
+		// 仅作废本次已退出的实例代际，绝不封杀同一安装映像的未来新实例。
 		if inst.host.uiBatch != nil {
-			inst.host.uiBatch.InvalidatePlugin(inst.plugin.id, inst.generation)
+			inst.host.uiBatch.InvalidatePlugin(inst.plugin.id, inst.instanceGen)
 		}
 
 		if graceful && grace > 0 {
 			sctx, cancel := context.WithTimeout(context.Background(), grace)
-			_, _ = inst.transport.request(sctx, pluginapi.OpShutdown, json.RawMessage(`{}`), int(grace/time.Millisecond), true, nil, nil)
+			_, _, _ = inst.transport.request(sctx, pluginapi.OpShutdown, json.RawMessage(`{}`), int(grace/time.Millisecond), true, nil, nil)
 			cancel()
 
 			select {
@@ -553,7 +594,7 @@ func (inst *runningInstance) superviseLoop() {
 			if now.Sub(lastPingAt) >= hbInterval {
 				lastPingAt = now
 				pctx, cancel := context.WithTimeout(context.Background(), inst.host.cfg.HeartbeatTimeout)
-				_, err := inst.transport.request(pctx, pluginapi.OpPing, json.RawMessage(`{}`), int(inst.host.cfg.HeartbeatTimeout/time.Millisecond), true, nil, nil)
+				_, _, err := inst.transport.request(pctx, pluginapi.OpPing, json.RawMessage(`{}`), int(inst.host.cfg.HeartbeatTimeout/time.Millisecond), true, nil, nil)
 				cancel()
 				if err != nil {
 					inst.mu.Lock()
@@ -614,7 +655,7 @@ func (inst *runningInstance) hookDispatchLoop() {
 				continue
 			}
 			hctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-			_, _ = inst.transport.request(hctx, pluginapi.OpHookEvent, body, defaultHookTimeoutMs, false, nil, func() {
+			_, _, _ = inst.transport.request(hctx, pluginapi.OpHookEvent, body, defaultHookTimeoutMs, false, nil, func() {
 				go inst.crashAndCleanup(false, fmt.Sprintf("hook-timeout:%s:%d", inst.plugin.id, inst.host.clock.Now().UnixNano()))
 			})
 			cancel()

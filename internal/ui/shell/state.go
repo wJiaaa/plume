@@ -57,7 +57,7 @@ type Options struct {
 	Sessions       []session.Summary
 	Backend        Backend
 	Update         func(fn func())
-	OnPluginAction func(owner string, event uischema.ActionEvent) error
+	OnPluginAction func(owner, generation string, event uischema.ActionEvent) error
 }
 
 // App 是窗口主壳状态，只在主线程上读写；后台任务的结果经 update 回到主线程。
@@ -94,7 +94,7 @@ type App struct {
 	pluginSurfaces []PluginSurface
 	pluginDrafts   map[string]*pluginDraftState
 	pluginScroll   ui.ScrollState
-	onPluginAction func(owner string, event uischema.ActionEvent) error
+	onPluginAction func(owner, generation string, event uischema.ActionEvent) error
 }
 
 // New 构造停在新对话上的主壳实例，并启动偏好顺序落盘队列。

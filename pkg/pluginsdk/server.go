@@ -32,23 +32,46 @@ type ActionHandler func(context.Context, uischema.ActionEvent, Host) error
 type Server struct {
 	identity pluginapi.Identity
 
-	mu       sync.RWMutex
-	serving  bool
-	tools    map[string]ToolHandler
-	hooks    map[pluginapi.Hook]HookHandler
-	onAction ActionHandler
+	mu        sync.RWMutex
+	serving   bool
+	tools     map[string]ToolHandler
+	toolSpecs map[string]pluginapi.ObjectSpec
+	hooks     map[pluginapi.Hook]HookHandler
+	onAction  ActionHandler
 }
 
 // New 构造绑定编译期插件身份与协议版本范围的 Server。
 func New(identity pluginapi.Identity) *Server {
 	return &Server{
-		identity: identity,
-		tools:    make(map[string]ToolHandler),
-		hooks:    make(map[pluginapi.Hook]HookHandler),
+		identity:  identity,
+		tools:     make(map[string]ToolHandler),
+		toolSpecs: make(map[string]pluginapi.ObjectSpec),
+		hooks:     make(map[pluginapi.Hook]HookHandler),
 	}
 }
 
+// WithManifest 将本地清单中的全部工具入参 Schema 绑定到 Server，
+// 使 SDK 在调用任何 ToolHandler 前独立执行 ObjectSpec.ValidateValue 入参契约校验。
+func (s *Server) WithManifest(manifest pluginapi.Manifest) error {
+	if err := manifest.Validate(); err != nil {
+		return err
+	}
+	if manifest.ID != s.identity.ID || manifest.Version != s.identity.Version {
+		return pluginapi.NewError(pluginapi.CodeIncompatible, "manifest identity does not match server identity")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.serving {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot bind manifest while server is running")
+	}
+	for _, td := range manifest.Tools {
+		s.toolSpecs[td.Name] = td.InputSchema
+	}
+	return nil
+}
+
 // Tool 注册本地工具名对应的处理函数。name 必须满足 localName 格式且不可重复注册。
+// 若已通过 WithManifest 绑定清单，该工具将自动启用对应的 InputSchema 入参校验。
 func (s *Server) Tool(name string, fn ToolHandler) error {
 	if !pluginapi.IsValidLocalName(name) {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid tool name %q", name))
@@ -65,6 +88,31 @@ func (s *Server) Tool(name string, fn ToolHandler) error {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate tool handler %q", name))
 	}
 	s.tools[name] = fn
+	return nil
+}
+
+// ToolWithSchema 注册本地工具处理函数并显式绑定其入参 ObjectSpec，
+// SDK 在进入 fn 前校验入参契约（宿主仍继续独立复验）。
+func (s *Server) ToolWithSchema(name string, inputSchema pluginapi.ObjectSpec, fn ToolHandler) error {
+	if !pluginapi.IsValidLocalName(name) {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid tool name %q", name))
+	}
+	if fn == nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool handler must not be nil")
+	}
+	if err := inputSchema.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.serving {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot register tool while server is running")
+	}
+	if _, exists := s.tools[name]; exists {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate tool handler %q", name))
+	}
+	s.tools[name] = fn
+	s.toolSpecs[name] = inputSchema
 	return nil
 }
 
@@ -110,6 +158,13 @@ func (s *Server) getTool(name string) ToolHandler {
 	fn := s.tools[name]
 	s.mu.RUnlock()
 	return fn
+}
+
+func (s *Server) getToolSpec(name string) (pluginapi.ObjectSpec, bool) {
+	s.mu.RLock()
+	spec, ok := s.toolSpecs[name]
+	s.mu.RUnlock()
+	return spec, ok
 }
 
 func (s *Server) getHook(hook pluginapi.Hook) HookHandler {

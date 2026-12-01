@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Plume 双模块统一 CI 校验入口（根 module plume + 独立纯标准库模块 pkg/）。
+# 在同一任务内串联执行格式检查、双模块 vet、mygo vet、双模块导入白名单与离线 SDK 代理冷构建门禁、
+# 双模块全量无头单测以及 Windows 测试目标交叉编译检查。
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+export GOWORK=off
+export GOMAXPROCS="${GOMAXPROCS:-2}"
+
+echo "==> [1/6] 检查双模块代码格式 (gofmt)"
+unformatted="$(gofmt -l . pkg)"
+if [ -n "$unformatted" ]; then
+	echo "FAIL: 以下文件未通过 gofmt 检查：" >&2
+	echo "$unformatted" >&2
+	exit 1
+fi
+echo "OK  gofmt 通过"
+
+echo "==> [2/6] 双模块 go vet 与 mygo vet"
+go vet ./...
+go tool mygo vet .
+(cd pkg && go vet ./...)
+echo "OK  双模块 vet 与 mygo vet 通过"
+
+echo "==> [3/6] 双模块生产依赖边界与标签隔离门禁"
+bash scripts/ci/check-imports.sh
+
+echo "==> [4/6] 离线 Go module proxy 冷构建与仓库外反例门禁"
+bash scripts/ci/check-plugin-sdk.sh
+
+echo "==> [5/6] 双模块全量无头单元测试"
+(cd pkg && CGO_ENABLED=0 go test -count=1 ./...)
+CGO_ENABLED=0 go test -p 1 -count=1 ./...
+
+echo "==> [6/6] Windows 测试目标交叉编译校验"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginhost
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/desktop
+echo "OK  Windows 测试目标交叉编译通过"
+
+echo "ci-check: 双模块全量门禁与无头测试全部通过。"

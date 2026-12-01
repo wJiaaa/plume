@@ -120,14 +120,30 @@ func (a *App) syncSurfaceDraft(key string, s PluginSurface) {
 }
 
 // SubmitPluginAction 根据当前最新快照与本地表单草稿构造 ActionEvent，
-// 先经 uischema.ValidateAction 校验，全部合法后才调用注入的动作回调；绝不改写 preferences.json。
+// 先经 uischema.ValidateAction 校验，全部合法后携带绘制时的实例代际调用注入的动作回调；绝不改写 preferences.json。
 func (a *App) SubmitPluginAction(owner, docID, actionID string) error {
+	return a.submitPluginAction(owner, "", docID, actionID)
+}
+
+// SubmitPluginActionForGeneration 按点击发生时屏幕快照的实例代际 expectedGeneration 提交动作；
+// 若当前已换代或已移除则拒绝，绝不把旧代点击串投给新代进程。
+func (a *App) SubmitPluginActionForGeneration(owner, expectedGeneration, docID, actionID string) error {
+	if expectedGeneration == "" {
+		return fmt.Errorf("plugin surface generation is empty")
+	}
+	return a.submitPluginAction(owner, expectedGeneration, docID, actionID)
+}
+
+func (a *App) submitPluginAction(owner, expectedGeneration, docID, actionID string) error {
 	var (
 		target PluginSurface
 		found  bool
 	)
 	for _, s := range a.pluginSurfaces {
 		if s.Owner == owner && s.Document.ID == docID {
+			if expectedGeneration != "" && s.Generation != expectedGeneration {
+				return fmt.Errorf("plugin surface %s/%s generation mismatch: displayed=%s current=%s", owner, docID, expectedGeneration, s.Generation)
+			}
 			target = s
 			found = true
 			break
@@ -200,7 +216,7 @@ func (a *App) SubmitPluginAction(owner, docID, actionID string) error {
 		draft.validationError = ""
 	}
 	if a.onPluginAction != nil {
-		return a.onPluginAction(owner, ev)
+		return a.onPluginAction(owner, target.Generation, ev)
 	}
 	return nil
 }
@@ -277,9 +293,9 @@ func (a *App) buildSinglePluginSurface(c *ui.Context, p design.Palette, s Plugin
 							ui.Text(c, act.Label).FontSize(12.5).TextColor(p.Ink).SingleLine()
 						})
 					}
-					owner, docID, actID := s.Owner, doc.ID, act.ID
+					owner, gen, docID, actID := s.Owner, s.Generation, doc.ID, act.ID
 					btn.OnClick(func() {
-						_ = a.SubmitPluginAction(owner, docID, actID)
+						_ = a.SubmitPluginActionForGeneration(owner, gen, docID, actID)
 					})
 				}
 			})

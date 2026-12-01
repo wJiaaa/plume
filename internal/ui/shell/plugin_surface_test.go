@@ -21,17 +21,19 @@ func TestPluginSurfacesFourKindsLightDarkDraftAndValidation(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			var submitted []struct {
 				owner string
+				gen   string
 				ev    uischema.ActionEvent
 			}
 			dataDir := t.TempDir()
 			app := New(Options{
 				DataDir:      dataDir,
 				InitialPrefs: DefaultPreferences(),
-				OnPluginAction: func(owner string, ev uischema.ActionEvent) error {
+				OnPluginAction: func(owner, generation string, ev uischema.ActionEvent) error {
 					submitted = append(submitted, struct {
 						owner string
+						gen   string
 						ev    uischema.ActionEvent
-					}{owner: owner, ev: ev})
+					}{owner: owner, gen: generation, ev: ev})
 					return nil
 				},
 			})
@@ -117,12 +119,19 @@ func TestPluginSurfacesFourKindsLightDarkDraftAndValidation(t *testing.T) {
 				t.Fatalf("view rebuilds/scroll/hover must never trigger plugin actions, got %d", len(submitted))
 			}
 
-			// 3. 点击卡片动作：values 必须为空对象 {}。
+			// 3. 点击卡片动作：values 必须为空对象 {}，并携带绘制时的实例代际 "g1"。
 			if err := tester.Click("确认卡片"); err != nil {
 				t.Fatalf("click card action failed: %v", err)
 			}
-			if len(submitted) != 1 || submitted[0].ev.ActionID != "ack" || len(submitted[0].ev.Values) != 0 {
+			if len(submitted) != 1 || submitted[0].gen != "g1" || submitted[0].ev.ActionID != "ack" || len(submitted[0].ev.Values) != 0 {
 				t.Fatalf("unexpected card action submission: %+v", submitted)
+			}
+			// 若携带旧代际调用 SubmitPluginActionForGeneration，必须被拒且绝不触发回调。
+			if err := app.SubmitPluginActionForGeneration("fixture.ui", "g0-stale", "card_1", "ack"); err == nil {
+				t.Fatal("stale generation submission must be rejected")
+			}
+			if len(submitted) != 1 {
+				t.Fatalf("stale generation must not invoke callback, got %d", len(submitted))
 			}
 
 			// 4. 在表单中把 toggle 切为 false（有效开关值），切换 select 到 "仅打开"，显式提交。

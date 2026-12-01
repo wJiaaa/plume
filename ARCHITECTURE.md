@@ -35,8 +35,10 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | `internal/llm/` | 调模型：中立的消息类型，Anthropic Messages 协议的流式调用 | `packages/core/llm` |
 | `internal/agent/` | 一轮对话：写人的话、带历史调模型、写回复 | `packages/core/agent`、`packages/core/loop` |
 | `internal/session/` | 会话库：SQLite，每个会话一行摘要，消息只往后追加 | `packages/core/agent/src/session-db.ts` |
+| `scripts/ci/check.sh` | 统一双模块 CI 执行入口：串联 `gofmt`、双模块 `go vet`、`mygo vet`、`check-imports.sh`、`check-plugin-sdk.sh`、双模块无头单测与 Windows 测试交叉编译校验 | — |
 | `scripts/ci/check-imports.sh` | 基于双根 `GOWORK=off go list -json` 的双模块生产包直接导入白名单、外部夹具与 `e2e` 标签隔离门禁脚本 | — |
 | `scripts/ci/check-plugin-sdk.sh` | 离线 `file://` Go module proxy 冷构建与仓库外 7 项依赖反例自动化校验门禁脚本 | — |
+| `.github/workflows/ci.yml` | 单 job CI 工作流，在统一任务中调用 `scripts/ci/check.sh` 校验双模块边界与测试 | — |
 | `docs/adr/0001-directory-layout.md` | 目录结构、资源消费方与包依赖白名单 ADR | — |
 | `docs/adr/0002-native-plugin-boundary.md` | 原生插件微内核、安全边界与双模块生产依赖矩阵 ADR | — |
 | `docs/plugins/v1.md` | v1 插件清单、Ed25519 签名、stdio 线协议、UI Schema 与 SDK 规范文档 | — |
@@ -77,8 +79,8 @@ main → desktop → ui/shell → ui/{chat, sidebar, settings, modelpicker} → 
 
 ## 验证
 
-- 静态与依赖门禁：`gofmt -l . pkg`、`GOWORK=off go vet ./...`、`GOWORK=off go tool mygo vet .`、`(cd pkg && GOWORK=off go vet ./...)`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-plugin-sdk.sh`。
-- 单元、无头集成与定向竞态测试：`GOWORK=off CGO_ENABLED=0 go test -count=1 ./...`、`(cd pkg && GOWORK=off CGO_ENABLED=0 go test -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost`、`(cd pkg && GOWORK=off go test -race -count=1 ./pluginsdk)`。跨组件界面场景位于 `internal/ui/shell/shell_test.go`、`internal/ui/shell/plugin_surface_test.go` 与 `internal/desktop/plugins_test.go`。
+- 统一双模块 CI 入口：`bash scripts/ci/check.sh`（由 `.github/workflows/ci.yml` 单 job 调用），依次覆盖 `gofmt -l . pkg`、双模块 `GOWORK=off go vet`、`go tool mygo vet .`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-plugin-sdk.sh`、双模块 `CGO_ENABLED=0 go test` 以及 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c` 跨平台测试编译校验。
+- 定向竞态检查：`GOWORK=off go test -race -count=1 ./internal/pluginhost ./internal/desktop`、`(cd pkg && GOWORK=off go test -race -count=1 ./...)`。跨组件界面场景位于 `internal/ui/shell/shell_test.go`、`internal/ui/shell/plugin_surface_test.go` 与 `internal/desktop/plugins_test.go`。
 - 构建标签隔离校验：干净 `GOFLAGS=""` 下 `go list -deps .` 不含 `github.com/egoist/mygo/plugins/automation`，`go list -tags=e2e -deps .` 恰含一份。
 - 原生打包校验：`GOFLAGS="" go tool mygo build -skip-dmg` 产出 `build/darwin-arm64/Plume.app`（不含 `logo.png` 散落资源文件）。
 - 在真实窗口里验证：带 `-tags e2e` 构建会引入 mygo 的 Automation 插件（`automation_e2e.go`，正常构建和发布版不带），设好 `MYGO_AUTOMATION=<socket 路径>` 再运行，就能用 `mygo-automation`（`go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation`）读界面元素、输入、截图。

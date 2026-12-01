@@ -5,7 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -412,11 +416,174 @@ func TestBoundedWriterReservesControlCapacity(t *testing.T) {
 	}
 	close(bw.unblock)
 
-	// 放行后，控制帧应在积压的普通帧之前被优先写出（仅次于已卡在 Write 的第 0 帧）。
-	<-bw.writes
-	second := <-bw.writes
-	got, err := pluginapi.DecodeFrame(second[:len(second)-1])
-	if err != nil || got.ID != "h:99" {
-		t.Fatalf("expected control frame h:99 prioritized after blocked write, got %+v err=%v", got, err)
+	// 放行后，所有已入队帧必须严格按单一 FIFO 顺序写出：前 maxNormalWriterFrames+1 帧为普通帧，最后是控制帧 h:99，绝不越序。
+	totalExpected := maxNormalWriterFrames + 2 // 第 0 帧已阻塞在 Write，队列内有 maxNormalWriterFrames 帧普通帧 + 1 帧控制帧
+	var lastGot pluginapi.Envelope
+	for i := 0; i < totalExpected; i++ {
+		raw := <-bw.writes
+		env, err := pluginapi.DecodeFrame(raw[:len(raw)-1])
+		if err != nil {
+			t.Fatalf("frame %d decode failed: %v", i, err)
+		}
+		lastGot = env
+		if i < totalExpected-1 && env.ID == "h:99" {
+			t.Fatalf("control frame h:99 jumped FIFO order at index %d", i)
+		}
+	}
+	if lastGot.ID != "h:99" {
+		t.Fatalf("expected control frame h:99 last in strict FIFO order, got %+v", lastGot)
+	}
+}
+
+func TestTypedToolRejectsWrongInputBeforeHandler(t *testing.T) {
+	echoSpec := pluginapi.ObjectSpec{
+		Type:       "object",
+		Properties: map[string]pluginapi.FieldSpec{"text": {Type: "string"}},
+		Required:   []string{"text"},
+	}
+
+	t.Run("ToolWithSchema", func(t *testing.T) {
+		srv := New(pluginapi.Identity{ID: "fixture.typed", Version: "1.0.0", API: pluginapi.V1Range})
+		var invocations atomic.Int32
+		if err := srv.ToolWithSchema("echo", echoSpec, func(_ context.Context, call pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+			invocations.Add(1)
+			return pluginapi.ToolResult{Output: call.Input}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h := startServer(t, srv)
+		h.handshake("fixture.typed", "1.0.0")
+
+		// text 声明为 string，却传入 boolean：SDK 必须拒绝且 handler 调用次数为 0。
+		h.send(pluginapi.Envelope{
+			V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+			Body: json.RawMessage(`{"callId":"h:2","tool":"echo","input":{"text":true}}`),
+		})
+		resp := h.read()
+		if resp.OK == nil || *resp.OK || resp.Error == nil || resp.Error.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("expected invalid_argument for wrong scalar type, got %+v err=%+v", resp, resp.Error)
+		}
+		if invocations.Load() != 0 {
+			t.Fatalf("handler must not be invoked on invalid input, got %d", invocations.Load())
+		}
+	})
+
+	t.Run("WithManifest", func(t *testing.T) {
+		srv := New(pluginapi.Identity{ID: "fixture.typed", Version: "1.0.0", API: pluginapi.V1Range})
+		m := pluginapi.Manifest{
+			ManifestVersion: 1,
+			ID:              "fixture.typed",
+			Version:         "1.0.0",
+			DisplayName:     "Typed",
+			API:             pluginapi.V1Range,
+			Artifacts: map[string]pluginapi.Artifact{
+				"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: testManifestSHA},
+			},
+			Tools: []pluginapi.ToolDef{{
+				Name: "echo", Title: "Echo", Description: "Echo",
+				InputSchema: echoSpec, OutputSchema: echoSpec,
+			}},
+		}
+		if err := srv.WithManifest(m); err != nil {
+			t.Fatal(err)
+		}
+		var invocations atomic.Int32
+		if err := srv.Tool("echo", func(_ context.Context, call pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+			invocations.Add(1)
+			return pluginapi.ToolResult{Output: call.Input}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h := startServer(t, srv)
+		h.handshake("fixture.typed", "1.0.0")
+
+		h.send(pluginapi.Envelope{
+			V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+			Body: json.RawMessage(`{"callId":"h:2","tool":"echo","input":{"text":false}}`),
+		})
+		resp := h.read()
+		if resp.OK == nil || *resp.OK || resp.Error == nil || resp.Error.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("expected invalid_argument via WithManifest, got %+v err=%+v", resp, resp.Error)
+		}
+		if invocations.Load() != 0 {
+			t.Fatalf("handler must not be invoked on invalid input, got %d", invocations.Load())
+		}
+	})
+}
+
+func TestUnexpectedGoErrorRedactedOnWire(t *testing.T) {
+	const sentinel = "SECRET_USER_INPUT_MARKER_9911"
+	srv := New(pluginapi.Identity{ID: "fixture.err", Version: "1.0.0", API: pluginapi.V1Range})
+	if err := srv.Tool("fail_plain", func(_ context.Context, _ pluginapi.ToolCall, _ Host) (pluginapi.ToolResult, error) {
+		return pluginapi.ToolResult{}, fmt.Errorf("failed parsing input %s at /private/secret/path", sentinel)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := startServer(t, srv)
+	h.handshake("fixture.err", "1.0.0")
+
+	h.send(pluginapi.Envelope{
+		V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+		Body: json.RawMessage(`{"callId":"h:2","tool":"fail_plain","input":{}}`),
+	})
+	resp := h.read()
+	if resp.OK == nil || *resp.OK || resp.Error == nil {
+		t.Fatalf("expected error response, got %+v", resp)
+	}
+	if resp.Error.Code != pluginapi.CodeHandlerError || resp.Error.Retryable {
+		t.Fatalf("expected non-retryable handler_error, got %+v", resp.Error)
+	}
+	if strings.Contains(resp.Error.Message, sentinel) || strings.Contains(resp.Error.Message, "/private/secret/path") {
+		t.Fatalf("ordinary Go error leaked sensitive text onto wire: %q", resp.Error.Message)
+	}
+}
+
+func TestConcurrentOutboundCapabilityRequestsStrictlyMonotone(t *testing.T) {
+	srv := New(pluginapi.Identity{ID: "fixture.mono", Version: "1.0.0", API: pluginapi.V1Range})
+	const nReqs = 12
+	if err := srv.Tool("burst_caps", func(ctx context.Context, _ pluginapi.ToolCall, host Host) (pluginapi.ToolResult, error) {
+		var wg sync.WaitGroup
+		for i := 0; i < nReqs; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = host.Request(ctx, pluginapi.CapWorkspaceRead, json.RawMessage(`{}`))
+			}()
+		}
+		wg.Wait()
+		return pluginapi.ToolResult{Output: json.RawMessage(`{}`)}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := startServer(t, srv)
+	h.handshake("fixture.mono", "1.0.0")
+
+	h.send(pluginapi.Envelope{
+		V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
+		Body: json.RawMessage(`{"callId":"h:2","tool":"burst_caps","input":{}}`),
+	})
+
+	var lastSeq uint64
+	seen := 0
+	for seen < nReqs {
+		f := h.read()
+		if f.Kind != pluginapi.KindRequest {
+			t.Fatalf("expected p: request, got %+v", f)
+		}
+		prefix, seq, ok := pluginapi.ParseRequestID(f.ID)
+		if !ok || prefix != 'p' || seq <= lastSeq {
+			t.Fatalf("outbound plugin request IDs not strictly monotone: prev=%d got=%q", lastSeq, f.ID)
+		}
+		lastSeq = seq
+		seen++
+		h.send(pluginapi.Envelope{
+			V: 1, Kind: pluginapi.KindResponse, ID: f.ID, OK: pluginapi.BoolPtr(false),
+			Error: pluginapi.NewError(pluginapi.CodePermissionDenied, "denied"),
+		})
+	}
+	final := h.read()
+	if final.ID != "h:2" || final.OK == nil || !*final.OK {
+		t.Fatalf("expected final ok response for h:2, got %+v", final)
 	}
 }

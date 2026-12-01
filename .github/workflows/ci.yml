@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  verify:
+    name: Dual-module gates and headless tests
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+      GOMAXPROCS: "2"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Format, vet, dual-module import/SDK gates, headless tests, and Windows test compile
+        run: bash scripts/ci/check.sh

@@ -96,6 +96,26 @@
       }
     },
     {
+      "name": "return_err",
+      "title": "Return Terminal Error",
+      "description": "Returns a specified terminal pluginapi error before host deadline.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string" }
+        },
+        "required": ["code"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      }
+    },
+    {
       "name": "req_cap",
       "title": "Request Capability",
       "description": "Requests a host capability to verify Wave 1 denial.",

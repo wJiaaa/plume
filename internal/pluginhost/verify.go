@@ -167,6 +167,23 @@ func isDevUnsignedAllowed(policy TrustPolicy) bool {
 	return devUnsignedBuildEnabled && policy.AllowUnsignedDev && os.Getenv(DevAllowUnsignedEnv) == "1"
 }
 
+// isPolicyTrustingManifest 检查已暂存的旧映像签名身份在当前策略下是否仍然受信且未被撤销。
+func isPolicyTrustingManifest(policy TrustPolicy, keyID, pluginID string, unsigned bool) bool {
+	if unsigned {
+		return isDevUnsignedAllowed(policy)
+	}
+	if keyID == "" {
+		return false
+	}
+	for i := range policy.Keys {
+		k := &policy.Keys[i]
+		if k.KeyID == keyID {
+			return !k.Revoked && len(k.PublicKey) == ed25519.PublicKeySize && k.allowsPluginID(pluginID)
+		}
+	}
+	return false
+}
+
 func parseStrictSignatureFile(raw []byte) (SignatureFile, error) {
 	if !utf8.Valid(raw) {
 		return SignatureFile{}, fmt.Errorf("signature file is not valid UTF-8")

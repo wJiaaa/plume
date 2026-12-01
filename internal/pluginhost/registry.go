@@ -58,29 +58,126 @@ type HostStats struct {
 }
 
 type builtinEntry struct {
-	manifest pluginapi.Manifest
-	adapter  BuiltinAdapter
-	tools    map[string]pluginapi.ToolDef
-	hooks    map[pluginapi.Hook]struct{}
+	manifest    pluginapi.Manifest
+	adapter     BuiltinAdapter
+	tools       map[string]pluginapi.ToolDef
+	hooks       map[pluginapi.Hook]struct{}
+	instanceGen string
+
+	mu        sync.Mutex
+	slotBusy  bool
+	stopped   bool
+	hookQueue chan pluginapi.HookEvent
+	stopCh    chan struct{}
+	doneCh    chan struct{}
+	stopOnce  sync.Once
+}
+
+func (b *builtinEntry) tryAcquireSlot() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stopped || b.slotBusy {
+		return false
+	}
+	b.slotBusy = true
+	return true
+}
+
+func (b *builtinEntry) releaseSlot() {
+	b.mu.Lock()
+	b.slotBusy = false
+	b.mu.Unlock()
+}
+
+func (b *builtinEntry) enqueueHook(ev pluginapi.HookEvent) bool {
+	select {
+	case <-b.stopCh:
+		return false
+	default:
+	}
+	select {
+	case b.hookQueue <- ev:
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *builtinEntry) stop() {
+	b.stopOnce.Do(func() {
+		b.mu.Lock()
+		b.stopped = true
+		b.mu.Unlock()
+		close(b.stopCh)
+	})
+}
+
+func (b *builtinEntry) hookLoop(host *Host) {
+	defer close(b.doneCh)
+	for {
+		select {
+		case <-b.stopCh:
+			return
+		case ev := <-b.hookQueue:
+			if !b.waitAndAcquireHookSlot(time.Duration(defaultHookTimeoutMs) * time.Millisecond) {
+				host.droppedHooks.Add(1)
+				continue
+			}
+			hctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
+			_ = b.adapter.OnHook(hctx, ev)
+			cancel()
+			b.releaseSlot()
+		}
+	}
+}
+
+func (b *builtinEntry) waitAndAcquireHookSlot(budget time.Duration) bool {
+	if b.tryAcquireSlot() {
+		return true
+	}
+	deadline := time.NewTimer(budget)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-b.stopCh:
+			return false
+		case <-deadline.C:
+			return false
+		case <-ticker.C:
+			if b.tryAcquireSlot() {
+				return true
+			}
+		}
+	}
+}
+
+type pendingStart struct {
+	pluginID string
+	cancel   context.CancelFunc
 }
 
 type externalPlugin struct {
-	id      string
-	host    *Host
-	mu      sync.Mutex
-	state   RuntimeState
-	current *discoveredPlugin
-	tools   map[string]pluginapi.ToolDef
-	hooks   map[pluginapi.Hook]struct{}
+	id          string
+	host        *Host
+	mu          sync.Mutex
+	state       RuntimeState
+	current     *discoveredPlugin
+	stagedImage *VerifiedImage
+	tools       map[string]pluginapi.ToolDef
+	hooks       map[pluginapi.Hook]struct{}
 
-	activeInst *runningInstance
-	retired    []*runningInstance
-	slotBusy   bool
-	breaker    circuitBreaker
-	restarts   uint64
+	activeInst  *runningInstance
+	retired     []*runningInstance
+	startCancel context.CancelFunc
+	slotBusy    bool
+	breaker     circuitBreaker
+	restarts    uint64
 }
 
 // Host 是 Plume 插件统一调度与生命周期宿主，内置与外部插件共用同一注册表与校验链路。
+// 唯一合法锁序：Host.mu (L1) → externalPlugin.mu / builtinEntry.mu (L2) → runningInstance.mu (L3) → transport/uiBatch (L4)。
 type Host struct {
 	cfg      Config
 	verifier Verifier
@@ -88,18 +185,24 @@ type Host struct {
 	clock    Clock
 	uiBatch  *UIBatch
 
-	mu          sync.RWMutex
-	closed      bool
-	snapshotSeq uint64
-	builtins    map[string]*builtinEntry
-	externals   map[string]*externalPlugin
-	catalog     Catalog
+	closed atomic.Bool
 
-	launchAttempts atomic.Uint64
-	droppedHooks   atomic.Uint64
-	deniedCaps     atomic.Uint64
-	droppedUI      atomic.Uint64
-	totalRestarts  atomic.Uint64
+	mu            sync.RWMutex
+	snapshotSeq   uint64
+	builtins      map[string]*builtinEntry
+	externals     map[string]*externalPlugin
+	catalog       Catalog
+	reservedProcs int // 原子追踪从 Starting 入口直至 child.Wait() 结束的全局进程名额
+	nextStartID   uint64
+	pendingStarts map[uint64]*pendingStart
+	startWG       sync.WaitGroup
+
+	nextInstanceGen atomic.Uint64
+	launchAttempts  atomic.Uint64
+	droppedHooks    atomic.Uint64
+	deniedCaps      atomic.Uint64
+	droppedUI       atomic.Uint64
+	totalRestarts   atomic.Uint64
 }
 
 // New 构造插件宿主。未指定 Launcher 时固定使用拒绝型 DenySandboxLauncher，绝不以普通进程降级运行外部二进制。
@@ -157,13 +260,14 @@ func New(cfg Config) *Host {
 	}
 
 	h := &Host{
-		cfg:       cfg,
-		verifier:  NewVerifier(),
-		launcher:  cfg.Launcher,
-		clock:     cfg.Clock,
-		uiBatch:   cfg.UIBatch,
-		builtins:  make(map[string]*builtinEntry),
-		externals: make(map[string]*externalPlugin),
+		cfg:           cfg,
+		verifier:      NewVerifier(),
+		launcher:      cfg.Launcher,
+		clock:         cfg.Clock,
+		uiBatch:       cfg.UIBatch,
+		builtins:      make(map[string]*builtinEntry),
+		externals:     make(map[string]*externalPlugin),
+		pendingStarts: make(map[uint64]*pendingStart),
 	}
 	h.rebuildCatalogLocked()
 	return h
@@ -172,7 +276,7 @@ func New(cfg Config) *Host {
 // UIBatch 返回宿主关联的纯 Go 按帧 UI 合批器。
 func (h *Host) UIBatch() *UIBatch { return h.uiBatch }
 
-// RegisterBuiltin 在编译期/装配期登记受信内置插件，与外部插件共用同一工具命名空间、schema 校验与钩子路由。
+// RegisterBuiltin 在编译期/装配期登记受信内置插件，与外部插件共用同一工具命名空间、schema 校验、单并发槽与异步钩子路由。
 func (h *Host) RegisterBuiltin(manifest pluginapi.Manifest, adapter BuiltinAdapter) error {
 	if adapter == nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "builtin adapter must not be nil")
@@ -186,7 +290,7 @@ func (h *Host) RegisterBuiltin(manifest pluginapi.Manifest, adapter BuiltinAdapt
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.closed.Load() {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
 	if _, exists := h.builtins[manifest.ID]; exists {
@@ -204,36 +308,100 @@ func (h *Host) RegisterBuiltin(manifest pluginapi.Manifest, adapter BuiltinAdapt
 	for _, hk := range manifest.Hooks {
 		hooks[hk] = struct{}{}
 	}
-	h.builtins[manifest.ID] = &builtinEntry{
-		manifest: manifest,
-		adapter:  adapter,
-		tools:    tools,
-		hooks:    hooks,
+	entry := &builtinEntry{
+		manifest:    manifest,
+		adapter:     adapter,
+		tools:       tools,
+		hooks:       hooks,
+		instanceGen: fmt.Sprintf("builtin:%s:%d", manifest.ID, h.nextInstanceGen.Add(1)),
+		hookQueue:   make(chan pluginapi.HookEvent, defaultHookQueueCapacity),
+		stopCh:      make(chan struct{}),
+		doneCh:      make(chan struct{}),
 	}
+	h.builtins[manifest.ID] = entry
+	go entry.hookLoop(h)
 	h.rebuildCatalogLocked()
 	return nil
 }
 
+type preStageResult struct {
+	gen string
+	img VerifiedImage
+	err error
+}
+
 // Refresh 重新扫描插件目录并原子更新已验证索引；扫描超过 128 项或目录非法时保留上次良好索引。
+// 替换已激活/已暂存插件代际时先在锁外暂存并逐字节核验新候选 SHA-256，校验失败保留仍在服务且受信的旧映像，绝不提前撤旧。
 // 绝不启动任何外部进程。
 func (h *Host) Refresh(_ context.Context) (Catalog, error) {
-	h.mu.RLock()
-	closed := h.closed
-	h.mu.RUnlock()
-	if closed {
+	if h.closed.Load() {
 		return h.List(), pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
 
 	discovered, err := discoverPlugins(h.cfg.PluginsDir, h.verifier, h.cfg.TrustPolicy, h.cfg.HostAPI, h.cfg.Target)
 	if err != nil {
-		// 扫描失败（如超 128 项或根为 symlink）时保留上次已验证索引。
 		return h.List(), err
 	}
 
-	var toStop []*runningInstance
+	// 第一阶段（L1 -> L2 只读采集）：找出已激活或已暂存旧映像的插件，便于在锁外先完成新候选 staging 验证与旧 staging 完整性复核。
+	type preCheckItem struct {
+		cand     *discoveredPlugin
+		oldImage *VerifiedImage
+	}
+	var toPreStage []preCheckItem
+	oldStagedToVerify := make(map[string]VerifiedImage)
+
+	h.mu.RLock()
+	if h.closed.Load() {
+		cat := h.catalog
+		h.mu.RUnlock()
+		return cat, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	for _, cand := range discovered {
+		if _, isBuiltin := h.builtins[cand.id]; isBuiltin {
+			continue
+		}
+		ep, ok := h.externals[cand.id]
+		if !ok {
+			continue
+		}
+		ep.mu.Lock()
+		oldCand := ep.current
+		hasLiveOrStaged := ep.activeInst != nil || ep.stagedImage != nil
+		if ep.stagedImage != nil {
+			oldStagedToVerify[cand.id] = *ep.stagedImage
+		}
+		if hasLiveOrStaged && oldCand != nil && !oldCand.disabled() && !cand.disabled() && cand.generation != oldCand.generation {
+			var oi *VerifiedImage
+			if ep.stagedImage != nil {
+				cp := *ep.stagedImage
+				oi = &cp
+			}
+			toPreStage = append(toPreStage, preCheckItem{cand: cand, oldImage: oi})
+		}
+		ep.mu.Unlock()
+	}
+	h.mu.RUnlock()
+
+	// 锁外执行新候选的 staging + 逐字节 SHA-256 核验与旧 staging 完整性校验（绝不持锁做磁盘散列）。
+	preStaged := make(map[string]preStageResult, len(toPreStage))
+	for _, item := range toPreStage {
+		img, serr := stageVerifiedBinary(h.cfg.StagingDir, item.cand)
+		preStaged[item.cand.id] = preStageResult{gen: item.cand.generation, img: img, err: serr}
+	}
+	oldStagedValid := make(map[string]bool, len(oldStagedToVerify))
+	for id, img := range oldStagedToVerify {
+		oldStagedValid[id] = verifyStagedImage(img)
+	}
+
+	// 第二阶段（L1 -> L2 原子交接）：绝不违反锁序。
+	var (
+		toStop    []*runningInstance
+		toCancels []context.CancelFunc
+	)
 
 	h.mu.Lock()
-	if h.closed {
+	if h.closed.Load() {
 		cat := h.catalog
 		h.mu.Unlock()
 		return cat, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
@@ -242,7 +410,6 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	seen := make(map[string]struct{}, len(discovered))
 	for _, cand := range discovered {
 		seen[cand.id] = struct{}{}
-		// 禁止外部插件覆盖内置插件 ID。
 		if _, isBuiltin := h.builtins[cand.id]; isBuiltin {
 			continue
 		}
@@ -267,24 +434,20 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 
 		existing.mu.Lock()
 		oldCand := existing.current
+		oldTrustOK := oldCand != nil && !oldCand.disabled() && isPolicyTrustingManifest(h.cfg.TrustPolicy, oldCand.keyID, oldCand.id, oldCand.unsigned)
+		oldUsable := oldTrustOK && (existing.activeInst != nil || oldStagedValid[cand.id])
+
 		if cand.disabled() {
-			// 若原映像合法且候选是无效覆盖，按“删除/撤销立即停单；无效候选不替换良好映像”策略区分：
-			// 当候选因签名被撤销（revoked）或文件缺失失效时立刻禁用并停止旧进程；
-			// 若原映像良好且仅为无效新版本，仍优先标记状态或保留良好映像。
-			if oldCand != nil && !oldCand.disabled() && !strings.Contains(cand.disabledReason, "revoked") {
-				// 检查原映像磁盘文件是否仍完好：若已不存在则必须禁用。
-				if checkArtifactPathNoSymlink(oldCand.dirPath, oldCand.artifact.Path) != nil {
-					existing.current = cand
-					existing.tools = nil
-					existing.hooks = nil
-					existing.state = StateQuarantined
-					if existing.activeInst != nil {
-						toStop = append(toStop, existing.activeInst)
-						existing.activeInst = nil
-					}
+			// 若原签名 key 已撤销或不再受信，或新候选明确因 revoked 失败，或旧已验证映像已不可用，则立即撤旧禁用；
+			// 若旧映像仍受信且可用（例如磁盘上的升级候选未写完或签坏），保留旧映像继续服务。
+			revokedReason := strings.Contains(strings.ToLower(cand.disabledReason), "revoked")
+			if !oldUsable || revokedReason {
+				if existing.startCancel != nil {
+					toCancels = append(toCancels, existing.startCancel)
+					existing.startCancel = nil
 				}
-			} else {
 				existing.current = cand
+				existing.stagedImage = nil
 				existing.tools = nil
 				existing.hooks = nil
 				existing.state = StateQuarantined
@@ -297,8 +460,56 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			continue
 		}
 
-		// 新候选有效：若代际变化，旧代不再接新调用，在途调用结束后回收；新调用按需起新代。
+		// 新候选清单与签名均合法。
 		if oldCand == nil || oldCand.disabled() || oldCand.generation != cand.generation {
+			// 若正在替换已有激活实例或已暂存映像的旧代，必须验证预暂存结果成功后再原子交接。
+			if ps, checked := preStaged[cand.id]; checked && ps.gen == cand.generation {
+				if ps.err != nil {
+					if oldUsable {
+						// 新候选二进制不完整/摘要不符：保留仍受信的旧版映像与存活 PID，绝不撤旧！
+						existing.mu.Unlock()
+						continue
+					}
+					// 旧映像也不可用时，按禁用处理，绝不执行未核验新文件。
+					if existing.startCancel != nil {
+						toCancels = append(toCancels, existing.startCancel)
+						existing.startCancel = nil
+					}
+					bad := *cand
+					bad.disabledCode = codeFromErr(ps.err, pluginapi.CodeUntrusted)
+					bad.disabledReason = ps.err.Error()
+					existing.current = &bad
+					existing.stagedImage = nil
+					existing.tools = nil
+					existing.hooks = nil
+					existing.state = StateQuarantined
+					if existing.activeInst != nil {
+						toStop = append(toStop, existing.activeInst)
+						existing.activeInst = nil
+					}
+					existing.mu.Unlock()
+					continue
+				}
+				// 新候选已成功通过 staging 与逐字节 SHA-256 校验，准备原子交接。
+				imgCopy := ps.img
+				existing.stagedImage = &imgCopy
+			} else if existing.activeInst != nil || existing.stagedImage != nil {
+				// 极端竞态下旧映像刚刚激活导致第一阶段未预暂存：不跳过校验，保留旧映像等待下次 Refresh 预检。
+				if oldUsable {
+					existing.mu.Unlock()
+					continue
+				}
+				existing.stagedImage = nil
+			} else {
+				// 从未激活的插件保持懒暂存，不提前散列全部插件。
+				existing.stagedImage = nil
+			}
+
+			// 原子交接新版本：撤销过时代际的在途启动并退休旧实例。
+			if existing.startCancel != nil {
+				toCancels = append(toCancels, existing.startCancel)
+				existing.startCancel = nil
+			}
 			if existing.activeInst != nil {
 				oldInst := existing.activeInst
 				oldInst.mu.Lock()
@@ -318,22 +529,45 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			if existing.state == StateQuarantined || existing.state == StateReady {
 				existing.state = StateDiscovered
 			}
+		} else if !oldTrustOK {
+			// 同代但策略中密钥已被撤销/移除：立即撤旧。
+			if existing.startCancel != nil {
+				toCancels = append(toCancels, existing.startCancel)
+				existing.startCancel = nil
+			}
+			bad := *cand
+			bad.disabledCode = pluginapi.CodeUntrusted
+			bad.disabledReason = "signing key is no longer trusted"
+			existing.current = &bad
+			existing.stagedImage = nil
+			existing.tools = nil
+			existing.hooks = nil
+			existing.state = StateQuarantined
+			if existing.activeInst != nil {
+				toStop = append(toStop, existing.activeInst)
+				existing.activeInst = nil
+			}
 		}
 		existing.mu.Unlock()
 	}
 
-	// 已从磁盘删除的插件：立即停止接单并终止其存活进程。
+	// 已从磁盘删除的插件：立即停止接单、撤销在途启动并终止其存活进程。
 	for id, ep := range h.externals {
 		if _, stillThere := seen[id]; stillThere {
 			continue
 		}
 		ep.mu.Lock()
+		if ep.startCancel != nil {
+			toCancels = append(toCancels, ep.startCancel)
+			ep.startCancel = nil
+		}
 		if ep.activeInst != nil {
 			toStop = append(toStop, ep.activeInst)
 			ep.activeInst = nil
 		}
 		toStop = append(toStop, ep.retired...)
 		ep.retired = nil
+		ep.stagedImage = nil
 		ep.mu.Unlock()
 		delete(h.externals, id)
 		h.uiBatch.InvalidatePlugin(id, "")
@@ -343,6 +577,9 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	cat := h.catalog
 	h.mu.Unlock()
 
+	for _, cancel := range toCancels {
+		cancel()
+	}
 	for _, inst := range toStop {
 		_ = inst.terminate(true, h.cfg.ShutdownGrace)
 	}
@@ -357,7 +594,7 @@ func (h *Host) List() Catalog {
 	return cloneCatalog(cat)
 }
 
-// Call 按 pluginID/localName 统一路由工具调用，覆盖内置与外部插件的 schema 校验、预算、隔离边界与熔断。
+// Call 按 pluginID/localName 统一路由工具调用，覆盖内置与外部插件的 schema 校验、单并发槽、预算、隔离边界与熔断。
 func (h *Host) Call(ctx context.Context, qualifiedTool string, input json.RawMessage) (pluginapi.ToolResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -371,7 +608,7 @@ func (h *Host) Call(ctx context.Context, qualifiedTool string, input json.RawMes
 	}
 
 	h.mu.RLock()
-	if h.closed {
+	if h.closed.Load() {
 		h.mu.RUnlock()
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
@@ -396,6 +633,9 @@ func (h *Host) callBuiltin(ctx context.Context, b *builtinEntry, localName strin
 	if err := td.InputSchema.ValidateValue(input); err != nil {
 		return pluginapi.ToolResult{}, err
 	}
+	if err := checkPreAbortedContext(ctx); err != nil {
+		return pluginapi.ToolResult{}, err
+	}
 	toolBudgetMs := td.TimeoutMs
 	if toolBudgetMs == 0 {
 		toolBudgetMs = pluginapi.DefaultToolTimeoutMs
@@ -404,6 +644,13 @@ func (h *Host) callBuiltin(ctx context.Context, b *builtinEntry, localName strin
 	if budgetMs <= 0 {
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "call deadline already exceeded")
 	}
+
+	// 内置插件与外部插件共享相同的单并发业务准入，忙时立即返 busy。
+	if !b.tryAcquireSlot() {
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeBusy, "builtin plugin is busy with an active request")
+	}
+	defer b.releaseSlot()
+
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(budgetMs)*time.Millisecond)
 	defer cancel()
 
@@ -466,7 +713,12 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 		return pluginapi.ToolResult{}, err
 	}
 
-	// 4. 计算总预算（冷启动和握手也计入调用者总预算）。
+	// 4. 预先已取消/已超期的 context 直接返回且绝不启动进程、绝不计入熔断。
+	if err := checkPreAbortedContext(ctx); err != nil {
+		return pluginapi.ToolResult{}, err
+	}
+
+	// 5. 计算总预算（冷启动和握手也计入调用者总预算）。
 	toolBudgetMs := td.TimeoutMs
 	if toolBudgetMs == 0 {
 		toolBudgetMs = pluginapi.DefaultToolTimeoutMs
@@ -478,7 +730,7 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 	callCtx, cancelCall := context.WithTimeout(ctx, time.Duration(totalBudgetMs)*time.Millisecond)
 	defer cancelCall()
 
-	// 5. 熔断检查 + 抢占单并发业务执行槽（冷启动单飞保障）。
+	// 6. 熔断检查 + 抢占单并发业务执行槽（冷启动单飞保障）。
 	isProbe, err := p.acquireBusinessSlot()
 	if err != nil {
 		return pluginapi.ToolResult{}, err
@@ -496,17 +748,21 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 		}
 	}()
 
-	// 6. 获取或懒启动对应代际进程。
-	inst, startErr := p.ensureReadyInstance(callCtx, isProbe)
+	// 7. 获取或懒启动对应代际进程（传入原始 caller ctx 以准确区分用户主动取消与宿主预算超时）。
+	inst, startErr := p.ensureReadyInstance(ctx, callCtx, isProbe)
 	if startErr != nil {
 		return pluginapi.ToolResult{}, startErr
 	}
 
-	// 7. 发起 tool.call（剩余预算 = 总预算减去启动握手耗时）。
+	// 8. 发起 tool.call（剩余预算 = 总预算减去启动握手耗时）。
+	if errors.Is(ctx.Err(), context.Canceled) {
+		p.finishNeutralProbe(isProbe)
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "call cancelled before dispatch")
+	}
 	remMs := effectiveBudgetMs(callCtx, toolBudgetMs)
 	if remMs <= 0 {
 		tok := fmt.Sprintf("call-dl:%s:%d", p.id, h.clock.Now().UnixNano())
-		p.recordCallOutcome(inst, isProbe, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "budget exhausted after startup"), false, tok)
+		p.recordCallOutcome(inst, isProbe, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "budget exhausted after startup"), false, true, tok)
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "call deadline exceeded after startup")
 	}
 
@@ -528,7 +784,8 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 		slotFreedByAsync bool
 	)
 
-	// 若取消/超时，异步等待 cancel ack（最多 250ms）再释放业务槽或强杀；通过互斥锁避免快回执与返回竞态。
+	// 仅在本地取消/超时且登记了 250ms cancelGrace（localAborted == true）时，才移交槽位给 ACK/强杀回调；
+	// 对端在截止前直接返回终态错误（localAborted == false）立即由 defer 恰释放一次槽位。
 	onCancelAck := func() {
 		cancelMu.Lock()
 		cancelDone = true
@@ -542,7 +799,6 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 		}
 	}
 	onCancelTimeout := func() {
-		// 250ms 无终结回执 → 在释放槽位前强杀回收本代并摘除，确保下次调用必然起新代；共享 callToken 不重复计熔断。
 		inst.crashAndCleanup(false, callToken)
 		cancelMu.Lock()
 		cancelDone = true
@@ -556,31 +812,31 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 		}
 	}
 
-	respBody, callErr := inst.transport.request(callCtx, pluginapi.OpToolCall, reqBody, remMs, false, onCancelAck, onCancelTimeout)
+	respBody, localAborted, callErr := inst.transport.request(callCtx, pluginapi.OpToolCall, reqBody, remMs, false, onCancelAck, onCancelTimeout)
 	if callErr != nil {
 		userCancelled := false
 		var perr *pluginapi.Error
 		if errors.As(callErr, &perr) {
-			userCancelled = perr.Code == pluginapi.CodeCancelled && errors.Is(ctx.Err(), context.Canceled)
-			if perr.Code == pluginapi.CodeCancelled || perr.Code == pluginapi.CodeDeadlineExceeded {
-				inst.mu.Lock()
-				stillStopping := inst.stopping
-				inst.mu.Unlock()
-				if !stillStopping {
-					cancelMu.Lock()
-					if !cancelDone {
-						deferredToCancel = true
-						slotReleased = true
-					}
-					cancelMu.Unlock()
+			userCancelled = localAborted && perr.Code == pluginapi.CodeCancelled && errors.Is(ctx.Err(), context.Canceled)
+		}
+		if localAborted {
+			inst.mu.Lock()
+			stillStopping := inst.stopping
+			inst.mu.Unlock()
+			if !stillStopping {
+				cancelMu.Lock()
+				if !cancelDone {
+					deferredToCancel = true
+					slotReleased = true
 				}
+				cancelMu.Unlock()
 			}
 		}
-		p.recordCallOutcome(inst, isProbe, callErr, userCancelled, callToken)
+		p.recordCallOutcome(inst, isProbe, callErr, userCancelled, localAborted, callToken)
 		return pluginapi.ToolResult{}, toHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
 
-	// 8. 宿主严格复验返回结果，不信任插件输出。
+	// 9. 宿主严格复验返回结果，不信任插件输出。
 	tr, err := pluginapi.DecodeToolResult(respBody)
 	if err != nil {
 		p.finishNeutralProbe(isProbe)
@@ -596,14 +852,14 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 	return tr, nil
 }
 
-// Emit 向已声明该 hook 的内置插件和当前已 Ready 的外部实例广播只读事件。
-// 绝不冷启动未运行的外部子进程，绝不阻塞调用方。
+// Emit 向已声明该 hook 的内置插件（经异步有界队列 32）和当前已 Ready 的外部实例广播只读事件。
+// 绝不冷启动未运行的外部子进程，绝不因慢内置/外部 hook 阻塞广播者。
 func (h *Host) Emit(ev pluginapi.HookEvent) {
 	if err := ev.Validate(); err != nil {
 		return
 	}
 	h.mu.RLock()
-	if h.closed {
+	if h.closed.Load() {
 		h.mu.RUnlock()
 		return
 	}
@@ -626,9 +882,9 @@ func (h *Host) Emit(ev pluginapi.HookEvent) {
 	h.mu.RUnlock()
 
 	for _, b := range builtins {
-		bctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-		_ = b.adapter.OnHook(bctx, ev)
-		cancel()
+		if !b.enqueueHook(ev) {
+			h.droppedHooks.Add(1)
+		}
 	}
 	for _, inst := range readyInsts {
 		if !inst.enqueueHook(ev) {
@@ -637,20 +893,36 @@ func (h *Host) Emit(ev pluginapi.HookEvent) {
 	}
 }
 
-// DispatchAction 将用户显式触发的 UI 动作经完整文档/revision/字段校验后路由到原插件的当前代际。
-// 未知事件、过期 revision、跨插件 documentId 或非法字段值一律拦截，绝不调用插件。
+// DispatchAction 将用户显式触发的 UI 动作经文档/revision/字段校验后路由到原插件当前实例代际。
+// 若需绑定屏幕绘制瞬间的实例代际防升级串投，请使用 DispatchActionForGeneration。
 func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.ActionEvent) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if owner == "" {
 		return pluginapi.NewError(pluginapi.CodeNotFound, "action owner is empty")
 	}
-
-	// 1. 严格比对宿主当前已验证的 UI 文档快照（防跨插件、防过期 revision、防伪造字段/类型）。
 	cur, ok := h.uiBatch.LookupCurrent(owner, event.DocumentID)
 	if !ok {
 		return pluginapi.NewError(pluginapi.CodeNotFound, "target ui document not found for owner")
+	}
+	return h.DispatchActionForGeneration(ctx, owner, cur.Generation, event)
+}
+
+// DispatchActionForGeneration 按绘制时捕获的 (owner, expectedGeneration, documentId, revision) 精确校验并派发 UI 动作。
+// 若原实例代际已退出或已被新版本替代（即使新版本发布相同 documentId/revision），一律拒绝，绝不串投至新代 handler。
+func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedGeneration string, event uischema.ActionEvent) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if owner == "" || expectedGeneration == "" {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "action owner or generation is empty")
+	}
+	if err := checkPreAbortedContext(ctx); err != nil {
+		return err
+	}
+
+	// 1. 按 (owner, expectedGeneration, docID) 精确核对当前已验证的 UI 文档快照。
+	cur, ok := h.uiBatch.Lookup(owner, expectedGeneration, event.DocumentID)
+	if !ok {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "target ui document generation is no longer active")
 	}
 	if cur.Revision != event.Revision {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "stale ui document revision")
@@ -660,7 +932,7 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 	}
 
 	h.mu.RLock()
-	if h.closed {
+	if h.closed.Load() {
 		h.mu.RUnlock()
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
@@ -669,6 +941,13 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 	h.mu.RUnlock()
 
 	if builtin != nil {
+		if builtin.instanceGen != expectedGeneration {
+			return pluginapi.NewError(pluginapi.CodeProcessExited, "builtin generation mismatch")
+		}
+		if !builtin.tryAcquireSlot() {
+			return pluginapi.NewError(pluginapi.CodeBusy, "builtin plugin is busy with an active request")
+		}
+		defer builtin.releaseSlot()
 		actCtx, cancel := context.WithTimeout(ctx, time.Duration(defaultUIActionTimeoutMs)*time.Millisecond)
 		defer cancel()
 		return builtin.adapter.OnAction(actCtx, event)
@@ -677,7 +956,7 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 		return pluginapi.NewError(pluginapi.CodeNotFound, "owner plugin not found")
 	}
 
-	// 2. 绑定原插件且要求仍在同一存活代际（不冷启动、不把旧代动作发给新代）。
+	// 2. 绑定原插件且要求仍在同一存活运行时实例代际（不冷启动、不把旧代动作发给新代）。
 	isProbe, err := ext.acquireBusinessSlot()
 	if err != nil {
 		return err
@@ -691,10 +970,10 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 
 	ext.mu.Lock()
 	inst := ext.activeInst
-	if inst == nil || inst.generation != cur.Generation || ext.state != StateReady {
+	if inst == nil || inst.instanceGen != expectedGeneration || ext.state != StateReady {
 		ext.mu.Unlock()
 		ext.finishNeutralProbe(isProbe)
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin generation is no longer active")
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
 	}
 	ext.mu.Unlock()
 
@@ -745,13 +1024,18 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 		}
 	}
 
-	respBody, callErr := inst.transport.request(actCtx, pluginapi.OpUIAction, body, budgetMs, false, onAck, onTimeout)
+	respBody, localAborted, callErr := inst.transport.request(actCtx, pluginapi.OpUIAction, body, budgetMs, false, onAck, onTimeout)
 	if callErr != nil {
 		var perr *pluginapi.Error
 		userCancelled := false
 		if errors.As(callErr, &perr) {
-			userCancelled = perr.Code == pluginapi.CodeCancelled && errors.Is(ctx.Err(), context.Canceled)
-			if perr.Code == pluginapi.CodeCancelled || perr.Code == pluginapi.CodeDeadlineExceeded {
+			userCancelled = localAborted && perr.Code == pluginapi.CodeCancelled && errors.Is(ctx.Err(), context.Canceled)
+		}
+		if localAborted {
+			inst.mu.Lock()
+			stillStopping := inst.stopping
+			inst.mu.Unlock()
+			if !stillStopping {
 				cancelMu.Lock()
 				if !cancelDone {
 					deferredToCancel = true
@@ -760,7 +1044,7 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 				cancelMu.Unlock()
 			}
 		}
-		ext.recordCallOutcome(inst, isProbe, callErr, userCancelled, callToken)
+		ext.recordCallOutcome(inst, isProbe, callErr, userCancelled, localAborted, callToken)
 		return toHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
 	if err := pluginapi.DecodeEmptyObject(respBody); err != nil {
@@ -773,7 +1057,7 @@ func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.
 	return nil
 }
 
-// Close 拒绝所有新请求，关闭 UI 合批器，有界（默认 <=2s）终止并回收全部子进程单元。
+// Close 拒绝所有新请求，取消全部在途启动，关闭 UI 合批器，有界（默认 <=2s）等待全部在途启动与已启动子进程回收完才返回成功。
 func (h *Host) Close(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -782,14 +1066,25 @@ func (h *Host) Close(ctx context.Context) error {
 	defer cancel()
 
 	h.mu.Lock()
-	if h.closed {
+	if h.closed.Swap(true) {
 		h.mu.Unlock()
 		return nil
 	}
-	h.closed = true
-	var insts []*runningInstance
+
+	var (
+		insts        []*runningInstance
+		startCancels []context.CancelFunc
+		builtins     []*builtinEntry
+	)
+	for _, ps := range h.pendingStarts {
+		startCancels = append(startCancels, ps.cancel)
+	}
 	for _, ep := range h.externals {
 		ep.mu.Lock()
+		if ep.startCancel != nil {
+			startCancels = append(startCancels, ep.startCancel)
+			ep.startCancel = nil
+		}
 		if ep.activeInst != nil {
 			insts = append(insts, ep.activeInst)
 			ep.activeInst = nil
@@ -799,10 +1094,19 @@ func (h *Host) Close(ctx context.Context) error {
 		ep.state = StateStopping
 		ep.mu.Unlock()
 	}
+	for _, b := range h.builtins {
+		builtins = append(builtins, b)
+	}
 	h.mu.Unlock()
 
+	for _, cfn := range startCancels {
+		cfn()
+	}
 	if h.uiBatch != nil {
 		h.uiBatch.Close()
+	}
+	for _, b := range builtins {
+		b.stop()
 	}
 
 	var (
@@ -832,9 +1136,14 @@ func (h *Host) Close(ctx context.Context) error {
 		}(inst)
 	}
 
+	// 必须同时等待已启动进程回收、在途启动协程彻底退出（含其启动后立即终止的进程 Wait）以及内置 hook 协程退出。
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
+		h.startWG.Wait()
+		for _, b := range builtins {
+			<-b.doneCh
+		}
 		close(done)
 	}()
 
@@ -876,6 +1185,26 @@ func (h *Host) RunningPID(pluginID string) (int, bool) {
 	return ep.activeInst.pid, true
 }
 
+// InstanceGeneration 返回指定插件当前活跃运行实例的唯一实例代际（无运行实例时返回 "", false）。
+func (h *Host) InstanceGeneration(pluginID string) (string, bool) {
+	h.mu.RLock()
+	b := h.builtins[pluginID]
+	ep := h.externals[pluginID]
+	h.mu.RUnlock()
+	if b != nil {
+		return b.instanceGen, true
+	}
+	if ep == nil {
+		return "", false
+	}
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.activeInst == nil {
+		return "", false
+	}
+	return ep.activeInst.instanceGen, true
+}
+
 // State 返回指定外部插件当前所处状态机节点。
 func (h *Host) State(pluginID string) (RuntimeState, bool) {
 	h.mu.RLock()
@@ -895,16 +1224,54 @@ func (h *Host) State(pluginID string) (RuntimeState, bool) {
 func (h *Host) countRunningProcesses() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	total := 0
-	for _, ep := range h.externals {
-		ep.mu.Lock()
-		if ep.activeInst != nil {
-			total++
-		}
-		total += len(ep.retired)
-		ep.mu.Unlock()
+	return h.reservedProcs
+}
+
+// tryBeginExternalStart 在仅持 L1 (h.mu) 下原子预留全局进程名额并登记在途启动，覆盖 Starting 直至 child.Wait() 完成。
+func (h *Host) tryBeginExternalStart(callCtx context.Context, pluginID string) (
+	startID uint64,
+	startCtx context.Context,
+	startCancel context.CancelFunc,
+	releaseGlobal func(),
+	finishStart func(),
+	err *pluginapi.Error,
+) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed.Load() {
+		return 0, nil, nil, nil, nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
-	return total
+	if h.reservedProcs >= h.cfg.MaxRunning {
+		return 0, nil, nil, nil, nil, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached")
+	}
+	h.reservedProcs++
+	h.nextStartID++
+	startID = h.nextStartID
+	startCtx, startCancel = context.WithCancel(callCtx)
+	h.pendingStarts[startID] = &pendingStart{pluginID: pluginID, cancel: startCancel}
+	h.startWG.Add(1)
+
+	var relOnce sync.Once
+	releaseGlobal = func() {
+		relOnce.Do(func() {
+			h.mu.Lock()
+			if h.reservedProcs > 0 {
+				h.reservedProcs--
+			}
+			h.mu.Unlock()
+		})
+	}
+	var finOnce sync.Once
+	finishStart = func() {
+		finOnce.Do(func() {
+			h.mu.Lock()
+			delete(h.pendingStarts, startID)
+			h.mu.Unlock()
+			startCancel()
+			h.startWG.Done()
+		})
+	}
+	return startID, startCtx, startCancel, releaseGlobal, finishStart, nil
 }
 
 func (h *Host) rebuildCatalogLocked() {
@@ -939,7 +1306,7 @@ func (h *Host) rebuildCatalogLocked() {
 			DisplayName:  b.manifest.DisplayName,
 			Builtin:      true,
 			Status:       StatusEnabled,
-			Generation:   "builtin:" + b.manifest.Version,
+			Generation:   b.instanceGen,
 			Tools:        qtools,
 			Hooks:        append([]pluginapi.Hook(nil), b.manifest.Hooks...),
 			Capabilities: append([]pluginapi.Capability(nil), b.manifest.Capabilities...),
@@ -974,7 +1341,6 @@ func (h *Host) rebuildCatalogLocked() {
 			continue
 		}
 		if !launcherOK {
-			// 无隔离后端的外部插件保留 disabled 诊断项，但不进入可供模型或 UI 执行的工具目录。
 			entries = append(entries, PluginEntry{
 				ID:             cand.id,
 				Version:        cand.manifest.Version,
@@ -1021,7 +1387,7 @@ func (h *Host) rebuildCatalogLocked() {
 	}
 }
 
-// --- externalPlugin 状态机与单并发槽操作 ---
+// --- externalPlugin 状态机与单并发槽操作（绝不持 L2 取 L1） ---
 
 func (p *externalPlugin) acquireBusinessSlot() (bool, error) {
 	p.mu.Lock()
@@ -1080,42 +1446,86 @@ func (p *externalPlugin) releaseSlot(inst *runningInstance, touchActivity bool) 
 	p.mu.Unlock()
 }
 
-func (p *externalPlugin) ensureReadyInstance(ctx context.Context, isProbe bool) (*runningInstance, *pluginapi.Error) {
+func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context, isProbe bool) (*runningInstance, *pluginapi.Error) {
+	// 1. 捕获不可变候选快照（绝不在启动途中再读可变的 p.current）。
 	p.mu.Lock()
 	if p.activeInst != nil && p.state == StateReady {
 		inst := p.activeInst
 		p.mu.Unlock()
 		return inst, nil
 	}
-	cand := p.current
-	p.mu.Unlock()
-
-	if cand == nil || cand.disabled() {
-		p.finishNeutralProbe(isProbe)
+	if p.current == nil || p.current.disabled() {
+		p.breaker.releaseProbeNeutral(isProbe)
+		p.mu.Unlock()
 		return nil, pluginapi.NewError(pluginapi.CodeUntrusted, "plugin is disabled")
 	}
+	snap := *p.current
+	var cachedImg *VerifiedImage
+	if p.stagedImage != nil && p.stagedImage.Generation == snap.generation {
+		cp := *p.stagedImage
+		cachedImg = &cp
+	}
+	p.mu.Unlock()
 
-	// 全局存活外部进程数上限（默认 4）：超限返 busy，不无界排队。
-	if p.host.countRunningProcesses() >= p.host.cfg.MaxRunning {
+	if errors.Is(callerCtx.Err(), context.Canceled) {
 		p.finishNeutralProbe(isProbe)
-		return nil, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached")
+		return nil, pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled before startup")
 	}
 
+	// 2. 在未持 p.mu 时先取 L1 原子预留全局进程名额并登记在途启动，确保并发冷启动绝不超全局上限且 Close 可接管。
+	_, startCtx, startCancel, releaseGlobal, finishStart, resErr := p.host.tryBeginExternalStart(callCtx, p.id)
+	if resErr != nil {
+		p.finishNeutralProbe(isProbe)
+		return nil, resErr
+	}
+	defer finishStart()
+
+	handedOffToInstance := false
+	defer func() {
+		if !handedOffToInstance {
+			releaseGlobal()
+		}
+	}()
+
+	// 3. 登记本次在途启动取消句柄并复核候选未过时。
 	p.mu.Lock()
+	if p.current == nil || p.current.disabled() || p.current.generation != snap.generation {
+		p.breaker.releaseProbeNeutral(isProbe)
+		p.mu.Unlock()
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded before launch")
+	}
+	p.startCancel = startCancel
 	p.state = StateStarting
 	p.mu.Unlock()
 
-	// 1. 启动前复制到宿主不可变私有 staging 并逐字节核验 SHA-256。
-	img, err := stageVerifiedBinary(p.host.cfg.StagingDir, cand)
-	if err != nil {
+	clearStartCancel := func() {
 		p.mu.Lock()
-		p.state = StateQuarantined
-		p.breaker.releaseProbeNeutral(isProbe)
+		p.startCancel = nil
 		p.mu.Unlock()
-		return nil, toHostPluginErr(err, pluginapi.CodeUntrusted)
+	}
+	defer clearStartCancel()
+
+	// 4. 启动前核验或复制到宿主不可变私有 staging（优先复用已暂存并校验完好的不可变映像）。
+	var (
+		img VerifiedImage
+		err error
+	)
+	if cachedImg != nil && verifyStagedImage(*cachedImg) {
+		img = *cachedImg
+	} else {
+		img, err = stageVerifiedBinary(p.host.cfg.StagingDir, &snap)
+		if err != nil {
+			p.mu.Lock()
+			if p.current != nil && p.current.generation == snap.generation {
+				p.state = StateQuarantined
+			}
+			p.breaker.releaseProbeNeutral(isProbe)
+			p.mu.Unlock()
+			return nil, toHostPluginErr(err, pluginapi.CodeUntrusted)
+		}
 	}
 
-	// 2. 创建仅该子进程代际使用的私有临时目录（绝不与宿主数据目录/staging/keyring 共享）。
+	// 5. 创建仅该子进程代际使用的私有临时目录。
 	tmpBase := filepath.Join(p.host.cfg.StagingDir, ".tmp")
 	_ = os.MkdirAll(tmpBase, 0o700)
 	childTmp, err := os.MkdirTemp(tmpBase, "run-*")
@@ -1124,8 +1534,24 @@ func (p *externalPlugin) ensureReadyInstance(ctx context.Context, isProbe bool) 
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to create isolated temp dir")
 	}
 
+	// 再次检查在进入 Launch 前是否已被调用方取消或宿主关闭。
+	if errors.Is(callerCtx.Err(), context.Canceled) {
+		_ = os.RemoveAll(childTmp)
+		p.finishStartNeutral(isProbe)
+		return nil, pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled before launch")
+	}
+	if p.host.closed.Load() || startCtx.Err() != nil {
+		_ = os.RemoveAll(childTmp)
+		p.finishStartNeutral(isProbe)
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			p.finishStartInfraFailure(isProbe, fmt.Sprintf("dl:%s:%d", p.id, p.host.clock.Now().UnixNano()))
+			return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "startup deadline exceeded")
+		}
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup aborted")
+	}
+
 	p.host.launchAttempts.Add(1)
-	child, err := p.host.launcher.Launch(ctx, img, LaunchPolicy{
+	child, err := p.host.launcher.Launch(startCtx, img, LaunchPolicy{
 		PluginID:       p.id,
 		Generation:     img.Generation,
 		TempDir:        childTmp,
@@ -1136,48 +1562,89 @@ func (p *externalPlugin) ensureReadyInstance(ctx context.Context, isProbe bool) 
 	})
 	if err != nil {
 		_ = os.RemoveAll(childTmp)
+		if errors.Is(callerCtx.Err(), context.Canceled) {
+			p.finishStartNeutral(isProbe)
+			return nil, pluginapi.NewError(pluginapi.CodeCancelled, "launch cancelled by caller")
+		}
+		if p.host.closed.Load() {
+			p.finishStartNeutral(isProbe)
+			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during launch")
+		}
 		perr := toHostPluginErr(err, pluginapi.CodeIsolationUnavailable)
 		if perr.Code == pluginapi.CodeIsolationUnavailable || perr.Code == pluginapi.CodeUntrusted || perr.Code == pluginapi.CodeInvalidManifest {
-			p.mu.Lock()
-			p.state = StateDiscovered
-			p.breaker.releaseProbeNeutral(isProbe)
-			p.mu.Unlock()
+			p.finishStartNeutral(isProbe)
 			return nil, perr
 		}
 		p.finishStartInfraFailure(isProbe, fmt.Sprintf("launch:%s:%d", p.id, p.host.clock.Now().UnixNano()))
 		return nil, perr
 	}
 
-	inst := newRunningInstance(p.host, p, img, childTmp, child)
+	// Child 已拉起：全局名额所有权移交给 runningInstance 的唯一 Wait 协程，确保 Wait 结束前不释放名额。
+	instanceGen := fmt.Sprintf("inst:%s:%d", p.id, p.host.nextInstanceGen.Add(1))
+	inst := newRunningInstance(p.host, p, snap.manifest, img, instanceGen, childTmp, child, releaseGlobal)
+	handedOffToInstance = true
 	inst.mu.Lock()
 	inst.activeBusiness = true
 	inst.inflightBusiness = 1
 	inst.mu.Unlock()
 
-	// 3. 首请求 hello 握手（计入调用者总预算，最多 3s）。
-	if _, err := inst.transport.handshake(ctx, cand.manifest, cand.manifestSHA256, p.host.cfg.HostAPI); err != nil {
+	// 6. 首请求 hello 握手（计入调用者总预算，最多 3s；使用不可变 snap.manifest）。
+	if _, err := inst.transport.handshake(startCtx, snap.manifest, snap.manifestSHA256, p.host.cfg.HostAPI); err != nil {
 		_ = inst.terminate(false, 0)
 		inst.failRecorded.Store(true)
+		if errors.Is(callerCtx.Err(), context.Canceled) {
+			p.finishStartNeutral(isProbe)
+			return nil, pluginapi.NewError(pluginapi.CodeCancelled, "handshake cancelled by caller")
+		}
+		if p.host.closed.Load() {
+			p.finishStartNeutral(isProbe)
+			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during handshake")
+		}
 		p.finishStartInfraFailure(isProbe, inst.instanceFailToken)
 		return nil, toHostPluginErr(err, pluginapi.CodeProtocolError)
 	}
 
+	// 7. 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关且候选代际未过时，防止过时代际或 Close 后进程进入 Ready。
+	h := p.host
+	h.mu.Lock()
 	p.mu.Lock()
-	if p.host.isClosed() {
-		p.mu.Unlock()
-		_ = inst.terminate(false, 0)
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during startup")
+	validToPublish := !h.closed.Load() &&
+		h.externals[p.id] == p &&
+		p.current != nil &&
+		!p.current.disabled() &&
+		p.current.generation == snap.generation
+	if validToPublish {
+		if p.restarts > 0 {
+			h.totalRestarts.Add(1)
+		}
+		p.restarts++
+		imgCopy := img
+		p.stagedImage = &imgCopy
+		p.activeInst = inst
+		p.state = StateReady
+		p.startCancel = nil
 	}
-	if p.restarts > 0 {
-		p.host.totalRestarts.Add(1)
-	}
-	p.restarts++
-	p.activeInst = inst
-	p.state = StateReady
 	p.mu.Unlock()
+	h.mu.Unlock()
+
+	if !validToPublish {
+		_ = inst.terminate(false, 0)
+		inst.failRecorded.Store(true)
+		p.finishStartNeutral(isProbe)
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup superseded or host closed")
+	}
 
 	inst.startBackgroundLoops()
 	return inst, nil
+}
+
+func (p *externalPlugin) finishStartNeutral(isProbe bool) {
+	p.mu.Lock()
+	p.breaker.releaseProbeNeutral(isProbe)
+	if p.state == StateStarting {
+		p.state = StateDiscovered
+	}
+	p.mu.Unlock()
 }
 
 func (p *externalPlugin) finishStartInfraFailure(isProbe bool, token string) {
@@ -1207,17 +1674,21 @@ func (p *externalPlugin) recordCallSuccess(isProbe bool) {
 	p.mu.Unlock()
 }
 
-func (p *externalPlugin) recordCallOutcome(inst *runningInstance, isProbe bool, callErr error, userCancelled bool, token string) {
+func (p *externalPlugin) recordCallOutcome(inst *runningInstance, isProbe bool, callErr error, userCancelled, localAborted bool, token string) {
 	perr := toHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	if userCancelled {
 		p.finishNeutralProbe(isProbe)
 		return
 	}
-	// 仅基础设施失败计入熔断；普通业务错误/参数错/无权限/用户取消不计。
+	// 仅基础设施失败计入熔断：
+	// - 对端正常返回的业务/终态 deadline_exceeded/cancelled（localAborted == false）不作为宿主强杀超时；
+	// - 宿主实际调用超时（localAborted == true 且 CodeDeadlineExceeded）、意外退出（CodeProcessExited）、协议故障（CodeProtocolError）计入熔断。
 	isInfra := false
 	switch perr.Code {
-	case pluginapi.CodeDeadlineExceeded, pluginapi.CodeProcessExited, pluginapi.CodeProtocolError:
+	case pluginapi.CodeProcessExited, pluginapi.CodeProtocolError:
 		isInfra = true
+	case pluginapi.CodeDeadlineExceeded:
+		isInfra = localAborted
 	}
 	if !isInfra {
 		p.finishNeutralProbe(isProbe)
@@ -1225,7 +1696,6 @@ func (p *externalPlugin) recordCallOutcome(inst *runningInstance, isProbe bool, 
 	}
 
 	if perr.Code == pluginapi.CodeProcessExited && inst != nil {
-		// 使用实例级 token 与 handleChildExited/handleTransportFatal 去重，同一次崩溃仅计 1 次。
 		token = inst.instanceFailToken
 		inst.failRecorded.Store(true)
 		go inst.terminate(false, 0)
@@ -1280,11 +1750,14 @@ func (p *externalPlugin) removeRetiredLocked(inst *runningInstance) {
 	}
 }
 
-func (h *Host) isClosed() bool {
-	h.mu.RLock()
-	c := h.closed
-	h.mu.RUnlock()
-	return c
+func checkPreAbortedContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "request deadline already exceeded")
+		}
+		return pluginapi.NewError(pluginapi.CodeCancelled, "request context already cancelled")
+	}
+	return nil
 }
 
 func splitQualifiedTool(qualified string) (pluginID, localName string, ok bool) {

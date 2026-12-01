@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,6 +176,7 @@ type testControlledLauncher struct {
 	allowedHashes      map[string]bool
 	extraEnvByPlugin   map[string][]string
 	launchedPIDs       []int
+	launchedChildren   []*osProcessChild
 }
 
 func newTestControlledLauncher(stagingRoot string, allowedHashes ...string) *testControlledLauncher {
@@ -229,7 +230,7 @@ func (l *testControlledLauncher) Launch(_ context.Context, img VerifiedImage, po
 	}
 	env = append(env, extraEnv...)
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureTestChildCmd(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -253,33 +254,34 @@ func (l *testControlledLauncher) Launch(_ context.Context, img VerifiedImage, po
 		return nil, err
 	}
 	pid := cmd.Process.Pid
-	l.mu.Lock()
-	l.launchedPIDs = append(l.launchedPIDs, pid)
-	l.mu.Unlock()
-
-	return &osProcessChild{
+	child := &osProcessChild{
 		cmd:    cmd,
 		pid:    pid,
 		stdin:  stdin,
 		stdout: stdout,
 		stderr: stderr,
-	}, nil
+	}
+	l.mu.Lock()
+	l.launchedPIDs = append(l.launchedPIDs, pid)
+	l.launchedChildren = append(l.launchedChildren, child)
+	l.mu.Unlock()
+
+	return child, nil
 }
 
 func (l *testControlledLauncher) assertZeroResidualProcesses(t *testing.T) {
 	t.Helper()
 	l.mu.Lock()
-	pids := append([]int(nil), l.launchedPIDs...)
+	children := append([]*osProcessChild(nil), l.launchedChildren...)
 	l.mu.Unlock()
-	for _, pid := range pids {
+	for _, ch := range children {
 		deadline := time.Now().Add(2 * time.Second)
 		for {
-			err := syscall.Kill(pid, 0)
-			if err != nil {
+			if ch.exited.Load() && !isTestPIDAlive(ch.pid) {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Errorf("residual child process still alive: pid=%d", pid)
+				t.Errorf("residual child process still alive: pid=%d waited=%v", ch.pid, ch.exited.Load())
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -293,19 +295,20 @@ type osProcessChild struct {
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
 	stderr io.ReadCloser
+	exited atomic.Bool
 }
 
 func (c *osProcessChild) PID() int              { return c.pid }
 func (c *osProcessChild) Stdin() io.WriteCloser { return c.stdin }
 func (c *osProcessChild) Stdout() io.ReadCloser { return c.stdout }
 func (c *osProcessChild) Stderr() io.ReadCloser { return c.stderr }
-func (c *osProcessChild) Wait() error           { return c.cmd.Wait() }
+func (c *osProcessChild) Wait() error {
+	err := c.cmd.Wait()
+	c.exited.Store(true)
+	return err
+}
 func (c *osProcessChild) Kill() error {
-	// 终止整个独立进程组，避免遗留孤儿子进程。
-	if err := syscall.Kill(-c.pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
-		return c.cmd.Process.Kill()
-	}
-	return nil
+	return killTestChildProcess(c.cmd, c.pid)
 }
 
 type fixtureInstallOpts struct {

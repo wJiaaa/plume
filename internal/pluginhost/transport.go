@@ -57,16 +57,19 @@ func (r *hostTombstones) has(id string) bool {
 }
 
 type hostQueuedFrame struct {
-	data []byte
+	data    []byte
+	control bool
 }
 
+// hostBoundedWriter 维护唯一严格 FIFO 写队列（<=64 帧且 <=1 MiB）。
+// 控制帧独享 16 帧 / 256 KiB 预留准入容量，但绝不重排已入队帧的落线发送顺序。
 type hostBoundedWriter struct {
 	out          io.WriteCloser
 	mu           sync.Mutex
 	cond         *sync.Cond
-	controlQueue []hostQueuedFrame
-	normalQueue  []hostQueuedFrame
-	controlBytes int
+	queue        []hostQueuedFrame
+	totalBytes   int
+	normalFrames int
 	normalBytes  int
 	closed       bool
 	writeErr     error
@@ -102,21 +105,18 @@ func (w *hostBoundedWriter) enqueue(env pluginapi.Envelope, control bool) error 
 		}
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin stdin closed")
 	}
-	totalFrames := len(w.controlQueue) + len(w.normalQueue)
-	totalBytes := w.controlBytes + w.normalBytes
-	if totalFrames+1 > hostWriterMaxFrames || totalBytes+len(frame) > hostWriterMaxBytes {
+	if len(w.queue)+1 > hostWriterMaxFrames || w.totalBytes+len(frame) > hostWriterMaxBytes {
 		return pluginapi.NewError(pluginapi.CodeBusy, "host outbound queue full")
 	}
 	if !control {
-		if len(w.normalQueue)+1 > hostWriterNormalMaxFrames || w.normalBytes+len(frame) > hostWriterNormalMaxBytes {
+		if w.normalFrames+1 > hostWriterNormalMaxFrames || w.normalBytes+len(frame) > hostWriterNormalMaxBytes {
 			return pluginapi.NewError(pluginapi.CodeBusy, "host outbound business queue full")
 		}
-		w.normalQueue = append(w.normalQueue, hostQueuedFrame{data: frame})
+		w.normalFrames++
 		w.normalBytes += len(frame)
-	} else {
-		w.controlQueue = append(w.controlQueue, hostQueuedFrame{data: frame})
-		w.controlBytes += len(frame)
 	}
+	w.queue = append(w.queue, hostQueuedFrame{data: frame, control: control})
+	w.totalBytes += len(frame)
 	w.cond.Signal()
 	return nil
 }
@@ -125,9 +125,9 @@ func (w *hostBoundedWriter) close() {
 	w.mu.Lock()
 	if !w.closed {
 		w.closed = true
-		w.controlQueue = nil
-		w.normalQueue = nil
-		w.controlBytes = 0
+		w.queue = nil
+		w.totalBytes = 0
+		w.normalFrames = 0
 		w.normalBytes = 0
 		w.cond.Broadcast()
 	}
@@ -141,23 +141,19 @@ func (w *hostBoundedWriter) loop() {
 	defer close(w.done)
 	for {
 		w.mu.Lock()
-		for len(w.controlQueue) == 0 && len(w.normalQueue) == 0 && !w.closed {
+		for len(w.queue) == 0 && !w.closed {
 			w.cond.Wait()
 		}
 		if w.closed {
 			w.mu.Unlock()
 			return
 		}
-		var item hostQueuedFrame
-		if len(w.controlQueue) > 0 {
-			item = w.controlQueue[0]
-			w.controlQueue[0] = hostQueuedFrame{}
-			w.controlQueue = w.controlQueue[1:]
-			w.controlBytes -= len(item.data)
-		} else if len(w.normalQueue) > 0 {
-			item = w.normalQueue[0]
-			w.normalQueue[0] = hostQueuedFrame{}
-			w.normalQueue = w.normalQueue[1:]
+		item := w.queue[0]
+		w.queue[0] = hostQueuedFrame{}
+		w.queue = w.queue[1:]
+		w.totalBytes -= len(item.data)
+		if !item.control {
+			w.normalFrames--
 			w.normalBytes -= len(item.data)
 		}
 		w.mu.Unlock()
@@ -170,9 +166,9 @@ func (w *hostBoundedWriter) loop() {
 			w.mu.Lock()
 			w.writeErr = err
 			w.closed = true
-			w.controlQueue = nil
-			w.normalQueue = nil
-			w.controlBytes = 0
+			w.queue = nil
+			w.totalBytes = 0
+			w.normalFrames = 0
 			w.normalBytes = 0
 			w.cond.Broadcast()
 			w.mu.Unlock()
@@ -214,6 +210,9 @@ type hostTransport struct {
 	writer *hostBoundedWriter
 	stdout io.ReadCloser
 	stderr io.ReadCloser
+
+	// sendReqMu 串行化请求 ID 分配、pending 登记与单 FIFO 入队，确保线上 h:<seq> 严格单调递增。
+	sendReqMu sync.Mutex
 
 	mu               sync.Mutex
 	closed           bool
@@ -586,7 +585,7 @@ func (t *hostTransport) handshake(ctx context.Context, manifest pluginapi.Manife
 	if budget <= 0 {
 		return pluginapi.Version{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "handshake budget exceeded")
 	}
-	respBody, err := t.request(ctx, pluginapi.OpHello, body, budget, true, nil, nil)
+	respBody, _, err := t.request(ctx, pluginapi.OpHello, body, budget, true, nil, nil)
 	if err != nil {
 		return pluginapi.Version{}, err
 	}
@@ -605,7 +604,8 @@ func (t *hostTransport) handshake(ctx context.Context, manifest pluginapi.Manife
 }
 
 // request 发起宿主到插件的单次请求；当 ctx 取消或超时时立即完成本地返回、非阻塞发 cancel，并设置 250ms 回执宽限。
-// 返回值 (respBody, err) 中若因取消/超时而仍需等 cancel 宽限结束再释放业务槽，onCancelAck/onCancelTimeout 将被异步回调。
+// 返回值 localAborted 为 true 仅当本次调用确由宿主本地取消/超时且已登记 cancel 宽限；
+// 若对端在截止前直接返回了终态响应（包括对端返回的 deadline_exceeded/cancelled 错误），localAborted 恒为 false。
 func (t *hostTransport) request(
 	ctx context.Context,
 	op pluginapi.Op,
@@ -614,7 +614,7 @@ func (t *hostTransport) request(
 	control bool,
 	onCancelAck func(),
 	onCancelTimeout func(),
-) (json.RawMessage, error) {
+) (json.RawMessage, bool, error) {
 	if timeoutMs < pluginapi.MinTimeoutMs {
 		timeoutMs = pluginapi.MinTimeoutMs
 	}
@@ -622,17 +622,19 @@ func (t *hostTransport) request(
 		timeoutMs = pluginapi.MaxTimeoutMs
 	}
 
+	// 原子串行化：分配 h:<seq>、登记 pending 与写入单 FIFO 队列，保证同连接落线请求序号严格递增。
+	t.sendReqMu.Lock()
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin process is not running")
+		t.sendReqMu.Unlock()
+		return nil, false, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin process is not running")
 	}
 	t.nextHostSeq++
 	reqID := pluginapi.FormatRequestID('h', t.nextHostSeq)
 	respCh := make(chan hostCallResult, 1)
 	t.pending[reqID] = respCh
 
-	// 若是 tool.call，注入与信封 id 一致的 callId。
 	if op == pluginapi.OpToolCall {
 		t.activeToolCallID = reqID
 	} else if op == pluginapi.OpUIAction {
@@ -658,7 +660,8 @@ func (t *hostTransport) request(
 		TimeoutMs: timeoutMs,
 		Body:      body,
 	}
-	if err := t.writer.enqueue(env, control); err != nil {
+	enqErr := t.writer.enqueue(env, control)
+	if enqErr != nil {
 		t.mu.Lock()
 		delete(t.pending, reqID)
 		t.tombstones.add(reqID)
@@ -669,8 +672,10 @@ func (t *hostTransport) request(
 			t.activeUIActionID = ""
 		}
 		t.mu.Unlock()
-		return nil, toHostPluginErr(err, pluginapi.CodeBusy)
+		t.sendReqMu.Unlock()
+		return nil, false, toHostPluginErr(enqErr, pluginapi.CodeBusy)
 	}
+	t.sendReqMu.Unlock()
 
 	timer := time.NewTimer(time.Duration(timeoutMs) * time.Millisecond)
 	defer timer.Stop()
@@ -678,32 +683,35 @@ func (t *hostTransport) request(
 	select {
 	case resp := <-respCh:
 		if resp.err != nil {
-			return nil, resp.err
+			return nil, false, resp.err
 		}
-		return resp.body, nil
+		return resp.body, false, nil
 	case <-t.closedCh:
 		select {
 		case resp := <-respCh:
 			if resp.err != nil {
-				return nil, resp.err
+				return nil, false, resp.err
 			}
-			return resp.body, nil
+			return resp.body, false, nil
 		default:
-			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin process exited")
+			return nil, false, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin process exited")
 		}
 	case <-ctx.Done():
-		t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
+		registered := t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request deadline exceeded")
+			return nil, registered, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request deadline exceeded")
 		}
-		return nil, pluginapi.NewError(pluginapi.CodeCancelled, "plugin request cancelled")
+		return nil, registered, pluginapi.NewError(pluginapi.CodeCancelled, "plugin request cancelled")
 	case <-timer.C:
-		t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
-		return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request timed out")
+		registered := t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
+		return nil, registered, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request timed out")
 	}
 }
 
-func (t *hostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCancelTimeout func()) {
+// handleLocalAbort 将尚未终结的请求移入 tombstone 并登记 250ms 取消宽限。
+// 仅当确实登记了 cancelGrace 回调时返回 true。
+func (t *hostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCancelTimeout func()) bool {
+	registeredGrace := false
 	t.mu.Lock()
 	_, stillPending := t.pending[reqID]
 	if stillPending {
@@ -734,17 +742,13 @@ func (t *hostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCan
 				}
 			})
 			t.cancelGraces[reqID] = entry
-		} else if onCancelAck != nil {
-			defer onCancelAck()
+			registeredGrace = true
 		}
 	}
 	t.mu.Unlock()
 
 	if !stillPending {
-		if onCancelAck != nil {
-			onCancelAck()
-		}
-		return
+		return false
 	}
 	// 非阻塞发送 cancel 通知，不因对端未读 stdin 卡住调用方。
 	cancelBody, err := json.Marshal(pluginapi.CancelBody{RequestID: reqID})
@@ -756,6 +760,7 @@ func (t *hostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCan
 			Body: cancelBody,
 		}, true)
 	}
+	return registeredGrace
 }
 
 func toHostPluginErr(err error, fallback pluginapi.Code) *pluginapi.Error {

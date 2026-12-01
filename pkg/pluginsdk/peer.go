@@ -76,18 +76,20 @@ func (r *tombstoneRing) has(id string) bool {
 
 type queuedFrame struct {
 	data    []byte // 已编码的完整单行 JSON + LF
+	control bool
 	flushed chan struct{}
 }
 
-// boundedWriter 是唯一串行写协程，维护有界 FIFO（<=64 帧且 <=1 MiB），并为控制帧预留容量。
+// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=64 帧且 <=1 MiB）。
+// 控制帧享有独立的预留容量预算（16 帧 / 256 KiB），但绝不重排已入队帧的落线顺序。
 type boundedWriter struct {
 	out io.Writer
 
 	mu           sync.Mutex
 	cond         *sync.Cond
-	controlQueue []queuedFrame
-	normalQueue  []queuedFrame
-	controlBytes int
+	queue        []queuedFrame
+	totalBytes   int
+	normalFrames int
 	normalBytes  int
 	closed       bool
 	writeErr     error
@@ -124,21 +126,18 @@ func (w *boundedWriter) enqueue(env pluginapi.Envelope, control bool, flushCh ch
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "transport closed")
 	}
 
-	totalFrames := len(w.controlQueue) + len(w.normalQueue)
-	totalBytes := w.controlBytes + w.normalBytes
-	if totalFrames+1 > maxWriterFrames || totalBytes+len(frame) > maxWriterBytes {
+	if len(w.queue)+1 > maxWriterFrames || w.totalBytes+len(frame) > maxWriterBytes {
 		return pluginapi.NewError(pluginapi.CodeBusy, "outbound frame queue is full")
 	}
 	if !control {
-		if len(w.normalQueue)+1 > maxNormalWriterFrames || w.normalBytes+len(frame) > maxNormalWriterBytes {
+		if w.normalFrames+1 > maxNormalWriterFrames || w.normalBytes+len(frame) > maxNormalWriterBytes {
 			return pluginapi.NewError(pluginapi.CodeBusy, "outbound business frame queue is full")
 		}
-		w.normalQueue = append(w.normalQueue, queuedFrame{data: frame, flushed: flushCh})
+		w.normalFrames++
 		w.normalBytes += len(frame)
-	} else {
-		w.controlQueue = append(w.controlQueue, queuedFrame{data: frame, flushed: flushCh})
-		w.controlBytes += len(frame)
 	}
+	w.queue = append(w.queue, queuedFrame{data: frame, control: control, flushed: flushCh})
+	w.totalBytes += len(frame)
 	w.cond.Signal()
 	return nil
 }
@@ -156,32 +155,23 @@ func (w *boundedWriter) loop() {
 	defer close(w.done)
 	for {
 		w.mu.Lock()
-		for len(w.controlQueue) == 0 && len(w.normalQueue) == 0 && !w.closed {
+		for len(w.queue) == 0 && !w.closed {
 			w.cond.Wait()
 		}
-		var item queuedFrame
-		var hasItem bool
-		if len(w.controlQueue) > 0 {
-			item = w.controlQueue[0]
-			w.controlQueue[0] = queuedFrame{}
-			w.controlQueue = w.controlQueue[1:]
-			w.controlBytes -= len(item.data)
-			hasItem = true
-		} else if len(w.normalQueue) > 0 {
-			item = w.normalQueue[0]
-			w.normalQueue[0] = queuedFrame{}
-			w.normalQueue = w.normalQueue[1:]
-			w.normalBytes -= len(item.data)
-			hasItem = true
-		} else if w.closed {
+		if len(w.queue) == 0 && w.closed {
 			w.mu.Unlock()
 			return
 		}
+		item := w.queue[0]
+		w.queue[0] = queuedFrame{}
+		w.queue = w.queue[1:]
+		w.totalBytes -= len(item.data)
+		if !item.control {
+			w.normalFrames--
+			w.normalBytes -= len(item.data)
+		}
 		w.mu.Unlock()
 
-		if !hasItem {
-			continue
-		}
 		n, err := w.out.Write(item.data)
 		if err == nil && n != len(item.data) {
 			err = io.ErrShortWrite
@@ -194,19 +184,14 @@ func (w *boundedWriter) loop() {
 			w.writeErr = err
 			w.closed = true
 			// 唤醒可能在等 flush 的调用方。
-			for _, q := range w.controlQueue {
+			for _, q := range w.queue {
 				if q.flushed != nil {
 					close(q.flushed)
 				}
 			}
-			for _, q := range w.normalQueue {
-				if q.flushed != nil {
-					close(q.flushed)
-				}
-			}
-			w.controlQueue = nil
-			w.normalQueue = nil
-			w.controlBytes = 0
+			w.queue = nil
+			w.totalBytes = 0
+			w.normalFrames = 0
 			w.normalBytes = 0
 			w.cond.Broadcast()
 			w.mu.Unlock()
@@ -230,6 +215,9 @@ type peer struct {
 
 	sessionCtx    context.Context
 	cancelSession context.CancelFunc
+
+	// sendReqMu 串行化插件侧出站请求 ID 分配与单 FIFO 入队，确保线上 p:<seq> 严格递增不逆序。
+	sendReqMu sync.Mutex
 
 	mu              sync.Mutex
 	handshaked      bool
@@ -498,6 +486,12 @@ func (p *peer) dispatchBusiness(env pluginapi.Envelope, reqCtx context.Context, 
 				callErr = pluginapi.NewError(pluginapi.CodeNotFound, "tool not registered")
 				return
 			}
+			if spec, hasSpec := p.server.getToolSpec(call.Tool); hasSpec {
+				if err := spec.ValidateValue(call.Input); err != nil {
+					callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool input failed schema validation")
+					return
+				}
+			}
 			scope := &callScope{parentID: env.ID, allowCapability: true, allowPublish: true}
 			scope.active.Store(true)
 			defer scope.active.Store(false)
@@ -542,7 +536,7 @@ func (p *peer) dispatchBusiness(env pluginapi.Envelope, reqCtx context.Context, 
 		case pluginapi.OpUIAction:
 			ev, err := uischema.DecodeActionEvent(env.Body)
 			if err != nil {
-				callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
+				callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid ui action event")
 				return
 			}
 			fn := p.server.getAction()
@@ -661,13 +655,17 @@ func (p *peer) Request(ctx context.Context, capability pluginapi.Capability, arg
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid capability arguments")
 	}
 
+	// 串行化分配 p:<seq>、登记 pendingOutbound 与入单 FIFO 写队列，确保并发反向请求线上序号严格递增。
+	p.sendReqMu.Lock()
 	p.mu.Lock()
 	if !p.handshaked || p.draining {
 		p.mu.Unlock()
+		p.sendReqMu.Unlock()
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
 	}
 	if len(p.pendingOutbound) >= maxOutboundInflight {
 		p.mu.Unlock()
+		p.sendReqMu.Unlock()
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeBusy, "too many in-flight capability requests")
 	}
 	p.nextPluginSeq++
@@ -684,13 +682,16 @@ func (p *peer) Request(ctx context.Context, capability pluginapi.Capability, arg
 		TimeoutMs: timeoutMs,
 		Body:      reqBody,
 	}
-	if err := p.writer.enqueue(env, false, nil); err != nil {
+	enqErr := p.writer.enqueue(env, false, nil)
+	if enqErr != nil {
 		p.mu.Lock()
 		delete(p.pendingOutbound, reqID)
 		p.tombstones.add(reqID)
 		p.mu.Unlock()
-		return pluginapi.CapabilityResult{}, toPluginError(err, pluginapi.CodeBusy)
+		p.sendReqMu.Unlock()
+		return pluginapi.CapabilityResult{}, toPluginError(enqErr, pluginapi.CodeBusy)
 	}
+	p.sendReqMu.Unlock()
 
 	timer := time.NewTimer(time.Duration(timeoutMs) * time.Millisecond)
 	defer timer.Stop()
@@ -835,7 +836,7 @@ func toPluginError(err error, fallback pluginapi.Code) *pluginapi.Error {
 	if errors.As(err, &perr) {
 		return normalizeError(perr)
 	}
-	return pluginapi.NewError(fallback, err.Error())
+	return pluginapi.NewError(fallback, "protocol operation failed")
 }
 
 func mapHandlerError(ctx context.Context, err error) *pluginapi.Error {
@@ -849,7 +850,8 @@ func mapHandlerError(ctx context.Context, err error) *pluginapi.Error {
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled")
 	}
-	return pluginapi.NewError(pluginapi.CodeHandlerError, err.Error())
+	// 严禁将未分类普通 Go error 的 .Error() 原文发上 wire，防止泄漏用户输入、路径或内部细节。
+	return pluginapi.NewError(pluginapi.CodeHandlerError, "plugin handler failed")
 }
 
 func remainingBudgetMs(ctx context.Context, defaultMs int) int {

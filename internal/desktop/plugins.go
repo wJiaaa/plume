@@ -78,15 +78,15 @@ func (rt *pluginRuntime) deliverSnapshot(docs []pluginhost.PublishedDocument) {
 }
 
 // onAction 返回注入给 shell.Options.OnPluginAction 的纯值回调：
-// 异步在后台派发至宿主，绝不在主 UI 线程阻塞等待 IPC。
-func (rt *pluginRuntime) onAction(owner string, event uischema.ActionEvent) error {
+// 携带点击发生时屏幕快照的实例代际，异步在后台经 DispatchActionForGeneration 核对后派发至宿主，绝不在主 UI 线程阻塞等待 IPC。
+func (rt *pluginRuntime) onAction(owner, generation string, event uischema.ActionEvent) error {
 	if rt == nil || rt.host == nil {
 		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = rt.host.DispatchAction(ctx, owner, event)
+		_ = rt.host.DispatchActionForGeneration(ctx, owner, generation, event)
 	}()
 	return nil
 }
