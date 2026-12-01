@@ -150,8 +150,14 @@ func (h *harness) sendByEnter(text string) {
 
 func TestWithoutMagpie(t *testing.T) {
 	h := newHarness(t)
-	if !h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") {
-		t.Errorf("没接 Magpie 时欢迎页应说明，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText(chat.Greeting(h.tester.Now())) {
+		t.Errorf("没接 Magpie 时欢迎页应显示问候语，画面上是 %q", h.tester.Texts())
+	}
+	if _, ok := h.tester.Find(design.AppName); ok {
+		t.Errorf("欢迎页不应显示多余品牌文字 %q，画面上是 %q", design.AppName, h.tester.Texts())
+	}
+	if h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") || h.tester.HasText("今天想做点什么？") {
+		t.Errorf("欢迎页不应显示多余副标题文案，画面上是 %q", h.tester.Texts())
 	}
 	h.tester.Type("你好")
 	h.tester.Key(0, ui.KeyEnter)
@@ -794,13 +800,27 @@ func TestWelcomeAndAboutBrandLogo(t *testing.T) {
 		h.app.SetGateway(testGateway)
 		h.settle()
 
-		// 1. 欢迎页：Plume 品牌名、问候语、56×56 透明羽灵标志水平居中。
-		if !h.tester.HasText("Plume") || !h.tester.HasText(chat.Greeting(h.tester.Now())) {
-			t.Fatalf("欢迎页（dark=%v）应显示 Plume 与问候语，画面上是 %q", dark, h.tester.Texts())
+		// 1. 欢迎页：问候语与 56×56 透明羽灵标志水平居中，不显示多余品牌文字与副标题。
+		greeting := chat.Greeting(h.tester.Now())
+		if !h.tester.HasText(greeting) {
+			t.Fatalf("欢迎页（dark=%v）应显示问候语，画面上是 %q", dark, h.tester.Texts())
+		}
+		if _, ok := h.tester.Find(design.AppName); ok {
+			t.Fatalf("欢迎页（dark=%v）不应显示多余品牌文字 %q，画面上是 %q", dark, design.AppName, h.tester.Texts())
+		}
+		if h.tester.HasText("今天想做点什么？") || h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") {
+			t.Fatalf("欢迎页（dark=%v）不应显示多余副标题文案，画面上是 %q", dark, h.tester.Texts())
 		}
 		welcomeLogo, ok := h.tester.Find("Plume 标志")
 		if !ok {
 			t.Fatalf("欢迎页（dark=%v）找不到 Plume 标志", dark)
+		}
+		greetingRect, ok := h.tester.Find(greeting)
+		if !ok {
+			t.Fatalf("欢迎页（dark=%v）找不到问候语 %q", dark, greeting)
+		}
+		if gap := greetingRect.Y - (welcomeLogo.Y + welcomeLogo.H); gap < 15 || gap > 17 {
+			t.Fatalf("欢迎页（dark=%v）标志与问候语垂直间距应为 16px，实际 %.1f（logo=%v greeting=%v）", dark, gap, welcomeLogo, greetingRect)
 		}
 		paneCenterX := (design.SidebarDefaultWidth + (1240 - design.CardInset)) / 2
 		logoCenterX := welcomeLogo.X + welcomeLogo.W/2

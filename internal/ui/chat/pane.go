@@ -46,32 +46,20 @@ func (s *State) BuildPane(c *ui.Context, p design.Palette, props PaneProps) {
 	})
 }
 
-// buildWelcome 画新对话的欢迎页：问候、副标题和居中的输入框，每次回到新对话按 satin 的错峰节奏依次浮入。
+// buildWelcome 画新对话的欢迎页：居中标志、问候语和输入框，每次回到新对话按 satin 的错峰节奏依次浮入。
 func (s *State) buildWelcome(c *ui.Context, p design.Palette, props PaneProps) {
-	subtitle := "今天想做点什么？"
-	if !props.HasModel {
-		subtitle = "先在设置 › 模型里把 Plume 接到 Magpie"
-	}
 	enterFrom := ui.Pose{Y: 8, Fade: 1}
 
 	screenKey := fmt.Sprintf("welcome-screen-%d", s.WelcomeShown)
-	ui.Column(c.Key(screenKey)).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 28, 48, 28).Gap(24).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(12).Children(func() {
-			brand := ui.Column(c.Key("welcome-brand")).AlignItems(ui.Center).Gap(8)
-			design.AnimateFrom(c, brand, enterFrom, ui.Pose{}, design.StaggerAnimation(0))
-			brand.Children(func() {
-				design.BrandLogo(c, "welcome-logo", props.BrandLogo, 56)
-				ui.Text(c, design.AppName).FontSize(13).FontWeight(500).TextColor(p.InkMuted).SingleLine()
-			})
-			ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				title := ui.Text(c, Greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.Ink)
-				design.AnimateFrom(c, title, enterFrom, ui.Pose{}, design.StaggerAnimation(1))
-				line := ui.Text(c, subtitle).FontSize(13.5).TextColor(p.InkFaint)
-				design.AnimateFrom(c, line, enterFrom, ui.Pose{}, design.StaggerAnimation(2))
-			})
+	ui.Column(c.Key(screenKey)).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 28, 48, 28).Gap(32).Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(16).Children(func() {
+			logo := design.BrandLogo(c, "welcome-logo", props.BrandLogo, 56)
+			design.AnimateFrom(c, logo, enterFrom, ui.Pose{}, design.StaggerAnimation(0))
+			title := ui.Text(c, Greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.Ink)
+			design.AnimateFrom(c, title, enterFrom, ui.Pose{}, design.StaggerAnimation(1))
 		})
 		composer := ui.Box(c).FillWidth().MaxWidth(720)
-		design.AnimateFrom(c, composer, enterFrom, ui.Pose{}, design.StaggerAnimation(3))
+		design.AnimateFrom(c, composer, enterFrom, ui.Pose{}, design.StaggerAnimation(2))
 		composer.Children(func() {
 			s.buildComposer(c, p, props, true)
 		})
