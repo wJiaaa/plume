@@ -584,7 +584,7 @@ func computeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix st
 // 外层行承载悬停与底色（含按下 p.elevated）；标题 14px 常规字重满色（选中不加粗），悬停时右侧浮出置顶、归档、更多三颗图标按钮，
 // 行尾时间淡出、标题右缘自动清空让位并在读不全时延迟 300ms 滚两遍；支持右键打开会话菜单与项目内拖拽排序。
 func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summary, now time.Time, p palette, opts sessionRowOpts) {
-	selected := a.currentID == summary.ID
+	selected := a.isSessionHighlightedInSidebar(summary.ID)
 	title := summary.Title
 	if title == "" {
 		title = "新会话"

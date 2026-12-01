@@ -204,11 +204,14 @@ type app struct {
 	setVibrancy        func(bool)
 	notifyDesktop      func(sessionID, title, body string)
 	setKeepAwake       func(active bool)
+	mainWindowBounds   func() mygo.Rectangle
+	focusMainWindow    func()
 	refreshTray        func()
 	openAtLogin        func() bool
 	setOpenAtLogin     func(bool) error
 	updater            appUpdater
 	upd                updateState
+	newPopoutWindow    popoutWindowFactory
 	openFileDialog     func(opts mygo.OpenDialogOptions) ([]string, error)
 	openDirDialog      func(opts mygo.OpenDialogOptions) ([]string, error)
 	saveFileDialog     func(opts mygo.SaveDialogOptions) (string, error)
@@ -293,6 +296,12 @@ type app struct {
 	panelAddMenuIdx    int
 	panelAddBtnHandle  ui.Handle
 	panelAddMenuHandle ui.Handle
+	sessionPanels      map[string]*sessionPanelState
+
+	// 多窗口（会话独立窗口、面板独立窗口）
+	sessionWindows map[string]*sessionPopoutWindow
+	panelWindows   []*panelPopoutWindow
+	nextPanelWinID int
 
 	settingsOpen    bool
 	settingsSection settingsSectionID
@@ -394,6 +403,7 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		newModel:           anthropicModel,
 		newTerminal:        terminal.New,
 		updater:            mygoUpdaterAdapter{},
+		newPopoutWindow:    defaultPopoutWindowFactory,
 		openFileDialog:     mygo.Dialog.Open,
 		openDirDialog:      mygo.Dialog.Open,
 		saveFileDialog:     mygo.Dialog.Save,
@@ -404,6 +414,8 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		prefs:              prefs,
 		views:              map[string]*sessionView{},
 		drafts:             map[string]sessionDraft{},
+		sessionPanels:      map[string]*sessionPanelState{},
+		sessionWindows:     map[string]*sessionPopoutWindow{},
 		history:            []string{""},
 		sidebarOpen:        true,
 		sessionList:        newSessionListState(),
@@ -681,8 +693,10 @@ func (a *app) openSession(sessionID string) {
 		return
 	}
 	a.saveCurrentDraft()
+	a.saveCurrentSessionPanelState()
 	a.currentID = sessionID
 	a.restoreDraft(sessionID)
+	a.restoreSessionPanelState(sessionID)
 	if a.historyIdx < len(a.history)-1 {
 		a.history = a.history[:a.historyIdx+1]
 	}
@@ -699,9 +713,11 @@ func (a *app) stepHistory(delta int) {
 	}
 	a.closeTransientPopovers()
 	a.saveCurrentDraft()
+	a.saveCurrentSessionPanelState()
 	a.historyIdx = next
 	a.currentID = a.history[next]
 	a.restoreDraft(a.currentID)
+	a.restoreSessionPanelState(a.currentID)
 	if a.currentID != "" {
 		a.expandParentForSession(a.currentID)
 		a.markSessionViewed(a.currentID)
@@ -865,6 +881,7 @@ func (a *app) reloadSessions() {
 			if a.refreshTray != nil {
 				a.refreshTray()
 			}
+			a.notifyPopoutWindows()
 		})
 	}()
 }
@@ -1233,6 +1250,9 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 					}
 					curReply.text += delta
 					view.recordUnreadIfAway()
+					if len(a.sessionWindows) > 0 {
+						a.notifyPopoutWindows()
+					}
 				})
 			},
 			OnThinking: func(delta string) {
@@ -1684,6 +1704,7 @@ func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
 	}
 	a.draft = nil
 	if a.currentID == "" {
+		a.migrateDraftPanelState(summary.ID)
 		a.currentID = summary.ID
 		// 后退不回到一个已经发出去的空白新对话。
 		a.history[a.historyIdx] = summary.ID
@@ -1758,7 +1779,7 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 		sessionID := view.id
 		title := a.sessionTitleByID(sessionID)
 		failed := err != nil || stored.StopReason == llm.StopError
-		if a.currentID != sessionID {
+		if !a.isSessionVisible(sessionID) {
 			if failed {
 				a.setSessionActivity(sessionID, activityFailed)
 				a.pushToast(ui.Toast{
@@ -1787,6 +1808,7 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 			a.notifyDesktop(sessionID, title, body)
 		}
 	}
+	a.notifyPopoutWindows()
 	if a.refreshTray != nil {
 		a.refreshTray()
 	}

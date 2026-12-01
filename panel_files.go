@@ -136,6 +136,7 @@ func (a *app) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
 			existing.files = &filesPanelState{}
 		}
 		a.rebindFilesPanel(existing.files, cwd, extra, false)
+		a.syncCurrentSessionPanelPersistence()
 		if c != nil {
 			c.Invalidate()
 		}
@@ -150,6 +151,7 @@ func (a *app) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
 	}
 	a.insertPanelTab(tab)
 	a.rebindFilesPanel(st, cwd, extra, true)
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -711,6 +713,7 @@ func (a *app) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 			} else {
 				a.loadFilePreview(tab.preview)
 			}
+			a.syncCurrentSessionPanelPersistence()
 			if c != nil {
 				c.Invalidate()
 			}
@@ -739,6 +742,7 @@ func (a *app) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 	}
 	a.insertPanelTab(tab)
 	a.loadFilePreview(st)
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}

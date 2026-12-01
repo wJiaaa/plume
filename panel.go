@@ -252,7 +252,7 @@ func (a *app) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth,
 }
 
 func (a *app) finishPanelDrag() {
-	a.panelResizer.finish(a.savePreferences)
+	a.panelResizer.finish(a.syncCurrentSessionPanelPersistence)
 }
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
@@ -274,7 +274,7 @@ func (a *app) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW
 			return w
 		},
 		onReset:  a.savePreferences,
-		onCommit: a.savePreferences,
+		onCommit: a.syncCurrentSessionPanelPersistence,
 	})
 }
 
@@ -366,6 +366,7 @@ func (a *app) openPanel(c *ui.Context) {
 	if tab == nil {
 		tab = a.newStartTab()
 	}
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		if tab != nil && tab.kind == panelTerminal && tab.term != nil {
 			tab.handle.Focus(c)
@@ -387,6 +388,7 @@ func (a *app) closePanel(c *ui.Context) {
 		}
 	}
 	a.panelOpen = false
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		if wasFocused && !a.settingsOpen && !a.modelMenuOpen && !a.hasSessionDialog() && !a.hasProjectDialog() {
 			a.inputHandle.Focus(c)
@@ -420,6 +422,7 @@ func (a *app) addTerminalTab(c *ui.Context) {
 	a.closePanelAddMenu()
 	a.panelOpen = true
 	tab := a.newTerminalTab()
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		if tab.term != nil {
 			tab.handle.Focus(c)
@@ -490,6 +493,7 @@ func (a *app) selectPanelTab(c *ui.Context, id int) {
 	for _, tab := range a.panelTabs {
 		if tab.id == id {
 			a.activePanelTabID = id
+			a.syncCurrentSessionPanelPersistence()
 			if c != nil {
 				if tab.kind == panelTerminal && tab.term != nil {
 					tab.handle.Focus(c)
@@ -527,6 +531,7 @@ func (a *app) closePanelTab(c *ui.Context, id int) {
 	if len(a.panelTabs) == 0 {
 		a.activePanelTabID = 0
 		a.panelOpen = false
+		a.syncCurrentSessionPanelPersistence()
 		if c != nil {
 			if wasFocused && !a.settingsOpen && !a.modelMenuOpen && !a.hasSessionDialog() && !a.hasProjectDialog() {
 				a.inputHandle.Focus(c)
@@ -543,6 +548,7 @@ func (a *app) closePanelTab(c *ui.Context, id int) {
 			next.handle.Focus(c)
 		}
 	}
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -799,6 +805,13 @@ func (a *app) buildPanelHeaderControls(c *ui.Context, p palette) {
 			}
 		},
 	})
+
+	if active != nil && active.kind != panelStart {
+		popID := active.id
+		a.panelHeaderIconButton(c, "panel-popout-tab", "在独立窗口中打开", "在独立窗口中打开", iconExternalLink, p, func() {
+			a.popoutPanelTab(c, popID)
+		})
+	}
 }
 
 func (a *app) panelHeaderIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, p palette, onClick func()) {

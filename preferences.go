@@ -74,8 +74,25 @@ type preferences struct {
 	DiffWrap bool `json:"diffWrap,omitempty"`
 	// ProjectSortMode 控制项目分组内会话默认排序："updated"（默认，最近更新）、"created"（最近创建）、"manual"（手动顺序）。
 	ProjectSortMode string `json:"projectSortMode,omitempty"`
+	// PanelSessions 按会话持久化可恢复的侧边面板状态（开合、宽度、标签页与激活下标）。
+	PanelSessions map[string]savedPanelState `json:"panelSessions,omitempty"`
 	// UpdateCheckHours 控制自动检查更新频率（小时，0 表示仅手动，nil 表示默认 6 小时）。
 	UpdateCheckHours *int `json:"updateCheckHours,omitempty"`
+}
+
+// savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。
+type savedPanelTab struct {
+	Kind     string `json:"kind"`
+	FilePath string `json:"filePath,omitempty"`
+	Dir      string `json:"dir,omitempty"`
+}
+
+// savedPanelState 是单个会话持久化的面板状态。
+type savedPanelState struct {
+	Open      bool            `json:"open"`
+	Width     float32         `json:"width,omitempty"`
+	ActiveIdx int             `json:"activeIdx,omitempty"`
+	Tabs      []savedPanelTab `json:"tabs,omitempty"`
 }
 
 func intPtr(v int) *int { return &v }

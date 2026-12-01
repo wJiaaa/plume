@@ -56,6 +56,7 @@ func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
 			existing.git.cwd = cwd
 		}
 		a.refreshGitPanel(existing.git)
+		a.syncCurrentSessionPanelPersistence()
 		if c != nil {
 			c.Invalidate()
 		}
@@ -70,6 +71,7 @@ func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
 	}
 	a.insertPanelTab(tab)
 	a.refreshGitPanel(st)
+	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}

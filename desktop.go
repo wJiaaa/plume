@@ -182,6 +182,8 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 		window.Focus()
 	}
 
+	a.mainWindowBounds = func() mygo.Rectangle { return window.Bounds() }
+	a.focusMainWindow = showMain
 	a.openAtLogin = mygo.App.OpenAtLogin
 	a.setOpenAtLogin = mygo.App.SetOpenAtLogin
 
@@ -291,7 +293,7 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 	window.OnClosed(func() {
 		b.stopOnce.Do(func() { close(b.stopUpdate) })
 		a.setKeepAwake(false)
-		a.closeAllTerminals()
+		a.closeAllSessionTerminals()
 	})
 	go a.startAutoUpdateLoop(b.stopUpdate)
 	return b

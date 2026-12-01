@@ -87,6 +87,7 @@ func main() {
 				window.SetVibrancy(mygo.VibrancyNone)
 			}
 		}
+		a.restoreSessionPanelState("")
 		_ = setupDesktopBridge(window, a)
 		go watchGateway(dataDir, window.Update, a)
 	})

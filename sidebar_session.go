@@ -568,6 +568,7 @@ func (a *app) setSessionArchived(id string, archived bool) {
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()
 		}
+		a.onSessionArchivedOrDeleted(id, false, wasArchived)
 		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts）。
 		if !wasArchived && a.currentID == id {
 			a.currentID = ""
@@ -575,6 +576,7 @@ func (a *app) setSessionArchived(id string, archived bool) {
 			if a.historyIdx >= 0 && a.historyIdx < len(a.history) && a.history[a.historyIdx] == id {
 				a.history[a.historyIdx] = ""
 			}
+			a.restoreSessionPanelState("")
 		}
 	}
 	if a.refreshTray != nil {
@@ -664,6 +666,7 @@ func (a *app) deleteSession(id string) {
 	}
 	a.sessions = filtered
 
+	a.onSessionArchivedOrDeleted(id, true, false)
 	a.pruneHistorySession(id)
 	if a.currentID == id {
 		a.currentID = ""
@@ -675,6 +678,7 @@ func (a *app) deleteSession(id string) {
 			a.history = append(a.history, "")
 			a.historyIdx = len(a.history) - 1
 		}
+		a.restoreSessionPanelState("")
 	}
 	if a.refreshTray != nil {
 		a.refreshTray()
@@ -870,6 +874,12 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 				menu.moveRowWasHovered = moveRowHovered
 			}
 		}
+
+		popoverMenuSeparator(c, p)
+		a.sessionMenuItem(c, "smenu-open-window", iconExternalLink, "在新窗口中打开", false, rowRadius, p, func() {
+			a.closeSessionMenu()
+			a.openSessionWindow(summary.ID)
+		})
 
 		popoverMenuSeparator(c, p)
 		a.sessionMenuItem(c, "smenu-export-md", iconFileText, "导出为 Markdown", false, rowRadius, p, func() {
