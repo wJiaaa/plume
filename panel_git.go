@@ -44,8 +44,10 @@ func (a *app) openGitPanel(c *ui.Context) {
 }
 
 func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
+	a.closePanelAddMenu()
 	a.panelOpen = true
 	if existing := a.findPanelTabByKind(panelGit); existing != nil {
+		a.dropActiveStartTab()
 		a.activePanelTabID = existing.id
 		if existing.git == nil {
 			existing.git = &gitPanelState{}
@@ -66,8 +68,7 @@ func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
 		kind: panelGit,
 		git:  st,
 	}
-	a.panelTabs = append(a.panelTabs, tab)
-	a.activePanelTabID = tab.id
+	a.insertPanelTab(tab)
 	a.refreshGitPanel(st)
 	if c != nil {
 		c.Invalidate()
@@ -255,20 +256,29 @@ func (a *app) buildGitPane(c *ui.Context, tab *panelTab, p palette) {
 		return
 	}
 	if strings.TrimSpace(st.cwd) == "" {
-		ui.Column(c.Key(fmt.Sprintf("git-nocwd-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Center().Gap(10).Padding(0, 24).Children(func() {
-			ui.Icon(c, iconGitBranch).Size(28, 28).TextColor(p.inkFaint)
-			ui.Text(c, "当前没有关联项目目录").FontSize(14).FontWeight(500).TextColor(p.ink)
-			ui.Text(c, "选择一个 Git 项目后，可在这里查看分支、分栏 Diff 并暂存提交。").FontSize(12.5).TextColor(p.inkMuted).TextAlign(ui.Center)
-			a.panelActionButton(c, "git-add-proj", "添加项目…", p, a.addProjectFromDialog)
+		panelPlaceholder(c, p, placeholderSpec{
+			key:      fmt.Sprintf("git-nocwd-%d", tab.id),
+			icon:     iconGitBranch,
+			title:    "当前没有关联项目目录",
+			subtitle: "选择一个 Git 项目后，可在这里查看分支、分栏 Diff 并暂存提交。",
+			actions: func() {
+				a.panelActionButton(c, "git-add-proj", "添加项目…", p, a.addProjectFromDialog)
+			},
 		})
 		return
 	}
 	if !st.loading && !st.status.IsRepo && st.errText == "" {
-		ui.Column(c.Key(fmt.Sprintf("git-notrepo-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Center().Gap(8).Padding(0, 24).Children(func() {
-			ui.Icon(c, iconGitBranch).Size(28, 28).TextColor(p.inkFaint)
-			ui.Text(c, "当前目录不是 Git 仓库").FontSize(14).FontWeight(500).TextColor(p.ink)
-			ui.Text(c, shortenHomePath(st.cwd)).FontSize(12).TextColor(p.inkFaint)
-			a.panelActionButton(c, fmt.Sprintf("git-recheck-%d", tab.id), "重新检测", p, func() { a.refreshGitPanel(st) })
+		panelPlaceholder(c, p, placeholderSpec{
+			key:      fmt.Sprintf("git-notrepo-%d", tab.id),
+			icon:     iconGitBranch,
+			title:    "当前目录不是 Git 仓库",
+			subtitle: shortenHomePath(st.cwd),
+			subColor: p.inkFaint,
+			subSize:  12,
+			gap:      8,
+			actions: func() {
+				a.panelActionButton(c, fmt.Sprintf("git-recheck-%d", tab.id), "重新检测", p, func() { a.refreshGitPanel(st) })
+			},
 		})
 		return
 	}
@@ -336,25 +346,16 @@ func (a *app) buildGitPane(c *ui.Context, tab *panelTab, p palette) {
 					return false
 				})
 			})
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("git-commit-btn-%d", tab.id))).Height(30).Padding(0, 12).Radius(p.rBtn).
-				Center().Label("提交").Disabled(!canCommit).Transition(motion.HoverColors())
-			bg, fg := p.ink, p.shell
-			if !canCommit {
-				bg = p.card
-				fg = p.inkFaint
-			} else if btn.Hovered() {
-				bg = p.ink.Alpha(0.84)
-			}
-			if canCommit {
-				btn.Cursor(ui.CursorPointer)
-			}
-			btn.Background(bg).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-					ui.Icon(c, iconGitCommit).Size(13, 13).TextColor(fg)
-					ui.Text(c, "提交").FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
-				})
+			actionButton(c, p, actionButtonSpec{
+				key:      fmt.Sprintf("git-commit-btn-%d", tab.id),
+				label:    "提交",
+				icon:     iconGitCommit,
+				iconSize: 13,
+				tone:     actionTonePrimary,
+				size:     actionSizeLG,
+				disabled: !canCommit,
+				onClick:  func() { a.submitGitCommit(st) },
 			})
-			btn.OnClick(func() { a.submitGitCommit(st) })
 		})
 
 		// 放弃改动内联确认条
@@ -367,25 +368,32 @@ func (a *app) buildGitPane(c *ui.Context, tab *panelTab, p palette) {
 				a.gitSmallPillButton(c, fmt.Sprintf("git-dc-cancel-%d", tab.id), "取消", p, false, func() {
 					st.discardConfirm = nil
 				})
-				okBtn := ui.ButtonBase(c.Key(fmt.Sprintf("git-dc-ok-%d", tab.id))).Height(22).Padding(0, 8).Radius(p.rSM).
-					Center().Cursor(ui.CursorPointer).Background(p.danger).Label("确认放弃")
-				okBtn.Children(func() {
-					ui.Text(c, "确认放弃").FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#ffffff")).SingleLine()
-				})
-				okBtn.OnClick(func() {
-					st.discardConfirm = nil
-					a.runGitMutation(st, "放弃改动", func(ctx context.Context, root string) error {
-						return gitutil.Discard(ctx, root, dc)
-					}, nil)
+				actionButton(c, p, actionButtonSpec{
+					key:        fmt.Sprintf("git-dc-ok-%d", tab.id),
+					label:      "确认放弃",
+					tone:       actionToneDanger,
+					size:       actionSizeXS,
+					fontWeight: 500,
+					onClick: func() {
+						st.discardConfirm = nil
+						a.runGitMutation(st, "放弃改动", func(ctx context.Context, root string) error {
+							return gitutil.Discard(ctx, root, dc)
+						}, nil)
+					},
 				})
 			})
 		}
 
 		// 改动文件列表
 		if len(st.status.Changes) == 0 && !st.loading {
-			ui.Column(c.Key(fmt.Sprintf("git-clean-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Center().Gap(8).Padding(0, 24).Children(func() {
-				ui.Icon(c, iconCheckCircle).Size(24, 24).TextColor(p.ok)
-				ui.Text(c, "工作区干净，没有未提交的改动。").FontSize(13).TextColor(p.inkMuted)
+			panelPlaceholder(c, p, placeholderSpec{
+				key:       fmt.Sprintf("git-clean-%d", tab.id),
+				icon:      iconCheckCircle,
+				iconSize:  24,
+				iconColor: p.ok,
+				subtitle:  "工作区干净，没有未提交的改动。",
+				subSize:   13,
+				gap:       8,
 			})
 			return
 		}
@@ -497,12 +505,7 @@ func (a *app) buildGitDiffArea(c *ui.Context, tab *panelTab, st *gitPanelState, 
 			ui.Text(c, scopeTag).FontSize(11).TextColor(p.inkMuted).Padding(1, 5).Radius(p.rXS).
 				Background(p.cardHover).Shrink(0)
 			ui.Text(c, st.selectedPath).FontSize(12).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
-			if st.diffAdded > 0 {
-				ui.Text(c, fmt.Sprintf("+%d", st.diffAdded)).FontSize(11.5).FontWeight(500).TextColor(p.ok).FontFeatures("tnum").Shrink(0)
-			}
-			if st.diffDeleted > 0 {
-				ui.Text(c, fmt.Sprintf("-%d", st.diffDeleted)).FontSize(11.5).FontWeight(500).TextColor(p.danger).FontFeatures("tnum").Shrink(0)
-			}
+			diffStat(c, p, st.diffAdded, st.diffDeleted, 11.5, 6, false, false)
 			layoutLbl := "分栏"
 			if a.prefs.DiffSplit {
 				layoutLbl = "统一"
@@ -548,23 +551,14 @@ func (a *app) buildGitDiffArea(c *ui.Context, tab *panelTab, st *gitPanelState, 
 }
 
 func (a *app) gitSmallPillButton(c *ui.Context, key, label string, p palette, disabled bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(22).Padding(0, 8).Radius(p.rSM).Center().
-		Border(1, p.lineSoft).Label(label).Disabled(disabled).Transition(motion.HoverColors())
-	bg := p.card
-	fg := p.inkMuted
-	if disabled {
-		fg = p.inkFaint
-	} else {
-		btn.Cursor(ui.CursorPointer)
-		if btn.Hovered() {
-			bg = p.cardHover
-			fg = p.ink
-		}
-	}
-	btn.Background(bg).Children(func() {
-		ui.Text(c, label).FontSize(11.5).TextColor(fg).SingleLine()
+	actionButton(c, p, actionButtonSpec{
+		key:      key,
+		label:    label,
+		tone:     actionToneCard,
+		size:     actionSizeXS,
+		disabled: disabled,
+		onClick:  onClick,
 	})
-	btn.OnClick(onClick)
 }
 
 func gitStatusBadge(ch gitutil.FileChange, staged bool, p palette) (string, ui.Color) {

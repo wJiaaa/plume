@@ -383,12 +383,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					Accelerator: "Ctrl+`",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() {
-							a.panelOpen = !a.panelOpen
-							if a.panelOpen && a.activePanelTab() == nil {
-								a.newTerminalTab()
-							}
-						})
+						window.Update(func() { a.togglePanelKindShortcut(nil, panelTerminal) })
 					},
 				},
 				{
@@ -396,24 +391,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					Accelerator: "CmdOrCtrl+P",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() {
-							a.panelOpen = true
-							if existing := a.findPanelTabByKind(panelFiles); existing != nil {
-								a.activePanelTabID = existing.id
-								return
-							}
-							cwd := a.currentSessionCWD()
-							var extra []string
-							if proj := a.currentProject(); proj != nil {
-								extra = proj.ExtraFolders()
-							}
-							a.nextPanelTabID++
-							st := &filesPanelState{}
-							tab := &panelTab{id: a.nextPanelTabID, kind: panelFiles, files: st}
-							a.panelTabs = append(a.panelTabs, tab)
-							a.activePanelTabID = tab.id
-							a.rebindFilesPanel(st, cwd, extra, true)
-						})
+						window.Update(func() { a.togglePanelKindShortcut(nil, panelFiles) })
 					},
 				},
 				{
@@ -421,20 +399,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					Accelerator: "CmdOrCtrl+Shift+G",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() {
-							a.panelOpen = true
-							if existing := a.findPanelTabByKind(panelGit); existing != nil {
-								a.activePanelTabID = existing.id
-								a.refreshGitPanel(existing.git)
-								return
-							}
-							a.nextPanelTabID++
-							st := &gitPanelState{cwd: a.currentSessionCWD()}
-							tab := &panelTab{id: a.nextPanelTabID, kind: panelGit, git: st}
-							a.panelTabs = append(a.panelTabs, tab)
-							a.activePanelTabID = tab.id
-							a.refreshGitPanel(st)
-						})
+						window.Update(func() { a.togglePanelKindShortcut(nil, panelGit) })
 					},
 				},
 				mygo.Separator(),

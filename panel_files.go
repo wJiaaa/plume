@@ -112,6 +112,7 @@ type previewPanelState struct {
 	imgW, imgH  int
 	errText     string
 	loadGen     int
+	targetLine  int
 	scrollState ui.ScrollState
 }
 
@@ -126,8 +127,10 @@ func (a *app) openFilesPanel(c *ui.Context) {
 }
 
 func (a *app) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
+	a.closePanelAddMenu()
 	a.panelOpen = true
 	if existing := a.findPanelTabByKind(panelFiles); existing != nil {
+		a.dropActiveStartTab()
 		a.activePanelTabID = existing.id
 		if existing.files == nil {
 			existing.files = &filesPanelState{}
@@ -145,8 +148,7 @@ func (a *app) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
 		kind:  panelFiles,
 		files: st,
 	}
-	a.panelTabs = append(a.panelTabs, tab)
-	a.activePanelTabID = tab.id
+	a.insertPanelTab(tab)
 	a.rebindFilesPanel(st, cwd, extra, true)
 	if c != nil {
 		c.Invalidate()
@@ -479,11 +481,15 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 		return
 	}
 	if len(st.roots) == 0 {
-		ui.Column(c.Key(fmt.Sprintf("files-empty-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Center().Gap(10).Padding(0, 24, 20, 24).Children(func() {
-			ui.Icon(c, iconFolderOpen).Size(28, 28).TextColor(p.inkFaint)
-			ui.Text(c, "先选择一个项目目录").FontSize(14).FontWeight(500).TextColor(p.ink)
-			ui.Text(c, "添加项目后可在这里浏览代码树、实时监听文件变动并预览文件。").FontSize(12.5).TextColor(p.inkMuted).TextAlign(ui.Center)
-			a.panelActionButton(c, "files-add-project", "添加项目…", p, a.addProjectFromDialog)
+		panelPlaceholder(c, p, placeholderSpec{
+			key:       fmt.Sprintf("files-empty-%d", tab.id),
+			icon:      iconFolderOpen,
+			title:     "先选择一个项目目录",
+			subtitle:  "添加项目后可在这里浏览代码树、实时监听文件变动并预览文件。",
+			padBottom: 20,
+			actions: func() {
+				a.panelActionButton(c, "files-add-project", "添加项目…", p, a.addProjectFromDialog)
+			},
 		})
 		return
 	}
@@ -497,22 +503,14 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 		// 顶部搜索与操作条
 		ui.Row(c.Key(fmt.Sprintf("files-toolbar-%d", tab.id))).Shrink(0).FillWidth().Padding(8, 10).Gap(6).
 			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
-			searchBox := ui.Row(c.Key(fmt.Sprintf("files-search-box-%d", tab.id))).Grow(1).MinWidth(0).Height(28).
-				Padding(0, 8).Gap(6).Radius(p.rBtn).Background(p.card).Border(1, p.lineSoft).AlignItems(ui.Center)
-			searchBox.Children(func() {
-				ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.inkFaint).Shrink(0)
-				ui.TextInputBase(c.Key(fmt.Sprintf("files-search-in-%d", tab.id)), &st.query).
-					Label("筛选项目文件").Placeholder("筛选文件名或路径…").PlaceholderColor(p.inkFaint).
-					FontSize(12.5).TextColor(p.ink).Grow(1).MinWidth(0)
-				if st.query != "" {
-					clr := ui.ButtonBase(c.Key(fmt.Sprintf("files-search-clr-%d", tab.id))).Size(18, 18).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Label("清空筛选")
-					if clr.Hovered() {
-						clr.Background(p.cardHover)
-					}
-					clr.Children(func() { ui.Icon(c, iconClose).Size(11, 11).TextColor(p.inkFaint) })
-					clr.OnClick(func() { st.query = "" })
-				}
+			searchInputBox(c, p, searchInputSpec{
+				boxKey:      fmt.Sprintf("files-search-box-%d", tab.id),
+				inputKey:    fmt.Sprintf("files-search-in-%d", tab.id),
+				clearKey:    fmt.Sprintf("files-search-clr-%d", tab.id),
+				query:       &st.query,
+				label:       "筛选项目文件",
+				placeholder: "筛选文件名或路径…",
+				clearLabel:  "清空筛选",
 			})
 
 			a.panelHeaderIconButton(c, fmt.Sprintf("files-new-%d", tab.id), "新建文件", "在项目根目录新建文件", iconPlus, p, func() {
@@ -631,12 +629,7 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 
 						row.Children(func() {
 							if n.isDir {
-								pose := ui.Pose{}
-								if n.open {
-									pose.Rotate = 90
-								}
-								ui.Icon(c, iconChevron).Size(11, 11).TextColor(p.inkFaint).Shrink(0).
-									AnimatePose(pose, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+								rotatingChevron(c, n.open, 11, p.inkFaint, 0, a.reduceMotion(c))
 								folderIc := iconFolder
 								if n.open {
 									folderIc = iconFolderOpen
@@ -693,15 +686,31 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
 func (a *app) openFilePreview(c *ui.Context, filePath string) {
+	a.openFilePreviewAtLine(c, filePath, 0)
+}
+
+// openFilePreviewAtLine 打开或复用文件预览标签页，并在 line > 0 时选中并滚动到目标行。
+func (a *app) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 	if strings.TrimSpace(filePath) == "" {
 		return
 	}
 	clean := filepath.Clean(filePath)
+	a.closePanelAddMenu()
 	a.panelOpen = true
 	for _, tab := range a.panelTabs {
 		if tab.kind == panelPreview && tab.preview != nil && filepath.Clean(tab.preview.path) == clean {
+			a.dropActiveStartTab()
 			a.activePanelTabID = tab.id
-			a.loadFilePreview(tab.preview)
+			tab.preview.targetLine = line
+			if line > 0 && tab.preview.mode == previewMarkdown {
+				tab.preview.showSource = true
+			}
+			if tab.preview.ed != nil && line > 0 {
+				jumpEditorToLine(tab.preview.ed, tab.preview.text, line)
+				tab.preview.targetLine = 0
+			} else {
+				a.loadFilePreview(tab.preview)
+			}
 			if c != nil {
 				c.Invalidate()
 			}
@@ -716,31 +725,56 @@ func (a *app) openFilePreview(c *ui.Context, filePath string) {
 	}
 	a.nextPanelTabID++
 	st := &previewPanelState{
-		path:    clean,
-		relPath: rel,
-		mode:    previewLoading,
-		wrap:    true,
+		path:       clean,
+		relPath:    rel,
+		mode:       previewLoading,
+		wrap:       true,
+		targetLine: line,
+		showSource: line > 0,
 	}
 	tab := &panelTab{
 		id:      a.nextPanelTabID,
 		kind:    panelPreview,
 		preview: st,
 	}
-	a.panelTabs = append(a.panelTabs, tab)
-	a.activePanelTabID = tab.id
+	a.insertPanelTab(tab)
 	a.loadFilePreview(st)
 	if c != nil {
 		c.Invalidate()
 	}
 }
 
+func jumpEditorToLine(ed *editor.State, text string, line int) {
+	if ed == nil || line <= 0 {
+		return
+	}
+	cur := 1
+	start := 0
+	for i := 0; i < len(text) && cur < line; i++ {
+		if text[i] == '\n' {
+			cur++
+			start = i + 1
+		}
+	}
+	end := start
+	for end < len(text) && text[end] != '\n' {
+		end++
+	}
+	ed.Select(start, end)
+}
+
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
 func (a *app) focusPreviewPanel(c *ui.Context) {
+	a.closePanelAddMenu()
 	for i := len(a.panelTabs) - 1; i >= 0; i-- {
 		if a.panelTabs[i].kind == panelPreview {
+			target := a.panelTabs[i]
+			a.dropActiveStartTab()
 			a.panelOpen = true
-			a.activePanelTabID = a.panelTabs[i].id
-			c.Invalidate()
+			a.activePanelTabID = target.id
+			if c != nil {
+				c.Invalidate()
+			}
 			return
 		}
 	}
@@ -891,6 +925,10 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 				SoftWrap:        st.wrap,
 				NoScrollPastEnd: true,
 			}
+			if st.targetLine > 0 {
+				jumpEditorToLine(st.ed, text, st.targetLine)
+				st.targetLine = 0
+			}
 			if isMD {
 				st.mode = previewMarkdown
 			} else {
@@ -970,11 +1008,16 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 				ui.Text(c, "正在读取文件…").FontSize(13).TextColor(p.inkFaint)
 			})
 		case previewError:
-			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Center().Gap(10).Padding(0, 24).Children(func() {
-				ui.Icon(c, iconTriangleAlert).Size(24, 24).TextColor(p.danger)
-				ui.Text(c, "无法打开文件").FontSize(14).FontWeight(500).TextColor(p.ink)
-				ui.Text(c, st.errText).FontSize(12.5).TextColor(p.inkMuted).TextAlign(ui.Center)
-				a.panelActionButton(c, fmt.Sprintf("prev-err-retry-%d", tab.id), "重试", p, func() { a.loadFilePreview(st) })
+			panelPlaceholder(c, p, placeholderSpec{
+				key:       fmt.Sprintf("prev-err-%d", tab.id),
+				icon:      iconTriangleAlert,
+				iconSize:  24,
+				iconColor: p.danger,
+				title:     "无法打开文件",
+				subtitle:  st.errText,
+				actions: func() {
+					a.panelActionButton(c, fmt.Sprintf("prev-err-retry-%d", tab.id), "重试", p, func() { a.loadFilePreview(st) })
+				},
 			})
 		case previewCode:
 			if st.ed != nil {
@@ -1038,19 +1081,21 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 				})
 			})
 		default: // previewBinary
-			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Center().Gap(10).Padding(0, 24).Children(func() {
-				ui.Icon(c, iconFile).Size(28, 28).TextColor(p.inkFaint)
-				ui.Text(c, filepath.Base(st.path)).FontSize(14).FontWeight(500).TextColor(p.ink)
-				note := fmt.Sprintf("二进制或大文件（%s），不支持文本内嵌预览。", formatByteSize(st.sizeBytes))
-				ui.Text(c, note).FontSize(12.5).TextColor(p.inkMuted).TextAlign(ui.Center)
-				ui.Row(c).Gap(8).Children(func() {
-					a.panelActionButton(c, fmt.Sprintf("prev-bin-open-%d", tab.id), "用默认应用打开", p, func() {
-						mygo.Shell.OpenPath(st.path)
+			panelPlaceholder(c, p, placeholderSpec{
+				key:      fmt.Sprintf("prev-bin-%d", tab.id),
+				icon:     iconFile,
+				title:    filepath.Base(st.path),
+				subtitle: fmt.Sprintf("二进制或大文件（%s），不支持文本内嵌预览。", formatByteSize(st.sizeBytes)),
+				actions: func() {
+					ui.Row(c).Gap(8).Children(func() {
+						a.panelActionButton(c, fmt.Sprintf("prev-bin-open-%d", tab.id), "用默认应用打开", p, func() {
+							mygo.Shell.OpenPath(st.path)
+						})
+						a.panelActionButton(c, fmt.Sprintf("prev-bin-show-%d", tab.id), "在访达中显示", p, func() {
+							mygo.Shell.ShowItemInFolder(st.path)
+						})
 					})
-					a.panelActionButton(c, fmt.Sprintf("prev-bin-show-%d", tab.id), "在访达中显示", p, func() {
-						mygo.Shell.ShowItemInFolder(st.path)
-					})
-				})
+				},
 			})
 		}
 	})

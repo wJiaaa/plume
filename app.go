@@ -199,15 +199,18 @@ type app struct {
 
 	newTerminal        terminalFactory
 	panelOpen          bool
-	panelDragging      bool
-	panelDragDirty     bool
-	panelDragOvershoot float32
+	panelResizer       edgeResizerState
+	panelLastBodyW     float32
 	panelHandle        ui.Handle
 	panelTabs          []*panelTab
 	panelTabScroll     ui.ScrollState
 	activePanelTabID   int
 	nextPanelTabID     int
 	nextTerminalNum    int
+	panelAddMenuOpen   bool
+	panelAddMenuIdx    int
+	panelAddBtnHandle  ui.Handle
+	panelAddMenuHandle ui.Handle
 
 	settingsOpen    bool
 	settingsSection settingsSectionID
@@ -375,7 +378,7 @@ func (a *app) syncKeepAwake() {
 func (a *app) hasAnyOverlayOpen() bool {
 	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.projectMenu != nil ||
 		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
-		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.revertConfirm != nil
+		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen || a.revertConfirm != nil
 }
 
 func (a *app) closeTransientPopovers() {
@@ -390,6 +393,8 @@ func (a *app) closeTransientPopovers() {
 	a.contextMenuOpen = false
 	a.thinkingMenuOpen = false
 	a.thinkingHelpOpen = false
+	a.panelAddMenuOpen = false
+	a.panelAddMenuIdx = -1
 }
 
 // setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：Magpie 在 Agent 页换了模型就跟着换，否则留着人选的。
@@ -1628,18 +1633,18 @@ func (a *app) view(c *ui.Context) {
 		}
 		if c.Shortcut(ui.Ctrl, ui.KeyBackquote) && !a.cmdKOpen {
 			a.closeTransientPopovers()
-			a.togglePanel(c)
+			a.togglePanelKindShortcut(c, panelTerminal)
 		}
 		if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyP) && !a.cmdKOpen {
 			a.closeTransientPopovers()
 			a.focusPreviewPanel(c)
 		} else if c.Shortcut(ui.Cmd, ui.KeyP) && !a.cmdKOpen {
 			a.closeTransientPopovers()
-			a.openFilesPanel(c)
+			a.togglePanelKindShortcut(c, panelFiles)
 		}
 		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG) && !a.cmdKOpen {
 			a.closeTransientPopovers()
-			a.openGitPanel(c)
+			a.togglePanelKindShortcut(c, panelGit)
 		}
 		if !a.hasAnyOverlayOpen() && !a.panelFocusWithin(c) {
 			if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
@@ -1855,6 +1860,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildNotifyMenu(c, p)
 	a.buildContextPopover(c, p)
 	a.buildThinkingMenu(c, p)
+	a.buildPanelAddMenu(c, p)
 	a.buildModelMenu(c, p, false)
 	a.buildCmdKOverlay(c, p)
 	a.buildSettingsOverlay(c, p)
