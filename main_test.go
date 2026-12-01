@@ -16,6 +16,8 @@ import (
 	"plume/internal/prefs"
 	"plume/internal/session"
 	"plume/internal/ui/design"
+	"plume/internal/ui/modelpicker"
+	"plume/internal/ui/sidebar"
 )
 
 // scriptedModel 每收到 next 里的一段就吐一段，next 关掉时答完，ctx 取消时按停下收尾。
@@ -275,19 +277,19 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 func TestGatewayModelChoice(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.chooseModel(h.app.modelIndexByID("magpie/company/a"))
+	h.app.chooseModel(modelpicker.IndexByID(h.app.models, "magpie/company/a"))
 
 	// Magpie 没换默认模型时，重读网关不会把人选的盖回去。
 	h.app.setGateway(testGateway)
-	if model, _ := h.app.activeModel(); model.modelID != "company/a" {
-		t.Errorf("人选的模型被盖掉了：%q", model.modelID)
+	if model, _ := h.app.activeModel(); model.ModelID != "company/a" {
+		t.Errorf("人选的模型被盖掉了：%q", model.ModelID)
 	}
 	// Magpie 在 Agent 页换了模型，跟着换。
 	changed := testGateway
 	changed.DefaultModel = "company/a"
 	changed.Models = changed.Models[:1]
 	h.app.setGateway(changed)
-	if model, _ := h.app.activeModel(); model.modelID != "company/a" || model.window != "400K" {
+	if model, _ := h.app.activeModel(); model.ModelID != "company/a" || model.Window != "400K" {
 		t.Errorf("模型 %+v", model)
 	}
 	h.app.setGateway(magpie.Gateway{})
@@ -382,7 +384,7 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.prefs.SidebarWidth != 400 {
 		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.prefs.SidebarWidth)
 	}
-	if shown, _ := h.app.sidebarWidthFor(760); shown != 340 {
+	if shown, _ := sidebar.WidthFor(h.app.prefs.SidebarWidth, 760); shown != 340 {
 		t.Fatalf("760px 窗口下侧栏显示宽度应夹到 340，实际 %v", shown)
 	}
 	toggleNarrow, ok := h.tester.Find("收起侧边栏 (" + design.ShortcutLabel("B") + ")")

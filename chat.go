@@ -746,7 +746,7 @@ func (a *app) buildComposer(c *ui.Context, p design.Palette, centered bool) {
 
 			ui.Row(c).Padding(0, 12, 10, 12).AlignItems(ui.Center).Gap(6).Children(func() {
 				if hasModel {
-					a.buildModelTrigger(c, p)
+					a.picker.BuildTrigger(c, p, a.pickerProps())
 				} else {
 					a.buildConnectMagpieButton(c, p)
 				}

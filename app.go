@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"runtime"
 	"time"
 
@@ -16,6 +15,8 @@ import (
 	"plume/internal/prefs"
 	"plume/internal/session"
 	"plume/internal/ui/design"
+	"plume/internal/ui/modelpicker"
+	"plume/internal/ui/sidebar"
 )
 
 // chatMessage 是对话里画出来的一条消息。
@@ -89,7 +90,7 @@ type app struct {
 
 	gateway      magpie.Gateway
 	gatewayError string
-	models       []composerModel
+	models       []modelpicker.Model
 	modelIdx     int
 
 	sessions   []session.Summary
@@ -100,12 +101,7 @@ type app struct {
 	historyIdx int
 	nextMsgID  int
 
-	sidebarOpen          bool
-	sidebarDragging      bool
-	sidebarDragDirty     bool
-	sidebarDragOvershoot float32
-	recentCollapsed      bool
-	sidebarScroll        ui.ScrollState
+	sidebar sidebar.State
 
 	settingsOpen    bool
 	settingsSection settingsSectionID
@@ -121,38 +117,23 @@ type app struct {
 	mdThemePalette   design.Palette
 	codeCopiedAt     map[string]time.Time
 
-	modelMenuOpen         bool
-	modelMenuFromSettings bool
-	modelBtnBounds        ui.Rect
-	modelBtnHovered       bool
-	modelSelectBounds     ui.Rect
-	modelSelectHovered    bool
-	modelMenuCollapsed    map[string]bool
-	modelMenuQuery        string
-	modelMenuPrevQuery    string
-	modelMenuPick         modelRailPick
-	modelMenuActive       int
-	modelMenuKeyed        bool
-	modelMenuLastPtr      ui.Point
-	modelMenuScroll       ui.ScrollState
-	modelSearchHandle     ui.Handle
+	picker modelpicker.State
 }
 
 // newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
 func newApp(dataDir string, store *session.Store, initialPrefs prefs.Value, update func(fn func())) *app {
 	initialPrefs = normalizePreferences(initialPrefs)
 	a := &app{
-		dataDir:          dataDir,
-		store:            store,
-		newModel:         anthropicModel,
-		update:           update,
-		prefs:            initialPrefs,
-		views:            map[string]*sessionView{},
-		history:          []string{""},
-		sidebarOpen:      true,
-		settingsSection:  secAppearance,
-		modelMenuPick:    railPickAll,
-		modelMenuLastPtr: ui.Point{X: -1, Y: -1},
+		dataDir:         dataDir,
+		store:           store,
+		newModel:        anthropicModel,
+		update:          update,
+		prefs:           initialPrefs,
+		views:           map[string]*sessionView{},
+		history:         []string{""},
+		sidebar:         sidebar.NewState(),
+		settingsSection: secAppearance,
+		picker:          modelpicker.NewState(),
 	}
 	a.prefStore = prefs.NewStore(dataDir, func(err error) {
 		message := "保存偏好设置失败：" + err.Error()
@@ -170,12 +151,12 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 	a.models = nil
 	if gateway.Connected {
 		for _, model := range gateway.Models {
-			a.models = append(a.models, composerModel{
-				id:       "magpie/" + model.ID,
-				modelID:  model.ID,
-				name:     model.Name,
-				provider: "Magpie",
-				window:   formatWindow(model.Context),
+			a.models = append(a.models, modelpicker.Model{
+				ID:       "magpie/" + model.ID,
+				ModelID:  model.ID,
+				Name:     model.Name,
+				Provider: "Magpie",
+				Window:   modelpicker.FormatWindow(model.Context),
 			})
 		}
 	}
@@ -184,9 +165,9 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 		a.prefs.Model = "magpie/" + gateway.DefaultModel
 		a.savePreferences()
 	}
-	a.modelIdx = a.modelIndexByID(a.prefs.Model)
+	a.modelIdx = modelpicker.IndexByID(a.models, a.prefs.Model)
 	if a.modelIdx < 0 {
-		a.modelIdx = a.modelIndexByID("magpie/" + gateway.DefaultModel)
+		a.modelIdx = modelpicker.IndexByID(a.models, "magpie/"+gateway.DefaultModel)
 	}
 	if a.modelIdx < 0 {
 		a.modelIdx = 0
@@ -196,29 +177,41 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 // chooseModel 是人在模型菜单里选了一个。
 func (a *app) chooseModel(index int) {
 	a.modelIdx = index
-	a.prefs.Model = a.models[index].id
+	a.prefs.Model = a.models[index].ID
 	a.savePreferences()
 }
 
-// activeModel 是下一轮用的模型；没接上 Magpie 或网关里没有模型时 ok 为假。
-func (a *app) activeModel() (model composerModel, ok bool) {
-	if !a.gateway.Connected || len(a.models) == 0 {
-		return composerModel{}, false
+// toggleModelStar 对齐 Plume toggleFavourite：加在末尾、取消保序，避免重排常用列表。
+func (a *app) toggleModelStar(id string) {
+	for i, s := range a.prefs.StarredModels {
+		if s == id {
+			a.prefs.StarredModels = append(a.prefs.StarredModels[:i], a.prefs.StarredModels[i+1:]...)
+			a.savePreferences()
+			return
+		}
 	}
-	return a.currentComposerModel(a.modelIdx), true
+	a.prefs.StarredModels = append(a.prefs.StarredModels, id)
+	a.savePreferences()
 }
 
-// formatWindow 对齐旧 Plume 的 formatWindow：400K、1M。
-func formatWindow(tokens int) string {
-	switch {
-	case tokens <= 0:
-		return ""
-	case tokens >= 1_000_000 && tokens%100_000 == 0:
-		return fmt.Sprintf("%gM", float64(tokens)/1_000_000)
-	case tokens >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(tokens)/1_000_000)
+func (a *app) pickerProps() modelpicker.Props {
+	return modelpicker.Props{
+		Models:        a.models,
+		Selected:      a.modelIdx,
+		Starred:       a.prefs.StarredModels,
+		SettingsOpen:  a.settingsOpen,
+		OnSelect:      a.chooseModel,
+		OnToggleStar:  a.toggleModelStar,
+		OnReturnFocus: a.inputHandle.Focus,
 	}
-	return fmt.Sprintf("%dK", tokens/1000)
+}
+
+// activeModel 是下一轮用的模型；没接上 Magpie 或网关里没有模型时 ok 为假。
+func (a *app) activeModel() (model modelpicker.Model, ok bool) {
+	if !a.gateway.Connected || len(a.models) == 0 {
+		return modelpicker.Model{}, false
+	}
+	return modelpicker.Current(a.models, a.modelIdx), true
 }
 
 func (a *app) currentView() *sessionView {
@@ -350,7 +343,7 @@ func (a *app) send(text string) {
 	view.cancel = cancel
 	sessionID := view.id
 	store, turnAgent, update := a.store, a.agent, a.update
-	turnModel := a.newModel(a.gateway, model.modelID)
+	turnModel := a.newModel(a.gateway, model.ModelID)
 	go func() {
 		if sessionID == "" {
 			summary, err := store.Create(context.Background())
@@ -422,12 +415,12 @@ func (a *app) view(c *ui.Context) {
 			a.settingsOpen = true
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyB) {
-			a.sidebarOpen = !a.sidebarOpen
+			a.sidebar.Open = !a.sidebar.Open
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyN) {
 			a.openSession("")
 		}
-		if c.Shortcut(0, ui.KeyEscape) && !a.modelMenuOpen {
+		if c.Shortcut(0, ui.KeyEscape) && !a.picker.Open() {
 			a.stopCurrent()
 		}
 	}
@@ -453,20 +446,42 @@ func (a *app) view(c *ui.Context) {
 
 	root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch).Background(p.WindowBg)
 	target := float32(0)
-	if a.sidebarOpen {
+	if a.sidebar.Open {
 		target = 1
 	}
 	// 弹簧参数取自 go-motion demo：半路反向时接着当前速度走。Bounce 0.06 只冲过约 0.02%，
 	// 宽度多出不到 0.1px，收起时冲到 0 以下的那点由 buildSidebar 的 0 宽分支接住。
 	openProgress := root.AnimateTo("sidebar-open", target, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}})
 	winW, _ := c.Size()
-	sidebarW, maxSidebarW := a.sidebarWidthFor(winW)
+	sidebarW, maxSidebarW := sidebar.WidthFor(a.prefs.SidebarWidth, winW)
 
 	root.Children(func() {
 		var resizeEdgeActive bool
-		sidebarW, resizeEdgeActive = a.buildSidebarResizer(c, winW, sidebarW, maxSidebarW, openProgress)
+		sidebarW, resizeEdgeActive = a.sidebar.BuildResizer(c, winW, a.prefs.SidebarWidth, sidebarW, maxSidebarW, openProgress,
+			func(w float32) { a.prefs.SidebarWidth = w },
+			a.savePreferences,
+		)
 
-		a.buildSidebar(c, p, topBarH, sidebarW, openProgress)
+		items := make([]sidebar.Item, len(a.sessions))
+		for i, summary := range a.sessions {
+			items[i] = sidebar.Item{
+				ID:        summary.ID,
+				Title:     summary.Title,
+				UpdatedAt: time.UnixMilli(summary.UpdatedAt),
+				Running:   a.isRunning(summary.ID),
+			}
+		}
+		a.sidebar.BuildSidebar(c, p, sidebar.Props{
+			TopBarHeight:     topBarH,
+			Width:            sidebarW,
+			OpenProgress:     openProgress,
+			CurrentID:        a.currentID,
+			SettingsOpen:     a.settingsOpen,
+			Items:            items,
+			OnNewChat:        func() { a.openSession("") },
+			OnSelectSession:  a.openSession,
+			OnToggleSettings: func() { a.settingsOpen = !a.settingsOpen },
+		})
 
 		// 右边一整块圆角卡片，顶行是标题；侧栏收起时卡片左边留出外圈，标题右移让开浮着的导航按钮和侧栏开关。
 		ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
@@ -507,14 +522,20 @@ func (a *app) view(c *ui.Context) {
 			})
 		})
 
-		a.buildNavButtons(c, p, navStartX, topBarH)
-		a.buildSidebarToggle(c, p, toggleCollapsedX, topBarH, sidebarW, openProgress)
+		sidebar.BuildNavButtons(c, p, navStartX, topBarH, a.historyIdx > 0, a.historyIdx < len(a.history)-1,
+			func() { a.stepHistory(-1) },
+			func() { a.stepHistory(1) },
+		)
+		a.sidebar.BuildToggle(c, p, toggleCollapsedX, topBarH, sidebarW, openProgress, func() {
+			a.sidebar.Open = !a.sidebar.Open
+		})
 	})
 
 	// mygo 只在这一帧调过 ui.Overlay 时才建浮层的根节点。关掉最后一个弹层的那一帧要是没有它，
 	// 弹层连父元素一起没了，退场就不播；所以每帧都要一次，让关掉的弹层在里面播完 Exit。
 	ui.Overlay(c, func() {})
-	a.buildModelMenu(c, p, false)
+	pickerProps := a.pickerProps()
+	a.picker.BuildMenu(c, p, false, pickerProps)
 	a.buildSettingsOverlay(c, p)
-	a.buildModelMenu(c, p, true)
+	a.picker.BuildMenu(c, p, true, pickerProps)
 }

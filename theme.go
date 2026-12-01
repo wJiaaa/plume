@@ -1,17 +1,13 @@
 package main
 
 import (
-	_ "embed"
-
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/assets"
 	"plume/internal/ui/design"
 )
 
-//go:embed resources/logo.png
-var plumeLogoPNG []byte
-
-var plumeLogoBitmap = mustDecodeBitmap(plumeLogoPNG)
+var plumeLogoBitmap = mustDecodeBitmap(assets.BrandLogoPNG())
 
 func mustDecodeBitmap(data []byte) *ui.Bitmap {
 	bmp, err := ui.DecodeBitmap(data)

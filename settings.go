@@ -128,7 +128,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p design.Palette) {
 		} else {
 			card.Shadow(0, 4, 8, 0, ui.RGBA(11, 11, 11, 0.08)).Shadow(0, 12, 28, -2, ui.RGBA(11, 11, 11, 0.08))
 		}
-		if !a.modelMenuOpen && (card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
+		if !a.picker.Open() && (card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
 			a.settingsOpen = false
 			c.Invalidate()
 		}
@@ -156,7 +156,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p design.Palette) {
 						ui.Icon(c, design.IconClose).Size(15, 15).TextColor(foreground)
 					})
 					closeButton.OnClick(func() {
-						a.modelMenuOpen = false
+						a.picker.Close()
 						a.settingsOpen = false
 					})
 				})
@@ -314,17 +314,17 @@ func (a *app) buildModelsPage(c *ui.Context, p design.Palette) {
 	}
 	a.settingsSectionBlock(c, "模型", p, func() {
 		a.settingsRow(c, "当前模型", "新对话和输入框用这个；和输入框共用一份模型菜单", p, func() {
-			a.buildSettingsModelSelect(c, p)
+			a.picker.BuildSettingsSelect(c, p, a.pickerProps())
 		})
 		for _, model := range a.models {
-			detail := model.modelID
-			if model.window != "" {
-				detail += " · " + model.window + " 上下文"
+			detail := model.ModelID
+			if model.Window != "" {
+				detail += " · " + model.Window + " 上下文"
 			}
-			if model.id == "magpie/"+a.gateway.DefaultModel {
+			if model.ID == "magpie/"+a.gateway.DefaultModel {
 				detail += " · Magpie 给 Plume 选的"
 			}
-			a.settingsRow(c, model.name, detail, p, func() {})
+			a.settingsRow(c, model.Name, detail, p, func() {})
 		}
 	})
 }
