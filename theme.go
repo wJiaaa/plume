@@ -1,10 +1,37 @@
 package main
 
 import (
+	_ "embed"
 	"runtime"
 
 	"github.com/egoist/mygo/ui"
 )
+
+const (
+	appName    = "Plume"
+	appVersion = "0.1.0"
+)
+
+//go:embed resources/logo.png
+var plumeLogoPNG []byte
+
+var plumeLogoBitmap = mustDecodeBitmap(plumeLogoPNG)
+
+func mustDecodeBitmap(data []byte) *ui.Bitmap {
+	bmp, err := ui.DecodeBitmap(data)
+	if err != nil {
+		panic(err)
+	}
+	return bmp
+}
+
+// plumeBrandLogo 绘制透明去底的 Plume M3 几何羽灵标志，
+// 复用于欢迎页与关于页，在浅色与深色画布上均自然融入。
+func plumeBrandLogo(c *ui.Context, key string, size float32) ui.Element {
+	return ui.Image(c.Key(key), plumeLogoBitmap).
+		Size(size, size).Shrink(0).Fit(ui.Contain).
+		Role(ui.RoleImage).Label("Plume 标志")
+}
 
 // shortcutLabel 按平台生成快捷键文案：macOS 用 ⌘，Windows/Linux 用 Ctrl+。
 func shortcutLabel(key string) string {

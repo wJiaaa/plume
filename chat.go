@@ -62,15 +62,23 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 	enterFrom := ui.Pose{Y: 8, Fade: 1}
 
 	screenKey := fmt.Sprintf("welcome-screen-%d", a.welcomeShown)
-	ui.Column(c.Key(screenKey)).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 28, 48, 28).Gap(18).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			title := ui.Text(c, greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.ink)
-			animateFrom(c, title, enterFrom, ui.Pose{}, staggerAnimation(0))
-			line := ui.Text(c, subtitle).FontSize(13.5).TextColor(p.inkFaint)
-			animateFrom(c, line, enterFrom, ui.Pose{}, staggerAnimation(1))
+	ui.Column(c.Key(screenKey)).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 28, 48, 28).Gap(24).Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			brand := ui.Column(c.Key("welcome-brand")).AlignItems(ui.Center).Gap(8)
+			animateFrom(c, brand, enterFrom, ui.Pose{}, staggerAnimation(0))
+			brand.Children(func() {
+				plumeBrandLogo(c, "welcome-logo", 56)
+				ui.Text(c, appName).FontSize(13).FontWeight(500).TextColor(p.inkMuted).SingleLine()
+			})
+			ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				title := ui.Text(c, greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.ink)
+				animateFrom(c, title, enterFrom, ui.Pose{}, staggerAnimation(1))
+				line := ui.Text(c, subtitle).FontSize(13.5).TextColor(p.inkFaint)
+				animateFrom(c, line, enterFrom, ui.Pose{}, staggerAnimation(2))
+			})
 		})
 		composer := ui.Box(c).FillWidth().MaxWidth(720)
-		animateFrom(c, composer, enterFrom, ui.Pose{}, staggerAnimation(2))
+		animateFrom(c, composer, enterFrom, ui.Pose{}, staggerAnimation(3))
 		composer.Children(func() {
 			a.buildComposer(c, p, true)
 		})

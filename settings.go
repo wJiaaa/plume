@@ -342,7 +342,17 @@ func (a *app) buildModelsPage(c *ui.Context, p palette) {
 }
 
 func (a *app) buildAboutPage(c *ui.Context, p palette) {
-	a.settingsSectionBlock(c, "Plume", p, func() {
+	ui.Row(c.Key("about-brand")).FillWidth().Padding(4, 2).Gap(16).AlignItems(ui.Center).Children(func() {
+		plumeBrandLogo(c, "about-logo", 56)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, appName).FontSize(20).FontWeight(600).TextColor(p.ink).SingleLine()
+				ui.Text(c, "v"+appVersion).FontSize(12.5).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine()
+			})
+			ui.Text(c, "原生桌面对话客户端").FontSize(13).TextColor(p.inkMuted)
+		})
+	})
+	a.settingsSectionBlock(c, "存储", p, func() {
 		a.settingsRow(c, "数据目录", a.dataDir, p, func() {
 			a.settingsButton(c, "show-data-dir", "在访达中显示", p, func() { mygo.Shell.ShowItemInFolder(a.dataDir) })
 		})

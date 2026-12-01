@@ -47,7 +47,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		options := mygo.WindowOptions{
-			Title:          "Plume",
+			Title:          appName,
 			Width:          1240,
 			Height:         760,
 			MinWidth:       760,

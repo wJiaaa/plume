@@ -664,3 +664,141 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatalf("退场过渡应原地纯淡出（Y=0），实际 %+v", tr.Exit)
 	}
 }
+
+func TestWelcomeAndAboutBrandLogo(t *testing.T) {
+	// 核对 mygo.json 中应用名与代码常量保持一致（大写 Plume）。
+	rawManifest, err := os.ReadFile("mygo.json")
+	if err != nil {
+		t.Fatalf("读取 mygo.json 失败：%v", err)
+	}
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(rawManifest, &manifest); err != nil {
+		t.Fatalf("解析 mygo.json 失败：%v", err)
+	}
+	if appName != "Plume" {
+		t.Fatalf("appName 应为 Plume，实际 %q", appName)
+	}
+	if manifest.Name != appName {
+		t.Fatalf("mygo.json 应用名应为 %q，实际 %q", appName, manifest.Name)
+	}
+	if manifest.Version != appVersion {
+		t.Fatalf("mygo.json 版本 %q 与 appVersion %q 不一致", manifest.Version, appVersion)
+	}
+
+	assertLogoRendered := func(t *testing.T, tester *ui.Tester, rect ui.Rect, dark bool, scene string) {
+		t.Helper()
+		if rect.W != 56 || rect.H != 56 {
+			t.Fatalf("%s 标志尺寸应为 56×56，实际 %v", scene, rect)
+		}
+		img := tester.Image()
+		// 检查四角透明透出当前主题画布底色（绝无浅色正方“膏药”）。
+		wantBG := uint8(255)
+		if dark {
+			wantBG = 25 // #191919
+		}
+		corners := [][2]int{
+			{int(rect.X) + 1, int(rect.Y) + 1},
+			{int(rect.X) + 1, int(rect.Y+rect.H) - 2},
+			{int(rect.X+rect.W) - 2, int(rect.Y+rect.H) - 2},
+		}
+		for _, pt := range corners {
+			c := img.RGBAAt(pt[0], pt[1])
+			if absDiffU8(c.R, wantBG) > 3 || absDiffU8(c.G, wantBG) > 3 || absDiffU8(c.B, wantBG) > 3 {
+				t.Fatalf("%s（dark=%v）标志外角 (%d,%d) 应透出画布底色 %d，实际 RGBA=%v", scene, dark, pt[0], pt[1], wantBG, c)
+			}
+		}
+		// 检查标志内部真实渲染出钴蓝轮廓与深藏蓝面罩。
+		var bluePx, darkPx int
+		for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+			for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+				c := img.RGBAAt(x, y)
+				if int(c.B)-int(c.R) > 80 && c.B > 150 {
+					bluePx++
+				}
+				if c.R < 35 && c.G < 45 && c.B < 65 && c.B > c.R+10 {
+					darkPx++
+				}
+			}
+		}
+		if bluePx < 200 || darkPx < 100 {
+			t.Fatalf("%s（dark=%v）标志区域未正常绘制羽灵主体：bluePx=%d darkPx=%d rect=%v", scene, dark, bluePx, darkPx, rect)
+		}
+	}
+
+	for _, dark := range []bool{false, true} {
+		h := newHarness(t)
+		h.tester.SetDark(dark)
+		h.app.setGateway(testGateway)
+		h.settle()
+
+		// 1. 欢迎页：Plume 品牌名、问候语、56×56 透明羽灵标志水平居中。
+		if !h.tester.HasText("Plume") || !h.tester.HasText(greeting(h.tester.Now())) {
+			t.Fatalf("欢迎页（dark=%v）应显示 Plume 与问候语，画面上是 %q", dark, h.tester.Texts())
+		}
+		welcomeLogo, ok := h.tester.Find("Plume 标志")
+		if !ok {
+			t.Fatalf("欢迎页（dark=%v）找不到 Plume 标志", dark)
+		}
+		paneCenterX := (sidebarDefaultWidth + (1240 - cardInset)) / 2
+		logoCenterX := welcomeLogo.X + welcomeLogo.W/2
+		if diff := logoCenterX - paneCenterX; diff < -2 || diff > 2 {
+			t.Fatalf("欢迎页标志应水平居中在对话区（期望 %.1f，实际 %.1f，rect=%v）", paneCenterX, logoCenterX, welcomeLogo)
+		}
+		assertLogoRendered(t, h.tester, welcomeLogo, dark, "欢迎页")
+
+		// 最小窗口尺寸下欢迎页标志仍完整位于视口内。
+		h.tester.SetSize(760, 500)
+		h.settle()
+		narrowLogo, ok := h.tester.Find("Plume 标志")
+		if !ok || narrowLogo.Y < 0 || narrowLogo.Y+narrowLogo.H > 500 {
+			t.Fatalf("最小窗口下欢迎页标志应完整可见：ok=%v rect=%v", ok, narrowLogo)
+		}
+		h.tester.SetSize(1240, 760)
+		h.settle()
+
+		// 2. 设置 › 关于页：切到非空会话以卸下欢迎页，确保 Find 唯一命中关于页的 Plume 标志。
+		h.app.views["about-check"] = &sessionView{
+			id:       "about-check",
+			messages: []*chatMessage{{id: 1, mine: true, text: "hello", done: true, createdAt: h.tester.Now()}},
+		}
+		h.app.currentID = "about-check"
+		h.settle()
+		if _, ok := h.tester.Find("Plume 标志"); ok {
+			t.Fatalf("切离欢迎页后不应再残留欢迎页标志（dark=%v）", dark)
+		}
+
+		h.tester.Key(ui.Cmd, ui.KeyComma)
+		h.settle()
+		if !h.app.settingsOpen {
+			t.Fatalf("按 ⌘, 应打开设置弹窗（dark=%v）", dark)
+		}
+		// 左侧设置导航中「关于」分组标题紧邻「关于」导航项，点击其下方一行命中导航按钮。
+		aboutHeader, ok := h.tester.Find("关于")
+		if !ok {
+			t.Fatalf("设置导航中找不到关于分组（dark=%v）", dark)
+		}
+		h.tester.ClickAt(aboutHeader.X+aboutHeader.W/2, aboutHeader.Y+aboutHeader.H+16)
+		h.settle()
+		if h.app.settingsSection != secAbout {
+			t.Fatalf("点击关于导航项后应切到关于页，实际 %q（dark=%v）", h.app.settingsSection, dark)
+		}
+		if !h.tester.HasText("Plume") || !h.tester.HasText("v"+appVersion) || !h.tester.HasText(h.app.dataDir) {
+			t.Fatalf("关于页（dark=%v）应显示 Plume、版本号与数据目录，画面上是 %q", dark, h.tester.Texts())
+		}
+		aboutLogo, ok := h.tester.Find("Plume 标志")
+		if !ok {
+			t.Fatalf("关于页（dark=%v）找不到 Plume 标志", dark)
+		}
+		assertLogoRendered(t, h.tester, aboutLogo, dark, "关于页")
+	}
+}
+
+func absDiffU8(a, b uint8) uint8 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}

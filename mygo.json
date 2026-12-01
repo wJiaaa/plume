@@ -1,8 +1,9 @@
 {
-  "name": "plume",
+  "name": "Plume",
   "identifier": "ai.plume.app",
   "version": "0.1.0",
   "out": "build",
+  "resourcesExclude": ["logo.png"],
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }
 }
