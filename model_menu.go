@@ -11,24 +11,23 @@ import (
 // composerModel 是输入框模型菜单里的一个模型，来自 Magpie 网关（见 app.setGateway）。
 type composerModel struct {
 	// id 是 `magpie/<modelID>`，和 Magpie 写的 defaultModel 同一种写法。
-	id       string
-	modelID  string
-	name     string
-	provider string
-	window   string // 上下文窗口，旧 Plume formatWindow 的写法
+	id            string
+	modelID       string
+	name          string
+	provider      string
+	window        string // 上下文窗口，旧 Plume formatWindow 的写法
+	contextTokens int
 }
 
 // 对齐 Plume ModelMenu.tsx + Popover.tsx + theme.css 的常量。
 const (
-	modelMenuWideWidth  float32 = 272 // MENU_WIDTH.wide
-	modelMenuRailWidth  float32 = 380 // MODEL_MENU_RAIL_WIDTH
-	modelMenuMaxHeight  float32 = 420 // MODEL_MENU_MAX_HEIGHT
-	modelMenuSearchFrom         = 8   // SEARCH_FROM
-	modelMenuShortcuts          = 4   // SHORTCUTS
-	modelMenuInset      float32 = 4   // --plume-menu-inset
-	modelMenuRowHeight  float32 = 28  // --plume-menu-row
-	modelMenuGap        float32 = 8   // Popover GAP
-	modelMenuEdgeMargin float32 = 12  // Popover MARGIN
+	modelMenuWideWidth          = popoverWidthWide // MENU_WIDTH.wide
+	modelMenuRailWidth  float32 = 380              // MODEL_MENU_RAIL_WIDTH
+	modelMenuMaxHeight  float32 = 420              // MODEL_MENU_MAX_HEIGHT
+	modelMenuSearchFrom         = 8                // SEARCH_FROM
+	modelMenuShortcuts          = 4                // SHORTCUTS
+	modelMenuInset              = popoverMenuInset
+	modelMenuRowHeight          = popoverMenuRowH
 )
 
 // modelRailPick 对应 Plume ModelRail 的筛选值："all" | "favourites" | modelBrand。
@@ -227,6 +226,7 @@ func (a *app) ambiguousModelNames(groups []modelGroup) map[string]bool {
 }
 
 func (a *app) openModelMenu(c *ui.Context, fromSettings bool) {
+	a.closeTransientPopovers()
 	a.modelMenuOpen = true
 	a.modelMenuFromSettings = fromSettings
 	a.modelMenuQuery = ""
@@ -267,7 +267,7 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	tip := fmt.Sprintf("%s · %s · %s 上下文", model.provider, model.name, model.window)
 
 	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
 	background := ui.Transparent
 	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
 		background = p.cardHover
@@ -291,8 +291,6 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 		})
 		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
 	})
-	a.modelBtnBounds = btn.Bounds()
-	a.modelBtnHovered = btn.Hovered()
 	if btn.Clicked() {
 		if a.modelMenuOpen && !a.modelMenuFromSettings {
 			a.closeModelMenu(c)
@@ -314,7 +312,8 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 
 	openHere := a.modelMenuOpen && a.modelMenuFromSettings
 	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 12, 0, 14).Radius(p.rBtn).Gap(8).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).Tooltip(tip)
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).
+		Label("当前模型：" + label).Tooltip(tip).Bind(&a.modelSelectHandle)
 	bg := p.card
 	if openHere || btn.Hovered() {
 		bg = p.cardHover
@@ -329,8 +328,6 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 		ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(p.inkFaint).Shrink(0).
 			AnimatePose(chevron, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong})
 	})
-	a.modelSelectBounds = btn.Bounds()
-	a.modelSelectHovered = btn.Hovered()
 	if btn.Clicked() {
 		if openHere {
 			a.closeModelMenu(c)
@@ -438,101 +435,51 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 		}
 	}
 
-	// 计算弹层尺寸与定位（对齐 Popover.tsx:358-487）。
-	winW, winH := c.Size()
 	menuW := modelMenuWideWidth
 	if railed {
 		menuW = modelMenuRailWidth
 	}
-	maxW := max(float32(220), winW-modelMenuEdgeMargin*2)
-	if menuW > maxW {
-		menuW = maxW
-	}
-
-	anchor := a.modelBtnBounds
-	triggerHovered := a.modelBtnHovered
+	anchorHandle := a.modelBtnHandle
+	placement := popoverTop
+	columnHandle := a.chatPaneHandle
 	if forSettings {
-		anchor = a.modelSelectBounds
-		triggerHovered = a.modelSelectHovered
+		anchorHandle = a.modelSelectHandle
+		placement = popoverBottom
+		columnHandle = ui.Handle{}
 	}
+	rowRadius := popoverRowRadius(p)
 
-	topEdge := max(modelMenuEdgeMargin, mainToolbarHeight+modelMenuGap)
-	spaceAbove := max(float32(120), anchor.Y-modelMenuGap-topEdge)
-	spaceBelow := max(float32(120), winH-(anchor.Y+anchor.H)-modelMenuGap-modelMenuEdgeMargin)
-
-	placeBottom := forSettings
-	if forSettings {
-		if spaceBelow < min(modelMenuMaxHeight, spaceAbove) && spaceAbove > spaceBelow {
-			placeBottom = false
-		}
+	spec := popoverSpec{
+		key:          "model-pop-card",
+		anchorHandle: anchorHandle,
+		columnHandle: columnHandle,
+		placement:    placement,
+		align:        popoverAlignEnd,
+		width:        menuW,
+		role:         ui.RoleMenu,
+		label:        "选择模型",
+		scrollState:  &a.modelMenuScroll,
+		handleEscape: true,
+		onClose:      func() { a.closeModelMenu(c) },
+	}
+	if searchable {
+		spec.height = modelMenuMaxHeight
+		spec.header = func() { a.buildModelMenuSearch(c, p, reachable, at) }
 	} else {
-		if spaceAbove < min(modelMenuMaxHeight, spaceBelow) && spaceBelow > spaceAbove {
-			placeBottom = true
-		}
+		spec.maxHeight = modelMenuMaxHeight
+	}
+	if railed {
+		spec.aside = func() { a.buildModelRail(c, houses, hasStarred, view, p) }
 	}
 
-	availH := spaceAbove
-	if placeBottom {
-		availH = spaceBelow
-	}
-	cardMaxH := min(modelMenuMaxHeight, availH)
-
-	var desiredLeft float32
-	if forSettings {
-		desiredLeft = anchor.X + anchor.W - menuW
-	} else {
-		desiredLeft = anchor.X
-	}
-	left := min(max(modelMenuEdgeMargin, desiredLeft), max(modelMenuEdgeMargin, winW-menuW-modelMenuEdgeMargin))
-	originX := min(max(anchor.X+anchor.W/2-left, 0), menuW) / menuW
-	originY := float32(1)
-	if placeBottom {
-		originY = 0
-	}
-
-	shadowAlpha := [2]float32{0.12, 0.08}
-	if p.dark {
-		shadowAlpha = [2]float32{0.32, 0.20}
-	}
-	// 行圆角取卡片圆角减去 4px 内衬，与卡片同心（Plume: calc(--plume-radius-menu - --plume-menu-inset)）。
-	rowRadius := max(float32(0), p.rCard-modelMenuInset)
-
-	// satin 的浮层过渡：从触发按钮那一侧轻轻滑出、放大、淡入。卡片在按钮上方时往上出，在下方时往下出。
-	pop := motion.Popover()
-	enter, exit := *pop.Enter, *pop.Exit
-	enter.Flip, exit.Flip = false, false
-	if !placeBottom {
-		enter.Y, exit.Y = -enter.Y, -exit.Y
-	}
-	pop.Enter, pop.Exit = &enter, &exit
-
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("model-pop-card")).Absolute().Left(left).Width(menuW).
-			Radius(p.rCard).Background(p.float).Border(1, p.lineFloat).Clip().
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, shadowAlpha[0])).Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, shadowAlpha[1])).
-			TransformOrigin(originX, originY).Transition(pop)
-		if placeBottom {
-			card.Top(anchor.Y + anchor.H + modelMenuGap)
-		} else {
-			card.Bottom(winH - anchor.Y + modelMenuGap)
-		}
-		if searchable {
-			card.Height(cardMaxH)
-		} else {
-			card.MaxHeight(cardMaxH)
-		}
-
+	pointerMoved := false
+	spec.onCard = func(card ui.Element) {
 		// 追踪卡片坐标系内的指针位移：只有指针真的动了才把高亮交给悬停行，避免方向键滚动把高亮拽回静止鼠标底下。
-		pointerMoved := false
 		if px, py, over := card.PointerPosition(); over {
 			if px != a.modelMenuLastPtr.X || py != a.modelMenuLastPtr.Y {
 				a.modelMenuLastPtr = ui.Point{X: px, Y: py}
 				pointerMoved = true
 			}
-		}
-
-		if card.PressedOutside() && !triggerHovered {
-			a.closeModelMenu(c)
 		}
 		if card.OverlayShortcut(0, ui.KeyEscape) {
 			if a.modelMenuQuery != "" {
@@ -558,93 +505,45 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 				a.closeModelMenu(c)
 			}
 		}
-
-		card.Children(func() {
-			// 1. 顶部搜索框（Popover header 槽位，列表滚动时固定不动）
-			if searchable {
-				a.buildModelMenuSearch(c, p, reachable, at)
-			}
-
-			// 2. 主体：左侧厂商标（aside 槽位）+ 右侧滚动列表（Scroller + MenuBody）
-			bodyRow := ui.Row(c.Key("model-menu-body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch)
-			bodyRow.Children(func() {
-				if railed {
-					a.buildModelRail(c, houses, hasStarred, view, p)
-				}
-
-				// Scroller 包装盒：四边 4px 外边距（.plume-menu-scroll），垂直溢出时加边缘渐隐与 12px 右内衬让开滑块。
-				scrollWrap := ui.Box(c.Key("model-scroll-wrap")).Grow(1).MinWidth(0).MinHeight(0).Margin(modelMenuInset)
-				overflowing := a.modelMenuScroll.MaxY > 0.5
-				topFade := !searchable && a.modelMenuScroll.Y > 1
-				bottomFade := overflowing && (a.modelMenuScroll.MaxY-a.modelMenuScroll.Y) > 1
-				if wrapH := scrollWrap.Bounds().H; wrapH > 20 && (topFade || bottomFade) {
-					tf := float32(0)
-					if topFade {
-						tf = min(min(float32(36), wrapH/5), a.modelMenuScroll.Y) / wrapH
-					}
-					bf := float32(0)
-					if bottomFade {
-						bf = min(min(float32(48), wrapH/5), a.modelMenuScroll.MaxY-a.modelMenuScroll.Y) / wrapH
-					}
-					scrollWrap.MaskLinearGradient(verticalFadeMask(tf, bf))
-				}
-
-				scrollWrap.Children(func() {
-					scroller := ui.Scroll(c.Key("model-menu-scroll")).Fill().TrackScroll(&a.modelMenuScroll).
-						ScrollbarStyle(ui.ScrollbarStyle{
-							TrackWidth: 8,
-							ThumbWidth: 4,
-							MinLength:  24,
-							Thumb:      p.ink.Alpha(0.18),
-							Hover:      p.ink.Alpha(0.36),
-							Active:     p.ink.Alpha(0.50),
-						})
-					scroller.Children(func() {
-						list := ui.Column(c.Key("model-menu-list")).FillWidth()
-						if overflowing {
-							list.Padding(0, 12, 0, 0)
-						}
-						list.Children(func() {
-							if len(sections) == 0 {
-								ui.Box(c).FillWidth().Padding(24, 8).Center().Children(func() {
-									ui.Text(c, "没有匹配的模型").FontSize(13).TextColor(p.inkFaint)
-								})
-								return
-							}
-							for _, section := range sections {
-								folded := !opened(section)
-								a.buildModelSectionHead(c, section, folded, rowRadius, p)
-								if folded {
-									continue
-								}
-								baseIdx := starts[section.key]
-								// 行与行之间留一丝空隙，填了底的那行读起来是一张自己的卡片。
-								ui.Column(c).FillWidth().Gap(2).Children(func() {
-									for offset, modelIndex := range section.models {
-										flatIdx := baseIdx + offset
-										shortcut := 0
-										if !searchable && a.modelMenuQuery == "" && flatIdx < modelMenuShortcuts {
-											shortcut = flatIdx + 1
-										}
-										if a.buildModelMenuRow(c, section.key, modelIndex, flatIdx, at, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
-											a.chooseModel(modelIndex)
-											a.closeModelMenu(c)
-										}
-									}
-								})
-							}
-						})
-					})
-				})
+	}
+	spec.body = func(_ ui.Element) {
+		if len(sections) == 0 {
+			ui.Box(c).FillWidth().Padding(24, 8).Center().Children(func() {
+				ui.Text(c, "没有匹配的模型").FontSize(13).TextColor(p.inkFaint)
 			})
-		})
-	})
+			return
+		}
+		for _, section := range sections {
+			folded := !opened(section)
+			a.buildModelSectionHead(c, section, folded, rowRadius, p)
+			if folded {
+				continue
+			}
+			baseIdx := starts[section.key]
+			// 行与行之间留一丝空隙，填了底的那行读起来是一张自己的卡片。
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for offset, modelIndex := range section.models {
+					flatIdx := baseIdx + offset
+					shortcut := 0
+					if !searchable && a.modelMenuQuery == "" && flatIdx < modelMenuShortcuts {
+						shortcut = flatIdx + 1
+					}
+					if a.buildModelMenuRow(c, section.key, modelIndex, flatIdx, at, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
+						a.chooseModel(modelIndex)
+						a.closeModelMenu(c)
+					}
+				}
+			})
+		}
+	}
+	a.buildPopover(c, p, spec)
 }
 
 // buildModelMenuSearch 对齐 Plume MenuSearch：34px 高、13px 放大镜、无内框单行输入、清除钮、方向键/回车/Esc。
+// 下方的分隔线由 buildPopover 的 header 槽位统一绘制。
 func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at int) {
 	ui.Row(c.Key("model-menu-search-bar")).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.lineFloat).Children(func() {
+		AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.inkFaint).Shrink(0)
 		in := ui.TextInputBase(c.Key("model-menu-search-input"), &a.modelMenuQuery).
 			Label("搜索模型或供应商").

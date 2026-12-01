@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/agent"
@@ -73,6 +76,13 @@ func newHarness(t *testing.T) *harness {
 		h.usedIDs = append(h.usedIDs, modelID)
 		return h.model
 	}
+	h.app.newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+		opts.Command = []string{"/bin/sh"}
+		opts.Dir = dataDir
+		opts.ShellIntegration = false
+		return terminal.New(opts)
+	}
+	t.Cleanup(h.app.closeAllTerminals)
 	h.tester = ui.NewTester(h.app.view, 1240, 760)
 	return h
 }
@@ -329,49 +339,49 @@ func TestSidebarResize(t *testing.T) {
 	}
 
 	// 悬停在分界处显示左右调宽光标，移开恢复默认。
-	h.tester.Move(sidebarDefaultWidth, 300)
+	h.tester.Move(railWidth+sidebarDefaultWidth, 300)
 	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
 		t.Fatalf("悬停侧栏边界应显示调宽光标，实际是 %v", got)
 	}
-	h.tester.Move(400, 300)
+	h.tester.Move(railWidth+sidebarDefaultWidth+40, 100)
 	if got := h.tester.Cursor(); got != ui.CursorDefault {
 		t.Fatalf("移开后应恢复默认光标，实际是 %v", got)
 	}
 
-	// 拖宽 100px，侧栏开关位置同步右移，松手后落盘。
+	// 拖宽 100px，侧栏开关保持固定在顶行左端，松手后落盘。
 	toggleBefore, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
 	if !ok {
 		t.Fatal("找不到侧栏开关")
 	}
-	h.tester.Move(sidebarDefaultWidth, 300)
-	h.tester.Press(sidebarDefaultWidth, 300)
-	h.tester.Move(sidebarDefaultWidth+100, 300)
+	h.tester.Move(railWidth+sidebarDefaultWidth, 300)
+	h.tester.Press(railWidth+sidebarDefaultWidth, 300)
+	h.tester.Move(railWidth+sidebarDefaultWidth+100, 300)
 	if h.app.prefs.SidebarWidth != sidebarDefaultWidth+100 {
 		t.Fatalf("拖宽后宽度应为 %v，实际 %v", sidebarDefaultWidth+100, h.app.prefs.SidebarWidth)
 	}
 	toggleAfter, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
-	if !ok || toggleAfter.X != toggleBefore.X+100 {
-		t.Fatalf("侧栏开关应跟着右移 100px：之前 %v，之后 %v", toggleBefore, toggleAfter)
+	if !ok || toggleAfter.X != toggleBefore.X {
+		t.Fatalf("侧栏开关应固定在顶行左端不随宽度移动：之前 %v，之后 %v", toggleBefore, toggleAfter)
 	}
-	h.tester.Release(sidebarDefaultWidth+100, 300)
+	h.tester.Release(railWidth+sidebarDefaultWidth+100, 300)
 	waitSavedWidth(sidebarDefaultWidth + 100)
 
 	// 拖过上限后回拉：指针回到边界内之前保持上限，过线后重新跟手。
-	startX := h.app.prefs.SidebarWidth
+	startX := railWidth + h.app.prefs.SidebarWidth
 	h.tester.Press(startX, 300)
-	h.tester.Move(sidebarMaxWidth+40, 300)
+	h.tester.Move(railWidth+sidebarMaxWidth+40, 300)
 	if h.app.prefs.SidebarWidth != sidebarMaxWidth {
 		t.Fatalf("拖过上限应夹在 %v，实际 %v", sidebarMaxWidth, h.app.prefs.SidebarWidth)
 	}
-	h.tester.Move(sidebarMaxWidth+20, 300)
+	h.tester.Move(railWidth+sidebarMaxWidth+20, 300)
 	if h.app.prefs.SidebarWidth != sidebarMaxWidth {
 		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.prefs.SidebarWidth)
 	}
-	h.tester.Move(400, 300)
+	h.tester.Move(railWidth+400, 300)
 	if h.app.prefs.SidebarWidth != 400 {
 		t.Fatalf("指针回到边界内后应跟到 400，实际 %v", h.app.prefs.SidebarWidth)
 	}
-	h.tester.Release(400, 300)
+	h.tester.Release(railWidth+400, 300)
 	waitSavedWidth(400)
 
 	// 窗口缩窄只临时收窄实际显示宽度，不改写偏好；窗口拉宽后恢复。
@@ -380,46 +390,46 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.prefs.SidebarWidth != 400 {
 		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.prefs.SidebarWidth)
 	}
-	if shown, _ := h.app.sidebarWidthFor(760); shown != 340 {
-		t.Fatalf("760px 窗口下侧栏显示宽度应夹到 340，实际 %v", shown)
+	if shown, _ := h.app.sidebarWidthFor(760); shown != 292 {
+		t.Fatalf("760px 窗口下扣除 48px 活动栏后侧栏显示宽度应夹到 292，实际 %v", shown)
 	}
-	toggleNarrow, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
-	if !ok || toggleNarrow.X != 340-10-28 {
-		t.Fatalf("窄窗下侧栏开关应停在 %v，实际 %v", 340-10-28, toggleNarrow)
+	h.tester.Move(railWidth+292, 300)
+	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("窄窗下侧栏分界应在 %v，实际光标 %v", railWidth+292, got)
 	}
 	h.tester.SetSize(1240, 760)
 	h.tester.Frame()
-	toggleWide, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
-	if !ok || toggleWide.X != 400-10-28 {
-		t.Fatalf("窗口拉宽后侧栏开关应回到 %v，实际 %v", 400-10-28, toggleWide)
+	h.tester.Move(railWidth+400, 300)
+	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("窗口拉宽后侧栏分界应回到 %v，实际光标 %v", railWidth+400, got)
 	}
 
 	// 拖过下限夹在 sidebarMinWidth。
-	h.tester.Press(400, 300)
-	h.tester.Move(180, 300)
+	h.tester.Press(railWidth+400, 300)
+	h.tester.Move(railWidth+180, 300)
 	if h.app.prefs.SidebarWidth != sidebarMinWidth {
 		t.Fatalf("拖过下限应夹在 %v，实际 %v", sidebarMinWidth, h.app.prefs.SidebarWidth)
 	}
-	h.tester.Release(180, 300)
+	h.tester.Release(railWidth+180, 300)
 	waitSavedWidth(sidebarMinWidth)
 
 	// 双击边界恢复默认宽度。
-	h.tester.ClickAt(sidebarMinWidth, 300)
-	h.tester.ClickAt(sidebarMinWidth, 300)
+	h.tester.ClickAt(railWidth+sidebarMinWidth, 300)
+	h.tester.ClickAt(railWidth+sidebarMinWidth, 300)
 	if h.app.prefs.SidebarWidth != sidebarDefaultWidth {
 		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", sidebarDefaultWidth, h.app.prefs.SidebarWidth)
 	}
 	waitSavedWidth(sidebarDefaultWidth)
 
 	// 先拖到 310，再收起侧栏：收起后边界不再响应，重新展开后保持 310。
-	h.tester.Press(sidebarDefaultWidth, 300)
-	h.tester.Move(310, 300)
-	h.tester.Release(310, 300)
+	h.tester.Press(railWidth+sidebarDefaultWidth, 300)
+	h.tester.Move(railWidth+310, 300)
+	h.tester.Release(railWidth+310, 300)
 	waitSavedWidth(310)
 
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
-	h.tester.Move(310, 300)
+	h.tester.Move(railWidth+310, 300)
 	if got := h.tester.Cursor(); got == ui.CursorResizeColumn {
 		t.Fatal("侧栏收起后不应再命中调宽热区")
 	}
@@ -428,17 +438,40 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.prefs.SidebarWidth != 310 {
 		t.Fatalf("重新展开后宽度应保持 310，实际 %v", h.app.prefs.SidebarWidth)
 	}
-	toggleRestored, ok := h.tester.Find("收起侧边栏 (" + shortcutLabel("B") + ")")
-	if !ok || toggleRestored.X != 310-10-28 {
-		t.Fatalf("重新展开后侧栏开关应在 %v，实际 %v", 310-10-28, toggleRestored)
+	h.tester.Move(railWidth+310, 300)
+	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("重新展开后侧栏分界应在 %v，实际光标 %v", railWidth+310, got)
 	}
 }
 
-func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
+func TestShellStructureAndTopBar(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
+	h.app.sessions = []session.Summary{{ID: "s1", Title: "外壳测试会话", UpdatedAt: time.Now().UnixMilli()}}
+	h.app.views["s1"] = &sessionView{id: "s1"}
+	h.app.currentID = "s1"
 	h.settle()
 
+	// 活动栏：48px 固定在最左侧，顶部是对话入口，底部是设置入口。
+	railChat, ok := h.tester.Find("对话")
+	if !ok {
+		t.Fatal("找不到活动栏对话按钮")
+	}
+	railSettings, ok := h.tester.Find("设置")
+	if !ok {
+		t.Fatal("找不到活动栏设置按钮")
+	}
+	if railChat.X < 0 || railChat.X+railChat.W > railWidth || railSettings.X < 0 || railSettings.X+railSettings.W > railWidth {
+		t.Fatalf("对话与设置按钮应在最左侧 48px 活动栏内：chat=%v settings=%v", railChat, railSettings)
+	}
+	if railChat.Y < mainToolbarHeight {
+		t.Fatalf("活动栏对话按钮应在 40px 顶行下方：chat=%v", railChat)
+	}
+	if railSettings.Y <= railChat.Y+400 {
+		t.Fatalf("活动栏设置按钮应在活动栏底部：chat=%v settings=%v", railChat, railSettings)
+	}
+
+	// 顶行按钮：后退、前进、侧栏开关固定排在红绿灯右侧，位置不随侧栏开合变化。
 	back, ok := h.tester.Find("后退")
 	if !ok {
 		t.Fatal("找不到后退按钮")
@@ -451,17 +484,32 @@ func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到侧栏开关")
 	}
-	if back.X != 82 || forward.X != back.X+28+4 {
-		t.Fatalf("后退/前进应紧挨红绿灯右侧（x=82 起）：back=%v forward=%v", back, forward)
+	if back.X != 82 || forward.X != back.X+28+6 || toggle.X != forward.X+28+2 {
+		t.Fatalf("后退/前进/侧栏开关应紧挨红绿灯右侧固定排列（x=82 起，间距 6/2）：back=%v forward=%v toggle=%v", back, forward, toggle)
 	}
 	if back.Y != toggle.Y || forward.Y != toggle.Y {
 		t.Fatalf("后退/前进应与侧栏开关垂直对齐：back=%v forward=%v toggle=%v", back, forward, toggle)
 	}
-	if forward.X+forward.W >= toggle.X {
-		t.Fatalf("展开时后退/前进不应压到侧栏开关：forward=%v toggle=%v", forward, toggle)
+
+	// 对话标题位于卡片外圈的 40px 顶行中，展开时紧跟侧栏右侧。
+	titleOpen, ok := h.tester.Find("外壳测试会话")
+	if !ok {
+		t.Fatal("找不到顶行对话标题")
+	}
+	if titleOpen.Y >= mainToolbarHeight || titleOpen.X != railWidth+sidebarDefaultWidth+14 {
+		t.Fatalf("展开时对话标题应位于顶行且在侧栏右侧 14px：title=%v", titleOpen)
 	}
 
-	// 收起侧栏：后退/前进位置不变，侧栏开关退到前进按钮右侧且不重叠。
+	// 侧栏展开时，侧栏内「新对话」落在活动栏右侧、顶行下方的合体圆角卡片左半边。
+	newChat, ok := h.tester.Find("新对话")
+	if !ok {
+		t.Fatal("找不到侧栏内的新对话按钮")
+	}
+	if newChat.X <= railWidth || newChat.X+newChat.W >= railWidth+sidebarDefaultWidth || newChat.Y < mainToolbarHeight {
+		t.Fatalf("新对话按钮应在活动栏右侧、顶行下方的卡片侧栏内：newChat=%v", newChat)
+	}
+
+	// 收起侧栏：后退/前进/侧栏开关与活动栏按钮位置全部不变，顶行标题左移并避开侧栏开关右侧 10px。
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
 	backCollapsed, ok := h.tester.Find("后退")
@@ -469,8 +517,63 @@ func TestTopBarNavButtonsBesideTrafficLights(t *testing.T) {
 		t.Fatalf("收起后后退按钮位置不应变化：before=%v after=%v", back, backCollapsed)
 	}
 	toggleCollapsed, ok := h.tester.Find("展开侧边栏 (" + shortcutLabel("B") + ")")
-	if !ok || toggleCollapsed.X != forward.X+forward.W+4 {
-		t.Fatalf("收起后侧栏开关应在前进按钮右侧 4px：forward=%v toggle=%v", forward, toggleCollapsed)
+	if !ok || toggleCollapsed.X != toggle.X {
+		t.Fatalf("收起后侧栏开关位置不应变化：before=%v after=%v", toggle, toggleCollapsed)
+	}
+	titleCollapsed, ok := h.tester.Find("外壳测试会话")
+	if !ok || titleCollapsed.Y >= mainToolbarHeight || titleCollapsed.X != toggleCollapsed.X+toggleCollapsed.W+10 {
+		t.Fatalf("收起后标题应留在顶行且在侧栏开关右侧 10px：toggle=%v title=%v", toggleCollapsed, titleCollapsed)
+	}
+	railSettingsCollapsed, ok := h.tester.Find("设置")
+	if !ok || railSettingsCollapsed.X != railSettings.X || railSettingsCollapsed.Y != railSettings.Y {
+		t.Fatalf("收起后活动栏设置按钮位置不应变化：before=%v after=%v", railSettings, railSettingsCollapsed)
+	}
+
+	// 点击活动栏底部的设置按钮打开设置弹窗。
+	if err := h.tester.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !h.app.settingsOpen {
+		t.Fatal("点击活动栏设置按钮应打开设置弹窗")
+	}
+	h.app.settingsOpen = false
+	h.settle()
+
+	// 展开侧栏途中：顶行 20px 分隔线越过按钮区后即与下方卡片 1px 分隔线同列同步显出，不延迟到滑完后再淡入。
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.tester.Advance(180 * time.Millisecond)
+	img := h.tester.Image()
+	bg := img.RGBAAt(int(railWidth+sidebarDefaultWidth)+100, 20)
+	// 找到顶行 20px 竖线当前所在的像素列，并核对卡片内侧栏右描边正好落在同一列。
+	foundTopX := -1
+	for x := int(toggleCollapsed.X+toggleCollapsed.W) + 10; x < int(railWidth+sidebarDefaultWidth)+4; x++ {
+		if img.RGBAAt(x, 20) != bg {
+			foundTopX = x
+			break
+		}
+	}
+	if foundTopX < 0 {
+		t.Fatal("展开侧栏 180ms（越过按钮区后）顶行分隔线应已同步显现，不应延迟到展开结束后才出现")
+	}
+	cardDivider := img.RGBAAt(foundTopX, 120)
+	cardSidebarBg := img.RGBAAt(foundTopX-4, 120)
+	cardChatBg := img.RGBAAt(foundTopX+4, 120)
+	if cardDivider == cardSidebarBg || cardDivider == cardChatBg {
+		t.Fatalf("展开途中顶行分隔线（x=%d）应与下方卡片内 1px 分隔线严格同列：divider=%v sidebar=%v chat=%v", foundTopX, cardDivider, cardSidebarBg, cardChatBg)
+	}
+
+	// 回到新对话（无顶行标题）：顶行 20px 分隔线隐藏，下方卡片内 1px 分隔线保留。
+	h.settle()
+	h.app.openSession("")
+	h.settle()
+	welcomeImg := h.tester.Image()
+	dividerX := int(railWidth + sidebarDefaultWidth - 1)
+	welcomeBg := welcomeImg.RGBAAt(dividerX+40, 20)
+	if got := welcomeImg.RGBAAt(dividerX, 20); got != welcomeBg {
+		t.Fatalf("新对话无标题时顶行不应显示竖向分隔线（x=%d）：got=%v bg=%v", dividerX, got, welcomeBg)
+	}
+	if welcomeImg.RGBAAt(dividerX, 120) == welcomeImg.RGBAAt(dividerX-4, 120) {
+		t.Fatalf("新对话时下方卡片内侧栏 1px 分隔线应继续显示（x=%d）", dividerX)
 	}
 }
 
@@ -511,8 +614,8 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 
 	// 在对话区中央向上轻滚一格（<= 160px）：离开底部但未达显现门槛，按钮不应出现。
-	paneLeft := sidebarDefaultWidth
-	paneRight := float32(1240) - cardInset
+	paneLeft := railWidth + sidebarDefaultWidth
+	paneRight := float32(1240) - cardInset - 1
 	paneCenterX := (paneLeft + paneRight) / 2
 	h.tester.Move(paneCenterX, 320)
 	h.tester.Scroll(paneCenterX, 320, 0, -80)
@@ -662,5 +765,286 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 	if tr.Exit == nil || tr.Exit.Y != 0 || tr.Exit.Opacity != 0 {
 		t.Fatalf("退场过渡应原地纯淡出（Y=0），实际 %+v", tr.Exit)
+	}
+}
+
+func (h *harness) waitTerminalText(tab *panelTab, substr string) {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for {
+			select {
+			case fn := <-h.updates:
+				fn()
+			default:
+				goto checked
+			}
+		}
+	checked:
+		if tab.term != nil && strings.Contains(tab.term.Text(), substr) {
+			return
+		}
+		if time.Now().After(deadline) {
+			var got string
+			if tab.term != nil {
+				got = tab.term.Text()
+			}
+			h.t.Fatalf("等不到终端输出 %q，当前内容 %q", substr, got)
+		}
+		time.Sleep(15 * time.Millisecond)
+		h.tester.Frame()
+	}
+}
+
+func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
+	h := newHarness(t)
+	h.settle()
+
+	if h.app.panelOpen || len(h.app.panelTabs) != 0 {
+		t.Fatalf("初始面板应关闭且未启动终端：open=%v tabs=%d", h.app.panelOpen, len(h.app.panelTabs))
+	}
+	toggleClosed, ok := h.tester.Find("打开面板")
+	if !ok {
+		t.Fatal("找不到右上角打开面板按钮")
+	}
+
+	// 点击打开面板：懒创建终端 1，按钮位置原地不动并切换为「收起面板」。
+	if err := h.tester.Click("打开面板"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.app.panelOpen || len(h.app.panelTabs) != 1 {
+		t.Fatalf("打开后应创建终端 1：open=%v tabs=%d", h.app.panelOpen, len(h.app.panelTabs))
+	}
+	toggleOpen, ok := h.tester.Find("收起面板")
+	if !ok || toggleOpen.X != toggleClosed.X || toggleOpen.Y != toggleClosed.Y {
+		t.Fatalf("面板开关开合时应原地不动：closed=%v open=%v", toggleClosed, toggleOpen)
+	}
+	if !h.tester.HasText("终端 1") {
+		t.Fatalf("顶行应显示终端 1 标签，画面上是 %q", h.tester.Texts())
+	}
+
+	// 打开后焦点自动落入终端，可直接键入命令并看到输出。
+	tab1 := h.app.activePanelTab()
+	h.tester.Type("echo plume-term-ok")
+	h.tester.Key(0, ui.KeyEnter)
+	h.waitTerminalText(tab1, "\nplume-term-ok")
+
+	// ⌃` 收起面板：保留后台终端，再按一次恢复同一终端和已有输出。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	if h.app.panelOpen {
+		t.Fatal("按 Ctrl+` 应收起面板")
+	}
+	if len(h.app.panelTabs) != 1 || tab1.term == nil {
+		t.Fatalf("收起面板不应销毁后台终端：tabs=%d term=%v", len(h.app.panelTabs), tab1.term)
+	}
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	if !h.app.panelOpen || h.app.activePanelTab() != tab1 {
+		t.Fatalf("重新打开应恢复原终端：open=%v active=%v", h.app.panelOpen, h.app.activePanelTab())
+	}
+	if !strings.Contains(tab1.term.Text(), "plume-term-ok") {
+		t.Fatalf("重新打开后原终端输出应保留，实际 %q", tab1.term.Text())
+	}
+
+	// 点「+」新建终端 2，切回终端 1，再逐个关闭，关完最后一个自动收起面板。
+	if err := h.tester.Click("新建终端"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if len(h.app.panelTabs) != 2 || h.app.activePanelTab().number != 2 {
+		t.Fatalf("点加号后应切到终端 2：tabs=%d active=%+v", len(h.app.panelTabs), h.app.activePanelTab())
+	}
+	if err := h.tester.Click("终端 1"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Frame()
+	if h.app.activePanelTab().id != tab1.id {
+		t.Fatalf("点击终端 1 应切回终端 1，实际 %+v", h.app.activePanelTab())
+	}
+	if err := h.tester.Click("关闭终端 2"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Frame()
+	if len(h.app.panelTabs) != 1 || !h.app.panelOpen {
+		t.Fatalf("关闭终端 2 后应保留终端 1 且面板仍开着：tabs=%d open=%v", len(h.app.panelTabs), h.app.panelOpen)
+	}
+	if err := h.tester.Click("关闭终端 1"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if len(h.app.panelTabs) != 0 || h.app.panelOpen {
+		t.Fatalf("关掉最后一个终端标签后应收起面板：tabs=%d open=%v", len(h.app.panelTabs), h.app.panelOpen)
+	}
+}
+
+func TestSidePanelEscapeFocusIsolationAndExitRestart(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.tester.Frame()
+
+	// 先启动一轮流式对话。
+	h.sendByEnter("测试终端聚焦时的 Esc")
+	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
+
+	// 打开终端面板后焦点在终端里，按 Esc 不应误停正在生成的对话。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	h.tester.Key(0, ui.KeyEscape)
+	h.tester.Frame()
+	if h.app.currentView().cancel == nil {
+		t.Fatal("焦点在终端内时按 Esc 不应停止对话生成")
+	}
+
+	// 收起面板后焦点回到对话输入框，此时按 Esc 正常停下这一轮。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	h.tester.Key(0, ui.KeyEscape)
+	h.applyUntil("停下对话", func() bool { return h.app.currentView().cancel == nil })
+
+	// 重新打开终端，先清空刚才 Esc 留在 sh readline 里的前缀，再执行 exit，验证退出底栏与一键重启。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	tab := h.app.activePanelTab()
+	oldTerm := tab.term
+	h.tester.Key(ui.Ctrl, ui.KeyC)
+	h.tester.Type("exit 0")
+	h.tester.Key(0, ui.KeyEnter)
+	h.applyUntil("终端退出", func() bool { return tab.exited })
+	if !h.tester.HasText("shell 已退出（代码 0）。") {
+		t.Fatalf("终端退出后应显示退出码提示，画面上是 %q", h.tester.Texts())
+	}
+	// 底栏「新建终端」与顶行「+」按钮同名，直接点底栏按钮文本所在区域或查底部按钮。
+	restartRect, ok := h.tester.Find("shell 已退出（代码 0）。")
+	if !ok {
+		t.Fatal("找不到终端退出提示行")
+	}
+	h.tester.ClickAt(1240-cardInset-44, restartRect.Y+restartRect.H/2)
+	h.tester.Frame()
+	if tab.exited || tab.term == nil || tab.term == oldTerm {
+		t.Fatalf("点重启后应启动新终端：exited=%v same=%v", tab.exited, tab.term == oldTerm)
+	}
+}
+
+func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
+	h := newHarness(t)
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+
+	waitSavedPanelWidth := func(want float32) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			saved, err := loadPreferences(h.app.dataDir)
+			if err == nil && saved.PanelWidth == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				raw, _ := os.ReadFile(preferencesPath(h.app.dataDir))
+				t.Fatalf("落盘面板宽度应为 %v，文件是 %s", want, raw)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	dividerX := func(panelW float32) float32 { return 1240 - cardInset - panelW }
+
+	// 悬停分界线显示调宽光标，移开恢复默认。
+	h.tester.Move(dividerX(panelDefaultWidth), 300)
+	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("悬停面板分界线应显示调宽光标，实际 %v", got)
+	}
+	h.tester.Move(600, 300)
+	if got := h.tester.Cursor(); got != ui.CursorDefault {
+		t.Fatalf("移开分界线后应恢复默认光标，实际 %v", got)
+	}
+
+	// 向左拖 80px 变宽到 500，松手落盘。
+	h.tester.Press(dividerX(panelDefaultWidth), 300)
+	h.tester.Move(dividerX(panelDefaultWidth+80), 300)
+	if h.app.prefs.PanelWidth != panelDefaultWidth+80 {
+		t.Fatalf("拖宽后偏好宽度应为 %v，实际 %v", panelDefaultWidth+80, h.app.prefs.PanelWidth)
+	}
+	h.tester.Release(dividerX(panelDefaultWidth+80), 300)
+	waitSavedPanelWidth(panelDefaultWidth + 80)
+
+	// 拖过上限（1240 - 48 - 4 - 248 - 420 = 520）后回拉具备越界滞回。
+	maxW := float32(1240 - railWidth - cardInset - sidebarDefaultWidth - contentMinWidth)
+	h.tester.Press(dividerX(500), 300)
+	h.tester.Move(dividerX(maxW+40), 300)
+	if h.app.prefs.PanelWidth != maxW {
+		t.Fatalf("拖过上限应夹在 %v，实际 %v", maxW, h.app.prefs.PanelWidth)
+	}
+	h.tester.Move(dividerX(maxW+20), 300)
+	if h.app.prefs.PanelWidth != maxW {
+		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.prefs.PanelWidth)
+	}
+	h.tester.Move(dividerX(460), 300)
+	if h.app.prefs.PanelWidth != 460 {
+		t.Fatalf("指针回到边界内后应跟到 460，实际 %v", h.app.prefs.PanelWidth)
+	}
+	h.tester.Release(dividerX(460), 300)
+	waitSavedPanelWidth(460)
+
+	// 窗口缩窄只临时收窄显示宽度，不改写偏好宽度；拉宽后恢复。
+	h.tester.SetSize(760, 760)
+	h.tester.Frame()
+	if h.app.prefs.PanelWidth != 460 {
+		t.Fatalf("窄窗不应改写面板偏好宽度，实际 %v", h.app.prefs.PanelWidth)
+	}
+	if shown, _, _ := h.app.panelWidthFor(760, sidebarDefaultWidth); shown >= 300 {
+		t.Fatalf("760px 窄窗带侧栏时面板显示宽度应临时收窄，实际 %v", shown)
+	}
+	h.tester.SetSize(1240, 760)
+	h.tester.Frame()
+
+	// 拖过下限夹在 panelMinWidth，双击分界线回默认宽度。
+	h.tester.Press(dividerX(460), 300)
+	h.tester.Move(dividerX(200), 300)
+	if h.app.prefs.PanelWidth != panelMinWidth {
+		t.Fatalf("拖过下限应夹在 %v，实际 %v", panelMinWidth, h.app.prefs.PanelWidth)
+	}
+	h.tester.Release(dividerX(200), 300)
+	waitSavedPanelWidth(panelMinWidth)
+
+	h.tester.ClickAt(dividerX(panelMinWidth), 300)
+	h.tester.ClickAt(dividerX(panelMinWidth), 300)
+	if h.app.prefs.PanelWidth != panelDefaultWidth {
+		t.Fatalf("双击分界线应恢复默认宽度 %v，实际 %v", panelDefaultWidth, h.app.prefs.PanelWidth)
+	}
+	waitSavedPanelWidth(panelDefaultWidth)
+
+	// 收起后分界线不再响应悬停。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	h.tester.Move(dividerX(panelDefaultWidth), 300)
+	if got := h.tester.Cursor(); got == ui.CursorResizeColumn {
+		t.Fatal("面板收起后不应再命中调宽热区")
+	}
+}
+
+func TestSidePanelInitErrorFallback(t *testing.T) {
+	h := newHarness(t)
+	fail := true
+	realNew := h.app.newTerminal
+	h.app.newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+		if fail {
+			return nil, errors.New("mock pty unavailable")
+		}
+		return realNew(opts)
+	}
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	if !h.tester.HasText("终端无法启动") || !h.tester.HasText("mock pty unavailable") {
+		t.Fatalf("启动失败时应展示降级提示，画面上是 %q", h.tester.Texts())
+	}
+	fail = false
+	if err := h.tester.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Frame()
+	if tab := h.app.activePanelTab(); tab == nil || tab.initErr != "" || tab.term == nil {
+		t.Fatalf("重试后应成功启动终端：%+v", tab)
 	}
 }
