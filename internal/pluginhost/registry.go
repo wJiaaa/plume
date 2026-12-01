@@ -173,9 +173,17 @@ type externalPlugin struct {
 	startCancel      context.CancelFunc
 	startingKeyID    string
 	startingUnsigned bool
+	startingImage    *VerifiedImage
 	slotBusy         bool
 	breaker          circuitBreaker
 	restarts         uint64
+}
+
+func (p *externalPlugin) clearStartingLocked() {
+	p.startCancel = nil
+	p.startingKeyID = ""
+	p.startingUnsigned = false
+	p.startingImage = nil
 }
 
 // Host 是 Plume 插件统一调度与生命周期宿主，内置与外部插件共用同一注册表与校验链路。
@@ -199,6 +207,8 @@ type Host struct {
 	zeroProcsCh   chan struct{}
 	closeStarted  bool
 	closeDone     chan struct{}
+	closeErrs     []error
+	closeErr      error
 	nextStartID   uint64
 	pendingStarts map[uint64]*pendingStart
 	startWG       sync.WaitGroup
@@ -374,9 +384,11 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}
 		ep.mu.Lock()
 		oldCand := ep.current
-		hasLiveOrStaged := ep.activeInst != nil || ep.stagedImage != nil
+		hasLiveOrStaged := ep.activeInst != nil || ep.stagedImage != nil || ep.startingImage != nil
 		if ep.stagedImage != nil {
 			oldStagedToVerify[cand.id] = *ep.stagedImage
+		} else if ep.startingImage != nil {
+			oldStagedToVerify[cand.id] = *ep.startingImage
 		}
 		if hasLiveOrStaged && oldCand != nil && !oldCand.disabled() && !cand.disabled() &&
 			(cand.generation != oldCand.generation || cand.keyID != oldCand.keyID || cand.unsigned != oldCand.unsigned) {
@@ -456,9 +468,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}
 		if existing.startCancel != nil && !isPolicyTrustingManifest(h.cfg.TrustPolicy, existing.startingKeyID, existing.id, existing.startingUnsigned) {
 			toCancels = append(toCancels, existing.startCancel)
-			existing.startCancel = nil
-			existing.startingKeyID = ""
-			existing.startingUnsigned = false
+			existing.clearStartingLocked()
 		}
 		if existing.activeInst != nil && !isPolicyTrustingManifest(h.cfg.TrustPolicy, existing.activeInst.signerKeyID, existing.id, existing.activeInst.devUnsigned) {
 			toStop = append(toStop, existing.activeInst)
@@ -473,7 +483,14 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		if !oldTrustOK {
 			existing.stagedImage = nil
 		}
-		oldUsable := oldTrustOK && (existing.activeInst != nil || oldStagedValid[cand.id])
+		// 若本次在途启动已完成 stageVerifiedBinary 逐字节摘要校验且签名仍受信，即使尚未发布 Ready 也视为已验证可用旧版；
+		// 未完成摘要校验前 existing.startingImage 为 nil，绝不会把未验映像视为可用。
+		inFlightVerified := oldTrustOK &&
+			existing.startCancel != nil &&
+			existing.startingImage != nil &&
+			existing.startingImage.Generation == oldCand.generation &&
+			isPolicyTrustingManifest(h.cfg.TrustPolicy, existing.startingKeyID, existing.id, existing.startingUnsigned)
+		oldUsable := oldTrustOK && (existing.activeInst != nil || oldStagedValid[cand.id] || inFlightVerified)
 
 		// 2. 独立评估磁盘新候选 cand（绝不用 cand.disabledReason 文本反推在用旧代的信任状态）。
 		if cand.disabled() {
@@ -482,9 +499,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			if !oldUsable {
 				if existing.startCancel != nil {
 					toCancels = append(toCancels, existing.startCancel)
-					existing.startCancel = nil
-					existing.startingKeyID = ""
-					existing.startingUnsigned = false
+					existing.clearStartingLocked()
 				}
 				existing.current = cand
 				existing.stagedImage = nil
@@ -513,9 +528,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 					// 旧映像也不可用时，按禁用处理，绝不执行未核验新文件。
 					if existing.startCancel != nil {
 						toCancels = append(toCancels, existing.startCancel)
-						existing.startCancel = nil
-						existing.startingKeyID = ""
-						existing.startingUnsigned = false
+						existing.clearStartingLocked()
 					}
 					bad := *cand
 					bad.disabledCode = codeFromErr(ps.err, pluginapi.CodeUntrusted)
@@ -535,8 +548,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 				// 新候选已成功通过 staging 与逐字节 SHA-256 校验，准备原子交接。
 				imgCopy := ps.img
 				existing.stagedImage = &imgCopy
-			} else if existing.activeInst != nil || existing.stagedImage != nil {
-				// 极端竞态下旧映像刚刚激活导致第一阶段未预暂存：不跳过校验，保留旧映像等待下次 Refresh 预检。
+			} else if existing.activeInst != nil || existing.stagedImage != nil || existing.startingImage != nil {
+				// 极端竞态下旧映像刚刚激活或暂存导致第一阶段未预暂存：不跳过校验，保留旧映像等待下次 Refresh 预检。
 				if oldUsable {
 					existing.mu.Unlock()
 					continue
@@ -550,9 +563,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			// 原子交接新版本：撤销过时代际的在途启动并退休旧实例。
 			if existing.startCancel != nil {
 				toCancels = append(toCancels, existing.startCancel)
-				existing.startCancel = nil
-				existing.startingKeyID = ""
-				existing.startingUnsigned = false
+				existing.clearStartingLocked()
 			}
 			if existing.activeInst != nil {
 				oldInst := existing.activeInst
@@ -577,9 +588,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			// 同代但策略中密钥已被撤销/移除：立即撤旧。
 			if existing.startCancel != nil {
 				toCancels = append(toCancels, existing.startCancel)
-				existing.startCancel = nil
-				existing.startingKeyID = ""
-				existing.startingUnsigned = false
+				existing.clearStartingLocked()
 			}
 			bad := *cand
 			bad.disabledCode = pluginapi.CodeUntrusted
@@ -605,9 +614,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		ep.mu.Lock()
 		if ep.startCancel != nil {
 			toCancels = append(toCancels, ep.startCancel)
-			ep.startCancel = nil
-			ep.startingKeyID = ""
-			ep.startingUnsigned = false
+			ep.clearStartingLocked()
 		}
 		if ep.activeInst != nil {
 			toStop = append(toStop, ep.activeInst)
@@ -1145,11 +1152,25 @@ func (h *Host) Close(ctx context.Context) error {
 func (h *Host) verifyCloseSettled() error {
 	h.mu.RLock()
 	rem := h.reservedProcs
+	closeErr := h.closeErr
 	h.mu.RUnlock()
 	if rem != 0 {
-		return fmt.Errorf("plugin host close finished with %d outstanding process reservations", rem)
+		remErr := fmt.Errorf("plugin host close finished with %d outstanding process reservations", rem)
+		if closeErr != nil {
+			return errors.Join(closeErr, remErr)
+		}
+		return remErr
 	}
-	return nil
+	return closeErr
+}
+
+func (h *Host) recordCloseCleanupErr(err error) {
+	if err == nil {
+		return
+	}
+	h.mu.Lock()
+	h.closeErrs = append(h.closeErrs, err)
+	h.mu.Unlock()
 }
 
 func (h *Host) startCloseOnce() <-chan struct{} {
@@ -1179,9 +1200,7 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 		ep.mu.Lock()
 		if ep.startCancel != nil {
 			startCancels = append(startCancels, ep.startCancel)
-			ep.startCancel = nil
-			ep.startingKeyID = ""
-			ep.startingUnsigned = false
+			ep.clearStartingLocked()
 		}
 		if ep.activeInst != nil {
 			instSet[ep.activeInst] = struct{}{}
@@ -1233,8 +1252,10 @@ func (h *Host) runCloseOnce(
 		grace = 0
 	}
 
+	seenInsts := make(map[*runningInstance]struct{}, len(insts))
 	var wg sync.WaitGroup
 	for _, inst := range insts {
+		seenInsts[inst] = struct{}{}
 		wg.Add(1)
 		go func(ri *runningInstance) {
 			defer wg.Done()
@@ -1250,6 +1271,7 @@ func (h *Host) runCloseOnce(
 			if timer != nil {
 				timer.Stop()
 			}
+			ri.reportCloseCleanupErr()
 		}(inst)
 	}
 
@@ -1271,13 +1293,24 @@ func (h *Host) runCloseOnce(
 		h.mu.Unlock()
 
 		for _, ri := range leftover {
+			seenInsts[ri] = struct{}{}
 			ri.forceKill()
+			_ = ri.terminate(false, 0)
+			ri.reportCloseCleanupErr()
 		}
 		if rem == 0 || zeroCh == nil {
-			return
+			break
 		}
 		<-zeroCh
 	}
+
+	// 在发布 doneCh 前再次汇总所有涉及实例的实际清理错误，确保首次、并发与重复 Close 看到同一共享结果。
+	for ri := range seenInsts {
+		ri.reportCloseCleanupErr()
+	}
+	h.mu.Lock()
+	h.closeErr = errors.Join(h.closeErrs...)
+	h.mu.Unlock()
 }
 
 // Stats 返回宿主非敏感观测统计。
@@ -1645,14 +1678,13 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 	p.startCancel = startCancel
 	p.startingKeyID = snap.keyID
 	p.startingUnsigned = snap.unsigned
+	p.startingImage = nil
 	p.state = StateStarting
 	p.mu.Unlock()
 
 	clearStartCancel := func() {
 		p.mu.Lock()
-		p.startCancel = nil
-		p.startingKeyID = ""
-		p.startingUnsigned = false
+		p.clearStartingLocked()
 		p.mu.Unlock()
 	}
 	defer clearStartCancel()
@@ -1675,6 +1707,30 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 			p.mu.Unlock()
 			return nil, toHostPluginErr(err, pluginapi.CodeUntrusted)
 		}
+	}
+
+	// 暂存复制与 SHA-256 摘要核验通过后立即登记已验证映像及本次在途启动映像，
+	// 绝不拖到握手之后才登记，使握手窗口期内的 Refresh 能精准识别受信在途旧版，同时不提前认可未验映像。
+	h := p.host
+	h.mu.RLock()
+	p.mu.Lock()
+	stillCurrentAndTrusted := !h.closed.Load() &&
+		h.externals[p.id] == p &&
+		p.current != nil &&
+		!p.current.disabled() &&
+		p.current.generation == snap.generation &&
+		p.startCancel != nil &&
+		isPolicyTrustingManifest(h.cfg.TrustPolicy, snap.keyID, p.id, snap.unsigned)
+	if stillCurrentAndTrusted {
+		imgCopy := img
+		p.stagedImage = &imgCopy
+		p.startingImage = &imgCopy
+	}
+	p.mu.Unlock()
+	h.mu.RUnlock()
+	if !stillCurrentAndTrusted {
+		p.finishStartNeutral(isProbe)
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded or untrusted after staging")
 	}
 
 	// 5. 创建仅该子进程代际使用的私有临时目录。
@@ -1757,7 +1813,6 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 	}
 
 	// 7. 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关、签名仍受信且候选代际未过时，防止过时代际或 Close 后进程进入 Ready。
-	h := p.host
 	h.mu.Lock()
 	p.mu.Lock()
 	validToPublish := !h.closed.Load() &&
@@ -1775,9 +1830,7 @@ func (p *externalPlugin) ensureReadyInstance(callerCtx, callCtx context.Context,
 		p.stagedImage = &imgCopy
 		p.activeInst = inst
 		p.state = StateReady
-		p.startCancel = nil
-		p.startingKeyID = ""
-		p.startingUnsigned = false
+		p.clearStartingLocked()
 	}
 	p.mu.Unlock()
 	h.mu.Unlock()

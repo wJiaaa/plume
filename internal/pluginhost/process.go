@@ -356,6 +356,7 @@ type runningInstance struct {
 	mu               sync.Mutex
 	stopping         bool
 	retired          bool
+	killErr          error
 	lastBusinessAt   time.Time
 	activeBusiness   bool
 	inflightBusiness int
@@ -370,6 +371,7 @@ type runningInstance struct {
 	// 关联同一次意外崩溃/协议故障的去重令牌，防止 read EOF + wait exit 重复计数。
 	instanceFailToken string
 	failRecorded      atomic.Bool
+	closeErrReported  atomic.Bool
 }
 
 func newRunningInstance(
@@ -501,6 +503,25 @@ func (inst *runningInstance) crashAndCleanup(protocolFault bool, explicitToken s
 	}
 }
 
+// cleanupErr 返回终止过程中由 Child.Kill 捕获的实际非超时清理错误。
+func (inst *runningInstance) cleanupErr() error {
+	inst.mu.Lock()
+	err := inst.killErr
+	inst.mu.Unlock()
+	return err
+}
+
+// reportCloseCleanupErr 将本实例的清理错误幂等汇总至宿主的共享关闭错误列表。
+func (inst *runningInstance) reportCloseCleanupErr() {
+	err := inst.cleanupErr()
+	if err == nil {
+		return
+	}
+	if inst.closeErrReported.CompareAndSwap(false, true) {
+		inst.host.recordCloseCleanupErr(err)
+	}
+}
+
 // forceKill 立即打断可能正在进行的优雅关闭宽限等待，并在尚未启动停机时以非优雅模式触发强杀，不阻塞等待 Wait。
 func (inst *runningInstance) forceKill() {
 	inst.forceKillOnce.Do(func() {
@@ -513,7 +534,7 @@ func (inst *runningInstance) forceKill() {
 
 // terminate 幂等关闭子进程并确保 Wait 回收完成。graceful=true 时先发 shutdown 最多等 grace。
 func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error {
-	var termErr error
+	var waitTimeoutErr error
 	inst.stopOnce.Do(func() {
 		inst.mu.Lock()
 		inst.stopping = true
@@ -552,13 +573,18 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 		case <-inst.waitDone:
 		default:
 			if killErr := inst.child.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
-				termErr = killErr
+				inst.mu.Lock()
+				inst.killErr = killErr
+				inst.mu.Unlock()
+				if inst.host.closed.Load() {
+					inst.reportCloseCleanupErr()
+				}
 			}
 			select {
 			case <-inst.waitDone:
 			case <-time.After(inst.host.cfg.ShutdownGrace):
-				if termErr == nil {
-					termErr = fmt.Errorf("plugin %s pid=%d wait timed out", inst.plugin.id, inst.pid)
+				if inst.cleanupErr() == nil {
+					waitTimeoutErr = fmt.Errorf("plugin %s pid=%d wait timed out", inst.plugin.id, inst.pid)
 				}
 			}
 		}
@@ -581,7 +607,10 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 		default:
 		}
 	})
-	return termErr
+	if err := inst.cleanupErr(); err != nil {
+		return err
+	}
+	return waitTimeoutErr
 }
 
 func (inst *runningInstance) superviseLoop() {

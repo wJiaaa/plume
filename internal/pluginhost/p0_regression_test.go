@@ -1350,3 +1350,545 @@ func TestP0_5_RefreshTrustAcrossGenerations(t *testing.T) {
 		}
 	})
 }
+
+type memKillErrChild struct {
+	pid         int
+	stdinW      *io.PipeWriter
+	stdoutR     *io.PipeReader
+	stderrR     *io.PipeReader
+	stdoutW     *io.PipeWriter
+	stderrW     *io.PipeWriter
+	stdinR      *io.PipeReader
+	killErr     error
+	releaseWait <-chan struct{}
+	doneOnce    sync.Once
+	doneCh      chan struct{}
+	killCalled  atomic.Int32
+}
+
+func newMemKillErrChild(pid int, killErr error, releaseWait <-chan struct{}) *memKillErrChild {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	c := &memKillErrChild{
+		pid:         pid,
+		stdinW:      inW,
+		stdoutR:     outR,
+		stderrR:     errR,
+		stdoutW:     outW,
+		stderrW:     errW,
+		stdinR:      inR,
+		killErr:     killErr,
+		releaseWait: releaseWait,
+		doneCh:      make(chan struct{}),
+	}
+	go c.serve()
+	return c
+}
+
+func (c *memKillErrChild) serve() {
+	br := bufio.NewReader(c.stdinR)
+	for {
+		env, err := pluginapi.ReadFrame(br)
+		if err != nil {
+			return
+		}
+		if env.Kind != pluginapi.KindRequest {
+			continue
+		}
+		switch env.Op {
+		case pluginapi.OpHello:
+			req, err := pluginapi.DecodeHelloRequest(env.Body)
+			if err != nil {
+				return
+			}
+			body, _ := json.Marshal(pluginapi.HelloResponse{
+				PluginID:       req.PluginID,
+				PluginVersion:  req.PluginVersion,
+				ManifestSHA256: req.ManifestSHA256,
+				Selected:       pluginapi.Version{Major: 1, Minor: 0},
+				Nonce:          req.Nonce,
+			})
+			_ = pluginapi.WriteFrame(c.stdoutW, pluginapi.Envelope{
+				V: 1, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true), Body: body,
+			})
+		case pluginapi.OpToolCall:
+			_ = pluginapi.WriteFrame(c.stdoutW, pluginapi.Envelope{
+				V: 1, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true),
+				Body: json.RawMessage(`{"output":{"text":"ok","pid":99999,"hooks":0,"actions":0}}`),
+			})
+		case pluginapi.OpPing:
+			_ = pluginapi.WriteFrame(c.stdoutW, pluginapi.Envelope{
+				V: 1, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true),
+				Body: json.RawMessage(`{}`),
+			})
+		case pluginapi.OpShutdown:
+			// 故意不回复也不退出，确保宿主在 ShutdownGrace 后进入 Kill 清理路径。
+		}
+	}
+}
+
+func (c *memKillErrChild) PID() int              { return c.pid }
+func (c *memKillErrChild) Stdin() io.WriteCloser { return c.stdinW }
+func (c *memKillErrChild) Stdout() io.ReadCloser { return c.stdoutR }
+func (c *memKillErrChild) Stderr() io.ReadCloser { return c.stderrR }
+func (c *memKillErrChild) Kill() error {
+	c.killCalled.Add(1)
+	c.doneOnce.Do(func() {
+		_ = c.stdinR.Close()
+		_ = c.stdoutW.Close()
+		_ = c.stderrW.Close()
+		close(c.doneCh)
+	})
+	return c.killErr
+}
+func (c *memKillErrChild) Wait() error {
+	<-c.doneCh
+	if c.releaseWait != nil {
+		<-c.releaseWait
+	}
+	return nil
+}
+
+type memChildLauncher struct {
+	newChild func() Child
+}
+
+func (l *memChildLauncher) Available() bool { return true }
+func (l *memChildLauncher) Launch(_ context.Context, _ VerifiedImage, _ LaunchPolicy) (Child, error) {
+	return l.newChild(), nil
+}
+
+// P0-1e：后台共享关停必须保留 Child.Kill 返回的非超时清理错误，并将同一个最终结果返回给所有未超时的首次、并发与重复 Close 调用者；
+// 正常清理时首次与重复 Close 返回 nil，短预算超时仍返回超时错。
+func TestP0_1_CloseReportsCleanupErrorToAllCallers(t *testing.T) {
+	binBytes, binSHA, tpl := buildExternalFixture(t)
+	pub, priv := generateTestKeypair(t)
+
+	t.Run("kill_error_reported_to_all_callers", func(t *testing.T) {
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.killerr", Version: "1.0.0", KeyID: "k1", PrivateKey: priv,
+		})
+
+		errCleanupBoom := errors.New("mock child kill cleanup failed")
+		var child *memKillErrChild
+		host := New(Config{
+			DataDir:       dataDir,
+			StagingDir:    stagingDir,
+			ShutdownGrace: 20 * time.Millisecond,
+			CloseBudget:   2 * time.Second,
+			Launcher: &memChildLauncher{newChild: func() Child {
+				child = newMemKillErrChild(99999, errCleanupBoom, nil)
+				return child
+			}},
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"fixture."}}},
+			},
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.Call(context.Background(), "fixture.killerr/echo", json.RawMessage(`{"text":"boot"}`)); err != nil {
+			t.Fatalf("boot call failed: %v", err)
+		}
+		if got := host.Stats().RunningProcs; got != 1 {
+			t.Fatalf("expected 1 running proc before Close, got %d", got)
+		}
+
+		// 并发发起首次与第二次 Close：两者均须等到清理结束且都收到同一个非超时清理错误。
+		err1Ch := make(chan error, 1)
+		err2Ch := make(chan error, 1)
+		go func() { err1Ch <- host.Close(context.Background()) }()
+		go func() { err2Ch <- host.Close(context.Background()) }()
+
+		err1 := <-err1Ch
+		err2 := <-err2Ch
+		if !errors.Is(err1, errCleanupBoom) {
+			t.Fatalf("first Close must return cleanup error %v, got %v", errCleanupBoom, err1)
+		}
+		if !errors.Is(err2, errCleanupBoom) {
+			t.Fatalf("concurrent second Close must return same cleanup error %v, got %v", errCleanupBoom, err2)
+		}
+		if got := host.Stats().RunningProcs; got != 0 {
+			t.Fatalf("expected 0 reservations after Wait completed, got %d", got)
+		}
+		if child == nil || child.killCalled.Load() == 0 {
+			t.Fatal("expected Child.Kill to be invoked")
+		}
+		// 清理完成后再次重复调用 Close，仍须返回同一个非 nil 清理错误，绝不静默返回 nil。
+		err3 := host.Close(context.Background())
+		if !errors.Is(err3, errCleanupBoom) {
+			t.Fatalf("repeated Close must return same cleanup error %v, got %v", errCleanupBoom, err3)
+		}
+	})
+
+	t.Run("normal_cleanup_nil_and_short_budget_timeout", func(t *testing.T) {
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.killok", Version: "1.0.0", KeyID: "k1", PrivateKey: priv,
+		})
+
+		releaseWait := make(chan struct{})
+		host := New(Config{
+			DataDir:       dataDir,
+			StagingDir:    stagingDir,
+			ShutdownGrace: 20 * time.Millisecond,
+			CloseBudget:   2 * time.Second,
+			Launcher: &memChildLauncher{newChild: func() Child {
+				return newMemKillErrChild(99998, nil, releaseWait)
+			}},
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"fixture."}}},
+			},
+		})
+		t.Cleanup(func() {
+			select {
+			case <-releaseWait:
+			default:
+				close(releaseWait)
+			}
+			_ = host.Close(context.Background())
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.Call(context.Background(), "fixture.killok/echo", json.RawMessage(`{"text":"boot"}`)); err != nil {
+			t.Fatalf("boot call failed: %v", err)
+		}
+
+		// 短预算调用者必须因超时返错。
+		shortCtx, shortCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer shortCancel()
+		if err := host.Close(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("short-budget Close expected deadline exceeded, got %v", err)
+		}
+
+		// 长预算首次与重复调用等待 Wait 放行后统一返回 nil。
+		long1Ch := make(chan error, 1)
+		long2Ch := make(chan error, 1)
+		go func() { long1Ch <- host.Close(context.Background()) }()
+		go func() { long2Ch <- host.Close(context.Background()) }()
+
+		time.Sleep(30 * time.Millisecond)
+		close(releaseWait)
+
+		if err := <-long1Ch; err != nil {
+			t.Fatalf("normal cleanup first long Close expected nil, got %v", err)
+		}
+		if err := <-long2Ch; err != nil {
+			t.Fatalf("normal cleanup second long Close expected nil, got %v", err)
+		}
+		if err := host.Close(context.Background()); err != nil {
+			t.Fatalf("normal cleanup repeated Close expected nil, got %v", err)
+		}
+		if got := host.Stats().RunningProcs; got != 0 {
+			t.Fatalf("expected 0 reservations after normal Close, got %d", got)
+		}
+	})
+}
+
+// helloGateReader 截获真实外部夹具写出的第一行 hello 响应并在 release 放行前暂停，
+// 精确复现「已过 stageVerifiedBinary 摘要核验且夹具已返回握手数据、宿主尚未发布 Ready」窗口。
+type helloGateReader struct {
+	inner     io.ReadCloser
+	br        *bufio.Reader
+	arrived   chan struct{}
+	release   <-chan struct{}
+	closedCh  chan struct{}
+	closeOnce sync.Once
+	arrOnce   sync.Once
+	buffered  []byte
+	gated     bool
+}
+
+func newHelloGateReader(inner io.ReadCloser, arrived chan struct{}, release <-chan struct{}) *helloGateReader {
+	return &helloGateReader{
+		inner:    inner,
+		br:       bufio.NewReader(inner),
+		arrived:  arrived,
+		release:  release,
+		closedCh: make(chan struct{}),
+	}
+}
+
+func (r *helloGateReader) Read(p []byte) (int, error) {
+	if !r.gated {
+		r.gated = true
+		line, err := r.br.ReadBytes('\n')
+		if len(line) > 0 {
+			r.buffered = line
+			r.arrOnce.Do(func() { close(r.arrived) })
+			select {
+			case <-r.release:
+			case <-r.closedCh:
+				return 0, io.EOF
+			}
+		}
+		if err != nil && len(r.buffered) == 0 {
+			return 0, err
+		}
+	}
+	if len(r.buffered) > 0 {
+		n := copy(p, r.buffered)
+		r.buffered = r.buffered[n:]
+		return n, nil
+	}
+	return r.br.Read(p)
+}
+
+func (r *helloGateReader) Close() error {
+	r.closeOnce.Do(func() { close(r.closedCh) })
+	return r.inner.Close()
+}
+
+type helloGateChild struct {
+	Child
+	stdout *helloGateReader
+}
+
+func (c *helloGateChild) Stdout() io.ReadCloser { return c.stdout }
+func (c *helloGateChild) Kill() error {
+	_ = c.stdout.Close()
+	return c.Child.Kill()
+}
+
+type helloGateLauncher struct {
+	inner   *testControlledLauncher
+	arrived chan struct{}
+	release <-chan struct{}
+}
+
+func (l *helloGateLauncher) Available() bool { return l.inner.Available() }
+func (l *helloGateLauncher) Launch(ctx context.Context, img VerifiedImage, policy LaunchPolicy) (Child, error) {
+	ch, err := l.inner.Launch(ctx, img, policy)
+	if err != nil {
+		return nil, err
+	}
+	return &helloGateChild{
+		Child:  ch,
+		stdout: newHelloGateReader(ch.Stdout(), l.arrived, l.release),
+	}, nil
+}
+
+// P0-5c：首次冷启动通过 stageVerifiedBinary 摘要复核后、尚未发布 Ready 的握手窗口期内：
+// 1. 磁盘仅出现由已撤销 keyB 签名的更新候选时，Refresh 仅拒候选，保留受信 A 可用且不取消在途启动，原 echo 调用成功；
+// 2. 撤销 A 自身 keyA 时，Refresh 立即取消 A 的在途启动、目录禁用、原调用失败；
+// 3. 尚未完成 stageVerifiedBinary 摘要验证的映像绝不被视为可用旧版。
+func TestP0_5_TrustedStartWithRejectedCandidateAndSelfRevoke(t *testing.T) {
+	binBytes, binSHA, tpl := buildExternalFixture(t)
+
+	t.Run("keep_trusted_in_flight_start", func(t *testing.T) {
+		pubA, privA := generateTestKeypair(t)
+		pubB, privB := generateTestKeypair(t)
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.inflight", Version: "1.0.0", KeyID: "keyA", PrivateKey: privA,
+		})
+
+		base := newTestControlledLauncher(stagingDir, binSHA)
+		helloArrived := make(chan struct{})
+		releaseHello := make(chan struct{})
+		host := New(Config{
+			DataDir:    dataDir,
+			StagingDir: stagingDir,
+			Launcher: &helloGateLauncher{
+				inner:   base,
+				arrived: helloArrived,
+				release: releaseHello,
+			},
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{
+					{KeyID: "keyA", PublicKey: pubA, AllowedPrefixes: []string{"fixture."}, Revoked: false},
+					{KeyID: "keyB", PublicKey: pubB, AllowedPrefixes: []string{"fixture."}, Revoked: true},
+				},
+			},
+		})
+		t.Cleanup(func() {
+			select {
+			case <-releaseHello:
+			default:
+				close(releaseHello)
+			}
+			_ = host.Close(context.Background())
+			base.assertZeroResidualProcesses(t)
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		type callResult struct {
+			res pluginapi.ToolResult
+			err error
+		}
+		callCh := make(chan callResult, 1)
+		go func() {
+			res, err := host.Call(context.Background(), "fixture.inflight/echo", json.RawMessage(`{"text":"hello_a"}`))
+			callCh <- callResult{res: res, err: err}
+		}()
+
+		// 等待 A 完成 stageVerifiedBinary 摘要复核、拉起真实夹具且夹具已返回 hello，但宿主尚未发布 Ready。
+		select {
+		case <-helloArrived:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for fixture hello response")
+		}
+		if st, ok := host.State("fixture.inflight"); !ok || st != StateStarting {
+			t.Fatalf("expected plugin in StateStarting before handshake release, got (%v, %v)", st, ok)
+		}
+
+		// 磁盘写入仅由已撤销 keyB 签名的更新候选 B，执行 Refresh。
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.inflight", Version: "1.0.1", KeyID: "keyB", PrivateKey: privB,
+		})
+		cat, err := host.Refresh(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusEnabled || cat.Plugins[0].Version != "1.0.0" {
+			t.Fatalf("trusted in-flight A must stay enabled in catalog after rejecting revoked keyB candidate, got %+v", cat.Plugins)
+		}
+		host.mu.RLock()
+		ep := host.externals["fixture.inflight"]
+		host.mu.RUnlock()
+		ep.mu.Lock()
+		startStillActive := ep.startCancel != nil
+		ep.mu.Unlock()
+		if !startStillActive {
+			t.Fatal("trusted in-flight start of A must NOT be cancelled by rejected candidate B")
+		}
+
+		// 放行握手响应，原 echo 调用必须正常完成且实例进入 Ready。
+		close(releaseHello)
+		got := <-callCh
+		if got.err != nil {
+			t.Fatalf("original echo call on trusted A failed after rejecting candidate B: %v", got.err)
+		}
+		var out struct {
+			Text string `json:"text"`
+			PID  int    `json:"pid"`
+		}
+		if err := json.Unmarshal(got.res.Output, &out); err != nil || out.Text != "hello_a" || out.PID <= 0 {
+			t.Fatalf("unexpected echo output from trusted A: %s err=%v", string(got.res.Output), err)
+		}
+		if st, ok := host.State("fixture.inflight"); !ok || st != StateReady {
+			t.Fatalf("expected plugin StateReady after call succeeded, got (%v, %v)", st, ok)
+		}
+	})
+
+	t.Run("cancel_when_self_revoked_during_start", func(t *testing.T) {
+		pubA, privA := generateTestKeypair(t)
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.selfrev", Version: "1.0.0", KeyID: "keyA", PrivateKey: privA,
+		})
+
+		base := newTestControlledLauncher(stagingDir, binSHA)
+		helloArrived := make(chan struct{})
+		releaseHello := make(chan struct{})
+		host := New(Config{
+			DataDir:    dataDir,
+			StagingDir: stagingDir,
+			Launcher: &helloGateLauncher{
+				inner:   base,
+				arrived: helloArrived,
+				release: releaseHello,
+			},
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{{KeyID: "keyA", PublicKey: pubA, AllowedPrefixes: []string{"fixture."}, Revoked: false}},
+			},
+		})
+		t.Cleanup(func() {
+			select {
+			case <-releaseHello:
+			default:
+				close(releaseHello)
+			}
+			_ = host.Close(context.Background())
+			base.assertZeroResidualProcesses(t)
+		})
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		callErrCh := make(chan error, 1)
+		go func() {
+			_, err := host.Call(context.Background(), "fixture.selfrev/echo", json.RawMessage(`{"text":"must_abort"}`))
+			callErrCh <- err
+		}()
+
+		select {
+		case <-helloArrived:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for fixture hello response")
+		}
+
+		// 撤销 A 自身 keyA 后 Refresh：立即取消 A 的在途启动、目录禁用、原调用失败。
+		host.cfg.TrustPolicy.Keys[0].Revoked = true
+		cat, err := host.Refresh(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusDisabled {
+			t.Fatalf("self-revoked plugin must be disabled in catalog, got %+v", cat.Plugins)
+		}
+		select {
+		case err := <-callErrCh:
+			if err == nil {
+				t.Fatal("original call must fail when A's own signing key is revoked during start")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("self-revoked in-flight start was not cancelled promptly")
+		}
+		waitUntil(t, 2*time.Second, func() bool {
+			return host.Stats().RunningProcs == 0
+		}, "self-revoked in-flight process reaped")
+	})
+
+	t.Run("unverified_image_not_treated_as_usable", func(t *testing.T) {
+		pubA, privA := generateTestKeypair(t)
+		pubB, privB := generateTestKeypair(t)
+		dataDir := t.TempDir()
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		stagingDir := filepath.Join(dataDir, ".plugin-staging")
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.unverified", Version: "1.0.0", KeyID: "keyA", PrivateKey: privA,
+		})
+
+		host := New(Config{
+			DataDir:    dataDir,
+			StagingDir: stagingDir,
+			Launcher:   DenySandboxLauncher{},
+			TrustPolicy: TrustPolicy{
+				Keys: []TrustedKey{
+					{KeyID: "keyA", PublicKey: pubA, AllowedPrefixes: []string{"fixture."}, Revoked: false},
+					{KeyID: "keyB", PublicKey: pubB, AllowedPrefixes: []string{"fixture."}, Revoked: true},
+				},
+			},
+		})
+		t.Cleanup(func() { _ = host.Close(context.Background()) })
+		if _, err := host.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		// 从未执行过 stageVerifiedBinary（未验摘要）的插件，磁盘被替换为已撤销 keyB 的候选时，绝不可保留未验旧版。
+		installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID: "fixture.unverified", Version: "1.0.1", KeyID: "keyB", PrivateKey: privB,
+		})
+		cat, err := host.Refresh(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusDisabled {
+			t.Fatalf("unverified plugin without staged binary must become disabled on rejected candidate, got %+v", cat.Plugins)
+		}
+	})
+}
