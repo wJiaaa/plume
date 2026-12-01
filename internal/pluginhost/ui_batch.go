@@ -17,24 +17,6 @@ const (
 	DefaultUIFrameInterval = time.Second / 60
 )
 
-// Clock 抽象时间与一次性定时器，便于在单测中注入手动帧时钟与假时钟。
-type Clock interface {
-	Now() time.Time
-	AfterFunc(d time.Duration, fn func()) Stoppable
-}
-
-// Stoppable 是可停止的一次性定时器句柄。
-type Stoppable interface {
-	Stop() bool
-}
-
-type realClock struct{}
-
-func (realClock) Now() time.Time { return time.Now() }
-func (realClock) AfterFunc(d time.Duration, fn func()) Stoppable {
-	return time.AfterFunc(d, fn)
-}
-
 // PublishedDocument 是按帧合批后投递给原生 UI 层的不可变文档快照。
 type PublishedDocument struct {
 	PluginID    string

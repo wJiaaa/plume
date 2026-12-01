@@ -1,0 +1,124 @@
+// 多步对话中单批工具调用调度：相邻只读工具并发执行，写入/命令工具按序串行，并串联 BeforeTool/AfterTool 钩子。
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"time"
+
+	"plume/internal/llm"
+)
+
+func (a *Agent) executeToolBatch(
+	ctx context.Context,
+	tc *ToolContext,
+	calls []llm.Content,
+	hooks []Hook,
+	cb TurnCallbacks,
+) []llm.Content {
+	results := make([]llm.Content, len(calls))
+	var cbMu sync.Mutex
+	runOne := func(i int) {
+		call := calls[i]
+		if cb.OnToolStart != nil {
+			cbMu.Lock()
+			cb.OnToolStart(call)
+			cbMu.Unlock()
+		}
+		start := time.Now()
+		callTC := *tc
+		if cb.OnToolOutputDelta != nil {
+			callID := call.ID
+			callTC.OnOutput = func(chunk string) {
+				cbMu.Lock()
+				cb.OnToolOutputDelta(callID, chunk)
+				cbMu.Unlock()
+			}
+		}
+		out := a.runSingleTool(ctx, &callTC, call, hooks)
+		res := llm.Content{
+			Type:       "tool_result",
+			ToolUseID:  call.ID,
+			Name:       call.Name,
+			Result:     out.Content,
+			IsError:    out.IsError,
+			Status:     out.Status,
+			Summary:    out.Summary,
+			DiffPath:   out.DiffPath,
+			DiffOld:    out.DiffOld,
+			DiffNew:    out.DiffNew,
+			DurationMs: time.Since(start).Milliseconds(),
+		}
+		results[i] = res
+		if cb.OnToolDone != nil {
+			cbMu.Lock()
+			cb.OnToolDone(call, res)
+			cbMu.Unlock()
+		}
+	}
+
+	i := 0
+	for i < len(calls) {
+		tool, ok := a.registry.Lookup(calls[i].Name)
+		if ok && tool.ReadOnly() {
+			// 把相邻的只读工具打成一个并发组同时跑。
+			j := i + 1
+			for j < len(calls) {
+				nextTool, nextOK := a.registry.Lookup(calls[j].Name)
+				if !nextOK || !nextTool.ReadOnly() {
+					break
+				}
+				j++
+			}
+			var wg sync.WaitGroup
+			for k := i; k < j; k++ {
+				wg.Add(1)
+				idx := k
+				go func() {
+					defer wg.Done()
+					runOne(idx)
+				}()
+			}
+			wg.Wait()
+			i = j
+			continue
+		}
+		runOne(i)
+		i++
+	}
+	return results
+}
+
+func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
+	if ctx.Err() != nil {
+		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: "已停止"}
+	}
+	for _, h := range hooks {
+		if h.BeforeTool != nil {
+			if override := h.BeforeTool(ctx, tc, call); override != nil {
+				return *override
+			}
+		}
+	}
+	tool, ok := a.registry.Lookup(call.Name)
+	if !ok {
+		return ToolOutput{
+			Content: fmt.Sprintf("未注册的工具：%s", call.Name),
+			IsError: true,
+			Summary: "未知工具 " + call.Name,
+		}
+	}
+	in := call.Input
+	if len(in) == 0 || !json.Valid(in) {
+		in = json.RawMessage(`{}`)
+	}
+	out := tool.Execute(ctx, tc, in)
+	for _, h := range hooks {
+		if h.AfterTool != nil {
+			out = h.AfterTool(ctx, tc, call, out)
+		}
+	}
+	return out
+}

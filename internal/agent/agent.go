@@ -1,11 +1,10 @@
 // Package agent 跑对话的一轮（支持多步工具调用循环）：
 // 写人的话、带历史与工具定义调模型、流式增量落盘、按只读并发/写入串行执行工具并接入审批与钩子、再续写下一轮。
+// 本文件承载核心类型定义、主循环 SendTurn 与单步流式调度 streamStep。
 package agent
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +66,7 @@ type TurnResult struct {
 	Reply    llm.Message
 }
 
+// Agent 编排多步对话循环、会话级永久放行审批缓存与工具注册表。
 type Agent struct {
 	store    *session.Store
 	registry *Registry
@@ -75,10 +75,12 @@ type Agent struct {
 	alwaysAllow map[string]map[string]bool
 }
 
+// New 创建不带工具注册表的纯对话 Agent。
 func New(store *session.Store) *Agent {
 	return NewWithRegistry(store, nil)
 }
 
+// NewWithRegistry 创建接入工具与钩子注册表的多步 Agent。
 func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 	return &Agent{
 		store:       store,
@@ -87,6 +89,7 @@ func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 	}
 }
 
+// Registry 返回当前 Agent 绑定的工具与钩子注册表。
 func (a *Agent) Registry() *Registry {
 	return a.registry
 }
@@ -317,174 +320,4 @@ func (a *Agent) streamStep(
 		reply.Timestamp = reply.FinishedAt
 	}
 	return reply, modelErr
-}
-
-func (a *Agent) executeToolBatch(
-	ctx context.Context,
-	tc *ToolContext,
-	calls []llm.Content,
-	hooks []Hook,
-	cb TurnCallbacks,
-) []llm.Content {
-	results := make([]llm.Content, len(calls))
-	var cbMu sync.Mutex
-	runOne := func(i int) {
-		call := calls[i]
-		if cb.OnToolStart != nil {
-			cbMu.Lock()
-			cb.OnToolStart(call)
-			cbMu.Unlock()
-		}
-		start := time.Now()
-		callTC := *tc
-		if cb.OnToolOutputDelta != nil {
-			callID := call.ID
-			callTC.OnOutput = func(chunk string) {
-				cbMu.Lock()
-				cb.OnToolOutputDelta(callID, chunk)
-				cbMu.Unlock()
-			}
-		}
-		out := a.runSingleTool(ctx, &callTC, call, hooks)
-		res := llm.Content{
-			Type:       "tool_result",
-			ToolUseID:  call.ID,
-			Name:       call.Name,
-			Result:     out.Content,
-			IsError:    out.IsError,
-			Status:     out.Status,
-			Summary:    out.Summary,
-			DiffPath:   out.DiffPath,
-			DiffOld:    out.DiffOld,
-			DiffNew:    out.DiffNew,
-			DurationMs: time.Since(start).Milliseconds(),
-		}
-		results[i] = res
-		if cb.OnToolDone != nil {
-			cbMu.Lock()
-			cb.OnToolDone(call, res)
-			cbMu.Unlock()
-		}
-	}
-
-	i := 0
-	for i < len(calls) {
-		tool, ok := a.registry.Lookup(calls[i].Name)
-		if ok && tool.ReadOnly() {
-			// 把相邻的只读工具打成一个并发组同时跑。
-			j := i + 1
-			for j < len(calls) {
-				nextTool, nextOK := a.registry.Lookup(calls[j].Name)
-				if !nextOK || !nextTool.ReadOnly() {
-					break
-				}
-				j++
-			}
-			var wg sync.WaitGroup
-			for k := i; k < j; k++ {
-				wg.Add(1)
-				idx := k
-				go func() {
-					defer wg.Done()
-					runOne(idx)
-				}()
-			}
-			wg.Wait()
-			i = j
-			continue
-		}
-		runOne(i)
-		i++
-	}
-	return results
-}
-
-func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
-	if ctx.Err() != nil {
-		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: "已停止"}
-	}
-	for _, h := range hooks {
-		if h.BeforeTool != nil {
-			if override := h.BeforeTool(ctx, tc, call); override != nil {
-				return *override
-			}
-		}
-	}
-	tool, ok := a.registry.Lookup(call.Name)
-	if !ok {
-		return ToolOutput{
-			Content: fmt.Sprintf("未注册的工具：%s", call.Name),
-			IsError: true,
-			Summary: "未知工具 " + call.Name,
-		}
-	}
-	in := call.Input
-	if len(in) == 0 || !json.Valid(in) {
-		in = json.RawMessage(`{}`)
-	}
-	out := tool.Execute(ctx, tc, in)
-	for _, h := range hooks {
-		if h.AfterTool != nil {
-			out = h.AfterTool(ctx, tc, call, out)
-		}
-	}
-	return out
-}
-
-// GenerateTitle 在后台把较长的首条消息概括成 6–18 字的会话标题；短于 12 字或已手动改名时跳过。
-func (a *Agent) GenerateTitle(ctx context.Context, model Model, sessionID, firstUserText string) (session.Summary, bool, error) {
-	trimmed := strings.TrimSpace(firstUserText)
-	runes := []rune(trimmed)
-	if len(runes) <= 12 {
-		return session.Summary{}, false, nil
-	}
-	if len(runes) > 4000 {
-		trimmed = string(runes[:4000])
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	prompt := "请用与下面用户消息相同的语言，将它概括为一个简短的对话标题（6 到 18 个字，若为英文 3 到 7 个词）。只输出标题本身，不要引号、句号或任何解释；如果用户是在提问，概括「问的是什么事」，不要回答问题。\n\n用户消息：\n" + trimmed
-	history := []llm.Message{{
-		Role:      llm.RoleUser,
-		Content:   []llm.Content{{Type: "text", Text: prompt}},
-		Timestamp: time.Now().UnixMilli(),
-	}}
-
-	var reply llm.Message
-	var err error
-	if rich, ok := model.(RichModel); ok {
-		noRetry := llm.RetryPolicy{Enabled: false}
-		reply, err = rich.StreamWithOptions(reqCtx, history, llm.StreamOptions{
-			Thinking:  llm.ThinkingOff,
-			MaxTokens: 256,
-			Retry:     &noRetry,
-		}, llm.StreamCallbacks{})
-	} else {
-		reply, err = model.Stream(reqCtx, history, func(string) {})
-	}
-	if err != nil || reply.StopReason == llm.StopLength || reply.StopReason == llm.StopError || reply.StopReason == llm.StopAborted {
-		return session.Summary{}, false, err
-	}
-	cleaned := cleanGeneratedTitle(reply.Text())
-	if cleaned == "" {
-		return session.Summary{}, false, nil
-	}
-	return a.store.SetAutoTitle(ctx, sessionID, cleaned)
-}
-
-func cleanGeneratedTitle(raw string) string {
-	line := strings.TrimSpace(raw)
-	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
-		line = strings.TrimSpace(line[:i])
-	}
-	line = strings.Trim(line, `"'“”‘’《》「」`+"`")
-	line = strings.TrimRight(line, "。.!！?？:：")
-	line = strings.TrimSpace(line)
-	r := []rune(line)
-	if len(r) < 2 || len(r) > 48 {
-		return ""
-	}
-	return line
 }

@@ -1,0 +1,229 @@
+// 文件读写与精确替换内置工具实现：read、write、edit。
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+	"plume/internal/workspace"
+)
+
+// --- read ---
+
+type readTool struct{}
+
+func (readTool) ReadOnly() bool { return true }
+
+func (readTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "read",
+		Description: "读取文本文件内容并附带行号，可指定起始行 offset（从 1 开始）与行数上限 limit。",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":   map[string]any{"type": "string", "description": "相对工作目录或绝对文件路径"},
+				"offset": map[string]any{"type": "integer", "description": "起始行号（从 1 开始，默认 1）"},
+				"limit":  map[string]any{"type": "integer", "description": "最多读取行数（默认 250，上限 1000）"},
+			},
+			"required": []string{"path"},
+		},
+	}
+}
+
+func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
+	var args struct {
+		Path   string `json:"path"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
+	}
+	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: "read 参数错误"}
+	}
+	abs, denied := checkReadApproval(ctx, tc, "read", args.Path)
+	if denied != nil {
+		return *denied
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取失败 " + filepath.Base(abs)}
+	}
+	if !utf8.Valid(raw) {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("二进制文件（%d 字节），无法按文本读取。", len(raw)),
+			IsError: true,
+			Summary: "无法读取二进制文件 " + filepath.Base(abs),
+		}
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	start := max(1, args.Offset)
+	limit := args.Limit
+	if limit <= 0 {
+		limit = defaultReadLines
+	}
+	if limit > maxReadLines {
+		limit = maxReadLines
+	}
+	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
+	if start > len(lines) {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("%s 共 %d 行，offset=%d 超出范围。", shown, len(lines), start),
+			Summary: fmt.Sprintf("查看 %s", shown),
+		}
+	}
+	end := min(len(lines), start-1+limit)
+	var b strings.Builder
+	for i := start - 1; i < end; i++ {
+		fmt.Fprintf(&b, "%d: %s\n", i+1, lines[i])
+	}
+	if end < len(lines) {
+		fmt.Fprintf(&b, "\n…（已显示第 %d–%d 行，共 %d 行）", start, end, len(lines))
+	}
+	return agent.ToolOutput{
+		Content: truncateOutput(b.String()),
+		Summary: fmt.Sprintf("查看 %s（%d 行）", shown, end-(start-1)),
+	}
+}
+
+// --- write ---
+
+type writeTool struct{}
+
+func (writeTool) ReadOnly() bool { return false }
+
+func (writeTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "write",
+		Description: "创建新文件或整文件写入文本内容（自动创建缺失父目录）。修改已有大文件请优先用 edit。",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":    map[string]any{"type": "string", "description": "相对工作目录或绝对文件路径"},
+				"content": map[string]any{"type": "string", "description": "完整的文件文本内容"},
+			},
+			"required": []string{"path", "content"},
+		},
+	}
+}
+
+func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
+	var args struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: "write 参数错误"}
+	}
+	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
+	oldBytes, _ := os.ReadFile(abs)
+	oldText := string(oldBytes)
+
+	approvedPath, denied := checkWriteApproval(ctx, tc, "write", args.Path, oldText, args.Content)
+	if denied != nil {
+		return *denied
+	}
+	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "创建目录失败"}
+	}
+	tmp := approvedPath + ".plume.tmp"
+	if err := os.WriteFile(tmp, []byte(args.Content), 0o644); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "写入失败"}
+	}
+	if err := os.Rename(tmp, approvedPath); err != nil {
+		_ = os.Remove(tmp)
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "保存文件失败"}
+	}
+	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
+	return agent.ToolOutput{
+		Content:  fmt.Sprintf("已写入 %s（%d 字节）。", shown, len(args.Content)),
+		Summary:  "写入 " + shown,
+		DiffPath: shown,
+		DiffOld:  oldText,
+		DiffNew:  args.Content,
+	}
+}
+
+// --- edit ---
+
+type editTool struct{}
+
+func (editTool) ReadOnly() bool { return false }
+
+func (editTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "edit",
+		Description: "在已有文件中将 old_string 精确替换为 new_string。默认要求 old_string 在文件中唯一出现（除非 replace_all=true）。",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":        map[string]any{"type": "string", "description": "文件路径"},
+				"old_string":  map[string]any{"type": "string", "description": "要替换的原文本片段"},
+				"new_string":  map[string]any{"type": "string", "description": "替换后的新文本"},
+				"replace_all": map[string]any{"type": "boolean", "description": "是否替换所有匹配项（默认 false）"},
+			},
+			"required": []string{"path", "old_string", "new_string"},
+		},
+	}
+}
+
+func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
+	var args struct {
+		Path       string `json:"path"`
+		OldString  string `json:"old_string"`
+		NewString  string `json:"new_string"`
+		ReplaceAll bool   `json:"replace_all"`
+	}
+	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" || args.OldString == "" {
+		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: "edit 参数错误"}
+	}
+	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取待改文件失败"}
+	}
+	oldText := string(raw)
+	count := strings.Count(oldText, args.OldString)
+	if count == 0 {
+		return agent.ToolOutput{Content: "在文件中未找到完全匹配的 old_string。", IsError: true, Summary: "未找到匹配文本"}
+	}
+	if count > 1 && !args.ReplaceAll {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("old_string 在文件中出现了 %d 次，请提供更多上下文使其唯一，或设置 replace_all=true。", count),
+			IsError: true,
+			Summary: "匹配不唯一",
+		}
+	}
+	var newText string
+	if args.ReplaceAll {
+		newText = strings.ReplaceAll(oldText, args.OldString, args.NewString)
+	} else {
+		newText = strings.Replace(oldText, args.OldString, args.NewString, 1)
+	}
+
+	approvedPath, denied := checkWriteApproval(ctx, tc, "edit", args.Path, oldText, newText)
+	if denied != nil {
+		return *denied
+	}
+	tmp := approvedPath + ".plume.tmp"
+	if err := os.WriteFile(tmp, []byte(newText), 0o644); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "写入失败"}
+	}
+	if err := os.Rename(tmp, approvedPath); err != nil {
+		_ = os.Remove(tmp)
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "保存失败"}
+	}
+	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
+	return agent.ToolOutput{
+		Content:  fmt.Sprintf("已更新 %s（替换 %d 处）。", shown, map[bool]int{true: count, false: 1}[args.ReplaceAll]),
+		Summary:  "修改 " + shown,
+		DiffPath: shown,
+		DiffOld:  oldText,
+		DiffNew:  newText,
+	}
+}

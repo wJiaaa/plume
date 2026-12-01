@@ -1,0 +1,274 @@
+// Anthropic Messages 协议请求编码、图片附件加载、SSE 事件切片器与线协议数据结构。
+package llm
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts StreamOptions) (*http.Request, error) {
+	maxTokens := opts.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = a.config.MaxTokens
+	}
+	if maxTokens <= 0 {
+		maxTokens = defaultMaxTokens
+	}
+
+	var thinkingCfg *anthropicThinkingConfig
+	if budget := NormalizeThinkingEffort(opts.Thinking).BudgetTokens(); budget > 0 {
+		thinkingCfg = &anthropicThinkingConfig{Type: "enabled", BudgetTokens: budget}
+		if maxTokens <= budget {
+			maxTokens = budget + defaultMaxTokens
+		}
+	}
+
+	sanitized := SanitizeHistory(history)
+	messages := make([]anthropicMessage, 0, len(sanitized))
+	for _, message := range sanitized {
+		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir)
+		if err != nil {
+			return nil, err
+		}
+		if len(blocks) == 0 {
+			continue
+		}
+		messages = append(messages, anthropicMessage{
+			Role:    message.Role,
+			Content: blocks,
+		})
+	}
+	body, err := json.Marshal(anthropicRequest{
+		Model:     a.config.Model,
+		MaxTokens: maxTokens,
+		System:    opts.System,
+		Stream:    true,
+		Thinking:  thinkingCfg,
+		Tools:     opts.Tools,
+		Messages:  messages,
+	})
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, joinURL(a.config.BaseURL, "/v1/messages"), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("content-type", "application/json")
+	request.Header.Set("accept", "text/event-stream")
+	request.Header.Set("anthropic-version", "2023-06-01")
+	request.Header.Set("user-agent", "Plume")
+	request.Header.Set("x-api-key", a.config.APIKey)
+	return request, nil
+}
+
+func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContentBlock, error) {
+	blocks := make([]anthropicContentBlock, 0, len(message.Content))
+	for _, part := range message.Content {
+		switch part.Type {
+		case "thinking":
+			if message.Role == RoleAssistant && part.Thinking != "" && part.Signature != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:      "thinking",
+					Thinking:  part.Thinking,
+					Signature: part.Signature,
+				})
+			}
+		case "tool_use":
+			if message.Role == RoleAssistant && part.ID != "" && part.Name != "" {
+				in := part.Input
+				if len(in) == 0 || !json.Valid(in) {
+					in = json.RawMessage(`{}`)
+				}
+				blocks = append(blocks, anthropicContentBlock{
+					Type:  "tool_use",
+					ID:    part.ID,
+					Name:  part.Name,
+					Input: in,
+				})
+			}
+		case "tool_result":
+			if message.Role == RoleUser && part.ToolUseID != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:      "tool_result",
+					ToolUseID: part.ToolUseID,
+					Content:   part.Result,
+					IsError:   part.IsError,
+				})
+			}
+		case "image":
+			if message.Role != RoleUser {
+				continue
+			}
+			data := part.Data
+			if data == "" && part.Path != "" && mediaDir != "" {
+				raw, err := os.ReadFile(filepath.Join(mediaDir, filepath.Base(part.Path)))
+				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						continue
+					}
+					return nil, fmt.Errorf("读取附件图片失败：%w", err)
+				}
+				data = base64.StdEncoding.EncodeToString(raw)
+			}
+			if data == "" {
+				continue
+			}
+			mediaType := part.MediaType
+			if mediaType == "" {
+				mediaType = "image/png"
+			}
+			blocks = append(blocks, anthropicContentBlock{
+				Type: "image",
+				Source: &anthropicImageSource{
+					Type:      "base64",
+					MediaType: mediaType,
+					Data:      data,
+				},
+			})
+		case "text":
+			if part.Text != "" {
+				blocks = append(blocks, anthropicContentBlock{Type: "text", Text: part.Text})
+			}
+		}
+	}
+	return blocks, nil
+}
+
+// joinURL 拼地址，避开 `/v1/v1`：用户常把 base 填成 `https://host/v1`（旧实现 endpoint.ts 里同一条规则）。
+func joinURL(base, path string) string {
+	base = strings.TrimRight(base, "/")
+	if strings.HasSuffix(base, "/v1") && strings.HasPrefix(path, "/v1/") {
+		return base + path[len("/v1"):]
+	}
+	return base + path
+}
+
+// readEvents 按 SSE 的规则把流切成事件，每个事件调一次 handle。
+func readEvents(body io.Reader, handle func(event string, data []byte) error) error {
+	scanner := bufio.NewScanner(body)
+	// 一个事件可能很长（一段大的工具参数），默认 64KB 的行上限不够。
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	event := ""
+	var data bytes.Buffer
+	dispatch := func() error {
+		defer func() {
+			event = ""
+			data.Reset()
+		}()
+		if data.Len() == 0 {
+			return nil
+		}
+		return handle(event, data.Bytes())
+	}
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			if err := dispatch(); err != nil {
+				return err
+			}
+			continue
+		}
+		field, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "event":
+			event = value
+		case "data":
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(value)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return classifyTransportError(fmt.Errorf("读模型服务的回复时断开：%w", err))
+	}
+	return dispatch()
+}
+
+type anthropicThinkingConfig struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens"`
+}
+
+type anthropicRequest struct {
+	Model     string                   `json:"model"`
+	MaxTokens int                      `json:"max_tokens"`
+	System    string                   `json:"system,omitempty"`
+	Stream    bool                     `json:"stream"`
+	Thinking  *anthropicThinkingConfig `json:"thinking,omitempty"`
+	Tools     []ToolDefinition         `json:"tools,omitempty"`
+	Messages  []anthropicMessage       `json:"messages"`
+}
+
+type anthropicMessage struct {
+	Role    string                  `json:"role"`
+	Content []anthropicContentBlock `json:"content"`
+}
+
+type anthropicImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type anthropicContentBlock struct {
+	Type      string                `json:"type"`
+	Text      string                `json:"text,omitempty"`
+	Thinking  string                `json:"thinking,omitempty"`
+	Signature string                `json:"signature,omitempty"`
+	Source    *anthropicImageSource `json:"source,omitempty"`
+	ID        string                `json:"id,omitempty"`
+	Name      string                `json:"name,omitempty"`
+	Input     json.RawMessage       `json:"input,omitempty"`
+	ToolUseID string                `json:"tool_use_id,omitempty"`
+	Content   string                `json:"content,omitempty"`
+	IsError   bool                  `json:"is_error,omitempty"`
+}
+
+type anthropicUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+}
+
+type anthropicContentBlockStart struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+type anthropicEvent struct {
+	Type         string                      `json:"type"`
+	Index        int                         `json:"index"`
+	ContentBlock *anthropicContentBlockStart `json:"content_block"`
+	Message      struct {
+		Usage *anthropicUsage `json:"usage"`
+	} `json:"message"`
+	Delta struct {
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
+		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
+	} `json:"delta"`
+	Usage *anthropicUsage `json:"usage"`
+	Error struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
