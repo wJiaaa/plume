@@ -288,7 +288,7 @@ func (a *app) buildEffortDotSlider(c *ui.Context, curIdx, maxIdx int, atMax bool
 		knobCX := r.X + 8 + animRatio*max(float32(0), r.W-16)
 		knobCY := r.Y + r.H/2
 		knobRect := ui.Rect{X: knobCX - 7.5, Y: knobCY - 7.5, W: 15, H: 15}
-		drawWhiteKnob(painter, knobRect, p.rXS, p.dark)
+		drawWhiteKnob(painter, knobRect, p.rXS, p.darkMix)
 	})
 
 	slider.OnChange(func() {

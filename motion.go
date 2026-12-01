@@ -505,12 +505,13 @@ func plumeSegmented(c *ui.Context, key string, selected *int, labels []string, c
 		}
 		h := (tr.H - 4) * scaleY
 		kr := ui.Rect{X: tr.X + l, Y: tr.Y + (tr.H-h)/2, W: r - l, H: h}
-		if p.dark {
-			painter.Fill(kr, p.elevated, railR)
-		} else {
-			painter.Shadow(kr, railR, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, 0.14))
-			painter.Fill(kr, p.shell, railR)
-			painter.Stroke(kr, p.ink.Alpha(0.06), railR, 0.5)
+		d := p.darkMix
+		if shadowAlpha := 0.14 * (1 - d); shadowAlpha > 0.005 {
+			painter.Shadow(kr, railR, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		}
+		painter.Fill(kr, p.shell.MixOklab(p.elevated, d), railR)
+		if strokeAlpha := 0.06 * (1 - d); strokeAlpha > 0.005 {
+			painter.Stroke(kr, p.ink.Alpha(strokeAlpha), railR, 0.5)
 		}
 	})
 	return changed
@@ -689,6 +690,35 @@ func plumeScrollbarStyle(p palette) ui.ScrollbarStyle {
 // （轨道 8 = 滑块 4 + 两侧各 2）。没单独设样式的滚动面和编辑器都跟主题走；拖动时 mygo 往内容侧加宽 2px，
 // 即旧版的 6px。mygo 内置滚动条悬停时只变色不加宽，旧版「指针停在滑块上变 6px」只有自绘的 plumeScrollThumb 做到。
 // SetTheme 只管当前这一帧，所以每个窗口的 view 每帧开头都要调一次。
+var (
+	nativeLightTheme = ui.LightTheme()
+	nativeDarkTheme  = ui.DarkTheme()
+)
+
+// applyPlumeThemeContext 在设置 Plume 4px 细滚动条的同时，于明暗过渡期同步 Oklab 插值原生 ui.Theme 语义色，
+// 使 MyGo 内置控件（Toast、Tooltip、TreeBase、Editor、DiffView、输入框光标与滚动条）与自定义色板同频变色；
+// 过渡落定后恢复 MyGo 原生主题，不改动 theme.Dark。
+func applyPlumeThemeContext(c *ui.Context, p palette) {
+	theme := *c.Theme()
+	theme.ScrollbarStyle.TrackWidth = 8
+	theme.ScrollbarStyle.ThumbWidth = 4
+	if p.darkMix > themeTransitionSnapEpsilon && p.darkMix < 1-themeTransitionSnapEpsilon {
+		lt, dt := nativeLightTheme, nativeDarkTheme
+		d := p.darkMix
+		theme.Background = lt.Background.MixOklab(dt.Background, d)
+		theme.Surface = lt.Surface.MixOklab(dt.Surface, d)
+		theme.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, d)
+		theme.SurfacePressed = lt.SurfacePressed.MixOklab(dt.SurfacePressed, d)
+		theme.Border = lt.Border.MixOklab(dt.Border, d)
+		theme.Text = lt.Text.MixOklab(dt.Text, d)
+		theme.TextMuted = lt.TextMuted.MixOklab(dt.TextMuted, d)
+		theme.Inverse = lt.Inverse.MixOklab(dt.Inverse, d)
+		theme.InverseText = lt.InverseText.MixOklab(dt.InverseText, d)
+		theme.Scrollbar = lt.Scrollbar.MixOklab(dt.Scrollbar, d)
+	}
+	c.SetTheme(&theme)
+}
+
 func applyPlumeScrollbarWidth(c *ui.Context) {
 	theme := *c.Theme()
 	theme.ScrollbarStyle.TrackWidth = 8

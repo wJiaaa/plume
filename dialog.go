@@ -68,10 +68,7 @@ func (a *app) buildModalDialog(c *ui.Context, p palette, spec modalDialogSpec) {
 	}
 	dialogW := min(targetW, max(minW, winW-32))
 
-	scrimAlpha := float32(0.40)
-	if p.dark {
-		scrimAlpha = 0.50
-	}
+	scrimAlpha := lerpFloat32(0.40, 0.50, p.darkMix)
 
 	backdropKey := spec.backdropKey
 	if backdropKey == "" {
@@ -84,7 +81,7 @@ func (a *app) buildModalDialog(c *ui.Context, p palette, spec modalDialogSpec) {
 
 		card := ui.Column(c.Key(spec.dialogKey)).Absolute().Width(dialogW).
 			Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Cache().Modal().Transition(motion.Dialog()).
+			Cache().Modal().Transition(withoutColorLag(motion.Dialog())).
 			Role(ui.RoleDialog).Label(spec.label)
 		a.applyDialogShadow(card, p)
 
@@ -197,9 +194,7 @@ func (a *app) dialogActionButton(c *ui.Context, key, label string, tone dialogAc
 }
 
 func (a *app) applyDialogShadow(el ui.Element, p palette) {
-	if p.dark {
-		el.Shadow(0, 8, 22, -4, ui.RGBA(0, 0, 0, 0.28)).Shadow(0, 2, 6, -1, ui.RGBA(0, 0, 0, 0.16))
-		return
-	}
-	el.Shadow(0, 8, 20, -4, ui.RGBA(0, 0, 0, 0.07)).Shadow(0, 2, 6, -1, ui.RGBA(0, 0, 0, 0.04))
+	d := p.darkMix
+	el.Shadow(0, 8, lerpFloat32(20, 22, d), -4, ui.RGBA(0, 0, 0, lerpFloat32(0.07, 0.28, d))).
+		Shadow(0, 2, 6, -1, ui.RGBA(0, 0, 0, lerpFloat32(0.04, 0.16, d)))
 }

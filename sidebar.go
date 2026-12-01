@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -75,6 +76,7 @@ func (a *app) buildRail(c *ui.Context, p palette, topSpacerH float32) {
 			if a.hasUpdateIndicator() {
 				a.buildRailUpdateButton(c, p)
 			}
+			a.buildRailThemeButton(c, p)
 			a.railIconButton(c, "btn-settings", "设置", "设置 ("+shortcutLabel(",")+")", iconSettings, a.settingsOpen, p, func() {
 				a.closeTransientPopovers()
 				a.settingsOpen = !a.settingsOpen
@@ -94,9 +96,9 @@ func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
 		col = p.ok
 		tip = fmt.Sprintf("v%s 已就绪，点击前往重启更新", a.upd.version)
 	}
-	btn := ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
+	btn := applyHoverColors(ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
 		Cursor(ui.CursorPointer).Background(col.Alpha(0.16)).Border(1, col.Alpha(0.45)).
-		Label("应用更新").Tooltip(tip).Transition(motion.HoverColors())
+		Label("应用更新").Tooltip(tip), p)
 	if btn.Hovered() {
 		btn.Background(col.Alpha(0.26))
 	}
@@ -108,6 +110,59 @@ func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
 		a.cmdKOpen = false
 		a.settingsSection = secAbout
 		a.settingsOpen = true
+	})
+}
+
+// buildRailThemeButton 画活动栏底部的快捷明暗主题切换按钮：
+// 太阳与月亮图标随 p.darkMix 同步交叉旋转淡入淡出，点击即刻触发全屏丝滑 Oklab 主题过渡。
+func (a *app) buildRailThemeButton(c *ui.Context, p palette) {
+	isDark := c.Theme().Dark
+	tip := "切换到深色主题"
+	if isDark {
+		tip = "切换到浅色主题"
+	}
+	if a.prefs.Theme == string(mygo.ThemeSystem) || a.prefs.Theme == "" {
+		tip += "（当前跟随系统）"
+	}
+	btn := ui.ButtonBase(c.Key("rail-theme")).Size(32, 32).Radius(p.rBtn).Center().
+		Cursor(ui.CursorPointer).Label("切换明暗主题").Tooltip(tip)
+	bg := ui.Transparent
+	fg := p.inkMuted
+	if btn.Hovered() {
+		bg = p.cardHover
+		fg = p.ink
+	}
+	applyHoverColors(btn.Background(bg), p).TextColor(fg)
+	reduced := a.reduceMotion(c)
+	btn.Children(func() {
+		if reduced {
+			ic := iconSun
+			if isDark {
+				ic = iconMoon
+			}
+			ui.Icon(c.Key("rail-theme-icon"), ic).Size(17, 17).TextColor(fg)
+			return
+		}
+		glyphAnim := ui.Animation{Duration: themeTransitionDuration, Ease: easePlumeSoft, NonMotion: true}
+		sunPose := ui.Pose{}
+		moonPose := ui.Pose{Rotate: -90, Scale: 0.82, Fade: 1}
+		if isDark {
+			sunPose = ui.Pose{Rotate: 90, Scale: 0.82, Fade: 1}
+			moonPose = ui.Pose{}
+		}
+		ui.Box(c.Key("rail-theme-glyph")).Size(17, 17).Center().Children(func() {
+			ui.Icon(c.Key("rail-theme-sun"), iconSun).Absolute().Left(0).Top(0).Size(17, 17).
+				TextColor(fg).AnimatePose(sunPose, glyphAnim)
+			ui.Icon(c.Key("rail-theme-moon"), iconMoon).Absolute().Left(0).Top(0).Size(17, 17).
+				TextColor(fg).AnimatePose(moonPose, glyphAnim)
+		})
+	})
+	btn.OnClick(func() {
+		if isDark {
+			a.setThemeSource(mygo.ThemeLight)
+			return
+		}
+		a.setThemeSource(mygo.ThemeDark)
 	})
 }
 
@@ -125,7 +180,7 @@ func (a *app) buildRailNotifyButton(c *ui.Context, p palette) {
 		bg = p.cardHover
 		fg = p.ink
 	}
-	button.Background(bg).Transition(motion.HoverColors()).TextColor(fg)
+	applyHoverColors(button.Background(bg), p).TextColor(fg)
 	button.Children(func() {
 		ui.Icon(c, iconBell).Size(17, 17).TextColor(fg)
 		if unread > 0 {
@@ -325,17 +380,14 @@ func (a *app) buildSidebarDrawer(c *ui.Context, p palette, topInset float32) {
 		return
 	}
 	drawerW := min(sidebarDefaultWidth, max(float32(220), winW-railWidth-48))
-	scrimAlpha := float32(0.24)
-	if p.dark {
-		scrimAlpha = 0.40
-	}
+	scrimAlpha := lerpFloat32(0.24, 0.40, p.darkMix)
 	ui.Overlay(c, func() {
 		ui.Box(c.Key("sidebar-drawer-backdrop")).Absolute().Left(railWidth).Top(topInset).Right(0).Bottom(0).
 			Background(ui.RGBA(0, 0, 0, scrimAlpha)).Transition(motion.BackdropFade())
 		drawer := ui.Column(c.Key("sidebar-drawer")).Absolute().Left(railWidth).Top(topInset).
 			Width(drawerW).Height(max(float32(0), winH-topInset-cardInset)).
 			Radius(p.rCard).Background(p.sidebarSurface).Border(1, p.lineFloat).Clip().
-			Transition(motion.Drawer(false)).
+			Transition(withoutColorLag(motion.Drawer(false))).
 			Role(ui.RoleNavigation).Label("会话侧栏")
 		a.applyDialogShadow(drawer, p)
 		if !a.hasSessionOverlay() && (drawer.PressedOutside() || drawer.OverlayShortcut(0, ui.KeyEscape)) {

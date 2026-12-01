@@ -128,7 +128,7 @@ func iconButton(c *ui.Context, p palette, spec iconButtonSpec) ui.Element {
 		fg = p.ink
 	}
 
-	btn.Background(bg).Transition(motion.HoverColors()).TextColor(fg)
+	applyHoverColors(btn.Background(bg), p).TextColor(fg)
 	btn.Children(func() {
 		ic := ui.Icon(c, spec.icon).Size(iconSize, iconSize).TextColor(fg)
 		if spec.rotate90 {
@@ -245,11 +245,7 @@ func actionButton(c *ui.Context, p palette, spec actionButtonSpec) ui.Element {
 		bg, fg = p.cardHover, p.ink
 		if !spec.disabled {
 			if pressed {
-				alpha := float32(0.16)
-				if p.dark {
-					alpha = 0.22
-				}
-				bg = p.ink.Alpha(alpha)
+				bg = p.ink.Alpha(lerpFloat32(0.16, 0.22, p.darkMix))
 			} else if hovered {
 				bg = p.elevated
 			}
@@ -301,7 +297,7 @@ func actionButton(c *ui.Context, p palette, spec actionButtonSpec) ui.Element {
 	if spec.disabled && (spec.tone == actionTonePrimary || spec.tone == actionToneDanger || spec.tone == actionToneSecondary || spec.tone == actionToneGhost) {
 		btn.Opacity(0.42)
 	}
-	btn.Background(bg).Transition(motion.HoverColors())
+	applyHoverColors(btn.Background(bg), p)
 	if hasBorder {
 		btn.Border(1, border)
 	}
@@ -369,8 +365,8 @@ func copyIconButton(c *ui.Context, p palette, spec copyButtonSpec) (ui.Element, 
 		tip = label
 	}
 
-	btn := ui.ButtonBase(c.Key(spec.key)).Size(size, size).Radius(radius).Center().
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Transition(motion.HoverColors())
+	btn := applyHoverColors(ui.ButtonBase(c.Key(spec.key)).Size(size, size).Radius(radius).Center().
+		Cursor(ui.CursorPointer).Label(label).Tooltip(tip), p)
 
 	untilPtr := spec.until
 	if untilPtr == nil {
@@ -689,7 +685,7 @@ func splitPaneToggleButton(c *ui.Context, key, label, tip string, open, rightSid
 		background = p.cardHover
 		foreground = p.ink
 	}
-	toggle.Background(background).Transition(motion.HoverColors()).TextColor(foreground)
+	applyHoverColors(toggle.Background(background), p).TextColor(foreground)
 	fillTarget := float32(0)
 	if open {
 		fillTarget = 0.55
@@ -735,21 +731,21 @@ func plumeSwitch(c *ui.Context, key, label string, checked, reduced bool, p pale
 	if on {
 		trackBg = p.accent
 	}
-	sw.Background(trackBg).Transition(ui.ElementTransition{
-		Duration: motion.DurationSmall,
-		Ease:     motion.EaseOut,
-		Colors:   true,
-	})
+	sw.Background(trackBg)
+	if !p.animating {
+		sw.Transition(ui.ElementTransition{
+			Duration: motion.DurationSmall,
+			Ease:     motion.EaseOut,
+			Colors:   true,
+		})
+	}
 	knobX := float32(0)
 	if on {
 		knobX = 16
 	}
-	knobBorder := ui.RGBA(0, 0, 0, 0.14)
-	shadowBlur, shadowAlpha := float32(2.5), float32(0.16)
-	if p.dark {
-		knobBorder = ui.RGBA(0, 0, 0, 0.32)
-		shadowBlur, shadowAlpha = 3, 0.55
-	}
+	knobBorder := ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.32, p.darkMix))
+	shadowBlur := lerpFloat32(2.5, 3, p.darkMix)
+	shadowAlpha := lerpFloat32(0.16, 0.55, p.darkMix)
 	sw.Children(func() {
 		ui.Box(c.Key(key+"-knob")).Absolute().Left(3).Top(3).Size(16, 16).Radius(8).
 			Background(ui.RGB(255, 255, 255)).Border(1, knobBorder).
@@ -758,15 +754,9 @@ func plumeSwitch(c *ui.Context, key, label string, checked, reduced bool, p pale
 	})
 }
 
-// drawWhiteKnob 在自绘控件（推理滑杆、对比度滑杆）上画统一投影与描边的白色旋钮。
-func drawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, dark bool) {
-	if dark {
-		painter.Shadow(rect, radius, 0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.55))
-		painter.Fill(rect, ui.RGB(255, 255, 255), radius)
-		painter.Stroke(rect, ui.RGBA(0, 0, 0, 0.32), radius, 1)
-		return
-	}
-	painter.Shadow(rect, radius, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, 0.16))
+// drawWhiteKnob 在自绘控件（推理滑杆、对比度滑杆）上画统一投影与描边的白色旋钮，阴影与描边随 darkMix 平滑过渡。
+func drawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix float32) {
+	painter.Shadow(rect, radius, 0, 1, lerpFloat32(2.5, 3, darkMix), 0, ui.RGBA(0, 0, 0, lerpFloat32(0.16, 0.55, darkMix)))
 	painter.Fill(rect, ui.RGB(255, 255, 255), radius)
-	painter.Stroke(rect, ui.RGBA(0, 0, 0, 0.14), radius, 1)
+	painter.Stroke(rect, ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.32, darkMix)), radius, 1)
 }

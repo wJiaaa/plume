@@ -1965,20 +1965,16 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	card := ui.Column(c.Key("approval-card-"+req.ID)).FillWidth().Radius(p.rCard).
 		Border(1, p.line).Clip().
 		Transition(plumeCollapseTransition()).Role(ui.RoleDialog).Label("操作审批：" + req.Title)
-	if p.dark {
-		card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.50)).
-			Shadow(0, 1, 6, -2, ui.RGBA(0, 0, 0, 0.38))
-	} else {
-		card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.14)).
-			Shadow(0, 1, 6, -2, ui.RGBA(0, 0, 0, 0.08))
-	}
+	d := p.darkMix
+	card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.50, d))).
+		Shadow(0, 1, 6, -2, ui.RGBA(0, 0, 0, lerpFloat32(0.08, 0.38, d)))
 	reduced := a.reduceMotion(c)
 	glassTint := p.float.Alpha(0.92)
 	card.Draw(func(painter *ui.Painter, r ui.Rect) {
 		drawFrostedSurface(painter, r, 12, glassTint, p.float.Alpha(0.96), p.rCard)
-		if !p.dark {
-			// 浅色玻璃卡片顶部 1px 内高光（对齐 --plume-shadow-glass inset highlight）。
-			painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: 1}, ui.RGBA(255, 255, 255, 0.45), 0)
+		if topGlow := 0.45 * (1 - d); topGlow > 0.005 {
+			// 浅色玻璃卡片顶部 1px 内高光（对齐 --plume-shadow-glass inset highlight），深色下柔和隐去。
+			painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: 1}, ui.RGBA(255, 255, 255, topGlow), 0)
 		}
 	})
 

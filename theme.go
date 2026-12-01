@@ -1,10 +1,13 @@
 package main
 
 import (
+	"math"
 	"runtime"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
+	"github.com/kittors/satin-mygo/motion"
 )
 
 // frostedBackdropShader 复刻旧 Plume 的 .plume-scrim-frost：原生画布实时毛玻璃并混上主题底色。
@@ -75,6 +78,8 @@ const (
 // palette 对应 Plume theme.css 推导出的核心语义色板。
 type palette struct {
 	dark           bool
+	darkMix        float32 // 0.0 = 纯浅色，1.0 = 纯深色；明暗过渡期间在 (0,1) 平滑推进
+	animating      bool    // 主题明暗、强调色或对比度正在平滑过渡中，用于暂停局部按钮颜色滞后以保证全屏 0ms 相位同步
 	windowBg       ui.Color
 	windowTint     ui.Color
 	shell          ui.Color
@@ -137,6 +142,7 @@ func plumePalette(dark bool, accent ui.Color, contrast float64) palette {
 		floatCol := bg.Mix(fg, 0.10*k)
 		return palette{
 			dark:           true,
+			darkMix:        1,
 			windowBg:       bg, // 不开毛玻璃时外圈与对话同底，合体卡片靠描边分层，侧栏比两边亮一档（对齐 app.tsx）
 			windowTint:     floatCol.Alpha(0.60),
 			shell:          bg,
@@ -178,6 +184,7 @@ func plumePalette(dark bool, accent ui.Color, contrast float64) palette {
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 	return palette{
 		dark:           false,
+		darkMix:        0,
 		windowBg:       bg, // 不开毛玻璃时外圈与对话同底，合体卡片靠描边分层（对齐 app.tsx）
 		windowTint:     bg.Alpha(0.70),
 		shell:          bg,
@@ -210,6 +217,197 @@ func plumePalette(dark bool, accent ui.Color, contrast float64) palette {
 	}
 }
 
+const (
+	// themeTransitionDuration 控制明暗主题切换的总时长：起步柔和不刺眼，收尾轻柔落定。
+	themeTransitionDuration    = 340 * time.Millisecond
+	themeAccentDuration        = 240 * time.Millisecond
+	themeContrastDuration      = 140 * time.Millisecond
+	themeTransitionSnapEpsilon = float32(0.001)
+)
+
+func lerpFloat32(a, b, t float32) float32 {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	return a + (b-a)*t
+}
+
+// mixPalette 在感知均匀的 Oklab 色彩空间中对浅/深两套语义色板做连续插值，
+// 避免 sRGB 线性混合导致的发灰断层，并确保全界面所有表面、文字与描边同频演变。
+func mixPalette(light, dark palette, t float32) palette {
+	if t <= themeTransitionSnapEpsilon {
+		light.dark = false
+		light.darkMix = 0
+		return light
+	}
+	if t >= 1-themeTransitionSnapEpsilon {
+		dark.dark = true
+		dark.darkMix = 1
+		return dark
+	}
+	return palette{
+		dark:           t >= 0.5,
+		darkMix:        t,
+		windowBg:       light.windowBg.MixOklab(dark.windowBg, t),
+		windowTint:     light.windowTint.MixOklab(dark.windowTint, t),
+		shell:          light.shell.MixOklab(dark.shell, t),
+		sidebar:        light.sidebar.MixOklab(dark.sidebar, t),
+		sidebarSurface: light.sidebarSurface.MixOklab(dark.sidebarSurface, t),
+		card:           light.card.MixOklab(dark.card, t),
+		cardHover:      light.cardHover.MixOklab(dark.cardHover, t),
+		elevated:       light.elevated.MixOklab(dark.elevated, t),
+		input:          light.input.MixOklab(dark.input, t),
+		float:          light.float.MixOklab(dark.float, t),
+		line:           light.line.MixOklab(dark.line, t),
+		lineSoft:       light.lineSoft.MixOklab(dark.lineSoft, t),
+		lineFloat:      light.lineFloat.MixOklab(dark.lineFloat, t),
+		ink:            light.ink.MixOklab(dark.ink, t),
+		inkMuted:       light.inkMuted.MixOklab(dark.inkMuted, t),
+		inkFaint:       light.inkFaint.MixOklab(dark.inkFaint, t),
+		accent:         light.accent.MixOklab(dark.accent, t),
+		accentDim:      light.accentDim.MixOklab(dark.accentDim, t),
+		violet:         light.violet.MixOklab(dark.violet, t),
+		ok:             light.ok.MixOklab(dark.ok, t),
+		warning:        light.warning.MixOklab(dark.warning, t),
+		danger:         light.danger.MixOklab(dark.danger, t),
+		bubbleUserBg:   light.bubbleUserBg.MixOklab(dark.bubbleUserBg, t),
+		composerTray:   light.composerTray.MixOklab(dark.composerTray, t),
+		rXS:            light.rXS,
+		rSM:            light.rSM,
+		rBtn:           light.rBtn,
+		rCard:          light.rCard,
+		rDialog:        light.rDialog,
+	}
+}
+
+type themeAccentTrack struct {
+	initialized bool
+	from        ui.Color
+	to          ui.Color
+	shown       ui.Color
+}
+
+// animatedPlumePalette 在窗口根节点驱动明暗、强调色与界面对比度的平滑 Oklab 插值：
+// 首次开窗直接落位无闪屏；切换中途再次切换可无缝反向折返；开启「减少动态效果」时瞬间到位；
+// 过渡落定后自动停止请求动画帧，保持静默零开销。
+func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, reduced bool) palette {
+	if targetAccent.A == 0 {
+		targetAccent = ui.Hex("#339cff")
+	}
+	root := c.Root()
+	wantDark := float32(0)
+	if targetDark {
+		wantDark = 1
+	}
+
+	var darkMix float32
+	if reduced {
+		darkMix = root.Jump("plume-theme-dark", wantDark)
+	} else {
+		darkMix = root.AnimateTo("plume-theme-dark", wantDark, ui.Animation{
+			Duration:  themeTransitionDuration,
+			Ease:      easePlumeSoft,
+			NonMotion: true,
+		})
+	}
+	darkMix = min(float32(1), max(float32(0), darkMix))
+
+	var contrast float32
+	if reduced {
+		contrast = root.Jump("plume-theme-contrast", float32(targetContrast))
+	} else {
+		contrast = root.AnimateTo("plume-theme-contrast", float32(targetContrast), ui.Animation{
+			Duration:  themeContrastDuration,
+			Ease:      easePlumeOut,
+			NonMotion: true,
+		})
+	}
+
+	accTrack := ui.Local(root, "plume-theme-accent-track", func() themeAccentTrack { return themeAccentTrack{} })
+	accent := targetAccent
+	accentMoving := false
+	if !accTrack.initialized || reduced {
+		accTrack.initialized = true
+		accTrack.from = targetAccent
+		accTrack.to = targetAccent
+		accTrack.shown = targetAccent
+		root.Jump("plume-theme-accent-k", 1)
+	} else {
+		if targetAccent != accTrack.to {
+			accTrack.from = accTrack.shown
+			accTrack.to = targetAccent
+			root.Jump("plume-theme-accent-k", 0)
+		}
+		k := root.AnimateTo("plume-theme-accent-k", 1, ui.Animation{
+			Duration:  themeAccentDuration,
+			Ease:      easePlumeSoft,
+			NonMotion: true,
+		})
+		if k >= 1-themeTransitionSnapEpsilon {
+			accTrack.from = accTrack.to
+			accTrack.shown = accTrack.to
+		} else {
+			accTrack.shown = accTrack.from.MixOklab(accTrack.to, max(0, k))
+			accentMoving = true
+		}
+		accent = accTrack.shown
+	}
+
+	darkMoving := darkMix > themeTransitionSnapEpsilon && darkMix < 1-themeTransitionSnapEpsilon
+	contrastMoving := math.Abs(float64(contrast)-targetContrast) > 0.002
+
+	var p palette
+	switch {
+	case darkMix <= themeTransitionSnapEpsilon:
+		p = plumePalette(false, accent, float64(contrast))
+	case darkMix >= 1-themeTransitionSnapEpsilon:
+		p = plumePalette(true, accent, float64(contrast))
+	default:
+		light := plumePalette(false, accent, float64(contrast))
+		dark := plumePalette(true, accent, float64(contrast))
+		p = mixPalette(light, dark, darkMix)
+	}
+	p.animating = darkMoving || accentMoving || contrastMoving
+	return p
+}
+
+// windowOuterColor 返回窗口外圈底色：开启 macOS 毛玻璃且处于明暗过渡中时，
+// 用平滑钟形包络柔和缓冲底层 NSVisualEffectView 的瞬时切换，过渡完成后无缝恢复清透毛玻璃。
+func (p palette) windowOuterColor(vibrancy bool) ui.Color {
+	if !vibrancy {
+		return p.windowBg
+	}
+	if p.darkMix <= themeTransitionSnapEpsilon || p.darkMix >= 1-themeTransitionSnapEpsilon {
+		return p.windowTint
+	}
+	bell := float32(math.Sin(math.Pi * float64(p.darkMix)))
+	return p.windowTint.MixOklab(p.windowBg, bell*0.72)
+}
+
+// applyHoverColors 在常规交互时为按钮施加 120ms 悬停色过渡；
+// 当全局主题处于 Oklab 渐变期时跳过局部颜色滞后，保证全屏按钮与背景 0ms 相位差同步变色。
+func applyHoverColors(el ui.Element, p palette) ui.Element {
+	if p.animating {
+		return el
+	}
+	return el.Transition(motion.HoverColors())
+}
+
+// withoutColorLag 去除弹窗、浮层与抽屉出入场动画上的 Colors 滞后，
+// 让大容器背景与描边和内部文字、控件完全同频随 palette 渐变。
+// 注意：mygo/ui 在所有属性开关全为 false 时默认回退开启全部属性（含 Colors 与 Shadows），
+// 因此关闭 Colors 后若无其他显式开关，须置 Position: true 避免引擎重新开启颜色滞后。
+func withoutColorLag(tr ui.ElementTransition) ui.ElementTransition {
+	tr.Colors = false
+	if !tr.Position && !tr.Size && !tr.Shadows && !tr.Width && !tr.Height {
+		tr.Position = true
+	}
+	return tr
+}
+
 func svgIcon(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
 }
@@ -229,6 +427,8 @@ var (
 	iconArrowDown         = svgIcon(`<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>`)
 	iconClose             = svgIcon(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
 	iconPalette           = svgIcon(`<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>`)
+	iconSun               = svgIcon(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`)
+	iconMoon              = svgIcon(`<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`)
 	iconLayers            = svgIcon(`<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>`)
 	iconInfo              = svgIcon(`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>`)
 	iconSearch            = svgIcon(`<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`)

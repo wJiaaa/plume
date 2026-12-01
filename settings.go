@@ -218,10 +218,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	compactNav := dialogWidth < 720
 
 	ui.Overlay(c, func() {
-		tintAlpha := float32(0.60)
-		if p.dark {
-			tintAlpha = 0.64
-		}
+		tintAlpha := lerpFloat32(0.60, 0.64, p.darkMix)
 		tint := p.shell.Alpha(tintAlpha)
 		ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Transition(motion.BackdropFade()).
@@ -232,7 +229,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
 			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
-			Cache().Modal().Transition(motion.Dialog()).
+			Cache().Modal().Transition(withoutColorLag(motion.Dialog())).
 			Role(ui.RoleDialog).Label("设置")
 		a.applyDialogShadow(card, p)
 		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm &&
@@ -268,7 +265,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 				})
 				ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
 					ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
-						pageEnter := motion.SmallFade()
+						pageEnter := withoutColorLag(motion.SmallFade())
 						pageEnter.Exit = nil
 						ui.Column(c.Key("settings-page-" + string(a.settingsSection))).Grow(1).MaxWidth(720).Gap(24).
 							Transition(pageEnter).Children(func() {
@@ -323,7 +320,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 							if selected || button.Hovered() {
 								background = p.cardHover
 							}
-							button.Background(background).Transition(motion.HoverColors())
+							applyHoverColors(button.Background(background), p)
 							button.Children(func() {
 								if compact {
 									ui.Icon(c, item.icon).Size(16, 16).TextColor(p.inkMuted)
@@ -363,9 +360,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				}
 			}
 			if plumeSegmented(c, "set-theme", &selected, themeLabels, false, reduced, p) {
-				a.prefs.Theme = string(themeSources[selected])
-				mygo.Theme.SetSource(themeSources[selected])
-				a.savePreferences()
+				a.setThemeSource(themeSources[selected])
 			}
 		})
 		a.settingsRow(c, "强调色", "按钮、选中和运行中的呼吸点都用这个颜色", p, func() {
@@ -383,6 +378,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					dot.OnClick(func() {
 						a.prefs.Accent = index
 						a.savePreferences()
+						a.notifyPopoutWindows()
 					})
 				}
 			})
@@ -400,12 +396,13 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW, H: 4}, p.line, 2)
 					painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW * ratio, H: 4}, p.accent, 2)
 					cx := trackX + trackW*ratio
-					drawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, p.dark)
+					drawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, p.darkMix)
 				})
 				if s.Changed() {
 					rounded := math.Round(val*20) / 20
 					a.prefs.Contrast = &rounded
 					a.savePreferences()
+					a.notifyPopoutWindows()
 				}
 				ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(val*100)))).FontSize(12).TextColor(p.inkMuted).FontFeatures("tnum").Width(34)
 			})
@@ -460,7 +457,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 						bg = p.cardHover
 						fg = p.ink
 					}
-					btn.Background(bg).Border(1, border).Transition(motion.HoverColors()).Children(func() {
+					applyHoverColors(btn.Background(bg).Border(1, border), p).Children(func() {
 						ui.Text(c, pr.name).FontSize(12).TextColor(fg).SingleLine()
 					})
 					btn.OnClick(func() {
@@ -521,11 +518,10 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				a.prefs.RunningIndicator = ""
 				a.prefs.ReduceMotion = ""
 				a.prefs.Vibrancy = nil
-				mygo.Theme.SetSource(mygo.ThemeSystem)
 				if a.setVibrancy != nil {
 					a.setVibrancy(true)
 				}
-				a.savePreferences()
+				a.setThemeSource(mygo.ThemeSystem)
 				a.pushToast(ui.Toast{Title: "已恢复默认外观", Type: "success"})
 			})
 		})
@@ -969,7 +965,7 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 				if openBtn.Hovered() {
 					openBtn.Background(p.cardHover)
 				}
-				openBtn.Transition(motion.HoverColors()).Children(func() {
+				applyHoverColors(openBtn, p).Children(func() {
 					ui.Column(c).FillWidth().Gap(3).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							if s.Pinned {

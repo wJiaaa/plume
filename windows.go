@@ -458,9 +458,9 @@ func (a *app) closeSessionWindow(sessionID string) {
 }
 
 func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
-	applyPlumeScrollbarWidth(c)
 	accent := accentPresets[a.prefs.Accent].color
-	p := plumePalette(c.Theme().Dark, accent, a.prefs.contrastValue())
+	p := animatedPlumePalette(c, c.Theme().Dark, accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 
 	title := a.sessionTitleByID(sw.sessionID)
@@ -735,9 +735,9 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 }
 
 func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
-	applyPlumeScrollbarWidth(c)
 	accent := accentPresets[a.prefs.Accent].color
-	p := plumePalette(c.Theme().Dark, accent, a.prefs.contrastValue())
+	p := animatedPlumePalette(c, c.Theme().Dark, accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 
 	headerH := float32(32)

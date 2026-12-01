@@ -193,9 +193,7 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 		add(cmdKEntry{
 			id: "theme-" + string(source), group: "主题", title: "切换主题：" + label, icon: iconPalette,
 			run: func(_ *ui.Context) {
-				a.prefs.Theme = string(source)
-				mygo.Theme.SetSource(source)
-				a.savePreferences()
+				a.setThemeSource(source)
 			},
 		}, "theme", string(source))
 	}
@@ -238,10 +236,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 		a.cmdKActive = 0
 	}
 
-	scrimAlpha := float32(0.28)
-	if p.dark {
-		scrimAlpha = 0.44
-	}
+	scrimAlpha := lerpFloat32(0.28, 0.44, p.darkMix)
 
 	ui.Overlay(c, func() {
 		ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -249,7 +244,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 
 		card := ui.Column(c.Key("cmdk-card")).Absolute().Left((winW-panelW)/2).Top(max(float32(56), winH*0.14)).
 			Width(panelW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Cache().Modal().Transition(motion.CmdK()).Role(ui.RoleDialog).Label("命令面板")
+			Cache().Modal().Transition(withoutColorLag(motion.CmdK())).Role(ui.RoleDialog).Label("命令面板")
 		a.applyDialogShadow(card, p)
 
 		if card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK) {

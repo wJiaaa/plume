@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
@@ -85,6 +86,14 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(h.app.closeAllTerminals)
 	h.tester = ui.NewTester(h.app.view, 1240, 760)
+	h.app.applyThemeSource = func(source mygo.ThemeSource) {
+		switch source {
+		case mygo.ThemeLight:
+			h.tester.SetDark(false)
+		case mygo.ThemeDark:
+			h.tester.SetDark(true)
+		}
+	}
 	return h
 }
 

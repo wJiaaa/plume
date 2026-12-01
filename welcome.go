@@ -253,8 +253,9 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 }
 
 func (a *app) buildWelcomePeek(c *ui.Context, p palette) {
-	bmp := welcomeMarkBitmap(p.dark)
-	if bmp == nil {
+	lightBmp := welcomeMarkBitmap(false)
+	darkBmp := welcomeMarkBitmap(true)
+	if lightBmp == nil && darkBmp == nil {
 		return
 	}
 	winW, _ := c.Size()
@@ -264,16 +265,31 @@ func (a *app) buildWelcomePeek(c *ui.Context, p palette) {
 	if compact {
 		peekRight, peekW, peekH, markSize = 20, 96, 70, 96
 	}
+	d := p.darkMix
 	peek := ui.Box(c.Key("welcome-peek")).Absolute().Right(peekRight).Top(-peekH).
 		Size(peekW, peekH).Clip().IgnoreInput(true)
 	peek.Children(func() {
-		mark := ui.Image(c.Key("welcome-mark"), bmp).Size(markSize, markSize).Fit(ui.Contain)
+		holder := ui.Box(c.Key("welcome-mark")).Size(markSize, markSize)
 		if !reduced {
-			animateFrom(c, mark, ui.Pose{YPercent: 24}, ui.Pose{}, ui.Animation{
+			animateFrom(c, holder, ui.Pose{YPercent: 24}, ui.Pose{}, ui.Animation{
 				Duration: plumeDurationSlow,
 				Ease:     easePlumeOut,
 			})
 		}
+		holder.Children(func() {
+			switch {
+			case d <= themeTransitionSnapEpsilon || darkBmp == nil:
+				if lightBmp != nil {
+					ui.Image(c.Key("welcome-mark-light"), lightBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain)
+				}
+			case d >= 1-themeTransitionSnapEpsilon || lightBmp == nil:
+				ui.Image(c.Key("welcome-mark-dark"), darkBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain)
+			default:
+				// 明暗切换期间交叉融合浅色原图与深色柔光外轮廓，消除柔光边缘瞬切。
+				ui.Image(c.Key("welcome-mark-light"), lightBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain).Opacity(1 - d)
+				ui.Image(c.Key("welcome-mark-dark"), darkBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain).Opacity(d)
+			}
+		})
 	})
 }
 
@@ -290,7 +306,7 @@ func (a *app) buildWelcomePromptChip(c *ui.Context, index int, item welcomePromp
 			bgCol = p.float.Alpha(0.50)
 			contentCol = p.ink
 		}
-		chip.Border(1, borderCol).Background(bgCol).Transition(motion.HoverColors())
+		applyHoverColors(chip.Border(1, borderCol).Background(bgCol), p)
 		if !reduced {
 			delay := time.Duration(index) * (plumeDurationReveal / 4)
 			animateFrom(c, chip, ui.Pose{Y: -12, Fade: 1}, ui.Pose{}, ui.Animation{

@@ -95,13 +95,11 @@ func popoverRowRadius(p palette) float32 {
 	return max(float32(0), p.rCard-popoverMenuInset)
 }
 
-// applyPopoverShadow 施加轻盈贴合的浮层阴影（避免双层高透明度阴影在底边叠出灰带）。
+// applyPopoverShadow 施加轻盈贴合的浮层阴影（避免双层高透明度阴影在底边叠出灰带），随 darkMix 平滑过渡。
 func applyPopoverShadow(el ui.Element, p palette) {
-	if p.dark {
-		el.Shadow(0, 4, 14, -2, ui.RGBA(0, 0, 0, 0.22)).Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.14))
-		return
-	}
-	el.Shadow(0, 4, 12, -2, ui.RGBA(0, 0, 0, 0.06)).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.04))
+	d := p.darkMix
+	el.Shadow(0, 4, lerpFloat32(12, 14, d), -2, ui.RGBA(0, 0, 0, lerpFloat32(0.06, 0.22, d))).
+		Shadow(0, 1, lerpFloat32(3, 4, d), 0, ui.RGBA(0, 0, 0, lerpFloat32(0.04, 0.14, d)))
 }
 
 func popoverAnchors(placement popoverPlacement, align popoverAlign) (at, self ui.Anchor) {
@@ -242,7 +240,7 @@ func (a *app) buildPopover(c *ui.Context, p palette, spec popoverSpec) {
 			Background(p.float).
 			Border(1, p.lineFloat).
 			Clip().
-			Transition(popTrans).
+			Transition(withoutColorLag(popTrans)).
 			Role(role).
 			Label(spec.label)
 		applyPopoverShadow(card, p)
@@ -615,7 +613,7 @@ func popoverMenuItem(c *ui.Context, p palette, spec popoverMenuItemSpec) ui.Elem
 		}
 	}
 
-	btn.Background(bg).Transition(motion.HoverColors())
+	applyHoverColors(btn.Background(bg), p)
 	btn.Children(func() {
 		align := ui.Center
 		if spec.multilineSubtitle {

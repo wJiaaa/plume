@@ -51,14 +51,10 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		strong, strongWeight = p.ink, 500
 	}
 
-	inlineCodeBg := p.ink.Alpha(0.075)
-	sunk := p.shell.Mix(ui.RGB(0, 0, 0), 0.04)
-	markBg := p.warning.Alpha(0.26)
-	if p.dark {
-		inlineCodeBg = p.ink.Alpha(0.10)
-		sunk = p.shell.Mix(ui.RGB(0, 0, 0), 0.18)
-		markBg = p.warning.Alpha(0.32)
-	}
+	d := p.darkMix
+	inlineCodeBg := p.ink.Alpha(lerpFloat32(0.075, 0.10, d))
+	sunk := p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
+	markBg := p.warning.Alpha(lerpFloat32(0.26, 0.32, d))
 
 	const gap = 0.65
 	th := &markdown.Theme{
@@ -108,58 +104,78 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	return th
 }
 
-// plumeSyntaxColors 按深浅模式与用户所选代码主题返回语法着色方案。
+type syntaxColorSpec struct {
+	kw, str, num, cmt, fn, typ, v, op, punc, tag, prop string
+}
+
+func syntaxColorsFor(dark bool, themeID string) syntaxColorSpec {
+	if dark {
+		switch themeID {
+		case "github":
+			return syntaxColorSpec{"#ff7b72", "#a5d6ff", "#79c0ff", "#8b949e", "#d2a8ff", "#ffa657", "#ffa657", "#ff7b72", "#c9d1d9", "#7ee787", "#79c0ff"}
+		case "one":
+			return syntaxColorSpec{"#c678dd", "#98c379", "#d19a66", "#5c6370", "#61afef", "#e5c07b", "#e06c75", "#56b6c2", "#abb2bf", "#e06c75", "#d19a66"}
+		case "tokyo":
+			return syntaxColorSpec{"#bb9af7", "#9ece6a", "#ff9e64", "#565f89", "#7aa2f7", "#2ac3de", "#c0caf5", "#89ddff", "#9aa5ce", "#f7768e", "#73daca"}
+		case "catppuccin":
+			return syntaxColorSpec{"#cba6f7", "#a6e3a1", "#fab387", "#6c7086", "#89b4fa", "#f9e2af", "#f38ba8", "#89dceb", "#9399b2", "#f38ba8", "#94e2d5"}
+		default:
+			return syntaxColorSpec{"#ff678d", "#5dcd70", "#68cdf2", "#787c82", "#a77bfa", "#38c6f4", "#ffa35a", "#b388ff", "#7d8288", "#d568ea", "#ffa35a"}
+		}
+	}
+	switch themeID {
+	case "github":
+		return syntaxColorSpec{"#cf222e", "#0a3069", "#0550ae", "#6e7781", "#8250df", "#953800", "", "#cf222e", "#57606a", "#116329", "#0550ae"}
+	case "one":
+		return syntaxColorSpec{"#a626a4", "#50a14f", "#986801", "#a0a1a7", "#4078f2", "#c18401", "#e45649", "#0184bc", "#383a42", "#e45649", "#986801"}
+	case "tokyo":
+		return syntaxColorSpec{"#7847bd", "#587539", "#b15c00", "#848cb5", "#2e7de9", "#007197", "", "#006a83", "#6172b0", "#f52a65", "#118c74"}
+	case "catppuccin":
+		return syntaxColorSpec{"#8839ef", "#40a02b", "#fe640b", "#9ca0b0", "#1e66f5", "#df8e1d", "#d20f39", "#04a5e5", "#6c6f85", "#d20f39", "#179299"}
+	default:
+		return syntaxColorSpec{"#d6285a", "#16803c", "#0369a1", "#6b7280", "#6d28d9", "#0e7490", "", "#6d28d9", "#6b7280", "#a21caf", "#b45309"}
+	}
+}
+
+// plumeSyntaxColors 按深浅模式与用户所选代码主题返回语法着色方案；明暗过渡期间逐 token 做 Oklab 平滑插值。
 func plumeSyntaxColors(p palette, background ui.Color, themeID string) *editor.Theme {
 	ct := &editor.Theme{Background: background, Text: p.ink}
 	set := func(kind editor.TokenKind, color ui.Color) { ct.Tokens[kind].Color = color }
-	apply := func(kw, str, num, cmt, fn, typ, v, op, punc, tag, prop string) {
-		set(editor.TokenKeyword, ui.Hex(kw))
-		set(editor.TokenString, ui.Hex(str))
-		set(editor.TokenRegexp, ui.Hex(str))
-		set(editor.TokenNumber, ui.Hex(num))
-		set(editor.TokenConstant, ui.Hex(num))
-		set(editor.TokenComment, ui.Hex(cmt))
-		set(editor.TokenFunction, ui.Hex(fn))
-		set(editor.TokenType, ui.Hex(typ))
-		if v == "" {
-			set(editor.TokenVariable, p.ink)
-		} else {
-			set(editor.TokenVariable, ui.Hex(v))
+	resolve := func(lightHex, darkHex string) ui.Color {
+		lc := p.ink
+		if lightHex != "" {
+			lc = ui.Hex(lightHex)
 		}
-		set(editor.TokenOperator, ui.Hex(op))
-		set(editor.TokenPunctuation, ui.Hex(punc))
-		set(editor.TokenTag, ui.Hex(tag))
-		set(editor.TokenProperty, ui.Hex(prop))
-	}
-
-	if p.dark {
-		switch themeID {
-		case "github":
-			apply("#ff7b72", "#a5d6ff", "#79c0ff", "#8b949e", "#d2a8ff", "#ffa657", "#ffa657", "#ff7b72", "#c9d1d9", "#7ee787", "#79c0ff")
-		case "one":
-			apply("#c678dd", "#98c379", "#d19a66", "#5c6370", "#61afef", "#e5c07b", "#e06c75", "#56b6c2", "#abb2bf", "#e06c75", "#d19a66")
-		case "tokyo":
-			apply("#bb9af7", "#9ece6a", "#ff9e64", "#565f89", "#7aa2f7", "#2ac3de", "#c0caf5", "#89ddff", "#9aa5ce", "#f7768e", "#73daca")
-		case "catppuccin":
-			apply("#cba6f7", "#a6e3a1", "#fab387", "#6c7086", "#89b4fa", "#f9e2af", "#f38ba8", "#89dceb", "#9399b2", "#f38ba8", "#94e2d5")
+		dc := p.ink
+		if darkHex != "" {
+			dc = ui.Hex(darkHex)
+		}
+		switch {
+		case p.darkMix <= themeTransitionSnapEpsilon:
+			return lc
+		case p.darkMix >= 1-themeTransitionSnapEpsilon:
+			return dc
 		default:
-			apply("#ff678d", "#5dcd70", "#68cdf2", "#787c82", "#a77bfa", "#38c6f4", "#ffa35a", "#b388ff", "#7d8288", "#d568ea", "#ffa35a")
+			return lc.MixOklab(dc, p.darkMix)
 		}
-		return ct
 	}
-
-	switch themeID {
-	case "github":
-		apply("#cf222e", "#0a3069", "#0550ae", "#6e7781", "#8250df", "#953800", "", "#cf222e", "#57606a", "#116329", "#0550ae")
-	case "one":
-		apply("#a626a4", "#50a14f", "#986801", "#a0a1a7", "#4078f2", "#c18401", "#e45649", "#0184bc", "#383a42", "#e45649", "#986801")
-	case "tokyo":
-		apply("#7847bd", "#587539", "#b15c00", "#848cb5", "#2e7de9", "#007197", "", "#006a83", "#6172b0", "#f52a65", "#118c74")
-	case "catppuccin":
-		apply("#8839ef", "#40a02b", "#fe640b", "#9ca0b0", "#1e66f5", "#df8e1d", "#d20f39", "#04a5e5", "#6c6f85", "#d20f39", "#179299")
-	default:
-		apply("#d6285a", "#16803c", "#0369a1", "#6b7280", "#6d28d9", "#0e7490", "", "#6d28d9", "#6b7280", "#a21caf", "#b45309")
-	}
+	ls := syntaxColorsFor(false, themeID)
+	ds := syntaxColorsFor(true, themeID)
+	set(editor.TokenKeyword, resolve(ls.kw, ds.kw))
+	strCol := resolve(ls.str, ds.str)
+	set(editor.TokenString, strCol)
+	set(editor.TokenRegexp, strCol)
+	numCol := resolve(ls.num, ds.num)
+	set(editor.TokenNumber, numCol)
+	set(editor.TokenConstant, numCol)
+	set(editor.TokenComment, resolve(ls.cmt, ds.cmt))
+	set(editor.TokenFunction, resolve(ls.fn, ds.fn))
+	set(editor.TokenType, resolve(ls.typ, ds.typ))
+	set(editor.TokenVariable, resolve(ls.v, ds.v))
+	set(editor.TokenOperator, resolve(ls.op, ds.op))
+	set(editor.TokenPunctuation, resolve(ls.punc, ds.punc))
+	set(editor.TokenTag, resolve(ls.tag, ds.tag))
+	set(editor.TokenProperty, resolve(ls.prop, ds.prop))
 	return ct
 }
 
@@ -448,10 +464,7 @@ func fileKindSVGAndColor(ext string, p palette) (*ui.SVG, ui.Color) {
 	case ".ts", ".tsx":
 		return iconFileCode, ui.Hex("#3178c6")
 	case ".js", ".jsx", ".mjs", ".cjs":
-		if p.dark {
-			return iconFileCode, ui.Hex("#f7df1e")
-		}
-		return iconFileCode, ui.Hex("#b8860b")
+		return iconFileCode, ui.Hex("#b8860b").MixOklab(ui.Hex("#f7df1e"), p.darkMix)
 	case ".py":
 		return iconFileCode, ui.Hex("#3776ab")
 	case ".rs":
@@ -511,10 +524,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		ic, col := fileKindSVGAndColor(filepath.Ext(ref.absPath), p)
 		if ref.isDir {
 			// 旧 Plume 文件签里文件夹的配色（fileIcon.tsx 的 DIRECTORY）。
-			ic, col = iconFolder, ui.Hex("#6f8ab0")
-			if p.dark {
-				col = ui.Hex("#93aed6")
-			}
+			ic, col = iconFolder, ui.Hex("#6f8ab0").MixOklab(ui.Hex("#93aed6"), p.darkMix)
 		}
 		iconDim := max(float32(11), size*0.92)
 		return markdown.InlineObject{
