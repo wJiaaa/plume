@@ -1,0 +1,171 @@
+{
+  "manifestVersion": 1,
+  "id": "{{ID}}",
+  "version": "{{VERSION}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "api": {
+    "major": 1,
+    "minMinor": 0,
+    "maxMinor": 0
+  },
+  "artifacts": {
+    "{{TARGET}}": {
+      "path": "{{ARTIFACT_PATH}}",
+      "sha256": "{{ARTIFACT_SHA256}}"
+    }
+  },
+  "tools": [
+    {
+      "name": "echo",
+      "title": "Echo",
+      "description": "Pure computation echo returning text and child PID.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": { "type": "string" },
+          "delay_ms": { "type": "integer" }
+        },
+        "required": ["text"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": { "type": "string" },
+          "pid": { "type": "integer" },
+          "hooks": { "type": "integer" },
+          "actions": { "type": "integer" }
+        },
+        "required": ["text", "pid"]
+      }
+    },
+    {
+      "name": "wait_cancel",
+      "title": "Wait Cancel",
+      "description": "Blocks until cancelled or deadline exceeded.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "hang",
+      "title": "Hang",
+      "description": "Ignores context cancellation for timeout kill testing.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "crash",
+      "title": "Crash",
+      "description": "Exits abruptly to test process crash recovery.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "req_cap",
+      "title": "Request Capability",
+      "description": "Requests a host capability to verify Wave 1 denial.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "capability": { "type": "string" }
+        },
+        "required": ["capability"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "denied": { "type": "boolean" },
+          "code": { "type": "string" }
+        },
+        "required": ["denied", "code"]
+      }
+    },
+    {
+      "name": "publish_ui",
+      "title": "Publish UI",
+      "description": "Publishes declarative UI revisions.",
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "type": "string" },
+          "doc_id": { "type": "string" },
+          "count": { "type": "integer" },
+          "start_rev": { "type": "integer" }
+        },
+        "required": ["kind"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "published": { "type": "integer" }
+        },
+        "required": ["published"]
+      }
+    },
+    {
+      "name": "spam_stderr",
+      "title": "Spam Stderr",
+      "description": "Writes continuous stderr output while answering normally.",
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bytes": { "type": "integer" }
+        },
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "written": { "type": "integer" }
+        },
+        "required": ["written"]
+      }
+    }
+  ],
+  "hooks": ["session.opened", "turn.finished"],
+  "capabilities": ["ui.publish", "workspace.read", "approval.request"]
+}
