@@ -30,11 +30,11 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | `popover.go`、`overlays.go`、`widgets.go`、`dialog.go`、`effort.go` | 全应用共用的锚点浮层组件 Popover、通用控件与弹窗原语、Toast 提示条、Cmd+K 命令面板、通知铃菜单、上下文用量与思考档位弹层、撤回/清空归档确认框 | `Popover.tsx`、命令面板与弹层 |
 | `model_menu.go`、`model_brands.go`、`internal/assets/` | 输入框和设置共用的模型菜单、`internal/assets` 内嵌 11 份厂商 SVG（`brands/*.svg`）与透明去底 Plume M3 羽灵品牌标志 `logo.png`；`resources/icon.png` 为 M3 几何羽灵应用图标源 | 模型菜单与内嵌视觉资产 |
 | `settings.go` | 设置弹窗：外观、常规（含默认权限模式、思考档位、显示思考过程、智能标题、重试、通知、防休眠）、模型、存储、已归档的聊天、关于（含 M3 品牌标识与自动更新） | `SettingsDialog.tsx`、`ArchivedSettings.tsx` |
-| `theme.go`、`motion.go` | 色板、毛玻璃着色器、图标；satin 没有的几样动效：扫光、呼吸点、思考球、滚动长名字、分段器 | `packages/client/styles`、`motion.css` |
+| `theme.go`、`motion.go`、`internal/ui/theme/` | `internal/ui/theme/` 高内聚承载全站语义色板、Oklab 连续插值、4 阶量化原生主题同步、毛玻璃着色器与主题安全过渡门面（`Hover`/`HoverWith`/`Motion`/`CacheLayer`/`AnimateColor`/`StripColorLag`）；根包 `theme.go` 作为薄视图委托，同时维护线形图标；`motion.go` 提供 Plume 特有动效（扫光、呼吸点、思考球、滚动长名字、分段器） | `packages/client/styles`、`motion.css` |
 | `pkg/` | 独立纯标准库 Go 契约子模块（`module github.com/wJiaaa/plume/pkg`，`go 1.22.0`，零第三方依赖与 cgo）：`pluginapi/`（清单、错误码、线协议、Schema）、`uischema/`（四种声明式 UI 表面与校验）、`pluginsdk/`（外部插件 Go 服务端 SDK） | 插件公开契约与 SDK |
 | `internal/pluginhost/` | 统一插件运行时宿主（纯标准库 + `P/pluginapi` + `P/uischema`，无 GUI 依赖）：`discovery.go`、`verify.go`（Ed25519 验签）、`registry.go`、`process.go`（staging、隔离边界、心跳/空闲/熔断）、`transport.go`、`ui_batch.go`；含独立外部二进制夹具 `testdata/external/` | 插件运行时宿主 |
 | `internal/pluginruntime/` | 桌面端插件运行时装配层（`plugins.go`）：固定注入生产默认拒绝型 `DenySandboxLauncher`、桥接 60Hz 按帧 UI 合批器至主窗口并负责退出关停清理 | 插件宿主装配层 |
-| `internal/ui/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影包（仅依赖 `mygo/ui`、`satin-mygo/motion` 与 `P/uischema`，严禁引用 `pluginhost` / `pluginsdk`）：原生渲染 `card`/`panel`/`form`/`settings`、本地表单校验与代际/修订严格防串投 | 声明式插件 UI 表面 |
+| `internal/ui/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影包（仅依赖 `mygo/ui`、`internal/ui/theme` 与 `P/uischema`，严禁引用 `pluginhost` / `pluginsdk`）：原生渲染 `card`/`panel`/`form`/`settings`、本地表单校验与代际/修订严格防串投 | 声明式插件 UI 表面 |
 | `internal/project` | 项目注册表（`projects.json`）、多源目录增删/主目录切换、`<cwd>/.plume/config.json` 权限只收紧不放宽与违规键告警 | `packages/core/projects`、`project-config` |
 | `internal/workspace` | 工作区读写边界（主目录 + 额外源目录）、符号链接穿透解析、密钥文件拦截（`.env`/`.ssh`/`id_rsa` 等）与 `~/.plume-mygo` 数据目录强制保护 | `packages/core/workspace` |
 | `internal/sandbox` | 命令沙箱策略（`read-only` / `workspace-write` / `full-access`）与 macOS Seatbelt（`sandbox-exec`）封装、fail-closed 探针与权限拦截识别 | `packages/core/sandbox` |
@@ -44,15 +44,16 @@ Plume 正在从 Electron 加网页界面改写成 mygo（github.com/egoist/mygo�
 | `internal/agent` | 多步 Agent 循环（相邻只读工具并发、写入/命令串行）、内部 `Tool`/`Hook`/`Registry` 骨架、系统提示词组装、三档权限与高风险命令规则（`AssessCommand`）、续写与智能标题生成 | `packages/core/agent`、`packages/core/loop`、`builtin/approval`、`builtin/prompt` |
 | `internal/tools` | 内置编程工具包（`read` / `write` / `edit` / `ls` / `glob` / `grep` / `bash`），接入工作区边界、权限审批、Diff 元数据与 macOS Seatbelt 沙箱提权 | `packages/builtin/tools` |
 | `internal/session` | 会话库：SQLite（`sessions` 含 `project_id`/`cwd`、`records`、`queue`），支持项目归属与移动、增量更新、截断、分叉、队列持久化、存储统计清理、Markdown / SQLite 导出 | `packages/core/agent/src/session-db.ts` |
-| `scripts/ci/`、`.github/workflows/ci.yml` | 统一双模块 CI 入口（`check.sh`）、生产包直接导入白名单与标签隔离门禁（`check-imports.sh`）、离线 `file://` 代理冷构建与 7 项仓库外反例门禁（`check-plugin-sdk.sh`） | CI 门禁 |
+| `scripts/ci/`、`.github/workflows/ci.yml` | 统一双模块 CI 入口（`check.sh`）、生产包直接导入白名单与标签隔离门禁（`check-imports.sh`）、主题过渡同步一致性静态门禁（`check-theme-transitions.sh`）、离线 `file://` 代理冷构建与 7 项仓库外反例门禁（`check-plugin-sdk.sh`） | CI 门禁 |
 
 ## 分层与依赖边界（由 `scripts/ci/check-imports.sh` 自动强制）
 
 ```text
 plume (root main & desktop UI)
   ├──→ internal/pluginruntime ──→ internal/pluginhost ──→ P/pluginapi, P/uischema
-  │         └──→ internal/ui/pluginsurface ──→ P/uischema   (严禁依赖 pluginhost / pluginsdk)
+  │         └──→ internal/ui/pluginsurface ──→ internal/ui/theme, P/uischema   (严禁依赖 pluginhost / pluginsdk)
   ├──→ internal/ui/pluginsurface
+  ├──→ internal/ui/theme   (零项目内依赖：色板、Oklab 插值、主题安全过渡与缓存封装)
   ├──→ internal/tools ──→ internal/agent, internal/sandbox, internal/workspace, internal/llm
   ├──→ internal/agent ──→ internal/llm, internal/session, internal/workspace
   ├──→ internal/session ──→ internal/llm   (仅允许 mygo/plugins/sqlite)
@@ -82,8 +83,8 @@ plume (root main & desktop UI)
 
 ## 验证
 
-- 统一双模块 CI 入口：`bash scripts/ci/check.sh`（由 `.github/workflows/ci.yml` 单 job 调用），依次覆盖 `gofmt -l . pkg`、双模块 `GOWORK=off go vet`、`go tool mygo vet .`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-plugin-sdk.sh`、双模块 `CGO_ENABLED=0 go test` 以及 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c` 跨平台测试编译校验。
-- 定向竞态检查：`(cd pkg && GOWORK=off go test -race -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/pluginsurface`。
+- 统一双模块 CI 入口：`bash scripts/ci/check.sh`（由 `.github/workflows/ci.yml` 单 job 调用），依次覆盖 `gofmt -l . pkg`、双模块 `GOWORK=off go vet`、`go tool mygo vet .`、`bash scripts/ci/check-imports.sh`、`bash scripts/ci/check-theme-transitions.sh`、`bash scripts/ci/check-plugin-sdk.sh`、双模块 `CGO_ENABLED=0 go test` 以及 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c` 跨平台测试编译校验。
+- 定向竞态检查：`(cd pkg && GOWORK=off go test -race -count=1 ./...)`、`GOWORK=off go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface`。
 - 构建标签隔离校验：干净 `GOFLAGS=""` 下 `go list -deps .` 不含 `github.com/egoist/mygo/plugins/automation`，`go list -tags=e2e -deps .` 恰含一份。
 - 在真实窗口里验证：带 `-tags e2e` 构建会引入 mygo 的 Automation 插件（`automation_e2e.go`，正常构建和发布版不带），设好 `MYGO_AUTOMATION=<socket 路径>` 再运行后可用 `mygo-automation` 读界面元素、输入、截图。
 - 动效开销：设 `MYGO_FRAME_STATS=all` 运行观察重绘与重排情况。

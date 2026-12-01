@@ -10,51 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
+	"plume/internal/ui/theme"
 )
 
 func testPalette(dark bool) Palette {
-	if dark {
-		return Palette{
-			Sidebar:   ui.Hex("#202020"),
-			Shell:     ui.Hex("#191919"),
-			Card:      ui.Hex("#212121"),
-			CardHover: ui.Hex("#eeeeee").Alpha(0.075),
-			Elevated:  ui.Hex("#eeeeee").Alpha(0.15),
-			Input:     ui.Hex("#242424"),
-			Line:      ui.Hex("#333333"),
-			Ink:       ui.Hex("#eeeeee"),
-			InkMuted:  ui.Hex("#a0a0a0"),
-			InkFaint:  ui.Hex("#7c7c7c"),
-			Accent:    ui.Hex("#339cff"),
-			AccentDim: ui.Hex("#339cff").Alpha(0.14),
-			Ok:        ui.Hex("#3ecf8e"),
-			Warning:   ui.Hex("#fbbf24"),
-			Danger:    ui.Hex("#f2555a"),
-			RSM:       6,
-			RBtn:      8,
-			RCard:     12,
-		}
-	}
-	return Palette{
-		Sidebar:   ui.Hex("#f7f7f7"),
-		Shell:     ui.Hex("#ffffff"),
-		Card:      ui.Hex("#fafafa"),
-		CardHover: ui.Hex("#262626").Alpha(0.05),
-		Elevated:  ui.Hex("#262626").Alpha(0.10),
-		Input:     ui.Hex("#ffffff"),
-		Line:      ui.Hex("#e5e5e5"),
-		Ink:       ui.Hex("#262626"),
-		InkMuted:  ui.Hex("#666666"),
-		InkFaint:  ui.Hex("#888888"),
-		Accent:    ui.Hex("#339cff"),
-		AccentDim: ui.Hex("#339cff").Alpha(0.10),
-		Ok:        ui.Hex("#3ecf8e"),
-		Warning:   ui.Hex("#d97706"),
-		Danger:    ui.Hex("#c92a30"),
-		RSM:       6,
-		RBtn:      8,
-		RCard:     12,
-	}
+	return theme.Compute(dark, ui.Hex("#339cff"), 0.6)
 }
 
 func testSurfaceView(st *State) func(*ui.Context) {

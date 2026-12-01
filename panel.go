@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 )
 
 // 右侧边面板（对齐旧 Plume 的 PanelArea.tsx）：
@@ -844,7 +843,7 @@ func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p pa
 		bg = p.cardHover.Alpha(0.6)
 		fg = p.ink
 	}
-	chip.Background(bg).Transition(motion.HoverColors())
+	p.hover(chip.Background(bg))
 
 	tabID := tab.id
 	chip.Children(func() {
@@ -877,7 +876,7 @@ func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p pa
 		case current || chipHovered:
 			opacity = 0.65
 		}
-		closeBtn.Background(closeBg).Opacity(opacity).Transition(motion.HoverColors())
+		p.hover(closeBtn.Background(closeBg).Opacity(opacity))
 		closeBtn.Children(func() {
 			ui.Icon(c, iconClose).Size(11, 11).TextColor(closeFg)
 		})
@@ -997,7 +996,7 @@ func (a *app) buildPanelStartPane(c *ui.Context, tab *panelTab, p palette) {
 						} else if row.Hovered() {
 							bg = p.cardHover
 						}
-						row.Background(bg).Transition(motion.HoverColors())
+						p.hover(row.Background(bg))
 						row.Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 								ui.Box(c).Size(28, 28).Shrink(0).Radius(p.rBtn).Background(p.accentDim).Center().Children(func() {

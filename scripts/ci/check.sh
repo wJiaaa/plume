@@ -10,7 +10,7 @@ cd "$(git rev-parse --show-toplevel)"
 export GOWORK=off
 export GOMAXPROCS="${GOMAXPROCS:-2}"
 
-echo "==> [1/6] 检查双模块代码格式 (gofmt)"
+echo "==> [1/7] 检查双模块代码格式 (gofmt)"
 unformatted="$(gofmt -l . pkg)"
 if [ -n "$unformatted" ]; then
 	echo "FAIL: 以下文件未通过 gofmt 检查：" >&2
@@ -19,25 +19,29 @@ if [ -n "$unformatted" ]; then
 fi
 echo "OK  gofmt 通过"
 
-echo "==> [2/6] 双模块 go vet 与 mygo vet"
+echo "==> [2/7] 双模块 go vet 与 mygo vet"
 go vet ./...
 go tool mygo vet .
 (cd pkg && go vet ./...)
 echo "OK  双模块 vet 与 mygo vet 通过"
 
-echo "==> [3/6] 双模块生产依赖边界与标签隔离门禁"
+echo "==> [3/7] 双模块生产依赖边界与标签隔离门禁"
 bash scripts/ci/check-imports.sh
 
-echo "==> [4/6] 离线 Go module proxy 冷构建与仓库外反例门禁"
+echo "==> [4/7] 主题过渡一致性与统一封装静态门禁"
+bash scripts/ci/check-theme-transitions.sh
+
+echo "==> [5/7] 离线 Go module proxy 冷构建与仓库外反例门禁"
 bash scripts/ci/check-plugin-sdk.sh
 
-echo "==> [5/6] 双模块全量无头单元测试"
+echo "==> [6/7] 双模块全量无头单元测试"
 (cd pkg && CGO_ENABLED=0 go test -count=1 ./...)
 CGO_ENABLED=0 go test -p 1 -count=1 ./...
 
-echo "==> [6/6] Windows 测试目标交叉编译校验"
+echo "==> [7/7] Windows 测试目标交叉编译校验"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginhost
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginruntime
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/ui/theme
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/ui/pluginsurface
 echo "OK  Windows 测试目标交叉编译通过"
 

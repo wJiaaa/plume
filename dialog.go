@@ -76,16 +76,12 @@ func (a *app) buildModalDialog(c *ui.Context, p palette, spec modalDialogSpec) {
 	}
 
 	ui.Overlay(c, func() {
-		ui.Box(c.Key(backdropKey)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, scrimAlpha)).Transition(motion.BackdropFade())
+		p.motion(ui.Box(c.Key(backdropKey)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Background(ui.RGBA(0, 0, 0, scrimAlpha)), motion.BackdropFade())
 
-		card := ui.Column(c.Key(spec.dialogKey)).Absolute().Width(dialogW).
+		card := p.cacheLayer(p.motion(ui.Column(c.Key(spec.dialogKey)).Absolute().Width(dialogW).
 			Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Modal().Transition(withoutColorLag(motion.Dialog())).
-			Role(ui.RoleDialog).Label(spec.label)
-		if !p.animating {
-			card.Cache()
-		}
+			Modal().Role(ui.RoleDialog).Label(spec.label), motion.Dialog()))
 		a.applyDialogShadow(card, p)
 
 		estH := spec.estHeight
@@ -197,7 +193,5 @@ func (a *app) dialogActionButton(c *ui.Context, key, label string, tone dialogAc
 }
 
 func (a *app) applyDialogShadow(el ui.Element, p palette) {
-	d := p.darkMix
-	el.Shadow(0, 8, lerpFloat32(20, 22, d), -4, ui.RGBA(0, 0, 0, lerpFloat32(0.07, 0.28, d))).
-		Shadow(0, 2, 6, -1, ui.RGBA(0, 0, 0, lerpFloat32(0.04, 0.16, d)))
+	p.core.ApplyDialogShadow(el)
 }

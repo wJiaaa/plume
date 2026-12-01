@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
+	"plume/internal/ui/theme"
 )
 
 // Surface 是宿主按帧合批器投递给 UI 层的不可变声明式快照。
@@ -24,27 +24,8 @@ type Surface struct {
 // ActionCallback 是宿主注入的纯值动作派发回调，携带点击时屏幕快照的实例代际。
 type ActionCallback func(owner, generation string, ev uischema.ActionEvent) error
 
-// Palette 汇总渲染声明式插件表面所需的语义色板与圆角梯度。
-type Palette struct {
-	Sidebar   ui.Color
-	Shell     ui.Color
-	Card      ui.Color
-	CardHover ui.Color
-	Elevated  ui.Color
-	Input     ui.Color
-	Line      ui.Color
-	Ink       ui.Color
-	InkMuted  ui.Color
-	InkFaint  ui.Color
-	Accent    ui.Color
-	AccentDim ui.Color
-	Ok        ui.Color
-	Warning   ui.Color
-	Danger    ui.Color
-	RSM       float32
-	RBtn      float32
-	RCard     float32
-}
+// Palette 直接复用全站统一的 theme.Palette，确保插件声明式表面与主窗口色板及明暗动效完全同频。
+type Palette = theme.Palette
 
 type draftState struct {
 	generation      string
@@ -348,8 +329,8 @@ func (st *State) buildSingleSurface(c *ui.Context, p Palette, s Surface) {
 			ui.Row(c.Key(keyPrefix + "-actions")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				for _, act := range doc.Actions {
 					btnKey := keyPrefix + "-act-" + act.ID
-					btn := ui.ButtonBase(c.Key(btnKey)).Height(28).Padding(0, 10).Radius(p.RBtn).Center().
-						Cursor(ui.CursorPointer).Label(act.Label).Transition(motion.HoverColors())
+					btn := p.Hover(ui.ButtonBase(c.Key(btnKey)).Height(28).Padding(0, 10).Radius(p.RBtn).Center().
+						Cursor(ui.CursorPointer).Label(act.Label))
 					if act.EffectiveStyle() == uischema.StylePrimary {
 						btn.Background(p.Accent)
 						btn.Children(func() {
@@ -428,8 +409,8 @@ func (st *State) buildFields(c *ui.Context, p Palette, keyPrefix string, s Surfa
 			case uischema.FieldToggle:
 				val := draft.boolValues[fld.ID]
 				fieldID := fld.ID
-				row := ui.ButtonBase(c.Key(fKey)).FillWidth().Height(30).Padding(0, 8).Radius(p.RBtn).
-					Cursor(ui.CursorPointer).Label(fld.Label).Transition(motion.HoverColors())
+				row := p.Hover(ui.ButtonBase(c.Key(fKey)).FillWidth().Height(30).Padding(0, 8).Radius(p.RBtn).
+					Cursor(ui.CursorPointer).Label(fld.Label))
 				bg := ui.Transparent
 				if row.Hovered() {
 					bg = p.CardHover
@@ -464,8 +445,8 @@ func (st *State) buildFields(c *ui.Context, p Palette, keyPrefix string, s Surfa
 						for _, opt := range fld.Options {
 							selected := cur == opt.ID
 							optID := opt.ID
-							ob := ui.ButtonBase(c.Key(fKey+"-opt-"+opt.ID)).Height(26).Padding(0, 8).Radius(p.RSM).Center().
-								Cursor(ui.CursorPointer).Label(opt.Label).Transition(motion.HoverColors())
+							ob := p.Hover(ui.ButtonBase(c.Key(fKey+"-opt-"+opt.ID)).Height(26).Padding(0, 8).Radius(p.RSM).Center().
+								Cursor(ui.CursorPointer).Label(opt.Label))
 							if selected {
 								ob.Background(p.AccentDim).Border(1, p.Accent)
 								ob.Children(func() {

@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
-	"github.com/kittors/satin-mygo/motion"
 )
 
 type codeThemePreset struct {
@@ -1001,8 +1000,8 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 		ui.Row(c).Shrink(0).Padding(topPad, 8, 0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
 			if runnable {
 				runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(24, 24).Radius(p.rSM).Center().
-					Cursor(ui.CursorPointer).Label("在终端运行").Tooltip("在终端运行").Disabled(b.Open).
-					Transition(motion.HoverColors())
+					Cursor(ui.CursorPointer).Label("在终端运行").Tooltip("在终端运行").Disabled(b.Open)
+				p.hover(runBtn)
 				if runBtn.Hovered() && !b.Open {
 					runBtn.Background(p.ink.Alpha(0.08))
 				}

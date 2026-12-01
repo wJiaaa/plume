@@ -127,6 +127,7 @@ ALLOWED_MATRIX = {
         "plume/internal/session",
         "plume/internal/tools",
         "plume/internal/ui/pluginsurface",
+        "plume/internal/ui/theme",
         "plume/internal/workspace",
     },
     "plume/internal/pluginruntime": {
@@ -136,8 +137,10 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
     },
     "plume/internal/ui/pluginsurface": {
+        "plume/internal/ui/theme",
         f"{P}/uischema",
     },
+    "plume/internal/ui/theme": set(),
     "plume/internal/assets": set(),
     "plume/internal/prefs": set(),
     "plume/internal/llm": set(),

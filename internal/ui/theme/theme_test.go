@@ -1,0 +1,177 @@
+package theme
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
+)
+
+func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
+	presets := []struct {
+		name string
+		tr   ui.ElementTransition
+	}{
+		{"Dialog", motion.Dialog()},
+		{"CmdK", motion.CmdK()},
+		{"Popover", motion.Popover()},
+		{"Drawer", motion.Drawer(false)},
+		{"BackdropFade", motion.BackdropFade()},
+		{"SmallFade", motion.SmallFade()},
+		{"Collapse", motion.Collapse()},
+		{"TagPop", motion.TagPop()},
+		{"Toast", motion.Toast()},
+		{"HoverColors", motion.HoverColors()},
+		{"Empty", ui.ElementTransition{}},
+	}
+	for _, tc := range presets {
+		got := StripColorLag(tc.tr)
+		if got.Colors || got.Shadows {
+			t.Fatalf("%s: StripColorLag 必须关闭 Colors 与 Shadows: %+v", tc.name, got)
+		}
+		if !got.Position && !got.Size && !got.Width && !got.Height {
+			t.Fatalf("%s: StripColorLag 后所有属性开关全为 false，会触发 mygo 回退开启全部属性（含 Colors）: %+v", tc.name, got)
+		}
+	}
+}
+
+func TestMixAndWindowOuterColorAndQuantize(t *testing.T) {
+	light := Compute(false, ui.Hex("#339cff"), 0.6)
+	dark := Compute(true, ui.Hex("#339cff"), 0.6)
+
+	if got := Mix(light, dark, 0); got != light {
+		t.Fatalf("Mix(0) != light: %+v", got)
+	}
+	if got := Mix(light, dark, 1); got != dark {
+		t.Fatalf("Mix(1) != dark: %+v", got)
+	}
+	mid := Mix(light, dark, 0.5)
+	if mid.Shell.R <= dark.Shell.R || mid.Shell.R >= light.Shell.R {
+		t.Fatalf("Mix(0.5) Shell 应在浅深之间: light=%+v mid=%+v dark=%+v", light.Shell, mid.Shell, dark.Shell)
+	}
+	if got := light.WindowOuterColor(true); got != light.WindowTint {
+		t.Fatalf("浅色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, light.WindowTint)
+	}
+	if got := dark.WindowOuterColor(true); got != dark.WindowTint {
+		t.Fatalf("深色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, dark.WindowTint)
+	}
+	if midOuter := mid.WindowOuterColor(true); midOuter.A <= mid.WindowTint.A {
+		t.Fatalf("过渡中点毛玻璃应柔和抬高透明度缓冲系统材质切换: got=%d <= %d", midOuter.A, mid.WindowTint.A)
+	}
+	if QuantizedDarkMix(0) != 0 || QuantizedDarkMix(1) != 1 || QuantizedDarkMix(0.3) != 0.25 || QuantizedDarkMix(0.74) != 0.75 {
+		t.Fatalf("QuantizedDarkMix 异常: 0.3->%v 0.74->%v", QuantizedDarkMix(0.3), QuantizedDarkMix(0.74))
+	}
+}
+
+func TestResolveSmoothTransitionAndZeroLagHover(t *testing.T) {
+	targetDark := false
+	var lastPal Palette
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := Resolve(c, targetDark, ui.Hex("#339cff"), 0.6, false)
+		ApplyContext(c, p)
+		lastPal = p
+		c.Root().Background(p.Shell)
+		// 模拟挂了 p.Hover 的卡片与挂了 p.Motion(Dialog) 的浮层，验证过渡中像素与背景同步无滞后。
+		ui.Row(c.Key("root")).Fill().Children(func() {
+			p.Hover(ui.Box(c.Key("card")).Size(200, 200).Background(p.Float))
+			p.Motion(ui.Box(c.Key("dlg")).Size(200, 200).Background(p.Shell), motion.Dialog())
+		})
+	}, 440, 220)
+
+	tester.Frame()
+	if lastPal.Animating || lastPal.DarkMix != 0 {
+		t.Fatalf("首帧应直接稳态浅色无动画: %+v", lastPal)
+	}
+
+	targetDark = true
+	tester.Frame()
+	tester.Advance(45 * time.Millisecond)
+	tester.Frame()
+	if !lastPal.Animating || lastPal.DarkMix <= 0.3 || lastPal.DarkMix >= 0.95 {
+		t.Fatalf("45ms 应迅速推进且仍在平滑过渡中: darkMix=%.3f animating=%v", lastPal.DarkMix, lastPal.Animating)
+	}
+	img := tester.Image()
+	// card 使用 p.Float，dlg 使用 p.Shell，均不应停留在纯白 255。
+	if cardR := img.RGBAAt(50, 50).R; cardR >= 240 {
+		t.Fatalf("过渡中 p.Hover(card) 不应滞留在纯白: R=%d darkMix=%.3f", cardR, lastPal.DarkMix)
+	}
+	if dlgR := img.RGBAAt(250, 50).R; dlgR >= 240 {
+		t.Fatalf("过渡中 p.Motion(dlg) 不应滞留在纯白: R=%d darkMix=%.3f", dlgR, lastPal.DarkMix)
+	}
+
+	tester.Advance(220 * time.Millisecond)
+	tester.Frame()
+	if lastPal.Animating || lastPal.DarkMix != 1 {
+		t.Fatalf("265ms 后应完全落定深色且停止请求帧: darkMix=%.3f animating=%v", lastPal.DarkMix, lastPal.Animating)
+	}
+}
+
+func TestAnimateColorEpochAndZeroLag(t *testing.T) {
+	targetDark := false
+	reduced := false
+	hovered := false
+	var lastPal Palette
+	var shown ui.Color
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := Resolve(c, targetDark, ui.Hex("#339cff"), 0.6, reduced)
+		lastPal = p
+		btn := ui.Box(c.Key("btn")).Size(80, 32)
+		want := p.InkFaint
+		if hovered {
+			want = p.Ink
+		}
+		shown = p.AnimateColor(btn, "fg", want, ui.Animation{Duration: 120 * time.Millisecond, Ease: motion.EaseOut, Oklab: true})
+	}, 160, 80)
+
+	tester.Frame()
+	if lastPal.Animating || lastPal.Epoch != 0 {
+		t.Fatalf("初始稳态异常: animating=%v epoch=%d", lastPal.Animating, lastPal.Epoch)
+	}
+
+	// 1. 浅色稳态下触发悬停，应平滑过渡（非瞬跳）。
+	hovered = true
+	tester.Frame()
+	tester.Advance(40 * time.Millisecond)
+	tester.Frame()
+	if shown == lastPal.Ink || shown == lastPal.InkFaint {
+		t.Fatalf("稳态悬停下 AnimateColor 应处于平滑中间色: shown=%+v faint=%+v ink=%+v", shown, lastPal.InkFaint, lastPal.Ink)
+	}
+
+	// 2. 切换深色第 0 帧即进入 Animating=true，AnimateColor 必须零滞后直出目标色。
+	hovered = false
+	targetDark = true
+	tester.Frame()
+	if !lastPal.Animating {
+		t.Fatalf("切换主题第 0 帧即应标记 Animating=true，确保立即阻断所有局部颜色滞后")
+	}
+	if shown != lastPal.InkFaint {
+		t.Fatalf("主题切换第 0 帧 AnimateColor 必须零滞后直出目标色: got=%+v want=%+v", shown, lastPal.InkFaint)
+	}
+
+	// 3. 过渡中点严格零滞后跟随色板。
+	tester.Advance(50 * time.Millisecond)
+	tester.Frame()
+	if !lastPal.Animating || shown != lastPal.InkFaint {
+		t.Fatalf("过渡中点 AnimateColor 必须严格等于当前色板目标色: animating=%v got=%+v want=%+v", lastPal.Animating, shown, lastPal.InkFaint)
+	}
+
+	// 4. 收敛进入深色稳态第一帧：Epoch 递增且绝不从旧浅色回闪。
+	tester.Advance(220 * time.Millisecond)
+	tester.Frame()
+	if lastPal.Animating || lastPal.Epoch != 1 {
+		t.Fatalf("收敛进入深色稳态后 Epoch 应递增至 1: animating=%v epoch=%d", lastPal.Animating, lastPal.Epoch)
+	}
+	if shown != lastPal.InkFaint {
+		t.Fatalf("进入深色稳态首帧发生旧色回闪: got=%+v want=%+v", shown, lastPal.InkFaint)
+	}
+
+	// 5. 开启减少动态效果瞬间切回浅色：Epoch 再次递增，单帧无回闪落定浅色目标。
+	reduced = true
+	targetDark = false
+	tester.Frame()
+	if lastPal.Animating || lastPal.Epoch != 2 || shown != lastPal.InkFaint {
+		t.Fatalf("ReduceMotion 瞬切浅色后 Epoch/颜色异常: animating=%v epoch=%d got=%+v want=%+v", lastPal.Animating, lastPal.Epoch, shown, lastPal.InkFaint)
+	}
+}

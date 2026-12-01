@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/kittors/satin-mygo/motion"
 )
 
 // panel_files.go 实现右侧面板的「项目文件」文件树与「文件预览」标签页：
@@ -574,7 +573,7 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 							} else if row.Hovered() {
 								bg = p.cardHover.Alpha(0.7)
 							}
-							row.Background(bg).Transition(motion.HoverColors()).Children(func() {
+							p.hover(row.Background(bg)).Children(func() {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 									ui.Icon(c, fileIconForName(hit.rel)).Size(13, 13).TextColor(p.inkMuted).Shrink(0)
 									ui.Text(c, hit.rel).FontSize(12.5).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
@@ -611,7 +610,8 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 						}
 						row.FillWidth().Height(26).Padding(0, 6, 0, 8+14*float32(depth)).Radius(p.rSM).
 							Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(bg).
-							Transition(motion.HoverColors()).Label(n.name)
+							Label(n.name)
+						p.hover(row)
 
 						if row.Clicked() {
 							st.selectedPath = n.path

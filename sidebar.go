@@ -382,13 +382,16 @@ func (a *app) buildSidebarDrawer(c *ui.Context, p palette, topInset float32) {
 	drawerW := min(sidebarDefaultWidth, max(float32(220), winW-railWidth-48))
 	scrimAlpha := lerpFloat32(0.24, 0.40, p.darkMix)
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("sidebar-drawer-backdrop")).Absolute().Left(railWidth).Top(topInset).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, scrimAlpha)).Transition(motion.BackdropFade())
+		p.motion(
+			ui.Box(c.Key("sidebar-drawer-backdrop")).Absolute().Left(railWidth).Top(topInset).Right(0).Bottom(0).
+				Background(ui.RGBA(0, 0, 0, scrimAlpha)),
+			motion.BackdropFade(),
+		)
 		drawer := ui.Column(c.Key("sidebar-drawer")).Absolute().Left(railWidth).Top(topInset).
 			Width(drawerW).Height(max(float32(0), winH-topInset-cardInset)).
 			Radius(p.rCard).Background(p.sidebarSurface).Border(1, p.lineFloat).Clip().
-			Transition(withoutColorLag(motion.Drawer(false))).
 			Role(ui.RoleNavigation).Label("会话侧栏")
+		p.motion(drawer, motion.Drawer(false))
 		a.applyDialogShadow(drawer, p)
 		if !a.hasSessionOverlay() && (drawer.PressedOutside() || drawer.OverlayShortcut(0, ui.KeyEscape)) {
 			a.sidebarOpen = false
@@ -436,7 +439,7 @@ func (a *app) newChatRow(c *ui.Context, p palette) {
 	} else if row.Hovered() {
 		background = p.cardHover
 	}
-	row.Background(background).Transition(motion.HoverColors()).TextColor(p.ink)
+	p.hover(row.Background(background).TextColor(p.ink))
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconSquarePen).Size(16, 16).TextColor(p.ink).Shrink(0)
@@ -498,8 +501,10 @@ func (a *app) sectionHeader(
 		header.OnClick(onToggle)
 
 		if (onAction != nil || extraActions != nil) && (hovered || (extraActions != nil && a.sessionList.projectSortMenuOpen)) {
-			ui.Row(c.Key(key + "-actions")).Absolute().Right(6).Bottom(0).Height(28).AlignItems(ui.Center).Gap(2).
-				Transition(hoverRevealTransition()).Children(func() {
+			p.motion(
+				ui.Row(c.Key(key+"-actions")).Absolute().Right(6).Bottom(0).Height(28).AlignItems(ui.Center).Gap(2),
+				hoverRevealTransition(),
+			).Children(func() {
 				if extraActions != nil {
 					extraActions()
 				}
@@ -763,8 +768,10 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		})
 
 		if reveal {
-			ui.Row(c.Key(rowKey + "-actions")).Absolute().Right(6).Top(5).Height(22).Gap(2).AlignItems(ui.Center).
-				Transition(hoverRevealTransition()).Children(func() {
+			p.motion(
+				ui.Row(c.Key(rowKey+"-actions")).Absolute().Right(6).Top(5).Height(22).Gap(2).AlignItems(ui.Center),
+				hoverRevealTransition(),
+			).Children(func() {
 				pinIcon := iconPin
 				pinTip := "置顶会话"
 				pinLabel := fmt.Sprintf("置顶会话「%s」", title)
@@ -802,7 +809,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 	} else if selected || reveal {
 		background = p.cardHover
 	}
-	shell.Background(background).Transition(motion.HoverColors())
+	p.hover(shell.Background(background))
 }
 
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽：
@@ -901,7 +908,7 @@ func (a *app) buildSidebarProjectGroup(
 		if reveal {
 			bg = p.cardHover.Alpha(0.75)
 		}
-		shell.Background(bg).Transition(motion.HoverColors())
+		p.hover(shell.Background(bg))
 
 		openMenuAtPoint := func(src ui.Element) {
 			px, py, _ := src.PointerPosition()
@@ -974,8 +981,10 @@ func (a *app) buildSidebarProjectGroup(
 			})
 
 			if reveal {
-				ui.Row(c.Key(rowKey + "-actions")).Absolute().Right(4).Top(4).Height(22).Gap(2).AlignItems(ui.Center).
-					Transition(hoverRevealTransition()).Children(func() {
+				p.motion(
+					ui.Row(c.Key(rowKey+"-actions")).Absolute().Right(4).Top(4).Height(22).Gap(2).AlignItems(ui.Center),
+					hoverRevealTransition(),
+				).Children(func() {
 					a.sidebarSmallIconButton(c, rowKey+"-new", fmt.Sprintf("在「%s」新建会话", proj.Name), "新建会话", iconPlus, false, p, func() {
 						a.newChatInProject(pid)
 					}, openMenuAtPoint)

@@ -1,42 +1,16 @@
 package main
 
 import (
-	"math"
 	"runtime"
-	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
-	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/theme"
 )
 
-// frostedBackdropShader 复刻旧 Plume 的 .plume-scrim-frost：原生画布实时毛玻璃并混上主题底色。
-var frostedBackdropShader = shader.MustCompile(`package main
-
-var Tint vec4
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	b := backdropSample(pos)
-	srcRGB := b.rgb / max(b.a, 0.001)
-	blurLayer := vec4(mix(srcRGB, Tint.rgb, Tint.a), 1.0)
-	holeLayer := vec4(Tint.rgb*Tint.a, Tint.a)
-	return mix(holeLayer, blurLayer, b.a)
-}
-`)
-
-// drawFrostedSurface 在支持 GPU 时画实时毛玻璃背景，headless/软件渲染时自动回退到纯色填充。
+// drawFrostedSurface 委托给 internal/ui/theme 的统一毛玻璃着色器实现。
 func drawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius float32) {
-	if painter.Accelerated() {
-		frostedBackdropShader.Draw(painter, r, shader.Options{
-			BackdropBlur: blur,
-			Uniforms:     map[string]any{"Tint": tint},
-		})
-		return
-	}
-	if fallback.A == 0 {
-		fallback = tint
-	}
-	painter.Fill(r, fallback, radius)
+	theme.DrawFrostedSurface(painter, r, blur, tint, fallback, radius)
 }
 
 // shortcutLabel 按平台生成快捷键文案：macOS 用 ⌘，Windows/Linux 用 Ctrl+。
@@ -75,11 +49,13 @@ const (
 	welcomeMaxWidth     float32 = 672
 )
 
-// palette 对应 Plume theme.css 推导出的核心语义色板。
+// palette 是根包对 internal/ui/theme.Palette 的轻量视图，保持上游字段命名零侵入，
+// 全部色板计算、Oklab 插值、毛玻璃包络与安全过渡门面均高内聚收口于 internal/ui/theme。
 type palette struct {
+	core           theme.Palette
 	dark           bool
 	darkMix        float32 // 0.0 = 纯浅色，1.0 = 纯深色；明暗过渡期间在 (0,1) 平滑推进
-	animating      bool    // 主题明暗、强调色或对比度正在平滑过渡中，用于暂停局部按钮颜色滞后以保证全屏 0ms 相位同步
+	animating      bool    // 主题明暗、强调色或对比度正在平滑过渡中
 	windowBg       ui.Color
 	windowTint     ui.Color
 	shell          ui.Color
@@ -113,311 +89,101 @@ type palette struct {
 	rDialog float32 // 弹窗/输入框托盘/气泡大容器圆角：14.4
 }
 
-// cornerRadius 是全站圆角的基准，固定 8px，不再给人调。
-const cornerRadius float32 = 8
+const (
+	cornerRadius               = theme.CornerRadius
+	themeTransitionDuration    = theme.DarkDuration
+	themeAccentDuration        = theme.AccentDuration
+	themeContrastDuration      = theme.ContrastDuration
+	themeTransitionSnapEpsilon = theme.SnapEpsilon
+)
 
-func computeRadii() (rXS, rSM, rBtn, rCard, rDialog float32) {
-	rXS = cornerRadius * 0.5
-	rSM = cornerRadius * 0.75
-	rBtn = cornerRadius
-	rCard = cornerRadius * 1.5
-	rDialog = cornerRadius * 1.8
-	return
+func wrapPalette(tp theme.Palette) palette {
+	return palette{
+		core:           tp,
+		dark:           tp.Dark,
+		darkMix:        tp.DarkMix,
+		animating:      tp.Animating,
+		windowBg:       tp.WindowBg,
+		windowTint:     tp.WindowTint,
+		shell:          tp.Shell,
+		sidebar:        tp.Sidebar,
+		sidebarSurface: tp.SidebarSurface,
+		card:           tp.Card,
+		cardHover:      tp.CardHover,
+		elevated:       tp.Elevated,
+		input:          tp.Input,
+		float:          tp.Float,
+		line:           tp.Line,
+		lineSoft:       tp.LineSoft,
+		lineFloat:      tp.LineFloat,
+		ink:            tp.Ink,
+		inkMuted:       tp.InkMuted,
+		inkFaint:       tp.InkFaint,
+		accent:         tp.Accent,
+		accentDim:      tp.AccentDim,
+		violet:         tp.Violet,
+		ok:             tp.Ok,
+		warning:        tp.Warning,
+		danger:         tp.Danger,
+		bubbleUserBg:   tp.BubbleUserBg,
+		composerTray:   tp.ComposerTray,
+		rXS:            tp.RXS,
+		rSM:            tp.RSM,
+		rBtn:           tp.RBtn,
+		rCard:          tp.RCard,
+		rDialog:        tp.RDialog,
+	}
 }
 
 func plumePalette(dark bool, accent ui.Color, contrast float64) palette {
-	if accent.A == 0 {
-		accent = ui.Hex("#339cff")
-	}
-	rXS, rSM, rBtn, rCard, rDialog := computeRadii()
-	k := float32(0.5 + contrast)
-	if dark {
-		bg := ui.Hex("#191919")
-		fg := ui.Hex("#eeeeee")
-		// --plume-sidebar: color-mix(in srgb, fg 4.2%*k, bg)
-		// .sidebar-surface: color-mix(in oklab, shell 60%, sidebar)
-		// --plume-window-tint: color-mix(in srgb, var(--plume-float) 60%, transparent)
-		sidebarBase := bg.Mix(fg, 0.042*k)
-		sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
-		floatCol := bg.Mix(fg, 0.10*k)
-		return palette{
-			dark:           true,
-			darkMix:        1,
-			windowBg:       bg, // 不开毛玻璃时外圈与对话同底，合体卡片靠描边分层，侧栏比两边亮一档（对齐 app.tsx）
-			windowTint:     floatCol.Alpha(0.60),
-			shell:          bg,
-			sidebar:        sidebarBase,
-			sidebarSurface: sidebarSurface,
-			card:           bg.Mix(fg, 0.03),
-			cardHover:      fg.Alpha(0.075),
-			elevated:       fg.Alpha(0.15),
-			input:          bg.Mix(fg, 0.035*k),
-			float:          floatCol,
-			line:           bg.Mix(fg, 0.075*k),
-			lineSoft:       bg.Mix(fg, 0.05*k),
-			lineFloat:      fg.Alpha(0.10),
-			ink:            fg,
-			inkMuted:       bg.Mix(fg, 0.70),
-			inkFaint:       bg.Mix(fg, 0.56),
-			accent:         accent,
-			accentDim:      accent.Alpha(0.14),
-			violet:         ui.Hex("#b18cf5"),
-			ok:             ui.Hex("#3ecf8e"),
-			warning:        ui.Hex("#fbbf24"),
-			danger:         ui.Hex("#f2555a"),
-			bubbleUserBg:   bg.Mix(fg, 0.03), // 深色用卡片底，不随强调色染色
-			composerTray:   fg.Alpha(0.05),
-			rXS:            rXS,
-			rSM:            rSM,
-			rBtn:           rBtn,
-			rCard:          rCard,
-			rDialog:        rDialog,
-		}
-	}
-
-	bg := ui.Hex("#ffffff")
-	fg := ui.Hex("#262626")
-	// --plume-sidebar: color-mix(in srgb, fg 4.2%*k*0.45, bg)（浅色 k-surface=0.45）
-	// .sidebar-surface: color-mix(in oklab, shell 60%, sidebar)
-	// --plume-window-tint: color-mix(in srgb, var(--plume-shell) 70%, transparent)
-	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
-	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
-	return palette{
-		dark:           false,
-		darkMix:        0,
-		windowBg:       bg, // 不开毛玻璃时外圈与对话同底，合体卡片靠描边分层（对齐 app.tsx）
-		windowTint:     bg.Alpha(0.70),
-		shell:          bg,
-		sidebar:        sidebarBase,
-		sidebarSurface: sidebarSurface,
-		card:           bg.Mix(fg, 0.06*k*0.45),
-		cardHover:      fg.Alpha(0.05),
-		elevated:       fg.Alpha(0.10),
-		input:          ui.Hex("#ffffff"),
-		float:          ui.Hex("#ffffff"),
-		line:           bg.Mix(fg, 0.075*k*1.7),
-		lineSoft:       bg.Mix(fg, 0.05*k*1.7),
-		lineFloat:      fg.Alpha(0.10),
-		ink:            fg,
-		inkMuted:       bg.Mix(fg, 0.70),
-		inkFaint:       bg.Mix(fg, 0.52),
-		accent:         accent,
-		accentDim:      accent.Alpha(0.10),
-		violet:         ui.Hex("#b18cf5"),
-		ok:             ui.Hex("#3ecf8e"),
-		warning:        ui.Hex("#d97706"),
-		danger:         ui.Hex("#c92a30"),
-		bubbleUserBg:   fg.Alpha(0.05), // 浅色用正文色 5% 的中性浅底
-		composerTray:   fg.Alpha(0.03),
-		rXS:            rXS,
-		rSM:            rSM,
-		rBtn:           rBtn,
-		rCard:          rCard,
-		rDialog:        rDialog,
-	}
-}
-
-const (
-	// themeTransitionDuration 控制明暗主题切换的总时长：快起柔收，首帧即有明显响应，190ms 干脆落定。
-	themeTransitionDuration    = 190 * time.Millisecond
-	themeAccentDuration        = 140 * time.Millisecond
-	themeContrastDuration      = 90 * time.Millisecond
-	themeTransitionSnapEpsilon = float32(0.001)
-)
-
-// quantizedDarkMix 将过渡中的 darkMix 量化为 4 阶步进（0/0.25/0.5/0.75/1），
-// 用于会触发整块重排/重新词法高亮的 Markdown 与原生 ui.Theme，兼顾顺滑视觉与极低 CPU 开销。
-func quantizedDarkMix(d float32) float32 {
-	if d <= themeTransitionSnapEpsilon {
-		return 0
-	}
-	if d >= 1-themeTransitionSnapEpsilon {
-		return 1
-	}
-	return float32(math.Round(float64(d)*4)) / 4
+	return wrapPalette(theme.Compute(dark, accent, contrast))
 }
 
 func lerpFloat32(a, b, t float32) float32 {
-	if t <= 0 {
-		return a
-	}
-	if t >= 1 {
-		return b
-	}
-	return a + (b-a)*t
+	return theme.Lerp(a, b, t)
 }
 
-// mixPalette 在感知均匀的 Oklab 色彩空间中对浅/深两套语义色板做连续插值，
-// 避免 sRGB 线性混合导致的发灰断层，并确保全界面所有表面、文字与描边同频演变。
+func quantizedDarkMix(d float32) float32 {
+	return theme.QuantizedDarkMix(d)
+}
+
 func mixPalette(light, dark palette, t float32) palette {
-	if t <= themeTransitionSnapEpsilon {
-		light.dark = false
-		light.darkMix = 0
-		return light
-	}
-	if t >= 1-themeTransitionSnapEpsilon {
-		dark.dark = true
-		dark.darkMix = 1
-		return dark
-	}
-	return palette{
-		dark:           t >= 0.5,
-		darkMix:        t,
-		windowBg:       light.windowBg.MixOklab(dark.windowBg, t),
-		windowTint:     light.windowTint.MixOklab(dark.windowTint, t),
-		shell:          light.shell.MixOklab(dark.shell, t),
-		sidebar:        light.sidebar.MixOklab(dark.sidebar, t),
-		sidebarSurface: light.sidebarSurface.MixOklab(dark.sidebarSurface, t),
-		card:           light.card.MixOklab(dark.card, t),
-		cardHover:      light.cardHover.MixOklab(dark.cardHover, t),
-		elevated:       light.elevated.MixOklab(dark.elevated, t),
-		input:          light.input.MixOklab(dark.input, t),
-		float:          light.float.MixOklab(dark.float, t),
-		line:           light.line.MixOklab(dark.line, t),
-		lineSoft:       light.lineSoft.MixOklab(dark.lineSoft, t),
-		lineFloat:      light.lineFloat.MixOklab(dark.lineFloat, t),
-		ink:            light.ink.MixOklab(dark.ink, t),
-		inkMuted:       light.inkMuted.MixOklab(dark.inkMuted, t),
-		inkFaint:       light.inkFaint.MixOklab(dark.inkFaint, t),
-		accent:         light.accent.MixOklab(dark.accent, t),
-		accentDim:      light.accentDim.MixOklab(dark.accentDim, t),
-		violet:         light.violet.MixOklab(dark.violet, t),
-		ok:             light.ok.MixOklab(dark.ok, t),
-		warning:        light.warning.MixOklab(dark.warning, t),
-		danger:         light.danger.MixOklab(dark.danger, t),
-		bubbleUserBg:   light.bubbleUserBg.MixOklab(dark.bubbleUserBg, t),
-		composerTray:   light.composerTray.MixOklab(dark.composerTray, t),
-		rXS:            light.rXS,
-		rSM:            light.rSM,
-		rBtn:           light.rBtn,
-		rCard:          light.rCard,
-		rDialog:        light.rDialog,
-	}
+	return wrapPalette(theme.Mix(light.core, dark.core, t))
 }
 
-type themeAccentTrack struct {
-	initialized bool
-	from        ui.Color
-	to          ui.Color
-	shown       ui.Color
-}
-
-// animatedPlumePalette 在窗口根节点驱动明暗、强调色与界面对比度的平滑 Oklab 插值：
-// 首次开窗直接落位无闪屏；切换中途再次切换可无缝反向折返；开启「减少动态效果」时瞬间到位；
-// 过渡落定后自动停止请求动画帧，保持静默零开销。
 func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, reduced bool) palette {
-	if targetAccent.A == 0 {
-		targetAccent = ui.Hex("#339cff")
-	}
-	root := c.Root()
-	wantDark := float32(0)
-	if targetDark {
-		wantDark = 1
-	}
-
-	var darkMix float32
-	if reduced {
-		darkMix = root.Jump("plume-theme-dark", wantDark)
-	} else {
-		darkMix = root.AnimateTo("plume-theme-dark", wantDark, ui.Animation{
-			Duration:  themeTransitionDuration,
-			Ease:      motion.EaseOutStrong,
-			NonMotion: true,
-		})
-	}
-	darkMix = min(float32(1), max(float32(0), darkMix))
-
-	var contrast float32
-	if reduced {
-		contrast = root.Jump("plume-theme-contrast", float32(targetContrast))
-	} else {
-		contrast = root.AnimateTo("plume-theme-contrast", float32(targetContrast), ui.Animation{
-			Duration:  themeContrastDuration,
-			Ease:      motion.EaseOut,
-			NonMotion: true,
-		})
-	}
-
-	accTrack := ui.Local(root, "plume-theme-accent-track", func() themeAccentTrack { return themeAccentTrack{} })
-	accent := targetAccent
-	accentMoving := false
-	if !accTrack.initialized || reduced {
-		accTrack.initialized = true
-		accTrack.from = targetAccent
-		accTrack.to = targetAccent
-		accTrack.shown = targetAccent
-		root.Jump("plume-theme-accent-k", 1)
-	} else {
-		if targetAccent != accTrack.to {
-			accTrack.from = accTrack.shown
-			accTrack.to = targetAccent
-			root.Jump("plume-theme-accent-k", 0)
-		}
-		k := root.AnimateTo("plume-theme-accent-k", 1, ui.Animation{
-			Duration:  themeAccentDuration,
-			Ease:      motion.EaseOutStrong,
-			NonMotion: true,
-		})
-		if k >= 1-themeTransitionSnapEpsilon {
-			accTrack.from = accTrack.to
-			accTrack.shown = accTrack.to
-		} else {
-			accTrack.shown = accTrack.from.MixOklab(accTrack.to, max(0, k))
-			accentMoving = true
-		}
-		accent = accTrack.shown
-	}
-
-	darkMoving := darkMix > themeTransitionSnapEpsilon && darkMix < 1-themeTransitionSnapEpsilon
-	contrastMoving := math.Abs(float64(contrast)-targetContrast) > 0.002
-
-	var p palette
-	switch {
-	case darkMix <= themeTransitionSnapEpsilon:
-		p = plumePalette(false, accent, float64(contrast))
-	case darkMix >= 1-themeTransitionSnapEpsilon:
-		p = plumePalette(true, accent, float64(contrast))
-	default:
-		light := plumePalette(false, accent, float64(contrast))
-		dark := plumePalette(true, accent, float64(contrast))
-		p = mixPalette(light, dark, darkMix)
-	}
-	p.animating = darkMoving || accentMoving || contrastMoving
-	return p
+	return wrapPalette(theme.Resolve(c, targetDark, targetAccent, targetContrast, reduced))
 }
 
-// windowOuterColor 返回窗口外圈底色：开启 macOS 毛玻璃且处于明暗过渡中时，
-// 用平滑钟形包络柔和缓冲底层 NSVisualEffectView 的瞬时切换，过渡完成后无缝恢复清透毛玻璃。
 func (p palette) windowOuterColor(vibrancy bool) ui.Color {
-	if !vibrancy {
-		return p.windowBg
-	}
-	if p.darkMix <= themeTransitionSnapEpsilon || p.darkMix >= 1-themeTransitionSnapEpsilon {
-		return p.windowTint
-	}
-	bell := float32(math.Sin(math.Pi * float64(p.darkMix)))
-	return p.windowTint.MixOklab(p.windowBg, bell*0.72)
+	return p.core.WindowOuterColor(vibrancy)
 }
 
-// applyHoverColors 在常规交互时为按钮施加 120ms 悬停色过渡；
-// 当全局主题处于 Oklab 渐变期时跳过局部颜色滞后，保证全屏按钮与背景 0ms 相位差同步变色。
+// hover、hoverWith、motion、cacheLayer、animateColor 统一委托给 internal/ui/theme 的过渡安全门面；
+// 业务组件禁止裸调 Element.Transition(...)、Element.Cache() 或 Element.AnimateColor(...)，
+// 由 scripts/ci/check-theme-transitions.sh 强制校验。
+func (p palette) hover(el ui.Element) ui.Element {
+	return p.core.Hover(el)
+}
+
+func (p palette) hoverWith(el ui.Element, tr ui.ElementTransition) ui.Element {
+	return p.core.HoverWith(el, tr)
+}
+
+func (p palette) motion(el ui.Element, tr ui.ElementTransition) ui.Element {
+	return p.core.Motion(el, tr)
+}
+
+func (p palette) cacheLayer(el ui.Element) ui.Element {
+	return p.core.CacheLayer(el)
+}
+
+func (p palette) animateColor(el ui.Element, key any, target ui.Color, anim ui.Animation) ui.Color {
+	return p.core.AnimateColor(el, key, target, anim)
+}
+
 func applyHoverColors(el ui.Element, p palette) ui.Element {
-	if p.animating {
-		return el
-	}
-	return el.Transition(motion.HoverColors())
-}
-
-// withoutColorLag 去除弹窗、浮层与抽屉出入场动画上的 Colors 滞后，
-// 让大容器背景与描边和内部文字、控件完全同频随 palette 渐变。
-// 注意：mygo/ui 在所有属性开关全为 false 时默认回退开启全部属性（含 Colors 与 Shadows），
-// 因此关闭 Colors 后若无其他显式开关，须置 Position: true 避免引擎重新开启颜色滞后。
-func withoutColorLag(tr ui.ElementTransition) ui.ElementTransition {
-	tr.Colors = false
-	if !tr.Position && !tr.Size && !tr.Shadows && !tr.Width && !tr.Height {
-		tr.Position = true
-	}
-	return tr
+	return p.hover(el)
 }
 
 func svgIcon(body string) *ui.SVG {

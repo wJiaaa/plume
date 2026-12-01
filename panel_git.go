@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/gitutil"
 )
@@ -445,7 +444,7 @@ func (a *app) buildGitChangeRow(c *ui.Context, tabID int, st *gitPanelState, ch 
 	} else if hovered {
 		bg = p.cardHover.Alpha(0.65)
 	}
-	shell.Background(bg).Transition(motion.HoverColors())
+	p.hover(shell.Background(bg))
 
 	statusCode, statusCol := gitStatusBadge(ch, staged, p)
 	changeCopy := ch

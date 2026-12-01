@@ -731,14 +731,11 @@ func plumeSwitch(c *ui.Context, key, label string, checked, reduced bool, p pale
 	if on {
 		trackBg = p.accent
 	}
-	sw.Background(trackBg)
-	if !p.animating {
-		sw.Transition(ui.ElementTransition{
-			Duration: motion.DurationSmall,
-			Ease:     motion.EaseOut,
-			Colors:   true,
-		})
-	}
+	p.hoverWith(sw.Background(trackBg), ui.ElementTransition{
+		Duration: motion.DurationSmall,
+		Ease:     motion.EaseOut,
+		Colors:   true,
+	})
 	knobX := float32(0)
 	if on {
 		knobX = 16

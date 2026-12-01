@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 )
 
 //go:embed resources/welcome-mark.png
@@ -318,7 +317,7 @@ func (a *app) buildWelcomePromptChip(c *ui.Context, index int, item welcomePromp
 			bgCol = p.float.Alpha(0.50)
 			contentCol = p.ink
 		}
-		applyHoverColors(chip.Border(1, borderCol).Background(bgCol), p)
+		p.hover(chip.Border(1, borderCol).Background(bgCol))
 		if !reduced {
 			delay := time.Duration(index) * (plumeDurationReveal / 4)
 			animateFrom(c, chip, ui.Pose{Y: -12, Fade: 1}, ui.Pose{}, ui.Animation{
@@ -328,8 +327,8 @@ func (a *app) buildWelcomePromptChip(c *ui.Context, index int, item welcomePromp
 			})
 		}
 		chip.Children(func() {
-			ui.Icon(c, item.icon).Size(16, 16).TextColor(contentCol).Shrink(0).Transition(motion.HoverColors())
-			ui.Text(c, item.label).FontSize(14).TextColor(contentCol).MaxWidth(256).SingleLine().Transition(motion.HoverColors())
+			p.hover(ui.Icon(c, item.icon).Size(16, 16).TextColor(contentCol).Shrink(0))
+			p.hover(ui.Text(c, item.label).FontSize(14).TextColor(contentCol).MaxWidth(256).SingleLine())
 		})
 		prompt := item.prompt
 		chip.OnClick(func() {

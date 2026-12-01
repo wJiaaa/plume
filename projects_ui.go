@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
 	"plume/internal/gitutil"
@@ -686,7 +685,8 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 		projWrap.Children(func() {
 			pBtn := ui.ButtonBase(c.Key("workspace-project-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.rBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("项目：" + projLabel).
-				Tooltip(projTip).Transition(motion.HoverColors()).Bind(&a.projectPickerHandle)
+				Tooltip(projTip).Bind(&a.projectPickerHandle)
+			p.hover(pBtn)
 			bg := ui.Transparent
 			if a.projectPickerOpen || wrapHovered {
 				bg = p.cardHover
@@ -746,7 +746,8 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 
 			gBtn := ui.ButtonBase(c.Key("workspace-git-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.rBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("Git 分支：" + branch).
-				Tooltip(gitTip).Transition(motion.HoverColors()).Bind(&a.branchChipHandle)
+				Tooltip(gitTip).Bind(&a.branchChipHandle)
+			p.hover(gBtn)
 			if a.branchMenuOpen || gBtn.Hovered() {
 				gBtn.Background(p.cardHover)
 			}
@@ -794,8 +795,8 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 			cBtn := ui.ButtonBase(c.Key("workspace-git-changes")).Height(28).Padding(0, 8).Radius(p.rBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 				Label(fmt.Sprintf("未提交改动 %s %s", addedText, removedText)).
-				Tooltip(fmt.Sprintf("%d 个文件有未提交的改动 · 点击查看", fileCount)).
-				Transition(motion.HoverColors())
+				Tooltip(fmt.Sprintf("%d 个文件有未提交的改动 · 点击查看", fileCount))
+			p.hover(cBtn)
 			if cBtn.Hovered() {
 				cBtn.Background(p.cardHover)
 			}
@@ -1327,7 +1328,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 					if field.Hovered() || state.nameInput.Focused(c) {
 						fieldBackground = p.cardHover
 					}
-					field.Background(fieldBackground).Transition(motion.HoverColors()).Children(func() {
+					p.hover(field.Background(fieldBackground)).Children(func() {
 						ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
 						input := ui.TextInputBase(c.Key("pcreate-name"), &state.name).
 							Label("项目名称").Placeholder("项目名称").PlaceholderColor(p.inkFaint).
@@ -1384,7 +1385,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 							addForeground = p.ink
 							addBackground = p.cardHover
 						}
-						addRow.Background(addBackground).Transition(motion.HoverColors()).Children(func() {
+						p.hover(addRow.Background(addBackground)).Children(func() {
 							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, iconFolderPlus).Size(15, 15).TextColor(addForeground).Shrink(0)
 								ui.Text(c, "添加文件夹").FontSize(14).TextColor(addForeground).SingleLine()

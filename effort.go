@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/llm"
 )
@@ -84,12 +83,12 @@ func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 	if a.thinkingMenuOpen || btn.Hovered() {
 		bg = p.cardHover
 	}
-	btn.Background(bg).Transition(motion.HoverColors())
+	p.hover(btn.Background(bg))
 
 	roll := verticalRollTransition()
 	btn.Children(func() {
 		ui.Icon(c, iconBrain).Size(16, 16).TextColor(p.ink).Shrink(0)
-		ui.Box(c.Key("effort-trigger-label-" + string(opt.value))).Transition(roll).Children(func() {
+		p.motion(ui.Box(c.Key("effort-trigger-label-"+string(opt.value))), roll).Children(func() {
 			ui.Text(c, opt.label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
 		})
 		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
@@ -161,7 +160,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 					if atMax {
 						valColor = p.violet
 					}
-					ui.Box(c.Key("effort-menu-val-" + string(curOpt.value))).Transition(roll).Children(func() {
+					p.motion(ui.Box(c.Key("effort-menu-val-"+string(curOpt.value))), roll).Children(func() {
 						ui.Text(c, curOpt.label).FontSize(14).FontWeight(500).TextColor(valColor).SingleLine()
 					})
 					ui.Spacer(c)
@@ -191,7 +190,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 
 				// 当前档位说明，固定为最大说明高度避免换档抖动。
 				ui.Box(c).FillWidth().Margin(8, 0, 0, 0).MinHeight(detailMinH).Children(func() {
-					ui.Box(c.Key("effort-detail-" + string(curOpt.value))).FillWidth().Transition(roll).Children(func() {
+					p.motion(ui.Box(c.Key("effort-detail-"+string(curOpt.value))).FillWidth(), roll).Children(func() {
 						ui.Text(c, curOpt.detail).FontSize(13).LineHeight(1.5).TextColor(p.inkFaint)
 					})
 				})

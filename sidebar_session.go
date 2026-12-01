@@ -1013,7 +1013,7 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 				} else if st.input.Focused(c) || field.Hovered() {
 					borderCol = p.inkFaint.Alpha(0.55)
 				}
-				field.Border(1, borderCol).Transition(motion.FieldFocus()).Children(func() {
+				p.hoverWith(field.Border(1, borderCol), motion.FieldFocus()).Children(func() {
 					prev := st.draft
 					in := ui.TextInputBase(c.Key("rename-input"), &st.draft).
 						Label("会话标题").Placeholder("输入会话标题").PlaceholderColor(p.inkFaint).

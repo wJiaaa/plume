@@ -220,20 +220,20 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	ui.Overlay(c, func() {
 		tintAlpha := lerpFloat32(0.60, 0.64, p.darkMix)
 		tint := p.shell.Alpha(tintAlpha)
-		ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Transition(motion.BackdropFade()).
-			Draw(func(painter *ui.Painter, r ui.Rect) {
-				drawFrostedSurface(painter, r, 4, tint, tint, 0)
-			})
+		p.motion(
+			ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0),
+			motion.BackdropFade(),
+		).Draw(func(painter *ui.Painter, r ui.Rect) {
+			drawFrostedSurface(painter, r, 4, tint, tint, 0)
+		})
 
 		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
 			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
-			Modal().Transition(withoutColorLag(motion.Dialog())).
+			Modal().
 			Role(ui.RoleDialog).Label("设置")
-		if !p.animating {
-			card.Cache()
-		}
+		p.motion(card, motion.Dialog())
+		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
 		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm &&
 			(card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
@@ -268,10 +268,12 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 				})
 				ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
 					ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
-						pageEnter := withoutColorLag(motion.SmallFade())
+						pageEnter := motion.SmallFade()
 						pageEnter.Exit = nil
-						ui.Column(c.Key("settings-page-" + string(a.settingsSection))).Grow(1).MaxWidth(720).Gap(24).
-							Transition(pageEnter).Children(func() {
+						p.motion(
+							ui.Column(c.Key("settings-page-"+string(a.settingsSection))).Grow(1).MaxWidth(720).Gap(24),
+							pageEnter,
+						).Children(func() {
 							switch a.settingsSection {
 							case secAppearance:
 								a.buildAppearancePage(c, p)

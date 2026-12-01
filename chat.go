@@ -52,8 +52,10 @@ func (a *app) buildChatPane(c *ui.Context, p palette) {
 
 	pane.Children(func() {
 		if a.errorText != "" {
-			ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.danger.Alpha(0.10)).
-				Transition(motion.Collapse()).Children(func() {
+			p.motion(
+				ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.danger.Alpha(0.10)),
+				motion.Collapse(),
+			).Children(func() {
 				ui.Text(c, a.errorText).FontSize(12.5).TextColor(p.danger).Selectable().Grow(1).MinWidth(0)
 				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label("关闭提示")
 				dismiss.Children(func() {
@@ -78,8 +80,11 @@ func (a *app) buildChatPane(c *ui.Context, p palette) {
 		if dragOver {
 			overlayBg := ui.RGBA(0, 0, 0, 0.36).Mix(p.accent.Alpha(0.28), 0.22)
 			pillBg := p.accent.Mix(ui.RGB(0, 0, 0), 0.28)
-			ui.Box(c.Key("chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
-				Background(overlayBg).IgnoreInput(true).Transition(motion.BackdropFade()).Children(func() {
+			p.motion(
+				ui.Box(c.Key("chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
+					Background(overlayBg).IgnoreInput(true),
+				motion.BackdropFade(),
+			).Children(func() {
 				ui.Box(c).Padding(7, 16).Radius(p.rBtn).Background(pillBg).
 					Border(1, p.accent.Alpha(0.60)).Shadow(0, 8, 32, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
 					ui.Text(c, "松开即可添加").FontSize(14).FontWeight(500).TextColor(ui.RGB(255, 255, 255))
@@ -681,8 +686,8 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 				Background(p.float).Center().Cursor(ui.CursorPointer).
 				Shadow(0, 20, 25, -5, ui.RGBA(0, 0, 0, 0.05)).
 				Shadow(0, 8, 10, -6, ui.RGBA(0, 0, 0, 0.05)).
-				Label("回到底部").Tooltip(tip).
-				Transition(backToLatestTransition())
+				Label("回到底部").Tooltip(tip)
+			p.motion(back, backToLatestTransition())
 			borderCol := p.lineSoft
 			iconCol := p.inkMuted
 			if back.Hovered() {
@@ -691,7 +696,7 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 			}
 			back.Border(1, borderCol)
 			back.Children(func() {
-				ui.Icon(c, iconArrowDown).Size(14, 14).TextColor(iconCol).Transition(motion.HoverColors())
+				p.hover(ui.Icon(c, iconArrowDown).Size(14, 14).TextColor(iconCol))
 				if view.unreadWhileAway > 0 {
 					ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).Background(p.accent).IgnoreInput(true)
 				}
@@ -981,8 +986,8 @@ func (a *app) buildSelectionQuotePopover(
 			AttachEdgeMargin(popoverEdgeMargin).
 			AttachedOrigin().
 			Radius(p.rBtn).Background(p.float).Border(1, p.lineFloat).Clip().
-			KeepFocus().Role(ui.RoleMenu).Label("引用选中内容").
-			Transition(popoverMotion(placement))
+			KeepFocus().Role(ui.RoleMenu).Label("引用选中内容")
+		p.motion(card, popoverMotion(placement))
 		if placement == popoverBottom {
 			card.Margin(selectionQuoteGap, 0, 0, 0)
 		} else {
@@ -998,8 +1003,8 @@ func (a *app) buildSelectionQuotePopover(
 		card.Children(func() {
 			qBtn := ui.ButtonBase(c.Key("selection-quote-btn")).Height(28).Padding(0, 10).Gap(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).KeepFocus().
-				Role(ui.RoleMenuItem).Label("引用到输入框").
-				Transition(motion.HoverColors())
+				Role(ui.RoleMenuItem).Label("引用到输入框")
+			p.hover(qBtn)
 			if qBtn.Hovered() {
 				qBtn.Background(p.cardHover)
 			}
@@ -1254,7 +1259,8 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 				cardW := min(float32(320), max(float32(180), paneW-60))
 				card := ui.Column(c.Key("qnav-preview")).Absolute().Left(36).Top(previewY).Width(cardW).
 					Padding(12).Gap(4).Radius(p.rCard).Background(p.float).Border(1, p.line).
-					IgnoreInput(true).ZIndex(30).Transition(motion.Popover())
+					IgnoreInput(true).ZIndex(30)
+				p.motion(card, motion.Popover())
 				a.applyDialogShadow(card, p)
 				card.Children(func() {
 					ui.Text(c, pq.text).FontSize(13.5).FontWeight(500).LineHeight(1.45).TextColor(p.ink).MaxLines(2)
@@ -1443,7 +1449,8 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 					}
 					btn := ui.ButtonBase(c.Key(fmt.Sprintf("ubfold-%d", m.id))).AlignSelf(ui.Start).
 						Margin(6, 0, 0, -6).Height(22).Padding(0, 6).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Label(toggleLabel).Transition(motion.HoverColors())
+						Center().Cursor(ui.CursorPointer).Label(toggleLabel)
+					p.hover(btn)
 					fg := p.inkMuted
 					if btn.Hovered() {
 						btn.Background(p.cardHover)
@@ -1502,8 +1509,8 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 		canSubmit := strings.TrimSpace(m.inlineEditDraft) != "" || len(m.images) > 0
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
 			cancelBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-cancel-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Cursor(ui.CursorPointer).Label("取消").Tooltip("取消 (Esc)").
-				Transition(motion.HoverColors())
+				Center().Cursor(ui.CursorPointer).Label("取消").Tooltip("取消 (Esc)")
+			p.hover(cancelBtn)
 			cancelFg := p.inkMuted
 			if cancelBtn.Hovered() {
 				cancelBtn.Background(p.cardHover)
@@ -1517,8 +1524,8 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 
 			// 对齐旧 Plume MessageEditor Button variant="primary" size="sm"：bg-ink text-shell 克制黑底。
 			okBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-ok-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Label("发送").Tooltip("发送 (Enter)").Disabled(!canSubmit).
-				Transition(motion.HoverColors())
+				Center().Label("发送").Tooltip("发送 (Enter)").Disabled(!canSubmit)
+			p.hover(okBtn)
 			okBg := p.ink
 			if okBtn.Hovered() && canSubmit {
 				okBg = p.ink.Alpha(0.86)
@@ -1619,7 +1626,7 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 		if hdr.Hovered() {
 			fg = p.inkMuted
 		}
-		hdr.Transition(motion.HoverColors()).Children(func() {
+		p.hover(hdr).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 				ui.Icon(c, iconBrain).Size(13, 13).TextColor(fg).Shrink(0)
 				if live {
@@ -2625,8 +2632,8 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 
 						card := ui.Column(c.Key("composer-card")).FillWidth().Radius(trayRadius).
 							Background(p.float).
-							Transition(motion.HoverColors()).
 							Bind(&a.composerHandle)
+						p.hover(card)
 						cardFocused := a.composerHandle.FocusWithin(c)
 
 						card.Children(func() {
@@ -2748,8 +2755,8 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 							ui.Row(c).Padding(0, 16, 12, 12).AlignItems(ui.Center).Gap(4).Children(func() {
 								// 左侧工具栏：+ 添加附件按钮（对齐 useComposerAttachments Plus 16px）+ 权限签。
 								attBtn := ui.ButtonBase(c.Key("composer-attach")).Size(28, 28).Radius(p.rBtn).Center().
-									Cursor(ui.CursorPointer).Label("添加附件").Tooltip("添加附件文件或图片").
-									Transition(motion.HoverColors())
+									Cursor(ui.CursorPointer).Label("添加附件").Tooltip("添加附件文件或图片")
+								p.hover(attBtn)
 								attFg := p.ink
 								if attBtn.Hovered() {
 									attBtn.Background(p.cardHover)
@@ -2829,8 +2836,11 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 	sortable := len(view.queue) > 1
 	const rowH float32 = 32
 
-	ui.Column(c.Key("queue-strip")).FillWidth().Radius(p.rCard).Background(p.card.Alpha(0.65)).
-		Border(1, p.lineSoft).Clip().Transition(motion.Collapse()).Role(ui.RoleList).Label("排队中的消息").Children(func() {
+	p.motion(
+		ui.Column(c.Key("queue-strip")).FillWidth().Radius(p.rCard).Background(p.card.Alpha(0.65)).
+			Border(1, p.lineSoft).Clip().Role(ui.RoleList).Label("排队中的消息"),
+		motion.Collapse(),
+	).Children(func() {
 		for i, item := range view.queue {
 			q := item
 			idx := i
@@ -2857,7 +2867,8 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 			}
 
 			row := ui.Row(c.Key("qitem-"+q.ID)).FillWidth().Height(rowH).Padding(0, 8).
-				AlignItems(ui.Center).Gap(8).Transition(motion.HoverColors())
+				AlignItems(ui.Center).Gap(8)
+			p.hover(row)
 			if draggingThis {
 				row.Background(p.cardHover).ZIndex(2).AnimatePose(ui.Pose{Y: offsetY}, ui.Animation{})
 			} else {
@@ -2971,7 +2982,8 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 			isOpen := a.quotePreviewID == q.id
 			chip := ui.Row(c.Key("quote-chip-"+q.id)).Height(32).MaxWidth(240).Radius(p.rBtn).
 				Background(p.card).Border(1, p.lineSoft).AlignItems(ui.Center).
-				Bind(&a.quotes[i].handle).Transition(motion.TagPop())
+				Bind(&a.quotes[i].handle)
+			p.motion(chip, motion.TagPop())
 			fg := p.inkMuted
 			if chip.Hovered() || isOpen {
 				fg = p.ink
@@ -3025,7 +3037,8 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 	ui.Row(c.Key("composer-attachments")).FillWidth().Wrap().Padding(10, 16, 0, 16).GapX(8).GapY(12).AlignItems(ui.Center).Children(func() {
 		for _, item := range a.attachments {
 			att := item
-			wrap := ui.Box(c.Key("att-wrap-" + att.id)).Shrink(0).Transition(motion.TagPop())
+			wrap := ui.Box(c.Key("att-wrap-" + att.id)).Shrink(0)
+			p.motion(wrap, motion.TagPop())
 			hovered := wrap.Hovered()
 			wrap.Children(func() {
 				if att.isImage {
@@ -3090,8 +3103,9 @@ func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p pa
 	pct := int(math.Round(min(max(info.ratio, 0), 1) * 100))
 	tip := fmt.Sprintf("上下文占用 %d%%（%s / %s）", pct, formatTokens(info.usedTokens), formatTokens(info.windowTotal))
 	btn := ui.ButtonBase(c.Key("ctx-meter-btn")).Size(28, 28).Radius(p.rBtn).Center().
-		Cursor(ui.CursorPointer).Label("上下文用量").Tooltip(tip).Transition(motion.HoverColors()).
+		Cursor(ui.CursorPointer).Label("上下文用量").Tooltip(tip).
 		Bind(&a.contextBtnHandle)
+	p.hover(btn)
 	if a.contextMenuOpen || btn.Hovered() {
 		btn.Opacity(1.0)
 	} else {
@@ -3125,7 +3139,8 @@ func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p pa
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。
 func (a *app) buildConnectMagpieButton(c *ui.Context, p palette) {
 	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("连接 Magpie").Transition(motion.HoverColors())
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("连接 Magpie")
+	p.hover(button)
 	if button.Hovered() {
 		button.Background(p.cardHover)
 	}

@@ -447,26 +447,7 @@ func (a *app) buildPluginSurfaces(c *ui.Context, p palette) {
 	if a.pluginSurfaces == nil || !a.pluginSurfaces.HasSurfaces() {
 		return
 	}
-	a.pluginSurfaces.BuildDock(c, pluginsurface.Palette{
-		Sidebar:   p.sidebar,
-		Shell:     p.shell,
-		Card:      p.card,
-		CardHover: p.cardHover,
-		Elevated:  p.elevated,
-		Input:     p.input,
-		Line:      p.line,
-		Ink:       p.ink,
-		InkMuted:  p.inkMuted,
-		InkFaint:  p.inkFaint,
-		Accent:    p.accent,
-		AccentDim: p.accentDim,
-		Ok:        p.ok,
-		Warning:   p.warning,
-		Danger:    p.danger,
-		RSM:       p.rSM,
-		RBtn:      p.rBtn,
-		RCard:     p.rCard,
-	})
+	a.pluginSurfaces.BuildDock(c, p.core)
 }
 
 func (a *app) pushToast(t ui.Toast) {

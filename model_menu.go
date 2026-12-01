@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 )
 
 // composerModel 是输入框模型菜单里的一个模型，来自 Magpie 网关（见 app.setGateway）。
@@ -272,12 +271,12 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
 		background = p.cardHover
 	}
-	btn.Background(background).Transition(motion.HoverColors())
+	p.hover(btn.Background(background))
 
 	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
 	roll := verticalRollTransition()
 	btn.Children(func() {
-		ui.Row(c.Key("composer-model-" + model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0).Transition(roll).Children(func() {
+		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0), roll).Children(func() {
 			buildModelBrandIcon(c, brand, 13, p)
 			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().MinWidth(0)
 		})
@@ -310,7 +309,7 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 	if openHere || btn.Hovered() {
 		bg = p.cardHover
 	}
-	btn.Background(bg).Transition(motion.HoverColors())
+	p.hover(btn.Background(bg))
 	reduced := a.reduceMotion(c)
 	btn.Children(func() {
 		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered(), reduced)
@@ -626,8 +625,8 @@ func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool
 		bg = p.cardHover
 		fg = p.ink
 	}
-	btn.Background(bg).Transition(motion.HoverColors())
-	fg = btn.AnimateColor("fg", fg, hoverFadeAnimation(a.reduceMotion(c)))
+	p.hover(btn.Background(bg))
+	fg = p.animateColor(btn, "fg", fg, hoverFadeAnimation(a.reduceMotion(c)))
 	btn.Children(func() {
 		icon(fg)
 	})
@@ -661,8 +660,8 @@ func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, fol
 		background = p.cardHover
 	}
 	reduced := a.reduceMotion(c)
-	color = head.AnimateColor("color", color, hoverFadeAnimation(reduced))
-	head.Background(background).Transition(motion.HoverColors())
+	color = p.animateColor(head, "color", color, hoverFadeAnimation(reduced))
+	p.hover(head.Background(background))
 	head.Children(func() {
 		rotatingChevron(c, !folded, 11, color, 0, reduced)
 		ui.Text(c, section.title).FontSize(12).TextColor(color).SingleLine().Grow(1).MinWidth(0)
@@ -728,7 +727,7 @@ func (a *app) buildModelMenuRow(
 		}
 	}
 
-	row.Background(background).Transition(motion.HoverColors())
+	p.hover(row.Background(background))
 	reduced := a.reduceMotion(c)
 	// 悬停时上下文窗口往上淡出、收藏星从下面浮进来；用姿态做，只重绘。
 	swapAnim := hoverFadeAnimation(reduced)

@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/theme"
 )
 
 // Plume 自己的动效。曲线、时长和过渡预设优先用 satin-mygo/motion；这里集中放 Plume 特有曲线、
@@ -634,7 +636,7 @@ func plumeCollapsibleBlock(c *ui.Context, key string, open, reduced bool, body f
 		if !reduced {
 			transition := motion.Collapse()
 			transition.Height = true
-			inner.Transition(transition)
+			theme.ApplyMotion(inner, transition)
 		}
 		inner.Children(body)
 	})
@@ -690,32 +692,9 @@ func plumeScrollbarStyle(p palette) ui.ScrollbarStyle {
 // （轨道 8 = 滑块 4 + 两侧各 2）。没单独设样式的滚动面和编辑器都跟主题走；拖动时 mygo 往内容侧加宽 2px，
 // 即旧版的 6px。mygo 内置滚动条悬停时只变色不加宽，旧版「指针停在滑块上变 6px」只有自绘的 plumeScrollThumb 做到。
 // SetTheme 只管当前这一帧，所以每个窗口的 view 每帧开头都要调一次。
-var (
-	nativeLightTheme = ui.LightTheme()
-	nativeDarkTheme  = ui.DarkTheme()
-)
-
-// applyPlumeThemeContext 在设置 Plume 4px 细滚动条的同时，于明暗过渡期同步 Oklab 插值原生 ui.Theme 语义色，
-// 使 MyGo 内置控件（Toast、Tooltip、TreeBase、Editor、DiffView、输入框光标与滚动条）与自定义色板同频变色；
-// 过渡落定后恢复 MyGo 原生主题，不改动 theme.Dark。
+// applyPlumeThemeContext 委托给 internal/ui/theme.ApplyContext 同步滚动条宽度与原生 ui.Theme 语义色。
 func applyPlumeThemeContext(c *ui.Context, p palette) {
-	theme := *c.Theme()
-	theme.ScrollbarStyle.TrackWidth = 8
-	theme.ScrollbarStyle.ThumbWidth = 4
-	if d := quantizedDarkMix(p.darkMix); d > 0 && d < 1 {
-		lt, dt := nativeLightTheme, nativeDarkTheme
-		theme.Background = lt.Background.MixOklab(dt.Background, d)
-		theme.Surface = lt.Surface.MixOklab(dt.Surface, d)
-		theme.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, d)
-		theme.SurfacePressed = lt.SurfacePressed.MixOklab(dt.SurfacePressed, d)
-		theme.Border = lt.Border.MixOklab(dt.Border, d)
-		theme.Text = lt.Text.MixOklab(dt.Text, d)
-		theme.TextMuted = lt.TextMuted.MixOklab(dt.TextMuted, d)
-		theme.Inverse = lt.Inverse.MixOklab(dt.Inverse, d)
-		theme.InverseText = lt.InverseText.MixOklab(dt.InverseText, d)
-		theme.Scrollbar = lt.Scrollbar.MixOklab(dt.Scrollbar, d)
-	}
-	c.SetTheme(&theme)
+	theme.ApplyContext(c, p.core)
 }
 
 func applyPlumeScrollbarWidth(c *ui.Context) {

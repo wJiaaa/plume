@@ -36,9 +36,10 @@ ADR-0001 确定了 Plume 的单应用根入口（`module plume`）、单进程�
 
 | 引用方 | 允许引用的本项目/契约包 | 硬边界 |
 | --- | --- | --- |
-| `plume`（根 `main` 与桌面 UI） | `internal/{agent,assets,desktop,gitutil,llm,magpie,prefs,project,session,tools,workspace}`、`internal/ui/pluginsurface` | 禁止反向依赖根包；不直引 `internal/pluginhost` 或 `P/pluginsdk` |
+| `plume`（根 `main` 与桌面 UI） | `internal/{agent,assets,gitutil,llm,magpie,pluginruntime,prefs,project,session,tools,workspace}`、`internal/ui/{theme,pluginsurface}` | 禁止反向依赖根包；不直引 `internal/pluginhost` 或 `P/pluginsdk` |
 | `plume/internal/pluginruntime` | `internal/pluginhost`、`internal/ui/pluginsurface`、`P/pluginapi`、`P/uischema` | 禁止引用 `P/pluginsdk` |
-| `plume/internal/ui/pluginsurface` | `P/uischema` | 严禁引用 `pluginhost` / `pluginsdk` / `desktop` |
+| `plume/internal/ui/pluginsurface` | `internal/ui/theme`、`P/uischema` | 严禁引用 `pluginhost` / `pluginsdk` / `pluginruntime` |
+| `plume/internal/ui/theme` | 无 | 零项目内依赖，统一收口色板、Oklab 插值与过渡安全门面；严禁引用 `pluginhost` / `pluginsdk` |
 | `plume/internal/{assets,prefs,llm,magpie,project,gitutil,workspace}` | 无 | 保持零项目内依赖、零 GUI/动效库依赖 |
 | `plume/internal/sandbox` | `internal/workspace` | 零 GUI/动效库依赖 |
 | `plume/internal/agent` / `tools` / `session` | `agent → llm,session,workspace`；`tools → agent,llm,sandbox,workspace`；`session → llm` | W1 不增加 `agent → pluginhost`；仅 `session` 允许 `mygo/plugins/sqlite` |
@@ -51,5 +52,6 @@ ADR-0001 确定了 Plume 的单应用根入口（`module plume`）、单进程�
 ## 验证门禁与后续放行
 
 - `bash scripts/ci/check-imports.sh`：双根 `GOWORK=off go list -json ./...`、传递纯标准库核查、外部夹具纯净校验与 `-tags=e2e` 隔离校验。
+- `bash scripts/ci/check-theme-transitions.sh`：校验除 `internal/ui/theme/` 之外的全部 UI 生产代码无裸调 `Element.Transition(...)` / `Element.Cache()` / `Element.AnimateColor(...)` 与无 `p.dark` 硬切分支。
 - `bash scripts/ci/check-plugin-sdk.sh`：按 Go module proxy 协议在临时 `file://` 代理上冷构建独立外部消费者（空 `GOMODCACHE`、无 `replace`、无 `go.work`），并在仓库外临时副本验证 7 项违禁反例均非零退出。
 - **生产放行前置条件**（后续独立里程碑，非 Wave 1 范围）：各目标 OS 沙箱后端（如 Seatbelt / AppContainer / bubblewrap）否定条件与进程树回收实测、正式发布密钥与撤销流程、许可证确认及公网子目录 tag `pkg/v1.0.0` 发布复验。

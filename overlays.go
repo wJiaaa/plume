@@ -27,9 +27,11 @@ func (a *app) buildToastViewport(c *ui.Context, p palette) {
 		viewport.Padding(mainToolbarHeight+10, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
 		for _, t := range toasts {
 			toast := ui.ToastBase(c, t)
-			toast.Root.Row().AlignItems(ui.Center).Gap(8).Padding(8, 8, 8, 12).Radius(p.rCard).
-				Background(p.float).Border(1, p.lineFloat).MaxWidth(480).
-				Transition(motion.Toast())
+			p.motion(
+				toast.Root.Row().AlignItems(ui.Center).Gap(8).Padding(8, 8, 8, 12).Radius(p.rCard).
+					Background(p.float).Border(1, p.lineFloat).MaxWidth(480),
+				motion.Toast(),
+			)
 			a.applyDialogShadow(toast.Root, p)
 
 			icon, iconCol := iconInfo, p.inkMuted
@@ -49,7 +51,8 @@ func (a *app) buildToastViewport(c *ui.Context, p palette) {
 				})
 				if t.Action != "" {
 					actBtn := toast.ActionButton().Height(24).Padding(0, 8).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Background(p.accentDim).Transition(motion.HoverColors())
+						Center().Cursor(ui.CursorPointer).Background(p.accentDim)
+					p.hover(actBtn)
 					actBtn.Children(func() {
 						ui.Text(c, t.Action).FontSize(12).FontWeight(500).TextColor(p.accent).SingleLine()
 					})
@@ -58,7 +61,7 @@ func (a *app) buildToastViewport(c *ui.Context, p palette) {
 				if closeBtn.Hovered() {
 					closeBtn.Background(p.cardHover)
 				}
-				closeBtn.Transition(motion.HoverColors()).Children(func() {
+				p.hover(closeBtn).Children(func() {
 					ui.Icon(c, iconClose).Size(11.5, 11.5).TextColor(p.inkFaint)
 				})
 			})
@@ -239,15 +242,17 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 	scrimAlpha := lerpFloat32(0.28, 0.44, p.darkMix)
 
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, scrimAlpha)).Transition(motion.BackdropFade())
+		p.motion(
+			ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				Background(ui.RGBA(0, 0, 0, scrimAlpha)),
+			motion.BackdropFade(),
+		)
 
 		card := ui.Column(c.Key("cmdk-card")).Absolute().Left((winW-panelW)/2).Top(max(float32(56), winH*0.14)).
 			Width(panelW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Modal().Transition(withoutColorLag(motion.CmdK())).Role(ui.RoleDialog).Label("命令面板")
-		if !p.animating {
-			card.Cache()
-		}
+			Modal().Role(ui.RoleDialog).Label("命令面板")
+		p.motion(card, motion.CmdK())
+		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
 
 		if card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK) {
@@ -324,7 +329,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 						if selected {
 							bg = p.cardHover
 						}
-						row.Background(bg).Transition(motion.HoverColors()).Children(func() {
+						p.hover(row.Background(bg)).Children(func() {
 							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, entry.icon).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
 								ui.Text(c, entry.title).FontSize(13.5).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
@@ -422,7 +427,7 @@ func (a *app) buildNotifyMenu(c *ui.Context, p palette) {
 					if row.Hovered() {
 						row.Background(p.cardHover)
 					}
-					row.Transition(motion.HoverColors()).Children(func() {
+					p.hover(row).Children(func() {
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 							statusDot(c, 7, e.color, false)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -652,7 +657,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		// 底层 72% 深色遮罩：点击空白关闭，不包裹图片与按钮避免误关。
 		scrim := ui.ButtonBase(c.Key("lightbox-backdrop")).Absolute().Fill().
 			Background(ui.RGBA(0, 0, 0, 0.72)).Modal().
-			Transition(motion.BackdropFade()).Role(ui.RoleDialog).Label("图片预览：" + cur.title)
+			Role(ui.RoleDialog).Label("图片预览：" + cur.title)
+		p.motion(scrim, motion.BackdropFade())
 
 		if scrim.OverlayShortcut(0, ui.KeyEscape) {
 			a.closeImageLightbox()
@@ -715,7 +721,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		glassPillBorder := ui.RGBA(255, 255, 255, 0.14)
 		glassIconBtn := func(key string, ic *ui.SVG, label, tip string, icCol ui.Color, onClick func()) {
 			btn := ui.ButtonBase(c.Key(key)).Size(30, 30).Radius(15).Center().
-				Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Transition(motion.HoverColors())
+				Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+			p.hover(btn)
 			if btn.Hovered() {
 				btn.Background(ui.RGBA(255, 255, 255, 0.16))
 			}
@@ -792,7 +799,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 			})
 			pctLabel := fmt.Sprintf("%d%%", int(math.Round(float64(lb.scale)*100)))
 			pctBtn := ui.ButtonBase(c.Key("lightbox-zoom-pct")).Height(28).Padding(0, 8).Radius(14).Center().
-				Cursor(ui.CursorPointer).Label("重置缩放").Tooltip("重置为 100% (0)").Transition(motion.HoverColors())
+				Cursor(ui.CursorPointer).Label("重置缩放").Tooltip("重置为 100% (0)")
+			p.hover(pctBtn)
 			if pctBtn.Hovered() {
 				pctBtn.Background(ui.RGBA(255, 255, 255, 0.14))
 			}
@@ -820,7 +828,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 
 			prevBtn := ui.ButtonBase(c.Key("lightbox-prev")).Absolute().Left(20).Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
 				Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).
-				Label("上一张").Transition(motion.HoverColors())
+				Label("上一张")
+			p.hover(prevBtn)
 			if prevBtn.Hovered() {
 				prevBtn.Background(ui.RGBA(255, 255, 255, 0.24))
 			}
@@ -831,7 +840,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 
 			nextBtn := ui.ButtonBase(c.Key("lightbox-next")).Absolute().Right(20).Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
 				Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).
-				Label("下一张").Transition(motion.HoverColors())
+				Label("下一张")
+			p.hover(nextBtn)
 			if nextBtn.Hovered() {
 				nextBtn.Background(ui.RGBA(255, 255, 255, 0.24))
 			}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
 )
@@ -1020,7 +1019,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 		if (expandable && hdr.Hovered()) || open {
 			baseFg = p.ink
 		}
-		hdr.Transition(motion.HoverColors()).Children(func() {
+		p.hover(hdr).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 				if single {
 					iconCol := p.inkFaint
@@ -1193,7 +1192,8 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 	}
 	item.Children(func() {
 		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(5, 10).
-			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable).Transition(motion.HoverColors())
+			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable)
+		p.hover(row)
 		if expandable {
 			row.Cursor(ui.CursorPointer)
 		}
@@ -1448,8 +1448,8 @@ func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, cop
 
 func (a *app) buildToolPathHeader(c *ui.Context, key, shownPath, openPath string, p palette) {
 	btn := ui.ButtonBase(c.Key(key)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(22).Padding(0, 4).
-		Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("打开文件：" + shownPath).Tooltip("在预览面板打开").
-		Transition(motion.HoverColors())
+		Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("打开文件：" + shownPath).Tooltip("在预览面板打开")
+	p.hover(btn)
 	fg := p.inkFaint
 	if btn.Hovered() {
 		btn.Background(p.cardHover)
@@ -1930,9 +1930,11 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	if len(current) == 0 && other != nil {
 		sid := other.req.SessionID
 		title := a.sessionTitleByID(sid)
-		ui.Row(c.Key("approval-other-banner")).FillWidth().Padding(8, 12).Gap(8).Radius(p.rCard).
-			Background(p.float).Border(1, p.line).AlignItems(ui.Center).
-			Transition(plumeCollapseTransition()).Children(func() {
+		p.motion(
+			ui.Row(c.Key("approval-other-banner")).FillWidth().Padding(8, 12).Gap(8).Radius(p.rCard).
+				Background(p.float).Border(1, p.line).AlignItems(ui.Center),
+			plumeCollapseTransition(),
+		).Children(func() {
 			ui.Icon(c, iconTriangleAlert).Size(15, 15).TextColor(p.accent).Shrink(0)
 			ui.Text(c, fmt.Sprintf("来自「%s」的请求：%s", title, other.req.Title)).
 				FontSize(13).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
@@ -1964,7 +1966,8 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 
 	card := ui.Column(c.Key("approval-card-"+req.ID)).FillWidth().Radius(p.rCard).
 		Border(1, p.line).Clip().
-		Transition(plumeCollapseTransition()).Role(ui.RoleDialog).Label("操作审批：" + req.Title)
+		Role(ui.RoleDialog).Label("操作审批：" + req.Title)
+	p.motion(card, plumeCollapseTransition())
 	d := p.darkMix
 	card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.50, d))).
 		Shadow(0, 1, 6, -2, ui.RGBA(0, 0, 0, lerpFloat32(0.08, 0.38, d)))
@@ -2115,7 +2118,8 @@ func (a *app) buildPermissionTrigger(c *ui.Context, p palette) {
 	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Label("权限模式：" + label).Tooltip(tip).
-		Bind(&a.permBtnHandle).Transition(motion.HoverColors())
+		Bind(&a.permBtnHandle)
+	p.hover(btn)
 	fg := p.inkMuted
 	if a.permMenuOpen || btn.Hovered() {
 		fg = p.ink

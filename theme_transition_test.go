@@ -173,3 +173,82 @@ func TestRailThemeQuickToggleButton(t *testing.T) {
 		t.Fatalf("再次点击切换浅色后应落定浅色底色：got=%v want=%+v", got, lightPal.shell)
 	}
 }
+
+func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetDark(false)
+	h.settle()
+
+	lightPal := plumePalette(false, accentPresets[0].color, h.app.prefs.contrastValue())
+	darkPal := plumePalette(true, accentPresets[0].color, h.app.prefs.contrastValue())
+
+	// 定位输入框卡片空白底色像素（composer-input 右上无占位符区域，完全位于 composer-card 内部）。
+	inputRect, ok := h.tester.Find("消息")
+	if !ok {
+		t.Fatalf("未在欢迎页找到消息输入框区域")
+	}
+	cardX := int(inputRect.X + inputRect.W - 20)
+	cardY := int(inputRect.Y + 14)
+	bgX, bgY := int(railWidth+sidebarDefaultWidth)+60, 140
+
+	startImg := h.tester.Image()
+	startCard := startImg.RGBAAt(cardX, cardY)
+	if startCard.R != lightPal.float.R || startCard.G != lightPal.float.G || startCard.B != lightPal.float.B {
+		t.Fatalf("初始浅色 composer-card 底色 = %v, want %+v (采样点=%d,%d rect=%+v)", startCard, lightPal.float, cardX, cardY, inputRect)
+	}
+
+	// 1. 浅 → 深：45ms 采样，输入框卡片与背景必须同步变暗，绝不能滞留在纯白（复现录屏 00:01 的核心缺陷场景）。
+	if err := h.tester.Click("切换明暗主题"); err != nil {
+		t.Fatalf("点击活动栏明暗切换失败：%v", err)
+	}
+	h.tester.Advance(45 * time.Millisecond)
+	h.tester.Frame()
+	midImg := h.tester.Image()
+	midCard := midImg.RGBAAt(cardX, cardY)
+	midBg := midImg.RGBAAt(bgX, bgY)
+	lStartCard := pixelLuma(startCard)
+	lMidCard := pixelLuma(midCard)
+	lMidBg := pixelLuma(midBg)
+	lDarkCard := pixelLuma(color.RGBA{R: darkPal.float.R, G: darkPal.float.G, B: darkPal.float.B, A: 255})
+	if !(lMidCard < lStartCard-60 && lMidCard > lDarkCard+5) {
+		t.Fatalf("浅→深 45ms 时 composer-card 应同步迅速变暗（禁止滞留纯白）：start=%.1f -> 45ms=%.1f (bg=%.1f, dark=%.1f)",
+			lStartCard, lMidCard, lMidBg, lDarkCard)
+	}
+	// 卡片与背景在 45ms 应保持同一相位，亮度差不得超过 25（此前滞留白块时差值 > 110）。
+	if diff := lMidCard - lMidBg; diff > 25 || diff < -25 {
+		t.Fatalf("浅→深 45ms 时 composer-card 与背景出现明显撕裂不同步：card=%.1f bg=%.1f diff=%.1f", lMidCard, lMidBg, diff)
+	}
+
+	h.tester.Advance(240 * time.Millisecond)
+	h.tester.Frame()
+	settledDarkCard := h.tester.Image().RGBAAt(cardX, cardY)
+	if settledDarkCard.R != darkPal.float.R || settledDarkCard.G != darkPal.float.G || settledDarkCard.B != darkPal.float.B {
+		t.Fatalf("深色稳态 composer-card 底色异常：got=%v want=%+v", settledDarkCard, darkPal.float)
+	}
+
+	// 2. 深 → 浅：45ms 采样，输入框卡片同样与背景同步提亮，240ms 精准回到浅色纯白。
+	if err := h.tester.Click("切换明暗主题"); err != nil {
+		t.Fatalf("深色下点击活动栏明暗切换失败：%v", err)
+	}
+	h.tester.Advance(45 * time.Millisecond)
+	h.tester.Frame()
+	revImg := h.tester.Image()
+	revCard := revImg.RGBAAt(cardX, cardY)
+	revBg := revImg.RGBAAt(bgX, bgY)
+	lRevCard := pixelLuma(revCard)
+	lRevBg := pixelLuma(revBg)
+	if !(lRevCard > lDarkCard+60 && lRevCard < lStartCard-5) {
+		t.Fatalf("深→浅 45ms 时 composer-card 应同步迅速提亮：dark=%.1f -> 45ms=%.1f (bg=%.1f, light=%.1f)",
+			lDarkCard, lRevCard, lRevBg, lStartCard)
+	}
+	if diff := lRevCard - lRevBg; diff > 25 || diff < -25 {
+		t.Fatalf("深→浅 45ms 时 composer-card 与背景出现明显撕裂不同步：card=%.1f bg=%.1f diff=%.1f", lRevCard, lRevBg, diff)
+	}
+
+	h.tester.Advance(240 * time.Millisecond)
+	h.tester.Frame()
+	settledLightCard := h.tester.Image().RGBAAt(cardX, cardY)
+	if settledLightCard.R != lightPal.float.R || settledLightCard.G != lightPal.float.G || settledLightCard.B != lightPal.float.B {
+		t.Fatalf("浅色稳态 composer-card 底色异常：got=%v want=%+v", settledLightCard, lightPal.float)
+	}
+}
