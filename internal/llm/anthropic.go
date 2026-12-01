@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -29,6 +32,10 @@ type AnthropicConfig struct {
 	MaxTokens int
 	// Client 为空时用 http.DefaultClient。
 	Client *http.Client
+	// Retry 为空时使用默认重试策略（Enabled=true, MaxRetries=3）。
+	Retry *RetryPolicy
+	// Sleep 可在测试中替换，避免真实等待。
+	Sleep func(context.Context, time.Duration) error
 }
 
 // Anthropic 用 Messages 协议流式调模型。
@@ -40,37 +47,163 @@ func NewAnthropic(config AnthropicConfig) *Anthropic {
 	return &Anthropic{config: config}
 }
 
-// Stream 发一次请求，每收到一段正文调一次 onText，返回写完的助手消息。
-//
-// 出错或 ctx 取消时也返回已经收到的那部分（StopReason 是 error 或 aborted），调用方照样写进会话；
-// 出错时同时返回 error。没有重试：失败归类和重试策略在移植旧 `retry.ts` 时再加。
+// Stream 是默认选项下的流式调用入口，保持向后兼容。
 func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(string)) (Message, error) {
-	reply := Message{
-		Role:     RoleAssistant,
-		API:      anthropicAPI,
-		Provider: "anthropic",
-		Model:    a.config.Model,
-		Usage:    &Usage{},
+	return a.StreamWithOptions(ctx, history, StreamOptions{}, StreamCallbacks{OnText: onText})
+}
+
+// StreamWithOptions 发一次带思考块、工具定义、图片与自动退避重试支持的流式请求。
+func (a *Anthropic) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
+	policy := DefaultRetryPolicy()
+	if a.config.Retry != nil {
+		policy = *a.config.Retry
 	}
-	var text strings.Builder
-	finish := func(stopReason string, err error) (Message, error) {
-		reply.Timestamp = time.Now().UnixMilli()
-		reply.Content = []Content{{Type: "text", Text: text.String()}}
+	if opts.Retry != nil {
+		policy = *opts.Retry
+	}
+	maxRetries := 0
+	if policy.Enabled && policy.MaxRetries > 0 {
+		maxRetries = policy.MaxRetries
+	}
+	sleepFn := a.config.Sleep
+	if sleepFn == nil {
+		sleepFn = sleepContext
+	}
+
+	startedAt := time.Now()
+	for attempt := 0; ; attempt++ {
+		reply, emitted, err := a.streamOnce(ctx, history, opts, cb, startedAt)
+		if err == nil || ctx.Err() != nil {
+			return reply, err
+		}
+		failure, ok := asFailure(err)
+		if !ok || !failure.Retryable() || emitted || attempt >= maxRetries {
+			return reply, err
+		}
+		delay := backoffDelay(policy, attempt+1, failure.RetryAfter)
+		if cb.OnRetry != nil {
+			cb.OnRetry(RetryNotice{
+				Attempt:     attempt + 1,
+				MaxAttempts: maxRetries,
+				Delay:       delay,
+				Reason:      failure.Summary,
+				Detail:      failure.Detail,
+			})
+		}
+		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
+			reply.StopReason = StopAborted
+			reply.ErrorMessage = ""
+			reply.FinishedAt = time.Now().UnixMilli()
+			reply.Timestamp = reply.FinishedAt
+			return reply, nil
+		}
+	}
+}
+
+type streamBlock struct {
+	index     int
+	kind      string // "text" | "thinking" | "tool_use"
+	id        string
+	name      string
+	text      strings.Builder
+	thinking  strings.Builder
+	signature strings.Builder
+	inputJSON strings.Builder
+}
+
+func (a *Anthropic) streamOnce(
+	ctx context.Context,
+	history []Message,
+	opts StreamOptions,
+	cb StreamCallbacks,
+	startedAt time.Time,
+) (Message, bool, error) {
+	reply := Message{
+		Role:      RoleAssistant,
+		API:       anthropicAPI,
+		Provider:  "anthropic",
+		Model:     a.config.Model,
+		Usage:     &Usage{},
+		StartedAt: startedAt.UnixMilli(),
+	}
+	var blocks []*streamBlock
+	ensureBlock := func(index int, kind string) *streamBlock {
+		for i := len(blocks) - 1; i >= 0; i-- {
+			if blocks[i].index == index && blocks[i].kind == kind {
+				return blocks[i]
+			}
+		}
+		b := &streamBlock{index: index, kind: kind}
+		blocks = append(blocks, b)
+		return b
+	}
+	findLatestByIndex := func(index int) *streamBlock {
+		for i := len(blocks) - 1; i >= 0; i-- {
+			if blocks[i].index == index {
+				return blocks[i]
+			}
+		}
+		return nil
+	}
+	emitted := false
+
+	buildContent := func() []Content {
+		var content []Content
+		for _, b := range blocks {
+			switch b.kind {
+			case "thinking":
+				if b.thinking.Len() > 0 {
+					content = append(content, Content{
+						Type:      "thinking",
+						Thinking:  b.thinking.String(),
+						Signature: b.signature.String(),
+					})
+				}
+			case "tool_use":
+				if b.id != "" && b.name != "" {
+					raw := strings.TrimSpace(b.inputJSON.String())
+					if raw == "" || !json.Valid([]byte(raw)) {
+						raw = "{}"
+					}
+					content = append(content, Content{
+						Type:  "tool_use",
+						ID:    b.id,
+						Name:  b.name,
+						Input: json.RawMessage(raw),
+					})
+				}
+			default:
+				if b.text.Len() > 0 {
+					content = append(content, Content{Type: "text", Text: b.text.String()})
+				}
+			}
+		}
+		if len(content) == 0 {
+			content = append(content, Content{Type: "text", Text: ""})
+		}
+		return content
+	}
+
+	finish := func(stopReason string, err error) (Message, bool, error) {
+		nowMs := time.Now().UnixMilli()
+		reply.Timestamp = nowMs
+		reply.FinishedAt = nowMs
+		reply.Content = buildContent()
 		reply.Usage.Total = reply.Usage.Input + reply.Usage.Output + reply.Usage.CacheRead + reply.Usage.CacheWrite
 		reply.StopReason = stopReason
 		if err != nil && stopReason == StopError {
 			reply.ErrorMessage = err.Error()
 		}
-		return reply, err
+		return reply, emitted, err
 	}
-	failed := func(err error) (Message, error) {
+	failed := func(err error) (Message, bool, error) {
 		if ctx.Err() != nil {
 			return finish(StopAborted, nil)
 		}
 		return finish(StopError, err)
 	}
 
-	request, err := a.newRequest(ctx, history)
+	request, err := a.newRequest(ctx, history, opts)
 	if err != nil {
 		return finish(StopError, err)
 	}
@@ -80,19 +213,23 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return failed(fmt.Errorf("连不上模型服务：%w", err))
+		return failed(classifyTransportError(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return failed(fmt.Errorf("模型服务返回 %s：%s", response.Status, strings.TrimSpace(string(body))))
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
+		return failed(classifyHTTPFailure(response.StatusCode, response.Status, response.Header, string(body)))
 	}
 
 	stopReason := ""
 	err = readEvents(response.Body, func(event string, data []byte) error {
 		var payload anthropicEvent
 		if err := json.Unmarshal(data, &payload); err != nil {
-			return fmt.Errorf("读不懂模型服务发来的 %s 事件：%w", event, err)
+			return Failure{
+				Kind:    FailureUpstream,
+				Summary: fmt.Sprintf("读不懂模型服务发来的 %s 事件", event),
+				Detail:  err.Error(),
+			}
 		}
 		switch payload.Type {
 		case "message_start":
@@ -102,10 +239,67 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 				reply.Usage.CacheWrite = usage.CacheCreationInputTokens
 				reply.Usage.Output = usage.OutputTokens
 			}
+		case "content_block_start":
+			cbStart := payload.ContentBlock
+			if cbStart != nil {
+				b := ensureBlock(payload.Index, cbStart.Type)
+				b.kind = cbStart.Type
+				if cbStart.Type == "tool_use" {
+					b.id = cbStart.ID
+					b.name = cbStart.Name
+					if len(cbStart.Input) > 0 && string(cbStart.Input) != "{}" && string(cbStart.Input) != "null" {
+						b.inputJSON.Write(cbStart.Input)
+					}
+					emitted = true
+				}
+			}
 		case "content_block_delta":
-			if payload.Delta.Type == "text_delta" && payload.Delta.Text != "" {
-				text.WriteString(payload.Delta.Text)
-				onText(payload.Delta.Text)
+			switch payload.Delta.Type {
+			case "text_delta":
+				if payload.Delta.Text != "" {
+					if reply.FirstWordAt == 0 {
+						reply.FirstWordAt = time.Now().UnixMilli()
+					}
+					emitted = true
+					b := ensureBlock(payload.Index, "text")
+					b.text.WriteString(payload.Delta.Text)
+					if cb.OnText != nil {
+						cb.OnText(payload.Delta.Text)
+					}
+				}
+			case "thinking_delta":
+				if payload.Delta.Thinking != "" {
+					emitted = true
+					b := ensureBlock(payload.Index, "thinking")
+					b.thinking.WriteString(payload.Delta.Thinking)
+					if cb.OnThinking != nil {
+						cb.OnThinking(payload.Delta.Thinking)
+					}
+				}
+			case "signature_delta":
+				if payload.Delta.Signature != "" {
+					b := ensureBlock(payload.Index, "thinking")
+					b.signature.WriteString(payload.Delta.Signature)
+				}
+			case "input_json_delta":
+				if payload.Delta.PartialJSON != "" {
+					emitted = true
+					b := ensureBlock(payload.Index, "tool_use")
+					b.inputJSON.WriteString(payload.Delta.PartialJSON)
+				}
+			}
+		case "content_block_stop":
+			if b := findLatestByIndex(payload.Index); b != nil && b.kind == "tool_use" && cb.OnToolUse != nil {
+				raw := strings.TrimSpace(b.inputJSON.String())
+				if raw == "" || !json.Valid([]byte(raw)) {
+					raw = "{}"
+				}
+				cb.OnToolUse(Content{
+					Type:  "tool_use",
+					ID:    b.id,
+					Name:  b.name,
+					Input: json.RawMessage(raw),
+				})
 			}
 		case "message_delta":
 			if payload.Delta.StopReason != "" {
@@ -115,7 +309,7 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 				reply.Usage.Output = payload.Usage.OutputTokens
 			}
 		case "error":
-			return fmt.Errorf("模型服务报错：%s", payload.Error.Message)
+			return classifyStreamEventError(payload.Error.Type, payload.Error.Message)
 		}
 		return nil
 	})
@@ -124,7 +318,9 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 	}
 	switch stopReason {
 	case "":
-		return failed(errors.New("模型服务没发 stop_reason 就断开了"))
+		return failed(Failure{Kind: FailureUpstream, Summary: "模型服务没发 stop_reason 就断开了"})
+	case "tool_use":
+		return finish(StopToolUse, nil)
 	case "max_tokens":
 		return finish(StopLength, nil)
 	default:
@@ -132,27 +328,45 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 	}
 }
 
-func (a *Anthropic) newRequest(ctx context.Context, history []Message) (*http.Request, error) {
-	maxTokens := a.config.MaxTokens
-	if maxTokens == 0 {
+func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts StreamOptions) (*http.Request, error) {
+	maxTokens := opts.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = a.config.MaxTokens
+	}
+	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens
 	}
-	messages := make([]anthropicMessage, 0, len(history))
-	for _, message := range history {
-		text := message.Text()
-		// Messages 协议不收空的文本段：停在第一个字之前的回复不发回去。
-		if text == "" {
+
+	var thinkingCfg *anthropicThinkingConfig
+	if budget := NormalizeThinkingEffort(opts.Thinking).BudgetTokens(); budget > 0 {
+		thinkingCfg = &anthropicThinkingConfig{Type: "enabled", BudgetTokens: budget}
+		if maxTokens <= budget {
+			maxTokens = budget + defaultMaxTokens
+		}
+	}
+
+	sanitized := SanitizeHistory(history)
+	messages := make([]anthropicMessage, 0, len(sanitized))
+	for _, message := range sanitized {
+		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir)
+		if err != nil {
+			return nil, err
+		}
+		if len(blocks) == 0 {
 			continue
 		}
 		messages = append(messages, anthropicMessage{
 			Role:    message.Role,
-			Content: []anthropicText{{Type: "text", Text: text}},
+			Content: blocks,
 		})
 	}
 	body, err := json.Marshal(anthropicRequest{
 		Model:     a.config.Model,
 		MaxTokens: maxTokens,
+		System:    opts.System,
 		Stream:    true,
+		Thinking:  thinkingCfg,
+		Tools:     opts.Tools,
 		Messages:  messages,
 	})
 	if err != nil {
@@ -168,6 +382,79 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message) (*http.Re
 	request.Header.Set("user-agent", "Plume")
 	request.Header.Set("x-api-key", a.config.APIKey)
 	return request, nil
+}
+
+func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContentBlock, error) {
+	blocks := make([]anthropicContentBlock, 0, len(message.Content))
+	for _, part := range message.Content {
+		switch part.Type {
+		case "thinking":
+			if message.Role == RoleAssistant && part.Thinking != "" && part.Signature != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:      "thinking",
+					Thinking:  part.Thinking,
+					Signature: part.Signature,
+				})
+			}
+		case "tool_use":
+			if message.Role == RoleAssistant && part.ID != "" && part.Name != "" {
+				in := part.Input
+				if len(in) == 0 || !json.Valid(in) {
+					in = json.RawMessage(`{}`)
+				}
+				blocks = append(blocks, anthropicContentBlock{
+					Type:  "tool_use",
+					ID:    part.ID,
+					Name:  part.Name,
+					Input: in,
+				})
+			}
+		case "tool_result":
+			if message.Role == RoleUser && part.ToolUseID != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:      "tool_result",
+					ToolUseID: part.ToolUseID,
+					Content:   part.Result,
+					IsError:   part.IsError,
+				})
+			}
+		case "image":
+			if message.Role != RoleUser {
+				continue
+			}
+			data := part.Data
+			if data == "" && part.Path != "" && mediaDir != "" {
+				raw, err := os.ReadFile(filepath.Join(mediaDir, filepath.Base(part.Path)))
+				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						continue
+					}
+					return nil, fmt.Errorf("读取附件图片失败：%w", err)
+				}
+				data = base64.StdEncoding.EncodeToString(raw)
+			}
+			if data == "" {
+				continue
+			}
+			mediaType := part.MediaType
+			if mediaType == "" {
+				mediaType = "image/png"
+			}
+			blocks = append(blocks, anthropicContentBlock{
+				Type: "image",
+				Source: &anthropicImageSource{
+					Type:      "base64",
+					MediaType: mediaType,
+					Data:      data,
+				},
+			})
+		case "text":
+			if part.Text != "" {
+				blocks = append(blocks, anthropicContentBlock{Type: "text", Text: part.Text})
+			}
+		}
+	}
+	return blocks, nil
 }
 
 // joinURL 拼地址，避开 `/v1/v1`：用户常把 base 填成 `https://host/v1`（旧实现 endpoint.ts 里同一条规则）。
@@ -217,26 +504,49 @@ func readEvents(body io.Reader, handle func(event string, data []byte) error) er
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("读模型服务的回复时断开：%w", err)
+		return classifyTransportError(fmt.Errorf("读模型服务的回复时断开：%w", err))
 	}
 	return dispatch()
 }
 
+type anthropicThinkingConfig struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens"`
+}
+
 type anthropicRequest struct {
-	Model     string             `json:"model"`
-	MaxTokens int                `json:"max_tokens"`
-	Stream    bool               `json:"stream"`
-	Messages  []anthropicMessage `json:"messages"`
+	Model     string                   `json:"model"`
+	MaxTokens int                      `json:"max_tokens"`
+	System    string                   `json:"system,omitempty"`
+	Stream    bool                     `json:"stream"`
+	Thinking  *anthropicThinkingConfig `json:"thinking,omitempty"`
+	Tools     []ToolDefinition         `json:"tools,omitempty"`
+	Messages  []anthropicMessage       `json:"messages"`
 }
 
 type anthropicMessage struct {
-	Role    string          `json:"role"`
-	Content []anthropicText `json:"content"`
+	Role    string                  `json:"role"`
+	Content []anthropicContentBlock `json:"content"`
 }
 
-type anthropicText struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+type anthropicImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type anthropicContentBlock struct {
+	Type      string                `json:"type"`
+	Text      string                `json:"text,omitempty"`
+	Thinking  string                `json:"thinking,omitempty"`
+	Signature string                `json:"signature,omitempty"`
+	Source    *anthropicImageSource `json:"source,omitempty"`
+	ID        string                `json:"id,omitempty"`
+	Name      string                `json:"name,omitempty"`
+	Input     json.RawMessage       `json:"input,omitempty"`
+	ToolUseID string                `json:"tool_use_id,omitempty"`
+	Content   string                `json:"content,omitempty"`
+	IsError   bool                  `json:"is_error,omitempty"`
 }
 
 type anthropicUsage struct {
@@ -246,18 +556,31 @@ type anthropicUsage struct {
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 }
 
+type anthropicContentBlockStart struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
 type anthropicEvent struct {
-	Type    string `json:"type"`
-	Message struct {
+	Type         string                      `json:"type"`
+	Index        int                         `json:"index"`
+	ContentBlock *anthropicContentBlockStart `json:"content_block"`
+	Message      struct {
 		Usage *anthropicUsage `json:"usage"`
 	} `json:"message"`
 	Delta struct {
-		Type       string `json:"type"`
-		Text       string `json:"text"`
-		StopReason string `json:"stop_reason"`
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
+		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
 	Usage *anthropicUsage `json:"usage"`
 	Error struct {
+		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error"`
 }
