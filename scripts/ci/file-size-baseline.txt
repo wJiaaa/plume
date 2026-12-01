@@ -9,9 +9,7 @@ desktop.go 428
 internal/agent/agent.go 490
 internal/gitutil/git.go 431
 internal/llm/anthropic.go 595
-internal/pluginhost/process.go 760
 internal/pluginhost/registry.go 2028
-internal/pluginhost/transport.go 800
 internal/pluginhost/ui_batch.go 405
 internal/session/store.go 652
 internal/tools/tools.go 850
