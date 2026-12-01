@@ -189,6 +189,8 @@ type app struct {
 	sessionMenuAnchorHandle ui.Handle
 	chatTitleMenuHandle     ui.Handle
 	chatPaneHandle          ui.Handle
+	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度），见 buildUnifiedFrame。
+	chatColumnLayout [5]float32
 
 	newTerminal        terminalFactory
 	panelOpen          bool
@@ -1663,6 +1665,13 @@ func (a *app) view(c *ui.Context) {
 	buildUnifiedFrame := func(sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive bool, chatContent func()) {
 		innerSidebarW := max(float32(0), sidebarWidth-1)
 		innerPanelW := max(float32(0), panelWidth-1)
+		// 消息流和输入框的左右留白按 Bounds 量列宽，拿到的是上一帧的布局；mygo 改完尺寸只建一帧，
+		// 列宽变了就再要一帧，拖完或改完窗口时留白落在最终列宽上，不停在差一步的那个宽度。
+		chatColumnLayout := [5]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress}
+		if chatColumnLayout != a.chatColumnLayout {
+			a.chatColumnLayout = chatColumnLayout
+			c.AnimationFrame()
+		}
 		mainFrame := ui.Row(c.Key("main-frame")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).
 			Radius(p.rCard).Border(1, p.lineFloat).Background(p.shell).Clip()
 		sidebarEdgeTarget := float32(0)

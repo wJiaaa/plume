@@ -56,6 +56,16 @@ func (a *app) buildChatPane(c *ui.Context, p palette) {
 	})
 }
 
+// chatColumnInsets 给出对话列宽 width 下消息流和输入框共用的左右留白，两者靠同一组数在任何栏宽下都左右对齐。
+// 栏窄于 520 时问题导航贴边，两边对称 28；放得开时左边留 48 给问题导航，右边按剩余空间在 24 到 48 之间补齐，
+// 栏宽够放正文上限加两侧 48 时正文居中。旧 Plume 的输入框固定左右 24，栏宽小于 maxW+96 时会和正文错开，这里不照搬。
+func chatColumnInsets(width, maxW float32) (left, right float32) {
+	if width < 520 {
+		return 28, 28
+	}
+	return 48, min(max(width-maxW-48, 24), 48)
+}
+
 // buildTranscript 画消息流：跟着末尾走，人往上滚时停下，滚离底部时浮出「回到底部」，右侧浮出问题导航。
 func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 	a.md.Theme = a.replyMarkdownTheme(p)
@@ -85,11 +95,7 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 	maxW := a.chatMaxWidth()
 	wrap := ui.Box(c.Key("transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
 	width := wrap.Bounds().W
-	padLeft, padRight := float32(28), float32(28)
-	if width >= 520 {
-		padLeft = 48
-		padRight = min(max(width-maxW-48, 24), 48)
-	}
+	padLeft, padRight := chatColumnInsets(width, maxW)
 	wrap.Children(func() {
 		ui.List(c.Key("transcript-"+view.id), &view.listState, len(messages), func(i int) {
 			m := messages[i]
@@ -991,12 +997,9 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 	if centered {
 		maxW = welcomeMaxWidth
 	} else {
-		winW, _ := c.Size()
-		padX := float32(24)
-		if winW > 0 && winW < compactWindowWidth {
-			padX = 16
-		}
-		outer.Padding(0, padX, 19, padX)
+		// 和消息流一样量这一列自己的宽度（都是上一帧的布局），两边才拿到同一组留白。
+		padLeft, padRight := chatColumnInsets(outer.Bounds().W, maxW)
+		outer.Padding(0, padRight, 19, padLeft)
 		if !a.composerArriveAt.IsZero() && !a.reduceMotion(c) {
 			from := ui.Pose{}
 			if c.Now().Sub(a.composerArriveAt) < freshWindow {
