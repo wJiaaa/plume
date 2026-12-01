@@ -122,6 +122,11 @@ type app struct {
 	setVibrancy        func(bool)
 	notifyDesktop      func(sessionID, title, body string)
 	setKeepAwake       func(active bool)
+	refreshTray        func()
+	openAtLogin        func() bool
+	setOpenAtLogin     func(bool) error
+	updater            appUpdater
+	upd                updateState
 	openFileDialog     func(opts mygo.OpenDialogOptions) ([]string, error)
 	openDirDialog      func(opts mygo.OpenDialogOptions) ([]string, error)
 	saveFileDialog     func(opts mygo.SaveDialogOptions) (string, error)
@@ -708,6 +713,9 @@ func (a *app) reloadSessions() {
 				return
 			}
 			a.sessions = list
+			if a.refreshTray != nil {
+				a.refreshTray()
+			}
 		})
 	}()
 }
@@ -1305,6 +1313,9 @@ func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
 		// 后退不回到一个已经发出去的空白新对话。
 		a.history[a.historyIdx] = summary.ID
 	}
+	if a.refreshTray != nil {
+		a.refreshTray()
+	}
 }
 
 func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnResult, err error) {
@@ -1394,6 +1405,9 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 			}
 			a.notifyDesktop(sessionID, title, body)
 		}
+	}
+	if a.refreshTray != nil {
+		a.refreshTray()
 	}
 }
 

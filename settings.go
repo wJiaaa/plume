@@ -604,6 +604,13 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 				a.syncKeepAwake()
 			})
 		})
+		if a.setOpenAtLogin != nil {
+			a.settingsRow(c, "开机时启动", "登录系统后自动启动 Plume", p, func() {
+				a.settingsSwitch(c, "set-open-at-login", "开机时启动", a.isOpenAtLogin(), p, func(on bool) {
+					a.toggleOpenAtLogin(on)
+				})
+			})
+		}
 	})
 }
 
@@ -709,8 +716,82 @@ func (a *app) buildStoragePage(c *ui.Context, p palette) {
 }
 
 func (a *app) buildAboutPage(c *ui.Context, p palette) {
+	statusDesc := fmt.Sprintf("v%s (mygo 原生版)", a.appVersionString())
+	switch a.upd.status {
+	case updateChecking:
+		statusDesc += " · 正在检查更新…"
+	case updateUpToDate:
+		statusDesc += " · 已是最新版本"
+	case updateAvailable:
+		statusDesc += fmt.Sprintf(" · 发现新版本 v%s", a.upd.version)
+	case updateDownloading:
+		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
+		statusDesc += fmt.Sprintf(" · 正在下载 v%s（%d%%）", a.upd.version, pct)
+	case updateReady:
+		statusDesc += fmt.Sprintf(" · v%s 已下载就绪，重启后生效", a.upd.version)
+	case updateUnsupported:
+		statusDesc += " · 当前构建未启用自动更新"
+	case updateError:
+		statusDesc += " · 检查或下载失败"
+	}
+
 	a.settingsSectionBlock(c, "Plume", p, func() {
-		a.settingsRow(c, "版本", "0.1.0 (mygo 原生版)", p, func() {})
+		a.settingsRow(c, "版本与更新", statusDesc, p, func() {
+			switch a.upd.status {
+			case updateChecking:
+				a.settingsButton(c, "update-checking", "检查中…", p, func() {})
+			case updateAvailable:
+				a.settingsButton(c, "update-install", "下载并安装", p, a.installPendingUpdate)
+			case updateDownloading:
+				a.settingsButton(c, "update-cancel", "取消下载", p, func() {
+					if a.upd.cancel != nil {
+						a.upd.cancel()
+					}
+				})
+			case updateReady:
+				a.settingsButton(c, "update-relaunch", "立即重启", p, a.relaunchForUpdate)
+			default:
+				a.settingsButton(c, "update-check", "检查更新", p, func() { a.checkForUpdates(true) })
+			}
+		})
+
+		if a.upd.status == updateDownloading {
+			ratio := a.updateProgressRatio()
+			ui.Box(c.Key("update-progress-track")).FillWidth().Height(4).Draw(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, p.lineSoft, 2)
+				if ratio > 0 {
+					painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, p.accent, 2)
+				}
+			})
+		}
+		if a.upd.status == updateError && a.upd.errText != "" {
+			ui.Text(c, a.upd.errText).FontSize(12).TextColor(p.danger)
+		}
+		if a.upd.notes != "" && (a.upd.status == updateAvailable || a.upd.status == updateDownloading || a.upd.status == updateReady) {
+			ui.Column(c.Key("update-notes")).FillWidth().Padding(10, 12).Gap(4).Radius(p.rBtn).
+				Background(p.card).Border(1, p.lineSoft).Children(func() {
+				ui.Text(c, fmt.Sprintf("v%s 更新内容", a.upd.version)).FontSize(12.5).FontWeight(600).TextColor(p.ink)
+				ui.Text(c, a.upd.notes).FontSize(12).LineHeight(1.5).TextColor(p.inkMuted)
+			})
+		}
+
+		freqHours := []int{0, 1, 6, 12, 24}
+		freqLabels := []string{"仅手动", "1 小时", "6 小时", "12 小时", "24 小时"}
+		curHours := a.prefs.updateCheckHours()
+		freqIdx := 2
+		for i, h := range freqHours {
+			if h == curHours {
+				freqIdx = i
+				break
+			}
+		}
+		a.settingsRow(c, "自动检查更新频率", "后台定期检查新版本并在活动栏底部提示", p, func() {
+			if plumeSegmented(c, "set-update-freq", &freqIdx, freqLabels, false, a.reduceMotion(c), p) {
+				a.prefs.UpdateCheckHours = intPtr(freqHours[freqIdx])
+				a.savePreferences()
+			}
+		})
+
 		a.settingsRow(c, "运行环境", fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, func() {})
 		a.settingsRow(c, "数据目录", a.dataDir, p, func() {
 			a.settingsButton(c, "show-data-dir", "在访达中显示", p, func() { mygo.Shell.ShowItemInFolder(a.dataDir) })

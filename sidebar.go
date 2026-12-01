@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -102,11 +103,42 @@ func (a *app) buildRail(c *ui.Context, p palette, topSpacerH float32) {
 				a.toggleCmdK(c)
 			})
 			a.buildRailNotifyButton(c, p)
+			if a.hasUpdateIndicator() {
+				a.buildRailUpdateButton(c, p)
+			}
 			a.railIconButton(c, "btn-settings", "设置", "设置 ("+shortcutLabel(",")+")", iconSettings, a.settingsOpen, p, func() {
 				a.closeTransientPopovers()
 				a.settingsOpen = !a.settingsOpen
 			})
 		})
+	})
+}
+
+func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
+	col := p.accent
+	tip := fmt.Sprintf("发现新版本 v%s", a.upd.version)
+	switch a.upd.status {
+	case updateDownloading:
+		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
+		tip = fmt.Sprintf("正在下载 v%s（%d%%）", a.upd.version, pct)
+	case updateReady:
+		col = p.ok
+		tip = fmt.Sprintf("v%s 已就绪，点击前往重启更新", a.upd.version)
+	}
+	btn := ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
+		Cursor(ui.CursorPointer).Background(col.Alpha(0.16)).Border(1, col.Alpha(0.45)).
+		Label("应用更新").Tooltip(tip).Transition(motion.HoverColors())
+	if btn.Hovered() {
+		btn.Background(col.Alpha(0.26))
+	}
+	btn.Children(func() {
+		ui.Icon(c, iconDownload).Size(14, 14).TextColor(col)
+	})
+	btn.OnClick(func() {
+		a.closeTransientPopovers()
+		a.cmdKOpen = false
+		a.settingsSection = secAbout
+		a.settingsOpen = true
 	})
 }
 

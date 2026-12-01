@@ -70,7 +70,11 @@ type preferences struct {
 	DiffSplit bool `json:"diffSplit,omitempty"`
 	// DiffWrap 控制 Git Diff 面板是否自动换行。
 	DiffWrap bool `json:"diffWrap,omitempty"`
+	// UpdateCheckHours 控制自动检查更新频率（小时，0 表示仅手动，nil 表示默认 6 小时）。
+	UpdateCheckHours *int `json:"updateCheckHours,omitempty"`
 }
+
+func intPtr(v int) *int { return &v }
 
 func boolPtr(v bool) *bool { return &v }
 
@@ -153,6 +157,17 @@ func (p preferences) keepAwakeEnabled() bool {
 
 func (p preferences) permissionMode() agent.PermissionMode {
 	return agent.NormalizePermissionMode(agent.PermissionMode(p.PermissionMode))
+}
+
+func (p preferences) updateCheckHours() int {
+	if p.UpdateCheckHours == nil {
+		return 6
+	}
+	v := *p.UpdateCheckHours
+	if v < 0 {
+		return 0
+	}
+	return v
 }
 
 func defaultPreferences() preferences {

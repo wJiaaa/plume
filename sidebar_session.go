@@ -347,6 +347,9 @@ func (a *app) setSessionArchived(id string, archived bool) {
 			}
 		}
 	}
+	if a.refreshTray != nil {
+		a.refreshTray()
+	}
 	if a.store == nil {
 		return
 	}
@@ -399,6 +402,9 @@ func (a *app) submitSessionRename() {
 				return
 			}
 			a.replaceSessionSummary(updated)
+			if a.refreshTray != nil {
+				a.refreshTray()
+			}
 			if a.sessionList.rename == st {
 				a.sessionList.rename = nil
 			}
@@ -439,6 +445,9 @@ func (a *app) deleteSession(id string) {
 			a.history = append(a.history, "")
 			a.historyIdx = len(a.history) - 1
 		}
+	}
+	if a.refreshTray != nil {
+		a.refreshTray()
 	}
 
 	if a.store == nil {

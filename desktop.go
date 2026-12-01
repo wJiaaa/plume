@@ -4,10 +4,13 @@ import (
 	_ "embed"
 	"net/url"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/session"
 )
 
 //go:embed resources/tray-template.png
@@ -37,24 +40,150 @@ func parseDeepLinkSessionID(raw string) (string, bool) {
 	return id, true
 }
 
-// desktopBridge 集中管理主窗口的 MyGo 原生桌面能力：菜单栏、托盘、深链、文件拖放、系统通知与防休眠。
+// desktopBridge 集中管理主窗口的 MyGo 原生桌面能力：菜单栏、托盘、深链、文件拖放、系统通知、防休眠、多窗口协调与自动更新停止。
 type desktopBridge struct {
-	window   *mygo.Window
-	app      *app
-	tray     *mygo.Tray
-	quitting bool
+	window     *mygo.Window
+	app        *app
+	tray       *mygo.Tray
+	quitting   bool
+	stopUpdate chan struct{}
+	stopOnce   sync.Once
 
 	awakeMu      sync.Mutex
 	awakeRelease func()
 }
 
+// recentSessionsForTray 返回最多 limit 条未归档会话（按最近更新倒序），供系统托盘「最近会话」子菜单使用。
+func recentSessionsForTray(sessions []session.Summary, limit int) []session.Summary {
+	if limit <= 0 {
+		limit = 8
+	}
+	out := make([]session.Summary, 0, min(len(sessions), limit))
+	for _, s := range sessions {
+		if s.Archived {
+			continue
+		}
+		out = append(out, s)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
+	recent := recentSessionsForTray(b.app.sessions, 8)
+	var recentItems []*mygo.MenuItem
+	if len(recent) == 0 {
+		recentItems = []*mygo.MenuItem{{
+			Label:    "还没有会话",
+			Disabled: true,
+		}}
+	} else {
+		for _, s := range recent {
+			sid := s.ID
+			title := strings.TrimSpace(s.Title)
+			if title == "" {
+				title = "新会话"
+			}
+			if r := []rune(title); len(r) > 32 {
+				title = string(r[:32]) + "…"
+			}
+			recentItems = append(recentItems, &mygo.MenuItem{
+				Label: title,
+				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+					showMain()
+					b.window.Update(func() { b.app.openSession(sid) })
+				},
+			})
+		}
+	}
+
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{
+			Label: "显示 / 隐藏 Plume",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				if b.window.IsVisible() && b.window.IsFocused() {
+					b.window.Hide()
+					return
+				}
+				showMain()
+			},
+		},
+		mygo.Separator(),
+		{
+			Label:       "新对话",
+			Accelerator: "CmdOrCtrl+N",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				showMain()
+				b.window.Update(func() { b.app.openSession("") })
+			},
+		},
+		{
+			Label:   "最近会话",
+			Type:    mygo.MenuItemSubmenu,
+			Submenu: recentItems,
+		},
+		{
+			Label:       "命令面板",
+			Accelerator: "CmdOrCtrl+K",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				showMain()
+				b.window.Update(func() {
+					b.app.closeTransientPopovers()
+					b.app.cmdKOpen = true
+					b.app.cmdKQuery = ""
+					b.app.cmdKActive = 0
+				})
+			},
+		},
+		{
+			Label:       "设置…",
+			Accelerator: "CmdOrCtrl+,",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				showMain()
+				b.window.Update(func() {
+					b.app.closeTransientPopovers()
+					b.app.settingsOpen = true
+				})
+			},
+		},
+		{
+			Label: "检查更新…",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				showMain()
+				b.window.Update(func() { b.app.openAboutAndCheckUpdates() })
+			},
+		},
+		mygo.Separator(),
+		{
+			Label:   "开机时启动",
+			Type:    mygo.MenuItemCheckbox,
+			Checked: b.app.isOpenAtLogin(),
+			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+				next := item.Checked
+				b.window.Update(func() { b.app.toggleOpenAtLogin(next) })
+			},
+		},
+		mygo.Separator(),
+		{
+			Label: "退出 Plume",
+			Role:  mygo.RoleQuit,
+		},
+	})
+}
+
 func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
-	b := &desktopBridge{window: window, app: a}
+	b := &desktopBridge{window: window, app: a, stopUpdate: make(chan struct{})}
 
 	showMain := func() {
 		window.Show()
 		window.Focus()
 	}
+
+	a.openAtLogin = mygo.App.OpenAtLogin
+	a.setOpenAtLogin = mygo.App.SetOpenAtLogin
 
 	openDeepLink := func(raw string) {
 		if sid, ok := parseDeepLinkSessionID(raw); ok {
@@ -109,71 +238,26 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 	// 4. 应用原生菜单栏。
 	mygo.App.SetMenu(buildApplicationMenu(window, a, showMain))
 
-	// 5. 菜单栏 / 系统托盘图标。
+	// 5. 菜单栏 / 系统托盘图标（含动态「最近会话」子菜单、「检查更新…」与「开机时启动」）。
 	trayIcon := trayColorPNG
 	isTemplate := false
 	if runtime.GOOS == "darwin" {
 		trayIcon = trayTemplatePNG
 		isTemplate = true
 	}
-	trayMenu := mygo.NewMenu([]*mygo.MenuItem{
-		{
-			Label: "显示 / 隐藏 Plume",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if window.IsVisible() && window.IsFocused() {
-					window.Hide()
-					return
-				}
-				showMain()
-			},
-		},
-		mygo.Separator(),
-		{
-			Label:       "新对话",
-			Accelerator: "CmdOrCtrl+N",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				window.Update(func() { a.openSession("") })
-			},
-		},
-		{
-			Label:       "命令面板",
-			Accelerator: "CmdOrCtrl+K",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				window.Update(func() {
-					a.closeTransientPopovers()
-					a.cmdKOpen = true
-					a.cmdKQuery = ""
-					a.cmdKActive = 0
-				})
-			},
-		},
-		{
-			Label:       "设置…",
-			Accelerator: "CmdOrCtrl+,",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				window.Update(func() {
-					a.closeTransientPopovers()
-					a.settingsOpen = true
-				})
-			},
-		},
-		mygo.Separator(),
-		{
-			Label: "退出 Plume",
-			Role:  mygo.RoleQuit,
-		},
-	})
 	if tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:             "plume-tray",
 		Icon:           trayIcon,
 		IconIsTemplate: isTemplate,
 		ToolTip:        "Plume",
-		Menu:           trayMenu,
+		Menu:           b.buildTrayMenu(showMain),
 	}); err == nil {
 		b.tray = tray
+		a.refreshTray = func() {
+			if b.tray != nil {
+				b.tray.SetMenu(b.buildTrayMenu(showMain))
+			}
+		}
 		// macOS 下点红叉隐藏窗口保留后台运行与终端，点 Dock 或托盘恢复；真正退出时放行关闭。
 		if runtime.GOOS == "darwin" {
 			mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { b.quitting = true })
@@ -205,9 +289,11 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 	})
 
 	window.OnClosed(func() {
+		b.stopOnce.Do(func() { close(b.stopUpdate) })
 		a.setKeepAwake(false)
 		a.closeAllTerminals()
 	})
+	go a.startAutoUpdateLoop(b.stopUpdate)
 	return b
 }
 
