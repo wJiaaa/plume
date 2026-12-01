@@ -143,24 +143,27 @@ func (a *App) View(c *ui.Context) {
 					Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
 					ui.Text(c, a.currentTitle()).FontSize(14).FontWeight(600).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				})
-				current := a.currentView()
-				a.chat.BuildPane(c, p, chat.PaneProps{
-					Session:   current,
-					Running:   a.isViewRunning(current),
-					HasModel:  hasModel,
-					CanSend:   hasModel && a.backend != nil,
-					ErrorText: a.errorText,
-					BrandLogo: brandLogoBitmap,
-					ModelTrigger: func(c *ui.Context, p design.Palette) {
-						a.picker.BuildTrigger(c, p, pickerProps)
-					},
-					OnDismissError: func() { a.errorText = "" },
-					OnSend:         a.send,
-					OnStop:         a.stopCurrent,
-					OnConnectMagpie: func() {
-						a.settings.Section = settings.SecModels
-						a.settings.Open = true
-					},
+				ui.Row(c.Key("workspace-body-row")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
+					current := a.currentView()
+					a.chat.BuildPane(c, p, chat.PaneProps{
+						Session:   current,
+						Running:   a.isViewRunning(current),
+						HasModel:  hasModel,
+						CanSend:   hasModel && a.backend != nil,
+						ErrorText: a.errorText,
+						BrandLogo: brandLogoBitmap,
+						ModelTrigger: func(c *ui.Context, p design.Palette) {
+							a.picker.BuildTrigger(c, p, pickerProps)
+						},
+						OnDismissError: func() { a.errorText = "" },
+						OnSend:         a.send,
+						OnStop:         a.stopCurrent,
+						OnConnectMagpie: func() {
+							a.settings.Section = settings.SecModels
+							a.settings.Open = true
+						},
+					})
+					a.buildPluginSurfaces(c, p)
 				})
 			})
 		})

@@ -1,0 +1,195 @@
+package shell
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/wJiaaa/plume/pkg/uischema"
+	"plume/internal/prefs"
+)
+
+func TestPluginSurfacesFourKindsLightDarkDraftAndValidation(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		mode := "light"
+		if dark {
+			mode = "dark"
+		}
+		t.Run(mode, func(t *testing.T) {
+			var submitted []struct {
+				owner string
+				ev    uischema.ActionEvent
+			}
+			dataDir := t.TempDir()
+			app := New(Options{
+				DataDir:      dataDir,
+				InitialPrefs: DefaultPreferences(),
+				OnPluginAction: func(owner string, ev uischema.ActionEvent) error {
+					submitted = append(submitted, struct {
+						owner string
+						ev    uischema.ActionEvent
+					}{owner: owner, ev: ev})
+					return nil
+				},
+			})
+			t.Cleanup(app.Close)
+
+			tester := ui.NewTester(app.View, 1240, 760)
+			tester.SetDark(dark)
+			tester.Frame()
+
+			// 空快照时不应出现插件停靠区。
+			if tester.HasText("插件 ·") {
+				t.Fatalf("empty plugin snapshots must not render plugin dock: %q", tester.Texts())
+			}
+
+			rawScript := "<script>alert('xss')</script>"
+			surfaces := []PluginSurface{
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: 1, Kind: uischema.KindCard, ID: "card_1", Title: "卡片摘要",
+						Body: []uischema.Block{
+							{Kind: uischema.BlockText, Text: rawScript},
+							{Kind: uischema.BlockBadge, Text: "状态正常", Tone: uischema.ToneSuccess},
+						},
+						Actions: []uischema.Action{{ID: "ack", Label: "确认卡片", Style: uischema.StylePrimary}},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 2,
+					Document: uischema.Document{
+						SchemaVersion: 1, Kind: uischema.KindPanel, ID: "panel_1", Title: "诊断面板",
+						Body: []uischema.Block{
+							{Kind: uischema.BlockBadge, Text: "告警提示", Tone: uischema.ToneWarning},
+							{Kind: uischema.BlockText, Text: "只读诊断文本"},
+						},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 3,
+					Document: uischema.Document{
+						SchemaVersion: 1, Kind: uischema.KindForm, ID: "form_1", Title: "过滤表单",
+						Fields: []uischema.Field{
+							{Kind: uischema.FieldText, ID: "keyword", Label: "关键词", Required: true, Value: "plume"},
+							{Kind: uischema.FieldToggle, ID: "strict", Label: "严格匹配", Value: true},
+							{Kind: uischema.FieldSelect, ID: "scope", Label: "范围", Value: "all", Options: []uischema.Option{
+								{ID: "all", Label: "全部"},
+								{ID: "open", Label: "仅打开"},
+							}},
+						},
+						Actions: []uischema.Action{{ID: "apply", Label: "应用过滤", Style: uischema.StylePrimary}},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 4,
+					Document: uischema.Document{
+						SchemaVersion: 1, Kind: uischema.KindSettings, ID: "settings_1", Title: "插件设置",
+						Fields: []uischema.Field{
+							{Kind: uischema.FieldToggle, ID: "compact", Label: "紧凑模式", Value: false},
+						},
+						Actions: []uischema.Action{{ID: "save", Label: "保存插件设置", Style: uischema.StylePrimary}},
+					},
+				},
+			}
+
+			app.SetPluginSurfaces(surfaces)
+			tester.Frame()
+
+			// 1. 宿主来源标注、四种表面标题、原样纯文本均正常呈现。
+			for _, want := range []string{"插件 · 示例插件", "卡片摘要", rawScript, "状态正常", "诊断面板", "过滤表单", "插件设置"} {
+				if !tester.HasText(want) {
+					t.Fatalf("missing expected surface text %q in %q", want, tester.Texts())
+				}
+			}
+
+			// 2. 推进多帧、切主题、hover 与滚动，不得自动触发任何动作提交（防视图重建重复提交）。
+			for range 5 {
+				tester.Advance(16 * time.Millisecond)
+				tester.Move(1100, 260)
+				tester.Scroll(1100, 260, 0, 40)
+				tester.Frame()
+			}
+			if len(submitted) != 0 {
+				t.Fatalf("view rebuilds/scroll/hover must never trigger plugin actions, got %d", len(submitted))
+			}
+
+			// 3. 点击卡片动作：values 必须为空对象 {}。
+			if err := tester.Click("确认卡片"); err != nil {
+				t.Fatalf("click card action failed: %v", err)
+			}
+			if len(submitted) != 1 || submitted[0].ev.ActionID != "ack" || len(submitted[0].ev.Values) != 0 {
+				t.Fatalf("unexpected card action submission: %+v", submitted)
+			}
+
+			// 4. 在表单中把 toggle 切为 false（有效开关值），切换 select 到 "仅打开"，显式提交。
+			if err := tester.Click("严格匹配"); err != nil {
+				t.Fatalf("click toggle failed: %v", err)
+			}
+			if err := tester.Click("仅打开"); err != nil {
+				t.Fatalf("click select option failed: %v", err)
+			}
+			if err := tester.Click("应用过滤"); err != nil {
+				t.Fatalf("click form submit failed: %v", err)
+			}
+			if len(submitted) != 2 {
+				t.Fatalf("expected 2 submissions, got %d", len(submitted))
+			}
+			ev := submitted[1].ev
+			if ev.DocumentID != "form_1" || ev.Revision != 3 || ev.ActionID != "apply" {
+				t.Fatalf("unexpected form action metadata: %+v", ev)
+			}
+			if string(ev.Values["strict"]) != "false" || string(ev.Values["scope"]) != `"open"` || string(ev.Values["keyword"]) != `"plume"` {
+				t.Fatalf("unexpected form action values: %+v", ev.Values)
+			}
+
+			// 5. 必填文本置全空白后提交：必须本地拦截并显示提示，绝不触发回调。
+			draft := app.pluginDrafts[surfaceDraftKey("fixture.ui", "form_1")]
+			*draft.textValues["keyword"] = "   \t  "
+			tester.Frame()
+			if err := tester.Click("应用过滤"); err != nil {
+				t.Fatalf("click invalid form submit failed: %v", err)
+			}
+			tester.Frame()
+			if len(submitted) != 2 {
+				t.Fatalf("blank required text must NOT dispatch action, got %d submissions", len(submitted))
+			}
+			if !tester.HasText("请检查必填字段与有效选项") {
+				t.Fatalf("expected validation error message on blank required text, texts=%q", tester.Texts())
+			}
+
+			// 6. 插件设置（settings）带 false 开关值显式提交：有效且绝不写入 preferences.json。
+			if err := app.SubmitPluginAction("fixture.ui", "settings_1", "save"); err != nil {
+				t.Fatalf("settings submit with false toggle failed: %v", err)
+			}
+			if len(submitted) != 3 || string(submitted[2].ev.Values["compact"]) != "false" {
+				t.Fatalf("unexpected settings submission: %+v", submitted)
+			}
+			if _, err := os.Stat(prefs.Path(dataDir)); !os.IsNotExist(err) {
+				t.Fatalf("plugin settings draft/submit must not touch global preferences.json: err=%v", err)
+			}
+
+			// 7. 清空快照（进程退出/窗口关闭）：停靠区立即消失且旧草稿被清除。
+			app.SetPluginSurfaces(nil)
+			tester.Frame()
+			if tester.HasText("插件 · 示例插件") || len(app.pluginDrafts) != 0 {
+				t.Fatalf("clearing surfaces must remove dock and drafts: texts=%q drafts=%d", tester.Texts(), len(app.pluginDrafts))
+			}
+			if err := app.SubmitPluginAction("fixture.ui", "form_1", "apply"); err == nil {
+				t.Fatal("submitting action for cleared surface must fail")
+			}
+
+			// 8. 验证 JSON 编码值与 uischema 契约一致。
+			rawEv, err := json.Marshal(submitted[1].ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := uischema.DecodeActionEvent(rawEv); err != nil {
+				t.Fatalf("emitted action event failed strict decode: %v", err)
+			}
+		})
+	}
+}

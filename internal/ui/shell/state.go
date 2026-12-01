@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/llm"
 	"plume/internal/prefs"
 	"plume/internal/session"
@@ -47,13 +50,14 @@ type Backend interface {
 
 // Options 描述构造主壳状态所需的全部外部依赖与初始快照。
 type Options struct {
-	DataDir      string
-	AgentDir     string
-	InitialPrefs prefs.Value
-	InitialError string
-	Sessions     []session.Summary
-	Backend      Backend
-	Update       func(fn func())
+	DataDir        string
+	AgentDir       string
+	InitialPrefs   prefs.Value
+	InitialError   string
+	Sessions       []session.Summary
+	Backend        Backend
+	Update         func(fn func())
+	OnPluginAction func(owner string, event uischema.ActionEvent) error
 }
 
 // App 是窗口主壳状态，只在主线程上读写；后台任务的结果经 update 回到主线程。
@@ -86,6 +90,11 @@ type App struct {
 	settings settings.State
 	chat     chat.State
 	picker   modelpicker.State
+
+	pluginSurfaces []PluginSurface
+	pluginDrafts   map[string]*pluginDraftState
+	pluginScroll   ui.ScrollState
+	onPluginAction func(owner string, event uischema.ActionEvent) error
 }
 
 // New 构造停在新对话上的主壳实例，并启动偏好顺序落盘队列。
@@ -97,19 +106,20 @@ func New(opts Options) *App {
 		update = func(fn func()) { fn() }
 	}
 	a := &App{
-		dataDir:   opts.DataDir,
-		agentDir:  opts.AgentDir,
-		backend:   opts.Backend,
-		update:    update,
-		errorText: opts.InitialError,
-		prefs:     initialPrefs,
-		sessions:  opts.Sessions,
-		views:     map[string]*chat.SessionState{},
-		cancels:   map[*chat.SessionState]context.CancelFunc{},
-		history:   []string{""},
-		sidebar:   sidebar.NewState(),
-		settings:  settings.NewState(),
-		picker:    modelpicker.NewState(),
+		dataDir:        opts.DataDir,
+		agentDir:       opts.AgentDir,
+		backend:        opts.Backend,
+		update:         update,
+		errorText:      opts.InitialError,
+		prefs:          initialPrefs,
+		sessions:       opts.Sessions,
+		views:          map[string]*chat.SessionState{},
+		cancels:        map[*chat.SessionState]context.CancelFunc{},
+		history:        []string{""},
+		sidebar:        sidebar.NewState(),
+		settings:       settings.NewState(),
+		picker:         modelpicker.NewState(),
+		onPluginAction: opts.OnPluginAction,
 	}
 	if opts.DataDir != "" {
 		a.prefStore = prefs.NewStore(opts.DataDir, func(err error) {

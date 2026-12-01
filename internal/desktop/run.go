@@ -25,9 +25,15 @@ func Run() error {
 	initialPrefs := shell.NormalizePreferences(rawPrefs)
 	mygo.Theme.SetSource(mygo.ThemeSource(initialPrefs.Theme))
 
-	// 后台送回主线程的更新都在窗口开出来之后：读网关在开窗之后才起，写偏好要先有人在窗口里改了什么。
+	// 后台送回主线程的更新都在窗口开出来之后：读网关与插件发现均在开窗之后才起，写偏好要先有人在窗口里改了什么。
 	var window *mygo.Window
-	update := func(fn func()) { window.Update(fn) }
+	update := func(fn func()) {
+		if window != nil {
+			window.Update(fn)
+		}
+	}
+	plugins := newPluginRuntime(dataDir, update)
+	defer func() { _ = plugins.close(context.Background()) }()
 
 	var (
 		initialErr string
@@ -56,14 +62,16 @@ func Run() error {
 	}
 
 	a := shell.New(shell.Options{
-		DataDir:      dataDir,
-		AgentDir:     magpie.AgentDir(dataDir),
-		InitialPrefs: initialPrefs,
-		InitialError: initialErr,
-		Sessions:     sessions,
-		Backend:      backend,
-		Update:       update,
+		DataDir:        dataDir,
+		AgentDir:       magpie.AgentDir(dataDir),
+		InitialPrefs:   initialPrefs,
+		InitialError:   initialErr,
+		Sessions:       sessions,
+		Backend:        backend,
+		Update:         update,
+		OnPluginAction: plugins.onAction,
 	})
+	plugins.attachShell(a)
 	defer a.Close()
 
 	mygo.App.WhenReady(func() {
@@ -85,6 +93,7 @@ func Run() error {
 		}
 		window = mygo.NewWindow(options)
 		go watchGateway(dataDir, window.Update, bridge, a)
+		plugins.startAsync(context.Background())
 	})
 	return mygo.App.Run()
 }
