@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/magpie"
 	"plume/internal/session"
 )
@@ -32,72 +34,77 @@ const (
 
 type settingsNavItem struct {
 	id    settingsSectionID
-	label string
+	label func(locales.Messages) string
 	icon  *ui.SVG
 }
 
 type settingsNavGroup struct {
-	title string
+	id    string
+	title func(locales.Messages) string
 	items []settingsNavItem
 }
 
 var settingsNavGroups = []settingsNavGroup{
-	{title: "基础设置", items: []settingsNavItem{
-		{id: secAppearance, label: "外观", icon: iconPalette},
-		{id: secGeneral, label: "常规", icon: iconSliders},
-		{id: secModels, label: "模型", icon: iconLayers},
+	{id: "basic", title: func(m locales.Messages) string { return m.SettingsNavGroupBasic() }, items: []settingsNavItem{
+		{id: secAppearance, label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, icon: iconPalette},
+		{id: secGeneral, label: func(m locales.Messages) string { return m.SettingsNavGeneral() }, icon: iconSliders},
+		{id: secModels, label: func(m locales.Messages) string { return m.SettingsNavModels() }, icon: iconLayers},
 	}},
-	{title: "数据与会话", items: []settingsNavItem{
-		{id: secStorage, label: "存储", icon: iconDatabase},
-		{id: secArchived, label: "已归档的聊天", icon: iconArchive},
+	{id: "data", title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, items: []settingsNavItem{
+		{id: secStorage, label: func(m locales.Messages) string { return m.SettingsNavStorage() }, icon: iconDatabase},
+		{id: secArchived, label: func(m locales.Messages) string { return m.SettingsNavArchived() }, icon: iconArchive},
 	}},
-	{title: "关于", items: []settingsNavItem{
-		{id: secAbout, label: "关于", icon: iconInfo},
+	{id: "about", title: func(m locales.Messages) string { return m.SettingsNavGroupAbout() }, items: []settingsNavItem{
+		{id: secAbout, label: func(m locales.Messages) string { return m.SettingsNavAbout() }, icon: iconInfo},
 	}},
 }
 
 type accentPreset struct {
-	name  string
+	name  func(locales.Messages) string
 	color ui.Color
 }
 
 var accentPresets = []accentPreset{
-	{name: "Plume 蓝", color: ui.Hex("#339cff")},
-	{name: "紫罗兰", color: ui.Hex("#8b5cf6")},
-	{name: "翡翠绿", color: ui.Hex("#10b981")},
-	{name: "琥珀橙", color: ui.Hex("#f59e0b")},
-	{name: "玫瑰红", color: ui.Hex("#f43f5e")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentBlue() }, color: ui.Hex("#339cff")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentViolet() }, color: ui.Hex("#8b5cf6")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentEmerald() }, color: ui.Hex("#10b981")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentAmber() }, color: ui.Hex("#f59e0b")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentRose() }, color: ui.Hex("#f43f5e")},
 }
 
 var (
 	themeSources        = []mygo.ThemeSource{mygo.ThemeSystem, mygo.ThemeLight, mygo.ThemeDark}
-	themeLabels         = []string{"跟随系统", "浅色", "深色"}
 	fontSizeOptions     = []int{13, 14, 15, 16}
 	fontSizeLabels      = []string{"13", "14", "15", "16"}
 	codeFontSizeOptions = []int{12, 13, 14, 15}
 	codeFontSizeLabels  = []string{"12", "13", "14", "15"}
-	widthLabels         = []string{"标准", "宽"}
 	runStyleValues      = []string{"breathe", "spinner"}
-	runStyleLabels      = []string{"呼吸点", "转圈"}
 	reduceMotionValues  = []string{"system", "on", "off"}
-	reduceMotionLabels  = []string{"跟随系统", "开启", "关闭"}
 	thinkingValues      = []llm.ThinkingEffort{llm.ThinkingOff, llm.ThinkingLow, llm.ThinkingMedium, llm.ThinkingHigh}
-	thinkingLabels      = []string{"关", "低", "中", "高"}
 	permissionValues    = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
-	permissionLabels    = []string{"请求批准", "帮我批准", "完全访问"}
 	retryAttemptOptions = []int{1, 2, 3, 5}
-	retryAttemptLabels  = []string{"1 次", "2 次", "3 次", "5 次"}
 )
 
-func settingsSectionName(id settingsSectionID) string {
+func themeOptionLabels(m locales.Messages) []string {
+	return []string{m.SettingsThemeSystem(), m.SettingsThemeLight(), m.SettingsThemeDark()}
+}
+
+func settingsSectionName(m locales.Messages, id settingsSectionID) string {
 	for _, group := range settingsNavGroups {
 		for _, item := range group.items {
 			if item.id == id {
-				return item.label
+				return item.label(m)
 			}
 		}
 	}
 	return ""
+}
+
+func codeThemeDisplayName(m locales.Messages, preset codeThemePreset) string {
+	if preset.id == "default" {
+		return m.SettingsCodeThemeDefault()
+	}
+	return preset.name
 }
 
 func (a *app) refreshStorageInfo() {
@@ -111,7 +118,7 @@ func (a *app) refreshStorageInfo() {
 		update(func() {
 			a.storageLoading = false
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "读取存储信息失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.SettingsStorageLoadFailed(err.Error()), Type: "error"})
 				return
 			}
 			a.storageStats = stats
@@ -132,16 +139,16 @@ func (a *app) purgeSessionsOlderThan(days int) {
 		update(func() {
 			a.storagePurgeBusy = false
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "清理旧会话失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
 				return
 			}
 			a.reloadSessions()
 			a.refreshStorageInfo()
 			if deleted == 0 {
-				a.pushToast(ui.Toast{Title: fmt.Sprintf("没有 %d 天前的会话需要清理", days)})
+				a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeNone(days)})
 				return
 			}
-			a.pushToast(ui.Toast{Title: fmt.Sprintf("已清理 %d 个会话", deleted), Type: "success"})
+			a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeDone(deleted), Type: "success"})
 		})
 	}()
 }
@@ -162,7 +169,7 @@ func (a *app) deleteAllArchivedSessions() {
 		ids, err := store.DeleteAllArchived(context.Background())
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "清空已归档失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
 				return
 			}
 			idSet := make(map[string]bool, len(ids))
@@ -187,18 +194,29 @@ func (a *app) deleteAllArchivedSessions() {
 			clear(a.archivedSelected)
 			a.syncKeepAwake()
 			a.refreshStorageInfo()
-			a.pushToast(ui.Toast{Title: fmt.Sprintf("已永久删除 %d 个归档会话", len(ids)), Type: "success"})
+			a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
 		})
 	}()
 }
 
 func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	if !a.settingsOpen {
+		a.settingsGeneralActive = false
 		return
+	}
+	if a.settingsSection == secGeneral {
+		if !a.settingsGeneralActive {
+			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 查询。
+			a.settingsGeneralActive = true
+			a.openAtLoginLoaded = false
+		}
+	} else {
+		a.settingsGeneralActive = false
 	}
 	if a.settingsSection == secStorage && !a.storageLoaded && !a.storageLoading {
 		a.refreshStorageInfo()
 	}
+	m := locales.In(c.Locale())
 
 	windowWidth, windowHeight := c.Size()
 	margin := float32(64)
@@ -230,8 +248,8 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
 			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
-			Cache().Modal().Transition(motion.Dialog()).
-			Role(ui.RoleDialog).Label("设置")
+			Modal().Transition(motion.Dialog()).
+			Role(ui.RoleDialog).Label(m.SettingsTitle())
 		a.applyDialogShadow(card, p)
 		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm &&
 			(card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
@@ -240,20 +258,20 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		}
 
 		card.Children(func() {
-			a.buildSettingsNav(c, p, compactNav)
+			a.buildSettingsNav(c, p, m, compactNav)
 			ui.Column(c.Key("settings-right")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
 					Padding(0, 10, 0, 20).Gap(10).DragWindow().
 					BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
-					ui.Text(c, "设置").FontSize(14).FontWeight(500).TextColor(p.inkMuted)
+					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.inkMuted)
 					ui.Text(c, "/").FontSize(14).TextColor(p.inkFaint)
-					ui.Text(c, settingsSectionName(a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
+					ui.Text(c, settingsSectionName(m, a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
 					ui.Spacer(c)
 					iconButton(c, p, iconButtonSpec{
 						key:      "settings-close",
 						icon:     iconClose,
-						label:    "关闭设置",
-						tooltip:  "关闭 (Esc)",
+						label:    m.SettingsCloseLabel(),
+						tooltip:  m.SettingsCloseTooltip(),
 						size:     30,
 						iconSize: 15,
 						radius:   p.rBtn,
@@ -264,35 +282,45 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 						},
 					})
 				})
-				ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
+				if a.settingsSection == secArchived {
+					ui.Row(c.Key("settings-archived-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
+						Padding(24, 28, 24, 28).Children(func() {
 						pageEnter := motion.SmallFade()
 						pageEnter.Exit = nil
-						ui.Column(c.Key("settings-page-" + string(a.settingsSection))).Grow(1).MaxWidth(720).Gap(24).
+						ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24).
 							Transition(pageEnter).Children(func() {
-							switch a.settingsSection {
-							case secAppearance:
-								a.buildAppearancePage(c, p)
-							case secGeneral:
-								a.buildGeneralPage(c, p)
-							case secModels:
-								a.buildModelsPage(c, p)
-							case secStorage:
-								a.buildStoragePage(c, p)
-							case secArchived:
-								a.buildArchivedPage(c, p)
-							case secAbout:
-								a.buildAboutPage(c, p)
-							}
+							a.buildArchivedPage(c, p, m)
 						})
 					})
-				})
+				} else {
+					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
+						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
+							pageEnter := motion.SmallFade()
+							pageEnter.Exit = nil
+							ui.Column(c.Key("settings-page-" + string(a.settingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).
+								Transition(pageEnter).Children(func() {
+								switch a.settingsSection {
+								case secAppearance:
+									a.buildAppearancePage(c, p, m)
+								case secGeneral:
+									a.buildGeneralPage(c, p, m)
+								case secModels:
+									a.buildModelsPage(c, p, m)
+								case secStorage:
+									a.buildStoragePage(c, p, m)
+								case secAbout:
+									a.buildAboutPage(c, p, m)
+								}
+							})
+						})
+					})
+				}
 			})
 		})
 	})
 }
 
-func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
+func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, compact bool) {
 	navWidth := float32(236)
 	padX := float32(14)
 	if compact {
@@ -304,16 +332,17 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 		ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(10, padX, 16, padX).Gap(10).Children(func() {
 				for _, group := range settingsNavGroups {
-					ui.Column(c.Key("sgrp-" + group.title)).Gap(2).Children(func() {
+					ui.Column(c.Key("sgrp-" + group.id)).Gap(2).Children(func() {
 						if !compact {
-							ui.Text(c, group.title).FontSize(12).TextColor(p.inkMuted).Padding(8, 8, 4, 8)
+							ui.Text(c, group.title(m)).FontSize(12).TextColor(p.inkMuted).Padding(8, 8, 4, 8)
 						}
 						for _, item := range group.items {
+							label := item.label(m)
 							selected := a.settingsSection == item.id
 							button := ui.ButtonBase(c.Key("snav-" + string(item.id))).Height(32).FillWidth().Radius(p.rBtn).
-								Cursor(ui.CursorPointer).Label(item.label)
+								Cursor(ui.CursorPointer).Label(label)
 							if compact {
-								button.Center().Tooltip(item.label)
+								button.Center().Tooltip(label)
 							} else {
 								button.Padding(0, 10)
 							}
@@ -329,7 +358,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 								}
 								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
 									ui.Icon(c, item.icon).Size(15.5, 15.5).TextColor(p.inkMuted)
-									ui.Text(c, item.label).FontSize(13.5).TextColor(p.ink).SingleLine()
+									ui.Text(c, label).FontSize(13.5).TextColor(p.ink).SingleLine()
 								})
 							})
 							id := item.id
@@ -350,10 +379,15 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 	})
 }
 
-func (a *app) buildAppearancePage(c *ui.Context, p palette) {
+func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) {
 	reduced := a.reduceMotion(c)
-	a.settingsSectionBlock(c, "主题与配色", p, func() {
-		a.settingsRow(c, "界面主题", "跟随系统，或固定浅色、深色", p, func() {
+	themeLabels := themeOptionLabels(m)
+	widthLabels := []string{m.SettingsChatWidthStandard(), m.SettingsChatWidthWide()}
+	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
+	reduceMotionLabels := []string{m.SettingsReduceMotionSystem(), m.SettingsReduceMotionOn(), m.SettingsReduceMotionOff()}
+
+	a.settingsSectionBlock(c, m.SettingsAppearanceThemeGroup(), p, func() {
+		a.settingsRow(c, m.SettingsThemeTitle(), m.SettingsThemeDetail(), p, func() {
 			selected := 0
 			for i, source := range themeSources {
 				if string(source) == a.prefs.Theme {
@@ -366,11 +400,12 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
-		a.settingsRow(c, "强调色", "按钮、选中和运行中的呼吸点都用这个颜色", p, func() {
+		a.settingsRow(c, m.SettingsAccentTitle(), m.SettingsAccentDetail(), p, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				for i, preset := range accentPresets {
+					presetName := preset.name(m)
 					dot := ui.ButtonBase(c.Key(fmt.Sprintf("accent-%d", i))).Size(24, 24).Radius(p.rSM).Center().
-						Cursor(ui.CursorPointer).Label(preset.name).Tooltip(preset.name)
+						Cursor(ui.CursorPointer).Label(presetName).Tooltip(presetName)
 					if a.prefs.Accent == i {
 						dot.Border(2, p.ink)
 					}
@@ -385,11 +420,11 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				}
 			})
 		})
-		a.settingsRow(c, "界面对比度", "调整侧栏、分隔线与浮层的层级反差", p, func() {
+		a.settingsRow(c, m.SettingsContrastTitle(), m.SettingsContrastDetail(), p, func() {
 			val := a.prefs.contrastValue()
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				s := ui.SliderBase(c.Key("set-contrast"), &val, 0, 1).Width(132).Height(22).Padding(0, 8).
-					Cursor(ui.CursorPointer).Label("界面对比度")
+					Cursor(ui.CursorPointer).Label(m.SettingsContrastTitle())
 				s.Draw(func(painter *ui.Painter, r ui.Rect) {
 					trackX := r.X + 8
 					trackW := max(float32(1), r.W-16)
@@ -409,14 +444,14 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 			})
 		})
 		if runtime.GOOS == "darwin" {
-			a.settingsRow(c, "窗口毛玻璃", "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色", p, func() {
-				a.settingsSwitch(c, "set-vibrancy", "窗口毛玻璃", a.prefs.vibrancyEnabled(), p, a.setWindowVibrancy)
+			a.settingsRow(c, m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), p, func() {
+				a.settingsSwitch(c, "set-vibrancy", m.SettingsVibrancyTitle(), a.prefs.vibrancyEnabled(), p, a.setWindowVibrancy)
 			})
 		}
 	})
 
-	a.settingsSectionBlock(c, "排版与代码", p, func() {
-		a.settingsRow(c, "界面字号", "对话正文和输入框基准字号（px）", p, func() {
+	a.settingsSectionBlock(c, m.SettingsAppearanceTypographyGroup(), p, func() {
+		a.settingsRow(c, m.SettingsFontSizeTitle(), m.SettingsFontSizeDetail(), p, func() {
 			selected := 1
 			cur := int(a.prefs.fontSizeValue())
 			for i, v := range fontSizeOptions {
@@ -429,7 +464,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
-		a.settingsRow(c, "对话宽度", "宽屏下减少正文两侧留白", p, func() {
+		a.settingsRow(c, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), p, func() {
 			selected := 0
 			if a.prefs.WideChat {
 				selected = 1
@@ -439,14 +474,15 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
-		a.settingsRow(c, "代码高亮主题", "作用于回复里的代码块语法着色", p, func() {
+		a.settingsRow(c, m.SettingsCodeThemeTitle(), m.SettingsCodeThemeDetail(), p, func() {
 			cur := a.prefs.codeThemeID()
 			ui.Row(c).Wrap().Gap(6).Justify(ui.End).MaxWidth(340).Children(func() {
 				for _, preset := range codeThemePresets {
 					pr := preset
+					displayName := codeThemeDisplayName(m, pr)
 					selected := pr.id == cur
 					btn := ui.ButtonBase(c.Key("codetheme-"+pr.id)).Height(26).Padding(0, 9).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Label(pr.name)
+						Center().Cursor(ui.CursorPointer).Label(displayName)
 					bg := ui.Transparent
 					border := p.line
 					fg := p.inkMuted
@@ -459,7 +495,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 						fg = p.ink
 					}
 					btn.Background(bg).Border(1, border).Transition(motion.HoverColors()).Children(func() {
-						ui.Text(c, pr.name).FontSize(12).TextColor(fg).SingleLine()
+						ui.Text(c, displayName).FontSize(12).TextColor(fg).SingleLine()
 					})
 					btn.OnClick(func() {
 						a.prefs.CodeTheme = pr.id
@@ -468,7 +504,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				}
 			})
 		})
-		a.settingsRow(c, "代码字号", "代码块与行内代码参考字号（px）", p, func() {
+		a.settingsRow(c, m.SettingsCodeFontSizeTitle(), m.SettingsCodeFontSizeDetail(), p, func() {
 			selected := 1
 			cur := int(a.prefs.codeFontSizeValue())
 			for i, v := range codeFontSizeOptions {
@@ -483,8 +519,8 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 		})
 	})
 
-	a.settingsSectionBlock(c, "动效与指示", p, func() {
-		a.settingsRow(c, "运行指示", "侧栏行首表示正在执行的图标样式", p, func() {
+	a.settingsSectionBlock(c, m.SettingsAppearanceMotionGroup(), p, func() {
+		a.settingsRow(c, m.SettingsRunningIndicatorTitle(), m.SettingsRunningIndicatorDetail(), p, func() {
 			selected := 0
 			if a.prefs.runningIndicatorStyle() == "spinner" {
 				selected = 1
@@ -494,7 +530,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
-		a.settingsRow(c, "减少动态效果", "关闭滑入和弹性过渡，直接切换到位", p, func() {
+		a.settingsRow(c, m.SettingsReduceMotionTitle(), m.SettingsReduceMotionDetail(), p, func() {
 			selected := 0
 			cur := a.prefs.reduceMotionMode()
 			for i, v := range reduceMotionValues {
@@ -507,8 +543,8 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
-		a.settingsRow(c, "恢复外观默认", "重置配色、对比度、字号、代码主题与动效偏好", p, func() {
-			a.settingsButton(c, "reset-appearance", "恢复默认", p, func() {
+		a.settingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
+			a.settingsButton(c, "reset-appearance", m.SettingsResetAppearanceButton(), p, func() {
 				a.prefs.Theme = string(mygo.ThemeSystem)
 				a.prefs.Accent = 0
 				a.prefs.Contrast = nil
@@ -524,22 +560,69 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette) {
 					a.setVibrancy(true)
 				}
 				a.savePreferences()
-				a.pushToast(ui.Toast{Title: "已恢复默认外观", Type: "success"})
+				a.pushToast(ui.Toast{Title: m.SettingsResetAppearanceToast(), Type: "success"})
 			})
 		})
 	})
 }
 
-func (a *app) buildGeneralPage(c *ui.Context, p palette) {
+func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 	reduced := a.reduceMotion(c)
-	a.settingsSectionBlock(c, "对话与模型行为", p, func() {
-		a.settingsRow(c, "智能标题总结", "首条长消息发出后，后台自动概括简短会话标题（不覆盖手动改过的名）", p, func() {
-			a.settingsSwitch(c, "set-autotitle", "智能标题总结", a.prefs.autoTitleEnabled(), p, func(on bool) {
+	thinkingLabels := []string{m.SettingsThinkingOff(), m.SettingsThinkingLow(), m.SettingsThinkingMedium(), m.SettingsThinkingHigh()}
+	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
+	retryAttemptLabels := make([]string, len(retryAttemptOptions))
+	for i, n := range retryAttemptOptions {
+		retryAttemptLabels[i] = m.SettingsRetryAttemptCount(n)
+	}
+
+	a.settingsSectionBlock(c, m.SettingsLanguageGroup(), p, func() {
+		a.settingsRow(c, m.SettingsLanguageTitle(), m.SettingsLanguageDetail(), p, func() {
+			langs := locales.Catalog.Languages()
+			tags := make([]string, 0, 1+len(langs))
+			labels := make([]string, 0, 1+len(langs))
+			tags = append(tags, "")
+			labels = append(labels, m.SettingsLanguageSystem())
+			for _, tag := range langs {
+				tags = append(tags, tag)
+				name := i18n.Autonym(tag)
+				if name == "" {
+					name = tag
+				}
+				labels = append(labels, name)
+			}
+			chosen := a.currentChosenLocale()
+			selected := 0
+			for i, tag := range tags {
+				if tag != "" && tag == chosen {
+					selected = i
+					break
+				}
+			}
+			if chosen != "" && selected == 0 {
+				if matched := i18n.Match([]string{chosen}, langs); matched != "" {
+					for i, tag := range tags {
+						if tag == matched {
+							selected = i
+							break
+						}
+					}
+				}
+			}
+			if plumeSegmented(c, "set-language", &selected, labels, false, reduced, p) {
+				a.changeLocale(tags[selected])
+				c.Invalidate()
+			}
+		})
+	})
+
+	a.settingsSectionBlock(c, m.SettingsGeneralBehaviorGroup(), p, func() {
+		a.settingsRow(c, m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(), p, func() {
+			a.settingsSwitch(c, "set-autotitle", m.SettingsAutoTitleTitle(), a.prefs.autoTitleEnabled(), p, func(on bool) {
 				a.prefs.AutoTitle = boolPtr(on)
 				a.savePreferences()
 			})
 		})
-		a.settingsRow(c, "默认推理强度", "发送请求时使用的思考预算，也可在输入框右侧随时调整", p, func() {
+		a.settingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
 			selected := 0
 			cur := a.prefs.thinkingEffort()
 			for i, v := range thinkingValues {
@@ -552,13 +635,13 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 				a.savePreferences()
 			}
 		})
-		a.settingsRow(c, "显示思考过程", "在对话里显示模型的推理，点开能看全文。关闭时只在底部看到它正在思考。", p, func() {
-			a.settingsSwitch(c, "set-show-thinking", "显示思考过程", a.prefs.ShowThinking, p, func(on bool) {
+		a.settingsRow(c, m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(), p, func() {
+			a.settingsSwitch(c, "set-show-thinking", m.SettingsShowThinkingTitle(), a.prefs.ShowThinking, p, func(on bool) {
 				a.prefs.ShowThinking = on
 				a.savePreferences()
 			})
 		})
-		a.settingsRow(c, "默认权限模式", "控制编程 Agent 读写文件与执行命令的审批与沙箱级别（项目 .plume/config.json 只可收紧）", p, func() {
+		a.settingsRow(c, m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), p, func() {
 			selected := 1
 			cur := a.prefs.permissionMode()
 			for i, v := range permissionValues {
@@ -572,16 +655,16 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 		})
 	})
 
-	a.settingsSectionBlock(c, "请求重试", p, func() {
+	a.settingsSectionBlock(c, m.SettingsGeneralRetryGroup(), p, func() {
 		pol := a.prefs.retryPolicy()
-		a.settingsRow(c, "自动重试", "遇到网络断连、限流（429）或 5xx 上游故障时按退避策略自动重发", p, func() {
-			a.settingsSwitch(c, "set-retry-en", "自动重试", pol.Enabled, p, func(on bool) {
+		a.settingsRow(c, m.SettingsRetryEnabledTitle(), m.SettingsRetryEnabledDetail(), p, func() {
+			a.settingsSwitch(c, "set-retry-en", m.SettingsRetryEnabledTitle(), pol.Enabled, p, func(on bool) {
 				a.prefs.RetryEnabled = boolPtr(on)
 				a.savePreferences()
 			})
 		})
 		if pol.Enabled {
-			a.settingsRow(c, "最大重试次数", "同一轮请求在输出正文前最多自动重发的次数", p, func() {
+			a.settingsRow(c, m.SettingsRetryMaxTitle(), m.SettingsRetryMaxDetail(), p, func() {
 				selected := 2
 				for i, n := range retryAttemptOptions {
 					if n == pol.MaxRetries {
@@ -596,23 +679,23 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 		}
 	})
 
-	a.settingsSectionBlock(c, "桌面与电源", p, func() {
-		a.settingsRow(c, "系统通知", "窗口不在前台时，会话跑完或出错发系统桌面通知", p, func() {
-			a.settingsSwitch(c, "set-notify", "系统通知", a.prefs.notificationsEnabled(), p, func(on bool) {
+	a.settingsSectionBlock(c, m.SettingsGeneralDesktopGroup(), p, func() {
+		a.settingsRow(c, m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(), p, func() {
+			a.settingsSwitch(c, "set-notify", m.SettingsNotificationsTitle(), a.prefs.notificationsEnabled(), p, func(on bool) {
 				a.prefs.SystemNotifications = boolPtr(on)
 				a.savePreferences()
 			})
 		})
-		a.settingsRow(c, "运行时防止休眠", "有会话正在生成回复期间保持系统唤醒，全部结束后自动释放", p, func() {
-			a.settingsSwitch(c, "set-keepawake", "运行时防止休眠", a.prefs.keepAwakeEnabled(), p, func(on bool) {
+		a.settingsRow(c, m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(), p, func() {
+			a.settingsSwitch(c, "set-keepawake", m.SettingsKeepAwakeTitle(), a.prefs.keepAwakeEnabled(), p, func(on bool) {
 				a.prefs.KeepAwake = boolPtr(on)
 				a.savePreferences()
 				a.syncKeepAwake()
 			})
 		})
 		if a.setOpenAtLogin != nil {
-			a.settingsRow(c, "开机时启动", "登录系统后自动启动 Plume", p, func() {
-				a.settingsSwitch(c, "set-open-at-login", "开机时启动", a.isOpenAtLogin(), p, func(on bool) {
+			a.settingsRow(c, m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(), p, func() {
+				a.settingsSwitch(c, "set-open-at-login", m.SettingsLaunchAtLoginTitle(), a.isOpenAtLogin(), p, func(on bool) {
 					a.toggleOpenAtLogin(on)
 				})
 			})
@@ -620,16 +703,16 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildModelsPage(c *ui.Context, p palette) {
+func (a *app) buildModelsPage(c *ui.Context, p palette, m locales.Messages) {
 	agentDir := magpie.AgentDir(a.dataDir)
 	a.settingsSectionBlock(c, "Magpie", p, func() {
-		a.settingsRow(c, "连接状态", "模型都来自 Magpie 的网关：Magpie 在 Agent 页换了模型或改了网关，Plume 当场跟上", p, func() {
-			text, color := "未连接", p.inkFaint
+		a.settingsRow(c, m.SettingsModelsConnectionTitle(), m.SettingsModelsConnectionDetail(), p, func() {
+			text, color := m.SettingsModelsDisconnected(), p.inkFaint
 			switch {
 			case a.gatewayError != "":
-				text, color = "读不了网关配置", p.danger
+				text, color = m.SettingsModelsConfigError(), p.danger
 			case a.gateway.Connected:
-				text, color = fmt.Sprintf("已连接 · %d 个模型", len(a.gateway.Models)), p.ok
+				text, color = m.SettingsModelsConnected(len(a.gateway.Models)), p.ok
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				statusDot(c, 7, color, false)
@@ -641,35 +724,35 @@ func (a *app) buildModelsPage(c *ui.Context, p palette) {
 				ui.Text(c, a.gatewayError).FontSize(12).TextColor(p.danger).Selectable()
 			})
 		}
-		a.settingsRow(c, "Agent 插件文件夹", agentDir, p, func() {
+		a.settingsRow(c, m.SettingsModelsAgentDirTitle(), agentDir, p, func() {
 			ui.Row(c).Gap(6).Children(func() {
-				a.settingsButton(c, "copy-agent-dir", "复制路径", p, func() {
+				a.settingsButton(c, "copy-agent-dir", m.SettingsModelsCopyPath(), p, func() {
 					mygo.Clipboard.WriteText(agentDir)
-					a.pushToast(ui.Toast{Title: "已复制路径", Type: "success"})
+					a.pushToast(ui.Toast{Title: m.SettingsModelsCopiedPathToast(), Type: "success"})
 				})
-				a.settingsButton(c, "show-agent-dir", "在访达中显示", p, func() { mygo.Shell.ShowItemInFolder(agentDir) })
+				a.settingsButton(c, "show-agent-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(agentDir) })
 			})
 		})
 		ui.Column(c).FillWidth().Padding(14, 16).Gap(4).Children(func() {
-			ui.Text(c, "怎么连接").FontSize(13.5).FontWeight(500).TextColor(p.ink)
-			ui.Text(c, "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。").FontSize(12.5).TextColor(p.inkMuted)
-			ui.Text(c, "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。").FontSize(12.5).TextColor(p.inkMuted)
+			ui.Text(c, m.SettingsModelsHowToTitle()).FontSize(13.5).FontWeight(500).TextColor(p.ink)
+			ui.Text(c, m.SettingsModelsHowToStep1()).FontSize(12.5).TextColor(p.inkMuted)
+			ui.Text(c, m.SettingsModelsHowToStep2()).FontSize(12.5).TextColor(p.inkMuted)
 		})
 	})
 	if _, ok := a.activeModel(); !ok {
 		return
 	}
-	a.settingsSectionBlock(c, "模型", p, func() {
-		a.settingsRow(c, "当前模型", "新对话和输入框用这个；和输入框共用一份模型菜单", p, func() {
+	a.settingsSectionBlock(c, m.SettingsModelsGroupTitle(), p, func() {
+		a.settingsRow(c, m.SettingsModelsCurrentTitle(), m.SettingsModelsCurrentDetail(), p, func() {
 			a.buildSettingsModelSelect(c, p)
 		})
 		for _, model := range a.models {
 			detail := model.modelID
 			if model.window != "" {
-				detail += " · " + model.window + " 上下文"
+				detail += " · " + m.SettingsModelsContextSuffix(model.window)
 			}
 			if model.id == "magpie/"+a.gateway.DefaultModel {
-				detail += " · Magpie 给 Plume 选的"
+				detail += " · " + m.SettingsModelsMagpieDefaultSuffix()
 			}
 			a.settingsRow(c, model.name, detail, p, func() {})
 		}
@@ -689,75 +772,74 @@ func formatBytes(n int64) string {
 	}
 }
 
-func (a *app) buildStoragePage(c *ui.Context, p palette) {
+func (a *app) buildStoragePage(c *ui.Context, p palette, m locales.Messages) {
 	stats := a.storageStats
-	summary := "读取中…"
+	summary := m.SettingsStorageLoading()
 	if a.storageLoaded {
-		summary = fmt.Sprintf("%s · %d 个会话（其中 %d 个已归档）· %d 条消息",
-			formatBytes(stats.SizeBytes), stats.SessionCount, stats.ArchivedCount, stats.MessageCount)
+		summary = m.SettingsStorageSummary(formatBytes(stats.SizeBytes), stats.SessionCount, stats.ArchivedCount, stats.MessageCount)
 	}
-	a.settingsSectionBlock(c, "会话记录", p, func() {
-		a.settingsRow(c, "本地数据库", stats.Path, p, func() {
+	a.settingsSectionBlock(c, m.SettingsStorageRecordsGroup(), p, func() {
+		a.settingsRow(c, m.SettingsStorageDatabaseTitle(), stats.Path, p, func() {
 			ui.Row(c).Gap(6).Children(func() {
-				a.settingsButton(c, "storage-refresh", "刷新", p, a.refreshStorageInfo)
+				a.settingsButton(c, "storage-refresh", m.SettingsStorageRefresh(), p, a.refreshStorageInfo)
 				if stats.Path != "" {
-					a.settingsButton(c, "storage-reveal", "在访达中显示", p, func() { mygo.Shell.ShowItemInFolder(stats.Path) })
+					a.settingsButton(c, "storage-reveal", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(stats.Path) })
 				}
 			})
 		})
-		a.settingsRow(c, "当前占用", summary, p, func() {
-			a.settingsButton(c, "storage-export-all", "导出全部 (SQLite)", p, a.exportAllSQLite)
+		a.settingsRow(c, m.SettingsStorageUsageTitle(), summary, p, func() {
+			a.settingsButton(c, "storage-export-all", m.SettingsStorageExportAll(), p, a.exportAllSQLite)
 		})
 	})
 
-	a.settingsSectionBlock(c, "清理旧会话", p, func() {
-		a.settingsRow(c, "按最后更新时间清理", "永久删除早于所选时间段的会话及其消息，操作不可撤销", p, func() {
+	a.settingsSectionBlock(c, m.SettingsStoragePurgeGroup(), p, func() {
+		a.settingsRow(c, m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), p, func() {
 			ui.Row(c).Gap(6).Children(func() {
-				a.settingsDangerButton(c, "purge-90d", "清理 90 天前", p, func() { a.purgeSessionsOlderThan(90) })
-				a.settingsDangerButton(c, "purge-30d", "清理 30 天前", p, func() { a.purgeSessionsOlderThan(30) })
-				a.settingsDangerButton(c, "purge-7d", "清理 7 天前", p, func() { a.purgeSessionsOlderThan(7) })
+				a.settingsDangerButton(c, "purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.purgeSessionsOlderThan(90) })
+				a.settingsDangerButton(c, "purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.purgeSessionsOlderThan(30) })
+				a.settingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.purgeSessionsOlderThan(7) })
 			})
 		})
 	})
 }
 
-func (a *app) buildAboutPage(c *ui.Context, p palette) {
-	statusDesc := fmt.Sprintf("v%s (mygo 原生版)", a.appVersionString())
+func (a *app) buildAboutPage(c *ui.Context, p palette, m locales.Messages) {
+	statusDesc := m.SettingsAboutVersionBase(a.appVersionString())
 	switch a.upd.status {
 	case updateChecking:
-		statusDesc += " · 正在检查更新…"
+		statusDesc += " · " + m.SettingsAboutStatusChecking()
 	case updateUpToDate:
-		statusDesc += " · 已是最新版本"
+		statusDesc += " · " + m.SettingsAboutStatusUpToDate()
 	case updateAvailable:
-		statusDesc += fmt.Sprintf(" · 发现新版本 v%s", a.upd.version)
+		statusDesc += " · " + m.SettingsAboutStatusAvailable(a.upd.version)
 	case updateDownloading:
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
-		statusDesc += fmt.Sprintf(" · 正在下载 v%s（%d%%）", a.upd.version, pct)
+		statusDesc += " · " + m.SettingsAboutStatusDownloading(a.upd.version, pct)
 	case updateReady:
-		statusDesc += fmt.Sprintf(" · v%s 已下载就绪，重启后生效", a.upd.version)
+		statusDesc += " · " + m.SettingsAboutStatusReady(a.upd.version)
 	case updateUnsupported:
-		statusDesc += " · 当前构建未启用自动更新"
+		statusDesc += " · " + m.SettingsAboutStatusUnsupported()
 	case updateError:
-		statusDesc += " · 检查或下载失败"
+		statusDesc += " · " + m.SettingsAboutStatusError()
 	}
 
 	a.settingsSectionBlock(c, "Plume", p, func() {
-		a.settingsRow(c, "版本与更新", statusDesc, p, func() {
+		a.settingsRow(c, m.SettingsAboutVersionTitle(), statusDesc, p, func() {
 			switch a.upd.status {
 			case updateChecking:
-				a.settingsButton(c, "update-checking", "检查中…", p, func() {})
+				a.settingsButton(c, "update-checking", m.SettingsAboutButtonChecking(), p, func() {})
 			case updateAvailable:
-				a.settingsButton(c, "update-install", "下载并安装", p, a.installPendingUpdate)
+				a.settingsButton(c, "update-install", m.SettingsAboutButtonInstall(), p, a.installPendingUpdate)
 			case updateDownloading:
-				a.settingsButton(c, "update-cancel", "取消下载", p, func() {
+				a.settingsButton(c, "update-cancel", m.SettingsAboutButtonCancel(), p, func() {
 					if a.upd.cancel != nil {
 						a.upd.cancel()
 					}
 				})
 			case updateReady:
-				a.settingsButton(c, "update-relaunch", "立即重启", p, a.relaunchForUpdate)
+				a.settingsButton(c, "update-relaunch", m.SettingsAboutButtonRelaunch(), p, a.relaunchForUpdate)
 			default:
-				a.settingsButton(c, "update-check", "检查更新", p, func() { a.checkForUpdates(true) })
+				a.settingsButton(c, "update-check", m.SettingsAboutButtonCheck(), p, func() { a.checkForUpdates(true) })
 			}
 		})
 
@@ -776,13 +858,19 @@ func (a *app) buildAboutPage(c *ui.Context, p palette) {
 		if a.upd.notes != "" && (a.upd.status == updateAvailable || a.upd.status == updateDownloading || a.upd.status == updateReady) {
 			ui.Column(c.Key("update-notes")).FillWidth().Padding(10, 12).Gap(4).Radius(p.rBtn).
 				Background(p.card).Border(1, p.lineSoft).Children(func() {
-				ui.Text(c, fmt.Sprintf("v%s 更新内容", a.upd.version)).FontSize(12.5).FontWeight(600).TextColor(p.ink)
+				ui.Text(c, m.SettingsAboutNotesTitle(a.upd.version)).FontSize(12.5).FontWeight(600).TextColor(p.ink)
 				ui.Text(c, a.upd.notes).FontSize(12).LineHeight(1.5).TextColor(p.inkMuted)
 			})
 		}
 
 		freqHours := []int{0, 1, 6, 12, 24}
-		freqLabels := []string{"仅手动", "1 小时", "6 小时", "12 小时", "24 小时"}
+		freqLabels := []string{
+			m.SettingsAboutUpdateFreqManual(),
+			m.SettingsAboutUpdateFreqHours(1),
+			m.SettingsAboutUpdateFreqHours(6),
+			m.SettingsAboutUpdateFreqHours(12),
+			m.SettingsAboutUpdateFreqHours(24),
+		}
 		curHours := a.prefs.updateCheckHours()
 		freqIdx := 2
 		for i, h := range freqHours {
@@ -791,21 +879,43 @@ func (a *app) buildAboutPage(c *ui.Context, p palette) {
 				break
 			}
 		}
-		a.settingsRow(c, "自动检查更新频率", "后台定期检查新版本并在活动栏底部提示", p, func() {
+		a.settingsRow(c, m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), p, func() {
 			if plumeSegmented(c, "set-update-freq", &freqIdx, freqLabels, false, a.reduceMotion(c), p) {
 				a.prefs.UpdateCheckHours = intPtr(freqHours[freqIdx])
 				a.savePreferences()
 			}
 		})
 
-		a.settingsRow(c, "运行环境", fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, func() {})
-		a.settingsRow(c, "数据目录", a.dataDir, p, func() {
-			a.settingsButton(c, "show-data-dir", "在访达中显示", p, func() { mygo.Shell.ShowItemInFolder(a.dataDir) })
+		a.settingsRow(c, m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, func() {})
+		a.settingsRow(c, m.SettingsAboutDataDirTitle(), a.dataDir, p, func() {
+			a.settingsButton(c, "show-data-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(a.dataDir) })
 		})
 	})
 }
 
-func (a *app) buildArchivedPage(c *ui.Context, p palette) {
+func archivedSessionsSignature(sessions []session.Summary, query string) uint64 {
+	h := uint64(14695981039346656037)
+	h = fnvMixString(h, query)
+	h = fnvMixUint64(h, uint64(len(sessions)))
+	for i := range sessions {
+		s := &sessions[i]
+		if !s.Archived {
+			continue
+		}
+		h = fnvMixString(h, s.ID)
+		h = fnvMixString(h, s.Title)
+		h = fnvMixBool(h, s.Pinned)
+		h = fnvMixUint64(h, uint64(s.MessageCount))
+		h = fnvMixUint64(h, uint64(s.UpdatedAt))
+	}
+	return h
+}
+
+func (a *app) archivedSessionsCached(query string) (allCount int, filtered []session.Summary) {
+	sig := archivedSessionsSignature(a.sessions, query)
+	if a.archivedCacheValid && a.archivedCacheSig == sig && a.archivedCacheCount == len(a.sessions) {
+		return a.archivedAllCount, a.archivedFiltered
+	}
 	allArchived := make([]session.Summary, 0)
 	for _, s := range a.sessions {
 		if s.Archived {
@@ -813,35 +923,49 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 		}
 	}
 	sort.SliceStable(allArchived, func(i, j int) bool { return allArchived[i].UpdatedAt > allArchived[j].UpdatedAt })
-
-	query := strings.ToLower(strings.TrimSpace(a.archivedQuery))
-	archived := make([]session.Summary, 0, len(allArchived))
-	for _, s := range allArchived {
-		if query == "" || strings.Contains(strings.ToLower(s.Title), query) {
-			archived = append(archived, s)
+	var matched []session.Summary
+	if query == "" {
+		matched = allArchived
+	} else {
+		matched = make([]session.Summary, 0, len(allArchived))
+		for _, s := range allArchived {
+			if strings.Contains(strings.ToLower(s.Title), query) {
+				matched = append(matched, s)
+			}
 		}
 	}
+	a.archivedCacheValid = true
+	a.archivedCacheSig = sig
+	a.archivedCacheCount = len(a.sessions)
+	a.archivedAllCount = len(allArchived)
+	a.archivedFiltered = matched
+	return a.archivedAllCount, a.archivedFiltered
+}
+
+func (a *app) buildArchivedPage(c *ui.Context, p palette, m locales.Messages) {
+	query := strings.ToLower(strings.TrimSpace(a.archivedQuery))
+	allArchivedCount, archived := a.archivedSessionsCached(query)
 
 	// 顶部搜索与批量工具栏
-	if len(allArchived) > 0 {
-		ui.Row(c.Key("arch-toolbar")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	if allArchivedCount > 0 {
+		ui.Row(c.Key("arch-toolbar")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			searchInputBox(c, p, searchInputSpec{
 				boxKey:      "arch-search-box",
 				inputKey:    "arch-search-input",
 				clearKey:    "arch-search-clear",
 				query:       &a.archivedQuery,
-				label:       "搜索已归档聊天",
-				placeholder: "按标题筛选已归档聊天…",
-				clearLabel:  "清空搜索",
+				label:       m.SettingsArchivedSearchLabel(),
+				placeholder: m.SettingsArchivedSearchPlaceholder(),
+				clearLabel:  m.SettingsArchivedSearchClear(),
 				height:      32,
 				fontSize:    13,
 				iconSize:    13.5,
 				padX:        10,
 			})
-			if len(allArchived) > 1 {
-				selLabel := "批量选择"
+			if allArchivedCount > 1 {
+				selLabel := m.SettingsArchivedBatchSelect()
 				if a.archivedSelectMode {
-					selLabel = "完成选择"
+					selLabel = m.SettingsArchivedBatchDone()
 				}
 				a.settingsButton(c, "arch-toggle-select", selLabel, p, func() {
 					a.archivedSelectMode = !a.archivedSelectMode
@@ -850,7 +974,7 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 					}
 				})
 			}
-			a.settingsDangerButton(c, "arch-clear-all", "清空全部", p, func() {
+			a.settingsDangerButton(c, "arch-clear-all", m.SettingsArchivedClearAll(), p, func() {
 				a.archivedClearConfirm = true
 			})
 		})
@@ -865,11 +989,11 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 			}
 		}
 		allChecked := len(selectedIDs) == len(archived)
-		ui.Row(c.Key("arch-batch-bar")).FillWidth().Padding(8, 12).Radius(p.rCard).
+		ui.Row(c.Key("arch-batch-bar")).FillWidth().Shrink(0).Padding(8, 12).Radius(p.rCard).
 			Background(p.card).Border(1, p.lineSoft).Gap(8).AlignItems(ui.Center).Children(func() {
-			toggleAllLabel := "全选"
+			toggleAllLabel := m.SettingsArchivedSelectAll()
 			if allChecked {
-				toggleAllLabel = "取消全选"
+				toggleAllLabel = m.SettingsArchivedDeselectAll()
 			}
 			a.settingsButton(c, "arch-sel-all", toggleAllLabel, p, func() {
 				if allChecked {
@@ -880,17 +1004,17 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 					a.archivedSelected[s.ID] = true
 				}
 			})
-			ui.Text(c, fmt.Sprintf("已选 %d 项", len(selectedIDs))).FontSize(12.5).TextColor(p.inkMuted)
+			ui.Text(c, m.SettingsArchivedSelectedCount(len(selectedIDs))).FontSize(12.5).TextColor(p.inkMuted)
 			ui.Spacer(c)
 			if len(selectedIDs) > 0 {
-				a.settingsButton(c, "arch-batch-restore", "批量取消归档", p, func() {
+				a.settingsButton(c, "arch-batch-restore", m.SettingsArchivedBatchRestore(), p, func() {
 					for _, id := range selectedIDs {
 						a.setSessionArchived(id, false)
 					}
 					clear(a.archivedSelected)
 					a.archivedSelectMode = false
 				})
-				a.settingsDangerButton(c, "arch-batch-delete", "批量删除", p, func() {
+				a.settingsDangerButton(c, "arch-batch-delete", m.SettingsArchivedBatchDelete(), p, func() {
 					for _, id := range selectedIDs {
 						a.deleteSession(id)
 					}
@@ -901,30 +1025,44 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 		})
 	}
 
-	a.settingsSectionBlock(c, fmt.Sprintf("已归档的聊天（%d）", len(archived)), p, func() {
+	ui.Column(c.Key("arch-section")).Grow(1).MinHeight(0).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, m.SettingsArchivedSectionTitle(len(archived))).FontSize(12.5).FontWeight(500).
+			TextColor(p.inkMuted).Padding(0, 2).Shrink(0)
 		if len(archived) == 0 {
-			emptyMsg := "没有已归档的聊天"
+			emptyMsg := m.SettingsArchivedEmpty()
 			if query != "" {
-				emptyMsg = "没有匹配的已归档聊天"
+				emptyMsg = m.SettingsArchivedEmptySearch()
 			}
-			ui.Box(c).FillWidth().Padding(28, 16).Center().Children(func() {
-				ui.Text(c, emptyMsg).FontSize(13).TextColor(p.inkFaint)
+			ui.Column(c).FillWidth().Radius(p.rCard).Background(p.card).Border(1, p.lineSoft).Children(func() {
+				ui.Box(c).FillWidth().Padding(28, 16).Center().Children(func() {
+					ui.Text(c, emptyMsg).FontSize(13).TextColor(p.inkFaint)
+				})
 			})
 			return
 		}
 		now := c.Now()
-		for _, item := range archived {
-			s := item
+		a.archivedListState.Key = func(i int) any {
+			if i >= 0 && i < len(archived) {
+				return archived[i].ID
+			}
+			return i
+		}
+		ui.List(c.Key("arch-list"), &a.archivedListState, len(archived), func(i int) {
+			s := archived[i]
 			title := s.Title
 			if title == "" {
-				title = "新会话"
+				title = m.TrayNewSessionFallback()
 			}
-			detail := fmt.Sprintf("%d 条消息 · %s", s.MessageCount, sessionAge(time.UnixMilli(s.UpdatedAt), now))
-			ui.Row(c.Key("arch-"+s.ID)).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+			detail := m.SettingsArchivedItemDetail(s.MessageCount, sessionAgeFor(m, time.UnixMilli(s.UpdatedAt), now))
+			row := ui.Row(c.Key("arch-"+s.ID)).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center)
+			if i > 0 {
+				row.BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
+			}
+			row.Children(func() {
 				if a.archivedSelectMode {
 					checked := a.archivedSelected[s.ID]
 					cb := ui.ButtonBase(c.Key("arch-cb-"+s.ID)).Size(22, 22).Radius(p.rSM).Center().
-						Cursor(ui.CursorPointer).Label("选择 " + title)
+						Cursor(ui.CursorPointer).Label(m.SettingsArchivedSelectItemLabel(title))
 					icon, col := iconSquare, p.inkFaint
 					if checked {
 						icon, col = iconCheckSquare, p.accent
@@ -940,7 +1078,7 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 				}
 
 				openBtn := ui.ButtonBase(c.Key("arch-open-"+s.ID)).Grow(1).MinWidth(0).Radius(p.rSM).Padding(4, 6).
-					Cursor(ui.CursorPointer).Label("打开归档会话「" + title + "」")
+					Cursor(ui.CursorPointer).Label(m.SettingsArchivedOpenItemLabel(title))
 				if openBtn.Hovered() {
 					openBtn.Background(p.cardHover)
 				}
@@ -970,16 +1108,17 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette) {
 
 				if !a.archivedSelectMode {
 					ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						a.settingsButton(c, "arch-restore-"+s.ID, "取消归档", p, func() {
+						a.settingsButton(c, "arch-restore-"+s.ID, m.SettingsArchivedRestore(), p, func() {
 							a.setSessionArchived(s.ID, false)
 						})
-						a.settingsDangerButton(c, "arch-del-"+s.ID, "删除", p, func() {
+						a.settingsDangerButton(c, "arch-del-"+s.ID, m.SettingsArchivedDelete(), p, func() {
 							a.openSessionDeleteConfirm(s)
 						})
 					})
 				}
 			})
-		}
+		}).Shrink(1).MinHeight(0).FillWidth().Radius(p.rCard).Background(p.card).Border(1, p.lineSoft).Clip().
+			TrackScroll(&a.settingsScroll)
 	})
 }
 

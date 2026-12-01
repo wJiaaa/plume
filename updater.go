@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // updater.go 封装基于 mygo.Updater 的应用内自动更新状态机、定时检查与重启应用。
@@ -115,7 +116,7 @@ func (a *app) checkForUpdates(manual bool) {
 		a.upd.errText = ""
 		a.upd.checkedAt = time.Now()
 		if manual {
-			a.pushToast(ui.Toast{Title: "当前为开发或未配置发布源的构建，暂不支持自动更新", Type: "info"})
+			a.pushToast(ui.Toast{Title: locales.UpdaterUnsupportedToast(), Type: "info"})
 		}
 		return
 	}
@@ -141,7 +142,7 @@ func (a *app) checkForUpdates(manual bool) {
 				a.upd.status = updateError
 				a.upd.errText = err.Error()
 				if manual {
-					a.pushToast(ui.Toast{Title: "暂时查不到新版本：" + err.Error(), Type: "error"})
+					a.pushToast(ui.Toast{Title: locales.UpdaterCheckFailedToast(err.Error()), Type: "error"})
 				}
 				return
 			}
@@ -151,7 +152,7 @@ func (a *app) checkForUpdates(manual bool) {
 				a.upd.version = ""
 				a.upd.notes = ""
 				if manual {
-					a.pushToast(ui.Toast{Title: "当前已是最新版本", Type: "success"})
+					a.pushToast(ui.Toast{Title: locales.UpdaterUpToDateToast(), Type: "success"})
 				}
 				return
 			}
@@ -162,7 +163,7 @@ func (a *app) checkForUpdates(manual bool) {
 			a.upd.downloaded = 0
 			a.upd.total = 0
 			if manual {
-				a.pushToast(ui.Toast{Title: fmt.Sprintf("发现新版本 v%s", a.upd.version), Type: "info"})
+				a.pushToast(ui.Toast{Title: locales.SettingsAboutStatusAvailable(a.upd.version), Type: "info"})
 			}
 		})
 	}()
@@ -201,7 +202,7 @@ func (a *app) installPendingUpdate() {
 			if err != nil {
 				a.upd.status = updateError
 				a.upd.errText = err.Error()
-				a.pushToast(ui.Toast{Title: "下载更新失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.UpdaterDownloadFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.upd.status = updateReady
@@ -209,9 +210,9 @@ func (a *app) installPendingUpdate() {
 				a.upd.downloaded = a.upd.total
 			}
 			a.pushToast(ui.Toast{
-				Title:    fmt.Sprintf("v%s 已下载就绪，重启后生效", a.upd.version),
+				Title:    locales.SettingsAboutStatusReady(a.upd.version),
 				Type:     "success",
-				Action:   "立即重启",
+				Action:   locales.SettingsAboutButtonRelaunch(),
 				OnAction: func() { a.relaunchForUpdate() },
 			})
 		})
@@ -258,11 +259,25 @@ func (a *app) startAutoUpdateLoop(stopCh <-chan struct{}) {
 	}
 }
 
+// refreshOpenAtLogin 同步查询一次系统开机启动状态并更新缓存，避免每帧渲染重复阻塞主线程。
+func (a *app) refreshOpenAtLogin() bool {
+	if a.openAtLogin == nil {
+		a.openAtLoginState = false
+		return false
+	}
+	a.openAtLoginState = a.openAtLogin()
+	a.openAtLoginLoaded = true
+	return a.openAtLoginState
+}
+
 func (a *app) isOpenAtLogin() bool {
 	if a.openAtLogin == nil {
 		return false
 	}
-	return a.openAtLogin()
+	if !a.openAtLoginLoaded {
+		return a.refreshOpenAtLogin()
+	}
+	return a.openAtLoginState
 }
 
 func (a *app) toggleOpenAtLogin(enabled bool) {
@@ -270,9 +285,12 @@ func (a *app) toggleOpenAtLogin(enabled bool) {
 		return
 	}
 	if err := a.setOpenAtLogin(enabled); err != nil {
-		a.pushToast(ui.Toast{Title: "设置开机自启失败：" + err.Error(), Type: "error"})
+		a.refreshOpenAtLogin()
+		a.pushToast(ui.Toast{Title: locales.UpdaterLaunchAtLoginFailedToast(err.Error()), Type: "error"})
 		return
 	}
+	a.openAtLoginState = enabled
+	a.openAtLoginLoaded = true
 	if a.refreshTray != nil {
 		a.refreshTray()
 	}

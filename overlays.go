@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -23,6 +24,7 @@ import (
 // - 输入框上下文用量详情弹层、消息撤回确认框
 
 func (a *app) buildToastViewport(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.Padding(mainToolbarHeight+10, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
 		for _, t := range toasts {
@@ -54,7 +56,7 @@ func (a *app) buildToastViewport(c *ui.Context, p palette) {
 						ui.Text(c, t.Action).FontSize(12).FontWeight(500).TextColor(p.accent).SingleLine()
 					})
 				}
-				closeBtn := toast.CloseButton().Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label("关闭提示")
+				closeBtn := toast.CloseButton().Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
 				if closeBtn.Hovered() {
 					closeBtn.Background(p.cardHover)
 				}
@@ -89,7 +91,7 @@ type cmdKEntry struct {
 	run      func(c *ui.Context)
 }
 
-func (a *app) cmdKEntries(query string) []cmdKEntry {
+func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 	q := strings.ToLower(strings.TrimSpace(query))
 	match := func(parts ...string) bool {
 		if q == "" {
@@ -113,47 +115,47 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 
 	// 常用动作
 	add(cmdKEntry{
-		id: "act-new", group: "操作", title: "新对话", subtitle: shortcutLabel("N"), icon: iconSquarePen,
+		id: "act-new", group: m.CmdKGroupAction(), title: m.MenuNewChat(), subtitle: shortcutLabel("N"), icon: iconSquarePen,
 		run: func(_ *ui.Context) { a.openSession("") },
 	}, "new chat")
 	if cur, ok := a.findSession(a.currentID); ok && !cur.Archived {
-		pinLabel := "置顶当前会话"
+		pinLabel := m.CmdKPinCurrent()
 		if cur.Pinned {
-			pinLabel = "取消置顶当前会话"
+			pinLabel = m.CmdKUnpinCurrent()
 		}
 		add(cmdKEntry{
-			id: "act-pin", group: "操作", title: pinLabel, subtitle: cur.Title, icon: iconPin,
+			id: "act-pin", group: m.CmdKGroupAction(), title: pinLabel, subtitle: cur.Title, icon: iconPin,
 			run: func(_ *ui.Context) { a.setSessionPinned(cur.ID, !cur.Pinned) },
 		}, "pin")
 		add(cmdKEntry{
-			id: "act-archive", group: "操作", title: "归档当前会话", subtitle: cur.Title, icon: iconArchive,
+			id: "act-archive", group: m.CmdKGroupAction(), title: m.CmdKArchiveCurrent(), subtitle: cur.Title, icon: iconArchive,
 			run: func(_ *ui.Context) { a.setSessionArchived(cur.ID, true) },
 		}, "archive")
 	}
-	panelLabel := "打开终端面板"
+	panelLabel := m.CmdKOpenTerminal()
 	if cur := a.activePanelTab(); a.panelOpen && cur != nil && cur.kind == panelTerminal {
-		panelLabel = "收起终端面板"
+		panelLabel = m.CmdKCloseTerminal()
 	}
 	add(cmdKEntry{
-		id: "act-panel", group: "面板", title: panelLabel, subtitle: ctrlShortcutLabel("`"), icon: iconSquareTerminal,
+		id: "act-panel", group: m.CmdKGroupPanel(), title: panelLabel, subtitle: ctrlShortcutLabel("`"), icon: iconSquareTerminal,
 		run: func(c *ui.Context) { a.togglePanelKindShortcut(c, panelTerminal) },
 	}, "terminal")
 	add(cmdKEntry{
-		id: "act-files-panel", group: "面板", title: "打开项目文件", subtitle: shortcutLabel("P"), icon: iconFolderOpen,
+		id: "act-files-panel", group: m.CmdKGroupPanel(), title: m.ProjectMenuOpenFiles(), subtitle: shortcutLabel("P"), icon: iconFolderOpen,
 		run: func(c *ui.Context) { a.openFilesPanel(c) },
 	}, "files", "tree", "explorer")
 	add(cmdKEntry{
-		id: "act-git-panel", group: "面板", title: "打开 Git 面板", subtitle: shiftShortcutLabel("G"), icon: iconGitBranch,
+		id: "act-git-panel", group: m.CmdKGroupPanel(), title: m.ProjectMenuOpenGit(), subtitle: shiftShortcutLabel("G"), icon: iconGitBranch,
 		run: func(c *ui.Context) { a.openGitPanel(c) },
 	}, "git", "diff", "commit")
 	add(cmdKEntry{
-		id: "act-add-project", group: "项目", title: "添加项目…", icon: iconFolderPlus,
+		id: "act-add-project", group: m.CmdKGroupProject(), title: m.CmdKAddProject(), icon: iconFolderPlus,
 		run: func(_ *ui.Context) { a.addProjectFromDialog() },
 	}, "project", "folder")
 	for _, proj := range a.projects {
 		prj := proj
 		add(cmdKEntry{
-			id: "proj-" + prj.ID, group: "项目", title: "在「" + prj.Name + "」新建会话", subtitle: shortenHomePath(prj.Path), icon: iconFolderOpen,
+			id: "proj-" + prj.ID, group: m.CmdKGroupProject(), title: m.SidebarProjectNewSessionLabel(prj.Name), subtitle: shortenHomePath(prj.Path), icon: iconFolderOpen,
 			run: func(_ *ui.Context) { a.newChatInProject(prj.ID) },
 		}, prj.Name, prj.Path)
 	}
@@ -174,24 +176,25 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 		sess := s
 		title := sess.Title
 		if title == "" {
-			title = "新会话"
+			title = m.TrayNewSessionFallback()
 		}
-		sub := fmt.Sprintf("%d 条消息", sess.MessageCount)
+		sub := m.CmdKMessageCount(sess.MessageCount)
 		if sess.Pinned {
-			sub = "置顶 · " + sub
+			sub = m.CmdKPinnedPrefix(sub)
 		}
 		add(cmdKEntry{
-			id: "sess-" + sess.ID, group: "会话", title: title, subtitle: sub, icon: iconMessagesSquare,
+			id: "sess-" + sess.ID, group: m.CmdKGroupSession(), title: title, subtitle: sub, icon: iconMessagesSquare,
 			run: func(_ *ui.Context) { a.openSession(sess.ID) },
 		})
 	}
 
 	// 主题切换
+	themeLabels := themeOptionLabels(m)
 	for i, src := range themeSources {
 		source := src
 		label := themeLabels[i]
 		add(cmdKEntry{
-			id: "theme-" + string(source), group: "主题", title: "切换主题：" + label, icon: iconPalette,
+			id: "theme-" + string(source), group: m.CmdKGroupTheme(), title: m.CmdKThemePrefix(label), icon: iconPalette,
 			run: func(_ *ui.Context) {
 				a.prefs.Theme = string(source)
 				mygo.Theme.SetSource(source)
@@ -205,7 +208,7 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 		for _, item := range grp.items {
 			sec := item
 			add(cmdKEntry{
-				id: "set-" + string(sec.id), group: "设置", title: "设置 › " + sec.label, icon: sec.icon,
+				id: "set-" + string(sec.id), group: m.CmdKGroupSettings(), title: m.CmdKSettingsPrefix(sec.label(m)), icon: sec.icon,
 				run: func(_ *ui.Context) {
 					a.settingsSection = sec.id
 					a.settingsOpen = true
@@ -221,6 +224,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 	if !a.cmdKOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 	winW, winH := c.Size()
 	panelW := min(float32(560), max(float32(320), winW-40))
 	maxListH := min(float32(380), max(float32(180), winH*0.55))
@@ -229,7 +233,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 		a.cmdKPrevQuery = a.cmdKQuery
 		a.cmdKActive = 0
 	}
-	entries := a.cmdKEntries(a.cmdKQuery)
+	entries := a.cmdKEntries(m, a.cmdKQuery)
 	if len(entries) == 0 {
 		a.cmdKActive = 0
 	} else if a.cmdKActive >= len(entries) {
@@ -249,7 +253,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 
 		card := ui.Column(c.Key("cmdk-card")).Absolute().Left((winW-panelW)/2).Top(max(float32(56), winH*0.14)).
 			Width(panelW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Cache().Modal().Transition(motion.CmdK()).Role(ui.RoleDialog).Label("命令面板")
+			Modal().Transition(motion.CmdK()).Role(ui.RoleDialog).Label(m.MenuCommandPalette())
 		a.applyDialogShadow(card, p)
 
 		if card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK) {
@@ -266,7 +270,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
 				ui.Icon(c, iconSearch).Size(15, 15).TextColor(p.inkFaint).Shrink(0)
 				in := ui.TextInputBase(c.Key("cmdk-input"), &a.cmdKQuery).
-					Label("搜索会话或命令").Placeholder("搜索会话、主题、设置或快捷操作…").
+					Label(m.CmdKSearchLabel()).Placeholder(m.CmdKSearchPlaceholder()).
 					PlaceholderColor(p.inkFaint).FontSize(14).TextColor(p.ink).
 					Grow(1).MinWidth(0).AutoFocus().Bind(&a.cmdKInputHandle)
 				in.OnTextKey(func(k ui.TextKey) bool {
@@ -299,7 +303,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				ui.Column(c).FillWidth().Padding(6).Gap(2).Children(func() {
 					if len(entries) == 0 {
 						ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {
-							ui.Text(c, "没有匹配的会话或命令").FontSize(13).TextColor(p.inkFaint)
+							ui.Text(c, m.CmdKEmpty()).FontSize(13).TextColor(p.inkFaint)
 						})
 						return
 					}
@@ -351,7 +355,7 @@ type notificationEntry struct {
 	priority  int
 }
 
-func (a *app) notificationEntries(p palette) []notificationEntry {
+func (a *app) notificationEntries(m locales.Messages, p palette) []notificationEntry {
 	var out []notificationEntry
 	for _, s := range a.sessions {
 		if s.Archived {
@@ -359,15 +363,15 @@ func (a *app) notificationEntries(p palette) []notificationEntry {
 		}
 		title := s.Title
 		if title == "" {
-			title = "新会话"
+			title = m.TrayNewSessionFallback()
 		}
 		switch {
 		case a.sessionActivity(s.ID) == activityFailed:
-			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: "执行失败", color: p.danger, priority: 0})
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusFailed(), color: p.danger, priority: 0})
 		case a.sessionActivity(s.ID) == activityDone:
-			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: "已完成", color: p.ok, priority: 1})
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusDone(), color: p.ok, priority: 1})
 		case a.isRunning(s.ID):
-			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: "正在运行", color: p.accent, priority: 2})
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusRunning(), color: p.accent, priority: 2})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].priority < out[j].priority })
@@ -391,7 +395,8 @@ func (a *app) buildNotifyMenu(c *ui.Context, p palette) {
 	if !a.notifyMenuOpen {
 		return
 	}
-	entries := a.notificationEntries(p)
+	m := locales.In(c.Locale())
+	entries := a.notificationEntries(m, p)
 	rowRadius := popoverRowRadius(p)
 
 	a.buildPopover(c, p, popoverSpec{
@@ -402,19 +407,19 @@ func (a *app) buildNotifyMenu(c *ui.Context, p palette) {
 		width:        popoverWidthPanel,
 		maxHeight:    popoverMaxHeight,
 		role:         ui.RoleMenu,
-		label:        "通知",
+		label:        m.RailNotifications(),
 		onClose:      func() { a.notifyMenuOpen = false },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				ui.Row(c).FillWidth().Padding(4, 8, 6, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "通知").FontSize(12.5).FontWeight(500).TextColor(p.inkMuted)
+					ui.Text(c, m.RailNotifications()).FontSize(12.5).FontWeight(500).TextColor(p.inkMuted)
 					ui.Spacer(c)
 					if len(entries) > 0 {
-						ui.Text(c, fmt.Sprintf("%d 项", len(entries))).FontSize(11.5).TextColor(p.inkFaint)
+						ui.Text(c, m.NotifyItemCount(len(entries))).FontSize(11.5).TextColor(p.inkFaint)
 					}
 				})
 				if len(entries) == 0 {
-					popoverMenuEmpty(c, "暂无待查看通知", p)
+					popoverMenuEmpty(c, m.NotifyEmpty(), p)
 					return
 				}
 				for _, item := range entries {
@@ -453,6 +458,7 @@ func (a *app) buildContextPopover(c *ui.Context, p palette) {
 		a.contextMenuOpen = false
 		return
 	}
+	m := locales.In(c.Locale())
 
 	pct := int(math.Round(min(max(info.ratio, 0), 1) * 100))
 	barCol := p.accent
@@ -471,14 +477,14 @@ func (a *app) buildContextPopover(c *ui.Context, p palette) {
 		width:        popoverWidthPanel,
 		surface:      popoverSurfacePanel,
 		role:         ui.RoleDialog,
-		label:        "上下文窗口用量",
+		label:        m.ContextMenuLabel(),
 		onClose:      func() { a.contextMenuOpen = false },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(14).Gap(10).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "上下文窗口").FontSize(13).FontWeight(500).TextColor(p.ink)
+					ui.Text(c, m.ContextWindowTitle()).FontSize(13).FontWeight(500).TextColor(p.ink)
 					ui.Spacer(c)
-					ui.Text(c, fmt.Sprintf("已用 %d%%", pct)).FontSize(12.5).FontWeight(500).TextColor(barCol).FontFeatures("tnum")
+					ui.Text(c, m.ContextUsedPercent(pct)).FontSize(12.5).FontWeight(500).TextColor(barCol).FontFeatures("tnum")
 				})
 				// 进度条
 				ui.Box(c).FillWidth().Height(6).Radius(3).Background(p.ink.Alpha(0.10)).Clip().Children(func() {
@@ -494,15 +500,15 @@ func (a *app) buildContextPopover(c *ui.Context, p palette) {
 							ui.Text(c, v).FontSize(12).TextColor(p.inkMuted).FontFeatures("tnum")
 						})
 					}
-					ctxRow("输入", formatTokens(info.input))
-					ctxRow("输出", formatTokens(info.output))
+					ctxRow(m.ContextInput(), formatTokens(info.input))
+					ctxRow(m.ContextOutput(), formatTokens(info.output))
 					if info.cacheRead > 0 || info.cacheWrite > 0 {
-						ctxRow("缓存读取 / 写入", fmt.Sprintf("%s / %s", formatTokens(info.cacheRead), formatTokens(info.cacheWrite)))
+						ctxRow(m.ContextCacheReadWrite(), fmt.Sprintf("%s / %s", formatTokens(info.cacheRead), formatTokens(info.cacheWrite)))
 					}
-					ctxRow("剩余空间", formatTokens(remaining))
+					ctxRow(m.ContextRemaining(), formatTokens(remaining))
 				})
 				if info.ratio >= 0.80 {
-					ui.Text(c, "已接近上下文窗口上限，建议开新对话继续。").FontSize(11.5).TextColor(p.danger)
+					ui.Text(c, m.ContextNearLimit()).FontSize(11.5).TextColor(p.danger)
 				}
 			})
 		},
@@ -513,16 +519,17 @@ func (a *app) buildRevertConfirmDialog(c *ui.Context, p palette) {
 	if a.revertConfirm == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "revert-backdrop",
 		dialogKey:    "revert-dialog",
 		width:        400,
 		estHeight:    168,
-		title:        "撤销这轮对话？",
-		detail:       "撤销此消息将同时清除该消息之后的所有回复与操作记录。",
+		title:        m.RevertConfirmTitle(),
+		detail:       m.RevertConfirmDetail(),
 		cancelKey:    "revert-cancel",
 		confirmKey:   "revert-ok",
-		confirmLabel: "撤销",
+		confirmLabel: m.RevertConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.revertConfirm = nil },
 		onConfirm:    func() { a.confirmRevertMessage(c) },
@@ -534,16 +541,17 @@ func (a *app) buildRetryConfirmDialog(c *ui.Context, p palette) {
 	if !a.retryConfirm {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "retry-backdrop",
 		dialogKey:    "retry-dialog",
 		width:        420,
 		estHeight:    190,
-		title:        "重新生成这次回答？",
-		detail:       "这会丢掉本轮已经做过的工作——读过的文件、跑过的命令、写到一半的回答——并从你最后一条消息重新开始，重新消耗一次 token。\n想保留这些、只把没做完的做完，请选「继续」。",
+		title:        m.RetryConfirmTitle(),
+		detail:       m.RetryConfirmDetail(),
 		cancelKey:    "retry-cancel",
 		confirmKey:   "retry-ok",
-		confirmLabel: "重新生成",
+		confirmLabel: m.RetryConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.retryConfirm = false },
 		onConfirm: func() {
@@ -569,9 +577,10 @@ func (a *app) buildQuotePreviewPopover(c *ui.Context, p palette) {
 		a.quotePreviewID = ""
 		return
 	}
-	sourceLabel := "助手消息"
+	m := locales.In(c.Locale())
+	sourceLabel := m.QuoteSourceAssistant()
 	if current.from == "user" {
-		sourceLabel = "你的消息"
+		sourceLabel = m.QuoteSourceUser()
 	}
 
 	a.buildPopover(c, p, popoverSpec{
@@ -584,7 +593,7 @@ func (a *app) buildQuotePreviewPopover(c *ui.Context, p palette) {
 		maxHeight:    360,
 		surface:      popoverSurfacePanel,
 		role:         ui.RoleDialog,
-		label:        "对话引用",
+		label:        m.QuotePopoverLabel(),
 		onClose:      func() { a.quotePreviewID = "" },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Children(func() {
@@ -615,6 +624,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 	if lb == nil || len(lb.images) == 0 {
 		return
 	}
+	m := locales.In(c.Locale())
 	if lb.index < 0 || lb.index >= len(lb.images) {
 		lb.index = 0
 	}
@@ -622,7 +632,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		lb.scale = 1
 	}
 	cur := lb.images[lb.index]
-	bmp := a.mediaBitmap(cur.path)
+	bmp, bmpLoading := a.mediaBitmapState(cur.path)
 	winW, winH := c.Size()
 
 	resetTransform := func() {
@@ -654,7 +664,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		// 底层 72% 深色遮罩：点击空白关闭，不包裹图片与按钮避免误关。
 		scrim := ui.ButtonBase(c.Key("lightbox-backdrop")).Absolute().Fill().
 			Background(ui.RGBA(0, 0, 0, 0.72)).Modal().
-			Transition(motion.BackdropFade()).Role(ui.RoleDialog).Label("图片预览：" + cur.title)
+			Transition(motion.BackdropFade()).Role(ui.RoleDialog).Label(m.LightboxLabel(cur.title))
 
 		if scrim.OverlayShortcut(0, ui.KeyEscape) {
 			a.closeImageLightbox()
@@ -705,9 +715,13 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 			stage.Children(func() {
 				if bmp != nil {
 					ui.Image(c, bmp).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
+				} else if bmpLoading {
+					ui.Box(c).Padding(24, 32).Background(p.float).Children(func() {
+						ui.Text(c, m.CommonLoading()).FontSize(13).TextColor(p.inkMuted)
+					})
 				} else {
 					ui.Box(c).Padding(24, 32).Background(p.float).Children(func() {
-						ui.Text(c, "无法加载图片："+cur.title).FontSize(13).TextColor(p.inkMuted)
+						ui.Text(c, m.LightboxLoadFailed(cur.title)).FontSize(13).TextColor(p.inkMuted)
 					})
 				}
 			})
@@ -737,25 +751,25 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 				if copied {
 					cpIcon, cpCol = iconCheck, p.ok
 				}
-				glassIconBtn("lightbox-copy", cpIcon, "复制图片", "复制图片到剪贴板", cpCol, func() {
+				glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
 					raw, err := a.readMediaImageBytes(cur.path)
 					if err != nil {
-						a.pushToast(ui.Toast{Title: "复制图片失败：" + err.Error(), Type: "error"})
+						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					if err := mygo.Clipboard.WriteImage(raw); err != nil {
-						a.pushToast(ui.Toast{Title: "复制图片失败：" + err.Error(), Type: "error"})
+						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					lb.copiedUntil = c.Now().Add(1500 * time.Millisecond)
 				})
-				glassIconBtn("lightbox-save", iconDownload, "另存为", "保存图片到本地", ui.RGB(255, 255, 255), func() {
+				glassIconBtn("lightbox-save", iconDownload, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), ui.RGB(255, 255, 255), func() {
 					if a.saveFileDialog == nil {
 						return
 					}
 					raw, err := a.readMediaImageBytes(cur.path)
 					if err != nil {
-						a.pushToast(ui.Toast{Title: "读取原图失败：" + err.Error(), Type: "error"})
+						a.pushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					saveDlg, update := a.saveFileDialog, a.update
@@ -765,7 +779,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					}
 					go func() {
 						dst, err := saveDlg(mygo.SaveDialogOptions{
-							Title:       "保存图片",
+							Title:       locales.LightboxSaveDialogTitle(),
 							DefaultPath: defName,
 						})
 						if err != nil || strings.TrimSpace(dst) == "" {
@@ -773,28 +787,28 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 						}
 						if wErr := os.WriteFile(dst, raw, 0o644); wErr != nil {
 							update(func() {
-								a.pushToast(ui.Toast{Title: "保存图片失败：" + wErr.Error(), Type: "error"})
+								a.pushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
 							})
 							return
 						}
 						update(func() {
-							a.pushToast(ui.Toast{Title: "已保存图片到 " + filepath.Base(dst)})
+							a.pushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
 						})
 					}()
 				})
-				glassIconBtn("lightbox-close", iconClose, "关闭图片预览", "关闭 (Esc)", ui.RGB(255, 255, 255), a.closeImageLightbox)
+				glassIconBtn("lightbox-close", iconClose, m.LightboxCloseLabel(), m.SettingsCloseTooltip(), ui.RGB(255, 255, 255), a.closeImageLightbox)
 			})
 		})
 
 		// 左下角毛玻璃缩放条（- / 100% / + / 适应）。
 		ui.Row(c.Key("lightbox-zoombar")).Absolute().Left(20).Bottom(20).Padding(4, 6).Gap(2).Radius(19).
 			Background(glassPillBg).Border(1, glassPillBorder).AlignItems(ui.Center).Children(func() {
-			glassIconBtn("lightbox-zoom-out", iconZoomOut, "缩小", "缩小 (-)", ui.RGB(255, 255, 255), func() {
+			glassIconBtn("lightbox-zoom-out", iconZoomOut, m.LightboxZoomOutLabel(), m.LightboxZoomOutTooltip(), ui.RGB(255, 255, 255), func() {
 				setScale(lb.scale / 1.25)
 			})
 			pctLabel := fmt.Sprintf("%d%%", int(math.Round(float64(lb.scale)*100)))
 			pctBtn := ui.ButtonBase(c.Key("lightbox-zoom-pct")).Height(28).Padding(0, 8).Radius(14).Center().
-				Cursor(ui.CursorPointer).Label("重置缩放").Tooltip("重置为 100% (0)").Transition(motion.HoverColors())
+				Cursor(ui.CursorPointer).Label(m.LightboxZoomResetLabel()).Tooltip(m.LightboxZoomResetTooltip()).Transition(motion.HoverColors())
 			if pctBtn.Hovered() {
 				pctBtn.Background(ui.RGBA(255, 255, 255, 0.14))
 			}
@@ -802,11 +816,11 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 				ui.Text(c, pctLabel).FontSize(12).TextColor(ui.RGB(255, 255, 255)).FontFeatures("tnum").SingleLine()
 			})
 			pctBtn.OnClick(resetTransform)
-			glassIconBtn("lightbox-zoom-in", iconZoomIn, "放大", "放大 (+)", ui.RGB(255, 255, 255), func() {
+			glassIconBtn("lightbox-zoom-in", iconZoomIn, m.LightboxZoomInLabel(), m.LightboxZoomInTooltip(), ui.RGB(255, 255, 255), func() {
 				setScale(lb.scale * 1.25)
 			})
 			if lb.scale != 1 || lb.offsetX != 0 || lb.offsetY != 0 {
-				glassIconBtn("lightbox-zoom-fit", iconMaximize2, "适应窗口", "适应窗口 (0)", ui.RGB(255, 255, 255), resetTransform)
+				glassIconBtn("lightbox-zoom-fit", iconMaximize2, m.LightboxZoomFitLabel(), m.LightboxZoomFitTooltip(), ui.RGB(255, 255, 255), resetTransform)
 			}
 		})
 
@@ -822,7 +836,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 
 			prevBtn := ui.ButtonBase(c.Key("lightbox-prev")).Absolute().Left(20).Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
 				Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).
-				Label("上一张").Transition(motion.HoverColors())
+				Label(m.LightboxPrev()).Transition(motion.HoverColors())
 			if prevBtn.Hovered() {
 				prevBtn.Background(ui.RGBA(255, 255, 255, 0.24))
 			}
@@ -833,7 +847,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 
 			nextBtn := ui.ButtonBase(c.Key("lightbox-next")).Absolute().Right(20).Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
 				Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).
-				Label("下一张").Transition(motion.HoverColors())
+				Label(m.LightboxNext()).Transition(motion.HoverColors())
 			if nextBtn.Hovered() {
 				nextBtn.Background(ui.RGBA(255, 255, 255, 0.24))
 			}
@@ -849,16 +863,17 @@ func (a *app) buildArchivedClearDialog(c *ui.Context, p palette) {
 	if !a.archivedClearConfirm {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "arch-clear-backdrop",
 		dialogKey:    "arch-clear-dialog",
 		width:        400,
 		estHeight:    168,
-		title:        "清空全部已归档聊天？",
-		detail:       "这会永久删除所有已归档会话及其消息，无法恢复。",
+		title:        m.ArchivedClearConfirmTitle(),
+		detail:       m.ArchivedClearConfirmDetail(),
 		cancelKey:    "arch-clear-cancel",
 		confirmKey:   "arch-clear-ok",
-		confirmLabel: "永久清空",
+		confirmLabel: m.ArchivedClearConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.archivedClearConfirm = false },
 		onConfirm: func() {

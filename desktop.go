@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -42,15 +43,32 @@ func parseDeepLinkSessionID(raw string) (string, bool) {
 
 // desktopBridge 集中管理主窗口的 MyGo 原生桌面能力：菜单栏、托盘、深链、文件拖放、系统通知、防休眠、多窗口协调与自动更新停止。
 type desktopBridge struct {
-	window     *mygo.Window
-	app        *app
-	tray       *mygo.Tray
-	quitting   bool
-	stopUpdate chan struct{}
-	stopOnce   sync.Once
+	window           *mygo.Window
+	app              *app
+	tray             *mygo.Tray
+	quitting         bool
+	stopUpdate       chan struct{}
+	stopOnce         sync.Once
+	offLocaleChanged func()
 
 	awakeMu      sync.Mutex
 	awakeRelease func()
+}
+
+// currentChosenLocale 返回用户手动选定的界面语言标签，跟随系统时返回 ""。
+func (a *app) currentChosenLocale() string {
+	if a.chosenLocale == nil {
+		return ""
+	}
+	return a.chosenLocale()
+}
+
+// changeLocale 切换界面语言；传 "" 表示跟随系统语言。
+func (a *app) changeLocale(tag string) {
+	if a.setLocale == nil {
+		return
+	}
+	a.setLocale(tag)
 }
 
 // recentSessionsForTray 返回最多 limit 条未归档会话（按最近更新倒序），供系统托盘「最近会话」子菜单使用。
@@ -73,11 +91,15 @@ func recentSessionsForTray(sessions []session.Summary, limit int) []session.Summ
 }
 
 func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
+	return b.buildTrayMenuFor(locales.In(mygo.App.Locale()), showMain)
+}
+
+func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *mygo.Menu {
 	recent := recentSessionsForTray(b.app.sessions, 8)
 	var recentItems []*mygo.MenuItem
 	if len(recent) == 0 {
 		recentItems = []*mygo.MenuItem{{
-			Label:    "还没有会话",
+			Label:    m.TrayNoSessions(),
 			Disabled: true,
 		}}
 	} else {
@@ -85,7 +107,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 			sid := s.ID
 			title := strings.TrimSpace(s.Title)
 			if title == "" {
-				title = "新会话"
+				title = m.TrayNewSessionFallback()
 			}
 			if r := []rune(title); len(r) > 32 {
 				title = string(r[:32]) + "…"
@@ -102,7 +124,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{
-			Label: "显示 / 隐藏 Plume",
+			Label: m.TrayToggleWindow(),
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if b.window.IsVisible() && b.window.IsFocused() {
 					b.window.Hide()
@@ -113,7 +135,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 		},
 		mygo.Separator(),
 		{
-			Label:       "新对话",
+			Label:       m.MenuNewChat(),
 			Accelerator: "CmdOrCtrl+N",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
@@ -121,12 +143,12 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 			},
 		},
 		{
-			Label:   "最近会话",
+			Label:   m.TrayRecentSessions(),
 			Type:    mygo.MenuItemSubmenu,
 			Submenu: recentItems,
 		},
 		{
-			Label:       "命令面板",
+			Label:       m.MenuCommandPalette(),
 			Accelerator: "CmdOrCtrl+K",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
@@ -139,7 +161,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 			},
 		},
 		{
-			Label:       "设置…",
+			Label:       m.MenuSettings(),
 			Accelerator: "CmdOrCtrl+,",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
@@ -150,7 +172,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 			},
 		},
 		{
-			Label: "检查更新…",
+			Label: m.TrayCheckUpdates(),
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() { b.app.openAboutAndCheckUpdates() })
@@ -158,7 +180,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 		},
 		mygo.Separator(),
 		{
-			Label:   "开机时启动",
+			Label:   m.TrayLaunchAtLogin(),
 			Type:    mygo.MenuItemCheckbox,
 			Checked: b.app.isOpenAtLogin(),
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
@@ -168,7 +190,7 @@ func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 		},
 		mygo.Separator(),
 		{
-			Label: "退出 Plume",
+			Label: m.TrayQuitApp(),
 			Role:  mygo.RoleQuit,
 		},
 	})
@@ -186,6 +208,8 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 	a.focusMainWindow = showMain
 	a.openAtLogin = mygo.App.OpenAtLogin
 	a.setOpenAtLogin = mygo.App.SetOpenAtLogin
+	a.chosenLocale = mygo.App.ChosenLocale
+	a.setLocale = mygo.App.SetLocale
 
 	openDeepLink := func(raw string) {
 		if sid, ok := parseDeepLinkSessionID(raw); ok {
@@ -227,7 +251,7 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 		defer b.awakeMu.Unlock()
 		if active {
 			if b.awakeRelease == nil {
-				b.awakeRelease = mygo.Power.KeepAwake("Plume 正在生成回复", false)
+				b.awakeRelease = mygo.Power.KeepAwake(locales.PowerKeepAwakeReason(), false)
 			}
 			return
 		}
@@ -278,7 +302,16 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 		}
 	}
 
-	// 6. 深链与二次启动唤醒。
+	// 6. 语言变化时重建自定义标签的原生菜单栏与系统托盘菜单（带 Role 的菜单项由 MyGo 自动同步）。
+	b.offLocaleChanged = mygo.App.OnLocaleChanged(func(locale string) {
+		m := locales.In(locale)
+		mygo.App.SetMenu(buildApplicationMenuFor(m, window, a, showMain))
+		if b.tray != nil {
+			b.tray.SetMenu(b.buildTrayMenuFor(m, showMain))
+		}
+	})
+
+	// 7. 深链与二次启动唤醒。
 	mygo.App.OnOpenURL(openDeepLink)
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
 		showMain()
@@ -291,6 +324,9 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 	})
 
 	window.OnClosed(func() {
+		if b.offLocaleChanged != nil {
+			b.offLocaleChanged()
+		}
 		b.stopOnce.Do(func() { close(b.stopUpdate) })
 		a.setKeepAwake(false)
 		a.closeAllSessionTerminals()
@@ -300,15 +336,19 @@ func setupDesktopBridge(window *mygo.Window, a *app) *desktopBridge {
 }
 
 func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Menu {
+	return buildApplicationMenuFor(locales.In(mygo.App.Locale()), window, a, showMain)
+}
+
+func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, showMain func()) *mygo.Menu {
 	var top []*mygo.MenuItem
 	if runtime.GOOS == "darwin" {
 		top = append(top, &mygo.MenuItem{
 			Label: "Plume",
 			Submenu: []*mygo.MenuItem{
-				{Label: "关于 Plume", Role: mygo.RoleAbout},
+				{Label: m.MenuAboutApp(), Role: mygo.RoleAbout},
 				mygo.Separator(),
 				{
-					Label:       "设置…",
+					Label:       m.MenuSettings(),
 					Accelerator: "CmdOrCtrl+,",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -329,10 +369,10 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 	}
 	top = append(top,
 		&mygo.MenuItem{
-			Label: "文件",
+			Label: m.MenuFile(),
 			Submenu: []*mygo.MenuItem{
 				{
-					Label:       "新对话",
+					Label:       m.MenuNewChat(),
 					Accelerator: "CmdOrCtrl+N",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -340,7 +380,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "命令面板",
+					Label:       m.MenuCommandPalette(),
 					Accelerator: "CmdOrCtrl+K",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -357,7 +397,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 			},
 		},
 		&mygo.MenuItem{
-			Label: "编辑",
+			Label: m.MenuEdit(),
 			Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleUndo},
 				{Role: mygo.RoleRedo},
@@ -370,10 +410,10 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 			},
 		},
 		&mygo.MenuItem{
-			Label: "视图",
+			Label: m.MenuView(),
 			Submenu: []*mygo.MenuItem{
 				{
-					Label:       "切换侧边栏",
+					Label:       m.MenuToggleSidebar(),
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -381,7 +421,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "切换终端面板",
+					Label:       m.MenuToggleTerminal(),
 					Accelerator: "Ctrl+`",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -389,7 +429,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "项目文件",
+					Label:       m.MenuProjectFiles(),
 					Accelerator: "CmdOrCtrl+P",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -397,7 +437,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "Git 面板",
+					Label:       m.MenuGitPanel(),
 					Accelerator: "CmdOrCtrl+Shift+G",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -409,7 +449,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 			},
 		},
 		&mygo.MenuItem{
-			Label: "窗口",
+			Label: m.MenuWindow(),
 			Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleMinimize},
 				{Role: mygo.RoleZoom},
