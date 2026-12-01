@@ -14,6 +14,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
+	"plume/internal/session"
 )
 
 // composer_autocomplete.go 实现输入框的 @ 引用（工作区文件/目录、历史会话、本机文件选择）、
@@ -49,6 +52,7 @@ const (
 
 type acItem struct {
 	id          string
+	groupKey    string
 	group       string
 	kind        acItemKind
 	title       string
@@ -68,18 +72,23 @@ type acFileEntry struct {
 	rootLabel string
 }
 
+const (
+	acSourceProject  = "project"
+	acSourcePersonal = "personal"
+)
+
 type localCommand struct {
 	name        string
 	description string
 	path        string
-	source      string
+	sourceKind  string
 }
 
 type localSkill struct {
 	name        string
 	description string
 	path        string
-	source      string
+	sourceKind  string
 }
 
 type composerAutocompleteState struct {
@@ -316,21 +325,21 @@ func (a *app) ensureLocalExtensionsLoaded() {
 func discoverLocalCommands(cwd, dataDir string) []localCommand {
 	home, _ := os.UserHomeDir()
 	type dirSource struct {
-		dir    string
-		source string
+		dir        string
+		sourceKind string
 	}
 	var dirs []dirSource
 	if cwd != "" {
 		dirs = append(dirs,
-			dirSource{filepath.Join(cwd, ".plume", "commands"), "项目"},
-			dirSource{filepath.Join(cwd, ".claude", "commands"), "项目"},
+			dirSource{filepath.Join(cwd, ".plume", "commands"), acSourceProject},
+			dirSource{filepath.Join(cwd, ".claude", "commands"), acSourceProject},
 		)
 	}
 	if dataDir != "" {
-		dirs = append(dirs, dirSource{filepath.Join(dataDir, "commands"), "个人"})
+		dirs = append(dirs, dirSource{filepath.Join(dataDir, "commands"), acSourcePersonal})
 	}
 	if home != "" {
-		dirs = append(dirs, dirSource{filepath.Join(home, ".claude", "commands"), "个人"})
+		dirs = append(dirs, dirSource{filepath.Join(home, ".claude", "commands"), acSourcePersonal})
 	}
 
 	seen := map[string]bool{}
@@ -359,14 +368,11 @@ func discoverLocalCommands(cwd, dataDir string) []localCommand {
 			}
 			seen[key] = true
 			desc := extractMarkdownDescription(p)
-			if desc == "" {
-				desc = ds.source + "命令"
-			}
 			out = append(out, localCommand{
 				name:        name,
 				description: desc,
 				path:        p,
-				source:      ds.source,
+				sourceKind:  ds.sourceKind,
 			})
 			return nil
 		})
@@ -379,24 +385,24 @@ func discoverLocalCommands(cwd, dataDir string) []localCommand {
 func discoverLocalSkills(cwd, dataDir string) []localSkill {
 	home, _ := os.UserHomeDir()
 	type dirSource struct {
-		dir    string
-		source string
+		dir        string
+		sourceKind string
 	}
 	var dirs []dirSource
 	if cwd != "" {
 		dirs = append(dirs,
-			dirSource{filepath.Join(cwd, ".plume", "skills"), "项目"},
-			dirSource{filepath.Join(cwd, ".agents", "skills"), "项目"},
-			dirSource{filepath.Join(cwd, ".claude", "skills"), "项目"},
+			dirSource{filepath.Join(cwd, ".plume", "skills"), acSourceProject},
+			dirSource{filepath.Join(cwd, ".agents", "skills"), acSourceProject},
+			dirSource{filepath.Join(cwd, ".claude", "skills"), acSourceProject},
 		)
 	}
 	if dataDir != "" {
-		dirs = append(dirs, dirSource{filepath.Join(dataDir, "skills"), "个人"})
+		dirs = append(dirs, dirSource{filepath.Join(dataDir, "skills"), acSourcePersonal})
 	}
 	if home != "" {
 		dirs = append(dirs,
-			dirSource{filepath.Join(home, ".agents", "skills"), "个人"},
-			dirSource{filepath.Join(home, ".claude", "skills"), "个人"},
+			dirSource{filepath.Join(home, ".agents", "skills"), acSourcePersonal},
+			dirSource{filepath.Join(home, ".claude", "skills"), acSourcePersonal},
 		)
 	}
 
@@ -426,14 +432,11 @@ func discoverLocalSkills(cwd, dataDir string) []localSkill {
 			}
 			seen[key] = true
 			desc := strings.TrimSpace(fmDesc)
-			if desc == "" {
-				desc = ds.source + "技能"
-			}
 			out = append(out, localSkill{
 				name:        name,
 				description: desc,
 				path:        skillFile,
-				source:      ds.source,
+				sourceKind:  ds.sourceKind,
 			})
 		}
 	}
@@ -580,7 +583,7 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 		a.ensureLocalExtensionsLoaded()
 	}
 
-	items := a.buildAutocompleteItems(trig, c.Now())
+	items := a.buildAutocompleteItems(locales.In(c.Locale()), trig, c.Now())
 	trigKey := fmt.Sprintf("%d:%d:%s", trig.kind, trig.startRune, trig.query)
 	if a.ac.lastTriggerKey != trigKey {
 		a.ac.lastTriggerKey = trigKey
@@ -599,36 +602,51 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	a.ac.open = true
 }
 
-func (a *app) buildAutocompleteItems(trig composerTrigger, now time.Time) []acItem {
+func acSourceLabel(m locales.Messages, sourceKind string) string {
+	if sourceKind == acSourceProject {
+		return m.SidebarSectionProjects()
+	}
+	return m.AcSourcePersonal()
+}
+
+func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, now time.Time) []acItem {
 	q := trig.query
 	switch trig.kind {
 	case triggerSlash:
 		var out []acItem
-		if _, ok := acMatchScore(q, "clear"); ok || strings.Contains("新对话", strings.ToLower(q)) {
+		lq := strings.ToLower(q)
+		if _, ok := acMatchScore(q, "clear"); ok || strings.Contains("新对话new chat", lq) || strings.Contains(strings.ToLower(m.MenuNewChat()), lq) {
 			out = append(out, acItem{
 				id:       "cmd-clear",
-				group:    "命令",
+				groupKey: "commands",
+				group:    m.AcGroupCommands(),
 				kind:     acKindClear,
 				title:    "/clear",
-				subtitle: "开启一段新对话",
-				badge:    "内置",
+				subtitle: m.AcClearSubtitle(),
+				badge:    m.AcBadgeBuiltin(),
 				insert:   "",
 				icon:     iconSquarePen,
 			})
 		}
 		for _, cmd := range a.ac.commands {
+			sourceLabel := acSourceLabel(m, cmd.sourceKind)
+			desc := cmd.description
+			if desc == "" {
+				desc = m.AcCommandDesc(sourceLabel)
+			}
 			if _, ok := acMatchScore(q, cmd.name); !ok {
-				if _, ok2 := acMatchScore(q, cmd.description); !ok2 {
+				if _, ok2 := acMatchScore(q, desc); !ok2 {
 					continue
 				}
 			}
 			out = append(out, acItem{
 				id:          "cmd-" + cmd.name,
-				group:       "命令",
+				groupKey:    "commands",
+				group:       m.AcGroupCommands(),
 				kind:        acKindCommand,
 				title:       "/" + cmd.name,
-				subtitle:    cmd.description,
-				badge:       cmd.source,
+				subtitle:    desc,
+				badge:       sourceLabel,
 				insert:      "/" + cmd.name + " ",
 				commandPath: cmd.path,
 				icon:        iconTerminal,
@@ -639,18 +657,24 @@ func (a *app) buildAutocompleteItems(trig composerTrigger, now time.Time) []acIt
 	case triggerDollar:
 		var out []acItem
 		for _, sk := range a.ac.skills {
+			sourceLabel := acSourceLabel(m, sk.sourceKind)
+			desc := sk.description
+			if desc == "" {
+				desc = m.AcSkillDesc(sourceLabel)
+			}
 			if _, ok := acMatchScore(q, sk.name); !ok {
-				if _, ok2 := acMatchScore(q, sk.description); !ok2 {
+				if _, ok2 := acMatchScore(q, desc); !ok2 {
 					continue
 				}
 			}
 			out = append(out, acItem{
 				id:        "skill-" + sk.name,
-				group:     "技能",
+				groupKey:  "skills",
+				group:     m.AcGroupSkills(),
 				kind:      acKindSkill,
 				title:     "$" + sk.name,
-				subtitle:  sk.description,
-				badge:     sk.source,
+				subtitle:  desc,
+				badge:     sourceLabel,
 				insert:    "$" + sk.name + " ",
 				skillPath: sk.path,
 				icon:      iconSparkles,
@@ -692,7 +716,8 @@ func (a *app) buildAutocompleteItems(trig composerTrigger, now time.Time) []acIt
 				score: sc,
 				item: acItem{
 					id:       "file-" + f.rel,
-					group:    "文件与目录",
+					groupKey: "files",
+					group:    m.AcGroupFilesDirs(),
 					kind:     kind,
 					title:    filepath.Base(f.rel),
 					subtitle: dirPart,
@@ -721,7 +746,7 @@ func (a *app) buildAutocompleteItems(trig composerTrigger, now time.Time) []acIt
 			}
 			title := s.Title
 			if title == "" {
-				title = "新会话"
+				title = m.TrayNewSessionFallback()
 			}
 			if q != "" {
 				if _, ok := acMatchScore(q, title); !ok {
@@ -732,11 +757,12 @@ func (a *app) buildAutocompleteItems(trig composerTrigger, now time.Time) []acIt
 			}
 			out = append(out, acItem{
 				id:        "sess-" + s.ID,
-				group:     "历史会话",
+				groupKey:  "history",
+				group:     m.AcGroupHistory(),
 				kind:      acKindSession,
 				title:     title,
-				subtitle:  sessionAge(time.UnixMilli(s.UpdatedAt), now),
-				badge:     "会话",
+				subtitle:  sessionAgeFor(m, time.UnixMilli(s.UpdatedAt), now),
+				badge:     m.CmdKGroupSession(),
 				insert:    "@session:" + s.ID + " ",
 				sessionID: s.ID,
 				icon:      iconMessagesSquare,
@@ -747,13 +773,15 @@ func (a *app) buildAutocompleteItems(trig composerTrigger, now time.Time) []acIt
 			}
 		}
 
-		if q == "" || strings.Contains("浏览本机文件file", strings.ToLower(q)) {
+		lq := strings.ToLower(q)
+		if q == "" || strings.Contains("浏览本机文件browse local files file", lq) || strings.Contains(strings.ToLower(m.AcBrowseFilesTitle()), lq) {
 			out = append(out, acItem{
 				id:       "pick-local-file",
-				group:    "操作",
+				groupKey: "action",
+				group:    m.CmdKGroupAction(),
 				kind:     acKindPickFile,
-				title:    "浏览本机文件…",
-				subtitle: "通过系统文件选择器添加附件",
+				title:    m.AcBrowseFilesTitle(),
+				subtitle: m.AcBrowseFilesSubtitle(),
 				icon:     iconPaperclip,
 			})
 		}
@@ -851,18 +879,19 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 	if !a.ac.open {
 		return
 	}
-	headerTitle := "引用文件或历史会话"
-	emptyText := "没有匹配的引用"
+	m := locales.In(c.Locale())
+	headerTitle := m.AcHeaderRefs()
+	emptyText := m.AcEmptyRefs()
 	switch a.ac.trigger.kind {
 	case triggerSlash:
-		headerTitle = "命令"
-		emptyText = "没有匹配的命令"
+		headerTitle = m.AcGroupCommands()
+		emptyText = m.AcEmptyCommands()
 	case triggerDollar:
-		headerTitle = "技能"
-		emptyText = "未发现匹配的技能"
+		headerTitle = m.AcGroupSkills()
+		emptyText = m.AcEmptySkills()
 	case triggerAt:
 		if a.ac.fileCacheLoading && len(a.ac.items) == 0 {
-			emptyText = "正在扫描工作区文件…"
+			emptyText = m.AcScanningWorkspace()
 		}
 	}
 
@@ -887,7 +916,7 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 				BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
 				ui.Text(c, headerTitle).FontSize(11.5).FontWeight(500).TextColor(p.inkFaint).SingleLine()
 				ui.Spacer(c)
-				ui.Text(c, "↑↓ 选择 · Tab/Enter 确认").FontSize(11).TextColor(p.inkFaint).SingleLine()
+				ui.Text(c, m.AcFooterHints()).FontSize(11).TextColor(p.inkFaint).SingleLine()
 			})
 		},
 		body: func(_ ui.Element) {
@@ -895,17 +924,17 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 				popoverMenuEmpty(c, emptyText, p)
 				return
 			}
-			lastGroup := ""
+			lastGroupKey := ""
 			for i, item := range a.ac.items {
 				idx := i
 				it := item
-				if it.group != "" && it.group != lastGroup {
-					lastGroup = it.group
+				if it.group != "" && it.groupKey != lastGroupKey {
+					lastGroupKey = it.groupKey
 					topPad := float32(4)
 					if i > 0 {
 						topPad = 8
 					}
-					popoverMenuSectionLabel(c, "ac-grp-"+it.group, it.group, topPad, p)
+					popoverMenuSectionLabel(c, "ac-grp-"+it.groupKey, it.group, topPad, p)
 				}
 				popoverMenuItem(c, p, popoverMenuItemSpec{
 					key:              "ac-item-" + it.id,
@@ -927,21 +956,99 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 	})
 }
 
-// expandComposerText 在发送前展开自定义 /命令、附加 $技能路径提示与 @session: 会话摘要提示。
-// 若是内建立即动作（如 /clear），返回 handled=true 表示已处理且不发给模型。
-func (a *app) expandComposerText(raw string) (expanded string, handled bool) {
+type composerExpandSnapshot struct {
+	cwd           string
+	dataDir       string
+	extKey        string
+	extLoaded     bool
+	commands      []localCommand
+	skills        []localSkill
+	sessionTitles map[string]string
+	store         *session.Store
+}
+
+func (a *app) captureComposerExpandSnapshot(raw string) (composerExpandSnapshot, bool) {
+	cwd := a.currentSessionCWD()
+	extKey := cwd + "\x00" + a.dataDir
+	extLoaded := a.ac.extCacheKey == extKey && !a.ac.extCacheAt.IsZero()
+	snap := composerExpandSnapshot{
+		cwd:       cwd,
+		dataDir:   a.dataDir,
+		extKey:    extKey,
+		extLoaded: extLoaded,
+		commands:  slices.Clone(a.ac.commands),
+		skills:    slices.Clone(a.ac.skills),
+		store:     a.store,
+	}
+
+	trimmed := strings.TrimSpace(raw)
+	needsIO := false
+	if strings.HasPrefix(trimmed, "/") && trimmed != "/clear" {
+		cmdToken := trimmed[1:]
+		if idx := strings.IndexFunc(cmdToken, unicode.IsSpace); idx >= 0 {
+			cmdToken = cmdToken[:idx]
+		}
+		if cmdToken != "" {
+			if !extLoaded {
+				needsIO = true
+			} else {
+				for _, cmd := range snap.commands {
+					if strings.EqualFold(cmd.name, cmdToken) {
+						needsIO = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if strings.Contains(raw, "$") && !extLoaded {
+		needsIO = true
+	}
+	if strings.Contains(raw, "@session:") {
+		for _, field := range strings.Fields(raw) {
+			if !strings.HasPrefix(field, "@session:") {
+				continue
+			}
+			sid := strings.TrimRight(strings.TrimPrefix(field, "@session:"), ",.;:!?。，；：！？)")
+			if sid == "" {
+				continue
+			}
+			if _, exists := snap.sessionTitles[sid]; exists {
+				continue
+			}
+			if summary, ok := a.findSession(sid); ok {
+				if snap.sessionTitles == nil {
+					snap.sessionTitles = map[string]string{}
+				}
+				snap.sessionTitles[sid] = summary.Title
+				if snap.store != nil {
+					needsIO = true
+				}
+			}
+		}
+	}
+	return snap, needsIO
+}
+
+func expandComposerTextWithSnapshot(raw string, snap composerExpandSnapshot) (expanded string, scanned bool, cmds []localCommand, skills []localSkill) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", false
+		return "", false, nil, nil
 	}
-
-	// 1. 内建 /clear。
-	if trimmed == "/clear" {
-		a.openSession("")
-		return "", true
-	}
-
 	out := raw
+	cmds = snap.commands
+	skills = snap.skills
+	loaded := snap.extLoaded
+
+	ensureExts := func() {
+		if loaded {
+			return
+		}
+		cmds = discoverLocalCommands(snap.cwd, snap.dataDir)
+		skills = discoverLocalSkills(snap.cwd, snap.dataDir)
+		loaded = true
+		scanned = true
+	}
 
 	// 2. 自定义 /命令 展开。
 	if strings.HasPrefix(trimmed, "/") {
@@ -952,10 +1059,7 @@ func (a *app) expandComposerText(raw string) (expanded string, handled bool) {
 			cmdToken = cmdToken[:idx]
 		}
 		if cmdToken != "" {
-			cmds := a.ac.commands
-			if len(cmds) == 0 {
-				cmds = discoverLocalCommands(a.currentSessionCWD(), a.dataDir)
-			}
+			ensureExts()
 			for _, cmd := range cmds {
 				if strings.EqualFold(cmd.name, cmdToken) {
 					if rawDoc, err := os.ReadFile(cmd.path); err == nil {
@@ -976,10 +1080,7 @@ func (a *app) expandComposerText(raw string) (expanded string, handled bool) {
 
 	// 3. $技能引用：附带 SKILL.md 位置供模型读取。
 	if strings.Contains(out, "$") {
-		skills := a.ac.skills
-		if len(skills) == 0 {
-			skills = discoverLocalSkills(a.currentSessionCWD(), a.dataDir)
-		}
+		ensureExts()
 		var skillNotes []string
 		for _, sk := range skills {
 			token := "$" + sk.name
@@ -993,7 +1094,7 @@ func (a *app) expandComposerText(raw string) (expanded string, handled bool) {
 	}
 
 	// 4. @session:<id> 历史会话引用：附带会话标题与近期摘要上下文。
-	if strings.Contains(out, "@session:") {
+	if strings.Contains(out, "@session:") && len(snap.sessionTitles) > 0 {
 		var sessNotes []string
 		seen := map[string]bool{}
 		for _, field := range strings.Fields(out) {
@@ -1005,38 +1106,73 @@ func (a *app) expandComposerText(raw string) (expanded string, handled bool) {
 				continue
 			}
 			seen[sid] = true
-			if summary, ok := a.findSession(sid); ok {
-				note := fmt.Sprintf("session://%s（标题：%s）", sid, summary.Title)
-				if a.store != nil {
-					if msgs, err := a.store.Messages(context.Background(), sid); err == nil && len(msgs) > 0 {
-						start := max(0, len(msgs)-4)
-						var lines []string
-						for _, m := range msgs[start:] {
-							if m.IsToolResultOnly() {
-								continue
-							}
-							txt := strings.TrimSpace(m.Text())
-							if txt == "" {
-								continue
-							}
-							if r := []rune(txt); len(r) > 160 {
-								txt = string(r[:160]) + "…"
-							}
-							lines = append(lines, fmt.Sprintf("  [%s] %s", m.Role, txt))
+			title, ok := snap.sessionTitles[sid]
+			if !ok {
+				continue
+			}
+			note := fmt.Sprintf("session://%s（标题：%s）", sid, title)
+			if snap.store != nil {
+				if msgs, err := snap.store.Messages(context.Background(), sid); err == nil && len(msgs) > 0 {
+					start := max(0, len(msgs)-4)
+					var lines []string
+					for _, m := range msgs[start:] {
+						if m.IsToolResultOnly() {
+							continue
 						}
-						if len(lines) > 0 {
-							note += "\n" + strings.Join(lines, "\n")
+						txt := strings.TrimSpace(m.Text())
+						if txt == "" {
+							continue
 						}
+						if r := []rune(txt); len(r) > 160 {
+							txt = string(r[:160]) + "…"
+						}
+						lines = append(lines, fmt.Sprintf("  [%s] %s", m.Role, txt))
+					}
+					if len(lines) > 0 {
+						note += "\n" + strings.Join(lines, "\n")
 					}
 				}
-				sessNotes = append(sessNotes, note)
 			}
+			sessNotes = append(sessNotes, note)
 		}
 		if len(sessNotes) > 0 {
 			out += "\n\n<referenced_sessions>\n" + strings.Join(sessNotes, "\n\n") + "\n</referenced_sessions>"
 		}
 	}
 
+	return out, scanned, cmds, skills
+}
+
+func (a *app) applyScannedLocalExtensions(extKey string, cmds []localCommand, skills []localSkill) {
+	if a.ac.extCacheKey != "" && a.ac.extCacheKey != extKey && !a.ac.extCacheAt.IsZero() {
+		return
+	}
+	a.ac.extCacheKey = extKey
+	a.ac.extCacheAt = time.Now()
+	a.ac.extCacheLoading = false
+	a.ac.commands = cmds
+	a.ac.skills = skills
+}
+
+// expandComposerText 在发送前展开自定义 /命令、附加 $技能路径提示与 @session: 会话摘要提示。
+// 若是内建立即动作（如 /clear），返回 handled=true 表示已处理且不发给模型。
+func (a *app) expandComposerText(raw string) (expanded string, handled bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+
+	// 1. 内建 /clear。
+	if trimmed == "/clear" {
+		a.openSession("")
+		return "", true
+	}
+
+	snap, _ := a.captureComposerExpandSnapshot(raw)
+	out, scanned, cmds, skills := expandComposerTextWithSnapshot(raw, snap)
+	if scanned {
+		a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
+	}
 	return out, false
 }
 
