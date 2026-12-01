@@ -48,6 +48,46 @@ func backToLatestTransition() ui.ElementTransition {
 	}
 }
 
+// hoverRevealTransition 对齐旧 Plume HoverRowReveal 的纯淡入淡出（120ms），不带位移和缩放，避免小按钮跳动。
+func hoverRevealTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Duration:     motion.DurationInstant,
+		Ease:         motion.EaseOut,
+		ExitDuration: motion.DurationInstant,
+		ExitEase:     motion.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0},
+		Exit:         &ui.Motion{Opacity: 0},
+	}
+}
+
+// drawActionSpinner 画对齐旧 Plume ActionSpinner 的旋转圆弧：淡圆轨 + 1/4 亮弧 900ms 匀速旋转。
+func drawActionSpinner(c *ui.Context, size float32, col ui.Color) {
+	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		strokeW := max(float32(1.4), size*0.115)
+		rad := max(float32(1), (min(r.W, r.H)-strokeW)/2)
+		track := (&ui.Path{}).Circle(cx, cy, rad)
+		painter.StrokePath(track, strokeW, col.Alpha(0.22))
+
+		start := float32(0)
+		if !painter.Preferences().ReduceMotion {
+			painter.AnimationFrameRate(decorativeFrameRate)
+			start = float32(math.Mod(float64(painter.Now().UnixMilli()), 900.0) / 900.0)
+		}
+		const arcLen float32 = 0.28
+		end := start + arcLen
+		if end <= 1 {
+			arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(start, end)
+			painter.StrokePath(arc, strokeW, col)
+		} else {
+			arc1 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(start, 1)
+			arc2 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(0, end-1)
+			painter.StrokePath(arc1, strokeW, col)
+			painter.StrokePath(arc2, strokeW, col)
+		}
+	})
+}
+
 // animateFrom 让元素第一次构建时摆在 from，下一帧起按 anim 走向 to。mygo 第一次拿到姿态会直接摆上去，
 // 所以要先摆起点、再要一帧给终点。动画只重绘，不重跑视图；减少动态效果时直接到位，只有 Fade 照样淡入。
 func animateFrom(c *ui.Context, el ui.Element, from, to ui.Pose, anim ui.Animation) {
@@ -180,18 +220,43 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 // 滚动用 AnimatePose：三份同样的字排成一行，一次平移两份的距离，停下时第三份正好落在原位，看上去是循环了两遍；
 // 整个过程只重绘，不重跑视图。
 func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active bool) {
+	plumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0)
+}
+
+// plumeScrollTextWithClear 在 plumeScrollText 基础上支持悬停控件让位（对齐旧 Plume HoverRow + ScrollText）：
+// reveal 为真时把右端 hoverClear 像素整段清空再向左 22px 柔化渐隐，使按钮下方不透出残字；
+// 即使静止时装得下，只要扣除 hoverClear 后装不下，active 时同样会延迟 300ms 滚动两遍。
+func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reveal bool, hoverClear float32) ui.Rect {
 	const gap float32 = 44
 	const speed = 46.0
 	const startDelay = 300 * time.Millisecond
 
 	wrap := ui.Box(c.Key(key)).Grow(1).MinWidth(0).Height(fontSize * 1.45).Justify(ui.Center).Clip()
-	boxW := wrap.Bounds().W
+	bounds := wrap.Bounds()
+	boxW := bounds.W
 	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
-	overflows := boxW > 10 && textW > boxW+1
-	scrolling := active && overflows && !c.Preferences().ReduceMotion
+	clipped := boxW > 10 && textW > boxW+1
+	clearPx := max(float32(0), hoverClear)
+	unread := boxW > 10 && textW > max(float32(0), boxW-clearPx)+1
+	scrolling := active && unread && !c.Preferences().ReduceMotion
 
-	if overflows {
-		rightFrac := min(float32(0.45), 22.0/boxW)
+	clearTarget := float32(0)
+	if reveal && clearPx > 0.5 && unread {
+		clearTarget = min(boxW*0.80, clearPx)
+	}
+	clearAnimPx := wrap.AnimateTo("clear-r", clearTarget, ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut})
+
+	needRightFade := clipped || clearAnimPx > 0.5
+	if boxW > 10 && (needRightFade || scrolling) {
+		clearFrac := min(float32(0.85), clearAnimPx/boxW)
+		fadeEnd := max(float32(0), 1-clearFrac)
+		rightFadeW := float32(22.0)
+		if !clipped && clearTarget > 0 {
+			rightFadeW = min(rightFadeW, clearAnimPx+12)
+		}
+		rightFrac := min(fadeEnd*0.65, rightFadeW/boxW)
+		fadeStart := max(float32(0), fadeEnd-rightFrac)
+
 		leftTarget := float32(0)
 		leftAnim := ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut}
 		if scrolling {
@@ -200,19 +265,22 @@ func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight i
 		}
 		leftFrac := wrap.AnimateTo("fade-l", leftTarget, leftAnim)
 		solid := ui.RGB(0, 0, 0)
-		stops := make([]ui.GradientStop, 0, 4)
+		stops := make([]ui.GradientStop, 0, 5)
 		if leftFrac > 0.002 {
 			stops = append(stops,
 				ui.GradientStop{Color: ui.Transparent, At: 0},
-				ui.GradientStop{Color: solid, At: leftFrac},
+				ui.GradientStop{Color: solid, At: min(leftFrac, fadeStart)},
 			)
 		} else {
 			stops = append(stops, ui.GradientStop{Color: solid, At: 0})
 		}
 		stops = append(stops,
-			ui.GradientStop{Color: solid, At: max(leftFrac, 1-rightFrac)},
-			ui.GradientStop{Color: ui.Transparent, At: 1},
+			ui.GradientStop{Color: solid, At: max(leftFrac, fadeStart)},
+			ui.GradientStop{Color: ui.Transparent, At: fadeEnd},
 		)
+		if fadeEnd < 0.999 {
+			stops = append(stops, ui.GradientStop{Color: ui.Transparent, At: 1})
+		}
 		wrap.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: stops})
 	}
 
@@ -233,6 +301,7 @@ func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight i
 			}
 		})
 	})
+	return bounds
 }
 
 // segmentedState 是分段器指示块的状态：satin 的双沿差速液态指示器。
