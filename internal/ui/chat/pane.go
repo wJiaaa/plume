@@ -46,24 +46,31 @@ func (s *State) BuildPane(c *ui.Context, p design.Palette, props PaneProps) {
 	})
 }
 
-// buildWelcome 画新对话的欢迎页：居中标志、问候语和输入框，每次回到新对话按 satin 的错峰节奏依次浮入。
+// buildWelcome 画新对话的欢迎页：三轨垂直网格将输入框卡片严格锚定在主画布几何垂直中心，
+// 标志与问候语排布在输入框正上方；窗口较矮或输入多行撑高时顶轨按内容保底、底轨自然让步，
+// 保证头部不超出主画布顶边且输入框不超出底边。每次回到新对话按 satin 的错峰节奏依次浮入。
 func (s *State) buildWelcome(c *ui.Context, p design.Palette, props PaneProps) {
 	enterFrom := ui.Pose{Y: 8, Fade: 1}
 
 	screenKey := fmt.Sprintf("welcome-screen-%d", s.WelcomeShown)
-	ui.Column(c.Key(screenKey)).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 28, 48, 28).Gap(32).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(16).Children(func() {
-			logo := design.BrandLogo(c, "welcome-logo", props.BrandLogo, 56)
-			design.AnimateFrom(c, logo, enterFrom, ui.Pose{}, design.StaggerAnimation(0))
-			title := ui.Text(c, Greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.Ink)
-			design.AnimateFrom(c, title, enterFrom, ui.Pose{}, design.StaggerAnimation(1))
+	ui.Grid(c.Key(screenKey)).Grow(1).FillWidth().
+		Columns(1).
+		RowTracks(ui.Fr(1).MinContent(), ui.FitContent(), ui.Fr(1)).
+		JustifyItems(ui.Center).
+		Padding(16, 28, 16, 28).
+		Children(func() {
+			ui.Column(c).AlignItems(ui.Center).AlignSelf(ui.End).Padding(0, 0, 32, 0).Gap(16).Children(func() {
+				logo := design.BrandLogo(c, "welcome-logo", props.BrandLogo, 56)
+				design.AnimateFrom(c, logo, enterFrom, ui.Pose{}, design.StaggerAnimation(0))
+				title := ui.Text(c, Greeting(c.Now())).FontSize(30).FontWeight(500).TextColor(p.Ink)
+				design.AnimateFrom(c, title, enterFrom, ui.Pose{}, design.StaggerAnimation(1))
+			})
+			composer := ui.Box(c).FillWidth().MaxWidth(720).AlignSelf(ui.Center)
+			design.AnimateFrom(c, composer, enterFrom, ui.Pose{}, design.StaggerAnimation(2))
+			composer.Children(func() {
+				s.buildComposer(c, p, props, true)
+			})
 		})
-		composer := ui.Box(c).FillWidth().MaxWidth(720)
-		design.AnimateFrom(c, composer, enterFrom, ui.Pose{}, design.StaggerAnimation(2))
-		composer.Children(func() {
-			s.buildComposer(c, p, props, true)
-		})
-	})
 }
 
 // Greeting 按当前本地小时返回欢迎页时段问候语。

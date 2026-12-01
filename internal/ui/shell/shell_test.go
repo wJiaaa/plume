@@ -882,3 +882,215 @@ func absDiffU8(a, b uint8) uint8 {
 	}
 	return b - a
 }
+
+func absF32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func TestWelcomeComposerVerticalCentering(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetDark(true)
+	h.app.SetGateway(testGateway)
+
+	type sample struct {
+		canvasTop, canvasBottom      float32
+		canvasCenterX, canvasCenterY float32
+		logoRect, greetingRect       ui.Rect
+		composerRect                 ui.Rect
+		deltaX, deltaY               float32
+		topMargin, bottomMargin      float32
+	}
+
+	measure := func(winW, winH int, scene string) sample {
+		t.Helper()
+		h.tester.SetSize(winW, winH)
+		h.settle()
+
+		sidebarW, _ := sidebar.WidthFor(h.app.prefs.SidebarWidth, float32(winW))
+		// 右侧欢迎页主画布即 main-frame 1px 内边框之内、chat-top-row 之下的 chat-pane 区域。
+		const border float32 = 1
+		topRowH := design.MainToolbarHeight - 2*design.CardInset
+		canvasLeft := sidebarW + border
+		canvasRight := float32(winW) - design.CardInset - border
+		canvasTop := design.CardInset + border + topRowH
+		canvasBottom := float32(winH) - design.CardInset - border
+
+		logoRect, ok := h.tester.Find("Plume 标志")
+		if !ok {
+			t.Fatalf("%s 找不到 Plume 标志", scene)
+		}
+		greeting := chat.Greeting(h.tester.Now())
+		greetingRect, ok := h.tester.Find(greeting)
+		if !ok {
+			t.Fatalf("%s 找不到问候语 %q", scene, greeting)
+		}
+		inputRect, ok := h.tester.Find("消息")
+		if !ok {
+			t.Fatalf("%s 找不到消息输入框", scene)
+		}
+		sendRect, ok := h.tester.Find("发送")
+		if !ok {
+			t.Fatalf("%s 找不到发送按钮", scene)
+		}
+
+		// composer-tray 外框：上/左/右贴合 TextArea 外 1px 边框，下边为工具栏底边距 10px 加 1px 边框。
+		composerLeft := inputRect.X - border
+		composerRight := inputRect.X + inputRect.W + border
+		composerTop := inputRect.Y - border
+		composerBottom := sendRect.Y + sendRect.H + 10 + border
+		composerRect := ui.Rect{
+			X: composerLeft,
+			Y: composerTop,
+			W: composerRight - composerLeft,
+			H: composerBottom - composerTop,
+		}
+
+		// 像素核验：深色画布底色为 #191919（R=25），验证 composerRect 上边外侧 2px 为画布底色、
+		// 内侧为输入框卡片底色，确保测量矩形与实际绘制的 Composer 卡片完全一致。
+		img := h.tester.Image()
+		midX := int(composerRect.X + composerRect.W/2)
+		aboveBG := img.RGBAAt(midX, int(composerRect.Y)-2)
+		insideTop := img.RGBAAt(midX, int(composerRect.Y)+2)
+		insideBottom := img.RGBAAt(midX, int(composerRect.Y+composerRect.H)-3)
+		if absDiffU8(aboveBG.R, 25) > 2 {
+			t.Fatalf("%s 输入框卡片上外侧像素应为画布底色 25，实际 RGBA=%v（composer=%v）", scene, aboveBG, composerRect)
+		}
+		if insideTop.R <= 26 || insideBottom.R <= 26 {
+			t.Fatalf("%s 输入框卡片内侧像素应亮于画布底色 25，实际 top=%v bottom=%v（composer=%v）", scene, insideTop, insideBottom, composerRect)
+		}
+
+		canvasCenterX := (canvasLeft + canvasRight) / 2
+		canvasCenterY := (canvasTop + canvasBottom) / 2
+		composerCenterX := composerRect.X + composerRect.W/2
+		composerCenterY := composerRect.Y + composerRect.H/2
+
+		s := sample{
+			canvasTop:     canvasTop,
+			canvasBottom:  canvasBottom,
+			canvasCenterX: canvasCenterX,
+			canvasCenterY: canvasCenterY,
+			logoRect:      logoRect,
+			greetingRect:  greetingRect,
+			composerRect:  composerRect,
+			deltaX:        composerCenterX - canvasCenterX,
+			deltaY:        composerCenterY - canvasCenterY,
+			topMargin:     logoRect.Y - canvasTop,
+			bottomMargin:  canvasBottom - (composerRect.Y + composerRect.H),
+		}
+		t.Logf("%s: canvas=[Y:%.1f..%.1f, centerY=%.1f, centerX=%.1f] composer=[Y:%.1f..%.1f, H=%.1f, centerY=%.1f, centerX=%.1f] deltaY=%.2fpx deltaX=%.2fpx topMargin=%.1fpx bottomMargin=%.1fpx",
+			scene, canvasTop, canvasBottom, canvasCenterY, canvasCenterX,
+			composerRect.Y, composerRect.Y+composerRect.H, composerRect.H, composerCenterY, composerCenterX,
+			s.deltaY, s.deltaX, s.topMargin, s.bottomMargin)
+		return s
+	}
+
+	assertHeaderRhythm := func(s sample, scene string) {
+		t.Helper()
+		if gap := s.greetingRect.Y - (s.logoRect.Y + s.logoRect.H); gap < 15 || gap > 17 {
+			t.Fatalf("%s Logo 与问候语间距应为 16px，实际 %.1f", scene, gap)
+		}
+		if gap := s.composerRect.Y - (s.greetingRect.Y + s.greetingRect.H); gap < 31 || gap > 33 {
+			t.Fatalf("%s 问候语与输入框间距应为 32px，实际 %.1f", scene, gap)
+		}
+		if diff := absF32((s.logoRect.X + s.logoRect.W/2) - s.canvasCenterX); diff > 2 {
+			t.Fatalf("%s Logo 应水平居中（偏差 %.2fpx > 2px）", scene, diff)
+		}
+		if diff := absF32((s.greetingRect.X + s.greetingRect.W/2) - s.canvasCenterX); diff > 2 {
+			t.Fatalf("%s 问候语应水平居中（偏差 %.2fpx > 2px）", scene, diff)
+		}
+	}
+
+	// 1. 标准窗口（1240×760）与高窗口（1440×960）：输入框水平+垂直严格居中（误差 <= 2px）。
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"标准窗口 1240x760", 1240, 760},
+		{"高窗口 1440x960", 1440, 960},
+	} {
+		s := measure(tc.w, tc.h, tc.name)
+		if absF32(s.deltaY) > 2 {
+			t.Fatalf("%s 输入框垂直居中偏差 %.2fpx 超出 2px（主画布中心 Y=%.1f，输入框中心 Y=%.1f）",
+				tc.name, s.deltaY, s.canvasCenterY, s.composerRect.Y+s.composerRect.H/2)
+		}
+		if absF32(s.deltaX) > 2 {
+			t.Fatalf("%s 输入框水平居中偏差 %.2fpx 超出 2px", tc.name, s.deltaX)
+		}
+		if s.topMargin < 0 || s.bottomMargin < 0 {
+			t.Fatalf("%s 欢迎页内容越界：topMargin=%.1f bottomMargin=%.1f", tc.name, s.topMargin, s.bottomMargin)
+		}
+		assertHeaderRhythm(s, tc.name)
+	}
+
+	// 2. 最小窗口（760×500）：Logo/问候语不超出主画布顶边，输入框不超出底边，且默认高度下仍居中。
+	minSample := measure(760, 500, "最小窗口 760x500")
+	if minSample.topMargin < 0 {
+		t.Fatalf("最小窗口 Logo 超出主画布顶边：logoY=%.1f canvasTop=%.1f", minSample.logoRect.Y, minSample.canvasTop)
+	}
+	if minSample.greetingRect.Y < minSample.canvasTop {
+		t.Fatalf("最小窗口问候语超出主画布顶边：greetingY=%.1f canvasTop=%.1f", minSample.greetingRect.Y, minSample.canvasTop)
+	}
+	if minSample.bottomMargin < 0 {
+		t.Fatalf("最小窗口输入框超出主画布底边：composerBottom=%.1f canvasBottom=%.1f",
+			minSample.composerRect.Y+minSample.composerRect.H, minSample.canvasBottom)
+	}
+	if absF32(minSample.deltaX) > 2 {
+		t.Fatalf("最小窗口输入框水平居中偏差 %.2fpx 超出 2px", minSample.deltaX)
+	}
+	if absF32(minSample.deltaY) > 2 {
+		t.Fatalf("最小窗口默认高度下输入框垂直居中偏差 %.2fpx 超出 2px", minSample.deltaY)
+	}
+	assertHeaderRhythm(minSample, "最小窗口 760x500")
+
+	// 3. 多行输入撑满 8 行上限：验证标准窗口仍严格居中、最小窗口仍不越界。
+	baseHeight := minSample.composerRect.H
+	h.app.chat.Input = "第 1 行\n第 2 行\n第 3 行\n第 4 行\n第 5 行\n第 6 行\n第 7 行\n第 8 行"
+	h.tester.Frame()
+
+	stdMulti := measure(1240, 760, "标准窗口 1240x760 多行(8行)")
+	if stdMulti.composerRect.H <= baseHeight+80 {
+		t.Fatalf("8 行输入应明显撑高输入框：baseH=%.1f multiH=%.1f", baseHeight, stdMulti.composerRect.H)
+	}
+	if absF32(stdMulti.deltaY) > 2 {
+		t.Fatalf("标准窗口多行输入时输入框仍应垂直居中，偏差 %.2fpx", stdMulti.deltaY)
+	}
+	if stdMulti.topMargin < 0 || stdMulti.bottomMargin < 0 {
+		t.Fatalf("标准窗口多行输入越界：topMargin=%.1f bottomMargin=%.1f", stdMulti.topMargin, stdMulti.bottomMargin)
+	}
+	assertHeaderRhythm(stdMulti, "标准窗口 1240x760 多行(8行)")
+
+	minMulti := measure(760, 500, "最小窗口 760x500 多行(8行)")
+	if minMulti.topMargin < 0 {
+		t.Fatalf("最小窗口多行输入时 Logo 不得超出主画布顶边：logoY=%.1f canvasTop=%.1f", minMulti.logoRect.Y, minMulti.canvasTop)
+	}
+	if minMulti.bottomMargin < 0 {
+		t.Fatalf("最小窗口多行输入时输入框不得超出主画布底边：composerBottom=%.1f canvasBottom=%.1f",
+			minMulti.composerRect.Y+minMulti.composerRect.H, minMulti.canvasBottom)
+	}
+	if absF32(minMulti.deltaX) > 2 {
+		t.Fatalf("最小窗口多行输入时输入框应保持水平居中，偏差 %.2fpx", minMulti.deltaX)
+	}
+	assertHeaderRhythm(minMulti, "最小窗口 760x500 多行(8行)")
+
+	// 4. 浅色模式下清空输入回到默认态：验证居中精度在浅色主题下完全一致。
+	h.app.chat.Input = ""
+	h.tester.SetDark(false)
+	h.tester.SetSize(1240, 760)
+	h.settle()
+	lightInput, ok := h.tester.Find("消息")
+	if !ok {
+		t.Fatal("浅色模式找不到消息输入框")
+	}
+	lightSend, ok := h.tester.Find("发送")
+	if !ok {
+		t.Fatal("浅色模式找不到发送按钮")
+	}
+	lightCenterY := ((lightInput.Y - 1) + (lightSend.Y + lightSend.H + 10 + 1)) / 2
+	const stdCanvasCenterY = (design.CardInset + 1 + (design.MainToolbarHeight - 2*design.CardInset) + (760 - design.CardInset - 1)) / 2
+	if diff := absF32(lightCenterY - stdCanvasCenterY); diff > 2 {
+		t.Fatalf("浅色模式标准窗口输入框垂直居中偏差 %.2fpx > 2px", diff)
+	}
+}
