@@ -1,0 +1,147 @@
+package agent
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"plume/internal/workspace"
+)
+
+// CommandRisk 描述对一条 shell 命令的风险判定。
+type CommandRisk struct {
+	Risky        bool
+	Reason       string
+	MustAskHuman bool // 命中保护目录或密钥时，连完全访问模式也必须人工确认
+	AllowAlways  bool
+}
+
+var (
+	pipeToShellPattern   = regexp.MustCompile(`(?i)\b(curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|fish|python[0-9.]*|perl|ruby|node)\b`)
+	gitForcePushPattern  = regexp.MustCompile(`(?i)\bgit\s+(?:-\S+\s+)*push\b.*(?:\s--force\b|\s--force-with-lease\b|\s-f\b)`)
+	gitHardResetPattern  = regexp.MustCompile(`(?i)\bgit\s+(?:-\S+\s+)*(?:reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s+\.)`)
+	rmRecursivePattern   = regexp.MustCompile(`(?i)\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b`)
+	findDeletePattern    = regexp.MustCompile(`(?i)\bfind\b.*(?:-delete\b|-exec\s+rm\b)`)
+	privEscPattern       = regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:sudo|su|doas)\b`)
+	diskDestructPattern  = regexp.MustCompile(`(?i)\b(?:mkfs(?:\.\w+)?|dd\s+.*\bof=|diskutil\s+erase|shutdown|reboot|halt)\b`)
+	shellStartupPattern  = regexp.MustCompile(`(?i)(?:^|[/\\\s"'])(\.(?:zshrc|zprofile|zshenv|bashrc|bash_profile|profile)|/etc/|/System/|/Library/)`)
+	writeRedirectPattern = regexp.MustCompile(`(?:>|>>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\bchmod\b|\bchown\b|\btouch\b|\bmkdir\b)`)
+)
+
+// AssessCommand 评估一条 shell 命令在「帮我批准」和「完全访问」下的风险（对齐旧版 packages/builtin/approval/risk.ts 思路：
+// 默认放行正常开发命令，专门拦住不可逆删除、强推、远程脚本直接进 shell、提权以及写入密钥/系统/数据目录）。
+func AssessCommand(command string, scope workspace.Scope) CommandRisk {
+	cmd := strings.TrimSpace(command)
+	if cmd == "" {
+		return CommandRisk{}
+	}
+
+	// 1. 写入 Plume 自身数据目录：任何档位都必须人工确认，且禁止「以后不再问」。
+	if scope.DataDir != "" && writeRedirectPattern.MatchString(cmd) {
+		normData := filepath.ToSlash(workspace.Canonical(scope.DataDir))
+		baseData := filepath.Base(normData)
+		slashCmd := filepath.ToSlash(cmd)
+		if strings.Contains(slashCmd, normData) || strings.Contains(slashCmd, "~/"+baseData) || strings.Contains(slashCmd, "$HOME/"+baseData) {
+			return CommandRisk{
+				Risky:        true,
+				Reason:       "命令试图修改 Plume 数据目录",
+				MustAskHuman: true,
+				AllowAlways:  false,
+			}
+		}
+	}
+
+	// 2. 碰本机密钥文件。
+	if workspace.IsSecretPath(cmd) {
+		return CommandRisk{
+			Risky:        true,
+			Reason:       "命令涉及本机密钥或凭据路径",
+			MustAskHuman: true,
+			AllowAlways:  false,
+		}
+	}
+
+	// 3. 明确危险命令规则。
+	switch {
+	case privEscPattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令包含提权操作（sudo/su）", AllowAlways: false}
+	case diskDestructPattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令包含磁盘或系统级危险操作", AllowAlways: false}
+	case pipeToShellPattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令将远程下载内容直接交给脚本解释器执行", AllowAlways: false}
+	case gitForcePushPattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令会强制推送覆盖远端 Git 历史", AllowAlways: false}
+	case gitHardResetPattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令会丢弃未提交的工作区改动", AllowAlways: true}
+	case rmRecursivePattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令包含递归删除（rm -r）", AllowAlways: true}
+	case findDeletePattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令会批量删除匹配到的文件", AllowAlways: true}
+	case writeRedirectPattern.MatchString(cmd) && shellStartupPattern.MatchString(cmd):
+		return CommandRisk{Risky: true, Reason: "命令可能修改 shell 启动脚本或系统目录", AllowAlways: false}
+	}
+	return CommandRisk{}
+}
+
+var readOnlyPrograms = map[string]bool{
+	"ls": true, "ll": true, "pwd": true, "cat": true, "head": true, "tail": true,
+	"wc": true, "which": true, "whoami": true, "uname": true, "date": true,
+	"echo": true, "printf": true, "rg": true, "grep": true, "egrep": true, "fgrep": true,
+	"fd": true, "tree": true, "stat": true, "file": true, "du": true, "df": true,
+	"env": true, "printenv": true, "id": true, "ps": true, "diff": true,
+}
+
+var readOnlyGitSubs = map[string]bool{
+	"status": true, "log": true, "diff": true, "show": true, "branch": true,
+	"tag": true, "rev-parse": true, "ls-files": true, "blame": true, "describe": true,
+}
+
+var readOnlyGoSubs = map[string]bool{
+	"version": true, "env": true, "list": true, "doc": true, "vet": true,
+}
+
+// IsReadOnlyCommand 粗判一条简单命令是否为纯只读（用于在「请求批准」档减少对只读查看命令的打扰）。
+func IsReadOnlyCommand(command string) bool {
+	cmd := strings.TrimSpace(command)
+	if cmd == "" {
+		return true
+	}
+	// 包含重定向、子 shell 或链式命令时保守视为非只读。
+	if strings.ContainsAny(cmd, "><;`\n") || strings.Contains(cmd, "&&") || strings.Contains(cmd, "||") || strings.Contains(cmd, "$(") {
+		return false
+	}
+	// 管道只允许每段都是只读程序。
+	segments := strings.Split(cmd, "|")
+	for _, seg := range segments {
+		fields := strings.Fields(strings.TrimSpace(seg))
+		if len(fields) == 0 {
+			return false
+		}
+		prog := strings.ToLower(filepath.Base(fields[0]))
+		if readOnlyPrograms[prog] {
+			continue
+		}
+		if prog == "find" {
+			if findDeletePattern.MatchString(seg) || strings.Contains(seg, "-exec") {
+				return false
+			}
+			continue
+		}
+		if prog == "git" && len(fields) >= 2 && readOnlyGitSubs[strings.ToLower(fields[1])] {
+			// 排除 git branch -d/-D/-m
+			if strings.ToLower(fields[1]) == "branch" {
+				for _, f := range fields[2:] {
+					if f == "-d" || f == "-D" || f == "-m" || f == "-M" || f == "--delete" {
+						return false
+					}
+				}
+			}
+			continue
+		}
+		if prog == "go" && len(fields) >= 2 && readOnlyGoSubs[strings.ToLower(fields[1])] {
+			continue
+		}
+		return false
+	}
+	return true
+}

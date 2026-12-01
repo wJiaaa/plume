@@ -1,7 +1,8 @@
 # ADR-0001：Plume（mygo）分层目录结构与依赖边界
 
-- 状态：已采纳并落地
+- 状态：部分演进（核心后端与插件安全边界持续由 CI 强制；桌面 UI 在合并 `origin/mygo` 主干后顺应上游演进保留于根 `package main`）
 - 适用范围：Plume 原生桌面端（Go / MyGo v0.10.0、satin-mygo v0.1.0）
+- 演进说明：合并上游 `origin/mygo`（多步 Agent、内置工具、项目/工作区/沙箱、多面板、多窗口、自动补全与新版欢迎页）后，桌面 UI 与主壳随上游保持在根 `package main`，同时完整保留独立内嵌资源包 `internal/assets`、安全落盘包 `internal/prefs`、桌面插件运行时装配包 `internal/desktop`、编译期强隔离的声明式插件 UI 表面包 `internal/ui/pluginsurface`、统一插件宿主 `internal/pluginhost` 及独立契约子模块 `pkg/`，最新完整依赖矩阵见 [ADR-0002](0002-native-plugin-boundary.md) 与 [scripts/ci/check-imports.sh](../../scripts/ci/check-imports.sh)。
 
 ## 背景
 

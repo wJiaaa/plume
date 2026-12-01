@@ -148,13 +148,15 @@ if mods != want_mods:
 print("OK  离线代理冷构建通过，消费者依赖图仅含 github.com/wJiaaa/plume/pkg/* 与标准库。")
 PYEOF
 
-# 3. 在仓库外临时副本上验证 check-imports.sh 全部 5 项违禁反例均非零退出且不印通过。
+# 3. 在仓库外临时副本上验证 check-imports.sh 全部 7 项违禁反例均非零退出且不印通过。
 echo "==> [2/2] 仓库外临时副本验证 check-imports.sh 违禁反例"
 
 make_repo_copy() {
 	local dest="$1"
 	mkdir -p "$dest"
-	cp "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum" "$REPO_ROOT/main.go" "$REPO_ROOT/automation_e2e.go" "$dest/"
+	cp "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum" "$dest/"
+	cp "$REPO_ROOT"/*.go "$dest/"
+	cp -R "$REPO_ROOT/resources" "$dest/resources"
 	cp -R "$REPO_ROOT/internal" "$dest/internal"
 	cp -R "$REPO_ROOT/pkg" "$dest/pkg"
 }
@@ -198,11 +200,11 @@ import _ "github.com/egoist/mygo/ui"
 EOF
 assert_gate_fails "pkg_imports_mygo" "$NEG_B"
 
-# 反例 C：UI 包 internal/ui/shell 试图直引 pluginhost。
+# 反例 C：UI 包 internal/ui/pluginsurface 试图直引 pluginhost。
 NEG_C="$TMP_BASE/neg-ui-pluginhost"
 make_repo_copy "$NEG_C"
-cat >"$NEG_C/internal/ui/shell/bad_host_import.go" <<'EOF'
-package shell
+cat >"$NEG_C/internal/ui/pluginsurface/bad_host_import.go" <<'EOF'
+package pluginsurface
 import _ "plume/internal/pluginhost"
 EOF
 assert_gate_fails "ui_imports_pluginhost" "$NEG_C"
@@ -219,7 +221,7 @@ assert_gate_fails "pluginhost_imports_pluginsdk" "$NEG_D"
 # 反例 E：根模块 go list 在输出部分合法包后遇到包声明冲突中途失败（验证绝不吞退出码或印通过）。
 NEG_E="$TMP_BASE/neg-root-golist-partial-fail"
 make_repo_copy "$NEG_E"
-cat >"$NEG_E/internal/ui/sidebar/broken_pkg.go" <<'EOF'
+cat >"$NEG_E/internal/workspace/broken_pkg.go" <<'EOF'
 package conflicting_pkg
 EOF
 assert_gate_fails "root_golist_partial_failure" "$NEG_E"

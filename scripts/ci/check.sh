@@ -38,6 +38,7 @@ CGO_ENABLED=0 go test -p 1 -count=1 ./...
 echo "==> [6/6] Windows 测试目标交叉编译校验"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginhost
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/desktop
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/ui/pluginsurface
 echo "OK  Windows 测试目标交叉编译通过"
 
 echo "ci-check: 双模块全量门禁与无头测试全部通过。"

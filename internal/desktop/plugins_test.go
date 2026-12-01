@@ -24,43 +24,9 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/llm"
 	"plume/internal/pluginhost"
-	"plume/internal/session"
-	"plume/internal/ui/shell"
+	"plume/internal/ui/pluginsurface"
 )
-
-type desktopStreamBackend struct {
-	deltas chan string
-}
-
-func (b *desktopStreamBackend) ListSessions(_ context.Context) ([]session.Summary, error) {
-	return []session.Summary{{ID: "s1", Title: "流式测试", UpdatedAt: time.Now().UnixMilli()}}, nil
-}
-
-func (b *desktopStreamBackend) CreateSession(_ context.Context) (session.Summary, error) {
-	return session.Summary{ID: "s1", Title: "流式测试", UpdatedAt: time.Now().UnixMilli()}, nil
-}
-
-func (b *desktopStreamBackend) LoadMessages(_ context.Context, _ string) ([]llm.Message, error) {
-	return nil, nil
-}
-
-func (b *desktopStreamBackend) PrepareTurn(_ string) shell.TurnFunc {
-	return func(ctx context.Context, _, _ string, onDelta func(string)) (llm.Message, error) {
-		var full strings.Builder
-		for part := range b.deltas {
-			full.WriteString(part)
-			onDelta(part)
-		}
-		return llm.Message{
-			Role:       llm.RoleAssistant,
-			Content:    []llm.Content{{Type: "text", Text: full.String()}},
-			StopReason: llm.StopDone,
-			Timestamp:  time.Now().UnixMilli(),
-		}, nil
-	}
-}
 
 type desktopFakeClock struct {
 	mu     sync.Mutex
@@ -267,6 +233,29 @@ func compileDesktopFixture(t *testing.T) ([]byte, string, string) {
 	return binBytes, hex.EncodeToString(sum[:]), string(tpl)
 }
 
+func desktopTestPalette() pluginsurface.Palette {
+	return pluginsurface.Palette{
+		Sidebar:   ui.Hex("#f7f7f7"),
+		Shell:     ui.Hex("#ffffff"),
+		Card:      ui.Hex("#fafafa"),
+		CardHover: ui.Hex("#262626").Alpha(0.05),
+		Elevated:  ui.Hex("#262626").Alpha(0.10),
+		Input:     ui.Hex("#ffffff"),
+		Line:      ui.Hex("#e5e5e5"),
+		Ink:       ui.Hex("#262626"),
+		InkMuted:  ui.Hex("#666666"),
+		InkFaint:  ui.Hex("#888888"),
+		Accent:    ui.Hex("#339cff"),
+		AccentDim: ui.Hex("#339cff").Alpha(0.10),
+		Ok:        ui.Hex("#3ecf8e"),
+		Warning:   ui.Hex("#d97706"),
+		Danger:    ui.Hex("#c92a30"),
+		RSM:       6,
+		RBtn:      8,
+		RCard:     12,
+	}
+}
+
 func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testing.T) {
 	binBytes, binSHA, tpl := compileDesktopFixture(t)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -311,16 +300,16 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	}
 
 	// 1. 核对生产装配默认拒绝启动任何外部二进制（即便空 keyring / 真实签名）。
-	prodRT := newPluginRuntime(dataDir, func(fn func()) { fn() })
-	defer prodRT.close(context.Background())
-	if _, err := prodRT.host.Refresh(context.Background()); err != nil {
+	prodRT := NewPluginRuntime(dataDir, func(fn func()) { fn() })
+	defer prodRT.Close(context.Background())
+	if _, err := prodRT.Host().Refresh(context.Background()); err != nil {
 		t.Fatalf("prod refresh failed: %v", err)
 	}
-	if prodRT.host.Stats().LaunchAttempts != 0 || prodRT.host.Stats().RunningProcs != 0 {
-		t.Fatalf("prod runtime must never launch subprocesses: %+v", prodRT.host.Stats())
+	if prodRT.Host().Stats().LaunchAttempts != 0 || prodRT.Host().Stats().RunningProcs != 0 {
+		t.Fatalf("prod runtime must never launch subprocesses: %+v", prodRT.Host().Stats())
 	}
 
-	// 2. 端到端接线：真实外部独立二进制 + 手动帧时钟 + shell.App + ui.Tester。
+	// 2. 端到端接线：真实外部独立二进制 + 手动帧时钟 + pluginsurface.State + ui.Tester。
 	clk := newDesktopFakeClock(time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC))
 	var (
 		updateMu    sync.Mutex
@@ -345,7 +334,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	}
 
 	launcher := &desktopTestLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: binSHA}
-	rt := newPluginRuntimeWithConfig(pluginhost.Config{
+	rt := NewPluginRuntimeWithConfig(pluginhost.Config{
 		DataDir:    dataDir,
 		StagingDir: stagingDir,
 		Launcher:   launcher,
@@ -359,39 +348,46 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		},
 	}, enqueueWindowUpdate)
 	t.Cleanup(func() {
-		_ = rt.close(context.Background())
+		_ = rt.Close(context.Background())
 		launcher.assertZeroResidual(t)
 	})
 
-	streamDelta := make(chan string, 8)
-	var actionRPCs atomic.Int64
-	app := shell.New(shell.Options{
-		DataDir:      dataDir,
-		InitialPrefs: shell.DefaultPreferences(),
-		Backend:      &desktopStreamBackend{deltas: streamDelta},
-		Update:       enqueueWindowUpdate,
-		OnPluginAction: func(owner, generation string, ev uischema.ActionEvent) error {
+	var (
+		actionRPCs  atomic.Int64
+		streamText  string
+		chatScroll  ui.ScrollState
+		surfaceStat = pluginsurface.NewState(func(owner, generation string, ev uischema.ActionEvent) error {
 			actionRPCs.Add(1)
-			return rt.onAction(owner, generation, ev)
-		},
-	})
-	rt.attachShell(app)
-	t.Cleanup(app.Close)
+			return rt.OnAction(owner, generation, ev)
+		})
+	)
+	rt.Attach(surfaceStat.SetSurfaces)
 
-	tester := ui.NewTester(app.View, 1240, 760)
+	pal := desktopTestPalette()
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(pal.Shell)
+		ui.Row(c.Key("desktop-plugin-root")).Fill().Children(func() {
+			ui.Scroll(c.Key("desktop-chat-scroll")).Grow(1).MinWidth(0).FillHeight().TrackScroll(&chatScroll).Children(func() {
+				ui.Column(c).Padding(16, 16, 16, 16).Children(func() {
+					ui.Text(c, streamText).FontSize(14).TextColor(pal.Ink)
+				})
+			})
+			surfaceStat.BuildDock(c, pal)
+		})
+	}, 1240, 760)
 	tester.Frame()
 
-	if _, err := rt.host.Refresh(context.Background()); err != nil {
+	if _, err := rt.Host().Refresh(context.Background()); err != nil {
 		t.Fatalf("refresh failed: %v", err)
 	}
 
 	// 3. 同一键一拍连续推送 1000 个合法新 revision：断言只向 Window.Update 投递 1 次并呈现 revision 1000。
-	if _, err := rt.host.Call(context.Background(), "fixture.example/publish_ui", json.RawMessage(`{"kind":"card","doc_id":"live","count":1000,"start_rev":1}`)); err != nil {
+	if _, err := rt.Host().Call(context.Background(), "fixture.example/publish_ui", json.RawMessage(`{"kind":"card","doc_id":"live","count":1000,"start_rev":1}`)); err != nil {
 		t.Fatalf("publish_ui 1000 failed: %v", err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		cur, ok := rt.host.UIBatch().LookupCurrent("fixture.example", "live")
+		cur, ok := rt.Host().UIBatch().LookupCurrent("fixture.example", "live")
 		if ok && cur.Revision == 1000 {
 			break
 		}
@@ -410,40 +406,32 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	tester.Frame()
 
 	if !tester.HasText("插件 · 桌面夹具插件") || !tester.HasText("修订 1000") {
-		t.Fatalf("expected shell to render plugin name and rev 1000, texts=%q", tester.Texts())
+		t.Fatalf("expected surface dock to render plugin name and rev 1000, texts=%q", tester.Texts())
 	}
 
-	// 4. 挂起真实外部 fixture 的 wait_cancel RPC 时，持续推进 shell 的多帧、滚轮、hover 和模拟流式文本：
+	// 4. 挂起真实外部 fixture 的 wait_cancel RPC 时，持续推进多帧、滚轮、hover 和模拟流式文本：
 	//    断言全过程零阻塞且新增 RPC 数为 0。
-	streamDone := make(chan struct{})
-	app.SetGateway(shell.GatewayStatus{
-		Connected:    true,
-		Models:       []shell.GatewayModel{{ID: "test/m1", Name: "M1", Context: 128000}},
-		DefaultModel: "test/m1",
-	})
-	tester.Frame()
-
 	rpcCtx, cancelRPC := context.WithCancel(context.Background())
 	rpcDone := make(chan error, 1)
 	go func() {
-		_, err := rt.host.Call(rpcCtx, "fixture.example/wait_cancel", json.RawMessage(`{}`))
+		_, err := rt.Host().Call(rpcCtx, "fixture.example/wait_cancel", json.RawMessage(`{}`))
 		rpcDone <- err
 	}()
 	time.Sleep(40 * time.Millisecond) // 确保 wait_cancel 正在真实子进程中挂起
 
-	launchesBefore := rt.host.Stats().LaunchAttempts
+	launchesBefore := rt.Host().Stats().LaunchAttempts
 	actionsBefore := actionRPCs.Load()
 
-	// 发送一条对话并在 RPC 挂起期间持续推送模拟流式文本增量，同步进行滚轮、hover 与多帧推进。
-	tester.Type("流式测试")
-	tester.Key(0, ui.KeyEnter)
+	streamDone := make(chan struct{})
 	go func() {
 		defer close(streamDone)
 		for i := 1; i <= 5; i++ {
-			streamDelta <- fmt.Sprintf("流式片段%d ", i)
+			part := fmt.Sprintf("流式片段%d ", i)
+			enqueueWindowUpdate(func() {
+				streamText += part
+			})
 			time.Sleep(5 * time.Millisecond)
 		}
-		close(streamDelta)
 	}()
 
 	for i := 0; i < 8; i++ {
@@ -465,9 +453,9 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if rt.host.Stats().LaunchAttempts != launchesBefore || actionRPCs.Load() != actionsBefore {
+	if rt.Host().Stats().LaunchAttempts != launchesBefore || actionRPCs.Load() != actionsBefore {
 		t.Fatalf("UI frames/scroll/hover/streaming must trigger 0 new RPCs: launches %d->%d actions %d->%d",
-			launchesBefore, rt.host.Stats().LaunchAttempts, actionsBefore, actionRPCs.Load())
+			launchesBefore, rt.Host().Stats().LaunchAttempts, actionsBefore, actionRPCs.Load())
 	}
 
 	cancelRPC()
@@ -478,10 +466,10 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	}
 
 	// 5. 关闭宿主/窗口后迟到推送不再改变可见快照。
-	if err := rt.close(context.Background()); err != nil {
+	if err := rt.Close(context.Background()); err != nil {
 		t.Fatalf("runtime close failed: %v", err)
 	}
-	if rt.host.UIBatch().Publish("fixture.example", "桌面夹具插件", "gen-late", 9999, uischema.Document{
+	if rt.Host().UIBatch().Publish("fixture.example", "桌面夹具插件", "gen-late", 9999, uischema.Document{
 		SchemaVersion: 1, Kind: uischema.KindCard, ID: "live", Title: "僵尸文档",
 		Body: []uischema.Block{{Kind: uischema.BlockText, Text: "不应出现"}},
 	}, 128) {
@@ -490,6 +478,6 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	drainWindowUpdates()
 	tester.Frame()
 	if tester.HasText("僵尸文档") {
-		t.Fatal("closed UI batch must not update shell snapshot")
+		t.Fatal("closed UI batch must not update surface snapshot")
 	}
 }

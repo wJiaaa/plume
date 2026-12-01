@@ -1,7 +1,7 @@
-// Package session 把会话存进 SQLite：每个会话一行摘要，消息只往后追加。
+// Package session 把会话存进 SQLite：每个会话一行摘要，消息只往后追加，支持流式增量更新、截断、分叉、排队与导出。
 //
 // 表名、列名和旧实现 `packages/core/agent/src/session-db.ts` 的 `sessions`、`records` 一致，摘要和消息的 JSON
-// 也沿用旧字段名，但不读写旧库：库在新的数据目录里，只建了这两张表。
+// 也沿用旧字段名，但不读写旧库：库在新的数据目录里。
 package session
 
 import (
@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -33,20 +34,70 @@ var setup = []string{
 		body TEXT NOT NULL,
 		UNIQUE (session_id, seq)
 	)`,
+	`CREATE TABLE IF NOT EXISTS queue (
+		id TEXT PRIMARY KEY,
+		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		seq INTEGER NOT NULL,
+		body TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
 }
 
 // Summary 是会话列表里的一行。
 type Summary struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	TitleEdited  bool   `json:"titleEdited,omitempty"`
+	ProjectID    string `json:"projectId,omitempty"`
+	CWD          string `json:"cwd,omitempty"`
+	ForkedFrom   string `json:"forkedFrom,omitempty"`
+	SpawnedFrom  string `json:"spawnedFrom,omitempty"`
+	Pinned       bool   `json:"pinned,omitempty"`
+	Archived     bool   `json:"archived,omitempty"`
+	Unread       bool   `json:"unread,omitempty"`
+	MessageCount int    `json:"messageCount,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
 	CreatedAt int64 `json:"createdAt"`
 	UpdatedAt int64 `json:"updatedAt"`
 }
 
+// ParentID 返回派生来源会话 ID（优先 SpawnedFrom，其次 ForkedFrom）。
+func (s Summary) ParentID() string {
+	if s.SpawnedFrom != "" {
+		return s.SpawnedFrom
+	}
+	return s.ForkedFrom
+}
+
+// Record 是会话里带数据库序号的一条消息，用于流式更新、撤回、编辑和分叉定位。
+type Record struct {
+	Seq     int
+	Message llm.Message
+}
+
+// QueueItem 是某个会话待发送队列里的一条消息。
+type QueueItem struct {
+	ID          string        `json:"id"`
+	Text        string        `json:"text"`
+	Attachments []llm.Content `json:"attachments,omitempty"`
+	CreatedAt   int64         `json:"createdAt"`
+}
+
+// Stats 是单个会话的消息与 token 统计。
+type Stats struct {
+	MessageCount int
+	Turns        int
+	Steps        int
+	Input        int
+	Output       int
+	CacheRead    int
+	CacheWrite   int
+}
+
 // Store 是一个会话库，可以在任意 goroutine 里用。
 type Store struct {
-	db *sqlite.DB
+	db   *sqlite.DB
+	path string
 }
 
 // Open 打开 path 的会话库，没有就建；path 所在的目录要已经存在。
@@ -62,7 +113,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, fmt.Errorf("初始化会话库 %s：%w", path, err)
 		}
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, path: path}, nil
+}
+
+func (s *Store) Path() string {
+	return s.path
 }
 
 func (s *Store) Close() error {
@@ -71,8 +126,19 @@ func (s *Store) Close() error {
 
 // Create 新建一个空会话。
 func (s *Store) Create(ctx context.Context) (Summary, error) {
+	return s.CreateInProject(ctx, "", "")
+}
+
+// CreateInProject 新建一个绑定项目与工作目录的空会话。
+func (s *Store) CreateInProject(ctx context.Context, projectID, cwd string) (Summary, error) {
 	now := time.Now().UnixMilli()
-	summary := Summary{ID: newID(), CreatedAt: now, UpdatedAt: now}
+	summary := Summary{
+		ID:        newID(),
+		ProjectID: projectID,
+		CWD:       cwd,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
 	body, err := json.Marshal(summary)
 	if err != nil {
 		return Summary{}, err
@@ -84,9 +150,23 @@ func (s *Store) Create(ctx context.Context) (Summary, error) {
 	return summary, nil
 }
 
-// List 按最近更新在前返回全部会话。
+// MoveToProject 将会话移入指定项目并切换工作目录，或移出项目（projectID 为空时保留原工作目录）。
+func (s *Store) MoveToProject(ctx context.Context, sessionID, projectID, cwd string) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.ProjectID = projectID
+		if projectID != "" && cwd != "" {
+			summary.CWD = cwd
+		}
+	})
+}
+
+// List 按最近更新在前返回全部会话（含已归档），并附带实际消息数。
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.Query(ctx, "SELECT summary FROM sessions ORDER BY updated_at DESC")
+	rows, err := s.db.Query(ctx, `
+		SELECT s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		FROM sessions s
+		ORDER BY s.updated_at DESC, s.rowid DESC
+	`)
 	if err != nil {
 		return nil, fmt.Errorf("读会话列表：%w", err)
 	}
@@ -96,46 +176,226 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 		if err := json.Unmarshal([]byte(row[0].(string)), &summary); err != nil {
 			return nil, fmt.Errorf("读会话摘要：%w", err)
 		}
+		summary.MessageCount = asInt(row[1])
 		summaries = append(summaries, summary)
 	}
 	return summaries, nil
 }
 
-// Messages 按顺序返回会话的全部消息。
-func (s *Store) Messages(ctx context.Context, sessionID string) ([]llm.Message, error) {
-	rows, err := s.db.Query(ctx, "SELECT body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
+// Rename 修改会话标题并记为手动命名，之后自动标题不再覆盖；不改变排序用的 updatedAt。
+func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, error) {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return Summary{}, fmt.Errorf("会话标题不能为空")
+	}
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Title = trimmed
+		summary.TitleEdited = true
+	})
+}
+
+// SetAutoTitle 写入智能标题：仅当会话未被手动改名时生效，不改变 updatedAt。
+func (s *Store) SetAutoTitle(ctx context.Context, sessionID, title string) (Summary, bool, error) {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return Summary{}, false, nil
+	}
+	updated := false
+	summary, err := s.updateSummary(ctx, sessionID, func(cur *Summary) {
+		if cur.TitleEdited {
+			return
+		}
+		cur.Title = trimmed
+		updated = true
+	})
+	return summary, updated, err
+}
+
+// SetPinned 设置或取消会话置顶；不改变 updatedAt。
+func (s *Store) SetPinned(ctx context.Context, sessionID string, pinned bool) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Pinned = pinned
+	})
+}
+
+// SetArchived 设置或取消会话归档；归档保留置顶标记，取消归档后回到置顶区。
+func (s *Store) SetArchived(ctx context.Context, sessionID string, archived bool) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Archived = archived
+	})
+}
+
+// SetUnread 设置或清除手动未读标记；不改变 updatedAt。
+func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Unread = unread
+	})
+}
+
+// Delete 永久删除会话及其全部消息与队列记录（由外键 ON DELETE CASCADE 级联清理）。
+func (s *Store) Delete(ctx context.Context, sessionID string) error {
+	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
+		return fmt.Errorf("删除会话 %s：%w", sessionID, err)
+	}
+	return nil
+}
+
+// Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。
+func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
+	messages, err := s.Messages(ctx, sessionID)
+	if err != nil {
+		return Stats{}, err
+	}
+	var stats Stats
+	for _, m := range messages {
+		if m.IsToolResultOnly() {
+			continue
+		}
+		stats.MessageCount++
+		if m.Role == llm.RoleUser {
+			stats.Turns++
+		} else if m.Role == llm.RoleAssistant {
+			stats.Steps++
+		}
+		if m.Usage != nil {
+			stats.Input += m.Usage.Input
+			stats.Output += m.Usage.Output
+			stats.CacheRead += m.Usage.CacheRead
+			stats.CacheWrite += m.Usage.CacheWrite
+		}
+	}
+	return stats, nil
+}
+
+func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		FROM sessions s
+		WHERE s.id = ?
+	`, sessionID)
+	if err != nil {
+		return Summary{}, 0, fmt.Errorf("读会话 %s：%w", sessionID, err)
+	}
+	if len(rows.Values) == 0 {
+		return Summary{}, 0, fmt.Errorf("没有会话 %s", sessionID)
+	}
+	var summary Summary
+	if err := json.Unmarshal([]byte(rows.Values[0][0].(string)), &summary); err != nil {
+		return Summary{}, 0, fmt.Errorf("读会话 %s 的摘要：%w", sessionID, err)
+	}
+	return summary, asInt(rows.Values[0][1]), nil
+}
+
+func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func(*Summary)) (Summary, error) {
+	summary, count, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	mutate(&summary)
+	summary.MessageCount = count
+	body, err := json.Marshal(summary)
+	if err != nil {
+		return Summary{}, err
+	}
+	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
+		return Summary{}, fmt.Errorf("更新会话 %s：%w", sessionID, err)
+	}
+	return summary, nil
+}
+
+// Records 按顺序返回会话的全部消息记录及序号。
+func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error) {
+	rows, err := s.db.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("读会话 %s 的消息：%w", sessionID, err)
 	}
-	messages := make([]llm.Message, 0, len(rows.Values))
+	records := make([]Record, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		var message llm.Message
-		if err := json.Unmarshal([]byte(row[0].(string)), &message); err != nil {
+		if err := json.Unmarshal([]byte(row[1].(string)), &message); err != nil {
 			return nil, fmt.Errorf("读会话 %s 的消息：%w", sessionID, err)
 		}
-		messages = append(messages, message)
+		records = append(records, Record{Seq: asInt(row[0]), Message: message})
+	}
+	return records, nil
+}
+
+// Messages 按顺序返回会话的全部消息。
+func (s *Store) Messages(ctx context.Context, sessionID string) ([]llm.Message, error) {
+	records, err := s.Records(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]llm.Message, len(records))
+	for i, r := range records {
+		messages[i] = r.Message
 	}
 	return messages, nil
 }
 
 // Append 把一条消息接在会话末尾，同一个事务里更新摘要：第一条人发的消息拿来当标题。
 func (s *Store) Append(ctx context.Context, sessionID string, message llm.Message) error {
-	rows, err := s.db.Query(ctx, "SELECT summary FROM sessions WHERE id = ?", sessionID)
+	_, err := s.AppendReturningSeq(ctx, sessionID, message)
+	return err
+}
+
+// AppendReturningSeq 追加消息并返回分配的 seq 序号，供流式增量落盘与编辑截断定位。
+func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, message llm.Message) (int, error) {
+	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
-		return fmt.Errorf("读会话 %s：%w", sessionID, err)
+		return 0, err
 	}
-	if len(rows.Values) == 0 {
-		return fmt.Errorf("没有会话 %s", sessionID)
+	seqRows, err := s.db.Query(ctx, "SELECT COALESCE(MAX(seq), -1) + 1 FROM records WHERE session_id = ?", sessionID)
+	if err != nil {
+		return 0, fmt.Errorf("读会话 %s 序号：%w", sessionID, err)
 	}
-	var summary Summary
-	if err := json.Unmarshal([]byte(rows.Values[0][0].(string)), &summary); err != nil {
-		return fmt.Errorf("读会话 %s 的摘要：%w", sessionID, err)
-	}
-	summary.UpdatedAt = time.Now().UnixMilli()
-	if summary.Title == "" && message.Role == llm.RoleUser {
-		summary.Title = titleOf(message.Text())
+	seq := 0
+	if len(seqRows.Values) > 0 {
+		seq = asInt(seqRows.Values[0][0])
 	}
 
+	summary.UpdatedAt = time.Now().UnixMilli()
+	summary.MessageCount = count + 1
+	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser {
+		title := titleOf(message.Text())
+		if title == "" && len(message.Images()) > 0 {
+			title = "图片消息"
+		}
+		summary.Title = title
+	}
+
+	summaryBody, err := json.Marshal(summary)
+	if err != nil {
+		return 0, err
+	}
+	messageBody, err := json.Marshal(message)
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+		{
+			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+			Args: []any{sessionID, seq, string(messageBody)},
+		},
+		{
+			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
+			Args: []any{summary.UpdatedAt, string(summaryBody), sessionID},
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("往会话 %s 里写消息：%w", sessionID, err)
+	}
+	return seq, nil
+}
+
+// UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入）。
+func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, message llm.Message) error {
+	summary, count, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	summary.UpdatedAt = time.Now().UnixMilli()
+	summary.MessageCount = count
 	summaryBody, err := json.Marshal(summary)
 	if err != nil {
 		return err
@@ -146,8 +406,8 @@ func (s *Store) Append(ctx context.Context, sessionID string, message llm.Messag
 	}
 	_, err = s.db.Transaction(ctx, []sqlite.Statement{
 		{
-			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, (SELECT COALESCE(MAX(seq), -1) + 1 FROM records WHERE session_id = ?), ?)",
-			Args: []any{sessionID, sessionID, string(messageBody)},
+			SQL:  "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?",
+			Args: []any{string(messageBody), sessionID, seq},
 		},
 		{
 			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
@@ -155,15 +415,221 @@ func (s *Store) Append(ctx context.Context, sessionID string, message llm.Messag
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("往会话 %s 里写消息：%w", sessionID, err)
+		return fmt.Errorf("更新会话 %s 第 %d 条消息：%w", sessionID, seq, err)
 	}
 	return nil
+}
+
+// TruncateFrom 删除会话里 seq >= fromSeq 的全部消息（用于撤回与编辑重发）。
+func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int) (Summary, error) {
+	summary, _, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	if _, err := s.db.Execute(ctx, "DELETE FROM records WHERE session_id = ? AND seq >= ?", sessionID, fromSeq); err != nil {
+		return Summary{}, fmt.Errorf("截断会话 %s：%w", sessionID, err)
+	}
+	_, count, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	summary.UpdatedAt = time.Now().UnixMilli()
+	summary.MessageCount = count
+	body, err := json.Marshal(summary)
+	if err != nil {
+		return Summary{}, err
+	}
+	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
+		return Summary{}, fmt.Errorf("更新截断后会话 %s：%w", sessionID, err)
+	}
+	return summary, nil
+}
+
+// Fork 复制会话截至 throughSeq（含）的全部消息到一个新会话。
+func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Summary, error) {
+	srcSummary, _, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	records, err := s.Records(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	copied := make([]llm.Message, 0, len(records))
+	for _, r := range records {
+		if r.Seq <= throughSeq {
+			copied = append(copied, r.Message)
+		}
+	}
+
+	now := time.Now().UnixMilli()
+	title := strings.TrimSpace(srcSummary.Title)
+	if title == "" {
+		title = "新会话"
+	}
+	if !strings.HasSuffix(title, "（分叉）") {
+		title += "（分叉）"
+	}
+	forkSummary := Summary{
+		ID:           newID(),
+		Title:        title,
+		TitleEdited:  srcSummary.TitleEdited,
+		ProjectID:    srcSummary.ProjectID,
+		CWD:          srcSummary.CWD,
+		ForkedFrom:   sessionID,
+		MessageCount: len(copied),
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	summaryBody, err := json.Marshal(forkSummary)
+	if err != nil {
+		return Summary{}, err
+	}
+	stmts := make([]sqlite.Statement, 0, len(copied)+1)
+	stmts = append(stmts, sqlite.Statement{
+		SQL:  "INSERT INTO sessions (id, updated_at, summary) VALUES (?, ?, ?)",
+		Args: []any{forkSummary.ID, now, string(summaryBody)},
+	})
+	for i, msg := range copied {
+		msgBody, err := json.Marshal(msg)
+		if err != nil {
+			return Summary{}, err
+		}
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+			Args: []any{forkSummary.ID, i, string(msgBody)},
+		})
+	}
+	if _, err := s.db.Transaction(ctx, stmts); err != nil {
+		return Summary{}, fmt.Errorf("分叉会话 %s：%w", sessionID, err)
+	}
+	return forkSummary, nil
+}
+
+// ListQueue 返回会话的待发送排队消息，按 seq 升序。
+func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueueItem, error) {
+	rows, err := s.db.Query(ctx, "SELECT body FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("读会话 %s 队列：%w", sessionID, err)
+	}
+	items := make([]QueueItem, 0, len(rows.Values))
+	for _, row := range rows.Values {
+		var item QueueItem
+		if err := json.Unmarshal([]byte(row[0].(string)), &item); err != nil {
+			return nil, fmt.Errorf("解析排队消息：%w", err)
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// Enqueue 把一条消息排进会话末尾。
+func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
+	if item.ID == "" {
+		item.ID = newID()
+	}
+	if item.CreatedAt == 0 {
+		item.CreatedAt = time.Now().UnixMilli()
+	}
+	body, err := json.Marshal(item)
+	if err != nil {
+		return QueueItem{}, err
+	}
+	_, err = s.db.Execute(ctx, `
+		INSERT INTO queue (id, session_id, seq, body, created_at)
+		VALUES (?, ?, (SELECT COALESCE(MAX(seq), -1) + 1 FROM queue WHERE session_id = ?), ?, ?)
+	`, item.ID, sessionID, sessionID, string(body), item.CreatedAt)
+	if err != nil {
+		return QueueItem{}, fmt.Errorf("写入排队消息：%w", err)
+	}
+	return item, nil
+}
+
+// Dequeue 弹出队首消息；队列为空时 ok 为 false。
+func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool, error) {
+	rows, err := s.db.Query(ctx, "SELECT id, body FROM queue WHERE session_id = ? ORDER BY seq LIMIT 1", sessionID)
+	if err != nil {
+		return QueueItem{}, false, fmt.Errorf("读取队首消息：%w", err)
+	}
+	if len(rows.Values) == 0 {
+		return QueueItem{}, false, nil
+	}
+	id := rows.Values[0][0].(string)
+	var item QueueItem
+	if err := json.Unmarshal([]byte(rows.Values[0][1].(string)), &item); err != nil {
+		return QueueItem{}, false, fmt.Errorf("解析队首消息：%w", err)
+	}
+	if _, err := s.db.Execute(ctx, "DELETE FROM queue WHERE id = ? AND session_id = ?", id, sessionID); err != nil {
+		return QueueItem{}, false, fmt.Errorf("移除队首消息：%w", err)
+	}
+	return item, true, nil
+}
+
+// RemoveQueueItem 删除指定 id 的排队消息。
+func (s *Store) RemoveQueueItem(ctx context.Context, sessionID, itemID string) error {
+	if _, err := s.db.Execute(ctx, "DELETE FROM queue WHERE id = ? AND session_id = ?", itemID, sessionID); err != nil {
+		return fmt.Errorf("删除排队消息：%w", err)
+	}
+	return nil
+}
+
+// MoveQueueItem 将排队消息上移（delta < 0）或下移（delta > 0）一位。
+func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, delta int) error {
+	if delta == 0 {
+		return nil
+	}
+	rows, err := s.db.Query(ctx, "SELECT id, seq FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
+	if err != nil {
+		return fmt.Errorf("读排队顺序：%w", err)
+	}
+	type entry struct {
+		id  string
+		seq int
+	}
+	entries := make([]entry, 0, len(rows.Values))
+	idx := -1
+	for i, r := range rows.Values {
+		e := entry{id: r[0].(string), seq: asInt(r[1])}
+		if e.id == itemID {
+			idx = i
+		}
+		entries = append(entries, e)
+	}
+	if idx < 0 {
+		return nil
+	}
+	target := idx + 1
+	if delta < 0 {
+		target = idx - 1
+	}
+	if target < 0 || target >= len(entries) {
+		return nil
+	}
+	a, b := entries[idx], entries[target]
+	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+		{SQL: "UPDATE queue SET seq = ? WHERE id = ?", Args: []any{b.seq, a.id}},
+		{SQL: "UPDATE queue SET seq = ? WHERE id = ?", Args: []any{a.seq, b.id}},
+	})
+	return err
+}
+
+func asInt(v any) int {
+	switch n := v.(type) {
+	case int64:
+		return int(n)
+	case int:
+		return n
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 // titleOf 取第一行的前 40 个字。
 func titleOf(text string) string {
 	const limit = 40
-	runes := []rune(text)
+	runes := []rune(strings.TrimSpace(text))
 	for i, r := range runes {
 		if r == '\n' {
 			runes = runes[:i]
