@@ -1,0 +1,318 @@
+// 单轮多步 Agent 对话核心执行编排与流式事件回主线程接线（startTurn）。
+package main
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+	"plume/internal/project"
+)
+
+func (a *app) startTurn(view *sessionView, text string, images []llm.Content, isContinue bool, model composerModel) {
+	now := time.Now()
+	wasFirstTurn := len(view.messages) == 0 && !isContinue
+	var user *chatMessage
+	if !isContinue {
+		user = a.newMessage(true, text, now)
+		user.images = images
+		user.done = true
+		user.sentAt = now
+		view.messages = append(view.messages, user)
+		// 发出一句新话立刻贴回底部（对齐旧 Plume Transcript.tsx：回答在末尾，不等留在高处）。
+		view.returning = false
+		view.unreadWhileAway = 0
+		view.slack = 0
+		view.holdUntil = time.Time{}
+		view.listState.ScrollToEnd()
+	}
+	reply := a.newMessage(false, "", now)
+	reply.startedAt = now
+	// 思考块默认收起（对齐旧 Plume ThinkingBlock）。
+	reply.thinkingOpen = false
+	view.messages = append(view.messages, reply)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	view.cancel = cancel
+	a.syncKeepAwake()
+
+	sessionID := view.id
+	if sessionID != "" {
+		a.setSessionActivity(sessionID, activityNone)
+	}
+
+	store, turnAgent, update := a.store, a.agent, a.update
+	turnModel := a.newModel(a.gateway, model.modelID)
+	retryPolicy := a.prefs.retryPolicy()
+	streamOpts := llm.StreamOptions{
+		Thinking: a.prefs.thinkingEffort(),
+		Retry:    &retryPolicy,
+		MediaDir: a.mediaDir(),
+	}
+	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12
+	gatewaySnap := a.gateway
+	modelIDSnap := model.modelID
+	newProjectID, newCWD := "", ""
+	if sessionID == "" {
+		if curProj := a.currentProject(); curProj != nil {
+			newProjectID = curProj.ID
+			newCWD = curProj.Path
+		}
+	}
+	scopeSnap := a.currentScope()
+	globalPermSnap := a.prefs.permissionMode()
+	// curReply 只在 update 回调（主线程）里读写，多步工具调用时随 OnStepStart 切到新一步。
+	curReply := reply
+	closeThinkingTimer := func(msg *chatMessage) {
+		if msg != nil && !msg.thinkingStartedAt.IsZero() && msg.thinkingDurationMs == 0 {
+			msg.thinkingDurationMs = max(int64(1), time.Since(msg.thinkingStartedAt).Milliseconds())
+		}
+	}
+
+	go func() {
+		if sessionID == "" {
+			summary, err := store.CreateInProject(context.Background(), newProjectID, newCWD)
+			if err != nil {
+				update(func() { a.finishReply(view, curReply, agent.TurnResult{}, err) })
+				return
+			}
+			sessionID = summary.ID
+			update(func() { a.adoptDraft(view, summary) })
+		}
+
+		// 若本会话是新开的首轮且消息足够长，后台并行生成智能标题，不阻塞主回复。
+		if wantAutoTitle {
+			titleModel := a.newModel(gatewaySnap, modelIDSnap)
+			go func(sid, firstText string) {
+				updated, ok, err := turnAgent.GenerateTitle(context.Background(), titleModel, sid, firstText)
+				if err == nil && ok {
+					update(func() { a.replaceSessionSummary(updated) })
+				}
+			}(sessionID, text)
+		}
+
+		// 发送前实时按当前目录的 `.plume/config.json` 计算收紧后的生效权限。
+		effPerm := globalPermSnap
+		if scopeSnap.CWD != "" {
+			cfg := project.LoadProjectConfig(scopeSnap.CWD, string(globalPermSnap))
+			eff, _ := project.EffectivePermission(string(globalPermSnap), cfg.PermissionMode)
+			effPerm = agent.NormalizePermissionMode(agent.PermissionMode(eff))
+		}
+
+		approver := func(actx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			if req.SessionID == "" {
+				req.SessionID = sessionID
+			}
+			respCh := make(chan agent.ApprovalDecision, 1)
+			update(func() { a.enqueueApproval(req, respCh) })
+			select {
+			case dec := <-respCh:
+				return dec, nil
+			case <-actx.Done():
+				update(func() { a.cancelApproval(req.ID) })
+				return agent.DecisionDeny, actx.Err()
+			}
+		}
+
+		res, err := turnAgent.SendTurn(ctx, turnModel, agent.TurnRequest{
+			SessionID:   sessionID,
+			Text:        text,
+			Attachments: images,
+			Continue:    isContinue,
+			Options:     streamOpts,
+			Scope:       scopeSnap,
+			Permission:  effPerm,
+			Approver:    approver,
+		}, agent.TurnCallbacks{
+			OnStepStart: func(_ int, replySeq int) {
+				update(func() {
+					closeThinkingTimer(curReply)
+					curReply.done = true
+					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					curReply.finishedAt = time.Now()
+					next := a.newMessage(false, "", time.Now())
+					next.seq = replySeq
+					next.startedAt = time.Now()
+					next.thinkingOpen = false
+					next.thinkingPinned = true
+					view.messages = append(view.messages, next)
+					curReply = next
+				})
+			},
+			OnText: func(delta string) {
+				update(func() {
+					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					closeThinkingTimer(curReply)
+					if curReply.firstWordAt.IsZero() {
+						curReply.firstWordAt = time.Now()
+					}
+					curReply.text += delta
+					view.recordUnreadIfAway()
+					if len(a.sessionWindows) > 0 {
+						a.notifyPopoutWindows()
+					}
+				})
+			},
+			OnThinking: func(delta string) {
+				update(func() {
+					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					if curReply.thinkingStartedAt.IsZero() {
+						curReply.thinkingStartedAt = time.Now()
+					}
+					curReply.thinking += delta
+				})
+			},
+			OnToolUseStart: func(id, name string) {
+				update(func() {
+					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					closeThinkingTimer(curReply)
+					for _, tc := range curReply.toolCalls {
+						if tc.id == id {
+							return
+						}
+					}
+					curReply.toolCalls = append(curReply.toolCalls, &toolCallEntry{
+						id:      id,
+						name:    name,
+						pending: true,
+						done:    false,
+					})
+				})
+			},
+			OnToolUseDelta: func(id, partialJSON string) {
+				update(func() {
+					for _, tc := range curReply.toolCalls {
+						if tc.id == id {
+							tc.partialInput += partialJSON
+							return
+						}
+					}
+				})
+			},
+			OnToolUse: func(call llm.Content) {
+				cCopy := call
+				update(func() {
+					for _, tc := range curReply.toolCalls {
+						if tc.id == cCopy.ID {
+							tc.input = cCopy.Input
+							tc.partialInput = string(cCopy.Input)
+							return
+						}
+					}
+					curReply.toolCalls = append(curReply.toolCalls, &toolCallEntry{
+						id:           cCopy.ID,
+						name:         cCopy.Name,
+						input:        cCopy.Input,
+						partialInput: string(cCopy.Input),
+						pending:      true,
+						done:         false,
+					})
+				})
+			},
+			OnToolStart: func(call llm.Content) {
+				cCopy := call
+				update(func() {
+					curReply.retry = nil
+					markWaitingRetries(curReply, "recovered")
+					closeThinkingTimer(curReply)
+					started := time.Now()
+					for _, tc := range curReply.toolCalls {
+						if tc.id == cCopy.ID {
+							tc.input = cCopy.Input
+							tc.pending = false
+							tc.done = false
+							if tc.startedAt.IsZero() {
+								tc.startedAt = started
+							}
+							return
+						}
+					}
+					curReply.toolCalls = append(curReply.toolCalls, &toolCallEntry{
+						id:        cCopy.ID,
+						name:      cCopy.Name,
+						input:     cCopy.Input,
+						pending:   false,
+						done:      false,
+						startedAt: started,
+					})
+					view.recordUnreadIfAway()
+				})
+			},
+			OnToolOutputDelta: func(id, chunk string) {
+				update(func() {
+					for _, tc := range curReply.toolCalls {
+						if tc.id == id {
+							if len(tc.liveOutput) < 24*1024 {
+								tc.liveOutput += chunk
+							}
+							return
+						}
+					}
+				})
+			},
+			OnToolDone: func(call llm.Content, tr llm.Content) {
+				cCopy, rCopy := call, tr
+				update(func() {
+					var target *toolCallEntry
+					for _, tc := range curReply.toolCalls {
+						if tc.id == cCopy.ID {
+							target = tc
+							break
+						}
+					}
+					if target == nil {
+						target = &toolCallEntry{id: cCopy.ID, name: cCopy.Name, input: cCopy.Input}
+						curReply.toolCalls = append(curReply.toolCalls, target)
+					}
+					target.pending = false
+					target.summary = rCopy.Summary
+					target.result = rCopy.Result
+					target.isError = rCopy.IsError
+					target.status = rCopy.Status
+					target.durationMs = rCopy.DurationMs
+					target.diffPath = rCopy.DiffPath
+					target.diffOld = rCopy.DiffOld
+					target.diffNew = rCopy.DiffNew
+					if rCopy.DiffPath != "" && (rCopy.DiffOld != "" || rCopy.DiffNew != "") {
+						target.diffAdded, target.diffRemoved = computeDiffCounts(rCopy.DiffOld, rCopy.DiffNew)
+					}
+					target.done = true
+					target.finishedAt = time.Now()
+					view.lastToolName = cCopy.Name
+					view.lastToolSummary = summarizeToolInput(cCopy.Name, cCopy.Input)
+					view.lastToolFinishedAt = target.finishedAt
+					a.recordTouchedFile(view, scopeSnap.CWD, cCopy.Name, cCopy.Input, rCopy.DiffPath)
+
+					if !rCopy.IsError && (cCopy.Name == "write" || cCopy.Name == "edit" || cCopy.Name == "bash") {
+						a.invalidateFileExistCache()
+						if scopeSnap.CWD != "" {
+							a.refreshGitStatusFor(scopeSnap.CWD, true)
+						}
+						a.syncOpenPanelsWorkspace(true)
+					}
+				})
+			},
+			OnRetry: func(notice llm.RetryNotice) {
+				n := notice
+				update(func() {
+					curReply.retry = &n
+					recordRetryWaiting(curReply, n, time.Now())
+				})
+			},
+		})
+		update(func() {
+			closeThinkingTimer(curReply)
+			if user != nil && res.UserSeq >= 0 {
+				user.seq = res.UserSeq
+			}
+			a.finishReply(view, curReply, res, err)
+			a.reloadSessions()
+		})
+	}()
+}

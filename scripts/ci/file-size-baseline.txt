@@ -1,21 +1,2 @@
-# 存量超 400 行生产 Go 文件棘轮基线（格式：<相对路径> <当前最大允许行数>）
-# 规则：新增生产 Go 文件一律不得超过 400 行；本表中历史文件只允许缩减，拆至 ≤ 400 行后立即移除，目标清零。
-app.go 2398
-chat.go 3155
-chat_markdown.go 1028
-chat_tools.go 2439
-composer_autocomplete.go 1067
-desktop.go 428
-model_menu.go 805
-motion.go 893
-overlays.go 877
-panel.go 1185
-panel_files.go 1140
-panel_git.go 584
-popover.go 715
-projects_ui.go 1472
-settings.go 1054
-sidebar.go 1019
-sidebar_session.go 1112
-widgets.go 759
-windows.go 817
+# 存量超 400 行生产 Go 文件棘轮基线（已清零）
+# 全仓库全部生产 Go 文件均已严格满足 ≤ 400 行硬红线，禁止再新增任何豁免条目。

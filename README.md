@@ -102,7 +102,7 @@ make check-gates
 
 所有贡献与迭代均需遵守 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 定义的硬性工程规范，并由 [scripts/ci/check.sh](scripts/ci/check.sh) 自动校验：
 
-1. **单文件规模红线**：生产 Go 文件严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 实行棘轮门禁，禁止新增超限文件、存量历史文件只降不升直至清零）。
+1. **单文件规模红线（100% 达标）**：全仓库所有生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，历史基线已清零，禁止新增任何超限文件）。
 2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 19 个双模块生产包白名单、领域包零 GUI 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
 3. **主题过渡零撕裂约束**：UI 生产代码禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，必须统一经 `internal/ui/theme` 门面调用（由 `scripts/ci/check-theme-transitions.sh` 强制校验）。
 4. **离线 SDK 契约校验**：由 `scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 7 项违禁反例。

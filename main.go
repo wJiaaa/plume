@@ -35,13 +35,17 @@ func main() {
 	update := func(fn func()) { window.Update(fn) }
 	store, storeErr := openStore(dataDir)
 	a := newApp(dataDir, store, prefs, update)
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
 	pluginRT := pluginruntime.New(dataDir, update)
 	a.pluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.pluginSurfaces.SetSurfaces)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = pluginRT.Close(ctx)
+		if closeErr := pluginRT.Close(ctx); closeErr != nil {
+			log.Printf("plugin runtime close warning: %v", closeErr)
+		}
 	}()
 	if projects, projErr := project.Load(dataDir); projErr != nil {
 		a.errorText = projErr.Error()
@@ -98,8 +102,8 @@ func main() {
 		}
 		a.restoreSessionPanelState("")
 		_ = setupDesktopBridge(window, a, pluginRT)
-		pluginRT.StartAsync(context.Background())
-		go watchGateway(dataDir, window.Update, a)
+		pluginRT.StartAsync(appCtx)
+		go watchGateway(appCtx, dataDir, window.Update, a)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -133,10 +137,10 @@ func openStore(dataDir string) (*session.Store, error) {
 
 // watchGateway 每秒看一眼 credentials.json，变了就重读：Magpie 在 Agent 页换模型、改网关，下一轮就用上。
 // 读不了、读不懂时保留上一次读到的网关，原因显示在设置的模型页。
-func watchGateway(dataDir string, update func(fn func()), a *app) {
+func watchGateway(ctx context.Context, dataDir string, update func(fn func()), a *app) {
 	path := magpie.CredentialsPath(dataDir)
 	var seen os.FileInfo
-	for {
+	poll := func() {
 		info, err := os.Stat(path)
 		changed := err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size())
 		if changed || (err != nil && seen != nil) {
@@ -151,6 +155,16 @@ func watchGateway(dataDir string, update func(fn func()), a *app) {
 				a.setGateway(gateway)
 			})
 		}
-		time.Sleep(time.Second)
+	}
+	poll()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			poll()
+		}
 	}
 }

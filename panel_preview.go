@@ -1,0 +1,297 @@
+// 右侧「文件预览」面板打开、指定行号跳转、多格式异步加载与 macOS PDF 首页光栅化。
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+// openFilePreview 打开或复用指定路径的「文件预览」标签页。
+func (a *app) openFilePreview(c *ui.Context, filePath string) {
+	a.openFilePreviewAtLine(c, filePath, 0)
+}
+
+// openFilePreviewAtLine 打开或复用文件预览标签页，并在 line > 0 时选中并滚动到目标行。
+func (a *app) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
+	if strings.TrimSpace(filePath) == "" {
+		return
+	}
+	clean := filepath.Clean(filePath)
+	a.closePanelAddMenu()
+	a.panelOpen = true
+	for _, tab := range a.panelTabs {
+		if tab.kind == panelPreview && tab.preview != nil && filepath.Clean(tab.preview.path) == clean {
+			a.dropActiveStartTab()
+			a.activePanelTabID = tab.id
+			tab.preview.targetLine = line
+			if line > 0 && tab.preview.mode == previewMarkdown {
+				tab.preview.showSource = true
+			}
+			if tab.preview.ed != nil && line > 0 {
+				jumpEditorToLine(tab.preview.ed, tab.preview.text, line)
+				tab.preview.targetLine = 0
+			} else {
+				a.loadFilePreview(tab.preview)
+			}
+			a.syncCurrentSessionPanelPersistence()
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
+	}
+	rel := shortenHomePath(clean)
+	if cwd := a.currentSessionCWD(); cwd != "" {
+		if r, err := filepath.Rel(cwd, clean); err == nil && !strings.HasPrefix(r, "..") {
+			rel = filepath.ToSlash(r)
+		}
+	}
+	a.nextPanelTabID++
+	st := &previewPanelState{
+		path:       clean,
+		relPath:    rel,
+		mode:       previewLoading,
+		wrap:       true,
+		targetLine: line,
+		showSource: line > 0,
+	}
+	tab := &panelTab{
+		id:      a.nextPanelTabID,
+		kind:    panelPreview,
+		preview: st,
+	}
+	a.insertPanelTab(tab)
+	a.loadFilePreview(st)
+	a.syncCurrentSessionPanelPersistence()
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func jumpEditorToLine(ed *editor.State, text string, line int) {
+	if ed == nil || line <= 0 {
+		return
+	}
+	cur := 1
+	start := 0
+	for i := 0; i < len(text) && cur < line; i++ {
+		if text[i] == '\n' {
+			cur++
+			start = i + 1
+		}
+	}
+	end := start
+	for end < len(text) && text[end] != '\n' {
+		end++
+	}
+	ed.Select(start, end)
+}
+
+// focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
+func (a *app) focusPreviewPanel(c *ui.Context) {
+	a.closePanelAddMenu()
+	for i := len(a.panelTabs) - 1; i >= 0; i-- {
+		if a.panelTabs[i].kind == panelPreview {
+			target := a.panelTabs[i]
+			a.dropActiveStartTab()
+			a.panelOpen = true
+			a.activePanelTabID = target.id
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
+	}
+	a.openFilesPanel(c)
+}
+
+func (a *app) loadFilePreview(st *previewPanelState) {
+	if st == nil || st.path == "" {
+		return
+	}
+	st.loadGen++
+	gen := st.loadGen
+	st.mode = previewLoading
+	st.errText = ""
+	filePath := st.path
+	update := a.update
+
+	go func() {
+		info, err := os.Stat(filePath)
+		if err != nil {
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.mode = previewError
+				st.errText = err.Error()
+			})
+			return
+		}
+		if info.IsDir() {
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.mode = previewError
+				st.errText = "这是文件夹，请在文件树中展开查看。"
+			})
+			return
+		}
+		size := info.Size()
+		ext := strings.ToLower(filepath.Ext(filePath))
+
+		// 图片预览
+		if isPreviewImageExt(ext) {
+			if size > 16*1024*1024 {
+				update(func() {
+					if st.loadGen != gen {
+						return
+					}
+					st.sizeBytes = size
+					st.mode = previewBinary
+				})
+				return
+			}
+			raw, readErr := os.ReadFile(filePath)
+			var bmp *ui.Bitmap
+			if readErr == nil {
+				bmp, readErr = ui.DecodeBitmap(raw)
+			}
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.sizeBytes = size
+				if readErr != nil || bmp == nil {
+					st.mode = previewBinary
+					return
+				}
+				st.bitmap = bmp
+				st.imgW, st.imgH = bmp.Size()
+				st.mode = previewImage
+			})
+			return
+		}
+
+		// PDF 预览：macOS 下用系统 sips 渲染首页位图，失败或非 macOS 回落到 PDF 摘要卡。
+		if ext == ".pdf" {
+			var bmp *ui.Bitmap
+			if runtime.GOOS == "darwin" {
+				bmp = rasterizePDFFirstPage(filePath)
+			}
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.sizeBytes = size
+				st.bitmap = bmp
+				if bmp != nil {
+					st.imgW, st.imgH = bmp.Size()
+				}
+				st.mode = previewPDF
+			})
+			return
+		}
+
+		// 大文件直接给出二进制/摘要提示卡，避免撑爆内存。
+		if size > maxPreviewFileBytes {
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.sizeBytes = size
+				st.mode = previewBinary
+			})
+			return
+		}
+
+		raw, readErr := os.ReadFile(filePath)
+		if readErr != nil {
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.sizeBytes = size
+				st.mode = previewError
+				st.errText = readErr.Error()
+			})
+			return
+		}
+
+		if bytes.IndexByte(raw[:min(len(raw), 8192)], 0) >= 0 || !utf8.Valid(raw) {
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.sizeBytes = size
+				st.mode = previewBinary
+			})
+			return
+		}
+
+		text := string(raw)
+		buf := editor.NewBuffer(text)
+		if lang := editor.LanguageFor(filepath.Base(filePath)); lang != nil {
+			buf.SetLanguage(lang)
+		}
+		isMD := ext == ".md" || ext == ".markdown" || ext == ".mdx"
+
+		update(func() {
+			if st.loadGen != gen {
+				return
+			}
+			st.sizeBytes = size
+			st.text = text
+			st.ed = &editor.State{
+				Buffer:          buf,
+				ReadOnly:        true,
+				SoftWrap:        st.wrap,
+				NoScrollPastEnd: true,
+			}
+			if st.targetLine > 0 {
+				jumpEditorToLine(st.ed, text, st.targetLine)
+				st.targetLine = 0
+			}
+			if isMD {
+				st.mode = previewMarkdown
+			} else {
+				st.mode = previewCode
+			}
+		})
+	}()
+}
+
+func rasterizePDFFirstPage(pdfPath string) *ui.Bitmap {
+	tmpDir, err := os.MkdirTemp("", "plume-pdf-*")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+	outPNG := filepath.Join(tmpDir, "page1.png")
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sips", "-s", "format", "png", "-Z", "1400", pdfPath, "--out", outPNG)
+	if err := cmd.Run(); err != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(outPNG)
+	if err != nil {
+		return nil
+	}
+	bmp, err := ui.DecodeBitmap(raw)
+	if err != nil {
+		return nil
+	}
+	return bmp
+}

@@ -1,0 +1,168 @@
+// 侧栏项目分组头渲染、折叠控制与项目快捷操作按钮。
+package main
+
+import (
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/project"
+	"plume/internal/session"
+)
+
+// buildSidebarProjectGroup 画侧栏里单个项目的折叠分组头与下属会话列表，支持项目拖拽排序与项目内会话拖拽排序。
+func (a *app) buildSidebarProjectGroup(
+	c *ui.Context,
+	keyPrefix string,
+	projIdx int,
+	proj project.Project,
+	sessions []session.Summary,
+	now time.Time,
+	p palette,
+) {
+	secKey := projectKeyPrefix + proj.ID
+	open := !a.isSectionCollapsed(secKey)
+	rowKey := keyPrefix + "proj-" + proj.ID
+	canDragProj := len(a.projects) > 1
+	projIDs := make([]string, len(a.projects))
+	for i, pr := range a.projects {
+		projIDs[i] = pr.ID
+	}
+
+	dropBefore := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from > projIdx
+	dropAfter := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from < projIdx
+	draggingThis := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.projID == proj.ID
+
+	if dropBefore {
+		ui.Box(c.Key(rowKey + "-drop-before")).FillWidth().Height(2).Radius(1).Background(p.accent)
+	}
+
+	wrap := ui.Column(c.Key(rowKey + "-wrap")).FillWidth().Gap(2)
+	if canDragProj {
+		if r := wrap.Bounds(); r.H > 0 {
+			a.sessionList.projRects[proj.ID] = r
+		}
+	}
+	if draggingThis {
+		wrap.Opacity(0.55)
+	}
+	wrap.Children(func() {
+		shell := ui.Box(c.Key(rowKey)).FillWidth().Height(30).Radius(p.rBtn)
+		hovered := shell.Hovered()
+		menuOpen := a.projectMenu != nil && a.projectMenu.projectID == proj.ID
+		reveal := hovered || menuOpen
+		bg := ui.Transparent
+		if reveal {
+			bg = p.cardHover.Alpha(0.75)
+		}
+		p.hover(shell.Background(bg))
+
+		openMenuAtPoint := func(src ui.Element) {
+			px, py, _ := src.PointerPosition()
+			b := src.Bounds()
+			a.openProjectMenuAtPoint(proj.ID, ui.Point{X: b.X + px, Y: b.Y + py})
+		}
+
+		shell.Children(func() {
+			btn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(30).Padding(0, 8, 0, 8).Radius(p.rBtn).
+				Cursor(ui.CursorPointer).Label("项目 " + proj.Name).Tooltip(shortenHomePath(proj.Path))
+			if btn.RightClicked() {
+				openMenuAtPoint(btn)
+			}
+			if canDragProj {
+				if _, dy, ok := btn.Dragged(); ok {
+					pd := &a.sessionList.projDrag
+					if !pd.active {
+						b := shell.Bounds()
+						pd.active = true
+						pd.started = false
+						pd.projID = proj.ID
+						pd.from = projIdx
+						pd.to = projIdx
+						pd.startY = b.Y + b.H/2
+						pd.deltaY = 0
+					}
+					if pd.projID == proj.ID {
+						pd.deltaY += dy
+						if !pd.started && float32(math.Abs(float64(pd.deltaY))) >= sidebarDragThreshold {
+							pd.started = true
+						}
+						if pd.started {
+							pd.to = computeDropTargetIndex(projIDs, a.sessionList.projRects, "", pd.from, pd.startY+pd.deltaY)
+						}
+					}
+				}
+				if _, _, ended := btn.DragEnded(); ended && a.sessionList.projDrag.active && a.sessionList.projDrag.projID == proj.ID {
+					pd := a.sessionList.projDrag
+					a.sessionList.projDrag = sidebarProjectDragState{}
+					if pd.started {
+						a.sessionList.suppressNextClick = true
+						if pd.from != pd.to {
+							a.moveProject(pd.from, pd.to)
+						}
+					}
+				}
+			}
+			btn.Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					folderIcon := iconFolder
+					if open {
+						folderIcon = iconFolderOpen
+					}
+					ui.Icon(c, folderIcon).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
+					ui.Text(c, proj.Name).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+					if len(proj.Folders) > 1 && !reveal {
+						ui.Text(c, fmt.Sprintf("+%d", len(proj.Folders)-1)).FontSize(11).TextColor(p.inkFaint).SingleLine().Shrink(0)
+					}
+					if !open && !reveal {
+						a.buildGroupActivity(c, sessions, p.inkFaint, p)
+					}
+				})
+			})
+			pid := proj.ID
+			btn.OnClick(func() {
+				if a.sessionList.suppressNextClick {
+					return
+				}
+				a.toggleSectionCollapsed(secKey)
+			})
+
+			if reveal {
+				p.motion(
+					ui.Row(c.Key(rowKey+"-actions")).Absolute().Right(4).Top(4).Height(22).Gap(2).AlignItems(ui.Center),
+					hoverRevealTransition(),
+				).Children(func() {
+					a.sidebarSmallIconButton(c, rowKey+"-new", fmt.Sprintf("在「%s」新建会话", proj.Name), "新建会话", iconPlus, false, p, func() {
+						a.newChatInProject(pid)
+					}, openMenuAtPoint)
+					moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", fmt.Sprintf("「%s」的项目操作", proj.Name), "项目操作", iconMoreHorizontal, menuOpen, p, nil, openMenuAtPoint)
+					if menuOpen && !a.projectMenu.fromPoint {
+						moreBtn.Bind(&a.projectMenuAnchorHandle)
+					}
+					moreBtn.OnClick(func() {
+						if a.projectMenu != nil && a.projectMenu.projectID == pid && !a.projectMenu.fromPoint {
+							a.projectMenu = nil
+							return
+						}
+						a.openProjectMenuAtAnchor(pid)
+					})
+				})
+			}
+		})
+
+		// 没有会话时不挂子节点：不显示空状态文案，也避免 Gap 让空项目展开时多出高度（对齐旧 Plume ProjectList.tsx）。
+		if len(sessions) > 0 {
+			plumeCollapsibleBlock(c, rowKey+"-children", open, a.reduceMotion(c), func() {
+				ui.Column(c).FillWidth().Padding(0, 0, 0, 8).Children(func() {
+					a.buildSessionTreeRows(c, keyPrefix+"psess-", proj.ID, sessions, true, now, p)
+				})
+			})
+		}
+	})
+
+	if dropAfter {
+		ui.Box(c.Key(rowKey + "-drop-after")).FillWidth().Height(2).Radius(1).Background(p.accent)
+	}
+}

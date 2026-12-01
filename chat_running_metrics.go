@@ -1,0 +1,273 @@
+// 底部运行行滑动速率采样、停滞/阶段状态机与下一次唤醒时间计算。
+package main
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	runningRowStall        = 2 * time.Second
+	runningStreamStall     = 4 * time.Second
+	runningSilentThreshold = 15 * time.Second
+	runningPhraseInterval  = 4200 * time.Millisecond
+	runningLongPatience    = 45 * time.Second
+	runningToolHold        = 2 * time.Second
+
+	charsPerToken  = 3.5
+	liveRateWindow = 4 * time.Second
+	liveRateSettle = 1200 * time.Millisecond
+
+	streamTraceWidth     = 36
+	streamTraceHeight    = 14
+	streamTracePxPerSec  = 9.0
+	streamTraceSpan      = 4 * time.Second
+	streamTraceBin       = 200 * time.Millisecond
+	streamTraceFullChars = 60.0
+)
+
+var (
+	moodPhrases = map[string][]string{
+		"listening":  {"Reading up", "Skimming", "Digging in", "Getting the lay of it", "Poking around the source"},
+		"composing":  {"Writing", "Drafting", "Putting it down", "Getting it on paper", "Laying down code"},
+		"shaping":    {"Reworking", "Editing", "Reshaping it", "Moving things around", "Knocking it into shape"},
+		"working":    {"Running it", "Kicking it off", "Letting it rip", "Waiting on the shell", "Turning the crank"},
+		"searching":  {"Hunting", "Rummaging", "Casting about", "Following the thread", "Combing through"},
+		"solving":    {"Proving it", "Running the gauntlet", "Making sure", "Putting it through its paces"},
+		"connecting": {"Having a look", "Reaching out"},
+		"breathing":  {"Thinking", "Mulling", "Turning it over", "Chewing on it", "Working it out", "Pondering"},
+	}
+	longPhrases = []string{"Still at it", "This one's stubborn", "Taking its time", "Nearly there", "Wrestling with it"}
+)
+
+type rateSample struct {
+	at    time.Time
+	chars int
+}
+
+type textArrival struct {
+	at    time.Time
+	chars int
+}
+
+func estimateTokens(text string) int {
+	return int(math.Round(float64(utf8.RuneCountInString(text)) / charsPerToken))
+}
+
+func replyActiveBytesAndChars(m *chatMessage) (totalBytes, producedChars, draftChars int) {
+	if m == nil {
+		return 0, 0, 0
+	}
+	if strings.TrimSpace(m.text) != "" {
+		n := utf8.RuneCountInString(m.text)
+		totalBytes += len(m.text)
+		producedChars += n
+		draftChars += n
+	}
+	if strings.TrimSpace(m.thinking) != "" {
+		n := utf8.RuneCountInString(m.thinking)
+		totalBytes += len(m.thinking)
+		producedChars += n
+		draftChars += n
+	}
+	for _, tc := range m.toolCalls {
+		if tc.partialInput != "" {
+			totalBytes += len(tc.partialInput)
+			draftChars += utf8.RuneCountInString(tc.partialInput)
+		} else if len(tc.input) > 0 {
+			totalBytes += len(tc.input)
+			draftChars += utf8.RuneCountInString(string(tc.input))
+		}
+	}
+	return totalBytes, producedChars, draftChars
+}
+
+func observeReplyProgress(m *chatMessage, now time.Time) {
+	if m.runStartedAt.IsZero() {
+		m.runStartedAt = now
+	}
+	totalBytes, producedChars, draftChars := replyActiveBytesAndChars(m)
+	if m.progressAt.IsZero() {
+		m.progressAt = now
+		m.progressLen = totalBytes
+		m.traceChars = draftChars
+	}
+	if totalBytes != m.progressLen {
+		m.progressLen = totalBytes
+		m.progressAt = now
+		if grew := draftChars - m.traceChars; grew > 0 {
+			m.arrivals = appendTextArrival(m.arrivals, now, grew)
+		}
+		m.traceChars = draftChars
+	}
+	if producedChars > 0 {
+		m.rateSamples = pushRateSample(m.rateSamples, now, producedChars)
+		if rateTrustworthy(m.rateSamples) {
+			m.liveRate = rateFrom(m.rateSamples)
+		}
+	}
+}
+
+func appendTextArrival(arrivals []textArrival, now time.Time, chars int) []textArrival {
+	cutoff := now.Add(-(streamTraceSpan + streamTraceBin))
+	kept := arrivals[:0]
+	for _, a := range arrivals {
+		if !a.at.Before(cutoff) {
+			kept = append(kept, a)
+		}
+	}
+	return append(kept, textArrival{at: now, chars: chars})
+}
+
+func pushRateSample(samples []rateSample, at time.Time, chars int) []rateSample {
+	if n := len(samples); n > 0 {
+		last := samples[n-1]
+		if chars < last.chars {
+			return []rateSample{{at: at, chars: chars}}
+		}
+		if !at.After(last.at) {
+			samples[n-1] = rateSample{at: at, chars: chars}
+			return trimIdleRateHead(samples)
+		}
+	}
+	next := append(samples, rateSample{at: at, chars: chars})
+	cutoff := at.Add(-liveRateWindow)
+	firstInside := len(next)
+	for i, s := range next {
+		if !s.at.Before(cutoff) {
+			firstInside = i
+			break
+		}
+	}
+	if len(next)-firstInside >= 2 {
+		next = compactRateSamples(next[firstInside:])
+	} else if len(next) > 2 {
+		next = compactRateSamples(next[len(next)-2:])
+	}
+	return trimIdleRateHead(next)
+}
+
+func trimIdleRateHead(samples []rateSample) []rateSample {
+	head := 0
+	for head+1 < len(samples) && samples[head+1].chars == samples[head].chars {
+		head++
+	}
+	if limit := len(samples) - 2; head > limit {
+		head = limit
+	}
+	if head <= 0 {
+		return samples
+	}
+	return compactRateSamples(samples[head:])
+}
+
+func compactRateSamples(samples []rateSample) []rateSample {
+	out := make([]rateSample, len(samples))
+	copy(out, samples)
+	return out
+}
+
+func rateFrom(samples []rateSample) float64 {
+	if len(samples) < 2 {
+		return 0
+	}
+	first, last := samples[0], samples[len(samples)-1]
+	seconds := last.at.Sub(first.at).Seconds()
+	if seconds <= 0 {
+		return 0
+	}
+	chars := last.chars - first.chars
+	if chars <= 0 {
+		return 0
+	}
+	return float64(chars) / charsPerToken / seconds
+}
+
+func rateTrustworthy(samples []rateSample) bool {
+	if len(samples) < 2 {
+		return false
+	}
+	span := samples[len(samples)-1].at.Sub(samples[0].at)
+	return span >= liveRateSettle && rateFrom(samples) > 0
+}
+
+func runningMood(toolName, summary string, retrying, writing bool) string {
+	if retrying {
+		return "connecting"
+	}
+	lower := strings.ToLower(summary)
+	if lower != "" && (strings.Contains(lower, "test") || strings.Contains(lower, "vitest") || strings.Contains(lower, "pytest") || strings.Contains(lower, "jest")) {
+		return "solving"
+	}
+	switch toolName {
+	case "read":
+		return "listening"
+	case "write":
+		return "composing"
+	case "edit":
+		return "shaping"
+	case "bash":
+		return "working"
+	case "ls", "glob", "grep":
+		return "searching"
+	}
+	if writing {
+		return "composing"
+	}
+	return "breathing"
+}
+
+func runningPhraseForMood(mood string, elapsed time.Duration) string {
+	tick := max(0, int(elapsed/runningPhraseInterval))
+	if elapsed >= runningLongPatience {
+		return longPhrases[tick%len(longPhrases)] + "…"
+	}
+	pool := moodPhrases[mood]
+	if len(pool) == 0 {
+		pool = moodPhrases["breathing"]
+	}
+	return pool[tick%len(pool)] + "…"
+}
+
+func runningStageStatus(awaiting bool, quiet time.Duration) (text string, warn bool) {
+	if awaiting {
+		if quiet >= runningSilentThreshold {
+			return "静候回音", true
+		}
+		return "", false
+	}
+	if quiet >= runningStreamStall {
+		return fmt.Sprintf("静候下文 %d 秒", int(quiet.Seconds())), quiet >= runningSilentThreshold
+	}
+	return "", false
+}
+
+func nextRunningWake(elapsed, quietFor time.Duration, awaiting bool) time.Duration {
+	wait := time.Second - elapsed%time.Second
+	if nextPhrase := runningPhraseInterval - elapsed%runningPhraseInterval; nextPhrase < wait {
+		wait = nextPhrase
+	}
+	if elapsed < runningLongPatience {
+		if toLong := runningLongPatience - elapsed; toLong < wait {
+			wait = toLong
+		}
+	}
+	switch {
+	case awaiting && quietFor < runningSilentThreshold:
+		if toSilent := runningSilentThreshold - quietFor; toSilent < wait {
+			wait = toSilent
+		}
+	case !awaiting && quietFor < runningStreamStall:
+		if toStall := runningStreamStall - quietFor; toStall < wait {
+			wait = toStall
+		}
+	case !awaiting:
+		if nextQuietSec := time.Second - quietFor%time.Second; nextQuietSec < wait {
+			wait = nextQuietSec
+		}
+	}
+	return wait
+}

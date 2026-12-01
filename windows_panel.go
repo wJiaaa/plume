@@ -1,0 +1,218 @@
+// 右侧面板标签页弹出至独立窗口、收回主窗与多窗口统一重绘/关闭广播。
+package main
+
+import (
+	"fmt"
+	"runtime"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// --- 面板独立窗口（弹出 / 收回主窗口）---
+
+func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
+	idx := -1
+	for i, tab := range a.panelTabs {
+		if tab.id == tabID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	tab := a.panelTabs[idx]
+	if tab.kind == panelStart {
+		return
+	}
+	a.closePanelAddMenu()
+	a.panelTabs = append(a.panelTabs[:idx], a.panelTabs[idx+1:]...)
+	if len(a.panelTabs) == 0 {
+		a.activePanelTabID = 0
+		a.panelOpen = false
+	} else if a.activePanelTabID == tabID {
+		a.activePanelTabID = a.panelTabs[min(idx, len(a.panelTabs)-1)].id
+	}
+	a.syncCurrentSessionPanelPersistence()
+
+	a.nextPanelWinID++
+	pw := &panelPopoutWindow{
+		id:             a.nextPanelWinID,
+		ownerSessionID: a.currentID,
+		tab:            tab,
+	}
+
+	opts := mygo.WindowOptions{
+		Title:          tab.label() + " — Plume",
+		Width:          720,
+		Height:         560,
+		MinWidth:       360,
+		MinHeight:      300,
+		TitleBarStyle:  mygo.TitleBarHidden,
+		TitleBarHeight: 32,
+		Content:        ui.View(func(vc *ui.Context) { a.buildPanelWindowView(vc, pw) }),
+	}
+	if runtime.GOOS == "darwin" {
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+		opts.TitleBarHeight = 40
+		opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 12}
+	}
+	if a.mainWindowBounds != nil {
+		if mb := a.mainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
+			opts.X = mb.X + 72
+			opts.Y = mb.Y + 72
+		}
+	}
+
+	factory := a.newPopoutWindow
+	if factory == nil {
+		factory = defaultPopoutWindowFactory
+	}
+	win := factory(opts)
+	pw.win = win
+	a.panelWindows = append(a.panelWindows, pw)
+	win.OnClosed(func() {
+		a.update(func() {
+			a.removePanelWindow(pw)
+			if !pw.docking {
+				a.cleanupPanelTab(pw.tab)
+			}
+		})
+	})
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *app) removePanelWindow(target *panelPopoutWindow) {
+	next := a.panelWindows[:0]
+	for _, pw := range a.panelWindows {
+		if pw != target {
+			next = append(next, pw)
+		}
+	}
+	a.panelWindows = next
+}
+
+func (a *app) closePanelWindow(pw *panelPopoutWindow, cleanup bool) {
+	if pw == nil || pw.closing {
+		return
+	}
+	pw.closing = true
+	if !cleanup {
+		pw.docking = true
+	}
+	a.removePanelWindow(pw)
+	if pw.win != nil {
+		pw.win.Close()
+	}
+	if cleanup {
+		a.cleanupPanelTab(pw.tab)
+	}
+}
+
+func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
+	if pw == nil || pw.tab == nil || pw.docking {
+		return
+	}
+	pw.docking = true
+	ownerID := pw.ownerSessionID
+	tab := pw.tab
+	a.closePanelWindow(pw, false)
+
+	if ownerID != "" && ownerID != a.currentID {
+		if _, ok := a.findSession(ownerID); ok {
+			a.openSession(ownerID)
+		}
+	}
+	a.panelOpen = true
+	a.insertPanelTab(tab)
+	a.activePanelTabID = tab.id
+	a.syncCurrentSessionPanelPersistence()
+	if a.focusMainWindow != nil {
+		a.focusMainWindow()
+	}
+}
+
+func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
+	accent := accentPresets[a.prefs.Accent].color
+	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	applyPlumeThemeContext(c, p)
+	c.Root().Background(p.shell)
+
+	headerH := float32(32)
+	leftPad := float32(12)
+	if runtime.GOOS == "darwin" {
+		headerH = 40
+		bar := c.TitleBar()
+		leftPad = max(bar.Left+10, float32(76))
+	}
+
+	ui.Column(c.Key(fmt.Sprintf("pw-root-%d", pw.id))).Fill().Background(p.shell).Children(func() {
+		ui.Row(c.Key(fmt.Sprintf("pw-hdr-%d", pw.id))).Height(headerH).Shrink(0).FillWidth().
+			Padding(0, 10, 0, leftPad).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).DragWindow().Children(func() {
+			ui.Icon(c, pw.tab.icon()).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
+			ui.Text(c, pw.tab.label()).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+
+			pinTip := "置顶窗口"
+			pinIcon := iconPin
+			if pw.alwaysOnTop {
+				pinTip = "取消置顶"
+				pinIcon = iconPinOff
+			}
+			a.popoutHeaderButton(c, fmt.Sprintf("pw-pin-%d", pw.id), pinTip, pinIcon, pw.alwaysOnTop, p, func() {
+				pw.alwaysOnTop = !pw.alwaysOnTop
+				if pw.win != nil {
+					pw.win.SetAlwaysOnTop(pw.alwaysOnTop)
+				}
+			})
+
+			a.popoutHeaderButton(c, fmt.Sprintf("pw-dock-%d", pw.id), "收回主窗口", iconCornerDownLeft, false, p, func() {
+				a.dockPanelWindow(pw)
+			})
+		})
+
+		ui.Column(c.Key(fmt.Sprintf("pw-body-%d", pw.id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			a.buildSinglePanelTabContent(c, pw.tab, p, 0)
+		})
+	})
+}
+
+func (a *app) popoutHeaderButton(c *ui.Context, key, tip string, icon *ui.SVG, active bool, p palette, onClick func()) {
+	iconButton(c, p, iconButtonSpec{
+		key:      key,
+		icon:     icon,
+		label:    tip,
+		tooltip:  tip,
+		size:     26,
+		iconSize: 13.5,
+		radius:   p.rSM,
+		tone:     iconToneActiveAccent,
+		active:   active,
+		onClick:  onClick,
+	})
+}
+
+func (a *app) notifyPopoutWindows() {
+	for _, sw := range a.sessionWindows {
+		if sw != nil && sw.win != nil {
+			sw.win.Update(func() {})
+		}
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && pw.win != nil {
+			pw.win.Update(func() {})
+		}
+	}
+}
+
+func (a *app) closeAllPopoutWindows() {
+	for sid := range a.sessionWindows {
+		a.closeSessionWindow(sid)
+	}
+	for len(a.panelWindows) > 0 {
+		a.closePanelWindow(a.panelWindows[0], true)
+	}
+}

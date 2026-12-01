@@ -1,0 +1,239 @@
+// 左侧放大镜式问题导航刻痕与悬停预览卡片（buildQuestionNav）。
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
+)
+
+type navQuestion struct {
+	itemIdx int
+	text    string
+	answer  string
+}
+
+func collectNavQuestions(items []transcriptItem, messages []*chatMessage) []navQuestion {
+	// 按消息对象找到每条用户提问后面的最后一段助手正文作为预览回答。
+	answerByUserID := map[int]string{}
+	lastUserID := 0
+	for _, m := range messages {
+		if m.mine {
+			lastUserID = m.id
+			continue
+		}
+		if lastUserID != 0 {
+			if t := strings.TrimSpace(m.text); t != "" {
+				if r := []rune(t); len(r) > 600 {
+					t = string(r[:600])
+				}
+				answerByUserID[lastUserID] = t
+			}
+		}
+	}
+
+	var out []navQuestion
+	for idx, it := range items {
+		if it.kind != itemUser || it.msg == nil {
+			continue
+		}
+		text := strings.TrimSpace(it.msg.text)
+		if text == "" && len(it.msg.images) > 0 {
+			text = "图片消息"
+		}
+		out = append(out, navQuestion{
+			itemIdx: idx,
+			text:    text,
+			answer:  answerByUserID[it.msg.id],
+		})
+	}
+	return out
+}
+
+func questionWindowBounds(total, center int) (start, end int) {
+	size := min(questionNavLimit, total)
+	start = max(0, min(total-size, center-size/2))
+	return start, start + size
+}
+
+// buildQuestionNav 对齐旧 Plume QuestionNav.tsx：
+// - 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、垂直居中、宽 28px；
+// - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
+// - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
+func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcriptItem, paneW float32, p palette) {
+	questions := collectNavQuestions(items, view.messages)
+	if len(questions) < 2 {
+		return
+	}
+	firstVis, _ := view.listState.Visible()
+	activePos := 0
+	for i, q := range questions {
+		if q.itemIdx <= firstVis {
+			activePos = i
+		} else {
+			break
+		}
+	}
+	if view.qnavLastCount != len(questions) {
+		view.qnavLastCount = len(questions)
+		if !view.qnavEngaged {
+			view.qnavCenter = activePos
+		}
+	}
+	if !view.qnavEngaged {
+		view.qnavCenter = activePos
+	}
+	start, end := questionWindowBounds(len(questions), view.qnavCenter)
+
+	left := float32(0)
+	if paneW >= 520 {
+		left = 12
+	}
+	nav := ui.Box(c.Key("question-nav-rail")).Absolute().Left(left).Top(12).Bottom(12).
+		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label("用户问题导航")
+
+	nav.Children(func() {
+		rail := ui.Column(c.Key("qnav-rail")).FillWidth().AlignItems(ui.Start)
+		railHovered := rail.Hovered()
+		prevHovered := view.qnavHovered
+		prevDismissed := view.qnavDismissed
+		if !railHovered {
+			view.qnavEngaged = false
+			view.qnavHovered = -1
+			view.qnavDismissed = false
+		}
+
+		// 键盘导航与窗口上下翻动。
+		if rail.Shortcut(0, ui.KeyUp) {
+			next := max(0, max(view.qnavHovered, view.qnavCenter)-1)
+			view.qnavEngaged = true
+			view.qnavHovered = next
+			view.qnavCenter = next
+			view.qnavDismissed = false
+			view.returning = false
+			view.listState.HoldPlace()
+			view.listState.ScrollTo(questions[next].itemIdx, ui.Start)
+		}
+		if rail.Shortcut(0, ui.KeyDown) {
+			next := min(len(questions)-1, max(0, view.qnavHovered)+1)
+			view.qnavEngaged = true
+			view.qnavHovered = next
+			view.qnavCenter = next
+			view.qnavDismissed = false
+			view.returning = false
+			view.listState.HoldPlace()
+			view.listState.ScrollTo(questions[next].itemIdx, ui.Start)
+		}
+
+		hoveredThisFrame := -1
+		rail.Children(func() {
+			if start > 0 && railHovered {
+				upBtn := ui.ButtonBase(c.Key("qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("更早的问题")
+				upBtn.Children(func() {
+					ui.Icon(c, iconChevronUp).Size(10, 10).TextColor(p.inkFaint)
+				})
+				upBtn.OnClick(func() {
+					view.qnavEngaged = true
+					view.qnavCenter = max(0, view.qnavCenter-3)
+				})
+			}
+
+			for slot := 0; slot < end-start; slot++ {
+				at := start + slot
+				q := questions[at]
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("qnav-mark-%d", q.itemIdx))).Size(28, 12).
+					Padding(0, 0, 0, 6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Label(fmt.Sprintf("跳转到第 %d 个问题：%s", at+1, q.text))
+				if btn.Hovered() {
+					hoveredThisFrame = at
+				}
+
+				dist := 5
+				if view.qnavHovered >= 0 {
+					dist = at - view.qnavHovered
+					if dist < 0 {
+						dist = -dist
+					}
+				}
+				targetW := float32(6)
+				if dist < 4 {
+					targetW = float32(24 - dist*5)
+				} else if view.qnavHovered < 0 && at == activePos {
+					targetW = 12
+				}
+				barCol := p.inkFaint.Alpha(0.40)
+				if dist == 0 {
+					barCol = p.ink
+				} else if at == activePos {
+					barCol = p.inkMuted
+				}
+
+				btn.Children(func() {
+					anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: easePlumeOut}
+					if a.reduceMotion(c) || view.qnavDismissed {
+						anim = ui.Animation{}
+					}
+					bar := ui.Box(c.Key(fmt.Sprintf("qnav-bar-%d", q.itemIdx))).Height(2).Radius(1).Background(barCol)
+					w := bar.AnimateTo("qnav-w", targetW, anim)
+					bar.Width(w)
+				})
+				targetItemIdx := q.itemIdx
+				btn.OnClick(func() {
+					view.qnavEngaged = true
+					view.qnavDismissed = true
+					view.returning = false
+					view.listState.HoldPlace()
+					view.listState.ScrollTo(targetItemIdx, ui.Start)
+				})
+			}
+
+			if end < len(questions) && railHovered {
+				dnBtn := ui.ButtonBase(c.Key("qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("更晚的问题")
+				dnBtn.Children(func() {
+					ui.Icon(c, iconChevronDown).Size(10, 10).TextColor(p.inkFaint)
+				})
+				dnBtn.OnClick(func() {
+					view.qnavEngaged = true
+					view.qnavCenter = min(len(questions)-1, view.qnavCenter+3)
+				})
+			}
+
+			if hoveredThisFrame >= 0 {
+				if hoveredThisFrame != view.qnavHovered {
+					view.qnavDismissed = false
+				}
+				view.qnavEngaged = true
+				view.qnavHovered = hoveredThisFrame
+			} else if !railHovered {
+				view.qnavHovered = -1
+			}
+			if view.qnavHovered != prevHovered || view.qnavDismissed != prevDismissed {
+				c.AnimationFrame()
+			}
+
+			// 悬停某道刻痕时在右侧浮出单问预览卡片（对齐 .plume-question-preview）。
+			if view.qnavHovered >= start && view.qnavHovered < end && !view.qnavDismissed {
+				pq := questions[view.qnavHovered]
+				slot := view.qnavHovered - start
+				previewY := max(float32(-24), min(float32((end-start)*12-80), float32(slot*12-24)))
+				cardW := min(float32(320), max(float32(180), paneW-60))
+				card := ui.Column(c.Key("qnav-preview")).Absolute().Left(36).Top(previewY).Width(cardW).
+					Padding(12).Gap(4).Radius(p.rCard).Background(p.float).Border(1, p.line).
+					IgnoreInput(true).ZIndex(30)
+				p.motion(card, motion.Popover())
+				a.applyDialogShadow(card, p)
+				card.Children(func() {
+					ui.Text(c, pq.text).FontSize(13.5).FontWeight(500).LineHeight(1.45).TextColor(p.ink).MaxLines(2)
+					if excerpt := markdownExcerpt(pq.answer); excerpt != "" {
+						ui.Text(c, excerpt).FontSize(13).LineHeight(1.5).TextColor(p.inkMuted).MaxLines(3)
+					}
+				})
+			}
+		})
+	})
+}

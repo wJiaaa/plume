@@ -1,0 +1,272 @@
+// 独立会话弹出窗口的创建、关闭、富文本预览与消息发送接线。
+package main
+
+import (
+	"fmt"
+	"math"
+	"runtime"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+func (a *app) buildRichPreviewMessage(c *ui.Context, keyPrefix string, m *chatMessage, p palette) {
+	text := strings.TrimSpace(m.text)
+	if m.mine {
+		if text == "" {
+			return
+		}
+		ui.Row(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.id))).FillWidth().Justify(ui.End).Children(func() {
+			ui.Box(c).MaxWidth(540).Padding(9, 13).Radius(p.rCard).Background(p.bubbleUserBg).Border(1, p.lineSoft).Children(func() {
+				var opts markdown.Options
+				opts.Theme = a.bubbleMarkdownTheme(p)
+				markdown.View(c.Key(fmt.Sprintf("%smd-%d", keyPrefix, m.id)), text, &opts)
+			})
+		})
+		return
+	}
+	ui.Column(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.id))).FillWidth().Gap(6).Children(func() {
+		if len(m.toolCalls) > 0 {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 8).Radius(p.rSM).Background(p.card).Border(1, p.lineSoft).Children(func() {
+				ui.Icon(c, iconWrench).Size(12.5, 12.5).TextColor(p.inkFaint)
+				ui.Text(c, fmt.Sprintf("执行了 %d 个工具调用", len(m.toolCalls))).FontSize(12).TextColor(p.inkMuted).SingleLine()
+			})
+		}
+		if text != "" {
+			var opts markdown.Options
+			opts.Theme = a.replyMarkdownTheme(p)
+			markdown.View(c.Key(fmt.Sprintf("%smd-%d", keyPrefix, m.id)), text, &opts)
+		}
+		if !m.done {
+			ui.Text(c, "正在生成…").FontSize(12).TextColor(p.accent)
+		}
+	})
+}
+
+// --- 独立会话窗口（在新窗口中打开）---
+
+func (a *app) openSessionWindow(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	a.closeTransientPopovers()
+	if a.sessionWindows == nil {
+		a.sessionWindows = map[string]*sessionPopoutWindow{}
+	}
+	if existing := a.sessionWindows[sessionID]; existing != nil && existing.win != nil {
+		existing.win.Focus()
+		return
+	}
+
+	a.showSession(sessionID)
+	sw := &sessionPopoutWindow{
+		sessionID:    sessionID,
+		pendingFocus: true,
+	}
+	if d, ok := a.drafts[sessionID]; ok {
+		sw.input = d.text
+	}
+
+	opts := mygo.WindowOptions{
+		Title:          a.sessionTitleByID(sessionID) + " — Plume",
+		Width:          780,
+		Height:         640,
+		MinWidth:       460,
+		MinHeight:      420,
+		TitleBarStyle:  mygo.TitleBarHidden,
+		TitleBarHeight: 32,
+		Content:        ui.View(func(c *ui.Context) { a.buildSessionWindowView(c, sw) }),
+	}
+	if runtime.GOOS == "darwin" {
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+		opts.TitleBarHeight = 44
+		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 14}
+	}
+	if a.mainWindowBounds != nil {
+		if mb := a.mainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
+			opts.X = mb.X + 52
+			opts.Y = mb.Y + 52
+		}
+	}
+
+	factory := a.newPopoutWindow
+	if factory == nil {
+		factory = defaultPopoutWindowFactory
+	}
+	win := factory(opts)
+	sw.win = win
+	a.sessionWindows[sessionID] = sw
+	win.OnClosed(func() {
+		a.update(func() {
+			if cur := a.sessionWindows[sessionID]; cur == sw {
+				delete(a.sessionWindows, sessionID)
+			}
+		})
+	})
+}
+
+func (a *app) closeSessionWindow(sessionID string) {
+	sw := a.sessionWindows[sessionID]
+	if sw == nil || sw.closing {
+		return
+	}
+	sw.closing = true
+	delete(a.sessionWindows, sessionID)
+	if sw.win != nil {
+		sw.win.Close()
+	}
+}
+
+func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
+	accent := accentPresets[a.prefs.Accent].color
+	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	applyPlumeThemeContext(c, p)
+	c.Root().Background(p.shell)
+
+	title := a.sessionTitleByID(sw.sessionID)
+	view := a.views[sw.sessionID]
+	running := view != nil && view.cancel != nil
+	_, hasModel := a.activeModel()
+
+	headerH := float32(32)
+	leftPad := float32(12)
+	if runtime.GOOS == "darwin" {
+		headerH = 44
+		bar := c.TitleBar()
+		leftPad = max(bar.Left+10, float32(78))
+	}
+
+	ui.Column(c.Key("sw-root-" + sw.sessionID)).Fill().Background(p.shell).Children(func() {
+		ui.Row(c.Key("sw-header-"+sw.sessionID)).Height(headerH).Shrink(0).FillWidth().
+			Padding(0, 12, 0, leftPad).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).DragWindow().Children(func() {
+			ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.inkFaint).Shrink(0)
+			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+
+			pinTip := "置顶窗口"
+			pinIcon := iconPin
+			if sw.alwaysOnTop {
+				pinTip = "取消置顶"
+				pinIcon = iconPinOff
+			}
+			a.popoutHeaderButton(c, "sw-pin-"+sw.sessionID, pinTip, pinIcon, sw.alwaysOnTop, p, func() {
+				sw.alwaysOnTop = !sw.alwaysOnTop
+				if sw.win != nil {
+					sw.win.SetAlwaysOnTop(sw.alwaysOnTop)
+				}
+			})
+
+			a.popoutHeaderButton(c, "sw-dock-"+sw.sessionID, "在主窗口中打开", iconArrowUpRight, false, p, func() {
+				sid := sw.sessionID
+				a.closeSessionWindow(sid)
+				a.openSession(sid)
+				if a.focusMainWindow != nil {
+					a.focusMainWindow()
+				}
+			})
+		})
+
+		ui.Scroll(c.Key("sw-scroll-" + sw.sessionID)).Grow(1).MinHeight(0).FillWidth().
+			TrackScroll(&sw.scrollState).Children(func() {
+			ui.Column(c).FillWidth().Padding(16, 20).Gap(12).Children(func() {
+				if view == nil || view.loading {
+					ui.Text(c, "加载会话中…").FontSize(13).TextColor(p.inkFaint)
+					return
+				}
+				if len(view.messages) == 0 {
+					ui.Text(c, "暂无消息").FontSize(13).TextColor(p.inkFaint)
+					return
+				}
+				for _, m := range view.messages {
+					a.buildRichPreviewMessage(c, "sw-"+sw.sessionID+"-", m, p)
+				}
+			})
+		})
+
+		ui.Box(c).FillWidth().Padding(8, 16, 14, 16).Children(func() {
+			card := ui.Column(c.Key("sw-composer-"+sw.sessionID)).FillWidth().Radius(p.rCard).
+				Background(p.float).Border(1, p.lineFloat).Bind(&sw.composerHandle)
+			card.Children(func() {
+				input := ui.TextAreaBase(c.Key("sw-input-"+sw.sessionID), &sw.input).
+					Label("独立窗口消息").Placeholder("输入消息…（Enter 发送）").
+					PlaceholderColor(p.inkFaint).
+					FontSize(a.prefs.fontSizeValue()).LineHeight(1.45).TextColor(p.ink).CaretColor(p.ink).
+					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.inputHandle)
+				if sw.pendingDraftSet {
+					input.ReplaceText(0, math.MaxInt, sw.pendingDraft)
+					sw.pendingDraft = ""
+					sw.pendingDraftSet = false
+				}
+				if sw.pendingFocus {
+					sw.inputHandle.Focus(c)
+					sw.pendingFocus = false
+				}
+				sendNow := func(raw string) {
+					text := strings.TrimSpace(raw)
+					if !hasModel || a.agent == nil || text == "" {
+						return
+					}
+					sw.input = ""
+					a.sendToSession(sw.sessionID, text)
+				}
+				input.OnTextKey(func(key ui.TextKey) bool {
+					if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
+						text := strings.TrimSpace(key.Text())
+						if !hasModel || a.agent == nil || text == "" {
+							return true
+						}
+						key.SetText("")
+						sendNow(text)
+						return true
+					}
+					return false
+				})
+				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d 字", utf8.RuneCountInString(sw.input))).FontSize(11).TextColor(p.inkFaint).SingleLine()
+					ui.Spacer(c)
+					btn := ui.ButtonBase(c.Key("sw-send-"+sw.sessionID)).Size(28, 28).Radius(p.rBtn).Center().Cursor(ui.CursorPointer)
+					if running {
+						btn.Background(p.elevated).Label("停止").Tooltip("停止").OnClick(func() {
+							if v := a.views[sw.sessionID]; v != nil && v.cancel != nil {
+								v.cancel()
+							}
+						})
+						btn.Children(func() { ui.Icon(c, iconStop).Size(16, 16).TextColor(p.ink) })
+					} else {
+						can := hasModel && a.agent != nil && strings.TrimSpace(sw.input) != ""
+						bg := p.ink
+						if !can {
+							bg = p.ink.Alpha(0.4)
+						}
+						btn.Background(bg).Disabled(!can).Label("发送").Tooltip("发送").OnClick(func() {
+							txt := sw.input
+							sw.pendingDraft = ""
+							sw.pendingDraftSet = true
+							sendNow(txt)
+						})
+						btn.Children(func() { ui.Icon(c, iconSend).Size(14, 14).TextColor(p.shell) })
+					}
+				})
+			})
+		})
+	})
+}
+
+func (a *app) sendToSession(sessionID, text string) {
+	model, ok := a.activeModel()
+	if !ok || a.agent == nil || sessionID == "" {
+		return
+	}
+	view := a.views[sessionID]
+	if view == nil || view.loading {
+		return
+	}
+	if view.cancel != nil {
+		a.enqueueToView(view, text, nil)
+		return
+	}
+	a.startTurn(view, text, nil, false, model)
+}
