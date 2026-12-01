@@ -87,3 +87,35 @@ func TestSendKeepsFailedReply(t *testing.T) {
 		t.Errorf("出错的回复应照样存下：%+v", messages)
 	}
 }
+
+func TestContinueAndGenerateTitle(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	a := New(store)
+
+	// 先发一句并模拟中断。
+	_, _ = a.Send(ctx, &fakeModel{parts: []string{"前半段"}, err: errors.New("断了")}, summary.ID, "请帮我写一段完整的 Go 并发教程", func(string) {})
+	// Continue 不追加新用户消息，直接续写。
+	contModel := &fakeModel{parts: []string{"后半段"}}
+	res, err := a.SendTurn(ctx, contModel, TurnRequest{
+		SessionID: summary.ID,
+		Continue:  true,
+	}, TurnCallbacks{})
+	if err != nil || res.Reply.Text() != "后半段" {
+		t.Fatalf("续写失败：%+v err=%v", res, err)
+	}
+	msgs, _ := store.Messages(ctx, summary.ID)
+	if len(msgs) != 3 || msgs[0].Role != llm.RoleUser || msgs[2].Text() != "后半段" {
+		t.Fatalf("续写不应追加用户消息气泡：%+v", msgs)
+	}
+
+	// 智能标题：长消息生成标题，短消息跳过。
+	shortSummary, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"短"}}, summary.ID, "你好")
+	if err != nil || updated || shortSummary.ID != "" {
+		t.Fatalf("短消息不应调用智能标题：%+v updated=%v err=%v", shortSummary, updated, err)
+	}
+	titled, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"「Go 并发教程」"}}, summary.ID, "请帮我写一段完整的 Go 并发教程和最佳实践")
+	if err != nil || !updated || titled.Title != "Go 并发教程" {
+		t.Fatalf("智能标题异常：%+v updated=%v err=%v", titled, updated, err)
+	}
+}
