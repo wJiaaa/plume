@@ -275,11 +275,11 @@ func (msgs Messages) SettingsNavGroupBasic() string {
 	return Catalog.Format(msgs.locale, "settingsNavGroupBasic", nil)
 }
 
-// SettingsNavGroupData says "数据与会话"
+// SettingsNavGroupData says "数据与统计"
 // in the language the app shows.
 func SettingsNavGroupData() string { return In(i18n.Locale()).SettingsNavGroupData() }
 
-// SettingsNavGroupData says "数据与会话"
+// SettingsNavGroupData says "数据与统计"
 // in the language of msgs.
 func (msgs Messages) SettingsNavGroupData() string {
 	return Catalog.Format(msgs.locale, "settingsNavGroupData", nil)
@@ -315,11 +315,11 @@ func (msgs Messages) SettingsNavGeneral() string {
 	return Catalog.Format(msgs.locale, "settingsNavGeneral", nil)
 }
 
-// SettingsNavModels says "模型"
+// SettingsNavModels says "模型设置"
 // in the language the app shows.
 func SettingsNavModels() string { return In(i18n.Locale()).SettingsNavModels() }
 
-// SettingsNavModels says "模型"
+// SettingsNavModels says "模型设置"
 // in the language of msgs.
 func (msgs Messages) SettingsNavModels() string {
 	return Catalog.Format(msgs.locale, "settingsNavModels", nil)

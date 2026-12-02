@@ -146,6 +146,23 @@ func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
 	}
 }
 
+func TestSettingsNavDefaultAndRowSpacing(t *testing.T) {
+	h := newHarness(t)
+	h.app.settingsOpen = true
+	h.settle()
+	if h.app.settingsSection != secGeneral || !h.tester.Focused("常规") {
+		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.settingsSection)
+	}
+	var prev ui.Rect
+	for _, label := range []string{"常规", "外观", "模型设置"} {
+		r, ok := h.tester.Find(label)
+		if !ok || math.Abs(float64(r.H-32)) > 0.01 || (prev.H != 0 && math.Abs(float64(r.Y-prev.Y-prev.H-1)) > 0.01) {
+			t.Fatalf("基础设置应按顺序排列，高 32、间隔 1：%s=%v，上一项=%v", label, r, prev)
+		}
+		prev = r
+	}
+}
+
 func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(false)
@@ -167,7 +184,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	h.app.settingsSection = secModels
 	h.app.settingsOpen = true
 	h.settle()
-	if !h.tester.Focused("模型") {
+	if !h.tester.Focused("模型设置") {
 		t.Fatalf("打开模型设置时焦点应落在当前选中章节「模型」上，而非默认第一章")
 	}
 	h.tester.Key(0, ui.KeyEscape)

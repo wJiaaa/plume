@@ -80,7 +80,9 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	h.tester.Frame()
 	midSetImg := h.tester.Image()
 	headerPx := midSetImg.RGBAAt(620, 81)
-	cardPx := midSetImg.RGBAAt(620, 380)
+	// 取主题行说明与右侧分段按钮之间的留白，避免采到文字的抗锯齿像素。
+	const cardX, cardY = 800, 185
+	cardPx := midSetImg.RGBAAt(cardX, cardY)
 	if lHdr := pixelLuma(headerPx); !(lHdr < lStart-25 && lHdr > lDark+10) {
 		t.Fatalf("设置弹窗顶栏在明暗过渡中应迅速同步变色，50ms 亮度=%.1f (light=%.1f dark=%.1f)", lHdr, lStart, lDark)
 	}
@@ -94,7 +96,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	if settledHdrPx.R != darkPal.shell.R || settledHdrPx.G != darkPal.shell.G || settledHdrPx.B != darkPal.shell.B {
 		t.Fatalf("设置弹窗顶栏落定深色异常：got=%v want=%+v", settledHdrPx, darkPal.shell)
 	}
-	settledCardPx := settledSetImg.RGBAAt(620, 380)
+	settledCardPx := settledSetImg.RGBAAt(cardX, cardY)
 	if settledCardPx.R != darkPal.card.R || settledCardPx.G != darkPal.card.G || settledCardPx.B != darkPal.card.B {
 		t.Fatalf("设置弹窗卡片落定深色异常：got=%v want=%+v", settledCardPx, darkPal.card)
 	}

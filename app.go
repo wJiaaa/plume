@@ -298,7 +298,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 		history:            []string{""},
 		sidebarOpen:        true,
 		sessionList:        newSessionListState(),
-		settingsSection:    secAppearance,
+		settingsSection:    secGeneral,
 		modelMenuPick:      railPickAll,
 		modelMenuLastPtr:   ui.Point{X: -1, Y: -1},
 		inputHistoryCursor: -1,

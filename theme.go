@@ -235,7 +235,8 @@ var (
 	iconBell              = icons.Bell
 	iconDownload          = icons.Download
 	iconDatabase          = icons.Database
-	iconSliders           = icons.Sliders
+	iconSettings2         = icons.Settings2
+	iconHardDrive         = icons.HardDrive
 	iconListFilter        = icons.ListFilter
 	iconMonitor           = icons.Monitor
 	iconQuote             = icons.Quote
