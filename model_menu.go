@@ -29,6 +29,12 @@ type composerModel struct {
 	supportsImages   bool
 	supportsTools    bool
 	managedBy        string
+
+	// 以下字段由 ensureModelMenuCache 按模型目录版本预计算，避免渲染热路径重复跑正则与归一化。
+	brand       modelBrand
+	lowerName   string
+	normName    string
+	normModelID string
 }
 
 // 对齐 Plume ModelMenu.tsx + Popover.tsx + theme.css 的常量。
@@ -51,8 +57,9 @@ const (
 )
 
 type modelGroup struct {
-	provider string
-	models   []int
+	provider     string
+	normProvider string
+	models       []int
 }
 
 // modelMenuSection 是菜单里画出来的一块：收藏列表，或一个供应商。
@@ -68,20 +75,6 @@ func (a *app) currentComposerModel(idx int) composerModel {
 		idx = 0
 	}
 	return a.models[idx]
-}
-
-func (a *app) modelGroupsAll() []modelGroup {
-	var groups []modelGroup
-	byProvider := map[string]int{}
-	for i, m := range a.models {
-		if gi, ok := byProvider[m.provider]; ok {
-			groups[gi].models = append(groups[gi].models, i)
-			continue
-		}
-		byProvider[m.provider] = len(groups)
-		groups = append(groups, modelGroup{provider: m.provider, models: []int{i}})
-	}
-	return groups
 }
 
 func (a *app) modelIndexByID(id string) int {
@@ -135,67 +128,33 @@ func (a *app) filterModelGroups(groups []modelGroup, query string) []modelGroup 
 	if needle == "" {
 		return groups
 	}
-	hit := func(text string) bool {
-		return strings.Contains(normalizeModelSearch(text), needle)
-	}
 	var out []modelGroup
 	for _, g := range groups {
-		if hit(g.provider) {
+		normProv := g.normProvider
+		if normProv == "" && g.provider != "" {
+			normProv = normalizeModelSearch(g.provider)
+		}
+		if strings.Contains(normProv, needle) {
 			out = append(out, g)
 			continue
 		}
 		var matched []int
 		for _, idx := range g.models {
 			m := a.models[idx]
-			if hit(m.name) || hit(m.modelID) {
+			normName := m.normName
+			if normName == "" && m.name != "" {
+				normName = normalizeModelSearch(m.name)
+			}
+			normID := m.normModelID
+			if normID == "" && m.modelID != "" {
+				normID = normalizeModelSearch(m.modelID)
+			}
+			if strings.Contains(normName, needle) || strings.Contains(normID, needle) {
 				matched = append(matched, idx)
 			}
 		}
 		if len(matched) > 0 {
-			out = append(out, modelGroup{provider: g.provider, models: matched})
-		}
-	}
-	return out
-}
-
-// housesOfGroups 对齐 Plume housesOf：按首次出现顺序收集厂商，「其他」放最后。
-func (a *app) housesOfGroups(groups []modelGroup) []modelBrand {
-	seen := map[modelBrand]bool{}
-	var houses []modelBrand
-	hasOther := false
-	for _, g := range groups {
-		for _, idx := range g.models {
-			m := a.models[idx]
-			b := brandOfModel(m.modelID, m.name)
-			if seen[b] {
-				continue
-			}
-			seen[b] = true
-			if b == brandOther {
-				hasOther = true
-			} else {
-				houses = append(houses, b)
-			}
-		}
-	}
-	if hasOther {
-		houses = append(houses, brandOther)
-	}
-	return houses
-}
-
-func (a *app) filterModelHouse(groups []modelGroup, house modelBrand) []modelGroup {
-	var out []modelGroup
-	for _, g := range groups {
-		var matched []int
-		for _, idx := range g.models {
-			m := a.models[idx]
-			if brandOfModel(m.modelID, m.name) == house {
-				matched = append(matched, idx)
-			}
-		}
-		if len(matched) > 0 {
-			out = append(out, modelGroup{provider: g.provider, models: matched})
+			out = append(out, modelGroup{provider: g.provider, normProvider: normProv, models: matched})
 		}
 	}
 	return out
@@ -218,23 +177,6 @@ func (a *app) favouriteIndices(groups []modelGroup, starred []string) []int {
 		}
 	}
 	return rows
-}
-
-func (a *app) ambiguousModelNames(groups []modelGroup) map[string]bool {
-	seen := map[string]string{}
-	clashes := map[string]bool{}
-	for _, g := range groups {
-		for _, idx := range g.models {
-			key := strings.ToLower(strings.TrimSpace(a.models[idx].name))
-			owner, ok := seen[key]
-			if !ok {
-				seen[key] = g.provider
-			} else if owner != g.provider {
-				clashes[key] = true
-			}
-		}
-	}
-	return clashes
 }
 
 func (a *app) openModelMenu(c *ui.Context, fromSettings bool) {
@@ -269,13 +211,13 @@ func (a *app) closeModelMenu(c *ui.Context) {
 // 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
 func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
+	cache := a.ensureModelMenuCache()
 	model := a.currentComposerModel(a.modelIdx)
-	clashes := a.ambiguousModelNames(a.modelGroupsAll())
 	label := model.name
-	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
+	if cache.clashes[modelLowerName(model)] {
 		label = model.provider + " · " + model.name
 	}
-	brand := brandOfModel(model.modelID, model.name)
+	brand := modelBrandOf(model)
 	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
 
 	// ButtonBase 默认 Shrink(0)；输入框变窄时要由模型名先截断让位，否则发送按钮会被挤出卡片。
@@ -308,13 +250,13 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 // buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「当前模型」下拉按钮，点开共用同一份 ModelMenu。
 func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
+	cache := a.ensureModelMenuCache()
 	model := a.currentComposerModel(a.modelIdx)
-	clashes := a.ambiguousModelNames(a.modelGroupsAll())
 	label := model.name
-	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
+	if cache.clashes[modelLowerName(model)] {
 		label = model.name + " · " + model.provider
 	}
-	brand := brandOfModel(model.modelID, model.name)
+	brand := modelBrandOf(model)
 	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
 
 	openHere := a.modelMenuOpen && a.modelMenuFromSettings

@@ -133,6 +133,7 @@ func (a *app) rebuildModels() {
 	if len(a.models) > 0 && a.prefs.Model != "" && a.prefs.Model != a.models[a.modelIdx].id {
 		a.prefs.Model = a.models[a.modelIdx].id
 	}
+	a.modelsGen++
 }
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。

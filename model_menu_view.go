@@ -25,12 +25,14 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 		a.modelMenuScroll.Y = 0
 	}
 
-	groups := a.modelGroupsAll()
-	clashes := a.ambiguousModelNames(groups)
+	cache := a.ensureModelMenuCache()
+	groups := cache.groups
+	clashes := cache.clashes
 	total := len(a.models)
 	searchable := total >= modelMenuSearchFrom
-	houses := a.housesOfGroups(groups)
-	hasStarred := len(a.favouriteIndices(groups, a.prefs.StarredModels)) > 0
+	houses := cache.houses
+	allFavs := favouriteIndicesFromMap(cache.indexMap, a.prefs.StarredModels)
+	hasStarred := len(allFavs) > 0
 	railed := searchable && len(houses) >= 2
 
 	// 选的那一项不在了（最后一颗星取消了、厂商不存在了）就回到全部。
@@ -60,20 +62,22 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 
 	baseGroups := groups
 	if view != railPickAll && view != railPickFavourites {
-		baseGroups = a.filterModelHouse(groups, modelBrand(view))
+		baseGroups = cache.byHouse[modelBrand(view)]
 	}
 	shown := a.filterModelGroups(baseGroups, a.modelMenuQuery)
 
 	var sections []modelMenuSection
 	if view == railPickFavourites {
-		if favs := a.favouriteIndices(shown, a.prefs.StarredModels); len(favs) > 0 {
+		favs := allFavs
+		if a.modelMenuQuery != "" {
+			favs = a.favouriteIndices(shown, a.prefs.StarredModels)
+		}
+		if len(favs) > 0 {
 			sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})
 		}
 	} else {
-		if a.modelMenuQuery == "" && view == railPickAll {
-			if favs := a.favouriteIndices(groups, a.prefs.StarredModels); len(favs) > 0 {
-				sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})
-			}
+		if a.modelMenuQuery == "" && view == railPickAll && len(allFavs) > 0 {
+			sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: allFavs, foldable: false})
 		}
 		for _, g := range shown {
 			sections = append(sections, modelMenuSection{key: g.provider, title: g.provider, models: g.models, foldable: true})
@@ -84,26 +88,12 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 		return !s.foldable || a.modelMenuQuery != "" || !a.modelMenuCollapsed[s.key]
 	}
 
-	var reachable []int
-	starts := map[string]int{}
-	for _, s := range sections {
-		if !opened(s) {
-			continue
-		}
-		starts[s.key] = len(reachable)
-		reachable = append(reachable, s.models...)
-	}
-
-	at := a.modelMenuActive
-	if len(reachable) == 0 {
-		at = -1
-	} else {
-		if at < 0 {
-			at = 0
-		}
-		if at >= len(reachable) {
-			at = len(reachable) - 1
-		}
+	layout := buildModelMenuLayout(sections, opened)
+	reachable := layout.reachable
+	at := clampModelMenuActive(a.modelMenuActive, len(reachable))
+	viewH := modelMenuViewportHeight(c, &a.modelMenuScroll, searchable)
+	if searchable {
+		a.scrollModelMenuActiveIntoView(layout, viewH)
 	}
 
 	menuW := modelMenuWideWidth
@@ -135,7 +125,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	}
 	if searchable {
 		spec.height = modelMenuMaxHeight
-		spec.header = func() { a.buildModelMenuSearch(c, p, reachable, at) }
+		spec.header = func() { a.buildModelMenuSearch(c, p, layout, viewH) }
 	} else {
 		spec.maxHeight = modelMenuMaxHeight
 	}
@@ -166,14 +156,19 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 			if card.OverlayShortcut(0, ui.KeyDown) {
 				a.modelMenuActive = (at + 1) % len(reachable)
 				a.modelMenuKeyed = true
+				a.scrollModelMenuActiveIntoView(layout, viewH)
 			}
 			if card.OverlayShortcut(0, ui.KeyUp) {
 				a.modelMenuActive = (at + len(reachable) - 1) % len(reachable)
 				a.modelMenuKeyed = true
+				a.scrollModelMenuActiveIntoView(layout, viewH)
 			}
-			if card.OverlayShortcut(0, ui.KeyEnter) && at >= 0 && at < len(reachable) {
-				a.chooseModel(reachable[at])
-				a.closeModelMenu(c)
+			if card.OverlayShortcut(0, ui.KeyEnter) {
+				cur := clampModelMenuActive(a.modelMenuActive, len(reachable))
+				if cur >= 0 && cur < len(reachable) {
+					a.chooseModel(reachable[cur])
+					a.closeModelMenu(c)
+				}
 			}
 		}
 	}
@@ -194,27 +189,43 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 			popoverMenuEmpty(c, m.ModelMenuEmpty(), p)
 			return
 		}
-		for _, section := range sections {
-			folded := !opened(section)
-			a.buildModelSectionHead(c, section, folded, rowRadius, p)
-			if folded {
+
+		active := clampModelMenuActive(a.modelMenuActive, len(reachable))
+		scrollY := min(max(float32(0), layout.totalH-viewH), max(float32(0), a.modelMenuScroll.Y))
+		startIdx, endIdx := visibleModelMenuRange(layout.items, scrollY, viewH, modelMenuOverscan)
+		if startIdx >= endIdx {
+			if layout.totalH > 0 {
+				ui.Box(c.Key("model-vspacer-empty")).FillWidth().Height(layout.totalH)
+			}
+			return
+		}
+
+		if topSpacer := layout.items[startIdx].top; topSpacer > 0 {
+			ui.Box(c.Key("model-vspacer-top")).FillWidth().Height(topSpacer)
+		}
+		for i := startIdx; i < endIdx; i++ {
+			item := layout.items[i]
+			section := sections[item.sectionIdx]
+			if item.isHead {
+				a.buildModelSectionHead(c, section, item.folded, rowRadius, p)
 				continue
 			}
-			baseIdx := starts[section.key]
-			// 行与行之间留一丝空隙，填了底的那行读起来是一张自己的卡片。
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for offset, modelIndex := range section.models {
-					flatIdx := baseIdx + offset
-					shortcut := 0
-					if !searchable && a.modelMenuQuery == "" && flatIdx < modelMenuShortcuts {
-						shortcut = flatIdx + 1
-					}
-					if a.buildModelMenuRow(c, section.key, modelIndex, flatIdx, at, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
-						a.chooseModel(modelIndex)
-						a.closeModelMenu(c)
-					}
-				}
-			})
+			topGap := item.topGap
+			if i == startIdx {
+				topGap = 0
+			}
+			shortcut := 0
+			if !searchable && a.modelMenuQuery == "" && item.flatIdx < modelMenuShortcuts {
+				shortcut = item.flatIdx + 1
+			}
+			if a.buildModelMenuRow(c, section.key, item.modelIndex, item.flatIdx, active, topGap, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
+				a.chooseModel(item.modelIndex)
+				a.closeModelMenu(c)
+			}
+		}
+		last := layout.items[endIdx-1]
+		if bottomSpacer := max(float32(0), layout.totalH-(last.top+last.height)); bottomSpacer > 0 {
+			ui.Box(c.Key("model-vspacer-bot")).FillWidth().Height(bottomSpacer)
 		}
 	}
 	a.buildPopover(c, p, spec)
@@ -222,8 +233,9 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 
 // buildModelMenuSearch 对齐 Plume MenuSearch：复用 buildPopoverSearchBarEx 并接管 ↑↓/回车/Esc 键。
 // 下方的分隔线由 buildPopover 的 header 槽位统一绘制。
-func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at int) {
+func (a *app) buildModelMenuSearch(c *ui.Context, p palette, layout modelMenuLayout, viewH float32) {
 	m := locales.In(c.Locale())
+	reachable := layout.reachable
 	resetList := func() {
 		a.modelMenuPrevQuery = ""
 		a.modelMenuActive = 0
@@ -244,22 +256,25 @@ func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at
 			if k.Mods != 0 {
 				return false
 			}
+			cur := clampModelMenuActive(a.modelMenuActive, len(reachable))
 			switch k.Key {
 			case ui.KeyDown:
 				if len(reachable) > 0 {
-					a.modelMenuActive = (at + 1) % len(reachable)
+					a.modelMenuActive = (cur + 1) % len(reachable)
 					a.modelMenuKeyed = true
+					a.scrollModelMenuActiveIntoView(layout, viewH)
 				}
 				return true
 			case ui.KeyUp:
 				if len(reachable) > 0 {
-					a.modelMenuActive = (at + len(reachable) - 1) % len(reachable)
+					a.modelMenuActive = (cur + len(reachable) - 1) % len(reachable)
 					a.modelMenuKeyed = true
+					a.scrollModelMenuActiveIntoView(layout, viewH)
 				}
 				return true
 			case ui.KeyEnter:
-				if at >= 0 && at < len(reachable) {
-					a.chooseModel(reachable[at])
+				if cur >= 0 && cur < len(reachable) {
+					a.chooseModel(reachable[cur])
 					a.closeModelMenu(c)
 				}
 				return true

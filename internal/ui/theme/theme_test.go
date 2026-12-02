@@ -36,6 +36,39 @@ func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
 	}
 }
 
+func TestSanitizeMotionStripsFadeScaleWithoutMutatingInput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tr   ui.ElementTransition
+	}{
+		{"Popover", motion.Popover()},
+		{"Dialog", motion.Dialog()},
+		{"CmdK", motion.CmdK()},
+		{"Toast", motion.Toast()},
+		{"TagPop", motion.TagPop()},
+	} {
+		origEnterScale := tc.tr.Enter.Scale
+		origExitScale := tc.tr.Exit.Scale
+		got := SanitizeMotion(tc.tr)
+		if got.Enter == nil || got.Enter.Scale != 0 {
+			t.Fatalf("%s: SanitizeMotion 应清除 Enter.Scale（Opacity<1），got=%+v", tc.name, got.Enter)
+		}
+		if got.Exit == nil || got.Exit.Scale != 0 {
+			t.Fatalf("%s: SanitizeMotion 应清除 Exit.Scale（Opacity<1），got=%+v", tc.name, got.Exit)
+		}
+		if tc.tr.Enter.Scale != origEnterScale || tc.tr.Exit.Scale != origExitScale {
+			t.Fatalf("%s: SanitizeMotion 不得原地修改入参 Motion", tc.name)
+		}
+	}
+
+	// 不透明（Opacity >= 1）的纯缩放过渡应保持不变。
+	opaque := ui.ElementTransition{Enter: &ui.Motion{Scale: 0.9, Opacity: 1}}
+	got := SanitizeMotion(opaque)
+	if got.Enter == nil || got.Enter.Scale != 0.9 {
+		t.Fatalf("Opacity==1 的过渡不应清除 Scale，got=%+v", got.Enter)
+	}
+}
+
 func TestMixAndWindowOuterColorAndQuantize(t *testing.T) {
 	light := Compute(false, ui.Hex("#339cff"), 0.6)
 	dark := Compute(true, ui.Hex("#339cff"), 0.6)

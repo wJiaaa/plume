@@ -3,7 +3,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,11 +10,11 @@ import (
 )
 
 // buildModelSectionHead 对齐 Plume SectionHead：收藏列表是一行带实心星的小标题；供应商的标题也是它的折叠开关，
-// 折起来时数量仍然显示，只有箭头会动。
+// 折起来时数量仍然显示，只有箭头会动。显式高度保证虚拟列表行偏移计算精确无抖动。
 func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, folded bool, rowRadius float32, p palette) {
 	count := fmt.Sprintf("%d", len(section.models))
 	if !section.foldable {
-		ui.Row(c).FillWidth().Padding(6, 8, 4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(modelMenuFavHeadHeight).Padding(2, 8, 0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconStarFilled).Size(10, 10).TextColor(p.inkFaint).Shrink(0)
 			ui.Text(c, section.title).FontSize(12).TextColor(p.inkFaint)
 			ui.Text(c, count).FontSize(12).TextColor(p.inkFaint.Alpha(0.7)).FontFeatures("tnum")
@@ -23,7 +22,7 @@ func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, fol
 		return
 	}
 
-	head := ui.ButtonBase(c.Key("model-section-"+section.key)).FillWidth().Padding(4, 8).Gap(6).Radius(rowRadius).
+	head := ui.ButtonBase(c.Key("model-section-"+section.key)).FillWidth().Height(modelMenuSectionHeadHeight).Padding(0, 8).Gap(6).Radius(rowRadius).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	color := p.inkFaint
 	background := ui.Transparent
@@ -55,6 +54,7 @@ func (a *app) buildModelMenuRow(
 	modelIndex int,
 	flatIdx int,
 	activeIdx int,
+	topGap float32,
 	searchable bool,
 	pointerMoved bool,
 	clashes map[string]bool,
@@ -68,16 +68,15 @@ func (a *app) buildModelMenuRow(
 	key := fmt.Sprintf("model-row-%s-%d", sectionKey, modelIndex)
 
 	row := ui.Row(c.Key(key)).FillWidth().Height(modelMenuRowHeight).Radius(rowRadius).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if topGap > 0 {
+		row.Margin(topGap, 0, 0, 0)
+	}
 	hovered := row.Hovered()
 	if searchable && pointerMoved && hovered {
 		a.modelMenuActive = flatIdx
 		activeIdx = flatIdx
 	}
 	isActive := searchable && flatIdx == activeIdx
-	if searchable && a.modelMenuKeyed && isActive {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
-		a.modelMenuKeyed = false
-	}
 
 	background := ui.Transparent
 	if searchable {
@@ -112,10 +111,10 @@ func (a *app) buildModelMenuRow(
 	}
 
 	displayLabel := model.name
-	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
+	if clashes[modelLowerName(model)] {
 		displayLabel = model.name + " · " + model.provider
 	}
-	brand := brandOfModel(model.modelID, model.name)
+	brand := modelBrandOf(model)
 	starred := a.isModelStarred(model.id)
 
 	starClicked := false

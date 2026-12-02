@@ -211,6 +211,8 @@ type app struct {
 	fileExistCWD     string
 
 	// ---- 10. 模型选择器弹层 ----
+	modelsGen             uint64
+	modelCache            modelMenuCache
 	modelMenuOpen         bool
 	modelMenuFromSettings bool
 	modelBtnHandle        ui.Handle

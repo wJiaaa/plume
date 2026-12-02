@@ -97,14 +97,20 @@ func plumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32
 	}
 	wrap.Width(w)
 
-	// 宽度过渡期间右端 18px 柔化渐隐，宽度稳定后自动撤掉（对齐 .tool-swap[data-moving]）。
+	// 宽度过渡期间右端 18px 柔化渐隐，用纯 GPU 叠加条替代 MaskLinearGradient，宽度稳定后自动撤掉。
 	moving := !reduced && math.Abs(float64(w-targetW)) > 0.5
 	if moving && w > 4 {
-		solid := ui.RGB(0, 0, 0)
-		fadeStart := max(float32(0), 1-18.0/w)
-		wrap.MaskLinearGradient(ui.LinearGradient{
-			Angle: 90,
-			Stops: []ui.GradientStop{{Color: solid, At: 0}, {Color: solid, At: fadeStart}, {Color: ui.Transparent, At: 1}},
+		bg := plumeCurrentShellColor(c)
+		wrap.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+			fadeW := min(float32(18), r.W)
+			if fadeW <= 0.5 || r.H <= 0 {
+				return
+			}
+			painter.FillGradient(
+				ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H},
+				ui.LinearGradient{Angle: 90, From: bg.Alpha(0), To: bg},
+				0,
+			)
 		})
 	}
 

@@ -36,10 +36,33 @@ func (p Palette) HoverWith(el ui.Element, tr ui.ElementTransition) ui.Element {
 	return el.Transition(tr)
 }
 
+// stripFadeScale 在入/出场过渡同时带透明度淡变（Opacity < 1）与缩放（Scale != 0 && Scale != 1）时清除 Scale。
+// 原因：MyGo v0.10.0 在大坐标窗口（如 2560px 屏宽下浮层 X > 1000 DIP）执行 Opacity + Scale 离屏组渲染时，
+// ui/effect.go 的 unworld 做 float32 逆矩阵乘法会产生 >1e-4 误差导致 nearIdentity 失败，
+// 且 scene.MovedClip 仅在 A==1 && D==1 时折叠平移，迫使 gpu.Builder 关闭 GPU 解析裁切，
+// 对圆角浮层及内部滚动区每帧反复执行 CPU raster.ClipMask 并在 Metal r.images（IOAccelerator）囤积上百 MB 掩码纹理。
+func stripFadeScale(m *ui.Motion) *ui.Motion {
+	if m == nil || m.Scale == 0 || m.Scale == 1 || m.Opacity >= 1 {
+		return m
+	}
+	cp := *m
+	cp.Scale = 0
+	return &cp
+}
+
+// SanitizeMotion 清洗结构性出入场过渡：移除颜色/阴影滞后（StripColorLag），
+// 并去除与 Opacity < 1 叠加的 Scale 缩放以避免大坐标窗口触发 CPU ClipMask 纹理风暴。
+func SanitizeMotion(tr ui.ElementTransition) ui.ElementTransition {
+	tr = StripColorLag(tr)
+	tr.Enter = stripFadeScale(tr.Enter)
+	tr.Exit = stripFadeScale(tr.Exit)
+	return tr
+}
+
 // ApplyMotion 是全站所有结构性过渡（弹窗、浮层、抽屉、遮罩、折叠、标签弹入、Toast、换词滚动）的统一安全入口：
-// 完整保留 Enter/Exit/尺寸/位移动效，同时通过 StripColorLag 永久杜绝任何组件在明暗切换期掉队撕裂。
+// 完整保留 Enter/Exit 位移与淡入淡出动效，阻断明暗切换滞后并规避大坐标 Scale+Opacity 触发 CPU ClipMask。
 func ApplyMotion(el ui.Element, tr ui.ElementTransition) ui.Element {
-	return el.Transition(StripColorLag(tr))
+	return el.Transition(SanitizeMotion(tr))
 }
 
 // Motion 是 Palette 上的结构性过渡便捷方法，等价于 ApplyMotion。

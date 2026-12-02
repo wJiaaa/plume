@@ -1,4 +1,4 @@
-// motion_effects.go 实现流光 Shader、呼吸指示条、滚动字幕、思考球画布与虚线环转圈器。
+// motion_effects.go 实现流光 Shader、呼吸指示条、思考球画布与虚线环转圈器。
 package main
 
 import (
@@ -191,108 +191,6 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 			painter.Text(r.X, drawY, text, fontSize, baseCol)
 		})
 	})
-}
-
-// plumeScrollText 画一行可能装不下的名字：装不下时右缘 22px 柔化渐隐（不画省略号）；
-// active（所在行悬停）时停 300ms，再以 46px/s 向左滚两遍（间隔 44px），滚动期间左边补 13px 渐隐接住滚出的字。
-// 滚动用 AnimatePose：三份同样的字排成一行，一次平移两份的距离，停下时第三份正好落在原位，看上去是循环了两遍；
-// 整个过程只重绘，不重跑视图。
-func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced bool) {
-	plumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0, reduced)
-}
-
-type scrollTextMeasureCache struct {
-	text     string
-	fontSize float32
-	weight   int
-	width    float32
-	valid    bool
-}
-
-// plumeScrollTextWithClear 在 plumeScrollText 基础上支持悬停控件让位（对齐旧 Plume HoverRow + ScrollText）：
-// reveal 为真时把右端 hoverClear 像素整段清空再向左 22px 柔化渐隐，使按钮下方不透出残字；
-// 即使静止时装得下，只要扣除 hoverClear 后装不下，active 时同样会延迟 300ms 滚动两遍。
-func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reveal bool, hoverClear float32, reduced bool) ui.Rect {
-	const gap float32 = 44
-	const speed = 46.0
-	const startDelay = 300 * time.Millisecond
-
-	wrap := ui.Box(c.Key(key)).Grow(1).MinWidth(0).Height(fontSize * 1.45).Justify(ui.Center).Clip()
-	bounds := wrap.Bounds()
-	boxW := bounds.W
-	mc := ui.Local(wrap, "plume-scroll-tw", func() scrollTextMeasureCache { return scrollTextMeasureCache{} })
-	if !mc.valid || mc.text != text || mc.fontSize != fontSize || mc.weight != weight {
-		mc.width, _ = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
-		mc.text, mc.fontSize, mc.weight, mc.valid = text, fontSize, weight, true
-	}
-	textW := mc.width
-	clipped := boxW > 10 && textW > boxW+1
-	clearPx := max(float32(0), hoverClear)
-	unread := boxW > 10 && textW > max(float32(0), boxW-clearPx)+1
-	scrolling := active && unread && !reduced
-
-	clearTarget := float32(0)
-	if reveal && clearPx > 0.5 && unread {
-		clearTarget = min(boxW*0.80, clearPx)
-	}
-	clearAnimPx := wrap.AnimateTo("clear-r", clearTarget, hoverFadeAnimation(reduced))
-
-	needRightFade := clipped || clearAnimPx > 0.5
-	if boxW > 10 && (needRightFade || scrolling) {
-		clearFrac := min(float32(0.85), clearAnimPx/boxW)
-		fadeEnd := max(float32(0), 1-clearFrac)
-		rightFadeW := float32(22.0)
-		if !clipped && clearTarget > 0 {
-			rightFadeW = min(rightFadeW, clearAnimPx+12)
-		}
-		rightFrac := min(fadeEnd*0.65, rightFadeW/boxW)
-		fadeStart := max(float32(0), fadeEnd-rightFrac)
-
-		leftTarget := float32(0)
-		leftAnim := hoverFadeAnimation(reduced)
-		if scrolling {
-			leftTarget = min(float32(0.25), 13.0/boxW)
-			leftAnim.Delay = startDelay
-		}
-		leftFrac := wrap.AnimateTo("fade-l", leftTarget, leftAnim)
-		solid := ui.RGB(0, 0, 0)
-		stops := make([]ui.GradientStop, 0, 5)
-		if leftFrac > 0.002 {
-			stops = append(stops,
-				ui.GradientStop{Color: ui.Transparent, At: 0},
-				ui.GradientStop{Color: solid, At: min(leftFrac, fadeStart)},
-			)
-		} else {
-			stops = append(stops, ui.GradientStop{Color: solid, At: 0})
-		}
-		stops = append(stops,
-			ui.GradientStop{Color: solid, At: max(leftFrac, fadeStart)},
-			ui.GradientStop{Color: ui.Transparent, At: fadeEnd},
-		)
-		if fadeEnd < 0.999 {
-			stops = append(stops, ui.GradientStop{Color: ui.Transparent, At: 1})
-		}
-		wrap.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: stops})
-	}
-
-	wrap.Children(func() {
-		if !scrolling {
-			ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).NoWrap()
-			return
-		}
-		distance := textW + gap
-		cycle := time.Duration(max(2.2, float64(distance)/speed) * float64(time.Second))
-		// 不再悬停时这一排不再构建，下次悬停是新元素，又从原位开始。
-		track := ui.Row(c.Key("scroll-track")).Gap(gap).AlignItems(ui.Center)
-		animateFrom(c, track, ui.Pose{}, ui.Pose{X: -2 * distance},
-			ui.Animation{Duration: 2 * cycle, Ease: ui.Linear, Delay: startDelay})
-		track.Children(func() {
-			for range 3 {
-				ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).NoWrap().Shrink(0)
-			}
-		})
-	})
-	return bounds
 }
 
 // drawThinkingOrb 画运行行的 20px 点阵思考球，默认使用 breathing 情绪。

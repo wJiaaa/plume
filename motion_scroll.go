@@ -16,6 +16,16 @@ func plumeScrollbarStyle(p palette) ui.ScrollbarStyle {
 
 func applyPlumeThemeContext(c *ui.Context, p palette) {
 	theme.ApplyContext(c, p.core)
+	*ui.Local(c.Root(), "plume-shell-bg", func() ui.Color { return p.shell }) = p.shell
+}
+
+// plumeCurrentShellColor 返回当前帧对话主画布底色，供纯 GPU 边缘渐隐条贴合背景（单测未设时回退主题背景）。
+func plumeCurrentShellColor(c *ui.Context) ui.Color {
+	bg := *ui.Local(c.Root(), "plume-shell-bg", func() ui.Color { return ui.Color{} })
+	if bg.A != 0 {
+		return bg
+	}
+	return c.Theme().Background
 }
 
 func applyPlumeScrollbarWidth(c *ui.Context) {
@@ -35,10 +45,6 @@ func plumeScrollThumb(c *ui.Context, key string, st *ui.ScrollState, viewH float
 
 func plumeEdgeFadeGradient(base ui.Color, angle float32) ui.LinearGradient {
 	return layout.EdgeFadeGradient(base, angle)
-}
-
-func verticalFadeMask(topFrac, bottomFrac float32) ui.LinearGradient {
-	return layout.VerticalFadeMask(topFrac, bottomFrac)
 }
 
 type heldKeyState struct {
