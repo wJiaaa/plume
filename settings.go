@@ -235,8 +235,8 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 					})
 				} else if a.settingsSection == secModels {
 					ui.Row(c.Key("settings-models-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
-						Padding(20, 24, 20, 24).Children(func() {
-						ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).MaxWidth(960).FillHeight().Gap(16).Children(func() {
+						Padding(24, 32, 20, 32).Children(func() {
+						ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).FillHeight().Gap(24).Children(func() {
 							a.buildModelsPage(c, p, m)
 						})
 					})

@@ -179,10 +179,9 @@ func (a *app) favouriteIndices(groups []modelGroup, starred []string) []int {
 	return rows
 }
 
-func (a *app) openModelMenu(c *ui.Context, fromSettings bool) {
+func (a *app) openModelMenu(c *ui.Context) {
 	a.closeTransientPopovers()
 	a.modelMenuOpen = true
-	a.modelMenuFromSettings = fromSettings
 	a.modelMenuQuery = ""
 	a.modelMenuPrevQuery = ""
 	a.modelMenuPick = railPickAll
@@ -224,7 +223,7 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
 	background := ui.Transparent
-	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
+	if a.modelMenuOpen || btn.Hovered() {
 		background = p.cardHover
 	}
 	p.hover(btn.Background(background))
@@ -239,55 +238,10 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
 	})
 	if btn.Clicked() {
-		if a.modelMenuOpen && !a.modelMenuFromSettings {
+		if a.modelMenuOpen {
 			a.closeModelMenu(c)
 		} else {
-			a.openModelMenu(c, false)
-		}
-	}
-}
-
-// buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「当前模型」下拉按钮，点开共用同一份 ModelMenu。
-func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
-	m := locales.In(c.Locale())
-	cache := a.ensureModelMenuCache()
-	model := a.currentComposerModel(a.modelIdx)
-	label := model.name
-	if cache.clashes[modelLowerName(model)] {
-		label = model.name + " · " + model.provider
-	}
-	brand := modelBrandOf(model)
-	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
-
-	openHere := a.modelMenuOpen && a.modelMenuFromSettings
-	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 10, 0, 11).Radius(p.rBtn).Gap(8).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).
-		Label(m.ModelCurrentPrefix(label)).Tooltip(tip).Bind(&a.modelSelectHandle)
-	bg := p.input
-	border := p.line
-	switch {
-	case btn.Pressed():
-		bg = p.elevated
-	case openHere:
-		bg = p.cardHover
-		border = p.accent.Alpha(0.55)
-	case btn.Hovered():
-		bg = p.cardHover
-	}
-	p.hover(btn.Background(bg).Border(1, border))
-	reduced := a.reduceMotion(c)
-	btn.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(7).Children(func() {
-			buildModelBrandIcon(c, brand, 14, p)
-			plumeScrollText(c, "settings-model-select-label", label, 13.5, 500, p.ink, btn.Hovered(), reduced)
-		})
-		rotatingDropdownChevron(c, openHere, 12, p.inkFaint, reduced)
-	})
-	if btn.Clicked() {
-		if openHere {
-			a.closeModelMenu(c)
-		} else {
-			a.openModelMenu(c, true)
+			a.openModelMenu(c)
 		}
 	}
 }

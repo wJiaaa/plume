@@ -11,9 +11,9 @@ import (
 // - 模型 >= 8 时顶部固定 34px 搜索框（MenuSearch）+ 固定高度 420px 避免过滤时卡片上下跳动；
 // - 厂商 >= 2 且可搜索时左侧加一列厂商标（ModelRail），卡片宽度 380px（否则 272px）；
 // - 支持方向键 / 回车 / Escape（先清搜索再关闭）、鼠标悬停与键盘共享高亮且滚动不抢焦点、长模型名右边渐隐与悬停跑马灯、悬停窗口↔收藏星交换。
-func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
+func (a *app) buildModelMenu(c *ui.Context, p palette) {
 	// 关上时不再构建卡片，退场由卡片自己的过渡播完（只重绘）。
-	if a.modelMenuFromSettings != forSettings || !a.modelMenuOpen {
+	if !a.modelMenuOpen {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -100,21 +100,13 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	if railed {
 		menuW = modelMenuRailWidth
 	}
-	anchorHandle := a.modelBtnHandle
-	placement := popoverTop
-	columnHandle := a.chatPaneHandle
-	if forSettings {
-		anchorHandle = a.modelSelectHandle
-		placement = popoverBottom
-		columnHandle = ui.Handle{}
-	}
 	rowRadius := popoverRowRadius(p)
 
 	spec := popoverSpec{
 		key:          "model-pop-card",
-		anchorHandle: anchorHandle,
-		columnHandle: columnHandle,
-		placement:    placement,
+		anchorHandle: a.modelBtnHandle,
+		columnHandle: a.chatPaneHandle,
+		placement:    popoverTop,
 		align:        popoverAlignEnd,
 		width:        menuW,
 		role:         ui.RoleMenu,

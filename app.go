@@ -222,21 +222,19 @@ type app struct {
 	fileExistCWD     string
 
 	// ---- 10. 模型选择器弹层 ----
-	modelsGen             uint64
-	modelCache            modelMenuCache
-	modelMenuOpen         bool
-	modelMenuFromSettings bool
-	modelBtnHandle        ui.Handle
-	modelSelectHandle     ui.Handle
-	modelMenuCollapsed    map[string]bool
-	modelMenuQuery        string
-	modelMenuPrevQuery    string
-	modelMenuPick         modelRailPick
-	modelMenuActive       int
-	modelMenuKeyed        bool
-	modelMenuLastPtr      ui.Point
-	modelMenuScroll       ui.ScrollState
-	modelSearchHandle     ui.Handle
+	modelsGen          uint64
+	modelCache         modelMenuCache
+	modelMenuOpen      bool
+	modelBtnHandle     ui.Handle
+	modelMenuCollapsed map[string]bool
+	modelMenuQuery     string
+	modelMenuPrevQuery string
+	modelMenuPick      modelRailPick
+	modelMenuActive    int
+	modelMenuKeyed     bool
+	modelMenuLastPtr   ui.Point
+	modelMenuScroll    ui.ScrollState
+	modelSearchHandle  ui.Handle
 
 	// ---- 11. 全局浮层（Cmd+K、通知、上下文用量、思考档位、确认弹窗、灯箱） ----
 	cmdKOpen          bool

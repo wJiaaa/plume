@@ -64,31 +64,18 @@ func (a *app) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p pal
 						st.draftName = prov.Name
 					}
 				}
-				_, in := form.TextField(c, p.core, form.TextFieldSpec{
-					BoxKey:    "provider-rename-box",
-					InputKey:  "provider-rename-input",
-					Value:     &st.draftName,
-					Label:     m.ProviderRename(),
-					Height:    theme.HeightMD,
-					FontSize:  theme.FontTitle,
-					AutoFocus: true,
-					Handle:    &st.renameH,
-					OnTextKey: func(k ui.TextKey) bool {
-						if k.Mods == 0 && k.Key == ui.KeyEnter {
-							commit()
-							return true
-						}
+				ui.TextInputBase(c.Key("provider-rename-input-"+prov.ID), &st.draftName).
+					FillWidth().MinWidth(0).Padding(theme.Space2, 0).
+					FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.ink).
+					Label(m.ProviderRename()).Bind(&st.renameH).OnSubmit(commit).
+					OnTextKey(func(k ui.TextKey) bool {
 						if k.Mods == 0 && k.Key == ui.KeyEscape {
 							st.renaming = false
 							st.draftName = prov.Name
 							return true
 						}
 						return false
-					},
-				})
-				if in.Submitted() {
-					commit()
-				}
+					})
 			} else {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					nameBtn := ui.ButtonBase(c.Key("provider-name-btn-"+prov.ID)).Radius(p.rSM).Padding(2, 6, 2, 0).

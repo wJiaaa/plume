@@ -33,19 +33,8 @@ func (a *app) buildModelsPage(c *ui.Context, p palette, m locales.Messages) {
 		st.syncEditorDraft(selected)
 	}
 
-	// 顶部页面头：左侧当前默认模型切换器，右侧导入导出菜单与「+ 添加供应商」主按钮。
 	ui.Row(c.Key("models-page-header")).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-		if _, ok := a.activeModel(); ok {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).MinWidth(0).Children(func() {
-				ui.Text(c, m.SettingsModelsCurrentTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-					TextColor(p.inkMuted).SingleLine().Shrink(0)
-				a.buildSettingsModelSelect(c, p)
-			})
-		} else {
-			ui.Text(c, m.SettingsModelsGroupTitle()).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).
-				TextColor(p.ink).SingleLine()
-		}
-		ui.Spacer(c)
+		a.buildModelCatalogStatus(c, p, m)
 		action.IconButton(c, p.core, action.IconSpec{
 			Key:         "models-transfer-more",
 			Icon:        iconMoreHorizontal,
@@ -69,8 +58,6 @@ func (a *app) buildModelsPage(c *ui.Context, p palette, m locales.Messages) {
 			OnClick: func() { st.openAddModal() },
 		})
 	})
-
-	a.buildModelCatalogStatus(c, p, m)
 
 	// 主从分栏设置卡片（对齐 Electron ModelSettings.tsx：左侧供应商列表 + 右侧选中供应商编辑器）。
 	winW, _ := c.Size()
@@ -316,7 +303,7 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 func (a *app) buildModelCatalogStatus(c *ui.Context, p palette, m locales.Messages) {
 	st := &a.settingsModels
 	doc := llm.ActiveCatalog()
-	ui.Row(c.Key("models-catalog-status")).FillWidth().Shrink(0).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("models-catalog-status")).Grow(1).MinWidth(0).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, m.ModelSettingsCatalogStatus(doc.Source.Name, doc.UpdatedTime().Local().Format("2006-01-02"), doc.ModelCount())).
 			FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.inkFaint).SingleLine().MinWidth(0)
 		updateLabel := m.ModelSettingsCatalogUpdate()

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/llm"
 )
 
@@ -161,6 +163,63 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 
 	if got := providerImportProblemText(llm.PreviewProviderImport(`{"kind":"plume.providers","version":9,"providers":[]}`, nil).Problem); got != "这个文件来自更新的版本，先升级 Plume 再导入" {
 		t.Fatalf("too-new 提示 = %q", got)
+	}
+}
+
+func TestSettingsModelsHeader(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	for _, size := range [][2]int{{1240, 760}, {760, 500}} {
+		h.tester.SetSize(size[0], size[1])
+		h.tester.Frame()
+		h.settle()
+		update, hasUpdate := h.tester.Find("立即更新")
+		add, hasAdd := h.tester.Find("添加供应商")
+		if !hasUpdate || !hasAdd || update.X+update.W > add.X {
+			t.Fatalf("%v 顶栏应左侧更新、右侧添加供应商：update=%v add=%v", size, update, add)
+		}
+		assertNear(t, "顶栏按钮中心高度", update.Y+update.H/2, add.Y+add.H/2)
+		if _, found := h.tester.Find("当前模型：" + testGateway.Models[0].Name); found || h.tester.HasText("当前模型") {
+			t.Fatal("设置页不应显示当前模型选择框")
+		}
+	}
+}
+
+func TestProviderTitleInlineRename(t *testing.T) {
+	h := newHarness(t)
+	if err := h.app.addProvider("Relay", "https://relay.example.com/v1", llm.APIOpenAIResponses, "", false); err != nil {
+		t.Fatal(err)
+	}
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	h.settle()
+	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
+		title, ok := h.tester.Find("重命名供应商")
+		if !ok {
+			t.Fatal("找不到可编辑的供应商名称")
+		}
+		if err := h.tester.Click("重命名供应商"); err != nil {
+			t.Fatal(err)
+		}
+		h.settle()
+		input, ok := h.tester.Find("重命名供应商")
+		if !ok || !h.tester.Focused("重命名供应商") {
+			t.Fatal("原位编辑标题应获得输入焦点")
+		}
+		assertNear(t, "原位编辑的文字起点", input.X, title.X)
+		h.tester.Key(ui.Cmd, ui.KeyA)
+		h.tester.Type("新名称")
+		h.tester.Key(0, key)
+		h.settle()
+		want := "Relay"
+		if key == ui.KeyEnter {
+			want = "新名称"
+		}
+		if h.app.settingsModels.renaming || !h.app.settingsOpen || h.app.providers[0].Name != want {
+			t.Fatalf("结束编辑后应留在设置页并显示 %q，实际 %q", want, h.app.providers[0].Name)
+		}
 	}
 }
 
