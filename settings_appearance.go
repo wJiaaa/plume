@@ -20,6 +20,22 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
 	reduceMotionLabels := []string{m.SettingsReduceMotionSystem(), m.SettingsReduceMotionOn(), m.SettingsReduceMotionOff()}
 
+	if activeSkin, ok := a.activeStudioSkin(); ok {
+		skinName := skinStudioDisplayName(m, activeSkin)
+		ui.Row(c.Key("settings-skin-banner")).FillWidth().Padding(10, 12).Gap(10).AlignItems(ui.Center).
+			Radius(p.rCard).Border(1, p.accent.Alpha(0.35)).Background(p.accentDim).Children(func() {
+			ui.Icon(c, iconPalette).Size(16, 16).TextColor(p.accent).Shrink(0)
+			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.ink).Grow(1).MinWidth(0)
+			a.settingsButton(c, "settings-skin-open", m.SkinStudioOpenPanel(), p, func() {
+				a.settingsOpen = false
+				a.openSkinStudioPanel(c)
+			})
+			a.settingsButton(c, "settings-skin-restore", m.SkinStudioRestore(), p, func() {
+				a.applySkinStudioID(nil)
+			})
+		})
+	}
+
 	a.settingsSectionBlock(c, m.SettingsAppearanceThemeGroup(), p, func() {
 		a.settingsRow(c, m.SettingsThemeTitle(), m.SettingsThemeDetail(), p, func() {
 			selected := 0
@@ -29,7 +45,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 				}
 			}
 			if plumeSegmented(c, "set-theme", &selected, themeLabels, false, reduced, p) {
-				a.setThemeSource(themeSources[selected])
+				a.chooseSkinStudioSystemTheme(themeSources[selected])
 			}
 		})
 		a.settingsRow(c, m.SettingsAccentTitle(), m.SettingsAccentDetail(), p, func() {
@@ -168,6 +184,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 		})
 		a.settingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
 			a.settingsButton(c, "reset-appearance", m.SettingsResetAppearanceButton(), p, func() {
+				a.applySkinStudioID(nil)
 				a.prefs.Theme = string(mygo.ThemeSystem)
 				a.prefs.Accent = 0
 				a.prefs.Contrast = nil

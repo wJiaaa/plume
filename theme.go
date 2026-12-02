@@ -75,12 +75,21 @@ type palette struct {
 	inkFaint       ui.Color
 	accent         ui.Color
 	accentDim      ui.Color
+	onAccent       ui.Color
 	violet         ui.Color
 	ok             ui.Color
 	warning        ui.Color
 	danger         ui.Color
 	bubbleUserBg   ui.Color
 	composerTray   ui.Color
+	codeBg         ui.Color
+	codeFg         ui.Color
+	inlineCodeBg   ui.Color
+	inlineCodeFg   ui.Color
+	backdropFrom   ui.Color
+	backdropTo     ui.Color
+	backdropAlpha  float32
+	hasSkin        bool
 
 	rXS     float32
 	rSM     float32
@@ -121,12 +130,21 @@ func wrapPalette(tp theme.Palette) palette {
 		inkFaint:       tp.InkFaint,
 		accent:         tp.Accent,
 		accentDim:      tp.AccentDim,
+		onAccent:       tp.OnAccent,
 		violet:         tp.Violet,
 		ok:             tp.Ok,
 		warning:        tp.Warning,
 		danger:         tp.Danger,
 		bubbleUserBg:   tp.BubbleUserBg,
 		composerTray:   tp.ComposerTray,
+		codeBg:         tp.CodeBg,
+		codeFg:         tp.CodeFg,
+		inlineCodeBg:   tp.InlineCodeBg,
+		inlineCodeFg:   tp.InlineCodeFg,
+		backdropFrom:   tp.BackdropFrom,
+		backdropTo:     tp.BackdropTo,
+		backdropAlpha:  tp.BackdropAlpha,
+		hasSkin:        tp.HasSkin,
 		rXS:            tp.RXS,
 		rSM:            tp.RSM,
 		rBtn:           tp.RBtn,
@@ -146,6 +164,10 @@ func mixPalette(light, dark palette, t float32) palette {
 }
 func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, reduced bool) palette {
 	return wrapPalette(theme.Resolve(c, targetDark, targetAccent, targetContrast, reduced))
+}
+
+func animatedPlumePaletteWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, skin *theme.SkinOverride, reduced bool) palette {
+	return wrapPalette(theme.ResolveWithSkin(c, targetDark, targetAccent, targetContrast, skin, reduced))
 }
 
 func (p palette) windowOuterColor(vibrancy bool) ui.Color { return p.core.WindowOuterColor(vibrancy) }
@@ -260,6 +282,8 @@ var (
 	iconGripVertical      = icons.GripVertical
 	iconCornerDownLeft    = icons.CornerDownLeft
 	iconClipboardPen      = icons.ClipboardPen
+	iconClipboardPaste    = icons.ClipboardPaste
+	iconPaintbrush        = icons.Paintbrush
 	iconGlobe             = icons.Globe
 	iconChevronLeft       = icons.ChevronLeft
 	iconCompass           = icons.Compass

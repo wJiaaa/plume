@@ -17,12 +17,11 @@ func (a *app) view(c *ui.Context) {
 		a.pendingToasts = a.pendingToasts[:0]
 	}
 
-	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := a.resolvedThemePalette(c)
 	applyPlumeThemeContext(c, p)
 
 	// 全局快捷键：⌘K 命令面板，⌘, 设置，⌘B 侧栏，⌘N 新对话，⌃` 终端面板，⌘P 项目文件，⌥⌘P 文件预览，⇧⌘G Git 面板，⌘[/⌘] 后退/前进，Esc 停止。
-	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.fullAccessConfirm && a.revertConfirm == nil && !a.retryConfirm && a.lightbox == nil {
+	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.hasSkinStudioDialog() && !a.fullAccessConfirm && a.revertConfirm == nil && !a.retryConfirm && a.lightbox == nil {
 		if c.Shortcut(ui.Cmd, ui.KeyK) {
 			a.toggleCmdK(c)
 		}
@@ -69,9 +68,14 @@ func (a *app) view(c *ui.Context) {
 	// 窗口启用系统材质时外圈铺半透明 windowTint（过渡期柔和缓冲系统毛玻璃切换），避免在 app-root 上重复铺底把透明度叠深；
 	// 合体圆角卡片（sidebar + chat + panel）保持不透明。
 	outerBg := p.windowOuterColor(c.Vibrancy())
-	c.Root().Background(outerBg).ObserveInput(func(ev ui.InputEvent) {
+	rootEl := c.Root().Background(outerBg).ObserveInput(func(ev ui.InputEvent) {
 		a.observeSelectionQuoteRootInput(ev)
 	})
+	if p.backdropAlpha > themeTransitionSnapEpsilon {
+		rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
+			p.core.DrawWindowBackdrop(painter, r)
+		})
+	}
 	bar := c.TitleBar()
 	hasHeaderBar := runtime.GOOS != "darwin"
 	winW, _ := c.Size()
@@ -283,6 +287,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildRevertConfirmDialog(c, p)
 	a.buildRetryConfirmDialog(c, p)
 	a.buildArchivedClearDialog(c, p)
+	a.buildSkinStudioDialogs(c, p)
 	a.buildImageLightbox(c, p)
 	a.buildToastViewport(c, p)
 }

@@ -45,8 +45,18 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	}
 
 	d := p.darkMix
-	inlineCodeBg := p.ink.Alpha(lerpFloat32(0.075, 0.10, d))
-	sunk := p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
+	inlineCodeBg := p.inlineCodeBg
+	if inlineCodeBg.A == 0 {
+		inlineCodeBg = p.ink.Alpha(lerpFloat32(0.075, 0.10, d))
+	}
+	inlineCodeFg := p.inlineCodeFg
+	if inlineCodeFg.A == 0 {
+		inlineCodeFg = p.ink
+	}
+	sunk := p.codeBg
+	if sunk.A == 0 {
+		sunk = p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
+	}
 	markBg := p.warning.Alpha(lerpFloat32(0.26, 0.32, d))
 
 	const gap = 0.65
@@ -60,7 +70,7 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		Link:                p.accent,
 		Strong:              strong,
 		StrongWeight:        strongWeight,
-		Code:                p.ink,
+		Code:                inlineCodeFg,
 		CodeBackground:      inlineCodeBg,
 		CodeSize:            (codeFontSize * 0.92) / bodyFontSize,
 		BlockSpacing:        gap,

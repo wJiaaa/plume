@@ -147,6 +147,10 @@ func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 		run: func(c *ui.Context) { a.openGitPanel(c) },
 	}, "git", "diff", "commit")
 	add(cmdKEntry{
+		id: "act-skin-studio", group: m.CmdKGroupPanel(), title: m.SkinStudioTitle(), subtitle: m.SkinStudioDesc(), icon: iconPalette,
+		run: func(c *ui.Context) { a.openSkinStudioPanel(c) },
+	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
+	add(cmdKEntry{
 		id: "act-add-project", group: m.CmdKGroupProject(), title: m.CmdKAddProject(), icon: iconFolderPlus,
 		run: func(_ *ui.Context) { a.addProjectFromDialog() },
 	}, "project", "folder")
@@ -194,7 +198,7 @@ func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 		add(cmdKEntry{
 			id: "theme-" + string(source), group: m.CmdKGroupTheme(), title: m.CmdKThemePrefix(label), icon: iconPalette,
 			run: func(_ *ui.Context) {
-				a.setThemeSource(source)
+				a.chooseSkinStudioSystemTheme(source)
 			},
 		}, "theme", string(source))
 	}

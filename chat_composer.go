@@ -259,6 +259,16 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									ui.Icon(c, iconPlus).Size(16, 16).TextColor(attFg)
 								})
 								attBtn.OnClick(a.addAttachmentsFromDialog)
+								studioBtn := ui.ButtonBase(c.Key("composer-skin-studio")).Size(28, 28).Radius(p.rBtn).Center().
+									Cursor(ui.CursorPointer).Label(m.SkinStudioTitle()).Tooltip(m.SkinStudioTitle())
+								p.hover(studioBtn)
+								if studioBtn.Hovered() {
+									studioBtn.Background(p.cardHover)
+								}
+								studioBtn.Children(func() {
+									ui.Icon(c, iconPalette).Size(16, 16).TextColor(p.ink)
+								})
+								studioBtn.OnClick(func() { a.openSkinStudioPanel(c) })
 								a.buildPermissionTrigger(c, p)
 
 								ui.Spacer(c)

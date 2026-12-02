@@ -208,3 +208,57 @@ func TestAnimateColorEpochAndZeroLag(t *testing.T) {
 		t.Fatalf("ReduceMotion 瞬切浅色后 Epoch/颜色异常: animating=%v epoch=%d got=%+v want=%+v", lastPal.Animating, lastPal.Epoch, shown, lastPal.InkFaint)
 	}
 }
+
+func TestResolveWithSkinSmoothTransitionAndBackdrop(t *testing.T) {
+	var activeSkin *SkinOverride
+	var lastPal Palette
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := ResolveWithSkin(c, false, ui.Hex("#339cff"), 0.6, activeSkin, false)
+		ApplyContext(c, p)
+		lastPal = p
+		c.Root().Background(p.WindowOuterColor(false)).Draw(func(painter *ui.Painter, r ui.Rect) {
+			p.DrawWindowBackdrop(painter, r)
+		})
+	}, 200, 120)
+
+	tester.Frame()
+	if lastPal.HasSkin || lastPal.BackdropAlpha != 0 || lastPal.Dark {
+		t.Fatalf("初始应为默认浅色: %+v", lastPal)
+	}
+
+	// 切到带外圈渐变的浅色皮肤：DarkMix 应始终保持 0，BackdropAlpha 平滑过渡至 1。
+	activeSkin = &SkinOverride{
+		Key:          "light-tone-sky",
+		Dark:         false,
+		HasBackdrop:  true,
+		BackdropFrom: ui.Hex("#C5D6F2"),
+		BackdropTo:   ui.Hex("#B8CCE8"),
+		WindowBg:     ui.Hex("#C0D2EE"),
+		Shell:        ui.Hex("#FAFCFF"),
+		Sidebar:      ui.Hex("#DFE9F7"),
+		Accent:       ui.Hex("#2F65C5"),
+		Ink:          ui.Hex("#1A2840"),
+	}
+	tester.Frame()
+	tester.Advance(50 * time.Millisecond)
+	tester.Frame()
+	if !lastPal.Animating || lastPal.DarkMix != 0 || lastPal.BackdropAlpha <= 0 || lastPal.BackdropAlpha >= 1 {
+		t.Fatalf("浅色皮肤过渡中状态异常: anim=%v darkMix=%.3f bdAlpha=%.3f", lastPal.Animating, lastPal.DarkMix, lastPal.BackdropAlpha)
+	}
+
+	tester.Advance(220 * time.Millisecond)
+	tester.Frame()
+	if lastPal.Animating || !lastPal.HasSkin || lastPal.BackdropAlpha != 1 || lastPal.Shell != ui.Hex("#FAFCFF") {
+		t.Fatalf("浅色皮肤应完全落定: anim=%v hasSkin=%v bdAlpha=%.3f shell=%+v", lastPal.Animating, lastPal.HasSkin, lastPal.BackdropAlpha, lastPal.Shell)
+	}
+
+	// 撤下皮肤，恢复默认浅色。
+	activeSkin = nil
+	tester.Frame()
+	tester.Advance(240 * time.Millisecond)
+	tester.Frame()
+	if lastPal.Animating || lastPal.HasSkin || lastPal.BackdropAlpha != 0 || lastPal.Shell != ui.Hex("#ffffff") {
+		t.Fatalf("撤下皮肤后应回到默认浅色: anim=%v hasSkin=%v bdAlpha=%.3f shell=%+v", lastPal.Animating, lastPal.HasSkin, lastPal.BackdropAlpha, lastPal.Shell)
+	}
+}

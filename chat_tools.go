@@ -310,6 +310,8 @@ func toolSemanticIcon(name string) *ui.SVG {
 		return iconSearch
 	case "bash":
 		return iconTerminal
+	case "skin_studio_theme":
+		return iconPalette
 	default:
 		return iconTerminal
 	}

@@ -35,6 +35,7 @@ ALLOWED_MATRIX = {
         "plume/internal/prefs",
         "plume/internal/project",
         "plume/internal/session",
+        "plume/internal/skinstudio",
         "plume/internal/tools",
         "plume/internal/ui/action",
         "plume/internal/ui/data",
@@ -110,6 +111,10 @@ ALLOWED_MATRIX = {
         "plume/internal/llm",
         "plume/internal/locales",
     },
+    "plume/internal/skinstudio": {
+        "plume/internal/agent",
+        "plume/internal/llm",
+    },
     "plume/internal/pluginhost": {
         f"{P}/pluginapi",
         f"{P}/uischema",
@@ -131,6 +136,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/gitutil",
     "plume/internal/llm",
     "plume/internal/session",
+    "plume/internal/skinstudio",
     "plume/internal/magpie",
     "plume/internal/prefs",
     "plume/internal/assets",

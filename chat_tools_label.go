@@ -164,6 +164,16 @@ func formatToolCallLabelFor(m locales.Messages, tc *toolCallEntry, running bool,
 			verb = m.ToolVerbRunning()
 		}
 		return toolCallLabel{verb: verb, subject: sub}
+	case "skin_studio_theme":
+		verb := m.SkinStudioToolVerb()
+		if running {
+			verb = m.SkinStudioToolVerbRunning()
+		}
+		subj := strings.TrimSpace(extractToolJSONString(args.effective, "name"))
+		if subj == "" {
+			subj = strings.TrimSpace(extractToolJSONString(args.effective, "id"))
+		}
+		return toolCallLabel{verb: verb, subject: subj}
 	default:
 		verb := toolDisplayNameFor(m, tc.name)
 		if running {
@@ -207,6 +217,8 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbSearch()
 	case "bash":
 		return m.ToolVerbRun()
+	case "skin_studio_theme":
+		return m.SkinStudioToolVerb()
 	default:
 		return name
 	}

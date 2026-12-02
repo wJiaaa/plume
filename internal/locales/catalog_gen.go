@@ -10894,3 +10894,655 @@ func SettingsAboutBrandTagline() string { return In(i18n.Locale()).SettingsAbout
 func (msgs Messages) SettingsAboutBrandTagline() string {
 	return Catalog.Format(msgs.locale, "settingsAboutBrandTagline", nil)
 }
+
+// SkinStudioTitle says "换肤工坊"
+// in the language the app shows.
+func SkinStudioTitle() string { return In(i18n.Locale()).SkinStudioTitle() }
+
+// SkinStudioTitle says "换肤工坊"
+// in the language of msgs.
+func (msgs Messages) SkinStudioTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioTitle", nil)
+}
+
+// SkinStudioDesc says "挑选配色与细粒度 token 皮肤，或让 AI 为你设计。"
+// in the language the app shows.
+func SkinStudioDesc() string { return In(i18n.Locale()).SkinStudioDesc() }
+
+// SkinStudioDesc says "挑选配色与细粒度 token 皮肤，或让 AI 为你设计。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioDesc() string {
+	return Catalog.Format(msgs.locale, "skinStudioDesc", nil)
+}
+
+// SkinStudioToolVerb says "调整配色"
+// in the language the app shows.
+func SkinStudioToolVerb() string { return In(i18n.Locale()).SkinStudioToolVerb() }
+
+// SkinStudioToolVerb says "调整配色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioToolVerb() string {
+	return Catalog.Format(msgs.locale, "skinStudioToolVerb", nil)
+}
+
+// SkinStudioToolVerbRunning says "正在调整配色"
+// in the language the app shows.
+func SkinStudioToolVerbRunning() string { return In(i18n.Locale()).SkinStudioToolVerbRunning() }
+
+// SkinStudioToolVerbRunning says "正在调整配色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioToolVerbRunning() string {
+	return Catalog.Format(msgs.locale, "skinStudioToolVerbRunning", nil)
+}
+
+// SkinStudioSkinsTitle says "配色皮肤"
+// in the language the app shows.
+func SkinStudioSkinsTitle() string { return In(i18n.Locale()).SkinStudioSkinsTitle() }
+
+// SkinStudioSkinsTitle says "配色皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSkinsTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioSkinsTitle", nil)
+}
+
+// SkinStudioSystemTheme says "系统外观"
+// in the language the app shows.
+func SkinStudioSystemTheme() string { return In(i18n.Locale()).SkinStudioSystemTheme() }
+
+// SkinStudioSystemTheme says "系统外观"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSystemTheme() string {
+	return Catalog.Format(msgs.locale, "skinStudioSystemTheme", nil)
+}
+
+// SkinStudioApply says "应用「{name}」"
+// in the language the app shows.
+func SkinStudioApply(name string) string { return In(i18n.Locale()).SkinStudioApply(name) }
+
+// SkinStudioApply says "应用「{name}」"
+// in the language of msgs.
+func (msgs Messages) SkinStudioApply(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioApply", map[string]any{"name": name})
+}
+
+// SkinStudioRestore says "恢复原外观"
+// in the language the app shows.
+func SkinStudioRestore() string { return In(i18n.Locale()).SkinStudioRestore() }
+
+// SkinStudioRestore says "恢复原外观"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRestore() string {
+	return Catalog.Format(msgs.locale, "skinStudioRestore", nil)
+}
+
+// SkinStudioRetry says "重试"
+// in the language the app shows.
+func SkinStudioRetry() string { return In(i18n.Locale()).SkinStudioRetry() }
+
+// SkinStudioRetry says "重试"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRetry() string {
+	return Catalog.Format(msgs.locale, "skinStudioRetry", nil)
+}
+
+// SkinStudioLoadFailed says "配色库加载失败，原文件已保留未覆盖。"
+// in the language the app shows.
+func SkinStudioLoadFailed() string { return In(i18n.Locale()).SkinStudioLoadFailed() }
+
+// SkinStudioLoadFailed says "配色库加载失败，原文件已保留未覆盖。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioLoadFailed() string {
+	return Catalog.Format(msgs.locale, "skinStudioLoadFailed", nil)
+}
+
+// SkinStudioSaveCurrent says "保存当前皮肤"
+// in the language the app shows.
+func SkinStudioSaveCurrent() string { return In(i18n.Locale()).SkinStudioSaveCurrent() }
+
+// SkinStudioSaveCurrent says "保存当前皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveCurrent() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveCurrent", nil)
+}
+
+// SkinStudioSaveNeedsSkin says "先应用一套工坊皮肤，再保存副本"
+// in the language the app shows.
+func SkinStudioSaveNeedsSkin() string { return In(i18n.Locale()).SkinStudioSaveNeedsSkin() }
+
+// SkinStudioSaveNeedsSkin says "先应用一套工坊皮肤，再保存副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveNeedsSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveNeedsSkin", nil)
+}
+
+// SkinStudioSaveTitle says "保存当前外观"
+// in the language the app shows.
+func SkinStudioSaveTitle() string { return In(i18n.Locale()).SkinStudioSaveTitle() }
+
+// SkinStudioSaveTitle says "保存当前外观"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveTitle", nil)
+}
+
+// SkinStudioSaveDetail says "把当前显示的配色保存为新作品，不覆盖已有作品。"
+// in the language the app shows.
+func SkinStudioSaveDetail() string { return In(i18n.Locale()).SkinStudioSaveDetail() }
+
+// SkinStudioSaveDetail says "把当前显示的配色保存为新作品，不覆盖已有作品。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveDetail", nil)
+}
+
+// SkinStudioNameLabel says "作品名称"
+// in the language the app shows.
+func SkinStudioNameLabel() string { return In(i18n.Locale()).SkinStudioNameLabel() }
+
+// SkinStudioNameLabel says "作品名称"
+// in the language of msgs.
+func (msgs Messages) SkinStudioNameLabel() string {
+	return Catalog.Format(msgs.locale, "skinStudioNameLabel", nil)
+}
+
+// SkinStudioNamePlaceholder says "给这套配色取个名字"
+// in the language the app shows.
+func SkinStudioNamePlaceholder() string { return In(i18n.Locale()).SkinStudioNamePlaceholder() }
+
+// SkinStudioNamePlaceholder says "给这套配色取个名字"
+// in the language of msgs.
+func (msgs Messages) SkinStudioNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "skinStudioNamePlaceholder", nil)
+}
+
+// SkinStudioNameHint says "名称不能为空，最多 80 个字符。"
+// in the language the app shows.
+func SkinStudioNameHint() string { return In(i18n.Locale()).SkinStudioNameHint() }
+
+// SkinStudioNameHint says "名称不能为空，最多 80 个字符。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioNameHint() string {
+	return Catalog.Format(msgs.locale, "skinStudioNameHint", nil)
+}
+
+// SkinStudioCopyName says "{name} 副本"
+// in the language the app shows.
+func SkinStudioCopyName(name string) string { return In(i18n.Locale()).SkinStudioCopyName(name) }
+
+// SkinStudioCopyName says "{name} 副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopyName(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioCopyName", map[string]any{"name": name})
+}
+
+// SkinStudioCurrentCopyName says "当前外观副本"
+// in the language the app shows.
+func SkinStudioCurrentCopyName() string { return In(i18n.Locale()).SkinStudioCurrentCopyName() }
+
+// SkinStudioCurrentCopyName says "当前外观副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCurrentCopyName() string {
+	return Catalog.Format(msgs.locale, "skinStudioCurrentCopyName", nil)
+}
+
+// SkinStudioSaveButton says "保存副本"
+// in the language the app shows.
+func SkinStudioSaveButton() string { return In(i18n.Locale()).SkinStudioSaveButton() }
+
+// SkinStudioSaveButton says "保存副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveButton() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveButton", nil)
+}
+
+// SkinStudioImport says "导入别人分享的皮肤"
+// in the language the app shows.
+func SkinStudioImport() string { return In(i18n.Locale()).SkinStudioImport() }
+
+// SkinStudioImport says "导入别人分享的皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImport() string {
+	return Catalog.Format(msgs.locale, "skinStudioImport", nil)
+}
+
+// SkinStudioImportTitle says "导入新作品"
+// in the language the app shows.
+func SkinStudioImportTitle() string { return In(i18n.Locale()).SkinStudioImportTitle() }
+
+// SkinStudioImportTitle says "导入新作品"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImportTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioImportTitle", nil)
+}
+
+// SkinStudioImportDetail says "粘贴含 name、base 和 colors 的 JSON；可带可选 tokens 细粒度覆写与 backdrop …"
+// in the language the app shows.
+func SkinStudioImportDetail() string { return In(i18n.Locale()).SkinStudioImportDetail() }
+
+// SkinStudioImportDetail says "粘贴含 name、base 和 colors 的 JSON；可带可选 tokens 细粒度覆写与 backdrop …"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImportDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioImportDetail", nil)
+}
+
+// SkinStudioJsonLabel says "配色 JSON"
+// in the language the app shows.
+func SkinStudioJsonLabel() string { return In(i18n.Locale()).SkinStudioJsonLabel() }
+
+// SkinStudioJsonLabel says "配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioJsonLabel() string {
+	return Catalog.Format(msgs.locale, "skinStudioJsonLabel", nil)
+}
+
+// SkinStudioJsonPlaceholder says "粘贴复制出的配色 JSON"
+// in the language the app shows.
+func SkinStudioJsonPlaceholder() string { return In(i18n.Locale()).SkinStudioJsonPlaceholder() }
+
+// SkinStudioJsonPlaceholder says "粘贴复制出的配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioJsonPlaceholder() string {
+	return Catalog.Format(msgs.locale, "skinStudioJsonPlaceholder", nil)
+}
+
+// SkinStudioJsonHint says "12 色都须为 #RRGGBB；base 为 light 或 dark；可选 tokens 仅接受安全 SkinToken 值。"
+// in the language the app shows.
+func SkinStudioJsonHint() string { return In(i18n.Locale()).SkinStudioJsonHint() }
+
+// SkinStudioJsonHint says "12 色都须为 #RRGGBB；base 为 light 或 dark；可选 tokens 仅接受安全 SkinToken 值。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioJsonHint() string {
+	return Catalog.Format(msgs.locale, "skinStudioJsonHint", nil)
+}
+
+// SkinStudioInvalidJson says "JSON 格式不正确，请检查引号、逗号与括号。"
+// in the language the app shows.
+func SkinStudioInvalidJson() string { return In(i18n.Locale()).SkinStudioInvalidJson() }
+
+// SkinStudioInvalidJson says "JSON 格式不正确，请检查引号、逗号与括号。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioInvalidJson() string {
+	return Catalog.Format(msgs.locale, "skinStudioInvalidJson", nil)
+}
+
+// SkinStudioImportApply says "导入并应用"
+// in the language the app shows.
+func SkinStudioImportApply() string { return In(i18n.Locale()).SkinStudioImportApply() }
+
+// SkinStudioImportApply says "导入并应用"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImportApply() string {
+	return Catalog.Format(msgs.locale, "skinStudioImportApply", nil)
+}
+
+// SkinStudioCopy says "复制配色 JSON"
+// in the language the app shows.
+func SkinStudioCopy() string { return In(i18n.Locale()).SkinStudioCopy() }
+
+// SkinStudioCopy says "复制配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopy() string {
+	return Catalog.Format(msgs.locale, "skinStudioCopy", nil)
+}
+
+// SkinStudioCopyNamed says "复制「{name}」的配色 JSON"
+// in the language the app shows.
+func SkinStudioCopyNamed(name string) string { return In(i18n.Locale()).SkinStudioCopyNamed(name) }
+
+// SkinStudioCopyNamed says "复制「{name}」的配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopyNamed(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioCopyNamed", map[string]any{"name": name})
+}
+
+// SkinStudioCopied says "已复制配色 JSON"
+// in the language the app shows.
+func SkinStudioCopied() string { return In(i18n.Locale()).SkinStudioCopied() }
+
+// SkinStudioCopied says "已复制配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopied() string {
+	return Catalog.Format(msgs.locale, "skinStudioCopied", nil)
+}
+
+// SkinStudioCopyFailed says "未能复制配色，请重试。"
+// in the language the app shows.
+func SkinStudioCopyFailed() string { return In(i18n.Locale()).SkinStudioCopyFailed() }
+
+// SkinStudioCopyFailed says "未能复制配色，请重试。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopyFailed() string {
+	return Catalog.Format(msgs.locale, "skinStudioCopyFailed", nil)
+}
+
+// SkinStudioRemove says "删除作品"
+// in the language the app shows.
+func SkinStudioRemove() string { return In(i18n.Locale()).SkinStudioRemove() }
+
+// SkinStudioRemove says "删除作品"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemove() string {
+	return Catalog.Format(msgs.locale, "skinStudioRemove", nil)
+}
+
+// SkinStudioRemoveNamed says "删除「{name}」"
+// in the language the app shows.
+func SkinStudioRemoveNamed(name string) string { return In(i18n.Locale()).SkinStudioRemoveNamed(name) }
+
+// SkinStudioRemoveNamed says "删除「{name}」"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveNamed(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveNamed", map[string]any{"name": name})
+}
+
+// SkinStudioRemoveTitle says "删除「{name}」？"
+// in the language the app shows.
+func SkinStudioRemoveTitle(name string) string { return In(i18n.Locale()).SkinStudioRemoveTitle(name) }
+
+// SkinStudioRemoveTitle says "删除「{name}」？"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveTitle(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveTitle", map[string]any{"name": name})
+}
+
+// SkinStudioRemoveDetail says "作品删除后无法恢复。"
+// in the language the app shows.
+func SkinStudioRemoveDetail() string { return In(i18n.Locale()).SkinStudioRemoveDetail() }
+
+// SkinStudioRemoveDetail says "作品删除后无法恢复。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveDetail", nil)
+}
+
+// SkinStudioRemoveActiveDetail says "这套配色正在使用，删除后将恢复原外观。作品删除后无法恢复。"
+// in the language the app shows.
+func SkinStudioRemoveActiveDetail() string { return In(i18n.Locale()).SkinStudioRemoveActiveDetail() }
+
+// SkinStudioRemoveActiveDetail says "这套配色正在使用，删除后将恢复原外观。作品删除后无法恢复。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveActiveDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveActiveDetail", nil)
+}
+
+// SkinStudioAi says "让 AI 设计皮肤"
+// in the language the app shows.
+func SkinStudioAi() string { return In(i18n.Locale()).SkinStudioAi() }
+
+// SkinStudioAi says "让 AI 设计皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioAi() string {
+	return Catalog.Format(msgs.locale, "skinStudioAi", nil)
+}
+
+// SkinStudioAiReady says "设计要求已追加到输入框，可补充偏好后发送。"
+// in the language the app shows.
+func SkinStudioAiReady() string { return In(i18n.Locale()).SkinStudioAiReady() }
+
+// SkinStudioAiReady says "设计要求已追加到输入框，可补充偏好后发送。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioAiReady() string {
+	return Catalog.Format(msgs.locale, "skinStudioAiReady", nil)
+}
+
+// SkinStudioAppearanceBanner says "当前正在使用换肤工坊皮肤「{name}」，界面配色由皮肤接管。"
+// in the language the app shows.
+func SkinStudioAppearanceBanner(name string) string {
+	return In(i18n.Locale()).SkinStudioAppearanceBanner(name)
+}
+
+// SkinStudioAppearanceBanner says "当前正在使用换肤工坊皮肤「{name}」，界面配色由皮肤接管。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioAppearanceBanner(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioAppearanceBanner", map[string]any{"name": name})
+}
+
+// SkinStudioOpenPanel says "打开换肤工坊"
+// in the language the app shows.
+func SkinStudioOpenPanel() string { return In(i18n.Locale()).SkinStudioOpenPanel() }
+
+// SkinStudioOpenPanel says "打开换肤工坊"
+// in the language of msgs.
+func (msgs Messages) SkinStudioOpenPanel() string {
+	return Catalog.Format(msgs.locale, "skinStudioOpenPanel", nil)
+}
+
+// SkinStudioPresetT3Light says "T3 Code 浅色"
+// in the language the app shows.
+func SkinStudioPresetT3Light() string { return In(i18n.Locale()).SkinStudioPresetT3Light() }
+
+// SkinStudioPresetT3Light says "T3 Code 浅色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetT3Light() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetT3Light", nil)
+}
+
+// SkinStudioPresetT3Dark says "T3 Code 深色"
+// in the language the app shows.
+func SkinStudioPresetT3Dark() string { return In(i18n.Locale()).SkinStudioPresetT3Dark() }
+
+// SkinStudioPresetT3Dark says "T3 Code 深色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetT3Dark() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetT3Dark", nil)
+}
+
+// SkinStudioPresetClawdLight says "Clawd 浅色"
+// in the language the app shows.
+func SkinStudioPresetClawdLight() string { return In(i18n.Locale()).SkinStudioPresetClawdLight() }
+
+// SkinStudioPresetClawdLight says "Clawd 浅色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetClawdLight() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetClawdLight", nil)
+}
+
+// SkinStudioPresetClawdDark says "Clawd 深色"
+// in the language the app shows.
+func SkinStudioPresetClawdDark() string { return In(i18n.Locale()).SkinStudioPresetClawdDark() }
+
+// SkinStudioPresetClawdDark says "Clawd 深色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetClawdDark() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetClawdDark", nil)
+}
+
+// SkinStudioPresetMint says "薄荷清晨"
+// in the language the app shows.
+func SkinStudioPresetMint() string { return In(i18n.Locale()).SkinStudioPresetMint() }
+
+// SkinStudioPresetMint says "薄荷清晨"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetMint() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetMint", nil)
+}
+
+// SkinStudioPresetPeach says "蜜桃奶油"
+// in the language the app shows.
+func SkinStudioPresetPeach() string { return In(i18n.Locale()).SkinStudioPresetPeach() }
+
+// SkinStudioPresetPeach says "蜜桃奶油"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetPeach() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetPeach", nil)
+}
+
+// SkinStudioPresetGraphite says "石墨"
+// in the language the app shows.
+func SkinStudioPresetGraphite() string { return In(i18n.Locale()).SkinStudioPresetGraphite() }
+
+// SkinStudioPresetGraphite says "石墨"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetGraphite() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetGraphite", nil)
+}
+
+// SkinStudioPresetBerry says "午夜莓果"
+// in the language the app shows.
+func SkinStudioPresetBerry() string { return In(i18n.Locale()).SkinStudioPresetBerry() }
+
+// SkinStudioPresetBerry says "午夜莓果"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetBerry() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetBerry", nil)
+}
+
+// SkinStudioPresetTeal says "深海青"
+// in the language the app shows.
+func SkinStudioPresetTeal() string { return In(i18n.Locale()).SkinStudioPresetTeal() }
+
+// SkinStudioPresetTeal says "深海青"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetTeal() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetTeal", nil)
+}
+
+// SkinStudioPresetToneSky says "晴空"
+// in the language the app shows.
+func SkinStudioPresetToneSky() string { return In(i18n.Locale()).SkinStudioPresetToneSky() }
+
+// SkinStudioPresetToneSky says "晴空"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetToneSky() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetToneSky", nil)
+}
+
+// SkinStudioPresetToneLavender says "薰衣草雾"
+// in the language the app shows.
+func SkinStudioPresetToneLavender() string { return In(i18n.Locale()).SkinStudioPresetToneLavender() }
+
+// SkinStudioPresetToneLavender says "薰衣草雾"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetToneLavender() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetToneLavender", nil)
+}
+
+// SkinStudioPresetToneCeladon says "青瓷"
+// in the language the app shows.
+func SkinStudioPresetToneCeladon() string { return In(i18n.Locale()).SkinStudioPresetToneCeladon() }
+
+// SkinStudioPresetToneCeladon says "青瓷"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetToneCeladon() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetToneCeladon", nil)
+}
+
+// SkinStudioErrInvalidSkin says "皮肤需要包含名称、深浅模式和 12 个颜色。"
+// in the language the app shows.
+func SkinStudioErrInvalidSkin() string { return In(i18n.Locale()).SkinStudioErrInvalidSkin() }
+
+// SkinStudioErrInvalidSkin says "皮肤需要包含名称、深浅模式和 12 个颜色。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidSkin", nil)
+}
+
+// SkinStudioErrInvalidName says "皮肤名称不能为空，最多 80 个字。"
+// in the language the app shows.
+func SkinStudioErrInvalidName() string { return In(i18n.Locale()).SkinStudioErrInvalidName() }
+
+// SkinStudioErrInvalidName says "皮肤名称不能为空，最多 80 个字。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidName() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidName", nil)
+}
+
+// SkinStudioErrInvalidBase says "皮肤模式只能是 light 或 dark。"
+// in the language the app shows.
+func SkinStudioErrInvalidBase() string { return In(i18n.Locale()).SkinStudioErrInvalidBase() }
+
+// SkinStudioErrInvalidBase says "皮肤模式只能是 light 或 dark。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidBase() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidBase", nil)
+}
+
+// SkinStudioErrInvalidColors says "请提供全部 12 个颜色，每个颜色使用 #RRGGBB 格式。"
+// in the language the app shows.
+func SkinStudioErrInvalidColors() string { return In(i18n.Locale()).SkinStudioErrInvalidColors() }
+
+// SkinStudioErrInvalidColors says "请提供全部 12 个颜色，每个颜色使用 #RRGGBB 格式。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidColors() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidColors", nil)
+}
+
+// SkinStudioErrInvalidTokens says "扩展 tokens 只能使用允许的 Plume SkinToken 名称与安全的颜色、数值、圆角或字体值。"
+// in the language the app shows.
+func SkinStudioErrInvalidTokens() string { return In(i18n.Locale()).SkinStudioErrInvalidTokens() }
+
+// SkinStudioErrInvalidTokens says "扩展 tokens 只能使用允许的 Plume SkinToken 名称与安全的颜色、数值、圆角或字体值。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidTokens() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidTokens", nil)
+}
+
+// SkinStudioErrInvalidBackdrop says "外圈底纹需要 from、to 两个 #RRGGBB 颜色。"
+// in the language the app shows.
+func SkinStudioErrInvalidBackdrop() string { return In(i18n.Locale()).SkinStudioErrInvalidBackdrop() }
+
+// SkinStudioErrInvalidBackdrop says "外圈底纹需要 from、to 两个 #RRGGBB 颜色。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidBackdrop() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidBackdrop", nil)
+}
+
+// SkinStudioErrLowContrast says "文字与背景太接近：正文和次要文字的对比度至少为 4.5:1，提示文字至少为 3:1。"
+// in the language the app shows.
+func SkinStudioErrLowContrast() string { return In(i18n.Locale()).SkinStudioErrLowContrast() }
+
+// SkinStudioErrLowContrast says "文字与背景太接近：正文和次要文字的对比度至少为 4.5:1，提示文字至少为 3:1。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrLowContrast() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrLowContrast", nil)
+}
+
+// SkinStudioErrMissingSkin says "找不到这套皮肤，请刷新后重试。"
+// in the language the app shows.
+func SkinStudioErrMissingSkin() string { return In(i18n.Locale()).SkinStudioErrMissingSkin() }
+
+// SkinStudioErrMissingSkin says "找不到这套皮肤，请刷新后重试。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrMissingSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrMissingSkin", nil)
+}
+
+// SkinStudioErrNoCurrent says "请先应用一套工坊皮肤，再保存副本。"
+// in the language the app shows.
+func SkinStudioErrNoCurrent() string { return In(i18n.Locale()).SkinStudioErrNoCurrent() }
+
+// SkinStudioErrNoCurrent says "请先应用一套工坊皮肤，再保存副本。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrNoCurrent() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrNoCurrent", nil)
+}
+
+// SkinStudioErrBuiltinSkin says "内置皮肤不能删除。"
+// in the language the app shows.
+func SkinStudioErrBuiltinSkin() string { return In(i18n.Locale()).SkinStudioErrBuiltinSkin() }
+
+// SkinStudioErrBuiltinSkin says "内置皮肤不能删除。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrBuiltinSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrBuiltinSkin", nil)
+}
+
+// SkinStudioErrTooMany says "最多保存 200 套自定义皮肤，请先删除不再使用的作品。"
+// in the language the app shows.
+func SkinStudioErrTooMany() string { return In(i18n.Locale()).SkinStudioErrTooMany() }
+
+// SkinStudioErrTooMany says "最多保存 200 套自定义皮肤，请先删除不再使用的作品。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrTooMany() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrTooMany", nil)
+}
+
+// SkinStudioErrInvalidLibrary says "皮肤库数据损坏，原文件已保留，没有覆盖。"
+// in the language the app shows.
+func SkinStudioErrInvalidLibrary() string { return In(i18n.Locale()).SkinStudioErrInvalidLibrary() }
+
+// SkinStudioErrInvalidLibrary says "皮肤库数据损坏，原文件已保留，没有覆盖。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidLibrary() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidLibrary", nil)
+}

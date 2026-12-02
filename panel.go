@@ -27,11 +27,12 @@ type terminalFactory func(opts terminal.Options) (*terminal.Terminal, error)
 type panelTabKind string
 
 const (
-	panelStart    panelTabKind = "start"
-	panelTerminal panelTabKind = "terminal"
-	panelFiles    panelTabKind = "files"
-	panelPreview  panelTabKind = "preview"
-	panelGit      panelTabKind = "git"
+	panelStart      panelTabKind = "start"
+	panelTerminal   panelTabKind = "terminal"
+	panelFiles      panelTabKind = "files"
+	panelPreview    panelTabKind = "preview"
+	panelGit        panelTabKind = "git"
+	panelSkinStudio panelTabKind = "skin-studio"
 )
 
 // panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
@@ -94,6 +95,13 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			tailKey:      ui.KeyBackquote,
 			multiple:     true,
 		},
+		{
+			kind:        panelSkinStudio,
+			title:       m.SkinStudioTitle(),
+			description: m.SkinStudioDesc(),
+			icon:        iconPalette,
+			multiple:    false,
+		},
 	}
 }
 
@@ -139,6 +147,8 @@ func (tab *panelTab) labelFor(m locales.Messages) string {
 		return m.PanelPreviewTab()
 	case panelGit:
 		return "Git"
+	case panelSkinStudio:
+		return m.SkinStudioTitle()
 	default:
 		return m.PanelTerminalTabTitle(tab.number)
 	}
@@ -164,6 +174,8 @@ func (tab *panelTab) icon() *ui.SVG {
 		return iconFile
 	case panelGit:
 		return iconGitBranch
+	case panelSkinStudio:
+		return iconPalette
 	default:
 		return iconSquareTerminal
 	}
@@ -188,6 +200,8 @@ func (tab *panelTab) tooltip(m locales.Messages) string {
 			return shortenHomePath(tab.git.cwd)
 		}
 		return "Git"
+	case panelSkinStudio:
+		return m.SkinStudioTitle()
 	default:
 		return strings.TrimSpace(tab.title)
 	}

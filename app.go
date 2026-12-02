@@ -19,6 +19,7 @@ import (
 	"plume/internal/prefs"
 	"plume/internal/project"
 	"plume/internal/session"
+	"plume/internal/skinstudio"
 	"plume/internal/tools"
 	"plume/internal/ui/pluginsurface"
 )
@@ -50,6 +51,7 @@ type app struct {
 	openDirDialog      func(opts mygo.OpenDialogOptions) ([]string, error)
 	saveFileDialog     func(opts mygo.SaveDialogOptions) (string, error)
 	readClipboardImage func() []byte
+	writeClipboardText func(string)
 	prefsWriter        *prefs.Writer
 	projectWritesMu    sync.Mutex
 	projectWritesCond  *sync.Cond
@@ -255,6 +257,9 @@ type app struct {
 
 	// ---- 13. 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调，不持有 pluginhost 引用） ----
 	pluginSurfaces *pluginsurface.State
+
+	// ---- 14. 换肤工坊内置扩展状态（皮肤库、主题覆写缓存与面板弹窗） ----
+	skinStudio skinStudioState
 }
 
 // newApp 给出停在新对话上的 app，并启动后台顺序写盘。store 为 nil 时只能看不能用，原因在 errorText。
@@ -272,6 +277,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 		openDirDialog:      mygo.Dialog.Open,
 		saveFileDialog:     mygo.Dialog.Save,
 		readClipboardImage: mygo.Clipboard.ReadImage,
+		writeClipboardText: mygo.Clipboard.WriteText,
 		applyThemeSource:   mygo.Theme.SetSource,
 		update:             update,
 		projectDone:        make(chan struct{}),
@@ -298,9 +304,11 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 			update(func() { a.errorText = message })
 		}
 	})
+	a.initSkinStudio()
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
+		skinstudio.RegisterTool(reg, a.skinStudio.store)
 		a.agent = agent.NewWithRegistry(store, reg)
 	}
 	go a.writeProjectsInOrder()

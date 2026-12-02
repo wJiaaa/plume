@@ -3040,5 +3040,112 @@
       }
     }
   },
-  "settingsAboutBrandTagline": "原生 AI 工作台 · MyGo"
+  "settingsAboutBrandTagline": "原生 AI 工作台 · MyGo",
+  "skinStudioTitle": "换肤工坊",
+  "skinStudioDesc": "挑选配色与细粒度 token 皮肤，或让 AI 为你设计。",
+  "skinStudioToolVerb": "调整配色",
+  "skinStudioToolVerbRunning": "正在调整配色",
+  "skinStudioSkinsTitle": "配色皮肤",
+  "skinStudioSystemTheme": "系统外观",
+  "skinStudioApply": "应用「{name}」",
+  "@skinStudioApply": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioRestore": "恢复原外观",
+  "skinStudioRetry": "重试",
+  "skinStudioLoadFailed": "配色库加载失败，原文件已保留未覆盖。",
+  "skinStudioSaveCurrent": "保存当前皮肤",
+  "skinStudioSaveNeedsSkin": "先应用一套工坊皮肤，再保存副本",
+  "skinStudioSaveTitle": "保存当前外观",
+  "skinStudioSaveDetail": "把当前显示的配色保存为新作品，不覆盖已有作品。",
+  "skinStudioNameLabel": "作品名称",
+  "skinStudioNamePlaceholder": "给这套配色取个名字",
+  "skinStudioNameHint": "名称不能为空，最多 80 个字符。",
+  "skinStudioCopyName": "{name} 副本",
+  "@skinStudioCopyName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioCurrentCopyName": "当前外观副本",
+  "skinStudioSaveButton": "保存副本",
+  "skinStudioImport": "导入别人分享的皮肤",
+  "skinStudioImportTitle": "导入新作品",
+  "skinStudioImportDetail": "粘贴含 name、base 和 colors 的 JSON；可带可选 tokens 细粒度覆写与 backdrop 渐变。通过校验后保存为新作品并立即应用。",
+  "skinStudioJsonLabel": "配色 JSON",
+  "skinStudioJsonPlaceholder": "粘贴复制出的配色 JSON",
+  "skinStudioJsonHint": "12 色都须为 #RRGGBB；base 为 light 或 dark；可选 tokens 仅接受安全 SkinToken 值。",
+  "skinStudioInvalidJson": "JSON 格式不正确，请检查引号、逗号与括号。",
+  "skinStudioImportApply": "导入并应用",
+  "skinStudioCopy": "复制配色 JSON",
+  "skinStudioCopyNamed": "复制「{name}」的配色 JSON",
+  "@skinStudioCopyNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioCopied": "已复制配色 JSON",
+  "skinStudioCopyFailed": "未能复制配色，请重试。",
+  "skinStudioRemove": "删除作品",
+  "skinStudioRemoveNamed": "删除「{name}」",
+  "@skinStudioRemoveNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioRemoveTitle": "删除「{name}」？",
+  "@skinStudioRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioRemoveDetail": "作品删除后无法恢复。",
+  "skinStudioRemoveActiveDetail": "这套配色正在使用，删除后将恢复原外观。作品删除后无法恢复。",
+  "skinStudioAi": "让 AI 设计皮肤",
+  "skinStudioAiReady": "设计要求已追加到输入框，可补充偏好后发送。",
+  "skinStudioAppearanceBanner": "当前正在使用换肤工坊皮肤「{name}」，界面配色由皮肤接管。",
+  "@skinStudioAppearanceBanner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioOpenPanel": "打开换肤工坊",
+  "skinStudioPresetT3Light": "T3 Code 浅色",
+  "skinStudioPresetT3Dark": "T3 Code 深色",
+  "skinStudioPresetClawdLight": "Clawd 浅色",
+  "skinStudioPresetClawdDark": "Clawd 深色",
+  "skinStudioPresetMint": "薄荷清晨",
+  "skinStudioPresetPeach": "蜜桃奶油",
+  "skinStudioPresetGraphite": "石墨",
+  "skinStudioPresetBerry": "午夜莓果",
+  "skinStudioPresetTeal": "深海青",
+  "skinStudioPresetToneSky": "晴空",
+  "skinStudioPresetToneLavender": "薰衣草雾",
+  "skinStudioPresetToneCeladon": "青瓷",
+  "skinStudioErrInvalidSkin": "皮肤需要包含名称、深浅模式和 12 个颜色。",
+  "skinStudioErrInvalidName": "皮肤名称不能为空，最多 80 个字。",
+  "skinStudioErrInvalidBase": "皮肤模式只能是 light 或 dark。",
+  "skinStudioErrInvalidColors": "请提供全部 12 个颜色，每个颜色使用 #RRGGBB 格式。",
+  "skinStudioErrInvalidTokens": "扩展 tokens 只能使用允许的 Plume SkinToken 名称与安全的颜色、数值、圆角或字体值。",
+  "skinStudioErrInvalidBackdrop": "外圈底纹需要 from、to 两个 #RRGGBB 颜色。",
+  "skinStudioErrLowContrast": "文字与背景太接近：正文和次要文字的对比度至少为 4.5:1，提示文字至少为 3:1。",
+  "skinStudioErrMissingSkin": "找不到这套皮肤，请刷新后重试。",
+  "skinStudioErrNoCurrent": "请先应用一套工坊皮肤，再保存副本。",
+  "skinStudioErrBuiltinSkin": "内置皮肤不能删除。",
+  "skinStudioErrTooMany": "最多保存 200 套自定义皮肤，请先删除不再使用的作品。",
+  "skinStudioErrInvalidLibrary": "皮肤库数据损坏，原文件已保留，没有覆盖。"
 }

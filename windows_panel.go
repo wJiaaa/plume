@@ -138,8 +138,7 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 }
 
 func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
-	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := a.resolvedThemePalette(c)
 	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 

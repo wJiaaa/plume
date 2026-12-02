@@ -94,6 +94,8 @@ func (a *app) panelStateForSave(open bool, width float32, tabs []*panelTab, acti
 			saved = savedPanelTab{Kind: string(panelGit), Dir: dir}
 		case panelTerminal:
 			saved = savedPanelTab{Kind: string(panelTerminal), Dir: tab.dir}
+		case panelSkinStudio:
+			saved = savedPanelTab{Kind: string(panelSkinStudio)}
 		default:
 			continue
 		}
@@ -222,6 +224,9 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 			a.nextTerminalNum++
 			tab = &panelTab{id: a.nextPanelTabID, kind: panelTerminal, number: a.nextTerminalNum, dir: st.Dir}
 			a.startTerminal(tab)
+		case panelSkinStudio:
+			a.nextPanelTabID++
+			tab = &panelTab{id: a.nextPanelTabID, kind: panelSkinStudio}
 		}
 		if tab != nil {
 			restored = append(restored, tab)

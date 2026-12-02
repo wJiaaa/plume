@@ -238,6 +238,8 @@ func (a *app) buildSinglePanelTabContent(c *ui.Context, tab *panelTab, p palette
 		a.buildPreviewPane(c, tab, p)
 	case panelGit:
 		a.buildGitPane(c, tab, p)
+	case panelSkinStudio:
+		a.buildSkinStudioPane(c, tab, p)
 	default:
 		a.buildTerminalPane(c, tab, p, frozenTermW)
 	}

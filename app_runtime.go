@@ -63,7 +63,7 @@ func (a *app) syncKeepAwake() {
 }
 
 func (a *app) hasAnyOverlayOpen() bool {
-	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.projectMenu != nil ||
+	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.hasSkinStudioDialog() || a.projectMenu != nil ||
 		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
 		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen || a.revertConfirm != nil || a.retryConfirm ||
 		a.lightbox != nil || a.quotePreviewID != "" || a.ac.open

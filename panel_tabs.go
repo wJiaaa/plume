@@ -132,6 +132,8 @@ func (a *app) launchPanelKind(c *ui.Context, kind panelTabKind) {
 		a.openGitPanel(c)
 	case panelTerminal:
 		a.addTerminalTab(c)
+	case panelSkinStudio:
+		a.openSkinStudioPanel(c)
 	}
 }
 
@@ -150,6 +152,8 @@ func (a *app) togglePanelKindShortcut(c *ui.Context, kind panelTabKind) {
 		a.openFilesPanel(c)
 	case panelGit:
 		a.openGitPanel(c)
+	case panelSkinStudio:
+		a.openSkinStudioPanel(c)
 	case panelTerminal:
 		for i := len(a.panelTabs) - 1; i >= 0; i-- {
 			if a.panelTabs[i].kind == panelTerminal {
