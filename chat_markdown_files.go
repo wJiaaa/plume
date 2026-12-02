@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -17,10 +18,21 @@ import (
 type workspaceFileRef struct {
 	absPath string
 	relPath string
+	written string
+	cwd     string
 	line    int
 	endLine int
 	isDir   bool
+	choices []workspacePathMatch
 	ok      bool
+}
+
+func (ref workspaceFileRef) withChoice(choice workspacePathMatch) workspaceFileRef {
+	ref.absPath = choice.absPath
+	ref.relPath = choice.relPath
+	ref.isDir = choice.kind == workspacePathDir
+	ref.choices = nil
+	return ref
 }
 
 // workspacePathKind 是磁盘上一个路径的样子，文件签按它决定画文件还是文件夹。
@@ -81,12 +93,13 @@ func splitFilePathAndLine(raw string) (pathPart string, line, endLine int) {
 	if s == "" {
 		return "", 0, 0
 	}
-	// 先处理 #L12 / #L12-L20 / #12
-	if hash := strings.LastIndexByte(s, '#'); hash > 0 {
+	// 先处理 #L12 / #L12-L20 / #12；其他末尾锚点从本机路径上去掉。
+	if hash := strings.LastIndexByte(s, '#'); hash > strings.LastIndexAny(s, `/\`) {
 		frag := s[hash+1:]
 		if l1, l2, ok := parseLineRangeSpec(frag); ok {
 			return s[:hash], l1, l2
 		}
+		return s[:hash], 0, 0
 	}
 	// 再处理末尾 :line / :line:col / :line-endLine（保留 Windows 盘符 C:\）
 	tailStart := strings.LastIndexByte(s, '/')
@@ -126,8 +139,8 @@ func parseLineRangeSpec(spec string) (int, int, bool) {
 		right := strings.TrimPrefix(strings.TrimPrefix(s[dash+1:], "L"), "l")
 		a, err1 := strconv.Atoi(left)
 		b, err2 := strconv.Atoi(right)
-		if err1 == nil && err2 == nil && a > 0 && b >= a {
-			return a, b, true
+		if err1 == nil && err2 == nil && a > 0 && b > 0 {
+			return min(a, b), max(a, b), true
 		}
 		return 0, 0, false
 	}
@@ -138,95 +151,128 @@ func parseLineRangeSpec(spec string) (int, int, bool) {
 	return 0, 0, false
 }
 
-func encodeFileLinkDest(absPath string, line int) string {
-	u := "file://" + filepath.ToSlash(absPath)
-	if line > 0 {
-		u += fmt.Sprintf("#L%d", line)
-	}
-	return u
+const workspaceFileQueryScheme = "plume-file:"
+
+func encodeWorkspaceFileQuery(raw string) string {
+	return workspaceFileQueryScheme + url.QueryEscape(strings.TrimSpace(raw))
 }
 
-func (a *app) workspacePathKindOf(cwd, absPath string) workspacePathKind {
-	if absPath == "" {
-		return workspacePathMissing
+func decodeWorkspaceFileQuery(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, workspaceFileQueryScheme) {
+		decoded, err := url.QueryUnescape(strings.TrimPrefix(s, workspaceFileQueryScheme))
+		return decoded, err == nil
 	}
-	clean := filepath.Clean(absPath)
-	if v := a.currentView(); v != nil && v.touchedFiles[clean] {
-		return workspacePathFile
+	if !strings.HasPrefix(strings.ToLower(s), "file://") {
+		return s, true
 	}
-	if a.fileExistCWD != cwd {
-		a.fileExistCWD = cwd
-		a.fileExistCache = map[string]workspacePathKind{}
+	u, err := url.Parse(s)
+	if err != nil || u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		return "", false
 	}
-	if a.fileExistCache == nil {
-		a.fileExistCache = map[string]workspacePathKind{}
+	path, err := url.PathUnescape(u.EscapedPath())
+	if err != nil {
+		return "", false
 	}
-	if kind, seen := a.fileExistCache[clean]; seen {
-		return kind
+	if u.Fragment != "" {
+		path += "#" + u.Fragment
 	}
-	if len(a.fileExistCache) > 512 {
-		a.fileExistCache = map[string]workspacePathKind{}
+	return path, true
+}
+
+func (a *app) touchedWorkspacePaths(cwd, written string) []workspacePathMatch {
+	view := a.currentView()
+	query, ok := workspaceRelativePath(cwd, written)
+	if !ok || view == nil || len(view.touchedFiles) == 0 {
+		return nil
 	}
-	kind := workspacePathMissing
-	if info, err := os.Stat(clean); err == nil {
-		if info.IsDir() {
-			kind = workspacePathDir
-		} else {
-			kind = workspacePathFile
+	matches := make([]workspacePathMatch, 0, 1)
+	for path := range view.touchedFiles {
+		clean := filepath.Clean(path)
+		rel, safe := workspaceRelativePath(cwd, clean)
+		if !safe {
+			continue
+		}
+		if rel == query || strings.HasSuffix(rel, "/"+query) {
+			matches = append(matches, workspacePathMatch{absPath: clean, relPath: rel, kind: workspacePathFile})
 		}
 	}
-	a.fileExistCache[clean] = kind
-	return kind
+	sort.Slice(matches, func(i, j int) bool { return matches[i].relPath < matches[j].relPath })
+	return matches
 }
 
-func (a *app) invalidateFileExistCache() {
-	a.fileExistCache = nil
-}
-
+// parseWorkspaceFileRef 仅供同步逻辑与单元测试解析按原样可达的路径；界面渲染使用后台索引版本。
 func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
+	s, decoded := decodeWorkspaceFileQuery(raw)
+	if !decoded {
 		return workspaceFileRef{}
 	}
-	if strings.HasPrefix(s, "file://") {
-		s = strings.TrimPrefix(s, "file://")
-		if unesc, err := url.PathUnescape(s); err == nil {
-			s = unesc
+	pathPart, line, endLine := splitFilePathAndLine(s)
+	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") || !workspacePathAllowed(cwd, pathPart) {
+		return workspaceFileRef{}
+	}
+	absPath := filepath.FromSlash(pathPart)
+	if !filepath.IsAbs(absPath) {
+		if cwd == "" {
+			return workspaceFileRef{}
 		}
+		absPath = filepath.Join(cwd, absPath)
+	}
+	rel, relErr := filepath.Rel(cwd, absPath)
+	if relErr != nil || workspacePathHasSymlink(cwd, filepath.ToSlash(rel)) {
+		return workspaceFileRef{}
+	}
+	info, err := os.Lstat(absPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() && !info.Mode().IsRegular() || info.IsDir() && line > 0 {
+		return workspaceFileRef{}
+	}
+	kind := workspacePathFile
+	if info.IsDir() {
+		kind = workspacePathDir
+	}
+	match := workspacePathMatch{absPath: filepath.Clean(absPath), relPath: relativeDisplayPath(cwd, absPath), kind: kind}
+	ref := workspaceFileRef{written: pathPart, cwd: cwd, line: line, endLine: endLine, ok: true}
+	return ref.withChoice(match)
+}
+
+func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) workspaceFileRef {
+	s, decoded := decodeWorkspaceFileQuery(raw)
+	if !decoded || s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
+		return workspaceFileRef{}
 	}
 	pathPart, line, endLine := splitFilePathAndLine(s)
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
 		return workspaceFileRef{}
 	}
-	abs := pathPart
-	if !filepath.IsAbs(abs) {
-		if cwd == "" {
+	matches, query, ready := markdownWorkspaceIndexes.locateWritten(cwd, pathPart, services)
+	if !ready {
+		return workspaceFileRef{}
+	}
+	if len(matches) == 0 {
+		if safe, indexed := markdownWorkspaceIndexes.pathSafe(cwd, query); indexed && safe {
+			matches = a.touchedWorkspacePaths(cwd, query)
+		}
+	}
+	if len(matches) == 0 {
+		return workspaceFileRef{}
+	}
+	for _, match := range matches {
+		if match.kind == workspacePathDir && line > 0 {
 			return workspaceFileRef{}
 		}
-		abs = filepath.Join(cwd, filepath.FromSlash(pathPart))
 	}
-	abs = filepath.Clean(abs)
-	kind := a.workspacePathKindOf(cwd, abs)
-	if kind == workspacePathMissing {
-		return workspaceFileRef{}
+	ref := workspaceFileRef{written: pathPart, cwd: cwd, line: line, endLine: endLine, choices: matches, ok: true}
+	ref.isDir = matches[0].kind == workspacePathDir
+	if len(matches) == 1 {
+		ref = ref.withChoice(matches[0])
+		if ref.relPath == "" {
+			ref.relPath = relativeDisplayPath(cwd, ref.absPath)
+		}
+		if ref.isDir {
+			ref.relPath = strings.TrimRight(ref.relPath, `/\`) + string(filepath.Separator)
+		}
 	}
-	// 文件夹没有行：`src/:12` 不是一个能定位的地方，照普通文字显示。
-	if kind == workspacePathDir && line > 0 {
-		return workspaceFileRef{}
-	}
-	rel := relativeDisplayPath(cwd, abs)
-	if kind == workspacePathDir {
-		// 和旧 Plume 一样，提示和复制出来的路径以分隔符结尾，一眼看出是文件夹。
-		rel += string(filepath.Separator)
-	}
-	return workspaceFileRef{
-		absPath: abs,
-		relPath: rel,
-		line:    line,
-		endLine: endLine,
-		isDir:   kind == workspacePathDir,
-		ok:      true,
-	}
+	return ref
 }
 
 func formatPathWithLine(path string, line, endLine int) string {

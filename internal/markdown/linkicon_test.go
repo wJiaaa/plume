@@ -22,6 +22,29 @@ func linkIcons(drawn *ui.Rect) *Options {
 	}}
 }
 
+func TestLinkIconAfterIndexReady(t *testing.T) {
+	src := "See [docs](a.md) now\n"
+	o := linkIcons(nil)
+	icon := o.LinkIcon
+	ready := false
+	o.LinkIcon = func(dest string, size float32) (InlineObject, bool) {
+		if !ready {
+			return InlineObject{}, false
+		}
+		return icon(dest, size)
+	}
+	tt, _ := rvView(&src, o)
+	if !tt.HasText("See docs now") {
+		t.Fatalf("索引完成前应只有文字：%q", tt.Texts())
+	}
+	ready = true
+	o.LinkIconRevision++
+	tt.Frame()
+	if !tt.HasText("See \uFFFC\u2060docs now") {
+		t.Fatalf("索引完成后未更新文件图标：%q", tt.Texts())
+	}
+}
+
 // TestLinkIconCopy copies a link's icon, and the joiner after it, as
 // nothing, as text and as Markdown, wherever the selection ends.
 func TestLinkIconCopy(t *testing.T) {

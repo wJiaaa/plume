@@ -15,56 +15,38 @@ import (
 )
 
 // buildReplySegment 画一段回复正文与操作栏，返回流式 Markdown 是否已经完全淡入。
-func (a *app) buildReplySegment(c *ui.Context, m *chatMessage, showActions bool, stats *turnFooterStats, sessionRunning bool, p palette) bool {
+func (a *app) buildReplySegment(c *ui.Context, view *sessionView, m *chatMessage, showActions bool, stats *turnFooterStats, sessionRunning bool, p palette) bool {
 	col := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.id))).FillWidth().Gap(4)
 	revealed := true
 	col.Children(func() {
 		if m.text != "" {
 			a.configureMarkdownOptions(c, &a.md, p, a.currentSessionCWD(), m.id)
-			key := c.Key(fmt.Sprintf("md-%d", m.id))
 			now := c.Now()
-			// 原文变短（改写、重来）就按新的一条算。
-			if m.pace != nil && len(m.text) < m.pace.seenBytes {
-				m.pace = nil
-			}
-			if m.pace == nil {
-				m.pace = &streamPace{}
-				if m.done {
-					// 打开会话时已经写完的回复原样出现，不重放。
-					m.pace.present(m.text, now)
-				}
-			}
-			m.pace.plan(m.text, now)
-			holdWord := m.pace.holdsWord(now, !m.done)
-			shown := m.pace.shownBytes(m.text, now, holdWord)
+			shown, wake := m.replyPrefix(now, a.reduceMotion(c))
 			paced := shown < len(m.text)
-			if paced {
+			if !wake.IsZero() {
 				// 下一批字就在近两帧内时直接对齐屏幕 vsync（c.AnimationFrame），避免离拍 micro-timer 抖动；
 				// 较长等待（如扣着半个拉丁词等释放）仍按精确时刻 c.After 唤醒。
-				wake := m.pace.nextBirth(m.pace.cut(now))
-				if holdWord {
-					release := m.pace.releaseAt()
-					if wake.IsZero() || release.Before(wake) {
-						wake = release
-					}
-				}
-				if !wake.IsZero() {
-					wait := wake.Sub(now)
-					if wait <= 25*time.Millisecond {
-						c.AnimationFrame()
-					} else {
-						c.After(wait)
-					}
+				wait := wake.Sub(now)
+				if wait <= 25*time.Millisecond {
+					c.AnimationFrame()
+				} else {
+					c.After(wait)
 				}
 			}
 			var body ui.Element
-			// 写完后剩下的字照常放完再换成静态视图：两者同一个 key，淡入接着演。
-			if m.done && !paced {
-				body = markdown.View(key, m.text, &a.md)
-			} else {
-				body = markdown.Stream(key, m.text[:shown], &a.md)
-			}
-			revealed = m.done && !paced && markdown.Revealed(body)
+			// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
+			caughtUp := a.buildGrowingReply(c, view, fmt.Sprintf("grow-%d", m.id), !m.done || paced, func() ui.Element {
+				// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
+				key := c.Key(fmt.Sprintf("md-%d", m.id))
+				if m.done && !paced {
+					body = markdown.View(key, m.text, &a.md)
+				} else {
+					body = markdown.Stream(key, m.text[:shown], &a.md)
+				}
+				return body
+			})
+			revealed = m.done && !paced && markdown.Revealed(body) && caughtUp
 		}
 		if showActions && strings.TrimSpace(m.text) != "" {
 			if revealed {
@@ -112,7 +94,7 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 				ui.Icon(c, iconBrain).Size(13, 13).TextColor(fg).Shrink(0)
 				if live {
-					plumeRollText(c, "think-word-"+stateKey, summaryText, 13.5, p.inkFaint, p.ink, true, reduced)
+					plumeRollText(c, "think-word-"+stateKey, summaryText, summaryText, 13.5, p.inkFaint, p.ink, true, reduced)
 					if elapsedText != "" {
 						ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
 						ui.Text(c, elapsedText).FontSize(13).TextColor(fg).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -174,6 +156,7 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 								LineHeight(1.5).TextColor(p.inkFaint).Selectable()
 						})
 					} else {
+						a.configureMarkdownOptions(c, &a.thinkingMD, p, a.currentSessionCWD(), m.id)
 						a.thinkingMD.Theme = a.thinkingMarkdownTheme(p)
 						a.thinkingMD.WrapCode = true
 						a.thinkingMD.ShareSelection = true

@@ -57,11 +57,14 @@ type codeBlockGrowState struct {
 func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette, msgID int) {
 	m := locales.In(c.Locale())
 	th := a.replyMarkdownTheme(p)
-	bodySize := a.prefs.fontSizeValue()
 	codeSize := a.prefs.codeFontSizeValue()
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
 	code := b.Code()
 	runnable := isRunnableShellLang(b.Language) && cleanShellCommand(code) != ""
+	copyCode := code
+	if !b.Open {
+		copyCode = strings.TrimSuffix(copyCode, "\n")
+	}
 	reduced := a.reduceMotion(c)
 
 	host := ui.Column(c.Key("mdcode-host-" + copyKey)).FillWidth().AlignItems(ui.Start)
@@ -81,7 +84,7 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 		if capW <= 0 {
 			capW = a.chatMaxWidth()
 		}
-		pad := th.FontSize * th.CodeBlockPadding
+		pad := codeSize * th.CodeBlockPadding
 		buttonsW := float32(36) // 右侧按钮簇：左距 4 + 复制 24 + 右距 8
 		if runnable {
 			buttonsW += 26 // 终端运行 24 + 间距 2
@@ -91,7 +94,7 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 		if codeFont == "" {
 			codeFont = "monospace"
 		}
-		measureSize := th.FontSize * th.CodeSize
+		measureSize := codeSize
 		if len(code) < gs.measuredLen || (parentW > 0 && gs.lastParentW > 0 && parentW > gs.lastParentW+1 && gs.longestW+extraW >= gs.lastParentW) {
 			gs.measuredLen = 0
 			gs.longestW = 0
@@ -164,8 +167,8 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 	host.Children(func() {
 		box := ui.Row(c.Key("mdcode-"+copyKey)).AlignSelf(ui.Start).MaxWidthPercent(100).AlignItems(ui.Start).Margin(3, 0).
 			Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().
-			// mygo 的代码体顶上只留 0.25em，补到上下各 12px。
-			Padding(12-0.25*bodySize, 0, 0, 0)
+			// MyGo 的代码体顶上只留 0.25em，补到上下各 12px。
+			Padding(12-0.25*codeSize, 0, 0, 0)
 		if boxWidth > 0 {
 			box.Width(boxWidth)
 		}
@@ -175,29 +178,29 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 				// 宽度过渡期间按目标宽排版并裁切右沿，避免过渡中途被夹出多余折行把高度顶跳（对齐 markdown.css）。
 				codeCol.Clip().Children(func() {
 					ui.Column(c).Width(codeTargetW).Shrink(0).Children(func() {
-						b.Body(c)
+						b.BodyWithFontSize(c, codeSize)
 					})
 				})
 			} else {
 				codeCol.Children(func() {
-					b.Body(c)
+					b.BodyWithFontSize(c, codeSize)
 				})
 			}
 
 			// 按钮与第一行代码居中对齐。
-			topPad := max(float32(0), 10.5-(12-0.25*bodySize))
+			topPad := max(float32(0), 10.5-(12-0.25*codeSize))
 			ui.Row(c).Shrink(0).Padding(topPad, 8, 0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
 				if runnable {
 					runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(24, 24).Radius(p.rSM).Center().
-						Cursor(ui.CursorPointer).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal()).Disabled(b.Open)
+						Cursor(ui.CursorPointer).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal())
 					p.hover(runBtn)
-					if runBtn.Hovered() && !b.Open {
+					if runBtn.Hovered() {
 						runBtn.Background(p.ink.Alpha(0.08))
 					}
 					runBtn.Children(func() {
 						ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.ink.Alpha(0.70))
 					})
-					if runBtn.Clicked() && !b.Open {
+					if runBtn.Clicked() {
 						a.runCommandInTerminal(c, code)
 					}
 				}
@@ -207,7 +210,7 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 				p.hover(copyBtn)
 				copiedUntil := ui.Local(copyBtn, "copy-until", func() time.Time { return time.Time{} })
 				if copyBtn.Clicked() {
-					c.WriteClipboard(code)
+					c.WriteClipboard(copyCode)
 					*copiedUntil = c.Now().Add(copyFeedbackDuration)
 				}
 				copied := c.Now().Before(*copiedUntil)

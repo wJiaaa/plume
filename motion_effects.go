@@ -19,18 +19,10 @@ func plumeGlidePhase(now time.Time) float32 {
 	return float32(ms / plumeGlidePeriodMs)
 }
 
-// plumeGlideFallbackGlow 是软件渲染降级路径的同节奏亮度曲线（前 48% 扫亮，后 52% 安静底色）。
-func plumeGlideFallbackGlow(phase float32) float32 {
-	if phase <= 0 || phase >= plumeGlideActiveFrac {
-		return 0
-	}
-	s := math.Sin(float64(phase/plumeGlideActiveFrac) * math.Pi)
-	return float32(s * s)
-}
-
-// plumeGlideShader 对齐 Electron .plume-glide（100deg 倾斜、2.6s 线性循环、300% 扫程留出清晰呼吸留白）：
-// 光带半宽按文字有效宽度在 [28, 56] DIP 内受控封顶，短文案不挤成光点、长文案不拉成宽糊块；
-// 前 48% 周期干脆扫过文字，后 52% 保持安静底色；钟形曲线 pow(smoothstep, 1.5) 核心纯亮、边缘干净收口。
+// plumeGlideShader 逐像素复刻旧 Plume .plume-glide 的 background-clip:text 扫光：
+// linear-gradient(100deg, faint 0%, faint 42%, ink 50%, faint 58%, faint 100%)，渐变图宽 3 个字宽、横向平铺，
+// 2.6s 平移 6 个字宽。亮度沿 100deg 的渐变线在亮峰两侧各 8% 线长内线性过渡，
+// 线长按 CSS 算：图宽·sin100° + 行高·|cos100°|。线性而不是钟形：钟形峰更尖，光带看着是一条细线。
 var plumeGlideShader = shader.MustCompile(`package main
 
 var BaseColor vec4
@@ -46,27 +38,33 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	w = max(w, 1.0)
 	h := max(sz.y, 1.0)
+	tile := 3.0 * w
 
-	// 100deg 倾斜（tan(10deg) ≈ 0.1763），按 DIP 垂直偏移确保倾角不随文长变形。
-	slant := h * 0.17632698
-	diag := pos.x + (pos.y-h*0.5)*0.17632698
-
-	band := clamp(w*0.18, 28.0, 56.0)
-	start := -band - slant*0.5
-	end := w + band + slant*0.5
-
-	// 前 48% 周期从 -band 扫到 w+band，余下 52% 留在文字右侧之外保持安静底色。
-	sweep := Phase / 0.48
-	center := start + sweep*(end-start)
-	dist := abs(diag - center)
-	t := clamp(1.0-dist/band, 0.0, 1.0)
-	s := t * t * (3.0 - 2.0*t)
-	glow := s * sqrt(max(s, 0.0))
+	// 100deg 渐变线的方向是 (sin100°, -cos100°)：顶部偏右、底部偏左。
+	half := 0.08 * (tile*0.98480775 + h*0.17364818)
+	center := 0.5*w + 6.0*w*Phase
+	center = center - tile*floor(center/tile)
+	dx := pos.x - center
+	if dx > 0.5*tile {
+		dx -= tile
+	}
+	if dx < -0.5*tile {
+		dx += tile
+	}
+	d := dx*0.98480775 + (pos.y-h*0.5)*0.17364818
+	glow := clamp(1.0-abs(d)/half, 0.0, 1.0)
 
 	col := mix(BaseColor, LitColor, glow)
 	return vec4(col.rgb*col.a, col.a)
 }
 `)
+
+var (
+	plumeGlideBaseColor = plumeGlideShader.Uniform("BaseColor")
+	plumeGlideLitColor  = plumeGlideShader.Uniform("LitColor")
+	plumeGlidePhaseVar  = plumeGlideShader.Uniform("Phase")
+	plumeGlideSpanWidth = plumeGlideShader.Uniform("SpanWidth")
+)
 
 // drawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
 // + 核心微胀（0.58→0.62）+ accent ↔ violet 色相流动。
@@ -161,7 +159,7 @@ func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color, red
 	})
 }
 
-// plumeGlideText 画 2.6s 一遍的扫光文字，支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
+// plumeGlideText 画扫光文字（每 1.3s 一道，见 plumeGlideShader），支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
 func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, reduced bool) {
 	if reduced {
 		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
@@ -175,30 +173,23 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 	}
 
 	// 字是着色器画的，读屏和自动化读这个标签。
-	ui.Box(c).Size(boxW, h).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
+	box := ui.Box(c).Size(boxW, h).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text)
+	// 每个元素留一份 uniform 值，每帧改写而不是每帧新建 map；绘制时着色器会复制它们。
+	values := *ui.Local(box, "glide-values", plumeGlideShader.NewValues)
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if text == "" || r.W <= 0 {
 			return
 		}
 		painter.AnimationFrameRate(decorativeFrameRate)
 		phase := plumeGlidePhase(painter.Now())
 		drawY := r.Y + (r.H-textH)/2
-		if painter.Accelerated() {
-			spanW := max(float32(1), min(r.W, textW))
-			plumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{
-				Uniforms: map[string]any{
-					"BaseColor": baseCol,
-					"LitColor":  litCol,
-					"Phase":     phase,
-					"SpanWidth": spanW,
-				},
-			}, func() {
-				painter.Text(r.X, drawY, text, fontSize, ui.RGB(255, 255, 255))
-			})
-			return
-		}
-		// 没有 GPU（如 headless Tester）时退化成同节奏的整行明暗起伏。
-		col := baseCol.Mix(litCol, plumeGlideFallbackGlow(phase))
-		painter.Text(r.X, drawY, text, fontSize, col)
+		spanW := max(float32(1), min(r.W, textW))
+		values.Color(plumeGlideBaseColor, baseCol).Color(plumeGlideLitColor, litCol).
+			Float(plumeGlidePhaseVar, phase).Float(plumeGlideSpanWidth, spanW)
+		// 软件后端同样支持字形着色；只有光带所在的字加深，不改变全行透明度。
+		plumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{Values: values}, func() {
+			painter.Text(r.X, drawY, text, fontSize, baseCol)
+		})
 	})
 }
 

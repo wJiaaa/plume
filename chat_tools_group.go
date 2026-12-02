@@ -14,7 +14,7 @@ import (
 // - 支持工作流聚合（连续 explore/files/terminal 及穿插在其中的思考合为一段 Step）；
 // - 标题无框按字宽，pending 单调用不显箭头不可点开；展开/收起走 Collapse 过渡；
 // - 多调用汇总句支持「思考 N 次」、末尾正在思考时尾部紧跟 LiveThought。
-func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, members []toolGroupMember, p palette) {
+func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, members []toolGroupMember, tailLive bool, p palette) {
 	if len(members) == 0 {
 		return
 	}
@@ -60,7 +60,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 		totalAdded += tc.diffAdded
 		totalRemoved += tc.diffRemoved
 	}
-	isLive := runningCount > 0 || tailLiveThink != nil
+	isLive := tailLive || runningCount > 0 || tailLiveThink != nil
 	single := len(calls) == 1 && completedThoughts == 0 && tailLiveThink == nil
 	expandable := !single || !calls[0].pending || calls[0].done
 	open := expandable && view.isGroupOpen(groupKey)
@@ -71,26 +71,56 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 	// 只有一次调用时标题说它；跑着的这一段前面挂着推理也还是说它，跑完才收成总的那一句（对齐 ToolGroup.tsx want）。
 	m := locales.In(c.Locale())
 	showOne := single || (isLive && len(calls) == 1)
-	var headlinePlain string
-	var singleLbl toolCallLabel
+	const summaryKey = "summary"
+	want := summaryKey
 	if showOne {
-		singleLbl = formatToolCallLabelFor(m, calls[0], !calls[0].done, cwd)
-		headlinePlain = singleLbl.plainText()
-	} else {
-		thoughtFirst := members[0].thinkingMsg != nil
-		headlinePlain = toolGroupHeadlineWithThoughtsFor(m, calls, completedThoughts, thoughtFirst)
+		want = "call:" + calls[0].id
 	}
-
 	reduced := a.reduceMotion(c)
 	wrap := ui.Column(c.Key("toolgrp-" + groupKey)).FillWidth()
-	if isLive {
-		// 一轮还在跑时新出现的工具组淡入（对齐旧 Plume useArrival 的 tool-fade-in，300ms --plume-e-out）；
-		// 翻回历史、打开会话时已经在的组原样出现。
+	// Electron 的 useArrival 只读第一次挂载的状态。给已经可见的组追加调用不能重新触发整组淡入。
+	arriving := ui.Local(wrap, "arriving", func() bool { return isLive && !reduced })
+	if *arriving {
 		animateArrivalFade(c, wrap, plumeDurationSlow, easePlumeOut, reduced)
 	}
-	shownHeadline := headlinePlain
-	if isLive && !single {
-		shownHeadline = plumeHeldKey(c, wrap, "grp-headline", headlinePlain, 650*time.Millisecond, reduced)
+	// 说单次和说总的之间切换时，每一句至少挂 650ms（useHeldKey 按 key 不按字）：总的那句里数在长不算换句。
+	heldKey := plumeHeldKey(c, wrap, "grp-headline", want, 650*time.Millisecond, reduced)
+	current := (*toolCallEntry)(nil)
+	if heldKey != summaryKey {
+		current = calls[len(calls)-1]
+		for _, tc := range calls {
+			if "call:"+tc.id == heldKey {
+				current = tc
+			}
+		}
+	}
+	marks := toolMarks{added: totalAdded, removed: totalRemoved}
+	switch {
+	case failedCount > 0:
+		marks.status = "failed"
+	case current != nil:
+		marks.status = current.status
+	case stoppedCount > 0 && stoppedCount == len(calls):
+		marks.status = "stopped"
+	case deniedCount > 0 && deniedCount == len(calls):
+		marks.status = "denied"
+	}
+	var shownHeadline, swapKey string
+	var currentLbl toolCallLabel
+	// 汇总说的是这一步：调用都回来了，模型还在接着做，它仍是本轮的末尾；单条调用则跟自己的状态。
+	headGlide := tailLive
+	if current != nil {
+		headGlide = !current.done
+		currentLbl = formatToolCallLabelFor(m, current, headGlide, cwd)
+		shownHeadline = currentLbl.plainText()
+		swapKey = toolSwapKey(current.id, headGlide, currentLbl)
+		if headGlide {
+			marks = toolMarks{}
+		}
+	} else {
+		thoughtFirst := members[0].thinkingMsg != nil
+		shownHeadline = toolGroupHeadlineWithThoughtsFor(m, calls, completedThoughts, thoughtFirst)
+		swapKey = summaryKey
 	}
 
 	wrap.Children(func() {
@@ -117,17 +147,16 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 					ui.Icon(c, toolSemanticIcon(calls[0].name)).Size(13, 13).TextColor(iconCol).Shrink(0)
 				}
 
-				if isLive {
-					if single {
-						plumeGlideText(c, shownHeadline, 13.5, p.inkFaint, p.ink, reduced)
+				var words []ui.Span
+				if !headGlide {
+					if current != nil {
+						words = toolLabelSpans(currentLbl, baseFg, p.ink, p.inkFaint, 13.5)
 					} else {
-						plumeSwapText(c, "grp-swap-"+groupKey, shownHeadline, 13.5, p.inkFaint, p.ink, true, reduced)
+						words = []ui.Span{{Text: shownHeadline, Size: 13.5, Color: baseFg}}
 					}
-				} else if single {
-					a.renderToolLabelWords(c, singleLbl, baseFg, p.ink, p.inkFaint, 13.5)
-				} else {
-					ui.Text(c, shownHeadline).FontSize(13.5).TextColor(baseFg).SingleLine().Shrink(1).MinWidth(0)
 				}
+				toolWordsSwap(c, "grp-swap-"+groupKey, swapKey, shownHeadline, headGlide, words,
+					toolMarkSpans(m, marks, 13.5, p), 13.5, p, reduced)
 
 				// 末尾若有正在写的思考，在组标题后紧接 LiveThought 提示。
 				if tailLiveThink != nil && runningCount == 0 {
@@ -138,24 +167,10 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 					}
 					word := liveThinkingWord(elapsed)
 					ui.Box(c).Size(2, 2).Radius(1).Background(p.inkFaint.Alpha(0.45)).Shrink(0)
-					plumeRollText(c, "grp-think-"+groupKey, word, 12.5, p.inkFaint, p.ink, true, reduced)
+					plumeRollText(c, "grp-think-"+groupKey, word, word, 12.5, p.inkFaint, p.ink, true, reduced)
 					if elapsed >= time.Second {
 						ui.Text(c, formatElapsed(elapsed)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
-				}
-
-				if !isLive {
-					statusMark := ""
-					if failedCount > 0 {
-						statusMark = "failed"
-					} else if single {
-						statusMark = calls[0].status
-					} else if stoppedCount > 0 && stoppedCount == len(calls) {
-						statusMark = "stopped"
-					} else if deniedCount > 0 && deniedCount == len(calls) {
-						statusMark = "denied"
-					}
-					a.renderToolMarks(c, statusMark, totalAdded, totalRemoved, p)
 				}
 
 				toolChevron(c, "toolgrp-chev-"+groupKey, open, expandable, baseFg, reduced)
@@ -215,7 +230,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 								fresh := open && isLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen
 								rowWrap := ui.Column(c.Key(fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
 								if fresh {
-									animateArrivalFade(c, rowWrap, plumeDurationBase, easePlumeOut, reduced)
+									animateArrivalFade(c, rowWrap, plumeDurationSlow, easePlumeOut, reduced)
 								}
 								rowWrap.Children(func() {
 									if isCall {
@@ -246,44 +261,14 @@ func (a *app) buildInlineGroupThought(c *ui.Context, view *sessionView, groupKey
 	})
 }
 
-func (a *app) renderToolLabelWords(c *ui.Context, lbl toolCallLabel, verbCol, subjectCol, noteCol ui.Color, fontSize float32) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-		if lbl.verb != "" {
-			vt := ui.Text(c, lbl.verb).FontSize(fontSize).TextColor(verbCol).SingleLine()
-			if lbl.subject == "" {
-				vt.Shrink(1).MinWidth(0)
-			} else {
-				vt.Shrink(0)
-			}
-		}
-		if lbl.subject != "" {
-			ui.Text(c, lbl.subject).FontSize(fontSize).TextColor(subjectCol).SingleLine().Shrink(1).MinWidth(0)
-		}
-		if lbl.note != "" {
-			ui.Text(c, lbl.note).FontSize(fontSize - 0.5).TextColor(noteCol).FontFeatures("tnum").SingleLine().Shrink(0)
-		}
-	})
-}
-
-func (a *app) renderToolMarks(c *ui.Context, status string, added, removed int, p palette) {
-	m := locales.In(c.Locale())
-	switch status {
-	case "failed":
-		ui.Text(c, m.ToolStatusFailed()).FontSize(12.5).TextColor(p.danger).SingleLine().Shrink(0)
-	case "stopped":
-		ui.Text(c, m.ToolStatusStopped()).FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
-	case "denied":
-		ui.Text(c, m.ToolStatusCanceled()).FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
-	}
-	diffStat(c, p, added, removed, 12, 4, false, false)
-}
-
 func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string, idx int, tc *toolCallEntry, cwd string, p palette) {
 	itemKey := fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.id)
-	running := !tc.done
+	live := !tc.done
+	// 开跑了、还没结果的才算在跑：参数还在写、排着、等批准的照它自己的图标画，不转圈、不计秒、不提亮（对齐 ToolGroup.tsx running）。
+	running := live && !tc.startedAt.IsZero()
 	expandable := !tc.pending || tc.done
 	m := locales.In(c.Locale())
-	lbl := formatToolCallLabelFor(m, tc, running, cwd)
+	lbl := formatToolCallLabelFor(m, tc, live, cwd)
 
 	reduced := a.reduceMotion(c)
 	item := ui.Column(c.Key(itemKey)).FillWidth()
@@ -322,16 +307,16 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 					ui.Icon(c, toolSemanticIcon(tc.name)).Size(13, 13).TextColor(iconCol).Shrink(0)
 				}
 
-				if running {
-					plumeGlideText(c, lbl.plainText(), 13.5, p.inkFaint, p.ink, reduced)
-				} else {
-					a.renderToolLabelWords(c, lbl, verbCol, subjectCol, p.inkFaint, 13.5)
+				var marks []ui.Span
+				if !live {
 					statusMark := tc.status
 					if tc.isRealFailure() {
 						statusMark = "failed"
 					}
-					a.renderToolMarks(c, statusMark, tc.diffAdded, tc.diffRemoved, p)
+					marks = toolMarkSpans(m, toolMarks{status: statusMark, added: tc.diffAdded, removed: tc.diffRemoved}, 13.5, p)
 				}
+				toolWordsSwap(c, itemKey+"-swap", toolSwapKey("row", live, lbl), lbl.plainText(), live,
+					toolLabelSpans(lbl, verbCol, subjectCol, p.inkFaint, 13.5), marks, 13.5, p, reduced)
 
 				toolChevron(c, itemKey+"-chev", tc.expanded, expandable, verbCol, reduced)
 

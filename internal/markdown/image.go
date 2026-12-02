@@ -1,3 +1,4 @@
+// image.go 负责 Markdown 图片的安全源读取、异步去重缓存和块级图片占位渲染。
 package markdown
 
 import (
@@ -10,7 +11,31 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// imageEntry is an image loading or loaded.
+// ImageState 是图片源在异步缓存中的状态。
+type ImageState uint8
+
+const (
+	// ImageUnavailable 表示没有配置图片加载器。
+	ImageUnavailable ImageState = iota
+	// ImageLoading 表示加载已经开始但尚未完成。
+	ImageLoading
+	// ImageReady 表示图片源已经解码完成。
+	ImageReady
+	// ImageFailed 表示加载器返回错误或没有返回可显示的源。
+	ImageFailed
+)
+
+// ImageInfo 是图片渲染回调需要的只读信息。
+// Source 只在 State 为 ImageReady 时有效，Err 只用于诊断，不应直接展示给不可信内容。
+type ImageInfo struct {
+	URL    string
+	Alt    string
+	Title  string
+	Source ui.ImageSource
+	State  ImageState
+	Err    error
+}
+
 type imageEntry struct {
 	mu   sync.Mutex
 	src  ui.ImageSource
@@ -21,70 +46,136 @@ type imageEntry struct {
 // maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
 const maxMarkdownImageBytes = 20 << 20
 
+// FileImagePath resolves a Markdown image URL inside dir and returns its
+// real path. It applies the same traversal, symlink and size checks as FileImages,
+// so a lightbox can reuse the already-validated path instead of opening a second
+// unrestricted file-reading path.
+func FileImagePath(dir, url string) (string, error) {
+	baseAbs, err := filepath.Abs(dir)
+	if err != nil || dir == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
+		return "", os.ErrNotExist
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(baseAbs); evalErr == nil {
+		baseAbs = resolved
+	}
+	raw := filepath.FromSlash(strings.TrimPrefix(url, "file:"))
+	if filepath.IsAbs(raw) {
+		return "", os.ErrPermission
+	}
+	joined := filepath.Clean(filepath.Join(baseAbs, raw))
+	resolved, err := filepath.EvalSymlinks(joined)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(baseAbs, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", os.ErrPermission
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() || info.Size() > maxMarkdownImageBytes {
+		return "", os.ErrPermission
+	}
+	return resolved, nil
+}
+
 // FileImages returns a LoadImage for the files of directory dir, which
 // paths without a scheme are relative to: PNG, JPEG, GIF, WebP, BMP and
 // SVG. Absolute paths and paths escaping dir are rejected.
 func FileImages(dir string) func(url string) (ui.ImageSource, error) {
-	baseAbs, baseErr := filepath.Abs(dir)
-	if baseErr == nil {
-		if resolved, err := filepath.EvalSymlinks(baseAbs); err == nil {
-			baseAbs = resolved
-		}
-	}
 	return func(url string) (ui.ImageSource, error) {
-		if baseErr != nil || dir == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
-			return nil, os.ErrNotExist
-		}
-		raw := filepath.FromSlash(strings.TrimPrefix(url, "file:"))
-		if filepath.IsAbs(raw) {
-			return nil, os.ErrPermission
-		}
-		joined := filepath.Clean(filepath.Join(baseAbs, raw))
-		resolved, err := filepath.EvalSymlinks(joined)
+		path, err := FileImagePath(dir, url)
 		if err != nil {
 			return nil, err
 		}
-		rel, err := filepath.Rel(baseAbs, resolved)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil, os.ErrPermission
-		}
-		info, err := os.Stat(resolved)
-		if err != nil || info.IsDir() || info.Size() > maxMarkdownImageBytes {
-			return nil, os.ErrPermission
-		}
-		data, err := os.ReadFile(resolved)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(filepath.Ext(resolved), ".svg") {
+		if strings.EqualFold(filepath.Ext(path), ".svg") {
 			return ui.ParseSVG(data)
 		}
 		return ui.DecodeBitmap(data)
 	}
 }
 
-// image returns the image at url once loaded, starting to load it the
-// first time.
-func (st *viewState) image(c *ui.Context, url string) ui.ImageSource {
-	o := st.o
-	if o.LoadImage == nil || url == "" {
-		return nil
+// imageInfo returns a stable snapshot and starts one asynchronous load for url.
+// The loader and Services are captured before the goroutine starts; no frame element
+// or Context is retained by the worker.
+func (st *viewState) imageInfo(c *ui.Context, url, alt, title string, pending bool) ImageInfo {
+	return st.imageInfoWithServices(c.Services(), url, alt, title, pending)
+}
+
+func (st *viewState) imageInfoWithServices(services ui.Services, url, alt, title string, pending bool) ImageInfo {
+	info := ImageInfo{URL: url, Alt: alt, Title: title}
+	if pending || url == "" || st.o.LoadImage == nil {
+		info.State = ImageUnavailable
+		return info
 	}
-	v, loaded := o.images.LoadOrStore(url, &imageEntry{})
-	e := v.(*imageEntry)
+	cacheKey := st.o.ImageScope + "\x00" + url
+	value, loaded := st.o.images.LoadOrStore(cacheKey, &imageEntry{})
+	entry := value.(*imageEntry)
 	if !loaded {
-		load, services := o.LoadImage, c.Services()
+		load := st.o.LoadImage
+		revision := &st.o.imageRevision // 加载结果只更新发起请求时的缓存，不读取下一帧的视图状态。
 		go func() {
 			src, err := load(url)
-			e.mu.Lock()
-			e.src, e.err, e.done = src, err, true
-			e.mu.Unlock()
+			entry.mu.Lock()
+			entry.src, entry.err, entry.done = src, err, true
+			entry.mu.Unlock()
+			revision.Add(1)
 			services.Invalidate()
 		}()
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.src
+	entry.mu.Lock()
+	info.Source, info.Err = entry.src, entry.err
+	done := entry.done
+	entry.mu.Unlock()
+	if info.Source != nil {
+		info.State = ImageReady
+	} else if done {
+		info.State = ImageFailed
+	} else {
+		info.State = ImageLoading
+	}
+	return info
+}
+
+func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, bool) {
+	info := st.imageInfoWithServices(st.services, n.Dest, "", n.Title, n.Pending)
+	if info.State != ImageReady {
+		return InlineObject{}, false
+	}
+	width, height := ui.ImageSize(info.Source)
+	if width <= 0 || height <= 0 {
+		return InlineObject{}, false
+	}
+	maxHeight := max(size*4, 1)
+	if height > maxHeight {
+		width *= maxHeight / height
+		height = maxHeight
+	}
+	return InlineObject{Width: width, Height: height, Depth: 0, Draw: func(p *ui.Painter, r ui.Rect) {
+		p.Image(info.Source, r, ui.Contain)
+	}}, true
+}
+
+// imagePlaceholder builds the same accessible placeholder for pending and failed images.
+// A failed image deliberately keeps its alt text rather than exposing an OS error.
+func (st *viewState) imagePlaceholder(c *ui.Context, info ImageInfo) ui.Element {
+	th := &st.th
+	label := info.Alt
+	if label == "" {
+		label = stringsForLocale(c.Locale()).Image()
+	}
+	ph := ui.Row(c).Padding(th.em(0.5), th.em(0.75)).Radius(th.em(0.3)).Background(th.CodeBackground)
+	ph.Role(ui.RoleImage).Label(info.Alt)
+	ph.Children(func() {
+		ui.Text(c, label).TextColor(th.Muted).FontSize(th.em(0.875))
+	})
+	return ph
 }
 
 // images builds a paragraph of images alone: each as large as it is, at
@@ -100,30 +191,27 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				continue
 			}
 			alt := parser.PlainText(in[k+1 : n.Next])
-			// 流式未闭合的图片语法（n.Pending）严禁提前发起读盘，避免每个中间 URL 前缀都派生协程并污染缓存。
-			var src ui.ImageSource
-			if !n.Pending {
-				src = st.image(c, n.Dest)
-			}
-			if src == nil || n.Pending {
-				label := alt
-				if label == "" {
-					label = stringsForLocale(c.Locale()).Image()
-				}
-				ph := ui.Row(c).Padding(th.em(0.5), th.em(0.75)).Radius(th.em(0.3)).Background(th.CodeBackground)
-				ph.Role(ui.RoleImage).Label(alt)
-				ph.Children(func() { ui.Text(c, label).TextColor(th.Muted).FontSize(th.em(0.875)) })
+			info := st.imageInfo(c, n.Dest, alt, n.Title, n.Pending)
+			if info.State != ImageReady {
+				st.imagePlaceholder(c, info)
 				continue
 			}
-			img := ui.Image(c, src).Radius(th.em(0.3)).MaxWidthPercent(100).Label(alt)
-			var w, h float32
-			switch s := src.(type) {
-			case *ui.Bitmap:
-				iw, ih := s.Size()
-				w, h = float32(iw), float32(ih)
-			case *ui.SVG:
-				w, h = s.Size()
+			w, h := ui.ImageSize(info.Source)
+			if st.o.OpenImage != nil {
+				button := ui.ButtonBase(c.Key("md-image-" + itoa(i) + "-" + itoa(k))).Padding(0).Role(ui.RoleImage).Label(alt).MaxWidthPercent(100)
+				button.OnClick(func() { st.o.OpenImage(info) })
+				button.Children(func() {
+					image := ui.Image(c, info.Source).Radius(th.em(0.3)).MaxWidthPercent(100)
+					if w > 0 && h > 0 {
+						image.AspectRatio(w / h)
+					}
+					if n.Title != "" {
+						image.Tooltip(n.Title)
+					}
+				})
+				continue
 			}
+			img := ui.Image(c, info.Source).Radius(th.em(0.3)).MaxWidthPercent(100).Label(alt)
 			if w > 0 && h > 0 {
 				img.AspectRatio(w / h)
 			}

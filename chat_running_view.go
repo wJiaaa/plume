@@ -128,14 +128,14 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 		statusText, statusWarn = runningStageStatusFor(msgs, awaiting, quietFor)
 	}
 
-	readout := func(text string, sep bool) {
-		if sep {
-			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint).Shrink(0)
+	readoutText := func(text string) func() {
+		return func() {
+			ui.Text(c, text).FontSize(13).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
-		ui.Text(c, text).FontSize(13).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 	}
 
-	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).Gap(8).AlignItems(ui.Center).Clip()
+	// 不留行间距：间距和分隔点画在每段读数里面，收起时一起收成 0，不在行里留一道空（对齐 Readout 的 pl-2）。
+	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).AlignItems(ui.Center).Clip()
 	animateArrivalFade(c, row, motion.DurationSmall, motion.EaseOut, reduced)
 
 	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
@@ -150,16 +150,16 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 		}
 	}
 	shownPhrase := ""
+	phraseKey := ""
 	phraseGlide := false
 	if !retrying {
 		if heldFactKey != "idle" {
 			if heldText := (*said)[heldFactKey]; heldText != "" {
-				shownPhrase = heldText
-				phraseGlide = true
+				shownPhrase, phraseKey, phraseGlide = heldText, heldFactKey, true
 			}
 		}
 		if shownPhrase == "" {
-			shownPhrase = idlePhrase
+			shownPhrase, phraseKey = idlePhrase, "mood:"+idlePhrase
 		}
 	}
 	shownTokens := tokens
@@ -171,30 +171,53 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 		shownRate = float64(plumeCountUp(c, row, "run-rate", float32(m.liveRate), 240*time.Millisecond, true, reduced))
 	}
 
+	statusKey := "stalled"
+	if awaiting {
+		statusKey = "silent"
+	}
+	// 行尾那句状态收起的那一阵留着最后一句，有东西可演（对齐 StageStatus）。
+	lastStatus := ui.Local(row, "run-last-status", func() runningStatus { return runningStatus{} })
+	if statusText != "" {
+		*lastStatus = runningStatus{key: statusKey, text: statusText, warn: statusWarn}
+	}
+	shownStatus := *lastStatus
+	sep := plumeReadoutSeparator(c, p)
+
 	row.Children(func() {
 		drawThinkingOrbForMood(c.Key("run-orb"), 20, mood, p, reduced)
 		if shownPhrase != "" {
-			plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), shownPhrase, 13, p.inkMuted, p.ink, phraseGlide, reduced)
+			// 有调用在跑时那一句扫光（faint→ink，对齐 .plume-glide）；闲话是这一行的 muted 色，不扫。
+			baseCol := p.inkMuted
+			if phraseGlide {
+				baseCol = p.inkFaint
+			}
+			ui.Box(c).Width(8).Shrink(0)
+			plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), phraseKey, shownPhrase, 13, baseCol, p.ink, phraseGlide, reduced)
 		}
-		readout(formatElapsed(elapsed), shownPhrase != "")
-		if shownTokens > 0 {
-			readout("↓ "+formatTokens(shownTokens)+" tokens", true)
-		}
-		if (streaming || toolsBusy) && shownRate >= 0.05 {
-			readout(fmt.Sprintf("%.1f tok/s", shownRate), true)
-		}
-		if streaming && len(m.arrivals) > 0 {
-			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint).Shrink(0)
+		plumeReadout(c, p, "run-elapsed", true, shownPhrase != "", sep, reduced, readoutText(formatElapsed(elapsed)))
+		plumeReadout(c, p, "run-tokens", shownTokens > 0, true, sep, reduced, readoutText("↓ "+formatTokens(shownTokens)+" tokens"))
+		plumeReadout(c, p, "run-rate", (streaming || toolsBusy) && shownRate >= 0.05, true, sep, reduced, readoutText(fmt.Sprintf("%.1f tok/s", shownRate)))
+		plumeReadout(c, p, "run-trace", streaming && len(m.arrivals) > 0, true, sep, reduced, func() {
 			drawStreamTrace(c, m.arrivals, p.accent, reduced)
-		}
-		if statusText != "" {
-			ui.Text(c, "·").FontSize(13).TextColor(p.inkFaint).Shrink(0)
+		})
+		plumeReadout(c, p, "run-stage", statusText != "", true, sep, reduced, func() {
+			if shownStatus.text == "" {
+				return
+			}
 			baseCol, litCol := p.inkFaint, p.inkMuted
-			if statusWarn {
+			if shownStatus.warn {
 				baseCol = p.warning
 				litCol = p.warning.Mix(p.ink, 0.45)
 			}
-			plumeRollText(c, fmt.Sprintf("run-stage-%d", m.id), statusText, 13, baseCol, litCol, true, reduced)
-		}
+			// 换了一种状态才滚；停住时秒数在走只缓宽度（对齐 RollWords rollKey）。
+			plumeRollText(c, fmt.Sprintf("run-stage-%d", m.id), shownStatus.key, shownStatus.text, 13, baseCol, litCol, true, reduced)
+		})
 	})
+}
+
+// runningStatus 是运行行行尾那句状态：key 换了才算换了一句。
+type runningStatus struct {
+	key  string
+	text string
+	warn bool
 }

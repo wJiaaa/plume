@@ -76,7 +76,7 @@ func (st *viewState) codeState(i int) *codeState {
 	lang := b.Language()
 	if cs == nil || cs.lang != lang {
 		cs = &codeState{lang: lang}
-		if l := editor.LanguageNamed(lang); l != nil && lang != "" {
+		if l := codeLanguage(lang); l != nil && lang != "" {
 			cs.tok = l.Tokenizer
 		}
 		st.codes[b.Start] = cs
@@ -158,25 +158,31 @@ func (b *CodeBlockView) CopyButton(c *ui.Context) ui.Element {
 	return btn
 }
 
-// Body builds the block's code, highlighted, selectable with the view's
-// text, scrolling sideways unless Options.WrapCode.
+// Body 构建带高亮且可选中的代码块正文；除非 Options.WrapCode，否则横向滚动。
 func (b *CodeBlockView) Body(c *ui.Context) ui.Element {
+	return b.body(c, b.st.th.em(b.st.th.CodeSize), b.st.th.em(b.st.th.CodeBlockPadding))
+}
+
+// BodyWithFontSize 使用独立的绝对字号构建代码块正文，不改变同时供行内代码使用的 Theme.CodeSize。
+func (b *CodeBlockView) BodyWithFontSize(c *ui.Context, fontSize float32) ui.Element {
+	return b.body(c, fontSize, fontSize*b.st.th.CodeBlockPadding)
+}
+
+func (b *CodeBlockView) body(c *ui.Context, fontSize, padding float32) ui.Element {
 	st := b.st
 	th := &st.th
 	cs := st.codeState(b.Index)
 	st.highlight(cs, b.Index)
-	pad := th.em(th.CodeBlockPadding)
 	var outer ui.Element
 	if st.o.WrapCode {
 		outer = ui.Column(c)
 	} else {
 		outer = ui.ScrollHorizontal(c)
 	}
-	// Code reads left to right in a right-to-left interface too, as in
-	// editors.
-	outer.Direction(ui.LeftToRight).AlignSelf(ui.Stretch).Font(th.CodeFont).FontSize(th.em(th.CodeSize)).LineHeight(th.CodeLineHeight).LetterSpacing(0)
+	// 代码在从右到左的界面中也保持编辑器惯用的从左到右阅读方向。
+	outer.Direction(ui.LeftToRight).AlignSelf(ui.Stretch).Font(th.CodeFont).FontSize(fontSize).LineHeight(th.CodeLineHeight).LetterSpacing(0)
 	return outer.Children(func() {
-		col := ui.Column(c).Padding(th.em(0.25), pad, pad, pad)
+		col := ui.Column(c).Padding(fontSize*0.25, padding, padding, padding)
 		if !st.o.WrapCode {
 			col.Shrink(0)
 		}

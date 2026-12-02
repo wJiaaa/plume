@@ -2224,8 +2224,11 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	}
 	h.tester.Move(narrowTbl.Bounds.X+40, narrowTbl.Bounds.Y+16)
 	h.tester.Frame()
-	if btn, ok := h.tester.Find("自动换行"); ok {
-		t.Fatalf("未横向溢出的窄表悬停时不应显示「自动换行」按钮，却在 %+v 出现", btn)
+	// 溢出的另一张表保留可 Tab 到达的按钮；只检查窄表自身的区域。
+	for _, btn := range h.tester.AccessAll() {
+		if btn.Name == "自动换行" && narrowTbl.Bounds.Contains(btn.Bounds.X, btn.Bounds.Y) {
+			t.Fatalf("未横向溢出的窄表悬停时不应显示「自动换行」按钮，却在 %+v 出现", btn.Bounds)
+		}
 	}
 	if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
 		saveTesterPNG(t, outDir, "md-table-narrow-hover.png", h.tester)

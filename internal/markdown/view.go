@@ -3,6 +3,7 @@ package markdown
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -40,6 +41,16 @@ type Options struct {
 	// the link has none; a link still being written has none yet. It is
 	// asked again whenever the paragraph changes: keep what it makes.
 	LinkIcon func(dest string, size float32) (InlineObject, bool)
+	// LinkIconRevision 在异步索引发布后变化，允许未改动的链接重新取得图标。
+	LinkIconRevision uint64
+	// AnimateColor, when set, eases colors changed by interaction, such as
+	// a link underline becoming solid on hover. The app should pass its
+	// theme-aware color animation wrapper here.
+	AnimateColor func(el ui.Element, key any, target ui.Color) ui.Color
+	// StripEmoji leaves emoji pictographs and their following horizontal
+	// space out of ordinary text. Code, destinations and code blocks keep
+	// their source, while typographic symbols such as → and ✓ remain.
+	StripEmoji bool
 	// Anchor scrolls to the heading of this slug, with or without its "#",
 	// or to the block AnchorBlock finds for it, when the document first
 	// shows, when another document replaces it, and when Anchor changes:
@@ -81,6 +92,13 @@ type Options struct {
 	// its look; its source is untouched, so a document streaming in
 	// parses as it would without.
 	CodeLink func(code string) (dest string, ok bool)
+	// FileLink, when set, supplies the visible caption and native actions for
+	// a file destination. A non-empty Label replaces only path-like link text;
+	// explanatory Markdown labels remain unchanged. Choices make a repeated
+	// basename choose a concrete path from a native menu.
+	FileLink func(c *ui.Context, dest, label string) (FileLink, bool)
+	// FileActionBar 在文件签旁构建宿主提供的可交互出口条。
+	FileActionBar func(c *ui.Context, link ui.Element, actions []FileLinkAction, start int)
 	// Preview, when set, returns what shows while the pointer rests on a
 	// link to dest, a mention's or a reference's included: a function
 	// filling the tip, as ui.TooltipBase does, or nil for the address
@@ -91,6 +109,13 @@ type Options struct {
 	// views to show; until it has, they show its description. Without
 	// it, images show as their descriptions. FileImages loads files.
 	LoadImage func(url string) (ui.ImageSource, error)
+	// ImageScope identifies the workspace/document owning relative image URLs.
+	// It is part of the image cache key so reused Options cannot alias workspaces.
+	ImageScope string
+	// OpenImage opens a ready Markdown image in the app's image viewer. The
+	// callback must revalidate info.URL before reading it from disk.
+	OpenImage     func(info ImageInfo)
+	imageRevision atomic.Uint64
 
 	// CodeBlock, when set, builds code blocks in place of DefaultCodeBlock,
 	// which it can call to wrap it; Code builds the code blocks of the
@@ -128,7 +153,31 @@ type Options struct {
 	// the Markdown of its own source.
 	ShareSelection bool
 
-	images sync.Map // url → *imageEntry
+	images sync.Map // ImageScope + URL → *imageEntry
+}
+
+// FileLink is the renderer-owned visual and interaction data for one file link.
+// Callbacks run on the UI thread when their link or action is activated.
+type FileLink struct {
+	Label   string
+	Line    string
+	Tooltip string
+	Choices []FileLinkChoice
+	Actions []FileLinkAction
+	OnClick func()
+}
+
+// FileLinkChoice is one concrete path selected from duplicate file matches.
+type FileLinkChoice struct {
+	Label   string
+	OnClick func()
+}
+
+// FileLinkAction is a button in a file link's hover action bar.
+type FileLinkAction struct {
+	Label   string
+	Icon    *ui.SVG
+	OnClick func()
 }
 
 // InlineObject is math within text, as Options.InlineMath makes it, or a
@@ -222,8 +271,11 @@ type viewState struct {
 	elems   []elemInfo
 	reveal  revealState
 	lastRaw string
-	codes   map[int]*codeState
-	tables  map[int]*tableState
+	// 上游停顿期间，同一原文的淡入和滚动重画沿用已经修整过的文档。
+	tailCached bool
+	tailEnd    int
+	codes      map[int]*codeState
+	tables     map[int]*tableState
 	// scrollTo is a block to scroll into view, -1 for none.
 	scrollTo      int
 	anchor        string
@@ -238,6 +290,7 @@ type viewState struct {
 	nested    []nestedView
 	cur       int
 	listDepth int
+	services  ui.Services
 }
 
 // nestedView is a view sharing the selection of the view around it,
@@ -281,12 +334,13 @@ func setBuilding(c *ui.Context, st *viewState) {
 }
 
 type paraCache struct {
-	start, end int
-	kind       parser.Kind
-	rev        uint32
-	base       spanStyle
-	ok         bool
-	p          para
+	start, end            int
+	imageRev, linkIconRev uint64
+	kind                  parser.Kind
+	rev                   uint32
+	base                  spanStyle
+	ok                    bool
+	p                     para
 }
 
 type elemInfo struct {

@@ -14,6 +14,7 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
 func (a *app) readMediaImageBytes(relOrAbs string) ([]byte, error) {
@@ -26,6 +27,100 @@ func (a *app) readMediaImageBytes(relOrAbs string) ([]byte, error) {
 		}
 	}
 	return os.ReadFile(filepath.Join(a.mediaDir(), filepath.Base(relOrAbs)))
+}
+
+func (a *app) readLightboxImageBytes(image lightboxImage) ([]byte, error) {
+	if image.root == "" {
+		return a.readMediaImageBytes(image.path)
+	}
+	rel, err := filepath.Rel(image.root, image.path)
+	if err != nil {
+		return nil, err
+	}
+	path, err := markdown.FileImagePath(image.root, rel)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+// openMarkdownImageLightbox opens one image whose path has already been resolved
+// by markdown.FileImages. Keeping path resolution outside the overlay prevents
+// the viewer from becoming a second, less restrictive file reader.
+func (a *app) openMarkdownImageLightbox(root, path, title string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	a.openImageLightbox([]lightboxImage{{title: title, path: path, root: root}}, 0)
+}
+
+// markdownImageSourceState 通过 workspace 路径键的异步缓存读取 Markdown 图片，
+// 保留 SVG 源并避免不同 workspace 的同名文件互相串用。
+type markdownImageEntry struct {
+	source  ui.ImageSource
+	loading bool
+	failed  bool
+}
+
+type markdownImageCache struct {
+	entries map[string]*markdownImageEntry
+}
+
+func (a *app) markdownImageSourceState(root, path string) (source ui.ImageSource, loading bool) {
+	clean := filepath.Clean(path)
+	if root != "" {
+		rel, err := filepath.Rel(root, clean)
+		if err != nil {
+			return nil, false
+		}
+		validated, err := markdown.FileImagePath(root, rel)
+		if err != nil {
+			return nil, false
+		}
+		clean = validated
+	}
+	if !filepath.IsAbs(clean) || clean == "." {
+		return nil, false
+	}
+	if a.markdownImages.entries == nil {
+		a.markdownImages.entries = make(map[string]*markdownImageEntry)
+	}
+	entry := a.markdownImages.entries[clean]
+	if entry == nil {
+		entry = &markdownImageEntry{}
+		a.markdownImages.entries[clean] = entry
+	}
+	if entry.source != nil || entry.failed {
+		return entry.source, false
+	}
+	if entry.loading {
+		return nil, true
+	}
+	if a.update == nil {
+		raw, err := os.ReadFile(clean)
+		if err == nil {
+			entry.source, err = ui.DecodeImage(raw)
+		}
+		if entry.source == nil {
+			entry.failed = true
+		}
+		return entry.source, false
+	}
+	entry.loading = true
+	update := a.update
+	go func() {
+		raw, err := os.ReadFile(clean)
+		var source ui.ImageSource
+		if err == nil {
+			source, err = ui.DecodeImage(raw)
+		}
+		update(func() {
+			entry.loading = false
+			entry.source = source
+			entry.failed = source == nil || err != nil
+		})
+	}()
+	return nil, true
 }
 
 // buildImageLightbox 对齐旧 Plume ImageViewer.tsx：
@@ -44,7 +139,15 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		lb.scale = 1
 	}
 	cur := lb.images[lb.index]
-	bmp, bmpLoading := a.mediaBitmapState(cur.path)
+	var source ui.ImageSource
+	var bmpLoading bool
+	if filepath.IsAbs(cur.path) {
+		source, bmpLoading = a.markdownImageSourceState(cur.root, cur.path)
+	} else {
+		var bmp *ui.Bitmap
+		bmp, bmpLoading = a.mediaBitmapState(cur.path)
+		source = bmp
+	}
 	winW, winH := c.Size()
 
 	resetTransform := func() {
@@ -126,8 +229,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 				Ease:     easePlumeOut,
 			})
 			stage.Children(func() {
-				if bmp != nil {
-					ui.Image(c, bmp).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
+				if source != nil {
+					ui.Image(c, source).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
 				} else if bmpLoading {
 					ui.Box(c).Padding(24, 32).Background(p.float).Children(func() {
 						ui.Text(c, m.CommonLoading()).FontSize(13).TextColor(p.inkMuted)
@@ -166,7 +269,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					cpIcon, cpCol = iconCheck, p.ok
 				}
 				glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
-					raw, err := a.readMediaImageBytes(cur.path)
+					raw, err := a.readLightboxImageBytes(cur)
 					if err != nil {
 						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
@@ -181,7 +284,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					if a.saveFileDialog == nil {
 						return
 					}
-					raw, err := a.readMediaImageBytes(cur.path)
+					raw, err := a.readLightboxImageBytes(cur)
 					if err != nil {
 						a.pushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
 						return

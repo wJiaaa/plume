@@ -104,6 +104,8 @@ type retryEntry struct {
 type lightboxImage struct {
 	title string
 	path  string
+	// Markdown 图片非空时保存 workspace 根目录，每次读取前重新校验。
+	root string
 }
 
 type imageLightboxState struct {

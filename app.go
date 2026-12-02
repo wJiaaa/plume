@@ -183,6 +183,7 @@ type app struct {
 	attachments        []pendingAttachment
 	nextAttachmentID   int
 	mediaBitmaps       mediaBitmapCache
+	markdownImages     markdownImageCache
 	quotes             []draftQuote
 	nextQuoteID        int
 	quotePreviewID     string

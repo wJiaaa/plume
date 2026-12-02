@@ -111,23 +111,70 @@ func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
 			}
 		}
 	default:
-		in := st.doc.Inlines(block)[pc.link]
+		inlines := st.doc.Inlines(block)
+		in := inlines[pc.link]
 		if pc.dest != "" {
 			// A mention or a reference, which Options.Resolve made a link,
 			// or code, which Options.CodeLink did.
 			in.Dest, in.Auto = pc.dest, true
 		}
-		st.link(c, &in, func() { ui.RichText(c, pc.spans...) })
+		label := ""
+		first := pc.link
+		if in.Kind == parser.Link || in.Kind == parser.Image {
+			first++
+		}
+		containsImage := in.Kind == parser.Image || inlineContainsImage(inlines, first, in.Next)
+		if st.o.FileLink != nil || containsImage {
+			if in.Next == first+1 {
+				label = inlines[first].Text
+			} else {
+				label = parser.PlainText(inlines[first:in.Next])
+			}
+		}
+		st.link(c, &in, label, containsImage, pc.spans, func() { ui.RichText(c, pc.spans...) })
 	}
 }
 
+func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
+	for at := start; at < end && at < len(inlines); at = inlines[at].Next {
+		if inlines[at].Kind == parser.Image {
+			return true
+		}
+	}
+	return false
+}
+
+type fileChoiceMenuStateKey struct{}
+
 // link builds a link to in.Dest whose text children builds.
-func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
+func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, containsImage bool, spans []ui.Span, children func()) {
 	dest := in.Dest
+	var file *FileLink
+	if st.o.FileLink != nil && in.Kind != parser.Image && !in.Pending && dest != "" {
+		if visual, ok := st.o.FileLink(c, dest, label); ok {
+			file = &visual
+		}
+	}
 	var l ui.Element
+	var hasChoiceMenu bool
+	var menuOpen *bool
 	switch {
+	case in.Kind == parser.Image && st.o.OpenImage != nil:
+		l = ui.Link(c, "", "").Role(ui.RoleButton).Label(label)
+		if l.Clicked() {
+			st.o.OpenImage(ImageInfo{URL: dest, Alt: label, Title: in.Title, State: ImageReady})
+		}
 	case in.Pending:
 		l = ui.Link(c, "", "")
+	case file != nil && len(file.Choices) > 1:
+		hasChoiceMenu = true
+		l = ui.Link(c, "", "")
+		menuOpen = ui.Local(l, fileChoiceMenuStateKey{}, func() bool { return false })
+	case file != nil:
+		l = ui.Link(c, "", "")
+		if l.Clicked() && file.OnClick != nil {
+			file.OnClick()
+		}
 	case st.o.OnLink != nil:
 		l = ui.Link(c, "", "")
 		if l.Clicked() {
@@ -147,13 +194,44 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
 		l.ContextMenu(func(m *ui.Menu) { st.o.LinkMenu(m, dest) })
 	}
 	l.TextColor(st.th.Link)
-	l.Children(children)
+	if !in.Pending && st.th.LinkUnderline > 0 {
+		target := st.th.Link.Alpha(st.th.LinkUnderline)
+		if l.Hovered() {
+			target = st.th.Link
+		}
+		if animate := st.o.AnimateColor; animate != nil {
+			target = animate(l, "markdown-link-underline", target)
+		}
+		l.Underline().DecorationColor(target).DecorationThickness(1).UnderlineOffset(3)
+	}
+	if containsImage && label != "" {
+		// 图片在 RichText 中是对象占位符，没有可供 Tester 或辅助技术
+		// 选择的文字节点；显式设置链接标签保留外层链接的选择和点击行为。
+		l.Label(label)
+	}
+	if file != nil {
+		l.Children(func() { ui.RichText(c, fileLinkSpans(spans, file.Label, file.Line)...) })
+	} else {
+		l.Children(children)
+	}
+	if hasChoiceMenu {
+		l.PopoverMenuButton(func(menu *ui.Menu) {
+			for _, choice := range file.Choices {
+				if menu.Item(choice.Label).Chosen() && choice.OnClick != nil {
+					choice.OnClick()
+				}
+			}
+		}, ui.PopoverMenuButtonOptions{Open: menuOpen})
+	}
 	// What the tip says, which describes the link to assistive technology.
 	tip := in.Title
+	if file != nil && file.Tooltip != "" {
+		tip = file.Tooltip
+	}
 	if tip == "" && !in.Auto && !in.Pending && dest != "" && !strings.HasPrefix(dest, "#") {
 		tip = dest
 	}
-	if st.o.Preview != nil && !in.Pending && dest != "" {
+	if file == nil && st.o.Preview != nil && !in.Pending && dest != "" {
 		if fill := st.o.Preview(c, dest); fill != nil {
 			if tip != "" {
 				l.Description(tip)
@@ -165,6 +243,31 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
 	if tip != "" {
 		l.Tooltip(tip)
 	}
+	if file != nil && len(file.Actions) > 0 && st.o.FileActionBar != nil {
+		st.o.FileActionBar(c, l, file.Actions, in.Start)
+	}
+}
+
+// fileLinkSpans changes only the visible path run; source marks and the icon
+// object remain untouched so Copy continues to return the original Markdown.
+func fileLinkSpans(spans []ui.Span, label, line string) []ui.Span {
+	if label == "" {
+		return spans
+	}
+	out := append([]ui.Span(nil), spans...)
+	for i := range out {
+		if out[i].ObjectWidth > 0 || strings.Trim(out[i].Text, string(linkIconJoiner)) == "" {
+			continue
+		}
+		out[i].Text = label + line
+		for j := i + 1; j < len(out); j++ {
+			if out[j].ObjectWidth == 0 && !strings.Contains(out[j].Text, string(linkIconJoiner)) {
+				out[j].Text = ""
+			}
+		}
+		return out
+	}
+	return spans
 }
 
 // linkAllowed reports whether a link's destination opens without

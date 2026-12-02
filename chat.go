@@ -41,6 +41,10 @@ type transcriptFollowFlow struct {
 	at       time.Time
 	since    time.Time
 	anim     ui.Animation
+	// chaseOmega 是正在输出的回复这一帧第一级弹簧的刚度（1/ms，见 buildGrowingReply），chaseAt 是它记下的时刻：
+	// 有它时列表跟底弹簧就是第二级，刚度 2·chaseOmega，和 Electron 的两级弹簧一致。
+	chaseOmega float64
+	chaseAt    time.Time
 }
 
 const (
@@ -86,6 +90,12 @@ func (v *sessionView) updateFollowAnimation(now time.Time) *ui.Animation {
 	dur := time.Duration(math.Round(durMs)) * time.Millisecond
 	dur = min(followDurMax, max(followDurMin, dur))
 	f.anim = ui.Animation{Spring: ui.SpringOptions{Duration: dur}}
+	// 回复正文自己在按第一级弹簧长高：列表这一级照 Electron 的 advance(view, ramp, 2ω) 直接给临界阻尼的刚度和阻尼
+	// （MyGo 按秒积分），不再用单级周期近似两级。上一帧没记下（不在输出、刚停）就退回单级。
+	if !f.chaseAt.IsZero() && now.Sub(f.chaseAt) <= 100*time.Millisecond {
+		w := 2 * f.chaseOmega * 1000
+		f.anim = ui.Animation{Spring: ui.SpringOptions{Stiffness: w * w, Damping: 2 * w}}
+	}
 	return &f.anim
 }
 

@@ -33,10 +33,16 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 	rawShown := src[:shown]
 	display := rawShown
 	visibleEnd := shown
-	if o.Reveal != nil && o.Reveal.CompleteTail {
-		if activeStream {
+	repairTail := activeStream && o.Reveal != nil && o.Reveal.CompleteTail
+	if repairTail {
+		if st.tailCached && !documentChanged && rawShown == st.lastRaw {
+			display, visibleEnd = st.doc.Source(), st.tailEnd
+		} else {
 			display, visibleEnd = completeStreamTail(rawShown)
 		}
+	}
+	st.tailCached, st.tailEnd = repairTail, visibleEnd
+	if o.Reveal != nil && o.Reveal.CompleteTail {
 		st.reveal.markVisible(c.Now(), visibleEnd, activeStream, o.Reveal)
 	}
 	if !strings.HasPrefix(rawShown, st.lastRaw) {
@@ -112,6 +118,7 @@ func (st *viewState) theme(c *ui.Context) {
 		}
 	}
 	st.sb.d, st.sb.th = st.doc, &st.th
+	st.services = c.Services()
 }
 
 // forget drops what the view made of its blocks.
@@ -206,6 +213,7 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 	case parser.Heading:
 		h := th.Headings[b.Level-1]
 		s := base
+		s.heading = true
 		if st.listDepth > 0 {
 			// 列表项内的标题压回正文 1em 字号、继承正文字距，保留 600 字重与标题色（对齐 markdown.css）。
 			s.weight, s.color = 600, h.Color
@@ -216,6 +224,9 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 			s.letterSpacing = s.size * h.LetterSpacing
 		}
 		el := st.paragraph(c, i, s).Role(ui.RoleHeading).Level(b.Level)
+		if h.LineHeight != 0 {
+			el.LineHeight(h.LineHeight)
+		}
 		if s.letterSpacing != 0 {
 			el.LetterSpacing(s.letterSpacing)
 		}
@@ -224,7 +235,7 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 		}
 		return el
 	case parser.ThematicBreak:
-		return ui.Box(c).Height(1).Background(th.Rule).AlignSelf(ui.Stretch).Margin(th.em(0.25), 0)
+		return ui.Box(c).Height(0.5).Background(th.Rule).AlignSelf(ui.Stretch)
 	case parser.CodeBlock:
 		return st.codeBlock(c, i)
 	case parser.HTMLBlock:
@@ -308,16 +319,19 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	st.doc.Inlines(i) // their revision
 	pc := &st.paras[i]
 	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
-	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && pc.base == base && !pc.p.fading && !fading && !b.Healed() && st.sameResolved(i, &pc.p) {
+	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && pc.imageRev == st.o.imageRevision.Load() && (!pc.p.queriedLinkIcon || pc.linkIconRev == st.o.LinkIconRevision) && pc.base == base && pc.p.strip == st.o.StripEmoji && !pc.p.fading && !fading && !b.Healed() && st.sameResolved(i, &pc.p) {
 		return &pc.p
 	}
-	pc.start, pc.end, pc.kind, pc.rev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), base, true
+	pc.start, pc.end, pc.kind, pc.rev, pc.imageRev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), st.o.imageRevision.Load(), base, true
+	pc.linkIconRev = st.o.LinkIconRevision
 	sb := &st.sb
 	sb.block = i
 	sb.fade = st.fade
 	sb.notes = st.noteNumber
 	sb.math = st.o.InlineMath
 	sb.linkIcon = st.o.LinkIcon
+	sb.image = st.inlineImage
+	sb.stripEmoji = st.o.StripEmoji
 	sb.resolve, sb.resolvers = nil, st.o.resolvers()
 	if sb.resolvers != 0 {
 		sb.resolve = st.o.resolveInline

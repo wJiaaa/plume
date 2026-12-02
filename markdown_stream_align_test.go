@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +69,7 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 	if th.LetterSpacing != 0.012 {
 		t.Fatalf("replyMarkdownTheme.LetterSpacing = %v, want 0.012", th.LetterSpacing)
 	}
-	wantHeadings := [6]float32{-0.015, -0.012, -0.01, -0.005, 0, 0}
+	wantHeadings := [6]float32{-0.015, -0.012, -0.01, -0.005, -0.005, -0.005}
 	for i, want := range wantHeadings {
 		if th.Headings[i].LetterSpacing != want {
 			t.Fatalf("replyMarkdownTheme.Headings[%d].LetterSpacing = %v, want %v", i, th.Headings[i].LetterSpacing, want)
@@ -124,6 +125,19 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		}
 		t.Fatalf("表格内未找到包含 %q 的 RoleLink，当前文本 %q", substr, h.tester.Texts())
 		return ui.AccessInfo{}
+	}
+	// 会话加载完时后台索引可能尚未发布；用实际画出的图标判断就绪，保留下面的点击与外链断言。
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for !strings.ContainsRune(findLink("源码文件").Name, '\uFFFC') {
+		select {
+		case <-tick.C:
+			h.tester.Frame()
+		case <-deadline.C:
+			t.Fatalf("索引发布后表格文件芯片仍无图标：%q", h.tester.Texts())
+		}
 	}
 	codeFileLink := findLink("demo.go:3")
 	mdFileLink := findLink("源码文件")
@@ -254,6 +268,39 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			t.Fatalf("拖拽底边自绘横滚滑块应水平滚动表格：beforeX=%.1f afterX=%.1f", tblBefore.Bounds.X, tblAfterDrag.Bounds.X)
 		}
 
+		// idle 时按钮仍在无障碍树中且可聚焦，但视觉上隐藏；键盘聚焦后应重新显现。
+		h.tester.Move(8, 8)
+		h.tester.Advance(250 * time.Millisecond)
+		idleWrap, ok := h.tester.Access("自动换行")
+		if !ok || !idleWrap.Focusable || idleWrap.Disabled {
+			t.Fatalf("idle 表格的自动换行按钮应保持可达且可聚焦：ok=%v acc=%+v", ok, idleWrap)
+		}
+		idleImage := cloneRGBA(h.tester.Image())
+		focusedWrap := false
+		for range 40 {
+			h.tester.Key(0, ui.KeyTab)
+			h.tester.Frame()
+			if acc, found := h.tester.Access("自动换行"); found && acc.Focused {
+				focusedWrap = true
+				break
+			}
+		}
+		if !focusedWrap {
+			t.Fatal("Tab 应能聚焦 idle 状态下隐藏的自动换行按钮")
+		}
+		focusedImage := h.tester.Image()
+		focusPixels := 0
+		for y := int(idleWrap.Bounds.Y) - 2; y < int(idleWrap.Bounds.Y+idleWrap.Bounds.H)+2 && y < focusedImage.Bounds().Max.Y; y++ {
+			for x := int(idleWrap.Bounds.X) - 2; x < int(idleWrap.Bounds.X+idleWrap.Bounds.W)+2 && x < focusedImage.Bounds().Max.X; x++ {
+				if x >= 0 && y >= 0 && idleImage.RGBAAt(x, y) != focusedImage.RGBAAt(x, y) {
+					focusPixels++
+				}
+			}
+		}
+		if focusPixels == 0 {
+			t.Fatal("键盘聚焦自动换行按钮后应恢复视觉显现")
+		}
+
 		// 悬停并切换自动换行 / 横向滚动应正常工作。
 		h.tester.Move(wrapLeft+48, tblBefore.Bounds.Y+18)
 		h.tester.Frame()
@@ -314,6 +361,18 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		initialW := firstColWidth()
 		if initialW <= 0 {
 			t.Fatalf("流式初始表格未渲染表头列，画面上是 %q", h.tester.Texts())
+		}
+
+		// 外栏 resize 直接落到新列宽，不能复用内容增长的 AnimateTo 中间帧。
+		h.tester.SetSize(760, 760)
+		h.tester.Frame()
+		resizedW := firstColWidth()
+		if resizedW <= 0 || math.Abs(float64(resizedW-initialW)) < 1 {
+			t.Fatalf("resize 后首列应按新的可用宽度重排：initialW=%.1f resizedW=%.1f", initialW, resizedW)
+		}
+		h.tester.Advance(16 * time.Millisecond)
+		if nextW := firstColWidth(); math.Abs(float64(nextW-resizedW)) > 0.5 {
+			t.Fatalf("resize 后列宽不应继续播放内容增长动画：first=%.1f next=%.1f", resizedW, nextW)
 		}
 
 		// 追加极宽的新行触发溢出与首列宽度增长，推进穿过 streamPace 放出该行，观察首列宽度平滑递增。
@@ -388,7 +447,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	reply.done = false
 	reply.startedAt = h.tester.Now()
 	reply.firstWordAt = h.tester.Now()
-	reply.text = "```bash\necho hi"
+	reply.text = "```bash\necho hi  \n\n\n"
 	v.messages = append(v.messages, reply)
 	v.cancel = func() {}
 	for range 20 {
@@ -403,20 +462,31 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	if !ok {
 		t.Fatalf("可执行的 shell 流式代码块应显示在终端运行按钮")
 	}
-	if !runAccOpen.Disabled {
-		t.Fatal("流式未闭合代码块期间「在终端运行」按钮应保持禁用")
+	if runAccOpen.Disabled {
+		t.Fatal("流式未闭合代码块期间「在终端运行」按钮仍应可点击")
 	}
-	// 未闭合阶段允许点击复制按钮并写入当前代码。
+	// 流式阶段真实点击运行，终端只能收到点击瞬间的代码快照。
+	if err := h.tester.Click("在终端运行"); err != nil {
+		t.Fatalf("流式未闭合代码块点击运行失败：%v", err)
+	}
+	h.settle()
+	sentMu.Lock()
+	sentOpen := sentBuf.String()
+	sentMu.Unlock()
+	if strings.Contains(sentOpen, "streaming-code-block-width-growth-check-1234567890") || !strings.Contains(sentOpen, "echo hi") {
+		t.Fatalf("流式阶段运行应使用点击瞬间快照，实际收到 %q", sentOpen)
+	}
+	// 未闭合阶段允许点击复制按钮并精确写入当前代码，去掉解析器的结构性终止换行。
 	if err := h.tester.Click("复制代码"); err != nil {
 		t.Fatalf("流式未闭合代码块点击复制失败：%v", err)
 	}
 	h.tester.Frame()
-	if got := h.tester.Clipboard(); !strings.Contains(got, "echo hi") {
-		t.Fatalf("流式未闭合阶段复制代码未写入剪贴板，实际 %q", got)
+	if got := h.tester.Clipboard(); got != "echo hi  \n\n" {
+		t.Fatalf("流式未闭合阶段复制代码异常，实际 %q", got)
 	}
 
 	// 继续流式写入更长的一行，观察复制按钮右缘（代码框右边界）平滑向右增长。
-	reply.text += "\necho 'streaming-code-block-width-growth-check-1234567890'"
+	reply.text += "echo 'streaming-code-block-width-growth-check-1234567890'"
 	var copyXs []float32
 	for range 30 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -476,8 +546,9 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 		t.Fatalf("流式结束后点击复制代码失败：%v", err)
 	}
 	h.tester.Frame()
-	if got := h.tester.Clipboard(); !strings.Contains(got, "streaming-code-block-width-growth-check-1234567890") {
-		t.Fatalf("流式结束后复制代码内容异常：%q", got)
+	wantCopied := "echo hi  \n\n\necho 'streaming-code-block-width-growth-check-1234567890'"
+	if got := h.tester.Clipboard(); got != wantCopied {
+		t.Fatalf("流式结束后复制代码内容异常：got=%q want=%q", got, wantCopied)
 	}
 }
 

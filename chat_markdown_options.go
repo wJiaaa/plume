@@ -3,7 +3,6 @@ package main
 
 import (
 	"fmt"
-	"html"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +20,14 @@ import (
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
 	msgs := locales.In(c.Locale())
 	svc := c.Services()
+	opts.FileActionBar = func(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int) {
+		markdownFileActionBar(c, link, actions, start, p, a.reduceMotion(c))
+	}
+	opts.StripEmoji = opts == &a.md || opts == &a.thinkingMD
+	anim := hoverFadeAnimation(a.reduceMotion(c))
+	opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
+		return p.animateColor(el, key, target, anim)
+	}
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
 		a.buildCodeBlock(c, b, p, msgID)
 	}
@@ -28,18 +35,23 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		if !isPlausibleFileCode(code) {
 			return "", false
 		}
-		ref := a.parseWorkspaceFileRef(cwd, code)
+		ref := a.resolveWorkspaceFileRef(cwd, code, svc)
 		if !ref.ok {
 			return "", false
 		}
-		return encodeFileLinkDest(ref.absPath, ref.line), true
+		return encodeWorkspaceFileQuery(code), true
 	}
+	opts.LinkIconRevision = markdownWorkspaceIndexes.revision.Load()
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
-		ref := a.parseWorkspaceFileRef(cwd, dest)
+		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
 		if !ref.ok {
 			return markdown.InlineObject{}, false
 		}
-		ic, col := fileKindSVGAndColor(filepath.Ext(ref.absPath), p)
+		iconPath := ref.absPath
+		if iconPath == "" {
+			iconPath, _, _ = splitFilePathAndLine(ref.written)
+		}
+		ic, col := fileKindSVGAndColor(filepath.Ext(iconPath), p)
 		if ref.isDir {
 			// 旧 Plume 文件签里文件夹的配色（fileIcon.tsx 的 DIRECTORY）。
 			ic, col = iconFolder, ui.Hex("#6f8ab0").MixOklab(ui.Hex("#93aed6"), p.darkMix)
@@ -60,14 +72,38 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			},
 		}, true
 	}
+	opts.FileLink = func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
+		if !ref.ok {
+			return markdown.FileLink{}, false
+		}
+		caption, line := markdownFileLinkCaption(ref, label)
+		file := markdown.FileLink{Label: caption, Line: line, Tooltip: markdownFileRefTooltip(ref)}
+		if len(ref.choices) > 1 {
+			file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.choices))
+			for _, choice := range ref.choices {
+				choice := choice
+				file.Choices = append(file.Choices, markdown.FileLinkChoice{
+					Label:   markdownChoiceLabel(ref, choice),
+					OnClick: func() { a.openMarkdownFile(c, ref.withChoice(choice)) },
+				})
+			}
+			return file, true
+		}
+		file.OnClick = func() { a.openMarkdownFile(c, ref) }
+		file.Actions = []markdown.FileLinkAction{
+			{Label: msgs.MdContextOpenDefault(), Icon: iconExternalLink, OnClick: func() { a.openMarkdownPathDefault(ref.absPath) }},
+			{Label: msgs.SettingsRevealInFinder(), Icon: iconCornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.absPath) }},
+		}
+		return file, true
+	}
 	opts.OnLink = func(dest string) {
-		if ref := a.parseWorkspaceFileRef(cwd, dest); ref.ok {
-			// 文件面板读不了文件夹；和旧 Plume 一样交给系统文件管理器打开。
-			if ref.isDir {
-				_ = mygo.Shell.OpenPath(ref.absPath)
+		if ref := a.resolveWorkspaceFileRef(cwd, dest, svc); ref.ok {
+			if len(ref.choices) > 1 {
+				a.pushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.choices)), Type: "warning"})
 				return
 			}
-			a.openFilePreviewAtLine(c, ref.absPath, ref.line)
+			a.openMarkdownFile(c, ref)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
@@ -76,82 +112,72 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 	}
 	// 文件签悬停时显示相对路径（对齐旧 Plume MarkdownLink 的 FileLink 路径提示）。
 	opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
-		ref := a.parseWorkspaceFileRef(cwd, dest)
+		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
 		if !ref.ok {
 			return nil
 		}
-		shown := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
+		shown := markdownFileRefTooltip(ref)
 		return func(tip ui.Element) {
 			applyTooltipLook(c, tip)
 			tip.Children(func() { ui.Text(c, shown) })
 		}
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
-		if ref := a.parseWorkspaceFileRef(cwd, dest); ref.ok {
-			relText := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
-			absText := formatPathWithLine(ref.absPath, ref.line, ref.endLine)
-			if ref.isDir {
-				if m.Item(msgs.MdContextOpen()).Chosen() {
-					_ = mygo.Shell.OpenPath(ref.absPath)
-				}
-			} else {
-				if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
-					a.openFilePreviewAtLine(c, ref.absPath, ref.line)
-				}
-				if m.Item(msgs.MdContextOpenDefault()).Chosen() {
-					_ = mygo.Shell.OpenPath(ref.absPath)
-				}
-			}
-			if m.Item(msgs.SettingsRevealInFinder()).Chosen() {
-				mygo.Shell.ShowItemInFolder(ref.absPath)
-			}
-			m.Separator()
-			if m.Item(msgs.MdContextCopyRelPath()).Chosen() {
-				svc.WriteClipboard(relText)
-			}
-			if m.Item(msgs.MdContextCopyAbsPath()).Chosen() {
-				svc.WriteClipboard(absText)
-			}
-			m.Separator()
-			m.EditItems()
+		if ref := a.resolveWorkspaceFileRef(cwd, dest, svc); ref.ok {
+			a.buildMarkdownFileMenu(c, m, ref, msgs, svc)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			if m.Item(msgs.MdContextOpenBrowser()).Chosen() {
+			browserLabel := msgs.MdContextOpenBrowser()
+			if name := markdownDefaultAppName(dest, svc); name != "" {
+				browserLabel = fmt.Sprintf("%s（%s）", browserLabel, name)
+			}
+			if m.Item(browserLabel).Chosen() {
 				svc.OpenURL(dest)
 			}
 			if m.Item(msgs.MdContextCopyLink()).Chosen() {
-				svc.WriteClipboard(dest)
+				a.copyMarkdownText(svc, dest, msgs)
 			}
 			m.Separator()
 		}
 		m.EditItems()
 	}
+	opts.ImageScope = filepath.Clean(cwd)
 	opts.LoadImage = func(rawURL string) (ui.ImageSource, error) {
-		if strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") || strings.HasPrefix(rawURL, "data:") {
-			return nil, os.ErrNotExist
-		}
 		path := rawURL
 		if strings.HasPrefix(path, "file://") {
 			path = strings.TrimPrefix(path, "file://")
-			if unesc, err := url.PathUnescape(path); err == nil {
-				path = unesc
+			unesc, err := url.PathUnescape(path)
+			if err != nil {
+				return nil, err
 			}
+			path = unesc
 		}
-		if !filepath.IsAbs(path) {
-			if cwd == "" {
-				return nil, os.ErrNotExist
-			}
-			path = filepath.Join(cwd, filepath.FromSlash(path))
-		}
-		data, err := os.ReadFile(filepath.Clean(path))
+		resolved, err := markdown.FileImagePath(cwd, path)
 		if err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(filepath.Ext(path), ".svg") {
+		data, err := os.ReadFile(resolved)
+		if err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(filepath.Ext(resolved), ".svg") {
 			return ui.ParseSVG(data)
 		}
 		return ui.DecodeBitmap(data)
+	}
+	opts.OpenImage = func(info markdown.ImageInfo) {
+		path := info.URL
+		if strings.HasPrefix(path, "file://") {
+			if unesc, err := url.PathUnescape(strings.TrimPrefix(path, "file://")); err == nil {
+				path = unesc
+			}
+		}
+		resolved, err := markdown.FileImagePath(cwd, path)
+		if err != nil {
+			return
+		}
+		a.openMarkdownImageLightbox(cwd, resolved, info.Title)
 	}
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
@@ -159,7 +185,10 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			a.buildMarkdownTable(c, d, i, p, msgID)
 			return true
 		case parser.HTMLBlock:
-			return a.buildMarkdownDetails(c, d, i, opts, p, msgID)
+			if a.buildMarkdownDetails(c, d, i, opts, p, msgID) {
+				return true
+			}
+			return a.buildMarkdownHTMLContainer(c, d, i, opts)
 		default:
 			return false
 		}
@@ -182,7 +211,6 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 			summary = "详情"
 		}
 	}
-	th := a.replyMarkdownTheme(p)
 	reduced := a.reduceMotion(c)
 	now := c.Now()
 	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
@@ -194,14 +222,14 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 		hdr := ui.ButtonBase(c.Key("mddetails-hdr-"+detailsKey)).FillWidth().
 			Padding(8, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
 		arrowCol := p.inkFaint
-		titleCol := p.inkMuted
 		if hdr.Hovered() {
 			arrowCol = p.inkMuted
-			titleCol = p.ink
 		}
 		hdr.Children(func() {
 			rotatingChevron(c, *open, 13, arrowCol, 0, reduced)
-			ui.Text(c, summary).FontSize(th.FontSize).TextColor(titleCol).Grow(1).MinWidth(0)
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				markdown.View(c.Key("mddetails-summary-md-"+detailsKey), summary, opts)
+			})
 		})
 		var bodyShown float32
 		hdr.OnClick(func() {
@@ -227,115 +255,36 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 	return true
 }
 
+// buildMarkdownHTMLContainer renders a safe block-level HTML container as nested Markdown.
+func (a *app) buildMarkdownHTMLContainer(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options) bool {
+	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
+	container, ok := markdown.ParseHTMLContainer(raw)
+	if !ok {
+		return false
+	}
+	box := ui.Column(c).FillWidth()
+	switch container.Align {
+	case markdown.HTMLAlignCenter:
+		box.TextAlign(ui.Center)
+	case markdown.HTMLAlignRight:
+		box.TextAlign(ui.End)
+	case markdown.HTMLAlignLeft:
+		box.TextAlign(ui.Start)
+	}
+	box.Children(func() {
+		if strings.TrimSpace(container.Body) != "" {
+			markdown.View(c.Key(fmt.Sprintf("mdhtml-%d", blockIdx)), container.Body, opts)
+		}
+	})
+	return true
+}
+
 // parseDetailsHTML 仅解析完整闭合在同一 HTMLBlock 内的单个 <details>...</details> 块。
 // 按 CommonMark Type 6 规则，中间含空行的 <details> 会被解析器拆成多个块，此类片段返回 ok=false。
 func parseDetailsHTML(raw string) (summary, body string, defaultOpen, ok bool) {
-	s := strings.TrimSpace(raw)
-	if len(s) < len("<details></details>") {
+	parsed, ok := markdown.ParseHTMLDetails(raw)
+	if !ok {
 		return "", "", false, false
 	}
-	lower := strings.ToLower(s)
-	if !strings.HasPrefix(lower, "<details") || !isDetailsTagBoundary(lower, len("<details")) {
-		return "", "", false, false
-	}
-	openEnd := strings.IndexByte(s, '>')
-	if openEnd < 0 || !strings.HasSuffix(lower, "</details>") {
-		return "", "", false, false
-	}
-	depth := 0
-	for i := 0; i < len(lower); {
-		lt := strings.IndexByte(lower[i:], '<')
-		if lt < 0 {
-			break
-		}
-		i += lt
-		switch {
-		case strings.HasPrefix(lower[i:], "<details") && isDetailsTagBoundary(lower, i+len("<details")):
-			depth++
-			i += len("<details")
-		case strings.HasPrefix(lower[i:], "</details>"):
-			depth--
-			endPos := i + len("</details>")
-			if depth < 0 {
-				return "", "", false, false
-			}
-			if depth == 0 && endPos < len(lower) {
-				return "", "", false, false
-			}
-			i = endPos
-		default:
-			i++
-		}
-	}
-	if depth != 0 {
-		return "", "", false, false
-	}
-
-	openAttrs := lower[len("<details"):openEnd]
-	defaultOpen = hasHTMLBoolAttr(openAttrs, "open")
-
-	inner := s[openEnd+1 : len(s)-len("</details>")]
-	innerLower := strings.ToLower(inner)
-	trimmedStart := len(inner) - len(strings.TrimLeft(inner, " \t\r\n"))
-	if strings.HasPrefix(innerLower[trimmedStart:], "<summary") && isDetailsTagBoundary(innerLower, trimmedStart+len("<summary")) {
-		if sumOpenEnd := strings.IndexByte(inner[trimmedStart:], '>'); sumOpenEnd >= 0 {
-			sumContentStart := trimmedStart + sumOpenEnd + 1
-			if sumClose := strings.Index(innerLower[sumContentStart:], "</summary>"); sumClose >= 0 {
-				rawSummary := inner[sumContentStart : sumContentStart+sumClose]
-				summary = strings.TrimSpace(html.UnescapeString(stripInlineHTMLTags(rawSummary)))
-				body = inner[sumContentStart+sumClose+len("</summary>"):]
-			} else {
-				body = inner
-			}
-		} else {
-			body = inner
-		}
-	} else {
-		body = inner
-	}
-	body = strings.Trim(body, "\r\n")
-	return summary, body, defaultOpen, true
-}
-
-func isDetailsTagBoundary(s string, pos int) bool {
-	if pos >= len(s) {
-		return false
-	}
-	switch s[pos] {
-	case '>', ' ', '\t', '\n', '\r', '/':
-		return true
-	}
-	return false
-}
-
-func hasHTMLBoolAttr(attrs, name string) bool {
-	for _, tok := range strings.Fields(attrs) {
-		if tok == name || strings.HasPrefix(tok, name+"=") {
-			return true
-		}
-	}
-	return false
-}
-
-func stripInlineHTMLTags(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	inTag := false
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<':
-			inTag = true
-		case '>':
-			if inTag {
-				inTag = false
-				continue
-			}
-			b.WriteByte(s[i])
-		default:
-			if !inTag {
-				b.WriteByte(s[i])
-			}
-		}
-	}
-	return b.String()
+	return parsed.Summary, strings.Trim(parsed.Body, "\r\n"), parsed.Open, true
 }

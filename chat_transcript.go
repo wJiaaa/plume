@@ -87,6 +87,10 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 		Direct:       true,
 		CompleteTail: true,
 	}
+	reduced := a.reduceMotion(c)
+	if reduced {
+		a.md.Reveal.Fade = -1
+	}
 	now := c.Now()
 	a.syncReturnToBottom(view, now)
 	running := view.cancel != nil
@@ -130,7 +134,11 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 		return i
 	}
 	view.listState.FollowEnd = !holding && view.slack == 0
-	view.listState.FollowAnimation = view.updateFollowAnimation(now)
+	if reduced {
+		view.listState.FollowAnimation = nil
+	} else {
+		view.listState.FollowAnimation = view.updateFollowAnimation(now)
+	}
 
 	// 从欢迎页刚切回会话的首帧，新挂载的 transcript-wrap 尚未提交几何尺寸，回退到常驻的 chat-pane 宽度，
 	// 避免首帧按 0 宽度退化到窄窗留白 (28,28) 与 240px 气泡宽度并在下一帧水平/滚动闪跳。
@@ -183,11 +191,11 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 						case itemThinking:
 							a.buildThinkingBlock(c, view, it.msg, it.thinkingLive, p)
 						case itemToolGroup:
-							a.buildToolGroup(c, view, it.groupKey, it.groupMembers, p)
+							a.buildToolGroup(c, view, it.groupKey, it.groupMembers, it.sessionActive, p)
 						case itemRetry:
 							a.buildRetryRow(c, view, it.msg, p)
 						case itemReply:
-							revealed := a.buildReplySegment(c, it.msg, it.showActions, it.turnStats, running, p)
+							revealed := a.buildReplySegment(c, view, it.msg, it.showActions, it.turnStats, running, p)
 							if it.isTurnTail {
 								lastReplyRevealed = revealed
 							}
