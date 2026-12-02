@@ -81,7 +81,14 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 	a.toggleMaximizeMainWindow = window.ToggleMaximize
 	a.closeMainWindow = window.Close
 	a.newWebView = window.NewWebView
-	prewarmDesktopAppProbes()
+	prewarmDesktopAppProbes(func() {
+		select {
+		case <-b.stopUpdate:
+			return
+		default:
+		}
+		window.Update(func() { a.notifyPopoutWindows() })
+	})
 	a.openAtLogin = mygo.App.OpenAtLogin
 	a.setOpenAtLogin = mygo.App.SetOpenAtLogin
 	a.chosenLocale = mygo.App.ChosenLocale

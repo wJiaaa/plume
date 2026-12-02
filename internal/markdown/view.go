@@ -101,8 +101,8 @@ type Options struct {
 	// explanatory Markdown labels remain unchanged. Choices make a repeated
 	// basename choose a concrete path from a native menu.
 	FileLink func(c *ui.Context, dest, label string) (FileLink, bool)
-	// FileActionBar 在文件签旁构建宿主提供的可交互出口条。
-	FileActionBar func(c *ui.Context, link ui.Element, actions []FileLinkAction, start int)
+	// FileActionBar 在文件签旁构建宿主提供的可交互出口条，并返回其所在侧、纵向占用高度与命中的行带。
+	FileActionBar func(c *ui.Context, link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
 	// Preview, when set, returns what shows while the pointer rests on a
 	// link to dest, a mention's or a reference's included: a function
 	// filling the tip, as ui.TooltipBase does, or nil for the address
@@ -196,6 +196,17 @@ type FileLinkAction struct {
 	Label   string
 	Icon    *ui.SVG
 	OnClick func()
+}
+
+// FileActionPlacement describes the side, vertical clearance, and active row
+// band of a host file action bar so the link tooltip stays aligned and clear.
+type FileActionPlacement struct {
+	Below     bool
+	Clearance float32
+	Wrapped   bool
+	RowTop    float32
+	RowBottom float32
+	AnchorX   float32
 }
 
 // InlineObject is math within text, as Options.InlineMath makes it, or a

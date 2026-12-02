@@ -20,49 +20,68 @@ const (
 
 type fileActionStateKey struct{ start int }
 type fileActionState struct {
-	since, left, shown time.Time
-	offset             float32
-	below, keyboard    bool
+	since, left, shown       time.Time
+	offset, anchorX          float32
+	rowTop, rowBottom        float32
+	below, keyboard, wrapped bool
 }
 
-func markdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, p palette, reduced bool) {
+func markdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32, p palette, reduced bool) markdown.FileActionPlacement {
 	s := ui.Local(link, fileActionStateKey{start}, func() fileActionState { return fileActionState{} })
 	now := c.Now()
 	bounds := link.Bounds()
 	x, y, over := link.PointerPosition()
+	// 跨行链接的 PointerPosition 覆盖整个联合包围盒；结合 Hovered 确保只在真实文字碎片上触发。
+	hovered := over && link.Hovered()
 	keyFocus := link.FocusVisible() || s.keyboard
 	width := float32(24*len(actions) + 4)
 	const clearance = fileActionHeight + fileActionGap
-	bridgeY := float32(-clearance)
+	if hovered && !s.since.IsZero() && s.wrapped && (y < s.rowTop || y >= s.rowBottom) {
+		s.since = time.Time{}
+		s.shown = time.Time{}
+	}
+	bridgeY := s.rowTop - clearance
 	if s.below {
-		bridgeY = bounds.H
+		bridgeY = s.rowBottom
 	}
 	// PointerPosition 包含子按钮的实际位置；不能用父行 Hovered 与可点击子节点争抢命中。
 	bridge := ui.Rect{X: s.offset, Y: bridgeY, W: width, H: clearance}
-	inside := over || keyFocus || !s.shown.IsZero() && bridge.Contains(x, y)
+	inside := hovered || keyFocus || !s.shown.IsZero() && bridge.Contains(x, y)
 	if inside {
 		s.left = time.Time{}
 		if s.since.IsZero() {
 			s.since = now
 			winW, winH := c.Size()
-			s.below = bounds.Y < clearance && bounds.Y < winH-bounds.Y-bounds.H
+			localY := float32(0)
+			if hovered {
+				localY = y
+			}
+			s.rowTop, s.rowBottom, s.wrapped = markdown.LinkRowBounds(bounds, lineH, localY)
+			winRowTop := bounds.Y + s.rowTop
+			winRowBottom := bounds.Y + s.rowBottom
+			s.below = winRowTop < clearance && winRowTop < winH-winRowBottom
 			s.offset = max(0, bounds.W-width)
-			if over {
+			if hovered {
 				s.offset = min(s.offset, max(0, x-width/2))
 			}
 			s.offset = max(-bounds.X, min(s.offset, winW-bounds.X-width))
+			if hovered {
+				s.anchorX = x
+			} else {
+				s.anchorX = s.offset + width/2
+			}
 		}
 		if s.shown.IsZero() {
 			if wait := fileActionSettle - now.Sub(s.since); wait > 0 && !keyFocus {
 				c.After(wait)
-				return
+				return markdown.FileActionPlacement{}
 			}
 			s.shown = now
 		}
 	} else {
 		if s.shown.IsZero() {
 			s.since = time.Time{}
-			return
+			return markdown.FileActionPlacement{}
 		}
 		if s.left.IsZero() {
 			s.left = now
@@ -78,7 +97,7 @@ func markdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.Fi
 			c.After(-age)
 		} else if reduced || age >= fileActionFade {
 			*s = fileActionState{}
-			return
+			return markdown.FileActionPlacement{}
 		} else {
 			alpha = min(alpha, 1-float32(age)/float32(fileActionFade))
 		}
@@ -89,19 +108,29 @@ func markdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.Fi
 	ui.Overlay(c, func() {
 		barWrap := ui.Column(c.Key(fileActionStateKey{start})).Width(width).Height(clearance).Opacity(alpha)
 		delta := 3 * (1 - alpha)
-		if s.below {
-			barWrap.AttachTo(link, ui.AnchorBottomLeft, ui.AnchorTopLeft).Padding(fileActionGap, 0, 0, 0)
-			delta = -delta
+		if s.wrapped {
+			if s.below {
+				barWrap.Absolute().Left(bounds.X+s.offset).Top(bounds.Y+s.rowBottom).Padding(fileActionGap, 0, 0, 0)
+				delta = -delta
+			} else {
+				barWrap.Absolute().Left(bounds.X+s.offset).Top(bounds.Y+s.rowTop-clearance).Padding(0, 0, fileActionGap, 0)
+			}
+			barWrap.Translate(0, delta)
 		} else {
-			barWrap.AttachTo(link, ui.AnchorTopLeft, ui.AnchorBottomLeft).Padding(0, 0, fileActionGap, 0)
+			if s.below {
+				barWrap.AttachTo(link, ui.AnchorBottomLeft, ui.AnchorTopLeft).Padding(fileActionGap, 0, 0, 0)
+				delta = -delta
+			} else {
+				barWrap.AttachTo(link, ui.AnchorTopLeft, ui.AnchorBottomLeft).Padding(0, 0, fileActionGap, 0)
+			}
+			barWrap.Margin(0, 0, 0, s.offset).Translate(0, delta)
 		}
-		barWrap.Margin(0, 0, 0, s.offset).Translate(0, delta)
 		s.keyboard = false
 		barWrap.Children(func() {
 			bar := ui.Row(c).Size(width, fileActionHeight).Padding(2).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Radius(8).Background(p.core.Float).Border(1, p.core.LineFloat)
 			p.core.ApplyPopoverShadow(bar).Children(func() {
 				for i, item := range actions {
-					btn := action.IconButton(c, p.core, action.IconSpec{Key: strconv.Itoa(i), Icon: item.Icon, Label: item.Label, Size: 22, IconSize: 14, Radius: 6, OnClick: item.OnClick})
+					btn := action.IconButton(c, p.core, action.IconSpec{Key: strconv.Itoa(i), Icon: item.Icon, Label: item.Label, TooltipBelow: s.below, Size: 22, IconSize: 14, Radius: 6, OnClick: item.OnClick})
 					if btn.FocusVisible() {
 						s.keyboard = true
 					}
@@ -109,4 +138,12 @@ func markdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.Fi
 			})
 		})
 	})
+	return markdown.FileActionPlacement{
+		Below:     s.below,
+		Clearance: clearance,
+		Wrapped:   s.wrapped,
+		RowTop:    s.rowTop,
+		RowBottom: s.rowBottom,
+		AnchorX:   s.anchorX,
+	}
 }

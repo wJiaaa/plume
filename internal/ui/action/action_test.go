@@ -98,3 +98,34 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 		}
 	}
 }
+
+func TestIconButtonTooltipBelow(t *testing.T) {
+	p := theme.Compute(true, ui.Hex("#339cff"), 1)
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Padding(60, 40).Children(func() {
+			IconButton(c, p, IconSpec{
+				Key:          "ic-below",
+				Icon:         icons.ExternalLink,
+				Label:        "外部打开",
+				TooltipBelow: true,
+			})
+		})
+	}, 280, 180)
+	btn, ok := tt.Access("外部打开")
+	if !ok {
+		t.Fatal("未找到图标按钮")
+	}
+	tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
+	if !ok {
+		t.Fatalf("悬停后未显示底部提示，当前文本=%q", tt.Texts())
+	}
+	if tip.Bounds.Y < btn.Bounds.Y+btn.Bounds.H {
+		t.Fatalf("TooltipBelow=true 时提示应位于按钮下方：btn=%+v tip=%+v", btn.Bounds, tip.Bounds)
+	}
+}

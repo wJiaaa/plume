@@ -108,28 +108,40 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 		a.settingsRow(c, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
 			eds := detectInstalledEditors()
 			curLabel := m.SettingsPreferredEditorAuto()
+			var curIcon ui.ImageSource
 			if a.prefs.PreferredEditor != "" {
 				for _, ed := range eds {
 					if ed.ID == a.prefs.PreferredEditor {
 						curLabel = ed.Name
+						if ed.Bitmap != nil {
+							curIcon = ed.Bitmap
+						}
 						break
 					}
 				}
 			}
 			sel := form.Select(c, p.core, form.SelectSpec{
-				Key:   "set-preferred-editor",
-				Label: m.SettingsPreferredEditorTitle(),
-				Value: curLabel,
-				Width: 176,
+				Key:          "set-preferred-editor",
+				Label:        m.SettingsPreferredEditorTitle(),
+				Value:        curLabel,
+				LeadingImage: curIcon,
+				Width:        176,
 			})
 			sel.Menu(func(menu *ui.Menu) {
-				if menu.Item(m.SettingsPreferredEditorAuto()).Chosen() {
+				if menu.Item(m.SettingsPreferredEditorAuto()).Checked(a.prefs.PreferredEditor == "").Chosen() {
 					a.prefs.PreferredEditor = ""
 					a.savePreferences()
 				}
+				if len(eds) > 0 {
+					menu.Separator()
+				}
 				for _, ed := range eds {
 					choice := ed
-					if menu.Item(choice.Name).Chosen() {
+					item := menu.Item(choice.Name).Checked(a.prefs.PreferredEditor == choice.ID)
+					if choice.MenuIcon != nil {
+						item.Icon(choice.MenuIcon)
+					}
+					if item.Chosen() {
 						a.prefs.PreferredEditor = choice.ID
 						a.savePreferences()
 					}

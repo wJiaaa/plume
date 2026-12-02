@@ -1,12 +1,24 @@
 package form
 
 import (
+	"image"
+	"image/color"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/theme"
 )
+
+func testSolidBitmap(w, h int) *ui.Bitmap {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 0x33, G: 0x9c, B: 0xff, A: 0xff})
+		}
+	}
+	return ui.NewBitmap(img)
+}
 
 func TestSliderAndSelectComponents(t *testing.T) {
 	for _, dark := range []bool{false, true} {
@@ -36,19 +48,22 @@ func TestSliderAndSelectComponents(t *testing.T) {
 					OnChange: func(float64) { disabledSliderChanged = true },
 				})
 				Select(c, p, SelectSpec{
-					Key:         "sel-editor",
-					Label:       "默认编辑器",
-					Value:       "Zed",
-					Placeholder: "请选择",
-					Width:       160,
-					OnClick:     func() { selectClicked = true },
+					Key:          "sel-editor",
+					Label:        "默认编辑器",
+					Value:        "Zed",
+					LeadingImage: testSolidBitmap(16, 16),
+					Placeholder:  "请选择",
+					Width:        160,
+					OnClick:      func() { selectClicked = true },
 				})
+				var nilBitmap *ui.Bitmap
 				Select(c, p, SelectSpec{
-					Key:         "sel-disabled",
-					Label:       "禁用选择框",
-					Placeholder: "不可用",
-					Disabled:    true,
-					OnClick:     func() { t.Error("禁用选择框不应触发点击") },
+					Key:          "sel-disabled",
+					Label:        "禁用选择框",
+					Placeholder:  "不可用",
+					LeadingImage: nilBitmap,
+					Disabled:     true,
+					OnClick:      func() { t.Error("禁用选择框不应触发点击") },
 				})
 			})
 		}, 400, 240)
@@ -57,6 +72,27 @@ func TestSliderAndSelectComponents(t *testing.T) {
 
 		if !tester.HasText("Zed") || !tester.HasText("不可用") {
 			t.Fatalf("dark=%v Select 缺少预期文本", dark)
+		}
+		if box, ok := tester.Find("默认编辑器"); !ok {
+			t.Fatalf("dark=%v 未找到带图标 Select 区域", dark)
+		} else {
+			img := tester.Image()
+			foundIconPixel := false
+			for y := int(box.Y); y < int(box.Y+box.H); y++ {
+				for x := int(box.X); x < int(box.X+40) && x < int(box.X+box.W); x++ {
+					px := img.RGBAAt(x, y)
+					if px.B > 200 && px.R < 90 {
+						foundIconPixel = true
+						break
+					}
+				}
+				if foundIconPixel {
+					break
+				}
+			}
+			if !foundIconPixel {
+				t.Fatalf("dark=%v Select 左侧未渲染 LeadingImage 图标像素（box=%+v）", dark, box)
+			}
 		}
 		if err := tester.Click("默认编辑器"); err != nil {
 			t.Fatalf("dark=%v 无法点击 Select：%v", dark, err)
