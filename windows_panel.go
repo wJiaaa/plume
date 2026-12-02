@@ -33,6 +33,7 @@ func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
 	if len(a.panelTabs) == 0 {
 		a.activePanelTabID = 0
 		a.panelOpen = false
+		a.panelHeader.maximized = false
 	} else if a.activePanelTabID == tabID {
 		a.activePanelTabID = a.panelTabs[min(idx, len(a.panelTabs)-1)].id
 	}
@@ -177,8 +178,8 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 		}
 	}
 	a.panelOpen = true
-	// 收回单实例面板（文件树/Git）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
-	if tab.kind == panelFiles || tab.kind == panelGit {
+	// 收回单实例面板（文件树/Git/换肤工坊）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
+	if tab.kind == panelFiles || tab.kind == panelGit || tab.kind == panelSkinStudio {
 		kept := a.panelTabs[:0]
 		for _, existing := range a.panelTabs {
 			if existing != nil && existing.kind == tab.kind && existing.id != tab.id {
@@ -201,8 +202,7 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 }
 
 func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
-	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := a.resolvedThemePalette(c)
 	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 

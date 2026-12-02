@@ -4,8 +4,10 @@ package gitutil
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,26 +22,38 @@ const (
 
 // FileChange 表示 git status --porcelain 里的一条改动文件。
 type FileChange struct {
-	Path      string
-	Index     byte // 暂存区状态（'M','A','D','R','?' 或 ' '）
-	WorkTree  byte // 工作区状态
-	Staged    bool
-	Unstaged  bool
-	Untracked bool
+	Path            string
+	OldPath         string // 重命名/复制时的源路径
+	Index           byte   // 暂存区状态（'M','A','D','R','?' 或 ' '）
+	WorkTree        byte   // 工作区状态
+	Staged          bool
+	Unstaged        bool
+	Untracked       bool
+	StagedAdded     int
+	StagedRemoved   int
+	UnstagedAdded   int
+	UnstagedRemoved int
 }
 
 // Status 汇总一个目录的 Git 仓库状态。
 type Status struct {
-	IsRepo    bool
-	Root      string
-	Branch    string
-	Changes   []FileChange
-	Added     int    // 工作区未提交新增总行数（已暂存 + 未暂存 + 未跟踪文本文件）
-	Removed   int    // 工作区未提交删除总行数
-	Upstream  string // 上游追踪分支（如 origin/mygo），无上游为空
-	Ahead     int    // 领先上游提交数
-	Behind    int    // 落后上游提交数
-	ErrReason string // 存在 .git 但 git 不可读/受损时保留原因，便于向用户说明
+	IsRepo          bool
+	Root            string
+	Branch          string
+	Changes         []FileChange
+	Added           int         // 工作区未提交新增总行数（已暂存 + 未暂存 + 未跟踪文本文件）
+	Removed         int         // 工作区未提交删除总行数
+	Upstream        string      // 上游追踪分支（如 origin/mygo），无上游为空
+	Ahead           int         // 领先上游提交数
+	Behind          int         // 落后上游提交数
+	RemoteState     RemoteState // 与远端跟踪分支的关系分类
+	Remote          string      // 默认推送远端名
+	Operation       string      // 进行中的变基/合并/拣选/回滚/二分操作
+	Head            string      // 游离 HEAD 时的短哈希
+	Unpushed        *int        // 未推送提交数；无远端基准时为 nil
+	HasHead         bool        // 是否已有首次提交
+	IsDefaultBranch bool        // 当前分支是否为默认分支
+	ErrReason       string      // 存在 .git 但 git 不可读/受损时保留原因，便于向用户说明
 }
 
 // BranchList 汇总本地和仅存在于远端的分支列表。
@@ -49,12 +63,28 @@ type BranchList struct {
 	Remote  []string
 }
 
-// Inspect 读取 dir 所属 Git 仓库的根路径、当前分支、改动文件列表、未提交增删行数与上游距离。
+// runGit 与 runGitLimited 统一委托给只读强隔离执行器（同时剥离 GIT_* 仓库绑定变量并禁用危险配置键）。
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitSafe(ctx, dir, args...)
+}
+
+func runGitLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
+	return runGitSafeLimited(ctx, dir, maxStdout, args...)
+}
+
+// Inspect 读取 dir 所属 Git 仓库的根路径、当前分支、改动文件列表、单文件与总增删行数及远端同步状态。
 func Inspect(ctx context.Context, dir string) (Status, error) {
 	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "not a git repository") {
+			return Status{IsRepo: false}, nil
+		}
+		if errors.Is(err, exec.ErrNotFound) || strings.Contains(lower, "dubious ownership") || strings.Contains(lower, "executable file not found") {
+			return Status{IsRepo: false, ErrReason: err.Error()}, err
+		}
 		if reason := unreadableRepoReason(dir, err); reason != "" {
-			return Status{IsRepo: false, ErrReason: reason}, nil
+			return Status{IsRepo: false, ErrReason: reason}, err
 		}
 		return Status{IsRepo: false}, nil
 	}
@@ -67,6 +97,7 @@ func Inspect(ctx context.Context, dir string) (Status, error) {
 
 	header, changes := parseStatusZ(porcelain)
 	branch, hasHead := parseStatusBranch(header)
+	symBranch := symbolicBranch(ctx, root)
 	if branch == "" {
 		branch = currentBranch(ctx, root)
 	}
@@ -76,71 +107,37 @@ func Inspect(ctx context.Context, dir string) (Status, error) {
 		Root:    root,
 		Branch:  branch,
 		Changes: changes,
+		HasHead: hasHead,
 	}
 
 	if len(changes) > 0 {
-		st.Added, st.Removed = workspaceDiffStats(ctx, root, changes, hasHead)
+		st.Added, st.Removed = populateFileDiffStats(ctx, root, st.Changes, hasHead)
 	}
 	if hasHead {
 		st.Upstream, st.Ahead, st.Behind = upstreamDistance(ctx, root)
 	}
+	op := operationInProgress(ctx, root)
+	remotes := remoteNames(ctx, root)
+	st.Operation = op
+	st.RemoteState, st.Remote = classifyRemote(header, symBranch, st.Upstream, op, remotes)
+	if st.RemoteState == RemoteTracking {
+		ahead := st.Ahead
+		st.Unpushed = &ahead
+	} else if st.RemoteState == RemoteNoUpstream && st.Remote != "" && symBranch != "" {
+		st.Unpushed = unpushedWithoutUpstream(ctx, root, st.Remote, symBranch)
+	}
+	if st.RemoteState == RemoteDetached {
+		st.Head = shortHeadSHA(ctx, root)
+	}
+	if symBranch != "" {
+		def := originDefaultBranch(ctx, root, st.Remote)
+		if def != "" {
+			st.IsDefaultBranch = symBranch == def
+		} else {
+			st.IsDefaultBranch = symBranch == "main" || symBranch == "master"
+		}
+	}
 	return st, nil
-}
-
-func unreadableRepoReason(dir string, err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := strings.TrimSpace(err.Error())
-	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "not a git repository") {
-		return ""
-	}
-	if strings.Contains(lower, "dubious ownership") || strings.Contains(lower, "permission denied") ||
-		strings.Contains(lower, "bad config") || strings.Contains(lower, "not a git") ||
-		len(findNearestGitConfigs(dir)) > 0 {
-		return msg
-	}
-	return ""
-}
-
-// DiscoverSubRepos 在非 Git 根目录下探测最多 2 层深度的嵌套子仓库（上限 12 个），忽略依赖与构建目录。
-func DiscoverSubRepos(dir string) []string {
-	if strings.TrimSpace(dir) == "" {
-		return nil
-	}
-	skip := map[string]bool{
-		".git": true, "node_modules": true, "vendor": true, "dist": true,
-		"build": true, ".next": true, "target": true, ".venv": true,
-	}
-	var repos []string
-	var walk func(cur string, depth int)
-	walk = func(cur string, depth int) {
-		if depth > 2 || len(repos) >= 12 {
-			return
-		}
-		entries, err := os.ReadDir(cur)
-		if err != nil {
-			return
-		}
-		for _, e := range entries {
-			if len(repos) >= 12 {
-				return
-			}
-			name := e.Name()
-			if !e.IsDir() || skip[name] || (strings.HasPrefix(name, ".") && name != ".git") {
-				continue
-			}
-			sub := filepath.Join(cur, name)
-			if _, err := os.Lstat(filepath.Join(sub, ".git")); err == nil {
-				repos = append(repos, sub)
-				continue
-			}
-			walk(sub, depth+1)
-		}
-	}
-	walk(dir, 1)
-	return repos
 }
 
 func currentBranch(ctx context.Context, root string) string {
@@ -173,8 +170,12 @@ func parseStatusZ(out string) (header string, changes []FileChange) {
 		}
 		x, y := field[0], field[1]
 		path := field[3:]
-		// 重命名/复制在 -z 格式里紧跟一个旧路径字段，需跳过以免误记为独立文件。
+		oldPath := ""
+		// 重命名/复制在 -z 格式里紧跟一个旧路径字段，需记录源路径并跳过以免误记为独立文件。
 		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			if i+1 < len(fields) {
+				oldPath = fields[i+1]
+			}
 			i++
 		}
 		if path == "" {
@@ -182,6 +183,7 @@ func parseStatusZ(out string) (header string, changes []FileChange) {
 		}
 		changes = append(changes, FileChange{
 			Path:      path,
+			OldPath:   oldPath,
 			Index:     x,
 			WorkTree:  y,
 			Untracked: x == '?' && y == '?',
@@ -212,6 +214,7 @@ func parseStatusBranch(header string) (branch string, born bool) {
 type numstatEntry struct {
 	added   int
 	removed int
+	binary  bool
 }
 
 func parseNumstatZ(out string) map[string]numstatEntry {
@@ -246,34 +249,68 @@ func parseNumstatZ(out string) map[string]numstatEntry {
 			continue
 		}
 		var entry numstatEntry
-		if addedRaw != "-" {
-			entry.added, _ = strconv.Atoi(addedRaw)
-		}
-		if removedRaw != "-" {
-			entry.removed, _ = strconv.Atoi(removedRaw)
+		if addedRaw == "-" && removedRaw == "-" {
+			entry.binary = true
+		} else {
+			if addedRaw != "-" {
+				entry.added, _ = strconv.Atoi(addedRaw)
+			}
+			if removedRaw != "-" {
+				entry.removed, _ = strconv.Atoi(removedRaw)
+			}
 		}
 		res[path] = entry
 	}
 	return res
 }
 
-func workspaceDiffStats(ctx context.Context, root string, changes []FileChange, hasHead bool) (added, removed int) {
-	var tracked map[string]numstatEntry
+func populateFileDiffStats(ctx context.Context, root string, changes []FileChange, hasHead bool) (added, removed int) {
+	var stagedStats, unstagedStats, headStats map[string]numstatEntry
 	if hasHead {
+		if out, err := runGitSafe(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--cached", "--"); err == nil {
+			stagedStats = parseNumstatZ(out)
+		}
 		if out, err := runGitSafe(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--ignore-submodules=dirty", "HEAD", "--"); err == nil {
-			tracked = parseNumstatZ(out)
+			headStats = parseNumstatZ(out)
+		}
+	} else {
+		if out, err := runGitSafe(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--cached", EmptyTreeSHA, "--"); err == nil {
+			stagedStats = parseNumstatZ(out)
 		}
 	}
+	if out, err := runGitSafe(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--ignore-submodules=dirty", "--"); err == nil {
+		unstagedStats = parseNumstatZ(out)
+	}
+
 	limit := min(len(changes), maxStatFiles)
 	for i := range limit {
-		ch := changes[i]
-		if known, ok := tracked[ch.Path]; ok {
+		ch := &changes[i]
+		if ch.Staged {
+			if st, ok := stagedStats[ch.Path]; ok {
+				ch.StagedAdded = st.added
+				ch.StagedRemoved = st.removed
+			}
+		}
+		if ch.Unstaged {
+			if ch.Untracked {
+				ch.UnstagedAdded = countNewFileLines(filepath.Join(root, filepath.FromSlash(ch.Path)))
+			} else if st, ok := unstagedStats[ch.Path]; ok {
+				ch.UnstagedAdded = st.added
+				ch.UnstagedRemoved = st.removed
+			}
+		}
+		if known, ok := headStats[ch.Path]; ok {
 			added += known.added
 			removed += known.removed
-			continue
-		}
-		if ch.Untracked || !hasHead {
-			added += countNewFileLines(filepath.Join(root, filepath.FromSlash(ch.Path)))
+		} else if ch.Untracked {
+			added += ch.UnstagedAdded
+		} else if !hasHead {
+			if ch.Staged {
+				added += ch.StagedAdded
+				removed += ch.StagedRemoved
+			} else {
+				added += countNewFileLines(filepath.Join(root, filepath.FromSlash(ch.Path)))
+			}
 		}
 	}
 	return added, removed
@@ -303,51 +340,4 @@ func countNewFileLines(path string) int {
 		return 1
 	}
 	return bytes.Count(raw, []byte{'\n'}) + 1
-}
-
-func upstreamDistance(ctx context.Context, root string) (upstream string, ahead, behind int) {
-	up, err := runGitSafe(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-	if err != nil {
-		return "", 0, 0
-	}
-	up = strings.TrimSpace(up)
-	if up == "" {
-		return "", 0, 0
-	}
-	counts, err := runGitSafe(ctx, root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
-	if err != nil {
-		return "", 0, 0
-	}
-	parts := strings.Fields(counts)
-	if len(parts) != 2 {
-		return "", 0, 0
-	}
-	a, err1 := strconv.Atoi(parts[0])
-	b, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil {
-		return "", 0, 0
-	}
-	return up, a, b
-}
-
-// ListTrackedFiles 使用安全只读 git 配置返回仓内全部受追踪文件（POSIX 斜杠相对路径，NUL 分隔零转义误差）。
-func ListTrackedFiles(ctx context.Context, dir string) ([]string, error) {
-	if strings.TrimSpace(dir) == "" {
-		return nil, nil
-	}
-	out, err := runGitSafe(ctx, dir, "ls-files", "-z")
-	if err != nil {
-		return nil, err
-	}
-	if out == "" {
-		return nil, nil
-	}
-	parts := strings.Split(out, "\x00")
-	files := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p != "" {
-			files = append(files, p)
-		}
-	}
-	return files, nil
 }

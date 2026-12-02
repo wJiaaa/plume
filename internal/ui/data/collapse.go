@@ -74,17 +74,19 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 	return shown
 }
 
-type critSpring struct {
-	at    float64
-	speed float64
+// Spring 是一个临界阻尼弹簧的位置和速度（每毫秒），由 AdvanceSpring 推进。行露出和对话贴底追赶共用。
+type Spring struct {
+	At    float64
+	Speed float64
 }
 
-func advanceCritSpring(s *critSpring, target, omega, dtMs float64) {
-	offset := s.at - target
+// AdvanceSpring 是临界阻尼弹簧朝 target 走 dtMs 毫秒的精确解（对齐旧 Plume spring.ts advance），步长再大也不冲过头、不发散。
+func AdvanceSpring(s *Spring, target, omega, dtMs float64) {
+	offset := s.At - target
 	decay := math.Exp(-omega * dtMs)
-	pull := s.speed + omega*offset
-	s.at = target + (offset+pull*dtMs)*decay
-	s.speed = (s.speed - omega*pull*dtMs) * decay
+	pull := s.Speed + omega*offset
+	s.At = target + (offset+pull*dtMs)*decay
+	s.Speed = (s.Speed - omega*pull*dtMs) * decay
 }
 
 type revealRowsState struct {
@@ -93,8 +95,8 @@ type revealRowsState struct {
 	pendingRows   int
 	pendingFrames int
 	lastTotalH    float64
-	ramp          critSpring
-	shown         critSpring
+	ramp          Spring
+	shown         Spring
 	lastAt        time.Time
 	active        bool
 }
@@ -119,9 +121,10 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 		st.initialized = true
 		st.seenRows = rowCount
 		st.pendingRows = 0
+		st.pendingFrames = 0
 		st.lastTotalH = innerH
-		st.ramp = critSpring{}
-		st.shown = critSpring{}
+		st.ramp = Spring{}
+		st.shown = Spring{}
 		st.lastAt = now
 		st.active = false
 		return
@@ -152,8 +155,8 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 		st.pendingRows = 0
 		st.pendingFrames = 0
 		st.lastTotalH = innerH
-		st.ramp = critSpring{}
-		st.shown = critSpring{}
+		st.ramp = Spring{}
+		st.shown = Spring{}
 		st.active = false
 		st.lastAt = now
 		return
@@ -170,8 +173,8 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 	if st.pendingRows > 0 {
 		if innerH > st.lastTotalH+0.5 {
 			added := innerH - st.lastTotalH
-			st.ramp.at += added
-			st.shown.at += added
+			st.ramp.At += added
+			st.shown.At += added
 			st.lastTotalH = innerH
 			st.pendingRows = 0
 			st.pendingFrames = 0
@@ -194,18 +197,18 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 
 	if st.pendingRows == 0 && dtMs > 0 {
 		omega := 1.0 / revealRowsTauMs
-		advanceCritSpring(&st.ramp, 0, omega, dtMs)
-		advanceCritSpring(&st.shown, st.ramp.at, 2*omega, dtMs)
-		if st.shown.at < 0.5 && st.ramp.at < 0.5 {
-			st.ramp = critSpring{}
-			st.shown = critSpring{}
+		AdvanceSpring(&st.ramp, 0, omega, dtMs)
+		AdvanceSpring(&st.shown, st.ramp.At, 2*omega, dtMs)
+		if st.shown.At < 0.5 && st.ramp.At < 0.5 {
+			st.ramp = Spring{}
+			st.shown = Spring{}
 			st.active = false
 			st.lastTotalH = innerH
 			return
 		}
 	}
 
-	visibleH := max(0.0, st.lastTotalH-st.shown.at)
+	visibleH := max(0.0, st.lastTotalH-st.shown.At)
 	inner.Absolute().Top(0).Left(0).Right(0)
 	clip.ClipY().Height(float32(visibleH))
 	c.AnimationFrame()

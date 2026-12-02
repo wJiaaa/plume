@@ -165,8 +165,7 @@ func (a *app) closeSessionWindow(sessionID string) {
 }
 
 func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
-	accent := accentPresets[a.prefs.Accent].color
-	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
+	p := a.resolvedThemePalette(c)
 	applyPlumeThemeContext(c, p)
 	c.Root().Background(p.shell)
 
@@ -339,4 +338,35 @@ func (a *app) sendToSession(sessionID, text string) {
 		return
 	}
 	a.startTurn(view, text, nil, false, model)
+}
+
+// --- 会话可见性与侧栏高亮 ---
+
+func (a *app) isSessionVisible(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	if a.currentID == sessionID {
+		return true
+	}
+	if a.sessionWindows != nil && a.sessionWindows[sessionID] != nil {
+		return true
+	}
+	return false
+}
+
+func (a *app) isSessionHighlightedInSidebar(sessionID string) bool {
+	return a.isSessionVisible(sessionID)
+}
+
+func (a *app) onSessionArchivedOrDeleted(sessionID string, deleted bool, wasArchived bool) {
+	if sessionID == "" {
+		return
+	}
+	if sw := a.sessionWindows[sessionID]; sw != nil && (deleted || !wasArchived) {
+		a.closeSessionWindow(sessionID)
+	}
+	if deleted {
+		a.cleanupSessionPanels(sessionID)
+	}
 }

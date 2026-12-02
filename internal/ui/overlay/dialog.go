@@ -4,7 +4,6 @@ package overlay
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/action"
 	"plume/internal/ui/theme"
@@ -58,7 +57,9 @@ type ConfirmDialogSpec struct {
 	OnConfirm    func()
 }
 
-// ModalDialog 渲染带半透明暗幕的居中模态卡片，支持外侧点击与 Escape 关闭。
+// ModalDialog 渲染带半透明暗幕的居中模态卡片，支持外侧按下与 Escape 关闭。
+// 动效与交互对齐旧版 Plume Overlay：200ms EasePlumeOut 原地 0.98→1 缩放淡入、120ms EasePlumeIn 原地淡出，
+// 零纵向位移与零元素级缩放（规避大屏 CPU ClipMask），整屏暗幕拦截点击穿透并遵循应用内三态 ReduceMotion。
 func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 	winW, winH := c.Size()
 	minW := spec.MinWidth
@@ -70,8 +71,10 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 		targetW = 400
 	}
 	dialogW := min(targetW, max(minW, winW-32))
+	maxH := max(float32(200), winH-32)
 
 	scrimAlpha := theme.Lerp(0.40, 0.50, p.DarkMix)
+	dialogTr := theme.DialogBackdropTransition(p.Reduced)
 
 	backdropKey := spec.BackdropKey
 	if backdropKey == "" {
@@ -79,29 +82,34 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 	}
 
 	ui.Overlay(c, func() {
-		p.Motion(ui.Box(c.Key(backdropKey)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, scrimAlpha)), motion.BackdropFade())
+		backdrop := p.Motion(
+			ui.Box(c.Key(backdropKey)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				Background(ui.RGBA(0, 0, 0, scrimAlpha)),
+			dialogTr,
+		)
+		// 整屏暗幕主动消费指针按下，阻止点击/悬停/顶部标题栏拖动穿透底层窗口，并按 mousedown 立即关闭。
+		backdropPressed := backdrop.Pressed()
 
-		card := p.CacheLayer(p.Motion(ui.Column(c.Key(spec.DialogKey)).Absolute().Width(dialogW).
-			Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Clip().
-			Modal().Role(ui.RoleDialog).Label(spec.Label), motion.Dialog()))
-		p.ApplyDialogShadow(card)
+		host := p.Motion(
+			ui.Box(c.Key(spec.DialogKey+"-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				Center().PassThrough(),
+			dialogTr,
+		)
+		var card ui.Element
+		host.Children(func() {
+			card = p.CacheLayer(ui.Column(c.Key(spec.DialogKey)).Width(dialogW).MaxHeight(maxH).
+				Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Clip().
+				Modal().Role(ui.RoleDialog).Label(spec.Label))
+			p.ApplyDialogShadow(card)
+			card.Effect(theme.DialogEnterScaleEffect(c, card, p.Reduced))
+			if spec.Body != nil {
+				card.Children(spec.Body)
+			}
+		})
 
-		estH := spec.EstHeight
-		if estH <= 0 {
-			estH = 176
-		}
-		if h := card.Bounds().H; h > 40 {
-			estH = h
-		}
-		card.Left((winW - dialogW) / 2).Top(max(float32(24), (winH-estH)/2))
-
-		if !spec.BlockClose && spec.OnClose != nil && (card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape)) {
+		if !spec.BlockClose && spec.OnClose != nil &&
+			(backdropPressed || card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape)) {
 			spec.OnClose()
-		}
-
-		if spec.Body != nil {
-			card.Children(spec.Body)
 		}
 	})
 }

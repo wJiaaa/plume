@@ -33,7 +33,10 @@ func formatToolCallLabelFor(m locales.Messages, tc *toolCallEntry, running bool,
 
 	switch tc.name {
 	case "read":
-		fp := relativeDisplayPath(cwd, args.path)
+		fp := strings.TrimSpace(args.path)
+		if fp != "" {
+			fp = filepath.Base(fp)
+		}
 		if fp == "" {
 			if running {
 				return toolCallLabel{verb: m.ToolReadingFile()}
@@ -45,11 +48,15 @@ func formatToolCallLabelFor(m locales.Messages, tc *toolCallEntry, running bool,
 			verb = m.ToolVerbReading()
 		}
 		var note string
-		if args.hasOffset && args.offset > 0 {
+		if (args.hasOffset && args.offset > 0) || (args.hasLimit && args.limit > 0) {
+			from := 1
+			if args.hasOffset && args.offset > 0 {
+				from = args.offset
+			}
 			if args.hasLimit && args.limit > 0 {
-				note = fmt.Sprintf("(%d–%d)", args.offset, args.offset+args.limit-1)
+				note = fmt.Sprintf("(%d–%d)", from, from+args.limit-1)
 			} else {
-				note = fmt.Sprintf("(%d–)", args.offset)
+				note = fmt.Sprintf("(%d–)", from)
 			}
 		}
 		return toolCallLabel{verb: verb, subject: fp, note: note}
@@ -157,6 +164,16 @@ func formatToolCallLabelFor(m locales.Messages, tc *toolCallEntry, running bool,
 			verb = m.ToolVerbRunning()
 		}
 		return toolCallLabel{verb: verb, subject: sub}
+	case "skin_studio_theme":
+		verb := m.SkinStudioToolVerb()
+		if running {
+			verb = m.SkinStudioToolVerbRunning()
+		}
+		subj := strings.TrimSpace(extractToolJSONString(args.effective, "name"))
+		if subj == "" {
+			subj = strings.TrimSpace(extractToolJSONString(args.effective, "id"))
+		}
+		return toolCallLabel{verb: verb, subject: subj}
 	default:
 		verb := toolDisplayNameFor(m, tc.name)
 		if running {
@@ -200,6 +217,8 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbSearch()
 	case "bash":
 		return m.ToolVerbRun()
+	case "skin_studio_theme":
+		return m.SkinStudioToolVerb()
 	default:
 		return name
 	}
@@ -308,6 +327,8 @@ func describeRunningCalls(active []*toolCallEntry, cwd string) string {
 	return describeRunningCallsFor(locales.In(i18n.Locale()), active, cwd)
 }
 
+// describeRunningCallsFor 对齐旧 Plume call-words.ts 的 describeRunning：
+// 单个运行中调用直接说它自己；多个并行调用按固定种类顺序按次计数，避免先结束哪一个时前后半句换位。
 func describeRunningCallsFor(m locales.Messages, active []*toolCallEntry, cwd string) string {
 	if len(active) == 0 {
 		return ""
@@ -315,5 +336,33 @@ func describeRunningCallsFor(m locales.Messages, active []*toolCallEntry, cwd st
 	if len(active) == 1 {
 		return formatToolCallLabelFor(m, active[0], true, cwd).plainText()
 	}
-	return m.ToolGroupActivePrefix(toolGroupHeadlineWithThoughtsFor(m, active, 0, false))
+	counts := map[string]int{}
+	for _, tc := range active {
+		switch tc.name {
+		case "read", "ls", "glob", "grep", "write", "edit", "bash":
+			counts[tc.name]++
+		default:
+			counts["other"]++
+		}
+	}
+	fixedKinds := []struct {
+		kind  string
+		label func(int) string
+	}{
+		{"read", m.ToolGroupReadFiles},
+		{"ls", m.ToolGroupListDirs},
+		{"glob", m.ToolGroupFindFiles},
+		{"grep", m.ToolGroupSearch},
+		{"write", m.ToolGroupCreateFiles},
+		{"edit", m.ToolGroupEditFiles},
+		{"bash", m.ToolGroupRunCommands},
+		{"other", m.ToolGroupOtherCalls},
+	}
+	var parts []string
+	for _, item := range fixedKinds {
+		if n := counts[item.kind]; n > 0 {
+			parts = append(parts, item.label(n))
+		}
+	}
+	return m.ToolGroupActivePrefix(strings.Join(parts, m.ToolGroupListSep()))
 }

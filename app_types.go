@@ -11,6 +11,7 @@ import (
 	"plume/internal/agent"
 	"plume/internal/llm"
 	"plume/internal/magpie"
+	"plume/internal/markdown"
 	"plume/internal/session"
 )
 
@@ -47,6 +48,12 @@ type chatMessage struct {
 	done bool
 	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
 	pace *streamPace
+	// streamed 标记回复经历过流式输出；replyRevealedOnce 在末尾完全淡入后置真，
+	// 随后长回复自动切为块级虚拟化行，不影响流式释字与追高动效。
+	streamed          bool
+	replyRevealedOnce bool
+	replyChunksText   string
+	replyChunks       *markdown.PreparedDocument
 	// stopped、failed 说明回复怎么结束的，画在回复下面。
 	stopped        bool
 	failed         string
@@ -69,13 +76,27 @@ type chatMessage struct {
 	usage        *llm.Usage
 	copiedUntil  time.Time
 
-	// 运行行在流式期间的进展、滑动窗口采样和到达记录（按视图时钟 c.Now 记）。
+	// runStartedAt 供运行行按视图时钟 c.Now 计本轮耗时（历史与单测可直接预设）。
 	runStartedAt time.Time
+	// progressAt 记录本条流式消息最近一次收到文本或思考增量的时间，供文件签 300ms 停等窗使用。
+	progressAt time.Time
+}
+
+// turnRunMetrics 追踪整轮对话的运行行状态（跨多步工具调用保持连续，对齐旧 Plume RunningIndicator）。
+type turnRunMetrics struct {
+	turnKey      int
+	startedAt    time.Time
+	progressStep int
 	progressLen  int
 	progressAt   time.Time
+	seenProgress bool
+	proseMsgID   int
+	proseLen     int
+	proseAt      time.Time
 	rateSamples  []rateSample
 	liveRate     float64
 	arrivals     []textArrival
+	traceMsgID   int
 	traceChars   int
 }
 
@@ -104,6 +125,8 @@ type retryEntry struct {
 type lightboxImage struct {
 	title string
 	path  string
+	// Markdown 图片非空时保存 workspace 根目录，每次读取前重新校验。
+	root string
 }
 
 type imageLightboxState struct {
@@ -181,6 +204,8 @@ type sessionView struct {
 	lastToolName       string
 	lastToolSummary    string
 	lastToolFinishedAt time.Time
+	// turnRun 承载当前活跃回合的运行行速率、心电图与静默计时状态。
+	turnRun turnRunMetrics
 	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
 	touchedFiles map[string]bool
 	// selQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。

@@ -52,15 +52,22 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 			}
 		}
 	}
-	if !a.hasAnyOverlayOpen() && !a.panelFocusWithin(c) {
-		if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
-			a.stepHistory(-1)
+	if !a.hasAnyOverlayOpen() {
+		escapeHandled := false
+		if a.panelOpen && a.panelHeader.maximized && !a.panelConsumesEscape(c) && c.Shortcut(0, ui.KeyEscape) {
+			a.setPanelMaximized(c, false)
+			escapeHandled = true
 		}
-		if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
-			a.stepHistory(1)
-		}
-		if a.inputHistoryCursor < 0 && c.Shortcut(0, ui.KeyEscape) {
-			a.stopCurrent()
+		if !a.panelFocusWithin(c) {
+			if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
+				a.stepHistory(-1)
+			}
+			if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
+				a.stepHistory(1)
+			}
+			if !escapeHandled && a.inputHistoryCursor < 0 && c.Shortcut(0, ui.KeyEscape) {
+				a.stopCurrent()
+			}
 		}
 	}
 }

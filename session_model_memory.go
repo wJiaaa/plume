@@ -62,12 +62,10 @@ func (a *app) thinkingEffortForSession(sessionID string) llm.ThinkingEffort {
 }
 
 func parseThinkingEffort(raw string, fallback llm.ThinkingEffort) llm.ThinkingEffort {
-	switch llm.ThinkingEffort(raw) {
-	case llm.ThinkingOff, llm.ThinkingLow, llm.ThinkingMedium, llm.ThinkingHigh:
-		return llm.ThinkingEffort(raw)
-	default:
-		return fallback
+	if normalized := llm.NormalizeThinkingEffort(llm.ThinkingEffort(raw)); normalized != "" {
+		return normalized
 	}
+	return fallback
 }
 
 // syncSessionModelAndEffortOnSwitch 在切换会话或刷新网关后同步模型选择下标与思考滑杆，不污染全局默认偏好。
@@ -83,12 +81,11 @@ func (a *app) syncSessionModelAndEffortOnSwitch() {
 		a.modelIdx = 0
 	}
 	curEffort := a.activeThinkingEffort()
-	for i, opt := range thinkingOptions {
-		if opt.value == curEffort {
-			a.thinkingSliderVal = float64(i)
-			break
-		}
+	options := thinkingOptions
+	if len(a.models) > 0 {
+		options = thinkingOptionsForModel(a.currentComposerModel(a.modelIdx))
 	}
+	a.thinkingSliderVal = float64(thinkingOptionIndex(curEffort, options))
 }
 
 func (a *app) sessionIsConnectingOrRetrying(sessionID string) bool {

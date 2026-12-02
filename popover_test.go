@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,9 +27,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 
 	// 准备 Git 仓库项目与收紧配置，顺带验证项目选择、分支切换与权限菜单。
 	repo := initTempGitRepo(t)
-	if out, err := exec.Command("git", "-C", repo, "branch", "feature-pop").CombinedOutput(); err != nil {
-		t.Fatalf("git branch 失败：%v\n%s", err, out)
-	}
+	runTempGit(t, repo, "branch", "feature-pop")
 	if err := os.MkdirAll(filepath.Join(repo, ".plume"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -207,28 +204,6 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-
-	// 设置页默认模型下拉：向下弹出（顶边距选择框底边 8px，右缘对齐）。
-	h.app.settingsSection = secModels
-	h.app.settingsOpen = true
-	h.tester.Frame()
-	h.settle()
-	selLabel := "当前模型：" + testGateway.Models[0].Name
-	selRect, ok := h.tester.Find(selLabel)
-	if !ok {
-		t.Fatalf("设置页找不到默认模型选择框 %q", selLabel)
-	}
-	if err := h.tester.Click(selLabel); err != nil {
-		t.Fatal(err)
-	}
-	h.tester.Frame()
-	h.settle()
-	settingsModelCard, ok := h.tester.Find("选择模型")
-	if !ok {
-		t.Fatal("设置页点击默认模型下拉未弹出模型菜单")
-	}
-	assertNear(t, "设置页模型菜单顶边距选择框底边 8px", settingsModelCard.Y, selRect.Y+selRect.H+popoverGap)
-	assertNear(t, "设置页模型菜单右缘对齐选择框", settingsModelCard.X+settingsModelCard.W, selRect.X+selRect.W)
 }
 
 func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
@@ -595,9 +570,7 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	h.app.setGateway(testGateway)
 
 	repo := initTempGitRepo(t)
-	if out, err := exec.Command("git", "-C", repo, "branch", "feature-focus").CombinedOutput(); err != nil {
-		t.Fatalf("git branch 失败：%v\n%s", err, out)
-	}
+	runTempGit(t, repo, "branch", "feature-focus")
 	h.app.addProjectPath(repo)
 	h.applyUntil("项目与 Git 状态就绪", func() bool {
 		return h.app.gitStatus != nil && h.app.gitStatus.IsRepo

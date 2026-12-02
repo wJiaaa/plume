@@ -53,17 +53,19 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 	}
 
 	store, turnAgent, update := a.store, a.agent, a.update
-	turnModel := a.newModel(a.gateway, model.modelID)
+	turnModel := a.createTurnModel(model)
 	retryPolicy := a.prefs.retryPolicy()
 	activeEffort := a.thinkingEffortForSession(view.id)
+	supportsThinking := model.supportsThinking
 	streamOpts := llm.StreamOptions{
-		Thinking: activeEffort,
-		Retry:    &retryPolicy,
-		MediaDir: a.mediaDir(),
+		Thinking:         llm.EffectiveThinking(activeEffort, supportsThinking, model.thinkingOptions),
+		SupportsThinking: &supportsThinking,
+		ThinkingOptions:  model.thinkingOptions,
+		Retry:            &retryPolicy,
+		MediaDir:         a.mediaDir(),
 	}
 	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12
-	gatewaySnap := a.gateway
-	modelIDSnap := model.modelID
+	modelSnap := model
 	chosenFullModelID := model.id
 	chosenEffortSnap := string(activeEffort)
 	newProjectID, newCWD := "", ""
@@ -111,7 +113,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 
 		// 若本会话是新开的首轮且消息足够长，后台并行生成智能标题，绑定本轮 ctx 便于退出或取消时中止。
 		if wantAutoTitle {
-			titleModel := a.newModel(gatewaySnap, modelIDSnap)
+			titleModel := a.createTurnModel(modelSnap)
 			a.turnWG.Add(1)
 			go func(sid, firstText string) {
 				defer a.turnWG.Done()
@@ -186,9 +188,11 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 					curReply.retry = nil
 					markWaitingRetries(curReply, "recovered")
 					closeThinkingTimer(curReply)
+					nowDelta := time.Now()
 					if curReply.firstWordAt.IsZero() {
-						curReply.firstWordAt = time.Now()
+						curReply.firstWordAt = nowDelta
 					}
+					curReply.progressAt = nowDelta
 					curReply.text += delta
 					view.recordUnreadIfAway()
 				})
@@ -197,9 +201,11 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				updateAndNotify(func() {
 					curReply.retry = nil
 					markWaitingRetries(curReply, "recovered")
+					nowDelta := time.Now()
 					if curReply.thinkingStartedAt.IsZero() {
-						curReply.thinkingStartedAt = time.Now()
+						curReply.thinkingStartedAt = nowDelta
 					}
+					curReply.progressAt = nowDelta
 					curReply.thinking += delta
 				})
 			},

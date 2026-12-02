@@ -27,11 +27,12 @@ type terminalFactory func(opts terminal.Options) (*terminal.Terminal, error)
 type panelTabKind string
 
 const (
-	panelStart    panelTabKind = "start"
-	panelTerminal panelTabKind = "terminal"
-	panelFiles    panelTabKind = "files"
-	panelPreview  panelTabKind = "preview"
-	panelGit      panelTabKind = "git"
+	panelStart      panelTabKind = "start"
+	panelTerminal   panelTabKind = "terminal"
+	panelFiles      panelTabKind = "files"
+	panelPreview    panelTabKind = "preview"
+	panelGit        panelTabKind = "git"
+	panelSkinStudio panelTabKind = "skin-studio"
 )
 
 // panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
@@ -94,6 +95,13 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			tailKey:      ui.KeyBackquote,
 			multiple:     true,
 		},
+		{
+			kind:        panelSkinStudio,
+			title:       m.SkinStudioTitle(),
+			description: m.SkinStudioDesc(),
+			icon:        iconPalette,
+			multiple:    false,
+		},
 	}
 }
 
@@ -147,6 +155,8 @@ func (tab *panelTab) labelFor(m locales.Messages) string {
 		return m.PanelPreviewTab()
 	case panelGit:
 		return "Git"
+	case panelSkinStudio:
+		return m.SkinStudioTitle()
 	default:
 		return terminalTabDisplayLabel(tab, m)
 	}
@@ -172,6 +182,8 @@ func (tab *panelTab) icon() *ui.SVG {
 		return iconFile
 	case panelGit:
 		return iconGitBranch
+	case panelSkinStudio:
+		return iconPalette
 	default:
 		return iconSquareTerminal
 	}
@@ -196,6 +208,8 @@ func (tab *panelTab) tooltip(m locales.Messages) string {
 			return shortenHomePath(tab.git.cwd)
 		}
 		return "Git"
+	case panelSkinStudio:
+		return m.SkinStudioTitle()
 	default:
 		return strings.TrimSpace(tab.title)
 	}
@@ -298,7 +312,7 @@ func (a *app) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW
 	return buildEdgeResizer(c, &a.panelResizer, edgeResizerSpec{
 		key:          "panel-resizer",
 		label:        m.PanelResizeLabel(),
-		enabled:      a.panelOpen && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
+		enabled:      a.panelOpen && !a.panelHeader.maximized && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
 		topInset:     topInset,
 		curWidth:     panelW,
 		minWidth:     minPanelW,

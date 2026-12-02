@@ -30,9 +30,9 @@ const (
 	// userBubbleSentWindow 对齐旧 Plume UserBubble.tsx 的 SENT_JUST_NOW（3000ms）。
 	userBubbleSentWindow = 3 * time.Second
 
-	// 对齐旧 Plume motion.css .plume-glide：2.6s 周期，前 48% 扫过文字，后 52% 保持安静底色留白。
-	plumeGlidePeriodMs   = 2600.0
-	plumeGlideActiveFrac = 0.48
+	// 对齐旧 Plume motion.css .plume-glide：animation 2.6s；渐变图宽 3 个字宽（background-size 300%）横向平铺，
+	// 一个周期平移 6 个字宽（background-position 200% → -100%），亮峰两侧各占渐变线 8%（42%–58% 色停）。
+	plumeGlidePeriodMs = 2600.0
 
 	// returnGlideDuration 对齐旧 Plume useFollowBottom.ts 的 GLIDE_MS（点「回到底部」的滑行时长）。
 	returnGlideDuration = 420 * time.Millisecond

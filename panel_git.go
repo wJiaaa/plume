@@ -1,44 +1,133 @@
-// panel_git.go 管理 Git 面板状态、仓库刷新、Diff 加载、暂存提交操作与徽章辅助。
+// panel_git.go 定义 Git 面板三视图状态结构，管理面板打开、仓库切换与状态刷新生命周期。
 package main
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/gitutil"
-	"plume/internal/locales"
 )
 
-// panel_git.go 实现右侧「Git」面板：
-// 分支状态、暂存/未暂存改动清单、提交栏，以及基于 MyGo editor.DiffView 的原生分栏/统一代码 Diff。
+type gitPanelView uint8
+
+const (
+	gitViewChanges gitPanelView = iota
+	gitViewHistory
+	gitViewBranches
+)
+
+type gitDiffEntry struct {
+	loading   bool
+	errText   string
+	binary    bool
+	sizeBytes int64
+	isDir     bool
+	oldEmpty  bool
+	newEmpty  bool
+	diffState *editor.DiffState
+	fit       bool
+	gen       int
+}
 
 type gitPanelState struct {
-	cwd            string
-	loading        bool
-	busy           bool
-	errText        string
-	status         gitutil.Status
-	gen            int
-	commitMsg      string
-	commitInput    ui.Handle
-	selectedPath   string
-	selectedStaged bool
+	cwd        string
+	view       gitPanelView
+	loading    bool
+	busy       bool
+	errText    string
+	brokenRepo bool
+	status     gitutil.Status
+	gen        int
 
-	diffLoading bool
-	diffErr     string
-	diffGen     int
-	diffState   *editor.DiffState
-	diffAdded   int
-	diffDeleted int
-
-	discardConfirm *gitutil.FileChange
+	worktrees      []gitutil.WorktreeRef
 	subRepos       []string
-	listState      ui.ListState
-	listScroll     ui.ScrollState
+	repoMenuOpen   bool
+	repoMenuAnchor ui.Handle
+
+	syncKind   string // "", "pull", "push", "fetch"
+	syncCancel context.CancelFunc
+
+	// 改动视图手风琴展开集、目录树折叠集与单文件 Diff 缓存。
+	openStaged    map[string]bool
+	openUnstaged  map[string]bool
+	collapsedDirs map[string]bool
+	diffCache     map[string]*gitDiffEntry
+	changesScroll ui.ScrollState
+
+	// 提交与推送弹窗状态（对齐 Electron CommitPushDialog）。
+	commitDialogOpen      bool
+	commitMsg             string
+	commitInput           ui.Handle
+	commitIncludeUnstaged bool
+	commitTargetNew       bool
+	commitNewBranch       string
+	commitNewBranchInput  ui.Handle
+	commitBranchMenuOpen  bool
+	commitBranchAnchor    ui.Handle
+	commitAction          string // "", "commit", "commitAndPush", "push"
+
+	// 危险操作确认弹窗状态。
+	discardConfirm      *gitutil.FileChange
+	deleteBranchConfirm string
+
+	// 历史视图状态。
+	historyLoaded      bool
+	historyLoading     bool
+	historyGen         int
+	commits            []gitutil.CommitEntry
+	historyScroll      ui.ScrollState
+	expandedCommit     string
+	commitFilesLoading bool
+	commitFilesGen     int
+	commitFiles        []gitutil.RefFileChange
+	commitOpenFiles    map[string]bool
+
+	// 分支视图状态。
+	branchesLoaded   bool
+	branchesLoading  bool
+	branchesGen      int
+	branches         gitutil.BranchList
+	branchesScroll   ui.ScrollState
+	creatingBranch   bool
+	newBranchName    string
+	newBranchInput   ui.Handle
+	compareBase      string
+	compareHead      string
+	compareLoading   bool
+	compareGen       int
+	compareFiles     []gitutil.RefFileChange
+	compareOpenFiles map[string]bool
+}
+
+func (st *gitPanelState) ensureMaps() {
+	if st.openStaged == nil {
+		st.openStaged = map[string]bool{}
+	}
+	if st.openUnstaged == nil {
+		st.openUnstaged = map[string]bool{}
+	}
+	if st.collapsedDirs == nil {
+		st.collapsedDirs = map[string]bool{}
+	}
+	if st.diffCache == nil {
+		st.diffCache = map[string]*gitDiffEntry{}
+	}
+	if st.commitOpenFiles == nil {
+		st.commitOpenFiles = map[string]bool{}
+	}
+	if st.compareOpenFiles == nil {
+		st.compareOpenFiles = map[string]bool{}
+	}
+}
+
+func gitChangeDiffKey(path string, staged bool) string {
+	if staged {
+		return "s:" + path
+	}
+	return "u:" + path
 }
 
 func (a *app) openGitPanel(c *ui.Context) {
@@ -54,10 +143,14 @@ func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
 		if existing.git == nil {
 			existing.git = &gitPanelState{}
 		}
-		if cwd != "" {
-			existing.git.cwd = cwd
+		if cwd != "" && existing.git.cwd != cwd {
+			a.switchGitPanelCWD(existing.git, cwd)
+		} else {
+			if cwd != "" {
+				existing.git.cwd = cwd
+			}
+			a.refreshGitPanel(existing.git)
 		}
-		a.refreshGitPanel(existing.git)
 		a.syncCurrentSessionPanelPersistence()
 		if c != nil {
 			c.Invalidate()
@@ -79,27 +172,60 @@ func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
 	}
 }
 
+func (a *app) switchGitPanelCWD(st *gitPanelState, cwd string) {
+	if st == nil {
+		return
+	}
+	a.cancelGitRemoteSync(st)
+	st.cwd = cwd
+	st.repoMenuOpen = false
+	st.openStaged = map[string]bool{}
+	st.openUnstaged = map[string]bool{}
+	st.collapsedDirs = map[string]bool{}
+	st.diffCache = map[string]*gitDiffEntry{}
+	st.historyLoaded = false
+	st.commits = nil
+	st.expandedCommit = ""
+	st.commitFiles = nil
+	st.commitOpenFiles = map[string]bool{}
+	st.branchesLoaded = false
+	st.branches = gitutil.BranchList{}
+	st.compareBase = ""
+	st.compareHead = ""
+	st.compareFiles = nil
+	st.compareOpenFiles = map[string]bool{}
+	st.discardConfirm = nil
+	st.deleteBranchConfirm = ""
+	a.refreshGitPanel(st)
+}
+
 func (a *app) refreshGitPanel(st *gitPanelState) {
 	if st == nil {
 		return
 	}
+	st.ensureMaps()
 	cwd := strings.TrimSpace(st.cwd)
 	if cwd == "" {
 		st.loading = false
+		st.brokenRepo = false
+		st.errText = ""
 		st.status = gitutil.Status{}
-		st.diffState = nil
-		st.selectedPath = ""
+		st.worktrees = nil
 		return
 	}
 	st.loading = true
 	st.errText = ""
+	st.brokenRepo = false
 	st.gen++
 	gen := st.gen
 	update := a.update
 	go func() {
 		res, err := gitutil.Inspect(context.Background(), cwd)
+		var worktrees []gitutil.WorktreeRef
 		var subRepos []string
-		if err == nil && !res.IsRepo {
+		if err == nil && res.IsRepo && res.Root != "" {
+			worktrees, _ = gitutil.ListWorktrees(context.Background(), res.Root)
+		} else if err == nil && !res.IsRepo {
 			subRepos = gitutil.DiscoverSubRepos(cwd)
 		}
 		update(func() {
@@ -109,157 +235,89 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 			st.loading = false
 			if err != nil {
 				st.errText = err.Error()
+				st.brokenRepo = !res.IsRepo
+				if res.IsRepo {
+					st.status = res
+				}
+				a.notifyPopoutWindows()
 				return
 			}
 			st.status = res
+			st.worktrees = worktrees
 			st.subRepos = subRepos
-			// 同步底部工作区条里的分支签。
 			if a.gitStatusPath == cwd {
 				cp := res
 				a.gitStatus = &cp
 			}
-			a.reconcileGitSelection(st)
+			a.reconcileGitOpenDiffs(st)
+			if st.view == gitViewHistory {
+				a.loadGitHistory(st, true)
+			} else if st.view == gitViewBranches {
+				a.loadGitBranches(st, true)
+			}
 			a.notifyPopoutWindows()
 		})
 	}()
 }
 
-// reconcileGitSelection 保持当前选中的改动文件并刷新 Diff；如果文件已提交或消失则切到第一项改动。
-func (a *app) reconcileGitSelection(st *gitPanelState) {
+// reconcileGitOpenDiffs 清理已消失文件的展开态，并对仍展开的改动文件重新拉取最新 Diff。
+func (a *app) reconcileGitOpenDiffs(st *gitPanelState) {
+	st.ensureMaps()
 	if !st.status.IsRepo || len(st.status.Changes) == 0 {
-		st.selectedPath = ""
-		st.diffState = nil
-		st.diffErr = ""
-		st.diffAdded = 0
-		st.diffDeleted = 0
+		st.openStaged = map[string]bool{}
+		st.openUnstaged = map[string]bool{}
 		return
 	}
-	if st.selectedPath != "" {
-		for _, ch := range st.status.Changes {
-			if ch.Path == st.selectedPath {
-				if (st.selectedStaged && ch.Staged) || (!st.selectedStaged && ch.Unstaged) {
-					a.loadGitFileDiff(st, ch, st.selectedStaged)
-					return
-				}
-				if ch.Unstaged {
-					st.selectedStaged = false
-					a.loadGitFileDiff(st, ch, false)
-					return
-				}
-				if ch.Staged {
-					st.selectedStaged = true
-					a.loadGitFileDiff(st, ch, true)
-					return
-				}
-			}
-		}
-	}
-	// 默认选中第一条未暂存改动（无未暂存则选第一条已暂存）。
+	stagedSet := map[string]gitutil.FileChange{}
+	unstagedSet := map[string]gitutil.FileChange{}
 	for _, ch := range st.status.Changes {
+		if ch.Staged {
+			stagedSet[ch.Path] = ch
+		}
 		if ch.Unstaged {
-			st.selectedPath = ch.Path
-			st.selectedStaged = false
-			a.loadGitFileDiff(st, ch, false)
-			return
+			unstagedSet[ch.Path] = ch
 		}
 	}
-	first := st.status.Changes[0]
-	st.selectedPath = first.Path
-	st.selectedStaged = first.Staged
-	a.loadGitFileDiff(st, first, first.Staged)
-}
-
-func (a *app) loadGitFileDiff(st *gitPanelState, change gitutil.FileChange, staged bool) {
-	if st == nil || !st.status.IsRepo || st.status.Root == "" {
-		return
-	}
-	st.selectedPath = change.Path
-	st.selectedStaged = staged
-	st.diffLoading = true
-	st.diffErr = ""
-	st.diffGen++
-	gen := st.diffGen
-	root := st.status.Root
-	update := a.update
-
-	go func() {
-		oldText, newText, err := gitutil.FileDiffTexts(context.Background(), root, change, staged)
-		var ds *editor.DiffState
-		var added, deleted int
-		if err == nil {
-			oldBuf := editor.NewBuffer(oldText)
-			newBuf := editor.NewBuffer(newText)
-			if lang := editor.LanguageFor(filepath.Base(change.Path)); lang != nil {
-				oldBuf.SetLanguage(lang)
-				newBuf.SetLanguage(lang)
-			}
-			ds = &editor.DiffState{
-				Old:          oldBuf,
-				New:          newBuf,
-				Indicators:   editor.DiffClassic,
-				ContextLines: 3,
-			}
-			added, deleted = ds.Stats()
+	for path := range st.openStaged {
+		if ch, ok := stagedSet[path]; ok {
+			a.loadGitChangeDiff(st, ch, true)
+		} else {
+			delete(st.openStaged, path)
+			delete(st.diffCache, gitChangeDiffKey(path, true))
 		}
-		update(func() {
-			if st.diffGen != gen {
-				return
-			}
-			st.diffLoading = false
-			if err != nil {
-				st.diffErr = err.Error()
-				st.diffState = nil
-				return
-			}
-			st.diffState = ds
-			st.diffAdded = added
-			st.diffDeleted = deleted
-			a.notifyPopoutWindows()
-		})
-	}()
+	}
+	for path := range st.openUnstaged {
+		if ch, ok := unstagedSet[path]; ok {
+			a.loadGitChangeDiff(st, ch, false)
+		} else {
+			delete(st.openUnstaged, path)
+			delete(st.diffCache, gitChangeDiffKey(path, false))
+		}
+	}
 }
 
-func (a *app) runGitMutation(st *gitPanelState, opName string, fn func(ctx context.Context, root string) error, afterOK func()) {
-	if st == nil || st.busy || !st.status.IsRepo || st.status.Root == "" {
-		return
+func (a *app) hasGitDialog() bool {
+	check := func(tab *panelTab) bool {
+		if tab == nil || tab.git == nil {
+			return false
+		}
+		st := tab.git
+		return st.commitDialogOpen || st.discardConfirm != nil || st.deleteBranchConfirm != ""
 	}
-	st.busy = true
-	root := st.status.Root
-	update := a.update
-	go func() {
-		err := fn(context.Background(), root)
-		update(func() {
-			st.busy = false
-			if err != nil {
-				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
-				return
-			}
-			if afterOK != nil {
-				afterOK()
-			}
-			// refreshGitPanel 成功后会自动同步底部工作区条 a.gitStatus，无需重复调用 refreshGitStatusFor。
-			a.refreshGitPanel(st)
-			a.notifyPopoutWindows()
-		})
-	}()
+	for _, tab := range a.panelTabs {
+		if check(tab) {
+			return true
+		}
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && check(pw.tab) {
+			return true
+		}
+	}
+	return false
 }
 
-func (a *app) submitGitCommit(st *gitPanelState) {
-	if st == nil {
-		return
-	}
-	msg := strings.TrimSpace(st.commitMsg)
-	if msg == "" {
-		return
-	}
-	a.runGitMutation(st, locales.GitCommit(), func(ctx context.Context, root string) error {
-		return gitutil.Commit(ctx, root, msg)
-	}, func() {
-		st.commitMsg = ""
-		a.pushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
-	})
-}
-
+// gitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
 func (a *app) gitSmallPillButton(c *ui.Context, key, label string, p palette, disabled bool, onClick func()) {
 	actionButton(c, p, actionButtonSpec{
 		key:      key,
@@ -269,25 +327,4 @@ func (a *app) gitSmallPillButton(c *ui.Context, key, label string, p palette, di
 		disabled: disabled,
 		onClick:  onClick,
 	})
-}
-
-func gitStatusBadge(ch gitutil.FileChange, staged bool, p palette) (string, ui.Color) {
-	code := ch.WorkTree
-	if staged {
-		code = ch.Index
-	} else if ch.Untracked {
-		return "U", p.ok
-	}
-	switch code {
-	case 'A':
-		return "A", p.ok
-	case 'D':
-		return "D", p.danger
-	case 'R':
-		return "R", p.accent
-	case 'M':
-		return "M", p.warning
-	default:
-		return "M", p.inkMuted
-	}
 }

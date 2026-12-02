@@ -115,10 +115,12 @@ func popoverAnchors(placement PopoverPlacement, align PopoverAlign) (at, self ui
 }
 
 // PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的浮层过渡参数。
+// 显式关闭 Scale（保留位移与淡入淡出），避免宽屏大坐标下与 Opacity 离屏组叠加触发 CPU ClipMask 与 Metal 纹理堆积。
 func PopoverMotion(placement PopoverPlacement) ui.ElementTransition {
 	pop := motion.Popover()
 	enter, exit := *pop.Enter, *pop.Exit
 	enter.Flip, exit.Flip = true, true
+	enter.Scale, exit.Scale = 0, 0
 	switch placement {
 	case PlacementTop:
 		enter.X, exit.X = 0, 0
@@ -282,19 +284,17 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 				scrollWrap.Margin(PopoverMenuInset)
 			}
 			overflowing := scrollState.MaxY > 0.5
+			var topFadeH, bottomFadeH float32
 			if spec.Surface == SurfaceMenu {
 				topFade := spec.Header == nil && scrollState.Y > 1
 				bottomFade := overflowing && spec.Footer == nil && (scrollState.MaxY-scrollState.Y) > 1
 				if wrapH := scrollWrap.Bounds().H; wrapH > 20 && (topFade || bottomFade) {
-					tf := float32(0)
 					if topFade {
-						tf = min(min(float32(36), wrapH/5), scrollState.Y) / wrapH
+						topFadeH = min(min(float32(36), wrapH/5), scrollState.Y)
 					}
-					bf := float32(0)
 					if bottomFade {
-						bf = min(min(float32(48), wrapH/5), scrollState.MaxY-scrollState.Y) / wrapH
+						bottomFadeH = min(min(float32(48), wrapH/5), scrollState.MaxY-scrollState.Y)
 					}
-					scrollWrap.MaskLinearGradient(layout.VerticalFadeMask(tf, bf))
 				}
 			}
 
@@ -313,6 +313,19 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 						}
 					})
 				})
+				// 浮层底色 p.Float 恒为不透明，用纯 GPU 渐变叠加条替代 MaskLinearGradient，避免每帧触发 CPU ClipMask。
+				if topFadeH > 0.5 {
+					ui.Box(c.Key(spec.Key + "-fade-top")).Absolute().Top(0).Left(0).Right(0).Height(topFadeH).
+						IgnoreInput(true).ZIndex(10).Draw(func(painter *ui.Painter, r ui.Rect) {
+						painter.FillGradient(r, layout.EdgeFadeGradient(p.Float, 180), 0)
+					})
+				}
+				if bottomFadeH > 0.5 {
+					ui.Box(c.Key(spec.Key + "-fade-bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(bottomFadeH).
+						IgnoreInput(true).ZIndex(10).Draw(func(painter *ui.Painter, r ui.Rect) {
+						painter.FillGradient(r, layout.EdgeFadeGradient(p.Float, 0), 0)
+					})
+				}
 			})
 		}
 

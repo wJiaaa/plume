@@ -12,6 +12,7 @@ import (
 func (a *app) hasModalBackdropOpen() bool {
 	return a.settingsOpen || a.lightbox != nil || a.cmdKOpen ||
 		a.hasSessionDialog() || a.hasProjectDialog() ||
+		a.hasSkinStudioDialog() || a.hasGitDialog() || a.hasSettingsModelsOverlay() ||
 		a.fullAccessConfirm || a.revertConfirm != nil || a.retryConfirm ||
 		a.archivedClearConfirm || a.storagePurgeConfirm != nil || len(a.archivedBatchDeleteIDs) > 0 ||
 		a.terminalCloseConfirm != nil || a.terminalRename != nil ||

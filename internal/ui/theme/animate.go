@@ -136,6 +136,7 @@ func Resolve(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContra
 		p = Mix(light, dark, darkMix)
 	}
 	p.Animating = animating
+	p.Reduced = reduced
 	p.Epoch = ep.epoch
 	return p
 }
@@ -145,14 +146,25 @@ var (
 	nativeDarkTheme  = ui.DarkTheme()
 )
 
-// ApplyContext 在设置 Plume 4px 细滚动条的同时，于明暗过渡期按 4 阶量化 Oklab 同步原生 ui.Theme 语义色，
-// 使 MyGo 内置控件（Toast、Tooltip、TreeBase、Editor、DiffView、输入框光标与滚动条）与自定义色板同频变色；
-// 过渡落定后恢复 MyGo 原生主题，绝不改动 theme.Dark。
+// ApplyContext 在设置 Plume 4px 细滚动条的同时，于皮肤激活期或明暗过渡期同步原生 ui.Theme 语义色，
+// 使 MyGo 内置控件（Toast、Tooltip、TreeBase、Editor、DiffView、输入框光标与滚动条）与当前色板同频变色；
+// 未激活皮肤且过渡落定后恢复 MyGo 原生主题，绝不改动 theme.Dark。
 func ApplyContext(c *ui.Context, p Palette) {
 	th := *c.Theme()
 	th.ScrollbarStyle.TrackWidth = 8
 	th.ScrollbarStyle.ThumbWidth = 4
-	if d := QuantizedDarkMix(p.DarkMix); d > 0 && d < 1 {
+	if p.HasSkin {
+		th.Background = p.Shell
+		th.Surface = p.Card
+		th.SurfaceHover = p.CardHover
+		th.SurfacePressed = p.Elevated
+		th.Border = p.Line
+		th.Text = p.Ink
+		th.TextMuted = p.InkMuted
+		th.Inverse = p.Ink
+		th.InverseText = p.Shell
+		th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
+	} else if d := QuantizedDarkMix(p.DarkMix); d > 0 && d < 1 {
 		lt, dt := nativeLightTheme, nativeDarkTheme
 		th.Background = lt.Background.MixOklab(dt.Background, d)
 		th.Surface = lt.Surface.MixOklab(dt.Surface, d)

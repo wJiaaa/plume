@@ -36,6 +36,91 @@ func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
 	}
 }
 
+func TestSanitizeMotionStripsFadeScaleWithoutMutatingInput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tr   ui.ElementTransition
+	}{
+		{"Popover", motion.Popover()},
+		{"Dialog", motion.Dialog()},
+		{"CmdK", motion.CmdK()},
+		{"Toast", motion.Toast()},
+		{"TagPop", motion.TagPop()},
+	} {
+		origEnterScale := tc.tr.Enter.Scale
+		origExitScale := tc.tr.Exit.Scale
+		got := SanitizeMotion(tc.tr)
+		if got.Enter == nil || got.Enter.Scale != 0 {
+			t.Fatalf("%s: SanitizeMotion 应清除 Enter.Scale（Opacity<1），got=%+v", tc.name, got.Enter)
+		}
+		if got.Exit == nil || got.Exit.Scale != 0 {
+			t.Fatalf("%s: SanitizeMotion 应清除 Exit.Scale（Opacity<1），got=%+v", tc.name, got.Exit)
+		}
+		if tc.tr.Enter.Scale != origEnterScale || tc.tr.Exit.Scale != origExitScale {
+			t.Fatalf("%s: SanitizeMotion 不得原地修改入参 Motion", tc.name)
+		}
+	}
+
+	// 不透明（Opacity >= 1）的纯缩放过渡应保持不变。
+	opaque := ui.ElementTransition{Enter: &ui.Motion{Scale: 0.9, Opacity: 1}}
+	got := SanitizeMotion(opaque)
+	if got.Enter == nil || got.Enter.Scale != 0.9 {
+		t.Fatalf("Opacity==1 的过渡不应清除 Scale，got=%+v", got.Enter)
+	}
+}
+
+func TestScaleFadeEffectSymmetryOpacityAndSteadyParity(t *testing.T) {
+	margin := ui.Point{X: 20, Y: 20}
+	if got := ScaleFadeEffect(0.98, 0.5, margin).EffectMargin(); got != margin {
+		t.Fatalf("EffectMargin = %+v, want %+v", got, margin)
+	}
+
+	var curScale, curOpacity float32
+	var useEffect bool
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		card := ui.Box(c.Key("card")).Absolute().Left(50).Top(50).Size(200, 200).
+			Background(ui.RGB(200, 200, 200)).Cache()
+		if useEffect {
+			card.Effect(ScaleFadeEffect(curScale, curOpacity, margin))
+		}
+	}, 300, 300)
+
+	// 1. Opacity=0：整块卡片完全不可见。
+	useEffect, curScale, curOpacity = true, 0.98, 0
+	tester.Frame()
+	if px := tester.Image().RGBAAt(150, 150); px.R != 0 || px.G != 0 || px.B != 0 {
+		t.Fatalf("Opacity=0 时中心像素应为黑底，got=%v", px)
+	}
+
+	// 2. Scale=0.90, Opacity=0.5：围绕中心 (150, 150) 严格对称缩放（上下边距各缩 10px，零纵向位移）并按 50% 混合。
+	useEffect, curScale, curOpacity = true, 0.90, 0.5
+	tester.Frame()
+	imgMid := tester.Image()
+	center := imgMid.RGBAAt(150, 150)
+	if center.R < 85 || center.R > 115 {
+		t.Fatalf("Opacity=0.5 中心像素亮度应在 ~100 左右，got=%v", center)
+	}
+	// 上缘 y=54 与下缘 y=245 位于 0.90 缩放盒 [60, 240] 之外，应对称保持纯黑；盒内 y=65 与 y=234 对称亮起。
+	if topOut, botOut := imgMid.RGBAAt(150, 54).R, imgMid.RGBAAt(150, 245).R; topOut != 0 || botOut != 0 {
+		t.Fatalf("Scale=0.90 缩放盒外上下缘应对称为黑：top=%d bot=%d", topOut, botOut)
+	}
+	if topIn, botIn := imgMid.RGBAAt(150, 65).R, imgMid.RGBAAt(150, 234).R; topIn != botIn || topIn < 85 {
+		t.Fatalf("Scale=0.90 缩放盒内上下缘应对称点亮（零 Y 位移）：top=%d bot=%d", topIn, botIn)
+	}
+
+	// 3. Scale=1, Opacity=1 与关闭 Effect 的稳态渲染结果一致。
+	useEffect, curScale, curOpacity = true, 1, 1
+	tester.Frame()
+	atOne := tester.Image().RGBAAt(150, 150)
+	useEffect = false
+	tester.Frame()
+	steady := tester.Image().RGBAAt(150, 150)
+	if atOne != steady || steady.R != 200 {
+		t.Fatalf("Scale=1,Opacity=1 应与稳态完全一致：atOne=%v steady=%v", atOne, steady)
+	}
+}
+
 func TestMixAndWindowOuterColorAndQuantize(t *testing.T) {
 	light := Compute(false, ui.Hex("#339cff"), 0.6)
 	dark := Compute(true, ui.Hex("#339cff"), 0.6)
@@ -173,5 +258,59 @@ func TestAnimateColorEpochAndZeroLag(t *testing.T) {
 	tester.Frame()
 	if lastPal.Animating || lastPal.Epoch != 2 || shown != lastPal.InkFaint {
 		t.Fatalf("ReduceMotion 瞬切浅色后 Epoch/颜色异常: animating=%v epoch=%d got=%+v want=%+v", lastPal.Animating, lastPal.Epoch, shown, lastPal.InkFaint)
+	}
+}
+
+func TestResolveWithSkinSmoothTransitionAndBackdrop(t *testing.T) {
+	var activeSkin *SkinOverride
+	var lastPal Palette
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := ResolveWithSkin(c, false, ui.Hex("#339cff"), 0.6, activeSkin, false)
+		ApplyContext(c, p)
+		lastPal = p
+		c.Root().Background(p.WindowOuterColor(false)).Draw(func(painter *ui.Painter, r ui.Rect) {
+			p.DrawWindowBackdrop(painter, r)
+		})
+	}, 200, 120)
+
+	tester.Frame()
+	if lastPal.HasSkin || lastPal.BackdropAlpha != 0 || lastPal.Dark {
+		t.Fatalf("初始应为默认浅色: %+v", lastPal)
+	}
+
+	// 切到带外圈渐变的浅色皮肤：DarkMix 应始终保持 0，BackdropAlpha 平滑过渡至 1。
+	activeSkin = &SkinOverride{
+		Key:          "light-tone-sky",
+		Dark:         false,
+		HasBackdrop:  true,
+		BackdropFrom: ui.Hex("#C5D6F2"),
+		BackdropTo:   ui.Hex("#B8CCE8"),
+		WindowBg:     ui.Hex("#C0D2EE"),
+		Shell:        ui.Hex("#FAFCFF"),
+		Sidebar:      ui.Hex("#DFE9F7"),
+		Accent:       ui.Hex("#2F65C5"),
+		Ink:          ui.Hex("#1A2840"),
+	}
+	tester.Frame()
+	tester.Advance(50 * time.Millisecond)
+	tester.Frame()
+	if !lastPal.Animating || lastPal.DarkMix != 0 || lastPal.BackdropAlpha <= 0 || lastPal.BackdropAlpha >= 1 {
+		t.Fatalf("浅色皮肤过渡中状态异常: anim=%v darkMix=%.3f bdAlpha=%.3f", lastPal.Animating, lastPal.DarkMix, lastPal.BackdropAlpha)
+	}
+
+	tester.Advance(220 * time.Millisecond)
+	tester.Frame()
+	if lastPal.Animating || !lastPal.HasSkin || lastPal.BackdropAlpha != 1 || lastPal.Shell != ui.Hex("#FAFCFF") {
+		t.Fatalf("浅色皮肤应完全落定: anim=%v hasSkin=%v bdAlpha=%.3f shell=%+v", lastPal.Animating, lastPal.HasSkin, lastPal.BackdropAlpha, lastPal.Shell)
+	}
+
+	// 撤下皮肤，恢复默认浅色。
+	activeSkin = nil
+	tester.Frame()
+	tester.Advance(240 * time.Millisecond)
+	tester.Frame()
+	if lastPal.Animating || lastPal.HasSkin || lastPal.BackdropAlpha != 0 || lastPal.Shell != ui.Hex("#ffffff") {
+		t.Fatalf("撤下皮肤后应回到默认浅色: anim=%v hasSkin=%v bdAlpha=%.3f shell=%+v", lastPal.Animating, lastPal.HasSkin, lastPal.BackdropAlpha, lastPal.Shell)
 	}
 }

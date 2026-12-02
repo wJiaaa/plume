@@ -29,6 +29,8 @@ type iconButtonSpec struct {
 	radius       float32
 	tone         iconButtonTone
 	active       bool
+	emphasis     bool
+	badge        int
 	disabled     bool
 	expanded     bool
 	hasExpanded  bool
@@ -51,6 +53,8 @@ func iconButton(c *ui.Context, p palette, spec iconButtonSpec) ui.Element {
 		Radius:       spec.radius,
 		Tone:         spec.tone,
 		Active:       spec.active,
+		Emphasis:     spec.emphasis,
+		Badge:        spec.badge,
 		Disabled:     spec.disabled,
 		Expanded:     spec.expanded,
 		HasExpanded:  spec.hasExpanded,

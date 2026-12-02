@@ -43,11 +43,7 @@ func (st *viewState) list(c *ui.Context, i int, base spanStyle) ui.Element {
 		for j := i + 1; j < d.Block(i).Next; j = d.Block(j).Next {
 			row := ui.Row(c).AlignItems(ui.Start).Role(ui.RoleListItem)
 			if !first {
-				gap := th.BlockSpacing
-				if b.Tight {
-					gap = th.ItemSpacing
-				}
-				row.Margin(th.em(gap), 0, 0, 0)
+				row.Margin(th.em(th.ItemSpacing), 0, 0, 0)
 			}
 			if st.scrollTo == j {
 				// An item an anchor named (Options.AnchorBlock).
@@ -57,7 +53,14 @@ func (st *viewState) list(c *ui.Context, i int, base spanStyle) ui.Element {
 			num := n
 			row.Children(func() {
 				st.marker(c, b, j, num, depth, width)
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() { st.blocks(c, j, b.Tight, base) })
+				itemBase := base
+				if d.Block(j).Task == parser.Checked {
+					itemBase.color = th.TaskDone
+				}
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					// Electron keeps loose-list sub-blocks in the same compact rhythm as its items.
+					st.blocks(c, j, true, itemBase)
+				})
 			})
 			n++
 			first = false
@@ -87,8 +90,8 @@ func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, 
 	box.Children(func() {
 		switch {
 		case item.Task != parser.NoTask:
-			size := th.em(0.95)
-			lineH := th.FontSize * th.LineHeight * 1.2
+			size := th.CheckboxSize
+			lineH := th.FontSize * th.LineHeight
 			checked := item.Task == parser.Checked
 			cb := ui.Box(c).Size(size, size).Radius(max(3, size/5)).Margin(max(0, (lineH-size)/2-1), 0, 0, 0).Role(ui.RoleCheckBox).Checked(checked)
 			if onTask := st.o.OnTask; onTask != nil {
@@ -110,7 +113,7 @@ func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, 
 					p.StrokePath(path, max(1.5, r.W/9), ui.RGB(255, 255, 255))
 				})
 			} else {
-				cb.Border(1.5, th.Muted)
+				cb.Border(th.CheckboxBorderWidth, th.CheckboxBorder)
 			}
 		case list.Ordered:
 			ui.Text(c, orderedMarker(n, depth, list.Marker)).TextColor(th.Muted).Width(width - th.em(0.4)).TextAlign(ui.End).FontFeatures("tnum")

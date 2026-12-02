@@ -3,10 +3,8 @@ package main
 import (
 	"math"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/llm"
 	"plume/internal/locales"
 )
 
@@ -19,54 +17,6 @@ const (
 	effortSliderCols = 19
 	effortSliderRows = 3
 )
-
-type thinkingOption struct {
-	value  llm.ThinkingEffort
-	label  func(locales.Messages) string
-	detail func(locales.Messages) string
-}
-
-// thinkingOptions 对齐旧 Plume DEFAULT_THINKING_OPTIONS 与 zh-CN.ts 文案。
-var thinkingOptions = []thinkingOption{
-	{
-		value:  llm.ThinkingOff,
-		label:  func(m locales.Messages) string { return m.SettingsThinkingOff() },
-		detail: func(m locales.Messages) string { return m.EffortOffDetail() },
-	},
-	{
-		value:  llm.ThinkingLow,
-		label:  func(m locales.Messages) string { return m.SettingsThinkingLow() },
-		detail: func(m locales.Messages) string { return m.EffortLowDetail() },
-	},
-	{
-		value:  llm.ThinkingMedium,
-		label:  func(m locales.Messages) string { return m.SettingsThinkingMedium() },
-		detail: func(m locales.Messages) string { return m.EffortMediumDetail() },
-	},
-	{
-		value:  llm.ThinkingHigh,
-		label:  func(m locales.Messages) string { return m.SettingsThinkingHigh() },
-		detail: func(m locales.Messages) string { return m.EffortHighDetail() },
-	},
-}
-
-func thinkingEffortIndex(e llm.ThinkingEffort) int {
-	norm := llm.NormalizeThinkingEffort(e)
-	for i, opt := range thinkingOptions {
-		if opt.value == norm {
-			return i
-		}
-	}
-	return 0
-}
-
-func thinkingEffortOption(e llm.ThinkingEffort) thinkingOption {
-	return thinkingOptions[thinkingEffortIndex(e)]
-}
-
-func thinkingEffortLabel(e llm.ThinkingEffort) string {
-	return thinkingEffortOption(e).label(locales.In(i18n.Locale()))
-}
 
 // effortThrustPulse 对齐旧 Plume models.css @keyframes plume-thrust：
 // 周期 1.5s，起得陡（0%→18%）、拖得长（18%→70%），按离滑块远近错开让脉冲往回跑。
@@ -93,7 +43,9 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 // buildThinkingTrigger 画输入框右侧与模型选择器成对的推理强度按钮。
 func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
-	opt := thinkingEffortOption(a.activeThinkingEffort())
+	model := a.currentComposerModel(a.modelIdx)
+	options := thinkingOptionsForModel(model)
+	opt := options[thinkingOptionIndex(a.activeThinkingEffort(), options)]
 	optLabel := opt.label(m)
 	tip := m.EffortTriggerTooltip(optLabel)
 	btn := ui.ButtonBase(c.Key("thinking-btn")).Height(28).Padding(0, 6).Radius(p.rBtn).Gap(4).
@@ -119,7 +71,7 @@ func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 		if open {
 			a.thinkingMenuOpen = true
 			a.thinkingHelpOpen = false
-			a.thinkingSliderVal = float64(thinkingEffortIndex(a.activeThinkingEffort()))
+			a.thinkingSliderVal = float64(thinkingOptionIndex(a.activeThinkingEffort(), options))
 		}
 	})
 }
@@ -130,10 +82,12 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 		return
 	}
 	m := locales.In(c.Locale())
-	curIdx := thinkingEffortIndex(a.activeThinkingEffort())
-	curOpt := thinkingOptions[curIdx]
-	maxIdx := len(thinkingOptions) - 1
-	atMax := len(thinkingOptions) > 0 && curIdx == maxIdx
+	model := a.currentComposerModel(a.modelIdx)
+	options := thinkingOptionsForModel(model)
+	curIdx := thinkingOptionIndex(a.activeThinkingEffort(), options)
+	curOpt := options[curIdx]
+	maxIdx := len(options) - 1
+	atMax := len(options) > 0 && curIdx == maxIdx
 
 	// 滑杆绑定持久化字段 a.thinkingSliderVal；若档位从外部（如设置页）改动则先对齐。
 	if int(math.Round(a.thinkingSliderVal)) != curIdx {
@@ -150,7 +104,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 	}
 	const detailLineH float32 = 13 * 1.5
 	detailMinH := detailLineH
-	for _, opt := range thinkingOptions {
+	for _, opt := range options {
 		_, h := c.MeasureText(contentW, ui.Span{Text: opt.detail(m), Size: 13})
 		lines := max(1, int(math.Ceil(float64(h)/float64(singleLineH)-0.1)))
 		if need := float32(lines) * detailLineH; need > detailMinH {
@@ -207,7 +161,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 				})
 
 				// 点阵分档滑杆（19 列 × 3 行，支持点击、拖拽与方向键切档）。
-				a.buildEffortDotSlider(c, m, curIdx, maxIdx, atMax, p)
+				a.buildEffortDotSlider(c, m, curIdx, maxIdx, atMax, options, p)
 
 				// 当前档位说明，固定为最大说明高度避免换档抖动。
 				ui.Box(c).FillWidth().Margin(8, 0, 0, 0).MinHeight(detailMinH).Children(func() {
@@ -220,7 +174,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 				plumeCollapsibleBlock(c, "effort-help", a.thinkingHelpOpen, a.reduceMotion(c), func() {
 					ui.Column(c).FillWidth().Margin(10, 0, 0, 0).Padding(10, 0, 0, 0).
 						BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft).Gap(4).Children(func() {
-						for _, entry := range thinkingOptions {
+						for _, entry := range options {
 							entryCol := p.inkFaint
 							if entry.value == curOpt.value {
 								entryCol = p.ink
@@ -239,7 +193,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, maxIdx int, atMax bool, p palette) {
+func (a *app) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, maxIdx int, atMax bool, options []thinkingOption, p palette) {
 	slider := ui.SliderBase(c.Key("effort-slider"), &a.thinkingSliderVal, 0, float64(maxIdx)).
 		Step(1).FillWidth().Height(24).Padding(0, 8).
 		Cursor(ui.CursorPointer).Label(m.EffortSliderLabel())
@@ -314,7 +268,7 @@ func (a *app) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, ma
 	slider.OnChange(func() {
 		nextIdx := min(max(0, int(math.Round(a.thinkingSliderVal))), maxIdx)
 		a.thinkingSliderVal = float64(nextIdx)
-		nextEffort := thinkingOptions[nextIdx].value
+		nextEffort := options[nextIdx].value
 		if a.activeThinkingEffort() != nextEffort {
 			a.chooseThinkingEffortForCurrent(nextEffort)
 		}

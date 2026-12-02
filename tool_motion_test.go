@@ -10,8 +10,8 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-// TestToolMotionGlideShaderAndText 验证重构后的 plumeGlideShader（受控像素级光带半宽、
-// 100deg 倾斜、前 48% 扫过与后 52% 安静留白）以及 plumeGlideText 在正常、ReduceMotion、
+// TestToolMotionGlideShaderAndText 验证 plumeGlideShader 复刻旧 Plume .plume-glide 的平铺几何（每 1.3s 一道、
+// 光带半宽随字宽缩放、线性过渡、100deg 倾斜），以及 plumeGlideText 在正常、ReduceMotion、
 // 与相邻 ui.Text 垂直对齐和窄行裁切下的行为。
 func TestToolMotionGlideShaderAndText(t *testing.T) {
 	baseCol := ui.RGBA(110, 110, 110, 255)
@@ -45,8 +45,8 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 		return d <= tol
 	}
 
-	// 1. 起点（Phase=0）与后半安静留白期（Phase=0.65 / 0.90）应保持纯底色 BaseColor。
-	for _, phase := range []float32{0.0, 0.65, 0.90} {
+	// 1. 光带在字外的两段（Phase=0.25 / 0.75，亮峰在文字左右各一个字宽外）整行是底色。
+	for _, phase := range []float32{0.25, 0.75} {
 		at := sampleShader(240, 20, phase)
 		for _, x := range []int{4, 60, 120, 180, 236} {
 			px := at(x, 10)
@@ -56,30 +56,34 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 		}
 	}
 
-	// 2. 扫程中点（Phase=0.24）：中心纯亮接近 LitColor，两侧边缘干净收口回 BaseColor。
-	atMid := sampleShader(240, 20, 0.24)
-	centerPx := atMid(120, 10)
-	if !nearVal(centerPx[0], litCol.R, 4) {
-		t.Fatalf("phase=0.24 中心像素 R=%d，期望接近亮峰 %d", centerPx[0], litCol.R)
-	}
-	for _, edgeX := range []int{10, 230} {
-		edgePx := atMid(edgeX, 10)
-		if !nearVal(edgePx[0], baseCol.R, 2) {
-			t.Fatalf("phase=0.24 边缘 x=%d 像素 R=%d，期望已收口为底色 %d", edgeX, edgePx[0], baseCol.R)
+	// 2. 一个 2.6s 周期扫过两次：Phase=0 与 Phase=0.5 亮峰都在文字正中，两侧边缘回到底色。
+	for _, phase := range []float32{0, 0.5} {
+		atMid := sampleShader(240, 20, phase)
+		if px := atMid(120, 10); !nearVal(px[0], litCol.R, 4) {
+			t.Fatalf("phase=%.2f 中心像素 R=%d，期望接近亮峰 %d", phase, px[0], litCol.R)
+		}
+		for _, edgeX := range []int{10, 230} {
+			if px := atMid(edgeX, 10); !nearVal(px[0], baseCol.R, 2) {
+				t.Fatalf("phase=%.2f 边缘 x=%d 像素 R=%d，期望已收口为底色 %d", phase, edgeX, px[0], baseCol.R)
+			}
 		}
 	}
 
-	// 3. 超长文本（500 DIP）下光带半宽封顶在 56 DIP，距中心 70 DIP 处应回到底色，不拉成宽糊块。
-	atLong := sampleShader(500, 20, 0.24)
+	// 3. 光带半宽随字宽缩放、线性过渡（旧版渐变线 8%）：500 宽时半宽约 118，距中心 60 处约一半亮度，130 处回到底色。
+	atLong := sampleShader(500, 20, 0)
 	if !nearVal(atLong(250, 10)[0], litCol.R, 4) {
 		t.Fatalf("长文案中心 R=%d，期望接近 %d", atLong(250, 10)[0], litCol.R)
 	}
-	if !nearVal(atLong(175, 10)[0], baseCol.R, 2) || !nearVal(atLong(325, 10)[0], baseCol.R, 2) {
-		t.Fatalf("长文案距中心 75px 处应回到底色 %d，实际左=%d 右=%d", baseCol.R, atLong(175, 10)[0], atLong(325, 10)[0])
+	halfway := int(baseCol.R) + (int(litCol.R)-int(baseCol.R))*49/100
+	if got := atLong(310, 10)[0]; !nearVal(got, uint8(halfway), 8) {
+		t.Fatalf("长文案距中心 60 处应约为半亮 %d（线性过渡），实际 %d", halfway, got)
+	}
+	if !nearVal(atLong(120, 10)[0], baseCol.R, 2) || !nearVal(atLong(380, 10)[0], baseCol.R, 2) {
+		t.Fatalf("长文案距中心 130 处应回到底色 %d，实际左=%d 右=%d", baseCol.R, atLong(120, 10)[0], atLong(380, 10)[0])
 	}
 
 	// 4. 100deg 前倾验证：光带顶部偏右、底部偏左（y=2 在中心右侧比左侧更亮，y=18 反之）。
-	atSlant := sampleShader(240, 30, 0.24)
+	atSlant := sampleShader(240, 30, 0)
 	if atSlant(145, 2)[0] <= atSlant(95, 2)[0] {
 		t.Errorf("100deg 倾斜顶部应向右偏，实际 x=145(%d) <= x=95(%d)", atSlant(145, 2)[0], atSlant(95, 2)[0])
 	}
@@ -112,7 +116,7 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 		tt.Advance(time.Duration(math.Round(deltaMs)) * time.Millisecond)
 	}
 	// 测量左侧流光文字与右侧普通 ui.Text 墨迹的垂直中心，确认不偏下错位。
-	advanceToPhase(0.24) // 落入活跃亮峰期
+	advanceToPhase(0) // 亮峰在文字正中
 	imgPeak := tt.Image()
 	inkMidY := func(x0, x1 int) (float64, int) {
 		minY, maxY, count := imgPeak.Bounds().Dy(), -1, 0
@@ -148,10 +152,10 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 		t.Errorf("plumeGlideText 与相邻 ui.Text 垂直中心偏差过大：glide=%.2f plain=%.2f", midGlide, midPlain)
 	}
 
-	// 软件渲染降级路径：前 48% 活跃期与后 52% 安静期亮度应有区分，且后半周期保持安静稳定。
-	advanceToPhase(0.62)
+	// 软件渲染也按字形画局部渐变：光带在字上与在字外亮度应有区分，光带在字外的那一段（Phase 0.15–0.35）保持安静稳定。
+	advanceToPhase(0.18)
 	quietA := append([]byte(nil), tt.Image().Pix...)
-	advanceToPhase(0.85)
+	advanceToPhase(0.32)
 	quietB := tt.Image().Pix
 	quietDiff := 0
 	for i := range quietA {
@@ -314,7 +318,7 @@ func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
 	phrase := "短句"
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(420, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			plumeSwapText(c, "swap-demo", phrase, 13.5, baseCol, litCol, true, false)
+			plumeSwapText(c, "swap-demo", phrase, phrase, 13.5, baseCol, litCol, true, false)
 			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 420, 32)
@@ -366,7 +370,7 @@ func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
 	reducedPhrase := "短句"
 	ttRed := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(420, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			plumeSwapText(c, "swap-reduced", reducedPhrase, 13.5, baseCol, litCol, true, true)
+			plumeSwapText(c, "swap-reduced", reducedPhrase, reducedPhrase, 13.5, baseCol, litCol, true, true)
 			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 420, 32)
@@ -385,7 +389,7 @@ func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
 	rollWord := "思考中"
 	ttRoll := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(360, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			plumeRollText(c, "roll-demo", rollWord, 12.5, baseCol, litCol, true, false)
+			plumeRollText(c, "roll-demo", rollWord, rollWord, 12.5, baseCol, litCol, true, false)
 			ui.Text(c, "MARK").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 360, 32)
@@ -433,7 +437,7 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	ttLive := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(8).Children(func() {
-			aLive.buildToolGroup(c, viewLive, "live-grp", members, p)
+			aLive.buildToolGroup(c, viewLive, "live-grp", members, true, p)
 			ui.Text(c, "SENTINEL").FontSize(12).SingleLine()
 		})
 	}, 520, 420)
@@ -486,7 +490,7 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	ttHist := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(8).Children(func() {
-			aHist.buildToolGroup(c, viewHist, "hist-grp", histMembers, p)
+			aHist.buildToolGroup(c, viewHist, "hist-grp", histMembers, false, p)
 			ui.Text(c, "HIST_END").FontSize(12).SingleLine()
 		})
 	}, 520, 420)
@@ -512,7 +516,7 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	ttRed := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(8).Children(func() {
-			aRed.buildToolGroup(c, viewRed, "red-grp", redMembers, p)
+			aRed.buildToolGroup(c, viewRed, "red-grp", redMembers, true, p)
 			ui.Text(c, "RED_END").FontSize(12).SingleLine()
 		})
 	}, 520, 420)

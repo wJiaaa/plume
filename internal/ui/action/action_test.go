@@ -24,11 +24,13 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 			c.Root().Background(p.Shell)
 			ui.Column(c).Padding(16).Gap(10).Children(func() {
 				IconButton(c, p, IconSpec{
-					Key:     "ic-ok",
-					Icon:    icons.Settings,
-					Label:   "设置图标",
-					Tone:    IconToneMuted,
-					OnClick: func() { iconClicks++ },
+					Key:      "ic-ok",
+					Icon:     icons.Settings,
+					Label:    "设置图标",
+					Tone:     IconToneMuted,
+					Emphasis: true,
+					Badge:    3,
+					OnClick:  func() { iconClicks++ },
 				})
 				IconButton(c, p, IconSpec{
 					Key:      "ic-dis",

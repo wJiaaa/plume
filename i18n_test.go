@@ -202,7 +202,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 	}
 	h.app.togglePanelKindShortcut(nil, panelGit)
 	h.settle()
-	if !h.tester.HasText("No linked project folder") {
+	if !h.tester.HasText("Open a project to see it") {
 		t.Fatalf("英文 Git 面板缺少空态文案，当前文本：%q", h.tester.Texts())
 	}
 

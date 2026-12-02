@@ -2,6 +2,7 @@
 package main
 
 import (
+	"net/http"
 	"sync"
 	"time"
 
@@ -10,11 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/agent"
+	"plume/internal/llm"
 	"plume/internal/locales"
 	"plume/internal/magpie"
 	"plume/internal/prefs"
 	"plume/internal/project"
 	"plume/internal/session"
+	"plume/internal/skinstudio"
 	"plume/internal/tools"
 	"plume/internal/ui/pluginsurface"
 )
@@ -23,17 +26,20 @@ import (
 // 各子模块状态按命名子结构体聚合定义在 app_state.go 中，避免顶层继续平铺散落字段。
 type app struct {
 	// 核心服务、偏好与模型网关
-	dataDir       string
-	store         *session.Store
-	agent         *agent.Agent
-	newModel      modelFactory
-	errorText     string
-	pendingToasts []ui.Toast
-	prefs         preferences
-	gateway       magpie.Gateway
-	gatewayError  string
-	models        []composerModel
-	modelIdx      int
+	dataDir            string
+	store              *session.Store
+	agent              *agent.Agent
+	newModel           modelFactory
+	errorText          string
+	pendingToasts      []ui.Toast
+	prefs              preferences
+	gateway            magpie.Gateway
+	gatewayError       string
+	providers          []llm.ProviderConfig
+	providerHTTPClient *http.Client
+	newProviderModel   func(composerModel) agent.Model
+	models             []composerModel
+	modelIdx           int
 
 	// 会话列表、视图缓存与导航历史
 	sessions   []session.Summary
@@ -55,8 +61,7 @@ type app struct {
 	sessionMenuAnchorHandle ui.Handle
 	chatTitleMenuHandle     ui.Handle
 	chatPaneHandle          ui.Handle
-	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度、正文上限宽），见 buildUnifiedFrame。
-	chatColumnLayout [6]float32
+	chatSplit               chatSplitState
 
 	// 命名子域状态（详细定义见 app_state.go）
 	hostBridgeState
@@ -68,6 +73,9 @@ type app struct {
 
 	// 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调，不持有 pluginhost 引用）
 	pluginSurfaces *pluginsurface.State
+
+	// ---- 14. 换肤工坊内置扩展状态（皮肤库、主题覆写缓存与面板弹窗） ----
+	skinStudio skinStudioState
 }
 
 // newApp 给出停在新对话上的 app，并启动后台顺序写盘。store 为 nil 时只能看不能用，原因在 errorText。
@@ -93,6 +101,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 			openDirDialog:      mygo.Dialog.Open,
 			saveFileDialog:     mygo.Dialog.Save,
 			readClipboardImage: mygo.Clipboard.ReadImage,
+			writeClipboardText: mygo.Clipboard.WriteText,
 			projectDone:        make(chan struct{}),
 			queueDBDone:        make(chan struct{}),
 		},
@@ -105,7 +114,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 			sessionWindows: map[string]*sessionPopoutWindow{},
 		},
 		settingsUIState: settingsUIState{
-			settingsSection:  secAppearance,
+			settingsSection:  secGeneral,
 			archivedSelected: map[string]bool{},
 		},
 		composerUIState: composerUIState{
@@ -127,9 +136,11 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 			update(func() { a.errorText = message })
 		}
 	})
+	a.initSkinStudio()
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
+		skinstudio.RegisterTool(reg, a.skinStudio.store)
 		a.agent = agent.NewWithRegistry(store, reg)
 	}
 	go a.writeProjectsInOrder()

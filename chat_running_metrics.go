@@ -20,6 +20,7 @@ const (
 	runningPhraseInterval  = 4200 * time.Millisecond
 	runningLongPatience    = 45 * time.Second
 	runningToolHold        = 2 * time.Second
+	runningAnswerChars     = 150
 
 	charsPerToken  = 3.5
 	liveRateWindow = 4 * time.Second
@@ -91,29 +92,81 @@ func replyActiveBytesAndChars(m *chatMessage) (totalBytes, producedChars, draftC
 	return totalBytes, producedChars, draftChars
 }
 
-func observeReplyProgress(m *chatMessage, now time.Time) {
+type latestCallInfo struct {
+	name       string
+	summary    string
+	finishedAt time.Time
+	running    bool
+	ok         bool
+}
+
+func observeTurnProgress(run *turnRunMetrics, turnMsgs []*chatMessage, m *chatMessage, now time.Time) {
+	if run == nil || m == nil {
+		return
+	}
+	turnKey := m.id
+	turnStart := m.runStartedAt
+	if len(turnMsgs) > 0 && turnMsgs[0] != nil {
+		turnKey = turnMsgs[0].id
+		if !turnMsgs[0].runStartedAt.IsZero() {
+			turnStart = turnMsgs[0].runStartedAt
+		}
+	}
+	if run.turnKey != turnKey {
+		*run = turnRunMetrics{turnKey: turnKey}
+	}
+	if !turnStart.IsZero() && (run.startedAt.IsZero() || turnStart.Before(run.startedAt)) {
+		run.startedAt = turnStart
+	}
+	if run.startedAt.IsZero() {
+		run.startedAt = now
+	}
+	if len(turnMsgs) > 0 && turnMsgs[0] != nil && turnMsgs[0].runStartedAt.IsZero() {
+		turnMsgs[0].runStartedAt = run.startedAt
+	}
 	if m.runStartedAt.IsZero() {
 		m.runStartedAt = now
 	}
+
 	totalBytes, producedChars, draftChars := replyActiveBytesAndChars(m)
-	if m.progressAt.IsZero() {
-		m.progressAt = now
-		m.progressLen = totalBytes
-		m.traceChars = draftChars
-	}
-	if totalBytes != m.progressLen {
-		m.progressLen = totalBytes
-		m.progressAt = now
-		if grew := draftChars - m.traceChars; grew > 0 {
-			m.arrivals = appendTextArrival(m.arrivals, now, grew)
+	stepCount := len(turnMsgs)
+	// 本轮进展：新增步骤消息或当前步草稿增长均重置静默计时（对齐 RunningIndicator useQuietFor）。
+	if run.progressAt.IsZero() {
+		run.progressAt = now
+		run.progressStep = stepCount
+		run.progressLen = totalBytes
+		run.traceMsgID = m.id
+		run.traceChars = draftChars
+	} else if stepCount != run.progressStep || totalBytes != run.progressLen {
+		run.progressAt = now
+		run.progressStep = stepCount
+		run.progressLen = totalBytes
+		run.seenProgress = true
+		if run.traceMsgID != m.id {
+			run.traceMsgID = m.id
+			run.traceChars = 0
 		}
-		m.traceChars = draftChars
+		if grew := draftChars - run.traceChars; grew > 0 {
+			run.arrivals = appendTextArrival(run.arrivals, now, grew)
+		}
+		run.traceChars = draftChars
 	}
+
+	proseChars := utf8.RuneCountInString(m.text)
+	if run.proseAt.IsZero() || run.proseMsgID != m.id || proseChars != run.proseLen {
+		run.proseMsgID = m.id
+		run.proseLen = proseChars
+		run.proseAt = now
+	}
+
+	// 实时速率：跨步保持上一次可信读数；切步字数回落时仅重置采样窗，待 1.2s 攒稳后再替换（对齐 useLiveRate）。
 	if producedChars > 0 {
-		m.rateSamples = pushRateSample(m.rateSamples, now, producedChars)
-		if rateTrustworthy(m.rateSamples) {
-			m.liveRate = rateFrom(m.rateSamples)
+		run.rateSamples = pushRateSample(run.rateSamples, now, producedChars)
+		if rateTrustworthy(run.rateSamples) {
+			run.liveRate = rateFrom(run.rateSamples)
 		}
+	} else if len(run.rateSamples) > 0 {
+		run.rateSamples = pushRateSample(run.rateSamples, now, 0)
 	}
 }
 

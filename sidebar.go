@@ -79,7 +79,8 @@ func (a *app) buildRail(c *ui.Context, p palette, topSpacerH float32) {
 			a.buildRailThemeButton(c, p)
 			a.railIconButton(c, "btn-settings", m.SettingsTitle(), m.RailSettingsTooltip(shortcutLabel(",")), iconSettings, a.settingsOpen, p, func() {
 				a.closeTransientPopovers()
-				a.settingsOpen = !a.settingsOpen
+				a.cmdKOpen = false
+				a.settingsOpen = true
 			})
 		})
 	})
@@ -118,12 +119,12 @@ func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
 // 太阳与月亮图标随 p.darkMix 同步交叉旋转淡入淡出，点击即刻触发全屏丝滑 Oklab 主题过渡。
 func (a *app) buildRailThemeButton(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
-	isDark := a.resolvedDarkTarget(c)
+	isDark := a.effectiveDarkTarget(c)
 	tip := m.RailThemeSwitchToDark()
 	if isDark {
 		tip = m.RailThemeSwitchToLight()
 	}
-	if a.prefs.Theme == string(mygo.ThemeSystem) || a.prefs.Theme == "" {
+	if _, hasSkin := a.activeStudioSkin(); !hasSkin && (a.prefs.Theme == string(mygo.ThemeSystem) || a.prefs.Theme == "") {
 		tip = m.RailThemeFollowingSystem(tip)
 	}
 	btn := ui.ButtonBase(c.Key("rail-theme")).Size(32, 32).Radius(p.rBtn).Center().
@@ -161,10 +162,10 @@ func (a *app) buildRailThemeButton(c *ui.Context, p palette) {
 	})
 	btn.OnClick(func() {
 		if isDark {
-			a.setThemeSource(mygo.ThemeLight)
+			a.chooseSkinStudioSystemTheme(mygo.ThemeLight)
 			return
 		}
-		a.setThemeSource(mygo.ThemeDark)
+		a.chooseSkinStudioSystemTheme(mygo.ThemeDark)
 	})
 }
 

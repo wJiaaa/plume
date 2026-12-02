@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/locales"
 	"plume/internal/session"
@@ -93,6 +92,10 @@ func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 		run: func(c *ui.Context) { a.openGitPanel(c) },
 	}, "git", "diff", "commit")
 	add(cmdKEntry{
+		id: "act-skin-studio", group: m.CmdKGroupPanel(), title: m.SkinStudioTitle(), subtitle: m.SkinStudioDesc(), icon: iconPalette,
+		run: func(c *ui.Context) { a.openSkinStudioPanel(c) },
+	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
+	add(cmdKEntry{
 		id: "act-add-project", group: m.CmdKGroupProject(), title: m.CmdKAddProject(), icon: iconFolderPlus,
 		run: func(_ *ui.Context) { a.addProjectFromDialog() },
 	}, "project", "folder")
@@ -143,7 +146,7 @@ func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 		add(cmdKEntry{
 			id: "theme-" + string(source), group: m.CmdKGroupTheme(), title: m.CmdKThemePrefix(label), icon: iconPalette,
 			run: func(_ *ui.Context) {
-				a.setThemeSource(source)
+				a.chooseSkinStudioSystemTheme(source)
 			},
 		}, "theme", string(source))
 	}
@@ -163,147 +166,4 @@ func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 	}
 
 	return entries
-}
-
-func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
-	if !a.cmdKOpen {
-		return
-	}
-	m := locales.In(c.Locale())
-	winW, winH := c.Size()
-	panelW := min(float32(560), max(float32(320), winW-40))
-	maxListH := min(float32(380), max(float32(180), winH*0.55))
-
-	if a.cmdKQuery != a.cmdKPrevQuery {
-		a.cmdKPrevQuery = a.cmdKQuery
-		a.cmdKActive = 0
-	}
-	entries := a.cmdKEntries(m, a.cmdKQuery)
-	if len(entries) == 0 {
-		a.cmdKActive = 0
-	} else if a.cmdKActive >= len(entries) {
-		a.cmdKActive = len(entries) - 1
-	} else if a.cmdKActive < 0 {
-		a.cmdKActive = 0
-	}
-
-	scrimAlpha := lerpFloat32(0.28, 0.44, p.darkMix)
-
-	ui.Overlay(c, func() {
-		p.motion(
-			ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-				Background(ui.RGBA(0, 0, 0, scrimAlpha)),
-			motion.BackdropFade(),
-		)
-
-		card := ui.Column(c.Key("cmdk-card")).Absolute().Left((winW-panelW)/2).Top(max(float32(56), winH*0.14)).
-			Width(panelW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Modal().Role(ui.RoleDialog).Label(m.MenuCommandPalette())
-		p.motion(card, motion.CmdK())
-		p.cacheLayer(card)
-		a.applyDialogShadow(card, p)
-
-		if card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK) {
-			a.cmdKOpen = false
-		}
-
-		execEntry := func(e cmdKEntry) {
-			a.cmdKOpen = false
-			e.run(c)
-		}
-
-		card.Children(func() {
-			ui.Row(c.Key("cmdk-search-row")).FillWidth().Height(46).Padding(0, 14).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
-				ui.Icon(c, iconSearch).Size(15, 15).TextColor(p.inkFaint).Shrink(0)
-				in := ui.TextInputBase(c.Key("cmdk-input"), &a.cmdKQuery).
-					Label(m.CmdKSearchLabel()).Placeholder(m.CmdKSearchPlaceholder()).
-					PlaceholderColor(p.inkFaint).FontSize(14).TextColor(p.ink).
-					Grow(1).MinWidth(0).AutoFocus().Bind(&a.cmdKInputHandle).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				in.OnTextKey(func(k ui.TextKey) bool {
-					switch k.Key {
-					case ui.KeyDown:
-						if len(entries) > 0 {
-							a.cmdKActive = (a.cmdKActive + 1) % len(entries)
-						}
-						return true
-					case ui.KeyUp:
-						if len(entries) > 0 {
-							a.cmdKActive = (a.cmdKActive - 1 + len(entries)) % len(entries)
-						}
-						return true
-					case ui.KeyEnter:
-						if len(entries) > 0 && a.cmdKActive >= 0 && a.cmdKActive < len(entries) {
-							execEntry(entries[a.cmdKActive])
-						}
-						return true
-					case ui.KeyEscape:
-						a.cmdKOpen = false
-						return true
-					}
-					return false
-				})
-				ui.Text(c, "Esc").FontSize(11).TextColor(p.inkFaint).Padding(2, 5).Radius(p.rXS).Border(1, p.lineSoft)
-			})
-
-			ui.Box(c.Key("cmdk-list-wrap")).FillWidth().MaxHeight(maxListH).Children(func() {
-				ui.Scroll(c.Key("cmdk-scroll")).FillWidth().MaxHeight(maxListH).TrackScroll(&a.cmdKScroll).
-					ScrollbarStyle(plumeSubtleScrollbarStyle(p, 8)).Children(func() {
-					ui.Column(c).FillWidth().Padding(6, 6, 14, 6).Gap(2).Children(func() {
-						if len(entries) == 0 {
-							ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {
-								ui.Text(c, m.CmdKEmpty()).FontSize(13).TextColor(p.inkFaint)
-							})
-							return
-						}
-						lastGroup := ""
-						for i, item := range entries {
-							entry := item
-							idx := i
-							if entry.group != lastGroup {
-								lastGroup = entry.group
-								topPad := float32(6)
-								if idx == 0 {
-									topPad = 2
-								}
-								ui.Text(c, entry.group).FontSize(11.5).FontWeight(500).TextColor(p.inkFaint).Padding(topPad, 8, 2, 8)
-							}
-							selected := idx == a.cmdKActive
-							row := ui.ButtonBase(c.Key("cmdk-row-"+entry.id)).FillWidth().Height(34).Padding(0, 10).
-								Radius(p.rBtn).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(entry.title)
-							if row.Hovered() {
-								a.cmdKActive = idx
-								selected = true
-							}
-							bg := ui.Transparent
-							if selected {
-								bg = p.cardHover
-							}
-							p.hover(row.Background(bg)).Children(func() {
-								ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-									ui.Icon(c, entry.icon).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
-									ui.Text(c, entry.title).FontSize(13.5).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
-									if entry.subtitle != "" {
-										ui.Text(c, entry.subtitle).FontSize(12).TextColor(p.inkFaint).SingleLine().Shrink(0)
-									}
-								})
-							})
-							row.OnClick(func() { execEntry(entry) })
-						}
-					})
-				})
-				if a.cmdKScroll.MaxY > 2 && a.cmdKScroll.Y < a.cmdKScroll.MaxY-2 {
-					ui.Box(c.Key("cmdk-fade-bottom")).Absolute().Left(0).Right(0).Bottom(0).Height(22).PassThrough().
-						Draw(func(painter *ui.Painter, r ui.Rect) {
-							painter.FillGradient(r, ui.LinearGradient{
-								From:  p.float.Alpha(0),
-								To:    p.float,
-								Angle: 180,
-							}, 0)
-						})
-				}
-			})
-		})
-	})
 }

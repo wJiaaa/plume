@@ -191,7 +191,7 @@ func (a *app) openMarkdownImageLightbox(cwd string, msgID int, clickedDest, clic
 		if title == "" {
 			title = filepath.Base(resolvedClicked)
 		}
-		images = []lightboxImage{{title: title, path: resolvedClicked}}
+		images = []lightboxImage{{title: title, path: resolvedClicked, root: cwd}}
 	} else {
 		for i, img := range images {
 			if filepath.Clean(img.path) == filepath.Clean(resolvedClicked) {
@@ -279,7 +279,7 @@ func collectMessageMarkdownImages(cwd, mdText string) []lightboxImage {
 			if title == "" {
 				title = filepath.Base(abs)
 			}
-			out = append(out, lightboxImage{title: title, path: abs})
+			out = append(out, lightboxImage{title: title, path: abs, root: cwd})
 		}
 	}
 	return out

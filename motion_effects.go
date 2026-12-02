@@ -1,4 +1,4 @@
-// motion_effects.go 实现流光 Shader、呼吸指示条、滚动字幕、思考球画布与虚线环转圈器。
+// motion_effects.go 实现流光 Shader、呼吸指示条、思考球画布与虚线环转圈器。
 package main
 
 import (
@@ -19,18 +19,10 @@ func plumeGlidePhase(now time.Time) float32 {
 	return float32(ms / plumeGlidePeriodMs)
 }
 
-// plumeGlideFallbackGlow 是软件渲染降级路径的同节奏亮度曲线（前 48% 扫亮，后 52% 安静底色）。
-func plumeGlideFallbackGlow(phase float32) float32 {
-	if phase <= 0 || phase >= plumeGlideActiveFrac {
-		return 0
-	}
-	s := math.Sin(float64(phase/plumeGlideActiveFrac) * math.Pi)
-	return float32(s * s)
-}
-
-// plumeGlideShader 对齐 Electron .plume-glide（100deg 倾斜、2.6s 线性循环、300% 扫程留出清晰呼吸留白）：
-// 光带半宽按文字有效宽度在 [28, 56] DIP 内受控封顶，短文案不挤成光点、长文案不拉成宽糊块；
-// 前 48% 周期干脆扫过文字，后 52% 保持安静底色；钟形曲线 pow(smoothstep, 1.5) 核心纯亮、边缘干净收口。
+// plumeGlideShader 逐像素复刻旧 Plume .plume-glide 的 background-clip:text 扫光：
+// linear-gradient(100deg, faint 0%, faint 42%, ink 50%, faint 58%, faint 100%)，渐变图宽 3 个字宽、横向平铺，
+// 2.6s 平移 6 个字宽。亮度沿 100deg 的渐变线在亮峰两侧各 8% 线长内线性过渡，
+// 线长按 CSS 算：图宽·sin100° + 行高·|cos100°|。线性而不是钟形：钟形峰更尖，光带看着是一条细线。
 var plumeGlideShader = shader.MustCompile(`package main
 
 var BaseColor vec4
@@ -46,27 +38,33 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	w = max(w, 1.0)
 	h := max(sz.y, 1.0)
+	tile := 3.0 * w
 
-	// 100deg 倾斜（tan(10deg) ≈ 0.1763），按 DIP 垂直偏移确保倾角不随文长变形。
-	slant := h * 0.17632698
-	diag := pos.x + (pos.y-h*0.5)*0.17632698
-
-	band := clamp(w*0.18, 28.0, 56.0)
-	start := -band - slant*0.5
-	end := w + band + slant*0.5
-
-	// 前 48% 周期从 -band 扫到 w+band，余下 52% 留在文字右侧之外保持安静底色。
-	sweep := Phase / 0.48
-	center := start + sweep*(end-start)
-	dist := abs(diag - center)
-	t := clamp(1.0-dist/band, 0.0, 1.0)
-	s := t * t * (3.0 - 2.0*t)
-	glow := s * sqrt(max(s, 0.0))
+	// 100deg 渐变线的方向是 (sin100°, -cos100°)：顶部偏右、底部偏左。
+	half := 0.08 * (tile*0.98480775 + h*0.17364818)
+	center := 0.5*w + 6.0*w*Phase
+	center = center - tile*floor(center/tile)
+	dx := pos.x - center
+	if dx > 0.5*tile {
+		dx -= tile
+	}
+	if dx < -0.5*tile {
+		dx += tile
+	}
+	d := dx*0.98480775 + (pos.y-h*0.5)*0.17364818
+	glow := clamp(1.0-abs(d)/half, 0.0, 1.0)
 
 	col := mix(BaseColor, LitColor, glow)
 	return vec4(col.rgb*col.a, col.a)
 }
 `)
+
+var (
+	plumeGlideBaseColor = plumeGlideShader.Uniform("BaseColor")
+	plumeGlideLitColor  = plumeGlideShader.Uniform("LitColor")
+	plumeGlidePhaseVar  = plumeGlideShader.Uniform("Phase")
+	plumeGlideSpanWidth = plumeGlideShader.Uniform("SpanWidth")
+)
 
 // drawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
 // + 核心微胀（0.58→0.62）+ accent ↔ violet 色相流动。
@@ -161,7 +159,7 @@ func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color, red
 	})
 }
 
-// plumeGlideText 画 2.6s 一遍的扫光文字，支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
+// plumeGlideText 画扫光文字（每 1.3s 一道，见 plumeGlideShader），支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
 func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, reduced bool) {
 	if reduced {
 		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
@@ -175,133 +173,24 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 	}
 
 	// 字是着色器画的，读屏和自动化读这个标签。
-	ui.Box(c).Size(boxW, h).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
+	box := ui.Box(c).Size(boxW, h).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text)
+	// 每个元素留一份 uniform 值，每帧改写而不是每帧新建 map；绘制时着色器会复制它们。
+	values := *ui.Local(box, "glide-values", plumeGlideShader.NewValues)
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if text == "" || r.W <= 0 {
 			return
 		}
 		painter.AnimationFrameRate(decorativeFrameRate)
 		phase := plumeGlidePhase(painter.Now())
 		drawY := r.Y + (r.H-textH)/2
-		if painter.Accelerated() {
-			spanW := max(float32(1), min(r.W, textW))
-			plumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{
-				Uniforms: map[string]any{
-					"BaseColor": baseCol,
-					"LitColor":  litCol,
-					"Phase":     phase,
-					"SpanWidth": spanW,
-				},
-			}, func() {
-				painter.Text(r.X, drawY, text, fontSize, ui.RGB(255, 255, 255))
-			})
-			return
-		}
-		// 没有 GPU（如 headless Tester）时退化成同节奏的整行明暗起伏。
-		col := baseCol.Mix(litCol, plumeGlideFallbackGlow(phase))
-		painter.Text(r.X, drawY, text, fontSize, col)
-	})
-}
-
-// plumeScrollText 画一行可能装不下的名字：装不下时右缘 22px 柔化渐隐（不画省略号）；
-// active（所在行悬停）时停 300ms，再以 46px/s 向左滚两遍（间隔 44px），滚动期间左边补 13px 渐隐接住滚出的字。
-// 滚动用 AnimatePose：三份同样的字排成一行，一次平移两份的距离，停下时第三份正好落在原位，看上去是循环了两遍；
-// 整个过程只重绘，不重跑视图。
-func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced bool) {
-	plumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0, reduced)
-}
-
-type scrollTextMeasureCache struct {
-	text     string
-	fontSize float32
-	weight   int
-	width    float32
-	valid    bool
-}
-
-// plumeScrollTextWithClear 在 plumeScrollText 基础上支持悬停控件让位（对齐旧 Plume HoverRow + ScrollText）：
-// reveal 为真时把右端 hoverClear 像素整段清空再向左 22px 柔化渐隐，使按钮下方不透出残字；
-// 即使静止时装得下，只要扣除 hoverClear 后装不下，active 时同样会延迟 300ms 滚动两遍。
-func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reveal bool, hoverClear float32, reduced bool) ui.Rect {
-	const gap float32 = 44
-	const speed = 46.0
-	const startDelay = 300 * time.Millisecond
-
-	wrap := ui.Box(c.Key(key)).Grow(1).MinWidth(0).Height(fontSize * 1.45).Justify(ui.Center).Clip()
-	bounds := wrap.Bounds()
-	boxW := bounds.W
-	mc := ui.Local(wrap, "plume-scroll-tw", func() scrollTextMeasureCache { return scrollTextMeasureCache{} })
-	if !mc.valid || mc.text != text || mc.fontSize != fontSize || mc.weight != weight {
-		mc.width, _ = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
-		mc.text, mc.fontSize, mc.weight, mc.valid = text, fontSize, weight, true
-	}
-	textW := mc.width
-	clipped := boxW > 10 && textW > boxW+1
-	clearPx := max(float32(0), hoverClear)
-	unread := boxW > 10 && textW > max(float32(0), boxW-clearPx)+1
-	scrolling := active && unread && !reduced
-
-	clearTarget := float32(0)
-	if reveal && clearPx > 0.5 && unread {
-		clearTarget = min(boxW*0.80, clearPx)
-	}
-	clearAnimPx := wrap.AnimateTo("clear-r", clearTarget, hoverFadeAnimation(reduced))
-
-	needRightFade := clipped || clearAnimPx > 0.5
-	if boxW > 10 && (needRightFade || scrolling) {
-		clearFrac := min(float32(0.85), clearAnimPx/boxW)
-		fadeEnd := max(float32(0), 1-clearFrac)
-		rightFadeW := float32(22.0)
-		if !clipped && clearTarget > 0 {
-			rightFadeW = min(rightFadeW, clearAnimPx+12)
-		}
-		rightFrac := min(fadeEnd*0.65, rightFadeW/boxW)
-		fadeStart := max(float32(0), fadeEnd-rightFrac)
-
-		leftTarget := float32(0)
-		leftAnim := hoverFadeAnimation(reduced)
-		if scrolling {
-			leftTarget = min(float32(0.25), 13.0/boxW)
-			leftAnim.Delay = startDelay
-		}
-		leftFrac := wrap.AnimateTo("fade-l", leftTarget, leftAnim)
-		solid := ui.RGB(0, 0, 0)
-		stops := make([]ui.GradientStop, 0, 5)
-		if leftFrac > 0.002 {
-			stops = append(stops,
-				ui.GradientStop{Color: ui.Transparent, At: 0},
-				ui.GradientStop{Color: solid, At: min(leftFrac, fadeStart)},
-			)
-		} else {
-			stops = append(stops, ui.GradientStop{Color: solid, At: 0})
-		}
-		stops = append(stops,
-			ui.GradientStop{Color: solid, At: max(leftFrac, fadeStart)},
-			ui.GradientStop{Color: ui.Transparent, At: fadeEnd},
-		)
-		if fadeEnd < 0.999 {
-			stops = append(stops, ui.GradientStop{Color: ui.Transparent, At: 1})
-		}
-		wrap.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: stops})
-	}
-
-	wrap.Children(func() {
-		if !scrolling {
-			ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).NoWrap()
-			return
-		}
-		distance := textW + gap
-		cycle := time.Duration(max(2.2, float64(distance)/speed) * float64(time.Second))
-		// 不再悬停时这一排不再构建，下次悬停是新元素，又从原位开始。
-		track := ui.Row(c.Key("scroll-track")).Gap(gap).AlignItems(ui.Center)
-		animateFrom(c, track, ui.Pose{}, ui.Pose{X: -2 * distance},
-			ui.Animation{Duration: 2 * cycle, Ease: ui.Linear, Delay: startDelay})
-		track.Children(func() {
-			for range 3 {
-				ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).NoWrap().Shrink(0)
-			}
+		spanW := max(float32(1), min(r.W, textW))
+		values.Color(plumeGlideBaseColor, baseCol).Color(plumeGlideLitColor, litCol).
+			Float(plumeGlidePhaseVar, phase).Float(plumeGlideSpanWidth, spanW)
+		// 软件后端同样支持字形着色；只有光带所在的字加深，不改变全行透明度。
+		plumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{Values: values}, func() {
+			painter.Text(r.X, drawY, text, fontSize, baseCol)
 		})
 	})
-	return bounds
 }
 
 // drawThinkingOrb 画运行行的 20px 点阵思考球，默认使用 breathing 情绪。

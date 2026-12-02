@@ -275,11 +275,11 @@ func (msgs Messages) SettingsNavGroupBasic() string {
 	return Catalog.Format(msgs.locale, "settingsNavGroupBasic", nil)
 }
 
-// SettingsNavGroupData says "数据与会话"
+// SettingsNavGroupData says "数据与统计"
 // in the language the app shows.
 func SettingsNavGroupData() string { return In(i18n.Locale()).SettingsNavGroupData() }
 
-// SettingsNavGroupData says "数据与会话"
+// SettingsNavGroupData says "数据与统计"
 // in the language of msgs.
 func (msgs Messages) SettingsNavGroupData() string {
 	return Catalog.Format(msgs.locale, "settingsNavGroupData", nil)
@@ -315,11 +315,11 @@ func (msgs Messages) SettingsNavGeneral() string {
 	return Catalog.Format(msgs.locale, "settingsNavGeneral", nil)
 }
 
-// SettingsNavModels says "模型"
+// SettingsNavModels says "模型设置"
 // in the language the app shows.
 func SettingsNavModels() string { return In(i18n.Locale()).SettingsNavModels() }
 
-// SettingsNavModels says "模型"
+// SettingsNavModels says "模型设置"
 // in the language of msgs.
 func (msgs Messages) SettingsNavModels() string {
 	return Catalog.Format(msgs.locale, "settingsNavModels", nil)
@@ -1277,11 +1277,11 @@ func (msgs Messages) SettingsModelsCurrentTitle() string {
 	return Catalog.Format(msgs.locale, "settingsModelsCurrentTitle", nil)
 }
 
-// SettingsModelsCurrentDetail says "新对话和输入框用这个；和输入框共用一份模型菜单"
+// SettingsModelsCurrentDetail says "新对话和输入框默认使用此模型；也可直接在下方列表点击切换"
 // in the language the app shows.
 func SettingsModelsCurrentDetail() string { return In(i18n.Locale()).SettingsModelsCurrentDetail() }
 
-// SettingsModelsCurrentDetail says "新对话和输入框用这个；和输入框共用一份模型菜单"
+// SettingsModelsCurrentDetail says "新对话和输入框默认使用此模型；也可直接在下方列表点击切换"
 // in the language of msgs.
 func (msgs Messages) SettingsModelsCurrentDetail() string {
 	return Catalog.Format(msgs.locale, "settingsModelsCurrentDetail", nil)
@@ -10613,4 +10613,3314 @@ func GitSubReposHint() string { return In(i18n.Locale()).GitSubReposHint() }
 // in the language of msgs.
 func (msgs Messages) GitSubReposHint() string {
 	return Catalog.Format(msgs.locale, "gitSubReposHint", nil)
+}
+
+// SettingsFontSmoothingTitle says "字体平滑"
+// in the language the app shows.
+func SettingsFontSmoothingTitle() string { return In(i18n.Locale()).SettingsFontSmoothingTitle() }
+
+// SettingsFontSmoothingTitle says "字体平滑"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSmoothingTitle() string {
+	return Catalog.Format(msgs.locale, "settingsFontSmoothingTitle", nil)
+}
+
+// SettingsFontSmoothingDetail says "使用更细锐的灰度抗锯齿，关闭 macOS 默认笔画加粗（重启后生效）"
+// in the language the app shows.
+func SettingsFontSmoothingDetail() string { return In(i18n.Locale()).SettingsFontSmoothingDetail() }
+
+// SettingsFontSmoothingDetail says "使用更细锐的灰度抗锯齿，关闭 macOS 默认笔画加粗（重启后生效）"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSmoothingDetail() string {
+	return Catalog.Format(msgs.locale, "settingsFontSmoothingDetail", nil)
+}
+
+// SettingsFontSmoothingRestartToast says "字体平滑设置已保存，重启 Plume 后生效"
+// in the language the app shows.
+func SettingsFontSmoothingRestartToast() string {
+	return In(i18n.Locale()).SettingsFontSmoothingRestartToast()
+}
+
+// SettingsFontSmoothingRestartToast says "字体平滑设置已保存，重启 Plume 后生效"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSmoothingRestartToast() string {
+	return Catalog.Format(msgs.locale, "settingsFontSmoothingRestartToast", nil)
+}
+
+// SettingsModelsSetupDisclosure says "插件目录与连接说明"
+// in the language the app shows.
+func SettingsModelsSetupDisclosure() string { return In(i18n.Locale()).SettingsModelsSetupDisclosure() }
+
+// SettingsModelsSetupDisclosure says "插件目录与连接说明"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsSetupDisclosure() string {
+	return Catalog.Format(msgs.locale, "settingsModelsSetupDisclosure", nil)
+}
+
+// SettingsModelsCatalogTitle says "可用模型"
+// in the language the app shows.
+func SettingsModelsCatalogTitle() string { return In(i18n.Locale()).SettingsModelsCatalogTitle() }
+
+// SettingsModelsCatalogTitle says "可用模型"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsCatalogTitle() string {
+	return Catalog.Format(msgs.locale, "settingsModelsCatalogTitle", nil)
+}
+
+// SettingsModelsCatalogCount says "{count} 个模型"
+// in the language the app shows.
+//
+// Total available model count in settings catalog.
+func SettingsModelsCatalogCount(count int) string {
+	return In(i18n.Locale()).SettingsModelsCatalogCount(count)
+}
+
+// SettingsModelsCatalogCount says "{count} 个模型"
+// in the language of msgs.
+//
+// Total available model count in settings catalog.
+func (msgs Messages) SettingsModelsCatalogCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsModelsCatalogCount", map[string]any{"count": count})
+}
+
+// SettingsModelsCatalogFilteredCount says "已显示 {shown} / {total}"
+// in the language the app shows.
+//
+// Filtered model count in settings catalog.
+func SettingsModelsCatalogFilteredCount(shown int, total int) string {
+	return In(i18n.Locale()).SettingsModelsCatalogFilteredCount(shown, total)
+}
+
+// SettingsModelsCatalogFilteredCount says "已显示 {shown} / {total}"
+// in the language of msgs.
+//
+// Filtered model count in settings catalog.
+func (msgs Messages) SettingsModelsCatalogFilteredCount(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "settingsModelsCatalogFilteredCount", map[string]any{"shown": shown, "total": total})
+}
+
+// SettingsModelsFilterAll says "全部"
+// in the language the app shows.
+func SettingsModelsFilterAll() string { return In(i18n.Locale()).SettingsModelsFilterAll() }
+
+// SettingsModelsFilterAll says "全部"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsFilterAll() string {
+	return Catalog.Format(msgs.locale, "settingsModelsFilterAll", nil)
+}
+
+// SettingsModelsResetFilter says "重置筛选"
+// in the language the app shows.
+func SettingsModelsResetFilter() string { return In(i18n.Locale()).SettingsModelsResetFilter() }
+
+// SettingsModelsResetFilter says "重置筛选"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsResetFilter() string {
+	return Catalog.Format(msgs.locale, "settingsModelsResetFilter", nil)
+}
+
+// SettingsModelsCopyID says "复制模型 ID"
+// in the language the app shows.
+func SettingsModelsCopyID() string { return In(i18n.Locale()).SettingsModelsCopyID() }
+
+// SettingsModelsCopyID says "复制模型 ID"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsCopyID() string {
+	return Catalog.Format(msgs.locale, "settingsModelsCopyID", nil)
+}
+
+// SettingsModelsCopiedIDToast says "已复制模型 ID"
+// in the language the app shows.
+func SettingsModelsCopiedIDToast() string { return In(i18n.Locale()).SettingsModelsCopiedIDToast() }
+
+// SettingsModelsCopiedIDToast says "已复制模型 ID"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsCopiedIDToast() string {
+	return Catalog.Format(msgs.locale, "settingsModelsCopiedIDToast", nil)
+}
+
+// SettingsModelsSelectRowLabel says "切换为模型 {name}"
+// in the language the app shows.
+//
+// Accessibility label for selecting a model row in settings.
+func SettingsModelsSelectRowLabel(name string) string {
+	return In(i18n.Locale()).SettingsModelsSelectRowLabel(name)
+}
+
+// SettingsModelsSelectRowLabel says "切换为模型 {name}"
+// in the language of msgs.
+//
+// Accessibility label for selecting a model row in settings.
+func (msgs Messages) SettingsModelsSelectRowLabel(name string) string {
+	return Catalog.Format(msgs.locale, "settingsModelsSelectRowLabel", map[string]any{"name": name})
+}
+
+// SettingsModelsMagpieDefaultBadge says "Magpie 默认"
+// in the language the app shows.
+func SettingsModelsMagpieDefaultBadge() string {
+	return In(i18n.Locale()).SettingsModelsMagpieDefaultBadge()
+}
+
+// SettingsModelsMagpieDefaultBadge says "Magpie 默认"
+// in the language of msgs.
+func (msgs Messages) SettingsModelsMagpieDefaultBadge() string {
+	return Catalog.Format(msgs.locale, "settingsModelsMagpieDefaultBadge", nil)
+}
+
+// ModelSettingsAddProvider says "添加供应商"
+// in the language the app shows.
+func ModelSettingsAddProvider() string { return In(i18n.Locale()).ModelSettingsAddProvider() }
+
+// ModelSettingsAddProvider says "添加供应商"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsAddProvider() string {
+	return Catalog.Format(msgs.locale, "modelSettingsAddProvider", nil)
+}
+
+// ModelSettingsNoProviders says "还没有配置模型供应商"
+// in the language the app shows.
+func ModelSettingsNoProviders() string { return In(i18n.Locale()).ModelSettingsNoProviders() }
+
+// ModelSettingsNoProviders says "还没有配置模型供应商"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsNoProviders() string {
+	return Catalog.Format(msgs.locale, "modelSettingsNoProviders", nil)
+}
+
+// ModelSettingsNoProvidersHint says "添加 OpenAI、Anthropic 或任意兼容网关的 Base URL 与 API Key 即可开始对话"
+// in the language the app shows.
+func ModelSettingsNoProvidersHint() string { return In(i18n.Locale()).ModelSettingsNoProvidersHint() }
+
+// ModelSettingsNoProvidersHint says "添加 OpenAI、Anthropic 或任意兼容网关的 Base URL 与 API Key 即可开始对话"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsNoProvidersHint() string {
+	return Catalog.Format(msgs.locale, "modelSettingsNoProvidersHint", nil)
+}
+
+// ModelSettingsAddFirst says "添加第一个供应商"
+// in the language the app shows.
+func ModelSettingsAddFirst() string { return In(i18n.Locale()).ModelSettingsAddFirst() }
+
+// ModelSettingsAddFirst says "添加第一个供应商"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsAddFirst() string {
+	return Catalog.Format(msgs.locale, "modelSettingsAddFirst", nil)
+}
+
+// ModelSettingsDisabled says "已停用"
+// in the language the app shows.
+func ModelSettingsDisabled() string { return In(i18n.Locale()).ModelSettingsDisabled() }
+
+// ModelSettingsDisabled says "已停用"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsDisabled() string {
+	return Catalog.Format(msgs.locale, "modelSettingsDisabled", nil)
+}
+
+// ModelSettingsPluginTag says "托管"
+// in the language the app shows.
+func ModelSettingsPluginTag() string { return In(i18n.Locale()).ModelSettingsPluginTag() }
+
+// ModelSettingsPluginTag says "托管"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsPluginTag() string {
+	return Catalog.Format(msgs.locale, "modelSettingsPluginTag", nil)
+}
+
+// ModelSettingsPluginManaged says "此供应商由 {plugin} 提供，模型列表会随其自动同步。"
+// in the language the app shows.
+//
+// Notice banner for plugin-managed provider.
+func ModelSettingsPluginManaged(plugin string) string {
+	return In(i18n.Locale()).ModelSettingsPluginManaged(plugin)
+}
+
+// ModelSettingsPluginManaged says "此供应商由 {plugin} 提供，模型列表会随其自动同步。"
+// in the language of msgs.
+//
+// Notice banner for plugin-managed provider.
+func (msgs Messages) ModelSettingsPluginManaged(plugin string) string {
+	return Catalog.Format(msgs.locale, "modelSettingsPluginManaged", map[string]any{"plugin": plugin})
+}
+
+// ModelSettingsCatalogStatus says "模型目录：{source} · 更新于 {date} · {count} 个模型"
+// in the language the app shows.
+//
+// Model settings: modelSettingsCatalogStatus.
+func ModelSettingsCatalogStatus(source string, date string, count int) string {
+	return In(i18n.Locale()).ModelSettingsCatalogStatus(source, date, count)
+}
+
+// ModelSettingsCatalogStatus says "模型目录：{source} · 更新于 {date} · {count} 个模型"
+// in the language of msgs.
+//
+// Model settings: modelSettingsCatalogStatus.
+func (msgs Messages) ModelSettingsCatalogStatus(source string, date string, count int) string {
+	return Catalog.Format(msgs.locale, "modelSettingsCatalogStatus", map[string]any{"source": source, "date": date, "count": count})
+}
+
+// ModelSettingsCatalogUpdate says "立即更新"
+// in the language the app shows.
+func ModelSettingsCatalogUpdate() string { return In(i18n.Locale()).ModelSettingsCatalogUpdate() }
+
+// ModelSettingsCatalogUpdate says "立即更新"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsCatalogUpdate() string {
+	return Catalog.Format(msgs.locale, "modelSettingsCatalogUpdate", nil)
+}
+
+// ModelSettingsCatalogUpdating says "正在更新…"
+// in the language the app shows.
+func ModelSettingsCatalogUpdating() string { return In(i18n.Locale()).ModelSettingsCatalogUpdating() }
+
+// ModelSettingsCatalogUpdating says "正在更新…"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsCatalogUpdating() string {
+	return Catalog.Format(msgs.locale, "modelSettingsCatalogUpdating", nil)
+}
+
+// ModelSettingsCatalogUpdated says "已更新"
+// in the language the app shows.
+func ModelSettingsCatalogUpdated() string { return In(i18n.Locale()).ModelSettingsCatalogUpdated() }
+
+// ModelSettingsCatalogUpdated says "已更新"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsCatalogUpdated() string {
+	return Catalog.Format(msgs.locale, "modelSettingsCatalogUpdated", nil)
+}
+
+// ModelSettingsCatalogUnchanged says "已是最新"
+// in the language the app shows.
+func ModelSettingsCatalogUnchanged() string { return In(i18n.Locale()).ModelSettingsCatalogUnchanged() }
+
+// ModelSettingsCatalogUnchanged says "已是最新"
+// in the language of msgs.
+func (msgs Messages) ModelSettingsCatalogUnchanged() string {
+	return Catalog.Format(msgs.locale, "modelSettingsCatalogUnchanged", nil)
+}
+
+// ModelSettingsCatalogFailed says "更新失败：{error}"
+// in the language the app shows.
+//
+// Model settings: modelSettingsCatalogFailed.
+func ModelSettingsCatalogFailed(error string) string {
+	return In(i18n.Locale()).ModelSettingsCatalogFailed(error)
+}
+
+// ModelSettingsCatalogFailed says "更新失败：{error}"
+// in the language of msgs.
+//
+// Model settings: modelSettingsCatalogFailed.
+func (msgs Messages) ModelSettingsCatalogFailed(error string) string {
+	return Catalog.Format(msgs.locale, "modelSettingsCatalogFailed", map[string]any{"error": error})
+}
+
+// ProviderSummary says "{api} · {count} 个模型"
+// in the language the app shows.
+//
+// Provider protocol and model count summary.
+func ProviderSummary(api string, count int) string {
+	return In(i18n.Locale()).ProviderSummary(api, count)
+}
+
+// ProviderSummary says "{api} · {count} 个模型"
+// in the language of msgs.
+//
+// Provider protocol and model count summary.
+func (msgs Messages) ProviderSummary(api string, count int) string {
+	return Catalog.Format(msgs.locale, "providerSummary", map[string]any{"api": api, "count": count})
+}
+
+// ProviderRename says "重命名供应商"
+// in the language the app shows.
+func ProviderRename() string { return In(i18n.Locale()).ProviderRename() }
+
+// ProviderRename says "重命名供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderRename() string {
+	return Catalog.Format(msgs.locale, "providerRename", nil)
+}
+
+// ProviderEnable says "启用供应商"
+// in the language the app shows.
+func ProviderEnable() string { return In(i18n.Locale()).ProviderEnable() }
+
+// ProviderEnable says "启用供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderEnable() string {
+	return Catalog.Format(msgs.locale, "providerEnable", nil)
+}
+
+// ProviderDelete says "删除供应商"
+// in the language the app shows.
+func ProviderDelete() string { return In(i18n.Locale()).ProviderDelete() }
+
+// ProviderDelete says "删除供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderDelete() string {
+	return Catalog.Format(msgs.locale, "providerDelete", nil)
+}
+
+// ProviderDeleteConfirm says "删除供应商「{name}」？"
+// in the language the app shows.
+//
+// Delete provider confirmation title.
+func ProviderDeleteConfirm(name string) string { return In(i18n.Locale()).ProviderDeleteConfirm(name) }
+
+// ProviderDeleteConfirm says "删除供应商「{name}」？"
+// in the language of msgs.
+//
+// Delete provider confirmation title.
+func (msgs Messages) ProviderDeleteConfirm(name string) string {
+	return Catalog.Format(msgs.locale, "providerDeleteConfirm", map[string]any{"name": name})
+}
+
+// ProviderDeleteDetail says "将移除该供应商及其下 {count} 个模型配置，此操作不可撤销。"
+// in the language the app shows.
+//
+// Delete provider confirmation detail.
+func ProviderDeleteDetail(count int) string { return In(i18n.Locale()).ProviderDeleteDetail(count) }
+
+// ProviderDeleteDetail says "将移除该供应商及其下 {count} 个模型配置，此操作不可撤销。"
+// in the language of msgs.
+//
+// Delete provider confirmation detail.
+func (msgs Messages) ProviderDeleteDetail(count int) string {
+	return Catalog.Format(msgs.locale, "providerDeleteDetail", map[string]any{"count": count})
+}
+
+// ProviderConnectionSection says "连接配置"
+// in the language the app shows.
+func ProviderConnectionSection() string { return In(i18n.Locale()).ProviderConnectionSection() }
+
+// ProviderConnectionSection says "连接配置"
+// in the language of msgs.
+func (msgs Messages) ProviderConnectionSection() string {
+	return Catalog.Format(msgs.locale, "providerConnectionSection", nil)
+}
+
+// ProviderApiFormat says "API 格式"
+// in the language the app shows.
+func ProviderApiFormat() string { return In(i18n.Locale()).ProviderApiFormat() }
+
+// ProviderApiFormat says "API 格式"
+// in the language of msgs.
+func (msgs Messages) ProviderApiFormat() string {
+	return Catalog.Format(msgs.locale, "providerApiFormat", nil)
+}
+
+// ProviderApiFormatDetail says "Responses → /v1/responses，Chat Completions → /v1/chat/completions，Messages → /v1/messages"
+// in the language the app shows.
+func ProviderApiFormatDetail() string { return In(i18n.Locale()).ProviderApiFormatDetail() }
+
+// ProviderApiFormatDetail says "Responses → /v1/responses，Chat Completions → /v1/chat/completions，Messages → /v1/messages"
+// in the language of msgs.
+func (msgs Messages) ProviderApiFormatDetail() string {
+	return Catalog.Format(msgs.locale, "providerApiFormatDetail", nil)
+}
+
+// ProviderKeySavedPlaceholder says "已保存（输入新密钥可替换）"
+// in the language the app shows.
+func ProviderKeySavedPlaceholder() string { return In(i18n.Locale()).ProviderKeySavedPlaceholder() }
+
+// ProviderKeySavedPlaceholder says "已保存（输入新密钥可替换）"
+// in the language of msgs.
+func (msgs Messages) ProviderKeySavedPlaceholder() string {
+	return Catalog.Format(msgs.locale, "providerKeySavedPlaceholder", nil)
+}
+
+// ProviderShowKey says "显示密钥"
+// in the language the app shows.
+func ProviderShowKey() string { return In(i18n.Locale()).ProviderShowKey() }
+
+// ProviderShowKey says "显示密钥"
+// in the language of msgs.
+func (msgs Messages) ProviderShowKey() string {
+	return Catalog.Format(msgs.locale, "providerShowKey", nil)
+}
+
+// ProviderHideKey says "隐藏密钥"
+// in the language the app shows.
+func ProviderHideKey() string { return In(i18n.Locale()).ProviderHideKey() }
+
+// ProviderHideKey says "隐藏密钥"
+// in the language of msgs.
+func (msgs Messages) ProviderHideKey() string {
+	return Catalog.Format(msgs.locale, "providerHideKey", nil)
+}
+
+// ProviderTest says "测试连接"
+// in the language the app shows.
+func ProviderTest() string { return In(i18n.Locale()).ProviderTest() }
+
+// ProviderTest says "测试连接"
+// in the language of msgs.
+func (msgs Messages) ProviderTest() string {
+	return Catalog.Format(msgs.locale, "providerTest", nil)
+}
+
+// ProviderTesting says "测试中…"
+// in the language the app shows.
+func ProviderTesting() string { return In(i18n.Locale()).ProviderTesting() }
+
+// ProviderTesting says "测试中…"
+// in the language of msgs.
+func (msgs Messages) ProviderTesting() string {
+	return Catalog.Format(msgs.locale, "providerTesting", nil)
+}
+
+// ProviderTestPassed says "已连通"
+// in the language the app shows.
+func ProviderTestPassed() string { return In(i18n.Locale()).ProviderTestPassed() }
+
+// ProviderTestPassed says "已连通"
+// in the language of msgs.
+func (msgs Messages) ProviderTestPassed() string {
+	return Catalog.Format(msgs.locale, "providerTestPassed", nil)
+}
+
+// ProviderTestFailed says "测试失败"
+// in the language the app shows.
+func ProviderTestFailed() string { return In(i18n.Locale()).ProviderTestFailed() }
+
+// ProviderTestFailed says "测试失败"
+// in the language of msgs.
+func (msgs Messages) ProviderTestFailed() string {
+	return Catalog.Format(msgs.locale, "providerTestFailed", nil)
+}
+
+// ProviderModelsTitle says "模型列表"
+// in the language the app shows.
+func ProviderModelsTitle() string { return In(i18n.Locale()).ProviderModelsTitle() }
+
+// ProviderModelsTitle says "模型列表"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsTitle() string {
+	return Catalog.Format(msgs.locale, "providerModelsTitle", nil)
+}
+
+// ProviderModelsFetch says "拉取模型"
+// in the language the app shows.
+func ProviderModelsFetch() string { return In(i18n.Locale()).ProviderModelsFetch() }
+
+// ProviderModelsFetch says "拉取模型"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsFetch() string {
+	return Catalog.Format(msgs.locale, "providerModelsFetch", nil)
+}
+
+// ProviderModelsFetching says "拉取中…"
+// in the language the app shows.
+func ProviderModelsFetching() string { return In(i18n.Locale()).ProviderModelsFetching() }
+
+// ProviderModelsFetching says "拉取中…"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsFetching() string {
+	return Catalog.Format(msgs.locale, "providerModelsFetching", nil)
+}
+
+// ProviderModelsAdd says "添加模型"
+// in the language the app shows.
+func ProviderModelsAdd() string { return In(i18n.Locale()).ProviderModelsAdd() }
+
+// ProviderModelsAdd says "添加模型"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsAdd() string {
+	return Catalog.Format(msgs.locale, "providerModelsAdd", nil)
+}
+
+// ProviderModelsSelect says "选择"
+// in the language the app shows.
+func ProviderModelsSelect() string { return In(i18n.Locale()).ProviderModelsSelect() }
+
+// ProviderModelsSelect says "选择"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsSelect() string {
+	return Catalog.Format(msgs.locale, "providerModelsSelect", nil)
+}
+
+// ProviderModelsDeleteSelected says "删除已选 ({count})"
+// in the language the app shows.
+//
+// Batch delete selected models button.
+func ProviderModelsDeleteSelected(count int) string {
+	return In(i18n.Locale()).ProviderModelsDeleteSelected(count)
+}
+
+// ProviderModelsDeleteSelected says "删除已选 ({count})"
+// in the language of msgs.
+//
+// Batch delete selected models button.
+func (msgs Messages) ProviderModelsDeleteSelected(count int) string {
+	return Catalog.Format(msgs.locale, "providerModelsDeleteSelected", map[string]any{"count": count})
+}
+
+// ProviderModelsEmpty says "尚未添加模型，点击「拉取模型」或「添加模型」开始配置"
+// in the language the app shows.
+func ProviderModelsEmpty() string { return In(i18n.Locale()).ProviderModelsEmpty() }
+
+// ProviderModelsEmpty says "尚未添加模型，点击「拉取模型」或「添加模型」开始配置"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsEmpty() string {
+	return Catalog.Format(msgs.locale, "providerModelsEmpty", nil)
+}
+
+// ProviderModelsDefaultBadge says "默认"
+// in the language the app shows.
+func ProviderModelsDefaultBadge() string { return In(i18n.Locale()).ProviderModelsDefaultBadge() }
+
+// ProviderModelsDefaultBadge says "默认"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsDefaultBadge() string {
+	return Catalog.Format(msgs.locale, "providerModelsDefaultBadge", nil)
+}
+
+// ProviderModelsMakeDefault says "设为默认模型"
+// in the language the app shows.
+func ProviderModelsMakeDefault() string { return In(i18n.Locale()).ProviderModelsMakeDefault() }
+
+// ProviderModelsMakeDefault says "设为默认模型"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsMakeDefault() string {
+	return Catalog.Format(msgs.locale, "providerModelsMakeDefault", nil)
+}
+
+// ProviderModelsEdit says "编辑模型"
+// in the language the app shows.
+func ProviderModelsEdit() string { return In(i18n.Locale()).ProviderModelsEdit() }
+
+// ProviderModelsEdit says "编辑模型"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsEdit() string {
+	return Catalog.Format(msgs.locale, "providerModelsEdit", nil)
+}
+
+// ProviderModelsDelete says "删除模型"
+// in the language the app shows.
+func ProviderModelsDelete() string { return In(i18n.Locale()).ProviderModelsDelete() }
+
+// ProviderModelsDelete says "删除模型"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsDelete() string {
+	return Catalog.Format(msgs.locale, "providerModelsDelete", nil)
+}
+
+// ProviderModelsTestOne says "测试此模型"
+// in the language the app shows.
+func ProviderModelsTestOne() string { return In(i18n.Locale()).ProviderModelsTestOne() }
+
+// ProviderModelsTestOne says "测试此模型"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsTestOne() string {
+	return Catalog.Format(msgs.locale, "providerModelsTestOne", nil)
+}
+
+// ProviderModelsDeleteConfirm says "删除模型「{id}」？"
+// in the language the app shows.
+//
+// Delete single model confirmation title.
+func ProviderModelsDeleteConfirm(id string) string {
+	return In(i18n.Locale()).ProviderModelsDeleteConfirm(id)
+}
+
+// ProviderModelsDeleteConfirm says "删除模型「{id}」？"
+// in the language of msgs.
+//
+// Delete single model confirmation title.
+func (msgs Messages) ProviderModelsDeleteConfirm(id string) string {
+	return Catalog.Format(msgs.locale, "providerModelsDeleteConfirm", map[string]any{"id": id})
+}
+
+// ProviderModelsDeleteManyConfirm says "删除选中的 {count} 个模型？"
+// in the language the app shows.
+//
+// Delete multiple models confirmation title.
+func ProviderModelsDeleteManyConfirm(count int) string {
+	return In(i18n.Locale()).ProviderModelsDeleteManyConfirm(count)
+}
+
+// ProviderModelsDeleteManyConfirm says "删除选中的 {count} 个模型？"
+// in the language of msgs.
+//
+// Delete multiple models confirmation title.
+func (msgs Messages) ProviderModelsDeleteManyConfirm(count int) string {
+	return Catalog.Format(msgs.locale, "providerModelsDeleteManyConfirm", map[string]any{"count": count})
+}
+
+// ProviderModelsDeleteDefaultDetail says "它是当前的默认模型，删掉之后要另选一个。"
+// in the language the app shows.
+func ProviderModelsDeleteDefaultDetail() string {
+	return In(i18n.Locale()).ProviderModelsDeleteDefaultDetail()
+}
+
+// ProviderModelsDeleteDefaultDetail says "它是当前的默认模型，删掉之后要另选一个。"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsDeleteDefaultDetail() string {
+	return Catalog.Format(msgs.locale, "providerModelsDeleteDefaultDetail", nil)
+}
+
+// ProviderModelsDeleteManyDefaultDetail says "其中有当前的默认模型，删掉之后要另选一个。"
+// in the language the app shows.
+func ProviderModelsDeleteManyDefaultDetail() string {
+	return In(i18n.Locale()).ProviderModelsDeleteManyDefaultDetail()
+}
+
+// ProviderModelsDeleteManyDefaultDetail says "其中有当前的默认模型，删掉之后要另选一个。"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsDeleteManyDefaultDetail() string {
+	return Catalog.Format(msgs.locale, "providerModelsDeleteManyDefaultDetail", nil)
+}
+
+// ProviderModelsConnectFailed says "连接失败："
+// in the language the app shows.
+func ProviderModelsConnectFailed() string { return In(i18n.Locale()).ProviderModelsConnectFailed() }
+
+// ProviderModelsConnectFailed says "连接失败："
+// in the language of msgs.
+func (msgs Messages) ProviderModelsConnectFailed() string {
+	return Catalog.Format(msgs.locale, "providerModelsConnectFailed", nil)
+}
+
+// ModelCapThinking says "思考推理"
+// in the language the app shows.
+func ModelCapThinking() string { return In(i18n.Locale()).ModelCapThinking() }
+
+// ModelCapThinking says "思考推理"
+// in the language of msgs.
+func (msgs Messages) ModelCapThinking() string {
+	return Catalog.Format(msgs.locale, "modelCapThinking", nil)
+}
+
+// ModelCapImages says "视觉输入"
+// in the language the app shows.
+func ModelCapImages() string { return In(i18n.Locale()).ModelCapImages() }
+
+// ModelCapImages says "视觉输入"
+// in the language of msgs.
+func (msgs Messages) ModelCapImages() string {
+	return Catalog.Format(msgs.locale, "modelCapImages", nil)
+}
+
+// ModelCapTools says "工具调用"
+// in the language the app shows.
+func ModelCapTools() string { return In(i18n.Locale()).ModelCapTools() }
+
+// ModelCapTools says "工具调用"
+// in the language of msgs.
+func (msgs Messages) ModelCapTools() string {
+	return Catalog.Format(msgs.locale, "modelCapTools", nil)
+}
+
+// ProviderAddTitle says "添加模型供应商"
+// in the language the app shows.
+func ProviderAddTitle() string { return In(i18n.Locale()).ProviderAddTitle() }
+
+// ProviderAddTitle says "添加模型供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderAddTitle() string {
+	return Catalog.Format(msgs.locale, "providerAddTitle", nil)
+}
+
+// ProviderAddName says "名称"
+// in the language the app shows.
+func ProviderAddName() string { return In(i18n.Locale()).ProviderAddName() }
+
+// ProviderAddName says "名称"
+// in the language of msgs.
+func (msgs Messages) ProviderAddName() string {
+	return Catalog.Format(msgs.locale, "providerAddName", nil)
+}
+
+// ProviderAddNamePlaceholder says "例如 OpenAI、Anthropic 或公司网关"
+// in the language the app shows.
+func ProviderAddNamePlaceholder() string { return In(i18n.Locale()).ProviderAddNamePlaceholder() }
+
+// ProviderAddNamePlaceholder says "例如 OpenAI、Anthropic 或公司网关"
+// in the language of msgs.
+func (msgs Messages) ProviderAddNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "providerAddNamePlaceholder", nil)
+}
+
+// ProviderAddUrlInvalid says "地址必须以 http:// 或 https:// 开头"
+// in the language the app shows.
+func ProviderAddUrlInvalid() string { return In(i18n.Locale()).ProviderAddUrlInvalid() }
+
+// ProviderAddUrlInvalid says "地址必须以 http:// 或 https:// 开头"
+// in the language of msgs.
+func (msgs Messages) ProviderAddUrlInvalid() string {
+	return Catalog.Format(msgs.locale, "providerAddUrlInvalid", nil)
+}
+
+// ProviderAddKeyHint says "可选；本地服务（如 Ollama）可留空"
+// in the language the app shows.
+func ProviderAddKeyHint() string { return In(i18n.Locale()).ProviderAddKeyHint() }
+
+// ProviderAddKeyHint says "可选；本地服务（如 Ollama）可留空"
+// in the language of msgs.
+func (msgs Messages) ProviderAddKeyHint() string {
+	return Catalog.Format(msgs.locale, "providerAddKeyHint", nil)
+}
+
+// ProviderAddAutoFetch says "添加后自动拉取模型"
+// in the language the app shows.
+func ProviderAddAutoFetch() string { return In(i18n.Locale()).ProviderAddAutoFetch() }
+
+// ProviderAddAutoFetch says "添加后自动拉取模型"
+// in the language of msgs.
+func (msgs Messages) ProviderAddAutoFetch() string {
+	return Catalog.Format(msgs.locale, "providerAddAutoFetch", nil)
+}
+
+// ProviderAddAutoFetchDetail says "保存后自动请求 /v1/models 并打开模型选择列表"
+// in the language the app shows.
+func ProviderAddAutoFetchDetail() string { return In(i18n.Locale()).ProviderAddAutoFetchDetail() }
+
+// ProviderAddAutoFetchDetail says "保存后自动请求 /v1/models 并打开模型选择列表"
+// in the language of msgs.
+func (msgs Messages) ProviderAddAutoFetchDetail() string {
+	return Catalog.Format(msgs.locale, "providerAddAutoFetchDetail", nil)
+}
+
+// ModelEditorAddTitle says "添加模型"
+// in the language the app shows.
+func ModelEditorAddTitle() string { return In(i18n.Locale()).ModelEditorAddTitle() }
+
+// ModelEditorAddTitle says "添加模型"
+// in the language of msgs.
+func (msgs Messages) ModelEditorAddTitle() string {
+	return Catalog.Format(msgs.locale, "modelEditorAddTitle", nil)
+}
+
+// ModelEditorEditTitle says "编辑模型"
+// in the language the app shows.
+func ModelEditorEditTitle() string { return In(i18n.Locale()).ModelEditorEditTitle() }
+
+// ModelEditorEditTitle says "编辑模型"
+// in the language of msgs.
+func (msgs Messages) ModelEditorEditTitle() string {
+	return Catalog.Format(msgs.locale, "modelEditorEditTitle", nil)
+}
+
+// ModelEditorModelId says "模型 ID"
+// in the language the app shows.
+func ModelEditorModelId() string { return In(i18n.Locale()).ModelEditorModelId() }
+
+// ModelEditorModelId says "模型 ID"
+// in the language of msgs.
+func (msgs Messages) ModelEditorModelId() string {
+	return Catalog.Format(msgs.locale, "modelEditorModelId", nil)
+}
+
+// ModelEditorDisplayName says "显示名称"
+// in the language the app shows.
+func ModelEditorDisplayName() string { return In(i18n.Locale()).ModelEditorDisplayName() }
+
+// ModelEditorDisplayName says "显示名称"
+// in the language of msgs.
+func (msgs Messages) ModelEditorDisplayName() string {
+	return Catalog.Format(msgs.locale, "modelEditorDisplayName", nil)
+}
+
+// ModelEditorDisplayNameHint says "可选，留空则直接显示模型 ID"
+// in the language the app shows.
+func ModelEditorDisplayNameHint() string { return In(i18n.Locale()).ModelEditorDisplayNameHint() }
+
+// ModelEditorDisplayNameHint says "可选，留空则直接显示模型 ID"
+// in the language of msgs.
+func (msgs Messages) ModelEditorDisplayNameHint() string {
+	return Catalog.Format(msgs.locale, "modelEditorDisplayNameHint", nil)
+}
+
+// ModelEditorContextWindow says "上下文窗口 (tokens)"
+// in the language the app shows.
+func ModelEditorContextWindow() string { return In(i18n.Locale()).ModelEditorContextWindow() }
+
+// ModelEditorContextWindow says "上下文窗口 (tokens)"
+// in the language of msgs.
+func (msgs Messages) ModelEditorContextWindow() string {
+	return Catalog.Format(msgs.locale, "modelEditorContextWindow", nil)
+}
+
+// ModelEditorMaxOutput says "最大输出 (tokens)"
+// in the language the app shows.
+func ModelEditorMaxOutput() string { return In(i18n.Locale()).ModelEditorMaxOutput() }
+
+// ModelEditorMaxOutput says "最大输出 (tokens)"
+// in the language of msgs.
+func (msgs Messages) ModelEditorMaxOutput() string {
+	return Catalog.Format(msgs.locale, "modelEditorMaxOutput", nil)
+}
+
+// ModelEditorCapabilities says "模型能力"
+// in the language the app shows.
+func ModelEditorCapabilities() string { return In(i18n.Locale()).ModelEditorCapabilities() }
+
+// ModelEditorCapabilities says "模型能力"
+// in the language of msgs.
+func (msgs Messages) ModelEditorCapabilities() string {
+	return Catalog.Format(msgs.locale, "modelEditorCapabilities", nil)
+}
+
+// SettingsImageModelTitle says "默认生图模型"
+// in the language the app shows.
+func SettingsImageModelTitle() string { return In(i18n.Locale()).SettingsImageModelTitle() }
+
+// SettingsImageModelTitle says "默认生图模型"
+// in the language of msgs.
+func (msgs Messages) SettingsImageModelTitle() string {
+	return Catalog.Format(msgs.locale, "settingsImageModelTitle", nil)
+}
+
+// SettingsImageModelDetail says "与对话模型独立；选择「自动」时使用第一个可用的生图模型"
+// in the language the app shows.
+func SettingsImageModelDetail() string { return In(i18n.Locale()).SettingsImageModelDetail() }
+
+// SettingsImageModelDetail says "与对话模型独立；选择「自动」时使用第一个可用的生图模型"
+// in the language of msgs.
+func (msgs Messages) SettingsImageModelDetail() string {
+	return Catalog.Format(msgs.locale, "settingsImageModelDetail", nil)
+}
+
+// SettingsImageModelAuto says "自动"
+// in the language the app shows.
+func SettingsImageModelAuto() string { return In(i18n.Locale()).SettingsImageModelAuto() }
+
+// SettingsImageModelAuto says "自动"
+// in the language of msgs.
+func (msgs Messages) SettingsImageModelAuto() string {
+	return Catalog.Format(msgs.locale, "settingsImageModelAuto", nil)
+}
+
+// SettingsImageModelNone says "尚未配置生图模型"
+// in the language the app shows.
+func SettingsImageModelNone() string { return In(i18n.Locale()).SettingsImageModelNone() }
+
+// SettingsImageModelNone says "尚未配置生图模型"
+// in the language of msgs.
+func (msgs Messages) SettingsImageModelNone() string {
+	return Catalog.Format(msgs.locale, "settingsImageModelNone", nil)
+}
+
+// ModelEditorInvalidNumber says "请输入大于 0 的整数"
+// in the language the app shows.
+func ModelEditorInvalidNumber() string { return In(i18n.Locale()).ModelEditorInvalidNumber() }
+
+// ModelEditorInvalidNumber says "请输入大于 0 的整数"
+// in the language of msgs.
+func (msgs Messages) ModelEditorInvalidNumber() string {
+	return Catalog.Format(msgs.locale, "modelEditorInvalidNumber", nil)
+}
+
+// ModelEditorModelIdHint says "发送给供应商的实际模型名，例如 deepseek-v4-flash"
+// in the language the app shows.
+func ModelEditorModelIdHint() string { return In(i18n.Locale()).ModelEditorModelIdHint() }
+
+// ModelEditorModelIdHint says "发送给供应商的实际模型名，例如 deepseek-v4-flash"
+// in the language of msgs.
+func (msgs Messages) ModelEditorModelIdHint() string {
+	return Catalog.Format(msgs.locale, "modelEditorModelIdHint", nil)
+}
+
+// ModelEditorInputPrice says "输入价格（$/百万 token）"
+// in the language the app shows.
+func ModelEditorInputPrice() string { return In(i18n.Locale()).ModelEditorInputPrice() }
+
+// ModelEditorInputPrice says "输入价格（$/百万 token）"
+// in the language of msgs.
+func (msgs Messages) ModelEditorInputPrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorInputPrice", nil)
+}
+
+// ModelEditorOutputPrice says "输出价格（$/百万 token）"
+// in the language the app shows.
+func ModelEditorOutputPrice() string { return In(i18n.Locale()).ModelEditorOutputPrice() }
+
+// ModelEditorOutputPrice says "输出价格（$/百万 token）"
+// in the language of msgs.
+func (msgs Messages) ModelEditorOutputPrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorOutputPrice", nil)
+}
+
+// ModelEditorCacheReadPrice says "缓存命中价格（$/百万 token）"
+// in the language the app shows.
+func ModelEditorCacheReadPrice() string { return In(i18n.Locale()).ModelEditorCacheReadPrice() }
+
+// ModelEditorCacheReadPrice says "缓存命中价格（$/百万 token）"
+// in the language of msgs.
+func (msgs Messages) ModelEditorCacheReadPrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorCacheReadPrice", nil)
+}
+
+// ModelEditorCacheWritePrice says "缓存写入价格（$/百万 token）"
+// in the language the app shows.
+func ModelEditorCacheWritePrice() string { return In(i18n.Locale()).ModelEditorCacheWritePrice() }
+
+// ModelEditorCacheWritePrice says "缓存写入价格（$/百万 token）"
+// in the language of msgs.
+func (msgs Messages) ModelEditorCacheWritePrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorCacheWritePrice", nil)
+}
+
+// ModelEditorPriceNotSet says "未设置"
+// in the language the app shows.
+func ModelEditorPriceNotSet() string { return In(i18n.Locale()).ModelEditorPriceNotSet() }
+
+// ModelEditorPriceNotSet says "未设置"
+// in the language of msgs.
+func (msgs Messages) ModelEditorPriceNotSet() string {
+	return Catalog.Format(msgs.locale, "modelEditorPriceNotSet", nil)
+}
+
+// ModelEditorInvalidPrice says "请输入不小于 0 的数字"
+// in the language the app shows.
+func ModelEditorInvalidPrice() string { return In(i18n.Locale()).ModelEditorInvalidPrice() }
+
+// ModelEditorInvalidPrice says "请输入不小于 0 的数字"
+// in the language of msgs.
+func (msgs Messages) ModelEditorInvalidPrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorInvalidPrice", nil)
+}
+
+// ModelEditorPriceIncomplete says "输入价格和输出价格要一起填写"
+// in the language the app shows.
+func ModelEditorPriceIncomplete() string { return In(i18n.Locale()).ModelEditorPriceIncomplete() }
+
+// ModelEditorPriceIncomplete says "输入价格和输出价格要一起填写"
+// in the language of msgs.
+func (msgs Messages) ModelEditorPriceIncomplete() string {
+	return Catalog.Format(msgs.locale, "modelEditorPriceIncomplete", nil)
+}
+
+// ModelEditorNoPriceDetail says "未设置价格；未匹配的模型只统计 token，不估算费用"
+// in the language the app shows.
+func ModelEditorNoPriceDetail() string { return In(i18n.Locale()).ModelEditorNoPriceDetail() }
+
+// ModelEditorNoPriceDetail says "未设置价格；未匹配的模型只统计 token，不估算费用"
+// in the language of msgs.
+func (msgs Messages) ModelEditorNoPriceDetail() string {
+	return Catalog.Format(msgs.locale, "modelEditorNoPriceDetail", nil)
+}
+
+// ModelEditorCatalogPrice says "价格从 pi.dev 模型目录填入（参考估算）"
+// in the language the app shows.
+func ModelEditorCatalogPrice() string { return In(i18n.Locale()).ModelEditorCatalogPrice() }
+
+// ModelEditorCatalogPrice says "价格从 pi.dev 模型目录填入（参考估算）"
+// in the language of msgs.
+func (msgs Messages) ModelEditorCatalogPrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorCatalogPrice", nil)
+}
+
+// ModelEditorCatalogTiers says "，含 {count} 档长上下文价格"
+// in the language the app shows.
+//
+// Model settings: modelEditorCatalogTiers.
+func ModelEditorCatalogTiers(count int) string {
+	return In(i18n.Locale()).ModelEditorCatalogTiers(count)
+}
+
+// ModelEditorCatalogTiers says "，含 {count} 档长上下文价格"
+// in the language of msgs.
+//
+// Model settings: modelEditorCatalogTiers.
+func (msgs Messages) ModelEditorCatalogTiers(count int) string {
+	return Catalog.Format(msgs.locale, "modelEditorCatalogTiers", map[string]any{"count": count})
+}
+
+// ModelEditorManualPrice says "当前使用手动填写的价格"
+// in the language the app shows.
+func ModelEditorManualPrice() string { return In(i18n.Locale()).ModelEditorManualPrice() }
+
+// ModelEditorManualPrice says "当前使用手动填写的价格"
+// in the language of msgs.
+func (msgs Messages) ModelEditorManualPrice() string {
+	return Catalog.Format(msgs.locale, "modelEditorManualPrice", nil)
+}
+
+// CatalogFill says "从模型目录填入"
+// in the language the app shows.
+func CatalogFill() string { return In(i18n.Locale()).CatalogFill() }
+
+// CatalogFill says "从模型目录填入"
+// in the language of msgs.
+func (msgs Messages) CatalogFill() string {
+	return Catalog.Format(msgs.locale, "catalogFill", nil)
+}
+
+// CatalogFillDetail says "搜索 pi.dev …"
+// in the language the app shows.
+func CatalogFillDetail() string { return In(i18n.Locale()).CatalogFillDetail() }
+
+// CatalogFillDetail says "搜索 pi.dev …"
+// in the language of msgs.
+func (msgs Messages) CatalogFillDetail() string {
+	return Catalog.Format(msgs.locale, "catalogFillDetail", nil)
+}
+
+// CatalogSearch says "搜索模型目录"
+// in the language the app shows.
+func CatalogSearch() string { return In(i18n.Locale()).CatalogSearch() }
+
+// CatalogSearch says "搜索模型目录"
+// in the language of msgs.
+func (msgs Messages) CatalogSearch() string {
+	return Catalog.Format(msgs.locale, "catalogSearch", nil)
+}
+
+// CatalogSearchPlaceholder says "搜索目录：GPT、Gemini、Kimi、Qwen、HY、GLM、Claude…"
+// in the language the app shows.
+func CatalogSearchPlaceholder() string { return In(i18n.Locale()).CatalogSearchPlaceholder() }
+
+// CatalogSearchPlaceholder says "搜索目录：GPT、Gemini、Kimi、Qwen、HY、GLM、Claude…"
+// in the language of msgs.
+func (msgs Messages) CatalogSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "catalogSearchPlaceholder", nil)
+}
+
+// CatalogResults says "模型目录搜索结果"
+// in the language the app shows.
+func CatalogResults() string { return In(i18n.Locale()).CatalogResults() }
+
+// CatalogResults says "模型目录搜索结果"
+// in the language of msgs.
+func (msgs Messages) CatalogResults() string {
+	return Catalog.Format(msgs.locale, "catalogResults", nil)
+}
+
+// CatalogSuggested says "按模型 ID 找到："
+// in the language the app shows.
+func CatalogSuggested() string { return In(i18n.Locale()).CatalogSuggested() }
+
+// CatalogSuggested says "按模型 ID 找到："
+// in the language of msgs.
+func (msgs Messages) CatalogSuggested() string {
+	return Catalog.Format(msgs.locale, "catalogSuggested", nil)
+}
+
+// CatalogMissing says "目录暂无该型号，请手动填写。"
+// in the language the app shows.
+func CatalogMissing() string { return In(i18n.Locale()).CatalogMissing() }
+
+// CatalogMissing says "目录暂无该型号，请手动填写。"
+// in the language of msgs.
+func (msgs Messages) CatalogMissing() string {
+	return Catalog.Format(msgs.locale, "catalogMissing", nil)
+}
+
+// CatalogPrice says "${input} / ${output} 每百万 token"
+// in the language the app shows.
+//
+// Model settings: catalogPrice.
+func CatalogPrice(input string, output string) string {
+	return In(i18n.Locale()).CatalogPrice(input, output)
+}
+
+// CatalogPrice says "${input} / ${output} 每百万 token"
+// in the language of msgs.
+//
+// Model settings: catalogPrice.
+func (msgs Messages) CatalogPrice(input string, output string) string {
+	return Catalog.Format(msgs.locale, "catalogPrice", map[string]any{"input": input, "output": output})
+}
+
+// CatalogNoPrice says "暂无价格"
+// in the language the app shows.
+func CatalogNoPrice() string { return In(i18n.Locale()).CatalogNoPrice() }
+
+// CatalogNoPrice says "暂无价格"
+// in the language of msgs.
+func (msgs Messages) CatalogNoPrice() string {
+	return Catalog.Format(msgs.locale, "catalogNoPrice", nil)
+}
+
+// FetchModelsTitle says "拉取模型"
+// in the language the app shows.
+func FetchModelsTitle() string { return In(i18n.Locale()).FetchModelsTitle() }
+
+// FetchModelsTitle says "拉取模型"
+// in the language of msgs.
+func (msgs Messages) FetchModelsTitle() string {
+	return Catalog.Format(msgs.locale, "fetchModelsTitle", nil)
+}
+
+// FetchModelsTotalCount says "{count} 个"
+// in the language the app shows.
+//
+// Total fetched model count badge.
+func FetchModelsTotalCount(count int) string { return In(i18n.Locale()).FetchModelsTotalCount(count) }
+
+// FetchModelsTotalCount says "{count} 个"
+// in the language of msgs.
+//
+// Total fetched model count badge.
+func (msgs Messages) FetchModelsTotalCount(count int) string {
+	return Catalog.Format(msgs.locale, "fetchModelsTotalCount", map[string]any{"count": count})
+}
+
+// FetchModelsSearch says "搜索模型 ID，或输入自定义模型 ID…"
+// in the language the app shows.
+func FetchModelsSearch() string { return In(i18n.Locale()).FetchModelsSearch() }
+
+// FetchModelsSearch says "搜索模型 ID，或输入自定义模型 ID…"
+// in the language of msgs.
+func (msgs Messages) FetchModelsSearch() string {
+	return Catalog.Format(msgs.locale, "fetchModelsSearch", nil)
+}
+
+// FetchModelsAddedGroup says "已添加"
+// in the language the app shows.
+func FetchModelsAddedGroup() string { return In(i18n.Locale()).FetchModelsAddedGroup() }
+
+// FetchModelsAddedGroup says "已添加"
+// in the language of msgs.
+func (msgs Messages) FetchModelsAddedGroup() string {
+	return Catalog.Format(msgs.locale, "fetchModelsAddedGroup", nil)
+}
+
+// FetchModelsAvailableGroup says "可添加"
+// in the language the app shows.
+func FetchModelsAvailableGroup() string { return In(i18n.Locale()).FetchModelsAvailableGroup() }
+
+// FetchModelsAvailableGroup says "可添加"
+// in the language of msgs.
+func (msgs Messages) FetchModelsAvailableGroup() string {
+	return Catalog.Format(msgs.locale, "fetchModelsAvailableGroup", nil)
+}
+
+// FetchModelsNoChanges says "未做更改"
+// in the language the app shows.
+func FetchModelsNoChanges() string { return In(i18n.Locale()).FetchModelsNoChanges() }
+
+// FetchModelsNoChanges says "未做更改"
+// in the language of msgs.
+func (msgs Messages) FetchModelsNoChanges() string {
+	return Catalog.Format(msgs.locale, "fetchModelsNoChanges", nil)
+}
+
+// FetchModelsApply says "应用变更"
+// in the language the app shows.
+func FetchModelsApply() string { return In(i18n.Locale()).FetchModelsApply() }
+
+// FetchModelsApply says "应用变更"
+// in the language of msgs.
+func (msgs Messages) FetchModelsApply() string {
+	return Catalog.Format(msgs.locale, "fetchModelsApply", nil)
+}
+
+// FetchModelsNoneListed says "端点未返回可列出的模型，可在上方输入模型 ID 手动添加"
+// in the language the app shows.
+func FetchModelsNoneListed() string { return In(i18n.Locale()).FetchModelsNoneListed() }
+
+// FetchModelsNoneListed says "端点未返回可列出的模型，可在上方输入模型 ID 手动添加"
+// in the language of msgs.
+func (msgs Messages) FetchModelsNoneListed() string {
+	return Catalog.Format(msgs.locale, "fetchModelsNoneListed", nil)
+}
+
+// FetchModelsNothingNew says "列出的模型都已添加。要用没列出的模型，在上面输入名字"
+// in the language the app shows.
+func FetchModelsNothingNew() string { return In(i18n.Locale()).FetchModelsNothingNew() }
+
+// FetchModelsNothingNew says "列出的模型都已添加。要用没列出的模型，在上面输入名字"
+// in the language of msgs.
+func (msgs Messages) FetchModelsNothingNew() string {
+	return Catalog.Format(msgs.locale, "fetchModelsNothingNew", nil)
+}
+
+// FetchModelsNoMatch says "没有找到匹配的模型"
+// in the language the app shows.
+func FetchModelsNoMatch() string { return In(i18n.Locale()).FetchModelsNoMatch() }
+
+// FetchModelsNoMatch says "没有找到匹配的模型"
+// in the language of msgs.
+func (msgs Messages) FetchModelsNoMatch() string {
+	return Catalog.Format(msgs.locale, "fetchModelsNoMatch", nil)
+}
+
+// FetchModelsWillRemove says "将移除"
+// in the language the app shows.
+func FetchModelsWillRemove() string { return In(i18n.Locale()).FetchModelsWillRemove() }
+
+// FetchModelsWillRemove says "将移除"
+// in the language of msgs.
+func (msgs Messages) FetchModelsWillRemove() string {
+	return Catalog.Format(msgs.locale, "fetchModelsWillRemove", nil)
+}
+
+// FetchModelsTyped says "手动添加"
+// in the language the app shows.
+func FetchModelsTyped() string { return In(i18n.Locale()).FetchModelsTyped() }
+
+// FetchModelsTyped says "手动添加"
+// in the language of msgs.
+func (msgs Messages) FetchModelsTyped() string {
+	return Catalog.Format(msgs.locale, "fetchModelsTyped", nil)
+}
+
+// FetchModelsUnlisted says "未列出"
+// in the language the app shows.
+func FetchModelsUnlisted() string { return In(i18n.Locale()).FetchModelsUnlisted() }
+
+// FetchModelsUnlisted says "未列出"
+// in the language of msgs.
+func (msgs Messages) FetchModelsUnlisted() string {
+	return Catalog.Format(msgs.locale, "fetchModelsUnlisted", nil)
+}
+
+// FetchModelsUnlistedDetail says "这次拉取的列表里没有它：可能已下线，也可能只是没被列出"
+// in the language the app shows.
+func FetchModelsUnlistedDetail() string { return In(i18n.Locale()).FetchModelsUnlistedDetail() }
+
+// FetchModelsUnlistedDetail says "这次拉取的列表里没有它：可能已下线，也可能只是没被列出"
+// in the language of msgs.
+func (msgs Messages) FetchModelsUnlistedDetail() string {
+	return Catalog.Format(msgs.locale, "fetchModelsUnlistedDetail", nil)
+}
+
+// FetchModelsAddTyped says "添加这个模型"
+// in the language the app shows.
+func FetchModelsAddTyped() string { return In(i18n.Locale()).FetchModelsAddTyped() }
+
+// FetchModelsAddTyped says "添加这个模型"
+// in the language of msgs.
+func (msgs Messages) FetchModelsAddTyped() string {
+	return Catalog.Format(msgs.locale, "fetchModelsAddTyped", nil)
+}
+
+// FetchModelsToAdd says "新增 {count} 个"
+// in the language the app shows.
+//
+// Model settings: fetchModelsToAdd.
+func FetchModelsToAdd(count int) string { return In(i18n.Locale()).FetchModelsToAdd(count) }
+
+// FetchModelsToAdd says "新增 {count} 个"
+// in the language of msgs.
+//
+// Model settings: fetchModelsToAdd.
+func (msgs Messages) FetchModelsToAdd(count int) string {
+	return Catalog.Format(msgs.locale, "fetchModelsToAdd", map[string]any{"count": count})
+}
+
+// FetchModelsToRemove says "移除 {count} 个"
+// in the language the app shows.
+//
+// Model settings: fetchModelsToRemove.
+func FetchModelsToRemove(count int) string { return In(i18n.Locale()).FetchModelsToRemove(count) }
+
+// FetchModelsToRemove says "移除 {count} 个"
+// in the language of msgs.
+//
+// Model settings: fetchModelsToRemove.
+func (msgs Messages) FetchModelsToRemove(count int) string {
+	return Catalog.Format(msgs.locale, "fetchModelsToRemove", map[string]any{"count": count})
+}
+
+// FetchModelsApplyAdd says "添加 {count} 个"
+// in the language the app shows.
+//
+// Model settings: fetchModelsApplyAdd.
+func FetchModelsApplyAdd(count int) string { return In(i18n.Locale()).FetchModelsApplyAdd(count) }
+
+// FetchModelsApplyAdd says "添加 {count} 个"
+// in the language of msgs.
+//
+// Model settings: fetchModelsApplyAdd.
+func (msgs Messages) FetchModelsApplyAdd(count int) string {
+	return Catalog.Format(msgs.locale, "fetchModelsApplyAdd", map[string]any{"count": count})
+}
+
+// FetchModelsApplyRemove says "移除 {count} 个"
+// in the language the app shows.
+//
+// Model settings: fetchModelsApplyRemove.
+func FetchModelsApplyRemove(count int) string { return In(i18n.Locale()).FetchModelsApplyRemove(count) }
+
+// FetchModelsApplyRemove says "移除 {count} 个"
+// in the language of msgs.
+//
+// Model settings: fetchModelsApplyRemove.
+func (msgs Messages) FetchModelsApplyRemove(count int) string {
+	return Catalog.Format(msgs.locale, "fetchModelsApplyRemove", map[string]any{"count": count})
+}
+
+// FetchModelsApplyBoth says "应用 {count} 项更改"
+// in the language the app shows.
+//
+// Model settings: fetchModelsApplyBoth.
+func FetchModelsApplyBoth(count int) string { return In(i18n.Locale()).FetchModelsApplyBoth(count) }
+
+// FetchModelsApplyBoth says "应用 {count} 项更改"
+// in the language of msgs.
+//
+// Model settings: fetchModelsApplyBoth.
+func (msgs Messages) FetchModelsApplyBoth(count int) string {
+	return Catalog.Format(msgs.locale, "fetchModelsApplyBoth", map[string]any{"count": count})
+}
+
+// ProviderTransferImport says "导入供应商…"
+// in the language the app shows.
+func ProviderTransferImport() string { return In(i18n.Locale()).ProviderTransferImport() }
+
+// ProviderTransferImport says "导入供应商…"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferImport() string {
+	return Catalog.Format(msgs.locale, "providerTransferImport", nil)
+}
+
+// ProviderTransferExport says "导出供应商…"
+// in the language the app shows.
+func ProviderTransferExport() string { return In(i18n.Locale()).ProviderTransferExport() }
+
+// ProviderTransferExport says "导出供应商…"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferExport() string {
+	return Catalog.Format(msgs.locale, "providerTransferExport", nil)
+}
+
+// ProviderTransferImportTitle says "导入模型供应商"
+// in the language the app shows.
+func ProviderTransferImportTitle() string { return In(i18n.Locale()).ProviderTransferImportTitle() }
+
+// ProviderTransferImportTitle says "导入模型供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferImportTitle() string {
+	return Catalog.Format(msgs.locale, "providerTransferImportTitle", nil)
+}
+
+// ProviderTransferExportTitle says "导出模型供应商"
+// in the language the app shows.
+func ProviderTransferExportTitle() string { return In(i18n.Locale()).ProviderTransferExportTitle() }
+
+// ProviderTransferExportTitle says "导出模型供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferExportTitle() string {
+	return Catalog.Format(msgs.locale, "providerTransferExportTitle", nil)
+}
+
+// ProviderTransferExportConfirm says "导出包含 API Key 的配置文件？"
+// in the language the app shows.
+func ProviderTransferExportConfirm() string { return In(i18n.Locale()).ProviderTransferExportConfirm() }
+
+// ProviderTransferExportConfirm says "导出包含 API Key 的配置文件？"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferExportConfirm() string {
+	return Catalog.Format(msgs.locale, "providerTransferExportConfirm", nil)
+}
+
+// ProviderTransferExportDetail says "导出的 JSON 文件将以明文保存已配置的 API Key，请妥善保管并避免公开分享。"
+// in the language the app shows.
+func ProviderTransferExportDetail() string { return In(i18n.Locale()).ProviderTransferExportDetail() }
+
+// ProviderTransferExportDetail says "导出的 JSON 文件将以明文保存已配置的 API Key，请妥善保管并避免公开分享。"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferExportDetail() string {
+	return Catalog.Format(msgs.locale, "providerTransferExportDetail", nil)
+}
+
+// ProviderTransferExportAction says "继续导出"
+// in the language the app shows.
+func ProviderTransferExportAction() string { return In(i18n.Locale()).ProviderTransferExportAction() }
+
+// ProviderTransferExportAction says "继续导出"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferExportAction() string {
+	return Catalog.Format(msgs.locale, "providerTransferExportAction", nil)
+}
+
+// ProviderTransferExported says "已导出 {count} 个供应商"
+// in the language the app shows.
+//
+// Toast after exporting providers.
+func ProviderTransferExported(count int) string {
+	return In(i18n.Locale()).ProviderTransferExported(count)
+}
+
+// ProviderTransferExported says "已导出 {count} 个供应商"
+// in the language of msgs.
+//
+// Toast after exporting providers.
+func (msgs Messages) ProviderTransferExported(count int) string {
+	return Catalog.Format(msgs.locale, "providerTransferExported", map[string]any{"count": count})
+}
+
+// ProviderTransferImported says "已导入 {count} 个供应商"
+// in the language the app shows.
+//
+// Toast after importing providers.
+func ProviderTransferImported(count int) string {
+	return In(i18n.Locale()).ProviderTransferImported(count)
+}
+
+// ProviderTransferImported says "已导入 {count} 个供应商"
+// in the language of msgs.
+//
+// Toast after importing providers.
+func (msgs Messages) ProviderTransferImported(count int) string {
+	return Catalog.Format(msgs.locale, "providerTransferImported", map[string]any{"count": count})
+}
+
+// ProviderTransferBadgeAdd says "新增"
+// in the language the app shows.
+func ProviderTransferBadgeAdd() string { return In(i18n.Locale()).ProviderTransferBadgeAdd() }
+
+// ProviderTransferBadgeAdd says "新增"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferBadgeAdd() string {
+	return Catalog.Format(msgs.locale, "providerTransferBadgeAdd", nil)
+}
+
+// ProviderTransferBadgeReplace says "覆盖"
+// in the language the app shows.
+func ProviderTransferBadgeReplace() string { return In(i18n.Locale()).ProviderTransferBadgeReplace() }
+
+// ProviderTransferBadgeReplace says "覆盖"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferBadgeReplace() string {
+	return Catalog.Format(msgs.locale, "providerTransferBadgeReplace", nil)
+}
+
+// ProviderTransferImportSelected says "导入已选 ({count})"
+// in the language the app shows.
+//
+// Import selected providers button.
+func ProviderTransferImportSelected(count int) string {
+	return In(i18n.Locale()).ProviderTransferImportSelected(count)
+}
+
+// ProviderTransferImportSelected says "导入已选 ({count})"
+// in the language of msgs.
+//
+// Import selected providers button.
+func (msgs Messages) ProviderTransferImportSelected(count int) string {
+	return Catalog.Format(msgs.locale, "providerTransferImportSelected", map[string]any{"count": count})
+}
+
+// ProviderTransferImportPlan says "新增 {add} 个，覆盖 {replace} 个"
+// in the language the app shows.
+//
+// Model settings: providerTransferImportPlan.
+func ProviderTransferImportPlan(add int, replace int) string {
+	return In(i18n.Locale()).ProviderTransferImportPlan(add, replace)
+}
+
+// ProviderTransferImportPlan says "新增 {add} 个，覆盖 {replace} 个"
+// in the language of msgs.
+//
+// Model settings: providerTransferImportPlan.
+func (msgs Messages) ProviderTransferImportPlan(add int, replace int) string {
+	return Catalog.Format(msgs.locale, "providerTransferImportPlan", map[string]any{"add": add, "replace": replace})
+}
+
+// ProviderTransferModelCount says "{count} 个模型"
+// in the language the app shows.
+//
+// Model settings: providerTransferModelCount.
+func ProviderTransferModelCount(count int) string {
+	return In(i18n.Locale()).ProviderTransferModelCount(count)
+}
+
+// ProviderTransferModelCount says "{count} 个模型"
+// in the language of msgs.
+//
+// Model settings: providerTransferModelCount.
+func (msgs Messages) ProviderTransferModelCount(count int) string {
+	return Catalog.Format(msgs.locale, "providerTransferModelCount", map[string]any{"count": count})
+}
+
+// ProviderTransferKeyIncluded says "文件里带着这个供应商的 API Key"
+// in the language the app shows.
+func ProviderTransferKeyIncluded() string { return In(i18n.Locale()).ProviderTransferKeyIncluded() }
+
+// ProviderTransferKeyIncluded says "文件里带着这个供应商的 API Key"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferKeyIncluded() string {
+	return Catalog.Format(msgs.locale, "providerTransferKeyIncluded", nil)
+}
+
+// ProviderTransferKeyKept says "文件里没有密钥，沿用本机已配置的那个"
+// in the language the app shows.
+func ProviderTransferKeyKept() string { return In(i18n.Locale()).ProviderTransferKeyKept() }
+
+// ProviderTransferKeyKept says "文件里没有密钥，沿用本机已配置的那个"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferKeyKept() string {
+	return Catalog.Format(msgs.locale, "providerTransferKeyKept", nil)
+}
+
+// ProviderTransferKeyMissing says "文件里没有密钥，导入后要自己填"
+// in the language the app shows.
+func ProviderTransferKeyMissing() string { return In(i18n.Locale()).ProviderTransferKeyMissing() }
+
+// ProviderTransferKeyMissing says "文件里没有密钥，导入后要自己填"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferKeyMissing() string {
+	return Catalog.Format(msgs.locale, "providerTransferKeyMissing", nil)
+}
+
+// ProviderTransferDropped says "文件里有 {count} 条读不出来，已跳过。"
+// in the language the app shows.
+//
+// Model settings: providerTransferDropped.
+func ProviderTransferDropped(count int) string {
+	return In(i18n.Locale()).ProviderTransferDropped(count)
+}
+
+// ProviderTransferDropped says "文件里有 {count} 条读不出来，已跳过。"
+// in the language of msgs.
+//
+// Model settings: providerTransferDropped.
+func (msgs Messages) ProviderTransferDropped(count int) string {
+	return Catalog.Format(msgs.locale, "providerTransferDropped", map[string]any{"count": count})
+}
+
+// ProviderTransferErrorNotJson says "这不是一个 JSON 文件"
+// in the language the app shows.
+func ProviderTransferErrorNotJson() string { return In(i18n.Locale()).ProviderTransferErrorNotJson() }
+
+// ProviderTransferErrorNotJson says "这不是一个 JSON 文件"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferErrorNotJson() string {
+	return Catalog.Format(msgs.locale, "providerTransferErrorNotJson", nil)
+}
+
+// ProviderTransferErrorNotBundle says "这不是 Plume 导出的供应商文件"
+// in the language the app shows.
+func ProviderTransferErrorNotBundle() string {
+	return In(i18n.Locale()).ProviderTransferErrorNotBundle()
+}
+
+// ProviderTransferErrorNotBundle says "这不是 Plume 导出的供应商文件"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferErrorNotBundle() string {
+	return Catalog.Format(msgs.locale, "providerTransferErrorNotBundle", nil)
+}
+
+// ProviderTransferErrorTooNew says "这个文件来自更新的版本，先升级 Plume 再导入"
+// in the language the app shows.
+func ProviderTransferErrorTooNew() string { return In(i18n.Locale()).ProviderTransferErrorTooNew() }
+
+// ProviderTransferErrorTooNew says "这个文件来自更新的版本，先升级 Plume 再导入"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferErrorTooNew() string {
+	return Catalog.Format(msgs.locale, "providerTransferErrorTooNew", nil)
+}
+
+// ProviderTransferErrorNoProviders says "文件里没有可以导入的供应商"
+// in the language the app shows.
+func ProviderTransferErrorNoProviders() string {
+	return In(i18n.Locale()).ProviderTransferErrorNoProviders()
+}
+
+// ProviderTransferErrorNoProviders says "文件里没有可以导入的供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferErrorNoProviders() string {
+	return Catalog.Format(msgs.locale, "providerTransferErrorNoProviders", nil)
+}
+
+// ProviderTransferExportedWithKeys says "已导出 {count} 个供应商，文件含 API Key，请妥善保管"
+// in the language the app shows.
+//
+// Model settings: providerTransferExportedWithKeys.
+func ProviderTransferExportedWithKeys(count int) string {
+	return In(i18n.Locale()).ProviderTransferExportedWithKeys(count)
+}
+
+// ProviderTransferExportedWithKeys says "已导出 {count} 个供应商，文件含 API Key，请妥善保管"
+// in the language of msgs.
+//
+// Model settings: providerTransferExportedWithKeys.
+func (msgs Messages) ProviderTransferExportedWithKeys(count int) string {
+	return Catalog.Format(msgs.locale, "providerTransferExportedWithKeys", map[string]any{"count": count})
+}
+
+// CommonMore says "更多"
+// in the language the app shows.
+func CommonMore() string { return In(i18n.Locale()).CommonMore() }
+
+// CommonMore says "更多"
+// in the language of msgs.
+func (msgs Messages) CommonMore() string {
+	return Catalog.Format(msgs.locale, "commonMore", nil)
+}
+
+// PanelFullScreenLabel says "全屏"
+// in the language the app shows.
+func PanelFullScreenLabel() string { return In(i18n.Locale()).PanelFullScreenLabel() }
+
+// PanelFullScreenLabel says "全屏"
+// in the language of msgs.
+func (msgs Messages) PanelFullScreenLabel() string {
+	return Catalog.Format(msgs.locale, "panelFullScreenLabel", nil)
+}
+
+// PanelExitFullScreenLabel says "退出全屏"
+// in the language the app shows.
+func PanelExitFullScreenLabel() string { return In(i18n.Locale()).PanelExitFullScreenLabel() }
+
+// PanelExitFullScreenLabel says "退出全屏"
+// in the language of msgs.
+func (msgs Messages) PanelExitFullScreenLabel() string {
+	return Catalog.Format(msgs.locale, "panelExitFullScreenLabel", nil)
+}
+
+// SkinStudioTitle says "换肤工坊"
+// in the language the app shows.
+func SkinStudioTitle() string { return In(i18n.Locale()).SkinStudioTitle() }
+
+// SkinStudioTitle says "换肤工坊"
+// in the language of msgs.
+func (msgs Messages) SkinStudioTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioTitle", nil)
+}
+
+// SkinStudioDesc says "挑选配色与细粒度 token 皮肤，或让 AI 为你设计。"
+// in the language the app shows.
+func SkinStudioDesc() string { return In(i18n.Locale()).SkinStudioDesc() }
+
+// SkinStudioDesc says "挑选配色与细粒度 token 皮肤，或让 AI 为你设计。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioDesc() string {
+	return Catalog.Format(msgs.locale, "skinStudioDesc", nil)
+}
+
+// SkinStudioToolVerb says "调整配色"
+// in the language the app shows.
+func SkinStudioToolVerb() string { return In(i18n.Locale()).SkinStudioToolVerb() }
+
+// SkinStudioToolVerb says "调整配色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioToolVerb() string {
+	return Catalog.Format(msgs.locale, "skinStudioToolVerb", nil)
+}
+
+// SkinStudioToolVerbRunning says "正在调整配色"
+// in the language the app shows.
+func SkinStudioToolVerbRunning() string { return In(i18n.Locale()).SkinStudioToolVerbRunning() }
+
+// SkinStudioToolVerbRunning says "正在调整配色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioToolVerbRunning() string {
+	return Catalog.Format(msgs.locale, "skinStudioToolVerbRunning", nil)
+}
+
+// SkinStudioSkinsTitle says "配色皮肤"
+// in the language the app shows.
+func SkinStudioSkinsTitle() string { return In(i18n.Locale()).SkinStudioSkinsTitle() }
+
+// SkinStudioSkinsTitle says "配色皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSkinsTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioSkinsTitle", nil)
+}
+
+// SkinStudioSystemTheme says "系统外观"
+// in the language the app shows.
+func SkinStudioSystemTheme() string { return In(i18n.Locale()).SkinStudioSystemTheme() }
+
+// SkinStudioSystemTheme says "系统外观"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSystemTheme() string {
+	return Catalog.Format(msgs.locale, "skinStudioSystemTheme", nil)
+}
+
+// SkinStudioApply says "应用「{name}」"
+// in the language the app shows.
+func SkinStudioApply(name string) string { return In(i18n.Locale()).SkinStudioApply(name) }
+
+// SkinStudioApply says "应用「{name}」"
+// in the language of msgs.
+func (msgs Messages) SkinStudioApply(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioApply", map[string]any{"name": name})
+}
+
+// SkinStudioRestore says "恢复原外观"
+// in the language the app shows.
+func SkinStudioRestore() string { return In(i18n.Locale()).SkinStudioRestore() }
+
+// SkinStudioRestore says "恢复原外观"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRestore() string {
+	return Catalog.Format(msgs.locale, "skinStudioRestore", nil)
+}
+
+// SkinStudioRetry says "重试"
+// in the language the app shows.
+func SkinStudioRetry() string { return In(i18n.Locale()).SkinStudioRetry() }
+
+// SkinStudioRetry says "重试"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRetry() string {
+	return Catalog.Format(msgs.locale, "skinStudioRetry", nil)
+}
+
+// SkinStudioLoadFailed says "配色库加载失败，原文件已保留未覆盖。"
+// in the language the app shows.
+func SkinStudioLoadFailed() string { return In(i18n.Locale()).SkinStudioLoadFailed() }
+
+// SkinStudioLoadFailed says "配色库加载失败，原文件已保留未覆盖。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioLoadFailed() string {
+	return Catalog.Format(msgs.locale, "skinStudioLoadFailed", nil)
+}
+
+// SkinStudioSaveCurrent says "保存当前皮肤"
+// in the language the app shows.
+func SkinStudioSaveCurrent() string { return In(i18n.Locale()).SkinStudioSaveCurrent() }
+
+// SkinStudioSaveCurrent says "保存当前皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveCurrent() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveCurrent", nil)
+}
+
+// SkinStudioSaveNeedsSkin says "先应用一套工坊皮肤，再保存副本"
+// in the language the app shows.
+func SkinStudioSaveNeedsSkin() string { return In(i18n.Locale()).SkinStudioSaveNeedsSkin() }
+
+// SkinStudioSaveNeedsSkin says "先应用一套工坊皮肤，再保存副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveNeedsSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveNeedsSkin", nil)
+}
+
+// SkinStudioSaveTitle says "保存当前外观"
+// in the language the app shows.
+func SkinStudioSaveTitle() string { return In(i18n.Locale()).SkinStudioSaveTitle() }
+
+// SkinStudioSaveTitle says "保存当前外观"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveTitle", nil)
+}
+
+// SkinStudioSaveDetail says "把当前显示的配色保存为新作品，不覆盖已有作品。"
+// in the language the app shows.
+func SkinStudioSaveDetail() string { return In(i18n.Locale()).SkinStudioSaveDetail() }
+
+// SkinStudioSaveDetail says "把当前显示的配色保存为新作品，不覆盖已有作品。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveDetail", nil)
+}
+
+// SkinStudioNameLabel says "作品名称"
+// in the language the app shows.
+func SkinStudioNameLabel() string { return In(i18n.Locale()).SkinStudioNameLabel() }
+
+// SkinStudioNameLabel says "作品名称"
+// in the language of msgs.
+func (msgs Messages) SkinStudioNameLabel() string {
+	return Catalog.Format(msgs.locale, "skinStudioNameLabel", nil)
+}
+
+// SkinStudioNamePlaceholder says "给这套配色取个名字"
+// in the language the app shows.
+func SkinStudioNamePlaceholder() string { return In(i18n.Locale()).SkinStudioNamePlaceholder() }
+
+// SkinStudioNamePlaceholder says "给这套配色取个名字"
+// in the language of msgs.
+func (msgs Messages) SkinStudioNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "skinStudioNamePlaceholder", nil)
+}
+
+// SkinStudioNameHint says "名称不能为空，最多 80 个字符。"
+// in the language the app shows.
+func SkinStudioNameHint() string { return In(i18n.Locale()).SkinStudioNameHint() }
+
+// SkinStudioNameHint says "名称不能为空，最多 80 个字符。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioNameHint() string {
+	return Catalog.Format(msgs.locale, "skinStudioNameHint", nil)
+}
+
+// SkinStudioCopyName says "{name} 副本"
+// in the language the app shows.
+func SkinStudioCopyName(name string) string { return In(i18n.Locale()).SkinStudioCopyName(name) }
+
+// SkinStudioCopyName says "{name} 副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopyName(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioCopyName", map[string]any{"name": name})
+}
+
+// SkinStudioCurrentCopyName says "当前外观副本"
+// in the language the app shows.
+func SkinStudioCurrentCopyName() string { return In(i18n.Locale()).SkinStudioCurrentCopyName() }
+
+// SkinStudioCurrentCopyName says "当前外观副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCurrentCopyName() string {
+	return Catalog.Format(msgs.locale, "skinStudioCurrentCopyName", nil)
+}
+
+// SkinStudioSaveButton says "保存副本"
+// in the language the app shows.
+func SkinStudioSaveButton() string { return In(i18n.Locale()).SkinStudioSaveButton() }
+
+// SkinStudioSaveButton says "保存副本"
+// in the language of msgs.
+func (msgs Messages) SkinStudioSaveButton() string {
+	return Catalog.Format(msgs.locale, "skinStudioSaveButton", nil)
+}
+
+// SkinStudioImport says "导入别人分享的皮肤"
+// in the language the app shows.
+func SkinStudioImport() string { return In(i18n.Locale()).SkinStudioImport() }
+
+// SkinStudioImport says "导入别人分享的皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImport() string {
+	return Catalog.Format(msgs.locale, "skinStudioImport", nil)
+}
+
+// SkinStudioImportTitle says "导入新作品"
+// in the language the app shows.
+func SkinStudioImportTitle() string { return In(i18n.Locale()).SkinStudioImportTitle() }
+
+// SkinStudioImportTitle says "导入新作品"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImportTitle() string {
+	return Catalog.Format(msgs.locale, "skinStudioImportTitle", nil)
+}
+
+// SkinStudioImportDetail says "粘贴含 name、base 和 colors 的 JSON；可带可选 tokens 细粒度覆写与 backdrop …"
+// in the language the app shows.
+func SkinStudioImportDetail() string { return In(i18n.Locale()).SkinStudioImportDetail() }
+
+// SkinStudioImportDetail says "粘贴含 name、base 和 colors 的 JSON；可带可选 tokens 细粒度覆写与 backdrop …"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImportDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioImportDetail", nil)
+}
+
+// SkinStudioJsonLabel says "配色 JSON"
+// in the language the app shows.
+func SkinStudioJsonLabel() string { return In(i18n.Locale()).SkinStudioJsonLabel() }
+
+// SkinStudioJsonLabel says "配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioJsonLabel() string {
+	return Catalog.Format(msgs.locale, "skinStudioJsonLabel", nil)
+}
+
+// SkinStudioJsonPlaceholder says "粘贴复制出的配色 JSON"
+// in the language the app shows.
+func SkinStudioJsonPlaceholder() string { return In(i18n.Locale()).SkinStudioJsonPlaceholder() }
+
+// SkinStudioJsonPlaceholder says "粘贴复制出的配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioJsonPlaceholder() string {
+	return Catalog.Format(msgs.locale, "skinStudioJsonPlaceholder", nil)
+}
+
+// SkinStudioJsonHint says "12 色都须为 #RRGGBB；base 为 light 或 dark；可选 tokens 仅接受安全 SkinToken 值。"
+// in the language the app shows.
+func SkinStudioJsonHint() string { return In(i18n.Locale()).SkinStudioJsonHint() }
+
+// SkinStudioJsonHint says "12 色都须为 #RRGGBB；base 为 light 或 dark；可选 tokens 仅接受安全 SkinToken 值。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioJsonHint() string {
+	return Catalog.Format(msgs.locale, "skinStudioJsonHint", nil)
+}
+
+// SkinStudioInvalidJson says "JSON 格式不正确，请检查引号、逗号与括号。"
+// in the language the app shows.
+func SkinStudioInvalidJson() string { return In(i18n.Locale()).SkinStudioInvalidJson() }
+
+// SkinStudioInvalidJson says "JSON 格式不正确，请检查引号、逗号与括号。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioInvalidJson() string {
+	return Catalog.Format(msgs.locale, "skinStudioInvalidJson", nil)
+}
+
+// SkinStudioImportApply says "导入并应用"
+// in the language the app shows.
+func SkinStudioImportApply() string { return In(i18n.Locale()).SkinStudioImportApply() }
+
+// SkinStudioImportApply says "导入并应用"
+// in the language of msgs.
+func (msgs Messages) SkinStudioImportApply() string {
+	return Catalog.Format(msgs.locale, "skinStudioImportApply", nil)
+}
+
+// SkinStudioCopy says "复制配色 JSON"
+// in the language the app shows.
+func SkinStudioCopy() string { return In(i18n.Locale()).SkinStudioCopy() }
+
+// SkinStudioCopy says "复制配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopy() string {
+	return Catalog.Format(msgs.locale, "skinStudioCopy", nil)
+}
+
+// SkinStudioCopyNamed says "复制「{name}」的配色 JSON"
+// in the language the app shows.
+func SkinStudioCopyNamed(name string) string { return In(i18n.Locale()).SkinStudioCopyNamed(name) }
+
+// SkinStudioCopyNamed says "复制「{name}」的配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopyNamed(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioCopyNamed", map[string]any{"name": name})
+}
+
+// SkinStudioCopied says "已复制配色 JSON"
+// in the language the app shows.
+func SkinStudioCopied() string { return In(i18n.Locale()).SkinStudioCopied() }
+
+// SkinStudioCopied says "已复制配色 JSON"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopied() string {
+	return Catalog.Format(msgs.locale, "skinStudioCopied", nil)
+}
+
+// SkinStudioCopyFailed says "未能复制配色，请重试。"
+// in the language the app shows.
+func SkinStudioCopyFailed() string { return In(i18n.Locale()).SkinStudioCopyFailed() }
+
+// SkinStudioCopyFailed says "未能复制配色，请重试。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioCopyFailed() string {
+	return Catalog.Format(msgs.locale, "skinStudioCopyFailed", nil)
+}
+
+// SkinStudioRemove says "删除作品"
+// in the language the app shows.
+func SkinStudioRemove() string { return In(i18n.Locale()).SkinStudioRemove() }
+
+// SkinStudioRemove says "删除作品"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemove() string {
+	return Catalog.Format(msgs.locale, "skinStudioRemove", nil)
+}
+
+// SkinStudioRemoveNamed says "删除「{name}」"
+// in the language the app shows.
+func SkinStudioRemoveNamed(name string) string { return In(i18n.Locale()).SkinStudioRemoveNamed(name) }
+
+// SkinStudioRemoveNamed says "删除「{name}」"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveNamed(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveNamed", map[string]any{"name": name})
+}
+
+// SkinStudioRemoveTitle says "删除「{name}」？"
+// in the language the app shows.
+func SkinStudioRemoveTitle(name string) string { return In(i18n.Locale()).SkinStudioRemoveTitle(name) }
+
+// SkinStudioRemoveTitle says "删除「{name}」？"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveTitle(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveTitle", map[string]any{"name": name})
+}
+
+// SkinStudioRemoveDetail says "作品删除后无法恢复。"
+// in the language the app shows.
+func SkinStudioRemoveDetail() string { return In(i18n.Locale()).SkinStudioRemoveDetail() }
+
+// SkinStudioRemoveDetail says "作品删除后无法恢复。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveDetail", nil)
+}
+
+// SkinStudioRemoveActiveDetail says "这套配色正在使用，删除后将恢复原外观。作品删除后无法恢复。"
+// in the language the app shows.
+func SkinStudioRemoveActiveDetail() string { return In(i18n.Locale()).SkinStudioRemoveActiveDetail() }
+
+// SkinStudioRemoveActiveDetail says "这套配色正在使用，删除后将恢复原外观。作品删除后无法恢复。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioRemoveActiveDetail() string {
+	return Catalog.Format(msgs.locale, "skinStudioRemoveActiveDetail", nil)
+}
+
+// SkinStudioAi says "让 AI 设计皮肤"
+// in the language the app shows.
+func SkinStudioAi() string { return In(i18n.Locale()).SkinStudioAi() }
+
+// SkinStudioAi says "让 AI 设计皮肤"
+// in the language of msgs.
+func (msgs Messages) SkinStudioAi() string {
+	return Catalog.Format(msgs.locale, "skinStudioAi", nil)
+}
+
+// SkinStudioAiReady says "设计要求已追加到输入框，可补充偏好后发送。"
+// in the language the app shows.
+func SkinStudioAiReady() string { return In(i18n.Locale()).SkinStudioAiReady() }
+
+// SkinStudioAiReady says "设计要求已追加到输入框，可补充偏好后发送。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioAiReady() string {
+	return Catalog.Format(msgs.locale, "skinStudioAiReady", nil)
+}
+
+// SkinStudioAppearanceBanner says "当前正在使用换肤工坊皮肤「{name}」，界面配色由皮肤接管。"
+// in the language the app shows.
+func SkinStudioAppearanceBanner(name string) string {
+	return In(i18n.Locale()).SkinStudioAppearanceBanner(name)
+}
+
+// SkinStudioAppearanceBanner says "当前正在使用换肤工坊皮肤「{name}」，界面配色由皮肤接管。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioAppearanceBanner(name string) string {
+	return Catalog.Format(msgs.locale, "skinStudioAppearanceBanner", map[string]any{"name": name})
+}
+
+// SkinStudioOpenPanel says "打开换肤工坊"
+// in the language the app shows.
+func SkinStudioOpenPanel() string { return In(i18n.Locale()).SkinStudioOpenPanel() }
+
+// SkinStudioOpenPanel says "打开换肤工坊"
+// in the language of msgs.
+func (msgs Messages) SkinStudioOpenPanel() string {
+	return Catalog.Format(msgs.locale, "skinStudioOpenPanel", nil)
+}
+
+// SkinStudioPresetT3Light says "T3 Code 浅色"
+// in the language the app shows.
+func SkinStudioPresetT3Light() string { return In(i18n.Locale()).SkinStudioPresetT3Light() }
+
+// SkinStudioPresetT3Light says "T3 Code 浅色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetT3Light() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetT3Light", nil)
+}
+
+// SkinStudioPresetT3Dark says "T3 Code 深色"
+// in the language the app shows.
+func SkinStudioPresetT3Dark() string { return In(i18n.Locale()).SkinStudioPresetT3Dark() }
+
+// SkinStudioPresetT3Dark says "T3 Code 深色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetT3Dark() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetT3Dark", nil)
+}
+
+// SkinStudioPresetClawdLight says "Clawd 浅色"
+// in the language the app shows.
+func SkinStudioPresetClawdLight() string { return In(i18n.Locale()).SkinStudioPresetClawdLight() }
+
+// SkinStudioPresetClawdLight says "Clawd 浅色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetClawdLight() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetClawdLight", nil)
+}
+
+// SkinStudioPresetClawdDark says "Clawd 深色"
+// in the language the app shows.
+func SkinStudioPresetClawdDark() string { return In(i18n.Locale()).SkinStudioPresetClawdDark() }
+
+// SkinStudioPresetClawdDark says "Clawd 深色"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetClawdDark() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetClawdDark", nil)
+}
+
+// SkinStudioPresetMint says "薄荷清晨"
+// in the language the app shows.
+func SkinStudioPresetMint() string { return In(i18n.Locale()).SkinStudioPresetMint() }
+
+// SkinStudioPresetMint says "薄荷清晨"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetMint() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetMint", nil)
+}
+
+// SkinStudioPresetPeach says "蜜桃奶油"
+// in the language the app shows.
+func SkinStudioPresetPeach() string { return In(i18n.Locale()).SkinStudioPresetPeach() }
+
+// SkinStudioPresetPeach says "蜜桃奶油"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetPeach() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetPeach", nil)
+}
+
+// SkinStudioPresetGraphite says "石墨"
+// in the language the app shows.
+func SkinStudioPresetGraphite() string { return In(i18n.Locale()).SkinStudioPresetGraphite() }
+
+// SkinStudioPresetGraphite says "石墨"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetGraphite() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetGraphite", nil)
+}
+
+// SkinStudioPresetBerry says "午夜莓果"
+// in the language the app shows.
+func SkinStudioPresetBerry() string { return In(i18n.Locale()).SkinStudioPresetBerry() }
+
+// SkinStudioPresetBerry says "午夜莓果"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetBerry() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetBerry", nil)
+}
+
+// SkinStudioPresetTeal says "深海青"
+// in the language the app shows.
+func SkinStudioPresetTeal() string { return In(i18n.Locale()).SkinStudioPresetTeal() }
+
+// SkinStudioPresetTeal says "深海青"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetTeal() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetTeal", nil)
+}
+
+// SkinStudioPresetToneSky says "晴空"
+// in the language the app shows.
+func SkinStudioPresetToneSky() string { return In(i18n.Locale()).SkinStudioPresetToneSky() }
+
+// SkinStudioPresetToneSky says "晴空"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetToneSky() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetToneSky", nil)
+}
+
+// SkinStudioPresetToneLavender says "薰衣草雾"
+// in the language the app shows.
+func SkinStudioPresetToneLavender() string { return In(i18n.Locale()).SkinStudioPresetToneLavender() }
+
+// SkinStudioPresetToneLavender says "薰衣草雾"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetToneLavender() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetToneLavender", nil)
+}
+
+// SkinStudioPresetToneCeladon says "青瓷"
+// in the language the app shows.
+func SkinStudioPresetToneCeladon() string { return In(i18n.Locale()).SkinStudioPresetToneCeladon() }
+
+// SkinStudioPresetToneCeladon says "青瓷"
+// in the language of msgs.
+func (msgs Messages) SkinStudioPresetToneCeladon() string {
+	return Catalog.Format(msgs.locale, "skinStudioPresetToneCeladon", nil)
+}
+
+// SkinStudioErrInvalidSkin says "皮肤需要包含名称、深浅模式和 12 个颜色。"
+// in the language the app shows.
+func SkinStudioErrInvalidSkin() string { return In(i18n.Locale()).SkinStudioErrInvalidSkin() }
+
+// SkinStudioErrInvalidSkin says "皮肤需要包含名称、深浅模式和 12 个颜色。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidSkin", nil)
+}
+
+// SkinStudioErrInvalidName says "皮肤名称不能为空，最多 80 个字。"
+// in the language the app shows.
+func SkinStudioErrInvalidName() string { return In(i18n.Locale()).SkinStudioErrInvalidName() }
+
+// SkinStudioErrInvalidName says "皮肤名称不能为空，最多 80 个字。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidName() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidName", nil)
+}
+
+// SkinStudioErrInvalidBase says "皮肤模式只能是 light 或 dark。"
+// in the language the app shows.
+func SkinStudioErrInvalidBase() string { return In(i18n.Locale()).SkinStudioErrInvalidBase() }
+
+// SkinStudioErrInvalidBase says "皮肤模式只能是 light 或 dark。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidBase() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidBase", nil)
+}
+
+// SkinStudioErrInvalidColors says "请提供全部 12 个颜色，每个颜色使用 #RRGGBB 格式。"
+// in the language the app shows.
+func SkinStudioErrInvalidColors() string { return In(i18n.Locale()).SkinStudioErrInvalidColors() }
+
+// SkinStudioErrInvalidColors says "请提供全部 12 个颜色，每个颜色使用 #RRGGBB 格式。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidColors() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidColors", nil)
+}
+
+// SkinStudioErrInvalidTokens says "扩展 tokens 只能使用允许的 Plume SkinToken 名称与安全的颜色、数值、圆角或字体值。"
+// in the language the app shows.
+func SkinStudioErrInvalidTokens() string { return In(i18n.Locale()).SkinStudioErrInvalidTokens() }
+
+// SkinStudioErrInvalidTokens says "扩展 tokens 只能使用允许的 Plume SkinToken 名称与安全的颜色、数值、圆角或字体值。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidTokens() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidTokens", nil)
+}
+
+// SkinStudioErrInvalidBackdrop says "外圈底纹需要 from、to 两个 #RRGGBB 颜色。"
+// in the language the app shows.
+func SkinStudioErrInvalidBackdrop() string { return In(i18n.Locale()).SkinStudioErrInvalidBackdrop() }
+
+// SkinStudioErrInvalidBackdrop says "外圈底纹需要 from、to 两个 #RRGGBB 颜色。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidBackdrop() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidBackdrop", nil)
+}
+
+// SkinStudioErrLowContrast says "文字与背景太接近：正文和次要文字的对比度至少为 4.5:1，提示文字至少为 3:1。"
+// in the language the app shows.
+func SkinStudioErrLowContrast() string { return In(i18n.Locale()).SkinStudioErrLowContrast() }
+
+// SkinStudioErrLowContrast says "文字与背景太接近：正文和次要文字的对比度至少为 4.5:1，提示文字至少为 3:1。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrLowContrast() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrLowContrast", nil)
+}
+
+// SkinStudioErrMissingSkin says "找不到这套皮肤，请刷新后重试。"
+// in the language the app shows.
+func SkinStudioErrMissingSkin() string { return In(i18n.Locale()).SkinStudioErrMissingSkin() }
+
+// SkinStudioErrMissingSkin says "找不到这套皮肤，请刷新后重试。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrMissingSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrMissingSkin", nil)
+}
+
+// SkinStudioErrNoCurrent says "请先应用一套工坊皮肤，再保存副本。"
+// in the language the app shows.
+func SkinStudioErrNoCurrent() string { return In(i18n.Locale()).SkinStudioErrNoCurrent() }
+
+// SkinStudioErrNoCurrent says "请先应用一套工坊皮肤，再保存副本。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrNoCurrent() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrNoCurrent", nil)
+}
+
+// SkinStudioErrBuiltinSkin says "内置皮肤不能删除。"
+// in the language the app shows.
+func SkinStudioErrBuiltinSkin() string { return In(i18n.Locale()).SkinStudioErrBuiltinSkin() }
+
+// SkinStudioErrBuiltinSkin says "内置皮肤不能删除。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrBuiltinSkin() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrBuiltinSkin", nil)
+}
+
+// SkinStudioErrTooMany says "最多保存 200 套自定义皮肤，请先删除不再使用的作品。"
+// in the language the app shows.
+func SkinStudioErrTooMany() string { return In(i18n.Locale()).SkinStudioErrTooMany() }
+
+// SkinStudioErrTooMany says "最多保存 200 套自定义皮肤，请先删除不再使用的作品。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrTooMany() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrTooMany", nil)
+}
+
+// SkinStudioErrInvalidLibrary says "皮肤库数据损坏，原文件已保留，没有覆盖。"
+// in the language the app shows.
+func SkinStudioErrInvalidLibrary() string { return In(i18n.Locale()).SkinStudioErrInvalidLibrary() }
+
+// SkinStudioErrInvalidLibrary says "皮肤库数据损坏，原文件已保留，没有覆盖。"
+// in the language of msgs.
+func (msgs Messages) SkinStudioErrInvalidLibrary() string {
+	return Catalog.Format(msgs.locale, "skinStudioErrInvalidLibrary", nil)
+}
+
+// GitViewChanges says "改动"
+// in the language the app shows.
+func GitViewChanges() string { return In(i18n.Locale()).GitViewChanges() }
+
+// GitViewChanges says "改动"
+// in the language of msgs.
+func (msgs Messages) GitViewChanges() string {
+	return Catalog.Format(msgs.locale, "gitViewChanges", nil)
+}
+
+// GitViewHistory says "历史"
+// in the language the app shows.
+func GitViewHistory() string { return In(i18n.Locale()).GitViewHistory() }
+
+// GitViewHistory says "历史"
+// in the language of msgs.
+func (msgs Messages) GitViewHistory() string {
+	return Catalog.Format(msgs.locale, "gitViewHistory", nil)
+}
+
+// GitViewBranches says "分支"
+// in the language the app shows.
+func GitViewBranches() string { return In(i18n.Locale()).GitViewBranches() }
+
+// GitViewBranches says "分支"
+// in the language of msgs.
+func (msgs Messages) GitViewBranches() string {
+	return Catalog.Format(msgs.locale, "gitViewBranches", nil)
+}
+
+// GitPull says "拉取"
+// in the language the app shows.
+func GitPull() string { return In(i18n.Locale()).GitPull() }
+
+// GitPull says "拉取"
+// in the language of msgs.
+func (msgs Messages) GitPull() string {
+	return Catalog.Format(msgs.locale, "gitPull", nil)
+}
+
+// GitPush says "推送"
+// in the language the app shows.
+func GitPush() string { return In(i18n.Locale()).GitPush() }
+
+// GitPush says "推送"
+// in the language of msgs.
+func (msgs Messages) GitPush() string {
+	return Catalog.Format(msgs.locale, "gitPush", nil)
+}
+
+// GitPublish says "发布"
+// in the language the app shows.
+func GitPublish() string { return In(i18n.Locale()).GitPublish() }
+
+// GitPublish says "发布"
+// in the language of msgs.
+func (msgs Messages) GitPublish() string {
+	return Catalog.Format(msgs.locale, "gitPublish", nil)
+}
+
+// GitPublishBranch says "发布分支"
+// in the language the app shows.
+func GitPublishBranch() string { return In(i18n.Locale()).GitPublishBranch() }
+
+// GitPublishBranch says "发布分支"
+// in the language of msgs.
+func (msgs Messages) GitPublishBranch() string {
+	return Catalog.Format(msgs.locale, "gitPublishBranch", nil)
+}
+
+// GitCancelAction says "取消{word}"
+// in the language the app shows.
+func GitCancelAction(word string) string { return In(i18n.Locale()).GitCancelAction(word) }
+
+// GitCancelAction says "取消{word}"
+// in the language of msgs.
+func (msgs Messages) GitCancelAction(word string) string {
+	return Catalog.Format(msgs.locale, "gitCancelAction", map[string]any{"word": word})
+}
+
+// GitCancelRefresh says "取消刷新"
+// in the language the app shows.
+func GitCancelRefresh() string { return In(i18n.Locale()).GitCancelRefresh() }
+
+// GitCancelRefresh says "取消刷新"
+// in the language of msgs.
+func (msgs Messages) GitCancelRefresh() string {
+	return Catalog.Format(msgs.locale, "gitCancelRefresh", nil)
+}
+
+// GitRefreshRemote says "刷新（询问远端）"
+// in the language the app shows.
+func GitRefreshRemote() string { return In(i18n.Locale()).GitRefreshRemote() }
+
+// GitRefreshRemote says "刷新（询问远端）"
+// in the language of msgs.
+func (msgs Messages) GitRefreshRemote() string {
+	return Catalog.Format(msgs.locale, "gitRefreshRemote", nil)
+}
+
+// GitRepoSwitch says "切换仓库"
+// in the language the app shows.
+func GitRepoSwitch() string { return In(i18n.Locale()).GitRepoSwitch() }
+
+// GitRepoSwitch says "切换仓库"
+// in the language of msgs.
+func (msgs Messages) GitRepoSwitch() string {
+	return Catalog.Format(msgs.locale, "gitRepoSwitch", nil)
+}
+
+// GitNeedProject says "打开项目后查看"
+// in the language the app shows.
+func GitNeedProject() string { return In(i18n.Locale()).GitNeedProject() }
+
+// GitNeedProject says "打开项目后查看"
+// in the language of msgs.
+func (msgs Messages) GitNeedProject() string {
+	return Catalog.Format(msgs.locale, "gitNeedProject", nil)
+}
+
+// GitNoRepoTitle says "未检测到 Git 仓库"
+// in the language the app shows.
+func GitNoRepoTitle() string { return In(i18n.Locale()).GitNoRepoTitle() }
+
+// GitNoRepoTitle says "未检测到 Git 仓库"
+// in the language of msgs.
+func (msgs Messages) GitNoRepoTitle() string {
+	return Catalog.Format(msgs.locale, "gitNoRepoTitle", nil)
+}
+
+// GitInitRepo says "初始化仓库"
+// in the language the app shows.
+func GitInitRepo() string { return In(i18n.Locale()).GitInitRepo() }
+
+// GitInitRepo says "初始化仓库"
+// in the language of msgs.
+func (msgs Messages) GitInitRepo() string {
+	return Catalog.Format(msgs.locale, "gitInitRepo", nil)
+}
+
+// GitLetAgent says "让 Agent 处理"
+// in the language the app shows.
+func GitLetAgent() string { return In(i18n.Locale()).GitLetAgent() }
+
+// GitLetAgent says "让 Agent 处理"
+// in the language of msgs.
+func (msgs Messages) GitLetAgent() string {
+	return Catalog.Format(msgs.locale, "gitLetAgent", nil)
+}
+
+// GitNoRepoPrompt says "请帮我检查当前目录（{path}）的 Git 仓库状态，并协助我完成 Git …"
+// in the language the app shows.
+func GitNoRepoPrompt(path string) string { return In(i18n.Locale()).GitNoRepoPrompt(path) }
+
+// GitNoRepoPrompt says "请帮我检查当前目录（{path}）的 Git 仓库状态，并协助我完成 Git …"
+// in the language of msgs.
+func (msgs Messages) GitNoRepoPrompt(path string) string {
+	return Catalog.Format(msgs.locale, "gitNoRepoPrompt", map[string]any{"path": path})
+}
+
+// GitBrokenRepoTitle says "Git 仓库异常"
+// in the language the app shows.
+func GitBrokenRepoTitle() string { return In(i18n.Locale()).GitBrokenRepoTitle() }
+
+// GitBrokenRepoTitle says "Git 仓库异常"
+// in the language of msgs.
+func (msgs Messages) GitBrokenRepoTitle() string {
+	return Catalog.Format(msgs.locale, "gitBrokenRepoTitle", nil)
+}
+
+// GitDiagnose says "诊断并修复"
+// in the language the app shows.
+func GitDiagnose() string { return In(i18n.Locale()).GitDiagnose() }
+
+// GitDiagnose says "诊断并修复"
+// in the language of msgs.
+func (msgs Messages) GitDiagnose() string {
+	return Catalog.Format(msgs.locale, "gitDiagnose", nil)
+}
+
+// GitBrokenRepoPrompt says "当前项目的 Git 状态异常，无法正常读取仓库信息。\n报错详情：{error}\n\n…"
+// in the language the app shows.
+func GitBrokenRepoPrompt(error string) string { return In(i18n.Locale()).GitBrokenRepoPrompt(error) }
+
+// GitBrokenRepoPrompt says "当前项目的 Git 状态异常，无法正常读取仓库信息。\n报错详情：{error}\n\n…"
+// in the language of msgs.
+func (msgs Messages) GitBrokenRepoPrompt(error string) string {
+	return Catalog.Format(msgs.locale, "gitBrokenRepoPrompt", map[string]any{"error": error})
+}
+
+// GitCleanTitle says "工作区干净"
+// in the language the app shows.
+func GitCleanTitle() string { return In(i18n.Locale()).GitCleanTitle() }
+
+// GitCleanTitle says "工作区干净"
+// in the language of msgs.
+func (msgs Messages) GitCleanTitle() string {
+	return Catalog.Format(msgs.locale, "gitCleanTitle", nil)
+}
+
+// GitSyncClean says "没有未提交的改动。"
+// in the language the app shows.
+func GitSyncClean() string { return In(i18n.Locale()).GitSyncClean() }
+
+// GitSyncClean says "没有未提交的改动。"
+// in the language of msgs.
+func (msgs Messages) GitSyncClean() string {
+	return Catalog.Format(msgs.locale, "gitSyncClean", nil)
+}
+
+// GitSyncDetached says "游离 HEAD"
+// in the language the app shows.
+func GitSyncDetached() string { return In(i18n.Locale()).GitSyncDetached() }
+
+// GitSyncDetached says "游离 HEAD"
+// in the language of msgs.
+func (msgs Messages) GitSyncDetached() string {
+	return Catalog.Format(msgs.locale, "gitSyncDetached", nil)
+}
+
+// GitSyncNoCommits says "还没有任何提交"
+// in the language the app shows.
+func GitSyncNoCommits() string { return In(i18n.Locale()).GitSyncNoCommits() }
+
+// GitSyncNoCommits says "还没有任何提交"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoCommits() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoCommits", nil)
+}
+
+// GitSyncNoCommitsDot says "还没有任何提交。"
+// in the language the app shows.
+func GitSyncNoCommitsDot() string { return In(i18n.Locale()).GitSyncNoCommitsDot() }
+
+// GitSyncNoCommitsDot says "还没有任何提交。"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoCommitsDot() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoCommitsDot", nil)
+}
+
+// GitSyncNoRemote says "无远端"
+// in the language the app shows.
+func GitSyncNoRemote() string { return In(i18n.Locale()).GitSyncNoRemote() }
+
+// GitSyncNoRemote says "无远端"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoRemote() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoRemote", nil)
+}
+
+// GitSyncNoRemoteDetail says "仓库没有配置远端"
+// in the language the app shows.
+func GitSyncNoRemoteDetail() string { return In(i18n.Locale()).GitSyncNoRemoteDetail() }
+
+// GitSyncNoRemoteDetail says "仓库没有配置远端"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoRemoteDetail() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoRemoteDetail", nil)
+}
+
+// GitSyncNoUpstream says "当前分支没有上游"
+// in the language the app shows.
+func GitSyncNoUpstream() string { return In(i18n.Locale()).GitSyncNoUpstream() }
+
+// GitSyncNoUpstream says "当前分支没有上游"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoUpstream() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoUpstream", nil)
+}
+
+// GitSyncUntracked says "未跟踪远端"
+// in the language the app shows.
+func GitSyncUntracked() string { return In(i18n.Locale()).GitSyncUntracked() }
+
+// GitSyncUntracked says "未跟踪远端"
+// in the language of msgs.
+func (msgs Messages) GitSyncUntracked() string {
+	return Catalog.Format(msgs.locale, "gitSyncUntracked", nil)
+}
+
+// GitSyncManyRemotes says "有多个远端，请先设置上游分支"
+// in the language the app shows.
+func GitSyncManyRemotes() string { return In(i18n.Locale()).GitSyncManyRemotes() }
+
+// GitSyncManyRemotes says "有多个远端，请先设置上游分支"
+// in the language of msgs.
+func (msgs Messages) GitSyncManyRemotes() string {
+	return Catalog.Format(msgs.locale, "gitSyncManyRemotes", nil)
+}
+
+// GitSyncNotOnBranch says "当前不在任何分支上"
+// in the language the app shows.
+func GitSyncNotOnBranch() string { return In(i18n.Locale()).GitSyncNotOnBranch() }
+
+// GitSyncNotOnBranch says "当前不在任何分支上"
+// in the language of msgs.
+func (msgs Messages) GitSyncNotOnBranch() string {
+	return Catalog.Format(msgs.locale, "gitSyncNotOnBranch", nil)
+}
+
+// GitSyncInProgress says "正在{what}"
+// in the language the app shows.
+func GitSyncInProgress(what string) string { return In(i18n.Locale()).GitSyncInProgress(what) }
+
+// GitSyncInProgress says "正在{what}"
+// in the language of msgs.
+func (msgs Messages) GitSyncInProgress(what string) string {
+	return Catalog.Format(msgs.locale, "gitSyncInProgress", map[string]any{"what": what})
+}
+
+// GitSyncFinishFirst says "先完成或中止当前操作"
+// in the language the app shows.
+func GitSyncFinishFirst() string { return In(i18n.Locale()).GitSyncFinishFirst() }
+
+// GitSyncFinishFirst says "先完成或中止当前操作"
+// in the language of msgs.
+func (msgs Messages) GitSyncFinishFirst() string {
+	return Catalog.Format(msgs.locale, "gitSyncFinishFirst", nil)
+}
+
+// GitSyncFinishFirstOf says "{what}进行中，先完成或中止。"
+// in the language the app shows.
+func GitSyncFinishFirstOf(what string) string { return In(i18n.Locale()).GitSyncFinishFirstOf(what) }
+
+// GitSyncFinishFirstOf says "{what}进行中，先完成或中止。"
+// in the language of msgs.
+func (msgs Messages) GitSyncFinishFirstOf(what string) string {
+	return Catalog.Format(msgs.locale, "gitSyncFinishFirstOf", map[string]any{"what": what})
+}
+
+// GitSyncOpRebase says "变基"
+// in the language the app shows.
+func GitSyncOpRebase() string { return In(i18n.Locale()).GitSyncOpRebase() }
+
+// GitSyncOpRebase says "变基"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpRebase() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpRebase", nil)
+}
+
+// GitSyncOpMerge says "合并"
+// in the language the app shows.
+func GitSyncOpMerge() string { return In(i18n.Locale()).GitSyncOpMerge() }
+
+// GitSyncOpMerge says "合并"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpMerge() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpMerge", nil)
+}
+
+// GitSyncOpCherryPick says "拣选"
+// in the language the app shows.
+func GitSyncOpCherryPick() string { return In(i18n.Locale()).GitSyncOpCherryPick() }
+
+// GitSyncOpCherryPick says "拣选"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpCherryPick() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpCherryPick", nil)
+}
+
+// GitSyncOpRevert says "回滚"
+// in the language the app shows.
+func GitSyncOpRevert() string { return In(i18n.Locale()).GitSyncOpRevert() }
+
+// GitSyncOpRevert says "回滚"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpRevert() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpRevert", nil)
+}
+
+// GitSyncOpBisect says "二分查找"
+// in the language the app shows.
+func GitSyncOpBisect() string { return In(i18n.Locale()).GitSyncOpBisect() }
+
+// GitSyncOpBisect says "二分查找"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpBisect() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpBisect", nil)
+}
+
+// GitSyncPublishTo says "发布到 {remote}"
+// in the language the app shows.
+func GitSyncPublishTo(remote string) string { return In(i18n.Locale()).GitSyncPublishTo(remote) }
+
+// GitSyncPublishTo says "发布到 {remote}"
+// in the language of msgs.
+func (msgs Messages) GitSyncPublishTo(remote string) string {
+	return Catalog.Format(msgs.locale, "gitSyncPublishTo", map[string]any{"remote": remote})
+}
+
+// GitSyncNotPublished says "这个分支还没有发布到 {remote}"
+// in the language the app shows.
+func GitSyncNotPublished(remote string) string { return In(i18n.Locale()).GitSyncNotPublished(remote) }
+
+// GitSyncNotPublished says "这个分支还没有发布到 {remote}"
+// in the language of msgs.
+func (msgs Messages) GitSyncNotPublished(remote string) string {
+	return Catalog.Format(msgs.locale, "gitSyncNotPublished", map[string]any{"remote": remote})
+}
+
+// GitSyncPushTo says "推送到 {remote}/{branch}"
+// in the language the app shows.
+func GitSyncPushTo(remote string, branch string) string {
+	return In(i18n.Locale()).GitSyncPushTo(remote, branch)
+}
+
+// GitSyncPushTo says "推送到 {remote}/{branch}"
+// in the language of msgs.
+func (msgs Messages) GitSyncPushTo(remote string, branch string) string {
+	return Catalog.Format(msgs.locale, "gitSyncPushTo", map[string]any{"remote": remote, "branch": branch})
+}
+
+// GitSyncPushToUpstream says "推送到 {upstream}"
+// in the language the app shows.
+func GitSyncPushToUpstream(upstream string) string {
+	return In(i18n.Locale()).GitSyncPushToUpstream(upstream)
+}
+
+// GitSyncPushToUpstream says "推送到 {upstream}"
+// in the language of msgs.
+func (msgs Messages) GitSyncPushToUpstream(upstream string) string {
+	return Catalog.Format(msgs.locale, "gitSyncPushToUpstream", map[string]any{"upstream": upstream})
+}
+
+// GitSyncPullFf says "拉取 {count} 个提交（--ff-only）"
+// in the language the app shows.
+func GitSyncPullFf(count int) string { return In(i18n.Locale()).GitSyncPullFf(count) }
+
+// GitSyncPullFf says "拉取 {count} 个提交（--ff-only）"
+// in the language of msgs.
+func (msgs Messages) GitSyncPullFf(count int) string {
+	return Catalog.Format(msgs.locale, "gitSyncPullFf", map[string]any{"count": count})
+}
+
+// GitSyncUpToDate says "已与 {upstream} 同步"
+// in the language the app shows.
+func GitSyncUpToDate(upstream string) string { return In(i18n.Locale()).GitSyncUpToDate(upstream) }
+
+// GitSyncUpToDate says "已与 {upstream} 同步"
+// in the language of msgs.
+func (msgs Messages) GitSyncUpToDate(upstream string) string {
+	return Catalog.Format(msgs.locale, "gitSyncUpToDate", map[string]any{"upstream": upstream})
+}
+
+// GitSyncDiverged says "本地超前 {ahead}，远端领先 {behind}"
+// in the language the app shows.
+func GitSyncDiverged(ahead int, behind int) string {
+	return In(i18n.Locale()).GitSyncDiverged(ahead, behind)
+}
+
+// GitSyncDiverged says "本地超前 {ahead}，远端领先 {behind}"
+// in the language of msgs.
+func (msgs Messages) GitSyncDiverged(ahead int, behind int) string {
+	return Catalog.Format(msgs.locale, "gitSyncDiverged", map[string]any{"ahead": ahead, "behind": behind})
+}
+
+// GitSyncUnpushed says "{count} 个提交尚未推送到 {upstream}"
+// in the language the app shows.
+func GitSyncUnpushed(count int, upstream string) string {
+	return In(i18n.Locale()).GitSyncUnpushed(count, upstream)
+}
+
+// GitSyncUnpushed says "{count} 个提交尚未推送到 {upstream}"
+// in the language of msgs.
+func (msgs Messages) GitSyncUnpushed(count int, upstream string) string {
+	return Catalog.Format(msgs.locale, "gitSyncUnpushed", map[string]any{"count": count, "upstream": upstream})
+}
+
+// GitSyncBehindBy says "远端领先 {count} 个提交"
+// in the language the app shows.
+func GitSyncBehindBy(count int) string { return In(i18n.Locale()).GitSyncBehindBy(count) }
+
+// GitSyncBehindBy says "远端领先 {count} 个提交"
+// in the language of msgs.
+func (msgs Messages) GitSyncBehindBy(count int) string {
+	return Catalog.Format(msgs.locale, "gitSyncBehindBy", map[string]any{"count": count})
+}
+
+// GitDiffFileCount says "{count} 个文件"
+// in the language the app shows.
+func GitDiffFileCount(count int) string { return In(i18n.Locale()).GitDiffFileCount(count) }
+
+// GitDiffFileCount says "{count} 个文件"
+// in the language of msgs.
+func (msgs Messages) GitDiffFileCount(count int) string {
+	return Catalog.Format(msgs.locale, "gitDiffFileCount", map[string]any{"count": count})
+}
+
+// GitDiffExpandAll says "全部展开"
+// in the language the app shows.
+func GitDiffExpandAll() string { return In(i18n.Locale()).GitDiffExpandAll() }
+
+// GitDiffExpandAll says "全部展开"
+// in the language of msgs.
+func (msgs Messages) GitDiffExpandAll() string {
+	return Catalog.Format(msgs.locale, "gitDiffExpandAll", nil)
+}
+
+// GitDiffCollapseAll says "全部折叠"
+// in the language the app shows.
+func GitDiffCollapseAll() string { return In(i18n.Locale()).GitDiffCollapseAll() }
+
+// GitDiffCollapseAll says "全部折叠"
+// in the language of msgs.
+func (msgs Messages) GitDiffCollapseAll() string {
+	return Catalog.Format(msgs.locale, "gitDiffCollapseAll", nil)
+}
+
+// GitDiffUnified says "统一视图"
+// in the language the app shows.
+func GitDiffUnified() string { return In(i18n.Locale()).GitDiffUnified() }
+
+// GitDiffUnified says "统一视图"
+// in the language of msgs.
+func (msgs Messages) GitDiffUnified() string {
+	return Catalog.Format(msgs.locale, "gitDiffUnified", nil)
+}
+
+// GitDiffSplit says "分栏视图"
+// in the language the app shows.
+func GitDiffSplit() string { return In(i18n.Locale()).GitDiffSplit() }
+
+// GitDiffSplit says "分栏视图"
+// in the language of msgs.
+func (msgs Messages) GitDiffSplit() string {
+	return Catalog.Format(msgs.locale, "gitDiffSplit", nil)
+}
+
+// GitDiffWrap says "自动换行"
+// in the language the app shows.
+func GitDiffWrap() string { return In(i18n.Locale()).GitDiffWrap() }
+
+// GitDiffWrap says "自动换行"
+// in the language of msgs.
+func (msgs Messages) GitDiffWrap() string {
+	return Catalog.Format(msgs.locale, "gitDiffWrap", nil)
+}
+
+// GitDiffUnwrap says "取消自动换行"
+// in the language the app shows.
+func GitDiffUnwrap() string { return In(i18n.Locale()).GitDiffUnwrap() }
+
+// GitDiffUnwrap says "取消自动换行"
+// in the language of msgs.
+func (msgs Messages) GitDiffUnwrap() string {
+	return Catalog.Format(msgs.locale, "gitDiffUnwrap", nil)
+}
+
+// GitDiffFlatView says "切换为扁平列表"
+// in the language the app shows.
+func GitDiffFlatView() string { return In(i18n.Locale()).GitDiffFlatView() }
+
+// GitDiffFlatView says "切换为扁平列表"
+// in the language of msgs.
+func (msgs Messages) GitDiffFlatView() string {
+	return Catalog.Format(msgs.locale, "gitDiffFlatView", nil)
+}
+
+// GitDiffTreeView says "切换为树状视图"
+// in the language the app shows.
+func GitDiffTreeView() string { return In(i18n.Locale()).GitDiffTreeView() }
+
+// GitDiffTreeView says "切换为树状视图"
+// in the language of msgs.
+func (msgs Messages) GitDiffTreeView() string {
+	return Catalog.Format(msgs.locale, "gitDiffTreeView", nil)
+}
+
+// GitDiffCopyPath says "复制路径"
+// in the language the app shows.
+func GitDiffCopyPath() string { return In(i18n.Locale()).GitDiffCopyPath() }
+
+// GitDiffCopyPath says "复制路径"
+// in the language of msgs.
+func (msgs Messages) GitDiffCopyPath() string {
+	return Catalog.Format(msgs.locale, "gitDiffCopyPath", nil)
+}
+
+// GitDiffCopiedPath says "已复制路径"
+// in the language the app shows.
+func GitDiffCopiedPath() string { return In(i18n.Locale()).GitDiffCopiedPath() }
+
+// GitDiffCopiedPath says "已复制路径"
+// in the language of msgs.
+func (msgs Messages) GitDiffCopiedPath() string {
+	return Catalog.Format(msgs.locale, "gitDiffCopiedPath", nil)
+}
+
+// GitDiffStatusAdded says "新增"
+// in the language the app shows.
+func GitDiffStatusAdded() string { return In(i18n.Locale()).GitDiffStatusAdded() }
+
+// GitDiffStatusAdded says "新增"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusAdded() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusAdded", nil)
+}
+
+// GitDiffStatusUntracked says "未跟踪"
+// in the language the app shows.
+func GitDiffStatusUntracked() string { return In(i18n.Locale()).GitDiffStatusUntracked() }
+
+// GitDiffStatusUntracked says "未跟踪"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusUntracked() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusUntracked", nil)
+}
+
+// GitDiffStatusModified says "已修改"
+// in the language the app shows.
+func GitDiffStatusModified() string { return In(i18n.Locale()).GitDiffStatusModified() }
+
+// GitDiffStatusModified says "已修改"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusModified() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusModified", nil)
+}
+
+// GitDiffStatusDeleted says "已删除"
+// in the language the app shows.
+func GitDiffStatusDeleted() string { return In(i18n.Locale()).GitDiffStatusDeleted() }
+
+// GitDiffStatusDeleted says "已删除"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusDeleted() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusDeleted", nil)
+}
+
+// GitDiffStatusRenamed says "已重命名"
+// in the language the app shows.
+func GitDiffStatusRenamed() string { return In(i18n.Locale()).GitDiffStatusRenamed() }
+
+// GitDiffStatusRenamed says "已重命名"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusRenamed() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusRenamed", nil)
+}
+
+// GitDiffBinary says "二进制文件"
+// in the language the app shows.
+func GitDiffBinary() string { return In(i18n.Locale()).GitDiffBinary() }
+
+// GitDiffBinary says "二进制文件"
+// in the language of msgs.
+func (msgs Messages) GitDiffBinary() string {
+	return Catalog.Format(msgs.locale, "gitDiffBinary", nil)
+}
+
+// GitDiffBinarySized says "二进制文件 · {size}"
+// in the language the app shows.
+func GitDiffBinarySized(size string) string { return In(i18n.Locale()).GitDiffBinarySized(size) }
+
+// GitDiffBinarySized says "二进制文件 · {size}"
+// in the language of msgs.
+func (msgs Messages) GitDiffBinarySized(size string) string {
+	return Catalog.Format(msgs.locale, "gitDiffBinarySized", map[string]any{"size": size})
+}
+
+// GitDiffUntrackedDir says "整个目录都还没有被 Git 跟踪，暂时没有可对比的内容。"
+// in the language the app shows.
+func GitDiffUntrackedDir() string { return In(i18n.Locale()).GitDiffUntrackedDir() }
+
+// GitDiffUntrackedDir says "整个目录都还没有被 Git 跟踪，暂时没有可对比的内容。"
+// in the language of msgs.
+func (msgs Messages) GitDiffUntrackedDir() string {
+	return Catalog.Format(msgs.locale, "gitDiffUntrackedDir", nil)
+}
+
+// GitDiffNoLineDiff says "这个文件没有可以按行对比的内容。"
+// in the language the app shows.
+func GitDiffNoLineDiff() string { return In(i18n.Locale()).GitDiffNoLineDiff() }
+
+// GitDiffNoLineDiff says "这个文件没有可以按行对比的内容。"
+// in the language of msgs.
+func (msgs Messages) GitDiffNoLineDiff() string {
+	return Catalog.Format(msgs.locale, "gitDiffNoLineDiff", nil)
+}
+
+// GitDiscardDetail says "这个文件会回到上次提交的样子；没提交过的内容找不回来，git 里也没有它的副本。"
+// in the language the app shows.
+func GitDiscardDetail() string { return In(i18n.Locale()).GitDiscardDetail() }
+
+// GitDiscardDetail says "这个文件会回到上次提交的样子；没提交过的内容找不回来，git 里也没有它的副本。"
+// in the language of msgs.
+func (msgs Messages) GitDiscardDetail() string {
+	return Catalog.Format(msgs.locale, "gitDiscardDetail", nil)
+}
+
+// GitCommitTo says "提交到"
+// in the language the app shows.
+func GitCommitTo() string { return In(i18n.Locale()).GitCommitTo() }
+
+// GitCommitTo says "提交到"
+// in the language of msgs.
+func (msgs Messages) GitCommitTo() string {
+	return Catalog.Format(msgs.locale, "gitCommitTo", nil)
+}
+
+// GitCommitNewBranch says "新分支"
+// in the language the app shows.
+func GitCommitNewBranch() string { return In(i18n.Locale()).GitCommitNewBranch() }
+
+// GitCommitNewBranch says "新分支"
+// in the language of msgs.
+func (msgs Messages) GitCommitNewBranch() string {
+	return Catalog.Format(msgs.locale, "gitCommitNewBranch", nil)
+}
+
+// GitCommitNewBranchPlaceholder says "分支名…"
+// in the language the app shows.
+func GitCommitNewBranchPlaceholder() string { return In(i18n.Locale()).GitCommitNewBranchPlaceholder() }
+
+// GitCommitNewBranchPlaceholder says "分支名…"
+// in the language of msgs.
+func (msgs Messages) GitCommitNewBranchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitCommitNewBranchPlaceholder", nil)
+}
+
+// GitCommitMessagePlaceholder says "输入提交说明…"
+// in the language the app shows.
+func GitCommitMessagePlaceholder() string { return In(i18n.Locale()).GitCommitMessagePlaceholder() }
+
+// GitCommitMessagePlaceholder says "输入提交说明…"
+// in the language of msgs.
+func (msgs Messages) GitCommitMessagePlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitCommitMessagePlaceholder", nil)
+}
+
+// GitCommitIncludeUnstaged says "包含未暂存的更改"
+// in the language the app shows.
+func GitCommitIncludeUnstaged() string { return In(i18n.Locale()).GitCommitIncludeUnstaged() }
+
+// GitCommitIncludeUnstaged says "包含未暂存的更改"
+// in the language of msgs.
+func (msgs Messages) GitCommitIncludeUnstaged() string {
+	return Catalog.Format(msgs.locale, "gitCommitIncludeUnstaged", nil)
+}
+
+// GitCommitAndPush says "提交并推送"
+// in the language the app shows.
+func GitCommitAndPush() string { return In(i18n.Locale()).GitCommitAndPush() }
+
+// GitCommitAndPush says "提交并推送"
+// in the language of msgs.
+func (msgs Messages) GitCommitAndPush() string {
+	return Catalog.Format(msgs.locale, "gitCommitAndPush", nil)
+}
+
+// GitOpenCommitDialog says "提交改动"
+// in the language the app shows.
+func GitOpenCommitDialog() string { return In(i18n.Locale()).GitOpenCommitDialog() }
+
+// GitOpenCommitDialog says "提交改动"
+// in the language of msgs.
+func (msgs Messages) GitOpenCommitDialog() string {
+	return Catalog.Format(msgs.locale, "gitOpenCommitDialog", nil)
+}
+
+// GitPushCount says "推送 ({count})"
+// in the language the app shows.
+func GitPushCount(count int) string { return In(i18n.Locale()).GitPushCount(count) }
+
+// GitPushCount says "推送 ({count})"
+// in the language of msgs.
+func (msgs Messages) GitPushCount(count int) string {
+	return Catalog.Format(msgs.locale, "gitPushCount", map[string]any{"count": count})
+}
+
+// GitHistoryNoCommits says "没有提交"
+// in the language the app shows.
+func GitHistoryNoCommits() string { return In(i18n.Locale()).GitHistoryNoCommits() }
+
+// GitHistoryNoCommits says "没有提交"
+// in the language of msgs.
+func (msgs Messages) GitHistoryNoCommits() string {
+	return Catalog.Format(msgs.locale, "gitHistoryNoCommits", nil)
+}
+
+// GitHistoryAfterCommit says "提交后显示历史"
+// in the language the app shows.
+func GitHistoryAfterCommit() string { return In(i18n.Locale()).GitHistoryAfterCommit() }
+
+// GitHistoryAfterCommit says "提交后显示历史"
+// in the language of msgs.
+func (msgs Messages) GitHistoryAfterCommit() string {
+	return Catalog.Format(msgs.locale, "gitHistoryAfterCommit", nil)
+}
+
+// GitHistoryNoFiles says "这次提交没有文件改动"
+// in the language the app shows.
+func GitHistoryNoFiles() string { return In(i18n.Locale()).GitHistoryNoFiles() }
+
+// GitHistoryNoFiles says "这次提交没有文件改动"
+// in the language of msgs.
+func (msgs Messages) GitHistoryNoFiles() string {
+	return Catalog.Format(msgs.locale, "gitHistoryNoFiles", nil)
+}
+
+// GitBranchesWorkspace says "工作区"
+// in the language the app shows.
+func GitBranchesWorkspace() string { return In(i18n.Locale()).GitBranchesWorkspace() }
+
+// GitBranchesWorkspace says "工作区"
+// in the language of msgs.
+func (msgs Messages) GitBranchesWorkspace() string {
+	return Catalog.Format(msgs.locale, "gitBranchesWorkspace", nil)
+}
+
+// GitBranchesLocal says "本地"
+// in the language the app shows.
+func GitBranchesLocal() string { return In(i18n.Locale()).GitBranchesLocal() }
+
+// GitBranchesLocal says "本地"
+// in the language of msgs.
+func (msgs Messages) GitBranchesLocal() string {
+	return Catalog.Format(msgs.locale, "gitBranchesLocal", nil)
+}
+
+// GitBranchesRemote says "远程"
+// in the language the app shows.
+func GitBranchesRemote() string { return In(i18n.Locale()).GitBranchesRemote() }
+
+// GitBranchesRemote says "远程"
+// in the language of msgs.
+func (msgs Messages) GitBranchesRemote() string {
+	return Catalog.Format(msgs.locale, "gitBranchesRemote", nil)
+}
+
+// GitBranchesCurrent says "当前"
+// in the language the app shows.
+func GitBranchesCurrent() string { return In(i18n.Locale()).GitBranchesCurrent() }
+
+// GitBranchesCurrent says "当前"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCurrent() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCurrent", nil)
+}
+
+// GitBranchesNew says "新建分支"
+// in the language the app shows.
+func GitBranchesNew() string { return In(i18n.Locale()).GitBranchesNew() }
+
+// GitBranchesNew says "新建分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesNew() string {
+	return Catalog.Format(msgs.locale, "gitBranchesNew", nil)
+}
+
+// GitBranchesCancelNew says "取消新建分支"
+// in the language the app shows.
+func GitBranchesCancelNew() string { return In(i18n.Locale()).GitBranchesCancelNew() }
+
+// GitBranchesCancelNew says "取消新建分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCancelNew() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCancelNew", nil)
+}
+
+// GitBranchesNamePlaceholder says "新分支名"
+// in the language the app shows.
+func GitBranchesNamePlaceholder() string { return In(i18n.Locale()).GitBranchesNamePlaceholder() }
+
+// GitBranchesNamePlaceholder says "新分支名"
+// in the language of msgs.
+func (msgs Messages) GitBranchesNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitBranchesNamePlaceholder", nil)
+}
+
+// GitBranchesCreateAndSwitch says "创建并切换分支"
+// in the language the app shows.
+func GitBranchesCreateAndSwitch() string { return In(i18n.Locale()).GitBranchesCreateAndSwitch() }
+
+// GitBranchesCreateAndSwitch says "创建并切换分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCreateAndSwitch() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCreateAndSwitch", nil)
+}
+
+// GitBranchesSwitchTo says "切换到此分支"
+// in the language the app shows.
+func GitBranchesSwitchTo() string { return In(i18n.Locale()).GitBranchesSwitchTo() }
+
+// GitBranchesSwitchTo says "切换到此分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesSwitchTo() string {
+	return Catalog.Format(msgs.locale, "gitBranchesSwitchTo", nil)
+}
+
+// GitBranchesCheckoutRemote says "检出远程分支"
+// in the language the app shows.
+func GitBranchesCheckoutRemote() string { return In(i18n.Locale()).GitBranchesCheckoutRemote() }
+
+// GitBranchesCheckoutRemote says "检出远程分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCheckoutRemote() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCheckoutRemote", nil)
+}
+
+// GitBranchesCompare says "与当前分支比较"
+// in the language the app shows.
+func GitBranchesCompare() string { return In(i18n.Locale()).GitBranchesCompare() }
+
+// GitBranchesCompare says "与当前分支比较"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCompare() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCompare", nil)
+}
+
+// GitBranchesBack says "返回分支列表"
+// in the language the app shows.
+func GitBranchesBack() string { return In(i18n.Locale()).GitBranchesBack() }
+
+// GitBranchesBack says "返回分支列表"
+// in the language of msgs.
+func (msgs Messages) GitBranchesBack() string {
+	return Catalog.Format(msgs.locale, "gitBranchesBack", nil)
+}
+
+// GitBranchesComparing says "正在比较…"
+// in the language the app shows.
+func GitBranchesComparing() string { return In(i18n.Locale()).GitBranchesComparing() }
+
+// GitBranchesComparing says "正在比较…"
+// in the language of msgs.
+func (msgs Messages) GitBranchesComparing() string {
+	return Catalog.Format(msgs.locale, "gitBranchesComparing", nil)
+}
+
+// GitBranchesIdentical says "两个分支没有差异"
+// in the language the app shows.
+func GitBranchesIdentical() string { return In(i18n.Locale()).GitBranchesIdentical() }
+
+// GitBranchesIdentical says "两个分支没有差异"
+// in the language of msgs.
+func (msgs Messages) GitBranchesIdentical() string {
+	return Catalog.Format(msgs.locale, "gitBranchesIdentical", nil)
+}
+
+// GitBranchesDelete says "删除分支"
+// in the language the app shows.
+func GitBranchesDelete() string { return In(i18n.Locale()).GitBranchesDelete() }
+
+// GitBranchesDelete says "删除分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesDelete() string {
+	return Catalog.Format(msgs.locale, "gitBranchesDelete", nil)
+}
+
+// GitBranchesDeleteConfirm says "删除分支 {branch}？"
+// in the language the app shows.
+func GitBranchesDeleteConfirm(branch string) string {
+	return In(i18n.Locale()).GitBranchesDeleteConfirm(branch)
+}
+
+// GitBranchesDeleteConfirm says "删除分支 {branch}？"
+// in the language of msgs.
+func (msgs Messages) GitBranchesDeleteConfirm(branch string) string {
+	return Catalog.Format(msgs.locale, "gitBranchesDeleteConfirm", map[string]any{"branch": branch})
+}
+
+// GitBranchesDeleteDetail says "只删本地这一份。没有合并进别的分支的提交会跟着消失，除非你还记得它们的哈希。"
+// in the language the app shows.
+func GitBranchesDeleteDetail() string { return In(i18n.Locale()).GitBranchesDeleteDetail() }
+
+// GitBranchesDeleteDetail says "只删本地这一份。没有合并进别的分支的提交会跟着消失，除非你还记得它们的哈希。"
+// in the language of msgs.
+func (msgs Messages) GitBranchesDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "gitBranchesDeleteDetail", nil)
+}
+
+// GitRelJustNow says "刚刚"
+// in the language the app shows.
+func GitRelJustNow() string { return In(i18n.Locale()).GitRelJustNow() }
+
+// GitRelJustNow says "刚刚"
+// in the language of msgs.
+func (msgs Messages) GitRelJustNow() string {
+	return Catalog.Format(msgs.locale, "gitRelJustNow", nil)
+}
+
+// GitRelMinutesAgo says "{count} 分钟前"
+// in the language the app shows.
+func GitRelMinutesAgo(count int) string { return In(i18n.Locale()).GitRelMinutesAgo(count) }
+
+// GitRelMinutesAgo says "{count} 分钟前"
+// in the language of msgs.
+func (msgs Messages) GitRelMinutesAgo(count int) string {
+	return Catalog.Format(msgs.locale, "gitRelMinutesAgo", map[string]any{"count": count})
+}
+
+// GitRelHoursAgo says "{count} 小时前"
+// in the language the app shows.
+func GitRelHoursAgo(count int) string { return In(i18n.Locale()).GitRelHoursAgo(count) }
+
+// GitRelHoursAgo says "{count} 小时前"
+// in the language of msgs.
+func (msgs Messages) GitRelHoursAgo(count int) string {
+	return Catalog.Format(msgs.locale, "gitRelHoursAgo", map[string]any{"count": count})
+}
+
+// GitRelDaysAgo says "{count} 天前"
+// in the language the app shows.
+func GitRelDaysAgo(count int) string { return In(i18n.Locale()).GitRelDaysAgo(count) }
+
+// GitRelDaysAgo says "{count} 天前"
+// in the language of msgs.
+func (msgs Messages) GitRelDaysAgo(count int) string {
+	return Catalog.Format(msgs.locale, "gitRelDaysAgo", map[string]any{"count": count})
 }

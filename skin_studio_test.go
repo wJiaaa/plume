@@ -1,0 +1,220 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo"
+	"plume/internal/locales"
+	"plume/internal/skinstudio"
+)
+
+func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.prefs.Theme = string(mygo.ThemeLight)
+
+	var copiedText string
+	h.app.writeClipboardText = func(s string) { copiedText = s }
+	h.settle()
+
+	// 1. 通过输入框快捷图标打开「换肤工坊」面板，确认展示预设画廊。
+	if err := h.tester.Click("换肤工坊"); err != nil {
+		t.Fatalf("click composer skin studio button failed: %v", err)
+	}
+	h.settle()
+	if !h.app.panelOpen || h.app.activePanelTab() == nil || h.app.activePanelTab().kind != panelSkinStudio {
+		t.Fatalf("expected skin studio panel open and active")
+	}
+	for _, want := range []string{"换肤工坊", "配色皮肤", "系统外观", "Clawd 浅色", "晴空", "保存当前皮肤"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("expected skin studio panel text %q in %q", want, h.tester.Texts())
+		}
+	}
+
+	// 2. 应用带 160° 外圈渐变的色调预设「晴空」：不改写用户主题偏好，且生成带 backdrop 的 SkinOverride。
+	if err := h.tester.Click("应用「晴空」"); err != nil {
+		t.Fatalf("click apply Clear Sky failed: %v", err)
+	}
+	h.settle()
+	active, ok := h.app.activeStudioSkin()
+	if !ok || active.ID != "light-tone-sky" {
+		t.Fatalf("want active skin light-tone-sky, got ok=%v id=%q", ok, active.ID)
+	}
+	if h.app.prefs.Theme != string(mygo.ThemeLight) {
+		t.Fatalf("applying studio skin must not overwrite user theme pref, got %q", h.app.prefs.Theme)
+	}
+	ov := h.app.activeSkinOverride()
+	if ov == nil || !ov.HasBackdrop {
+		t.Fatalf("expected backdrop gradient override for tone skin, got %+v", ov)
+	}
+
+	// 3. 复制「晴空」配色 JSON：必须是无 id/builtin 的合法纯皮肤数据。
+	if err := h.tester.Click("复制「晴空」的配色 JSON"); err != nil {
+		t.Fatalf("click copy skin json failed: %v", err)
+	}
+	h.settle()
+	if strings.TrimSpace(copiedText) == "" {
+		t.Fatal("expected copied skin json to be written to clipboard")
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal([]byte(copiedText), &rawMap); err != nil {
+		t.Fatalf("copied json invalid: %v", err)
+	}
+	if _, hasID := rawMap["id"]; hasID {
+		t.Fatalf("exported skin json must not include internal id field: %s", copiedText)
+	}
+	if _, err := skinstudio.ParseSkinMap(rawMap); err != nil {
+		t.Fatalf("exported skin json failed ParseSkinMap: %v", err)
+	}
+
+	// 4. 滚到底部并保存当前皮肤副本：数量增至 13，激活新副本。
+	h.app.skinStudio.scroll.Y = 600
+	h.settle()
+	if err := h.tester.Click("保存当前皮肤"); err != nil {
+		t.Fatalf("click save current skin failed: %v", err)
+	}
+	h.settle()
+	if !h.app.skinStudio.saveDialogOpen {
+		t.Fatal("expected save dialog open")
+	}
+	h.app.skinStudio.saveName = "清晨晴空定制"
+	h.settle()
+	if err := h.tester.Click("保存副本"); err != nil {
+		t.Fatalf("click save copy submit failed: %v", err)
+	}
+	h.settle()
+	if h.app.skinStudio.saveDialogOpen {
+		t.Fatal("save dialog should close after saving")
+	}
+	savedSkin, ok := h.app.activeStudioSkin()
+	if !ok || savedSkin.Builtin || savedSkin.Name != "清晨晴空定制" {
+		t.Fatalf("expected active custom copy 清晨晴空定制, got %+v (ok=%v)", savedSkin, ok)
+	}
+	if len(h.app.skinStudio.view.Skins) != 13 {
+		t.Fatalf("want 13 skins after saving copy, got %d", len(h.app.skinStudio.view.Skins))
+	}
+
+	// 5. 删除当前自定义副本：弹出确认框，确认后恢复原外观。
+	h.app.skinStudio.scroll.Y = 600
+	h.settle()
+	if err := h.tester.Click("删除「清晨晴空定制」"); err != nil {
+		t.Fatalf("click delete custom skin failed: %v", err)
+	}
+	h.settle()
+	if h.app.skinStudio.removeConfirm == nil {
+		t.Fatal("expected remove confirmation dialog open")
+	}
+	if err := h.tester.Click("删除作品"); err != nil {
+		t.Fatalf("click confirm remove failed: %v", err)
+	}
+	h.settle()
+	if _, stillActive := h.app.activeStudioSkin(); stillActive {
+		t.Fatal("deleting active custom skin should restore original appearance")
+	}
+	if len(h.app.skinStudio.view.Skins) != 12 {
+		t.Fatalf("want 12 skins after deleting custom copy, got %d", len(h.app.skinStudio.view.Skins))
+	}
+
+	// 6. 滚回顶部，导入别人分享的皮肤（先测低对比度报错，再测合法 JSON 导入并应用）。
+	h.app.skinStudio.scroll.Y = 0
+	h.settle()
+	if err := h.tester.Click("导入别人分享的皮肤"); err != nil {
+		t.Fatalf("click import button failed: %v", err)
+	}
+	h.settle()
+	if !h.app.skinStudio.importDialogOpen {
+		t.Fatal("expected import dialog open")
+	}
+	h.app.skinStudio.importSource = `{"name":"坏对比","base":"light","colors":{"bgRoot":"#FFFFFF","bgMain":"#FFFFFF","bgSidebar":"#FFFFFF","bgElevated":"#FFFFFF","bgHover":"#FFFFFF","bgActive":"#FFFFFF","textPrimary":"#F0F0F0","textSecondary":"#F0F0F0","textTertiary":"#F0F0F0","accent":"#0000FF","accentDim":"#EEEEEE","border":"#DDDDDD"}}`
+	h.settle()
+	if !h.tester.HasText("文字与背景太接近") {
+		t.Fatalf("expected low contrast error in import dialog: %q", h.tester.Texts())
+	}
+
+	rawMap["name"] = "分享的晴空"
+	validJSON, _ := json.Marshal(rawMap)
+	h.app.skinStudio.importSource = string(validJSON)
+	h.settle()
+	if err := h.tester.Click("导入并应用"); err != nil {
+		t.Fatalf("click import and apply failed: %v", err)
+	}
+	h.settle()
+	imp, ok := h.app.activeStudioSkin()
+	if !ok || imp.Name != "分享的晴空" {
+		t.Fatalf("expected imported skin 分享的晴空 active, got %+v (ok=%v)", imp, ok)
+	}
+
+	// 7. 一键「让 AI 设计皮肤」：写入提示词草稿到输入框。
+	if err := h.tester.Click("让 AI 设计皮肤"); err != nil {
+		t.Fatalf("click ai design button failed: %v", err)
+	}
+	h.settle()
+	if !strings.Contains(h.app.input, "skin_studio_theme") {
+		t.Fatalf("expected AI design prompt in composer input, got %q", h.app.input)
+	}
+
+	// 8. 打开设置「外观」页，确认显示换肤工坊接管横幅。
+	h.app.settingsOpen = true
+	h.app.settingsSection = secAppearance
+	h.settle()
+	if !h.tester.HasText("分享的晴空") {
+		t.Fatalf("expected appearance settings banner naming active skin: %q", h.tester.Texts())
+	}
+	h.app.settingsOpen = false
+	h.settle()
+
+	// 9. 点击「系统外观：深色」：先撤下工坊皮肤，再改用户主题偏好为 dark。
+	if err := h.tester.Click("深色"); err != nil {
+		t.Fatalf("click system dark theme failed: %v", err)
+	}
+	h.settle()
+	if _, stillActive := h.app.activeStudioSkin(); stillActive {
+		t.Fatal("choosing system theme must release studio skin")
+	}
+	if h.app.prefs.Theme != string(mygo.ThemeDark) {
+		t.Fatalf("expected user theme pref switched to dark, got %q", h.app.prefs.Theme)
+	}
+}
+
+func TestSkinStudioAgentToolLiveSyncAndFormatting(t *testing.T) {
+	h := newHarness(t)
+	h.settle()
+
+	tool, ok := h.app.agent.Registry().Lookup(skinstudio.ToolName)
+	if !ok || tool == nil {
+		t.Fatalf("expected %q registered in agent registry", skinstudio.ToolName)
+	}
+
+	// 通过 Agent 工具新建并立即应用深色皮肤，验证主界面实时同步生效。
+	args := `{"action":"apply","name":"AI 夜空","base":"dark","colors":{"bgRoot":"#0B1020","bgMain":"#0F1629","bgSidebar":"#131C33","bgElevated":"#18223C","bgHover":"#202C4C","bgActive":"#29375C","textPrimary":"#EEF3FF","textSecondary":"#B7C4E0","textTertiary":"#8E9EC2","accent":"#5B9BFF","accentDim":"#1B2F59","border":"#243154"}}`
+	out := tool.Execute(context.Background(), nil, json.RawMessage(args))
+	if out.IsError {
+		t.Fatalf("skin_studio_theme apply failed: %s", out.Content)
+	}
+	h.applyUntil("AI 皮肤同步", func() bool {
+		active, ok := h.app.activeStudioSkin()
+		return ok && active.Name == "AI 夜空" && active.Base == "dark"
+	})
+	h.settle()
+
+	// 验证对话工具行标签与语义图标对齐旧版。
+	if toolSemanticIcon(skinstudio.ToolName) != iconPalette {
+		t.Fatal("expected skin_studio_theme semantic icon to be iconPalette")
+	}
+	m := locales.In("zh-Hans")
+	tc := &toolCallEntry{name: skinstudio.ToolName, input: json.RawMessage(args), done: true}
+	lbl := formatToolCallLabelFor(m, tc, false, "")
+	if lbl.verb != m.SkinStudioToolVerb() || lbl.subject != "AI 夜空" {
+		t.Fatalf("unexpected tool label: %+v", lbl)
+	}
+
+	// 验证会话面板持久化与恢复支持换肤工坊标签页。
+	h.app.openSkinStudioPanel(nil)
+	saved := h.app.panelStateForSave(h.app.panelOpen, h.app.prefs.PanelWidth, h.app.panelTabs, h.app.activePanelTabID)
+	if len(saved.Tabs) != 1 || saved.Tabs[0].Kind != string(panelSkinStudio) {
+		t.Fatalf("expected skin-studio tab persisted, got %+v", saved)
+	}
+}

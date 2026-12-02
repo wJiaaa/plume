@@ -69,15 +69,39 @@ func (sp *streamPace) ms(now time.Time) float64 {
 	return float64(now.Sub(sp.origin)) / float64(time.Millisecond)
 }
 
-// present 把挂上时已经有的字当作早就放出来了（淡也淡完了），不重放，也不算到达。
-func (sp *streamPace) present(text string, now time.Time) {
-	if sp.origin.IsZero() {
-		sp.origin = now
+// replyPrefix 返回本帧已放出的字节数和下次需要刷新正文的时间。静态历史不建逐字时间线，
+// 正在收尾的回复仍放完最后一批再释放；之后的淡入由 Markdown 视图自己持有。
+func (m *chatMessage) replyPrefix(now time.Time, reduced bool) (int, time.Time) {
+	if m.pace != nil && len(m.text) < m.pace.seenBytes {
+		m.pace = nil
 	}
-	at := sp.ms(now) - float64(paceFade/time.Millisecond) - 1
-	sp.appendRunes(text, func() float64 { return at })
-	sp.maxShown = sp.seenBytes
-	sp.seenAt = math.Inf(-1)
+	if m.done && (m.pace == nil || reduced) {
+		m.pace = nil
+		return len(m.text), time.Time{}
+	}
+	if m.pace == nil {
+		m.pace = &streamPace{}
+	}
+	sp := m.pace
+	if reduced {
+		// 只留字节边界，偏好切回动效时从新到的一批开始，不重播全文。
+		*sp = streamPace{seenBytes: len(m.text), maxShown: len(m.text)}
+		return len(m.text), time.Time{}
+	}
+	sp.plan(m.text, now)
+	hold := sp.holdsWord(now, !m.done)
+	shown := sp.shownBytes(m.text, now, hold)
+	if shown == len(m.text) {
+		if m.done {
+			m.pace = nil
+		}
+		return shown, time.Time{}
+	}
+	wake := sp.nextBirth(sp.cut(now))
+	if release := sp.releaseAt(); hold && (wake.IsZero() || release.Before(wake)) {
+		wake = release
+	}
+	return shown, wake
 }
 
 // plan 在原文长到 text 时把新到的这一批字排进时间线；长度没变什么也不做。

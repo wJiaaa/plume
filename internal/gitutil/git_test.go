@@ -1,12 +1,24 @@
 package gitutil
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func runTestGit(t *testing.T, repo string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = repo
+	cmd.Env = CleanEnv(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v 失败：%v\n%s", args, err, out)
+	}
+}
 
 func TestInspectStageDiffAndCommit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -16,11 +28,7 @@ func TestInspectStageDiffAndCommit(t *testing.T) {
 	repo := t.TempDir()
 	mustGit := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v 失败：%v\n%s", args, err, out)
-		}
+		runTestGit(t, repo, args...)
 	}
 	mustGit("init")
 	mustGit("config", "user.name", "Plume Test")
@@ -66,11 +74,7 @@ func TestInspectDiffStatsAndBranches(t *testing.T) {
 	repo := t.TempDir()
 	mustGit := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v 失败：%v\n%s", args, err, out)
-		}
+		runTestGit(t, repo, args...)
 	}
 	mustGit("init", "-b", "main")
 	mustGit("config", "user.name", "Plume Test")
@@ -132,5 +136,102 @@ func TestInspectDiffStatsAndBranches(t *testing.T) {
 	after, err := Inspect(ctx, repo)
 	if err != nil || after.Branch != "feature/top-bar" {
 		t.Fatalf("切分支后 Inspect 应显示 feature/top-bar，实际 %+v err=%v", after, err)
+	}
+}
+
+func TestCleanEnvAndInspectIgnoreInheritedGitDir(t *testing.T) {
+	cleaned := CleanEnv([]string{
+		"PATH=/usr/bin",
+		"GIT_DIR=/tmp/host/.git/worktrees/wt",
+		"git_work_tree=/tmp/host",
+		"GIT_INDEX_FILE=/tmp/host/.git/index",
+		"GIT_COMMON_DIR=/tmp/host/.git",
+		"GIT_CONFIG_PARAMETERS='core.bare=true'",
+		"GIT_QUARANTINE_PATH=/tmp/q",
+		"GIT_AUTHOR_NAME=Plume",
+		"SSH_AUTH_SOCK=/tmp/ssh.sock",
+	})
+	want := []string{
+		"PATH=/usr/bin",
+		"GIT_AUTHOR_NAME=Plume",
+		"SSH_AUTH_SOCK=/tmp/ssh.sock",
+	}
+	if !slices.Equal(cleaned, want) {
+		t.Fatalf("CleanEnv 过滤结果 = %v, want %v", cleaned, want)
+	}
+
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("系统未安装 git")
+	}
+
+	// 准备一个独立的“宿主仓库”，模拟在 git worktree pre-commit 钩子内执行测试的场景：
+	// 即使进程环境变量中存在指向宿主仓库的 GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE，
+	// 临时仓库初始化、配置与 gitutil.Inspect/Stage/Commit 也绝不能串库或污染宿主 .git/config。
+	hostRepo := t.TempDir()
+	runTestGit(t, hostRepo, "init", "-b", "main")
+	runTestGit(t, hostRepo, "config", "user.name", "Host Author")
+	runTestGit(t, hostRepo, "config", "user.email", "host@example.com")
+	if err := os.WriteFile(filepath.Join(hostRepo, "host.txt"), []byte("host\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, hostRepo, "add", "host.txt")
+	runTestGit(t, hostRepo, "commit", "-m", "host init")
+
+	hostConfigPath := filepath.Join(hostRepo, ".git", "config")
+	beforeHostConfig, err := os.ReadFile(hostConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GIT_DIR", filepath.Join(hostRepo, ".git"))
+	t.Setenv("GIT_WORK_TREE", hostRepo)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(hostRepo, ".git", "index"))
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(hostRepo, ".git"))
+
+	targetRepo := t.TempDir()
+	runTestGit(t, targetRepo, "init", "-b", "main")
+	runTestGit(t, targetRepo, "config", "user.name", "Plume Test")
+	runTestGit(t, targetRepo, "config", "user.email", "test@plume.local")
+	if err := os.WriteFile(filepath.Join(targetRepo, "target.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, targetRepo, "add", "target.txt")
+	runTestGit(t, targetRepo, "commit", "-m", "target init")
+	if err := os.WriteFile(filepath.Join(targetRepo, "target.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	st, err := Inspect(ctx, targetRepo)
+	if err != nil || !st.IsRepo {
+		t.Fatalf("带继承 GIT_DIR 时 Inspect 目标仓库失败：%+v err=%v", st, err)
+	}
+	wantRoot, err := filepath.EvalSymlinks(targetRepo)
+	if err != nil {
+		wantRoot = targetRepo
+	}
+	gotRoot, err := filepath.EvalSymlinks(st.Root)
+	if err != nil {
+		gotRoot = st.Root
+	}
+	if gotRoot != wantRoot {
+		t.Fatalf("Inspect 串库：gotRoot=%q wantRoot=%q", gotRoot, wantRoot)
+	}
+	if len(st.Changes) != 1 || st.Changes[0].Path != "target.txt" {
+		t.Fatalf("目标仓库改动列表异常：%+v", st.Changes)
+	}
+	if err := Stage(ctx, st.Root, "target.txt"); err != nil {
+		t.Fatalf("Stage 目标仓库失败：%v", err)
+	}
+	if err := Commit(ctx, st.Root, "update target"); err != nil {
+		t.Fatalf("Commit 目标仓库失败：%v", err)
+	}
+
+	afterHostConfig, err := os.ReadFile(hostConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeHostConfig, afterHostConfig) {
+		t.Fatalf("宿主仓库 .git/config 被污染：\nbefore:\n%s\nafter:\n%s", beforeHostConfig, afterHostConfig)
 	}
 }

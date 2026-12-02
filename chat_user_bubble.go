@@ -99,16 +99,9 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 
 			ui.Column(c).MaxWidth(bubbleMaxW).Padding(10, 16).Radius(min(2*p.rBtn, 16)).Background(p.bubbleUserBg).Children(func() {
 				bodyBox := ui.Box(c.Key(fmt.Sprintf("ubody-%d", m.id)))
+				foldH := float32(bubbleFoldTo) * lineH
 				if folded {
-					foldH := float32(bubbleFoldTo) * lineH
-					bodyBox.MaxHeight(foldH).Clip().MaskLinearGradient(ui.LinearGradient{
-						Angle: 180,
-						Stops: []ui.GradientStop{
-							{Color: ui.RGB(0, 0, 0), At: 0},
-							{Color: ui.RGB(0, 0, 0), At: 0.70},
-							{Color: ui.Transparent, At: 1},
-						},
-					})
+					bodyBox.MaxHeight(foldH).Clip()
 				}
 				bodyBox.Children(func() {
 					a.bubbleMD.Theme = a.bubbleMarkdownTheme(p)
@@ -116,6 +109,16 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 					a.bubbleMD.ShareSelection = true
 					a.configureMarkdownOptions(c, &a.bubbleMD, p, a.currentSessionCWD(), m.id)
 					markdown.View(c.Key(fmt.Sprintf("ubmd-%d", m.id)), m.text, &a.bubbleMD)
+					// 合成实际气泡底色绘制纯 GPU 底部渐隐条，避免 MaskLinearGradient 触发 CPU ClipMask。
+					if folded {
+						fadeBg := p.bubbleUserBg.Over(p.shell)
+						ui.Box(c.Key(fmt.Sprintf("ubfade-%d", m.id))).
+							Absolute().Left(0).Right(0).Bottom(0).Height(foldH * 0.30).
+							IgnoreInput(true).ZIndex(10).
+							Draw(func(painter *ui.Painter, r ui.Rect) {
+								painter.FillGradient(r, plumeEdgeFadeGradient(fadeBg, 0), 0)
+							})
+					}
 				})
 
 				if foldable {

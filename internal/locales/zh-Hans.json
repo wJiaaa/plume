@@ -24,11 +24,11 @@
   "settingsCloseLabel": "关闭设置",
   "settingsCloseTooltip": "关闭 (Esc)",
   "settingsNavGroupBasic": "基础设置",
-  "settingsNavGroupData": "数据与会话",
+  "settingsNavGroupData": "数据与统计",
   "settingsNavGroupAbout": "关于",
   "settingsNavAppearance": "外观",
   "settingsNavGeneral": "常规",
-  "settingsNavModels": "模型",
+  "settingsNavModels": "模型设置",
   "settingsNavStorage": "存储",
   "settingsNavArchived": "已归档的聊天",
   "settingsNavAbout": "关于",
@@ -140,7 +140,7 @@
   "settingsModelsHowToStep2": "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。",
   "settingsModelsGroupTitle": "模型",
   "settingsModelsCurrentTitle": "当前模型",
-  "settingsModelsCurrentDetail": "新对话和输入框用这个；和输入框共用一份模型菜单",
+  "settingsModelsCurrentDetail": "新对话和输入框默认使用此模型；也可直接在下方列表点击切换",
   "settingsModelsContextSuffix": "{window} 上下文",
   "@settingsModelsContextSuffix": {
     "description": "Context window size suffix for a model entry.",
@@ -3127,5 +3127,755 @@
   "terminalRenameTitle": "重命名终端标签",
   "terminalRenamePlaceholder": "输入自定义名称（留空恢复默认）",
   "gitSubReposTitle": "发现以下子目录 Git 仓库",
-  "gitSubReposHint": "当前目录不是 Git 仓库，可直接打开下列子目录仓库查看更改。"
+  "gitSubReposHint": "当前目录不是 Git 仓库，可直接打开下列子目录仓库查看更改。",
+  "settingsFontSmoothingTitle": "字体平滑",
+  "settingsFontSmoothingDetail": "使用更细锐的灰度抗锯齿，关闭 macOS 默认笔画加粗（重启后生效）",
+  "settingsFontSmoothingRestartToast": "字体平滑设置已保存，重启 Plume 后生效",
+  "settingsModelsSetupDisclosure": "插件目录与连接说明",
+  "settingsModelsCatalogTitle": "可用模型",
+  "settingsModelsCatalogCount": "{count} 个模型",
+  "@settingsModelsCatalogCount": {
+    "description": "Total available model count in settings catalog.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "settingsModelsCatalogFilteredCount": "已显示 {shown} / {total}",
+  "@settingsModelsCatalogFilteredCount": {
+    "description": "Filtered model count in settings catalog.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "4"
+      },
+      "total": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "settingsModelsFilterAll": "全部",
+  "settingsModelsResetFilter": "重置筛选",
+  "settingsModelsCopyID": "复制模型 ID",
+  "settingsModelsCopiedIDToast": "已复制模型 ID",
+  "settingsModelsSelectRowLabel": "切换为模型 {name}",
+  "@settingsModelsSelectRowLabel": {
+    "description": "Accessibility label for selecting a model row in settings.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Claude Sonnet 4"
+      }
+    }
+  },
+  "settingsModelsMagpieDefaultBadge": "Magpie 默认",
+  "modelSettingsAddProvider": "添加供应商",
+  "modelSettingsNoProviders": "还没有配置模型供应商",
+  "modelSettingsNoProvidersHint": "添加 OpenAI、Anthropic 或任意兼容网关的 Base URL 与 API Key 即可开始对话",
+  "modelSettingsAddFirst": "添加第一个供应商",
+  "modelSettingsDisabled": "已停用",
+  "modelSettingsPluginTag": "托管",
+  "modelSettingsPluginManaged": "此供应商由 {plugin} 提供，模型列表会随其自动同步。",
+  "@modelSettingsPluginManaged": {
+    "description": "Notice banner for plugin-managed provider.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "modelSettingsCatalogStatus": "模型目录：{source} · 更新于 {date} · {count} 个模型",
+  "@modelSettingsCatalogStatus": {
+    "description": "Model settings: modelSettingsCatalogStatus.",
+    "placeholders": {
+      "source": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelSettingsCatalogUpdate": "立即更新",
+  "modelSettingsCatalogUpdating": "正在更新…",
+  "modelSettingsCatalogUpdated": "已更新",
+  "modelSettingsCatalogUnchanged": "已是最新",
+  "modelSettingsCatalogFailed": "更新失败：{error}",
+  "@modelSettingsCatalogFailed": {
+    "description": "Model settings: modelSettingsCatalogFailed.",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSummary": "{api} · {count} 个模型",
+  "@providerSummary": {
+    "description": "Provider protocol and model count summary.",
+    "placeholders": {
+      "api": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerRename": "重命名供应商",
+  "providerEnable": "启用供应商",
+  "providerDelete": "删除供应商",
+  "providerDeleteConfirm": "删除供应商「{name}」？",
+  "@providerDeleteConfirm": {
+    "description": "Delete provider confirmation title.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerDeleteDetail": "将移除该供应商及其下 {count} 个模型配置，此操作不可撤销。",
+  "@providerDeleteDetail": {
+    "description": "Delete provider confirmation detail.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerConnectionSection": "连接配置",
+  "providerApiFormat": "API 格式",
+  "providerApiFormatDetail": "Responses → /v1/responses，Chat Completions → /v1/chat/completions，Messages → /v1/messages",
+  "providerKeySavedPlaceholder": "已保存（输入新密钥可替换）",
+  "providerShowKey": "显示密钥",
+  "providerHideKey": "隐藏密钥",
+  "providerTest": "测试连接",
+  "providerTesting": "测试中…",
+  "providerTestPassed": "已连通",
+  "providerTestFailed": "测试失败",
+  "providerModelsTitle": "模型列表",
+  "providerModelsFetch": "拉取模型",
+  "providerModelsFetching": "拉取中…",
+  "providerModelsAdd": "添加模型",
+  "providerModelsSelect": "选择",
+  "providerModelsDeleteSelected": "删除已选 ({count})",
+  "@providerModelsDeleteSelected": {
+    "description": "Batch delete selected models button.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerModelsEmpty": "尚未添加模型，点击「拉取模型」或「添加模型」开始配置",
+  "providerModelsDefaultBadge": "默认",
+  "providerModelsMakeDefault": "设为默认模型",
+  "providerModelsEdit": "编辑模型",
+  "providerModelsDelete": "删除模型",
+  "providerModelsTestOne": "测试此模型",
+  "providerModelsDeleteConfirm": "删除模型「{id}」？",
+  "@providerModelsDeleteConfirm": {
+    "description": "Delete single model confirmation title.",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "providerModelsDeleteManyConfirm": "删除选中的 {count} 个模型？",
+  "@providerModelsDeleteManyConfirm": {
+    "description": "Delete multiple models confirmation title.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerModelsDeleteDefaultDetail": "它是当前的默认模型，删掉之后要另选一个。",
+  "providerModelsDeleteManyDefaultDetail": "其中有当前的默认模型，删掉之后要另选一个。",
+  "providerModelsConnectFailed": "连接失败：",
+  "modelCapThinking": "思考推理",
+  "modelCapImages": "视觉输入",
+  "modelCapTools": "工具调用",
+  "providerAddTitle": "添加模型供应商",
+  "providerAddName": "名称",
+  "providerAddNamePlaceholder": "例如 OpenAI、Anthropic 或公司网关",
+  "providerAddUrlInvalid": "地址必须以 http:// 或 https:// 开头",
+  "providerAddKeyHint": "可选；本地服务（如 Ollama）可留空",
+  "providerAddAutoFetch": "添加后自动拉取模型",
+  "providerAddAutoFetchDetail": "保存后自动请求 /v1/models 并打开模型选择列表",
+  "modelEditorAddTitle": "添加模型",
+  "modelEditorEditTitle": "编辑模型",
+  "modelEditorModelId": "模型 ID",
+  "modelEditorDisplayName": "显示名称",
+  "modelEditorDisplayNameHint": "可选，留空则直接显示模型 ID",
+  "modelEditorContextWindow": "上下文窗口 (tokens)",
+  "modelEditorMaxOutput": "最大输出 (tokens)",
+  "modelEditorCapabilities": "模型能力",
+  "settingsImageModelTitle": "默认生图模型",
+  "settingsImageModelDetail": "与对话模型独立；选择「自动」时使用第一个可用的生图模型",
+  "settingsImageModelAuto": "自动",
+  "settingsImageModelNone": "尚未配置生图模型",
+  "modelEditorInvalidNumber": "请输入大于 0 的整数",
+  "modelEditorModelIdHint": "发送给供应商的实际模型名，例如 deepseek-v4-flash",
+  "modelEditorInputPrice": "输入价格（$/百万 token）",
+  "modelEditorOutputPrice": "输出价格（$/百万 token）",
+  "modelEditorCacheReadPrice": "缓存命中价格（$/百万 token）",
+  "modelEditorCacheWritePrice": "缓存写入价格（$/百万 token）",
+  "modelEditorPriceNotSet": "未设置",
+  "modelEditorInvalidPrice": "请输入不小于 0 的数字",
+  "modelEditorPriceIncomplete": "输入价格和输出价格要一起填写",
+  "modelEditorNoPriceDetail": "未设置价格；未匹配的模型只统计 token，不估算费用",
+  "modelEditorCatalogPrice": "价格从 pi.dev 模型目录填入（参考估算）",
+  "modelEditorCatalogTiers": "，含 {count} 档长上下文价格",
+  "@modelEditorCatalogTiers": {
+    "description": "Model settings: modelEditorCatalogTiers.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelEditorManualPrice": "当前使用手动填写的价格",
+  "catalogFill": "从模型目录填入",
+  "catalogFillDetail": "搜索 pi.dev 模型目录，选中后填入上下文、输出上限、能力和价格，之后可以随意修改；不会改动模型 ID。",
+  "catalogSearch": "搜索模型目录",
+  "catalogSearchPlaceholder": "搜索目录：GPT、Gemini、Kimi、Qwen、HY、GLM、Claude…",
+  "catalogResults": "模型目录搜索结果",
+  "catalogSuggested": "按模型 ID 找到：",
+  "catalogMissing": "目录暂无该型号，请手动填写。",
+  "catalogPrice": "${input} / ${output} 每百万 token",
+  "@catalogPrice": {
+    "description": "Model settings: catalogPrice.",
+    "placeholders": {
+      "input": {
+        "type": "String"
+      },
+      "output": {
+        "type": "String"
+      }
+    }
+  },
+  "catalogNoPrice": "暂无价格",
+  "fetchModelsTitle": "拉取模型",
+  "fetchModelsTotalCount": "{count} 个",
+  "@fetchModelsTotalCount": {
+    "description": "Total fetched model count badge.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fetchModelsSearch": "搜索模型 ID，或输入自定义模型 ID…",
+  "fetchModelsAddedGroup": "已添加",
+  "fetchModelsAvailableGroup": "可添加",
+  "fetchModelsNoChanges": "未做更改",
+  "fetchModelsApply": "应用变更",
+  "fetchModelsNoneListed": "端点未返回可列出的模型，可在上方输入模型 ID 手动添加",
+  "fetchModelsNothingNew": "列出的模型都已添加。要用没列出的模型，在上面输入名字",
+  "fetchModelsNoMatch": "没有找到匹配的模型",
+  "fetchModelsWillRemove": "将移除",
+  "fetchModelsTyped": "手动添加",
+  "fetchModelsUnlisted": "未列出",
+  "fetchModelsUnlistedDetail": "这次拉取的列表里没有它：可能已下线，也可能只是没被列出",
+  "fetchModelsAddTyped": "添加这个模型",
+  "fetchModelsToAdd": "新增 {count} 个",
+  "@fetchModelsToAdd": {
+    "description": "Model settings: fetchModelsToAdd.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fetchModelsToRemove": "移除 {count} 个",
+  "@fetchModelsToRemove": {
+    "description": "Model settings: fetchModelsToRemove.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fetchModelsApplyAdd": "添加 {count} 个",
+  "@fetchModelsApplyAdd": {
+    "description": "Model settings: fetchModelsApplyAdd.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fetchModelsApplyRemove": "移除 {count} 个",
+  "@fetchModelsApplyRemove": {
+    "description": "Model settings: fetchModelsApplyRemove.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fetchModelsApplyBoth": "应用 {count} 项更改",
+  "@fetchModelsApplyBoth": {
+    "description": "Model settings: fetchModelsApplyBoth.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferImport": "导入供应商…",
+  "providerTransferExport": "导出供应商…",
+  "providerTransferImportTitle": "导入模型供应商",
+  "providerTransferExportTitle": "导出模型供应商",
+  "providerTransferExportConfirm": "导出包含 API Key 的配置文件？",
+  "providerTransferExportDetail": "导出的 JSON 文件将以明文保存已配置的 API Key，请妥善保管并避免公开分享。",
+  "providerTransferExportAction": "继续导出",
+  "providerTransferExported": "已导出 {count} 个供应商",
+  "@providerTransferExported": {
+    "description": "Toast after exporting providers.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferImported": "已导入 {count} 个供应商",
+  "@providerTransferImported": {
+    "description": "Toast after importing providers.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferBadgeAdd": "新增",
+  "providerTransferBadgeReplace": "覆盖",
+  "providerTransferImportSelected": "导入已选 ({count})",
+  "@providerTransferImportSelected": {
+    "description": "Import selected providers button.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferImportPlan": "新增 {add} 个，覆盖 {replace} 个",
+  "@providerTransferImportPlan": {
+    "description": "Model settings: providerTransferImportPlan.",
+    "placeholders": {
+      "add": {
+        "type": "int"
+      },
+      "replace": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferModelCount": "{count} 个模型",
+  "@providerTransferModelCount": {
+    "description": "Model settings: providerTransferModelCount.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferKeyIncluded": "文件里带着这个供应商的 API Key",
+  "providerTransferKeyKept": "文件里没有密钥，沿用本机已配置的那个",
+  "providerTransferKeyMissing": "文件里没有密钥，导入后要自己填",
+  "providerTransferDropped": "文件里有 {count} 条读不出来，已跳过。",
+  "@providerTransferDropped": {
+    "description": "Model settings: providerTransferDropped.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerTransferErrorNotJson": "这不是一个 JSON 文件",
+  "providerTransferErrorNotBundle": "这不是 Plume 导出的供应商文件",
+  "providerTransferErrorTooNew": "这个文件来自更新的版本，先升级 Plume 再导入",
+  "providerTransferErrorNoProviders": "文件里没有可以导入的供应商",
+  "providerTransferExportedWithKeys": "已导出 {count} 个供应商，文件含 API Key，请妥善保管",
+  "@providerTransferExportedWithKeys": {
+    "description": "Model settings: providerTransferExportedWithKeys.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonMore": "更多",
+  "panelFullScreenLabel": "全屏",
+  "panelExitFullScreenLabel": "退出全屏",
+  "skinStudioTitle": "换肤工坊",
+  "skinStudioDesc": "挑选配色与细粒度 token 皮肤，或让 AI 为你设计。",
+  "skinStudioToolVerb": "调整配色",
+  "skinStudioToolVerbRunning": "正在调整配色",
+  "skinStudioSkinsTitle": "配色皮肤",
+  "skinStudioSystemTheme": "系统外观",
+  "skinStudioApply": "应用「{name}」",
+  "@skinStudioApply": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioRestore": "恢复原外观",
+  "skinStudioRetry": "重试",
+  "skinStudioLoadFailed": "配色库加载失败，原文件已保留未覆盖。",
+  "skinStudioSaveCurrent": "保存当前皮肤",
+  "skinStudioSaveNeedsSkin": "先应用一套工坊皮肤，再保存副本",
+  "skinStudioSaveTitle": "保存当前外观",
+  "skinStudioSaveDetail": "把当前显示的配色保存为新作品，不覆盖已有作品。",
+  "skinStudioNameLabel": "作品名称",
+  "skinStudioNamePlaceholder": "给这套配色取个名字",
+  "skinStudioNameHint": "名称不能为空，最多 80 个字符。",
+  "skinStudioCopyName": "{name} 副本",
+  "@skinStudioCopyName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioCurrentCopyName": "当前外观副本",
+  "skinStudioSaveButton": "保存副本",
+  "skinStudioImport": "导入别人分享的皮肤",
+  "skinStudioImportTitle": "导入新作品",
+  "skinStudioImportDetail": "粘贴含 name、base 和 colors 的 JSON；可带可选 tokens 细粒度覆写与 backdrop 渐变。通过校验后保存为新作品并立即应用。",
+  "skinStudioJsonLabel": "配色 JSON",
+  "skinStudioJsonPlaceholder": "粘贴复制出的配色 JSON",
+  "skinStudioJsonHint": "12 色都须为 #RRGGBB；base 为 light 或 dark；可选 tokens 仅接受安全 SkinToken 值。",
+  "skinStudioInvalidJson": "JSON 格式不正确，请检查引号、逗号与括号。",
+  "skinStudioImportApply": "导入并应用",
+  "skinStudioCopy": "复制配色 JSON",
+  "skinStudioCopyNamed": "复制「{name}」的配色 JSON",
+  "@skinStudioCopyNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioCopied": "已复制配色 JSON",
+  "skinStudioCopyFailed": "未能复制配色，请重试。",
+  "skinStudioRemove": "删除作品",
+  "skinStudioRemoveNamed": "删除「{name}」",
+  "@skinStudioRemoveNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioRemoveTitle": "删除「{name}」？",
+  "@skinStudioRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioRemoveDetail": "作品删除后无法恢复。",
+  "skinStudioRemoveActiveDetail": "这套配色正在使用，删除后将恢复原外观。作品删除后无法恢复。",
+  "skinStudioAi": "让 AI 设计皮肤",
+  "skinStudioAiReady": "设计要求已追加到输入框，可补充偏好后发送。",
+  "skinStudioAppearanceBanner": "当前正在使用换肤工坊皮肤「{name}」，界面配色由皮肤接管。",
+  "@skinStudioAppearanceBanner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skinStudioOpenPanel": "打开换肤工坊",
+  "skinStudioPresetT3Light": "T3 Code 浅色",
+  "skinStudioPresetT3Dark": "T3 Code 深色",
+  "skinStudioPresetClawdLight": "Clawd 浅色",
+  "skinStudioPresetClawdDark": "Clawd 深色",
+  "skinStudioPresetMint": "薄荷清晨",
+  "skinStudioPresetPeach": "蜜桃奶油",
+  "skinStudioPresetGraphite": "石墨",
+  "skinStudioPresetBerry": "午夜莓果",
+  "skinStudioPresetTeal": "深海青",
+  "skinStudioPresetToneSky": "晴空",
+  "skinStudioPresetToneLavender": "薰衣草雾",
+  "skinStudioPresetToneCeladon": "青瓷",
+  "skinStudioErrInvalidSkin": "皮肤需要包含名称、深浅模式和 12 个颜色。",
+  "skinStudioErrInvalidName": "皮肤名称不能为空，最多 80 个字。",
+  "skinStudioErrInvalidBase": "皮肤模式只能是 light 或 dark。",
+  "skinStudioErrInvalidColors": "请提供全部 12 个颜色，每个颜色使用 #RRGGBB 格式。",
+  "skinStudioErrInvalidTokens": "扩展 tokens 只能使用允许的 Plume SkinToken 名称与安全的颜色、数值、圆角或字体值。",
+  "skinStudioErrInvalidBackdrop": "外圈底纹需要 from、to 两个 #RRGGBB 颜色。",
+  "skinStudioErrLowContrast": "文字与背景太接近：正文和次要文字的对比度至少为 4.5:1，提示文字至少为 3:1。",
+  "skinStudioErrMissingSkin": "找不到这套皮肤，请刷新后重试。",
+  "skinStudioErrNoCurrent": "请先应用一套工坊皮肤，再保存副本。",
+  "skinStudioErrBuiltinSkin": "内置皮肤不能删除。",
+  "skinStudioErrTooMany": "最多保存 200 套自定义皮肤，请先删除不再使用的作品。",
+  "skinStudioErrInvalidLibrary": "皮肤库数据损坏，原文件已保留，没有覆盖。",
+  "gitViewChanges": "改动",
+  "gitViewHistory": "历史",
+  "gitViewBranches": "分支",
+  "gitPull": "拉取",
+  "gitPush": "推送",
+  "gitPublish": "发布",
+  "gitPublishBranch": "发布分支",
+  "gitCancelAction": "取消{word}",
+  "@gitCancelAction": {
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "gitCancelRefresh": "取消刷新",
+  "gitRefreshRemote": "刷新（询问远端）",
+  "gitRepoSwitch": "切换仓库",
+  "gitNeedProject": "打开项目后查看",
+  "gitNoRepoTitle": "未检测到 Git 仓库",
+  "gitInitRepo": "初始化仓库",
+  "gitLetAgent": "让 Agent 处理",
+  "gitNoRepoPrompt": "请帮我检查当前目录（{path}）的 Git 仓库状态，并协助我完成 Git 版本控制的初始化与初始提交配置。",
+  "@gitNoRepoPrompt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "gitBrokenRepoTitle": "Git 仓库异常",
+  "gitDiagnose": "诊断并修复",
+  "gitBrokenRepoPrompt": "当前项目的 Git 状态异常，无法正常读取仓库信息。\n报错详情：{error}\n\n请帮我分析原因并修复此 Git 问题（例如检查 PATH、目录安全配置 safe.directory、或者修复损坏的索引等）。",
+  "@gitBrokenRepoPrompt": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "gitCleanTitle": "工作区干净",
+  "gitSyncClean": "没有未提交的改动。",
+  "gitSyncDetached": "游离 HEAD",
+  "gitSyncNoCommits": "还没有任何提交",
+  "gitSyncNoCommitsDot": "还没有任何提交。",
+  "gitSyncNoRemote": "无远端",
+  "gitSyncNoRemoteDetail": "仓库没有配置远端",
+  "gitSyncNoUpstream": "当前分支没有上游",
+  "gitSyncUntracked": "未跟踪远端",
+  "gitSyncManyRemotes": "有多个远端，请先设置上游分支",
+  "gitSyncNotOnBranch": "当前不在任何分支上",
+  "gitSyncInProgress": "正在{what}",
+  "@gitSyncInProgress": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncFinishFirst": "先完成或中止当前操作",
+  "gitSyncFinishFirstOf": "{what}进行中，先完成或中止。",
+  "@gitSyncFinishFirstOf": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncOpRebase": "变基",
+  "gitSyncOpMerge": "合并",
+  "gitSyncOpCherryPick": "拣选",
+  "gitSyncOpRevert": "回滚",
+  "gitSyncOpBisect": "二分查找",
+  "gitSyncPublishTo": "发布到 {remote}",
+  "@gitSyncPublishTo": {
+    "placeholders": {
+      "remote": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncNotPublished": "这个分支还没有发布到 {remote}",
+  "@gitSyncNotPublished": {
+    "placeholders": {
+      "remote": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncPushTo": "推送到 {remote}/{branch}",
+  "@gitSyncPushTo": {
+    "placeholders": {
+      "remote": {
+        "type": "String"
+      },
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncPushToUpstream": "推送到 {upstream}",
+  "@gitSyncPushToUpstream": {
+    "placeholders": {
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncPullFf": "拉取 {count} 个提交（--ff-only）",
+  "@gitSyncPullFf": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitSyncUpToDate": "已与 {upstream} 同步",
+  "@gitSyncUpToDate": {
+    "placeholders": {
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncDiverged": "本地超前 {ahead}，远端领先 {behind}",
+  "@gitSyncDiverged": {
+    "placeholders": {
+      "ahead": {
+        "type": "int"
+      },
+      "behind": {
+        "type": "int"
+      }
+    }
+  },
+  "gitSyncUnpushed": "{count} 个提交尚未推送到 {upstream}",
+  "@gitSyncUnpushed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncBehindBy": "远端领先 {count} 个提交",
+  "@gitSyncBehindBy": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitDiffFileCount": "{count} 个文件",
+  "@gitDiffFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitDiffExpandAll": "全部展开",
+  "gitDiffCollapseAll": "全部折叠",
+  "gitDiffUnified": "统一视图",
+  "gitDiffSplit": "分栏视图",
+  "gitDiffWrap": "自动换行",
+  "gitDiffUnwrap": "取消自动换行",
+  "gitDiffFlatView": "切换为扁平列表",
+  "gitDiffTreeView": "切换为树状视图",
+  "gitDiffCopyPath": "复制路径",
+  "gitDiffCopiedPath": "已复制路径",
+  "gitDiffStatusAdded": "新增",
+  "gitDiffStatusUntracked": "未跟踪",
+  "gitDiffStatusModified": "已修改",
+  "gitDiffStatusDeleted": "已删除",
+  "gitDiffStatusRenamed": "已重命名",
+  "gitDiffBinary": "二进制文件",
+  "gitDiffBinarySized": "二进制文件 · {size}",
+  "@gitDiffBinarySized": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "gitDiffUntrackedDir": "整个目录都还没有被 Git 跟踪，暂时没有可对比的内容。",
+  "gitDiffNoLineDiff": "这个文件没有可以按行对比的内容。",
+  "gitDiscardDetail": "这个文件会回到上次提交的样子；没提交过的内容找不回来，git 里也没有它的副本。",
+  "gitCommitTo": "提交到",
+  "gitCommitNewBranch": "新分支",
+  "gitCommitNewBranchPlaceholder": "分支名…",
+  "gitCommitMessagePlaceholder": "输入提交说明…",
+  "gitCommitIncludeUnstaged": "包含未暂存的更改",
+  "gitCommitAndPush": "提交并推送",
+  "gitOpenCommitDialog": "提交改动",
+  "gitPushCount": "推送 ({count})",
+  "@gitPushCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitHistoryNoCommits": "没有提交",
+  "gitHistoryAfterCommit": "提交后显示历史",
+  "gitHistoryNoFiles": "这次提交没有文件改动",
+  "gitBranchesWorkspace": "工作区",
+  "gitBranchesLocal": "本地",
+  "gitBranchesRemote": "远程",
+  "gitBranchesCurrent": "当前",
+  "gitBranchesNew": "新建分支",
+  "gitBranchesCancelNew": "取消新建分支",
+  "gitBranchesNamePlaceholder": "新分支名",
+  "gitBranchesCreateAndSwitch": "创建并切换分支",
+  "gitBranchesSwitchTo": "切换到此分支",
+  "gitBranchesCheckoutRemote": "检出远程分支",
+  "gitBranchesCompare": "与当前分支比较",
+  "gitBranchesBack": "返回分支列表",
+  "gitBranchesComparing": "正在比较…",
+  "gitBranchesIdentical": "两个分支没有差异",
+  "gitBranchesDelete": "删除分支",
+  "gitBranchesDeleteConfirm": "删除分支 {branch}？",
+  "@gitBranchesDeleteConfirm": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "gitBranchesDeleteDetail": "只删本地这一份。没有合并进别的分支的提交会跟着消失，除非你还记得它们的哈希。",
+  "gitRelJustNow": "刚刚",
+  "gitRelMinutesAgo": "{count} 分钟前",
+  "@gitRelMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitRelHoursAgo": "{count} 小时前",
+  "@gitRelHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitRelDaysAgo": "{count} 天前",
+  "@gitRelDaysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

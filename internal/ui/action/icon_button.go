@@ -2,6 +2,8 @@
 package action
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/theme"
@@ -29,6 +31,8 @@ type IconSpec struct {
 	Radius       float32
 	Tone         IconTone
 	Active       bool
+	Emphasis     bool // 满色前景（工具条中当前值得优先按下的动作，对齐 Electron IconButton emphasis）
+	Badge        int  // 右上角等宽计数角标，<=0 时不渲染
 	Disabled     bool
 	Expanded     bool
 	HasExpanded  bool
@@ -97,6 +101,8 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 	fg := p.InkFaint
 	if spec.Tone == IconToneMuted {
 		fg = p.InkMuted
+	} else if spec.Emphasis {
+		fg = p.Ink
 	}
 	switch {
 	case spec.Disabled:
@@ -120,6 +126,15 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 		ic := ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg)
 		if spec.Rotate90 {
 			ic.AnimatePose(ui.Pose{Rotate: 90}, ui.Animation{})
+		}
+		if spec.Badge > 0 {
+			badgeCol := p.Ink
+			if spec.Disabled {
+				badgeCol = p.InkFaint.Alpha(0.6)
+			}
+			ui.Text(c, strconv.Itoa(spec.Badge)).Absolute().Top(-2).Right(-3).
+				Font("monospace").FontSize(9).LineHeight(1).FontFeatures("tnum").
+				TextColor(badgeCol).IgnoreInput(true).SingleLine()
 		}
 	})
 	if !spec.Disabled && spec.OnRightClick != nil && btn.RightClicked() {

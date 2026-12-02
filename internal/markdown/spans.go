@@ -21,6 +21,10 @@ type piece struct {
 	// dest is where a mention, a reference (Options.Resolve) or code
 	// (Options.CodeLink) goes.
 	dest string
+	// fileSpans 缓存替换过可见文件标题的 span 切片，避免稳定帧每帧重复拷贝切片。
+	fileLabel string
+	fileLine  string
+	fileSpans []ui.Span
 }
 
 // runMark notes that the text of a paragraph from rune comes from the
@@ -55,6 +59,9 @@ type para struct {
 	refs      []int
 	resolved  []string
 	resolvers uint8
+	// strip tells it was built with Options.StripEmoji on.
+	strip           bool
+	queriedLinkIcon bool
 	// width is the width of its text on one line, once measured.
 	width    float32
 	measured bool
@@ -62,12 +69,17 @@ type para struct {
 
 // spanStyle is the style inlines set as the builder descends.
 type spanStyle struct {
-	weight              int
-	italic, strike      bool
-	underline           bool
-	code                bool
-	sub                 bool
-	mark                bool
+	weight         int
+	italic, strike bool
+	underline      bool
+	code           bool
+	sub            bool
+	// shift raises superscript text (1) or lowers subscript text (-1).
+	shift int8
+	mark  bool
+	kbd   bool
+	// heading keeps strong text at its heading's weight.
+	heading, strong     bool
 	color               Color
 	size                float32
 	font                string
@@ -95,15 +107,20 @@ type spanBuilder struct {
 	math func(tex string, size float32) (InlineObject, bool)
 	// linkIcon makes the objects at the start of links (Options.LinkIcon).
 	linkIcon func(dest string, size float32) (InlineObject, bool)
+	// image makes inline Markdown images. It is installed by viewState so
+	// loading can share the view's asynchronous image cache.
+	image func(n *parser.Inline, size float32) (InlineObject, bool)
 	// resolve makes mentions, references and code links (Options.Resolve
 	// and CodeLink), and resolvers says which of those are set.
 	resolve   func(in parser.Inline) (string, bool)
 	resolvers uint8
+	// stripEmoji leaves emoji pictographs out of ordinary text.
+	stripEmoji bool
 }
 
 // build makes the paragraph of block i, of base style s.
 func (sb *spanBuilder) build(p *para, base spanStyle) {
-	*p = para{pieces: p.pieces[:0], marks: p.marks[:0], refs: p.refs[:0], resolved: p.resolved[:0], resolvers: sb.resolvers}
+	*p = para{pieces: p.pieces[:0], marks: p.marks[:0], refs: p.refs[:0], resolved: p.resolved[:0], resolvers: sb.resolvers, strip: sb.stripEmoji}
 	sb.p = p
 	sb.in = sb.d.Inlines(sb.block)
 	sb.html = sb.html[:0]
@@ -220,21 +237,31 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	if s.font != "" {
 		sp.Font = s.font
 	}
-	if s.code {
+	around := sp.Size
+	switch {
+	case s.code:
 		sp.Font = th.CodeFont
-		sp.Size = th.em(th.CodeSize)
-		if s.size != 0 {
-			sp.Size = s.size * th.CodeSize
+		sp.Size = around * th.CodeSize
+		if s.heading {
+			sp.Size, sp.Weight = around*0.85, 500
+		} else if s.strong {
+			sp.Weight = 400
 		}
 		sp.Background = th.CodeBackground
 		sp.Radius = max(3, sp.Size/4)
+		sp.PaddingX = th.CodePaddingX
 		sp.NoLetterSpacing = true
 		if !s.inLink {
 			sp.Color = th.Code
 		}
-	} else if s.letterSpacing != 0 {
+	case s.kbd:
+		sp.Size = around * 0.86
+		sp.Background = th.Kbd
+		sp.Radius = th.KbdRadius
+		sp.PaddingX = th.KbdPaddingX
+	case s.letterSpacing != 0:
 		sp.LetterSpacing = s.letterSpacing
-	} else if th.LetterSpacing != 0 {
+	case th.LetterSpacing != 0:
 		sp.LetterSpacing = th.em(th.LetterSpacing)
 	}
 	if s.features != "" {
@@ -245,9 +272,17 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	}
 	if s.sub {
 		sp.Size *= 0.75
+		switch s.shift {
+		case 1:
+			sp.BaselineShift = around/3 + 1
+		case -1:
+			sp.BaselineShift = -(around/5 + 1)
+		}
 	}
 	if s.mark {
 		sp.Background = th.Mark
+		sp.Radius = 2
+		sp.PaddingX = sp.Size * 0.125
 	}
 	if s.color.A > 0 {
 		sp.Color = s.color
@@ -263,6 +298,9 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 		}
 		sp.Color = sp.Color.Alpha(alpha)
 		sp.Background = sp.Background.Alpha(alpha)
+		if s.inLink && th.LinkUnderline > 0 {
+			sp.DecorationColor = th.Link.Alpha(th.LinkUnderline * alpha)
+		}
 	}
 	if sb.fade != nil {
 		sb.p.fading = sb.p.fading || alpha < 1

@@ -15,7 +15,7 @@ func SplitPaneToggle(c *ui.Context, p theme.Palette, key, label, tip string, ope
 		tip = label
 	}
 	toggle := ui.ButtonBase(c.Key(key)).Size(theme.HeightMD, theme.HeightMD).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Expanded(open)
 	background := ui.Transparent
 	foreground := p.InkFaint
 	if toggle.Hovered() {

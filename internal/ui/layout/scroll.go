@@ -69,7 +69,7 @@ func VerticalScrollThumb(c *ui.Context, p theme.Palette, key string, st *ui.Scro
 	})
 }
 
-// EdgeFadeGradient 返回 8 段 ease-out 边缘渐隐梯度（angle=180 顶缘向下渐隐，angle=0 底缘向上渐隐）。
+// EdgeFadeGradient 返回 8 段 ease-out 边缘渐隐梯度（angle=180 顶缘向下、0 底缘向上、90 左缘向右、270 右缘向左）。
 func EdgeFadeGradient(base ui.Color, angle float32) ui.LinearGradient {
 	return ui.LinearGradient{
 		Angle: angle,

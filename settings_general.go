@@ -1,19 +1,20 @@
-// settings_general.go 渲染通用偏好页（界面语言、开机启动、思考深度、权限与重试策略）与模型配置页。
+// settings_general.go 渲染通用偏好页（界面语言、开机启动、思考深度、权限与重试策略）。
 package main
 
 import (
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
-	"plume/internal/magpie"
 	"plume/internal/ui/form"
 )
 
 func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 	reduced := a.reduceMotion(c)
-	thinkingLabels := []string{m.SettingsThinkingOff(), m.SettingsThinkingLow(), m.SettingsThinkingMedium(), m.SettingsThinkingHigh()}
+	thinkingLabels := make([]string, len(thinkingValues))
+	for i, level := range thinkingValues {
+		thinkingLabels[i] = thinkingEffortOption(level).label(m)
+	}
 	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
 	retryAttemptLabels := make([]string, len(retryAttemptOptions))
 	for i, n := range retryAttemptOptions {
@@ -137,6 +138,10 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 		})
 	})
 
+	if len(a.imageModels()) > 0 {
+		a.buildImageModelPreference(c, p)
+	}
+
 	a.settingsSectionBlock(c, m.SettingsGeneralRetryGroup(), p, func() {
 		pol := a.prefs.retryPolicy()
 		a.settingsRow(c, m.SettingsRetryEnabledTitle(), m.SettingsRetryEnabledDetail(), p, func() {
@@ -181,62 +186,6 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 					a.toggleOpenAtLogin(on)
 				})
 			})
-		}
-	})
-}
-
-func (a *app) buildModelsPage(c *ui.Context, p palette, m locales.Messages) {
-	agentDir := magpie.AgentDir(a.dataDir)
-	a.settingsSectionBlock(c, "Magpie", p, func() {
-		a.settingsRow(c, m.SettingsModelsConnectionTitle(), m.SettingsModelsConnectionDetail(), p, func() {
-			text, color := m.SettingsModelsDisconnected(), p.inkFaint
-			switch {
-			case a.gatewayError != "":
-				text, color = m.SettingsModelsConfigError(), p.danger
-			case a.gateway.Connected:
-				text, color = m.SettingsModelsConnected(len(a.gateway.Models)), p.ok
-			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				statusDot(c, 7, color, false)
-				ui.Text(c, text).FontSize(12.5).TextColor(color).SingleLine()
-			})
-		})
-		if a.gatewayError != "" {
-			ui.Row(c).FillWidth().Padding(0, 16, 14, 16).Children(func() {
-				ui.Text(c, a.gatewayError).FontSize(12).TextColor(p.danger).Selectable()
-			})
-		}
-		a.settingsRow(c, m.SettingsModelsAgentDirTitle(), agentDir, p, func() {
-			ui.Row(c).Gap(6).Children(func() {
-				a.settingsButton(c, "copy-agent-dir", m.SettingsModelsCopyPath(), p, func() {
-					mygo.Clipboard.WriteText(agentDir)
-					a.pushToast(ui.Toast{Title: m.SettingsModelsCopiedPathToast(), Type: "success"})
-				})
-				a.settingsButton(c, "show-agent-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(agentDir) })
-			})
-		})
-		ui.Column(c).FillWidth().Padding(14, 16).Gap(4).Children(func() {
-			ui.Text(c, m.SettingsModelsHowToTitle()).FontSize(13.5).FontWeight(500).TextColor(p.ink)
-			ui.Text(c, m.SettingsModelsHowToStep1()).FontSize(12.5).TextColor(p.inkMuted)
-			ui.Text(c, m.SettingsModelsHowToStep2()).FontSize(12.5).TextColor(p.inkMuted)
-		})
-	})
-	if _, ok := a.activeModel(); !ok {
-		return
-	}
-	a.settingsSectionBlock(c, m.SettingsModelsGroupTitle(), p, func() {
-		a.settingsRow(c, m.SettingsModelsCurrentTitle(), m.SettingsModelsCurrentDetail(), p, func() {
-			a.buildSettingsModelSelect(c, p)
-		})
-		for _, model := range a.models {
-			detail := model.modelID
-			if model.window != "" {
-				detail += " · " + m.SettingsModelsContextSuffix(model.window)
-			}
-			if model.id == "magpie/"+a.gateway.DefaultModel {
-				detail += " · " + m.SettingsModelsMagpieDefaultSuffix()
-			}
-			a.settingsRow(c, model.name, detail, p, func() {})
 		}
 	})
 }

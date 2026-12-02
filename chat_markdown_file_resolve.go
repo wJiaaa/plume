@@ -299,6 +299,33 @@ func matchGitFilesFuzzy(cwd string, gitFiles []string, query string) []string {
 	return matches
 }
 
+// externalPathKindOf 缓存工作区外只读本机路径的文件/目录类型，避免渲染热路径重复 stat。
+func (a *app) externalPathKindOf(absPath string) workspacePathKind {
+	if absPath == "" {
+		return workspacePathMissing
+	}
+	clean := filepath.Clean(absPath)
+	if a.extFileExistCache == nil {
+		a.extFileExistCache = map[string]workspacePathKind{}
+	}
+	if kind, seen := a.extFileExistCache[clean]; seen {
+		return kind
+	}
+	if len(a.extFileExistCache) > 256 {
+		a.extFileExistCache = map[string]workspacePathKind{}
+	}
+	kind := workspacePathMissing
+	if info, err := os.Stat(clean); err == nil {
+		if info.IsDir() {
+			kind = workspacePathDir
+		} else {
+			kind = workspacePathFile
+		}
+	}
+	a.extFileExistCache[clean] = kind
+	return kind
+}
+
 // resolveAbsoluteLocalFileRef 允许把回复中提及的本机绝对路径（含 ~/）识别为只读文件签，仍严格拦截密钥与设备路径。
 func (a *app) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) workspaceFileRef {
 	p := rawPath

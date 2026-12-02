@@ -20,7 +20,7 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 		switch n.Kind {
 		case parser.Text:
 			exact := n.End-n.Start == len(n.Text) && sb.d.Source()[n.Start:n.End] == n.Text
-			sb.addText(n, exact, sb.htmlStyle(s), link)
+			sb.addPlainText(n, exact, sb.htmlStyle(s), link)
 		case parser.SoftBreak:
 			sb.add(" ", n.Start, n.End, false, s, link)
 		case parser.LineBreak:
@@ -85,14 +85,20 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 			sb.inlines(k+1, n.Next, cs)
 		case parser.Strong:
 			cs := s
-			cs.weight = sb.th.StrongWeight
-			if cs.color.A == 0 && !cs.inLink && sb.th.Strong != sb.th.Text {
-				cs.color = sb.th.Strong
+			cs.strong = true
+			if !cs.heading {
+				cs.weight = sb.th.StrongWeight
+				if cs.color.A == 0 && !cs.inLink && sb.th.Strong != sb.th.Text {
+					cs.color = sb.th.Strong
+				}
 			}
 			sb.inlines(k+1, n.Next, cs)
 		case parser.Strikethrough:
 			cs := s
 			cs.strike = true
+			if !cs.inLink {
+				cs.color = sb.th.Deleted
+			}
 			sb.inlines(k+1, n.Next, cs)
 		case parser.Link:
 			if s.inLink {
@@ -108,11 +114,34 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 			sb.inlines(k+1, n.Next, cs)
 			sb.linkIndex = save
 		case parser.Image:
-			// Images within text show their description; a paragraph of
-			// images alone shows the images (see imagesOnly).
+			// Block-only image paragraphs are rendered by images. Other images
+			// stay in the paragraph as native inline objects; a standalone image
+			// gets its own link piece so clicking it can open the lightbox, while
+			// an image nested in a link keeps the link's existing behavior.
+			alt := parser.PlainText(in[k+1 : n.Next])
+			if sb.image != nil {
+				size := sb.th.FontSize
+				if s.size != 0 {
+					size = s.size
+				}
+				if object, ok := sb.image(n, size); ok {
+					imageLink := link
+					if imageLink < 0 {
+						imageLink = k
+					}
+					pc := sb.piece(imageLink)
+					pc.spans = append(pc.spans, ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: object.Width, ObjectHeight: object.Height, ObjectDescent: object.Depth})
+					sb.p.objects = append(sb.p.objects, mathObject{rune: sb.p.runes, src: n.Start, end: n.End, draw: object.Draw})
+					sb.p.marks = append(sb.p.marks, runMark{rune: sb.p.runes, src: n.Start, end: n.End})
+					sb.p.runes++
+					if imageLink == k {
+						pc.dest = n.Dest
+					}
+					continue
+				}
+			}
 			cs := s
 			cs.color = sb.th.Muted
-			alt := parser.PlainText(in[k+1 : n.Next])
 			if alt == "" {
 				alt = "image"
 			}
@@ -134,7 +163,7 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 			sb.add(n.Text, mathStart(sb.d.Source(), n), n.End, false, cs, link)
 		case parser.FootnoteRef:
 			cs := s
-			cs.sub = true
+			cs.sub, cs.shift = true, 1
 			cs.color = sb.th.Link
 			num := 0
 			if sb.notes != nil {
@@ -168,6 +197,7 @@ func (sb *spanBuilder) addLinkIcon(n *parser.Inline, s spanStyle, k int) {
 	if s.sub {
 		size *= 0.75
 	}
+	sb.p.queriedLinkIcon = true
 	o, ok := sb.linkIcon(n.Dest, size)
 	if !ok || !(o.Width > 0) {
 		return
@@ -271,18 +301,33 @@ func (sb *spanBuilder) htmlStyle(s spanStyle) spanStyle {
 	for _, t := range sb.html {
 		switch t {
 		case "b", "strong":
-			s.weight = sb.th.StrongWeight
+			if !s.heading {
+				s.weight = sb.th.StrongWeight
+			}
+			s.strong = true
 		case "i", "em":
 			s.italic = true
 		case "u", "ins":
 			s.underline = true
 		case "s", "del", "strike":
 			s.strike = true
-		case "code", "kbd", "samp":
+			if !s.inLink {
+				s.color = sb.th.Deleted
+			}
+		case "code", "samp":
 			s.code = true
+		case "kbd":
+			s.kbd = true
 		case "mark":
 			s.mark = true
-		case "sub", "sup", "small":
+		case "sup":
+			s.sub, s.shift = true, 1
+			if !s.inLink {
+				s.color = sb.th.Muted
+			}
+		case "sub":
+			s.sub, s.shift = true, -1
+		case "small":
 			s.sub = true
 		}
 	}

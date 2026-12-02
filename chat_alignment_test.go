@@ -1262,7 +1262,7 @@ func TestTranscriptRepeatedCollapseNoOverflow(t *testing.T) {
 	outDir := os.Getenv("PLUME_COLLAPSE_SHOT_DIR")
 	for round := 0; round < 5; round++ {
 		// 展开
-		if err := h.tester.Click("查看 internal/agent/agent.go"); err != nil {
+		if err := h.tester.Click("查看 agent.go"); err != nil {
 			t.Fatalf("第 %d 轮展开失败：%v", round+1, err)
 		}
 		for range 12 {
@@ -1270,7 +1270,7 @@ func TestTranscriptRepeatedCollapseNoOverflow(t *testing.T) {
 			h.tester.Advance(30 * time.Millisecond)
 		}
 		// 收起
-		if err := h.tester.Click("查看 internal/agent/agent.go"); err != nil {
+		if err := h.tester.Click("查看 agent.go"); err != nil {
 			t.Fatalf("第 %d 轮收起失败：%v", round+1, err)
 		}
 		for range 8 {
@@ -1999,10 +1999,16 @@ func TestToolCallLabelAlignsLegacyPlume(t *testing.T) {
 			want:    toolCallLabel{verb: "查看会话表结构与模型工厂"},
 		},
 		{
-			name:    "bash_desc_streamed",
+			name:    "bash_desc_unclosed_stays_bare",
 			tc:      &toolCallEntry{name: "bash", partialInput: `{"command":"git status","description":"检查工作区改动"`, pending: true},
 			running: true,
-			want:    toolCallLabel{verb: "检查工作区改动"},
+			want:    toolCallLabel{verb: "正在运行命令"},
+		},
+		{
+			name:    "write_streamed_path_and_lines",
+			tc:      &toolCallEntry{name: "write", partialInput: `{"path":"src/new_file.go","content":"a\nb\n`, pending: true},
+			running: true,
+			want:    toolCallLabel{verb: "正在新建", subject: "new_file.go", note: "已写 3 行"},
 		},
 		{
 			name:    "bash_cmd_done",
@@ -2224,8 +2230,11 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	}
 	h.tester.Move(narrowTbl.Bounds.X+40, narrowTbl.Bounds.Y+16)
 	h.tester.Frame()
-	if btn, ok := h.tester.Find("自动换行"); ok {
-		t.Fatalf("未横向溢出的窄表悬停时不应显示「自动换行」按钮，却在 %+v 出现", btn)
+	// 溢出的另一张表保留可 Tab 到达的按钮；只检查窄表自身的区域。
+	for _, btn := range h.tester.AccessAll() {
+		if btn.Name == "自动换行" && narrowTbl.Bounds.Contains(btn.Bounds.X, btn.Bounds.Y) {
+			t.Fatalf("未横向溢出的窄表悬停时不应显示「自动换行」按钮，却在 %+v 出现", btn.Bounds)
+		}
 	}
 	if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
 		saveTesterPNG(t, outDir, "md-table-narrow-hover.png", h.tester)

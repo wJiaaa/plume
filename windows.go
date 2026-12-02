@@ -46,6 +46,7 @@ func (a *app) hasFocusedPopoutWindow() bool {
 // sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建。
 type sessionPanelState struct {
 	open        bool
+	maximized   bool
 	width       float32
 	tabs        []*panelTab
 	activeTabID int
@@ -121,6 +122,8 @@ func (a *app) panelStateForSave(open bool, width float32, tabs []*panelTab, acti
 			saved = savedPanelTab{Kind: string(panelGit), Dir: dir}
 		case panelTerminal:
 			saved = savedPanelTab{Kind: string(panelTerminal), Dir: tab.dir}
+		case panelSkinStudio:
+			saved = savedPanelTab{Kind: string(panelSkinStudio)}
 		default:
 			continue
 		}
@@ -140,6 +143,7 @@ func (a *app) syncCurrentSessionPanelPersistence() {
 	}
 	st := &sessionPanelState{
 		open:        a.panelOpen,
+		maximized:   a.panelHeader.maximized,
 		width:       a.prefs.PanelWidth,
 		tabs:        a.panelTabs,
 		activeTabID: a.activePanelTabID,
@@ -164,9 +168,11 @@ func (a *app) saveCurrentSessionPanelState() {
 
 func (a *app) restoreSessionPanelState(sessionID string) {
 	a.closePanelAddMenu()
+	a.resetPanelHeaderTransient()
 	if a.sessionPanels != nil {
 		if live, ok := a.sessionPanels[sessionID]; ok && live != nil {
 			a.panelOpen = live.open
+			a.panelHeader.maximized = live.maximized && live.open
 			a.panelTabs = live.tabs
 			a.activePanelTabID = live.activeTabID
 			if live.width >= panelMinWidth {
@@ -177,6 +183,7 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 	}
 
 	a.panelOpen = false
+	a.panelHeader.maximized = false
 	a.panelTabs = nil
 	a.activePanelTabID = 0
 
@@ -248,6 +255,9 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 			a.nextTerminalNum++
 			tab = &panelTab{id: a.nextPanelTabID, kind: panelTerminal, number: a.nextTerminalNum, dir: st.Dir}
 			a.startTerminal(tab)
+		case panelSkinStudio:
+			a.nextPanelTabID++
+			tab = &panelTab{id: a.nextPanelTabID, kind: panelSkinStudio}
 		}
 		if tab != nil {
 			restored = append(restored, tab)
@@ -318,6 +328,7 @@ func (a *app) cleanupSessionPanels(sessionID string) {
 		a.panelTabs = nil
 		a.activePanelTabID = 0
 		a.panelOpen = false
+		a.panelHeader.maximized = false
 	}
 	if a.prefs.PanelSessions != nil {
 		if _, exists := a.prefs.PanelSessions[sessionID]; exists {
@@ -357,35 +368,4 @@ func (a *app) closeAllSessionTerminals() {
 		}
 	}
 	a.closeAllPopoutWindows()
-}
-
-// --- 会话可见性与侧栏高亮 ---
-
-func (a *app) isSessionVisible(sessionID string) bool {
-	if sessionID == "" {
-		return false
-	}
-	if a.currentID == sessionID {
-		return true
-	}
-	if a.sessionWindows != nil && a.sessionWindows[sessionID] != nil {
-		return true
-	}
-	return false
-}
-
-func (a *app) isSessionHighlightedInSidebar(sessionID string) bool {
-	return a.isSessionVisible(sessionID)
-}
-
-func (a *app) onSessionArchivedOrDeleted(sessionID string, deleted bool, wasArchived bool) {
-	if sessionID == "" {
-		return
-	}
-	if sw := a.sessionWindows[sessionID]; sw != nil && (deleted || !wasArchived) {
-		a.closeSessionWindow(sessionID)
-	}
-	if deleted {
-		a.cleanupSessionPanels(sessionID)
-	}
 }

@@ -40,6 +40,7 @@ type hostBridgeState struct {
 	// update 把 fn 送到主线程跑并重画：窗口里是 Window.Update，测试里换成自己排的队。
 	update                   func(fn func())
 	setVibrancy              func(bool)
+	setFontSmoothing         func(bool)
 	applyThemeSource         func(mygo.ThemeSource)
 	notifyDesktop            func(sessionID, title, body string)
 	setKeepAwake             func(active bool)
@@ -61,6 +62,7 @@ type hostBridgeState struct {
 	openDirDialog            func(opts mygo.OpenDialogOptions) ([]string, error)
 	saveFileDialog           func(opts mygo.SaveDialogOptions) (string, error)
 	readClipboardImage       func() []byte
+	writeClipboardText       func(string)
 	writeClipboardImage      func([]byte) error
 	prefsWriter              *prefs.Writer
 	projectWritesMu          sync.Mutex
@@ -126,6 +128,7 @@ type panelHostState struct {
 	panelTabs          []*panelTab
 	panelTabScroll     ui.ScrollState
 	panelTabScrollToID int
+	panelHeader        panelHeaderState
 	activePanelTabID   int
 	nextPanelTabID     int
 	nextTerminalNum    int
@@ -145,6 +148,8 @@ type settingsUIState struct {
 	settingsSection       settingsSectionID
 	settingsScroll        ui.ScrollState
 	settingsGeneralActive bool
+	settingsOverlay       settingsOverlayState
+	settingsModels        settingsModelsState
 	openAtLoginState      bool
 	openAtLoginLoaded     bool
 
@@ -180,6 +185,7 @@ type composerUIState struct {
 	attachments        []pendingAttachment
 	nextAttachmentID   int
 	mediaBitmaps       mediaBitmapCache
+	markdownImages     markdownImageCache
 	quotes             []draftQuote
 	nextQuoteID        int
 	quotePreviewID     string
@@ -204,6 +210,7 @@ type composerUIState struct {
 	mdTableWrap            map[string]bool
 	fileExistCache         map[string]workspacePathKind
 	fileExistCWD           string
+	fileRefCache           workspaceFileRefCache
 	extFileExistCache      map[string]workspacePathKind
 	mediaGCRunning         atomic.Bool
 	mediaGCPending         atomic.Bool
@@ -215,6 +222,8 @@ type composerUIState struct {
 
 // overlayUIState 封装模型菜单、Cmd+K、通知、上下文、思考档位、确认弹窗、灯箱与待审批工具队列。
 type overlayUIState struct {
+	modelsGen             uint64
+	modelCache            modelMenuCache
 	modelMenuOpen         bool
 	modelMenuFromSettings bool
 	modelBtnHandle        ui.Handle

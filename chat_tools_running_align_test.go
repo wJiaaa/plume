@@ -1,0 +1,273 @@
+package main
+
+import (
+	"encoding/json"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// TestReadPendingNoDimAndNoDuplicateInRunningRow 对齐旧版 Electron：
+// 1. 参数未闭合前仅 write 预解析路径，read 先显示「正在查看文件」；
+// 2. 参数落定但尚未开跑（pending 且 startedAt 为零）时，上方显示文件名「正在查看 agent.go (250–319)」且不被 Disabled 压成 50% 亮度；
+// 3. 此时底部运行行说闲话、不复读「正在查看 ...」。
+func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
+	unclosedRead := &toolCallEntry{
+		id:           "r-unclosed",
+		name:         "read",
+		partialInput: `{"path":"internal/agent/agent.go","offset":250`,
+		pending:      true,
+	}
+	if got := formatToolCallLabel(unclosedRead, true, "/tmp/ws"); got != (toolCallLabel{verb: "正在查看文件"}) {
+		t.Fatalf("未闭合的 pending read 不应提前露出路径：got=%+v", got)
+	}
+	unclosedBash := &toolCallEntry{
+		id:           "b-unclosed",
+		name:         "bash",
+		partialInput: `{"command":"sed -n '1,20p' app.go"`,
+		pending:      true,
+	}
+	if !isUnclassifiedPendingTool(unclosedBash) {
+		t.Fatal("未闭合的 pending bash 应保持未归类，避免只读命令短暂跳到 terminal")
+	}
+
+	h := newHarness(t)
+	readInput, _ := json.Marshal(map[string]any{
+		"path":   "internal/agent/agent.go",
+		"offset": 250,
+		"limit":  70,
+	})
+	pendingRead := &toolCallEntry{
+		id:           "r-pending",
+		name:         "read",
+		input:        readInput,
+		partialInput: string(readInput),
+		pending:      true,
+	}
+	msg := &chatMessage{id: 1, done: false, toolCalls: []*toolCallEntry{pendingRead}}
+	v := &sessionView{messages: []*chatMessage{msg}, cancel: func() {}}
+	p := plumePalette(false, ui.Hex("#339cff"), 0)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Background(p.shell).Children(func() {
+			h.app.buildTranscript(c, v, p)
+		})
+	}, 720, 220)
+	// 等待入场淡入结束并落到扫光安静相位（Phase=0.25，全行稳定在 inkFaint）。
+	tt.Advance(400 * time.Millisecond)
+	delta := 0.25*plumeGlidePeriodMs - math.Mod(float64(tt.Now().UnixMilli()), plumeGlidePeriodMs)
+	if delta <= 0 {
+		delta += plumeGlidePeriodMs
+	}
+	tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
+
+	const wantLabel = "正在查看 agent.go (250–319)"
+	if tt.HasText("internal/agent/agent.go") {
+		t.Fatalf("read 摘要应只显示文件名而非相对路径，画面上是 %q", tt.Texts())
+	}
+	if !tt.HasText("Thinking…") {
+		t.Fatalf("pending 未开跑工具不应抢占底部运行行，期望出现闲话 Thinking…，画面上是 %q", tt.Texts())
+	}
+	headerBtns, runningTexts := 0, 0
+	for _, acc := range tt.AccessAll() {
+		if acc.Name != wantLabel {
+			continue
+		}
+		if acc.Role == ui.RoleButton {
+			headerBtns++
+		} else if acc.Role == ui.RoleText {
+			runningTexts++
+		}
+	}
+	if headerBtns != 1 || runningTexts != 0 {
+		t.Fatalf("pending 阶段应仅在工具组标题出现 %q（headerBtns=%d runningTexts=%d），画面上是 %q",
+			wantLabel, headerBtns, runningTexts, tt.Texts())
+	}
+
+	rect, ok := tt.Find(wantLabel)
+	if !ok {
+		t.Fatalf("未找到工具组标题 %q", wantLabel)
+	}
+	img := tt.Image()
+	minLuma := 255
+	for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+		for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+			off := img.PixOffset(x, y)
+			luma := (int(img.Pix[off]) + int(img.Pix[off+1]) + int(img.Pix[off+2])) / 3
+			if luma < minLuma {
+				minLuma = luma
+			}
+		}
+	}
+	// 浅色主题 inkFaint 约为 142；若被 Disabled 乘以 0.5 透明度会淡到 ~199。
+	if minLuma > 165 {
+		t.Fatalf("pending 工具组标题被压暗（minLuma=%d，期望接近 inkFaint ~142 而非 50%% 透明 ~199）", minLuma)
+	}
+}
+
+// TestRunningRowContinuityAcrossStepsAndToolHold 对齐旧版 Electron：
+// 工具开跑后运行行切换为工具句；工具完成并立即 OnStepStart 切步后，运行行不卸载重挂：
+// 650ms 内保持工具句不闪回，2s TOOL_HOLD_MS 内保持 listening 情绪与 tok/s 不闪收，超过 2s 且未出新字时才收起 tok/s。
+func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
+	h := newHarness(t)
+	m1 := &chatMessage{id: 10, done: false}
+	v := &sessionView{messages: []*chatMessage{m1}, cancel: func() {}}
+	p := plumePalette(false, ui.Hex("#339cff"), 0)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Background(p.shell).Children(func() {
+			h.app.buildTranscript(c, v, p)
+		})
+	}, 720, 220)
+
+	// 先持续思考 1.6s 攒稳实时速率，让 tok/s 出现。
+	for range 4 {
+		m1.thinking += "分析代码结构与状态机迁移条件，准备读取目标文件。"
+		tt.Frame()
+		tt.Advance(450 * time.Millisecond)
+	}
+	if !tt.HasText("tok/s") {
+		t.Fatalf("思考攒稳后应显示 tok/s，画面上是 %q", tt.Texts())
+	}
+
+	// 工具真正开跑：运行行切换为「正在查看 agent.go (250–319)」。
+	readInput, _ := json.Marshal(map[string]any{
+		"path":   "internal/agent/agent.go",
+		"offset": 250,
+		"limit":  70,
+	})
+	tc := &toolCallEntry{
+		id:        "r-run",
+		name:      "read",
+		input:     readInput,
+		pending:   false,
+		startedAt: tt.Now(),
+	}
+	m1.toolCalls = []*toolCallEntry{tc}
+	tt.Frame()
+
+	const runningLabel = "正在查看 agent.go (250–319)"
+	headerBtns, runningTexts := 0, 0
+	for _, acc := range tt.AccessAll() {
+		if acc.Name != runningLabel {
+			continue
+		}
+		if acc.Role == ui.RoleButton {
+			headerBtns++
+		} else if acc.Role == ui.RoleText {
+			runningTexts++
+		}
+	}
+	if headerBtns != 1 || runningTexts != 1 {
+		t.Fatalf("工具真正开跑后标题与运行行应各显示一处 %q（headerBtns=%d runningTexts=%d），画面上是 %q",
+			runningLabel, headerBtns, runningTexts, tt.Texts())
+	}
+
+	// 工具完成并立即 OnStepStart 切到下一步 m2（新 m.id），验证跨步不重置 650ms 保持与 tok/s。
+	tc.done = true
+	tc.finishedAt = tt.Now()
+	m1.done = true
+	m2 := &chatMessage{id: 11, done: false}
+	v.messages = append(v.messages, m2)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+
+	if !tt.HasText("查看 agent.go (250–319)") {
+		t.Fatalf("工具完成后标题应切为完成态，画面上是 %q", tt.Texts())
+	}
+	if !tt.HasText(runningLabel) {
+		t.Fatalf("切步后 650ms 内运行行应继续保持 %q 不闪回，画面上是 %q", runningLabel, tt.Texts())
+	}
+	if !tt.HasText("tok/s") {
+		t.Fatalf("切步后 2s TOOL_HOLD_MS 内应保持 tok/s 不闪收，画面上是 %q", tt.Texts())
+	}
+
+	// 推进到完成满 800ms（> 650ms 保持，< 2s TOOL_HOLD_MS）：切回 listening 词池，tok/s 仍托住。
+	tt.Advance(600 * time.Millisecond)
+	tt.Advance(150 * time.Millisecond) // 等旧句 120ms 淡出完成
+	if tt.HasText(runningLabel) {
+		t.Fatalf("超过 650ms 保持后运行行应结束工具句，画面上是 %q", tt.Texts())
+	}
+	listeningWords := moodPhrases["listening"]
+	foundListening := false
+	for _, s := range tt.Texts() {
+		if trimmed, ok := strings.CutSuffix(s, "…"); ok && slices.Contains(listeningWords, trimmed) {
+			foundListening = true
+			break
+		}
+	}
+	if !foundListening {
+		t.Fatalf("2s TOOL_HOLD_MS 内应延续 listening 情绪闲话，画面上是 %q", tt.Texts())
+	}
+	if !tt.HasText("tok/s") {
+		t.Fatalf("2s TOOL_HOLD_MS 内 tok/s 仍应保持打开，画面上是 %q", tt.Texts())
+	}
+
+	// 超过 2s 且新步仍未开口：脱离 tool 阶段，tok/s 在 300ms 内收起。
+	tt.Advance(1300 * time.Millisecond)
+	tt.Advance(350 * time.Millisecond)
+	if tt.HasText("tok/s") {
+		t.Fatalf("超过 2s TOOL_HOLD_MS 且未开口时 tok/s 应收起，画面上是 %q", tt.Texts())
+	}
+}
+
+// TestRunningParallelOrderAndReadLimitOnly 验证多工具并行固定种类顺序、startedAt 过滤与 read 仅传 limit。
+func TestRunningParallelOrderAndReadLimitOnly(t *testing.T) {
+	limitOnly, _ := json.Marshal(map[string]any{
+		"path":  "internal/agent/agent.go",
+		"limit": 50,
+	})
+	gotLimit := formatToolCallLabel(&toolCallEntry{name: "read", input: limitOnly, done: true}, false, "/tmp/ws")
+	wantLimit := toolCallLabel{verb: "查看", subject: "agent.go", note: "(1–50)"}
+	if gotLimit != wantLimit {
+		t.Fatalf("read 仅传 limit 时应显示 (1–50)：got=%+v want=%+v", gotLimit, wantLimit)
+	}
+
+	t0 := time.Now()
+	sameReadInput, _ := json.Marshal(map[string]any{"path": "internal/agent/agent.go"})
+	b1 := &toolCallEntry{id: "b1", name: "bash", startedAt: t0}
+	r1 := &toolCallEntry{id: "r1", name: "read", input: sameReadInput, startedAt: t0.Add(10 * time.Millisecond)}
+	r2 := &toolCallEntry{id: "r2", name: "read", input: sameReadInput, startedAt: t0.Add(20 * time.Millisecond)}
+	rPending := &toolCallEntry{id: "r3", name: "read", input: sameReadInput, pending: true}
+
+	running := turnRunningCalls([]*chatMessage{{toolCalls: []*toolCallEntry{r2, rPending, b1, r1}}})
+	if len(running) != 3 || running[0].id != "b1" || running[1].id != "r1" || running[2].id != "r2" {
+		t.Fatalf("turnRunningCalls 应忽略 pending 并按 startedAt 排序：got=%v", running)
+	}
+	const wantParallel = "正在查看 2 个文件，运行 1 个命令"
+	if got := describeRunningCalls([]*toolCallEntry{b1, r1, r2}, "/tmp/ws"); got != wantParallel {
+		t.Fatalf("并行运行短语应按固定种类顺序按次计数：got=%q want=%q", got, wantParallel)
+	}
+	if got := describeRunningCalls([]*toolCallEntry{r1, r2, b1}, "/tmp/ws"); got != wantParallel {
+		t.Fatalf("调换顺序后并行运行短语顺序不应变化：got=%q want=%q", got, wantParallel)
+	}
+}
+
+// TestRunningRowKeepsVisibleOnMidTurnCommentary 验证 leadsTheTurn 与 looksLikeAnswer：
+// 首次调工具前开口立即隐藏运行行；工具间穿插短旁白保持运行行可见；换行或超 150 字结论隐藏运行行。
+func TestRunningRowKeepsVisibleOnMidTurnCommentary(t *testing.T) {
+	firstStep := &chatMessage{id: 1, text: "先给你一个简短说明"}
+	if !runningRowShouldHide([]*chatMessage{firstStep}, firstStep) {
+		t.Fatal("本轮首次调工具前开口应隐藏运行行（leadsTheTurn）")
+	}
+
+	step1 := &chatMessage{id: 1, done: true, toolCalls: []*toolCallEntry{{id: "r1", name: "read", done: true}}}
+	step2Short := &chatMessage{id: 2, text: "我再看一下 agent.go 的调用链路"}
+	if runningRowShouldHide([]*chatMessage{step1, step2Short}, step2Short) {
+		t.Fatal("工具间短单行旁白不应隐藏运行行")
+	}
+
+	step2Multi := &chatMessage{id: 2, text: "总结如下：\n第一点"}
+	if !runningRowShouldHide([]*chatMessage{step1, step2Multi}, step2Multi) {
+		t.Fatal("含换行的正文应判定为结论并隐藏运行行（looksLikeAnswer）")
+	}
+
+	step2Long := &chatMessage{id: 2, text: strings.Repeat("长", 151)}
+	if !runningRowShouldHide([]*chatMessage{step1, step2Long}, step2Long) {
+		t.Fatal("超过 150 字的正文应判定为结论并隐藏运行行（looksLikeAnswer）")
+	}
+}

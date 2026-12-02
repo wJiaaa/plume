@@ -272,10 +272,14 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 		t.Fatalf("断流满 2 秒应重新显出运行行与读数，画面上是 %q", h.tester.Texts())
 	}
 
-	// 断流满 4 秒：收起 tok/s，行尾提示「静候下文 4 秒」。
+	// 断流满 4 秒：行尾当帧提示「静候下文 4 秒」，tok/s 读数宽度与透明度一起收起（300ms，对齐旧 Readout），收完卸掉。
 	h.tester.Advance(2 * time.Second)
+	if !h.tester.HasText("静候下文 4 秒") {
+		t.Fatalf("断流满 4 秒应提示静候下文，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.Advance(350 * time.Millisecond)
 	if h.tester.HasText("tok/s") || !h.tester.HasText("静候下文 4 秒") {
-		t.Fatalf("断流满 4 秒应收起 tok/s 并提示静候下文，画面上是 %q", h.tester.Texts())
+		t.Fatalf("断流满 4 秒后 tok/s 应在 300ms 内收起，画面上是 %q", h.tester.Texts())
 	}
 
 	// 恢复出字后当帧再次隐藏；回复结束、末尾渐显期间也不闪回运行行。

@@ -36,11 +36,22 @@ type Theme struct {
 	// LinkWeight is the smallest weight of link text, so links stand out
 	// among prose without lifting strong text down to it: 0 for no floor.
 	LinkWeight int
+	// LinkUnderline is the opacity of links' resting underline: 0.4. It
+	// turns solid while hovered; a negative value disables it.
+	LinkUnderline float32
+	// Deleted colors struck text: Muted by default.
+	Deleted Color
 
 	// Code colors code spans, with CodeBackground behind them; CodeSize is
 	// their size in ems: 0.875.
 	Code, CodeBackground Color
 	CodeSize             float32
+	// CodePaddingX pads inline code backgrounds in DIPs. 默认 0：MyGo 绘制带 Radius 的 Span 背景已自带约 3px 胶囊留白，非零值会触发 O(lines^2) 逐行重排。
+	CodePaddingX float32
+	// Kbd colors the background of <kbd> keys in the prose font. Its
+	// padding is in DIPs, and its radius follows the window theme.
+	Kbd                    Color
+	KbdRadius, KbdPaddingX float32
 
 	// BlockSpacing is the space between blocks, in ems: 0.75. ItemSpacing
 	// is that between the items of a tight list: 0.25.
@@ -82,8 +93,11 @@ type Theme struct {
 
 	// Mark is the background of text marked with <mark>.
 	Mark Color
-	// Checkbox colors the check boxes of task lists that are checked.
-	Checkbox Color
+	// Checkbox colors checked task boxes; CheckboxBorder colors unchecked
+	// ones. Sizes and border widths are in DIPs. TaskDone colors completed
+	// task text.
+	Checkbox, CheckboxBorder, TaskDone Color
+	CheckboxSize, CheckboxBorderWidth  float32
 }
 
 // Color is a color of ui.
@@ -102,6 +116,9 @@ type HeadingStyle struct {
 	// LetterSpacing is the extra space between characters of the heading,
 	// in ems of the heading's font size: 0 inherits Theme.LetterSpacing.
 	LetterSpacing float32
+	// LineHeight is the height of heading lines as a multiple of their
+	// size: the document's LineHeight when zero.
+	LineHeight float32
 	// Rule draws a line below them, as GitHub does below headings of
 	// levels 1 and 2.
 	Rule bool
@@ -125,6 +142,7 @@ func DefaultTheme(t *ui.Theme) *Theme {
 		Code:                t.Text,
 		CodeBackground:      t.Text.Alpha(0.07),
 		CodeSize:            0.875,
+		CodePaddingX:        0,
 		BlockSpacing:        0.75,
 		ItemSpacing:         0.25,
 		ListIndent:          1.6,
@@ -143,15 +161,25 @@ func DefaultTheme(t *ui.Theme) *Theme {
 		TableCellPadding:    [2]float32{0.6, 0.4},
 		TableMaxColumn:      24,
 		Mark:                ui.RGBA(250, 204, 21, 0.35),
+		Deleted:             t.TextMuted,
+		LinkUnderline:       0.4,
+		Kbd:                 t.Surface,
+		KbdRadius:           t.Radius,
+		KbdPaddingX:         5,
 		Checkbox:            t.Accent,
+		CheckboxBorder:      t.TextMuted,
+		CheckboxSize:        13,
+		CheckboxBorderWidth: 1,
+		TaskDone:            t.TextMuted,
 	}
 	if t.FontSize == 0 {
 		th.FontSize = 14
 	}
 	sizes := [6]float32{1.6, 1.35, 1.15, 1, 0.95, 0.9}
 	weights := [6]int{700, 650, 600, 600, 600, 600}
+	lineHeights := [...]float32{1.25, 1.3, 1.35, 1.4, 1.4, 1.4}
 	for i := range th.Headings {
-		th.Headings[i] = HeadingStyle{Size: sizes[i], Weight: weights[i], Color: t.Text, Top: 1.4, Bottom: 0.55}
+		th.Headings[i] = HeadingStyle{Size: sizes[i], Weight: weights[i], Color: t.Text, Top: 1.4, Bottom: 0.55, LineHeight: lineHeights[i]}
 	}
 	th.Headings[5].Color = t.TextMuted
 	return th
@@ -194,6 +222,12 @@ func resolve(th *Theme, def *Theme) Theme {
 	c(&out.Code, out.Text)
 	c(&out.CodeBackground, def.CodeBackground)
 	f(&out.CodeSize, def.CodeSize)
+	f(&out.CodePaddingX, def.CodePaddingX)
+	c(&out.Kbd, out.CodeBackground)
+	f(&out.KbdRadius, def.KbdRadius)
+	f(&out.KbdPaddingX, def.KbdPaddingX)
+	c(&out.Deleted, out.Muted)
+	f(&out.LinkUnderline, def.LinkUnderline)
 	f(&out.BlockSpacing, def.BlockSpacing)
 	f(&out.ItemSpacing, def.ItemSpacing)
 	for i := range out.Headings {
@@ -210,6 +244,7 @@ func resolve(th *Theme, def *Theme) Theme {
 		f(&h.Top, d.Top)
 		f(&h.Bottom, d.Bottom)
 		f(&h.LetterSpacing, d.LetterSpacing)
+		f(&h.LineHeight, d.LineHeight)
 	}
 	f(&out.ListIndent, def.ListIndent)
 	c(&out.QuoteBar, def.QuoteBar)
@@ -233,6 +268,10 @@ func resolve(th *Theme, def *Theme) Theme {
 	f(&out.TableMaxColumn, def.TableMaxColumn)
 	c(&out.Mark, def.Mark)
 	c(&out.Checkbox, def.Checkbox)
+	c(&out.CheckboxBorder, def.CheckboxBorder)
+	f(&out.CheckboxSize, def.CheckboxSize)
+	f(&out.CheckboxBorderWidth, def.CheckboxBorderWidth)
+	c(&out.TaskDone, def.TaskDone)
 	return out
 }
 

@@ -36,7 +36,9 @@ type preferences struct {
 	ReduceMotion string `json:"reduceMotion,omitempty"`
 
 	// Model 是输入框选着的模型（`magpie/<模型 id>`），空的时候用 Magpie 给 Plume 选的那个。
-	Model         string   `json:"model,omitempty"`
+	Model string `json:"model,omitempty"`
+	// ImageModel 是独立的默认生图模型；空值表示自动回退到第一个可用生图模型。
+	ImageModel    string   `json:"imageModel,omitempty"`
 	StarredModels []string `json:"starredModels,omitempty"`
 	// MagpieDefault 是最近一次照着换过的 Magpie 默认模型：Magpie 在 Agent 页换了模型才跟着换，
 	// 重启时不会把人后来在 Plume 里选的盖回去（和旧插件 plume.magpie 的 default-model.json 一样）。
@@ -64,6 +66,8 @@ type preferences struct {
 	CollapsedSections []string `json:"collapsedSections,omitempty"`
 	// Vibrancy 控制 macOS 主窗口毛玻璃；缺省（nil）为开启，与旧版 appearance.vibrancy !== false 一致。
 	Vibrancy *bool `json:"vibrancy,omitempty"`
+	// FontSmoothing 控制 macOS 是否启用更细锐的灰度抗锯齿（写应用域 AppleFontSmoothing=0 关闭笔画加粗，重启后生效）；缺省（nil）为开启。
+	FontSmoothing *bool `json:"fontSmoothing,omitempty"`
 
 	// PermissionMode 控制工具执行权限档位："ask"（请求批准）、"auto"（帮我批准，默认）、"full"（完全访问）。
 	PermissionMode string `json:"permissionMode,omitempty"`
@@ -73,6 +77,8 @@ type preferences struct {
 	DiffSplit bool `json:"diffSplit,omitempty"`
 	// DiffWrap 控制 Git Diff 面板是否自动换行（缺省 nil 表示默认开启，避免窄侧面板硬裁代码行）。
 	DiffWrap *bool `json:"diffWrap,omitempty"`
+	// DiffTreeView 控制 Git 改动列表采用紧凑目录树（true）或扁平列表（false，默认）。
+	DiffTreeView bool `json:"diffTreeView,omitempty"`
 	// ProjectSortMode 控制项目分组内会话默认排序："created"（默认，最近创建）、"updated"（最近更新）、"manual"（手动顺序）。
 	ProjectSortMode string `json:"projectSortMode,omitempty"`
 	// PanelSessions 按会话持久化可恢复的侧边面板状态（开合、宽度、标签页与激活下标）。
@@ -109,6 +115,10 @@ func boolPtr(v bool) *bool { return &v }
 
 func (p preferences) vibrancyEnabled() bool {
 	return p.Vibrancy == nil || *p.Vibrancy
+}
+
+func (p preferences) fontSmoothingEnabled() bool {
+	return p.FontSmoothing == nil || *p.FontSmoothing
 }
 
 func (p preferences) contrastValue() float64 {
@@ -158,7 +168,10 @@ func (p preferences) reduceMotionMode() string {
 }
 
 func (p preferences) thinkingEffort() llm.ThinkingEffort {
-	return llm.NormalizeThinkingEffort(llm.ThinkingEffort(p.ThinkingEffort))
+	if e := llm.NormalizeThinkingEffort(llm.ThinkingEffort(p.ThinkingEffort)); e != "" {
+		return e
+	}
+	return llm.ThinkingOff
 }
 
 func (p preferences) autoTitleEnabled() bool {

@@ -45,8 +45,18 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	}
 
 	d := p.darkMix
-	inlineCodeBg := p.ink.Alpha(lerpFloat32(0.075, 0.10, d))
-	sunk := p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
+	inlineCodeBg := p.inlineCodeBg
+	if inlineCodeBg.A == 0 {
+		inlineCodeBg = p.ink.Alpha(lerpFloat32(0.075, 0.10, d))
+	}
+	inlineCodeFg := p.inlineCodeFg
+	if inlineCodeFg.A == 0 {
+		inlineCodeFg = p.ink
+	}
+	sunk := p.codeBg
+	if sunk.A == 0 {
+		sunk = p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
+	}
 	markBg := p.warning.Alpha(lerpFloat32(0.26, 0.32, d))
 
 	const gap = 0.65
@@ -58,10 +68,9 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		Text:                p.shell.Mix(p.ink, 0.88),
 		Muted:               p.inkMuted,
 		Link:                p.accent,
-		LinkWeight:          500,
 		Strong:              strong,
 		StrongWeight:        strongWeight,
-		Code:                p.ink,
+		Code:                inlineCodeFg,
 		CodeBackground:      inlineCodeBg,
 		CodeSize:            (codeFontSize * 0.92) / bodyFontSize,
 		BlockSpacing:        gap,
@@ -81,12 +90,16 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		TableCellPadding:    [2]float32{0.75, 0.4375},
 		Mark:                markBg,
 		Checkbox:            p.ok,
+		CheckboxBorder:      p.line,
+		TaskDone:            p.inkMuted,
+		Kbd:                 p.card,
+		KbdRadius:           p.rSM,
 	}
 
 	sizes := [6]float32{1.33333, 1.2, 1.06667, 1, 1, 1}
-	margins := [6]float32{0.65, 0.6, 0.55, 0.35, 0, 0}
+	margins := [6]float32{0.65, 0.6, 0.55, 0.35, 0.35, 0.35}
 	bottoms := [6]float32{0.05, 0.05, 0.05, 0, 0, 0}
-	letterSpacings := [6]float32{-0.015, -0.012, -0.01, -0.005, 0, 0}
+	letterSpacings := [6]float32{-0.015, -0.012, -0.01, -0.005, -0.005, -0.005}
 	for i := range th.Headings {
 		th.Headings[i] = markdown.HeadingStyle{
 			Size:          sizes[i],
@@ -172,6 +185,16 @@ func plumeSyntaxColors(p palette, background ui.Color, themeID string) *editor.T
 	set(editor.TokenPunctuation, resolve(ls.punc, ds.punc))
 	set(editor.TokenTag, resolve(ls.tag, ds.tag))
 	set(editor.TokenProperty, resolve(ls.prop, ds.prop))
+	// 对齐旧版高亮表：补丁 token 复用字符串/数字色，Markdown 元素沿用对应语法色槽。
+	set(editor.TokenEscape, resolve(ls.prop, ds.prop))
+	set(editor.TokenMeta, resolve(ls.cmt, ds.cmt))
+	set(editor.TokenAttribute, resolve(ls.prop, ds.prop))
+	set(editor.TokenHeading, resolve(ls.fn, ds.fn))
+	set(editor.TokenLink, resolve(ls.fn, ds.fn))
+	set(editor.TokenCode, strCol)
+	set(editor.TokenInserted, strCol)
+	set(editor.TokenDeleted, numCol)
+	set(editor.TokenInvalid, resolve(ls.tag, ds.tag))
 	return ct
 }
 

@@ -71,6 +71,11 @@ func (st *viewState) paragraph(c *ui.Context, i int, base spanStyle) ui.Element 
 	switch {
 	case len(ps) == 0:
 		el = ui.Text(c, "")
+	case len(ps) == 1 && ps[0].link == -1 && len(p.objects) == 0 && len(ps[0].spans) == 1 && isPlainSingleSpan(&ps[0].spans[0]):
+		// 纯单段段落与标题走 ui.Text（len(spans)==0），命中 MyGo CoreText 的 CTTypesetter 缓存，
+		// 宽度连续变化时无需每帧重建 CFAttributedString 与 Typesetter。
+		el = buildPlainSpanText(c, &ps[0].spans[0])
+		ps = nil
 	case ps[0].link == -1:
 		el = ui.RichText(c, ps[0].spans...)
 		ps = ps[1:]
@@ -111,23 +116,105 @@ func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
 			}
 		}
 	default:
-		in := st.doc.Inlines(block)[pc.link]
+		inlines := st.doc.Inlines(block)
+		in := inlines[pc.link]
 		if pc.dest != "" {
 			// A mention or a reference, which Options.Resolve made a link,
 			// or code, which Options.CodeLink did.
 			in.Dest, in.Auto = pc.dest, true
 		}
-		st.link(c, &in, func() { ui.RichText(c, pc.spans...) })
+		label := ""
+		first := pc.link
+		if in.Kind == parser.Link || in.Kind == parser.Image {
+			first++
+		}
+		containsImage := in.Kind == parser.Image || inlineContainsImage(inlines, first, in.Next)
+		if st.o.FileLink != nil || containsImage {
+			if in.Next == first+1 {
+				label = inlines[first].Text
+			} else {
+				label = parser.PlainText(inlines[first:in.Next])
+			}
+		}
+		st.link(c, &in, label, containsImage, pc, func() { ui.RichText(c, pc.spans...) })
 	}
 }
 
+func isPlainSingleSpan(sp *ui.Span) bool {
+	return sp.Background.A == 0 &&
+		!sp.Underline && !sp.WavyUnderline && !sp.DottedUnderline && !sp.Strikethrough &&
+		sp.BaselineShift == 0 && sp.PaddingX == 0 && sp.PaddingY == 0 && sp.PaddingStart == 0 &&
+		sp.ObjectWidth == 0 && sp.Radius == 0 && sp.Lang == ""
+}
+
+func buildPlainSpanText(c *ui.Context, sp *ui.Span) ui.Element {
+	el := ui.Text(c, sp.Text)
+	if sp.Font != "" {
+		el.Font(sp.Font)
+	}
+	if sp.Size != 0 {
+		el.FontSize(sp.Size)
+	}
+	if sp.Weight != 0 {
+		el.FontWeight(sp.Weight)
+	}
+	if sp.Italic {
+		el.Italic()
+	}
+	if sp.Color.A > 0 {
+		el.TextColor(sp.Color)
+	}
+	if sp.NoLetterSpacing {
+		el.LetterSpacing(0)
+	} else if sp.LetterSpacing != 0 {
+		el.LetterSpacing(sp.LetterSpacing)
+	}
+	if sp.Features != "" {
+		el.FontFeatures(sp.Features)
+	}
+	return el
+}
+
+func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
+	for at := start; at < end && at < len(inlines); at = inlines[at].Next {
+		if inlines[at].Kind == parser.Image {
+			return true
+		}
+	}
+	return false
+}
+
+type fileChoiceMenuStateKey struct{}
+
 // link builds a link to in.Dest whose text children builds.
-func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
+func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, containsImage bool, pc *piece, children func()) {
 	dest := in.Dest
+	var file *FileLink
+	if st.o.FileLink != nil && in.Kind != parser.Image && !in.Pending && dest != "" {
+		if visual, ok := st.o.FileLink(c, dest, label); ok {
+			file = &visual
+		}
+	}
 	var l ui.Element
+	var hasChoiceMenu bool
+	var menuOpen *bool
 	switch {
+	case in.Kind == parser.Image && st.o.OpenImage != nil:
+		l = ui.Link(c, "", "").Role(ui.RoleButton).Label(label)
+		if l.Clicked() {
+			st.o.OpenImage(ImageInfo{URL: dest, Alt: label, Title: in.Title, State: ImageReady})
+		}
 	case in.Pending:
 		l = ui.Link(c, "", "")
+	case file != nil && len(file.Choices) > 1:
+		hasChoiceMenu = true
+		l = ui.Link(c, "", "")
+		menuOpen = ui.Local(l, fileChoiceMenuStateKey{}, func() bool { return false })
+	case file != nil:
+		l = ui.Link(c, "", "")
+		if l.Clicked() && file.OnClick != nil {
+			file.OnClick()
+		}
 	case st.o.OnLink != nil:
 		l = ui.Link(c, "", "")
 		if l.Clicked() {
@@ -147,13 +234,54 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
 		l.ContextMenu(func(m *ui.Menu) { st.o.LinkMenu(m, dest) })
 	}
 	l.TextColor(st.th.Link)
-	l.Children(children)
+	if !in.Pending && st.th.LinkUnderline > 0 {
+		target := st.th.Link.Alpha(st.th.LinkUnderline)
+		if l.Hovered() {
+			target = st.th.Link
+		}
+		if animate := st.o.AnimateColor; animate != nil {
+			target = animate(l, "markdown-link-underline", target)
+		}
+		l.Underline().DecorationColor(target).DecorationThickness(1).UnderlineOffset(3)
+	}
+	if containsImage && label != "" {
+		// 图片在 RichText 中是对象占位符，没有可供 Tester 或辅助技术
+		// 选择的文字节点；显式设置链接标签保留外层链接的选择和点击行为。
+		l.Label(label)
+	}
+	if file != nil {
+		if file.Label == "" {
+			l.Children(children)
+		} else {
+			if pc.fileSpans == nil || pc.fileLabel != file.Label || pc.fileLine != file.Line {
+				pc.fileLabel = file.Label
+				pc.fileLine = file.Line
+				pc.fileSpans = fileLinkSpans(pc.spans, file.Label, file.Line)
+			}
+			cached := pc.fileSpans
+			l.Children(func() { ui.RichText(c, cached...) })
+		}
+	} else {
+		l.Children(children)
+	}
+	if hasChoiceMenu {
+		l.PopoverMenuButton(func(menu *ui.Menu) {
+			for _, choice := range file.Choices {
+				if menu.Item(choice.Label).Chosen() && choice.OnClick != nil {
+					choice.OnClick()
+				}
+			}
+		}, ui.PopoverMenuButtonOptions{Open: menuOpen})
+	}
 	// What the tip says, which describes the link to assistive technology.
 	tip := in.Title
+	if file != nil && file.Tooltip != "" {
+		tip = file.Tooltip
+	}
 	if tip == "" && !in.Auto && !in.Pending && dest != "" && !strings.HasPrefix(dest, "#") {
 		tip = dest
 	}
-	if st.o.Preview != nil && !in.Pending && dest != "" {
+	if file == nil && st.o.Preview != nil && !in.Pending && dest != "" {
 		if fill := st.o.Preview(c, dest); fill != nil {
 			if tip != "" {
 				l.Description(tip)
@@ -165,6 +293,31 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
 	if tip != "" {
 		l.Tooltip(tip)
 	}
+	if file != nil && len(file.Actions) > 0 && st.o.FileActionBar != nil {
+		st.o.FileActionBar(c, l, file.Actions, in.Start)
+	}
+}
+
+// fileLinkSpans changes only the visible path run; source marks and the icon
+// object remain untouched so Copy continues to return the original Markdown.
+func fileLinkSpans(spans []ui.Span, label, line string) []ui.Span {
+	if label == "" {
+		return spans
+	}
+	out := append([]ui.Span(nil), spans...)
+	for i := range out {
+		if out[i].ObjectWidth > 0 || strings.Trim(out[i].Text, string(linkIconJoiner)) == "" {
+			continue
+		}
+		out[i].Text = label + line
+		for j := i + 1; j < len(out); j++ {
+			if out[j].ObjectWidth == 0 && !strings.Contains(out[j].Text, string(linkIconJoiner)) {
+				out[j].Text = ""
+			}
+		}
+		return out
+	}
+	return spans
 }
 
 // linkAllowed reports whether a link's destination opens without

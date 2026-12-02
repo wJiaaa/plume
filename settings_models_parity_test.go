@@ -1,0 +1,253 @@
+package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/llm"
+)
+
+func TestFetchSyncRowsDefaultCheckedAndChange(t *testing.T) {
+	configured := []llm.ProviderModel{{ModelID: "a"}, {ModelID: "c", Name: "Claude Opus"}}
+	rows := buildFetchSyncRows([]string{"b", "a", " a ", "new1", ""}, configured, []string{"x", "b"})
+
+	var available []string
+	for _, row := range rows.available {
+		available = append(available, row.modelID)
+	}
+	if strings.Join(available, ",") != "x,b,new1" || !rows.available[0].custom {
+		t.Fatalf("available rows = %v", available)
+	}
+	if !rows.configured[0].listed || rows.configured[1].listed {
+		t.Fatalf("configured listed flags = %+v", rows.configured)
+	}
+
+	// 一开始全部勾着：可加的全部加入，已配置的不动。
+	add, remove := fetchChangeOf(rows, map[string]bool{})
+	if strings.Join(add, ",") != "x,b,new1" || len(remove) != 0 {
+		t.Fatalf("default change add=%v remove=%v", add, remove)
+	}
+	add, remove = fetchChangeOf(rows, map[string]bool{"c": true, "new1": true})
+	if strings.Join(add, ",") != "x,b" || strings.Join(remove, ",") != "c" {
+		t.Fatalf("unchecked change add=%v remove=%v", add, remove)
+	}
+
+	if isNewFetchModelName("A", rows) || isNewFetchModelName("  ", rows) || !isNewFetchModelName("zz", rows) {
+		t.Fatal("isNewFetchModelName should be case-insensitive and reject blanks")
+	}
+	if !fetchRowMatches(rows.configured[1], "claude") || fetchRowMatches(rows.configured[0], "claude") {
+		t.Fatal("fetchRowMatches should match by name and brand")
+	}
+}
+
+func TestSettingsModelsFetchApplySwitchesLostDefaultToAdded(t *testing.T) {
+	h := newHarness(t)
+	h.app.providerHTTPClient = &http.Client{Transport: testRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return testHTTPResponse(http.StatusOK, `{"data":[{"id":"gpt-4.1-mini"}]}`), nil
+	})}
+	if err := h.app.addProvider("OpenAI", "https://api.openai.com/v1", llm.APIOpenAIChat, "sk", false); err != nil {
+		t.Fatal(err)
+	}
+	h.app.saveProviderModel("openai", llm.DefaultProviderModel("https://api.openai.com/v1", "gpt-5.2-codex"), "")
+	h.app.saveProviderModel("openai", llm.DefaultProviderModel("https://api.openai.com/v1", "o3-pro"), "")
+	h.app.setDefaultModelID("openai/gpt-5.2-codex")
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	h.tester.Frame()
+	h.settle()
+
+	h.app.runProviderFetchModels("openai")
+	h.applyUntil("拉取模型列表完成", func() bool { return h.app.settingsModels.fetchModal != nil })
+	// 取消勾选当前默认模型（= 移除），新列出的 gpt-4.1-mini 默认勾着（= 添加）。
+	h.app.settingsModels.fetchModal.unchecked["gpt-5.2-codex"] = true
+	h.tester.Frame()
+	h.settle()
+	if !h.tester.HasText("将移除") {
+		t.Fatal("取消勾选的已配置模型应标「将移除」")
+	}
+	if err := h.tester.Click("应用 2 项更改"); err != nil {
+		t.Fatalf("应用拉取改动失败: %v", err)
+	}
+	h.tester.Frame()
+	h.settle()
+
+	if h.app.modelIndexByID("openai/gpt-5.2-codex") >= 0 {
+		t.Fatal("取消勾选的模型应被移除")
+	}
+	if h.app.prefs.Model != "openai/gpt-4.1-mini" {
+		t.Fatalf("默认模型被删后应换成新加的第一个，得到 %q", h.app.prefs.Model)
+	}
+	entry, ok := llm.CatalogModelFor("https://api.openai.com/v1", "gpt-4.1-mini")
+	added := h.app.providers[0].Models[len(h.app.providers[0].Models)-1]
+	if !ok || added.ContextWindow != entry.Model.ContextWindow || added.Pricing == nil {
+		t.Fatalf("新加的模型应从目录填值: %+v", added)
+	}
+}
+
+func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
+	h := newHarness(t)
+	if err := h.app.addProvider("OpenAI", "https://api.openai.com/v1", llm.APIOpenAIChat, "sk", false); err != nil {
+		t.Fatal(err)
+	}
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	h.app.settingsModels.openModelModal(h.app.providers[0], nil)
+	d := h.app.settingsModels.modelModal
+	d.modelID = "gpt-4.1-mini"
+	h.tester.Frame()
+	h.settle()
+	if d.name != "gpt-4.1-mini" {
+		t.Fatalf("显示名称应跟随模型 ID，得到 %q", d.name)
+	}
+
+	if err := h.tester.Click("按模型 ID 找到：gpt-4.1-mini"); err != nil {
+		t.Fatalf("点击目录建议失败: %v", err)
+	}
+	h.tester.Frame()
+	h.settle()
+	if d.storedPricing == nil || d.storedPricing.Source != llm.PricingSourceCatalog || d.prices[0] == "" {
+		t.Fatalf("目录建议应填入价格: %+v", d.storedPricing)
+	}
+
+	// 改动价格后目录价格作废，按手填价格保存。
+	d.prices[0] = "0.5"
+	h.tester.Frame()
+	h.settle()
+	if err := h.tester.Click("保存"); err != nil {
+		t.Fatalf("保存模型失败: %v", err)
+	}
+	h.tester.Frame()
+	h.settle()
+	saved := h.app.providers[0].Models[0]
+	if saved.Pricing == nil || saved.Pricing.Source != llm.PricingSourceManual || saved.Pricing.Input != 0.5 {
+		t.Fatalf("保存的价格应为手填: %+v", saved.Pricing)
+	}
+	loaded, err := llm.LoadProviders(h.app.dataDir)
+	if err != nil || loaded[0].Models[0].Pricing == nil || loaded[0].Models[0].Pricing.Input != 0.5 {
+		t.Fatalf("价格应落盘: %+v, err=%v", loaded, err)
+	}
+}
+
+func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
+	h := newHarness(t)
+	if err := h.app.addProvider("Relay", "https://relay.example.com/v1", llm.APIOpenAIChat, "local-key", false); err != nil {
+		t.Fatal(err)
+	}
+	bundle := `{"kind":"plume.providers","version":1,"providers":[{"id":"relay","name":"Renamed","baseUrl":"https://relay2.example.com/v1","models":[{"modelId":"m1"}]},{"id":"fresh","name":"Relay","baseUrl":"https://fresh.example.com"}]}`
+	preview := llm.PreviewProviderImport(bundle, h.app.providers)
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	h.app.settingsModels.openImportModal(preview)
+	h.tester.Frame()
+	h.settle()
+	if !h.tester.HasText("新增 1 个，覆盖 1 个") {
+		t.Fatal("导入弹窗应汇总新增与覆盖数量")
+	}
+	if err := h.tester.Click("导入已选 (2)"); err != nil {
+		t.Fatalf("确认导入失败: %v", err)
+	}
+	h.tester.Frame()
+	h.settle()
+	relay := h.app.providers[0]
+	if relay.APIKey != "local-key" || relay.Name != "Relay" || relay.BaseURL != "https://relay2.example.com/v1" || !relay.Models[0].SupportsTools {
+		t.Fatalf("覆盖时应沿用本机 key 与名称: %+v", relay)
+	}
+	if h.app.providers[1].Name != "Relay 2" {
+		t.Fatalf("新增供应商应避开重名，得到 %q", h.app.providers[1].Name)
+	}
+
+	if got := providerImportProblemText(llm.PreviewProviderImport(`{"kind":"plume.providers","version":9,"providers":[]}`, nil).Problem); got != "这个文件来自更新的版本，先升级 Plume 再导入" {
+		t.Fatalf("too-new 提示 = %q", got)
+	}
+}
+
+func TestSettingsModelsHeader(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	for _, size := range [][2]int{{1240, 760}, {760, 500}} {
+		h.tester.SetSize(size[0], size[1])
+		h.tester.Frame()
+		h.settle()
+		update, hasUpdate := h.tester.Find("立即更新")
+		add, hasAdd := h.tester.Find("添加供应商")
+		if !hasUpdate || !hasAdd || update.X+update.W > add.X {
+			t.Fatalf("%v 顶栏应左侧更新、右侧添加供应商：update=%v add=%v", size, update, add)
+		}
+		assertNear(t, "顶栏按钮中心高度", update.Y+update.H/2, add.Y+add.H/2)
+		if _, found := h.tester.Find("当前模型：" + testGateway.Models[0].Name); found || h.tester.HasText("当前模型") {
+			t.Fatal("设置页不应显示当前模型选择框")
+		}
+	}
+}
+
+func TestProviderTitleInlineRename(t *testing.T) {
+	h := newHarness(t)
+	if err := h.app.addProvider("Relay", "https://relay.example.com/v1", llm.APIOpenAIResponses, "", false); err != nil {
+		t.Fatal(err)
+	}
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	h.settle()
+	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
+		title, ok := h.tester.Find("重命名供应商")
+		if !ok {
+			t.Fatal("找不到可编辑的供应商名称")
+		}
+		if err := h.tester.Click("重命名供应商"); err != nil {
+			t.Fatal(err)
+		}
+		h.settle()
+		input, ok := h.tester.Find("重命名供应商")
+		if !ok || !h.tester.Focused("重命名供应商") {
+			t.Fatal("原位编辑标题应获得输入焦点")
+		}
+		assertNear(t, "原位编辑的文字起点", input.X, title.X)
+		h.tester.Key(ui.Cmd, ui.KeyA)
+		h.tester.Type("新名称")
+		h.tester.Key(0, key)
+		h.settle()
+		want := "Relay"
+		if key == ui.KeyEnter {
+			want = "新名称"
+		}
+		if h.app.settingsModels.renaming || !h.app.settingsOpen || h.app.providers[0].Name != want {
+			t.Fatalf("结束编辑后应留在设置页并显示 %q，实际 %q", want, h.app.providers[0].Name)
+		}
+	}
+}
+
+func TestSettingsModelsCatalogUpdateButtonShowsResult(t *testing.T) {
+	h := newHarness(t)
+	h.app.providerHTTPClient = &http.Client{Transport: testRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != llm.ModelCatalogURL {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		return testHTTPResponse(http.StatusServiceUnavailable, ""), nil
+	})}
+	h.app.settingsSection = secModels
+	h.app.settingsOpen = true
+	h.tester.Frame()
+	h.settle()
+	if !h.tester.HasText("立即更新") {
+		t.Fatal("模型页应显示目录状态与更新入口")
+	}
+	if err := h.tester.Click("立即更新"); err != nil {
+		t.Fatalf("点击立即更新失败: %v", err)
+	}
+	h.applyUntil("目录更新完成", func() bool { return h.app.settingsModels.catalogResult != nil })
+	h.tester.Frame()
+	h.settle()
+	if !h.tester.HasText("更新失败：HTTP 503") {
+		t.Fatal("同步失败应把原因写在状态行上")
+	}
+	if _, err := os.Stat(filepath.Join(h.app.dataDir, "model-catalog.json")); !os.IsNotExist(err) {
+		t.Fatalf("失败的同步不应写缓存: %v", err)
+	}
+}

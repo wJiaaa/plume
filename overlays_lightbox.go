@@ -4,65 +4,14 @@ package main
 import (
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/locales"
+	"plume/internal/ui/theme"
 )
-
-func (a *app) readMediaImageBytes(relOrAbs string) ([]byte, error) {
-	if relOrAbs == "" {
-		return nil, os.ErrNotExist
-	}
-	if filepath.IsAbs(relOrAbs) {
-		if raw, err := os.ReadFile(relOrAbs); err == nil {
-			return raw, nil
-		}
-	}
-	return os.ReadFile(filepath.Join(a.mediaDir(), filepath.Base(relOrAbs)))
-}
-
-func (a *app) writeImageToClipboard(raw []byte) error {
-	if a.writeClipboardImage != nil {
-		return a.writeClipboardImage(raw)
-	}
-	return mygo.Clipboard.WriteImage(raw)
-}
-
-func (a *app) saveLightboxImageWithBytes(cur lightboxImage, raw []byte) {
-	if a.saveFileDialog == nil {
-		return
-	}
-	saveDlg, update := a.saveFileDialog, a.update
-	defName := cur.title
-	if defName == "" {
-		defName = "image.png"
-	}
-	go func() {
-		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       locales.LightboxSaveDialogTitle(),
-			DefaultPath: defName,
-		})
-		if err != nil || strings.TrimSpace(dst) == "" {
-			return
-		}
-		if wErr := writeFileAtomic(dst, raw, 0o644); wErr != nil {
-			update(func() {
-				a.pushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
-			})
-			return
-		}
-		update(func() {
-			a.pushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
-		})
-	}()
-}
 
 // buildImageLightbox 对齐旧 Plume ImageViewer.tsx：
 // 72% 深色遮罩（刻意不加图片脏边阴影）、连续缩放（双击 1x↔2x / 快捷键 / 左下角毛玻璃缩放条）、
@@ -80,7 +29,15 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		lb.scale = 1
 	}
 	cur := lb.images[lb.index]
-	bmp, bmpLoading := a.mediaBitmapState(cur.path)
+	var source ui.ImageSource
+	var bmpLoading bool
+	if filepath.IsAbs(cur.path) {
+		source, bmpLoading = a.markdownImageSourceState(cur.root, cur.path)
+	} else {
+		var bmp *ui.Bitmap
+		bmp, bmpLoading = a.mediaBitmapState(cur.path)
+		source = bmp
+	}
 	winW, winH := c.Size()
 
 	resetTransform := func() {
@@ -113,7 +70,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		scrim := ui.ButtonBase(c.Key("lightbox-backdrop")).Absolute().Fill().
 			Background(ui.RGBA(0, 0, 0, 0.72)).Modal().
 			Role(ui.RoleDialog).Label(m.LightboxLabel(cur.title))
-		p.motion(scrim, motion.BackdropFade())
+		p.motion(scrim, theme.DialogBackdropTransition(p.core.Reduced))
 
 		if scrim.OverlayShortcut(0, ui.KeyEscape) {
 			a.closeImageLightbox()
@@ -168,8 +125,8 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 			}
 			stage.AnimatePose(ui.Pose{X: lb.offsetX, Y: lb.offsetY, Scale: lb.scale}, poseAnim)
 			stage.Children(func() {
-				if bmp != nil {
-					ui.Image(c, bmp).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
+				if source != nil {
+					ui.Image(c, source).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
 				} else if bmpLoading {
 					ui.Box(c).Padding(24, 32).Background(p.float).Children(func() {
 						ui.Text(c, m.CommonLoading()).FontSize(13).TextColor(p.inkMuted)
@@ -208,7 +165,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					cpIcon, cpCol = iconCheck, p.ok
 				}
 				glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
-					raw, err := a.readMediaImageBytes(cur.path)
+					raw, err := a.readLightboxImageBytes(cur)
 					if err != nil {
 						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
@@ -226,7 +183,10 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					lb.copiedUntil = c.Now().Add(1500 * time.Millisecond)
 				})
 				glassIconBtn("lightbox-save", iconDownload, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), ui.RGB(255, 255, 255), func() {
-					raw, err := a.readMediaImageBytes(cur.path)
+					if a.saveFileDialog == nil {
+						return
+					}
+					raw, err := a.readLightboxImageBytes(cur)
 					if err != nil {
 						a.pushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
 						return

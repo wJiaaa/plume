@@ -93,9 +93,9 @@ func runGitExec(ctx context.Context, dir string, maxStdout int64, strictRead boo
 	return out.String(), nil
 }
 
-// cleanGitEnv 清洗宿主环境里的 GIT_* 干扰变量并固定英文 locale 与非交互模式。
+// cleanGitEnv 清洗宿主环境里的仓库绑定 GIT_* 干扰变量并固定英文 locale 与非交互模式。
 func cleanGitEnv(strictRead bool) []string {
-	base := os.Environ()
+	base := CleanEnv(os.Environ())
 	env := make([]string, 0, len(base)+6)
 	for _, kv := range base {
 		if strictRead && strings.HasPrefix(kv, "GIT_") {
