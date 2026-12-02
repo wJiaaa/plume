@@ -74,6 +74,7 @@ var (
 func (a *app) invalidateFileExistCache() {
 	a.fileExistCache = nil
 	a.fileExistCWD = ""
+	a.fileRefCache.reset()
 	markdownWorkspaceIndexes.mu.Lock()
 	markdownWorkspaceIndexes.roots = nil
 	markdownWorkspaceIndexes.queries = nil

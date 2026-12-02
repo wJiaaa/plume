@@ -59,7 +59,7 @@ func (a *app) toolbarIconButton(c *ui.Context, key, tip string, icon *ui.SVG, di
 // 与下方卡片内 1px 分隔线始终落在同一像素列（x = railWidth + innerW），离开顶行左侧按钮区（toolbarEndX + 10）后
 // 随滑行进度同步淡入，既不扫过红绿灯和按钮，也不会等侧栏展开完再延迟出现。新对话无标题时不画这条分隔线。
 func (a *app) buildSidebarTopRow(c *ui.Context, p palette, topBarH, sidebarW, openProgress, toolbarEndX float32, showDivider bool) {
-	innerW := max(float32(0), (sidebarW-1)*openProgress)
+	innerW := splitShellWidth(max(float32(0), sidebarW-1), openProgress)
 	if innerW < 0.5 {
 		ui.Box(c.Key("sidebar-top-row")).Width(0).Shrink(0).FillHeight()
 		return
@@ -206,7 +206,7 @@ func (a *app) buildSidebarDrawer(c *ui.Context, p palette, topInset float32) {
 // buildSidebar 画合体圆角卡片左半边的会话侧栏：外壳按动画进度裁宽度并画右侧 1px 分隔线，
 // 里面定宽不重排，文字随进度淡入淡出并向左微移 12px（对齐旧 Plume 的 app.tsx、Sidebar.tsx、ProjectList.tsx）。
 func (a *app) buildSidebar(c *ui.Context, p palette, innerSidebarW, openProgress float32) {
-	width := max(float32(0), innerSidebarW*openProgress)
+	width := splitShellWidth(innerSidebarW, openProgress)
 	if width < 0.5 {
 		// 收起时不占位，留一个 0 宽的节点，里面的状态不丢。
 		ui.Box(c.Key("sidebar-shell")).Width(0).Shrink(0).FillHeight().Clip()
@@ -216,10 +216,21 @@ func (a *app) buildSidebar(c *ui.Context, p palette, innerSidebarW, openProgress
 
 	ui.Row(c.Key("sidebar-shell")).Width(width).Shrink(0).FillHeight().AlignItems(ui.Stretch).
 		Background(p.sidebarSurface).BorderWidth(0, 1, 0, 0).BorderColor(p.lineFloat).Clip().Children(func() {
-		ui.Column(c.Key("sidebar-body")).Width(bodyW).Shrink(0).FillHeight().Children(func() {
+		body := ui.Column(c.Key("sidebar-body")).Width(bodyW).Shrink(0).FillHeight()
+		// 侧栏底色为不透明 sidebarSurface：在定宽 body 上叠同色 DrawOver 遮罩替代整组 Opacity，
+		// 既盖住向左微移留出的右缘，又避免每帧分配离屏 Canvas/Metal 纹理。
+		if openProgress < 0.999 {
+			scrim := p.sidebarSurface.Alpha(1 - openProgress)
+			body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
+		}
+		body.Children(func() {
 			// 内容随宽度淡入淡出，并向左挪 12px（对齐 app.tsx 的 -translate-x-3 opacity-0）。
-			content := ui.Column(c.Key("sidebar-content")).Grow(1).FillWidth().MinHeight(0).
-				Opacity(openProgress).Translate(-12*(1-openProgress), 0)
+			content := ui.Column(c.Key("sidebar-content")).Grow(1).FillWidth().MinHeight(0)
+			if openProgress < 0.999 {
+				content.Translate(-12*(1-openProgress), 0)
+			}
 			if !a.sidebarOpen {
 				content.IgnoreInput(true)
 			}

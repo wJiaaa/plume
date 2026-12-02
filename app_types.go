@@ -11,6 +11,7 @@ import (
 	"plume/internal/agent"
 	"plume/internal/llm"
 	"plume/internal/magpie"
+	"plume/internal/markdown"
 	"plume/internal/session"
 )
 
@@ -47,6 +48,12 @@ type chatMessage struct {
 	done bool
 	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
 	pace *streamPace
+	// streamed 标记回复经历过流式输出；replyRevealedOnce 在末尾完全淡入后置真，
+	// 随后长回复自动切为块级虚拟化行，不影响流式释字与追高动效。
+	streamed          bool
+	replyRevealedOnce bool
+	replyChunksText   string
+	replyChunks       *markdown.PreparedDocument
 	// stopped、failed 说明回复怎么结束的，画在回复下面。
 	stopped        bool
 	failed         string

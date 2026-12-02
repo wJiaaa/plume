@@ -2,11 +2,51 @@
 package main
 
 import (
+	"math"
 	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+const (
+	pluginSurfaceDockWidth float32 = 308
+	splitProgressSnapEps   float32 = 0.002
+)
+
+// chatSplitState 跟踪分栏开合动画的列宽缓存以及当前帧对话列净宽。
+type chatSplitState struct {
+	columnSig [6]float32
+	// stageW 是当前帧对话主区的实际布局宽（主区扣除侧栏、面板与插件停靠区后的净宽），
+	// 让消息流和输入框当帧就拿到准确留白，不必滞后一帧读 Bounds()。
+	stageW float32
+}
+
+// snapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，消除回弹亚像素抖动导致的尾帧重排。
+func snapSplitProgress(raw float32, open bool) (progress float32, moving bool) {
+	progress = min(float32(1), max(float32(0), raw))
+	if open {
+		if progress >= 1-splitProgressSnapEps {
+			return 1, false
+		}
+		return progress, true
+	}
+	if progress <= splitProgressSnapEps {
+		return 0, false
+	}
+	return progress, true
+}
+
+// splitShellWidth 把侧栏/面板滑行宽度吸附到整逻辑像素，保证顶栏与卡片内 1px 分隔线对齐。
+func splitShellWidth(fullW, progress float32) float32 {
+	if fullW <= 0 || progress <= 0 {
+		return 0
+	}
+	if progress >= 1 {
+		return fullW
+	}
+	return float32(math.Round(float64(fullW * progress)))
+}
 
 func (a *app) view(c *ui.Context) {
 	a.flushPendingPanelHeaderActions(c)
@@ -105,15 +145,34 @@ func (a *app) view(c *ui.Context) {
 
 	// 合体圆角卡片（sidebar + chat + panel）：外框画 1px 描边和四角圆角，左中右三段之间用 1px 分隔线隔开。
 	buildUnifiedFrame := func(sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive bool, chatContent func()) {
+		inlineOpen := openProgress
+		if narrowDrawer {
+			inlineOpen = 0
+		}
 		innerSidebarW := max(float32(0), sidebarWidth-1)
 		innerPanelW := max(float32(0), panelWidth-1)
-		curSidebarW := max(float32(0), innerSidebarW*openProgress)
-		curPanelW := max(float32(0), innerPanelW*panelProgress)
-		// 消息流和输入框的左右留白按 Bounds 量列宽，拿到的是上一帧的布局；mygo 改完尺寸只建一帧，
-		// 列宽变了就再要一帧，拖完或改完窗口时留白落在最终列宽上，不停在差一步的那个宽度。
-		chatColumnLayout := [6]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress, a.chatMaxWidth()}
-		if chatColumnLayout != a.chatColumnLayout {
-			a.chatColumnLayout = chatColumnLayout
+		curSidebarW := splitShellWidth(innerSidebarW, inlineOpen)
+		curPanelW := splitShellWidth(innerPanelW, panelProgress)
+		var stageW float32
+		if !panelFull && winW > 0 {
+			frameInnerW := max(float32(0), winW-railWidth-cardInset-2)
+			if a.pluginSurfaces != nil && a.pluginSurfaces.HasSurfaces() {
+				frameInnerW = max(float32(0), frameInnerW-pluginSurfaceDockWidth)
+			}
+			actualSideW := curSidebarW
+			if actualSideW < 0.5 {
+				actualSideW = 0
+			}
+			actualPanelW := curPanelW
+			if actualPanelW < 0.5 && !a.panelOpen {
+				actualPanelW = 0
+			}
+			stageW = max(float32(1), frameInnerW-actualSideW-actualPanelW)
+		}
+		// 尺寸或滑行宽度变化后补请求一帧，让依赖上一帧 Bounds() 的滚动条、划词浮条与选区对齐最终列宽。
+		columnSig := [6]float32{winW, sidebarWidth, curSidebarW, panelWidth, curPanelW, a.chatMaxWidth()}
+		if columnSig != a.chatSplit.columnSig {
+			a.chatSplit.columnSig = columnSig
 			c.AnimationFrame()
 		}
 		mainFrame := ui.Row(c.Key("main-frame")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).
@@ -145,13 +204,11 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		mainFrame.Children(func() {
-			inlineOpen := openProgress
-			if narrowDrawer {
-				inlineOpen = 0
-			}
 			a.buildSidebar(c, p, innerSidebarW, inlineOpen)
 			if !panelFull {
+				a.chatSplit.stageW = stageW
 				chatContent()
+				a.chatSplit.stageW = 0
 			}
 			a.buildPanel(c, p, innerPanelW, panelProgress, hasHeaderBar, panelFull, narrowDrawer, panelTogglePad)
 			a.buildPluginSurfaces(c, p)
@@ -168,8 +225,8 @@ func (a *app) view(c *ui.Context) {
 		headerEnd := bar.Right
 
 		root := ui.Column(c.Key("app-root")).Fill()
-		openProgress := root.AnimateTo("sidebar-open", target, slideAnim)
-		panelProgress := root.AnimateTo("panel-open", panelTarget, slideAnim)
+		openProgress, _ := snapSplitProgress(root.AnimateTo("sidebar-open", target, slideAnim), inlineSidebarOpen)
+		panelProgress, _ := snapSplitProgress(root.AnimateTo("panel-open", panelTarget, slideAnim), a.panelOpen)
 
 		root.Children(func() {
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
@@ -223,8 +280,8 @@ func (a *app) view(c *ui.Context) {
 		collapsedPad := max(float32(10), navStartX+topToolbarWidth+10-railWidth)
 
 		root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch)
-		openProgress := root.AnimateTo("sidebar-open", target, slideAnim)
-		panelProgress := root.AnimateTo("panel-open", panelTarget, slideAnim)
+		openProgress, _ := snapSplitProgress(root.AnimateTo("sidebar-open", target, slideAnim), inlineSidebarOpen)
+		panelProgress, _ := snapSplitProgress(root.AnimateTo("panel-open", panelTarget, slideAnim), a.panelOpen)
 
 		root.Children(func() {
 			var resizeEdgeActive, panelEdgeActive bool

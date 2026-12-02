@@ -26,7 +26,7 @@ func (a *app) panelHeaderIconButton(c *ui.Context, key, label, tip string, icon 
 // buildPanel 画合体圆角卡片右半边的侧边面板：常规模式下按动画进度裁宽度并画左侧 1px 分隔线，
 // 内部保持目标定宽以避免开合或拖拽期间终端反复重排；全屏模式下撑满工作区且隐藏左侧分隔线。
 func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress float32, inCardHeader, maximized, compact bool, toggleRightPad float32) {
-	width := max(float32(0), innerPanelW*panelProgress)
+	width := splitShellWidth(innerPanelW, panelProgress)
 	if !maximized && width < 0.5 && !a.panelOpen {
 		a.panelLastBodyW = 0
 		ui.Box(c.Key("panel-shell")).Width(0).Shrink(0).FillHeight().Clip().Bind(&a.panelHandle)
@@ -55,8 +55,13 @@ func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress fl
 		} else {
 			body.Width(bodyW).Shrink(0)
 		}
-		if panelProgress < 0.999 {
-			body.Opacity(panelProgress)
+		// 面板底色是不透明的 p.shell：用 DrawOver 盖同色半透明遮罩与整组 Opacity 视觉等价，
+		// 同时彻底消除滑行期间每帧重建离屏 Canvas/Metal 纹理的显存与内存抖动。
+		if !maximized && panelProgress < 0.999 {
+			scrim := p.shell.Alpha(1 - panelProgress)
+			body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
 		}
 		if !a.panelOpen {
 			body.IgnoreInput(true)

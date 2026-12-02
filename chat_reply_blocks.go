@@ -20,6 +20,9 @@ func (a *app) buildReplySegment(c *ui.Context, view *sessionView, m *chatMessage
 	revealed := true
 	col.Children(func() {
 		if m.text != "" {
+			if !m.done || m.pace != nil {
+				m.streamed = true
+			}
 			a.configureMarkdownOptions(c, &a.md, p, a.currentSessionCWD(), m.id)
 			now := c.Now()
 			shown, wake := m.replyPrefix(now, a.reduceMotion(c))
@@ -47,6 +50,11 @@ func (a *app) buildReplySegment(c *ui.Context, view *sessionView, m *chatMessage
 				return body
 			})
 			revealed = m.done && !paced && markdown.Revealed(body) && caughtUp
+			if revealed && m.streamed && !m.replyRevealedOnce && len(m.text) >= replyChunkMinBytes &&
+				(view.listState.AtEnd() || view.scrollState.Y <= 1) {
+				m.replyRevealedOnce = true
+				c.AnimationFrame()
+			}
 		}
 		if showActions && strings.TrimSpace(m.text) != "" {
 			if revealed {

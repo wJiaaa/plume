@@ -43,7 +43,7 @@ func (a *app) buildPanelTopRow(c *ui.Context, p palette, panelW, panelProgress, 
 		})
 		return
 	}
-	innerW := max(float32(0), (panelW-1)*panelProgress)
+	innerW := splitShellWidth(max(float32(0), panelW-1), panelProgress)
 	if innerW < 0.5 && !a.panelOpen {
 		ui.Box(c.Key("panel-top-row")).Width(0).Shrink(0).FillHeight().Clip()
 		return
@@ -67,8 +67,12 @@ func (a *app) buildPanelTopRow(c *ui.Context, p palette, panelW, panelProgress, 
 	topRow.Children(func() {
 		inner := ui.Row(c.Key("panel-top-inner")).Width(panelW).Shrink(0).FillHeight().AlignItems(ui.Center).
 			Padding(0, rightPad, 0, leftPad).DragWindow()
-		if panelProgress < 0.999 {
-			inner.Opacity(panelProgress)
+		// 避免整行 Opacity 触发离屏组纹理重建：非毛玻璃外框用同色 DrawOver 遮罩淡入，毛玻璃外框直接依赖外层裁剪滑出。
+		if !c.Vibrancy() && panelProgress < 0.999 {
+			scrim := fadeBg.Alpha(1 - panelProgress)
+			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
 		}
 		if !a.panelOpen {
 			inner.IgnoreInput(true)

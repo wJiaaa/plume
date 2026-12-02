@@ -133,8 +133,7 @@ type app struct {
 	sessionMenuAnchorHandle ui.Handle
 	chatTitleMenuHandle     ui.Handle
 	chatPaneHandle          ui.Handle
-	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度、正文上限宽），见 buildUnifiedFrame。
-	chatColumnLayout [6]float32
+	chatSplit               chatSplitState
 
 	// ---- 6. 右侧多标签面板与内嵌终端 ----
 	newTerminal        terminalFactory
@@ -221,6 +220,7 @@ type app struct {
 	mdTableWrap      map[string]bool
 	fileExistCache   map[string]workspacePathKind
 	fileExistCWD     string
+	fileRefCache     workspaceFileRefCache
 
 	// ---- 10. 模型选择器弹层 ----
 	modelsGen          uint64

@@ -31,6 +31,7 @@ func transcriptItemsSignature(messages []*chatMessage, running, showThinking boo
 		h = fnvMixUint64(h, uint64(m.id))
 		h = fnvMixBool(h, m.mine)
 		h = fnvMixBool(h, m.done)
+		h = fnvMixBool(h, m.replyChunkReady())
 		h = fnvMixBool(h, m.stopped)
 		h = fnvMixBool(h, m.failed != "")
 		h = fnvMixUint64(h, uint64(len(m.text)))
@@ -140,9 +141,12 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 		view.listState.FollowAnimation = view.updateFollowAnimation(now)
 	}
 
-	// 从欢迎页刚切回会话的首帧，新挂载的 transcript-wrap 尚未提交几何尺寸，回退到常驻的 chat-pane 宽度，
-	// 避免首帧按 0 宽度退化到窄窗留白 (28,28) 与 240px 气泡宽度并在下一帧水平/滚动闪跳。
-	width := wrap.Bounds().W
+	// 优先采用当前帧对话列实际宽度，避免滞后一帧读 Bounds() 造成留白错拍或二次重排；
+	// 仅在无主框架上下文时依次回退到 wrap 与 chat-pane 的几何宽度。
+	width := a.chatSplit.stageW
+	if width <= 0 {
+		width = wrap.Bounds().W
+	}
 	if width <= 0 {
 		width = a.chatPaneHandle.Bounds(c).W
 	}
@@ -170,7 +174,11 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 					ui.Box(c).FillWidth().Height(view.slack)
 					return
 				}
-				rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(it.topGap, padRight, 0, padLeft)
+				topGap := it.topGap
+				if it.kind == itemReply && it.replyDoc != nil && it.replyChunkIdx > 0 {
+					topGap = it.replyDoc.ChunkTopGap(c, it.replyChunkIdx, a.md.Theme)
+				}
+				rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(topGap, padRight, 0, padLeft)
 				if it.kind != itemUser && rowEl.Hovered() {
 					hoveredTurn = it.turn
 				}
@@ -195,9 +203,13 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 						case itemRetry:
 							a.buildRetryRow(c, view, it.msg, p)
 						case itemReply:
-							revealed := a.buildReplySegment(c, view, it.msg, it.showActions, it.turnStats, running, p)
-							if it.isTurnTail {
-								lastReplyRevealed = revealed
+							if it.replyDoc != nil {
+								a.buildReplyChunkSegment(c, it.msg, it.replyDoc, it.replyChunkIdx, it.showActions, hoveredTurn == it.turn, it.turnStats, running, p)
+							} else {
+								revealed := a.buildReplySegment(c, view, it.msg, it.showActions, it.turnStats, running, p)
+								if it.isTurnTail {
+									lastReplyRevealed = revealed
+								}
 							}
 						case itemFooter:
 							footer := ui.Column(c.Key(fmt.Sprintf("footer-wrap-%d", it.msg.id))).FillWidth()

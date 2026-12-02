@@ -322,11 +322,15 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	st.doc.Inlines(i) // their revision
 	pc := &st.paras[i]
 	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
-	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && pc.imageRev == st.o.imageRevision.Load() && (!pc.p.queriedLinkIcon || pc.linkIconRev == st.o.LinkIconRevision) && pc.base == base && pc.p.strip == st.o.StripEmoji && !pc.p.fading && !fading && !b.Healed() && st.sameResolved(i, &pc.p) {
+	resolveTracked := st.o.ResolveRevision != 0 || st.o.ResolveScope != ""
+	resolveFresh := resolveTracked && pc.resolveRev == st.o.ResolveRevision && pc.resolveScope == st.o.ResolveScope && st.o.resolvers() == pc.p.resolvers
+	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && pc.imageRev == st.o.imageRevision.Load() && (!pc.p.queriedLinkIcon || pc.linkIconRev == st.o.LinkIconRevision) && pc.base == base && pc.p.strip == st.o.StripEmoji && !pc.p.fading && !fading && !b.Healed() && (resolveFresh || st.sameResolved(i, &pc.p)) {
 		return &pc.p
 	}
 	pc.start, pc.end, pc.kind, pc.rev, pc.imageRev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), st.o.imageRevision.Load(), base, true
 	pc.linkIconRev = st.o.LinkIconRevision
+	pc.resolveRev = st.o.ResolveRevision
+	pc.resolveScope = st.o.ResolveScope
 	sb := &st.sb
 	sb.block = i
 	sb.fade = st.fade

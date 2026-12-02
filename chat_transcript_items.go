@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"plume/internal/markdown"
 )
 
 type transcriptItemKind int
@@ -39,6 +41,8 @@ type transcriptItem struct {
 	topGap        float32
 	turn          int
 	msg           *chatMessage
+	replyDoc      *markdown.PreparedDocument
+	replyChunkIdx int
 	isLastUser    bool
 	showTimeSep   bool
 	groupKey      string
@@ -207,16 +211,7 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 				if i == footerAt {
 					itemStats = stats
 				}
-				items = append(items, transcriptItem{
-					kind:        itemReply,
-					key:         fmt.Sprintf("reply-%d", m.id),
-					topGap:      gapBefore(10),
-					turn:        turn,
-					msg:         m,
-					showActions: i == footerAt && !trailer,
-					isTurnTail:  isNewest,
-					turnStats:   itemStats,
-				})
+				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, i == footerAt && !trailer, isNewest, itemStats)
 			}
 
 			if len(m.toolCalls) > 0 {

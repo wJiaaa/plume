@@ -71,6 +71,11 @@ func (st *viewState) paragraph(c *ui.Context, i int, base spanStyle) ui.Element 
 	switch {
 	case len(ps) == 0:
 		el = ui.Text(c, "")
+	case len(ps) == 1 && ps[0].link == -1 && len(p.objects) == 0 && len(ps[0].spans) == 1 && isPlainSingleSpan(&ps[0].spans[0]):
+		// 纯单段段落与标题走 ui.Text（len(spans)==0），命中 MyGo CoreText 的 CTTypesetter 缓存，
+		// 宽度连续变化时无需每帧重建 CFAttributedString 与 Typesetter。
+		el = buildPlainSpanText(c, &ps[0].spans[0])
+		ps = nil
 	case ps[0].link == -1:
 		el = ui.RichText(c, ps[0].spans...)
 		ps = ps[1:]
@@ -131,8 +136,43 @@ func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
 				label = parser.PlainText(inlines[first:in.Next])
 			}
 		}
-		st.link(c, &in, label, containsImage, pc.spans, func() { ui.RichText(c, pc.spans...) })
+		st.link(c, &in, label, containsImage, pc, func() { ui.RichText(c, pc.spans...) })
 	}
+}
+
+func isPlainSingleSpan(sp *ui.Span) bool {
+	return sp.Background.A == 0 &&
+		!sp.Underline && !sp.WavyUnderline && !sp.DottedUnderline && !sp.Strikethrough &&
+		sp.BaselineShift == 0 && sp.PaddingX == 0 && sp.PaddingY == 0 && sp.PaddingStart == 0 &&
+		sp.ObjectWidth == 0 && sp.Radius == 0 && sp.Lang == ""
+}
+
+func buildPlainSpanText(c *ui.Context, sp *ui.Span) ui.Element {
+	el := ui.Text(c, sp.Text)
+	if sp.Font != "" {
+		el.Font(sp.Font)
+	}
+	if sp.Size != 0 {
+		el.FontSize(sp.Size)
+	}
+	if sp.Weight != 0 {
+		el.FontWeight(sp.Weight)
+	}
+	if sp.Italic {
+		el.Italic()
+	}
+	if sp.Color.A > 0 {
+		el.TextColor(sp.Color)
+	}
+	if sp.NoLetterSpacing {
+		el.LetterSpacing(0)
+	} else if sp.LetterSpacing != 0 {
+		el.LetterSpacing(sp.LetterSpacing)
+	}
+	if sp.Features != "" {
+		el.FontFeatures(sp.Features)
+	}
+	return el
 }
 
 func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
@@ -147,7 +187,7 @@ func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
 type fileChoiceMenuStateKey struct{}
 
 // link builds a link to in.Dest whose text children builds.
-func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, containsImage bool, spans []ui.Span, children func()) {
+func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, containsImage bool, pc *piece, children func()) {
 	dest := in.Dest
 	var file *FileLink
 	if st.o.FileLink != nil && in.Kind != parser.Image && !in.Pending && dest != "" {
@@ -210,7 +250,17 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, contai
 		l.Label(label)
 	}
 	if file != nil {
-		l.Children(func() { ui.RichText(c, fileLinkSpans(spans, file.Label, file.Line)...) })
+		if file.Label == "" {
+			l.Children(children)
+		} else {
+			if pc.fileSpans == nil || pc.fileLabel != file.Label || pc.fileLine != file.Line {
+				pc.fileLabel = file.Label
+				pc.fileLine = file.Line
+				pc.fileSpans = fileLinkSpans(pc.spans, file.Label, file.Line)
+			}
+			cached := pc.fileSpans
+			l.Children(func() { ui.RichText(c, cached...) })
+		}
 	} else {
 		l.Children(children)
 	}

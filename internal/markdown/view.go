@@ -92,6 +92,10 @@ type Options struct {
 	// its look; its source is untouched, so a document streaming in
 	// parses as it would without.
 	CodeLink func(code string) (dest string, ok bool)
+	// ResolveRevision 与 ResolveScope 在配置了工作区索引版本与目录作用域时，
+	// 允许稳定帧以 O(1) 跳过每段落的 sameResolved 重复查询；两者均为零值时维持逐帧检查。
+	ResolveRevision uint64
+	ResolveScope    string
 	// FileLink, when set, supplies the visible caption and native actions for
 	// a file destination. A non-empty Label replaces only path-like link text;
 	// explanatory Markdown labels remain unchanged. Choices make a repeated
@@ -347,6 +351,8 @@ func setBuilding(c *ui.Context, st *viewState) {
 type paraCache struct {
 	start, end            int
 	imageRev, linkIconRev uint64
+	resolveRev            uint64
+	resolveScope          string
 	kind                  parser.Kind
 	rev                   uint32
 	base                  spanStyle

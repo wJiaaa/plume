@@ -241,18 +241,18 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 	return ref.withChoice(match)
 }
 
-func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) workspaceFileRef {
+func (a *app) resolveWorkspaceFileRefUncached(cwd, raw string, services ui.Services) (workspaceFileRef, bool) {
 	s, decoded := decodeWorkspaceFileQuery(raw)
 	if !decoded || cwd == "" || s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
-		return workspaceFileRef{}
+		return workspaceFileRef{}, true
 	}
 	pathPart, line, endLine := splitFilePathAndLine(s)
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
-		return workspaceFileRef{}
+		return workspaceFileRef{}, true
 	}
 	matches, query, ready := markdownWorkspaceIndexes.locateWritten(cwd, pathPart, services)
 	if !ready {
-		return workspaceFileRef{}
+		return workspaceFileRef{}, false
 	}
 	if len(matches) == 0 {
 		if safe, indexed := markdownWorkspaceIndexes.pathSafe(cwd, query); indexed && safe {
@@ -269,11 +269,11 @@ func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) wor
 		matches = filtered
 	}
 	if len(matches) == 0 {
-		return workspaceFileRef{}
+		return workspaceFileRef{}, true
 	}
 	for _, match := range matches {
 		if match.kind == workspacePathDir && line > 0 {
-			return workspaceFileRef{}
+			return workspaceFileRef{}, true
 		}
 	}
 	ref := workspaceFileRef{written: pathPart, cwd: cwd, line: line, endLine: endLine, choices: matches, ok: true}
@@ -287,7 +287,7 @@ func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) wor
 			ref.relPath = strings.TrimRight(ref.relPath, `/\`) + string(filepath.Separator)
 		}
 	}
-	return ref
+	return ref, true
 }
 
 func formatPathWithLine(path string, line, endLine int) string {

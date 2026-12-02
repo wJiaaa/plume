@@ -46,7 +46,7 @@ type Theme struct {
 	// their size in ems: 0.875.
 	Code, CodeBackground Color
 	CodeSize             float32
-	// CodePaddingX pads inline code backgrounds in DIPs.
+	// CodePaddingX pads inline code backgrounds in DIPs. 默认 0：MyGo 绘制带 Radius 的 Span 背景已自带约 3px 胶囊留白，非零值会触发 O(lines^2) 逐行重排。
 	CodePaddingX float32
 	// Kbd colors the background of <kbd> keys in the prose font. Its
 	// padding is in DIPs, and its radius follows the window theme.
@@ -142,7 +142,7 @@ func DefaultTheme(t *ui.Theme) *Theme {
 		Code:                t.Text,
 		CodeBackground:      t.Text.Alpha(0.07),
 		CodeSize:            0.875,
-		CodePaddingX:        5,
+		CodePaddingX:        0,
 		BlockSpacing:        0.75,
 		ItemSpacing:         0.25,
 		ListIndent:          1.6,

@@ -89,8 +89,11 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 	if centered {
 		maxW = welcomeMaxWidth
 	} else {
-		// 和消息流一样量这一列自己的宽度（都是上一帧的布局），首帧新挂载未提交时回退到常驻的 chat-pane 宽度。
-		outerW := outer.Bounds().W
+		// 和消息流一样优先使用当前帧舞台宽度，保证开合动画与首帧挂起时输入框和正文严格对齐。
+		outerW := a.chatSplit.stageW
+		if outerW <= 0 {
+			outerW = outer.Bounds().W
+		}
 		if outerW <= 0 {
 			outerW = a.chatPaneHandle.Bounds(c).W
 		}

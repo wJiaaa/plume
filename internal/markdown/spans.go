@@ -21,6 +21,10 @@ type piece struct {
 	// dest is where a mention, a reference (Options.Resolve) or code
 	// (Options.CodeLink) goes.
 	dest string
+	// fileSpans 缓存替换过可见文件标题的 span 切片，避免稳定帧每帧重复拷贝切片。
+	fileLabel string
+	fileLine  string
+	fileSpans []ui.Span
 }
 
 // runMark notes that the text of a paragraph from rune comes from the

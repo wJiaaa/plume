@@ -50,6 +50,8 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		return encodeWorkspaceFileQuery(code), true
 	}
 	opts.LinkIconRevision = markdownWorkspaceIndexes.revision.Load()
+	opts.ResolveRevision = a.workspaceResolveRevision()
+	opts.ResolveScope = cwd
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
 		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
 		if !ref.ok {
