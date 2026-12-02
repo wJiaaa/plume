@@ -178,6 +178,18 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 		}
 	}
 	spec.body = func(_ ui.Element) {
+		if total == 0 {
+			popoverMenuItem(c, p, popoverMenuItemSpec{
+				key: "model-menu-add-provider", icon: iconPlus, title: m.ModelSettingsAddProvider(),
+				onClick: func() {
+					a.closeModelMenu(c)
+					a.settingsSection = secModels
+					a.settingsOpen = true
+					a.settingsModels.openAddModal()
+				},
+			})
+			return
+		}
 		if len(sections) == 0 {
 			popoverMenuEmpty(c, m.ModelMenuEmpty(), p)
 			return

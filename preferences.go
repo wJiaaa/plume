@@ -36,7 +36,9 @@ type preferences struct {
 	ReduceMotion string `json:"reduceMotion,omitempty"`
 
 	// Model 是输入框选着的模型（`magpie/<模型 id>`），空的时候用 Magpie 给 Plume 选的那个。
-	Model         string   `json:"model,omitempty"`
+	Model string `json:"model,omitempty"`
+	// ImageModel 是独立的默认生图模型；空值表示自动回退到第一个可用生图模型。
+	ImageModel    string   `json:"imageModel,omitempty"`
 	StarredModels []string `json:"starredModels,omitempty"`
 	// MagpieDefault 是最近一次照着换过的 Magpie 默认模型：Magpie 在 Agent 页换了模型才跟着换，
 	// 重启时不会把人后来在 Plume 里选的盖回去（和旧插件 plume.magpie 的 default-model.json 一样）。

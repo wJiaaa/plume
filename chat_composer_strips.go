@@ -349,6 +349,8 @@ func (a *app) buildConnectMagpieButton(c *ui.Context, p palette) {
 		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.inkMuted).SingleLine()
 	})
 	button.OnClick(func() {
+		a.settingsModels.setupExpanded = true
+		a.selectSettingsProvider(magpieVirtualProviderID)
 		a.settingsSection = secModels
 		a.settingsOpen = true
 	})

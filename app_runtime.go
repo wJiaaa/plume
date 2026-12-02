@@ -93,31 +93,12 @@ func (a *app) closeTransientPopovers() {
 // setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：Magpie 在 Agent 页换了模型就跟着换，否则留着人选的。
 func (a *app) setGateway(gateway magpie.Gateway) {
 	a.gateway = gateway
-	a.models = nil
-	if gateway.Connected {
-		for _, model := range gateway.Models {
-			a.models = append(a.models, composerModel{
-				id:            "magpie/" + model.ID,
-				modelID:       model.ID,
-				name:          model.Name,
-				provider:      "Magpie",
-				window:        formatWindow(model.Context),
-				contextTokens: model.Context,
-			})
-		}
-	}
 	if gateway.DefaultModel != "" && gateway.DefaultModel != a.prefs.MagpieDefault {
 		a.prefs.MagpieDefault = gateway.DefaultModel
 		a.prefs.Model = "magpie/" + gateway.DefaultModel
 		a.savePreferences()
 	}
-	a.modelIdx = a.modelIndexByID(a.prefs.Model)
-	if a.modelIdx < 0 {
-		a.modelIdx = a.modelIndexByID("magpie/" + gateway.DefaultModel)
-	}
-	if a.modelIdx < 0 {
-		a.modelIdx = 0
-	}
+	a.rebuildModels()
 }
 
 // chooseModel 是人在模型菜单里选了一个。
@@ -163,9 +144,9 @@ func (a *app) setWindowVibrancy(on bool) {
 	}
 }
 
-// activeModel 是下一轮用的模型；没接上 Magpie 或网关里没有模型时 ok 为假。
+// activeModel 是下一轮用的模型；没有已启用的供应商或网关模型时 ok 为假。
 func (a *app) activeModel() (model composerModel, ok bool) {
-	if !a.gateway.Connected || len(a.models) == 0 {
+	if len(a.models) == 0 {
 		return composerModel{}, false
 	}
 	return a.currentComposerModel(a.modelIdx), true

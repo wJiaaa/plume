@@ -2,6 +2,7 @@
 package main
 
 import (
+	"net/http"
 	"sync"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/gitutil"
+	"plume/internal/llm"
 	"plume/internal/locales"
 	"plume/internal/magpie"
 	"plume/internal/markdown"
@@ -63,10 +65,13 @@ type app struct {
 	pendingToasts []ui.Toast
 	prefs         preferences
 
-	gateway      magpie.Gateway
-	gatewayError string
-	models       []composerModel
-	modelIdx     int
+	gateway            magpie.Gateway
+	gatewayError       string
+	providers          []llm.ProviderConfig
+	providerHTTPClient *http.Client
+	newProviderModel   func(composerModel) agent.Model
+	models             []composerModel
+	modelIdx           int
 
 	// ---- 3. 会话列表、草稿视图与历史导航 ----
 	sessions   []session.Summary
@@ -149,6 +154,7 @@ type app struct {
 	settingsSection       settingsSectionID
 	settingsScroll        ui.ScrollState
 	settingsGeneralActive bool
+	settingsModels        settingsModelsState
 	openAtLoginState      bool
 	openAtLoginLoaded     bool
 

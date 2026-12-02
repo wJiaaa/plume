@@ -71,7 +71,7 @@ var (
 	codeFontSizeLabels  = []string{"12", "13", "14", "15"}
 	runStyleValues      = []string{"breathe", "spinner"}
 	reduceMotionValues  = []string{"system", "on", "off"}
-	thinkingValues      = []llm.ThinkingEffort{llm.ThinkingOff, llm.ThinkingLow, llm.ThinkingMedium, llm.ThinkingHigh}
+	thinkingValues      = llm.StandardThinkingLevels
 	permissionValues    = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 	retryAttemptOptions = []int{1, 2, 3, 5}
 )
@@ -150,7 +150,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		p.motion(card, motion.Dialog())
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
-		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm &&
+		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm && !a.hasSettingsModelsOverlay() &&
 			(card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
 			a.settingsOpen = false
 			c.Invalidate()
@@ -193,6 +193,18 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 							a.buildArchivedPage(c, p, m)
 						})
 					})
+				} else if a.settingsSection == secModels {
+					ui.Row(c.Key("settings-models-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
+						Padding(20, 24, 20, 24).Children(func() {
+						pageEnter := motion.SmallFade()
+						pageEnter.Exit = nil
+						p.motion(
+							ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).MaxWidth(960).FillHeight().Gap(16),
+							pageEnter,
+						).Children(func() {
+							a.buildModelsPage(c, p, m)
+						})
+					})
 				} else {
 					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
 						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
@@ -207,8 +219,6 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 									a.buildAppearancePage(c, p, m)
 								case secGeneral:
 									a.buildGeneralPage(c, p, m)
-								case secModels:
-									a.buildModelsPage(c, p, m)
 								case secStorage:
 									a.buildStoragePage(c, p, m)
 								case secAbout:

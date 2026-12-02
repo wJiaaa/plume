@@ -273,6 +273,7 @@ func (a *app) view(c *ui.Context) {
 	a.buildCmdKOverlay(c, p)
 	a.buildSettingsOverlay(c, p)
 	a.buildModelMenu(c, p, true)
+	a.buildSettingsModelsOverlays(c, p)
 	a.buildSessionRenameDialog(c, p)
 	a.buildSessionDeleteDialog(c, p)
 	a.buildProjectFoldersDialog(c, p)

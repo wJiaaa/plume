@@ -6,18 +6,29 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/llm"
 	"plume/internal/locales"
 )
 
-// composerModel 是输入框模型菜单里的一个模型，来自 Magpie 网关（见 app.setGateway）。
+// composerModel 是输入框模型菜单里的一个可用模型，来自用户配置的供应商或 Magpie 网关（见 app.rebuildModels）。
 type composerModel struct {
-	// id 是 `magpie/<modelID>`，和 Magpie 写的 defaultModel 同一种写法。
-	id            string
-	modelID       string
-	name          string
-	provider      string
-	window        string // 上下文窗口，旧 Plume formatWindow 的写法
-	contextTokens int
+	// id 是 `<providerID>/<modelID>`（Magpie 为 `magpie/<modelID>`）。
+	id               string
+	providerID       string
+	modelID          string
+	name             string
+	provider         string
+	window           string // 上下文窗口，旧 Plume formatWindow 的写法
+	contextTokens    int
+	api              llm.APIFormat
+	baseURL          string
+	apiKey           string
+	maxOutputTokens  int
+	supportsThinking bool
+	thinkingOptions  []llm.ThinkingOption
+	supportsImages   bool
+	supportsTools    bool
+	managedBy        string
 }
 
 // 对齐 Plume ModelMenu.tsx + Popover.tsx + theme.css 的常量。
@@ -294,7 +305,7 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	}
 }
 
-// buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「默认模型」下拉按钮，点开共用同一份 ModelMenu。
+// buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「当前模型」下拉按钮，点开共用同一份 ModelMenu。
 func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
 	model := a.currentComposerModel(a.modelIdx)
@@ -303,20 +314,31 @@ func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
 	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
 		label = model.name + " · " + model.provider
 	}
+	brand := brandOfModel(model.modelID, model.name)
 	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
 
 	openHere := a.modelMenuOpen && a.modelMenuFromSettings
-	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 12, 0, 14).Radius(p.rBtn).Gap(8).
+	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 10, 0, 11).Radius(p.rBtn).Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).
 		Label(m.ModelCurrentPrefix(label)).Tooltip(tip).Bind(&a.modelSelectHandle)
-	bg := p.card
-	if openHere || btn.Hovered() {
+	bg := p.input
+	border := p.line
+	switch {
+	case btn.Pressed():
+		bg = p.elevated
+	case openHere:
+		bg = p.cardHover
+		border = p.accent.Alpha(0.55)
+	case btn.Hovered():
 		bg = p.cardHover
 	}
-	p.hover(btn.Background(bg))
+	p.hover(btn.Background(bg).Border(1, border))
 	reduced := a.reduceMotion(c)
 	btn.Children(func() {
-		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered(), reduced)
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(7).Children(func() {
+			buildModelBrandIcon(c, brand, 14, p)
+			plumeScrollText(c, "settings-model-select-label", label, 13.5, 500, p.ink, btn.Hovered(), reduced)
+		})
 		rotatingDropdownChevron(c, openHere, 12, p.inkFaint, reduced)
 	})
 	if btn.Clicked() {

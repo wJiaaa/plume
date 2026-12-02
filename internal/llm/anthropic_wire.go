@@ -26,12 +26,31 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts Stre
 		maxTokens = defaultMaxTokens
 	}
 
+	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
+	effort := EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
 	var thinkingCfg *anthropicThinkingConfig
-	if budget := NormalizeThinkingEffort(opts.Thinking).BudgetTokens(); budget > 0 {
-		thinkingCfg = &anthropicThinkingConfig{Type: "enabled", BudgetTokens: budget}
-		if maxTokens <= budget {
-			maxTokens = budget + defaultMaxTokens
+	var outputConfig *anthropicOutputConfig
+	if supportsThinking && effort != ThinkingOff {
+		budget := 0
+		for _, option := range opts.ThinkingOptions {
+			if option.ID == effort {
+				budget = option.BudgetTokens
+				break
+			}
 		}
+		if budget <= 0 {
+			budget = ThinkingBudget(effort)
+		}
+		if thinkingEffortOnly(a.config.Model) || strings.Contains(strings.ToLower(a.config.Model), "glm-5.3") {
+			outputConfig = &anthropicOutputConfig{Effort: mapAnthropicEffort(effort)}
+		} else if budget > 0 {
+			thinkingCfg = &anthropicThinkingConfig{Type: "enabled", BudgetTokens: budget}
+			if maxTokens <= budget {
+				maxTokens = budget + defaultMaxTokens
+			}
+		}
+	} else if supportsThinking && opts.SupportsThinking != nil && !thinkingAlwaysOn(a.config.Model) {
+		thinkingCfg = &anthropicThinkingConfig{Type: "disabled"}
 	}
 
 	sanitized := SanitizeHistory(history)
@@ -50,13 +69,14 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts Stre
 		})
 	}
 	body, err := json.Marshal(anthropicRequest{
-		Model:     a.config.Model,
-		MaxTokens: maxTokens,
-		System:    opts.System,
-		Stream:    true,
-		Thinking:  thinkingCfg,
-		Tools:     opts.Tools,
-		Messages:  messages,
+		Model:        a.config.Model,
+		MaxTokens:    maxTokens,
+		System:       opts.System,
+		Stream:       true,
+		Thinking:     thinkingCfg,
+		OutputConfig: outputConfig,
+		Tools:        opts.Tools,
+		Messages:     messages,
 	})
 	if err != nil {
 		return nil, err
@@ -200,17 +220,22 @@ func readEvents(body io.Reader, handle func(event string, data []byte) error) er
 
 type anthropicThinkingConfig struct {
 	Type         string `json:"type"`
-	BudgetTokens int    `json:"budget_tokens"`
+	BudgetTokens int    `json:"budget_tokens,omitempty"`
+}
+
+type anthropicOutputConfig struct {
+	Effort string `json:"effort,omitempty"`
 }
 
 type anthropicRequest struct {
-	Model     string                   `json:"model"`
-	MaxTokens int                      `json:"max_tokens"`
-	System    string                   `json:"system,omitempty"`
-	Stream    bool                     `json:"stream"`
-	Thinking  *anthropicThinkingConfig `json:"thinking,omitempty"`
-	Tools     []ToolDefinition         `json:"tools,omitempty"`
-	Messages  []anthropicMessage       `json:"messages"`
+	Model        string                   `json:"model"`
+	MaxTokens    int                      `json:"max_tokens"`
+	System       string                   `json:"system,omitempty"`
+	Stream       bool                     `json:"stream"`
+	Thinking     *anthropicThinkingConfig `json:"thinking,omitempty"`
+	OutputConfig *anthropicOutputConfig   `json:"output_config,omitempty"`
+	Tools        []ToolDefinition         `json:"tools,omitempty"`
+	Messages     []anthropicMessage       `json:"messages"`
 }
 
 type anthropicMessage struct {

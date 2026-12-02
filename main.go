@@ -56,6 +56,9 @@ func main() {
 	} else {
 		a.projects = projects
 	}
+	if provErr := a.loadProviders(); provErr != nil && a.errorText == "" {
+		a.errorText = provErr.Error()
+	}
 	if prefsErr != nil {
 		a.errorText = prefsErr.Error()
 	}
@@ -111,6 +114,7 @@ func main() {
 		_ = setupDesktopBridge(window, a, pluginRT)
 		pluginRT.StartAsync(appCtx)
 		go watchGateway(appCtx, dataDir, window.Update, a)
+		a.startModelCatalogSync(appCtx)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

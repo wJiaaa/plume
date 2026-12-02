@@ -48,16 +48,18 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 	}
 
 	store, turnAgent, update := a.store, a.agent, a.update
-	turnModel := a.newModel(a.gateway, model.modelID)
+	turnModel := a.createTurnModel(model)
 	retryPolicy := a.prefs.retryPolicy()
+	supportsThinking := model.supportsThinking
 	streamOpts := llm.StreamOptions{
-		Thinking: a.prefs.thinkingEffort(),
-		Retry:    &retryPolicy,
-		MediaDir: a.mediaDir(),
+		Thinking:         llm.EffectiveThinking(a.prefs.thinkingEffort(), supportsThinking, model.thinkingOptions),
+		SupportsThinking: &supportsThinking,
+		ThinkingOptions:  model.thinkingOptions,
+		Retry:            &retryPolicy,
+		MediaDir:         a.mediaDir(),
 	}
 	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12
-	gatewaySnap := a.gateway
-	modelIDSnap := model.modelID
+	modelSnap := model
 	newProjectID, newCWD := "", ""
 	if sessionID == "" {
 		if curProj := a.currentProject(); curProj != nil {
@@ -88,7 +90,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 
 		// 若本会话是新开的首轮且消息足够长，后台并行生成智能标题，不阻塞主回复。
 		if wantAutoTitle {
-			titleModel := a.newModel(gatewaySnap, modelIDSnap)
+			titleModel := a.createTurnModel(modelSnap)
 			go func(sid, firstText string) {
 				updated, ok, err := turnAgent.GenerateTitle(context.Background(), titleModel, sid, firstText)
 				if err == nil && ok {

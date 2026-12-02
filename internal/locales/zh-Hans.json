@@ -139,8 +139,48 @@
   "settingsModelsHowToStep1": "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。",
   "settingsModelsHowToStep2": "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。",
   "settingsModelsGroupTitle": "模型",
+  "settingsModelsSetupDisclosure": "插件目录与连接说明",
   "settingsModelsCurrentTitle": "当前模型",
-  "settingsModelsCurrentDetail": "新对话和输入框用这个；和输入框共用一份模型菜单",
+  "settingsModelsCurrentDetail": "新对话和输入框默认使用此模型；也可直接在下方列表点击切换",
+  "settingsModelsCatalogTitle": "可用模型",
+  "settingsModelsCatalogCount": "{count} 个模型",
+  "@settingsModelsCatalogCount": {
+    "description": "Total available model count in settings catalog.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "settingsModelsCatalogFilteredCount": "已显示 {shown} / {total}",
+  "@settingsModelsCatalogFilteredCount": {
+    "description": "Filtered model count in settings catalog.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "4"
+      },
+      "total": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "settingsModelsFilterAll": "全部",
+  "settingsModelsResetFilter": "重置筛选",
+  "settingsModelsCopyID": "复制模型 ID",
+  "settingsModelsCopiedIDToast": "已复制模型 ID",
+  "settingsModelsSelectRowLabel": "切换为模型 {name}",
+  "@settingsModelsSelectRowLabel": {
+    "description": "Accessibility label for selecting a model row in settings.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Claude Sonnet 4"
+      }
+    }
+  },
   "settingsModelsContextSuffix": "{window} 上下文",
   "@settingsModelsContextSuffix": {
     "description": "Context window size suffix for a model entry.",
@@ -151,7 +191,240 @@
       }
     }
   },
+  "settingsModelsMagpieDefaultBadge": "Magpie 默认",
   "settingsModelsMagpieDefaultSuffix": "Magpie 给 Plume 选的",
+  "modelSettingsAddProvider": "添加供应商",
+  "modelSettingsNoProviders": "还没有配置模型供应商",
+  "modelSettingsNoProvidersHint": "添加 OpenAI、Anthropic 或任意兼容网关的 Base URL 与 API Key 即可开始对话",
+  "modelSettingsAddFirst": "添加第一个供应商",
+  "modelSettingsDisabled": "已停用",
+  "modelSettingsPluginTag": "托管",
+  "modelSettingsPluginManaged": "此供应商由 {plugin} 提供，模型列表会随其自动同步。",
+  "@modelSettingsPluginManaged": {
+    "description": "Notice banner for plugin-managed provider.",
+    "placeholders": { "plugin": { "type": "String" } }
+  },
+  "modelSettingsCatalogStatus": "模型目录：{source} · 更新于 {date} · {count} 个模型",
+  "@modelSettingsCatalogStatus": {
+    "description": "Model settings: modelSettingsCatalogStatus.",
+    "placeholders": { "source": { "type": "String" }, "date": { "type": "String" }, "count": { "type": "int" } }
+  },
+  "modelSettingsCatalogUpdate": "立即更新",
+  "modelSettingsCatalogUpdating": "正在更新…",
+  "modelSettingsCatalogUpdated": "已更新",
+  "modelSettingsCatalogUnchanged": "已是最新",
+  "modelSettingsCatalogFailed": "更新失败：{error}",
+  "@modelSettingsCatalogFailed": {
+    "description": "Model settings: modelSettingsCatalogFailed.",
+    "placeholders": { "error": { "type": "String" } }
+  },
+  "providerSummary": "{api} · {count} 个模型",
+  "@providerSummary": {
+    "description": "Provider protocol and model count summary.",
+    "placeholders": {
+      "api": { "type": "String" },
+      "count": { "type": "int" }
+    }
+  },
+  "providerRename": "重命名供应商",
+  "providerEnable": "启用供应商",
+  "providerDelete": "删除供应商",
+  "providerDeleteConfirm": "删除供应商「{name}」？",
+  "@providerDeleteConfirm": {
+    "description": "Delete provider confirmation title.",
+    "placeholders": { "name": { "type": "String" } }
+  },
+  "providerDeleteDetail": "将移除该供应商及其下 {count} 个模型配置，此操作不可撤销。",
+  "@providerDeleteDetail": {
+    "description": "Delete provider confirmation detail.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerConnectionSection": "连接配置",
+  "providerApiFormat": "API 格式",
+  "providerApiFormatDetail": "Responses → /v1/responses，Chat Completions → /v1/chat/completions，Messages → /v1/messages",
+  "providerKeySavedPlaceholder": "已保存（输入新密钥可替换）",
+  "providerShowKey": "显示密钥",
+  "providerHideKey": "隐藏密钥",
+  "providerTest": "测试连接",
+  "providerTesting": "测试中…",
+  "providerTestPassed": "已连通",
+  "providerTestFailed": "测试失败",
+  "providerModelsTitle": "模型列表",
+  "providerModelsFetch": "拉取模型",
+  "providerModelsFetching": "拉取中…",
+  "providerModelsAdd": "添加模型",
+  "providerModelsSelect": "选择",
+  "providerModelsDeleteSelected": "删除已选 ({count})",
+  "@providerModelsDeleteSelected": {
+    "description": "Batch delete selected models button.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerModelsEmpty": "尚未添加模型，点击「拉取模型」或「添加模型」开始配置",
+  "providerModelsDefaultBadge": "默认",
+  "providerModelsMakeDefault": "设为默认模型",
+  "providerModelsEdit": "编辑模型",
+  "providerModelsDelete": "删除模型",
+  "providerModelsTestOne": "测试此模型",
+  "providerModelsDeleteConfirm": "删除模型「{id}」？",
+  "@providerModelsDeleteConfirm": {
+    "description": "Delete single model confirmation title.",
+    "placeholders": { "id": { "type": "String" } }
+  },
+  "providerModelsDeleteManyConfirm": "删除选中的 {count} 个模型？",
+  "@providerModelsDeleteManyConfirm": {
+    "description": "Delete multiple models confirmation title.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerModelsDeleteDefaultDetail": "它是当前的默认模型，删掉之后要另选一个。",
+  "providerModelsDeleteManyDefaultDetail": "其中有当前的默认模型，删掉之后要另选一个。",
+  "providerModelsConnectFailed": "连接失败：",
+  "modelCapThinking": "思考推理",
+  "modelCapImages": "视觉输入",
+  "modelCapTools": "工具调用",
+  "providerAddTitle": "添加模型供应商",
+  "providerAddName": "名称",
+  "providerAddNamePlaceholder": "例如 OpenAI、Anthropic 或公司网关",
+  "providerAddUrlInvalid": "地址必须以 http:// 或 https:// 开头",
+  "providerAddKeyHint": "可选；本地服务（如 Ollama）可留空",
+  "providerAddAutoFetch": "添加后自动拉取模型",
+  "providerAddAutoFetchDetail": "保存后自动请求 /v1/models 并打开模型选择列表",
+  "modelEditorAddTitle": "添加模型",
+  "modelEditorEditTitle": "编辑模型",
+  "modelEditorModelId": "模型 ID",
+  "modelEditorDisplayName": "显示名称",
+  "modelEditorDisplayNameHint": "可选，留空则直接显示模型 ID",
+  "modelEditorContextWindow": "上下文窗口 (tokens)",
+  "modelEditorMaxOutput": "最大输出 (tokens)",
+  "modelEditorCapabilities": "模型能力",
+  "settingsImageModelTitle": "默认生图模型",
+  "settingsImageModelDetail": "与对话模型独立；选择「自动」时使用第一个可用的生图模型",
+  "settingsImageModelAuto": "自动",
+  "settingsImageModelNone": "尚未配置生图模型",
+  "modelEditorInvalidNumber": "请输入大于 0 的整数",
+  "modelEditorModelIdHint": "发送给供应商的实际模型名，例如 deepseek-v4-flash",
+  "modelEditorInputPrice": "输入价格（$/百万 token）",
+  "modelEditorOutputPrice": "输出价格（$/百万 token）",
+  "modelEditorCacheReadPrice": "缓存命中价格（$/百万 token）",
+  "modelEditorCacheWritePrice": "缓存写入价格（$/百万 token）",
+  "modelEditorPriceNotSet": "未设置",
+  "modelEditorInvalidPrice": "请输入不小于 0 的数字",
+  "modelEditorPriceIncomplete": "输入价格和输出价格要一起填写",
+  "modelEditorNoPriceDetail": "未设置价格；未匹配的模型只统计 token，不估算费用",
+  "modelEditorCatalogPrice": "价格从 pi.dev 模型目录填入（参考估算）",
+  "modelEditorCatalogTiers": "，含 {count} 档长上下文价格",
+  "@modelEditorCatalogTiers": {
+    "description": "Model settings: modelEditorCatalogTiers.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "modelEditorManualPrice": "当前使用手动填写的价格",
+  "catalogFill": "从模型目录填入",
+  "catalogFillDetail": "搜索 pi.dev 模型目录，选中后填入上下文、输出上限、能力和价格，之后可以随意修改；不会改动模型 ID。",
+  "catalogSearch": "搜索模型目录",
+  "catalogSearchPlaceholder": "搜索目录：GPT、Gemini、Kimi、Qwen、HY、GLM、Claude…",
+  "catalogResults": "模型目录搜索结果",
+  "catalogSuggested": "按模型 ID 找到：",
+  "catalogMissing": "目录暂无该型号，请手动填写。",
+  "catalogPrice": "${input} / ${output} 每百万 token",
+  "@catalogPrice": {
+    "description": "Model settings: catalogPrice.",
+    "placeholders": { "input": { "type": "String" }, "output": { "type": "String" } }
+  },
+  "catalogNoPrice": "暂无价格",
+  "fetchModelsTitle": "拉取模型",
+  "fetchModelsTotalCount": "{count} 个",
+  "@fetchModelsTotalCount": {
+    "description": "Total fetched model count badge.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "fetchModelsSearch": "搜索模型 ID，或输入自定义模型 ID…",
+  "fetchModelsAddedGroup": "已添加",
+  "fetchModelsAvailableGroup": "可添加",
+  "fetchModelsNoChanges": "未做更改",
+  "fetchModelsApply": "应用变更",
+  "fetchModelsNoneListed": "端点未返回可列出的模型，可在上方输入模型 ID 手动添加",
+  "fetchModelsNothingNew": "列出的模型都已添加。要用没列出的模型，在上面输入名字",
+  "fetchModelsNoMatch": "没有找到匹配的模型",
+  "fetchModelsWillRemove": "将移除",
+  "fetchModelsTyped": "手动添加",
+  "fetchModelsUnlisted": "未列出",
+  "fetchModelsUnlistedDetail": "这次拉取的列表里没有它：可能已下线，也可能只是没被列出",
+  "fetchModelsAddTyped": "添加这个模型",
+  "fetchModelsToAdd": "新增 {count} 个",
+  "@fetchModelsToAdd": {
+    "description": "Model settings: fetchModelsToAdd.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "fetchModelsToRemove": "移除 {count} 个",
+  "@fetchModelsToRemove": {
+    "description": "Model settings: fetchModelsToRemove.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "fetchModelsApplyAdd": "添加 {count} 个",
+  "@fetchModelsApplyAdd": {
+    "description": "Model settings: fetchModelsApplyAdd.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "fetchModelsApplyRemove": "移除 {count} 个",
+  "@fetchModelsApplyRemove": {
+    "description": "Model settings: fetchModelsApplyRemove.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "fetchModelsApplyBoth": "应用 {count} 项更改",
+  "@fetchModelsApplyBoth": {
+    "description": "Model settings: fetchModelsApplyBoth.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerTransferImport": "导入供应商…",
+  "providerTransferExport": "导出供应商…",
+  "providerTransferImportTitle": "导入模型供应商",
+  "providerTransferExportTitle": "导出模型供应商",
+  "providerTransferExportConfirm": "导出包含 API Key 的配置文件？",
+  "providerTransferExportDetail": "导出的 JSON 文件将以明文保存已配置的 API Key，请妥善保管并避免公开分享。",
+  "providerTransferExportAction": "继续导出",
+  "providerTransferExported": "已导出 {count} 个供应商",
+  "@providerTransferExported": {
+    "description": "Toast after exporting providers.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerTransferImported": "已导入 {count} 个供应商",
+  "@providerTransferImported": {
+    "description": "Toast after importing providers.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerTransferBadgeAdd": "新增",
+  "providerTransferBadgeReplace": "覆盖",
+  "providerTransferImportSelected": "导入已选 ({count})",
+  "@providerTransferImportSelected": {
+    "description": "Import selected providers button.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerTransferImportPlan": "新增 {add} 个，覆盖 {replace} 个",
+  "@providerTransferImportPlan": {
+    "description": "Model settings: providerTransferImportPlan.",
+    "placeholders": { "add": { "type": "int" }, "replace": { "type": "int" } }
+  },
+  "providerTransferModelCount": "{count} 个模型",
+  "@providerTransferModelCount": {
+    "description": "Model settings: providerTransferModelCount.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerTransferKeyIncluded": "文件里带着这个供应商的 API Key",
+  "providerTransferKeyKept": "文件里没有密钥，沿用本机已配置的那个",
+  "providerTransferKeyMissing": "文件里没有密钥，导入后要自己填",
+  "providerTransferDropped": "文件里有 {count} 条读不出来，已跳过。",
+  "@providerTransferDropped": {
+    "description": "Model settings: providerTransferDropped.",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "providerTransferErrorNotJson": "这不是一个 JSON 文件",
+  "providerTransferErrorNotBundle": "这不是 Plume 导出的供应商文件",
+  "providerTransferErrorTooNew": "这个文件来自更新的版本，先升级 Plume 再导入",
+  "providerTransferErrorNoProviders": "文件里没有可以导入的供应商",
+  "providerTransferExportedWithKeys": "已导出 {count} 个供应商，文件含 API Key，请妥善保管",
+  "@providerTransferExportedWithKeys": {
+    "description": "Model settings: providerTransferExportedWithKeys.",
+    "placeholders": { "count": { "type": "int" } }
+  },
   "settingsStorageLoading": "读取中…",
   "settingsStorageLoadFailed": "读取存储信息失败：{reason}",
   "@settingsStorageLoadFailed": {
@@ -417,6 +690,7 @@
   "commonClearSearch": "清空搜索",
   "commonRemove": "移除",
   "commonAdd": "添加",
+  "commonMore": "更多",
   "commonDelete": "删除",
   "commonStop": "停止",
   "commonSend": "发送",

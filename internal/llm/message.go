@@ -5,6 +5,7 @@ package llm
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -27,34 +28,24 @@ const (
 type ThinkingEffort string
 
 const (
-	ThinkingOff    ThinkingEffort = "off"
-	ThinkingLow    ThinkingEffort = "low"
-	ThinkingMedium ThinkingEffort = "medium"
-	ThinkingHigh   ThinkingEffort = "high"
+	ThinkingOff     ThinkingEffort = "off"
+	ThinkingMinimal ThinkingEffort = "minimal"
+	ThinkingLow     ThinkingEffort = "low"
+	ThinkingMedium  ThinkingEffort = "medium"
+	ThinkingHigh    ThinkingEffort = "high"
+	ThinkingXHigh   ThinkingEffort = "xhigh"
+	ThinkingMax     ThinkingEffort = "max"
+	ThinkingUltra   ThinkingEffort = "ultra"
 )
 
-// NormalizeThinkingEffort 把空值或未知档位规范化为有效的枚举值。
+// NormalizeThinkingEffort 保留标准及非空自定义档位；空值仍兼容为关闭。
 func NormalizeThinkingEffort(v ThinkingEffort) ThinkingEffort {
-	switch v {
-	case ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh:
-		return v
-	default:
-		return ThinkingOff
-	}
+	return ThinkingEffort(strings.TrimSpace(string(v)))
 }
 
-// BudgetTokens 返回 Anthropic extended thinking 对应的预算 token；关闭时返回 0。
+// BudgetTokens 返回 Anthropic extended thinking 对应的兼容预算 token；关闭时返回 0。
 func (e ThinkingEffort) BudgetTokens() int {
-	switch e {
-	case ThinkingLow:
-		return 2048
-	case ThinkingMedium:
-		return 8192
-	case ThinkingHigh:
-		return 16384
-	default:
-		return 0
-	}
+	return ThinkingBudget(e)
 }
 
 // ToolDefinition 是发给模型的单个工具声明（JSON Schema 格式）。
@@ -231,11 +222,14 @@ type StreamCallbacks struct {
 
 // StreamOptions 控制单次模型请求的附加参数。
 type StreamOptions struct {
-	System    string
-	Tools     []ToolDefinition
-	Thinking  ThinkingEffort
-	MaxTokens int
-	Retry     *RetryPolicy
+	System   string
+	Tools    []ToolDefinition
+	Thinking ThinkingEffort
+	// SupportsThinking 为 nil 表示旧调用方未提供模型能力；非 nil 时严格按模型能力发思考开关。
+	SupportsThinking *bool
+	ThinkingOptions  []ThinkingOption
+	MaxTokens        int
+	Retry            *RetryPolicy
 	// MediaDir 用于按 Content.Path 读取本地图片文件。
 	MediaDir string
 }
