@@ -12,11 +12,18 @@ import (
 )
 
 const (
-	// followReleaseMs 对齐 RELEASE_MS：释放层里攒下的缓冲最迟这么多毫秒放空，把估速偏差吃掉。
+	// followReleaseMs 对齐 Electron RELEASE_MS：快速输出与超出常规单行的积压最迟这么久放空（毫秒）。
 	followReleaseMs = 40.0
-	// followReleaseMinRate 对齐 RELEASE_MIN_RATE（像素/毫秒）：慢于它的一行一行输出不走释放层，
-	// 行间空隙比弹簧的时间常数长，台阶各自被抹成小坡就够了。
-	followReleaseMinRate = 0.5
+	// followReleaseFastRate 对齐 Electron RELEASE_MIN_RATE（像素/毫秒）：高于该速率直接走快速释放公式。
+	followReleaseFastRate = 0.5
+	// followReleaseTailMs 是停笔收尾（!live）时的释放窗，让末尾几行与操作栏顺滑快速落定。
+	followReleaseTailMs = 80.0
+	// followGapMaxMs 限制慢速单次行间隔估计上限，避免长停顿把释放窗拉得过长。
+	followGapMaxMs = 300.0
+	// followGapResetMs 超过该静默时长再长高视作新的一阵输出，重置行间隔估计。
+	followGapResetMs = 1500.0
+	// followGapAlpha 是连续长高间隔的指数平滑系数。
+	followGapAlpha = 0.3
 	// followTail 对齐 TAIL_MS：写完以后还算输出的时长，最后几个字还在放出来、淡入。
 	followTail = time.Second
 	// followJumpMax：一次长高超过这么多（打开会话、一次倒进来一大篇）不追，一步到位；对齐 Electron 按视口高的门槛。
@@ -28,14 +35,19 @@ const (
 type replyGrowth struct {
 	natural  float64
 	measured bool
+	seenLive bool
+	catching bool
 	ramp     data.Spring
 	release  float64
 	at       time.Time
 	// flow 是最近小幅长高的总量（按 followFlowTauMs 衰减），flowAt 是记下它的时刻，since 是这一阵输出开始的时刻。
-	flow    float64
-	flowAt  time.Time
-	since   time.Time
-	endedAt time.Time
+	flow   float64
+	flowAt time.Time
+	since  time.Time
+	// lastGrow 与 gap 估计连续两次长高之间的平均间隔（毫秒），让慢速逐行输出也按行间隔均匀放出缓冲。
+	lastGrow time.Time
+	gap      float64
+	endedAt  time.Time
 }
 
 // followStiffness 对齐 Electron stiffness 里随输出速度的那一项（1/ms）：慢的时候软、快的时候硬，稳定输出时落后约 followChaseLag。
@@ -46,6 +58,22 @@ func followStiffness(rate float64) float64 {
 	return min(1/followTauMinMs, max(1/followTauMaxMs, 3*rate/followChaseLag))
 }
 
+// followReleaseSpeed 返回释放层此刻的放出速率（像素/毫秒）：
+// 快速输出直接沿用 Electron 的 rate + buffered/40ms；停笔收尾按 80ms 窗平滑放完；
+// 慢速输出时常规单行内的缓冲按实测行间隔匀速放，超出单行的代码块/表格等突增积压按 40ms 快速吃掉。
+func followReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
+	if rate >= followReleaseFastRate {
+		return rate + buffered/followReleaseMs
+	}
+	if !live {
+		return rate + buffered/followReleaseTailMs
+	}
+	window := max(followReleaseMs, min(followGapMaxMs, gap))
+	normal := min(followChaseLag, rate*window)
+	excess := max(0.0, buffered-normal)
+	return max(rate, min(buffered, normal)/window) + excess/followReleaseMs
+}
+
 // buildGrowingReply 画一条回复正文：live（还在写、或写完后 followTail 内）时布局高度按释放层和第一级弹簧追向内容的真实高度，
 // 内容本身不裁——追不上的那一截画在下面的透明占位槽和视口边缘之下，和 Electron 里滚动落后时一样从视口底边升上来。
 // 返回长高是否已经追平：追平之前操作栏不出来，免得压在还没让出位置的正文上。
@@ -54,11 +82,31 @@ func (a *app) buildGrowingReply(c *ui.Context, view *sessionView, key string, li
 	st := ui.Local(wrap, "reply-growth", func() replyGrowth { return replyGrowth{} })
 	now := c.Now()
 	if live {
+		st.seenLive = true
 		st.endedAt = time.Time{}
-	} else if st.endedAt.IsZero() {
+	} else if st.seenLive && st.endedAt.IsZero() {
 		st.endedAt = now
 	}
-	output := live || now.Sub(st.endedAt) < followTail
+	output := live || (st.seenLive && now.Sub(st.endedAt) < followTail)
+
+	// 先构建正文并读取上一帧的真实布局高度，减少一帧测量滞后；外层 host 只负责测量与变化通知，不覆写正文自身回调。
+	var host ui.Element
+	wrap.Children(func() {
+		host = ui.Column(c.Key(key + "-body")).FillWidth().Shrink(0)
+		host.Children(func() {
+			body().Shrink(0)
+		})
+	})
+	if measured := float64(host.LayoutBounds().H); measured > 0 {
+		if st.measured {
+			st.addFlow(now, measured-st.natural)
+		} else {
+			// 头一次量到：已有的内容原样占位，不从 0 长起来。
+			st.ramp = data.Spring{At: measured}
+			st.release = measured
+		}
+		st.natural, st.measured = measured, true
+	}
 
 	natural := st.natural
 	dt := 16.0
@@ -68,66 +116,72 @@ func (a *app) buildGrowingReply(c *ui.Context, view *sessionView, key string, li
 	st.at = now
 
 	settled := true
+	pinned := false
 	pending := natural - st.ramp.At
+	// 输出刚结束时若第一级上一帧仍在收尾，继续平滑追完而不硬跳；已追平的历史消息不再因窗口缩放触发追赶。
+	active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
 	switch {
-	case !st.measured || !output || a.reduceMotion(c) || pending < 0 || pending > followJumpMax:
+	case !st.measured || !active || a.reduceMotion(c) || pending < 0 || pending > followJumpMax:
 		// 头一次量到（打开会话、切回来）、不在输出、要求少动效、内容变矮或一次长了一大截：一步到位。
 		st.ramp = data.Spring{At: natural}
 		st.release = natural
+		st.catching = false
+		if !output {
+			st.seenLive = false
+		}
 	default:
 		rate := st.outputRate(now)
 		omega := followStiffness(rate)
-		if rate >= followReleaseMinRate {
-			// 长高不直接进弹簧的目标，先进缓冲，按「输出速度 + 缓冲/40ms」放出来：目标从台阶变成连续的斜坡。
-			if natural > st.release {
-				buffered := natural - st.release
-				st.release += min(buffered, (rate+buffered/followReleaseMs)*dt)
-			} else {
-				st.release = natural
-			}
-			if st.release > st.ramp.At {
-				data.AdvanceSpring(&st.ramp, st.release, omega, dt)
-			}
+		// 无论快慢都经过释放层：慢速单行按行间隔匀速放，快速输出、突发大块和停笔收尾按短窗口跟手追平。
+		if natural > st.release {
+			buffered := natural - st.release
+			st.release += min(buffered, followReleaseSpeed(rate, buffered, st.gap, live)*dt)
 		} else {
-			data.AdvanceSpring(&st.ramp, natural, omega, dt)
 			st.release = natural
+		}
+		if st.release > st.ramp.At {
+			data.AdvanceSpring(&st.ramp, st.release, omega, dt)
 		}
 		// 临界阻尼带着速度也可能越过目标一点：布局高度不超过内容。
 		if st.ramp.At > natural {
 			st.ramp = data.Spring{At: natural}
 		}
 		view.followFlow.chaseOmega, view.followFlow.chaseAt = omega, now
+		pinned = true
 		if natural-st.ramp.At >= 0.5 {
 			settled = false
-			wrap.Height(float32(st.ramp.At))
+			st.catching = true
 			c.AnimationFrame()
 		} else {
 			st.ramp = data.Spring{At: natural}
+			st.release = natural
+			st.catching = false
+			if !output {
+				pinned = false
+				st.seenLive = false
+			}
 		}
 	}
 
-	wrap.Children(func() {
-		el := body().Shrink(0)
-		measured := float64(el.Bounds().H)
-		if measured > 0 {
-			if st.measured {
-				st.addFlow(now, measured-st.natural)
-			} else {
-				// 头一次量到：已有的内容原样占位，不从 0 长起来。
-				st.ramp = data.Spring{At: measured}
-				st.release = measured
+	if pinned {
+		wrap.Height(float32(st.ramp.At))
+		// 输出期间持续压住布局高度，防止新行进布局当帧先撑高列表再被拉回；
+		// 绘制阶段拿到当帧真实高度，若发生变化立刻请求下一帧更新 natural，避免定时轮询也避免漏帧。
+		expected := st.natural
+		services := c.Services()
+		host.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+			if r.H > 0 && math.Abs(float64(r.H)-expected) >= 0.5 {
+				services.Invalidate()
 			}
-			st.natural, st.measured = measured, true
-		}
-	})
-	if output && !st.measured {
+		})
+	} else if output && !st.measured {
 		// 内容还没排过：要一帧量到它。
 		c.AnimationFrame()
 	}
 	return settled
 }
 
-// addFlow 记下一次长高：一屏以内的小幅长高才算输出（对齐 CHASE_MAX），计进输出速度。
+// addFlow 记下一次长高：一屏以内的小幅长高才算输出（对齐 CHASE_MAX），计进输出速度与行间隔估计。
 func (st *replyGrowth) addFlow(now time.Time, grew float64) {
 	kept := 0.0
 	if !st.flowAt.IsZero() {
@@ -137,8 +191,26 @@ func (st *replyGrowth) addFlow(now time.Time, grew float64) {
 	if grew >= 1 && grew <= followChaseMax {
 		added = grew
 	}
-	if added > 0 && kept < 1 {
-		st.since = now
+	if added > 0 {
+		if kept < 1 {
+			st.since = now
+			st.gap = 0
+			st.lastGrow = time.Time{}
+		}
+		if !st.lastGrow.IsZero() {
+			iv := float64(now.Sub(st.lastGrow)) / float64(time.Millisecond)
+			if iv > followGapResetMs {
+				st.gap = 0
+			} else if iv > 0 {
+				clamped := min(followGapMaxMs, iv)
+				if st.gap == 0 {
+					st.gap = clamped
+				} else {
+					st.gap += followGapAlpha * (clamped - st.gap)
+				}
+			}
+		}
+		st.lastGrow = now
 	}
 	st.flow, st.flowAt = kept+added, now
 }
