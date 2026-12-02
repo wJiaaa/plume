@@ -160,8 +160,13 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								Label(m.ChatComposerLabel()).Placeholder(placeholder).
 								PlaceholderColor(p.inkFaint).
 								FontSize(a.prefs.fontSizeValue()).LineHeight(20.0/14.0).TextColor(p.ink).CaretColor(p.ink).
-								Padding(12, 16, 12, 16).Lines(2, 8).AutoFocus().
-								Bind(&a.inputHandle)
+								Padding(12, 16, 12, 16).Lines(2, 8).
+								Bind(&a.inputHandle).
+								ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+							if centered {
+								input.AutoFocus()
+							}
+							a.composerFocusedLast = input.Focused()
 							if input.Focused() {
 								// 新挂载首帧 AutoFocus 同步落焦时父链尚未 commit，FocusWithin 会滞后一帧；
 								// 这里同步计入聚焦态，避免首帧画暗灰边框、下帧再闪成强调色。
@@ -307,7 +312,8 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
 									action.OnClick(submit)
 								default:
-									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
+									action.Background(p.cardHover).Border(1, p.line).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
+									iconColor = p.ink
 								}
 								action.Children(func() {
 									ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)

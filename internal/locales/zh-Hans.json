@@ -2766,5 +2766,366 @@
       }
     }
   },
-  "settingsAboutBrandTagline": "原生 AI 工作台 · MyGo"
+  "settingsAboutBrandTagline": "原生 AI 工作台 · MyGo",
+  "branchMenuCreateAndSwitch": "创建并切换到分支 {branch}",
+  "@branchMenuCreateAndSwitch": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceGitUnreadable": "Git 仓库不可读：{err}",
+  "@workspaceGitUnreadable": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceWriteSensitive": "写入系统目录、密钥目录或 Shell 启动文件需要你确认",
+  "toolEditConflictModified": "目标文件在等待审批期间已被外部修改，请重新读取后再编辑。",
+  "toolSummaryEditConflict": "文件已被外部修改",
+  "approvalWaitingTag": "等待确认",
+  "approvalTimedOut": "等待审批超时（5 分钟），已自动拒绝。",
+  "notifyStatusApproval": "等待你的批准",
+  "notifyDesktopApprovalTitle": "等待你的批准",
+  "sidebarStatusApproval": "等待你的批准",
+  "sidebarGroupApproval": "{count} 个会话等待批准",
+  "@sidebarGroupApproval": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectCfgSymlinkIgnored": "忽略符号链接形式的 .plume/config.json",
+  "toastTroubleshoot": "排查",
+  "toastTroubleshootTooltip": "在空白对话中排查这个错误",
+  "toastTroubleshootPrompt": "帮我排查下面这个错误：\n\n{detail}",
+  "@toastTroubleshootPrompt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "windowMinimizeLabel": "最小化",
+  "windowMaximizeLabel": "最大化或还原",
+  "windowCloseLabel": "关闭窗口",
+  "settingsAboutReleasesTitle": "版本发布",
+  "settingsAboutReleasesDetail": "在浏览器中查看全部历史版本与发行说明",
+  "settingsAboutReleasesButton": "查看发布页",
+  "panelTerminalSearchPlaceholder": "在终端中查找…",
+  "panelTerminalSearchPrev": "上一个匹配",
+  "panelTerminalSearchNext": "下一个匹配",
+  "panelTerminalSearchClose": "关闭查找",
+  "panelTerminalCloseConfirmTitle": "终端仍在运行程序",
+  "panelTerminalCloseConfirmDetail": "「{title}」里还有程序正在运行，关闭标签将终止它。确定关闭吗？",
+  "@panelTerminalCloseConfirmDetail": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "panelTerminalCloseConfirmButton": "关闭终端",
+  "filesNewFolderLabel": "新建文件夹",
+  "filesNewFolderPlaceholder": "输入相对路径，如 src/components",
+  "filesSearchInFolder": "在此文件夹中搜索",
+  "filesSearchScopePrefix": "范围：{dir}",
+  "@filesSearchScopePrefix": {
+    "placeholders": {
+      "dir": {
+        "type": "String"
+      }
+    }
+  },
+  "filesRenameLabel": "重命名",
+  "filesRenameFailedToast": "重命名失败：{err}",
+  "@filesRenameFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "filesCutLabel": "剪切",
+  "filesCopyLabel": "复制",
+  "filesPasteLabel": "粘贴",
+  "filesDuplicateLabel": "创建副本",
+  "filesTrashLabel": "移至废纸篓",
+  "filesDeletePermanentLabel": "永久删除",
+  "filesDeleteConfirmTitle": "确认永久删除？",
+  "filesDeleteConfirmDetail": "将永久删除「{name}」（共 {count} 项），此操作不可撤销。",
+  "@filesDeleteConfirmDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesConflictTitle": "目标位置已有同名项目",
+  "filesConflictDetail": "「{name}」已存在，要替换为新内容吗？",
+  "@filesConflictDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "filesConflictReplace": "替换",
+  "filesOpenInTerminal": "在终端中打开",
+  "filesRootProtectedToast": "无法重命名、移动或删除项目根目录",
+  "filesSelfOrChildMoveToast": "无法将文件夹移动到自身或子目录中",
+  "filesCopyCountToast": "已复制 {count} 项",
+  "@filesCopyCountToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesCutCountToast": "已剪切 {count} 项",
+  "@filesCutCountToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesMovedCountToast": "已移动 {count} 项",
+  "@filesMovedCountToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesTrashedCountToast": "已移至废纸篓（{count} 项）",
+  "@filesTrashedCountToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesDeletedCountToast": "已永久删除 {count} 项",
+  "@filesDeletedCountToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesOpFailedToast": "文件操作失败：{err}",
+  "@filesOpFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "previewUnsafePathError": "出于安全考虑，不允许预览工作区外的网络共享或系统设备路径",
+  "previewMediaPlay": "播放",
+  "previewMediaPause": "暂停",
+  "previewMediaMute": "静音",
+  "previewMediaUnmute": "取消静音",
+  "previewMediaLoop": "循环播放",
+  "previewMediaSpeed": "倍速",
+  "previewAudioTitle": "音频预览",
+  "previewVideoLoading": "正在加载视频…",
+  "previewMediaUnsupported": "当前环境暂不支持内嵌播放此格式，可使用系统默认应用打开",
+  "sessionRecordCorrupted": "[此条历史记录已损坏，无法解析]",
+  "sessionSchemaTooNew": "当前会话库版本（v{got}）高于此版本 Plume 支持的最高版本（v{max}），请升级应用后打开；为保护数据，当前进程不会修改任何库文件。",
+  "@sessionSchemaTooNew": {
+    "placeholders": {
+      "got": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionDBFatalTitle": "无法打开会话数据库",
+  "sessionExportToolSummary": "工具：{name}",
+  "@sessionExportToolSummary": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionExportToolSummaryWithDetail": "工具：{name}（{summary}）",
+  "@sessionExportToolSummaryWithDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxCopyFallbackSaveToast": "写入剪贴板失败，已改用「另存为」导出图片",
+  "mdContextOpenInEditor": "在 {editor} 中打开",
+  "@mdContextOpenInEditor": {
+    "placeholders": {
+      "editor": {
+        "type": "String"
+      }
+    }
+  },
+  "mdContextOpenWith": "打开方式",
+  "mdContextOpenInBrowserName": "在 {browser} 中打开",
+  "@mdContextOpenInBrowserName": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
+  "mdContextCopiedPathToast": "已复制路径",
+  "mdFileCandidatesTitle": "找到多个同名文件",
+  "mdFileHoverOpenHint": "点击在文件面板中预览",
+  "mdFileHoverMultipleHint": "{count} 个同名候选 · 点击选择",
+  "@mdFileHoverMultipleHint": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarSectionInProgress": "进行中",
+  "sidebarHoverMessages": "{count} 条消息",
+  "@sidebarHoverMessages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarHoverProjectInfo": "{path}\n{sessions} 个会话 · {folders} 个目录",
+  "@sidebarHoverProjectInfo": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "sessions": {
+        "type": "int"
+      },
+      "folders": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionMenuCopyCWD": "复制工作目录",
+  "sessionMenuCopiedCWDToast": "已复制工作目录",
+  "sessionMoveRunningDeniedToast": "会话正在运行，请结束后再移动",
+  "projectMenuEdit": "编辑项目",
+  "projectMenuArchiveCount": "归档聊天 ({count})",
+  "@projectMenuArchiveCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectEditNameLabel": "项目名称",
+  "projectEditSave": "保存",
+  "sessionDeleteWithChildren": "连后续会话一起删 ({count})",
+  "@sessionDeleteWithChildren": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelSwitchResendTitle": "切换模型并重发？",
+  "modelSwitchResendDetail": "当前会话正在连接或等待重试，是否切换为「{model}」并重新发送这一轮？",
+  "@modelSwitchResendDetail": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "modelSwitchResendConfirm": "切换并重发",
+  "settingsNavGroupInterface": "界面",
+  "settingsNavGroupBehavior": "常规与交互",
+  "settingsNavGroupModels": "模型",
+  "settingsPreferredEditorTitle": "默认外部编辑器",
+  "settingsPreferredEditorDetail": "文件签右键「在编辑器中打开」时使用的本机编辑器",
+  "settingsPreferredEditorAuto": "自动（优先 Zed）",
+  "settingsCollapseArchiveTitle": "归档后收起项目",
+  "settingsCollapseArchiveDetail": "归档一个项目的全部聊天后，自动折叠侧栏中该项目分组",
+  "settingsArchivedFilterAll": "全部项目",
+  "settingsArchivedLooseGroup": "未归属项目",
+  "settingsArchivedExpandAll": "全部展开",
+  "settingsArchivedCollapseAll": "全部收起",
+  "settingsStorageCustomRangeTitle": "按日期区间清理",
+  "settingsStorageCustomRangeDetail": "删除更新时间落在所选起止日期之间的历史会话",
+  "settingsStorageCustomRangeButton": "清理区间",
+  "settingsStorageDateStart": "开始日期",
+  "settingsStorageDateEnd": "结束日期",
+  "settingsStorageDateInvalid": "请输入合法的 YYYY-MM-DD 起止日期（结束不早于开始）",
+  "settingsStoragePurgeRangeDone": "已清理区间内 {count} 条会话",
+  "@settingsStoragePurgeRangeDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsStoragePurgeRangeNone": "所选日期区间内没有可清理的会话",
+  "mdContextCopiedLinkToast": "已复制链接",
+  "markdownDetailsDefaultSummary": "详情",
+  "mediaSeekSliderLabel": "播放进度",
+  "settingsStorageDatePreset": "近 {days} 天",
+  "@settingsStorageDatePreset": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsStoragePurgeConfirmTitle": "永久清理历史会话？",
+  "settingsStoragePurgeDaysConfirmDetail": "将永久删除 {days} 天前的所有历史会话及其消息与附件，此操作不可撤销。",
+  "@settingsStoragePurgeDaysConfirmDetail": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsStoragePurgeRangeConfirmDetail": "将永久删除 {start} 至 {end} 期间的所有历史会话及其消息与附件，此操作不可撤销。",
+  "@settingsStoragePurgeRangeConfirmDetail": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsStoragePurgeConfirmAction": "永久清理",
+  "settingsArchivedBatchDeleteConfirmTitle": "永久删除已选归档会话？",
+  "settingsArchivedBatchDeleteConfirmDetail": "将永久删除已选的 {count} 个归档会话，此操作不可撤销。",
+  "@settingsArchivedBatchDeleteConfirmDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "terminalRenameAction": "重命名终端",
+  "terminalRenameTitle": "重命名终端标签",
+  "terminalRenamePlaceholder": "输入自定义名称（留空恢复默认）",
+  "gitSubReposTitle": "发现以下子目录 Git 仓库",
+  "gitSubReposHint": "当前目录不是 Git 仓库，可直接打开下列子目录仓库查看更改。"
 }

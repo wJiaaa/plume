@@ -30,31 +30,49 @@ var (
 	writeRedirectPattern = regexp.MustCompile(`(?:>|>>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\bchmod\b|\bchown\b|\btouch\b|\bmkdir\b)`)
 )
 
-// AssessCommand 评估一条 shell 命令在「帮我批准」和「完全访问」下的风险（对齐旧版 packages/builtin/approval/risk.ts 思路：
-// 默认放行正常开发命令，专门拦住不可逆删除、强推、远程脚本直接进 shell、提权以及任何对密钥/系统/数据目录的读写）。
+// AssessCommand 评估一条 shell 命令在默认受限模式下的风险（任何档位对密钥和 Plume 数据目录均强拦截）。
 func AssessCommand(command string, scope workspace.Scope) CommandRisk {
+	return AssessCommandFor(command, scope, PermissionAuto)
+}
+
+// AssessCommandFor 按权限档位评估 shell 命令风险：
+// - 任意档位下触碰密钥文件或写 Plume 数据目录一律强制人工确认且不可「以后不再问」；
+// - 完全访问下仅拦截写 Plume 数据目录（只读非密钥文件如 projects.json 不误拦），受限档位下读写数据目录均拦截。
+func AssessCommandFor(command string, scope workspace.Scope, perm PermissionMode) CommandRisk {
 	cmd := strings.TrimSpace(command)
 	if cmd == "" {
 		return CommandRisk{}
 	}
 
-	// 1. 逐词检查命令中是否触碰 Plume 自身数据目录或本机密钥文件（无论读或写，任何档位都必须人工确认）。
+	// 1. 逐词检查密钥文件与 Plume 数据目录。
 	homeDir, _ := os.UserHomeDir()
 	for _, tok := range extractCommandPathTokens(cmd) {
 		expanded := expandShellHomePrefix(tok, homeDir)
 		abs := workspace.ExpandAndAbs(scope.CWD, expanded)
-		if scope.DataDir != "" && (workspace.IsDataDirPath(scope.DataDir, abs) || matchesDataDirAlias(expanded, scope.DataDir)) {
+		if workspace.IsSecretPath(expanded) || workspace.IsSecretPath(abs) || workspace.IsDataDirSecretPath(scope.DataDir, abs) {
 			return CommandRisk{
 				Risky:        true,
-				Reason:       locales.RiskModifyDataDir(),
+				Reason:       locales.RiskTouchSecret(),
 				MustAskHuman: true,
 				AllowAlways:  false,
 			}
 		}
-		if workspace.IsSecretPath(expanded) || workspace.IsSecretPath(abs) {
+	}
+	if CommandWritesDataDir(cmd, scope) {
+		return CommandRisk{
+			Risky:        true,
+			Reason:       locales.RiskModifyDataDir(),
+			MustAskHuman: true,
+			AllowAlways:  false,
+		}
+	}
+	if commandTouchesDataDir(cmd, scope, homeDir) {
+		// 受限档位读写数据目录一律拦截；完全访问下对命中 DataDir 的命令走 fail-closed 白名单，
+		// 仅明确只读命令或安全的单段 cp <dataDir>/non-secret <non-dataDir> 放行。
+		if perm != PermissionFull || (!IsReadOnlyCommand(cmd) && !isSafeDataDirCopyOut(cmd, scope)) {
 			return CommandRisk{
 				Risky:        true,
-				Reason:       locales.RiskTouchSecret(),
+				Reason:       locales.RiskModifyDataDir(),
 				MustAskHuman: true,
 				AllowAlways:  false,
 			}

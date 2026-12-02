@@ -21,60 +21,19 @@ func (a *app) view(c *ui.Context) {
 	p := animatedPlumePalette(c, a.resolvedDarkTarget(c), accent, a.prefs.contrastValue(), a.reduceMotion(c))
 	applyPlumeThemeContext(c, p)
 
-	// 全局快捷键：⌘K 命令面板，⌘, 设置，⌘B 侧栏，⌘N 新对话，⌃` 终端面板，⌘P 项目文件，⌥⌘P 文件预览，⇧⌘G Git 面板，⌘[/⌘] 后退/前进，Esc 停止。
-	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.fullAccessConfirm && a.revertConfirm == nil && !a.retryConfirm && a.lightbox == nil {
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
-			a.toggleCmdK(c)
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyComma) {
-			a.closeTransientPopovers()
-			a.cmdKOpen = false
-			a.settingsOpen = true
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyB) && !a.cmdKOpen {
-			a.closeTransientPopovers()
-			a.sidebarOpen = !a.sidebarOpen
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyN) && !a.cmdKOpen {
-			a.openSession("")
-		}
-		if c.Shortcut(ui.Ctrl, ui.KeyBackquote) && !a.cmdKOpen {
-			a.closeTransientPopovers()
-			a.togglePanelKindShortcut(c, panelTerminal)
-		}
-		if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyP) && !a.cmdKOpen {
-			a.closeTransientPopovers()
-			a.focusPreviewPanel(c)
-		} else if c.Shortcut(ui.Cmd, ui.KeyP) && !a.cmdKOpen {
-			a.closeTransientPopovers()
-			a.togglePanelKindShortcut(c, panelFiles)
-		}
-		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG) && !a.cmdKOpen {
-			a.closeTransientPopovers()
-			a.togglePanelKindShortcut(c, panelGit)
-		}
-		if !a.hasAnyOverlayOpen() && !a.panelFocusWithin(c) {
-			if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
-				a.stepHistory(-1)
-			}
-			if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
-				a.stepHistory(1)
-			}
-			if a.inputHistoryCursor < 0 && c.Shortcut(0, ui.KeyEscape) {
-				a.stopCurrent()
-			}
-		}
-	}
+	a.handleGlobalShortcuts(c)
 
 	// 窗口启用系统材质时外圈铺半透明 windowTint（过渡期柔和缓冲系统毛玻璃切换），避免在 app-root 上重复铺底把透明度叠深；
 	// 合体圆角卡片（sidebar + chat + panel）保持不透明。
 	outerBg := p.windowOuterColor(c.Vibrancy())
 	c.Root().Background(outerBg).ObserveInput(func(ev ui.InputEvent) {
+		a.shiftHeld = ev.Mods&ui.Shift != 0
 		a.observeSelectionQuoteRootInput(ev)
 	})
 	bar := c.TitleBar()
 	hasHeaderBar := runtime.GOOS != "darwin"
 	winW, _ := c.Size()
+	a.lastWinW = winW
 	narrowDrawer := winW > 0 && winW < compactWindowWidth
 	inlineSidebarOpen := a.sidebarOpen && !narrowDrawer
 	target := float32(0)
@@ -159,6 +118,10 @@ func (a *app) view(c *ui.Context) {
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
 				a.buildTopToolbarControls(c, p)
+				if runtime.GOOS == "windows" {
+					ui.Spacer(c)
+					a.buildWindowsCaptionButtons(c, p, headerH)
+				}
 			})
 			ui.Row(c.Key("shell-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 				var resizeEdgeActive, panelEdgeActive bool
@@ -250,38 +213,9 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 
-	// 常驻 Overlay 节点以保证退场动画播完。
-	ui.Overlay(c, func() {})
 	drawerTop := max(bar.Height, mainToolbarHeight)
 	if hasHeaderBar {
 		drawerTop = max(bar.Height, nativeHeaderHeight)
 	}
-	a.buildSidebarDrawer(c, p, drawerTop)
-	a.buildSessionMenu(c, p)
-	a.buildProjectMenu(c, p)
-	a.buildProjectSortMenu(c, p)
-	a.buildProjectPickerPopover(c, p)
-	a.buildBranchMenuPopover(c, p)
-	a.buildPermissionMenu(c, p)
-	a.buildNotifyMenu(c, p)
-	a.buildContextPopover(c, p)
-	a.buildQuotePreviewPopover(c, p)
-	a.buildComposerAutocompletePopover(c, p)
-	a.buildThinkingMenu(c, p)
-	a.buildPanelAddMenu(c, p)
-	a.buildModelMenu(c, p, false)
-	a.buildCmdKOverlay(c, p)
-	a.buildSettingsOverlay(c, p)
-	a.buildModelMenu(c, p, true)
-	a.buildSessionRenameDialog(c, p)
-	a.buildSessionDeleteDialog(c, p)
-	a.buildProjectFoldersDialog(c, p)
-	a.buildProjectRemoveDialog(c, p)
-	a.buildProjectCreateDialog(c, p)
-	a.buildFullAccessConfirmDialog(c, p)
-	a.buildRevertConfirmDialog(c, p)
-	a.buildRetryConfirmDialog(c, p)
-	a.buildArchivedClearDialog(c, p)
-	a.buildImageLightbox(c, p)
-	a.buildToastViewport(c, p)
+	a.buildGlobalOverlays(c, p, drawerTop)
 }

@@ -10,6 +10,7 @@ import (
 	"plume/internal/llm"
 	"plume/internal/locales"
 	"plume/internal/ui/data"
+	"plume/internal/ui/theme"
 )
 
 type settingsSectionID string
@@ -36,9 +37,13 @@ type settingsNavGroup struct {
 }
 
 var settingsNavGroups = []settingsNavGroup{
-	{id: "basic", title: func(m locales.Messages) string { return m.SettingsNavGroupBasic() }, items: []settingsNavItem{
+	{id: "interface", title: func(m locales.Messages) string { return m.SettingsNavGroupInterface() }, items: []settingsNavItem{
 		{id: secAppearance, label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, icon: iconPalette},
+	}},
+	{id: "behavior", title: func(m locales.Messages) string { return m.SettingsNavGroupBehavior() }, items: []settingsNavItem{
 		{id: secGeneral, label: func(m locales.Messages) string { return m.SettingsNavGeneral() }, icon: iconSliders},
+	}},
+	{id: "models", title: func(m locales.Messages) string { return m.SettingsNavGroupModels() }, items: []settingsNavItem{
 		{id: secModels, label: func(m locales.Messages) string { return m.SettingsNavModels() }, icon: iconLayers},
 	}},
 	{id: "data", title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, items: []settingsNavItem{
@@ -56,11 +61,11 @@ type accentPreset struct {
 }
 
 var accentPresets = []accentPreset{
-	{name: func(m locales.Messages) string { return m.SettingsAccentBlue() }, color: ui.Hex("#339cff")},
-	{name: func(m locales.Messages) string { return m.SettingsAccentViolet() }, color: ui.Hex("#8b5cf6")},
-	{name: func(m locales.Messages) string { return m.SettingsAccentEmerald() }, color: ui.Hex("#10b981")},
-	{name: func(m locales.Messages) string { return m.SettingsAccentAmber() }, color: ui.Hex("#f59e0b")},
-	{name: func(m locales.Messages) string { return m.SettingsAccentRose() }, color: ui.Hex("#f43f5e")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentBlue() }, color: theme.AccentBlue},
+	{name: func(m locales.Messages) string { return m.SettingsAccentViolet() }, color: theme.AccentViolet},
+	{name: func(m locales.Messages) string { return m.SettingsAccentEmerald() }, color: theme.AccentEmerald},
+	{name: func(m locales.Messages) string { return m.SettingsAccentAmber() }, color: theme.AccentAmber},
+	{name: func(m locales.Messages) string { return m.SettingsAccentRose() }, color: theme.AccentRose},
 }
 
 var (
@@ -122,7 +127,12 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	if windowWidth < 640 {
 		margin = 32
 	}
-	dialogWidth := min(windowWidth-margin, float32(1280))
+	// 设置壳层采用 896px / 1024px 双宽档，兼顾信息密度与宽屏可读性。
+	targetDialogW := float32(896)
+	if windowWidth >= 1160 {
+		targetDialogW = 1024
+	}
+	dialogWidth := min(windowWidth-margin, targetDialogW)
 	if dialogWidth < 560 {
 		dialogWidth = max(windowWidth-24, 360)
 	}
@@ -151,6 +161,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
 		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm &&
+			a.storagePurgeConfirm == nil && len(a.archivedBatchDeleteIDs) == 0 &&
 			(card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
 			a.settingsOpen = false
 			c.Invalidate()

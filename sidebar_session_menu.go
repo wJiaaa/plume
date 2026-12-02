@@ -4,6 +4,7 @@ package main
 import (
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
@@ -201,6 +202,18 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 			a.closeSessionMenu()
 			a.openSessionWindow(summary.ID)
 		})
+		if cwd := a.sessionCWD(summary.ID); cwd != "" {
+			dir := cwd
+			a.sessionMenuItem(c, "smenu-reveal-cwd", iconFolderOpen, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
+				a.closeSessionMenu()
+				mygo.Shell.ShowItemInFolder(dir)
+			})
+			a.sessionMenuItem(c, "smenu-copy-cwd", iconCopy, m.SessionMenuCopyCWD(), false, rowRadius, p, func() {
+				c.WriteClipboard(dir)
+				a.closeSessionMenu()
+				a.pushToast(ui.Toast{Title: m.SessionMenuCopiedCWDToast(), Type: "success"})
+			})
+		}
 
 		popoverMenuSeparator(c, p)
 		a.sessionMenuItem(c, "smenu-export-md", iconFileText, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {

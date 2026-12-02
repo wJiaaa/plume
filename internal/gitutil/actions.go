@@ -20,13 +20,13 @@ const maxDiffFileBytes = 4 << 20 // Diff 面板单侧文本上限 4 MiB，防大
 
 // ListBranches 列出仓库的本地分支与本地尚无同名的远端分支（对齐旧 Plume branches.ts）。
 func ListBranches(ctx context.Context, dir string) (BranchList, error) {
-	rootOut, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
+	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return BranchList{}, err
 	}
 	root := strings.TrimSpace(rootOut)
 	cur := currentBranch(ctx, root)
-	out, err := runGit(ctx, root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+	out, err := runGitSafe(ctx, root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
 	if err != nil {
 		return BranchList{Current: cur}, err
 	}
@@ -70,22 +70,55 @@ func ListBranches(ctx context.Context, dir string) (BranchList, error) {
 	}, nil
 }
 
+// IsValidBranchName 粗检新建分支名是否符合 Git 引用命名规则，用于 UI 即时判断是否展示「新建分支」选项。
+func IsValidBranchName(branch string) bool {
+	b := strings.TrimSpace(branch)
+	if b == "" || b == "@" || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") ||
+		strings.HasSuffix(b, "/") || strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") {
+		return false
+	}
+	for _, bad := range []string{"..", "//", "@{", " ", "\t", "\n", "\r", "~", "^", ":", "?", "*", "[", "\\"} {
+		if strings.Contains(b, bad) {
+			return false
+		}
+	}
+	return true
+}
+
 // SwitchBranch 切换到指定本地或远端分支；若存在冲突改动让 git 拒绝并原样返回错误。
 func SwitchBranch(ctx context.Context, dir, branch string) error {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return errors.New(locales.GitErrEmptyBranch())
 	}
-	rootOut, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
+	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
 	}
 	root := strings.TrimSpace(rootOut)
-	if _, err := runGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		_, err = runGit(ctx, root, "switch", "--", branch)
+	if _, err := runGitSafe(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		_, err = runGitMutation(ctx, root, "switch", "--", branch)
 		return err
 	}
-	_, err = runGit(ctx, root, "switch", "--track", "--", branch)
+	_, err = runGitMutation(ctx, root, "switch", "--track", "--", branch)
+	return err
+}
+
+// CreateAndSwitchBranch 基于当前 HEAD 新建并切换到 branch；先经 git check-ref-format 校验名称合法性。
+func CreateAndSwitchBranch(ctx context.Context, dir, branch string) error {
+	branch = strings.TrimSpace(branch)
+	if !IsValidBranchName(branch) {
+		return errors.New(locales.GitErrEmptyBranch())
+	}
+	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	root := strings.TrimSpace(rootOut)
+	if _, err := runGitSafe(ctx, root, "check-ref-format", "--branch", branch); err != nil {
+		return err
+	}
+	_, err = runGitMutation(ctx, root, "switch", "-c", branch)
 	return err
 }
 
@@ -93,21 +126,21 @@ func SwitchBranch(ctx context.Context, dir, branch string) error {
 // 超过 4 MiB 或包含二进制字节的文件返回明确错误，避免前端逐行 Diff OOM/卡顿。
 func FileDiffTexts(ctx context.Context, root string, change FileChange, staged bool) (oldText, newText string, err error) {
 	if staged {
-		if oldText, err = readGitDiffObject(ctx, root, "HEAD:"+change.Path); err != nil {
+		if oldText, _, err = readGitDiffObject(ctx, root, "HEAD:"+change.Path); err != nil {
 			return "", "", err
 		}
-		if newText, err = readGitDiffObject(ctx, root, ":"+change.Path); err != nil {
+		if newText, _, err = readGitDiffObject(ctx, root, ":"+change.Path); err != nil {
 			return "", "", err
 		}
 		return oldText, newText, nil
 	}
 	if !change.Untracked {
-		// 未暂存 diff 对比暂存区（或 HEAD）与工作区文件。
-		if txt, e := readGitDiffObject(ctx, root, ":"+change.Path); e == nil && txt != "" {
-			oldText = txt
-		} else if e != nil {
+		// 未暂存 diff 对比暂存区（存在时哪怕 0 字节也以暂存区为准，不误回落 HEAD）与工作区文件。
+		if txt, exists, e := readGitDiffObject(ctx, root, ":"+change.Path); e != nil {
 			return "", "", e
-		} else if txt, e2 := readGitDiffObject(ctx, root, "HEAD:"+change.Path); e2 != nil {
+		} else if exists {
+			oldText = txt
+		} else if txt, _, e2 := readGitDiffObject(ctx, root, "HEAD:"+change.Path); e2 != nil {
 			return "", "", e2
 		} else {
 			oldText = txt
@@ -120,21 +153,21 @@ func FileDiffTexts(ctx context.Context, root string, change FileChange, staged b
 	return oldText, newText, nil
 }
 
-func readGitDiffObject(ctx context.Context, root, spec string) (string, error) {
-	out, err := runGitLimited(ctx, root, maxDiffFileBytes, "show", spec)
+func readGitDiffObject(ctx context.Context, root, spec string) (string, bool, error) {
+	out, err := runGitSafeLimited(ctx, root, maxDiffFileBytes, "show", spec)
 	if err != nil {
 		// 新建文件在 HEAD 中不存在、删除文件在索引中不存在均属正常空侧。
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "does not exist") || strings.Contains(lower, "exists on disk, but not in") ||
 			strings.Contains(lower, "invalid object name") || strings.Contains(lower, "path ") {
-			return "", nil
+			return "", false, nil
 		}
-		return "", err
+		return "", false, err
 	}
 	if !isTextDiffBytes([]byte(out)) {
-		return "", errors.New("binary file cannot be shown as text diff")
+		return "", true, errors.New("binary file cannot be shown as text diff")
 	}
-	return out, nil
+	return out, true, nil
 }
 
 func readWorktreeDiffFile(root, relPath string) (string, error) {
@@ -142,14 +175,14 @@ func readWorktreeDiffFile(root, relPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(full)
+	info, err := os.Lstat(full)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
 		return "", err
 	}
-	if !info.Mode().IsRegular() {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return "", nil
 	}
 	if info.Size() > maxDiffFileBytes {
@@ -190,34 +223,46 @@ func safePathInRoot(root, relPath string) (string, error) {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errors.New("path escapes repository root")
 	}
+	// 解析仓库根与目标父目录真实符号链接，阻断通过仓内软链目录读写/删除仓外文件。
+	rootCanon := rootAbs
+	if resolved, rerr := filepath.EvalSymlinks(rootAbs); rerr == nil {
+		rootCanon = resolved
+	}
+	parentCanon := filepath.Dir(targetAbs)
+	if resolved, rerr := filepath.EvalSymlinks(parentCanon); rerr == nil {
+		parentCanon = resolved
+	}
+	if pRel, perr := filepath.Rel(rootCanon, parentCanon); perr != nil || pRel == ".." || strings.HasPrefix(pRel, ".."+string(filepath.Separator)) {
+		return "", errors.New("path escapes repository root via symlink")
+	}
 	return targetAbs, nil
 }
 
 // Stage 暂存指定文件（path 为空时暂存全部）。
 func Stage(ctx context.Context, root, path string) error {
 	if path == "" {
-		_, err := runGit(ctx, root, "add", "-A")
+		_, err := runGitMutation(ctx, root, "add", "-A")
 		return err
 	}
-	_, err := runGit(ctx, root, "add", "--", path)
+	_, err := runGitMutation(ctx, root, "add", "--", path)
 	return err
 }
 
 // Unstage 取消暂存指定文件（path 为空时取消全部暂存；无首次提交的空仓自动回落 git rm --cached）。
 func Unstage(ctx context.Context, root, path string) error {
-	if _, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
+	if _, err := runGitSafe(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
 		if path == "" {
-			_, rmErr := runGit(ctx, root, "rm", "--cached", "-r", "-q", "--", ".")
+			_, rmErr := runGitMutation(ctx, root, "rm", "--cached", "-r", "-q", "--", ".")
 			return rmErr
 		}
-		_, rmErr := runGit(ctx, root, "rm", "--cached", "-r", "-q", "--", path)
+		_, rmErr := runGitMutation(ctx, root, "rm", "--cached", "-r", "-q", "--", path)
 		return rmErr
 	}
 	if path == "" {
-		_, err := runGit(ctx, root, "reset", "HEAD")
+		_, err := runGitMutation(ctx, root, "reset", "HEAD")
 		return err
 	}
-	_, err := runGit(ctx, root, "reset", "HEAD", "--", path)
+	_, err := runGitMutation(ctx, root, "reset", "HEAD", "--", path)
 	return err
 }
 
@@ -228,9 +273,12 @@ func Discard(ctx context.Context, root string, change FileChange) error {
 		if err != nil {
 			return err
 		}
+		if fi, lerr := os.Lstat(target); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return os.Remove(target)
+		}
 		return os.RemoveAll(target)
 	}
-	_, err := runGit(ctx, root, "checkout", "--", change.Path)
+	_, err := runGitMutation(ctx, root, "checkout", "--", change.Path)
 	return err
 }
 
@@ -240,6 +288,6 @@ func Commit(ctx context.Context, root, message string) error {
 	if msg == "" {
 		return errors.New(locales.GitErrEmptyCommitMessage())
 	}
-	_, err := runGit(ctx, root, "commit", "-m", msg)
+	_, err := runGitMutation(ctx, root, "commit", "-m", msg)
 	return err
 }

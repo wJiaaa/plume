@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/locales"
 	"plume/internal/ui/action"
+	"plume/internal/ui/form"
 )
 
 func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) {
@@ -56,24 +57,19 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 		a.settingsRow(c, m.SettingsContrastTitle(), m.SettingsContrastDetail(), p, func() {
 			val := a.prefs.contrastValue()
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				s := ui.SliderBase(c.Key("set-contrast"), &val, 0, 1).Width(132).Height(22).Padding(0, 8).
-					Cursor(ui.CursorPointer).Label(m.SettingsContrastTitle())
-				s.Draw(func(painter *ui.Painter, r ui.Rect) {
-					trackX := r.X + 8
-					trackW := max(float32(1), r.W-16)
-					cy := r.Y + r.H/2
-					ratio := float32(min(max(val, 0), 1))
-					painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW, H: 4}, p.line, 2)
-					painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW * ratio, H: 4}, p.accent, 2)
-					cx := trackX + trackW*ratio
-					drawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, p.darkMix)
+				form.Slider(c, p.core, form.SliderSpec{
+					Key:   "set-contrast",
+					Label: m.SettingsContrastTitle(),
+					Value: val,
+					Min:   0,
+					Max:   1,
+					OnChange: func(next float64) {
+						rounded := math.Round(next*20) / 20
+						a.prefs.Contrast = &rounded
+						a.savePreferences()
+						a.notifyPopoutWindows()
+					},
 				})
-				if s.Changed() {
-					rounded := math.Round(val*20) / 20
-					a.prefs.Contrast = &rounded
-					a.savePreferences()
-					a.notifyPopoutWindows()
-				}
 				ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(val*100)))).FontSize(12).TextColor(p.inkMuted).FontFeatures("tnum").Width(34)
 			})
 		})
@@ -96,6 +92,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 			if plumeSegmented(c, "set-fontsize", &selected, fontSizeLabels, false, reduced, p) {
 				a.prefs.FontSize = fontSizeOptions[selected]
 				a.savePreferences()
+				a.notifyPopoutWindows()
 			}
 		})
 		a.settingsRow(c, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), p, func() {
@@ -106,11 +103,12 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 			if plumeSegmented(c, "set-chatwidth", &selected, widthLabels, false, reduced, p) {
 				a.prefs.WideChat = selected == 1
 				a.savePreferences()
+				a.notifyPopoutWindows()
 			}
 		})
 		a.settingsRow(c, m.SettingsCodeThemeTitle(), m.SettingsCodeThemeDetail(), p, func() {
 			cur := a.prefs.codeThemeID()
-			ui.Row(c).Wrap().Gap(6).Justify(ui.End).MaxWidth(340).Children(func() {
+			ui.Row(c).Wrap().Gap(6).Justify(ui.End).MaxWidth(440).Children(func() {
 				for _, preset := range codeThemePresets {
 					pr := preset
 					displayName := codeThemeDisplayName(m, pr)
@@ -122,6 +120,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 						OnClick: func() {
 							a.prefs.CodeTheme = pr.id
 							a.savePreferences()
+							a.notifyPopoutWindows()
 						},
 					})
 				}
@@ -138,6 +137,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 			if plumeSegmented(c, "set-codefontsize", &selected, codeFontSizeLabels, false, reduced, p) {
 				a.prefs.CodeFontSize = codeFontSizeOptions[selected]
 				a.savePreferences()
+				a.notifyPopoutWindows()
 			}
 		})
 	})
@@ -151,6 +151,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 			if plumeSegmented(c, "set-runstyle", &selected, runStyleLabels, false, reduced, p) {
 				a.prefs.RunningIndicator = runStyleValues[selected]
 				a.savePreferences()
+				a.notifyPopoutWindows()
 			}
 		})
 		a.settingsRow(c, m.SettingsReduceMotionTitle(), m.SettingsReduceMotionDetail(), p, func() {
@@ -164,6 +165,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 			if plumeSegmented(c, "set-reducemotion", &selected, reduceMotionLabels, false, reduced, p) {
 				a.prefs.ReduceMotion = reduceMotionValues[selected]
 				a.savePreferences()
+				a.notifyPopoutWindows()
 			}
 		})
 		a.settingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
@@ -183,6 +185,7 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 				}
 				a.setThemeSource(mygo.ThemeSystem)
 				a.savePreferences()
+				a.notifyPopoutWindows()
 				a.pushToast(ui.Toast{Title: m.SettingsResetAppearanceToast(), Type: "success"})
 			})
 		})

@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/locales"
 	"plume/internal/magpie"
+	"plume/internal/ui/form"
 )
 
 func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
@@ -96,6 +97,43 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 			if plumeSegmented(c, "set-permission", &selected, permissionLabels, false, reduced, p) {
 				a.requestPermissionModeChange(permissionValues[selected])
 			}
+		})
+		a.settingsRow(c, m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(), p, func() {
+			a.settingsSwitch(c, "set-collapse-archive", m.SettingsCollapseArchiveTitle(), a.prefs.CollapseProjectOnArchive, p, func(on bool) {
+				a.prefs.CollapseProjectOnArchive = on
+				a.savePreferences()
+			})
+		})
+		a.settingsRow(c, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
+			eds := detectInstalledEditors()
+			curLabel := m.SettingsPreferredEditorAuto()
+			if a.prefs.PreferredEditor != "" {
+				for _, ed := range eds {
+					if ed.ID == a.prefs.PreferredEditor {
+						curLabel = ed.Name
+						break
+					}
+				}
+			}
+			sel := form.Select(c, p.core, form.SelectSpec{
+				Key:   "set-preferred-editor",
+				Label: m.SettingsPreferredEditorTitle(),
+				Value: curLabel,
+				Width: 176,
+			})
+			sel.Menu(func(menu *ui.Menu) {
+				if menu.Item(m.SettingsPreferredEditorAuto()).Chosen() {
+					a.prefs.PreferredEditor = ""
+					a.savePreferences()
+				}
+				for _, ed := range eds {
+					choice := ed
+					if menu.Item(choice.Name).Chosen() {
+						a.prefs.PreferredEditor = choice.ID
+						a.savePreferences()
+					}
+				}
+			})
 		})
 	})
 

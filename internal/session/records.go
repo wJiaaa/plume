@@ -13,7 +13,7 @@ import (
 	"plume/internal/locales"
 )
 
-// Records 按顺序返回会话的全部消息记录及序号。
+// Records 按顺序返回会话的全部消息记录及序号；单条 JSON 损坏时降级为可读单行提示，不中断整段会话加载。
 func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error) {
 	rows, err := s.db.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
@@ -21,9 +21,16 @@ func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error)
 	}
 	records := make([]Record, 0, len(rows.Values))
 	for _, row := range rows.Values {
+		raw, _ := row[1].(string)
 		var message llm.Message
-		if err := json.Unmarshal([]byte(row[1].(string)), &message); err != nil {
-			return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
+		if err := json.Unmarshal([]byte(raw), &message); err != nil {
+			message = llm.Message{
+				Role: llm.RoleAssistant,
+				Content: []llm.Content{{
+					Type: "text",
+					Text: locales.SessionRecordCorrupted(),
+				}},
+			}
 		}
 		records = append(records, Record{Seq: asInt(row[0]), Message: message})
 	}
@@ -84,7 +91,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	if err != nil {
 		return 0, err
 	}
-	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+	stmts := []sqlite.Statement{
 		{
 			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 			Args: []any{sessionID, seq, string(messageBody)},
@@ -93,7 +100,14 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
 			Args: []any{summary.UpdatedAt, string(summaryBody), sessionID},
 		},
-	})
+	}
+	for _, media := range extractMediaPaths(message) {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+			Args: []any{sessionID, media},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
 	if err != nil {
 		return 0, locales.Wrap(locales.SessionErrAppendMessage(sessionID, err.Error()), err)
 	}
@@ -118,7 +132,7 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+	stmts := []sqlite.Statement{
 		{
 			SQL:  "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?",
 			Args: []any{string(messageBody), sessionID, seq},
@@ -127,7 +141,14 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
 			Args: []any{summary.UpdatedAt, string(summaryBody), sessionID},
 		},
-	})
+	}
+	for _, media := range extractMediaPaths(message) {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+			Args: []any{sessionID, media},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
 	if err != nil {
 		return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, seq, err.Error()), err)
 	}
@@ -169,6 +190,9 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	if err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 	}
+	if err := s.rebuildSessionMediaRefsLocked(ctx, sessionID); err != nil {
+		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
+	}
 	return summary, nil
 }
 
@@ -201,15 +225,17 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		title += suffix
 	}
 	forkSummary := Summary{
-		ID:           newID(),
-		Title:        title,
-		TitleEdited:  srcSummary.TitleEdited,
-		ProjectID:    srcSummary.ProjectID,
-		CWD:          srcSummary.CWD,
-		ForkedFrom:   sessionID,
-		MessageCount: len(copied),
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ID:             newID(),
+		Title:          title,
+		TitleEdited:    srcSummary.TitleEdited,
+		ProjectID:      srcSummary.ProjectID,
+		CWD:            srcSummary.CWD,
+		Model:          srcSummary.Model,
+		ThinkingEffort: srcSummary.ThinkingEffort,
+		ForkedFrom:     sessionID,
+		MessageCount:   len(copied),
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	summaryBody, err := json.Marshal(forkSummary)
 	if err != nil {
@@ -229,6 +255,12 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 			Args: []any{forkSummary.ID, i, string(msgBody)},
 		})
+		for _, media := range extractMediaPaths(msg) {
+			stmts = append(stmts, sqlite.Statement{
+				SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+				Args: []any{forkSummary.ID, media},
+			})
+		}
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrFork(sessionID, err.Error()), err)

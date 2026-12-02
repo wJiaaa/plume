@@ -89,7 +89,8 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 	})
 }
 
-// buildSessionDeleteDialog 画对齐旧 Plume Confirm.tsx + delete-session.tsx 的 400px 删除确认框。
+// buildSessionDeleteDialog 画对齐旧 Plume Confirm.tsx + delete-session.tsx 的删除确认框；
+// 当存在分叉/派生后续会话时提供「连后续会话一起删 (N)」第二确认按钮。
 func (a *app) buildSessionDeleteDialog(c *ui.Context, p palette) {
 	st := a.sessionList.confirmDelete
 	if st == nil {
@@ -97,26 +98,65 @@ func (a *app) buildSessionDeleteDialog(c *ui.Context, p palette) {
 	}
 	m := locales.In(c.Locale())
 	sessionID := st.sessionID
-	a.buildConfirmDialog(c, p, confirmDialogSpec{
-		backdropKey:  "delete-backdrop",
-		dialogKey:    "delete-dialog",
-		width:        sessionDeleteDialogW,
-		estHeight:    168,
-		icon:         iconTriangleAlert,
-		iconSize:     20,
-		iconColor:    p.danger,
-		title:        m.SessionDeleteTitle(),
-		detail:       m.SessionDeleteDetail(st.title, st.messages),
-		detailSize:   14,
-		detailLH:     1.55,
-		cancelKey:    "delete-cancel",
-		confirmKey:   "delete-confirm",
-		confirmLabel: m.CommonDelete(),
-		confirmTone:  dialogToneDanger,
-		onCancel:     func() { a.sessionList.confirmDelete = nil },
-		onConfirm: func() {
-			a.sessionList.confirmDelete = nil
-			a.deleteSession(sessionID)
+	descendants := append([]string(nil), st.descendants...)
+	if len(descendants) == 0 {
+		a.buildConfirmDialog(c, p, confirmDialogSpec{
+			backdropKey:  "delete-backdrop",
+			dialogKey:    "delete-dialog",
+			width:        sessionDeleteDialogW,
+			estHeight:    168,
+			icon:         iconTriangleAlert,
+			iconSize:     20,
+			iconColor:    p.danger,
+			title:        m.SessionDeleteTitle(),
+			detail:       m.SessionDeleteDetail(st.title, st.messages),
+			detailSize:   14,
+			detailLH:     1.55,
+			cancelKey:    "delete-cancel",
+			confirmKey:   "delete-confirm",
+			confirmLabel: m.CommonDelete(),
+			confirmTone:  dialogToneDanger,
+			onCancel:     func() { a.sessionList.confirmDelete = nil },
+			onConfirm: func() {
+				a.sessionList.confirmDelete = nil
+				a.deleteSession(sessionID)
+			},
+		})
+		return
+	}
+	a.buildModalDialog(c, p, modalDialogSpec{
+		backdropKey: "delete-backdrop",
+		dialogKey:   "delete-dialog",
+		label:       m.SessionDeleteTitle(),
+		width:       440,
+		minWidth:    320,
+		estHeight:   188,
+		onClose:     func() { a.sessionList.confirmDelete = nil },
+		body: func() {
+			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Icon(c, iconTriangleAlert).Size(20, 20).TextColor(p.danger).Shrink(0)
+					ui.Text(c, m.SessionDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.ink)
+				})
+				ui.Text(c, m.SessionDeleteDetail(st.title, st.messages)).FontSize(13.5).LineHeight(1.55).TextColor(p.inkMuted)
+			})
+			ui.Row(c).FillWidth().Padding(12, 20, 20, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+				a.dialogActionButton(c, "delete-cancel", m.CommonCancel(), dialogToneSecondary, false, p, func() {
+					a.sessionList.confirmDelete = nil
+				})
+				ui.Spacer(c)
+				a.dialogActionButton(c, "delete-confirm", m.CommonDelete(), dialogToneSecondary, false, p, func() {
+					a.sessionList.confirmDelete = nil
+					a.deleteSession(sessionID)
+				})
+				a.dialogActionButton(c, "delete-with-children", m.SessionDeleteWithChildren(len(descendants)), dialogToneDanger, false, p, func() {
+					a.sessionList.confirmDelete = nil
+					for _, cid := range descendants {
+						a.deleteSession(cid)
+					}
+					a.deleteSession(sessionID)
+				})
+			})
 		},
 	})
 }

@@ -186,9 +186,10 @@ func (a *app) replyMarkdownTheme(p palette) *markdown.Theme {
 			q,
 		)
 	}
+	// 正文阅读字号对齐旧 Plume 规范：界面字号 + 1（行高 1.6、字距 0.012em）。
 	key := mdThemeKey{
 		palette:      p,
-		fontSize:     a.prefs.fontSizeValue(),
+		fontSize:     a.prefs.fontSizeValue() + 1,
 		codeFontSize: a.prefs.codeFontSizeValue(),
 		codeTheme:    a.prefs.codeThemeID(),
 	}
@@ -208,6 +209,7 @@ func (a *app) bubbleMarkdownTheme(p palette) *markdown.Theme {
 		return a.bubbleMDTheme
 	}
 	th := *base
+	th.FontSize = a.prefs.fontSizeValue()
 	th.LineHeight = 24.0 / 14.0
 	th.LetterSpacing = 0
 	th.Text = p.ink

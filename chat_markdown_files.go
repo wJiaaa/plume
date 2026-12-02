@@ -9,20 +9,20 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/workspace"
 )
 
 // --- Markdown 文件链接芯片、内嵌图片与表格扩展（对齐旧 Plume MarkdownLink / MarkdownImage / MarkdownTable）---
 
 type workspaceFileRef struct {
-	absPath string
-	relPath string
-	line    int
-	endLine int
-	isDir   bool
-	ok      bool
+	absPath    string
+	relPath    string
+	line       int
+	endLine    int
+	isDir      bool
+	external   bool
+	candidates []string
+	ok         bool
 }
 
 // workspacePathKind 是磁盘上一个路径的样子，文件签按它决定画文件还是文件夹。
@@ -140,14 +140,6 @@ func parseLineRangeSpec(spec string) (int, int, bool) {
 	return 0, 0, false
 }
 
-func encodeFileLinkDest(absPath string, line int) string {
-	u := "file://" + filepath.ToSlash(absPath)
-	if line > 0 {
-		u += fmt.Sprintf("#L%d", line)
-	}
-	return u
-}
-
 func (a *app) workspacePathKindOf(cwd, absPath string) workspacePathKind {
 	if absPath == "" {
 		return workspacePathMissing
@@ -181,16 +173,64 @@ func (a *app) workspacePathKindOf(cwd, absPath string) workspacePathKind {
 	return kind
 }
 
+func (a *app) externalPathKindOf(absPath string) workspacePathKind {
+	if absPath == "" {
+		return workspacePathMissing
+	}
+	clean := filepath.Clean(absPath)
+	if a.extFileExistCache == nil {
+		a.extFileExistCache = map[string]workspacePathKind{}
+	}
+	if kind, seen := a.extFileExistCache[clean]; seen {
+		return kind
+	}
+	if len(a.extFileExistCache) > 256 {
+		a.extFileExistCache = map[string]workspacePathKind{}
+	}
+	kind := workspacePathMissing
+	if info, err := os.Stat(clean); err == nil {
+		if info.IsDir() {
+			kind = workspacePathDir
+		} else {
+			kind = workspacePathFile
+		}
+	}
+	a.extFileExistCache[clean] = kind
+	return kind
+}
+
 func (a *app) invalidateFileExistCache() {
 	a.fileExistCache = nil
+	a.extFileExistCache = nil
 }
 
 func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
+	return a.parseWorkspaceFileRefFor(cwd, raw, true)
+}
+
+func (a *app) parseWorkspaceFileRefFor(cwd, raw string, allowFuzzy bool) workspaceFileRef {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
 		return workspaceFileRef{}
 	}
+	// 内部已鉴权工作区外文件签：仅接受本进程 CodeLink 用随机 Nonce 签发的令牌，彻底阻止恶意 Markdown 伪造。
+	if strings.HasPrefix(s, localLinkScheme) {
+		ref, ok := decodeLocalFileLinkDest(s)
+		if !ok {
+			return workspaceFileRef{}
+		}
+		canonAbs := workspace.Canonical(ref.absPath)
+		if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.dataDir, canonAbs) {
+			return workspaceFileRef{}
+		}
+		if err := isSafeLocalPreviewPath(ref.absPath, nil); err != nil {
+			return workspaceFileRef{}
+		}
+		return ref
+	}
+	isFileURL := false
 	if strings.HasPrefix(s, "file://") {
+		isFileURL = true
 		s = strings.TrimPrefix(s, "file://")
 		if unesc, err := url.PathUnescape(s); err == nil {
 			s = unesc
@@ -200,17 +240,48 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
 		return workspaceFileRef{}
 	}
+	// 1. 本机绝对路径（含 ~/）：仅允许行内代码纯路径与已鉴权内部芯片只读看工作区外非敏感文件；
+	//    外部显式 file:// 链接仍严格限制在当前工作区（及额外源目录）内，阻止越界穿越。
+	if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
+		ref := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine)
+		if !ref.ok {
+			return workspaceFileRef{}
+		}
+		if cwd != "" {
+			canonCWD := workspace.Canonical(cwd)
+			canonAbs := workspace.Canonical(ref.absPath)
+			inWorkspace := workspace.WithinOrIs(canonCWD, canonAbs)
+			if !inWorkspace {
+				if p := a.currentProject(); p != nil {
+					for _, extra := range p.ExtraFolders() {
+						if workspace.WithinOrIs(extra, canonAbs) {
+							inWorkspace = true
+							break
+						}
+					}
+				}
+			}
+			if inWorkspace {
+				ref.external = false
+				ref.relPath = relativeDisplayPath(canonCWD, canonAbs)
+				if ref.isDir {
+					ref.relPath += string(filepath.Separator)
+				}
+				return ref
+			}
+		}
+		if isFileURL {
+			return workspaceFileRef{}
+		}
+		return ref
+	}
 	if cwd == "" {
 		return workspaceFileRef{}
 	}
-	abs := pathPart
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(cwd, filepath.FromSlash(pathPart))
-	}
-	abs = filepath.Clean(abs)
+	abs := filepath.Clean(filepath.Join(cwd, filepath.FromSlash(pathPart)))
 	canonCWD := workspace.Canonical(cwd)
 	canonAbs := workspace.Canonical(abs)
-	// 仅识别当前工作区（及当前项目额外源目录）内非敏感路径，阻止 file:// 与 ../ 越界访问。
+	// 仅识别当前工作区（及当前项目额外源目录）内非敏感路径，阻止 ../ 越界访问。
 	if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.dataDir, canonAbs) {
 		return workspaceFileRef{}
 	}
@@ -230,7 +301,42 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 	}
 	kind := a.workspacePathKindOf(cwd, abs)
 	if kind == workspacePathMissing {
-		return workspaceFileRef{}
+		// 2. git ls-files 模糊查找：直接路径不存在且允许模糊查找时，按基名/末尾路径段匹配唯一或同名候选。
+		if !allowFuzzy || strings.HasPrefix(pathPart, "../") || strings.HasPrefix(pathPart, `..\`) {
+			return workspaceFileRef{}
+		}
+		gitFiles := a.ensureGitFilesIndex(cwd)
+		rawMatches := matchGitFilesFuzzy(cwd, gitFiles, pathPart)
+		matches := make([]string, 0, len(rawMatches))
+		for _, mAbs := range rawMatches {
+			canonM := workspace.Canonical(mAbs)
+			if workspace.IsSecretPath(canonM) || workspace.IsDataDirPath(a.dataDir, canonM) {
+				continue
+			}
+			matches = append(matches, mAbs)
+		}
+		if len(matches) == 0 {
+			return workspaceFileRef{}
+		}
+		if len(matches) == 1 {
+			mAbs := matches[0]
+			canonM := workspace.Canonical(mAbs)
+			return workspaceFileRef{
+				absPath: mAbs,
+				relPath: relativeDisplayPath(canonCWD, canonM),
+				line:    line,
+				endLine: endLine,
+				ok:      true,
+			}
+		}
+		return workspaceFileRef{
+			absPath:    matches[0],
+			relPath:    pathPart,
+			line:       line,
+			endLine:    endLine,
+			candidates: matches,
+			ok:         true,
+		}
 	}
 	// 文件夹没有行：`src/:12` 不是一个能定位的地方，照普通文字显示。
 	if kind == workspacePathDir && line > 0 {
@@ -259,93 +365,4 @@ func formatPathWithLine(path string, line, endLine int) string {
 		return fmt.Sprintf("%s:%d-%d", path, line, endLine)
 	}
 	return fmt.Sprintf("%s:%d", path, line)
-}
-
-func fileKindSVGAndColor(ext string, p palette) (*ui.SVG, ui.Color) {
-	switch strings.ToLower(ext) {
-	case ".go":
-		return iconFileCode, ui.Hex("#00add8")
-	case ".ts", ".tsx":
-		return iconFileCode, ui.Hex("#3178c6")
-	case ".js", ".jsx", ".mjs", ".cjs":
-		return iconFileCode, ui.Hex("#b8860b").MixOklab(ui.Hex("#f7df1e"), p.darkMix)
-	case ".py":
-		return iconFileCode, ui.Hex("#3776ab")
-	case ".rs":
-		return iconFileCode, ui.Hex("#ce5a28")
-	case ".json", ".jsonc", ".yaml", ".yml", ".toml":
-		return iconFileJson, p.warning
-	case ".sh", ".bash", ".zsh":
-		return iconTerminal, p.ok
-	case ".css", ".scss", ".less":
-		return iconFileCode, p.violet
-	case ".html", ".htm", ".xml":
-		return iconFileCode, ui.Hex("#e34c26")
-	case ".md", ".mdx", ".txt":
-		return iconFileText, p.inkMuted
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
-		return iconImage, p.accent
-	default:
-		return iconFile, p.inkMuted
-	}
-}
-
-// applyTooltipLook 给 markdown Preview 填的提示套上 Element.Tooltip 的主题外观（提示本身不带外观）。
-func applyTooltipLook(c *ui.Context, tip ui.Element) {
-	t := c.Theme()
-	fill, text := t.Inverse, t.InverseText
-	if fill == ui.Transparent {
-		fill = t.Text
-	}
-	if text == ui.Transparent {
-		text = t.Background
-	}
-	tip.MaxWidth(t.Space(80)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Space(1.25)).
-		Background(fill).TextColor(text).FontSize(t.FontSize-1).
-		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
-}
-
-// markdownExcerpt 剥离常见 Markdown 语法符号，供左侧问题导航预览卡显示干净的回答前几行（对齐旧 Plume markdownExcerpt）。
-func markdownExcerpt(src string) string {
-	if src == "" {
-		return ""
-	}
-	var out []string
-	inFence := false
-	for _, rawLine := range strings.Split(src, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if line == "" || inFence {
-			continue
-		}
-		// 跳过 Markdown 表格分隔线（如 | --- | --- |）并把表格单元格竖线转为空格。
-		if strings.HasPrefix(line, "|") {
-			trimmedCols := strings.Trim(line, "|:- \t")
-			if trimmedCols == "" {
-				continue
-			}
-			line = strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " ")), " ")
-		}
-		for strings.HasPrefix(line, "#") || strings.HasPrefix(line, ">") {
-			line = strings.TrimSpace(line[1:])
-		}
-		for _, prefix := range []string{"- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "} {
-			if strings.HasPrefix(line, prefix) {
-				line = strings.TrimSpace(line[len(prefix):])
-				break
-			}
-		}
-		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-			if len(out) >= 4 {
-				break
-			}
-		}
-	}
-	return strings.Join(out, " ")
 }

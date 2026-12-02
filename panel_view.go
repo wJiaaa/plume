@@ -68,13 +68,66 @@ func (a *app) buildPanelHeaderControls(c *ui.Context, p palette) {
 	if active != nil {
 		activeID = active.id
 	}
-	ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.panelTabScroll).
+	scrollEl := ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.panelTabScroll).
 		Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
-		Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
+		Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2)
+	scrollBounds := scrollEl.Bounds()
+	var activeBounds ui.Rect
+	scrollEl.Children(func() {
 		for _, tab := range a.panelTabs {
-			a.buildPanelTabChip(c, tab, tab.id == activeID, p)
+			b := a.buildPanelTabChip(c, tab, tab.id == activeID, p)
+			if tab.id == activeID {
+				activeBounds = b
+			}
 		}
 	})
+	// 使用 GPU 原生 Alpha 羽化遮罩柔化左右溢出标签边缘，不向毛玻璃顶栏叠加底色（浅/深双态零矩形色块）。
+	fadeL := a.panelTabScroll.X > 1
+	fadeR := a.panelTabScroll.MaxX > 1 && a.panelTabScroll.X < a.panelTabScroll.MaxX-1
+	if (fadeL || fadeR) && scrollBounds.W > 24 {
+		solid := ui.RGB(0, 0, 0)
+		lf := float32(0)
+		if fadeL {
+			lf = min(float32(0.20), min(float32(22), a.panelTabScroll.X)/scrollBounds.W)
+		}
+		rf := float32(0)
+		if fadeR {
+			rf = min(float32(0.20), min(float32(22), a.panelTabScroll.MaxX-a.panelTabScroll.X)/scrollBounds.W)
+		}
+		var stops []ui.GradientStop
+		if lf > 0.001 {
+			stops = append(stops, ui.GradientStop{Color: ui.Transparent, At: 0}, ui.GradientStop{Color: solid, At: lf})
+		} else {
+			stops = append(stops, ui.GradientStop{Color: solid, At: 0})
+		}
+		if rf > 0.001 {
+			stops = append(stops, ui.GradientStop{Color: solid, At: 1 - rf}, ui.GradientStop{Color: ui.Transparent, At: 1})
+		} else {
+			stops = append(stops, ui.GradientStop{Color: solid, At: 1})
+		}
+		scrollEl.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: stops})
+	}
+	// 切换或新建面板标签时若激活标签（含关闭钮）超出横向视口，自动滚动至完整可见，避免末尾标签文字半截被切。
+	if activeID != 0 && a.panelTabScrollToID != activeID && scrollBounds.W > 0 && activeBounds.W > 0 {
+		prevX := a.panelTabScroll.X
+		nextX := prevX
+		if activeBounds.X+activeBounds.W > scrollBounds.X+scrollBounds.W {
+			delta := (activeBounds.X + activeBounds.W) - (scrollBounds.X + scrollBounds.W) + 4
+			nextX = prevX + delta
+			if a.panelTabScroll.MaxX > 0 && nextX > a.panelTabScroll.MaxX {
+				nextX = a.panelTabScroll.MaxX
+			}
+		} else if activeBounds.X < scrollBounds.X {
+			delta := scrollBounds.X - activeBounds.X + 4
+			nextX = max(float32(0), prevX-delta)
+		}
+		if nextX-prevX > 0.5 || prevX-nextX > 0.5 {
+			a.panelTabScroll.X = nextX
+			c.Invalidate()
+		} else {
+			a.panelTabScrollToID = activeID
+		}
+	}
 
 	iconButton(c, p, iconButtonSpec{
 		key:        "panel-add-tab",
@@ -120,7 +173,7 @@ func (a *app) panelHeaderIconButton(c *ui.Context, key, label, tip string, icon 
 }
 
 // buildPanelTabChip 对齐旧 Plume 的 ClosableTab：图标 + 名字 + 仅当前/悬停显露的关闭按钮。
-func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p palette) {
+func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p palette) ui.Rect {
 	m := locales.In(c.Locale())
 	label := tab.labelFor(m)
 	chip := ui.Row(c.Key(fmt.Sprintf("panel-tab-%d", tab.id))).Height(26).Shrink(0).AlignItems(ui.Center).
@@ -148,10 +201,18 @@ func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p pa
 		sel.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Icon(c, tab.icon()).Size(13, 13).TextColor(fg)
-				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).MaxWidth(136).SingleLine()
+				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).MaxWidth(104).SingleLine()
 			})
 		})
 		sel.OnClick(func() { a.selectPanelTab(c, tabID) })
+		if tab.kind == panelTerminal {
+			termTab := tab
+			sel.ContextMenu(func(menu *ui.Menu) {
+				if menu.Item(m.TerminalRenameAction()).Chosen() {
+					a.openTerminalRenameDialog(c, termTab)
+				}
+			})
+		}
 
 		closeLabel := m.PanelCloseTabLabel(label)
 		closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-close-%d", tabID))).Size(18, 18).Shrink(0).Radius(p.rSM).
@@ -176,6 +237,7 @@ func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p pa
 		})
 		closeBtn.OnClick(func() { a.closePanelTab(c, tabID) })
 	})
+	return chip.Bounds()
 }
 
 // buildPanel 画合体圆角卡片右半边的侧边面板：外壳按动画进度裁宽度并画左侧 1px 分隔线，
@@ -194,8 +256,10 @@ func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress fl
 	} else {
 		a.panelLastBodyW = bodyW
 	}
-	ui.Row(c.Key("panel-shell")).Width(width).Shrink(0).FillHeight().AlignItems(ui.Stretch).
-		Background(p.shell).BorderWidth(0, 0, 0, 1).BorderColor(p.lineFloat).Clip().Bind(&a.panelHandle).Children(func() {
+	panelShell := ui.Row(c.Key("panel-shell")).Width(width).Shrink(0).FillHeight().AlignItems(ui.Stretch).
+		Background(p.shell).BorderWidth(0, 0, 0, 1).BorderColor(p.lineFloat).Clip().Bind(&a.panelHandle)
+	a.panelRect = panelShell.Bounds()
+	panelShell.Children(func() {
 		body := ui.Column(c.Key("panel-body")).Width(bodyW).Shrink(0).FillHeight().Background(p.shell)
 		if panelProgress < 0.999 {
 			body.Opacity(panelProgress)

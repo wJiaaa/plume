@@ -141,6 +141,12 @@ func (a *app) togglePanelKindShortcut(c *ui.Context, kind panelTabKind) {
 	a.closePanelAddMenu()
 	if a.panelOpen {
 		if cur := a.activePanelTab(); cur != nil && cur.kind == kind {
+			// 终端快捷键 ⌃` 仅在焦点正位于终端内时收起，否则优先聚焦终端输入（对齐 terminal-and-ssh.md）。
+			if kind == panelTerminal && c != nil && cur.term != nil && !cur.handle.Focused(c) {
+				cur.handle.Focus(c)
+				c.Invalidate()
+				return
+			}
 			a.closePanel(c)
 			return
 		}
@@ -196,6 +202,20 @@ func (a *app) selectPanelTab(c *ui.Context, id int) {
 }
 
 func (a *app) closePanelTab(c *ui.Context, id int) {
+	a.closePanelAddMenu()
+	for _, tab := range a.panelTabs {
+		if tab.id == id && a.panelTabNeedsCloseConfirm(tab) {
+			a.terminalCloseConfirm = &terminalCloseConfirmState{
+				tabID: tab.id,
+				title: tab.label(),
+			}
+			return
+		}
+	}
+	a.forceClosePanelTab(c, id)
+}
+
+func (a *app) forceClosePanelTab(c *ui.Context, id int) {
 	a.closePanelAddMenu()
 	idx := -1
 	for i, tab := range a.panelTabs {
@@ -258,6 +278,7 @@ func (a *app) cleanupPanelTab(tab *panelTab) {
 	case panelPreview:
 		if tab.preview != nil {
 			tab.preview.stopLoad()
+			tab.preview.cleanupMedia()
 		}
 	}
 }

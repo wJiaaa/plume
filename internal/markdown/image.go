@@ -109,6 +109,11 @@ func (st *viewState) image(c *ui.Context, url string) ui.ImageSource {
 	return e.src
 }
 
+func isRemoteImageURL(dest string) bool {
+	lower := strings.ToLower(strings.TrimSpace(dest))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
 // images builds a paragraph of images alone: each as large as it is, at
 // most as wide as the view, its description showing until it loads.
 func (st *viewState) images(c *ui.Context, i int) ui.Element {
@@ -122,10 +127,26 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				continue
 			}
 			alt := parser.PlainText(in[k+1 : n.Next])
+			dest := n.Dest
+			// 远程图默认不自动发外网请求，留可点击链接胶囊供用户主动在浏览器中查看。
+			if !n.Pending && isRemoteImageURL(dest) {
+				label := alt
+				if label == "" {
+					label = dest
+				}
+				linkBtn := ui.ButtonBase(c).Padding(th.em(0.35), th.em(0.65)).Radius(th.em(0.3)).
+					Background(th.CodeBackground).Cursor(ui.CursorPointer).Label(label).Tooltip(dest)
+				linkBtn.Children(func() { ui.Text(c, label).TextColor(th.Link).FontSize(th.em(0.875)) })
+				if st.o.OnLink != nil {
+					target := dest
+					linkBtn.OnClick(func() { st.o.OnLink(target) })
+				}
+				continue
+			}
 			// 流式未闭合的图片语法（n.Pending）严禁提前发起读盘，避免每个中间 URL 前缀都派生协程并污染缓存。
 			var src ui.ImageSource
 			if !n.Pending {
-				src = st.image(c, n.Dest)
+				src = st.image(c, dest)
 			}
 			if src == nil || n.Pending {
 				label := alt
@@ -151,6 +172,12 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 			}
 			if n.Title != "" {
 				img.Tooltip(n.Title)
+			}
+			if st.o.OnImageClick != nil {
+				targetDest, targetAlt := dest, alt
+				img.Cursor(ui.CursorPointer).OnClick(func() {
+					st.o.OnImageClick(targetDest, targetAlt)
+				})
 			}
 		}
 	})

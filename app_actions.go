@@ -180,9 +180,10 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 // 原会话不动，运行中也照样可用。
 func (a *app) forkAtMessage(msg *chatMessage) {
 	view := a.currentView()
-	if view == nil || view.id == "" || msg == nil || msg.seq < 0 || a.store == nil {
+	if view == nil || view.id == "" || msg == nil || msg.seq < 0 || a.store == nil || a.forkingSession {
 		return
 	}
+	a.forkingSession = true
 	throughSeq := msg.seq
 	var restoreText string
 	var restoreImages []llm.Content
@@ -195,6 +196,7 @@ func (a *app) forkAtMessage(msg *chatMessage) {
 	go func() {
 		forked, err := store.Fork(context.Background(), sid, throughSeq)
 		update(func() {
+			a.forkingSession = false
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.AppForkFailedToast(err.Error()), Type: "error"})
 				return

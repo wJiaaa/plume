@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -30,7 +29,7 @@ func (a *app) exportSessionMarkdown(sessionID string) {
 		}
 		md, err := store.ExportMarkdown(context.Background(), sessionID)
 		if err == nil {
-			err = os.WriteFile(dst, []byte(md), 0o644)
+			err = writeFileAtomic(dst, []byte(md), 0o644)
 		}
 		update(func() {
 			if err != nil {

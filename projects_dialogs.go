@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
+	"plume/internal/ui/form"
 )
 
 // buildProjectFoldersDialog 画管理项目多源目录弹窗：设为主目录、移除额外目录、添加源目录。
@@ -40,10 +41,32 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 		estHeight:   min(float32(420), float32(180+len(folders)*46)),
 		onClose:     func() { a.projectFoldersModal = "" },
 		body: func() {
-			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(4).Children(func() {
+			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(8).Children(func() {
 				ui.Text(c, m.ProjectFoldersModalTitle(projName)).FontSize(14).FontWeight(500).TextColor(p.ink)
 				ui.Text(c, m.ProjectFoldersModalDesc()).
 					FontSize(12.5).LineHeight(1.5).TextColor(p.inkMuted)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					box, _ := form.TextField(c, p.core, form.TextFieldSpec{
+						InputKey:    "pedit-name-in",
+						Value:       &a.projectEditName,
+						Handle:      &a.projectEditInput,
+						Label:       m.ProjectEditNameLabel(),
+						Placeholder: m.ProjectEditNameLabel(),
+						Height:      30,
+						FontSize:    13,
+						OnTextKey: func(k ui.TextKey) bool {
+							if k.Mods == 0 && k.Key == ui.KeyEnter {
+								a.renameProject(projID, a.projectEditName)
+								return true
+							}
+							return false
+						},
+					})
+					box.Grow(1).MinWidth(0)
+					a.dialogActionButton(c, "pedit-save-name", m.ProjectEditSave(), dialogToneSecondary, false, p, func() {
+						a.renameProject(projID, a.projectEditName)
+					})
+				})
 			})
 			ui.Scroll(c.Key("pfolders-scroll")).FillWidth().MaxHeight(240).Children(func() {
 				ui.Column(c).FillWidth().Padding(0, 20).Gap(6).Children(func() {
@@ -95,7 +118,9 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 				})
 				ui.Spacer(c)
 				a.dialogActionButton(c, "pfolders-done", m.CommonDone(), dialogTonePrimary, false, p, func() {
+					a.renameProject(projID, a.projectEditName)
 					a.projectFoldersModal = ""
+					a.projectEditName = ""
 				})
 			})
 		},
@@ -200,19 +225,20 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 			})
 			ui.Scroll(c.Key("pcreate-scroll")).FillWidth().MaxHeight(min(float32(420), winH*0.5)).Children(func() {
 				ui.Column(c).FillWidth().Padding(16, 20, 4, 20).Children(func() {
-					field := ui.Row(c.Key("pcreate-name-field")).FillWidth().Height(34).Padding(0, 16).Gap(10).
-						Radius(p.rBtn).AlignItems(ui.Center)
-					fieldBackground := p.card
-					if field.Hovered() || state.nameInput.Focused(c) {
-						fieldBackground = p.cardHover
-					}
-					p.hover(field.Background(fieldBackground)).Children(func() {
-						ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
-						input := ui.TextInputBase(c.Key("pcreate-name"), &state.name).
-							Label(m.ProjectCreateNamePlaceholder()).Placeholder(m.ProjectCreateNamePlaceholder()).PlaceholderColor(p.inkFaint).
-							FontSize(14).TextColor(p.ink).Grow(1).MinWidth(0).Bind(&state.nameInput)
+					form.TextField(c, p.core, form.TextFieldSpec{
+						BoxKey:      "pcreate-name-field",
+						InputKey:    "pcreate-name",
+						Value:       &state.name,
+						Handle:      &state.nameInput,
+						PrefixIcon:  iconFolder,
+						Label:       m.ProjectCreateNamePlaceholder(),
+						Placeholder: m.ProjectCreateNamePlaceholder(),
+						Height:      34,
+						FontSize:    14,
+						PadX:        16,
+						CardBg:      true,
 						// 名称往往是按「创建」前最后碰的东西，回车直接创建。
-						input.OnTextKey(func(k ui.TextKey) bool {
+						OnTextKey: func(k ui.TextKey) bool {
 							if k.Mods == 0 && k.Key == ui.KeyEnter {
 								a.submitProjectCreate()
 								return true
@@ -222,7 +248,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 								return true
 							}
 							return false
-						})
+						},
 					})
 
 					ui.Row(c).FillWidth().Padding(20, 0, 8, 0).AlignItems(ui.Center).Children(func() {

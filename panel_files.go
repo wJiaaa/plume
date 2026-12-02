@@ -12,9 +12,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
-
-	"plume/internal/markdown"
 )
 
 // panel_files.go 实现右侧面板的「项目文件」文件树与「文件预览」标签页：
@@ -41,24 +38,41 @@ type fileSearchHit struct {
 }
 
 type filesPanelState struct {
-	rootPath        string
-	extraRoots      []string
-	roots           []*fileTreeNode
-	selectedPath    string
-	query           string
-	prevQuery       string
-	searchHits      []fileSearchHit
-	searching       bool
-	searchGen       int
-	searchCancel    context.CancelFunc
-	searchTimer     *time.Timer
-	treeListState   ui.ListState
-	searchListState ui.ListState
-	treeScroll      ui.ScrollState
+	rootPath         string
+	extraRoots       []string
+	roots            []*fileTreeNode
+	selectedPath     string
+	selectedPaths    map[string]bool
+	anchorPath       string
+	pendingFocusPath string
+	focusHandle      ui.Handle
+	query            string
+	prevQuery        string
+	searchScope      string
+	searchHits       []fileSearchHit
+	searching        bool
+	searchGen        int
+	searchCancel     context.CancelFunc
+	searchTimer      *time.Timer
+	treeListState    ui.ListState
+	searchListState  ui.ListState
+	treeScroll       ui.ScrollState
 
-	creatingFile bool
-	newFileDraft string
-	newFileInput ui.Handle
+	creatingFile  bool
+	creatingDir   bool
+	createBaseDir string
+	newFileDraft  string
+	newFileInput  ui.Handle
+
+	renamingPath       string
+	renameDraft        string
+	renameInput        ui.Handle
+	renameFocusPending bool
+
+	clipboard       fileClipboard
+	dragSourcePaths []string
+	dragHoverDir    string
+	dragHoverSince  time.Time
 
 	watchCancel context.CancelFunc
 	watchGen    int
@@ -96,45 +110,6 @@ func (st *filesPanelState) allRoots() []string {
 		}
 	}
 	return out
-}
-
-type previewMode int
-
-const (
-	previewLoading previewMode = iota
-	previewCode
-	previewMarkdown
-	previewImage
-	previewPDF
-	previewBinary
-	previewError
-)
-
-type previewPanelState struct {
-	path        string
-	relPath     string
-	mode        previewMode
-	showSource  bool // Markdown 预览模式下切换渲染/源码
-	wrap        bool
-	sizeBytes   int64
-	text        string
-	ed          *editor.State
-	bitmap      *ui.Bitmap
-	imgW, imgH  int
-	errText     string
-	loadGen     int
-	loadCancel  context.CancelFunc
-	targetLine  int
-	scrollState ui.ScrollState
-	// md 按预览标签页持久保留 Markdown 选项与图片缓存，避免每帧新建触发重复读盘重绘死循环。
-	md markdown.Options
-}
-
-func (st *previewPanelState) stopLoad() {
-	if st != nil && st.loadCancel != nil {
-		st.loadCancel()
-		st.loadCancel = nil
-	}
 }
 
 // openFilesPanel 打开或聚焦当前工作区的「项目文件」标签页。

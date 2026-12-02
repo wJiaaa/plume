@@ -30,6 +30,7 @@ func (a *Agent) executeToolBatch(
 		}
 		start := time.Now()
 		callTC := *tc
+		callTC.CallID = call.ID
 		if cb.OnToolOutputDelta != nil {
 			callID := call.ID
 			callTC.OnOutput = func(chunk string) {

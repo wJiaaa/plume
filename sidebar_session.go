@@ -24,10 +24,11 @@ const (
 type groupActivityMark string
 
 const (
-	groupMarkNone    groupActivityMark = ""
-	groupMarkRunning groupActivityMark = "running"
-	groupMarkFailed  groupActivityMark = "failed"
-	groupMarkDone    groupActivityMark = "done"
+	groupMarkNone     groupActivityMark = ""
+	groupMarkApproval groupActivityMark = "approval"
+	groupMarkRunning  groupActivityMark = "running"
+	groupMarkFailed   groupActivityMark = "failed"
+	groupMarkDone     groupActivityMark = "done"
 )
 
 const (
@@ -45,6 +46,7 @@ const (
 
 type sessionMenuState struct {
 	sessionID         string
+	anchorKey         string
 	fromPoint         bool
 	belowAnchor       bool
 	point             ui.Point
@@ -63,9 +65,10 @@ type sessionRenameState struct {
 }
 
 type sessionDeleteState struct {
-	sessionID string
-	title     string
-	messages  int
+	sessionID   string
+	title       string
+	messages    int
+	descendants []string
 }
 
 const sidebarDragThreshold = float32(4)
@@ -130,6 +133,8 @@ type sessionListState struct {
 	projRects         map[string]ui.Rect
 	sessRects         map[string]ui.Rect
 	suppressNextClick bool
+	inProgressOrder   []string
+	inProgressStayID  string
 
 	groupsCache sidebarGroupsCache
 }

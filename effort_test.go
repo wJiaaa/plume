@@ -79,8 +79,11 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		if !h.app.thinkingMenuOpen {
 			t.Fatalf("切到 %s 档后弹层不应自动关闭", tc.label)
 		}
-		if got := h.app.prefs.thinkingEffort(); got != tc.effort {
+		if got := h.app.activeThinkingEffort(); got != tc.effort {
 			t.Fatalf("点击比例 %.2f 后档位应为 %q，实际 %q", tc.ratio, tc.effort, got)
+		}
+		if got := h.app.prefs.thinkingEffort(); got != llm.ThinkingOff {
+			t.Fatalf("空白页临时切档不应改写全局默认偏好，实际 %q", got)
 		}
 		if !h.tester.HasText(tc.detail) {
 			t.Fatalf("切到 %s 档后缺少说明 %q，画面上是 %q", tc.label, tc.detail, h.tester.Texts())
@@ -97,7 +100,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	// 键盘左方向键退回「中」档（滑杆在点击后已持焦点）。
 	h.tester.Key(0, ui.KeyLeft)
 	h.settle()
-	if got := h.app.prefs.thinkingEffort(); got != llm.ThinkingMedium {
+	if got := h.app.activeThinkingEffort(); got != llm.ThinkingMedium {
 		t.Fatalf("按左方向键后应退回 medium，实际 %q", got)
 	}
 
@@ -117,7 +120,8 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		t.Fatalf("按 Escape 后弹层与说明展开态都应关闭：menu=%v help=%v", h.app.thinkingMenuOpen, h.app.thinkingHelpOpen)
 	}
 
-	// 外部修改偏好后再打开，滑杆状态应同步对齐。
+	// 清除空白页临时档位后修改全局偏好，滑杆状态应同步对齐。
+	h.app.draftThinkingEffort = ""
 	h.app.prefs.ThinkingEffort = string(llm.ThinkingLow)
 	h.tester.Frame()
 	h.settle()

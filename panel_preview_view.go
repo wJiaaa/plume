@@ -36,6 +36,7 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 				}
 				a.panelHeaderIconButton(c, fmt.Sprintf("prev-md-mode-%d", tab.id), m.PreviewMarkdownToggleLabel(toggleLabel), m.PreviewMarkdownToggleTooltip(toggleLabel), toggleIcon, p, func() {
 					st.showSource = !st.showSource
+					a.syncCurrentSessionPanelPersistence()
 				})
 			}
 			if st.mode == previewCode || (st.mode == previewMarkdown && st.showSource) {
@@ -44,10 +45,13 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 					if st.ed != nil {
 						st.ed.SoftWrap = st.wrap
 					}
+					a.syncCurrentSessionPanelPersistence()
 				})
 			}
 			a.panelHeaderIconButton(c, fmt.Sprintf("prev-open-%d", tab.id), m.PreviewOpenDefault(), m.PreviewOpenDefault(), iconExternalLink, p, func() {
-				mygo.Shell.OpenPath(st.path)
+				if err := mygo.Shell.OpenPath(st.path); err != nil {
+					a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				}
 			})
 			a.panelHeaderIconButton(c, fmt.Sprintf("prev-reload-%d", tab.id), m.PreviewReloadLabel(), m.PreviewReloadTooltip(), iconRefreshCw, p, func() {
 				a.loadFilePreview(st)
@@ -88,12 +92,12 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 				editor.View(c.Key(fmt.Sprintf("prev-md-ed-%d-%d", tab.id, st.loadGen)), st.ed).
 					Grow(1).MinHeight(0).FillWidth().Bind(&tab.handle)
 			} else {
-				// 复用标签页持久持有的 st.md（保留图片缓存），既隔离聊天共享的 a.md，又避免每帧重建触发读盘死循环。
+				// 复用标签页持久持有的 st.md，使用文档专用配置（不把对话文件签画进普通 Markdown 文件预览）。
 				st.md.Theme = a.replyMarkdownTheme(p)
 				st.md.WrapCode = true
 				st.md.ShareSelection = true
 				st.md.Reveal = nil
-				a.configureMarkdownOptions(c, &st.md, p, filepath.Dir(st.path), 0)
+				a.configureDocumentMarkdownOptions(c, &st.md, p, filepath.Dir(st.path))
 				ui.Scroll(c.Key(fmt.Sprintf("prev-md-scroll-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().
 					TrackScroll(&st.scrollState).Children(func() {
 					ui.Box(c).FillWidth().Padding(16, 20, 32, 20).Children(func() {
@@ -112,29 +116,12 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 					}
 				}
 			})
+		case previewVideo:
+			a.buildVideoPreviewPane(c, tab, st, p)
+		case previewAudio:
+			a.buildAudioPreviewPane(c, tab, st, p)
 		case previewPDF:
-			ui.Scroll(c.Key(fmt.Sprintf("prev-pdf-scroll-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16).Gap(12).Children(func() {
-					if st.bitmap != nil {
-						ui.Box(c).FillWidth().Radius(p.rBtn).Border(1, p.lineSoft).Background(p.card).Padding(8).Center().Children(func() {
-							ui.Image(c, st.bitmap).MaxWidthPercent(100).Fit(ui.Contain)
-						})
-						ui.Text(c, m.PreviewPdfFirstPageNote()).FontSize(12).TextColor(p.inkFaint)
-					} else {
-						ui.Icon(c, iconFileText).Size(32, 32).TextColor(p.inkFaint)
-						ui.Text(c, filepath.Base(st.path)).FontSize(14).FontWeight(500).TextColor(p.ink)
-						ui.Text(c, m.PreviewPdfMeta(formatByteSize(st.sizeBytes))).FontSize(12.5).TextColor(p.inkMuted)
-					}
-					ui.Row(c).Gap(8).Children(func() {
-						a.panelActionButton(c, fmt.Sprintf("prev-pdf-open-%d", tab.id), m.PreviewOpenDefault(), p, func() {
-							mygo.Shell.OpenPath(st.path)
-						})
-						a.panelActionButton(c, fmt.Sprintf("prev-pdf-show-%d", tab.id), m.SettingsRevealInFinder(), p, func() {
-							mygo.Shell.ShowItemInFolder(st.path)
-						})
-					})
-				})
-			})
+			a.buildPDFPreviewPane(c, tab, st, p)
 		default: // previewBinary
 			panelPlaceholder(c, p, placeholderSpec{
 				key:      fmt.Sprintf("prev-bin-%d", tab.id),
@@ -144,7 +131,9 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 				actions: func() {
 					ui.Row(c).Gap(8).Children(func() {
 						a.panelActionButton(c, fmt.Sprintf("prev-bin-open-%d", tab.id), m.PreviewOpenDefault(), p, func() {
-							mygo.Shell.OpenPath(st.path)
+							if err := mygo.Shell.OpenPath(st.path); err != nil {
+								a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+							}
 						})
 						a.panelActionButton(c, fmt.Sprintf("prev-bin-show-%d", tab.id), m.SettingsRevealInFinder(), p, func() {
 							mygo.Shell.ShowItemInFolder(st.path)
@@ -170,6 +159,10 @@ func fileIconForName(name string) *ui.SVG {
 	switch {
 	case isPreviewImageExt(ext):
 		return iconImage
+	case isPreviewVideoExt(ext):
+		return iconFilm
+	case isPreviewAudioExt(ext):
+		return iconMusic
 	case ext == ".md" || ext == ".markdown" || ext == ".txt" || ext == ".pdf":
 		return iconFileText
 	case editor.LanguageFor(filepath.Base(name)) != nil:

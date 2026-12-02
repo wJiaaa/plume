@@ -122,6 +122,14 @@ type sessionDraft struct {
 	quotes      []draftQuote
 }
 
+// pendingModelResend 保存连接中/重试期间确认切换模型后的原位截断重发载荷，避免误入队列或丢失图片附件。
+type pendingModelResend struct {
+	seq     int
+	text    string
+	images  []llm.Content
+	modelID string
+}
+
 // sessionView 是一个打开过的会话：消息、队列、在不在跑、滚到哪里。
 type sessionView struct {
 	// id 为空时是还没存进会话库的新对话。
@@ -136,6 +144,8 @@ type sessionView struct {
 	cancel context.CancelFunc
 	// pendingSendNow 在用户点「现在就发」打断当前轮后立刻接着发出。
 	pendingSendNow *session.QueueItem
+	// pendingResend 在连接/等重试期间确认切换模型后，等待旧轮收尾并原位截断重发。
+	pendingResend *pendingModelResend
 
 	listState   ui.ListState
 	scrollState ui.ScrollState

@@ -14,20 +14,29 @@ import (
 	"plume/internal/locales"
 )
 
-func (a *app) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.ApprovalDecision) {
+func (a *app) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.ApprovalDecision, expiresAt time.Time) {
 	pa := &pendingApproval{
-		req:    req,
-		respCh: respCh,
+		req:       req,
+		respCh:    respCh,
+		expiresAt: expiresAt,
 	}
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
 		pa.diffState, pa.diffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
 	a.approvals = append(a.approvals, pa)
+	if a.notifyDesktop != nil {
+		body := strings.TrimSpace(req.Title)
+		if body == "" {
+			body = strings.TrimSpace(req.Summary)
+		}
+		a.notifyDesktop(req.SessionID, locales.NotifyDesktopApprovalTitle(), body)
+	}
 }
 
 func (a *app) cancelApproval(id string) {
 	for i, pa := range a.approvals {
 		if pa.req.ID == id {
+			pa.settleOnce.Do(func() { pa.answering = true })
 			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
 			if a.collapsedApprovalID == id {
 				a.collapsedApprovalID = ""
@@ -40,10 +49,14 @@ func (a *app) cancelApproval(id string) {
 func (a *app) resolveApproval(id string, dec agent.ApprovalDecision) {
 	for i, pa := range a.approvals {
 		if pa.req.ID == id {
-			if pa.answering {
+			settled := false
+			pa.settleOnce.Do(func() {
+				pa.answering = true
+				settled = true
+			})
+			if !settled {
 				return
 			}
-			pa.answering = true
 			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
 			if a.collapsedApprovalID == id {
 				a.collapsedApprovalID = ""
@@ -55,6 +68,30 @@ func (a *app) resolveApproval(id string, dec agent.ApprovalDecision) {
 			return
 		}
 	}
+}
+
+func (a *app) hasPendingApprovalForSession(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	for _, pa := range a.approvals {
+		if pa.req.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) hasPendingApprovalForCall(callID string) bool {
+	if callID == "" {
+		return false
+	}
+	for _, pa := range a.approvals {
+		if pa.req.CallID == callID {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) hasPendingApprovalForCurrent() bool {

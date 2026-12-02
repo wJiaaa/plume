@@ -67,12 +67,17 @@ func (a *app) openSessionWindow(sessionID string) {
 	}
 
 	a.showSession(sessionID)
+	if sessionID == a.currentID {
+		a.saveCurrentDraft()
+	}
 	sw := &sessionPopoutWindow{
 		sessionID:    sessionID,
 		pendingFocus: true,
 	}
 	if d, ok := a.drafts[sessionID]; ok {
 		sw.input = d.text
+	} else if e := a.sessionUIStore[sessionID]; e != nil {
+		sw.input = e.draft.text
 	}
 
 	opts := mygo.WindowOptions{
@@ -89,6 +94,8 @@ func (a *app) openSessionWindow(sessionID string) {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 		opts.TitleBarHeight = 44
 		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 14}
+	} else if runtime.GOOS == "windows" {
+		opts.HideWindowButtons = true
 	}
 	if a.mainWindowBounds != nil {
 		if mb := a.mainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
@@ -102,10 +109,16 @@ func (a *app) openSessionWindow(sessionID string) {
 		factory = defaultPopoutWindowFactory
 	}
 	win := factory(opts)
+	if runtime.GOOS == "windows" {
+		if mw, ok := win.(interface{ SetAutoHideMenuBar(bool) }); ok {
+			mw.SetAutoHideMenuBar(true)
+		}
+	}
 	sw.win = win
 	a.sessionWindows[sessionID] = sw
 	win.OnClosed(func() {
 		a.update(func() {
+			a.syncSessionWindowDraft(sw)
 			if cur := a.sessionWindows[sessionID]; cur == sw {
 				delete(a.sessionWindows, sessionID)
 			}
@@ -113,11 +126,37 @@ func (a *app) openSessionWindow(sessionID string) {
 	})
 }
 
+func (a *app) syncSessionWindowDraft(sw *sessionPopoutWindow) {
+	if sw == nil || sw.sessionID == "" {
+		return
+	}
+	if a.drafts == nil {
+		a.drafts = map[string]sessionDraft{}
+	}
+	cur := a.drafts[sw.sessionID]
+	cur.text = sw.input
+	if cur.text == "" && len(cur.attachments) == 0 && len(cur.quotes) == 0 {
+		delete(a.drafts, sw.sessionID)
+		if entry := a.sessionUIStore[sw.sessionID]; entry != nil {
+			entry.draft = sessionDraft{}
+		}
+	} else {
+		a.drafts[sw.sessionID] = cur
+		a.sessionUIEntryFor(sw.sessionID).draft = cur
+	}
+	if a.currentID == sw.sessionID && a.input != sw.input {
+		a.input = sw.input
+		a.pendingDraft = sw.input
+		a.pendingDraftSet = true
+	}
+}
+
 func (a *app) closeSessionWindow(sessionID string) {
 	sw := a.sessionWindows[sessionID]
 	if sw == nil || sw.closing {
 		return
 	}
+	a.syncSessionWindowDraft(sw)
 	sw.closing = true
 	delete(a.sessionWindows, sessionID)
 	if sw.win != nil {
@@ -173,6 +212,10 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 					a.focusMainWindow()
 				}
 			})
+			if runtime.GOOS == "windows" {
+				onMin, onMax, onClose := bindPopoutWindowCaptionActions(sw.win)
+				a.buildWindowsCaptionButtonsFor(c, p, headerH, "sw-"+sw.sessionID, false, onMin, onMax, onClose)
+			}
 		})
 
 		if view == nil || view.loading {
@@ -205,11 +248,16 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 			card := ui.Column(c.Key("sw-composer-"+sw.sessionID)).FillWidth().Radius(p.rCard).
 				Background(p.float).Border(1, p.lineFloat).Bind(&sw.composerHandle)
 			card.Children(func() {
+				prevInput := sw.input
 				input := ui.TextAreaBase(c.Key("sw-input-"+sw.sessionID), &sw.input).
 					Label(m.WindowInputLabel()).Placeholder(m.WindowInputPlaceholder()).
 					PlaceholderColor(p.inkFaint).
 					FontSize(a.prefs.fontSizeValue()).LineHeight(1.45).TextColor(p.ink).CaretColor(p.ink).
-					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.inputHandle)
+					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.inputHandle).
+					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				if sw.input != prevInput {
+					a.syncSessionWindowDraft(sw)
+				}
 				if sw.pendingDraftSet {
 					input.ReplaceText(0, math.MaxInt, sw.pendingDraft)
 					sw.pendingDraft = ""
@@ -225,6 +273,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						return
 					}
 					sw.input = ""
+					a.syncSessionWindowDraft(sw)
 					a.sendToSession(sw.sessionID, text)
 				}
 				input.OnTextKey(func(key ui.TextKey) bool {
@@ -277,7 +326,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 }
 
 func (a *app) sendToSession(sessionID, text string) {
-	model, ok := a.activeModel()
+	model, ok := a.modelForSession(sessionID)
 	if !ok || a.agent == nil || sessionID == "" {
 		return
 	}

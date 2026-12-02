@@ -95,7 +95,8 @@ func TextField(c *ui.Context, p theme.Palette, spec TextFieldSpec) (box, input u
 		}
 		input = ui.TextInputBase(c.Key(spec.InputKey), spec.Value).
 			Label(label).Placeholder(spec.Placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(fontSize).TextColor(p.Ink).Disabled(spec.Disabled).Grow(1).MinWidth(0)
+			FontSize(fontSize).TextColor(p.Ink).Disabled(spec.Disabled).Grow(1).MinWidth(0).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.Handle != nil {
 			input.Bind(spec.Handle)
 		}

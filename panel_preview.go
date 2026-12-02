@@ -9,11 +9,9 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -26,6 +24,26 @@ const (
 	maxPreviewPDFBytes   = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 	maxPreviewImagePixel = 64 * 1000 * 1000 // 图片解码像素上限 64M（防高压缩比解压炸弹 OOM）
 )
+
+func (a *app) previewRelPath(clean string) string {
+	if cwd := a.currentSessionCWD(); cwd != "" {
+		if r, err := filepath.Rel(cwd, clean); err == nil && !strings.HasPrefix(r, "..") {
+			return filepath.ToSlash(r)
+		}
+	}
+	return shortenHomePath(clean)
+}
+
+func (a *app) currentWorkspaceRoots() []string {
+	var roots []string
+	if cwd := a.currentSessionCWD(); cwd != "" {
+		roots = append(roots, cwd)
+	}
+	if proj := a.currentProject(); proj != nil {
+		roots = append(roots, proj.ExtraFolders()...)
+	}
+	return roots
+}
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
 func (a *app) openFilePreview(c *ui.Context, filePath string) {
@@ -61,12 +79,7 @@ func (a *app) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 			return
 		}
 	}
-	rel := shortenHomePath(clean)
-	if cwd := a.currentSessionCWD(); cwd != "" {
-		if r, err := filepath.Rel(cwd, clean); err == nil && !strings.HasPrefix(r, "..") {
-			rel = filepath.ToSlash(r)
-		}
-	}
+	rel := a.previewRelPath(clean)
 	a.nextPanelTabID++
 	st := &previewPanelState{
 		path:       clean,
@@ -131,14 +144,22 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 		return
 	}
 	st.stopLoad()
+	st.cleanupMedia()
 	ctx, cancel := context.WithCancel(context.Background())
 	st.loadCancel = cancel
 	st.loadGen++
 	gen := st.loadGen
 	st.mode = previewLoading
 	st.errText = ""
+	st.pdfWebViewFailed = false
 	st.md.ClearImages()
 	filePath := st.path
+	wsRoots := a.currentWorkspaceRoots()
+	if err := isSafeLocalPreviewPath(filePath, wsRoots); err != nil {
+		st.mode = previewError
+		st.errText = err.Error()
+		return
+	}
 	update := func(fn func()) {
 		if a.update == nil {
 			return
@@ -171,8 +192,75 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 			})
 			return
 		}
+		if !info.Mode().IsRegular() {
+			update(func() {
+				if st.loadGen != gen {
+					return
+				}
+				st.mode = previewError
+				st.errText = locales.PreviewUnsafePathError()
+			})
+			return
+		}
 		size := info.Size()
 		ext := strings.ToLower(filepath.Ext(filePath))
+
+		// 视频预览（mygo/ui/video 硬件解码；失败则回落系统打开提示卡）
+		if isPreviewVideoExt(ext) {
+			vp, vpErr := openVideoPreview(filePath)
+			if ctx.Err() != nil {
+				if vp != nil {
+					vp.Close()
+				}
+				return
+			}
+			update(func() {
+				if st.loadGen != gen {
+					if vp != nil {
+						vp.Close()
+					}
+					return
+				}
+				st.sizeBytes = size
+				if vpErr == nil && vp != nil {
+					st.videoPlayer = vp
+				}
+				st.mode = previewVideo
+			})
+			return
+		}
+
+		// 纯音频预览（mygo/audio 流式解码 + 原生播控条，避免 ui/video 纯音永不 Ready）
+		if isPreviewAudioExt(ext) {
+			ap, af, apErr := openAudioPreview(filePath)
+			if ctx.Err() != nil {
+				if ap != nil {
+					ap.Close()
+				}
+				if af != nil {
+					_ = af.Close() // 已取消加载时就地释放文件句柄
+				}
+				return
+			}
+			update(func() {
+				if st.loadGen != gen {
+					if ap != nil {
+						ap.Close()
+					}
+					if af != nil {
+						_ = af.Close() // 过期加载结果丢弃前释放文件句柄
+					}
+					return
+				}
+				st.sizeBytes = size
+				if apErr == nil && ap != nil {
+					st.audioPlayer = ap
+					st.audioFile = af
+				}
+				st.mode = previewAudio
+			})
+			return
+		}
 
 		// 图片预览
 		if isPreviewImageExt(ext) {
@@ -285,6 +373,11 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 			if st.targetLine > 0 {
 				jumpEditorToLine(st.ed, text, st.targetLine)
 				st.targetLine = 0
+				st.pendingScrollY = 0
+			} else if st.pendingScrollY > 0 {
+				st.ed.SetScrollY(float64(st.pendingScrollY))
+				st.scrollState.Y = st.pendingScrollY
+				st.pendingScrollY = 0
 			}
 			if isMD {
 				st.mode = previewMarkdown
@@ -302,28 +395,4 @@ func isImageDimensionsSafe(raw []byte) bool {
 		return true
 	}
 	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= maxPreviewImagePixel
-}
-
-func rasterizePDFFirstPage(parent context.Context, pdfPath string) *ui.Bitmap {
-	tmpDir, err := os.MkdirTemp("", "plume-pdf-*")
-	if err != nil {
-		return nil
-	}
-	defer os.RemoveAll(tmpDir)
-	outPNG := filepath.Join(tmpDir, "page1.png")
-	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sips", "-s", "format", "png", "-Z", "1400", pdfPath, "--out", outPNG)
-	if err := cmd.Run(); err != nil {
-		return nil
-	}
-	raw, err := os.ReadFile(outPNG)
-	if err != nil || !isImageDimensionsSafe(raw) {
-		return nil
-	}
-	bmp, err := ui.DecodeBitmap(raw)
-	if err != nil {
-		return nil
-	}
-	return bmp
 }

@@ -77,6 +77,13 @@ func sessionTreeRootIDs(nodes []sessionTreeNode) []string {
 func (a *app) sidebarGroups() *sidebarGroupsCache {
 	globalSort := a.prefs.projectSortMode()
 	sig := sidebarGroupsSignature(a.sessions, a.projects, globalSort)
+	sig = fnvMixString(sig, a.currentID)
+	sig = fnvMixUint64(sig, uint64(len(a.drafts)))
+	for _, s := range a.sessions {
+		if a.sessionIsActivelyRunningOrWaiting(s.ID) {
+			sig = fnvMixString(sig, "run:"+s.ID)
+		}
+	}
 	c := &a.sessionList.groupsCache
 	if c.valid && c.sig == sig && c.sessionCount == len(a.sessions) && c.projectCount == len(a.projects) {
 		return c
@@ -89,7 +96,7 @@ func (a *app) sidebarGroups() *sidebarGroupsCache {
 	byProject := make(map[string][]session.Summary, len(a.projects))
 	var pinned, loose []session.Summary
 	for _, s := range a.sessions {
-		if s.Archived {
+		if s.Archived || !a.shouldShowSessionInSidebar(s) {
 			continue
 		}
 		if s.Pinned {
@@ -288,11 +295,16 @@ func (a *app) expandParentForSession(sessionID string) {
 	}
 }
 
-// groupActivityOf 计算折叠分组标题右侧的状态摘要，次序对齐 activity.ts：在跑 > 失败 > 完成 > 无。
-func (a *app) groupActivityOf(sessions []session.Summary) (mark groupActivityMark, runningCount int) {
+// groupActivityOf 计算折叠分组标题右侧的状态摘要，次序对齐 activity.ts：等批准 > 在跑 > 失败 > 完成 > 无。
+func (a *app) groupActivityOf(sessions []session.Summary) (mark groupActivityMark, activeCount int) {
+	approvalCount := 0
+	runningCount := 0
 	hasFailed := false
 	hasDone := false
 	for _, s := range sessions {
+		if a.hasPendingApprovalForSession(s.ID) {
+			approvalCount++
+		}
 		if a.isRunning(s.ID) {
 			runningCount++
 		}
@@ -304,6 +316,8 @@ func (a *app) groupActivityOf(sessions []session.Summary) (mark groupActivityMar
 		}
 	}
 	switch {
+	case approvalCount > 0:
+		return groupMarkApproval, approvalCount
 	case runningCount > 0:
 		return groupMarkRunning, runningCount
 	case hasFailed:

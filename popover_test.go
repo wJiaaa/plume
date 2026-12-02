@@ -54,8 +54,8 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 			Usage:      &llm.Usage{Input: 2400, Output: 600, CacheRead: 1200, Total: 4200},
 		},
 	})
-	h.app.chooseModel(0) // company/a 带 400K 上下文窗口，使上下文圆环按钮显示
 	h.app.openSession(s.ID)
+	h.app.chooseModel(0) // company/a 带 400K 上下文窗口，使上下文圆环按钮显示
 	h.app.moveSessionToProject(s.ID, h.app.projects[0].ID)
 	h.applyUntil("会话与项目配置加载完成", func() bool {
 		v := h.app.views[s.ID]

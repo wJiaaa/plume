@@ -42,6 +42,7 @@ const (
 // ApprovalRequest 描述一张需要人工确认的审批卡内容。
 type ApprovalRequest struct {
 	ID          string
+	CallID      string
 	SessionID   string
 	ToolName    string
 	Title       string
@@ -72,6 +73,7 @@ type ToolOutput struct {
 // ToolContext 为一次工具调用提供工作区边界、权限档、审批与实时输出回调。
 type ToolContext struct {
 	SessionID   string
+	CallID      string
 	Scope       workspace.Scope
 	Permission  PermissionMode
 	OnOutput    func(chunk string)
@@ -94,6 +96,9 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 	}
 	if req.SessionID == "" {
 		req.SessionID = tc.SessionID
+	}
+	if req.CallID == "" {
+		req.CallID = tc.CallID
 	}
 	if req.AllowAlways && req.Subject != "" && tc.alwaysMu != nil {
 		tc.alwaysMu.Lock()

@@ -93,7 +93,7 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 // buildThinkingTrigger 画输入框右侧与模型选择器成对的推理强度按钮。
 func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
-	opt := thinkingEffortOption(a.prefs.thinkingEffort())
+	opt := thinkingEffortOption(a.activeThinkingEffort())
 	optLabel := opt.label(m)
 	tip := m.EffortTriggerTooltip(optLabel)
 	btn := ui.ButtonBase(c.Key("thinking-btn")).Height(28).Padding(0, 6).Radius(p.rBtn).Gap(4).
@@ -119,7 +119,7 @@ func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 		if open {
 			a.thinkingMenuOpen = true
 			a.thinkingHelpOpen = false
-			a.thinkingSliderVal = float64(thinkingEffortIndex(a.prefs.thinkingEffort()))
+			a.thinkingSliderVal = float64(thinkingEffortIndex(a.activeThinkingEffort()))
 		}
 	})
 }
@@ -130,7 +130,7 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 		return
 	}
 	m := locales.In(c.Locale())
-	curIdx := thinkingEffortIndex(a.prefs.thinkingEffort())
+	curIdx := thinkingEffortIndex(a.activeThinkingEffort())
 	curOpt := thinkingOptions[curIdx]
 	maxIdx := len(thinkingOptions) - 1
 	atMax := len(thinkingOptions) > 0 && curIdx == maxIdx
@@ -315,9 +315,8 @@ func (a *app) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, ma
 		nextIdx := min(max(0, int(math.Round(a.thinkingSliderVal))), maxIdx)
 		a.thinkingSliderVal = float64(nextIdx)
 		nextEffort := thinkingOptions[nextIdx].value
-		if a.prefs.thinkingEffort() != nextEffort {
-			a.prefs.ThinkingEffort = string(nextEffort)
-			a.savePreferences()
+		if a.activeThinkingEffort() != nextEffort {
+			a.chooseThinkingEffortForCurrent(nextEffort)
 		}
 	})
 }

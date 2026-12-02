@@ -38,13 +38,13 @@ func HorizontalScrollThumb(c *ui.Context, p theme.Palette, key string, st *ui.Sc
 		grab.Left(left - 4)
 	}
 	hot := grab.Hovered() || grab.Pressed() || dragging
-	targetOpacity := float32(0)
+	targetOpacity := float32(0.28)
 	if hostHovered {
-		targetOpacity = 0.55
+		targetOpacity = 0.60
 	}
 	targetHeight := float32(4)
 	if hot {
-		targetOpacity = 0.85
+		targetOpacity = 0.88
 		targetHeight = 6
 	}
 	opacity := targetOpacity

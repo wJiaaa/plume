@@ -7,12 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/locales"
 	"plume/internal/markdown"
+	"plume/internal/ui/theme"
 )
 
 // isAppBundlePath 识别 macOS 应用包或可执行脚本包，避免通过普通目录/链接点击直接启动外部程序。
@@ -27,8 +27,8 @@ func isAppBundlePath(p string) bool {
 
 // configureMarkdownOptions 为回复/气泡 Markdown 接通文件芯片、内嵌图片、右键菜单、悬停预览与极简表格钩子。
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
-	msgs := locales.In(c.Locale())
-	svc := c.Services()
+	allowFuzzy, fuzzyWait := a.fuzzyFileRefWindow(msgID, c.Now())
+	fuzzyWakeScheduled := false
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
 		a.buildCodeBlock(c, b, p, msgID)
 	}
@@ -36,21 +36,33 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		if !isPlausibleFileCode(code) {
 			return "", false
 		}
-		ref := a.parseWorkspaceFileRef(cwd, code)
+		ref := a.parseWorkspaceFileRefFor(cwd, code, allowFuzzy)
 		if !ref.ok {
+			if !allowFuzzy && !fuzzyWakeScheduled && fuzzyWait > 0 {
+				fuzzyWakeScheduled = true
+				c.After(fuzzyWait)
+			}
 			return "", false
 		}
-		return encodeFileLinkDest(ref.absPath, ref.line), true
+		if len(ref.candidates) > 1 {
+			return encodeCandidatesLinkDest(cwd, ref.relPath, ref.line, ref.candidates), true
+		}
+		return encodeLocalFileLinkDest(ref), true
 	}
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
-		ref := a.parseWorkspaceFileRef(cwd, dest)
-		if !ref.ok {
-			return markdown.InlineObject{}, false
-		}
-		ic, col := fileKindSVGAndColor(filepath.Ext(ref.absPath), p)
-		if ref.isDir {
-			// 旧 Plume 文件签里文件夹的配色（fileIcon.tsx 的 DIRECTORY）。
-			ic, col = iconFolder, ui.Hex("#6f8ab0").MixOklab(ui.Hex("#93aed6"), p.darkMix)
+		var ic *ui.SVG
+		var col ui.Color
+		if _, _, cands, ok := decodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
+			ic, col = fileKindSVGAndColor(filepath.Ext(cands[0]), p)
+		} else {
+			ref := a.parseWorkspaceFileRef(cwd, dest)
+			if !ref.ok {
+				return markdown.InlineObject{}, false
+			}
+			ic, col = fileKindSVGAndColor(filepath.Ext(ref.absPath), p)
+			if ref.isDir {
+				ic, col = iconFolder, theme.FolderIconColor(p.darkMix)
+			}
 		}
 		iconDim := max(float32(11), size*0.92)
 		return markdown.InlineObject{
@@ -69,66 +81,54 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		}, true
 	}
 	opts.OnLink = func(dest string) {
-		if ref := a.parseWorkspaceFileRef(cwd, dest); ref.ok {
-			// 应用包/可执行包仅在文件管理器中定位，绝不直接启动执行。
-			if isAppBundlePath(ref.absPath) {
-				mygo.Shell.ShowItemInFolder(ref.absPath)
-				return
-			}
-			// 文件面板读不了文件夹；和旧 Plume 一样交给系统文件管理器打开。
-			if ref.isDir {
-				_ = mygo.Shell.OpenPath(ref.absPath)
-				return
-			}
-			a.openFilePreviewAtLine(c, ref.absPath, ref.line)
-			return
+		a.handleMarkdownLinkClick(c, dest, cwd)
+	}
+	opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
+		return a.buildFileRefPreviewTooltip(c, p, dest, cwd)
+	}
+	opts.LinkMenu = func(m *ui.Menu, dest string) {
+		a.buildMarkdownLinkContextMenu(c, m, dest, cwd)
+	}
+	// 统一复用加固后的 markdown.FileImages：禁止绝对路径/file://穿越与越界软链，且受常规文件与 20 MiB 上限保护。
+	if cwd != "" {
+		opts.LoadImage = markdown.FileImages(cwd)
+		opts.OnImageClick = func(dest, alt string) {
+			a.openMarkdownImageLightbox(cwd, msgID, dest, alt)
 		}
+	} else {
+		opts.LoadImage = nil
+		opts.OnImageClick = nil
+	}
+	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+		switch d.Block(i).Kind {
+		case parser.Table:
+			a.buildMarkdownTable(c, d, i, p, msgID)
+			return true
+		case parser.HTMLBlock:
+			return a.buildMarkdownDetails(c, d, i, opts, p, msgID)
+		default:
+			return false
+		}
+	}
+}
+
+// configureDocumentMarkdownOptions 专供文件面板 Markdown 预览使用：保留代码块、表格、折叠块与相对图片，
+// 但刻意不注册 CodeLink / LinkIcon（避免把对话行内代码文件签画进普通 Markdown 文件里）。
+func (a *app) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, docDir string) {
+	msgs := locales.In(c.Locale())
+	svc := c.Services()
+	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
+		a.buildCodeBlock(c, b, p, 0)
+	}
+	opts.CodeLink = nil
+	opts.LinkIcon = nil
+	opts.Preview = nil
+	opts.OnLink = func(dest string) {
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			svc.OpenURL(dest)
 		}
 	}
-	// 文件签悬停时显示相对路径（对齐旧 Plume MarkdownLink 的 FileLink 路径提示）。
-	opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
-		ref := a.parseWorkspaceFileRef(cwd, dest)
-		if !ref.ok {
-			return nil
-		}
-		shown := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
-		return func(tip ui.Element) {
-			applyTooltipLook(c, tip)
-			tip.Children(func() { ui.Text(c, shown) })
-		}
-	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
-		if ref := a.parseWorkspaceFileRef(cwd, dest); ref.ok {
-			relText := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
-			absText := formatPathWithLine(ref.absPath, ref.line, ref.endLine)
-			if ref.isDir {
-				if !isAppBundlePath(ref.absPath) && m.Item(msgs.MdContextOpen()).Chosen() {
-					_ = mygo.Shell.OpenPath(ref.absPath)
-				}
-			} else {
-				if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
-					a.openFilePreviewAtLine(c, ref.absPath, ref.line)
-				}
-				if !isAppBundlePath(ref.absPath) && m.Item(msgs.MdContextOpenDefault()).Chosen() {
-					_ = mygo.Shell.OpenPath(ref.absPath)
-				}
-			}
-			if m.Item(msgs.SettingsRevealInFinder()).Chosen() {
-				mygo.Shell.ShowItemInFolder(ref.absPath)
-			}
-			m.Separator()
-			if m.Item(msgs.MdContextCopyRelPath()).Chosen() {
-				svc.WriteClipboard(relText)
-			}
-			if m.Item(msgs.MdContextCopyAbsPath()).Chosen() {
-				svc.WriteClipboard(absText)
-			}
-			m.Separator()
-			m.EditItems()
-			return
-		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			if m.Item(msgs.MdContextOpenBrowser()).Chosen() {
 				svc.OpenURL(dest)
@@ -140,19 +140,18 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		}
 		m.EditItems()
 	}
-	// 统一复用加固后的 markdown.FileImages：禁止绝对路径/file://穿越与越界软链，且受常规文件与 20 MiB 上限保护。
-	if cwd != "" {
-		opts.LoadImage = markdown.FileImages(cwd)
+	if docDir != "" {
+		opts.LoadImage = markdown.FileImages(docDir)
 	} else {
 		opts.LoadImage = nil
 	}
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
 		case parser.Table:
-			a.buildMarkdownTable(c, d, i, p, msgID)
+			a.buildMarkdownTable(c, d, i, p, 0)
 			return true
 		case parser.HTMLBlock:
-			return a.buildMarkdownDetails(c, d, i, opts, p, msgID)
+			return a.buildMarkdownDetails(c, d, i, opts, p, 0)
 		default:
 			return false
 		}
@@ -169,11 +168,7 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 		return false
 	}
 	if summary == "" {
-		if strings.HasPrefix(strings.ToLower(c.Locale()), "en") {
-			summary = "Details"
-		} else {
-			summary = "详情"
-		}
+		summary = locales.In(c.Locale()).MarkdownDetailsDefaultSummary()
 	}
 	th := a.replyMarkdownTheme(p)
 	reduced := a.reduceMotion(c)

@@ -74,6 +74,29 @@ func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, e
 	return ids, nil
 }
 
+// PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的会话，并返回被删 ID 列表。
+func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+	}
+	if len(rows.Values) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(rows.Values))
+	for _, row := range rows.Values {
+		if id, ok := row[0].(string); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs); err != nil {
+		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+	}
+	return ids, nil
+}
+
 // DeleteAllArchived 删除全部已归档会话，返回删除的会话 ID 列表。
 func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
 	s.mu.Lock()
@@ -127,10 +150,25 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 	}
 	b.WriteString("- " + locales.SessionExportSessionID(summary.ID) + "\n\n---\n\n")
 
+	// 收集全部 tool_result 的摘要（按 toolUseID 索引），导出助手消息中的工具调用摘要。
+	toolSummaries := map[string]string{}
 	for _, msg := range messages {
+		for _, part := range msg.Content {
+			if part.Type == "tool_result" && part.ToolUseID != "" && strings.TrimSpace(part.Summary) != "" {
+				toolSummaries[part.ToolUseID] = strings.TrimSpace(part.Summary)
+			}
+		}
+	}
+
+	for _, msg := range messages {
+		if msg.IsToolResultOnly() {
+			continue
+		}
 		text := strings.TrimSpace(msg.Text())
 		imgs := msg.Images()
-		if text == "" && len(imgs) == 0 {
+		nonImgAtts := extractExportNonImageAttachments(msg, text)
+		toolUses := msg.ToolUses()
+		if text == "" && len(imgs) == 0 && len(nonImgAtts) == 0 && len(toolUses) == 0 {
 			continue
 		}
 		if msg.Role == llm.RoleUser {
@@ -152,6 +190,20 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 			}
 			b.WriteString("> " + locales.SessionExportAttachment(name) + "\n\n")
 		}
+		for _, attName := range nonImgAtts {
+			b.WriteString("> " + locales.SessionExportAttachment(attName) + "\n\n")
+		}
+		for _, tu := range toolUses {
+			name := strings.TrimSpace(tu.Name)
+			if name == "" {
+				continue
+			}
+			if sum := toolSummaries[tu.ID]; sum != "" {
+				b.WriteString("> " + locales.SessionExportToolSummaryWithDetail(name, sum) + "\n\n")
+			} else {
+				b.WriteString("> " + locales.SessionExportToolSummary(name) + "\n\n")
+			}
+		}
 		if text != "" {
 			b.WriteString(text)
 			b.WriteString("\n\n")
@@ -165,17 +217,45 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 	return b.String(), nil
 }
 
+func extractExportNonImageAttachments(msg llm.Message, text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		n := strings.TrimSpace(name)
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, part := range msg.Content {
+		if part.Type != "image" && part.Type != "tool_use" && part.Type != "tool_result" && part.Name != "" {
+			add(part.Name)
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(trimmed, "// 附件："); ok {
+			add(name)
+		}
+	}
+	return out
+}
+
 // ExportSessionSQLite 将单个会话及其消息和排队记录原子导出到一个独立的 SQLite 文件。
 func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath string) error {
+	s.mu.Lock()
 	summary, _, err := s.readSummary(ctx, sessionID)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	records, err := s.Records(ctx, sessionID)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	queue, err := s.ListQueue(ctx, sessionID)
+	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -188,18 +268,22 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 
 // ExportAllSQLite 将整个会话库原子导出到一个独立的 SQLite 文件，避免直接复制 WAL 导致不一致。
 func (s *Store) ExportAllSQLite(ctx context.Context, dstPath string) error {
+	s.mu.Lock()
 	summaries, err := s.List(ctx)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	bundles := make([]exportSessionBundle, 0, len(summaries))
 	for _, summary := range summaries {
 		records, err := s.Records(ctx, summary.ID)
 		if err != nil {
+			s.mu.Unlock()
 			return err
 		}
 		queue, err := s.ListQueue(ctx, summary.ID)
 		if err != nil {
+			s.mu.Unlock()
 			return err
 		}
 		bundles = append(bundles, exportSessionBundle{
@@ -208,6 +292,7 @@ func (s *Store) ExportAllSQLite(ctx context.Context, dstPath string) error {
 			queue:   queue,
 		})
 	}
+	s.mu.Unlock()
 	return writeExportSQLite(ctx, dstPath, bundles)
 }
 
@@ -255,6 +340,12 @@ func writeExportSQLite(ctx context.Context, dstPath string, bundles []exportSess
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{b.summary.ID, r.Seq, string(msgBody)},
 			})
+			for _, media := range extractMediaPaths(r.Message) {
+				stmts = append(stmts, sqlite.Statement{
+					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+					Args: []any{b.summary.ID, media},
+				})
+			}
 		}
 		for i, q := range b.queue {
 			qBody, err := json.Marshal(q)

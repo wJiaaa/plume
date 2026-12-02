@@ -1,0 +1,270 @@
+// panel_terminal_search.go 负责终端查找快捷键与状态切换、OpenLink 路径跳转与前台进程标题解析。
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
+	"plume/internal/workspace"
+)
+
+var idleShellNames = map[string]bool{
+	"zsh": true, "bash": true, "sh": true, "fish": true, "dash": true,
+	"tcsh": true, "csh": true, "pwsh": true, "powershell": true, "cmd": true, "cmd.exe": true,
+	"login": true,
+}
+
+// extractTerminalProcessName 从终端 OSC 标题里识别当前运行中的前台程序名；若仍停在空闲 shell 或路径则返回 ""。
+func extractTerminalProcessName(rawTitle string) string {
+	t := strings.TrimSpace(rawTitle)
+	if t == "" {
+		return ""
+	}
+	// 常见 prompt 格式如 "user@host: ~/dir" 或纯目录 "~/Developer/plume" 视为空闲 shell。
+	// 若是可执行二进制路径（如 "/usr/bin/vim"、"/opt/homebrew/bin/node"），提取末段程序名。
+	if strings.Contains(t, "@") && strings.Contains(t, ":") {
+		return ""
+	}
+	if strings.HasPrefix(t, "~") {
+		return ""
+	}
+	// Windows 盘符标题：仅把带 .exe 的可执行文件路径当作前台程序（如 C:\Program Files\nodejs\node.exe），纯目录视为空闲 shell。
+	if len(t) >= 2 && t[1] == ':' {
+		lower := strings.ToLower(t)
+		if !strings.HasSuffix(lower, ".exe") && !strings.Contains(lower, ".exe ") {
+			return ""
+		}
+		if idx := strings.Index(lower, ".exe"); idx > 0 {
+			t = t[:idx+4]
+		}
+		if sep := strings.LastIndexAny(t, `/\`); sep >= 0 {
+			t = t[sep+1:]
+		}
+	}
+	if strings.HasPrefix(t, "/") {
+		if !strings.Contains(t, "/bin/") && !strings.Contains(t, "/sbin/") {
+			return ""
+		}
+	}
+	// 若形如 "node — ~/dir" 或 "python3 - foo"，取首段程序名。
+	if idx := strings.IndexAny(t, " \t—|"); idx > 0 {
+		t = strings.TrimSpace(t[:idx])
+	}
+	base := strings.ToLower(strings.TrimPrefix(filepath.Base(t), "-"))
+	base = strings.TrimSuffix(base, ".exe")
+	if base == "" || idleShellNames[base] {
+		return ""
+	}
+	if r := []rune(base); len(r) > 20 {
+		return string(r[:20]) + "…"
+	}
+	return base
+}
+
+func terminalTabDisplayLabel(tab *panelTab, m locales.Messages) string {
+	base := strings.TrimSpace(tab.customTitle)
+	if base == "" {
+		base = m.PanelTerminalTabTitle(tab.number)
+	}
+	if tab.exited {
+		return base
+	}
+	if proc := extractTerminalProcessName(tab.title); proc != "" {
+		return base + " · " + proc
+	}
+	return base
+}
+
+func (a *app) panelTabNeedsCloseConfirm(tab *panelTab) bool {
+	if tab == nil || tab.kind != panelTerminal || tab.exited || tab.term == nil {
+		return false
+	}
+	return extractTerminalProcessName(tab.title) != ""
+}
+
+func (a *app) openTerminalSearch(c *ui.Context, tab *panelTab) {
+	if tab == nil || tab.term == nil {
+		return
+	}
+	tab.searchOpen = true
+	if c != nil {
+		tab.searchHandle.Focus(c)
+		c.Invalidate()
+	}
+}
+
+func (a *app) closeTerminalSearch(c *ui.Context, tab *panelTab) {
+	if tab == nil {
+		return
+	}
+	tab.searchOpen = false
+	tab.searchQuery = ""
+	if tab.term != nil {
+		tab.term.EndSearch()
+	}
+	if c != nil {
+		tab.searchHandle.CancelFocus(c)
+		if tab.term != nil {
+			tab.handle.Focus(c)
+		}
+		c.Invalidate()
+	}
+}
+
+func (a *app) handleTerminalOnKey(tab *panelTab, mods ui.Modifiers, key ui.Key) bool {
+	if tab == nil || tab.term == nil {
+		return false
+	}
+	// macOS ⌘F、Windows/Linux Ctrl+Shift+F 打开终端查找条。
+	if (runtime.GOOS == "darwin" && mods == ui.Cmd && key == ui.KeyF) ||
+		(runtime.GOOS != "darwin" && mods == (ui.Ctrl|ui.Shift) && key == ui.KeyF) {
+		a.update(func() {
+			tab.searchOpen = true
+			tab.searchFocusPending = true
+		})
+		return true
+	}
+	// Windows 保留 Ctrl+Alt+S / Ctrl+Alt+P / Ctrl+Alt+U 给应用快捷键，不落入终端 shell。
+	if runtime.GOOS == "windows" && mods == (ui.Ctrl|ui.Alt) &&
+		(key == ui.KeyS || key == ui.KeyP || key == ui.KeyU) {
+		switch key {
+		case ui.KeyS:
+			a.update(func() { a.sidebarOpen = !a.sidebarOpen })
+		case ui.KeyP:
+			a.update(func() { a.focusPreviewPanel(nil) })
+		case ui.KeyU:
+			a.update(func() {
+				a.closeTransientPopovers()
+				a.cmdKOpen = false
+				a.settingsOpen = true
+			})
+		}
+		return true
+	}
+	return false
+}
+
+// handleTerminalOpenLink 响应终端内 ⌘+点击（Win/Linux Ctrl+点击）URL 或文件路径：
+// URL 遵循外链分流交系统浏览器；文件路径在按住 Shift 时交系统默认打开，否则在文件预览面板定位行号并通过主线程刷新。
+func (a *app) handleTerminalOpenLink(tab *panelTab, raw string) bool {
+	link := strings.TrimSpace(raw)
+	if link == "" {
+		return false
+	}
+	lower := strings.ToLower(link)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if err := mygo.Shell.OpenExternal(link); err != nil {
+			a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		return true
+	}
+	// 无会话且无工作目录时不解析裸路径链，避免误打开无关本机路径。
+	cwd := a.currentSessionCWD()
+	if a.currentID == "" && cwd == "" {
+		return false
+	}
+	resolved, line, ok := a.resolveTerminalFileLink(tab, link)
+	if !ok {
+		return false
+	}
+	if a.shiftHeld {
+		if err := mygo.Shell.OpenPath(resolved); err != nil {
+			a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		return true
+	}
+	openPreview := func() {
+		a.openFilePreviewAtLine(nil, resolved, line)
+		if a.focusMainWindow != nil {
+			a.focusMainWindow()
+		}
+	}
+	if a.update != nil {
+		a.update(openPreview)
+	} else {
+		openPreview()
+	}
+	return true
+}
+
+func pathHasDotDotSegment(p string) bool {
+	for _, seg := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) resolveTerminalFileLink(tab *panelTab, raw string) (string, int, bool) {
+	clean := strings.Trim(raw, `"'()[]<>`)
+	if clean == "" || pathHasDotDotSegment(clean) {
+		return "", 0, false
+	}
+	pathPart, line := splitPathAndLine(clean)
+	if pathPart == "" || pathHasDotDotSegment(pathPart) {
+		return "", 0, false
+	}
+	if strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			pathPart = filepath.Join(home, pathPart[2:])
+		}
+	}
+	if filepath.IsAbs(pathPart) {
+		canon := workspace.Canonical(pathPart)
+		if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.dataDir, canon) || isSafeLocalPreviewPath(pathPart, nil) != nil {
+			return "", 0, false
+		}
+		if info, err := os.Stat(pathPart); err == nil && !info.IsDir() {
+			return filepath.Clean(pathPart), line, true
+		}
+		return "", 0, false
+	}
+	var roots []string
+	if tab != nil && tab.dir != "" {
+		roots = append(roots, tab.dir)
+	}
+	if cwd := a.currentSessionCWD(); cwd != "" {
+		roots = append(roots, cwd)
+	}
+	if proj := a.currentProject(); proj != nil {
+		roots = append(roots, proj.ExtraFolders()...)
+	}
+	for _, root := range roots {
+		candidate := filepath.Join(root, filepath.FromSlash(pathPart))
+		if !workspace.WithinOrIs(root, candidate) {
+			continue
+		}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return filepath.Clean(candidate), line, true
+		}
+	}
+	return "", 0, false
+}
+
+// splitPathAndLine 拆解 "src/app.go:42" 或 "src/app.go:42:10" 形式的文件路径与行号。
+func splitPathAndLine(s string) (string, int) {
+	// 兼容 Windows 盘符 C:\foo\bar.go:12，只从索引 > 2 往后找冒号。
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 {
+		return s, 0
+	}
+	last := parts[len(parts)-1]
+	prev := parts[len(parts)-2]
+	if n, err := strconv.Atoi(last); err == nil && n > 0 {
+		if len(parts) >= 3 {
+			if ln, err2 := strconv.Atoi(prev); err2 == nil && ln > 0 {
+				return strings.Join(parts[:len(parts)-2], ":"), ln
+			}
+		}
+		return strings.Join(parts[:len(parts)-1], ":"), n
+	}
+	return s, 0
+}

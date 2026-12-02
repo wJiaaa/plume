@@ -3,6 +3,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -192,6 +193,7 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
 	}
+	beforeHash := sha256.Sum256(raw)
 	oldText := string(raw)
 	count := strings.Count(oldText, args.OldString)
 	if count == 0 {
@@ -214,6 +216,21 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	approvedPath, denied := checkWriteApproval(ctx, tc, "edit", args.Path, oldText, newText)
 	if denied != nil {
 		return *denied
+	}
+	// 审批后写前复核路径一致与文件内容哈希，防止等待人工审批期间用户修改或软链替换（TOCTOU）。
+	if workspace.Canonical(approvedPath) != workspace.Canonical(abs) {
+		return agent.ToolOutput{
+			Content: locales.ToolEditConflictModified(),
+			IsError: true,
+			Summary: locales.ToolSummaryEditConflict(),
+		}
+	}
+	if afterRaw, rerr := os.ReadFile(approvedPath); rerr != nil || sha256.Sum256(afterRaw) != beforeHash {
+		return agent.ToolOutput{
+			Content: locales.ToolEditConflictModified(),
+			IsError: true,
+			Summary: locales.ToolSummaryEditConflict(),
+		}
 	}
 	if err := writeFileAtomic(approvedPath, []byte(newText)); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
@@ -245,6 +262,11 @@ func writeFileAtomic(target string, data []byte) error {
 		return err
 	}
 	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 		return err

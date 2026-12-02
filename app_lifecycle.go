@@ -36,6 +36,8 @@ func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
 		return
 	}
 	a.draft = nil
+	a.draftModelID = ""
+	a.draftThinkingEffort = ""
 	if a.currentID == "" {
 		a.migrateDraftPanelState(summary.ID)
 		a.currentID = summary.ID
@@ -83,11 +85,19 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 	}
 	a.syncKeepAwake()
 
+	// 若用户在连接/等重试期间确认了切换模型并重发，等待旧轮收尾后在此原位截断重发。
+	if view.pendingResend != nil {
+		req := view.pendingResend
+		view.pendingResend = nil
+		a.executeModelResend(view, req)
+		return
+	}
+
 	// 若用户点了「现在就发」打断当前轮，立即发出该条排队消息；模型暂不可用时放回队首不静默丢失。
 	if view.pendingSendNow != nil {
 		next := view.pendingSendNow
 		view.pendingSendNow = nil
-		if model, ok := a.activeModel(); ok {
+		if model, ok := a.modelForSession(view.id); ok {
 			a.startTurn(view, next.Text, next.Attachments, false, model)
 			return
 		}
@@ -96,7 +106,7 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 
 	// 本轮正常完成且队列有待发消息：先确认有可用模型再出队，避免网关断开时静默丢消息。
 	if !reply.stopped && err == nil && len(view.queue) > 0 {
-		if model, ok := a.activeModel(); ok {
+		if model, ok := a.modelForSession(view.id); ok {
 			next := view.queue[0]
 			view.queue = view.queue[1:]
 			if view.id != "" && a.store != nil {

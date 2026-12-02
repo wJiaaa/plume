@@ -40,6 +40,15 @@ func main() {
 		}
 	}
 	store, storeErr := openStore(dataDir)
+	if storeErr != nil {
+		// 会话库无法打开或 PRAGMA user_version 高于当前版本时，弹窗说明并安全退出，绝不改写磁盘库文件。
+		mygo.App.WhenReady(func() {
+			mygo.Dialog.Error(locales.SessionDBFatalTitle(), storeErr.Error())
+			mygo.App.Quit()
+		})
+		_ = mygo.App.Run()
+		os.Exit(1)
+	}
 	a := newApp(dataDir, store, prefs, update)
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	pluginRT := pluginruntime.New(dataDir, update)
@@ -60,16 +69,12 @@ func main() {
 	if prefsErr != nil {
 		a.errorText = prefsErr.Error()
 	}
-	if storeErr != nil {
-		a.errorText = storeErr.Error()
-	} else {
-		defer store.Close()
-		sessions, err := store.List(context.Background())
-		if err != nil {
-			a.errorText = err.Error()
-		}
-		a.sessions = sessions
+	defer store.Close()
+	sessions, err := store.List(context.Background())
+	if err != nil {
+		a.errorText = err.Error()
 	}
+	a.sessions = sessions
 	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
 	defer a.close()
 	defer cancelApp()
@@ -97,6 +102,9 @@ func main() {
 			if prefs.vibrancyEnabled() {
 				options.Vibrancy = mygo.VibrancyUnderWindow
 			}
+		} else if runtime.GOOS == "windows" {
+			// Windows 使用自绘三枚原生风控制钮，支持设置/弹窗遮罩打开时同步压暗按钮。
+			options.HideWindowButtons = true
 		}
 		win := mygo.NewWindow(options)
 		window.Store(win)
@@ -111,6 +119,7 @@ func main() {
 		}
 		a.restoreSessionPanelState("")
 		_ = setupDesktopBridge(win, a, pluginRT)
+		a.garbageCollectMediaAsync()
 		pluginRT.StartAsync(appCtx)
 		go watchGateway(appCtx, dataDir, win.Update, a)
 	})

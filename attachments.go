@@ -97,6 +97,8 @@ type pendingAttachment struct {
 	mediaType string
 	// 图片已内容寻址落盘在 <dataDir>/session-media/<mediaPath>
 	mediaPath string
+	// 本地磁盘原路径（非图片文件点击芯片直达文件预览/访达）
+	sourcePath string
 	// 文本文件内容（发送时拼进用户消息正文）
 	textBody string
 }
@@ -128,10 +130,11 @@ func (a *app) saveImageAttachment(name string, raw []byte, mediaType string) (pe
 	filename := hex.EncodeToString(sum[:16]) + ext
 	dst := filepath.Join(dir, filename)
 	if _, err := os.Stat(dst); err != nil {
-		if err := os.WriteFile(dst, raw, 0o600); err != nil {
+		if err := writeFileAtomic(dst, raw, 0o600); err != nil {
 			return pendingAttachment{}, err
 		}
 	}
+	generateMediaThumbnails(dir, filename, raw, mediaType)
 	if bmp, err := ui.DecodeBitmap(raw); err == nil {
 		a.mediaBitmaps.put(filename, bmp, maxMediaBitmapCache)
 	}
@@ -192,10 +195,11 @@ func (a *app) loadFileAttachment(path string) (pendingAttachment, error) {
 	}
 	a.nextAttachmentID++
 	return pendingAttachment{
-		id:       fmt.Sprintf("att-%d", a.nextAttachmentID),
-		name:     name,
-		isImage:  false,
-		textBody: string(raw),
+		id:         fmt.Sprintf("att-%d", a.nextAttachmentID),
+		name:       name,
+		isImage:    false,
+		sourcePath: filepath.Clean(path),
+		textBody:   string(raw),
 	}, nil
 }
 
@@ -209,19 +213,23 @@ func (a *app) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
 	a.mediaBitmaps.put(key, bmp, maxMediaBitmapCache)
 }
 
-// mediaBitmapState 查询 session-media/ 中图片的 LRU 缓存；未命中时在后台异步读盘解码并经 update 回填，不阻塞 UI 线程。
-func (a *app) mediaBitmapState(relPath string) (bmp *ui.Bitmap, loading bool) {
-	if relPath == "" {
+// mediaBitmapState 查询图片 LRU 缓存（支持 session-media 相对文件名与本地绝对路径）；未命中时后台异步读盘解码。
+func (a *app) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) {
+	if relOrAbs == "" {
 		return nil, false
 	}
-	key := filepath.Base(relPath)
+	key := filepath.Base(relOrAbs)
+	filePath := filepath.Join(a.mediaDir(), key)
+	if filepath.IsAbs(relOrAbs) {
+		key = filepath.Clean(relOrAbs)
+		filePath = key
+	}
 	if cached, ok := a.mediaBitmaps.get(key); ok {
 		return cached, false
 	}
 	if a.mediaBitmaps.failed[key] {
 		return nil, false
 	}
-	filePath := filepath.Join(a.mediaDir(), key)
 	if a.update == nil {
 		raw, err := os.ReadFile(filePath)
 		if err != nil {
@@ -248,6 +256,21 @@ func (a *app) mediaBitmapState(relPath string) (bmp *ui.Bitmap, loading bool) {
 		}()
 	}
 	return nil, true
+}
+
+// mediaThumbBitmapState 优先解码 session-media/thumbs/ 对应尺寸缩略图（非 GIF），缺失时平滑回退原图。
+func (a *app) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool) {
+	if relPath == "" {
+		return nil, false
+	}
+	if !filepath.IsAbs(relPath) && !strings.EqualFold(filepath.Ext(relPath), ".gif") && a.dataDir != "" {
+		if thumb := mediaThumbPath(a.mediaDir(), relPath, maxSide); thumb != "" {
+			if _, err := os.Stat(thumb); err == nil {
+				return a.mediaBitmapState(thumb)
+			}
+		}
+	}
+	return a.mediaBitmapState(relPath)
 }
 
 // mediaBitmap 读取并缓存 session-media/ 里的位图，未加载完成时返回 nil 并在后台触发解码。

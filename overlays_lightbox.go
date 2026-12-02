@@ -28,6 +28,42 @@ func (a *app) readMediaImageBytes(relOrAbs string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(a.mediaDir(), filepath.Base(relOrAbs)))
 }
 
+func (a *app) writeImageToClipboard(raw []byte) error {
+	if a.writeClipboardImage != nil {
+		return a.writeClipboardImage(raw)
+	}
+	return mygo.Clipboard.WriteImage(raw)
+}
+
+func (a *app) saveLightboxImageWithBytes(cur lightboxImage, raw []byte) {
+	if a.saveFileDialog == nil {
+		return
+	}
+	saveDlg, update := a.saveFileDialog, a.update
+	defName := cur.title
+	if defName == "" {
+		defName = "image.png"
+	}
+	go func() {
+		dst, err := saveDlg(mygo.SaveDialogOptions{
+			Title:       locales.LightboxSaveDialogTitle(),
+			DefaultPath: defName,
+		})
+		if err != nil || strings.TrimSpace(dst) == "" {
+			return
+		}
+		if wErr := writeFileAtomic(dst, raw, 0o644); wErr != nil {
+			update(func() {
+				a.pushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
+			})
+			return
+		}
+		update(func() {
+			a.pushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
+		})
+	}()
+}
+
 // buildImageLightbox 对齐旧 Plume ImageViewer.tsx：
 // 72% 深色遮罩（刻意不加图片脏边阴影）、连续缩放（双击 1x↔2x / 快捷键 / 左下角毛玻璃缩放条）、
 // 放大后拖拽平移、多图底中毛玻璃页码药丸、右上角复制图片/另存为/关闭。
@@ -114,17 +150,23 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					setScale(2.0)
 				}
 			}
+			panning := false
 			if lb.scale > 1.01 {
 				stage.Cursor(ui.CursorGrab)
 				if dx, dy, dragging := stage.Dragged(); dragging {
 					lb.offsetX += dx
 					lb.offsetY += dy
+					panning = true
 				}
 			}
-			stage.AnimatePose(ui.Pose{X: lb.offsetX, Y: lb.offsetY, Scale: lb.scale}, ui.Animation{
-				Duration: 140 * time.Millisecond,
-				Ease:     easePlumeOut,
-			})
+			poseAnim := ui.Animation{}
+			if !panning {
+				poseAnim = animOrInstant(ui.Animation{
+					Duration: 140 * time.Millisecond,
+					Ease:     easePlumeOut,
+				}, a.reduceMotion(c))
+			}
+			stage.AnimatePose(ui.Pose{X: lb.offsetX, Y: lb.offsetY, Scale: lb.scale}, poseAnim)
 			stage.Children(func() {
 				if bmp != nil {
 					ui.Image(c, bmp).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
@@ -171,44 +213,25 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
 					}
-					if err := mygo.Clipboard.WriteImage(raw); err != nil {
+					if err := a.writeImageToClipboard(raw); err != nil {
+						// 剪贴板写入失败时自动降级打开「另存为」对话框，避免用户图片无法导出。
+						if a.saveFileDialog != nil {
+							a.pushToast(ui.Toast{Title: m.LightboxCopyFallbackSaveToast()})
+							a.saveLightboxImageWithBytes(cur, raw)
+							return
+						}
 						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					lb.copiedUntil = c.Now().Add(1500 * time.Millisecond)
 				})
 				glassIconBtn("lightbox-save", iconDownload, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), ui.RGB(255, 255, 255), func() {
-					if a.saveFileDialog == nil {
-						return
-					}
 					raw, err := a.readMediaImageBytes(cur.path)
 					if err != nil {
 						a.pushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
 						return
 					}
-					saveDlg, update := a.saveFileDialog, a.update
-					defName := cur.title
-					if defName == "" {
-						defName = "image.png"
-					}
-					go func() {
-						dst, err := saveDlg(mygo.SaveDialogOptions{
-							Title:       locales.LightboxSaveDialogTitle(),
-							DefaultPath: defName,
-						})
-						if err != nil || strings.TrimSpace(dst) == "" {
-							return
-						}
-						if wErr := os.WriteFile(dst, raw, 0o644); wErr != nil {
-							update(func() {
-								a.pushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
-							})
-							return
-						}
-						update(func() {
-							a.pushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
-						})
-					}()
+					a.saveLightboxImageWithBytes(cur, raw)
 				})
 				glassIconBtn("lightbox-close", iconClose, m.LightboxCloseLabel(), m.SettingsCloseTooltip(), ui.RGB(255, 255, 255), a.closeImageLightbox)
 			})

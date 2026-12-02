@@ -206,6 +206,12 @@ var (
 	iconTrash2            = icons.Trash2
 	iconTriangleAlert     = icons.TriangleAlert
 	iconPlay              = icons.Play
+	iconPause             = icons.Pause
+	iconVolume2           = icons.Volume2
+	iconVolumeX           = icons.VolumeX
+	iconRepeat            = icons.Repeat
+	iconMusic             = icons.Music
+	iconFilm              = icons.Film
 	iconGitFork           = icons.GitFork
 	iconRotateCcw         = icons.RotateCcw
 	iconPaperclip         = icons.Paperclip

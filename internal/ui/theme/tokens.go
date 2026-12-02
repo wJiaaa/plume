@@ -56,6 +56,48 @@ const (
 	CardInset float32 = 4
 )
 
+// 预设强调色（唯一色值源，供外观设置与主题计算复用，禁止业务层散落硬编码 #hex）。
+var (
+	AccentBlue    = ui.Hex("#339cff")
+	AccentViolet  = ui.Hex("#8b5cf6")
+	AccentEmerald = ui.Hex("#10b981")
+	AccentAmber   = ui.Hex("#f59e0b")
+	AccentRose    = ui.Hex("#f43f5e")
+)
+
+// FolderIconColor 返回文件签与文件树中目录图标的语义蓝灰，随明暗平滑过渡。
+func FolderIconColor(darkMix float32) ui.Color {
+	return ui.Hex("#6f8ab0").MixOklab(ui.Hex("#93aed6"), darkMix)
+}
+
+// FileExtColor 返回常见源代码与资源扩展名的语义图标色（集中于 theme 令牌源）。
+func FileExtColor(ext string, p Palette) ui.Color {
+	switch ext {
+	case ".go":
+		return ui.Hex("#00add8")
+	case ".ts", ".tsx":
+		return ui.Hex("#3178c6")
+	case ".js", ".jsx", ".mjs", ".cjs":
+		return ui.Hex("#b8860b").MixOklab(ui.Hex("#f7df1e"), p.DarkMix)
+	case ".py":
+		return ui.Hex("#3776ab")
+	case ".rs":
+		return ui.Hex("#ce5a28")
+	case ".json", ".jsonc", ".yaml", ".yml", ".toml":
+		return p.Warning
+	case ".sh", ".bash", ".zsh":
+		return p.Ok
+	case ".css", ".scss", ".less":
+		return p.Violet
+	case ".html", ".htm", ".xml":
+		return ui.Hex("#e34c26")
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		return p.Accent
+	default:
+		return p.InkMuted
+	}
+}
+
 // AnimOrInstant 在用户启用「减少动态效果」时将动画时长归零，
 // 供所有 internal/ui/* 组件统一实现无障碍降级。
 func AnimOrInstant(anim ui.Animation, reduced bool) ui.Animation {

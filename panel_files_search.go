@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,6 +27,9 @@ func (a *app) runFilesSearch(st *filesPanelState) {
 		return
 	}
 	roots := st.allRoots()
+	if st.searchScope != "" && isWithinFilesRoots(roots, st.searchScope) {
+		roots = []string{filepath.Clean(st.searchScope)}
+	}
 	if len(roots) == 0 {
 		st.searching = false
 		st.searchHits = nil
@@ -106,17 +110,35 @@ func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
 	rel := strings.TrimSpace(st.newFileDraft)
 	if rel == "" {
 		st.creatingFile = false
+		st.creatingDir = false
 		return
+	}
+	baseDir := st.createBaseDir
+	if baseDir == "" {
+		baseDir = st.rootPath
 	}
 	target := rel
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(st.rootPath, filepath.FromSlash(rel))
+		target = filepath.Join(baseDir, filepath.FromSlash(rel))
 	}
-	// 用规范路径校验真实边界（穿透符号链接）且禁止直接把项目根目录当作文件创建。
-	canonRoot := workspace.Canonical(st.rootPath)
+	// 用规范路径校验全部源目录真实边界（穿透符号链接），支持向所有额外源目录新建，且禁止把任何源根目录当作文件创建。
+	roots := st.allRoots()
 	cleanTarget := workspace.Canonical(target)
-	if !workspace.WithinOrIs(canonRoot, cleanTarget) || cleanTarget == canonRoot {
+	if !isWithinFilesRoots(roots, cleanTarget) || isProtectedFilesRoot(roots, cleanTarget) {
 		a.pushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+		return
+	}
+	if st.creatingDir {
+		if err := os.MkdirAll(cleanTarget, 0o755); err != nil {
+			a.pushToast(ui.Toast{Title: locales.FilesCreateDirFailedToast(err.Error()), Type: "error"})
+			return
+		}
+		st.creatingFile = false
+		st.creatingDir = false
+		st.createBaseDir = ""
+		st.newFileDraft = ""
+		st.selectedPath = cleanTarget
+		a.refreshFilesPanel(st)
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(cleanTarget), 0o755); err != nil {
@@ -130,6 +152,8 @@ func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
 		}
 		a.pushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast()})
 		st.creatingFile = false
+		st.creatingDir = false
+		st.createBaseDir = ""
 		st.newFileDraft = ""
 		a.openFilePreview(c, cleanTarget)
 		return
@@ -139,7 +163,83 @@ func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
 		return
 	}
 	st.creatingFile = false
+	st.creatingDir = false
+	st.createBaseDir = ""
 	st.newFileDraft = ""
+	st.selectedPath = cleanTarget
 	a.refreshFilesPanel(st)
 	a.openFilePreview(c, cleanTarget)
+}
+
+func (a *app) selectedFilesBaseDir(st *filesPanelState) string {
+	if st == nil {
+		return ""
+	}
+	if st.selectedPath != "" {
+		if n := findFileTreeNode(st.roots, st.selectedPath); n != nil {
+			if n.isDir {
+				return n.path
+			}
+			return filepath.Dir(n.path)
+		}
+	}
+	return st.rootPath
+}
+
+func findFileTreeNode(nodes []*fileTreeNode, path string) *fileTreeNode {
+	for _, n := range nodes {
+		if n.path == path {
+			return n
+		}
+		if len(n.children) > 0 {
+			if hit := findFileTreeNode(n.children, path); hit != nil {
+				return hit
+			}
+		}
+	}
+	return nil
+}
+
+func (a *app) buildFilesSearchResults(c *ui.Context, tab *panelTab, st *filesPanelState, p palette) {
+	m := locales.In(c.Locale())
+	if st.searching {
+		ui.Box(c.Key(fmt.Sprintf("files-searching-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Children(func() {
+			ui.Text(c, m.FilesSearching()).FontSize(12.5).TextColor(p.inkFaint).Padding(12, 8)
+		})
+		return
+	}
+	if len(st.searchHits) == 0 {
+		ui.Box(c.Key(fmt.Sprintf("files-nomatch-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Children(func() {
+			ui.Text(c, m.FilesNoMatch()).FontSize(12.5).TextColor(p.inkFaint).Padding(12, 8)
+		})
+		return
+	}
+	hits := st.searchHits
+	st.searchListState.Key = func(i int) any {
+		if i >= 0 && i < len(hits) {
+			return hits[i].path
+		}
+		return i
+	}
+	ui.List(c.Key(fmt.Sprintf("files-search-list-%d", tab.id)), &st.searchListState, len(hits), func(i int) {
+		hit := hits[i]
+		row := ui.ButtonBase(c.Key(fmt.Sprintf("fhit-%d-%d", tab.id, i))).FillWidth().Height(28).
+			Padding(0, 8).Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.rel)
+		bg := ui.Transparent
+		if st.selectedPath == hit.path {
+			bg = p.cardHover
+		} else if row.Hovered() {
+			bg = p.cardHover.Alpha(0.7)
+		}
+		p.hover(row.Background(bg)).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, fileIconForName(hit.rel)).Size(13, 13).TextColor(p.inkMuted).Shrink(0)
+				ui.Text(c, hit.rel).FontSize(12.5).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+			})
+		})
+		row.OnClick(func() {
+			st.selectedPath = hit.path
+			a.openFilePreview(c, hit.path)
+		})
+	}).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.treeScroll)
 }

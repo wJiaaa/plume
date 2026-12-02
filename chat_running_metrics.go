@@ -138,8 +138,21 @@ func pushRateSample(samples []rateSample, at time.Time, chars int) []rateSample 
 			samples[n-1] = rateSample{at: at, chars: chars}
 			return trimIdleRateHead(samples)
 		}
+		// 字符数未增长时仅原地刷新尾部心跳时间戳，避免动画帧堆叠大量同字数样本把增长基线错移到新字到达前夕。
+		if chars == last.chars && n >= 2 && samples[n-2].chars == chars {
+			samples[n-1].at = at
+			return trimRateWindow(samples, at)
+		}
+		// 新字到达时移除此前等待期间的冗余同字数尾点，保持真实字符到达时间戳参与速率计算。
+		if chars > last.chars && n >= 2 && samples[n-2].chars == last.chars {
+			samples = samples[:n-1]
+		}
 	}
 	next := append(samples, rateSample{at: at, chars: chars})
+	return trimRateWindow(next, at)
+}
+
+func trimRateWindow(next []rateSample, at time.Time) []rateSample {
 	cutoff := at.Add(-liveRateWindow)
 	firstInside := len(next)
 	for i, s := range next {

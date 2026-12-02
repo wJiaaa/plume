@@ -80,18 +80,35 @@ func (a *app) loadBranchesFor(cwd string) {
 				a.branchCache = map[string]gitutil.BranchList{}
 			}
 			a.branchCache[cwd] = list
+			if e := a.workspaceCacheEntryFor(cwd); e != nil {
+				e.branches = list
+				e.hasBranch = true
+			}
 		})
 	}()
 }
 
 func (a *app) switchGitBranch(cwd, target string) {
+	a.runBranchSwitch(cwd, target, false)
+}
+
+func (a *app) createAndSwitchGitBranch(cwd, target string) {
+	a.runBranchSwitch(cwd, target, true)
+}
+
+func (a *app) runBranchSwitch(cwd, target string, create bool) {
 	if cwd == "" || target == "" || a.branchSwitching {
 		return
 	}
 	a.branchSwitching = true
 	update := a.update
 	go func() {
-		err := gitutil.SwitchBranch(context.Background(), cwd, target)
+		var err error
+		if create {
+			err = gitutil.CreateAndSwitchBranch(context.Background(), cwd, target)
+		} else {
+			err = gitutil.SwitchBranch(context.Background(), cwd, target)
+		}
 		update(func() {
 			a.branchSwitching = false
 			if err != nil {
@@ -233,6 +250,14 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 				} else {
 					a.openBranchMenu(c, targetCWD)
 				}
+			})
+		} else if cwd != "" && a.gitStatus != nil && a.gitStatus.ErrReason != "" {
+			// 存在 .git 但 Git 不可读或受损时明确提示原因，不静默隐藏。
+			warnTip := m.WorkspaceGitUnreadable(a.gitStatus.ErrReason)
+			ui.Row(c.Key("workspace-git-unreadable")).Height(28).Padding(0, 8).Radius(p.rBtn).
+				AlignItems(ui.Center).Gap(4).Tooltip(warnTip).Label(warnTip).Children(func() {
+				ui.Icon(c, iconTriangleAlert).Size(14, 14).TextColor(p.warning).Shrink(0)
+				ui.Text(c, "Git").FontSize(max(float32(11.5), uiSize-1)).TextColor(p.warning).SingleLine()
 			})
 		}
 

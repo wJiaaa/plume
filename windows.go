@@ -13,10 +13,12 @@ import (
 // popoutWindow 抽象独立窗口句柄，生产环境由 *mygo.Window 实现，测试中可注入轻量替身。
 type popoutWindow interface {
 	Focus()
+	IsFocused() bool
 	Close()
 	SetAlwaysOnTop(bool)
 	Update(fn func())
 	Bounds() mygo.Rectangle
+	OnClose(fn func(e *mygo.CloseEvent)) func()
 	OnClosed(fn func()) func()
 }
 
@@ -24,6 +26,21 @@ type popoutWindowFactory func(opts mygo.WindowOptions) popoutWindow
 
 func defaultPopoutWindowFactory(opts mygo.WindowOptions) popoutWindow {
 	return mygo.NewWindow(opts)
+}
+
+// hasFocusedPopoutWindow 判定当前是否有任一独立会话窗或独立面板窗正处于前台焦点，避免用户正在看独立窗口时误发系统通知。
+func (a *app) hasFocusedPopoutWindow() bool {
+	for _, sw := range a.sessionWindows {
+		if sw != nil && !sw.closing && sw.win != nil && sw.win.IsFocused() {
+			return true
+		}
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && !pw.closing && pw.win != nil && pw.win.IsFocused() {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建。
@@ -85,7 +102,17 @@ func (a *app) panelStateForSave(open bool, width float32, tabs []*panelTab, acti
 			if tab.preview == nil || tab.preview.path == "" {
 				continue
 			}
-			saved = savedPanelTab{Kind: string(panelPreview), FilePath: tab.preview.path}
+			scrollY := tab.preview.scrollState.Y
+			if tab.preview.ed != nil && (tab.preview.mode == previewCode || (tab.preview.mode == previewMarkdown && tab.preview.showSource)) {
+				scrollY = float32(tab.preview.ed.ScrollY())
+			}
+			saved = savedPanelTab{
+				Kind:       string(panelPreview),
+				FilePath:   tab.preview.path,
+				ScrollY:    scrollY,
+				ShowSource: tab.preview.showSource,
+				Wrap:       boolPtr(tab.preview.wrap),
+			}
 		case panelGit:
 			dir := ""
 			if tab.git != nil {
@@ -111,12 +138,14 @@ func (a *app) syncCurrentSessionPanelPersistence() {
 	if a.sessionPanels == nil {
 		a.sessionPanels = map[string]*sessionPanelState{}
 	}
-	a.sessionPanels[sid] = &sessionPanelState{
+	st := &sessionPanelState{
 		open:        a.panelOpen,
 		width:       a.prefs.PanelWidth,
 		tabs:        a.panelTabs,
 		activeTabID: a.activePanelTabID,
 	}
+	a.sessionPanels[sid] = st
+	a.sessionUIEntryFor(sid).panel = st
 	saved := a.panelStateForSave(a.panelOpen, a.prefs.PanelWidth, a.panelTabs, a.activePanelTabID)
 	if a.prefs.PanelSessions == nil {
 		a.prefs.PanelSessions = map[string]savedPanelState{}
@@ -130,15 +159,6 @@ func (a *app) syncCurrentSessionPanelPersistence() {
 }
 
 func (a *app) saveCurrentSessionPanelState() {
-	if a.sessionPanels == nil {
-		a.sessionPanels = map[string]*sessionPanelState{}
-	}
-	a.sessionPanels[a.currentID] = &sessionPanelState{
-		open:        a.panelOpen,
-		width:       a.prefs.PanelWidth,
-		tabs:        a.panelTabs,
-		activeTabID: a.activePanelTabID,
-	}
 	a.syncCurrentSessionPanelPersistence()
 }
 
@@ -198,11 +218,17 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 				continue
 			}
 			a.nextPanelTabID++
+			wrapVal := true
+			if st.Wrap != nil {
+				wrapVal = *st.Wrap
+			}
 			pst := &previewPanelState{
-				path:    st.FilePath,
-				relPath: shortenHomePath(st.FilePath),
-				mode:    previewLoading,
-				wrap:    true,
+				path:           st.FilePath,
+				relPath:        a.previewRelPath(st.FilePath),
+				mode:           previewLoading,
+				showSource:     st.ShowSource,
+				wrap:           wrapVal,
+				pendingScrollY: st.ScrollY,
 			}
 			tab = &panelTab{id: a.nextPanelTabID, kind: panelPreview, preview: pst}
 			a.loadFilePreview(pst)
@@ -239,12 +265,14 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 	if a.sessionPanels == nil {
 		a.sessionPanels = map[string]*sessionPanelState{}
 	}
-	a.sessionPanels[sessionID] = &sessionPanelState{
+	st := &sessionPanelState{
 		open:        a.panelOpen,
 		width:       a.prefs.PanelWidth,
 		tabs:        a.panelTabs,
 		activeTabID: a.activePanelTabID,
 	}
+	a.sessionPanels[sessionID] = st
+	a.sessionUIEntryFor(sessionID).panel = st
 }
 
 func (a *app) migrateDraftPanelState(newSessionID string) {
@@ -254,7 +282,13 @@ func (a *app) migrateDraftPanelState(newSessionID string) {
 	if a.sessionPanels != nil {
 		if st, ok := a.sessionPanels[""]; ok {
 			a.sessionPanels[newSessionID] = st
+			a.sessionUIEntryFor(newSessionID).panel = st
 			delete(a.sessionPanels, "")
+		}
+	}
+	if a.sessionUIStore != nil {
+		if e, ok := a.sessionUIStore[""]; ok {
+			e.panel = nil
 		}
 	}
 	if a.prefs.PanelSessions != nil {
@@ -273,6 +307,11 @@ func (a *app) cleanupSessionPanels(sessionID string) {
 				a.cleanupPanelTab(tab)
 			}
 			delete(a.sessionPanels, sessionID)
+		}
+	}
+	if a.sessionUIStore != nil {
+		if e := a.sessionUIStore[sessionID]; e != nil {
+			e.panel = nil
 		}
 	}
 	if a.currentID == sessionID {

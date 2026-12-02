@@ -39,7 +39,24 @@ type Scope struct {
 	DataDir    string
 }
 
-var secretPathPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json)|\.ssh[/\\]id_[A-Za-z0-9_.-]+|\.aws[/\\]credentials|\.gnupg(?:[/\\]|$)|\.netrc|\.config[/\\]gh[/\\]hosts\.yml|\.kube[/\\]config)(?:$|[/\\])`)
+var secretDirOrCredPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)|\.ssh|\.aws[/\\](?:credentials|config)|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker[/\\]config\.json|\.config[/\\](?:gh[/\\]hosts\.yml|gcloud)|\.azure|\.kube[/\\]config|[^/\\]+\.(?:pem|key))(?:$|[/\\])`)
+
+var secretEnvPattern = regexp.MustCompile(`(?i)(?:^|[/\\])\.env(?:\.[^/\\]+)?$`)
+
+var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
+
+var envExampleSuffixes = []string{".example", ".sample", ".template", ".dist", ".defaults"}
+
+var shellStartupFiles = map[string]bool{
+	".zshrc":        true,
+	".zprofile":     true,
+	".zshenv":       true,
+	".bashrc":       true,
+	".bash_profile": true,
+	".bash_login":   true,
+	".profile":      true,
+	".login":        true,
+}
 
 // ExpandAndAbs 将相对路径按 cwd 解析并展开开头的 ~。
 func ExpandAndAbs(cwd, raw string) string {
@@ -145,9 +162,96 @@ func WithinOrIs(root, target string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// IsSecretPath 判断路径是否命中敏感凭据/私钥文件。
+// relWithinCaseAware 在大小写不敏感平台（macOS/Windows）先折叠大小写再求相对路径，防大小写变体绕过边界。
+func relWithinCaseAware(root, target string) (string, bool) {
+	r, t := Canonical(root), Canonical(target)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		r = strings.ToLower(r)
+		t = strings.ToLower(t)
+	}
+	rel, err := filepath.Rel(r, t)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+// IsSecretPath 判断路径是否命中敏感凭据/私钥/.env 文件（.env.example 仅豁免 .env 规则，绝不绕过敏感目录规则）。
 func IsSecretPath(path string) bool {
-	return secretPathPattern.MatchString(filepath.ToSlash(Canonical(path)))
+	slash := filepath.ToSlash(Canonical(path))
+	if secretDirOrCredPattern.MatchString(slash) {
+		return true
+	}
+	if !secretEnvPattern.MatchString(slash) {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(slash))
+	if strings.HasPrefix(base, ".env.") {
+		for _, suf := range envExampleSuffixes {
+			if strings.HasSuffix(base, suf) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// IsSensitiveWritePath 判断写入 target 是否落在用户主目录敏感区（~/.ssh、~/.aws、~/.gnupg、~ 顶层 shell 启动文件）
+// 或工作区外的系统保护目录；即使项目根目录是 $HOME，写入主目录钥匙目录与启动文件也必须人工确认。
+func IsSensitiveWritePath(cwd, target string) bool {
+	t := Canonical(target)
+	if isTempWriteRoot(t) {
+		return false
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		homeCanon := Canonical(home)
+		// 家目录钥匙与云凭据目录：无论 cwd 是不是 $HOME 一律保护。
+		homeProtectedDirs := []string{
+			filepath.Join(homeCanon, ".ssh"),
+			filepath.Join(homeCanon, ".aws"),
+			filepath.Join(homeCanon, ".gnupg"),
+			filepath.Join(homeCanon, ".kube"),
+			filepath.Join(homeCanon, ".config", "gh"),
+			filepath.Join(homeCanon, ".config", "gcloud"),
+			filepath.Join(homeCanon, ".azure"),
+		}
+		for _, dir := range homeProtectedDirs {
+			if WithinOrIs(dir, t) {
+				return true
+			}
+		}
+		// 仅拦截位于 $HOME 顶层的本机真实 shell 启动文件，不误伤仓库内的 dotfiles 模板；使用大小写感知比较防 macOS/Win 绕过。
+		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
+			if shellStartupFiles[strings.ToLower(rel)] {
+				return true
+			}
+		}
+	}
+	// 若项目自身就在系统目录（如 /var/www）下，工作区内的普通文件不按系统目录拦截。
+	if cwd != "" && WithinOrIs(cwd, t) {
+		return false
+	}
+	sysWriteRoots := []string{
+		"/etc", "/private/etc", "/usr", "/bin", "/sbin",
+		"/System", "/Library", "/var", "/private/var",
+		`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
+	}
+	for _, root := range sysWriteRoots {
+		if root != "" && WithinOrIs(root, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTempWriteRoot(target string) bool {
+	tempRoots := []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", os.TempDir()}
+	for _, root := range tempRoots {
+		if root != "" && WithinOrIs(root, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsDataDirPath 判断路径是否落在 Plume 自身数据目录内。
@@ -156,6 +260,18 @@ func IsDataDirPath(dataDir, target string) bool {
 		return false
 	}
 	return WithinOrIs(dataDir, target)
+}
+
+// IsDataDirSecretPath 判断 target 是否命中自定义 DataDir 内的敏感凭据/配置文件（兼容 PLUME_MYGO_HOME 改名与大小写变体）。
+func IsDataDirSecretPath(dataDir, target string) bool {
+	if !IsDataDirPath(dataDir, target) {
+		return false
+	}
+	rel, ok := relWithinCaseAware(dataDir, target)
+	if !ok {
+		return false
+	}
+	return dataDirSecretRelPattern.MatchString(filepath.ToSlash(rel))
 }
 
 func isSystemReadRoot(target string) bool {
@@ -245,6 +361,15 @@ func CheckWrite(scope Scope, target string) Decision {
 			Verdict:      VerdictAsk,
 			Path:         abs,
 			Reason:       locales.WorkspaceWriteSecret(),
+			MustAskHuman: true,
+			AllowAlways:  false,
+		}
+	}
+	if IsSensitiveWritePath(scope.CWD, abs) {
+		return Decision{
+			Verdict:      VerdictAsk,
+			Path:         abs,
+			Reason:       locales.WorkspaceWriteSensitive(),
 			MustAskHuman: true,
 			AllowAlways:  false,
 		}

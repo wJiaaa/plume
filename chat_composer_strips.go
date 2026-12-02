@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -184,7 +185,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 			chip.Children(func() {
 				openBtn := ui.ButtonBase(c.Key("quote-open-"+q.id)).FillHeight().Padding(0, 4, 0, 8).
 					Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).
-					Label(m.ChatViewQuoteLabel(firstLine))
+					Label(m.ChatViewQuoteLabel(firstLine)).Tooltip(quoteHoverExcerpt(q.text))
 				openBtn.Children(func() {
 					ui.Icon(c, iconClipboardPen).Size(12, 12).TextColor(fg).Shrink(0)
 					ui.Text(c, firstLine).FontSize(12).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
@@ -236,7 +237,7 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 			hovered := wrap.Hovered()
 			wrap.Children(func() {
 				if att.isImage {
-					if bmp, imgLoading := a.mediaBitmapState(att.mediaPath); bmp != nil || imgLoading {
+					if bmp, imgLoading := a.mediaThumbBitmapState(att.mediaPath, mediaThumbSmallMax); bmp != nil || imgLoading {
 						imgIdx := imgIndexByID[att.id]
 						tile := ui.ButtonBase(c.Key("att-tile-"+att.id)).Size(56, 56).Radius(p.rBtn).
 							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).Center().
@@ -287,10 +288,39 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 	})
 }
 
+func quoteHoverExcerpt(text string) string {
+	t := strings.TrimSpace(text)
+	if r := []rune(t); len(r) > 600 {
+		return string(r[:600]) + "…"
+	}
+	return t
+}
+
 func (a *app) buildFileAttachmentChip(c *ui.Context, att pendingAttachment, p palette) {
 	ic, icCol := fileKindSVGAndColor(filepath.Ext(att.name), p)
-	ui.Row(c.Key("att-file-"+att.id)).Height(32).MaxWidth(240).Padding(0, 12, 0, 8).Gap(6).
-		Radius(p.rBtn).Background(p.card).Border(1, p.line).AlignItems(ui.Center).Tooltip(att.name).Children(func() {
+	tip := att.name
+	if att.sourcePath != "" {
+		tip = shortenHomePath(att.sourcePath)
+	}
+	chip := ui.ButtonBase(c.Key("att-file-"+att.id)).Height(32).MaxWidth(240).Padding(0, 12, 0, 8).Gap(6).
+		Radius(p.rBtn).Background(p.card).Border(1, p.line).AlignItems(ui.Center).
+		Label(att.name).Tooltip(tip)
+	if att.sourcePath != "" {
+		chip.Cursor(ui.CursorPointer)
+		if chip.Hovered() {
+			chip.Background(p.cardHover)
+		}
+		p.hover(chip)
+		srcPath := att.sourcePath
+		chip.OnClick(func() {
+			if c.Modifiers()&(ui.Cmd|ui.Ctrl) != 0 {
+				mygo.Shell.ShowItemInFolder(srcPath)
+				return
+			}
+			a.openFilePreview(c, srcPath)
+		})
+	}
+	chip.Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(icCol).Shrink(0)
 		ui.Text(c, att.name).FontSize(12).TextColor(p.ink).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
 	})

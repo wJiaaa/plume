@@ -82,24 +82,37 @@ func (a *app) saveCurrentDraft() {
 	}
 	if a.input == "" && len(a.attachments) == 0 && len(a.quotes) == 0 {
 		delete(a.drafts, a.currentID)
+		if entry := a.sessionUIStore[a.currentID]; entry != nil {
+			entry.draft = sessionDraft{}
+		}
 		return
 	}
 	atts := make([]pendingAttachment, len(a.attachments))
 	copy(atts, a.attachments)
 	qs := make([]draftQuote, len(a.quotes))
 	copy(qs, a.quotes)
-	a.drafts[a.currentID] = sessionDraft{
+	draft := sessionDraft{
 		text:        a.input,
 		attachments: atts,
 		quotes:      qs,
 	}
+	a.drafts[a.currentID] = draft
+	a.sessionUIEntryFor(a.currentID).draft = draft
 }
 
 func (a *app) restoreDraft(sessionID string) {
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
 	a.quotePreviewID = ""
-	if d, ok := a.drafts[sessionID]; ok {
+	d, ok := a.drafts[sessionID]
+	if !ok && a.sessionUIStore != nil {
+		if entry := a.sessionUIStore[sessionID]; entry != nil &&
+			(entry.draft.text != "" || len(entry.draft.attachments) > 0 || len(entry.draft.quotes) > 0) {
+			d = entry.draft
+			ok = true
+		}
+	}
+	if ok {
 		a.input = d.text
 		a.attachments = make([]pendingAttachment, len(d.attachments))
 		copy(a.attachments, d.attachments)
@@ -129,17 +142,22 @@ func (a *app) openSession(sessionID string) {
 		}
 		return
 	}
+	keepFocus := sessionID == "" || a.composerFocusedLast
 	a.saveCurrentDraft()
 	a.saveCurrentSessionPanelState()
 	a.currentID = sessionID
 	a.restoreDraft(sessionID)
 	a.restoreSessionPanelState(sessionID)
+	if keepFocus {
+		a.pendingFocus = true
+	}
 	if a.historyIdx < len(a.history)-1 {
 		a.history = a.history[:a.historyIdx+1]
 	}
 	a.history = append(a.history, sessionID)
 	a.historyIdx = len(a.history) - 1
 	a.showSession(sessionID)
+	a.syncSessionModelAndEffortOnSwitch()
 	a.onWorkspaceChanged()
 }
 
@@ -148,18 +166,26 @@ func (a *app) stepHistory(delta int) {
 	if !ok {
 		return
 	}
+	keepFocus := a.history[next] == "" || a.composerFocusedLast
 	a.closeTransientPopovers()
+	if a.revertConfirm != nil && a.revertConfirm.sessionID != a.history[next] {
+		a.revertConfirm = nil
+	}
 	a.saveCurrentDraft()
 	a.saveCurrentSessionPanelState()
 	a.historyIdx = next
 	a.currentID = a.history[next]
 	a.restoreDraft(a.currentID)
 	a.restoreSessionPanelState(a.currentID)
+	if keepFocus {
+		a.pendingFocus = true
+	}
 	if a.currentID != "" {
 		a.expandParentForSession(a.currentID)
 		a.markSessionViewed(a.currentID)
 	}
 	a.showSession(a.currentID)
+	a.syncSessionModelAndEffortOnSwitch()
 	a.onWorkspaceChanged()
 }
 

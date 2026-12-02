@@ -92,6 +92,9 @@ type Options struct {
 	// views to show; until it has, they show its description. Without
 	// it, images show as their descriptions. FileImages loads files.
 	LoadImage func(url string) (ui.ImageSource, error)
+	// OnImageClick, when set, runs when a standalone loaded image is clicked
+	// (images nested inside links follow the enclosing link instead).
+	OnImageClick func(dest, alt string)
 
 	// CodeBlock, when set, builds code blocks in place of DefaultCodeBlock,
 	// which it can call to wrap it; Code builds the code blocks of the

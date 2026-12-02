@@ -2,6 +2,7 @@
   "name": "Plume",
   "identifier": "ai.plume.app",
   "version": "0.1.0",
+  "urlSchemes": ["plume"],
   "out": "build",
   "i18n": {
     "dir": "internal/locales",

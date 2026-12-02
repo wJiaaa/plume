@@ -221,13 +221,14 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 	compact := winW > 0 && winW < compactWindowWidth
 	reduced := a.reduceMotion(c)
 
+	fontScale := a.prefs.fontSizeValue() / 14.0
 	headerPadRight := float32(176) // pr-44
-	heroSize, heroLH, heroTracking := float32(36), float32(1.15), float32(-0.9)
-	subSize, subLH, subTracking := float32(17), float32(1.4), float32(-0.17)
+	heroSize, heroLH, heroTracking := float32(36)*fontScale, float32(1.15), float32(-0.9)*fontScale
+	subSize, subLH, subTracking := float32(17)*fontScale, float32(1.4), float32(-0.17)*fontScale
 	if compact {
 		headerPadRight = 128 // pr-32
-		heroSize, heroLH, heroTracking = 30, 1.2, -0.66
-		subSize, subLH, subTracking = 14, 1.7, 0
+		heroSize, heroLH, heroTracking = 30*fontScale, 1.2, -0.66*fontScale
+		subSize, subLH, subTracking = 14*fontScale, 1.7, 0
 	}
 	topGap := max(float32(16), winH*0.40-150)
 

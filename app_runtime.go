@@ -18,7 +18,7 @@ func (a *app) buildPluginSurfaces(c *ui.Context, p palette) {
 }
 
 func (a *app) pushToast(t ui.Toast) {
-	a.pendingToasts = append(a.pendingToasts, t)
+	a.enqueueToast(t)
 }
 
 func (a *app) reduceMotion(c *ui.Context) bool {
@@ -33,10 +33,25 @@ func (a *app) reduceMotion(c *ui.Context) bool {
 }
 
 func (a *app) chatMaxWidth() float32 {
-	if a.prefs.WideChat {
+	if !a.prefs.WideChat {
+		return contentMaxWidth
+	}
+	return wideChatMaxWidthFor(a.lastWinW)
+}
+
+// wideChatMaxWidthFor 宽档按窗口总宽度在 864–1200px 间动态伸缩，不随侧栏开合抖动断行。
+func wideChatMaxWidthFor(winW float32) float32 {
+	if winW <= 0 {
 		return contentWideMaxWidth
 	}
-	return contentMaxWidth
+	w := winW - 220
+	if w < contentMaxWidth {
+		return contentMaxWidth
+	}
+	if w > 1200 {
+		return 1200
+	}
+	return w
 }
 
 func (a *app) anyRunning() bool {
@@ -63,10 +78,10 @@ func (a *app) syncKeepAwake() {
 }
 
 func (a *app) hasAnyOverlayOpen() bool {
-	return a.settingsOpen || a.hasSessionOverlay() || a.hasProjectDialog() || a.projectMenu != nil ||
-		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.fullAccessConfirm || a.modelMenuOpen || a.cmdKOpen ||
-		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen || a.revertConfirm != nil || a.retryConfirm ||
-		a.lightbox != nil || a.quotePreviewID != "" || a.ac.open
+	return a.hasModalBackdropOpen() || a.hasSessionOverlay() || a.projectMenu != nil ||
+		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.modelMenuOpen ||
+		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen ||
+		a.quotePreviewID != "" || a.ac.open
 }
 
 func (a *app) closeTransientPopovers() {
@@ -84,6 +99,7 @@ func (a *app) closeTransientPopovers() {
 	a.panelAddMenuOpen = false
 	a.panelAddMenuIdx = -1
 	a.quotePreviewID = ""
+	a.fileCandidatesMenu = nil
 	a.ac.open = false
 	if v := a.currentView(); v != nil {
 		v.selQuote.dismiss()
@@ -111,20 +127,7 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 		a.prefs.Model = "magpie/" + gateway.DefaultModel
 		a.savePreferences()
 	}
-	a.modelIdx = a.modelIndexByID(a.prefs.Model)
-	if a.modelIdx < 0 {
-		a.modelIdx = a.modelIndexByID("magpie/" + gateway.DefaultModel)
-	}
-	if a.modelIdx < 0 {
-		a.modelIdx = 0
-	}
-}
-
-// chooseModel 是人在模型菜单里选了一个。
-func (a *app) chooseModel(index int) {
-	a.modelIdx = index
-	a.prefs.Model = a.models[index].id
-	a.savePreferences()
+	a.syncSessionModelAndEffortOnSwitch()
 }
 
 // resolvedDarkTarget 返回本帧目标明暗：显式固定为浅色/深色时当帧零等待生效（不等 macOS AppKit 异步 KVO 回调），

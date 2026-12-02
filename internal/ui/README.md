@@ -14,9 +14,9 @@
 | `icons/` | **基础 · 图标库** | 统一 24×24 线形 SVG 图标资产，按 8 个语义域分区管理，严禁用 emoji 充当图标 | `icons.go`（`ArrowLeft`/`Search`/`Settings`/`Sun`/`Moon`/`Folder`/`GitBranch`/`ShieldCheck` 等 95+ 图标） |
 | `layout/` | **布局** | 分栏边界调宽、分栏开关按钮、统一滚动条样式、自绘悬停加宽竖滑块、边缘羽化遮罩 | `resizer.go`（`EdgeResizer`）、`split_toggle.go`（`SplitPaneToggle`）、`scroll.go`（`ScrollbarStyle`/`SubtleScrollbarStyle`/`VerticalScrollThumb`/`EdgeFadeGradient`/`VerticalFadeMask`） |
 | `action/` | **按钮与动作** | 扁平克制动作按钮、纯图标按钮、带对勾反馈的复制按钮、可切换标签芯片 | `button.go`（`Button` 8 语义 × 5 尺寸）、`icon_button.go`（`IconButton` 4 语义）、`copy_button.go`（`CopyButton`）、`chip.go`（`Chip`） |
-| `form/` | **表单** | 表单字段包装（标签+必填+内联错误）、标准单行输入框、搜索框、拨动开关、液态分段器 | `field.go`（`Field`）、`textfield.go`（`TextField`）、`search.go`（`SearchBox`/`PopoverSearchBar`）、`switch.go`（`Switch`/`DrawWhiteKnob`）、`segmented.go`（`Segmented`） |
-| `overlay/` | **浮层与弹窗** | 锚点弹出面板（自动翻边+列边界+渐隐滚动+Esc/外侧关闭）、通用菜单套件、模态/确认弹窗 | `popover.go`（`Popover`/`PopoverMotion`/`PopoverRowRadius`）、`menu.go`（`MenuItem`/`MenuSeparator`/`MenuSection`/`MenuEmpty`）、`dialog.go`（`ModalDialog`/`ConfirmDialog`/`DialogActionButton`） |
-| `feedback/` | **反馈** | 空态/错误占位视图、实心/空心状态圆点、内联语义提示横幅 | `empty.go`（`EmptyState`）、`status.go`（`StatusDot`/`Banner`） |
+| `form/` | **表单** | 表单字段包装（标签+必填+内联错误）、标准单行输入框、搜索框、拨动开关、液态分段器、连续滑杆、下拉选择框、日期区间选择器 | `field.go`（`Field`）、`textfield.go`（`TextField`）、`search.go`（`SearchBox`/`PopoverSearchBar`）、`switch.go`（`Switch`/`DrawWhiteKnob`）、`segmented.go`（`Segmented`）、`slider.go`（`Slider`）、`select.go`（`Select`）、`date_range.go`（`DateRangePicker`/`ParseDateRange`） |
+| `overlay/` | **浮层与弹窗** | 锚点弹出面板（自动翻边+列边界+渐隐滚动+Esc/外侧关闭）、通用菜单套件、右键上下文菜单、模态/确认弹窗 | `popover.go`（`Popover`/`PopoverMotion`/`PopoverRowRadius`）、`menu.go`（`MenuItem`/`MenuSeparator`/`MenuSection`/`MenuEmpty`）、`context_menu.go`（`ContextMenu`）、`dialog.go`（`ModalDialog`/`ConfirmDialog`/`DialogActionButton`） |
+| `feedback/` | **反馈** | 空态/错误占位视图、实心/空心状态圆点、内联语义提示横幅、标准化顶部提示条卡片 | `empty.go`（`EmptyState`）、`status.go`（`StatusDot`/`Banner`）、`toast_card.go`（`ToastCard`） |
 | `data/` | **数据展示与表格** | 实面卡片、设置分组列表、克制状态徽标、改动行数统计、平滑折叠与行露出、零竖线数据表格与横滚滑块 | `card.go`（`Card`/`SectionBlock`/`SettingRow`）、`badge.go`（`Badge`）、`diffstat.go`（`DiffStat`/`FormatGroupedInt`）、`collapse.go`（`CollapseTransition`/`CollapsibleBlock`/`Collapse`/`RevealRows`）、`table.go`（`Table`）、`table_scroll.go`（`HorizontalScrollThumb`） |
 | `pluginsurface/` | **插件表面** | 声明式插件 card/panel/form/settings 停靠区投影（直接复用 `action`/`form`/`data`/`theme`） | `surface.go`、`render.go` |
 
@@ -54,15 +54,15 @@ theme (0 内部依赖)      icons (0 内部依赖)
 | 表单标签 + 必填 + 校验错误 | `form.Field(c, p, form.FieldSpec{...}, ...)` | 校验错误内联展示在字段正下方，不弹确认框打断输入 |
 | 标准单行文本输入框 | `form.TextField(c, p, form.TextFieldSpec{...})` | 内置 `motion.FieldFocus()` 聚焦描边、错误红边与可选清除钮 |
 | 卡片式搜索框 / 浮层搜索栏 | `form.SearchBox` / `form.PopoverSearchBar` | 空态显示占位，非空自动出现清除按钮；浮层搜索支持 Esc 先清后关 |
-| 即时生效开关 / 2~5 互斥切换 | `form.Switch` / `form.Segmented` | 开关仅用于立即生效的设置；2~5 项互斥优选 `Segmented` |
-| 锚点弹出菜单 / 右键菜单 | `overlay.Popover` + `overlay.MenuItem` | 自动边界翻边、列边界约束、同心行圆角与渐隐滚动 |
+| 即时生效开关 / 2~5 互斥切换 / 连续滑杆 / 下拉 / 日期区间 | `form.Switch` / `form.Segmented` / `form.Slider` / `form.Select` / `form.DateRangePicker` | 开关仅用于立即生效的设置；2~5 项互斥优选 `Segmented`；日期区间自带预设与内联校验 |
+| 锚点弹出菜单 / 右键菜单 | `overlay.Popover` / `overlay.ContextMenu` + `overlay.MenuItem` | 自动边界翻边、列边界约束、同心行圆角与渐隐滚动 |
 | 模态弹窗 / 危险确认弹窗 | `overlay.ModalDialog` / `overlay.ConfirmDialog` | 仅在必须打断决策时使用；自动带遮罩、双层阴影与 Esc/外侧关闭 |
 | 内容卡片 / 设置分组行 | `data.Card` / `data.SectionBlock` / `data.SettingRow` | 清晰实面底 + 1px 细边，不加浮层阴影、悬停不上浮、不卡片套卡片 |
 | 状态徽标 / 状态圆点 | `data.Badge`（`Dot: true`） / `feedback.StatusDot` | 优先中性浅灰底 + 6px 语义彩点，颜色只表达状态 |
 | 代码改动 +N/−M 统计 | `data.DiffStat` | 等宽数字 `tnum` + Unicode 负号 `−` |
 | 折叠内容 / 实时行露出 | `data.CollapsibleBlock` / `data.Collapse` / `data.RevealRows` | 高度与透明度协调推进，支持 `Reduced` 无障碍瞬间切换 |
 | 结构化列表表格 / 横滚条 | `data.Table` / `data.HorizontalScrollThumb` | **0 竖线 + 1px 行横线** + 数值右对齐 + 4px→6px 悬停加宽横滚滑块 |
-| 空状态 / 异常占位 / 内联警告 | `feedback.EmptyState` / `feedback.Banner` | 居中短说明 + 最多两个动作按钮；常驻待修错误用 `Banner` 不用 Toast |
+| 空状态 / 异常占位 / 内联警告 / 顶部提示条 | `feedback.EmptyState` / `feedback.Banner` / `feedback.ToastCard` | 居中短说明 + 最多两个动作按钮；常驻待修错误用 `Banner`，瞬态提示统一走 `ToastCard` |
 
 ---
 

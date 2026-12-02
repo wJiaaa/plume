@@ -386,14 +386,14 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 		Summary:     "rm -rf ./dist",
 		Reason:      "命令将修改工作区文件",
 		AllowAlways: true,
-	}, resp1)
+	}, resp1, time.Now().Add(5*time.Minute))
 	h.app.enqueueApproval(agent.ApprovalRequest{
 		ID:        "ap-2",
 		SessionID: s.ID,
 		ToolName:  "write",
 		Title:     "写入文件",
 		Summary:   "notes.md",
-	}, resp2)
+	}, resp2, time.Now().Add(5*time.Minute))
 	h.settle()
 
 	if !h.tester.HasText("执行命令") || !h.tester.HasText("+1") || !h.tester.HasText("拒绝") || !h.tester.HasText("允许一次") {
@@ -723,14 +723,14 @@ func TestChatVisualSnapshots(t *testing.T) {
 			Reason:      "命令包含可能写入缓存或访问外部环境的步骤",
 			Detail:      "git status && go test -race ./...",
 			AllowAlways: true,
-		}, make(chan agent.ApprovalDecision, 1))
+		}, make(chan agent.ApprovalDecision, 1), time.Now().Add(5*time.Minute))
 		h.app.enqueueApproval(agent.ApprovalRequest{
 			ID:        "snap-ap-2",
 			SessionID: s.ID,
 			ToolName:  "write",
 			Title:     "写入文件",
 			Summary:   "docs/chat.md",
-		}, make(chan agent.ApprovalDecision, 1))
+		}, make(chan agent.ApprovalDecision, 1), time.Now().Add(5*time.Minute))
 		v.queue = []session.QueueItem{
 			{ID: "q1", Text: "顺便检查暗色主题下的对比度"},
 			{ID: "q2", Text: "确认移动端窄屏下的左右边距"},

@@ -36,6 +36,7 @@ type gitPanelState struct {
 	diffDeleted int
 
 	discardConfirm *gitutil.FileChange
+	subRepos       []string
 	listState      ui.ListState
 	listScroll     ui.ScrollState
 }
@@ -97,6 +98,10 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 	update := a.update
 	go func() {
 		res, err := gitutil.Inspect(context.Background(), cwd)
+		var subRepos []string
+		if err == nil && !res.IsRepo {
+			subRepos = gitutil.DiscoverSubRepos(cwd)
+		}
 		update(func() {
 			if st.gen != gen {
 				return
@@ -107,6 +112,7 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 				return
 			}
 			st.status = res
+			st.subRepos = subRepos
 			// 同步底部工作区条里的分支签。
 			if a.gitStatusPath == cwd {
 				cp := res
@@ -270,7 +276,7 @@ func gitStatusBadge(ch gitutil.FileChange, staged bool, p palette) (string, ui.C
 	if staged {
 		code = ch.Index
 	} else if ch.Untracked {
-		return "?", p.ok
+		return "U", p.ok
 	}
 	switch code {
 	case 'A':

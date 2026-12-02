@@ -14,10 +14,12 @@ import (
 
 func (a *app) buildGroupActivity(c *ui.Context, sessions []session.Summary, countColor ui.Color, p palette) {
 	m := locales.In(c.Locale())
-	mark, runCount := a.groupActivityOf(sessions)
+	mark, activeCount := a.groupActivityOf(sessions)
 	switch mark {
+	case groupMarkApproval:
+		a.groupActivityDot(c, m.SidebarGroupApproval(activeCount), p.warning)
 	case groupMarkRunning:
-		tip := m.SidebarGroupRunning(runCount)
+		tip := m.SidebarGroupRunning(activeCount)
 		ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
 			drawActionSpinner(c, 14, p.accent, a.reduceMotion(c))
 		})
@@ -100,12 +102,13 @@ func (a *app) buildSessionTreeNodes(
 }
 
 type sessionRowOpts struct {
-	nested     bool
-	childCount int
-	projectID  string
-	dragIndex  int
-	canDrag    bool
-	rootIDs    []string
+	nested      bool
+	childCount  int
+	projectID   string
+	dragIndex   int
+	canDrag     bool
+	rootIDs     []string
+	trailingTag string
 }
 
 func computeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix string, from int, pointerY float32) int {
@@ -143,7 +146,9 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 	rowKey := keyPrefix + summary.ID
 	shell := ui.Box(c.Key(rowKey)).FillWidth().Height(32).Radius(p.rBtn)
 	hovered := shell.Hovered()
-	menuOpen := a.sessionList.menu != nil && a.sessionList.menu.sessionID == summary.ID && !a.sessionList.menu.belowAnchor
+	menuOpen := a.sessionList.menu != nil && a.sessionList.menu.sessionID == summary.ID &&
+		!a.sessionList.menu.belowAnchor &&
+		(a.sessionList.menu.anchorKey == "" || a.sessionList.menu.anchorKey == rowKey)
 	reveal := hovered || menuOpen
 	shellBounds := shell.Bounds()
 	prevTitleRight := ui.Local(shell, "title-r", func() float32 { return 0 })
@@ -159,7 +164,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 	openContextMenu := func(src ui.Element) {
 		px, py, _ := src.PointerPosition()
 		b := src.Bounds()
-		a.openSessionMenuAtPoint(summary.ID, ui.Point{X: b.X + px, Y: b.Y + py})
+		a.openSessionMenuAtPointForRow(summary.ID, rowKey, ui.Point{X: b.X + px, Y: b.Y + py})
 	}
 
 	draggingThis := opts.canDrag && a.sessionList.sessDrag.started && a.sessionList.sessDrag.sessionID == summary.ID
@@ -170,7 +175,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 	pressed := false
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(32).Padding(0, 6, 0, 10).Radius(p.rBtn).
-			Cursor(ui.CursorPointer).Label(title)
+			Cursor(ui.CursorPointer).Label(title).Tooltip(a.sessionHoverDetail(m, summary))
 		pressed = mainBtn.Pressed()
 		if mainBtn.RightClicked() {
 			openContextMenu(mainBtn)
@@ -248,6 +253,10 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 				tailBox := ui.Box(c.Key(rowKey + "-tail")).Shrink(0)
 				tailAlpha := tailBox.AnimateTo("op", tailTarget, hoverFadeAnimation(reduced))
 				tailBox.Opacity(tailAlpha).Children(func() {
+					if opts.trailingTag != "" {
+						ui.Text(c, opts.trailingTag).FontSize(11).TextColor(p.inkFaint).SingleLine().MaxWidth(76)
+						return
+					}
 					at := time.UnixMilli(summary.UpdatedAt)
 					ui.Text(c, sessionAgeFor(m, at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Tooltip(sessionExactTime(at))
 				})
@@ -287,11 +296,12 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 					moreBtn.Bind(&a.sessionMenuAnchorHandle)
 				}
 				moreBtn.OnClick(func() {
-					if a.sessionList.menu != nil && a.sessionList.menu.sessionID == sessionID && !a.sessionList.menu.belowAnchor && !a.sessionList.menu.fromPoint {
+					if a.sessionList.menu != nil && a.sessionList.menu.sessionID == sessionID &&
+						a.sessionList.menu.anchorKey == rowKey && !a.sessionList.menu.belowAnchor && !a.sessionList.menu.fromPoint {
 						a.closeSessionMenu()
 						return
 					}
-					a.openSessionMenuAtAnchor(sessionID)
+					a.openSessionMenuAtAnchor(sessionID, rowKey)
 				})
 			})
 		}
@@ -310,10 +320,13 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 // 在跑是 12px 呼吸点；跑完没看是 7px 绿点；出错没看是 7px 红点；手动未读是 7px 强调色点；空闲是 7px lineFloat 空心圈。
 func (a *app) sessionStatusMark(c *ui.Context, summary session.Summary, p palette) {
 	m := locales.In(c.Locale())
+	waitingApproval := a.hasPendingApprovalForSession(summary.ID)
 	running := a.isRunning(summary.ID)
 	act := a.sessionActivity(summary.ID)
 	slot := ui.Box(c).Size(14, 14).Shrink(0).Center()
 	switch {
+	case waitingApproval:
+		slot.Tooltip(m.SidebarStatusApproval()).Children(func() { statusDot(c, 7, p.warning, false) })
 	case running:
 		reduced := a.reduceMotion(c)
 		slot.Tooltip(m.SidebarStatusRunning()).Children(func() {

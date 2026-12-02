@@ -17,46 +17,23 @@ import (
 	"plume/internal/locales"
 )
 
-// mygo 的 sqlite 一次只执行一条语句，所以按条列。
-var setup = []string{
-	"PRAGMA foreign_keys = ON",
-	"PRAGMA journal_mode = WAL",
-	"PRAGMA busy_timeout = 5000",
-	`CREATE TABLE IF NOT EXISTS sessions (
-		id TEXT PRIMARY KEY,
-		updated_at INTEGER NOT NULL,
-		summary TEXT NOT NULL,
-		context TEXT
-	)`,
-	`CREATE TABLE IF NOT EXISTS records (
-		id INTEGER PRIMARY KEY,
-		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-		seq INTEGER NOT NULL,
-		body TEXT NOT NULL,
-		UNIQUE (session_id, seq)
-	)`,
-	`CREATE TABLE IF NOT EXISTS queue (
-		id TEXT PRIMARY KEY,
-		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-		seq INTEGER NOT NULL,
-		body TEXT NOT NULL,
-		created_at INTEGER NOT NULL
-	)`,
-}
+// mygo 的 sqlite 建表与 PRAGMA user_version 校验定义在 schema.go。
 
 // Summary 是会话列表里的一行。
 type Summary struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	TitleEdited  bool   `json:"titleEdited,omitempty"`
-	ProjectID    string `json:"projectId,omitempty"`
-	CWD          string `json:"cwd,omitempty"`
-	ForkedFrom   string `json:"forkedFrom,omitempty"`
-	SpawnedFrom  string `json:"spawnedFrom,omitempty"`
-	Pinned       bool   `json:"pinned,omitempty"`
-	Archived     bool   `json:"archived,omitempty"`
-	Unread       bool   `json:"unread,omitempty"`
-	MessageCount int    `json:"messageCount,omitempty"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	TitleEdited    bool   `json:"titleEdited,omitempty"`
+	ProjectID      string `json:"projectId,omitempty"`
+	CWD            string `json:"cwd,omitempty"`
+	ForkedFrom     string `json:"forkedFrom,omitempty"`
+	SpawnedFrom    string `json:"spawnedFrom,omitempty"`
+	Pinned         bool   `json:"pinned,omitempty"`
+	Archived       bool   `json:"archived,omitempty"`
+	Unread         bool   `json:"unread,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ThinkingEffort string `json:"thinkingEffort,omitempty"`
+	MessageCount   int    `json:"messageCount,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
 	CreatedAt int64 `json:"createdAt"`
 	UpdatedAt int64 `json:"updatedAt"`
@@ -100,22 +77,6 @@ type Store struct {
 	mu   sync.Mutex
 	db   *sqlite.DB
 	path string
-}
-
-// Open 打开 path 的会话库，没有就建；path 所在的目录要已经存在。
-func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
-	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
-	}
-	for _, statement := range setup {
-		// PRAGMA journal_mode 会返回一行，Execute 不收返回行的语句，统一用 Query。
-		if _, err := db.Query(ctx, statement); err != nil {
-			db.Close()
-			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
-		}
-	}
-	return &Store{db: db, path: path}, nil
 }
 
 func (s *Store) Path() string {
@@ -169,7 +130,7 @@ func (s *Store) MoveToProject(ctx context.Context, sessionID, projectID, cwd str
 // List 按最近更新在前返回全部会话（含已归档），并附带实际消息数。
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
 		FROM sessions s
 		ORDER BY s.updated_at DESC, s.rowid DESC
 	`)
@@ -178,11 +139,23 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 	}
 	summaries := make([]Summary, 0, len(rows.Values))
 	for _, row := range rows.Values {
+		id, _ := row[0].(string)
+		updatedAt := asInt64(row[1])
+		rawSummary, _ := row[2].(string)
 		var summary Summary
-		if err := json.Unmarshal([]byte(row[0].(string)), &summary); err != nil {
-			return nil, locales.Wrap(locales.SessionErrReadSummary(err.Error()), err)
+		if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
+			// 单条损坏摘要降级为只读占位，不拖垮整个会话列表加载。
+			summary = Summary{
+				ID:        id,
+				Title:     locales.SessionRecordCorrupted(),
+				UpdatedAt: updatedAt,
+				CreatedAt: updatedAt,
+			}
 		}
-		summary.MessageCount = asInt(row[1])
+		if summary.ID == "" {
+			summary.ID = id
+		}
+		summary.MessageCount = asInt(row[3])
 		summaries = append(summaries, summary)
 	}
 	return summaries, nil
@@ -235,6 +208,18 @@ func (s *Store) SetArchived(ctx context.Context, sessionID string, archived bool
 func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (Summary, error) {
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
 		summary.Unread = unread
+	})
+}
+
+// SetModelAndThinking 持久化单个会话独立记忆的模型 ID 与思考档位（不改变 updatedAt）。
+func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effort string) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		if model != "" {
+			summary.Model = model
+		}
+		if effort != "" {
+			summary.ThinkingEffort = effort
+		}
 	})
 }
 
@@ -321,6 +306,19 @@ func asInt(v any) int {
 		return n
 	case float64:
 		return int(n)
+	default:
+		return 0
+	}
+}
+
+func asInt64(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
 	default:
 		return 0
 	}

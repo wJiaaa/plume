@@ -53,7 +53,7 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 			ui.Row(c).Wrap().GapX(8).GapY(12).Justify(ui.End).Padding(0, 0, 8, 0).MaxWidthPercent(85).Children(func() {
 				for idx, img := range m.images {
 					imgIdx := idx
-					if bmp, imgLoading := a.mediaBitmapState(img.Path); bmp != nil || imgLoading {
+					if bmp, imgLoading := a.mediaThumbBitmapState(img.Path, mediaThumbLargeMax); bmp != nil || imgLoading {
 						tile := ui.ButtonBase(c.Key(fmt.Sprintf("uimg-%d-%d", m.id, idx))).Size(80, 80).Radius(p.rBtn).
 							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).Center().
 							Label(msgs.ChatViewImageLabel(lbImages[idx].title)).Tooltip(lbImages[idx].title)
@@ -163,7 +163,8 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 		in := ui.TextAreaBase(c.Key(fmt.Sprintf("msgedit-in-%d", m.id)), &m.inlineEditDraft).
 			Label(msgs.ChatEditMessageLabel()).FontSize(a.prefs.fontSizeValue()).LineHeight(1.6).
 			TextColor(p.ink).CaretColor(p.ink).Lines(1, 12).AutoFocus().
-			Bind(&m.inlineEditHandle)
+			Bind(&m.inlineEditHandle).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if m.inlineEditFocus {
 			m.inlineEditFocus = false
 			m.inlineEditHandle.Focus(c)

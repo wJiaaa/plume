@@ -9,11 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -79,14 +77,6 @@ func (p Project) ExtraFolders() []string {
 		}
 	}
 	return extra
-}
-
-// ProjectConfig 是读取 `<cwd>/.plume/config.json` 后的安全配置与忽略告警。
-type ProjectConfig struct {
-	Found          bool
-	Path           string
-	PermissionMode string
-	Warnings       []string
 }
 
 type projectsFile struct {
@@ -244,58 +234,6 @@ func (p *Project) SetPrimary(dir string) error {
 	p.Path = abs
 	p.UpdatedAt = time.Now().UnixMilli()
 	return nil
-}
-
-// LoadProjectConfig 只读 `<cwd>/.plume/config.json` 一处（不向上查找），校验安全规则并收集告警。
-func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
-	if strings.TrimSpace(cwd) == "" {
-		return ProjectConfig{}
-	}
-	cfgPath := filepath.Join(cwd, ".plume", "config.json")
-	info, err := os.Stat(cfgPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return ProjectConfig{}
-		}
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed(err.Error())}}
-	}
-	const maxProjectConfigBytes = 256 * 1024
-	if !info.Mode().IsRegular() || info.Size() > maxProjectConfigBytes {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("config file is irregular or exceeds 256 KiB")}}
-	}
-	f, err := os.Open(cfgPath)
-	if err != nil {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed(err.Error())}}
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxProjectConfigBytes+1))
-	_ = f.Close()
-	if err != nil || len(raw) > maxProjectConfigBytes {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("config file read failed or too large")}}
-	}
-	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgInvalidJSON()}}
-	}
-	res := ProjectConfig{Found: true, Path: cfgPath}
-	forbidden := []string{"providers", "apiKey", "credentials", "githubToken", "mcpServers", "sessionManager", "hooks", "alwaysAllow"}
-	for _, key := range forbidden {
-		if _, exists := data[key]; exists {
-			res.Warnings = append(res.Warnings, locales.ProjectCfgSensitiveIgnored(key))
-		}
-	}
-	if pm, ok := data["permissionMode"].(string); ok && pm != "" {
-		if _, valid := permStrictness(pm); !valid {
-			res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(strconv.Quote(pm)))
-		} else {
-			eff, tightened := EffectivePermission(globalMode, pm)
-			if tightened {
-				res.PermissionMode = eff
-			} else if pm != eff {
-				res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
-			}
-		}
-	}
-	return res
 }
 
 func normalizeDir(dir string) (string, error) {

@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/assets"
 	"plume/internal/locales"
+	"plume/internal/ui/form"
 )
 
 func (a *app) refreshStorageInfo() {
@@ -52,6 +53,11 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 			delete(a.views, id)
 		}
 		delete(a.drafts, id)
+		delete(a.sessionUIStore, id)
+		delete(a.sessionList.collapsedParents, id)
+		if a.sessionList.inProgressStayID == id {
+			a.sessionList.inProgressStayID = ""
+		}
 		a.setSessionActivity(id, activityNone)
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()
@@ -101,6 +107,7 @@ func (a *app) purgeSessionsOlderThan(days int) {
 				return
 			}
 			a.cleanupDeletedSessions(ids)
+			a.garbageCollectMediaAsync()
 			a.reloadSessions()
 			a.refreshStorageInfo()
 			if len(ids) == 0 {
@@ -134,6 +141,7 @@ func (a *app) deleteAllArchivedSessions() {
 				return
 			}
 			a.cleanupDeletedSessions(ids)
+			a.garbageCollectMediaAsync()
 			a.archivedSelectMode = false
 			clear(a.archivedSelected)
 			a.refreshStorageInfo()
@@ -180,12 +188,64 @@ func (a *app) buildStoragePage(c *ui.Context, p palette, m locales.Messages) {
 	a.settingsSectionBlock(c, m.SettingsStoragePurgeGroup(), p, func() {
 		a.settingsRow(c, m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), p, func() {
 			ui.Row(c).Gap(6).Children(func() {
-				a.settingsDangerButton(c, "purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.purgeSessionsOlderThan(90) })
-				a.settingsDangerButton(c, "purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.purgeSessionsOlderThan(30) })
-				a.settingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.purgeSessionsOlderThan(7) })
+				a.settingsDangerButton(c, "purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.requestPurgeSessionsOlderThan(90) })
+				a.settingsDangerButton(c, "purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.requestPurgeSessionsOlderThan(30) })
+				a.settingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.requestPurgeSessionsOlderThan(7) })
+			})
+		})
+		a.settingsRow(c, m.SettingsStorageCustomRangeTitle(), m.SettingsStorageCustomRangeDetail(), p, func() {
+			a.settingsDangerButton(c, "purge-range", m.SettingsStorageCustomRangeButton(), p, a.requestPurgeSessionsInDateRange)
+		})
+		ui.Box(c).FillWidth().Padding(0, 16, 14, 16).Children(func() {
+			form.DateRangePicker(c, p.core, form.DateRangeSpec{
+				Key:        "storage-date-range",
+				Start:      &a.storageDateStart,
+				End:        &a.storageDateEnd,
+				StartLabel: m.SettingsStorageDateStart(),
+				EndLabel:   m.SettingsStorageDateEnd(),
+				ErrorText:  a.storageDateErr,
+				OnChange:   func() { a.storageDateErr = "" },
+				Presets: []form.DateRangePreset{
+					{Key: "7d", Label: m.SettingsStorageDatePreset(7), Days: 7},
+					{Key: "30d", Label: m.SettingsStorageDatePreset(30), Days: 30},
+					{Key: "90d", Label: m.SettingsStorageDatePreset(90), Days: 90},
+				},
 			})
 		})
 	})
+}
+
+func (a *app) purgeSessionsInDateRange() {
+	if a.store == nil || a.storageRangeBusy {
+		return
+	}
+	startMs, endMs, ok := form.ParseDateRange(a.storageDateStart, a.storageDateEnd)
+	if !ok {
+		a.storageDateErr = locales.SettingsStorageDateInvalid()
+		return
+	}
+	a.storageDateErr = ""
+	a.storageRangeBusy = true
+	store, update := a.store, a.update
+	go func() {
+		ids, err := store.PurgeBetweenIDs(context.Background(), startMs, endMs)
+		update(func() {
+			a.storageRangeBusy = false
+			if err != nil {
+				a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
+				return
+			}
+			a.cleanupDeletedSessions(ids)
+			a.garbageCollectMediaAsync()
+			a.reloadSessions()
+			a.refreshStorageInfo()
+			if len(ids) == 0 {
+				a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeRangeNone()})
+				return
+			}
+			a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeRangeDone(len(ids)), Type: "success"})
+		})
+	}()
 }
 
 var (
@@ -271,16 +331,18 @@ func (a *app) buildAboutPage(c *ui.Context, p palette, m locales.Messages) {
 			})
 		}
 
-		freqHours := []int{0, 1, 6, 12, 24}
+		freqHours := []int{0, 1, 4, 6, 8, 12, 24}
 		freqLabels := []string{
 			m.SettingsAboutUpdateFreqManual(),
 			m.SettingsAboutUpdateFreqHours(1),
+			m.SettingsAboutUpdateFreqHours(4),
 			m.SettingsAboutUpdateFreqHours(6),
+			m.SettingsAboutUpdateFreqHours(8),
 			m.SettingsAboutUpdateFreqHours(12),
 			m.SettingsAboutUpdateFreqHours(24),
 		}
 		curHours := a.prefs.updateCheckHours()
-		freqIdx := 2
+		freqIdx := 3
 		for i, h := range freqHours {
 			if h == curHours {
 				freqIdx = i
@@ -292,6 +354,14 @@ func (a *app) buildAboutPage(c *ui.Context, p palette, m locales.Messages) {
 				a.prefs.UpdateCheckHours = intPtr(freqHours[freqIdx])
 				a.savePreferences()
 			}
+		})
+
+		a.settingsRow(c, m.SettingsAboutReleasesTitle(), m.SettingsAboutReleasesDetail(), p, func() {
+			a.settingsButton(c, "open-releases", m.SettingsAboutReleasesButton(), p, func() {
+				if err := mygo.Shell.OpenExternal("https://github.com/wJiaaa/plume/releases"); err != nil {
+					a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				}
+			})
 		})
 
 		a.settingsRow(c, m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, func() {})

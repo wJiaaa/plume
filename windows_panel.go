@@ -59,6 +59,8 @@ func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 		opts.TitleBarHeight = 40
 		opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 12}
+	} else if runtime.GOOS == "windows" {
+		opts.HideWindowButtons = true
 	}
 	if a.mainWindowBounds != nil {
 		if mb := a.mainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
@@ -72,8 +74,44 @@ func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
 		factory = defaultPopoutWindowFactory
 	}
 	win := factory(opts)
+	if runtime.GOOS == "windows" {
+		if mw, ok := win.(interface{ SetAutoHideMenuBar(bool) }); ok {
+			mw.SetAutoHideMenuBar(true)
+		}
+	}
+	// PDF 预览在独立面板窗中使用该窗体自身 WebView 工厂，先销毁原主窗句柄避免跨窗残留。
+	if pw.tab.preview != nil {
+		if pw.tab.preview.pdfWebView != nil {
+			if !pw.tab.preview.pdfWebView.IsDestroyed() {
+				pw.tab.preview.pdfWebView.Destroy()
+			}
+			pw.tab.preview.pdfWebView = nil
+		}
+		if wv, ok := win.(interface {
+			NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+		}); ok {
+			pw.tab.preview.newWebView = wv.NewWebView
+		}
+	}
 	pw.win = win
 	a.panelWindows = append(a.panelWindows, pw)
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if pw.closing || pw.docking {
+			return
+		}
+		if a.panelTabNeedsCloseConfirm(pw.tab) {
+			e.PreventDefault()
+			a.update(func() {
+				a.terminalCloseConfirm = &terminalCloseConfirmState{
+					title:  pw.tab.label(),
+					popout: pw,
+				}
+				if a.focusMainWindow != nil {
+					a.focusMainWindow()
+				}
+			})
+		}
+	})
 	win.OnClosed(func() {
 		a.update(func() {
 			a.removePanelWindow(pw)
@@ -121,6 +159,16 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 	pw.docking = true
 	ownerID := pw.ownerSessionID
 	tab := pw.tab
+	if tab.preview != nil {
+		// 收回主窗口前释放跨窗 WebView 句柄并恢复主窗口工厂。
+		if tab.preview.pdfWebView != nil {
+			if !tab.preview.pdfWebView.IsDestroyed() {
+				tab.preview.pdfWebView.Destroy()
+			}
+			tab.preview.pdfWebView = nil
+		}
+		tab.preview.newWebView = nil
+	}
 	a.closePanelWindow(pw, false)
 
 	if ownerID != "" && ownerID != a.currentID {
@@ -190,6 +238,10 @@ func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 			a.popoutHeaderButton(c, fmt.Sprintf("pw-dock-%d", pw.id), m.WindowDockToMain(), iconCornerDownLeft, false, p, func() {
 				a.dockPanelWindow(pw)
 			})
+			if runtime.GOOS == "windows" {
+				onMin, onMax, onClose := bindPopoutWindowCaptionActions(pw.win)
+				a.buildWindowsCaptionButtonsFor(c, p, headerH, fmt.Sprintf("pw-%d", pw.id), false, onMin, onMax, onClose)
+			}
 		})
 
 		ui.Column(c.Key(fmt.Sprintf("pw-body-%d", pw.id))).Grow(1).MinHeight(0).FillWidth().Children(func() {

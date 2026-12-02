@@ -3,6 +3,8 @@ package main
 
 import (
 	"fmt"
+	"math"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -80,6 +82,7 @@ func (a *app) startTerminal(tab *panelTab) {
 	tab.exited = false
 	tab.exitCode = 0
 	tab.initErr = ""
+	tab.termDarkMixSet = false
 
 	update := a.update
 	factory := a.newTerminal
@@ -93,9 +96,10 @@ func (a *app) startTerminal(tab *panelTab) {
 	}
 	term, err := factory(terminal.Options{
 		Dir:              dir,
+		Env:              freshTerminalEnv(),
 		Font:             terminal.Font{Size: 13, LineHeight: 1.2},
 		Theme:            plumeTerminalLightTheme,
-		DarkTheme:        plumeTerminalDarkTheme,
+		DarkTheme:        plumeTerminalLightTheme,
 		Padding:          terminal.Padding{X: 10, Y: 8},
 		PaddingColor:     terminal.PaddingExtend,
 		ShellIntegration: true,
@@ -108,6 +112,31 @@ func (a *app) startTerminal(tab *panelTab) {
 				tab.title = title
 				a.notifyPopoutWindows()
 			})
+		},
+		OnSearch: func(s terminal.SearchStatus) {
+			update(func() {
+				if tab.gen != gen {
+					return
+				}
+				tab.searchStatus = s
+				a.notifyPopoutWindows()
+			})
+		},
+		OpenLink: func(link string) bool {
+			return a.handleTerminalOpenLink(tab, link)
+		},
+		OnDrop: func(paths []string) bool {
+			if tab.term == nil || tab.exited {
+				return false
+			}
+			if quoted := quotePathsForShell(paths, runtime.GOOS == "windows"); quoted != "" {
+				tab.term.Paste(quoted)
+				return true
+			}
+			return false
+		},
+		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
+			return a.handleTerminalOnKey(tab, mods, key)
 		},
 		OnExit: func(code int) {
 			update(func() {
@@ -183,7 +212,14 @@ func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW
 	if tab.term == nil {
 		return
 	}
+	// 终端配色统一跟随 Plume 的连续 darkMix 做 60fps Oklab 同步渐变，杜绝明暗切换瞬间半屏硬切。
+	if !tab.termDarkMixSet || math.Abs(float64(tab.termDarkMix-p.darkMix)) > 0.005 {
+		tab.termDarkMix = p.darkMix
+		tab.termDarkMixSet = true
+		tab.term.UseTheme(mixTerminalTheme(p.darkMix))
+	}
 	ui.Column(c.Key(fmt.Sprintf("panel-pane-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		a.buildTerminalSearchBar(c, tab, p)
 		// 拖拽面板或侧栏分界线期间固定终端视口宽度并由外层裁切，避免每帧触发 SIGWINCH 清空提示符闪烁，松手后一次性重排。
 		ui.Row(c.Key(fmt.Sprintf("panel-term-clip-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Clip().Children(func() {
 			termView := terminal.View(c.Key(fmt.Sprintf("panel-term-%d-%d", tab.id, tab.gen)), tab.term).

@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -81,6 +82,7 @@ type pendingApproval struct {
 	diffFits    bool
 	expiresAt   time.Time
 	answering   bool
+	settleOnce  sync.Once
 	copiedUntil time.Time
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/gitutil"
 	"plume/internal/locales"
 	"plume/internal/project"
 )
@@ -198,7 +199,27 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 					}
 					return
 				}
-				if len(local) == 0 && len(remote) == 0 {
+				rawQuery := strings.TrimSpace(a.branchMenuQuery)
+				exactMatch := false
+				if rawQuery != "" {
+					for _, name := range list.Local {
+						if name == rawQuery {
+							exactMatch = true
+							break
+						}
+					}
+					if !exactMatch {
+						for _, name := range list.Remote {
+							if name == rawQuery {
+								exactMatch = true
+								break
+							}
+						}
+					}
+				}
+				canCreate := rawQuery != "" && !exactMatch && gitutil.IsValidBranchName(rawQuery)
+
+				if len(local) == 0 && len(remote) == 0 && !canCreate {
 					emptyText := m.BranchMenuNoMatch()
 					if len(list.Local) == 0 && len(list.Remote) == 0 {
 						emptyText = m.BranchMenuNotGitRepo()
@@ -207,14 +228,47 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 					return
 				}
 
+				if canCreate {
+					targetNew := rawQuery
+					popoverMenuItem(c, p, popoverMenuItemSpec{
+						key:           "branch-create-" + targetNew,
+						icon:          iconPlus,
+						iconSize:      13,
+						iconSlotWidth: -1,
+						title:         m.BranchMenuCreateAndSwitch(targetNew),
+						titleSize:     13,
+						tooltip:       targetNew,
+						onClick: func() {
+							a.closeBranchMenu(c)
+							a.createAndSwitchGitBranch(cwd, targetNew)
+						},
+					})
+					if len(local) > 0 || len(remote) > 0 {
+						popoverMenuSeparator(c, p)
+					}
+				}
+
 				renderBranchRow := func(prefix, name string, isCurrent bool) {
 					target := name
+					title := name
+					if isCurrent && a.gitStatus != nil {
+						var syncParts []string
+						if a.gitStatus.Ahead > 0 {
+							syncParts = append(syncParts, fmt.Sprintf("↑%d", a.gitStatus.Ahead))
+						}
+						if a.gitStatus.Behind > 0 {
+							syncParts = append(syncParts, fmt.Sprintf("↓%d", a.gitStatus.Behind))
+						}
+						if len(syncParts) > 0 {
+							title += "  " + strings.Join(syncParts, " ")
+						}
+					}
 					popoverMenuItem(c, p, popoverMenuItemSpec{
 						key:           prefix + name,
 						icon:          iconGitBranch,
 						iconSize:      13,
 						iconSlotWidth: -1,
-						title:         name,
+						title:         title,
 						titleSize:     13,
 						monospace:     true,
 						tooltip:       name,
@@ -294,16 +348,27 @@ func (a *app) buildProjectMenu(c *ui.Context, p palette) {
 			a.projectMenu = nil
 			a.addFolderToProjectFromDialog(projCopy.ID)
 		})
-		a.sessionMenuItem(c, "pmenu-folders", iconFolderOpen, m.ProjectMenuManageFolders(len(projCopy.Folders)), false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-folders", iconPencil, m.ProjectMenuEdit(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.projectFoldersModal = projCopy.ID
+			a.projectEditName = projCopy.Name
 		})
 		a.sessionMenuItem(c, "pmenu-reveal", iconExternalLink, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			mygo.Shell.ShowItemInFolder(projCopy.Path)
 		})
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "pmenu-archive-all", iconArchive, m.ProjectMenuArchiveAll(), false, rowRadius, p, func() {
+		unarchivedCount := 0
+		for _, s := range a.sessions {
+			if !s.Archived && s.ProjectID == projCopy.ID {
+				unarchivedCount++
+			}
+		}
+		archiveAllLabel := m.ProjectMenuArchiveAll()
+		if unarchivedCount > 0 {
+			archiveAllLabel = m.ProjectMenuArchiveCount(unarchivedCount)
+		}
+		a.sessionMenuItem(c, "pmenu-archive-all", iconArchive, archiveAllLabel, false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.archiveProjectSessions(projCopy.ID)
 		})

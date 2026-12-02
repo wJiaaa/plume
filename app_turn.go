@@ -3,13 +3,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/project"
 )
+
+// approvalTimeout 审批卡默认 5 分钟超时自动拒绝（包级变量便于自动化单测注入短超时验证）。
+var approvalTimeout = 5 * time.Minute
 
 func (a *app) startTurn(view *sessionView, text string, images []llm.Content, isContinue bool, model composerModel) {
 	now := time.Now()
@@ -50,14 +55,17 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 	store, turnAgent, update := a.store, a.agent, a.update
 	turnModel := a.newModel(a.gateway, model.modelID)
 	retryPolicy := a.prefs.retryPolicy()
+	activeEffort := a.thinkingEffortForSession(view.id)
 	streamOpts := llm.StreamOptions{
-		Thinking: a.prefs.thinkingEffort(),
+		Thinking: activeEffort,
 		Retry:    &retryPolicy,
 		MediaDir: a.mediaDir(),
 	}
 	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12
 	gatewaySnap := a.gateway
 	modelIDSnap := model.modelID
+	chosenFullModelID := model.id
+	chosenEffortSnap := string(activeEffort)
 	newProjectID, newCWD := "", ""
 	if sessionID == "" {
 		if curProj := a.currentProject(); curProj != nil {
@@ -94,6 +102,9 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				updateAndNotify(func() { a.finishReply(view, curReply, agent.TurnResult{}, err) })
 				return
 			}
+			if updated, mErr := store.SetModelAndThinking(ctx, summary.ID, chosenFullModelID, chosenEffortSnap); mErr == nil {
+				summary = updated
+			}
 			sessionID = summary.ID
 			updateAndNotify(func() { a.adoptDraft(view, summary) })
 		}
@@ -124,12 +135,22 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				req.SessionID = sessionID
 			}
 			respCh := make(chan agent.ApprovalDecision, 1)
-			update(func() { a.enqueueApproval(req, respCh) })
+			timeout := approvalTimeout
+			if timeout <= 0 {
+				timeout = 5 * time.Minute
+			}
+			expiresAt := time.Now().Add(timeout)
+			updateAndNotify(func() { a.enqueueApproval(req, respCh, expiresAt) })
+			timer := time.NewTimer(timeout)
+			defer timer.Stop()
 			select {
 			case dec := <-respCh:
 				return dec, nil
+			case <-timer.C:
+				updateAndNotify(func() { a.cancelApproval(req.ID) })
+				return agent.DecisionDeny, errors.New(locales.ApprovalTimedOut())
 			case <-actx.Done():
-				update(func() { a.cancelApproval(req.ID) })
+				updateAndNotify(func() { a.cancelApproval(req.ID) })
 				return agent.DecisionDeny, actx.Err()
 			}
 		}

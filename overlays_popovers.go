@@ -30,6 +30,8 @@ func (a *app) notificationEntries(m locales.Messages, p palette) []notificationE
 			title = m.TrayNewSessionFallback()
 		}
 		switch {
+		case a.hasPendingApprovalForSession(s.ID):
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusApproval(), color: p.warning, priority: -1})
 		case a.sessionActivity(s.ID) == activityFailed:
 			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusFailed(), color: p.danger, priority: 0})
 		case a.sessionActivity(s.ID) == activityDone:
@@ -46,6 +48,10 @@ func (a *app) unreadNotificationCount() int {
 	n := 0
 	for _, s := range a.sessions {
 		if s.Archived {
+			continue
+		}
+		if a.hasPendingApprovalForSession(s.ID) {
+			n++
 			continue
 		}
 		if act := a.sessionActivity(s.ID); act == activityDone || act == activityFailed {

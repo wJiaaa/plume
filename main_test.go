@@ -85,6 +85,7 @@ func newHarness(t *testing.T) *harness {
 		return terminal.New(opts)
 	}
 	t.Cleanup(h.app.closeAllTerminals)
+	t.Cleanup(h.app.close)
 	h.tester = ui.NewTester(h.app.view, 1240, 760)
 	h.app.applyThemeSource = func(source mygo.ThemeSource) {
 		switch source {
@@ -1193,7 +1194,12 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	}
 	waitSavedPanelWidth(panelDefaultWidth)
 
-	// 收起后分界线不再响应悬停。
+	// 拖拽/双击分界线后焦点已离开终端：第一次 ⌃` 先聚焦终端，第二次 ⌃` 才收起面板；收起后分界线不再响应悬停。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	if !h.app.panelOpen {
+		t.Fatal("焦点在终端外时第一次 ⌃` 应先聚焦终端而不收起面板")
+	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	h.tester.Move(dividerX(panelDefaultWidth), 300)

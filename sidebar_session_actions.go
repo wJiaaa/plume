@@ -25,10 +25,11 @@ func (a *app) closeSessionMenu() {
 	a.sessionMoveSubmenu = false
 }
 
-func (a *app) openSessionMenuAtAnchor(sessionID string) {
+func (a *app) openSessionMenuAtAnchor(sessionID, anchorKey string) {
 	a.closeTransientPopovers()
 	a.sessionList.menu = &sessionMenuState{
 		sessionID: sessionID,
+		anchorKey: anchorKey,
 	}
 }
 
@@ -41,9 +42,14 @@ func (a *app) openSessionMenuBelowAnchor(sessionID string) {
 }
 
 func (a *app) openSessionMenuAtPoint(sessionID string, pt ui.Point) {
+	a.openSessionMenuAtPointForRow(sessionID, "", pt)
+}
+
+func (a *app) openSessionMenuAtPointForRow(sessionID, anchorKey string, pt ui.Point) {
 	a.closeTransientPopovers()
 	a.sessionList.menu = &sessionMenuState{
 		sessionID: sessionID,
+		anchorKey: anchorKey,
 		fromPoint: true,
 		point:     pt,
 	}
@@ -70,9 +76,10 @@ func (a *app) openSessionDeleteConfirm(s session.Summary) {
 		count = len(view.messages)
 	}
 	a.sessionList.confirmDelete = &sessionDeleteState{
-		sessionID: s.ID,
-		title:     title,
-		messages:  count,
+		sessionID:   s.ID,
+		title:       title,
+		messages:    count,
+		descendants: a.sessionDescendants(s.ID),
 	}
 }
 
@@ -126,18 +133,17 @@ func (a *app) setSessionUnread(id string, unread bool) {
 
 func (a *app) setSessionArchived(id string, archived bool) {
 	wasArchived := false
+	projID := ""
 	for i := range a.sessions {
 		if a.sessions[i].ID == id {
 			wasArchived = a.sessions[i].Archived
+			projID = a.sessions[i].ProjectID
 			a.sessions[i].Archived = archived
 			break
 		}
 	}
 	if archived {
-		if view := a.views[id]; view != nil && view.cancel != nil {
-			view.cancel()
-		}
-		a.syncKeepAwake()
+		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅清除侧栏未查看标记并收起关联菜单。
 		a.setSessionActivity(id, activityNone)
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()
@@ -146,6 +152,21 @@ func (a *app) setSessionArchived(id string, archived bool) {
 			a.revertConfirm = nil
 		}
 		a.onSessionArchivedOrDeleted(id, false, wasArchived)
+		if !wasArchived && projID != "" && a.prefs.CollapseProjectOnArchive {
+			hasRemaining := false
+			for _, s := range a.sessions {
+				if s.ProjectID == projID && !s.Archived {
+					hasRemaining = true
+					break
+				}
+			}
+			if !hasRemaining {
+				secKey := projectKeyPrefix + projID
+				if !a.isSectionCollapsed(secKey) {
+					a.toggleSectionCollapsed(secKey)
+				}
+			}
+		}
 		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts）。
 		if !wasArchived && a.currentID == id {
 			a.currentID = ""
@@ -231,6 +252,11 @@ func (a *app) deleteSession(id string) {
 		delete(a.views, id)
 	}
 	delete(a.drafts, id)
+	delete(a.sessionUIStore, id)
+	delete(a.sessionList.collapsedParents, id)
+	if a.sessionList.inProgressStayID == id {
+		a.sessionList.inProgressStayID = ""
+	}
 	a.syncKeepAwake()
 	a.setSessionActivity(id, activityNone)
 	if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
@@ -278,7 +304,9 @@ func (a *app) deleteSession(id string) {
 			if err != nil {
 				a.errorText = err.Error()
 				a.reloadSessions()
+				return
 			}
+			a.garbageCollectMediaAsync()
 		})
 	}()
 }

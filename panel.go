@@ -107,14 +107,22 @@ type panelTab struct {
 	startScroll ui.ScrollState
 
 	// 终端标签字段
-	number   int
-	gen      int
-	dir      string
-	term     *terminal.Terminal
-	title    string
-	exited   bool
-	exitCode int
-	initErr  string
+	number             int
+	gen                int
+	dir                string
+	term               *terminal.Terminal
+	title              string
+	customTitle        string
+	exited             bool
+	exitCode           int
+	initErr            string
+	searchOpen         bool
+	searchFocusPending bool
+	searchQuery        string
+	searchHandle       ui.Handle
+	searchStatus       terminal.SearchStatus
+	termDarkMix        float32
+	termDarkMixSet     bool
 
 	// 非终端面板状态
 	files   *filesPanelState
@@ -140,7 +148,7 @@ func (tab *panelTab) labelFor(m locales.Messages) string {
 	case panelGit:
 		return "Git"
 	default:
-		return m.PanelTerminalTabTitle(tab.number)
+		return terminalTabDisplayLabel(tab, m)
 	}
 }
 
@@ -234,6 +242,29 @@ var (
 	plumeTerminalLightTheme = plumeTerminalTheme(false)
 	plumeTerminalDarkTheme  = plumeTerminalTheme(true)
 )
+
+// mixTerminalTheme 按连续 darkMix∈[0,1] 对终端背景、前景、光标与 16 色 ANSI 槽做 Oklab 平滑插值，
+// 避免主题明暗过渡期间终端区域提前硬切为深黑/纯白。
+func mixTerminalTheme(darkMix float32) *terminal.Theme {
+	if darkMix <= 0.002 {
+		return plumeTerminalLightTheme
+	}
+	if darkMix >= 0.998 {
+		return plumeTerminalDarkTheme
+	}
+	l, d := plumeTerminalLightTheme, plumeTerminalDarkTheme
+	out := &terminal.Theme{
+		Background: l.Background.MixOklab(d.Background, darkMix),
+		Foreground: l.Foreground.MixOklab(d.Foreground, darkMix),
+		Cursor:     l.Cursor.MixOklab(d.Cursor, darkMix),
+		CursorText: l.CursorText.MixOklab(d.CursorText, darkMix),
+		Selection:  l.Selection.MixOklab(d.Selection, darkMix),
+	}
+	for i := range out.Palette {
+		out.Palette[i] = l.Palette[i].MixOklab(d.Palette[i], darkMix)
+	}
+	return out
+}
 
 // panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；窗口变窄时只临时收窄，不改写偏好。
 func (a *app) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {

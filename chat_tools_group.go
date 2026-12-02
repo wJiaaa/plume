@@ -324,6 +324,9 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 
 				if running {
 					plumeGlideText(c, lbl.plainText(), 13.5, p.inkFaint, p.ink, reduced)
+					if a.hasPendingApprovalForCall(tc.id) {
+						ui.Text(c, m.ApprovalWaitingTag()).FontSize(12).FontWeight(500).TextColor(p.warning).SingleLine().Shrink(0)
+					}
 				} else {
 					a.renderToolLabelWords(c, lbl, verbCol, subjectCol, p.inkFaint, 13.5)
 					statusMark := tc.status

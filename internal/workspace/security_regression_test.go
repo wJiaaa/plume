@@ -78,3 +78,68 @@ func TestDataDirCaseInsensitiveOnDarwin(t *testing.T) {
 		t.Fatalf("macOS 大写变体路径必须继续受 DataDir 保护，实际：%+v", dec)
 	}
 }
+
+func TestSecretPathCoversDotEnvAndCertsAndExemptsExample(t *testing.T) {
+	ws := t.TempDir()
+	secrets := []string{
+		filepath.Join(ws, ".env"),
+		filepath.Join(ws, ".env.local"),
+		filepath.Join(ws, ".env.production"),
+		filepath.Join(ws, ".npmrc"),
+		filepath.Join(ws, ".pypirc"),
+		filepath.Join(ws, ".docker", "config.json"),
+		filepath.Join(ws, "tls", "server.key"),
+		filepath.Join(ws, "tls", "ca.pem"),
+		filepath.Join(ws, ".ssh", "config"),
+		filepath.Join(ws, ".config", "gcloud", "credentials.db"),
+	}
+	for _, p := range secrets {
+		if !IsSecretPath(p) {
+			t.Errorf("IsSecretPath(%q) = false, want true", p)
+		}
+		if dec := CheckRead(Scope{CWD: ws}, p); dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+			t.Errorf("CheckRead(%q) = %+v, want MustAskHuman && !AllowAlways", p, dec)
+		}
+	}
+	safeExamples := []string{
+		filepath.Join(ws, ".env.example"),
+		filepath.Join(ws, ".env.sample"),
+		filepath.Join(ws, ".env.template"),
+		filepath.Join(ws, "main.go"),
+	}
+	for _, p := range safeExamples {
+		if IsSecretPath(p) {
+			t.Errorf("IsSecretPath(%q) = true, want false", p)
+		}
+	}
+}
+
+func TestHomeAsWorkspaceStillProtectsStartupAndKeyDirs(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("无用户主目录")
+	}
+	scope := Scope{CWD: home}
+	for _, target := range []string{
+		filepath.Join(home, ".zshrc"),
+		filepath.Join(home, ".bashrc"),
+		filepath.Join(home, ".ssh", "authorized_keys"),
+		filepath.Join(home, ".aws", "config"),
+	} {
+		dec := CheckWrite(scope, target)
+		if dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+			t.Errorf("即使 CWD=$HOME，写入 %q 也必须强制人工确认且禁止始终允许，实际：%+v", target, dec)
+		}
+	}
+	// 大小写变体绕过与敏感目录内 .env.example 回归校验。
+	if !IsSecretPath(filepath.Join(home, ".gnupg", ".env.example")) {
+		t.Fatal("敏感目录 ~/.gnupg/.env.example 绝不可被 .env.example 规则豁免")
+	}
+	if dec := CheckWrite(scope, filepath.Join(strings.ToLower(home), ".zshrc")); dec.Verdict != VerdictAsk || !dec.MustAskHuman {
+		t.Fatalf("主目录大小写变体写入 .zshrc 必须强制人工确认，got=%+v", dec)
+	}
+	customData := filepath.Join(t.TempDir(), "CustomPlumeData")
+	if !IsDataDirSecretPath(customData, filepath.Join(strings.ToLower(customData), "credentials.json")) {
+		t.Fatal("自定义 DataDir 大小写变体访问 credentials.json 必须被识别为敏感路径")
+	}
+}

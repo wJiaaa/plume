@@ -54,7 +54,8 @@ func SearchBox(c *ui.Context, p theme.Palette, spec SearchBoxSpec) ui.Element {
 		ui.Icon(c, icons.Search).Size(iconSize, iconSize).TextColor(p.InkFaint).Shrink(0)
 		in := ui.TextInputBase(c.Key(spec.InputKey), spec.Query).
 			Label(spec.Label).Placeholder(spec.Placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(fontSize).TextColor(p.Ink).Grow(1).MinWidth(0)
+			FontSize(fontSize).TextColor(p.Ink).Grow(1).MinWidth(0).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.Handle != nil {
 			in.Bind(spec.Handle)
 		}
@@ -109,7 +110,8 @@ func PopoverSearchBar(c *ui.Context, p theme.Palette, spec PopoverSearchSpec) {
 		ui.Icon(c, icons.Search).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
 		in := ui.TextInputBase(c.Key(spec.InputKey), spec.Query).
 			Label(spec.Placeholder).Placeholder(spec.Placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(fontSize).TextColor(p.Ink).Grow(1).MinWidth(0)
+			FontSize(fontSize).TextColor(p.Ink).Grow(1).MinWidth(0).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.Handle != nil {
 			in.Bind(spec.Handle)
 		}

@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/gitutil"
 	"plume/internal/locales"
+	"plume/internal/ui/form"
 )
 
 func (a *app) buildGitPane(c *ui.Context, tab *panelTab, p palette) {
@@ -33,16 +34,50 @@ func (a *app) buildGitPane(c *ui.Context, tab *panelTab, p palette) {
 		return
 	}
 	if !st.loading && !st.status.IsRepo && st.errText == "" {
+		subTitle := shortenHomePath(st.cwd)
+		if len(st.subRepos) > 0 {
+			subTitle = m.GitSubReposHint()
+		}
 		panelPlaceholder(c, p, placeholderSpec{
 			key:      fmt.Sprintf("git-notrepo-%d", tab.id),
 			icon:     iconGitBranch,
 			title:    m.GitNotRepoTitle(),
-			subtitle: shortenHomePath(st.cwd),
+			subtitle: subTitle,
 			subColor: p.inkFaint,
 			subSize:  12,
 			gap:      8,
 			actions: func() {
-				a.panelActionButton(c, fmt.Sprintf("git-recheck-%d", tab.id), m.GitRecheck(), p, func() { a.refreshGitPanel(st) })
+				ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					if len(st.subRepos) > 0 {
+						ui.Text(c, m.GitSubReposTitle()).FontSize(11.5).FontWeight(500).TextColor(p.inkMuted)
+						ui.Column(c).MaxWidth(280).FillWidth().Gap(4).Children(func() {
+							for _, repoDir := range st.subRepos {
+								targetDir := repoDir
+								rel := targetDir
+								if r, rerr := filepath.Rel(st.cwd, targetDir); rerr == nil && r != "" {
+									rel = r
+								}
+								btn := ui.ButtonBase(c.Key("git-subrepo-"+targetDir)).FillWidth().Height(28).Padding(0, 8).
+									Radius(p.rSM).Background(p.card).Border(1, p.lineSoft).AlignItems(ui.Center).
+									Cursor(ui.CursorPointer).Label(rel).Tooltip(shortenHomePath(targetDir))
+								if btn.Hovered() {
+									btn.Background(p.cardHover)
+								}
+								p.hover(btn).Children(func() {
+									ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Icon(c, iconGitBranch).Size(12.5, 12.5).TextColor(p.inkMuted).Shrink(0)
+										ui.Text(c, rel).FontSize(12).TextColor(p.ink).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
+									})
+								})
+								btn.OnClick(func() {
+									st.cwd = targetDir
+									a.refreshGitPanel(st)
+								})
+							}
+						})
+					}
+					a.panelActionButton(c, fmt.Sprintf("git-recheck-%d", tab.id), m.GitRecheck(), p, func() { a.refreshGitPanel(st) })
+				})
 			},
 		})
 		return
@@ -93,24 +128,28 @@ func (a *app) buildGitPane(c *ui.Context, tab *panelTab, p palette) {
 			})
 		}
 
-		// 提交输入条
+		// 提交输入条（统一复用 form.TextField，自动带平台右键编辑菜单）
 		ui.Row(c.Key(fmt.Sprintf("git-commit-row-%d", tab.id))).Shrink(0).FillWidth().Padding(8, 10).Gap(6).
 			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
-			inBox := ui.Row(c.Key(fmt.Sprintf("git-commit-box-%d", tab.id))).Grow(1).MinWidth(0).Height(30).
-				Padding(0, 8).Radius(p.rBtn).Background(p.card).Border(1, p.lineSoft).AlignItems(ui.Center)
 			canCommit := !st.busy && len(staged) > 0 && strings.TrimSpace(st.commitMsg) != ""
-			inBox.Children(func() {
-				in := ui.TextInputBase(c.Key(fmt.Sprintf("git-commit-in-%d", tab.id)), &st.commitMsg).
-					Label(m.GitCommitMsgLabel()).Placeholder(m.GitCommitMsgPlaceholder()).PlaceholderColor(p.inkFaint).
-					FontSize(12.5).TextColor(p.ink).Grow(1).MinWidth(0).Bind(&st.commitInput)
-				in.OnTextKey(func(k ui.TextKey) bool {
+			box, _ := form.TextField(c, p.core, form.TextFieldSpec{
+				BoxKey:      fmt.Sprintf("git-commit-box-%d", tab.id),
+				InputKey:    fmt.Sprintf("git-commit-in-%d", tab.id),
+				Value:       &st.commitMsg,
+				Handle:      &st.commitInput,
+				Label:       m.GitCommitMsgLabel(),
+				Placeholder: m.GitCommitMsgPlaceholder(),
+				Height:      30,
+				FontSize:    12.5,
+				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == 0) && canCommit {
 						a.submitGitCommit(st)
 						return true
 					}
 					return false
-				})
+				},
 			})
+			box.Grow(1).MinWidth(0)
 			actionButton(c, p, actionButtonSpec{
 				key:      fmt.Sprintf("git-commit-btn-%d", tab.id),
 				label:    m.GitCommit(),
@@ -316,7 +355,7 @@ func (a *app) buildGitDiffArea(c *ui.Context, tab *panelTab, st *gitPanelState, 
 				a.savePreferences()
 			})
 			a.panelHeaderIconButton(c, fmt.Sprintf("git-diff-wrap-%d", tab.id), m.GitDiffWrapLabel(), m.PreviewWrapTooltip(), iconWrapText, p, func() {
-				a.prefs.DiffWrap = !a.prefs.DiffWrap
+				a.prefs.DiffWrap = boolPtr(!a.prefs.diffWrapEnabled())
 				a.savePreferences()
 			})
 			if st.status.Root != "" {
@@ -342,7 +381,7 @@ func (a *app) buildGitDiffArea(c *ui.Context, tab *panelTab, st *gitPanelState, 
 			} else {
 				st.diffState.Layout = editor.DiffUnified
 			}
-			st.diffState.Wrap = a.prefs.DiffWrap
+			st.diffState.Wrap = a.prefs.diffWrapEnabled()
 			st.diffState.Theme = a.plumeEditorTheme(p, p.shell)
 			st.diffState.Font = ui.Font{Size: a.prefs.codeFontSizeValue()}
 			editor.DiffView(c.Key(fmt.Sprintf("git-diff-view-%d-%d", tab.id, st.diffGen)), st.diffState).

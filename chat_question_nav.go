@@ -272,3 +272,48 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		})
 	})
 }
+
+// markdownExcerpt 剥离常见 Markdown 语法符号，供左侧问题导航预览卡显示干净的回答前几行（对齐旧 Plume markdownExcerpt）。
+func markdownExcerpt(src string) string {
+	if src == "" {
+		return ""
+	}
+	var out []string
+	inFence := false
+	for _, rawLine := range strings.Split(src, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if line == "" || inFence {
+			continue
+		}
+		// 跳过 Markdown 表格分隔线（如 | --- | --- |）并把表格单元格竖线转为空格。
+		if strings.HasPrefix(line, "|") {
+			trimmedCols := strings.Trim(line, "|:- \t")
+			if trimmedCols == "" {
+				continue
+			}
+			line = strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " ")), " ")
+		}
+		for strings.HasPrefix(line, "#") || strings.HasPrefix(line, ">") {
+			line = strings.TrimSpace(line[1:])
+		}
+		for _, prefix := range []string{"- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "} {
+			if strings.HasPrefix(line, prefix) {
+				line = strings.TrimSpace(line[len(prefix):])
+				break
+			}
+		}
+		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)
+		line = strings.TrimSpace(line)
+		if line != "" {
+			out = append(out, line)
+			if len(out) >= 4 {
+				break
+			}
+		}
+	}
+	return strings.Join(out, " ")
+}

@@ -64,7 +64,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	// 决定沙箱策略与是否需要审批。
-	risk := agent.AssessCommand(args.Command, tc.Scope)
+	risk := agent.AssessCommandFor(args.Command, tc.Scope, tc.Permission)
 	policy := sandbox.Policy{WorkspaceRoot: tc.Scope.CWD}
 	needAsk := false
 	askTitle := locales.ToolAskBashTitle()

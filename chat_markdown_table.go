@@ -238,6 +238,16 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 				TrackScroll(hscroll).Scrollbars(false).Children(func() {
 				renderGrid(false, false)
 			})
+			if hscroll.X < displayNaturalW-availW-2 {
+				ui.Box(c.Key("mdtbl-fade-r-" + tableKey)).Absolute().Top(0).Right(0).Bottom(0).Width(20).PassThrough().
+					Draw(func(painter *ui.Painter, r ui.Rect) {
+						painter.FillGradient(r, ui.LinearGradient{
+							From:  p.shell.Alpha(0),
+							To:    p.shell.Alpha(0.92),
+							Angle: 90,
+						}, 0)
+					})
+			}
 			markdownTableHScrollThumb(c, "mdtbl-hthumb-"+tableKey, hscroll, availW, displayNaturalW, hovered, reduced, p)
 		}
 

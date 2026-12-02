@@ -1,4 +1,4 @@
-// overlays.go 渲染全局 Toast 通知视口与 Cmd+K 快速命令面板。
+// overlays.go 渲染 Cmd+K 快速命令面板（Toast 通知视口见 overlays_toast.go）。
 package main
 
 import (
@@ -11,60 +11,6 @@ import (
 	"plume/internal/locales"
 	"plume/internal/session"
 )
-
-// overlays.go 承载全局交互浮层：
-// - MyGo 原生 ToastViewportBase（顶部居中提示条，带自动消失、悬停暂停、操作按钮）
-// - Cmd+K 命令面板（搜索会话、快捷操作、主题切换、设置直达）
-// - 活动栏通知铃菜单（运行中、后台已完成/失败未查看）
-// - 输入框上下文用量详情弹层、消息撤回确认框
-
-func (a *app) buildToastViewport(c *ui.Context, p palette) {
-	m := locales.In(c.Locale())
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(mainToolbarHeight+10, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
-		for _, t := range toasts {
-			toast := ui.ToastBase(c, t)
-			p.motion(
-				toast.Root.Row().AlignItems(ui.Center).Gap(8).Padding(8, 8, 8, 12).Radius(p.rCard).
-					Background(p.float).Border(1, p.lineFloat).MaxWidth(480),
-				motion.Toast(),
-			)
-			a.applyDialogShadow(toast.Root, p)
-
-			icon, iconCol := iconInfo, p.inkMuted
-			switch t.Type {
-			case "success":
-				icon, iconCol = iconCheck, p.ok
-			case "error":
-				icon, iconCol = iconTriangleAlert, p.danger
-			}
-			toast.Root.Children(func() {
-				ui.Icon(c, icon).Size(14, 14).TextColor(iconCol).Shrink(0)
-				ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, t.Title).FontSize(13).TextColor(p.ink).SingleLine()
-					if t.Description != "" {
-						ui.Text(c, t.Description).FontSize(11.5).TextColor(p.inkMuted).SingleLine()
-					}
-				})
-				if t.Action != "" {
-					actBtn := toast.ActionButton().Height(24).Padding(0, 8).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Background(p.accentDim)
-					p.hover(actBtn)
-					actBtn.Children(func() {
-						ui.Text(c, t.Action).FontSize(12).FontWeight(500).TextColor(p.accent).SingleLine()
-					})
-				}
-				closeBtn := toast.CloseButton().Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
-				if closeBtn.Hovered() {
-					closeBtn.Background(p.cardHover)
-				}
-				p.hover(closeBtn).Children(func() {
-					ui.Icon(c, iconClose).Size(11.5, 11.5).TextColor(p.inkFaint)
-				})
-			})
-		}
-	})
-}
 
 func (a *app) toggleCmdK(c *ui.Context) {
 	if a.cmdKOpen {
@@ -177,6 +123,9 @@ func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 			title = m.TrayNewSessionFallback()
 		}
 		sub := m.CmdKMessageCount(sess.MessageCount)
+		if projName := a.projectNameForSession(sess); projName != "" {
+			sub = projName + " · " + sub
+		}
 		if sess.Pinned {
 			sub = m.CmdKPinnedPrefix(sub)
 		}
@@ -270,7 +219,8 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				in := ui.TextInputBase(c.Key("cmdk-input"), &a.cmdKQuery).
 					Label(m.CmdKSearchLabel()).Placeholder(m.CmdKSearchPlaceholder()).
 					PlaceholderColor(p.inkFaint).FontSize(14).TextColor(p.ink).
-					Grow(1).MinWidth(0).AutoFocus().Bind(&a.cmdKInputHandle)
+					Grow(1).MinWidth(0).AutoFocus().Bind(&a.cmdKInputHandle).
+					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 				in.OnTextKey(func(k ui.TextKey) bool {
 					switch k.Key {
 					case ui.KeyDown:
@@ -297,49 +247,62 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				ui.Text(c, "Esc").FontSize(11).TextColor(p.inkFaint).Padding(2, 5).Radius(p.rXS).Border(1, p.lineSoft)
 			})
 
-			ui.Scroll(c.Key("cmdk-scroll")).FillWidth().MaxHeight(maxListH).TrackScroll(&a.cmdKScroll).Children(func() {
-				ui.Column(c).FillWidth().Padding(6).Gap(2).Children(func() {
-					if len(entries) == 0 {
-						ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {
-							ui.Text(c, m.CmdKEmpty()).FontSize(13).TextColor(p.inkFaint)
-						})
-						return
-					}
-					lastGroup := ""
-					for i, item := range entries {
-						entry := item
-						idx := i
-						if entry.group != lastGroup {
-							lastGroup = entry.group
-							topPad := float32(6)
-							if idx == 0 {
-								topPad = 2
-							}
-							ui.Text(c, entry.group).FontSize(11.5).FontWeight(500).TextColor(p.inkFaint).Padding(topPad, 8, 2, 8)
-						}
-						selected := idx == a.cmdKActive
-						row := ui.ButtonBase(c.Key("cmdk-row-"+entry.id)).FillWidth().Height(34).Padding(0, 10).
-							Radius(p.rBtn).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(entry.title)
-						if row.Hovered() {
-							a.cmdKActive = idx
-							selected = true
-						}
-						bg := ui.Transparent
-						if selected {
-							bg = p.cardHover
-						}
-						p.hover(row.Background(bg)).Children(func() {
-							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, entry.icon).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
-								ui.Text(c, entry.title).FontSize(13.5).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
-								if entry.subtitle != "" {
-									ui.Text(c, entry.subtitle).FontSize(12).TextColor(p.inkFaint).SingleLine().Shrink(0)
-								}
+			ui.Box(c.Key("cmdk-list-wrap")).FillWidth().MaxHeight(maxListH).Children(func() {
+				ui.Scroll(c.Key("cmdk-scroll")).FillWidth().MaxHeight(maxListH).TrackScroll(&a.cmdKScroll).
+					ScrollbarStyle(plumeSubtleScrollbarStyle(p, 8)).Children(func() {
+					ui.Column(c).FillWidth().Padding(6, 6, 14, 6).Gap(2).Children(func() {
+						if len(entries) == 0 {
+							ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {
+								ui.Text(c, m.CmdKEmpty()).FontSize(13).TextColor(p.inkFaint)
 							})
-						})
-						row.OnClick(func() { execEntry(entry) })
-					}
+							return
+						}
+						lastGroup := ""
+						for i, item := range entries {
+							entry := item
+							idx := i
+							if entry.group != lastGroup {
+								lastGroup = entry.group
+								topPad := float32(6)
+								if idx == 0 {
+									topPad = 2
+								}
+								ui.Text(c, entry.group).FontSize(11.5).FontWeight(500).TextColor(p.inkFaint).Padding(topPad, 8, 2, 8)
+							}
+							selected := idx == a.cmdKActive
+							row := ui.ButtonBase(c.Key("cmdk-row-"+entry.id)).FillWidth().Height(34).Padding(0, 10).
+								Radius(p.rBtn).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(entry.title)
+							if row.Hovered() {
+								a.cmdKActive = idx
+								selected = true
+							}
+							bg := ui.Transparent
+							if selected {
+								bg = p.cardHover
+							}
+							p.hover(row.Background(bg)).Children(func() {
+								ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+									ui.Icon(c, entry.icon).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
+									ui.Text(c, entry.title).FontSize(13.5).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+									if entry.subtitle != "" {
+										ui.Text(c, entry.subtitle).FontSize(12).TextColor(p.inkFaint).SingleLine().Shrink(0)
+									}
+								})
+							})
+							row.OnClick(func() { execEntry(entry) })
+						}
+					})
 				})
+				if a.cmdKScroll.MaxY > 2 && a.cmdKScroll.Y < a.cmdKScroll.MaxY-2 {
+					ui.Box(c.Key("cmdk-fade-bottom")).Absolute().Left(0).Right(0).Bottom(0).Height(22).PassThrough().
+						Draw(func(painter *ui.Painter, r ui.Rect) {
+							painter.FillGradient(r, ui.LinearGradient{
+								From:  p.float.Alpha(0),
+								To:    p.float,
+								Angle: 180,
+							}, 0)
+						})
+				}
 			})
 		})
 	})

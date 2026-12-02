@@ -24,7 +24,7 @@ type preferences struct {
 	Contrast *float64 `json:"contrast,omitempty"`
 	// FontSize 基准正文字号（13–16），0 表示默认 14。
 	FontSize int `json:"fontSize,omitempty"`
-	// WideChat 为真时对话列放宽到 1120px（标准 864px）。
+	// WideChat 为真时对话列按窗口宽度在 864–1200px 间动态放宽（标准 864px）。
 	WideChat bool `json:"wideChat,omitempty"`
 	// CodeTheme 是代码高亮主题预设 id（default、github、one、tokyo、catppuccin）。
 	CodeTheme string `json:"codeTheme,omitempty"`
@@ -71,21 +71,28 @@ type preferences struct {
 	SelectedProjectID string `json:"selectedProjectId,omitempty"`
 	// DiffSplit 控制 Git Diff 面板采用分栏（true）或统一（false，默认）视图。
 	DiffSplit bool `json:"diffSplit,omitempty"`
-	// DiffWrap 控制 Git Diff 面板是否自动换行。
-	DiffWrap bool `json:"diffWrap,omitempty"`
-	// ProjectSortMode 控制项目分组内会话默认排序："updated"（默认，最近更新）、"created"（最近创建）、"manual"（手动顺序）。
+	// DiffWrap 控制 Git Diff 面板是否自动换行（缺省 nil 表示默认开启，避免窄侧面板硬裁代码行）。
+	DiffWrap *bool `json:"diffWrap,omitempty"`
+	// ProjectSortMode 控制项目分组内会话默认排序："created"（默认，最近创建）、"updated"（最近更新）、"manual"（手动顺序）。
 	ProjectSortMode string `json:"projectSortMode,omitempty"`
 	// PanelSessions 按会话持久化可恢复的侧边面板状态（开合、宽度、标签页与激活下标）。
 	PanelSessions map[string]savedPanelState `json:"panelSessions,omitempty"`
 	// UpdateCheckHours 控制自动检查更新频率（小时，0 表示仅手动，nil 表示默认 6 小时）。
 	UpdateCheckHours *int `json:"updateCheckHours,omitempty"`
+	// PreferredEditor 记住外部打开文件时的首选本机编辑器 ID（空表示自动优先 Zed）。
+	PreferredEditor string `json:"preferredEditor,omitempty"`
+	// CollapseProjectOnArchive 控制归档项目全部聊天后是否自动收起该项目分组。
+	CollapseProjectOnArchive bool `json:"collapseProjectOnArchive,omitempty"`
 }
 
 // savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。
 type savedPanelTab struct {
-	Kind     string `json:"kind"`
-	FilePath string `json:"filePath,omitempty"`
-	Dir      string `json:"dir,omitempty"`
+	Kind       string  `json:"kind"`
+	FilePath   string  `json:"filePath,omitempty"`
+	Dir        string  `json:"dir,omitempty"`
+	ScrollY    float32 `json:"scrollY,omitempty"`
+	ShowSource bool    `json:"showSource,omitempty"`
+	Wrap       *bool   `json:"wrap,omitempty"`
 }
 
 // savedPanelState 是单个会话持久化的面板状态。
@@ -181,12 +188,16 @@ func (p preferences) permissionMode() agent.PermissionMode {
 	return agent.NormalizePermissionMode(agent.PermissionMode(p.PermissionMode))
 }
 
+func (p preferences) diffWrapEnabled() bool {
+	return p.DiffWrap == nil || *p.DiffWrap
+}
+
 func (p preferences) projectSortMode() string {
 	switch p.ProjectSortMode {
-	case "created", "manual":
+	case "updated", "manual":
 		return p.ProjectSortMode
 	default:
-		return "updated"
+		return "created"
 	}
 }
 

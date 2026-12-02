@@ -4,17 +4,12 @@ package gitutil
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-
-	"plume/internal/locales"
 )
 
 const (
@@ -35,15 +30,16 @@ type FileChange struct {
 
 // Status 汇总一个目录的 Git 仓库状态。
 type Status struct {
-	IsRepo   bool
-	Root     string
-	Branch   string
-	Changes  []FileChange
-	Added    int    // 工作区未提交新增总行数（已暂存 + 未暂存 + 未跟踪文本文件）
-	Removed  int    // 工作区未提交删除总行数
-	Upstream string // 上游追踪分支（如 origin/mygo），无上游为空
-	Ahead    int    // 领先上游提交数
-	Behind   int    // 落后上游提交数
+	IsRepo    bool
+	Root      string
+	Branch    string
+	Changes   []FileChange
+	Added     int    // 工作区未提交新增总行数（已暂存 + 未暂存 + 未跟踪文本文件）
+	Removed   int    // 工作区未提交删除总行数
+	Upstream  string // 上游追踪分支（如 origin/mygo），无上游为空
+	Ahead     int    // 领先上游提交数
+	Behind    int    // 落后上游提交数
+	ErrReason string // 存在 .git 但 git 不可读/受损时保留原因，便于向用户说明
 }
 
 // BranchList 汇总本地和仅存在于远端的分支列表。
@@ -53,67 +49,20 @@ type BranchList struct {
 	Remote  []string
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	return runGitLimited(ctx, dir, 0, args...)
-}
-
-// runGitLimited 执行 git 子命令；maxStdout > 0 时限制标准输出上限防止超大文件或异常 diff 撑爆内存。
-func runGitLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
-	if strings.TrimSpace(dir) == "" {
-		return "", errors.New(locales.GitErrEmptyDir())
-	}
-	runCtx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	fullArgs := append([]string{"-c", "core.quotepath=false", "-c", "gc.auto=0"}, args...)
-	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
-	cmd.Dir = dir
-	// 固定英文 locale，确保 status --branch 等头信息解析不受系统中文环境影响。
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
-	var out bytes.Buffer
-	var stderr bytes.Buffer
-	if maxStdout > 0 {
-		cmd.Stdout = &limitedBuffer{buf: &out, limit: maxStdout}
-	} else {
-		cmd.Stdout = &out
-	}
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("%s", msg)
-	}
-	if maxStdout > 0 && int64(out.Len()) > maxStdout {
-		return "", fmt.Errorf("file diff exceeds %d MiB limit", maxStdout/(1<<20))
-	}
-	return out.String(), nil
-}
-
-type limitedBuffer struct {
-	buf   *bytes.Buffer
-	limit int64
-}
-
-func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if remain := l.limit + 1 - int64(l.buf.Len()); remain > 0 {
-		n := min(int64(len(p)), remain)
-		l.buf.Write(p[:n])
-	}
-	return len(p), nil
-}
-
 // Inspect 读取 dir 所属 Git 仓库的根路径、当前分支、改动文件列表、未提交增删行数与上游距离。
 func Inspect(ctx context.Context, dir string) (Status, error) {
-	rootOut, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
+	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
+		if reason := unreadableRepoReason(dir, err); reason != "" {
+			return Status{IsRepo: false, ErrReason: reason}, nil
+		}
 		return Status{IsRepo: false}, nil
 	}
 	root := strings.TrimSpace(rootOut)
-	porcelain, err := runGit(ctx, root, "status", "--porcelain=v1", "-uall", "-z", "--branch", "--ignore-submodules=dirty")
+	porcelain, err := runGitSafe(ctx, root, "status", "--porcelain=v1", "-uall", "-z", "--branch", "--ignore-submodules=dirty")
 	if err != nil {
 		branch := currentBranch(ctx, root)
-		return Status{IsRepo: true, Root: root, Branch: branch}, err
+		return Status{IsRepo: true, Root: root, Branch: branch, ErrReason: err.Error()}, err
 	}
 
 	header, changes := parseStatusZ(porcelain)
@@ -138,14 +87,70 @@ func Inspect(ctx context.Context, dir string) (Status, error) {
 	return st, nil
 }
 
+func unreadableRepoReason(dir string, err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "not a git repository") {
+		return ""
+	}
+	if strings.Contains(lower, "dubious ownership") || strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "bad config") || strings.Contains(lower, "not a git") ||
+		len(findNearestGitConfigs(dir)) > 0 {
+		return msg
+	}
+	return ""
+}
+
+// DiscoverSubRepos 在非 Git 根目录下探测最多 2 层深度的嵌套子仓库（上限 12 个），忽略依赖与构建目录。
+func DiscoverSubRepos(dir string) []string {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	skip := map[string]bool{
+		".git": true, "node_modules": true, "vendor": true, "dist": true,
+		"build": true, ".next": true, "target": true, ".venv": true,
+	}
+	var repos []string
+	var walk func(cur string, depth int)
+	walk = func(cur string, depth int) {
+		if depth > 2 || len(repos) >= 12 {
+			return
+		}
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if len(repos) >= 12 {
+				return
+			}
+			name := e.Name()
+			if !e.IsDir() || skip[name] || (strings.HasPrefix(name, ".") && name != ".git") {
+				continue
+			}
+			sub := filepath.Join(cur, name)
+			if _, err := os.Lstat(filepath.Join(sub, ".git")); err == nil {
+				repos = append(repos, sub)
+				continue
+			}
+			walk(sub, depth+1)
+		}
+	}
+	walk(dir, 1)
+	return repos
+}
+
 func currentBranch(ctx context.Context, root string) string {
-	branch, err := runGit(ctx, root, "rev-parse", "--abbrev-ref", "HEAD")
+	branch, err := runGitSafe(ctx, root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return "HEAD"
 	}
 	branch = strings.TrimSpace(branch)
 	if branch == "HEAD" {
-		if sha, err := runGit(ctx, root, "rev-parse", "--short", "HEAD"); err == nil {
+		if sha, err := runGitSafe(ctx, root, "rev-parse", "--short", "HEAD"); err == nil {
 			branch = "@" + strings.TrimSpace(sha)
 		}
 	}
@@ -255,7 +260,7 @@ func parseNumstatZ(out string) map[string]numstatEntry {
 func workspaceDiffStats(ctx context.Context, root string, changes []FileChange, hasHead bool) (added, removed int) {
 	var tracked map[string]numstatEntry
 	if hasHead {
-		if out, err := runGit(ctx, root, "diff", "--numstat", "-z", "--ignore-submodules=dirty", "HEAD", "--"); err == nil {
+		if out, err := runGitSafe(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--ignore-submodules=dirty", "HEAD", "--"); err == nil {
 			tracked = parseNumstatZ(out)
 		}
 	}
@@ -301,7 +306,7 @@ func countNewFileLines(path string) int {
 }
 
 func upstreamDistance(ctx context.Context, root string) (upstream string, ahead, behind int) {
-	up, err := runGit(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	up, err := runGitSafe(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if err != nil {
 		return "", 0, 0
 	}
@@ -309,7 +314,7 @@ func upstreamDistance(ctx context.Context, root string) (upstream string, ahead,
 	if up == "" {
 		return "", 0, 0
 	}
-	counts, err := runGit(ctx, root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+	counts, err := runGitSafe(ctx, root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
 	if err != nil {
 		return "", 0, 0
 	}
@@ -323,4 +328,26 @@ func upstreamDistance(ctx context.Context, root string) (upstream string, ahead,
 		return "", 0, 0
 	}
 	return up, a, b
+}
+
+// ListTrackedFiles 使用安全只读 git 配置返回仓内全部受追踪文件（POSIX 斜杠相对路径，NUL 分隔零转义误差）。
+func ListTrackedFiles(ctx context.Context, dir string) ([]string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, nil
+	}
+	out, err := runGitSafe(ctx, dir, "ls-files", "-z")
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
+	}
+	parts := strings.Split(out, "\x00")
+	files := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			files = append(files, p)
+		}
+	}
+	return files, nil
 }

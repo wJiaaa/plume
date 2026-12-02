@@ -99,18 +99,30 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 		ScrollbarStyle(plumeSubtleScrollbarStyle(p, 8)).Children(func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Children(func() {
 			groups := a.sidebarGroups()
+			inProgress := a.syncInProgressOrder()
 			pinned, byProject, loose := groups.pinned, groups.byProject, groups.loose
 			now := c.Now()
 			c.After(sessionTimeRefreshStep)
 			firstSection := true
 
+			if len(inProgress) > 0 {
+				a.buildSidebarInProgressSection(c, keyPrefix, inProgress, now, p)
+				firstSection = false
+			}
+
 			if len(pinned) > 0 {
-				open := !a.isSectionCollapsed(sectionKeyPinned)
-				a.sectionHeader(c, keyPrefix+"sec-pinned", m.SidebarSectionPinned(), firstSection, false, open, pinned, p, func() {
-					a.toggleSectionCollapsed(sectionKeyPinned)
-				}, "", nil, nil)
-				plumeCollapsibleBlock(c, keyPrefix+"col-pinned", open, reduced, func() {
-					a.buildSessionTreeNodes(c, keyPrefix+"pin-", "", groups.pinnedTree, groups.pinnedRootIDs, false, now, p)
+				pinWrap := ui.Column(c.Key(keyPrefix + "sec-wrap-pinned")).FillWidth()
+				if !firstSection {
+					pinWrap.Padding(16, 0, 0, 0)
+				}
+				pinWrap.Children(func() {
+					open := !a.isSectionCollapsed(sectionKeyPinned)
+					a.sectionHeader(c, keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, false, open, pinned, p, func() {
+						a.toggleSectionCollapsed(sectionKeyPinned)
+					}, "", nil, nil)
+					plumeCollapsibleBlock(c, keyPrefix+"col-pinned", open, reduced, func() {
+						a.buildSessionTreeNodes(c, keyPrefix+"pin-", "", groups.pinnedTree, groups.pinnedRootIDs, false, now, p)
+					})
 				})
 				firstSection = false
 			}
@@ -278,14 +290,15 @@ func (a *app) sectionHeader(
 	}
 
 	reduced := a.reduceMotion(c)
+	collapsible := onToggle != nil
 	wrap.Children(func() {
-		header := ui.ButtonBase(c.Key(key)).FillWidth().Height(28).Padding(0, 8).Radius(p.rBtn).
-			Cursor(ui.CursorPointer).Label(title)
-		header.Children(func() {
+		renderContent := func() {
 			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(foreground).SingleLine()
-				// 紧跟标题后的小箭头：平时完全隐藏，悬停时出现，展开旋转 90°。
-				rotatingChevronReveal(c, open, hovered, 12, foreground, reduced)
+				if collapsible {
+					// 紧跟标题后的小箭头：平时完全隐藏，悬停时出现，展开旋转 90°。
+					rotatingChevronReveal(c, open, hovered, 12, foreground, reduced)
+				}
 				ui.Spacer(c)
 				if !open {
 					summaryAlpha := float32(1)
@@ -299,8 +312,15 @@ func (a *app) sectionHeader(
 					})
 				}
 			})
-		})
-		header.OnClick(onToggle)
+		}
+		if collapsible {
+			header := ui.ButtonBase(c.Key(key)).FillWidth().Height(28).Padding(0, 8).Radius(p.rBtn).
+				Cursor(ui.CursorPointer).Label(title)
+			header.Children(renderContent)
+			header.OnClick(onToggle)
+		} else {
+			ui.Row(c.Key(key)).FillWidth().Height(28).Padding(0, 8).AlignItems(ui.Center).Children(renderContent)
+		}
 
 		if (onAction != nil || extraActions != nil) && (hovered || (extraActions != nil && a.sessionList.projectSortMenuOpen)) {
 			p.motion(

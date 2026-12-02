@@ -333,10 +333,14 @@ type fakePopoutWindow struct {
 }
 
 func (w *fakePopoutWindow) Focus()                 { w.focused++ }
+func (w *fakePopoutWindow) IsFocused() bool        { return false }
 func (w *fakePopoutWindow) SetAlwaysOnTop(on bool) { w.alwaysOnTop = on }
 func (w *fakePopoutWindow) Update(fn func())       { fn() }
 func (w *fakePopoutWindow) Bounds() mygo.Rectangle {
 	return mygo.Rectangle{X: w.opts.X, Y: w.opts.Y, Width: w.opts.Width, Height: w.opts.Height}
+}
+func (w *fakePopoutWindow) OnClose(fn func(e *mygo.CloseEvent)) func() {
+	return func() {}
 }
 func (w *fakePopoutWindow) OnClosed(fn func()) func() {
 	w.onClosed = append(w.onClosed, fn)
@@ -494,7 +498,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	// 2. 常规设置页滚动到底部切换「开机时启动」，联动刷新托盘菜单。
 	h.app.settingsSection = secGeneral
 	h.settle()
-	h.tester.Scroll(500, 400, 0, 300)
+	h.tester.Scroll(500, 400, 0, 800)
 	h.settle()
 	swInfo, ok := h.tester.AccessByRole(ui.RoleSwitch, "开机时启动")
 	if !ok {
@@ -742,8 +746,15 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	h.app.settingsOpen = true
 	h.app.settingsSection = secArchived
 	h.settle()
+	if !h.tester.HasText("未归属项目") {
+		t.Fatalf("已归档页应默认按项目折叠分组展示，画面上是 %q", h.tester.Texts())
+	}
+	if err := h.tester.Click("全部展开"); err != nil {
+		t.Fatalf("点击已归档页全部展开失败：%v", err)
+	}
+	h.settle()
 	if !h.tester.HasText("归档会话 00") {
-		t.Fatalf("已归档虚拟列表应渲染首屏条目，画面上是 %q", h.tester.Texts())
+		t.Fatalf("已归档虚拟列表展开后应渲染首屏条目，画面上是 %q", h.tester.Texts())
 	}
 	h.tester.Scroll(600, 420, 0, 240)
 	h.settle()

@@ -1,12 +1,10 @@
-// desktop.go 负责桌面端深链接解析、界面语言切换、系统托盘菜单与原生系统集成初始化。
+// desktop.go 负责桌面端深链接解析、界面语言切换、关窗隐藏托盘与原生系统集成初始化。
 package main
 
 import (
 	"context"
-	_ "embed"
 	"net/url"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,14 +13,7 @@ import (
 
 	"plume/internal/locales"
 	"plume/internal/pluginruntime"
-	"plume/internal/session"
 )
-
-//go:embed resources/tray-template.png
-var trayTemplatePNG []byte
-
-//go:embed resources/tray.png
-var trayColorPNG []byte
 
 // parseDeepLinkSessionID 解析 plume://open-session?id=<sessionID> 深链地址。
 func parseDeepLinkSessionID(raw string) (string, bool) {
@@ -51,6 +42,7 @@ type desktopBridge struct {
 	app              *app
 	tray             *mygo.Tray
 	quitting         bool
+	hideAfterFS      bool
 	stopUpdate       chan struct{}
 	stopOnce         sync.Once
 	offLocaleChanged func()
@@ -75,131 +67,6 @@ func (a *app) changeLocale(tag string) {
 	a.setLocale(tag)
 }
 
-// recentSessionsForTray 返回最多 limit 条未归档会话（按最近更新倒序），供系统托盘「最近会话」子菜单使用。
-func recentSessionsForTray(sessions []session.Summary, limit int) []session.Summary {
-	if limit <= 0 {
-		limit = 8
-	}
-	out := make([]session.Summary, 0, min(len(sessions), limit))
-	for _, s := range sessions {
-		if s.Archived {
-			continue
-		}
-		out = append(out, s)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	return out
-}
-
-func (b *desktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
-	return b.buildTrayMenuFor(locales.In(mygo.App.Locale()), showMain)
-}
-
-func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *mygo.Menu {
-	recent := recentSessionsForTray(b.app.sessions, 8)
-	var recentItems []*mygo.MenuItem
-	if len(recent) == 0 {
-		recentItems = []*mygo.MenuItem{{
-			Label:    m.TrayNoSessions(),
-			Disabled: true,
-		}}
-	} else {
-		for _, s := range recent {
-			sid := s.ID
-			title := strings.TrimSpace(s.Title)
-			if title == "" {
-				title = m.TrayNewSessionFallback()
-			}
-			if r := []rune(title); len(r) > 32 {
-				title = string(r[:32]) + "…"
-			}
-			recentItems = append(recentItems, &mygo.MenuItem{
-				Label: title,
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					showMain()
-					b.window.Update(func() { b.app.openSession(sid) })
-				},
-			})
-		}
-	}
-
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{
-			Label: m.TrayToggleWindow(),
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if b.window.IsVisible() && b.window.IsFocused() {
-					b.window.Hide()
-					return
-				}
-				showMain()
-			},
-		},
-		mygo.Separator(),
-		{
-			Label:       m.MenuNewChat(),
-			Accelerator: "CmdOrCtrl+N",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				b.window.Update(func() { b.app.openSession("") })
-			},
-		},
-		{
-			Label:   m.TrayRecentSessions(),
-			Type:    mygo.MenuItemSubmenu,
-			Submenu: recentItems,
-		},
-		{
-			Label:       m.MenuCommandPalette(),
-			Accelerator: "CmdOrCtrl+K",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				b.window.Update(func() {
-					b.app.closeTransientPopovers()
-					b.app.cmdKOpen = true
-					b.app.cmdKQuery = ""
-					b.app.cmdKActive = 0
-				})
-			},
-		},
-		{
-			Label:       m.MenuSettings(),
-			Accelerator: "CmdOrCtrl+,",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				b.window.Update(func() {
-					b.app.closeTransientPopovers()
-					b.app.settingsOpen = true
-				})
-			},
-		},
-		{
-			Label: m.TrayCheckUpdates(),
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				showMain()
-				b.window.Update(func() { b.app.openAboutAndCheckUpdates() })
-			},
-		},
-		mygo.Separator(),
-		{
-			Label:   m.TrayLaunchAtLogin(),
-			Type:    mygo.MenuItemCheckbox,
-			Checked: b.app.isOpenAtLogin(),
-			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
-				next := item.Checked
-				b.window.Update(func() { b.app.toggleOpenAtLogin(next) })
-			},
-		},
-		mygo.Separator(),
-		{
-			Label: m.TrayQuitApp(),
-			Role:  mygo.RoleQuit,
-		},
-	})
-}
-
 func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Runtime) *desktopBridge {
 	b := &desktopBridge{window: window, app: a, stopUpdate: make(chan struct{})}
 
@@ -210,6 +77,11 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 
 	a.mainWindowBounds = func() mygo.Rectangle { return window.Bounds() }
 	a.focusMainWindow = showMain
+	a.minimizeMainWindow = window.Minimize
+	a.toggleMaximizeMainWindow = window.ToggleMaximize
+	a.closeMainWindow = window.Close
+	a.newWebView = window.NewWebView
+	prewarmDesktopAppProbes()
 	a.openAtLogin = mygo.App.OpenAtLogin
 	a.setOpenAtLogin = mygo.App.SetOpenAtLogin
 	a.chosenLocale = mygo.App.ChosenLocale
@@ -227,18 +99,19 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 		}
 	}
 
-	// 1. 窗口文件拖放 -> 直接添加为输入框附件。
+	// 1. 窗口文件拖放 -> 按落点分发给终端、文件树或输入框附件。
 	window.OnFileDrop(func(e *mygo.FileDropEvent) {
 		if len(e.Paths) == 0 {
 			return
 		}
 		paths := append([]string(nil), e.Paths...)
-		window.Update(func() { a.attachFilePaths(paths) })
+		x, y := float32(e.X), float32(e.Y)
+		window.Update(func() { a.dispatchFileDrop(paths, x, y) })
 	})
 
-	// 2. 系统通知钩子：窗口不在前台时发送桌面通知，点击拉起窗口并跳转会话。
+	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。
 	a.notifyDesktop = func(sessionID, title, body string) {
-		if window.IsFocused() || !mygo.NotificationsSupported() {
+		if !a.prefs.notificationsEnabled() || window.IsFocused() || a.hasFocusedPopoutWindow() || !mygo.NotificationsSupported() {
 			return
 		}
 		n := mygo.NewNotification(mygo.NotificationOptions{
@@ -270,54 +143,56 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 		}
 	}
 
-	// 4. 应用原生菜单栏。
-	mygo.App.SetMenu(buildApplicationMenu(window, a, showMain))
+	// 4. 原生菜单栏：Windows 不挂应用菜单以防按 Alt 误弹原生菜单栏，由窗口根视图统一接管快捷键。
+	if runtime.GOOS != "windows" {
+		mygo.App.SetMenu(buildApplicationMenu(window, a, showMain))
+	} else {
+		window.SetAutoHideMenuBar(true)
+	}
 
-	// 5. 菜单栏 / 系统托盘图标（含动态「最近会话」子菜单、「检查更新…」与「开机时启动」）。
-	trayIcon := trayColorPNG
-	isTemplate := false
-	if runtime.GOOS == "darwin" {
-		trayIcon = trayTemplatePNG
-		isTemplate = true
-	}
-	if tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID:             "plume-tray",
-		Icon:           trayIcon,
-		IconIsTemplate: isTemplate,
-		ToolTip:        "Plume",
-		Menu:           b.buildTrayMenu(showMain),
-	}); err == nil {
-		b.tray = tray
-		a.refreshTray = func() {
-			if b.tray != nil {
-				b.tray.SetMenu(b.buildTrayMenu(showMain))
-			}
-		}
-	}
-	// macOS 下点红叉隐藏窗口保留后台运行与终端，点 Dock 或托盘恢复；独立于托盘成败，真正退出时放行关闭。
-	if runtime.GOOS == "darwin" {
+	// 5. 系统托盘（左键显隐 + 右键完整菜单）与关窗隐藏到托盘（macOS 与 Windows 统一保留后台任务与终端）。
+	b.setupTray(showMain)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { b.quitting = true })
 		mygo.App.OnQuitCanceled(func() { b.quitting = false })
-		window.OnClose(func(e *mygo.CloseEvent) {
-			if !b.quitting {
-				e.PreventDefault()
+		window.OnLeaveFullScreen(func() {
+			if b.hideAfterFS {
+				b.hideAfterFS = false
 				window.Hide()
 			}
 		})
-		mygo.App.OnActivate(func(hasVisibleWindows bool) {
-			if !hasVisibleWindows {
-				showMain()
+		window.OnClose(func(e *mygo.CloseEvent) {
+			if b.quitting {
+				return
 			}
+			e.PreventDefault()
+			// macOS 全屏下直接 Hide 会留下黑屏空间，先退出全屏再隐藏。
+			if runtime.GOOS == "darwin" && window.IsFullScreen() {
+				b.hideAfterFS = true
+				window.SetFullScreen(false)
+				return
+			}
+			window.Hide()
 		})
+		if runtime.GOOS == "darwin" {
+			mygo.App.OnActivate(func(hasVisibleWindows bool) {
+				if !hasVisibleWindows {
+					showMain()
+				}
+			})
+		}
 	}
 
-	// 6. 语言变化时重建自定义标签的原生菜单栏与系统托盘菜单（带 Role 的菜单项由 MyGo 自动同步）。
+	// 6. 语言变化时重建自定义标签的原生菜单栏与系统托盘菜单。
 	b.offLocaleChanged = mygo.App.OnLocaleChanged(func(locale string) {
 		m := locales.In(locale)
-		mygo.App.SetMenu(buildApplicationMenuFor(m, window, a, showMain))
+		if runtime.GOOS != "windows" {
+			mygo.App.SetMenu(buildApplicationMenuFor(m, window, a, showMain))
+		}
 		if b.tray != nil {
 			b.tray.SetMenu(b.buildTrayMenuFor(m, showMain))
 		}
+		a.notifyPopoutWindows()
 	})
 
 	// 7. 深链与二次启动唤醒。
@@ -333,6 +208,7 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 	})
 
 	window.OnClosed(func() {
+		a.saveCurrentSessionPanelState()
 		if b.offLocaleChanged != nil {
 			b.offLocaleChanged()
 		}

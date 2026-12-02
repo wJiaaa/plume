@@ -217,3 +217,64 @@ func TestBashWrapperAndEnvPrefixDisableAllowAlways(t *testing.T) {
 		}
 	}
 }
+
+func TestEditDetectsExternalModificationDuringApproval(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	target := filepath.Join(ws, "note.txt")
+	if err := os.WriteFile(target, []byte("line1\nold\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sess, err := store.CreateInProject(ctx, "p1", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := agent.NewRegistry()
+	RegisterBuiltins(reg)
+	ag := agent.NewWithRegistry(store, reg)
+
+	in, _ := json.Marshal(map[string]any{
+		"path":       "note.txt",
+		"old_string": "old",
+		"new_string": "from-ai",
+	})
+	var gotToolErr bool
+	_, err = ag.SendTurn(ctx, &singleToolModel{name: "edit", input: in}, agent.TurnRequest{
+		SessionID:  sess.ID,
+		Text:       "edit note",
+		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
+		Permission: agent.PermissionAsk,
+		Approver: func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			// 模拟用户在审批等待期间于外部编辑器改写了目标文件。
+			if werr := os.WriteFile(target, []byte("line1\nuser-edited-concurrently\n"), 0o644); werr != nil {
+				t.Errorf("模拟外部修改失败：%v", werr)
+			}
+			return agent.DecisionAllowOnce, nil
+		},
+	}, agent.TurnCallbacks{
+		OnToolDone: func(_ llm.Content, tr llm.Content) {
+			gotToolErr = tr.IsError
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gotToolErr {
+		t.Fatal("审批期间文件被外部修改时，edit 必须报错拒绝覆盖")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "line1\nuser-edited-concurrently\n" {
+		t.Fatalf("磁盘应保留用户并发修改的内容，实际为：%q", string(got))
+	}
+}
