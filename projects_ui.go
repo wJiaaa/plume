@@ -68,8 +68,13 @@ func (a *app) findProjectByPath(dir string) (*project.Project, int) {
 
 // currentProject 返回当前会话（或新对话欢迎页）关联的项目。
 func (a *app) currentProject() *project.Project {
-	if a.currentID != "" {
-		if s, ok := a.findSession(a.currentID); ok {
+	return a.projectForSession(a.currentID)
+}
+
+// projectForSession 返回指定会话（空 ID 表示欢迎页草稿）关联的项目。
+func (a *app) projectForSession(sessionID string) *project.Project {
+	if sessionID != "" {
+		if s, ok := a.findSession(sessionID); ok {
 			if p, _ := a.findProject(s.ProjectID); p != nil {
 				return p
 			}
@@ -91,8 +96,13 @@ func (a *app) currentProject() *project.Project {
 
 // currentSessionCWD 返回当前会话或新对话所处的工作目录。
 func (a *app) currentSessionCWD() string {
-	if a.currentID != "" {
-		if s, ok := a.findSession(a.currentID); ok {
+	return a.sessionCWD(a.currentID)
+}
+
+// sessionCWD 返回指定会话所属的工作目录，避免后台回调在切会话后误用当前会话目录。
+func (a *app) sessionCWD(sessionID string) string {
+	if sessionID != "" {
+		if s, ok := a.findSession(sessionID); ok {
 			if s.CWD != "" {
 				return s.CWD
 			}
@@ -102,7 +112,7 @@ func (a *app) currentSessionCWD() string {
 			return ""
 		}
 	}
-	if p := a.currentProject(); p != nil {
+	if p := a.projectForSession(sessionID); p != nil {
 		return p.Path
 	}
 	return ""
@@ -110,9 +120,14 @@ func (a *app) currentSessionCWD() string {
 
 // currentScope 组装当前工作区读写边界（主目录 + 项目额外源目录 + 受保护的 ~/.plume-mygo）。
 func (a *app) currentScope() workspace.Scope {
-	cwd := a.currentSessionCWD()
+	return a.scopeForSession(a.currentID)
+}
+
+// scopeForSession 按指定会话组装工作区读写边界。
+func (a *app) scopeForSession(sessionID string) workspace.Scope {
+	cwd := a.sessionCWD(sessionID)
 	var extra []string
-	if p := a.currentProject(); p != nil {
+	if p := a.projectForSession(sessionID); p != nil {
 		extra = p.ExtraFolders()
 	}
 	return workspace.Scope{
@@ -217,20 +232,56 @@ func (a *app) setAllProjectsCollapsed(collapsed bool) {
 }
 
 func (a *app) saveProjects() {
-	if a.projectWrites == nil {
+	if a.projectWritesCond == nil {
 		return
 	}
-	a.projectWrites <- cloneProjects(a.projects)
+	snap := cloneProjects(a.projects)
+	a.projectWritesMu.Lock()
+	if a.projectClosed {
+		a.projectWritesMu.Unlock()
+		return
+	}
+	a.projectWrites = append(a.projectWrites, snap)
+	a.projectWritesCond.Signal()
+	a.projectWritesMu.Unlock()
 }
 
 func (a *app) writeProjectsInOrder() {
+	defer close(a.projectDone)
 	dataDir, update := a.dataDir, a.update
-	for snap := range a.projectWrites {
+	for {
+		a.projectWritesMu.Lock()
+		for len(a.projectWrites) == 0 && !a.projectClosed {
+			a.projectWritesCond.Wait()
+		}
+		if len(a.projectWrites) == 0 && a.projectClosed {
+			a.projectWritesMu.Unlock()
+			return
+		}
+		snap := a.projectWrites[0]
+		a.projectWrites[0] = nil
+		a.projectWrites = a.projectWrites[1:]
+		a.projectWritesMu.Unlock()
 		if err := project.Save(dataDir, snap); err != nil {
 			msg := locales.ProjectSaveFailed(err.Error())
-			update(func() { a.pushToast(ui.Toast{Title: msg, Type: "error"}) })
+			if update != nil {
+				update(func() { a.pushToast(ui.Toast{Title: msg, Type: "error"}) })
+			}
 		}
 	}
+}
+
+func (a *app) closeProjectWriter() {
+	if a.projectWritesCond == nil {
+		return
+	}
+	a.projectWritesMu.Lock()
+	if !a.projectClosed {
+		a.projectClosed = true
+		a.projectWritesCond.Signal()
+	}
+	a.projectWritesMu.Unlock()
+	<-a.projectDone
 }
 
 // addProjectFromDialog 调系统目录选择框新增项目。

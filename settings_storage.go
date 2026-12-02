@@ -36,6 +36,51 @@ func (a *app) refreshStorageInfo() {
 	}()
 }
 
+// cleanupDeletedSessions 统一清理已被批量删除的会话状态（停任务、关独立窗与面板、清缓存并同步当前会话）。
+func (a *app) cleanupDeletedSessions(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	idSet := make(map[string]bool, len(ids))
+	currentRemoved := false
+	for _, id := range ids {
+		idSet[id] = true
+		if view := a.views[id]; view != nil {
+			if view.cancel != nil {
+				view.cancel()
+			}
+			delete(a.views, id)
+		}
+		delete(a.drafts, id)
+		a.setSessionActivity(id, activityNone)
+		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
+			a.closeSessionMenu()
+		}
+		a.onSessionArchivedOrDeleted(id, true, false)
+		a.pruneHistorySession(id)
+		if a.currentID == id {
+			currentRemoved = true
+		}
+	}
+	kept := a.sessions[:0]
+	for _, s := range a.sessions {
+		if !idSet[s.ID] {
+			kept = append(kept, s)
+		}
+	}
+	a.sessions = kept
+	if currentRemoved {
+		a.currentID = ""
+		a.welcomeShown++
+		a.restoreSessionPanelState("")
+		a.onWorkspaceChanged()
+	}
+	a.syncKeepAwake()
+	if a.refreshTray != nil {
+		a.refreshTray()
+	}
+}
+
 func (a *app) purgeSessionsOlderThan(days int) {
 	if a.store == nil || a.storagePurgeBusy {
 		return
@@ -44,20 +89,21 @@ func (a *app) purgeSessionsOlderThan(days int) {
 	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
 	store, update := a.store, a.update
 	go func() {
-		deleted, err := store.PurgeBefore(context.Background(), cutoff)
+		ids, err := store.PurgeBeforeIDs(context.Background(), cutoff)
 		update(func() {
 			a.storagePurgeBusy = false
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
 				return
 			}
+			a.cleanupDeletedSessions(ids)
 			a.reloadSessions()
 			a.refreshStorageInfo()
-			if deleted == 0 {
+			if len(ids) == 0 {
 				a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeNone(days)})
 				return
 			}
-			a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeDone(deleted), Type: "success"})
+			a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeDone(len(ids)), Type: "success"})
 		})
 	}()
 }
@@ -81,27 +127,9 @@ func (a *app) deleteAllArchivedSessions() {
 				a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
 				return
 			}
-			idSet := make(map[string]bool, len(ids))
-			for _, id := range ids {
-				idSet[id] = true
-				delete(a.views, id)
-				delete(a.drafts, id)
-				a.pruneHistorySession(id)
-				if a.currentID == id {
-					a.currentID = ""
-					a.welcomeShown++
-				}
-			}
-			kept := a.sessions[:0]
-			for _, s := range a.sessions {
-				if !idSet[s.ID] {
-					kept = append(kept, s)
-				}
-			}
-			a.sessions = kept
+			a.cleanupDeletedSessions(ids)
 			a.archivedSelectMode = false
 			clear(a.archivedSelected)
-			a.syncKeepAwake()
 			a.refreshStorageInfo()
 			a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
 		})

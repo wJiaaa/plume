@@ -127,10 +127,11 @@ type sessionView struct {
 	// id 为空时是还没存进会话库的新对话。
 	id string
 	// viewKey 是稳定的界面节点 key，避免新对话 adoptDraft 拿到正式 id 时重建整棵转录树。
-	viewKey  string
-	messages []*chatMessage
-	queue    []session.QueueItem
-	loading  bool
+	viewKey    string
+	messages   []*chatMessage
+	queue      []session.QueueItem
+	loading    bool
+	truncating bool
 	// cancel 不为 nil 时有一轮在跑，调用它停下这一轮。
 	cancel context.CancelFunc
 	// pendingSendNow 在用户点「现在就发」打断当前轮后立刻接着发出。

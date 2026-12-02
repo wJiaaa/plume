@@ -31,13 +31,16 @@ func main() {
 	prefs, prefsErr := loadPreferences(dataDir)
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
 
-	// 后台送回主线程的更新都在窗口开出来之后：读网关在开窗之后才起，写偏好要先有人在窗口里改了什么。
+	// 后台送回主线程的更新都在窗口开出来之后；启动早期的零星回调判空保护避免空指针崩溃。
 	var window *mygo.Window
-	update := func(fn func()) { window.Update(fn) }
+	update := func(fn func()) {
+		if window != nil {
+			window.Update(fn)
+		}
+	}
 	store, storeErr := openStore(dataDir)
 	a := newApp(dataDir, store, prefs, update)
 	appCtx, cancelApp := context.WithCancel(context.Background())
-	defer cancelApp()
 	pluginRT := pluginruntime.New(dataDir, update)
 	a.pluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.pluginSurfaces.SetSurfaces)
@@ -66,6 +69,9 @@ func main() {
 		}
 		a.sessions = sessions
 	}
+	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
+	defer a.close()
+	defer cancelApp()
 	if err := magpie.Setup(dataDir); err != nil {
 		a.errorText = locales.ErrorMagpieSetup(err.Error())
 	}

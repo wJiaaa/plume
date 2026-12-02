@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -20,6 +21,7 @@ import (
 var setup = []string{
 	"PRAGMA foreign_keys = ON",
 	"PRAGMA journal_mode = WAL",
+	"PRAGMA busy_timeout = 5000",
 	`CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		updated_at INTEGER NOT NULL,
@@ -93,8 +95,9 @@ type Stats struct {
 	CacheWrite   int
 }
 
-// Store 是一个会话库，可以在任意 goroutine 里用。
+// Store 是一个会话库，可以在任意 goroutine 里并发使用；写操作由 mu 串行化以防丢更新与序号冲突。
 type Store struct {
+	mu   sync.Mutex
 	db   *sqlite.DB
 	path string
 }
@@ -120,6 +123,8 @@ func (s *Store) Path() string {
 }
 
 func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.db.Close()
 }
 
@@ -130,6 +135,8 @@ func (s *Store) Create(ctx context.Context) (Summary, error) {
 
 // CreateInProject 新建一个绑定项目与工作目录的空会话。
 func (s *Store) CreateInProject(ctx context.Context, projectID, cwd string) (Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	now := time.Now().UnixMilli()
 	summary := Summary{
 		ID:        newID(),
@@ -233,6 +240,8 @@ func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (S
 
 // Delete 永久删除会话及其全部消息与队列记录（由外键 ON DELETE CASCADE 级联清理）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
 		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
 	}
@@ -286,6 +295,8 @@ func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int
 }
 
 func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func(*Summary)) (Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return Summary{}, err

@@ -234,8 +234,12 @@ func (a *app) refreshProjectConfigFor(cwd string) {
 		a.projectCfgCWD = ""
 		a.projectCfgLoaded = false
 		a.projectCfg = project.ProjectConfig{}
+		a.projectCfgGen++
 		return
 	}
+	// 入口即标记目标目录并清加载标志，避免后台读盘完成前每帧重复派发刷新。
+	a.projectCfgCWD = cwd
+	a.projectCfgLoaded = false
 	globalMode := string(a.prefs.permissionMode())
 	a.projectCfgGen++
 	gen := a.projectCfgGen
@@ -243,10 +247,9 @@ func (a *app) refreshProjectConfigFor(cwd string) {
 	go func() {
 		cfg := project.LoadProjectConfig(cwd, globalMode)
 		update(func() {
-			if a.projectCfgGen != gen {
+			if a.projectCfgGen != gen || a.projectCfgCWD != cwd {
 				return
 			}
-			a.projectCfgCWD = cwd
 			a.projectCfgLoaded = true
 			a.projectCfg = cfg
 		})

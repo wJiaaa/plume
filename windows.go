@@ -286,10 +286,15 @@ func (a *app) cleanupSessionPanels(sessionID string) {
 			a.savePreferences()
 		}
 	}
+	// 先拍快照再关闭，避免 closePanelWindow 原地删除 a.panelWindows 元素导致跳过相邻窗口。
+	var owned []*panelPopoutWindow
 	for _, pw := range a.panelWindows {
 		if pw.ownerSessionID == sessionID {
-			a.closePanelWindow(pw, true)
+			owned = append(owned, pw)
 		}
+	}
+	for _, pw := range owned {
+		a.closePanelWindow(pw, true)
 	}
 }
 

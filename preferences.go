@@ -253,23 +253,12 @@ func writePreferences(dataDir string, body []byte) error {
 	return prefs.WriteRaw(dataDir, body)
 }
 
-// savePreferences 在主线程上拍下当前的偏好，交给后台按顺序写盘。
+// savePreferences 在主线程上拍下当前的偏好，交给后台顺序写入器落盘。
 func (a *app) savePreferences() {
 	body, err := json.MarshalIndent(a.prefs, "", "  ")
 	if err != nil {
 		a.errorText = err.Error()
 		return
 	}
-	a.preferenceWrites <- body
-}
-
-// writePreferencesInOrder 一个一个地写：两次连着的保存不会后发先至。
-func (a *app) writePreferencesInOrder() {
-	dataDir, update := a.dataDir, a.update
-	for body := range a.preferenceWrites {
-		if err := writePreferences(dataDir, body); err != nil {
-			message := locales.ErrorPrefsSaveFailed(err.Error())
-			update(func() { a.errorText = message })
-		}
-	}
+	a.prefsWriter.Write(body)
 }

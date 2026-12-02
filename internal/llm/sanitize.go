@@ -122,5 +122,17 @@ func SanitizeHistory(history []Message) []Message {
 		}
 	}
 	flushMissingResults()
-	return paired
+
+	// 第三步：合并连续相同角色的消息，满足 user/assistant 交替协议约束。
+	merged := make([]Message, 0, len(paired))
+	for _, msg := range paired {
+		if n := len(merged); n > 0 && merged[n-1].Role == msg.Role {
+			merged[n-1].Content = append(merged[n-1].Content, msg.Content...)
+			continue
+		}
+		cp := msg
+		cp.Content = append([]Content(nil), msg.Content...)
+		merged = append(merged, cp)
+	}
+	return merged
 }

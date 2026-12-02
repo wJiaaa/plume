@@ -1,0 +1,206 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+	"plume/internal/session"
+	"plume/internal/workspace"
+)
+
+// singleToolModel 首步发出指定工具调用，第二步结束对话，用于端到端验证审批请求字段。
+type singleToolModel struct {
+	step  atomic.Int32
+	name  string
+	input json.RawMessage
+}
+
+func (m *singleToolModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
+}
+
+func (m *singleToolModel) StreamWithOptions(_ context.Context, _ []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+	if m.step.Add(1) == 1 {
+		return llm.Message{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "tool_use", ID: "call-1", Name: m.name, Input: m.input}},
+			StopReason: llm.StopToolUse,
+		}, nil
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "done"}},
+		StopReason: llm.StopDone,
+	}, nil
+}
+
+func TestEditChecksReadApprovalBeforeReadingSensitiveFile(t *testing.T) {
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	secretFile := filepath.Join(dataDir, "credentials.json")
+	if err := os.WriteFile(secretFile, []byte("TOP_SECRET_VALUE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// approver 为 nil 时，任何需审批的读/写都会返回 denied。
+	tc := &agent.ToolContext{
+		SessionID:  "s-edit",
+		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
+		Permission: agent.PermissionAuto,
+	}
+	in, _ := json.Marshal(map[string]any{
+		"path":       secretFile,
+		"old_string": "DOES_NOT_EXIST",
+		"new_string": "hacked",
+	})
+	out := (editTool{}).Execute(context.Background(), tc, in)
+	if !out.IsError || out.Status != "denied" {
+		t.Fatalf("未审批前 edit 必须被读审批拒绝而非暴露匹配结果，实际：%+v", out)
+	}
+	if strings.Contains(out.Content, "未找到") {
+		t.Fatalf("拒绝审批前不应泄露文件内容匹配结果：%s", out.Content)
+	}
+}
+
+func TestWriteAtomicPreservesPermAndResistsTmpSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX 文件权限与符号链接测试跳过 Windows")
+	}
+	ws := t.TempDir()
+	outside := t.TempDir()
+	decoy := filepath.Join(outside, "decoy.txt")
+	if err := os.WriteFile(decoy, []byte("original-decoy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(ws, "run.sh")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 预先放置旧固定临时名软链，验证原子写入不会跟随它覆写外部诱饵文件。
+	if err := os.Symlink(decoy, target+".plume.tmp"); err != nil {
+		t.Fatal(err)
+	}
+
+	tc := &agent.ToolContext{
+		SessionID:  "s-write",
+		Scope:      workspace.Scope{CWD: ws},
+		Permission: agent.PermissionAuto,
+	}
+	in, _ := json.Marshal(map[string]any{
+		"path":    "run.sh",
+		"content": "#!/bin/sh\necho new\n",
+	})
+	out := (writeTool{}).Execute(context.Background(), tc, in)
+	if out.IsError {
+		t.Fatalf("write 失败：%s", out.Content)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("覆写后应保留原可执行权限 0755，实际 %o", info.Mode().Perm())
+	}
+	gotDecoy, err := os.ReadFile(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotDecoy) != "original-decoy" {
+		t.Fatalf("外部诱饵文件被临时文件软链篡改：%q", string(gotDecoy))
+	}
+}
+
+func TestGrepSkipsSecretsDataDirAndOutsideSymlinks(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	dataDir := filepath.Join(ws, ".plume-mygo")
+	if err := os.MkdirAll(filepath.Join(ws, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "ok.txt"), []byte("NEEDLE_OK\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".ssh", "id_rsa"), []byte("NEEDLE_SSH\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "credentials.json"), []byte("NEEDLE_DATADIR\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "leak.txt")
+	if err := os.WriteFile(outsideFile, []byte("NEEDLE_OUTSIDE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(outsideFile, filepath.Join(ws, "link.txt"))
+
+	tc := &agent.ToolContext{
+		SessionID:  "s-grep",
+		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
+		Permission: agent.PermissionAuto,
+	}
+	in, _ := json.Marshal(map[string]any{"pattern": "NEEDLE_"})
+	out := (grepTool{}).Execute(context.Background(), tc, in)
+	if out.IsError {
+		t.Fatalf("grep 失败：%s", out.Content)
+	}
+	if !strings.Contains(out.Content, "NEEDLE_OK") {
+		t.Fatalf("grep 应命中工作区普通文件：%s", out.Content)
+	}
+	for _, forbidden := range []string{"NEEDLE_SSH", "NEEDLE_DATADIR", "NEEDLE_OUTSIDE"} {
+		if strings.Contains(out.Content, forbidden) {
+			t.Fatalf("grep 不应泄露受保护或越界文件内容（命中 %s）：%s", forbidden, out.Content)
+		}
+	}
+}
+
+func TestBashCompoundCommandDisablesAllowAlways(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sess, err := store.CreateInProject(ctx, "p1", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := agent.NewRegistry()
+	RegisterBuiltins(reg)
+	ag := agent.NewWithRegistry(store, reg)
+
+	in, _ := json.Marshal(map[string]any{"command": "echo ok && touch x"})
+	var gotReq *agent.ApprovalRequest
+	_, err = ag.SendTurn(ctx, &singleToolModel{name: "bash", input: in}, agent.TurnRequest{
+		SessionID:  sess.ID,
+		Text:       "run compound",
+		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
+		Permission: agent.PermissionAsk,
+		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			cp := req
+			gotReq = &cp
+			return agent.DecisionDeny, nil
+		},
+	}, agent.TurnCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotReq == nil {
+		t.Fatal("复合 bash 命令应触发审批")
+	}
+	if gotReq.AllowAlways || gotReq.Subject != "" {
+		t.Fatalf("复合 bash 命令禁止提供 AllowAlways/Subject：%+v", *gotReq)
+	}
+}

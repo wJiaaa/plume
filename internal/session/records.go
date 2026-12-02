@@ -51,6 +51,8 @@ func (s *Store) Append(ctx context.Context, sessionID string, message llm.Messag
 
 // AppendReturningSeq 追加消息并返回分配的 seq 序号，供流式增量落盘与编辑截断定位。
 func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, message llm.Message) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return 0, err
@@ -100,6 +102,8 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 
 // UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入）。
 func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, message llm.Message) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return err
@@ -130,26 +134,39 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 	return nil
 }
 
-// TruncateFrom 删除会话里 seq >= fromSeq 的全部消息（用于撤回与编辑重发）。
+// TruncateFrom 删除会话里 seq >= fromSeq 的全部消息（用于撤回与编辑重发），与摘要计数在同一事务内提交。
 func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int) (Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	summary, _, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return Summary{}, err
 	}
-	if _, err := s.db.Execute(ctx, "DELETE FROM records WHERE session_id = ? AND seq >= ?", sessionID, fromSeq); err != nil {
+	remainRows, err := s.db.Query(ctx, "SELECT COUNT(*) FROM records WHERE session_id = ? AND seq < ?", sessionID, fromSeq)
+	if err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 	}
-	_, count, err := s.readSummary(ctx, sessionID)
-	if err != nil {
-		return Summary{}, err
+	remain := 0
+	if len(remainRows.Values) > 0 {
+		remain = asInt(remainRows.Values[0][0])
 	}
 	summary.UpdatedAt = time.Now().UnixMilli()
-	summary.MessageCount = count
+	summary.MessageCount = remain
 	body, err := json.Marshal(summary)
 	if err != nil {
 		return Summary{}, err
 	}
-	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
+	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+		{
+			SQL:  "DELETE FROM records WHERE session_id = ? AND seq >= ?",
+			Args: []any{sessionID, fromSeq},
+		},
+		{
+			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
+			Args: []any{summary.UpdatedAt, string(body), sessionID},
+		},
+	})
+	if err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 	}
 	return summary, nil
@@ -157,6 +174,8 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 
 // Fork 复制会话截至 throughSeq（含）的全部消息到一个新会话。
 func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	srcSummary, _, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return Summary{}, err

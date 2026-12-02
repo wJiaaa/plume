@@ -112,6 +112,11 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	if needAsk {
+		// 复合命令与高危命令禁止按首词「以后不再问」，防止借同一首词拼接任意命令绕过审批。
+		if risk.Risky || agent.IsCompoundCommand(args.Command) {
+			allowAlways = false
+			subject = ""
+		}
 		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 			ToolName:    "bash",
 			Title:       askTitle,

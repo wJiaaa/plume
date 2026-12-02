@@ -30,6 +30,8 @@ func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueueItem, e
 
 // Enqueue 把一条消息排进会话末尾。
 func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if item.ID == "" {
 		item.ID = newID()
 	}
@@ -52,6 +54,8 @@ func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (
 
 // Dequeue 弹出队首消息；队列为空时 ok 为 false。
 func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rows, err := s.db.Query(ctx, "SELECT id, body FROM queue WHERE session_id = ? ORDER BY seq LIMIT 1", sessionID)
 	if err != nil {
 		return QueueItem{}, false, locales.Wrap(locales.SessionErrReadQueueHead(err.Error()), err)
@@ -72,6 +76,8 @@ func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool,
 
 // RemoveQueueItem 删除指定 id 的排队消息。
 func (s *Store) RemoveQueueItem(ctx context.Context, sessionID, itemID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.db.Execute(ctx, "DELETE FROM queue WHERE id = ? AND session_id = ?", itemID, sessionID); err != nil {
 		return locales.Wrap(locales.SessionErrDeleteQueue(err.Error()), err)
 	}
@@ -83,6 +89,8 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 	if delta == 0 {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rows, err := s.db.Query(ctx, "SELECT id, seq FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
 		return locales.Wrap(locales.SessionErrReadQueueOrder(err.Error()), err)

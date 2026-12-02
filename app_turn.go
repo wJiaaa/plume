@@ -65,7 +65,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			newCWD = curProj.Path
 		}
 	}
-	scopeSnap := a.currentScope()
+	scopeSnap := a.scopeForSession(sessionID)
 	globalPermSnap := a.prefs.permissionMode()
 	// curReply 只在 update 回调（主线程）里读写，多步工具调用时随 OnStepStart 切到新一步。
 	curReply := reply

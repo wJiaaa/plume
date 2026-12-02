@@ -65,8 +65,10 @@ func TestAnthropicStream(t *testing.T) {
 	if gotAuth != "token" {
 		t.Errorf("x-api-key 是 %q", gotAuth)
 	}
-	if !got.Stream || got.Model != "test-model" || len(got.Messages) != 2 {
-		t.Errorf("请求体 %+v，空回复应被跳过", got)
+	if !got.Stream || got.Model != "test-model" || len(got.Messages) != 1 ||
+		got.Messages[0].Role != RoleUser || len(got.Messages[0].Content) != 2 ||
+		got.Messages[0].Content[0].Text != "第一句" || got.Messages[0].Content[1].Text != "第二句" {
+		t.Errorf("请求体 %+v，空回复应被跳过且相邻用户消息应合并", got)
 	}
 	if strings.Join(deltas, "|") != "你好|，世界" {
 		t.Errorf("增量 %q", deltas)

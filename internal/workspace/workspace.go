@@ -66,16 +66,34 @@ func ExpandAndAbs(cwd, raw string) string {
 	return Canonical(p)
 }
 
-// Canonical 解析路径中已存在前缀的真实符号链接，防止新建文件通过软链父目录逃逸出工作区。
+// Canonical 解析路径中的真实符号链接（包含断裂软链），防止通过软链父目录或未落盘软链目标逃逸工作区。
 func Canonical(p string) string {
+	return canonicalDepth(p, 0)
+}
+
+func canonicalDepth(p string, depth int) string {
 	clean := filepath.Clean(p)
+	if depth >= 16 {
+		return clean
+	}
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
 		return filepath.Clean(resolved)
 	}
-	// 向上找最近存在的祖先并解析其软链，再拼回尾部。
+	// 向上找最近存在的节点：若本身是断裂符号链接则展开其指向，再拼回尾部继续归约。
 	var tail []string
 	cur := clean
 	for {
+		if info, err := os.Lstat(cur); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if linkTarget, rerr := os.Readlink(cur); rerr == nil {
+				if !filepath.IsAbs(linkTarget) {
+					linkTarget = filepath.Join(filepath.Dir(cur), linkTarget)
+				}
+				for i := len(tail) - 1; i >= 0; i-- {
+					linkTarget = filepath.Join(linkTarget, tail[i])
+				}
+				return canonicalDepth(linkTarget, depth+1)
+			}
+		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return clean
@@ -135,6 +153,15 @@ func isSystemReadRoot(target string) bool {
 // CheckRead 判定读取 target 是否直接放行或需要人工确认。
 func CheckRead(scope Scope, target string) Decision {
 	abs := ExpandAndAbs(scope.CWD, target)
+	if IsDataDirPath(scope.DataDir, abs) {
+		return Decision{
+			Verdict:      VerdictAsk,
+			Path:         abs,
+			Reason:       locales.WorkspaceReadSecret(),
+			MustAskHuman: true,
+			AllowAlways:  false,
+		}
+	}
 	if IsSecretPath(abs) {
 		return Decision{
 			Verdict:      VerdictAsk,

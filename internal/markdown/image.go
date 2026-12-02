@@ -18,23 +18,45 @@ type imageEntry struct {
 	done bool
 }
 
+// maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
+const maxMarkdownImageBytes = 20 << 20
+
 // FileImages returns a LoadImage for the files of directory dir, which
 // paths without a scheme are relative to: PNG, JPEG, GIF, WebP, BMP and
-// SVG. Other addresses do not load.
+// SVG. Absolute paths and paths escaping dir are rejected.
 func FileImages(dir string) func(url string) (ui.ImageSource, error) {
+	baseAbs, baseErr := filepath.Abs(dir)
+	if baseErr == nil {
+		if resolved, err := filepath.EvalSymlinks(baseAbs); err == nil {
+			baseAbs = resolved
+		}
+	}
 	return func(url string) (ui.ImageSource, error) {
-		if strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
+		if baseErr != nil || dir == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
 			return nil, os.ErrNotExist
 		}
-		path := strings.TrimPrefix(url, "file:")
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(dir, filepath.FromSlash(path))
+		raw := filepath.FromSlash(strings.TrimPrefix(url, "file:"))
+		if filepath.IsAbs(raw) {
+			return nil, os.ErrPermission
 		}
-		data, err := os.ReadFile(path)
+		joined := filepath.Clean(filepath.Join(baseAbs, raw))
+		resolved, err := filepath.EvalSymlinks(joined)
 		if err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(filepath.Ext(path), ".svg") {
+		rel, err := filepath.Rel(baseAbs, resolved)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, os.ErrPermission
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || info.IsDir() || info.Size() > maxMarkdownImageBytes {
+			return nil, os.ErrPermission
+		}
+		data, err := os.ReadFile(resolved)
+		if err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(filepath.Ext(resolved), ".svg") {
 			return ui.ParseSVG(data)
 		}
 		return ui.DecodeBitmap(data)
@@ -78,7 +100,11 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				continue
 			}
 			alt := parser.PlainText(in[k+1 : n.Next])
-			src := st.image(c, n.Dest)
+			// 流式未闭合的图片语法（n.Pending）严禁提前发起读盘，避免每个中间 URL 前缀都派生协程并污染缓存。
+			var src ui.ImageSource
+			if !n.Pending {
+				src = st.image(c, n.Dest)
+			}
 			if src == nil || n.Pending {
 				label := alt
 				if label == "" {

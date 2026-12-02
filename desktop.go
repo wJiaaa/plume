@@ -288,22 +288,22 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 				b.tray.SetMenu(b.buildTrayMenu(showMain))
 			}
 		}
-		// macOS 下点红叉隐藏窗口保留后台运行与终端，点 Dock 或托盘恢复；真正退出时放行关闭。
-		if runtime.GOOS == "darwin" {
-			mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { b.quitting = true })
-			mygo.App.OnQuitCanceled(func() { b.quitting = false })
-			window.OnClose(func(e *mygo.CloseEvent) {
-				if !b.quitting {
-					e.PreventDefault()
-					window.Hide()
-				}
-			})
-			mygo.App.OnActivate(func(hasVisibleWindows bool) {
-				if !hasVisibleWindows {
-					showMain()
-				}
-			})
-		}
+	}
+	// macOS 下点红叉隐藏窗口保留后台运行与终端，点 Dock 或托盘恢复；独立于托盘成败，真正退出时放行关闭。
+	if runtime.GOOS == "darwin" {
+		mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { b.quitting = true })
+		mygo.App.OnQuitCanceled(func() { b.quitting = false })
+		window.OnClose(func(e *mygo.CloseEvent) {
+			if !b.quitting {
+				e.PreventDefault()
+				window.Hide()
+			}
+		})
+		mygo.App.OnActivate(func(hasVisibleWindows bool) {
+			if !hasVisibleWindows {
+				showMain()
+			}
+		})
 	}
 
 	// 6. 语言变化时重建自定义标签的原生菜单栏与系统托盘菜单（带 Role 的菜单项由 MyGo 自动同步）。

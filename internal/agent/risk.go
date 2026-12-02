@@ -22,7 +22,7 @@ var (
 	gitForcePushPattern  = regexp.MustCompile(`(?i)\bgit\s+(?:-\S+\s+)*push\b.*(?:\s--force\b|\s--force-with-lease\b|\s-f\b)`)
 	gitHardResetPattern  = regexp.MustCompile(`(?i)\bgit\s+(?:-\S+\s+)*(?:reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s+\.)`)
 	rmRecursivePattern   = regexp.MustCompile(`(?i)\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b`)
-	findDeletePattern    = regexp.MustCompile(`(?i)\bfind\b.*(?:-delete\b|-exec\s+rm\b)`)
+	findDeletePattern    = regexp.MustCompile(`(?i)\bfind\b.*(?:-delete\b|-exec(?:dir)?\b|-ok(?:dir)?\b)`)
 	privEscPattern       = regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:sudo|su|doas)\b`)
 	diskDestructPattern  = regexp.MustCompile(`(?i)\b(?:mkfs(?:\.\w+)?|dd\s+.*\bof=|diskutil\s+erase|shutdown|reboot|halt)\b`)
 	shellStartupPattern  = regexp.MustCompile(`(?i)(?:^|[/\\\s"'])(\.(?:zshrc|zprofile|zshenv|bashrc|bash_profile|profile)|/etc/|/System/|/Library/)`)
@@ -84,21 +84,28 @@ func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 	return CommandRisk{}
 }
 
+// readOnlyPrograms 仅列出纯读取、不能执行任意外部子命令的程序（严禁包含 env 等命令包装器）。
 var readOnlyPrograms = map[string]bool{
 	"ls": true, "ll": true, "pwd": true, "cat": true, "head": true, "tail": true,
 	"wc": true, "which": true, "whoami": true, "uname": true, "date": true,
 	"echo": true, "printf": true, "rg": true, "grep": true, "egrep": true, "fgrep": true,
 	"fd": true, "tree": true, "stat": true, "file": true, "du": true, "df": true,
-	"env": true, "printenv": true, "id": true, "ps": true, "diff": true,
+	"printenv": true, "id": true, "ps": true, "diff": true,
 }
 
 var readOnlyGitSubs = map[string]bool{
 	"status": true, "log": true, "diff": true, "show": true, "branch": true,
-	"tag": true, "rev-parse": true, "ls-files": true, "blame": true, "describe": true,
+	"rev-parse": true, "ls-files": true, "blame": true, "describe": true,
 }
 
 var readOnlyGoSubs = map[string]bool{
 	"version": true, "env": true, "list": true, "doc": true, "vet": true,
+}
+
+// IsCompoundCommand 判断命令是否包含管道、重定向、后台符或子 Shell 等复合语法。
+// 复合命令禁止绑定「按首词以后不再问」，防止借白名单首词拼接任意命令绕过审批。
+func IsCompoundCommand(command string) bool {
+	return strings.ContainsAny(command, "><;&|`\n") || strings.Contains(command, "$(")
 }
 
 // IsReadOnlyCommand 粗判一条简单命令是否为纯只读（用于在「请求批准」档减少对只读查看命令的打扰）。
@@ -107,8 +114,8 @@ func IsReadOnlyCommand(command string) bool {
 	if cmd == "" {
 		return true
 	}
-	// 包含重定向、子 shell 或链式命令时保守视为非只读。
-	if strings.ContainsAny(cmd, "><;`\n") || strings.Contains(cmd, "&&") || strings.Contains(cmd, "||") || strings.Contains(cmd, "$(") {
+	// 包含重定向、子 shell、后台符 & 或链式命令时保守视为非只读。
+	if strings.ContainsAny(cmd, "><;&`\n") || strings.Contains(cmd, "$(") {
 		return false
 	}
 	// 管道只允许每段都是只读程序。
@@ -123,7 +130,7 @@ func IsReadOnlyCommand(command string) bool {
 			continue
 		}
 		if prog == "find" {
-			if findDeletePattern.MatchString(seg) || strings.Contains(seg, "-exec") {
+			if findDeletePattern.MatchString(seg) {
 				return false
 			}
 			continue
@@ -140,6 +147,14 @@ func IsReadOnlyCommand(command string) bool {
 			continue
 		}
 		if prog == "go" && len(fields) >= 2 && readOnlyGoSubs[strings.ToLower(fields[1])] {
+			// 排除 go vet -vettool=<任意外部程序>
+			if strings.ToLower(fields[1]) == "vet" {
+				for _, f := range fields[2:] {
+					if strings.HasPrefix(f, "-vettool") || strings.HasPrefix(f, "--vettool") {
+						return false
+					}
+				}
+			}
 			continue
 		}
 		return false

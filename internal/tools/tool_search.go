@@ -121,7 +121,16 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	var matches []string
 	const maxMatches = 200
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
+		if err != nil {
+			return nil
+		}
+		if workspace.IsSecretPath(p) || workspace.IsDataDirPath(tc.Scope.DataDir, p) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.IsDir() {
@@ -264,13 +273,26 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		searchFile(root, workspace.DisplayPath(tc.Scope.CWD, root))
 	} else {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return fs.SkipAll
+			}
+			if err != nil {
+				return nil
+			}
+			// 跳过密钥、Plume 数据目录以及指向检索根目录之外的符号链接文件，防止越权泄漏。
+			if workspace.IsSecretPath(p) || workspace.IsDataDirPath(tc.Scope.DataDir, p) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			if d.IsDir() {
 				if p != root && skippedWalkDirs[d.Name()] {
 					return filepath.SkipDir
 				}
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 && !workspace.WithinOrIs(root, p) {
 				return nil
 			}
 			rel, _ := filepath.Rel(root, p)

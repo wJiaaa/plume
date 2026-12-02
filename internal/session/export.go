@@ -47,22 +47,37 @@ func (s *Store) StorageInfo(ctx context.Context) (StorageStats, error) {
 
 // PurgeBefore 删除 updated_at 早于 cutoffMs 的会话，返回删除条数。
 func (s *Store) PurgeBefore(ctx context.Context, cutoffMs int64) (int, error) {
+	ids, err := s.PurgeBeforeIDs(ctx, cutoffMs)
+	return len(ids), err
+}
+
+// PurgeBeforeIDs 删除 updated_at 早于 cutoffMs 的会话，并返回被删会话的 ID 列表供界面清理状态。
+func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at < ?", cutoffMs)
 	if err != nil {
-		return 0, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
+		return nil, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
 	}
-	count := len(rows.Values)
-	if count == 0 {
-		return 0, nil
+	if len(rows.Values) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		if id, ok := r[0].(string); ok {
+			ids = append(ids, id)
+		}
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE updated_at < ?", cutoffMs); err != nil {
-		return 0, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
 	}
-	return count, nil
+	return ids, nil
 }
 
 // DeleteAllArchived 删除全部已归档会话，返回删除的会话 ID 列表。
 func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	summaries, err := s.List(ctx)
 	if err != nil {
 		return nil, err
@@ -203,7 +218,7 @@ type exportSessionBundle struct {
 }
 
 func writeExportSQLite(ctx context.Context, dstPath string, bundles []exportSessionBundle) error {
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
 		return err
 	}
 	tmpPath := dstPath + ".export-" + newID()[:8] + ".tmp"
@@ -261,12 +276,21 @@ func writeExportSQLite(ctx context.Context, dstPath string, bundles []exportSess
 			return locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err)
 		}
 	}
-	// 导出成单文件（DELETE journal），确保目标文件独立可读。
-	_, _ = out.db.Query(ctx, "PRAGMA journal_mode = DELETE")
+	// 导出成单文件（DELETE journal），确保目标文件独立可读；切换失败时绝不删除 WAL 以免丢失数据。
+	if _, err := out.db.Query(ctx, "PRAGMA journal_mode = DELETE"); err != nil {
+		_ = out.Close()
+		cleanup()
+		return locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err)
+	}
 	if err := out.Close(); err != nil {
 		cleanup()
 		return err
 	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		cleanup()
+		return err
+	}
+	// DELETE 模式关闭后残留的 WAL 辅助文件按无害清理移除。
 	_ = os.Remove(tmpPath + "-wal")
 	_ = os.Remove(tmpPath + "-shm")
 	if err := os.Rename(tmpPath, dstPath); err != nil {

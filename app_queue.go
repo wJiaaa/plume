@@ -43,13 +43,31 @@ func (a *app) sendFromComposer(text string) {
 		if needsIO && a.update != nil {
 			update := a.update
 			rawText := text
+			targetID := a.currentID
 			go func() {
 				expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(rawText, snap)
 				update(func() {
 					if scanned {
 						a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
 					}
-					a.sendMessageWithQuotes(expanded, atts, qs)
+					if a.currentID == targetID {
+						a.sendMessageWithQuotes(expanded, atts, qs)
+						return
+					}
+					// 异步展开期间若用户已切换会话，定向投递到原会话，绝不误发到新切入的会话。
+					if targetID != "" {
+						if view := a.views[targetID]; view != nil {
+							a.sendMessageToView(view, false, expanded, atts, qs)
+						}
+						return
+					}
+					// 原先在未保存草稿页且用户已切走：保留展开后内容到新对话草稿。
+					if a.drafts == nil {
+						a.drafts = map[string]sessionDraft{}
+					}
+					if _, occupied := a.drafts[""]; !occupied {
+						a.drafts[""] = sessionDraft{text: expanded, attachments: atts, quotes: qs}
+					}
 				})
 			}()
 			return
@@ -72,6 +90,10 @@ func (a *app) sendMessage(rawText string, atts []pendingAttachment, quote string
 }
 
 func (a *app) sendMessageWithQuotes(rawText string, atts []pendingAttachment, quotes []draftQuote) {
+	a.sendMessageToView(a.currentView(), true, rawText, atts, quotes)
+}
+
+func (a *app) sendMessageToView(view *sessionView, allowCreateDraft bool, rawText string, atts []pendingAttachment, quotes []draftQuote) {
 	outText, images := composeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
 		return
@@ -80,8 +102,10 @@ func (a *app) sendMessageWithQuotes(rawText string, atts []pendingAttachment, qu
 	if !ok || a.agent == nil {
 		return
 	}
-	view := a.currentView()
 	if view == nil {
+		if !allowCreateDraft {
+			return
+		}
 		view = &sessionView{
 			groupExpanded: map[string]bool{},
 			qnavHovered:   -1,
@@ -228,6 +252,10 @@ func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
 }
 
 func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, images []llm.Content, model composerModel) {
+	if a.store == nil || view == nil || view.truncating || view.cancel != nil {
+		return
+	}
+	view.truncating = true
 	// 立即更新界面显示，后台截断后发新一轮。
 	kept := view.messages[:0]
 	for _, m := range view.messages {
@@ -240,6 +268,7 @@ func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, im
 	go func() {
 		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
 		update(func() {
+			view.truncating = false
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
 				return

@@ -167,7 +167,7 @@ func (a *app) showSession(sessionID string) {
 		a.pendingFocus = true
 		return
 	}
-	if a.views[sessionID] != nil {
+	if a.views[sessionID] != nil || a.store == nil {
 		return
 	}
 	view := &sessionView{
@@ -218,7 +218,7 @@ func (a *app) showSession(sessionID string) {
 								tc.diffAdded, tc.diffRemoved = computeDiffCounts(rb.DiffOld, rb.DiffNew)
 							}
 						}
-						a.recordTouchedFile(view, a.currentSessionCWD(), tc.name, tc.input, tc.diffPath)
+						a.recordTouchedFile(view, a.sessionCWD(sessionID), tc.name, tc.input, tc.diffPath)
 					}
 					i++
 				}

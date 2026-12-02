@@ -122,8 +122,13 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("write")}
 	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
-	oldBytes, _ := os.ReadFile(abs)
-	oldText := string(oldBytes)
+	// 仅在读权限已允许时预读旧内容以生成 diff 预览，避免审批前读取敏感或工作区外文件。
+	var oldText string
+	if workspace.CheckRead(tc.Scope, args.Path).Verdict == workspace.VerdictAllow {
+		if oldBytes, err := os.ReadFile(abs); err == nil {
+			oldText = string(oldBytes)
+		}
+	}
 
 	approvedPath, denied := checkWriteApproval(ctx, tc, "write", args.Path, oldText, args.Content)
 	if denied != nil {
@@ -132,12 +137,7 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
 	}
-	tmp := approvedPath + ".plume.tmp"
-	if err := os.WriteFile(tmp, []byte(args.Content), 0o644); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryWriteFailed()}
-	}
-	if err := os.Rename(tmp, approvedPath); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileAtomic(approvedPath, []byte(args.Content)); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
@@ -183,7 +183,11 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" || args.OldString == "" {
 		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("edit")}
 	}
-	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
+	// 编辑前先校验读权限，防止在写审批前通过匹配报错探测工作区外或敏感文件内容。
+	abs, readDenied := checkReadApproval(ctx, tc, "edit", args.Path)
+	if readDenied != nil {
+		return *readDenied
+	}
 	raw, err := os.ReadFile(abs)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
@@ -211,12 +215,7 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if denied != nil {
 		return *denied
 	}
-	tmp := approvedPath + ".plume.tmp"
-	if err := os.WriteFile(tmp, []byte(newText), 0o644); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryWriteFailed()}
-	}
-	if err := os.Rename(tmp, approvedPath); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileAtomic(approvedPath, []byte(newText)); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
 	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
@@ -227,4 +226,36 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		DiffOld:  oldText,
 		DiffNew:  newText,
 	}
+}
+
+// writeFileAtomic 通过同目录唯一临时文件与重命名原子写入，避免固定临时名被软链劫持，并保留已有文件权限。
+func writeFileAtomic(target string, data []byte) error {
+	perm := os.FileMode(0o644)
+	if info, err := os.Stat(target); err == nil {
+		perm = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".plume-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }

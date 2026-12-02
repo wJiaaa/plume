@@ -2,6 +2,7 @@
 package main
 
 import (
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -10,8 +11,10 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/gitutil"
+	"plume/internal/locales"
 	"plume/internal/magpie"
 	"plume/internal/markdown"
+	"plume/internal/prefs"
 	"plume/internal/project"
 	"plume/internal/session"
 	"plume/internal/tools"
@@ -45,8 +48,13 @@ type app struct {
 	openDirDialog      func(opts mygo.OpenDialogOptions) ([]string, error)
 	saveFileDialog     func(opts mygo.SaveDialogOptions) (string, error)
 	readClipboardImage func() []byte
-	preferenceWrites   chan []byte
-	projectWrites      chan []project.Project
+	prefsWriter        *prefs.Writer
+	projectWritesMu    sync.Mutex
+	projectWritesCond  *sync.Cond
+	projectWrites      [][]project.Project
+	projectClosed      bool
+	projectDone        chan struct{}
+	closeOnce          sync.Once
 	keepAwakeActive    bool
 
 	// ---- 2. 全局提示、用户偏好与模型网关 ----
@@ -240,10 +248,10 @@ type app struct {
 	pluginSurfaces *pluginsurface.State
 }
 
-// newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
-func newApp(dataDir string, store *session.Store, prefs preferences, update func(fn func())) *app {
-	prefs.SidebarWidth = normalizeSidebarWidth(prefs.SidebarWidth)
-	prefs.PanelWidth = normalizePanelWidth(prefs.PanelWidth)
+// newApp 给出停在新对话上的 app，并启动后台顺序写盘。store 为 nil 时只能看不能用，原因在 errorText。
+func newApp(dataDir string, store *session.Store, pref preferences, update func(fn func())) *app {
+	pref.SidebarWidth = normalizeSidebarWidth(pref.SidebarWidth)
+	pref.PanelWidth = normalizePanelWidth(pref.PanelWidth)
 	a := &app{
 		dataDir:            dataDir,
 		store:              store,
@@ -257,9 +265,8 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		readClipboardImage: mygo.Clipboard.ReadImage,
 		applyThemeSource:   mygo.Theme.SetSource,
 		update:             update,
-		preferenceWrites:   make(chan []byte, 16),
-		projectWrites:      make(chan []project.Project, 16),
-		prefs:              prefs,
+		projectDone:        make(chan struct{}),
+		prefs:              pref,
 		views:              map[string]*sessionView{},
 		drafts:             map[string]sessionDraft{},
 		sessionPanels:      map[string]*sessionPanelState{},
@@ -275,12 +282,38 @@ func newApp(dataDir string, store *session.Store, prefs preferences, update func
 		ac:                 composerAutocompleteState{pendingCursor: -1},
 		pluginSurfaces:     pluginsurface.NewState(nil),
 	}
+	a.projectWritesCond = sync.NewCond(&a.projectWritesMu)
+	a.prefsWriter = prefs.NewWriter(dataDir, func(err error) {
+		message := locales.ErrorPrefsSaveFailed(err.Error())
+		if update != nil {
+			update(func() { a.errorText = message })
+		}
+	})
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
 		a.agent = agent.NewWithRegistry(store, reg)
 	}
-	go a.writePreferencesInOrder()
 	go a.writeProjectsInOrder()
 	return a
+}
+
+// close 幂等回收全部运行中会话、更新任务、面板终端及后台写盘协程，确保进程退出无泄漏。
+func (a *app) close() {
+	a.closeOnce.Do(func() {
+		for _, view := range a.views {
+			if view != nil && view.cancel != nil {
+				view.cancel()
+			}
+		}
+		if a.draft != nil && a.draft.cancel != nil {
+			a.draft.cancel()
+		}
+		if a.upd.cancel != nil {
+			a.upd.cancel()
+		}
+		a.closeAllSessionTerminals()
+		a.prefsWriter.Close()
+		a.closeProjectWriter()
+	})
 }
