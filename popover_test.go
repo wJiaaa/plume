@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,9 +27,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 
 	// 准备 Git 仓库项目与收紧配置，顺带验证项目选择、分支切换与权限菜单。
 	repo := initTempGitRepo(t)
-	if out, err := exec.Command("git", "-C", repo, "branch", "feature-pop").CombinedOutput(); err != nil {
-		t.Fatalf("git branch 失败：%v\n%s", err, out)
-	}
+	runTempGit(t, repo, "branch", "feature-pop")
 	if err := os.MkdirAll(filepath.Join(repo, ".plume"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -573,9 +570,7 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	h.app.setGateway(testGateway)
 
 	repo := initTempGitRepo(t)
-	if out, err := exec.Command("git", "-C", repo, "branch", "feature-focus").CombinedOutput(); err != nil {
-		t.Fatalf("git branch 失败：%v\n%s", err, out)
-	}
+	runTempGit(t, repo, "branch", "feature-focus")
 	h.app.addProjectPath(repo)
 	h.applyUntil("项目与 Git 状态就绪", func() bool {
 		return h.app.gitStatus != nil && h.app.gitStatus.IsRepo

@@ -24,9 +24,16 @@ if [ ${#unformatted[@]} -gt 0 ]; then
 	exit 1
 fi
 
+# 暂存区检查完毕后，清理 Git 钩子注入的仓库本地环境变量，
+# 防止 worktree 绝对路径 GIT_DIR / GIT_INDEX_FILE 泄漏进 go test 里的临时仓库并写坏宿主 .git/config。
+while IFS= read -r var; do
+	[ -n "$var" ] && unset "$var"
+done < <(git rev-parse --local-env-vars)
+unset GIT_QUARANTINE_PATH GIT_SUPER_PREFIX
+
 echo "pre-commit: go vet ./..."
-go vet ./...
+GOWORK=off go vet ./...
 
 # 和 .agents/skills/mygo-maintenance 的验证方式一致，测试不依赖 cgo。
 echo "pre-commit: go test ./..."
-CGO_ENABLED=0 go test ./...
+GOWORK=off CGO_ENABLED=0 go test ./...

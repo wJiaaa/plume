@@ -98,11 +98,7 @@ func TestGitPanelElectronAlignedViewsAndInteractions(t *testing.T) {
 	repo := t.TempDir()
 	mustGit := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v 失败：%v\n%s", args, err, out)
-		}
+		runTempGit(t, repo, args...)
 	}
 	mustGit("init", "-b", "main")
 	mustGit("config", "user.name", "Plume Test")
@@ -211,11 +207,7 @@ func TestGitDiffHeaderStableHeightAndStickyScroll(t *testing.T) {
 	repo := t.TempDir()
 	mustGit := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v 失败：%v\n%s", args, err, out)
-		}
+		runTempGit(t, repo, args...)
 	}
 	mustGit("init", "-b", "main")
 	mustGit("config", "user.name", "Plume Test")

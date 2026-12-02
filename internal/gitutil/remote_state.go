@@ -186,7 +186,7 @@ func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args .
 	fullArgs := append([]string{"-c", "core.quotepath=false", "-c", "gc.auto=0"}, args...)
 	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
+	cmd.Env = append(CleanEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/agent"
+	"plume/internal/gitutil"
 	"plume/internal/llm"
 	"plume/internal/magpie"
 	"plume/internal/project"
@@ -48,29 +49,30 @@ func (m *scriptedRichModel) StreamWithOptions(ctx context.Context, history []llm
 	return m.steps[i](ctx, history, opts, cb)
 }
 
+func runTempGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(gitutil.CleanEnv(os.Environ()),
+		"GIT_AUTHOR_NAME=Plume Test",
+		"GIT_AUTHOR_EMAIL=test@plume.local",
+		"GIT_COMMITTER_NAME=Plume Test",
+		"GIT_COMMITTER_EMAIL=test@plume.local",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v 失败: %v\n%s", args, err, string(out))
+	}
+}
+
 func initTempGitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Plume Test",
-			"GIT_AUTHOR_EMAIL=test@plume.local",
-			"GIT_COMMITTER_NAME=Plume Test",
-			"GIT_COMMITTER_EMAIL=test@plume.local",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v 失败: %v\n%s", args, err, string(out))
-		}
-	}
-	run("init", "-b", "main")
+	runTempGit(t, dir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package demo\n\nfunc Hello() string { return \"old\" }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run("add", "main.go")
-	run("commit", "-m", "init")
+	runTempGit(t, dir, "add", "main.go")
+	runTempGit(t, dir, "commit", "-m", "init")
 	return dir
 }
 
@@ -648,9 +650,7 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 
 	repo := initTempGitRepo(t)
 	// 新建一个待切换的本地分支 dev。
-	if out, err := exec.Command("git", "-C", repo, "branch", "dev").CombinedOutput(); err != nil {
-		t.Fatalf("git branch dev 失败：%v\n%s", err, out)
-	}
+	runTempGit(t, repo, "branch", "dev")
 	// 修改 1 行成 2 行（+2/-1），新增未跟踪 3 行（+3），合计 +5 −1。
 	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package demo\n\nfunc Hello() string { return \"new\" }\nfunc Bye() string { return \"bye\" }\n"), 0o644); err != nil {
 		t.Fatal(err)

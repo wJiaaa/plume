@@ -43,11 +43,7 @@ func TestPerFileStatsHistoryBranchesAndCompare(t *testing.T) {
 	repo := t.TempDir()
 	mustGit := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v 失败：%v\n%s", args, err, out)
-		}
+		runTestGit(t, repo, args...)
 	}
 
 	if err := InitRepo(ctx, repo); err != nil {
