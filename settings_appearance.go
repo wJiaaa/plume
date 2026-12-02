@@ -114,6 +114,13 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 				a.savePreferences()
 			}
 		})
+		if runtime.GOOS == "darwin" {
+			a.settingsRow(c, m.SettingsFontSmoothingTitle(), m.SettingsFontSmoothingDetail(), p, func() {
+				a.settingsSwitch(c, "set-fontsmoothing", m.SettingsFontSmoothingTitle(), a.prefs.fontSmoothingEnabled(), p, func(on bool) {
+					a.setFontSmoothingPreference(on, m.SettingsFontSmoothingRestartToast())
+				})
+			})
+		}
 		a.settingsRow(c, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), p, func() {
 			selected := 0
 			if a.prefs.WideChat {
@@ -197,6 +204,10 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 				a.prefs.Vibrancy = nil
 				if a.setVibrancy != nil {
 					a.setVibrancy(true)
+				}
+				a.prefs.FontSmoothing = nil
+				if a.setFontSmoothing != nil {
+					a.setFontSmoothing(true)
 				}
 				a.setThemeSource(mygo.ThemeSystem)
 				a.savePreferences()

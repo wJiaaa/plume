@@ -66,6 +66,8 @@ type preferences struct {
 	CollapsedSections []string `json:"collapsedSections,omitempty"`
 	// Vibrancy 控制 macOS 主窗口毛玻璃；缺省（nil）为开启，与旧版 appearance.vibrancy !== false 一致。
 	Vibrancy *bool `json:"vibrancy,omitempty"`
+	// FontSmoothing 控制 macOS 是否启用更细锐的灰度抗锯齿（写应用域 AppleFontSmoothing=0 关闭笔画加粗，重启后生效）；缺省（nil）为开启。
+	FontSmoothing *bool `json:"fontSmoothing,omitempty"`
 
 	// PermissionMode 控制工具执行权限档位："ask"（请求批准）、"auto"（帮我批准，默认）、"full"（完全访问）。
 	PermissionMode string `json:"permissionMode,omitempty"`
@@ -104,6 +106,10 @@ func boolPtr(v bool) *bool { return &v }
 
 func (p preferences) vibrancyEnabled() bool {
 	return p.Vibrancy == nil || *p.Vibrancy
+}
+
+func (p preferences) fontSmoothingEnabled() bool {
+	return p.FontSmoothing == nil || *p.FontSmoothing
 }
 
 func (p preferences) contrastValue() float64 {

@@ -144,6 +144,22 @@ func (a *app) setWindowVibrancy(on bool) {
 	}
 }
 
+// setFontSmoothingPreference 切换 macOS 字体平滑偏好、同步应用域 NSUserDefaults 并提示重启生效。
+func (a *app) setFontSmoothingPreference(on bool, restartToast string) {
+	if a.prefs.fontSmoothingEnabled() == on {
+		return
+	}
+	v := on
+	a.prefs.FontSmoothing = &v
+	a.savePreferences()
+	if a.setFontSmoothing != nil {
+		a.setFontSmoothing(on)
+	}
+	if restartToast != "" {
+		a.pushToast(ui.Toast{Title: restartToast})
+	}
+}
+
 // activeModel 是下一轮用的模型；没有已启用的供应商或网关模型时 ok 为假。
 func (a *app) activeModel() (model composerModel, ok bool) {
 	if len(a.models) == 0 {

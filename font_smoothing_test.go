@@ -1,0 +1,139 @@
+package main
+
+import (
+	"encoding/json"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestFontSmoothingPreferenceDefaultAndJSON(t *testing.T) {
+	def := defaultPreferences()
+	if def.FontSmoothing != nil || !def.fontSmoothingEnabled() {
+		t.Fatalf("默认偏好应启用字体平滑：FontSmoothing=%v enabled=%v", def.FontSmoothing, def.fontSmoothingEnabled())
+	}
+
+	raw, err := json.Marshal(preferences{FontSmoothing: boolPtr(false)})
+	if err != nil {
+		t.Fatalf("序列化偏好失败：%v", err)
+	}
+	var decoded preferences
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("反序列化偏好失败：%v", err)
+	}
+	if decoded.FontSmoothing == nil || decoded.fontSmoothingEnabled() {
+		t.Fatalf("fontSmoothing=false 反序列化后应保持关闭：got=%+v", decoded.FontSmoothing)
+	}
+}
+
+func TestSetFontSmoothingPreferenceIdempotent(t *testing.T) {
+	h := newHarness(t)
+	var calls []bool
+	h.app.setFontSmoothing = func(on bool) {
+		calls = append(calls, on)
+	}
+	h.app.pendingToasts = nil
+
+	// 初始默认为开启，再次传入 true 应为幂等空操作，不重复回调或弹 Toast。
+	h.app.setFontSmoothingPreference(true, "重启后生效")
+	if len(calls) != 0 || len(h.app.pendingToasts) != 0 {
+		t.Fatalf("重复设置相同值不应触发回调或 Toast：calls=%v toasts=%v", calls, h.app.pendingToasts)
+	}
+
+	h.app.setFontSmoothingPreference(false, "重启后生效")
+	if !slices.Equal(calls, []bool{false}) {
+		t.Fatalf("setFontSmoothing 回调 = %v, want [false]", calls)
+	}
+	if len(h.app.pendingToasts) != 1 || h.app.pendingToasts[0].Title != "重启后生效" {
+		t.Fatalf("切换后应入队重启生效提示 Toast，实际 %+v", h.app.pendingToasts)
+	}
+}
+
+func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("字体平滑开关仅在 macOS 上展示")
+	}
+
+	h := newHarness(t)
+	var calls []bool
+	h.app.setFontSmoothing = func(on bool) {
+		calls = append(calls, on)
+	}
+	h.app.settingsOpen = true
+	h.app.settingsSection = secAppearance
+	h.settle()
+
+	findSwitch := func() ui.Rect {
+		for _, info := range h.tester.AccessAll() {
+			if info.Role == ui.RoleSwitch && info.Name == "字体平滑" {
+				return info.Bounds
+			}
+		}
+		t.Fatalf("在外观设置中找不到 RoleSwitch「字体平滑」")
+		return ui.Rect{}
+	}
+
+	waitPref := func(wantNil, wantEnabled bool) {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.After(5 * time.Second)
+		for {
+			saved, err := loadPreferences(h.app.dataDir)
+			if err == nil && (saved.FontSmoothing == nil) == wantNil && saved.fontSmoothingEnabled() == wantEnabled {
+				return
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("preferences.json 未持久化预期状态：wantNil=%v wantEnabled=%v got=%+v err=%v", wantNil, wantEnabled, saved.FontSmoothing, err)
+			case <-ticker.C:
+			}
+		}
+	}
+
+	swRect := findSwitch()
+	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
+	h.settle()
+	if h.app.prefs.fontSmoothingEnabled() {
+		t.Fatal("点击开关后应关闭字体平滑")
+	}
+	if !slices.Equal(calls, []bool{false}) {
+		t.Fatalf("setFontSmoothing 回调 = %v, want [false]", calls)
+	}
+	if !h.tester.HasText("重启 Plume 后生效") {
+		t.Fatal("切换字体平滑后应提示重启 Plume 后生效")
+	}
+	waitPref(false, false)
+
+	swRect = findSwitch()
+	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
+	h.settle()
+	if !h.app.prefs.fontSmoothingEnabled() {
+		t.Fatal("再次点击开关后应重新开启字体平滑")
+	}
+	if !slices.Equal(calls, []bool{false, true}) {
+		t.Fatalf("setFontSmoothing 回调 = %v, want [false true]", calls)
+	}
+	waitPref(false, true)
+
+	// 先关掉再点恢复默认，验证恢复外观默认也会重置字体平滑并同步宿主回调。
+	h.app.setFontSmoothingPreference(false, "")
+	h.settle()
+	// 向下滚动外观设置页确保「恢复默认」按钮位于可视区域内。
+	h.tester.Scroll(700, 400, 0, 600)
+	h.settle()
+	if err := h.tester.Click("恢复默认"); err != nil {
+		t.Fatalf("点击恢复默认按钮失败：%v", err)
+	}
+	h.settle()
+	if h.app.prefs.FontSmoothing != nil || !h.app.prefs.fontSmoothingEnabled() {
+		t.Fatalf("恢复默认后应重置 FontSmoothing=nil（默认开启），实际 %+v", h.app.prefs.FontSmoothing)
+	}
+	if !slices.Equal(calls, []bool{false, true, false, true}) {
+		t.Fatalf("恢复默认后 setFontSmoothing 回调 = %v, want [false true false true]", calls)
+	}
+	waitPref(true, true)
+}

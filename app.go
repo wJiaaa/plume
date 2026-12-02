@@ -34,6 +34,7 @@ type app struct {
 	// update 把 fn 送到主线程跑并重画：窗口里是 Window.Update，测试里换成自己排的队。
 	update             func(fn func())
 	setVibrancy        func(bool)
+	setFontSmoothing   func(bool)
 	applyThemeSource   func(mygo.ThemeSource)
 	notifyDesktop      func(sessionID, title, body string)
 	setKeepAwake       func(active bool)

@@ -30,6 +30,8 @@ func main() {
 		log.Fatal(err)
 	}
 	prefs, prefsErr := loadPreferences(dataDir)
+	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
+	applyMacFontSmoothing(prefs.fontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
 
 	// 后台送回主线程的更新都在窗口开出来之后；通过 atomic.Pointer 消除启动早期并发读写竞态。
@@ -41,6 +43,9 @@ func main() {
 	}
 	store, storeErr := openStore(dataDir)
 	a := newApp(dataDir, store, prefs, update)
+	if runtime.GOOS == "darwin" {
+		a.setFontSmoothing = applyMacFontSmoothing
+	}
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	pluginRT := pluginruntime.New(dataDir, update)
 	a.pluginSurfaces.SetActionCallback(pluginRT.OnAction)

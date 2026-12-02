@@ -557,6 +557,38 @@ func (msgs Messages) SettingsFontSizeDetail() string {
 	return Catalog.Format(msgs.locale, "settingsFontSizeDetail", nil)
 }
 
+// SettingsFontSmoothingTitle says "字体平滑"
+// in the language the app shows.
+func SettingsFontSmoothingTitle() string { return In(i18n.Locale()).SettingsFontSmoothingTitle() }
+
+// SettingsFontSmoothingTitle says "字体平滑"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSmoothingTitle() string {
+	return Catalog.Format(msgs.locale, "settingsFontSmoothingTitle", nil)
+}
+
+// SettingsFontSmoothingDetail says "使用更细锐的灰度抗锯齿，关闭 macOS 默认笔画加粗（重启后生效）"
+// in the language the app shows.
+func SettingsFontSmoothingDetail() string { return In(i18n.Locale()).SettingsFontSmoothingDetail() }
+
+// SettingsFontSmoothingDetail says "使用更细锐的灰度抗锯齿，关闭 macOS 默认笔画加粗（重启后生效）"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSmoothingDetail() string {
+	return Catalog.Format(msgs.locale, "settingsFontSmoothingDetail", nil)
+}
+
+// SettingsFontSmoothingRestartToast says "字体平滑设置已保存，重启 Plume 后生效"
+// in the language the app shows.
+func SettingsFontSmoothingRestartToast() string {
+	return In(i18n.Locale()).SettingsFontSmoothingRestartToast()
+}
+
+// SettingsFontSmoothingRestartToast says "字体平滑设置已保存，重启 Plume 后生效"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSmoothingRestartToast() string {
+	return Catalog.Format(msgs.locale, "settingsFontSmoothingRestartToast", nil)
+}
+
 // SettingsChatWidthTitle says "对话宽度"
 // in the language the app shows.
 func SettingsChatWidthTitle() string { return In(i18n.Locale()).SettingsChatWidthTitle() }
