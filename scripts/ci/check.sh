@@ -45,8 +45,9 @@ CGO_ENABLED=0 go test -p 1 -count=1 ./...
 echo "==> [8/8] Windows 测试目标交叉编译校验"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginhost
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginruntime
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/ui/theme
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/ui/pluginsurface
+for pkg in ./internal/ui/theme ./internal/ui/icons ./internal/ui/layout ./internal/ui/action ./internal/ui/form ./internal/ui/feedback ./internal/ui/data ./internal/ui/overlay ./internal/ui/pluginsurface; do
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null "$pkg"
+done
 echo "OK  Windows 测试目标交叉编译通过"
 
 echo "ci-check: 双模块全量门禁与无头测试全部通过。"

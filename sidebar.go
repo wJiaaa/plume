@@ -30,7 +30,7 @@ func (a *app) sidebarWidthFor(windowWidth float32) (width, maxWidth float32) {
 }
 
 func (a *app) finishSidebarDrag() {
-	a.sidebarResizer.finish(a.savePreferences)
+	a.sidebarResizer.Finish(a.savePreferences)
 }
 
 // buildSidebarResizer 在侧栏与对话区交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
@@ -97,9 +97,9 @@ func (a *app) buildRailUpdateButton(c *ui.Context, p palette) {
 		col = p.ok
 		tip = m.RailUpdateReadyTooltip(a.upd.version)
 	}
-	btn := applyHoverColors(ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
+	btn := p.hover(ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
 		Cursor(ui.CursorPointer).Background(col.Alpha(0.16)).Border(1, col.Alpha(0.45)).
-		Label(m.RailUpdateLabel()).Tooltip(tip), p)
+		Label(m.RailUpdateLabel()).Tooltip(tip))
 	if btn.Hovered() {
 		btn.Background(col.Alpha(0.26))
 	}
@@ -134,7 +134,7 @@ func (a *app) buildRailThemeButton(c *ui.Context, p palette) {
 		bg = p.cardHover
 		fg = p.ink
 	}
-	applyHoverColors(btn.Background(bg), p).TextColor(fg)
+	p.hover(btn.Background(bg)).TextColor(fg)
 	reduced := a.reduceMotion(c)
 	btn.Children(func() {
 		if reduced {
@@ -183,7 +183,7 @@ func (a *app) buildRailNotifyButton(c *ui.Context, p palette) {
 		bg = p.cardHover
 		fg = p.ink
 	}
-	applyHoverColors(button.Background(bg), p).TextColor(fg)
+	p.hover(button.Background(bg)).TextColor(fg)
 	button.Children(func() {
 		ui.Icon(c, iconBell).Size(17, 17).TextColor(fg)
 		if unread > 0 {

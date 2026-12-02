@@ -201,7 +201,7 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette, m locales.Messages) {
 				if openBtn.Hovered() {
 					openBtn.Background(p.cardHover)
 				}
-				applyHoverColors(openBtn, p).Children(func() {
+				p.hover(openBtn).Children(func() {
 					ui.Column(c).FillWidth().Gap(3).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							if s.Pinned {

@@ -1,0 +1,23 @@
+package icons
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestAllIconsParsedAndValid(t *testing.T) {
+	all := map[string]*ui.SVG{
+		"ArrowLeft": ArrowLeft, "ArrowRight": ArrowRight, "ArrowDown": ArrowDown,
+		"Chevron": Chevron, "ChevronLeft": ChevronLeft, "ChevronDown": ChevronDown, "ChevronUp": ChevronUp,
+		"Plus": Plus, "Minus": Minus, "Close": Close, "Check": Check, "Search": Search,
+		"Copy": Copy, "Send": Send, "Stop": Stop, "Play": Play, "Settings": Settings,
+		"Sun": Sun, "Moon": Moon, "Globe": Globe, "Folder": Folder, "File": File,
+		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck,
+	}
+	for name, svg := range all {
+		if svg == nil {
+			t.Fatalf("图标 %s 未成功解析", name)
+		}
+	}
+}

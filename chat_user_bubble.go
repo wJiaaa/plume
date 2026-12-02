@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/locales"
 	"plume/internal/markdown"
+	"plume/internal/ui/action"
 )
 
 // buildUserBubble 对齐旧 Plume UserBubble.tsx + BubbleText.tsx + MessageEditor.tsx：
@@ -184,38 +185,29 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 
 		canSubmit := strings.TrimSpace(m.inlineEditDraft) != "" || len(m.images) > 0
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
-			cancelBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-cancel-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Cursor(ui.CursorPointer).Label(msgs.CommonCancel()).Tooltip(msgs.ChatCancelShortcut())
-			p.hover(cancelBtn)
-			cancelFg := p.inkMuted
-			if cancelBtn.Hovered() {
-				cancelBtn.Background(p.cardHover)
-				cancelFg = p.ink
-			}
-			cancelBtn.Children(func() {
-				ui.Icon(c, iconClose).Size(13, 13).TextColor(cancelFg).Shrink(0)
-				ui.Text(c, msgs.CommonCancel()).FontSize(12.5).FontWeight(500).TextColor(cancelFg).SingleLine()
+			action.Button(c, p.core, action.ButtonSpec{
+				Key:        fmt.Sprintf("msgedit-cancel-%d", m.id),
+				Label:      msgs.CommonCancel(),
+				Tooltip:    msgs.ChatCancelShortcut(),
+				Icon:       iconClose,
+				IconSize:   13,
+				Tone:       action.ToneGhost,
+				Size:       action.SizeMD,
+				FontWeight: 500,
+				OnClick:    func() { a.cancelInlineEdit(m) },
 			})
-			cancelBtn.OnClick(func() { a.cancelInlineEdit(m) })
-
-			// 对齐旧 Plume MessageEditor Button variant="primary" size="sm"：bg-ink text-shell 克制黑底。
-			okBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-ok-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Label(msgs.CommonSend()).Tooltip(msgs.ChatSendShortcut()).Disabled(!canSubmit)
-			p.hover(okBtn)
-			okBg := p.ink
-			if okBtn.Hovered() && canSubmit {
-				okBg = p.ink.Alpha(0.86)
-			}
-			if !canSubmit {
-				okBtn.Opacity(0.45)
-			} else {
-				okBtn.Cursor(ui.CursorPointer)
-			}
-			okBtn.Background(okBg).Children(func() {
-				ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.shell).Shrink(0)
-				ui.Text(c, msgs.CommonSend()).FontSize(12.5).FontWeight(500).TextColor(p.shell).SingleLine()
+			action.Button(c, p.core, action.ButtonSpec{
+				Key:        fmt.Sprintf("msgedit-ok-%d", m.id),
+				Label:      msgs.CommonSend(),
+				Tooltip:    msgs.ChatSendShortcut(),
+				Icon:       iconCheck,
+				IconSize:   13,
+				Tone:       action.TonePrimary,
+				Size:       action.SizeMD,
+				FontWeight: 500,
+				Disabled:   !canSubmit,
+				OnClick:    func() { a.submitInlineEdit(m) },
 			})
-			okBtn.OnClick(func() { a.submitInlineEdit(m) })
 		})
 	})
 }

@@ -32,9 +32,16 @@ plume/
 ├── theme.go / motion*.go / thinking_orb*.go         根包主题薄适配、Plume 动效与 9 Mood 思考球引擎
 │
 ├── internal/
-│   ├── ui/
-│   │   ├── theme/          高内聚主题与过渡安全封装包（零业务依赖：色板、Oklab、Hover/Motion/CacheLayer）
-│   │   └── pluginsurface/  编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings）
+│   ├── ui/                 按品类分录的独立原生 UI 组件体系（零业务依赖，详见 internal/ui/README.md）
+│   │   ├── theme/          基础：色板、Oklab 插值、设计 Token（字阶/间距/高度）与安全过渡门面
+│   │   ├── icons/          基础：95+ 统一 24×24 线形 SVG 图标库
+│   │   ├── layout/         布局：分栏拖拽条、分栏开关、统一滚动条、自绘竖滑块与边缘渐隐遮罩
+│   │   ├── action/         按钮：扁平动作按钮、纯图标按钮、复制反馈按钮与切换芯片（Chip）
+│   │   ├── form/           表单：字段容器（Field）、单行输入框（TextField）、搜索框、开关与液态分段器
+│   │   ├── overlay/        浮层：锚点弹出面板（Popover）、通用菜单套件、模态弹窗与确认框
+│   │   ├── feedback/       反馈：空状态占位、状态圆点与内联语义横幅（Banner）
+│   │   ├── data/           数据展示：实面卡片、设置列表、克制徽标、改动统计、折叠行露出与零竖线表格
+│   │   └── pluginsurface/  插件：编译期隔离的声明式插件 UI 表面投影（复用上列分类组件）
 │   ├── markdown/           本地 Markdown 渲染引擎（流式尾部补全、行内对象、跨块复制、单元格测量）
 │   ├── locales/            中/英双语词表（zh-Hans.json / en.json）与 mygo 自动生成强类型访问器
 │   ├── agent/              多步 Agent 主循环、Tool/Hook/Registry 接口与权限风险评估
@@ -106,7 +113,7 @@ make check-gates
 所有贡献与迭代均需遵守 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 定义的硬性工程规范，并由 [scripts/ci/check.sh](scripts/ci/check.sh) 自动校验：
 
 1. **单文件规模红线（100% 达标）**：全仓库所有手写生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，仅按 Go 官方约定豁免 `// Code generated ... DO NOT EDIT.` 机器生成文件，历史基线已清零）。
-2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 21 个双模块生产包白名单、领域包零 GUI 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
+2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 28 个双模块生产包白名单、领域包零 GUI 依赖、`internal/ui/*` 零业务与零 `pluginhost` 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
 3. **主题过渡零撕裂约束**：UI 生产代码（含根包、`internal/ui/*` 与 `internal/markdown/`）禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，必须统一经 `internal/ui/theme` 门面调用（由 `scripts/ci/check-theme-transitions.sh` 强制校验）。
 4. **多语言与离线 SDK 契约校验**：`mygo i18n check` 校验中英双语词表参数/复数完备性；`scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 7 项违禁反例。
 
@@ -114,6 +121,7 @@ make check-gates
 
 ## 文档导航
 
+- [internal/ui/README.md](internal/ui/README.md)：UI 组件全分类分录、设计 Token、去 AI 味规范与新增准入清单
 - [ARCHITECTURE.md](ARCHITECTURE.md)：系统架构、双模块依赖图与能力清单
 - [AGENTS.md](AGENTS.md)：面向开发者与 AI 代理的代码规范、封装约束与工作流红线
 - [CONTRIBUTING.md](CONTRIBUTING.md)：贡献指南、提交规范与 PR 自检清单

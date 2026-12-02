@@ -1,0 +1,94 @@
+package form
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/theme"
+)
+
+func TestFormComponentsRenderAndInteract(t *testing.T) {
+	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	name := "Plume"
+	query := "abc"
+	popQuery := "xyz"
+	checked := false
+	seg := 0
+	segChanged := false
+	escaped := false
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
+			Field(c, p, FieldSpec{
+				Key:      "f-name",
+				Label:    "项目名称",
+				Required: true,
+				Error:    "名称不能为空",
+			}, func() {
+				TextField(c, p, TextFieldSpec{
+					InputKey:    "tf-name",
+					Value:       &name,
+					Label:       "项目名称",
+					Placeholder: "输入名称",
+					Clearable:   true,
+					ClearLabel:  "清空名称",
+					Invalid:     true,
+				})
+			})
+			SearchBox(c, p, SearchBoxSpec{
+				BoxKey:      "sb-box",
+				InputKey:    "sb-input",
+				ClearKey:    "sb-clear",
+				Query:       &query,
+				Label:       "搜索文件",
+				Placeholder: "搜索",
+				ClearLabel:  "清空搜索",
+			})
+			PopoverSearchBar(c, p, PopoverSearchSpec{
+				BarKey:      "ps-bar",
+				InputKey:    "ps-input",
+				ClearKey:    "ps-clear",
+				Query:       &popQuery,
+				Placeholder: "筛选模型",
+				ClearLabel:  "清空浮层搜索",
+				OnEscape:    func() { escaped = true },
+			})
+			Switch(c, p, "sw-auto", "自动保存", checked, true, func(v bool) { checked = v })
+			if Segmented(c, p, "seg-view", &seg, []string{"列表", "网格", "树形"}, false, true) {
+				segChanged = true
+			}
+		})
+	}, 520, 420)
+	tester.Frame()
+
+	for _, want := range []string{"项目名称", "*", "名称不能为空"} {
+		if !tester.HasText(want) {
+			t.Fatalf("表单字段缺少预期文案 %q，实际=%q", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("清空名称"); err != nil {
+		t.Fatalf("点击 TextField 清除按钮失败：%v", err)
+	}
+	if err := tester.Click("清空搜索"); err != nil {
+		t.Fatalf("点击 SearchBox 清除按钮失败：%v", err)
+	}
+	if err := tester.Click("清空浮层搜索"); err != nil {
+		t.Fatalf("点击 PopoverSearchBar 清除按钮失败：%v", err)
+	}
+	if err := tester.Click("网格"); err != nil {
+		t.Fatalf("点击 Segmented 选项失败：%v", err)
+	}
+	tester.Frame()
+
+	if name != "" || query != "" || popQuery != "" {
+		t.Fatalf("清空按钮未重置绑定值：name=%q query=%q popQuery=%q", name, query, popQuery)
+	}
+	if seg != 1 || !segChanged {
+		t.Fatalf("Segmented 状态未切换：seg=%d changed=%v", seg, segChanged)
+	}
+	if escaped {
+		t.Fatal("未按 Esc 时不应触发 OnEscape")
+	}
+}

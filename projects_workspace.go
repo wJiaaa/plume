@@ -3,8 +3,6 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +10,7 @@ import (
 	"plume/internal/gitutil"
 	"plume/internal/locales"
 	"plume/internal/project"
+	"plume/internal/ui/data"
 )
 
 // addFolderToProjectFromDialog 给已有项目追加一个额外源目录。
@@ -254,27 +253,10 @@ func (a *app) refreshProjectConfigFor(cwd string) {
 	}()
 }
 
-// formatGroupedInt 将非负整数按千分位格式化（如 18085 → "18,085"），对齐旧 Plume ChangeBar。
+// formatGroupedInt 将非负整数按千分位格式化（委托给 internal/ui/data.FormatGroupedInt）。
 func formatGroupedInt(n int) string {
 	if n < 0 {
 		n = -n
 	}
-	s := fmt.Sprintf("%d", n)
-	if len(s) <= 3 {
-		return s
-	}
-	rem := len(s) % 3
-	var b strings.Builder
-	b.Grow(len(s) + (len(s)-1)/3)
-	if rem > 0 {
-		b.WriteString(s[:rem])
-		b.WriteByte(',')
-	}
-	for i := rem; i < len(s); i += 3 {
-		if i > rem {
-			b.WriteByte(',')
-		}
-		b.WriteString(s[i : i+3])
-	}
-	return b.String()
+	return data.FormatGroupedInt(n)
 }

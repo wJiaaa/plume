@@ -8,9 +8,10 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/locales"
+	"plume/internal/ui/form"
+	"plume/internal/ui/theme"
 )
 
 // buildSessionRenameDialog 画对齐旧 Plume SessionMenu.tsx + Dialog.tsx 的 420px 重命名弹窗。
@@ -38,39 +39,42 @@ func (a *app) buildSessionRenameDialog(c *ui.Context, p palette) {
 			ui.Column(c).FillWidth().Padding(20, 20, 0, 20).Children(func() {
 				ui.Text(c, m.SessionRenameTitle()).FontSize(14).FontWeight(500).TextColor(p.ink)
 			})
-			ui.Column(c).FillWidth().Padding(16, 20, 0, 20).Gap(6).Children(func() {
-				ui.Text(c, m.SessionRenameFieldLabel()).FontSize(13).FontWeight(500).TextColor(p.ink)
-				field := ui.Row(c.Key("rename-input-box")).FillWidth().Height(34).Padding(0, 12).Radius(p.rBtn).AlignItems(ui.Center)
-				borderCol := p.lineFloat
-				if st.errText != "" {
-					borderCol = p.danger
-				} else if st.input.Focused(c) || field.Hovered() {
-					borderCol = p.inkFaint.Alpha(0.55)
-				}
-				p.hoverWith(field.Border(1, borderCol), motion.FieldFocus()).Children(func() {
+			ui.Column(c).FillWidth().Padding(16, 20, 0, 20).Children(func() {
+				form.Field(c, p.core, form.FieldSpec{
+					Key:   "rename-field",
+					Label: m.SessionRenameFieldLabel(),
+					Error: st.errText,
+					Gap:   6,
+				}, func() {
 					prev := st.draft
-					in := ui.TextInputBase(c.Key("rename-input"), &st.draft).
-						Label(m.SessionRenameFieldLabel()).Placeholder(m.SessionRenamePlaceholder()).PlaceholderColor(p.inkFaint).
-						FontSize(14).TextColor(p.ink).Grow(1).MinWidth(0).
-						Disabled(st.saving).Bind(&st.input)
-					in.OnTextKey(func(k ui.TextKey) bool {
-						if k.Mods == 0 && k.Key == ui.KeyEnter {
-							a.submitSessionRename()
-							return true
-						}
-						if k.Mods == 0 && k.Key == ui.KeyEscape && !st.saving {
-							a.sessionList.rename = nil
-							return true
-						}
-						return false
+					form.TextField(c, p.core, form.TextFieldSpec{
+						BoxKey:      "rename-input-box",
+						InputKey:    "rename-input",
+						Value:       &st.draft,
+						Label:       m.SessionRenameFieldLabel(),
+						Placeholder: m.SessionRenamePlaceholder(),
+						Height:      theme.HeightLG,
+						FontSize:    theme.FontTitle,
+						PadX:        theme.Space12,
+						Invalid:     st.errText != "",
+						Disabled:    st.saving,
+						Handle:      &st.input,
+						OnTextKey: func(k ui.TextKey) bool {
+							if k.Mods == 0 && k.Key == ui.KeyEnter {
+								a.submitSessionRename()
+								return true
+							}
+							if k.Mods == 0 && k.Key == ui.KeyEscape && !st.saving {
+								a.sessionList.rename = nil
+								return true
+							}
+							return false
+						},
 					})
 					if st.draft != prev && st.errText != "" {
 						st.errText = ""
 					}
 				})
-				if st.errText != "" {
-					ui.Text(c, st.errText).FontSize(12).TextColor(p.danger)
-				}
 			})
 			ui.Row(c).FillWidth().Padding(20).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)

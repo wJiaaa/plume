@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
+	"plume/internal/ui/action"
 )
 
 func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) {
@@ -113,26 +114,15 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 				for _, preset := range codeThemePresets {
 					pr := preset
 					displayName := codeThemeDisplayName(m, pr)
-					selected := pr.id == cur
-					btn := ui.ButtonBase(c.Key("codetheme-"+pr.id)).Height(26).Padding(0, 9).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Label(displayName)
-					bg := ui.Transparent
-					border := p.line
-					fg := p.inkMuted
-					if selected {
-						bg = p.accentDim
-						border = p.accent.Alpha(0.55)
-						fg = p.accent
-					} else if btn.Hovered() {
-						bg = p.cardHover
-						fg = p.ink
-					}
-					p.hover(btn.Background(bg).Border(1, border)).Children(func() {
-						ui.Text(c, displayName).FontSize(12).TextColor(fg).SingleLine()
-					})
-					btn.OnClick(func() {
-						a.prefs.CodeTheme = pr.id
-						a.savePreferences()
+					action.Chip(c, p.core, action.ChipSpec{
+						Key:      "codetheme-" + pr.id,
+						Label:    displayName,
+						Selected: pr.id == cur,
+						Accent:   true,
+						OnClick: func() {
+							a.prefs.CodeTheme = pr.id
+							a.savePreferences()
+						},
 					})
 				}
 			})

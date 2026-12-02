@@ -258,7 +258,7 @@ func (a *app) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth,
 }
 
 func (a *app) finishPanelDrag() {
-	a.panelResizer.finish(a.syncCurrentSessionPanelPersistence)
+	a.panelResizer.Finish(a.syncCurrentSessionPanelPersistence)
 }
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。

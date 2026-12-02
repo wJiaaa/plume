@@ -189,7 +189,7 @@ func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress fl
 	}
 	bodyW := max(float32(0), innerPanelW-1)
 	frozenTermW := float32(0)
-	if a.panelResizer.dragging || a.sidebarResizer.dragging {
+	if a.panelResizer.Dragging || a.sidebarResizer.Dragging {
 		frozenTermW = a.panelLastBodyW
 	} else {
 		a.panelLastBodyW = bodyW

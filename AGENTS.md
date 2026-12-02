@@ -13,7 +13,7 @@
 2. **单向依赖白名单（`scripts/ci/check-imports.sh`）**
    - 任何包不得反向引用根包 `plume`。
    - 领域与基础包（`agent`、`tools`、`workspace`、`sandbox`、`project`、`gitutil`、`llm`、`session`、`magpie`、`prefs`、`assets`、`locales`、`pluginhost`）严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `session` 允许 `mygo/plugins/sqlite`、`locales` 允许 `mygo/i18n`）。
-   - `internal/ui/*`（含 `theme`、`pluginsurface`）与 `internal/markdown` 严禁引用 `internal/pluginhost` 或 `pkg/pluginsdk`。
+   - `internal/ui/*`（含 `theme`、`icons`、`layout`、`action`、`form`、`overlay`、`feedback`、`data`、`pluginsurface`）与 `internal/markdown` 严禁引用 `internal/pluginhost`、`pkg/pluginsdk` 或任何业务领域包。
    - 根包 `plume` 严禁直引 `internal/pluginhost` 或 `pkg/pluginsdk`，必须经 `internal/pluginruntime` 装配。
    - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。
 3. **原生插件生产安全红线（ADR-0002）**
@@ -40,14 +40,18 @@
 
 ---
 
-## 3. UI 主题、动效与 MyGo 约束（CI 强制）
+## 3. UI 组件分录、主题动效与 MyGo 约束（CI 强制）
 
-所有 UI 生产代码（根包 `*.go`、`internal/ui/**` 与 `internal/markdown/**`，除 `internal/ui/theme/` 外）必须遵守以下四条红线，由 `scripts/ci/check-theme-transitions.sh` 自动检查：
-
-1. **悬停/聚焦颜色过渡**：使用 `p.hover(el)` / `p.hoverWith(el, tr)`，禁止裸调 `el.Transition(motion.HoverColors())`。
-2. **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `p.motion(el, tr)` 或 `theme.ApplyMotion(el, tr)`，禁止裸调 `el.Transition(...)`。
-3. **离屏 GPU 缓存**：使用 `p.cacheLayer(el)`，禁止裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）。
-4. **局部前景/图标色动画与明暗插值**：使用 `p.animateColor(el, key, target, anim)`（带 `Epoch` 世代防回闪）以及连续 `p.darkMix` + `lerpFloat32`/`theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.dark` 布尔硬切。
+1. **组件分类目录铁律（详见 `internal/ui/README.md`）**
+   - 通用 UI 组件必须按职责归入 `internal/ui/{theme,icons,layout,action,form,overlay,feedback,data}/` 对应分类目录，严禁在根包或顶层散落平铺新控件；新增组件必须零 `*app`、零业务包依赖并附独立无头单测。
+   - 凡 `internal/ui/*` 已有对应原语（按钮、芯片、表单字段/单行输入框/搜索框/开关/分段器、卡片/设置行/徽标/表格/折叠、浮层/菜单/弹窗、空态/横幅/状态点、图标），业务层必须直接复用，禁止重复手搓 `ui.ButtonBase` / `ui.TextInputBase` 壳层或硬编码 `#hex` 色值。
+   - 遵循 Satin 去 AI 味视觉原则：颜色只表达状态、卡片无浮层阴影且悬停不上浮、表格 0 竖线 + 1px 行横线、表单错误内联展示、字阶/间距/高度取自 `internal/ui/theme/tokens.go`。
+2. **主题过渡与离屏缓存四条红线（`scripts/ci/check-theme-transitions.sh` 自动检查）**
+   所有 UI 生产代码（根包 `*.go`、`internal/ui/**` 与 `internal/markdown/**`，除 `internal/ui/theme/` 外）必须遵守：
+   - **悬停/聚焦颜色过渡**：使用 `p.hover(el)` / `p.hoverWith(el, tr)`（或 `p.Hover` / `p.HoverWith`），禁止裸调 `el.Transition(motion.HoverColors())`。
+   - **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `p.motion(el, tr)` / `p.Motion` 或 `theme.ApplyMotion(el, tr)`，禁止裸调 `el.Transition(...)`。
+   - **离屏 GPU 缓存**：使用 `p.cacheLayer(el)` / `p.CacheLayer`，禁止裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）。
+   - **局部前景/图标色动画与明暗插值**：使用 `p.animateColor(el, key, target, anim)` / `p.AnimateColor`（带 `Epoch` 世代防回闪）以及连续 `p.darkMix` + `lerpFloat32`/`theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.dark` 布尔硬切。
 
 ---
 

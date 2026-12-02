@@ -9,6 +9,7 @@ import (
 	"plume/internal/agent"
 	"plume/internal/llm"
 	"plume/internal/locales"
+	"plume/internal/ui/data"
 )
 
 type settingsSectionID string
@@ -252,7 +253,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, com
 							if selected || button.Hovered() {
 								background = p.cardHover
 							}
-							applyHoverColors(button.Background(background), p)
+							p.hover(button.Background(background))
 							button.Children(func() {
 								if compact {
 									ui.Icon(c, item.icon).Size(16, 16).TextColor(p.inkMuted)
@@ -292,23 +293,11 @@ func (a *app) settingsDangerButton(c *ui.Context, key, label string, p palette, 
 }
 
 func (a *app) settingsSectionBlock(c *ui.Context, title string, p palette, rows func()) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.inkMuted).Padding(0, 2)
-		ui.Column(c).FillWidth().Radius(p.rCard).Background(p.card).Border(1, p.lineSoft).
-			Dividers(1, p.lineSoft).Gap(1).Children(rows)
-	})
+	data.SectionBlock(c, p.core, title, rows)
 }
 
 func (a *app) settingsRow(c *ui.Context, title, detail string, p palette, control func()) {
-	ui.Row(c).FillWidth().Padding(14, 16).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink)
-			if detail != "" {
-				ui.Text(c, detail).FontSize(12).TextColor(p.inkFaint).Selectable()
-			}
-		})
-		ui.Box(c).Shrink(0).Children(control)
-	})
+	data.SettingRow(c, p.core, title, detail, control)
 }
 
 func (a *app) settingsButton(c *ui.Context, key, label string, p palette, onClick func()) {
