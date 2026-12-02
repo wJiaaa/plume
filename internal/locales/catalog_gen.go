@@ -6527,6 +6527,26 @@ func (msgs Messages) PanelPopoutLabel() string {
 	return Catalog.Format(msgs.locale, "panelPopoutLabel", nil)
 }
 
+// PanelFullScreenLabel says "全屏"
+// in the language the app shows.
+func PanelFullScreenLabel() string { return In(i18n.Locale()).PanelFullScreenLabel() }
+
+// PanelFullScreenLabel says "全屏"
+// in the language of msgs.
+func (msgs Messages) PanelFullScreenLabel() string {
+	return Catalog.Format(msgs.locale, "panelFullScreenLabel", nil)
+}
+
+// PanelExitFullScreenLabel says "退出全屏"
+// in the language the app shows.
+func PanelExitFullScreenLabel() string { return In(i18n.Locale()).PanelExitFullScreenLabel() }
+
+// PanelExitFullScreenLabel says "退出全屏"
+// in the language of msgs.
+func (msgs Messages) PanelExitFullScreenLabel() string {
+	return Catalog.Format(msgs.locale, "panelExitFullScreenLabel", nil)
+}
+
 // PanelCloseTabLabel says "关闭{title}"
 // in the language the app shows.
 func PanelCloseTabLabel(title string) string { return In(i18n.Locale()).PanelCloseTabLabel(title) }

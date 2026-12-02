@@ -33,6 +33,7 @@ func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
 	if len(a.panelTabs) == 0 {
 		a.activePanelTabID = 0
 		a.panelOpen = false
+		a.panelHeader.maximized = false
 	} else if a.activePanelTabID == tabID {
 		a.activePanelTabID = a.panelTabs[min(idx, len(a.panelTabs)-1)].id
 	}

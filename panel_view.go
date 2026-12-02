@@ -1,4 +1,4 @@
-// panel_view.go 渲染右侧面板外框、顶部标签条、窗格路由与开始页入口卡片。
+// panel_view.go 渲染右侧面板外框、窗格路由、开始页入口卡片与面板内二级工具栏按钮。
 package main
 
 import (
@@ -8,102 +8,6 @@ import (
 
 	"plume/internal/locales"
 )
-
-// buildPanelToggle 画钉在工作区右上角的单颗面板开关，开合时留在原处，图标右侧那格随开合淡入淡出。
-func (a *app) buildPanelToggle(c *ui.Context, p palette, top, right float32) {
-	m := locales.In(c.Locale())
-	label := m.PanelToggleOpen()
-	if a.panelOpen {
-		label = m.PanelToggleClose()
-	}
-	splitPaneToggleButton(c, "panel-toggle", label, label, a.panelOpen, true, a.reduceMotion(c), p, func() {
-		a.togglePanel(c)
-	}).Absolute().Top(top).Right(right).ZIndex(30)
-}
-
-// buildPanelTopRow 画 macOS 顶行里右侧面板上方的那一段：左端 20px 竖向分隔线与下方卡片内 1px 分隔线
-// 始终落在同一像素列；里面放标签条与快捷入口，空白处保留拖窗口。
-func (a *app) buildPanelTopRow(c *ui.Context, p palette, panelW, panelProgress, rightPad float32) {
-	innerW := max(float32(0), (panelW-1)*panelProgress)
-	if innerW < 0.5 && !a.panelOpen {
-		ui.Box(c.Key("panel-top-row")).Width(0).Shrink(0).FillHeight().Clip()
-		return
-	}
-	topRow := ui.Row(c.Key("panel-top-row")).Width(1 + innerW).Shrink(0).FillHeight().AlignItems(ui.Stretch).Clip()
-	fadeEnd := min(panelW-1, rightPad+48)
-	var dividerAlpha float32
-	if innerW > rightPad {
-		if span := fadeEnd - rightPad; span > 0 {
-			dividerAlpha = min(float32(1), (innerW-rightPad)/span)
-		} else {
-			dividerAlpha = 1
-		}
-	}
-	if dividerAlpha > 0.005 {
-		dividerColor := p.lineFloat.Alpha(dividerAlpha)
-		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, dividerColor, 0)
-		})
-	}
-	topRow.Children(func() {
-		inner := ui.Row(c.Key("panel-top-inner")).Width(panelW).Shrink(0).FillHeight().AlignItems(ui.Center).
-			Padding(0, rightPad, 0, 10).Gap(4).DragWindow()
-		if panelProgress < 0.999 {
-			inner.Opacity(panelProgress)
-		}
-		if !a.panelOpen {
-			inner.IgnoreInput(true)
-		}
-		inner.Children(func() {
-			a.buildPanelHeaderControls(c, p)
-		})
-	})
-}
-
-// buildPanelHeaderControls 画多类型面板标签条和「+」添加面板菜单按钮（对齐旧 Plume PanelArea.tsx）。
-func (a *app) buildPanelHeaderControls(c *ui.Context, p palette) {
-	m := locales.In(c.Locale())
-	active := a.activePanelTab()
-	activeID := 0
-	if active != nil {
-		activeID = active.id
-	}
-	ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.panelTabScroll).
-		Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
-		Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
-		for _, tab := range a.panelTabs {
-			a.buildPanelTabChip(c, tab, tab.id == activeID, p)
-		}
-	})
-
-	iconButton(c, p, iconButtonSpec{
-		key:        "panel-add-tab",
-		icon:       iconPlus,
-		label:      m.PanelAddLabel(),
-		size:       24,
-		iconSize:   13,
-		radius:     p.rSM,
-		active:     a.panelAddMenuOpen,
-		shrinkZero: true,
-		handle:     &a.panelAddBtnHandle,
-		onClick: func() {
-			next := !a.panelAddMenuOpen
-			a.closeTransientPopovers()
-			a.panelAddMenuOpen = next
-			a.panelAddMenuIdx = -1
-			if next {
-				a.panelAddMenuHandle.Focus(c)
-			}
-		},
-	})
-
-	if active != nil && active.kind != panelStart {
-		popID := active.id
-		a.panelHeaderIconButton(c, "panel-popout-tab", m.PanelPopoutLabel(), m.PanelPopoutLabel(), iconExternalLink, p, func() {
-			a.popoutPanelTab(c, popID)
-		})
-	}
-}
 
 func (a *app) panelHeaderIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, p palette, onClick func()) {
 	iconButton(c, p, iconButtonSpec{
@@ -119,84 +23,38 @@ func (a *app) panelHeaderIconButton(c *ui.Context, key, label, tip string, icon 
 	})
 }
 
-// buildPanelTabChip 对齐旧 Plume 的 ClosableTab：图标 + 名字 + 仅当前/悬停显露的关闭按钮。
-func (a *app) buildPanelTabChip(c *ui.Context, tab *panelTab, current bool, p palette) {
-	m := locales.In(c.Locale())
-	label := tab.labelFor(m)
-	chip := ui.Row(c.Key(fmt.Sprintf("panel-tab-%d", tab.id))).Height(26).Shrink(0).AlignItems(ui.Center).
-		Padding(0, 3, 0, 8).Gap(2).Radius(p.rBtn)
-	chipHovered := chip.Hovered()
-
-	bg := ui.Transparent
-	fg := p.inkFaint
-	if current {
-		bg = p.cardHover
-		fg = p.ink
-	} else if chipHovered {
-		bg = p.cardHover.Alpha(0.6)
-		fg = p.ink
-	}
-	p.hover(chip.Background(bg))
-
-	tabID := tab.id
-	chip.Children(func() {
-		sel := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-sel-%d", tabID))).FillHeight().AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Role(ui.RoleTab).AccessSelected(current).Label(label)
-		if tip := tab.tooltip(m); tip != "" {
-			sel.Tooltip(tip)
-		}
-		sel.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, tab.icon()).Size(13, 13).TextColor(fg)
-				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).MaxWidth(136).SingleLine()
-			})
-		})
-		sel.OnClick(func() { a.selectPanelTab(c, tabID) })
-
-		closeLabel := m.PanelCloseTabLabel(label)
-		closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-close-%d", tabID))).Size(18, 18).Shrink(0).Radius(p.rSM).
-			Center().Cursor(ui.CursorPointer).Label(closeLabel).Tooltip(closeLabel)
-		closeHovered := closeBtn.Hovered()
-		closeBg := ui.Transparent
-		closeFg := p.inkMuted
-		if closeHovered {
-			closeBg = p.elevated
-			closeFg = p.ink
-		}
-		opacity := float32(0)
-		switch {
-		case closeHovered:
-			opacity = 1
-		case current || chipHovered:
-			opacity = 0.65
-		}
-		p.hover(closeBtn.Background(closeBg).Opacity(opacity))
-		closeBtn.Children(func() {
-			ui.Icon(c, iconClose).Size(11, 11).TextColor(closeFg)
-		})
-		closeBtn.OnClick(func() { a.closePanelTab(c, tabID) })
-	})
-}
-
-// buildPanel 画合体圆角卡片右半边的侧边面板：外壳按动画进度裁宽度并画左侧 1px 分隔线，
-// 里面保持目标定宽，使终端/编辑器在开合动画期间不触发反复重排；拖拽分界线时进一步冻结终端宽度，松手后一次性重排。
-func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress float32, inCardHeader bool, toggleRightPad float32) {
+// buildPanel 画合体圆角卡片右半边的侧边面板：常规模式下按动画进度裁宽度并画左侧 1px 分隔线，
+// 内部保持目标定宽以避免开合或拖拽期间终端反复重排；全屏模式下撑满工作区且隐藏左侧分隔线。
+func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress float32, inCardHeader, maximized, compact bool, toggleRightPad float32) {
 	width := max(float32(0), innerPanelW*panelProgress)
-	if width < 0.5 && !a.panelOpen {
+	if !maximized && width < 0.5 && !a.panelOpen {
 		a.panelLastBodyW = 0
 		ui.Box(c.Key("panel-shell")).Width(0).Shrink(0).FillHeight().Clip().Bind(&a.panelHandle)
 		return
 	}
 	bodyW := max(float32(0), innerPanelW-1)
 	frozenTermW := float32(0)
-	if a.panelResizer.Dragging || a.sidebarResizer.Dragging {
+	if maximized {
+		a.panelLastBodyW = 0
+	} else if a.panelResizer.Dragging || a.sidebarResizer.Dragging {
 		frozenTermW = a.panelLastBodyW
 	} else {
 		a.panelLastBodyW = bodyW
 	}
-	ui.Row(c.Key("panel-shell")).Width(width).Shrink(0).FillHeight().AlignItems(ui.Stretch).
-		Background(p.shell).BorderWidth(0, 0, 0, 1).BorderColor(p.lineFloat).Clip().Bind(&a.panelHandle).Children(func() {
-		body := ui.Column(c.Key("panel-body")).Width(bodyW).Shrink(0).FillHeight().Background(p.shell)
+	shell := ui.Row(c.Key("panel-shell")).FillHeight().AlignItems(ui.Stretch).
+		Background(p.shell).Clip().Bind(&a.panelHandle)
+	if maximized {
+		shell.Grow(1).MinWidth(0)
+	} else {
+		shell.Width(width).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.lineFloat)
+	}
+	shell.Children(func() {
+		body := ui.Column(c.Key("panel-body")).FillHeight().Background(p.shell)
+		if maximized {
+			body.Grow(1).MinWidth(0).FillWidth()
+		} else {
+			body.Width(bodyW).Shrink(0)
+		}
 		if panelProgress < 0.999 {
 			body.Opacity(panelProgress)
 		}
@@ -206,8 +64,8 @@ func (a *app) buildPanel(c *ui.Context, p palette, innerPanelW, panelProgress fl
 		body.Children(func() {
 			if inCardHeader {
 				ui.Row(c.Key("panel-top-row")).Height(mainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).
-					Padding(0, toggleRightPad, 0, 10).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(p.lineFloat).Children(func() {
-					a.buildPanelHeaderControls(c, p)
+					Padding(0, toggleRightPad, 0, 10).BorderWidth(0, 0, 1, 0).BorderColor(p.lineFloat).Children(func() {
+					a.buildPanelHeaderControls(c, p, compact, p.shell)
 				})
 			}
 			a.buildPanelPane(c, p, frozenTermW)

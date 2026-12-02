@@ -29,6 +29,7 @@ func defaultPopoutWindowFactory(opts mygo.WindowOptions) popoutWindow {
 // sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建。
 type sessionPanelState struct {
 	open        bool
+	maximized   bool
 	width       float32
 	tabs        []*panelTab
 	activeTabID int
@@ -115,6 +116,7 @@ func (a *app) syncCurrentSessionPanelPersistence() {
 	}
 	a.sessionPanels[sid] = &sessionPanelState{
 		open:        a.panelOpen,
+		maximized:   a.panelHeader.maximized,
 		width:       a.prefs.PanelWidth,
 		tabs:        a.panelTabs,
 		activeTabID: a.activePanelTabID,
@@ -137,6 +139,7 @@ func (a *app) saveCurrentSessionPanelState() {
 	}
 	a.sessionPanels[a.currentID] = &sessionPanelState{
 		open:        a.panelOpen,
+		maximized:   a.panelHeader.maximized,
 		width:       a.prefs.PanelWidth,
 		tabs:        a.panelTabs,
 		activeTabID: a.activePanelTabID,
@@ -146,9 +149,11 @@ func (a *app) saveCurrentSessionPanelState() {
 
 func (a *app) restoreSessionPanelState(sessionID string) {
 	a.closePanelAddMenu()
+	a.resetPanelHeaderTransient()
 	if a.sessionPanels != nil {
 		if live, ok := a.sessionPanels[sessionID]; ok && live != nil {
 			a.panelOpen = live.open
+			a.panelHeader.maximized = live.maximized && live.open
 			a.panelTabs = live.tabs
 			a.activePanelTabID = live.activeTabID
 			if live.width >= panelMinWidth {
@@ -159,6 +164,7 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 	}
 
 	a.panelOpen = false
+	a.panelHeader.maximized = false
 	a.panelTabs = nil
 	a.activePanelTabID = 0
 
@@ -284,6 +290,7 @@ func (a *app) cleanupSessionPanels(sessionID string) {
 		a.panelTabs = nil
 		a.activePanelTabID = 0
 		a.panelOpen = false
+		a.panelHeader.maximized = false
 	}
 	if a.prefs.PanelSessions != nil {
 		if _, exists := a.prefs.PanelSessions[sessionID]; exists {

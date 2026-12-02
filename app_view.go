@@ -9,6 +9,8 @@ import (
 )
 
 func (a *app) view(c *ui.Context) {
+	a.flushPendingPanelHeaderActions(c)
+
 	// 把后台或事件里排队的 Toast 冲进 MyGo 原生 Toast 管理器。
 	if len(a.pendingToasts) > 0 {
 		for _, t := range a.pendingToasts {
@@ -52,15 +54,22 @@ func (a *app) view(c *ui.Context) {
 			a.closeTransientPopovers()
 			a.togglePanelKindShortcut(c, panelGit)
 		}
-		if !a.hasAnyOverlayOpen() && !a.panelFocusWithin(c) {
-			if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
-				a.stepHistory(-1)
+		if !a.hasAnyOverlayOpen() {
+			escapeHandled := false
+			if a.panelOpen && a.panelHeader.maximized && !a.panelConsumesEscape(c) && c.Shortcut(0, ui.KeyEscape) {
+				a.setPanelMaximized(c, false)
+				escapeHandled = true
 			}
-			if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
-				a.stepHistory(1)
-			}
-			if a.inputHistoryCursor < 0 && c.Shortcut(0, ui.KeyEscape) {
-				a.stopCurrent()
+			if !a.panelFocusWithin(c) {
+				if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
+					a.stepHistory(-1)
+				}
+				if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
+					a.stepHistory(1)
+				}
+				if !escapeHandled && a.inputHistoryCursor < 0 && c.Shortcut(0, ui.KeyEscape) {
+					a.stopCurrent()
+				}
 			}
 		}
 	}
@@ -89,6 +98,7 @@ func (a *app) view(c *ui.Context) {
 	if a.panelOpen {
 		panelTarget = 1
 	}
+	panelFull := a.panelOpen && a.panelHeader.maximized
 	sidebarW, maxSidebarW := a.sidebarWidthFor(winW)
 	panelToggleRight := max(cardInset+8, bar.Right+8)
 	panelTogglePad := max(panelToggleRoom, bar.Right+8+28+6-cardInset)
@@ -113,14 +123,14 @@ func (a *app) view(c *ui.Context) {
 			sidebarEdgeTarget = 1
 		}
 		panelEdgeTarget := float32(0)
-		if panelEdgeActive {
+		if panelEdgeActive && !panelFull {
 			panelEdgeTarget = 1
 		}
 		edgeAnim := hoverFadeAnimation(a.reduceMotion(c))
 		sidebarEdgeAlpha := mainFrame.AnimateTo("sidebar-resize-edge", sidebarEdgeTarget, edgeAnim)
 		panelEdgeAlpha := mainFrame.AnimateTo("panel-resize-edge", panelEdgeTarget, edgeAnim)
 		showSidebarEdge := sidebarEdgeAlpha > 0.005 && curSidebarW >= 1
-		showPanelEdge := panelEdgeAlpha > 0.005 && curPanelW >= 1
+		showPanelEdge := !panelFull && panelEdgeAlpha > 0.005 && curPanelW >= 1
 		if showSidebarEdge || showPanelEdge {
 			maxAlpha := lerpFloat32(0.14, 0.16, p.darkMix)
 			mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
@@ -140,8 +150,10 @@ func (a *app) view(c *ui.Context) {
 				inlineOpen = 0
 			}
 			a.buildSidebar(c, p, innerSidebarW, inlineOpen)
-			chatContent()
-			a.buildPanel(c, p, innerPanelW, panelProgress, hasHeaderBar, panelTogglePad)
+			if !panelFull {
+				chatContent()
+			}
+			a.buildPanel(c, p, innerPanelW, panelProgress, hasHeaderBar, panelFull, narrowDrawer, panelTogglePad)
 			a.buildPluginSurfaces(c, p)
 		})
 	}
@@ -232,14 +244,20 @@ func (a *app) view(c *ui.Context) {
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
 					Padding(0, cardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
 					showTitle := a.hasActiveChatTitle()
-					a.buildSidebarTopRow(c, p, topBarH, sidebarW, openProgress, navStartX+topToolbarWidth, showTitle)
-					ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
-						Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
-						if showTitle {
-							a.buildChatTitleControl(c, p)
-						}
-					})
-					a.buildPanelTopRow(c, p, panelW, panelProgress, panelTogglePad)
+					a.buildSidebarTopRow(c, p, topBarH, sidebarW, openProgress, navStartX+topToolbarWidth, showTitle || panelFull)
+					if !panelFull {
+						ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
+							Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
+							if showTitle {
+								a.buildChatTitleControl(c, p)
+							}
+						})
+					}
+					panelTopLeftPad := float32(10)
+					if panelFull {
+						panelTopLeftPad = titlePadLeft
+					}
+					a.buildPanelTopRow(c, p, panelW, panelProgress, panelTopLeftPad, panelTogglePad, panelFull, narrowDrawer)
 				})
 				ui.Column(c.Key("frame-wrap")).Grow(1).MinHeight(0).FillWidth().
 					Padding(0, cardInset, cardInset, 0).Children(func() {

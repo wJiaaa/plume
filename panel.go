@@ -281,7 +281,7 @@ func (a *app) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW
 	return buildEdgeResizer(c, &a.panelResizer, edgeResizerSpec{
 		key:          "panel-resizer",
 		label:        m.PanelResizeLabel(),
-		enabled:      a.panelOpen && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
+		enabled:      a.panelOpen && !a.panelHeader.maximized && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
 		topInset:     topInset,
 		curWidth:     panelW,
 		minWidth:     minPanelW,

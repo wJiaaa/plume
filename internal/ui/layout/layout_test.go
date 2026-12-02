@@ -56,4 +56,7 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 	if m := VerticalFadeMask(0.1, 0.1); len(m.Stops) != 10 {
 		t.Fatalf("双向羽化遮罩停靠点数应为 10，实际 %d", len(m.Stops))
 	}
+	if g := EdgeFadeGradient(p.Shell, 90); g.Angle != 90 || len(g.Stops) != 8 {
+		t.Fatalf("水平渐隐梯度异常：angle=%v stops=%d", g.Angle, len(g.Stops))
+	}
 }

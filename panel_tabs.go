@@ -1,9 +1,93 @@
-// panel_tabs.go 管理面板开关、快捷键切换以及多标签页的创建、激活与清理。
+// panel_tabs.go 管理面板开关、快捷键切换、顶栏全屏/瞬态状态以及多标签页的创建、激活与清理。
 package main
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 )
+
+// panelHeaderState 聚合右侧面板顶栏的瞬态交互状态：全屏开关、自动滚入视野、横滚渐隐同步、普通滚轮平滑与中键关闭。
+type panelHeaderState struct {
+	maximized         bool
+	revealActiveTab   bool
+	lastActiveTabID   int
+	lastTabCount      int
+	lastActiveLabel   string
+	lastPanelOpen     bool
+	lastMaximized     bool
+	lastScrollMaxX    float32
+	lastScrollViewW   float32
+	lastWheelAt       time.Time
+	nativeSideways    bool
+	wheelTargetX      float32
+	wheelActive       bool
+	middleDownTabID   int
+	pendingCloseTabID int
+}
+
+func (a *app) flushPendingPanelHeaderActions(c *ui.Context) {
+	if id := a.panelHeader.pendingCloseTabID; id != 0 {
+		a.panelHeader.pendingCloseTabID = 0
+		a.closePanelTab(c, id)
+	}
+}
+
+func (a *app) resetPanelHeaderTransient() {
+	a.panelHeader.revealActiveTab = true
+	a.panelHeader.wheelActive = false
+	a.panelHeader.nativeSideways = false
+	a.panelHeader.middleDownTabID = 0
+	a.panelHeader.pendingCloseTabID = 0
+	a.panelTabScroll.X = 0
+}
+
+func (a *app) setPanelMaximized(c *ui.Context, maximized bool) {
+	if a.panelHeader.maximized == maximized {
+		return
+	}
+	a.closePanelAddMenu()
+	a.panelHeader.maximized = maximized
+	a.panelHeader.revealActiveTab = true
+	if a.sessionPanels != nil {
+		if st := a.sessionPanels[a.currentID]; st != nil {
+			st.maximized = maximized
+		}
+	}
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *app) togglePanelMaximized(c *ui.Context) {
+	a.setPanelMaximized(c, !a.panelHeader.maximized)
+}
+
+// panelConsumesEscape 判断当前面板内是否有优先处理 Escape 的聚焦控件（终端 PTY、文件筛选/新建输入框、Git 提交框）。
+func (a *app) panelConsumesEscape(c *ui.Context) bool {
+	tab := a.activePanelTab()
+	if tab == nil {
+		return false
+	}
+	switch tab.kind {
+	case panelTerminal:
+		return tab.handle.Focused(c)
+	case panelFiles:
+		if tab.files != nil {
+			if tab.files.creatingFile && tab.files.newFileInput.Focused(c) {
+				return true
+			}
+			if tab.files.query != "" && a.panelHandle.FocusWithin(c) {
+				return true
+			}
+		}
+	case panelGit:
+		if tab.git != nil && tab.git.commitInput.Focused(c) {
+			return true
+		}
+	}
+	return false
+}
 
 func (a *app) newStartTab() *panelTab {
 	a.nextPanelTabID++
@@ -78,6 +162,7 @@ func (a *app) closePanel(c *ui.Context) {
 		}
 	}
 	a.panelOpen = false
+	a.panelHeader.maximized = false
 	a.syncCurrentSessionPanelPersistence()
 	if c != nil {
 		if wasFocused && !a.settingsOpen && !a.modelMenuOpen && !a.hasSessionDialog() && !a.hasProjectDialog() {
@@ -177,10 +262,12 @@ func (a *app) togglePanelKindShortcut(c *ui.Context, kind panelTabKind) {
 func (a *app) selectPanelTab(c *ui.Context, id int) {
 	a.closePanelAddMenu()
 	if a.activePanelTabID == id {
+		a.panelHeader.revealActiveTab = true
 		if c != nil {
 			if tab := a.activePanelTab(); tab != nil && tab.kind == panelTerminal && tab.term != nil {
 				tab.handle.Focus(c)
 			}
+			c.Invalidate()
 		}
 		return
 	}
@@ -225,6 +312,7 @@ func (a *app) closePanelTab(c *ui.Context, id int) {
 	if len(a.panelTabs) == 0 {
 		a.activePanelTabID = 0
 		a.panelOpen = false
+		a.panelHeader.maximized = false
 		a.syncCurrentSessionPanelPersistence()
 		if c != nil {
 			if wasFocused && !a.settingsOpen && !a.modelMenuOpen && !a.hasSessionDialog() && !a.hasProjectDialog() {

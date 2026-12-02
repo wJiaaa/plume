@@ -611,6 +611,8 @@
   "panelTabListLabel": "Panel tabs",
   "panelAddLabel": "Add panel",
   "panelPopoutLabel": "Open in separate window",
+  "panelFullScreenLabel": "Full screen",
+  "panelExitFullScreenLabel": "Exit full screen",
   "panelCloseTabLabel": "Close {title}",
   "panelAddMenuLabel": "Add panel menu",
   "panelTerminalStartFailed": "Unable to start terminal",

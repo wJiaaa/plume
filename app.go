@@ -143,6 +143,7 @@ type app struct {
 	panelHandle        ui.Handle
 	panelTabs          []*panelTab
 	panelTabScroll     ui.ScrollState
+	panelHeader        panelHeaderState
 	activePanelTabID   int
 	nextPanelTabID     int
 	nextTerminalNum    int

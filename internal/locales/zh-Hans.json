@@ -1463,6 +1463,8 @@
   "panelTabListLabel": "面板标签",
   "panelAddLabel": "添加面板",
   "panelPopoutLabel": "在独立窗口中打开",
+  "panelFullScreenLabel": "全屏",
+  "panelExitFullScreenLabel": "退出全屏",
   "panelCloseTabLabel": "关闭{title}",
   "@panelCloseTabLabel": {
     "placeholders": {

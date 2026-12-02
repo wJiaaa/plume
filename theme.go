@@ -292,6 +292,7 @@ var (
 	iconZoomIn            = icons.ZoomIn
 	iconZoomOut           = icons.ZoomOut
 	iconMaximize2         = icons.Maximize2
+	iconMinimize2         = icons.Minimize2
 	iconCircleStop        = icons.CircleStop
 	iconFileJson          = icons.FileJson
 	iconSplit             = icons.Split
