@@ -18,6 +18,8 @@ import (
 type parsedToolArgs struct {
 	valid       bool
 	name        string
+	pending     bool
+	done        bool
 	inputPtr    *byte
 	inputLen    int
 	partial     string
@@ -100,18 +102,21 @@ func (tc *toolCallEntry) ensureParsedArgs() *parsedToolArgs {
 	if len(tc.input) > 0 {
 		ptr = &tc.input[0]
 	}
-	if p.valid && p.name == tc.name && p.inputPtr == ptr && p.inputLen == len(tc.input) && p.partial == tc.partialInput {
+	if p.valid && p.name == tc.name && p.pending == tc.pending && p.done == tc.done &&
+		p.inputPtr == ptr && p.inputLen == len(tc.input) && p.partial == tc.partialInput {
 		return p
 	}
 	var eff json.RawMessage
 	if len(tc.input) > 0 {
 		eff = tc.input
-	} else if strings.TrimSpace(tc.partialInput) != "" && json.Valid([]byte(tc.partialInput)) {
+	} else if !tc.pending && strings.TrimSpace(tc.partialInput) != "" && json.Valid([]byte(tc.partialInput)) {
 		eff = json.RawMessage(tc.partialInput)
 	}
 	next := parsedToolArgs{
 		valid:     true,
 		name:      tc.name,
+		pending:   tc.pending,
+		done:      tc.done,
 		inputPtr:  ptr,
 		inputLen:  len(tc.input),
 		partial:   tc.partialInput,
@@ -142,19 +147,10 @@ func (tc *toolCallEntry) ensureParsedArgs() *parsedToolArgs {
 			}
 		}
 	}
-	if tc.partialInput != "" {
-		if next.path == "" {
-			next.path = extractStreamedJSONString(tc.partialInput, "path")
-		}
-		if next.command == "" {
-			next.command = extractStreamedJSONString(tc.partialInput, "command")
-		}
-		if next.pattern == "" {
-			next.pattern = extractStreamedJSONString(tc.partialInput, "pattern")
-		}
-		if next.description == "" {
-			next.description = extractStreamedJSONString(tc.partialInput, "description")
-		}
+	// 对齐旧 Plume ToolCard.tsx writeDraft + streamed-arguments.ts：
+	// 参数流式未收尾时仅 write 提前提取路径（配合行数统计），其余工具等参数落定（tc.input）再解析。
+	if tc.name == "write" && tc.pending && !tc.done && tc.partialInput != "" && next.path == "" {
+		next.path = extractStreamedJSONString(tc.partialInput, "path")
 	}
 	switch tc.name {
 	case "read", "ls", "glob", "grep":

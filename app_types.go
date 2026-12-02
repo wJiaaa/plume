@@ -69,13 +69,25 @@ type chatMessage struct {
 	usage        *llm.Usage
 	copiedUntil  time.Time
 
-	// 运行行在流式期间的进展、滑动窗口采样和到达记录（按视图时钟 c.Now 记）。
+	// runStartedAt 供运行行按视图时钟 c.Now 计本轮耗时（历史与单测可直接预设）。
 	runStartedAt time.Time
+}
+
+// turnRunMetrics 追踪整轮对话的运行行状态（跨多步工具调用保持连续，对齐旧 Plume RunningIndicator）。
+type turnRunMetrics struct {
+	turnKey      int
+	startedAt    time.Time
+	progressStep int
 	progressLen  int
 	progressAt   time.Time
+	seenProgress bool
+	proseMsgID   int
+	proseLen     int
+	proseAt      time.Time
 	rateSamples  []rateSample
 	liveRate     float64
 	arrivals     []textArrival
+	traceMsgID   int
 	traceChars   int
 }
 
@@ -173,6 +185,8 @@ type sessionView struct {
 	lastToolName       string
 	lastToolSummary    string
 	lastToolFinishedAt time.Time
+	// turnRun 承载当前活跃回合的运行行速率、心电图与静默计时状态。
+	turnRun turnRunMetrics
 	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
 	touchedFiles map[string]bool
 	// selQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。

@@ -126,7 +126,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 	wrap.Children(func() {
 		// 标题行：按字宽贴紧、无框无底色，悬停或展开文字深一档（对齐 .tool-group-head）。
 		hdr := ui.ButtonBase(c.Key("toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
-			Padding(2, 0).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable)
+			Padding(2, 0).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
 		if expandable {
 			hdr.Cursor(ui.CursorPointer)
 		}
@@ -141,7 +141,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 					iconCol := p.inkFaint
 					if calls[0].isRealFailure() {
 						iconCol = p.danger
-					} else if (expandable && hdr.Hovered()) || open || isLive {
+					} else if (expandable && hdr.Hovered()) || open {
 						iconCol = baseFg
 					}
 					ui.Icon(c, toolSemanticIcon(calls[0].name)).Size(13, 13).TextColor(iconCol).Shrink(0)
@@ -277,7 +277,7 @@ func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string
 	}
 	item.Children(func() {
 		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(5, 10).
-			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable)
+			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable).DimDisabled(false)
 		p.hover(row)
 		if expandable {
 			row.Cursor(ui.CursorPointer)

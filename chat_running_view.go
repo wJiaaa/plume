@@ -4,8 +4,10 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
@@ -30,57 +32,75 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	}
 
 	now := c.Now()
+	turnKey := m.id
+	if len(turnMsgs) > 0 && turnMsgs[0] != nil {
+		turnKey = turnMsgs[0].id
+	}
+	var fallbackRun turnRunMetrics
+	run := &fallbackRun
+	if view != nil {
+		run = &view.turnRun
+	}
 	if !m.done {
-		observeReplyProgress(m, now)
+		observeTurnProgress(run, turnMsgs, m, now)
 	}
 
-	// 收集本轮正在执行（含流式 pending）的工具。
-	var activeCalls []*toolCallEntry
-	for _, tm := range turnMsgs {
-		for _, tc := range tm.toolCalls {
-			if !tc.done && !isUnclassifiedPendingTool(tc) {
-				activeCalls = append(activeCalls, tc)
-			}
-		}
-	}
+	// 只收集本轮已开跑且未完成的调用（参数还在写、排着队、等批准的不算，对齐 RunningIndicator runningCalls）。
+	activeCalls := turnRunningCalls(turnMsgs)
 	toolsBusy := len(activeCalls) > 0
 	retrying := m.retry != nil
 
-	answering := strings.TrimSpace(m.text) != ""
+	answering := runningRowShouldHide(turnMsgs, m)
 	_, _, draftChars := replyActiveBytesAndChars(m)
 	hasDraft := draftChars > 0
-	quietFor := time.Duration(0)
-	if !m.progressAt.IsZero() {
-		quietFor = max(now.Sub(m.progressAt), 0)
+	proseQuiet := time.Duration(0)
+	if !run.proseAt.IsZero() {
+		proseQuiet = max(now.Sub(run.proseAt), 0)
 	}
-	stalled := !m.done && answering && quietFor >= runningRowStall
-	if m.done || (answering && !stalled && !toolsBusy) {
+	proseStalled := !m.done && answering && proseQuiet >= runningRowStall
+	if m.done || (answering && !proseStalled && !toolsBusy) {
 		if !m.done {
-			c.After(runningRowStall - quietFor)
+			c.After(runningRowStall - proseQuiet)
 		}
-		ui.Box(c.Key(fmt.Sprintf("run-slot-%d", m.id))).Height(24)
+		ui.Box(c.Key(fmt.Sprintf("run-slot-%d", turnKey))).Height(24)
 		return
 	}
 
-	turnStart := m.runStartedAt
-	if len(turnMsgs) > 0 && !turnMsgs[0].runStartedAt.IsZero() {
-		turnStart = turnMsgs[0].runStartedAt
+	quietFor := time.Duration(0)
+	if !run.progressAt.IsZero() {
+		quietFor = max(now.Sub(run.progressAt), 0)
+	}
+	turnStart := run.startedAt
+	if turnStart.IsZero() {
+		turnStart = now
 	}
 	elapsed := max(now.Sub(turnStart), 0)
 	awaiting := !hasDraft
-	c.After(nextRunningWake(elapsed, quietFor, awaiting))
 
-	mood := "breathing"
-	var idlePhrase string
-	var factKey string
-	var factText string
-	if retrying {
-		mood = "connecting"
-		factKey = "idle"
-	} else if toolsBusy {
-		toolName := activeCalls[len(activeCalls)-1].name
-		toolSum := summarizeToolInput(toolName, activeCalls[len(activeCalls)-1].effectiveInput())
-		mood = runningMood(toolName, toolSum, false, false)
+	latestCall := latestTurnCall(turnMsgs, view)
+	freshTool := latestCall.ok && (latestCall.running || (!latestCall.finishedAt.IsZero() && max(now.Sub(latestCall.finishedAt), 0) < runningToolHold))
+	// 对齐 RunningIndicator Stage：刚跑完的工具在还没开口的 2 秒缓冲期内照旧算 tool 阶段，托住 tok/s 不闪收。
+	inToolStage := !retrying && (toolsBusy || (freshTool && awaiting))
+	streamStalled := !retrying && !inToolStage && !awaiting && quietFor >= runningStreamStall
+	streaming := !retrying && !inToolStage && !awaiting && !streamStalled
+
+	wake := nextRunningWake(elapsed, quietFor, awaiting)
+	if freshTool && !latestCall.running && !latestCall.finishedAt.IsZero() {
+		if rem := runningToolHold - max(now.Sub(latestCall.finishedAt), 0); rem > 0 && rem < wake {
+			wake = rem
+		}
+	}
+	c.After(wake)
+
+	writing := !m.done && len(m.toolCalls) == 0 && strings.TrimSpace(m.text) != ""
+	toolHintName, toolHintSummary := "", ""
+	if freshTool {
+		toolHintName, toolHintSummary = latestCall.name, latestCall.summary
+	}
+	mood := runningMood(toolHintName, toolHintSummary, retrying, writing)
+	idlePhrase := runningPhraseForMood(mood, elapsed)
+	factKey, factText := "idle", ""
+	if !retrying && toolsBusy {
 		factText = describeRunningCallsFor(msgs, activeCalls, a.currentSessionCWD())
 		if len(activeCalls) == 1 && activeCalls[0].id != "" {
 			factKey = activeCalls[0].id
@@ -89,42 +109,12 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 		} else {
 			factKey = "tool:" + factText
 		}
-		idlePhrase = runningPhraseForMood(mood, elapsed)
-	} else {
-		toolHintName, toolHintSummary := "", ""
-		if !view.lastToolFinishedAt.IsZero() && now.Sub(view.lastToolFinishedAt) < runningToolHold {
-			toolHintName = view.lastToolName
-			toolHintSummary = view.lastToolSummary
-		}
-		mood = runningMood(toolHintName, toolHintSummary, retrying, answering)
-		factKey = "idle"
-		idlePhrase = runningPhraseForMood(mood, elapsed)
 	}
 
-	// 本轮累计已输出 token（含思考与工具参数估算；纯空白未开口时不计入）。
-	tokens := 0
-	if hasDraft {
-		tokens += int(math.Round(float64(draftChars) / charsPerToken))
-	}
-	for _, tm := range turnMsgs {
-		if tm == m {
-			continue
-		}
-		if tm.outputTokens > 0 {
-			tokens += tm.outputTokens
-		} else {
-			_, _, cDraft := replyActiveBytesAndChars(tm)
-			if cDraft > 0 {
-				tokens += int(math.Round(float64(cDraft) / charsPerToken))
-			}
-		}
-	}
-
-	streamStalled := !awaiting && !toolsBusy && quietFor >= runningStreamStall
-	streaming := !awaiting && !streamStalled && !toolsBusy
+	tokens := turnOutputTokens(turnMsgs, m, draftChars)
 	var statusText string
 	var statusWarn bool
-	if !toolsBusy && !retrying {
+	if !retrying && !inToolStage {
 		statusText, statusWarn = runningStageStatusFor(msgs, awaiting, quietFor)
 	}
 
@@ -134,8 +124,8 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 		}
 	}
 
-	// 不留行间距：间距和分隔点画在每段读数里面，收起时一起收成 0，不在行里留一道空（对齐 Readout 的 pl-2）。
-	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).AlignItems(ui.Center).Clip()
+	// 按回合首条消息建 key：跨多步工具调用不卸载重挂，思考球、650ms 保持与读数缓走全程连贯。
+	row := ui.Row(c.Key(fmt.Sprintf("run-%d", turnKey))).Height(24).AlignItems(ui.Center).Clip()
 	animateArrivalFade(c, row, motion.DurationSmall, motion.EaseOut, reduced)
 
 	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
@@ -166,9 +156,9 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	if tokens > 0 {
 		shownTokens = max(1, int(math.Round(float64(plumeCountUp(c, row, "run-tokens", float32(tokens), 520*time.Millisecond, false, reduced)))))
 	}
-	shownRate := m.liveRate
-	if (streaming || toolsBusy) && m.liveRate >= 0.05 {
-		shownRate = float64(plumeCountUp(c, row, "run-rate", float32(m.liveRate), 240*time.Millisecond, true, reduced))
+	shownRate := run.liveRate
+	if (streaming || inToolStage) && run.liveRate >= 0.05 {
+		shownRate = float64(plumeCountUp(c, row, "run-rate", float32(run.liveRate), 240*time.Millisecond, true, reduced))
 	}
 
 	statusKey := "stalled"
@@ -192,13 +182,13 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 				baseCol = p.inkFaint
 			}
 			ui.Box(c).Width(8).Shrink(0)
-			plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), phraseKey, shownPhrase, 13, baseCol, p.ink, phraseGlide, reduced)
+			plumeSwapText(c, fmt.Sprintf("run-swap-%d", turnKey), phraseKey, shownPhrase, 13, baseCol, p.ink, phraseGlide, reduced)
 		}
 		plumeReadout(c, p, "run-elapsed", true, shownPhrase != "", sep, reduced, readoutText(formatElapsed(elapsed)))
 		plumeReadout(c, p, "run-tokens", shownTokens > 0, true, sep, reduced, readoutText("↓ "+formatTokens(shownTokens)+" tokens"))
-		plumeReadout(c, p, "run-rate", (streaming || toolsBusy) && shownRate >= 0.05, true, sep, reduced, readoutText(fmt.Sprintf("%.1f tok/s", shownRate)))
-		plumeReadout(c, p, "run-trace", streaming && len(m.arrivals) > 0, true, sep, reduced, func() {
-			drawStreamTrace(c, m.arrivals, p.accent, reduced)
+		plumeReadout(c, p, "run-rate", (streaming || inToolStage) && shownRate >= 0.05, true, sep, reduced, readoutText(fmt.Sprintf("%.1f tok/s", shownRate)))
+		plumeReadout(c, p, "run-trace", streaming && run.seenProgress && len(run.arrivals) > 0, true, sep, reduced, func() {
+			drawStreamTrace(c, run.arrivals, p.accent, reduced)
 		})
 		plumeReadout(c, p, "run-stage", statusText != "", true, sep, reduced, func() {
 			if shownStatus.text == "" {
@@ -210,7 +200,7 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 				litCol = p.warning.Mix(p.ink, 0.45)
 			}
 			// 换了一种状态才滚；停住时秒数在走只缓宽度（对齐 RollWords rollKey）。
-			plumeRollText(c, fmt.Sprintf("run-stage-%d", m.id), shownStatus.key, shownStatus.text, 13, baseCol, litCol, true, reduced)
+			plumeRollText(c, fmt.Sprintf("run-stage-%d", turnKey), shownStatus.key, shownStatus.text, 13, baseCol, litCol, true, reduced)
 		})
 	})
 }
@@ -220,4 +210,107 @@ type runningStatus struct {
 	key  string
 	text string
 	warn bool
+}
+
+// turnRunningCalls 返回本轮已开跑且未完成的调用，按开跑先后排序（对齐 RunningIndicator runningCalls）。
+// 参数还在写、排着队或等批准（startedAt 为零）的不算。
+func turnRunningCalls(turnMsgs []*chatMessage) []*toolCallEntry {
+	var running []*toolCallEntry
+	for _, tm := range turnMsgs {
+		for _, tc := range tm.toolCalls {
+			if !tc.done && !tc.startedAt.IsZero() {
+				running = append(running, tc)
+			}
+		}
+	}
+	slices.SortStableFunc(running, func(a, b *toolCallEntry) int {
+		return a.startedAt.Compare(b.startedAt)
+	})
+	return running
+}
+
+// latestTurnCall 返回本轮最新开跑的调用，无运行中调用时返回最近完成的调用（对齐 RunningIndicator latestCall）。
+func latestTurnCall(turnMsgs []*chatMessage, view *sessionView) latestCallInfo {
+	var runningTC *toolCallEntry
+	var doneTC *toolCallEntry
+	hasTurnTool := false
+	for _, tm := range turnMsgs {
+		for _, tc := range tm.toolCalls {
+			hasTurnTool = true
+			if !tc.done {
+				if !tc.startedAt.IsZero() && (runningTC == nil || tc.startedAt.After(runningTC.startedAt)) {
+					runningTC = tc
+				}
+				continue
+			}
+			if !tc.finishedAt.IsZero() && (doneTC == nil || tc.finishedAt.After(doneTC.finishedAt)) {
+				doneTC = tc
+			}
+		}
+	}
+	if runningTC != nil {
+		return latestCallInfo{
+			name:    runningTC.name,
+			summary: summarizeToolInput(runningTC.name, runningTC.effectiveInput()),
+			running: true,
+			ok:      true,
+		}
+	}
+	if doneTC != nil {
+		return latestCallInfo{
+			name:       doneTC.name,
+			summary:    summarizeToolInput(doneTC.name, doneTC.effectiveInput()),
+			finishedAt: doneTC.finishedAt,
+			ok:         true,
+		}
+	}
+	if hasTurnTool && view != nil && !view.lastToolFinishedAt.IsZero() {
+		return latestCallInfo{
+			name:       view.lastToolName,
+			summary:    view.lastToolSummary,
+			finishedAt: view.lastToolFinishedAt,
+			ok:         true,
+		}
+	}
+	return latestCallInfo{}
+}
+
+// runningRowShouldHide 判断当前步正文是否应让运行行隐去（对齐 running-line.ts looksLikeAnswer || leadsTheTurn）：
+// 首次调工具前开口，或本步正文已含换行/超过 150 字时隐去；工具间穿插短旁白时保持运行行可见。
+func runningRowShouldHide(turnMsgs []*chatMessage, m *chatMessage) bool {
+	if m == nil || m.done || len(m.toolCalls) > 0 {
+		return false
+	}
+	trimmed := strings.TrimSpace(m.text)
+	if trimmed == "" {
+		return false
+	}
+	if strings.Contains(trimmed, "\n") || utf8.RuneCountInString(trimmed) > runningAnswerChars {
+		return true
+	}
+	for _, tm := range turnMsgs {
+		if len(tm.toolCalls) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。
+func turnOutputTokens(turnMsgs []*chatMessage, m *chatMessage, draftChars int) int {
+	tokens := 0
+	if draftChars > 0 {
+		tokens += int(math.Round(float64(draftChars) / charsPerToken))
+	}
+	for _, tm := range turnMsgs {
+		if tm == m {
+			continue
+		}
+		if tm.outputTokens > 0 {
+			tokens += tm.outputTokens
+		} else if _, _, cDraft := replyActiveBytesAndChars(tm); cDraft > 0 {
+			tokens += int(math.Round(float64(cDraft) / charsPerToken))
+		}
+	}
+	return tokens
 }
