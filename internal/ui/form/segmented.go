@@ -14,10 +14,27 @@ type segmentedState struct {
 	edge motion.EdgeTrack
 }
 
-// Segmented 渲染无外描边、2px 同心内衬的分段选择器（compact=true 为 24px 紧凑档，false 为 30px 常规档）。
-// 指示块通过 satin EdgeTrack 在 Draw 阶段按 painter.Now() 推进，动画帧只重绘不触发整树重排。
+// SegmentedOption 描述分段选择器中的单个选项（支持纯文字、图标+文字或纯图标紧凑模式）。
+type SegmentedOption struct {
+	Label    string
+	Tooltip  string
+	Icon     *ui.SVG
+	IconSize float32
+	IconOnly bool
+}
+
+// Segmented 渲染无外描边、2px 同心内衬的纯文字分段选择器（compact=true 为 24px 紧凑档，false 为 30px 常规档）。
 func Segmented(c *ui.Context, p theme.Palette, key string, selected *int, labels []string, compact, reduced bool) (changed bool) {
-	n := len(labels)
+	opts := make([]SegmentedOption, len(labels))
+	for i, l := range labels {
+		opts[i] = SegmentedOption{Label: l}
+	}
+	return SegmentedOptions(c, p, key, selected, opts, compact, reduced)
+}
+
+// SegmentedOptions 渲染支持图标与文字选项的分段选择器；指示块通过 satin EdgeTrack 在 Draw 阶段按 painter.Now() 推进。
+func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int, opts []SegmentedOption, compact, reduced bool) (changed bool) {
+	n := len(opts)
 	if n == 0 || selected == nil {
 		return false
 	}
@@ -30,31 +47,56 @@ func Segmented(c *ui.Context, p theme.Palette, key string, selected *int, labels
 	cellH := theme.HeightCompact
 	padX := theme.Space12
 	fontSize := theme.FontSmall
+	defaultIconSize := float32(13.5)
 	if compact {
 		trackH = theme.HeightSM
 		cellH = 20
 		padX = theme.Space8
 		fontSize = theme.FontLabel
 		outerR = p.RSM
+		defaultIconSize = 12.5
 	}
 	railR := max(float32(0), outerR-2)
 
-	track := ui.Row(c.Key(key)).Height(trackH).Padding(2).Gap(2).Radius(outerR).Background(p.Ink.Alpha(0.06)).AlignItems(ui.Center)
+	track := ui.Row(c.Key(key)).Height(trackH).Padding(2).Gap(2).Radius(outerR).Background(p.Ink.Alpha(0.06)).AlignItems(ui.Center).Shrink(0)
 	st := ui.Local(track, "plume-seg", func() segmentedState { return segmentedState{} })
 	trackRect := track.Bounds()
 
 	itemRects := make([]ui.Rect, n)
 	track.Children(func() {
-		for i, label := range labels {
+		for i, opt := range opts {
 			act := *selected == i
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).Height(cellH).Padding(0, padX).Radius(railR).
-				Center().Cursor(ui.CursorPointer).Label(label)
+			cellPadX := padX
+			if opt.IconOnly && opt.Icon != nil {
+				cellPadX = 6
+			}
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).Height(cellH).Padding(0, cellPadX).Radius(railR).
+				Center().Cursor(ui.CursorPointer).Label(opt.Label)
+			if tip := opt.Tooltip; tip != "" {
+				btn.Tooltip(tip)
+			} else if opt.IconOnly && opt.Label != "" {
+				btn.Tooltip(opt.Label)
+			}
 			fg := p.InkMuted
 			if act || btn.Hovered() {
 				fg = p.Ink
 			}
+			icSize := opt.IconSize
+			if icSize <= 0 {
+				icSize = defaultIconSize
+			}
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+				switch {
+				case opt.Icon != nil && opt.IconOnly:
+					ui.Icon(c, opt.Icon).Size(icSize, icSize).TextColor(fg)
+				case opt.Icon != nil:
+					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+						ui.Icon(c, opt.Icon).Size(icSize, icSize).TextColor(fg).Shrink(0)
+						ui.Text(c, opt.Label).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+					})
+				default:
+					ui.Text(c, opt.Label).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+				}
 			})
 			itemRects[i] = btn.Bounds()
 			if btn.Clicked() && *selected != i {

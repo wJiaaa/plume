@@ -77,6 +77,8 @@ type preferences struct {
 	DiffSplit bool `json:"diffSplit,omitempty"`
 	// DiffWrap 控制 Git Diff 面板是否自动换行。
 	DiffWrap bool `json:"diffWrap,omitempty"`
+	// DiffTreeView 控制 Git 改动列表采用紧凑目录树（true）或扁平列表（false，默认）。
+	DiffTreeView bool `json:"diffTreeView,omitempty"`
 	// ProjectSortMode 控制项目分组内会话默认排序："updated"（默认，最近更新）、"created"（最近创建）、"manual"（手动顺序）。
 	ProjectSortMode string `json:"projectSortMode,omitempty"`
 	// PanelSessions 按会话持久化可恢复的侧边面板状态（开合、宽度、标签页与激活下标）。

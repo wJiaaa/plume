@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/icons"
 	"plume/internal/ui/theme"
 )
 
@@ -16,6 +17,7 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 	checked := false
 	seg := 0
 	segChanged := false
+	iconSeg := 0
 	escaped := false
 
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -59,8 +61,12 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 			if Segmented(c, p, "seg-view", &seg, []string{"列表", "网格", "树形"}, false, true) {
 				segChanged = true
 			}
+			SegmentedOptions(c, p, "seg-diff-layout", &iconSeg, []SegmentedOption{
+				{Label: "统一视图", Icon: icons.Rows3, IconOnly: true},
+				{Label: "分栏视图", Icon: icons.Columns, IconOnly: true},
+			}, true, true)
 		})
-	}, 520, 420)
+	}, 520, 460)
 	tester.Frame()
 
 	for _, want := range []string{"项目名称", "*", "名称不能为空"} {
@@ -80,6 +86,9 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 	if err := tester.Click("网格"); err != nil {
 		t.Fatalf("点击 Segmented 选项失败：%v", err)
 	}
+	if err := tester.Click("分栏视图"); err != nil {
+		t.Fatalf("点击图标 SegmentedOptions 失败：%v", err)
+	}
 	tester.Frame()
 
 	if name != "" || query != "" || popQuery != "" {
@@ -87,6 +96,9 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 	}
 	if seg != 1 || !segChanged {
 		t.Fatalf("Segmented 状态未切换：seg=%d changed=%v", seg, segChanged)
+	}
+	if iconSeg != 1 {
+		t.Fatalf("SegmentedOptions 图标分段器未切换：iconSeg=%d", iconSeg)
 	}
 	if escaped {
 		t.Fatal("未按 Esc 时不应触发 OnEscape")

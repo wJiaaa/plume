@@ -3152,5 +3152,261 @@
   "skinStudioErrNoCurrent": "请先应用一套工坊皮肤，再保存副本。",
   "skinStudioErrBuiltinSkin": "内置皮肤不能删除。",
   "skinStudioErrTooMany": "最多保存 200 套自定义皮肤，请先删除不再使用的作品。",
-  "skinStudioErrInvalidLibrary": "皮肤库数据损坏，原文件已保留，没有覆盖。"
+  "skinStudioErrInvalidLibrary": "皮肤库数据损坏，原文件已保留，没有覆盖。",
+  "gitViewChanges": "改动",
+  "gitViewHistory": "历史",
+  "gitViewBranches": "分支",
+  "gitPull": "拉取",
+  "gitPush": "推送",
+  "gitPublish": "发布",
+  "gitPublishBranch": "发布分支",
+  "gitCancelAction": "取消{word}",
+  "@gitCancelAction": {
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "gitCancelRefresh": "取消刷新",
+  "gitRefreshRemote": "刷新（询问远端）",
+  "gitRepoSwitch": "切换仓库",
+  "gitNeedProject": "打开项目后查看",
+  "gitNoRepoTitle": "未检测到 Git 仓库",
+  "gitInitRepo": "初始化仓库",
+  "gitLetAgent": "让 Agent 处理",
+  "gitNoRepoPrompt": "请帮我检查当前目录（{path}）的 Git 仓库状态，并协助我完成 Git 版本控制的初始化与初始提交配置。",
+  "@gitNoRepoPrompt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "gitBrokenRepoTitle": "Git 仓库异常",
+  "gitDiagnose": "诊断并修复",
+  "gitBrokenRepoPrompt": "当前项目的 Git 状态异常，无法正常读取仓库信息。\n报错详情：{error}\n\n请帮我分析原因并修复此 Git 问题（例如检查 PATH、目录安全配置 safe.directory、或者修复损坏的索引等）。",
+  "@gitBrokenRepoPrompt": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "gitCleanTitle": "工作区干净",
+  "gitSyncClean": "没有未提交的改动。",
+  "gitSyncDetached": "游离 HEAD",
+  "gitSyncNoCommits": "还没有任何提交",
+  "gitSyncNoCommitsDot": "还没有任何提交。",
+  "gitSyncNoRemote": "无远端",
+  "gitSyncNoRemoteDetail": "仓库没有配置远端",
+  "gitSyncNoUpstream": "当前分支没有上游",
+  "gitSyncUntracked": "未跟踪远端",
+  "gitSyncManyRemotes": "有多个远端，请先设置上游分支",
+  "gitSyncNotOnBranch": "当前不在任何分支上",
+  "gitSyncInProgress": "正在{what}",
+  "@gitSyncInProgress": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncFinishFirst": "先完成或中止当前操作",
+  "gitSyncFinishFirstOf": "{what}进行中，先完成或中止。",
+  "@gitSyncFinishFirstOf": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncOpRebase": "变基",
+  "gitSyncOpMerge": "合并",
+  "gitSyncOpCherryPick": "拣选",
+  "gitSyncOpRevert": "回滚",
+  "gitSyncOpBisect": "二分查找",
+  "gitSyncPublishTo": "发布到 {remote}",
+  "@gitSyncPublishTo": {
+    "placeholders": {
+      "remote": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncNotPublished": "这个分支还没有发布到 {remote}",
+  "@gitSyncNotPublished": {
+    "placeholders": {
+      "remote": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncPushTo": "推送到 {remote}/{branch}",
+  "@gitSyncPushTo": {
+    "placeholders": {
+      "remote": {
+        "type": "String"
+      },
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncPushToUpstream": "推送到 {upstream}",
+  "@gitSyncPushToUpstream": {
+    "placeholders": {
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncPullFf": "拉取 {count} 个提交（--ff-only）",
+  "@gitSyncPullFf": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitSyncUpToDate": "已与 {upstream} 同步",
+  "@gitSyncUpToDate": {
+    "placeholders": {
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncDiverged": "本地超前 {ahead}，远端领先 {behind}",
+  "@gitSyncDiverged": {
+    "placeholders": {
+      "ahead": {
+        "type": "int"
+      },
+      "behind": {
+        "type": "int"
+      }
+    }
+  },
+  "gitSyncUnpushed": "{count} 个提交尚未推送到 {upstream}",
+  "@gitSyncUnpushed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "gitSyncBehindBy": "远端领先 {count} 个提交",
+  "@gitSyncBehindBy": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitDiffFileCount": "{count} 个文件",
+  "@gitDiffFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitDiffExpandAll": "全部展开",
+  "gitDiffCollapseAll": "全部折叠",
+  "gitDiffUnified": "统一视图",
+  "gitDiffSplit": "分栏视图",
+  "gitDiffWrap": "自动换行",
+  "gitDiffUnwrap": "取消自动换行",
+  "gitDiffFlatView": "切换为扁平列表",
+  "gitDiffTreeView": "切换为树状视图",
+  "gitDiffCopyPath": "复制路径",
+  "gitDiffCopiedPath": "已复制路径",
+  "gitDiffStatusAdded": "新增",
+  "gitDiffStatusUntracked": "未跟踪",
+  "gitDiffStatusModified": "已修改",
+  "gitDiffStatusDeleted": "已删除",
+  "gitDiffStatusRenamed": "已重命名",
+  "gitDiffBinary": "二进制文件",
+  "gitDiffBinarySized": "二进制文件 · {size}",
+  "@gitDiffBinarySized": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "gitDiffUntrackedDir": "整个目录都还没有被 Git 跟踪，暂时没有可对比的内容。",
+  "gitDiffNoLineDiff": "这个文件没有可以按行对比的内容。",
+  "gitDiscardDetail": "这个文件会回到上次提交的样子；没提交过的内容找不回来，git 里也没有它的副本。",
+  "gitCommitTo": "提交到",
+  "gitCommitNewBranch": "新分支",
+  "gitCommitNewBranchPlaceholder": "分支名…",
+  "gitCommitMessagePlaceholder": "输入提交说明…",
+  "gitCommitIncludeUnstaged": "包含未暂存的更改",
+  "gitCommitAndPush": "提交并推送",
+  "gitOpenCommitDialog": "提交改动",
+  "gitPushCount": "推送 ({count})",
+  "@gitPushCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitHistoryNoCommits": "没有提交",
+  "gitHistoryAfterCommit": "提交后显示历史",
+  "gitHistoryNoFiles": "这次提交没有文件改动",
+  "gitBranchesWorkspace": "工作区",
+  "gitBranchesLocal": "本地",
+  "gitBranchesRemote": "远程",
+  "gitBranchesCurrent": "当前",
+  "gitBranchesNew": "新建分支",
+  "gitBranchesCancelNew": "取消新建分支",
+  "gitBranchesNamePlaceholder": "新分支名",
+  "gitBranchesCreateAndSwitch": "创建并切换分支",
+  "gitBranchesSwitchTo": "切换到此分支",
+  "gitBranchesCheckoutRemote": "检出远程分支",
+  "gitBranchesCompare": "与当前分支比较",
+  "gitBranchesBack": "返回分支列表",
+  "gitBranchesComparing": "正在比较…",
+  "gitBranchesIdentical": "两个分支没有差异",
+  "gitBranchesDelete": "删除分支",
+  "gitBranchesDeleteConfirm": "删除分支 {branch}？",
+  "@gitBranchesDeleteConfirm": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "gitBranchesDeleteDetail": "只删本地这一份。没有合并进别的分支的提交会跟着消失，除非你还记得它们的哈希。",
+  "gitRelJustNow": "刚刚",
+  "gitRelMinutesAgo": "{count} 分钟前",
+  "@gitRelMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitRelHoursAgo": "{count} 小时前",
+  "@gitRelHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitRelDaysAgo": "{count} 天前",
+  "@gitRelDaysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

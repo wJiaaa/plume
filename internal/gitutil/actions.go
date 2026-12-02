@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -89,88 +88,139 @@ func SwitchBranch(ctx context.Context, dir, branch string) error {
 	return err
 }
 
+// FileDiffDetail 描述单文件的改前/改后文本内容，或二进制/目录占位元信息。
+type FileDiffDetail struct {
+	OldText   string
+	NewText   string
+	Binary    bool
+	SizeBytes int64
+	IsDir     bool
+}
+
+// LoadFileDiffDetail 返回文件改动前后的文本或二进制/目录信息，供手风琴内联 Diff 渲染消费。
+func LoadFileDiffDetail(ctx context.Context, root string, change FileChange, staged bool) (FileDiffDetail, error) {
+	if strings.HasSuffix(change.Path, "/") {
+		return FileDiffDetail{IsDir: true}, nil
+	}
+	if staged {
+		oldPath := change.Path
+		if change.OldPath != "" {
+			oldPath = change.OldPath
+		}
+		oldTxt, oldBin, oldSize, err := readGitObjectDetail(ctx, root, "HEAD:"+oldPath)
+		if err != nil {
+			return FileDiffDetail{}, err
+		}
+		newTxt, newBin, newSize, err := readGitObjectDetail(ctx, root, ":"+change.Path)
+		if err != nil {
+			return FileDiffDetail{}, err
+		}
+		if oldBin || newBin {
+			sz := newSize
+			if sz <= 0 {
+				sz = oldSize
+			}
+			return FileDiffDetail{Binary: true, SizeBytes: sz}, nil
+		}
+		return FileDiffDetail{OldText: oldTxt, NewText: newTxt}, nil
+	}
+	var oldTxt string
+	var oldBin bool
+	var oldSize int64
+	if !change.Untracked {
+		txt, bin, sz, e := readGitObjectDetail(ctx, root, ":"+change.Path)
+		if e != nil {
+			return FileDiffDetail{}, e
+		}
+		if txt == "" && !bin {
+			txt, bin, sz, e = readGitObjectDetail(ctx, root, "HEAD:"+change.Path)
+			if e != nil {
+				return FileDiffDetail{}, e
+			}
+		}
+		oldTxt, oldBin, oldSize = txt, bin, sz
+	}
+	newTxt, newBin, newSize, err := readWorktreeFileDetail(root, change.Path)
+	if err != nil {
+		return FileDiffDetail{}, err
+	}
+	if oldBin || newBin {
+		sz := newSize
+		if sz <= 0 {
+			sz = oldSize
+		}
+		return FileDiffDetail{Binary: true, SizeBytes: sz}, nil
+	}
+	return FileDiffDetail{OldText: oldTxt, NewText: newTxt}, nil
+}
+
 // FileDiffTexts 返回文件改动前后的完整文本，直接喂给 MyGo editor.DiffView 以获得完整语法高亮与折叠上下文。
 // 超过 4 MiB 或包含二进制字节的文件返回明确错误，避免前端逐行 Diff OOM/卡顿。
 func FileDiffTexts(ctx context.Context, root string, change FileChange, staged bool) (oldText, newText string, err error) {
-	if staged {
-		if oldText, err = readGitDiffObject(ctx, root, "HEAD:"+change.Path); err != nil {
-			return "", "", err
-		}
-		if newText, err = readGitDiffObject(ctx, root, ":"+change.Path); err != nil {
-			return "", "", err
-		}
-		return oldText, newText, nil
-	}
-	if !change.Untracked {
-		// 未暂存 diff 对比暂存区（或 HEAD）与工作区文件。
-		if txt, e := readGitDiffObject(ctx, root, ":"+change.Path); e == nil && txt != "" {
-			oldText = txt
-		} else if e != nil {
-			return "", "", e
-		} else if txt, e2 := readGitDiffObject(ctx, root, "HEAD:"+change.Path); e2 != nil {
-			return "", "", e2
-		} else {
-			oldText = txt
-		}
-	}
-	newText, err = readWorktreeDiffFile(root, change.Path)
+	detail, err := LoadFileDiffDetail(ctx, root, change, staged)
 	if err != nil {
 		return "", "", err
 	}
-	return oldText, newText, nil
+	if detail.Binary {
+		return "", "", errors.New("binary file cannot be shown as text diff")
+	}
+	return detail.OldText, detail.NewText, nil
 }
 
-func readGitDiffObject(ctx context.Context, root, spec string) (string, error) {
+func readGitObjectDetail(ctx context.Context, root, spec string) (text string, binary bool, size int64, err error) {
 	out, err := runGitLimited(ctx, root, maxDiffFileBytes, "show", spec)
 	if err != nil {
-		// 新建文件在 HEAD 中不存在、删除文件在索引中不存在均属正常空侧。
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "does not exist") || strings.Contains(lower, "exists on disk, but not in") ||
 			strings.Contains(lower, "invalid object name") || strings.Contains(lower, "path ") {
-			return "", nil
+			return "", false, 0, nil
 		}
-		return "", err
+		if strings.Contains(lower, "exceeds") {
+			return "", true, maxDiffFileBytes, nil
+		}
+		return "", false, 0, err
 	}
-	if !isTextDiffBytes([]byte(out)) {
-		return "", errors.New("binary file cannot be shown as text diff")
+	raw := []byte(out)
+	if !isTextDiffBytes(raw) {
+		return "", true, int64(len(raw)), nil
 	}
-	return out, nil
+	return out, false, int64(len(raw)), nil
 }
 
-func readWorktreeDiffFile(root, relPath string) (string, error) {
+func readWorktreeFileDetail(root, relPath string) (text string, binary bool, size int64, err error) {
 	full, err := safePathInRoot(root, relPath)
 	if err != nil {
-		return "", err
+		return "", false, 0, err
 	}
 	info, err := os.Stat(full)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
+			return "", false, 0, nil
 		}
-		return "", err
+		return "", false, 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil
+		return "", false, 0, nil
 	}
 	if info.Size() > maxDiffFileBytes {
-		return "", fmt.Errorf("file too large for text diff (%d bytes)", info.Size())
+		return "", true, info.Size(), nil
 	}
 	f, err := os.Open(full)
 	if err != nil {
-		return "", err
+		return "", false, 0, err
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, maxDiffFileBytes+1))
 	if err != nil {
-		return "", err
+		return "", false, 0, err
 	}
 	if len(raw) > maxDiffFileBytes {
-		return "", fmt.Errorf("file too large for text diff (>%d bytes)", maxDiffFileBytes)
+		return "", true, info.Size(), nil
 	}
 	if !isTextDiffBytes(raw) {
-		return "", errors.New("binary file cannot be shown as text diff")
+		return "", true, int64(len(raw)), nil
 	}
-	return string(raw), nil
+	return string(raw), false, int64(len(raw)), nil
 }
 
 func isTextDiffBytes(raw []byte) bool {

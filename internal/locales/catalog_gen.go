@@ -11598,3 +11598,1013 @@ func SkinStudioErrInvalidLibrary() string { return In(i18n.Locale()).SkinStudioE
 func (msgs Messages) SkinStudioErrInvalidLibrary() string {
 	return Catalog.Format(msgs.locale, "skinStudioErrInvalidLibrary", nil)
 }
+
+// GitViewChanges says "改动"
+// in the language the app shows.
+func GitViewChanges() string { return In(i18n.Locale()).GitViewChanges() }
+
+// GitViewChanges says "改动"
+// in the language of msgs.
+func (msgs Messages) GitViewChanges() string {
+	return Catalog.Format(msgs.locale, "gitViewChanges", nil)
+}
+
+// GitViewHistory says "历史"
+// in the language the app shows.
+func GitViewHistory() string { return In(i18n.Locale()).GitViewHistory() }
+
+// GitViewHistory says "历史"
+// in the language of msgs.
+func (msgs Messages) GitViewHistory() string {
+	return Catalog.Format(msgs.locale, "gitViewHistory", nil)
+}
+
+// GitViewBranches says "分支"
+// in the language the app shows.
+func GitViewBranches() string { return In(i18n.Locale()).GitViewBranches() }
+
+// GitViewBranches says "分支"
+// in the language of msgs.
+func (msgs Messages) GitViewBranches() string {
+	return Catalog.Format(msgs.locale, "gitViewBranches", nil)
+}
+
+// GitPull says "拉取"
+// in the language the app shows.
+func GitPull() string { return In(i18n.Locale()).GitPull() }
+
+// GitPull says "拉取"
+// in the language of msgs.
+func (msgs Messages) GitPull() string {
+	return Catalog.Format(msgs.locale, "gitPull", nil)
+}
+
+// GitPush says "推送"
+// in the language the app shows.
+func GitPush() string { return In(i18n.Locale()).GitPush() }
+
+// GitPush says "推送"
+// in the language of msgs.
+func (msgs Messages) GitPush() string {
+	return Catalog.Format(msgs.locale, "gitPush", nil)
+}
+
+// GitPublish says "发布"
+// in the language the app shows.
+func GitPublish() string { return In(i18n.Locale()).GitPublish() }
+
+// GitPublish says "发布"
+// in the language of msgs.
+func (msgs Messages) GitPublish() string {
+	return Catalog.Format(msgs.locale, "gitPublish", nil)
+}
+
+// GitPublishBranch says "发布分支"
+// in the language the app shows.
+func GitPublishBranch() string { return In(i18n.Locale()).GitPublishBranch() }
+
+// GitPublishBranch says "发布分支"
+// in the language of msgs.
+func (msgs Messages) GitPublishBranch() string {
+	return Catalog.Format(msgs.locale, "gitPublishBranch", nil)
+}
+
+// GitCancelAction says "取消{word}"
+// in the language the app shows.
+func GitCancelAction(word string) string { return In(i18n.Locale()).GitCancelAction(word) }
+
+// GitCancelAction says "取消{word}"
+// in the language of msgs.
+func (msgs Messages) GitCancelAction(word string) string {
+	return Catalog.Format(msgs.locale, "gitCancelAction", map[string]any{"word": word})
+}
+
+// GitCancelRefresh says "取消刷新"
+// in the language the app shows.
+func GitCancelRefresh() string { return In(i18n.Locale()).GitCancelRefresh() }
+
+// GitCancelRefresh says "取消刷新"
+// in the language of msgs.
+func (msgs Messages) GitCancelRefresh() string {
+	return Catalog.Format(msgs.locale, "gitCancelRefresh", nil)
+}
+
+// GitRefreshRemote says "刷新（询问远端）"
+// in the language the app shows.
+func GitRefreshRemote() string { return In(i18n.Locale()).GitRefreshRemote() }
+
+// GitRefreshRemote says "刷新（询问远端）"
+// in the language of msgs.
+func (msgs Messages) GitRefreshRemote() string {
+	return Catalog.Format(msgs.locale, "gitRefreshRemote", nil)
+}
+
+// GitRepoSwitch says "切换仓库"
+// in the language the app shows.
+func GitRepoSwitch() string { return In(i18n.Locale()).GitRepoSwitch() }
+
+// GitRepoSwitch says "切换仓库"
+// in the language of msgs.
+func (msgs Messages) GitRepoSwitch() string {
+	return Catalog.Format(msgs.locale, "gitRepoSwitch", nil)
+}
+
+// GitNeedProject says "打开项目后查看"
+// in the language the app shows.
+func GitNeedProject() string { return In(i18n.Locale()).GitNeedProject() }
+
+// GitNeedProject says "打开项目后查看"
+// in the language of msgs.
+func (msgs Messages) GitNeedProject() string {
+	return Catalog.Format(msgs.locale, "gitNeedProject", nil)
+}
+
+// GitNoRepoTitle says "未检测到 Git 仓库"
+// in the language the app shows.
+func GitNoRepoTitle() string { return In(i18n.Locale()).GitNoRepoTitle() }
+
+// GitNoRepoTitle says "未检测到 Git 仓库"
+// in the language of msgs.
+func (msgs Messages) GitNoRepoTitle() string {
+	return Catalog.Format(msgs.locale, "gitNoRepoTitle", nil)
+}
+
+// GitInitRepo says "初始化仓库"
+// in the language the app shows.
+func GitInitRepo() string { return In(i18n.Locale()).GitInitRepo() }
+
+// GitInitRepo says "初始化仓库"
+// in the language of msgs.
+func (msgs Messages) GitInitRepo() string {
+	return Catalog.Format(msgs.locale, "gitInitRepo", nil)
+}
+
+// GitLetAgent says "让 Agent 处理"
+// in the language the app shows.
+func GitLetAgent() string { return In(i18n.Locale()).GitLetAgent() }
+
+// GitLetAgent says "让 Agent 处理"
+// in the language of msgs.
+func (msgs Messages) GitLetAgent() string {
+	return Catalog.Format(msgs.locale, "gitLetAgent", nil)
+}
+
+// GitNoRepoPrompt says "请帮我检查当前目录（{path}）的 Git 仓库状态，并协助我完成 Git …"
+// in the language the app shows.
+func GitNoRepoPrompt(path string) string { return In(i18n.Locale()).GitNoRepoPrompt(path) }
+
+// GitNoRepoPrompt says "请帮我检查当前目录（{path}）的 Git 仓库状态，并协助我完成 Git …"
+// in the language of msgs.
+func (msgs Messages) GitNoRepoPrompt(path string) string {
+	return Catalog.Format(msgs.locale, "gitNoRepoPrompt", map[string]any{"path": path})
+}
+
+// GitBrokenRepoTitle says "Git 仓库异常"
+// in the language the app shows.
+func GitBrokenRepoTitle() string { return In(i18n.Locale()).GitBrokenRepoTitle() }
+
+// GitBrokenRepoTitle says "Git 仓库异常"
+// in the language of msgs.
+func (msgs Messages) GitBrokenRepoTitle() string {
+	return Catalog.Format(msgs.locale, "gitBrokenRepoTitle", nil)
+}
+
+// GitDiagnose says "诊断并修复"
+// in the language the app shows.
+func GitDiagnose() string { return In(i18n.Locale()).GitDiagnose() }
+
+// GitDiagnose says "诊断并修复"
+// in the language of msgs.
+func (msgs Messages) GitDiagnose() string {
+	return Catalog.Format(msgs.locale, "gitDiagnose", nil)
+}
+
+// GitBrokenRepoPrompt says "当前项目的 Git 状态异常，无法正常读取仓库信息。\n报错详情：{error}\n\n…"
+// in the language the app shows.
+func GitBrokenRepoPrompt(error string) string { return In(i18n.Locale()).GitBrokenRepoPrompt(error) }
+
+// GitBrokenRepoPrompt says "当前项目的 Git 状态异常，无法正常读取仓库信息。\n报错详情：{error}\n\n…"
+// in the language of msgs.
+func (msgs Messages) GitBrokenRepoPrompt(error string) string {
+	return Catalog.Format(msgs.locale, "gitBrokenRepoPrompt", map[string]any{"error": error})
+}
+
+// GitCleanTitle says "工作区干净"
+// in the language the app shows.
+func GitCleanTitle() string { return In(i18n.Locale()).GitCleanTitle() }
+
+// GitCleanTitle says "工作区干净"
+// in the language of msgs.
+func (msgs Messages) GitCleanTitle() string {
+	return Catalog.Format(msgs.locale, "gitCleanTitle", nil)
+}
+
+// GitSyncClean says "没有未提交的改动。"
+// in the language the app shows.
+func GitSyncClean() string { return In(i18n.Locale()).GitSyncClean() }
+
+// GitSyncClean says "没有未提交的改动。"
+// in the language of msgs.
+func (msgs Messages) GitSyncClean() string {
+	return Catalog.Format(msgs.locale, "gitSyncClean", nil)
+}
+
+// GitSyncDetached says "游离 HEAD"
+// in the language the app shows.
+func GitSyncDetached() string { return In(i18n.Locale()).GitSyncDetached() }
+
+// GitSyncDetached says "游离 HEAD"
+// in the language of msgs.
+func (msgs Messages) GitSyncDetached() string {
+	return Catalog.Format(msgs.locale, "gitSyncDetached", nil)
+}
+
+// GitSyncNoCommits says "还没有任何提交"
+// in the language the app shows.
+func GitSyncNoCommits() string { return In(i18n.Locale()).GitSyncNoCommits() }
+
+// GitSyncNoCommits says "还没有任何提交"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoCommits() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoCommits", nil)
+}
+
+// GitSyncNoCommitsDot says "还没有任何提交。"
+// in the language the app shows.
+func GitSyncNoCommitsDot() string { return In(i18n.Locale()).GitSyncNoCommitsDot() }
+
+// GitSyncNoCommitsDot says "还没有任何提交。"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoCommitsDot() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoCommitsDot", nil)
+}
+
+// GitSyncNoRemote says "无远端"
+// in the language the app shows.
+func GitSyncNoRemote() string { return In(i18n.Locale()).GitSyncNoRemote() }
+
+// GitSyncNoRemote says "无远端"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoRemote() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoRemote", nil)
+}
+
+// GitSyncNoRemoteDetail says "仓库没有配置远端"
+// in the language the app shows.
+func GitSyncNoRemoteDetail() string { return In(i18n.Locale()).GitSyncNoRemoteDetail() }
+
+// GitSyncNoRemoteDetail says "仓库没有配置远端"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoRemoteDetail() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoRemoteDetail", nil)
+}
+
+// GitSyncNoUpstream says "当前分支没有上游"
+// in the language the app shows.
+func GitSyncNoUpstream() string { return In(i18n.Locale()).GitSyncNoUpstream() }
+
+// GitSyncNoUpstream says "当前分支没有上游"
+// in the language of msgs.
+func (msgs Messages) GitSyncNoUpstream() string {
+	return Catalog.Format(msgs.locale, "gitSyncNoUpstream", nil)
+}
+
+// GitSyncUntracked says "未跟踪远端"
+// in the language the app shows.
+func GitSyncUntracked() string { return In(i18n.Locale()).GitSyncUntracked() }
+
+// GitSyncUntracked says "未跟踪远端"
+// in the language of msgs.
+func (msgs Messages) GitSyncUntracked() string {
+	return Catalog.Format(msgs.locale, "gitSyncUntracked", nil)
+}
+
+// GitSyncManyRemotes says "有多个远端，请先设置上游分支"
+// in the language the app shows.
+func GitSyncManyRemotes() string { return In(i18n.Locale()).GitSyncManyRemotes() }
+
+// GitSyncManyRemotes says "有多个远端，请先设置上游分支"
+// in the language of msgs.
+func (msgs Messages) GitSyncManyRemotes() string {
+	return Catalog.Format(msgs.locale, "gitSyncManyRemotes", nil)
+}
+
+// GitSyncNotOnBranch says "当前不在任何分支上"
+// in the language the app shows.
+func GitSyncNotOnBranch() string { return In(i18n.Locale()).GitSyncNotOnBranch() }
+
+// GitSyncNotOnBranch says "当前不在任何分支上"
+// in the language of msgs.
+func (msgs Messages) GitSyncNotOnBranch() string {
+	return Catalog.Format(msgs.locale, "gitSyncNotOnBranch", nil)
+}
+
+// GitSyncInProgress says "正在{what}"
+// in the language the app shows.
+func GitSyncInProgress(what string) string { return In(i18n.Locale()).GitSyncInProgress(what) }
+
+// GitSyncInProgress says "正在{what}"
+// in the language of msgs.
+func (msgs Messages) GitSyncInProgress(what string) string {
+	return Catalog.Format(msgs.locale, "gitSyncInProgress", map[string]any{"what": what})
+}
+
+// GitSyncFinishFirst says "先完成或中止当前操作"
+// in the language the app shows.
+func GitSyncFinishFirst() string { return In(i18n.Locale()).GitSyncFinishFirst() }
+
+// GitSyncFinishFirst says "先完成或中止当前操作"
+// in the language of msgs.
+func (msgs Messages) GitSyncFinishFirst() string {
+	return Catalog.Format(msgs.locale, "gitSyncFinishFirst", nil)
+}
+
+// GitSyncFinishFirstOf says "{what}进行中，先完成或中止。"
+// in the language the app shows.
+func GitSyncFinishFirstOf(what string) string { return In(i18n.Locale()).GitSyncFinishFirstOf(what) }
+
+// GitSyncFinishFirstOf says "{what}进行中，先完成或中止。"
+// in the language of msgs.
+func (msgs Messages) GitSyncFinishFirstOf(what string) string {
+	return Catalog.Format(msgs.locale, "gitSyncFinishFirstOf", map[string]any{"what": what})
+}
+
+// GitSyncOpRebase says "变基"
+// in the language the app shows.
+func GitSyncOpRebase() string { return In(i18n.Locale()).GitSyncOpRebase() }
+
+// GitSyncOpRebase says "变基"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpRebase() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpRebase", nil)
+}
+
+// GitSyncOpMerge says "合并"
+// in the language the app shows.
+func GitSyncOpMerge() string { return In(i18n.Locale()).GitSyncOpMerge() }
+
+// GitSyncOpMerge says "合并"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpMerge() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpMerge", nil)
+}
+
+// GitSyncOpCherryPick says "拣选"
+// in the language the app shows.
+func GitSyncOpCherryPick() string { return In(i18n.Locale()).GitSyncOpCherryPick() }
+
+// GitSyncOpCherryPick says "拣选"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpCherryPick() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpCherryPick", nil)
+}
+
+// GitSyncOpRevert says "回滚"
+// in the language the app shows.
+func GitSyncOpRevert() string { return In(i18n.Locale()).GitSyncOpRevert() }
+
+// GitSyncOpRevert says "回滚"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpRevert() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpRevert", nil)
+}
+
+// GitSyncOpBisect says "二分查找"
+// in the language the app shows.
+func GitSyncOpBisect() string { return In(i18n.Locale()).GitSyncOpBisect() }
+
+// GitSyncOpBisect says "二分查找"
+// in the language of msgs.
+func (msgs Messages) GitSyncOpBisect() string {
+	return Catalog.Format(msgs.locale, "gitSyncOpBisect", nil)
+}
+
+// GitSyncPublishTo says "发布到 {remote}"
+// in the language the app shows.
+func GitSyncPublishTo(remote string) string { return In(i18n.Locale()).GitSyncPublishTo(remote) }
+
+// GitSyncPublishTo says "发布到 {remote}"
+// in the language of msgs.
+func (msgs Messages) GitSyncPublishTo(remote string) string {
+	return Catalog.Format(msgs.locale, "gitSyncPublishTo", map[string]any{"remote": remote})
+}
+
+// GitSyncNotPublished says "这个分支还没有发布到 {remote}"
+// in the language the app shows.
+func GitSyncNotPublished(remote string) string { return In(i18n.Locale()).GitSyncNotPublished(remote) }
+
+// GitSyncNotPublished says "这个分支还没有发布到 {remote}"
+// in the language of msgs.
+func (msgs Messages) GitSyncNotPublished(remote string) string {
+	return Catalog.Format(msgs.locale, "gitSyncNotPublished", map[string]any{"remote": remote})
+}
+
+// GitSyncPushTo says "推送到 {remote}/{branch}"
+// in the language the app shows.
+func GitSyncPushTo(remote string, branch string) string {
+	return In(i18n.Locale()).GitSyncPushTo(remote, branch)
+}
+
+// GitSyncPushTo says "推送到 {remote}/{branch}"
+// in the language of msgs.
+func (msgs Messages) GitSyncPushTo(remote string, branch string) string {
+	return Catalog.Format(msgs.locale, "gitSyncPushTo", map[string]any{"remote": remote, "branch": branch})
+}
+
+// GitSyncPushToUpstream says "推送到 {upstream}"
+// in the language the app shows.
+func GitSyncPushToUpstream(upstream string) string {
+	return In(i18n.Locale()).GitSyncPushToUpstream(upstream)
+}
+
+// GitSyncPushToUpstream says "推送到 {upstream}"
+// in the language of msgs.
+func (msgs Messages) GitSyncPushToUpstream(upstream string) string {
+	return Catalog.Format(msgs.locale, "gitSyncPushToUpstream", map[string]any{"upstream": upstream})
+}
+
+// GitSyncPullFf says "拉取 {count} 个提交（--ff-only）"
+// in the language the app shows.
+func GitSyncPullFf(count int) string { return In(i18n.Locale()).GitSyncPullFf(count) }
+
+// GitSyncPullFf says "拉取 {count} 个提交（--ff-only）"
+// in the language of msgs.
+func (msgs Messages) GitSyncPullFf(count int) string {
+	return Catalog.Format(msgs.locale, "gitSyncPullFf", map[string]any{"count": count})
+}
+
+// GitSyncUpToDate says "已与 {upstream} 同步"
+// in the language the app shows.
+func GitSyncUpToDate(upstream string) string { return In(i18n.Locale()).GitSyncUpToDate(upstream) }
+
+// GitSyncUpToDate says "已与 {upstream} 同步"
+// in the language of msgs.
+func (msgs Messages) GitSyncUpToDate(upstream string) string {
+	return Catalog.Format(msgs.locale, "gitSyncUpToDate", map[string]any{"upstream": upstream})
+}
+
+// GitSyncDiverged says "本地超前 {ahead}，远端领先 {behind}"
+// in the language the app shows.
+func GitSyncDiverged(ahead int, behind int) string {
+	return In(i18n.Locale()).GitSyncDiverged(ahead, behind)
+}
+
+// GitSyncDiverged says "本地超前 {ahead}，远端领先 {behind}"
+// in the language of msgs.
+func (msgs Messages) GitSyncDiverged(ahead int, behind int) string {
+	return Catalog.Format(msgs.locale, "gitSyncDiverged", map[string]any{"ahead": ahead, "behind": behind})
+}
+
+// GitSyncUnpushed says "{count} 个提交尚未推送到 {upstream}"
+// in the language the app shows.
+func GitSyncUnpushed(count int, upstream string) string {
+	return In(i18n.Locale()).GitSyncUnpushed(count, upstream)
+}
+
+// GitSyncUnpushed says "{count} 个提交尚未推送到 {upstream}"
+// in the language of msgs.
+func (msgs Messages) GitSyncUnpushed(count int, upstream string) string {
+	return Catalog.Format(msgs.locale, "gitSyncUnpushed", map[string]any{"count": count, "upstream": upstream})
+}
+
+// GitSyncBehindBy says "远端领先 {count} 个提交"
+// in the language the app shows.
+func GitSyncBehindBy(count int) string { return In(i18n.Locale()).GitSyncBehindBy(count) }
+
+// GitSyncBehindBy says "远端领先 {count} 个提交"
+// in the language of msgs.
+func (msgs Messages) GitSyncBehindBy(count int) string {
+	return Catalog.Format(msgs.locale, "gitSyncBehindBy", map[string]any{"count": count})
+}
+
+// GitDiffFileCount says "{count} 个文件"
+// in the language the app shows.
+func GitDiffFileCount(count int) string { return In(i18n.Locale()).GitDiffFileCount(count) }
+
+// GitDiffFileCount says "{count} 个文件"
+// in the language of msgs.
+func (msgs Messages) GitDiffFileCount(count int) string {
+	return Catalog.Format(msgs.locale, "gitDiffFileCount", map[string]any{"count": count})
+}
+
+// GitDiffExpandAll says "全部展开"
+// in the language the app shows.
+func GitDiffExpandAll() string { return In(i18n.Locale()).GitDiffExpandAll() }
+
+// GitDiffExpandAll says "全部展开"
+// in the language of msgs.
+func (msgs Messages) GitDiffExpandAll() string {
+	return Catalog.Format(msgs.locale, "gitDiffExpandAll", nil)
+}
+
+// GitDiffCollapseAll says "全部折叠"
+// in the language the app shows.
+func GitDiffCollapseAll() string { return In(i18n.Locale()).GitDiffCollapseAll() }
+
+// GitDiffCollapseAll says "全部折叠"
+// in the language of msgs.
+func (msgs Messages) GitDiffCollapseAll() string {
+	return Catalog.Format(msgs.locale, "gitDiffCollapseAll", nil)
+}
+
+// GitDiffUnified says "统一视图"
+// in the language the app shows.
+func GitDiffUnified() string { return In(i18n.Locale()).GitDiffUnified() }
+
+// GitDiffUnified says "统一视图"
+// in the language of msgs.
+func (msgs Messages) GitDiffUnified() string {
+	return Catalog.Format(msgs.locale, "gitDiffUnified", nil)
+}
+
+// GitDiffSplit says "分栏视图"
+// in the language the app shows.
+func GitDiffSplit() string { return In(i18n.Locale()).GitDiffSplit() }
+
+// GitDiffSplit says "分栏视图"
+// in the language of msgs.
+func (msgs Messages) GitDiffSplit() string {
+	return Catalog.Format(msgs.locale, "gitDiffSplit", nil)
+}
+
+// GitDiffWrap says "自动换行"
+// in the language the app shows.
+func GitDiffWrap() string { return In(i18n.Locale()).GitDiffWrap() }
+
+// GitDiffWrap says "自动换行"
+// in the language of msgs.
+func (msgs Messages) GitDiffWrap() string {
+	return Catalog.Format(msgs.locale, "gitDiffWrap", nil)
+}
+
+// GitDiffUnwrap says "取消自动换行"
+// in the language the app shows.
+func GitDiffUnwrap() string { return In(i18n.Locale()).GitDiffUnwrap() }
+
+// GitDiffUnwrap says "取消自动换行"
+// in the language of msgs.
+func (msgs Messages) GitDiffUnwrap() string {
+	return Catalog.Format(msgs.locale, "gitDiffUnwrap", nil)
+}
+
+// GitDiffFlatView says "切换为扁平列表"
+// in the language the app shows.
+func GitDiffFlatView() string { return In(i18n.Locale()).GitDiffFlatView() }
+
+// GitDiffFlatView says "切换为扁平列表"
+// in the language of msgs.
+func (msgs Messages) GitDiffFlatView() string {
+	return Catalog.Format(msgs.locale, "gitDiffFlatView", nil)
+}
+
+// GitDiffTreeView says "切换为树状视图"
+// in the language the app shows.
+func GitDiffTreeView() string { return In(i18n.Locale()).GitDiffTreeView() }
+
+// GitDiffTreeView says "切换为树状视图"
+// in the language of msgs.
+func (msgs Messages) GitDiffTreeView() string {
+	return Catalog.Format(msgs.locale, "gitDiffTreeView", nil)
+}
+
+// GitDiffCopyPath says "复制路径"
+// in the language the app shows.
+func GitDiffCopyPath() string { return In(i18n.Locale()).GitDiffCopyPath() }
+
+// GitDiffCopyPath says "复制路径"
+// in the language of msgs.
+func (msgs Messages) GitDiffCopyPath() string {
+	return Catalog.Format(msgs.locale, "gitDiffCopyPath", nil)
+}
+
+// GitDiffCopiedPath says "已复制路径"
+// in the language the app shows.
+func GitDiffCopiedPath() string { return In(i18n.Locale()).GitDiffCopiedPath() }
+
+// GitDiffCopiedPath says "已复制路径"
+// in the language of msgs.
+func (msgs Messages) GitDiffCopiedPath() string {
+	return Catalog.Format(msgs.locale, "gitDiffCopiedPath", nil)
+}
+
+// GitDiffStatusAdded says "新增"
+// in the language the app shows.
+func GitDiffStatusAdded() string { return In(i18n.Locale()).GitDiffStatusAdded() }
+
+// GitDiffStatusAdded says "新增"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusAdded() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusAdded", nil)
+}
+
+// GitDiffStatusUntracked says "未跟踪"
+// in the language the app shows.
+func GitDiffStatusUntracked() string { return In(i18n.Locale()).GitDiffStatusUntracked() }
+
+// GitDiffStatusUntracked says "未跟踪"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusUntracked() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusUntracked", nil)
+}
+
+// GitDiffStatusModified says "已修改"
+// in the language the app shows.
+func GitDiffStatusModified() string { return In(i18n.Locale()).GitDiffStatusModified() }
+
+// GitDiffStatusModified says "已修改"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusModified() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusModified", nil)
+}
+
+// GitDiffStatusDeleted says "已删除"
+// in the language the app shows.
+func GitDiffStatusDeleted() string { return In(i18n.Locale()).GitDiffStatusDeleted() }
+
+// GitDiffStatusDeleted says "已删除"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusDeleted() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusDeleted", nil)
+}
+
+// GitDiffStatusRenamed says "已重命名"
+// in the language the app shows.
+func GitDiffStatusRenamed() string { return In(i18n.Locale()).GitDiffStatusRenamed() }
+
+// GitDiffStatusRenamed says "已重命名"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusRenamed() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusRenamed", nil)
+}
+
+// GitDiffBinary says "二进制文件"
+// in the language the app shows.
+func GitDiffBinary() string { return In(i18n.Locale()).GitDiffBinary() }
+
+// GitDiffBinary says "二进制文件"
+// in the language of msgs.
+func (msgs Messages) GitDiffBinary() string {
+	return Catalog.Format(msgs.locale, "gitDiffBinary", nil)
+}
+
+// GitDiffBinarySized says "二进制文件 · {size}"
+// in the language the app shows.
+func GitDiffBinarySized(size string) string { return In(i18n.Locale()).GitDiffBinarySized(size) }
+
+// GitDiffBinarySized says "二进制文件 · {size}"
+// in the language of msgs.
+func (msgs Messages) GitDiffBinarySized(size string) string {
+	return Catalog.Format(msgs.locale, "gitDiffBinarySized", map[string]any{"size": size})
+}
+
+// GitDiffUntrackedDir says "整个目录都还没有被 Git 跟踪，暂时没有可对比的内容。"
+// in the language the app shows.
+func GitDiffUntrackedDir() string { return In(i18n.Locale()).GitDiffUntrackedDir() }
+
+// GitDiffUntrackedDir says "整个目录都还没有被 Git 跟踪，暂时没有可对比的内容。"
+// in the language of msgs.
+func (msgs Messages) GitDiffUntrackedDir() string {
+	return Catalog.Format(msgs.locale, "gitDiffUntrackedDir", nil)
+}
+
+// GitDiffNoLineDiff says "这个文件没有可以按行对比的内容。"
+// in the language the app shows.
+func GitDiffNoLineDiff() string { return In(i18n.Locale()).GitDiffNoLineDiff() }
+
+// GitDiffNoLineDiff says "这个文件没有可以按行对比的内容。"
+// in the language of msgs.
+func (msgs Messages) GitDiffNoLineDiff() string {
+	return Catalog.Format(msgs.locale, "gitDiffNoLineDiff", nil)
+}
+
+// GitDiscardDetail says "这个文件会回到上次提交的样子；没提交过的内容找不回来，git 里也没有它的副本。"
+// in the language the app shows.
+func GitDiscardDetail() string { return In(i18n.Locale()).GitDiscardDetail() }
+
+// GitDiscardDetail says "这个文件会回到上次提交的样子；没提交过的内容找不回来，git 里也没有它的副本。"
+// in the language of msgs.
+func (msgs Messages) GitDiscardDetail() string {
+	return Catalog.Format(msgs.locale, "gitDiscardDetail", nil)
+}
+
+// GitCommitTo says "提交到"
+// in the language the app shows.
+func GitCommitTo() string { return In(i18n.Locale()).GitCommitTo() }
+
+// GitCommitTo says "提交到"
+// in the language of msgs.
+func (msgs Messages) GitCommitTo() string {
+	return Catalog.Format(msgs.locale, "gitCommitTo", nil)
+}
+
+// GitCommitNewBranch says "新分支"
+// in the language the app shows.
+func GitCommitNewBranch() string { return In(i18n.Locale()).GitCommitNewBranch() }
+
+// GitCommitNewBranch says "新分支"
+// in the language of msgs.
+func (msgs Messages) GitCommitNewBranch() string {
+	return Catalog.Format(msgs.locale, "gitCommitNewBranch", nil)
+}
+
+// GitCommitNewBranchPlaceholder says "分支名…"
+// in the language the app shows.
+func GitCommitNewBranchPlaceholder() string { return In(i18n.Locale()).GitCommitNewBranchPlaceholder() }
+
+// GitCommitNewBranchPlaceholder says "分支名…"
+// in the language of msgs.
+func (msgs Messages) GitCommitNewBranchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitCommitNewBranchPlaceholder", nil)
+}
+
+// GitCommitMessagePlaceholder says "输入提交说明…"
+// in the language the app shows.
+func GitCommitMessagePlaceholder() string { return In(i18n.Locale()).GitCommitMessagePlaceholder() }
+
+// GitCommitMessagePlaceholder says "输入提交说明…"
+// in the language of msgs.
+func (msgs Messages) GitCommitMessagePlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitCommitMessagePlaceholder", nil)
+}
+
+// GitCommitIncludeUnstaged says "包含未暂存的更改"
+// in the language the app shows.
+func GitCommitIncludeUnstaged() string { return In(i18n.Locale()).GitCommitIncludeUnstaged() }
+
+// GitCommitIncludeUnstaged says "包含未暂存的更改"
+// in the language of msgs.
+func (msgs Messages) GitCommitIncludeUnstaged() string {
+	return Catalog.Format(msgs.locale, "gitCommitIncludeUnstaged", nil)
+}
+
+// GitCommitAndPush says "提交并推送"
+// in the language the app shows.
+func GitCommitAndPush() string { return In(i18n.Locale()).GitCommitAndPush() }
+
+// GitCommitAndPush says "提交并推送"
+// in the language of msgs.
+func (msgs Messages) GitCommitAndPush() string {
+	return Catalog.Format(msgs.locale, "gitCommitAndPush", nil)
+}
+
+// GitOpenCommitDialog says "提交改动"
+// in the language the app shows.
+func GitOpenCommitDialog() string { return In(i18n.Locale()).GitOpenCommitDialog() }
+
+// GitOpenCommitDialog says "提交改动"
+// in the language of msgs.
+func (msgs Messages) GitOpenCommitDialog() string {
+	return Catalog.Format(msgs.locale, "gitOpenCommitDialog", nil)
+}
+
+// GitPushCount says "推送 ({count})"
+// in the language the app shows.
+func GitPushCount(count int) string { return In(i18n.Locale()).GitPushCount(count) }
+
+// GitPushCount says "推送 ({count})"
+// in the language of msgs.
+func (msgs Messages) GitPushCount(count int) string {
+	return Catalog.Format(msgs.locale, "gitPushCount", map[string]any{"count": count})
+}
+
+// GitHistoryNoCommits says "没有提交"
+// in the language the app shows.
+func GitHistoryNoCommits() string { return In(i18n.Locale()).GitHistoryNoCommits() }
+
+// GitHistoryNoCommits says "没有提交"
+// in the language of msgs.
+func (msgs Messages) GitHistoryNoCommits() string {
+	return Catalog.Format(msgs.locale, "gitHistoryNoCommits", nil)
+}
+
+// GitHistoryAfterCommit says "提交后显示历史"
+// in the language the app shows.
+func GitHistoryAfterCommit() string { return In(i18n.Locale()).GitHistoryAfterCommit() }
+
+// GitHistoryAfterCommit says "提交后显示历史"
+// in the language of msgs.
+func (msgs Messages) GitHistoryAfterCommit() string {
+	return Catalog.Format(msgs.locale, "gitHistoryAfterCommit", nil)
+}
+
+// GitHistoryNoFiles says "这次提交没有文件改动"
+// in the language the app shows.
+func GitHistoryNoFiles() string { return In(i18n.Locale()).GitHistoryNoFiles() }
+
+// GitHistoryNoFiles says "这次提交没有文件改动"
+// in the language of msgs.
+func (msgs Messages) GitHistoryNoFiles() string {
+	return Catalog.Format(msgs.locale, "gitHistoryNoFiles", nil)
+}
+
+// GitBranchesWorkspace says "工作区"
+// in the language the app shows.
+func GitBranchesWorkspace() string { return In(i18n.Locale()).GitBranchesWorkspace() }
+
+// GitBranchesWorkspace says "工作区"
+// in the language of msgs.
+func (msgs Messages) GitBranchesWorkspace() string {
+	return Catalog.Format(msgs.locale, "gitBranchesWorkspace", nil)
+}
+
+// GitBranchesLocal says "本地"
+// in the language the app shows.
+func GitBranchesLocal() string { return In(i18n.Locale()).GitBranchesLocal() }
+
+// GitBranchesLocal says "本地"
+// in the language of msgs.
+func (msgs Messages) GitBranchesLocal() string {
+	return Catalog.Format(msgs.locale, "gitBranchesLocal", nil)
+}
+
+// GitBranchesRemote says "远程"
+// in the language the app shows.
+func GitBranchesRemote() string { return In(i18n.Locale()).GitBranchesRemote() }
+
+// GitBranchesRemote says "远程"
+// in the language of msgs.
+func (msgs Messages) GitBranchesRemote() string {
+	return Catalog.Format(msgs.locale, "gitBranchesRemote", nil)
+}
+
+// GitBranchesCurrent says "当前"
+// in the language the app shows.
+func GitBranchesCurrent() string { return In(i18n.Locale()).GitBranchesCurrent() }
+
+// GitBranchesCurrent says "当前"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCurrent() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCurrent", nil)
+}
+
+// GitBranchesNew says "新建分支"
+// in the language the app shows.
+func GitBranchesNew() string { return In(i18n.Locale()).GitBranchesNew() }
+
+// GitBranchesNew says "新建分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesNew() string {
+	return Catalog.Format(msgs.locale, "gitBranchesNew", nil)
+}
+
+// GitBranchesCancelNew says "取消新建分支"
+// in the language the app shows.
+func GitBranchesCancelNew() string { return In(i18n.Locale()).GitBranchesCancelNew() }
+
+// GitBranchesCancelNew says "取消新建分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCancelNew() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCancelNew", nil)
+}
+
+// GitBranchesNamePlaceholder says "新分支名"
+// in the language the app shows.
+func GitBranchesNamePlaceholder() string { return In(i18n.Locale()).GitBranchesNamePlaceholder() }
+
+// GitBranchesNamePlaceholder says "新分支名"
+// in the language of msgs.
+func (msgs Messages) GitBranchesNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitBranchesNamePlaceholder", nil)
+}
+
+// GitBranchesCreateAndSwitch says "创建并切换分支"
+// in the language the app shows.
+func GitBranchesCreateAndSwitch() string { return In(i18n.Locale()).GitBranchesCreateAndSwitch() }
+
+// GitBranchesCreateAndSwitch says "创建并切换分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCreateAndSwitch() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCreateAndSwitch", nil)
+}
+
+// GitBranchesSwitchTo says "切换到此分支"
+// in the language the app shows.
+func GitBranchesSwitchTo() string { return In(i18n.Locale()).GitBranchesSwitchTo() }
+
+// GitBranchesSwitchTo says "切换到此分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesSwitchTo() string {
+	return Catalog.Format(msgs.locale, "gitBranchesSwitchTo", nil)
+}
+
+// GitBranchesCheckoutRemote says "检出远程分支"
+// in the language the app shows.
+func GitBranchesCheckoutRemote() string { return In(i18n.Locale()).GitBranchesCheckoutRemote() }
+
+// GitBranchesCheckoutRemote says "检出远程分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCheckoutRemote() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCheckoutRemote", nil)
+}
+
+// GitBranchesCompare says "与当前分支比较"
+// in the language the app shows.
+func GitBranchesCompare() string { return In(i18n.Locale()).GitBranchesCompare() }
+
+// GitBranchesCompare says "与当前分支比较"
+// in the language of msgs.
+func (msgs Messages) GitBranchesCompare() string {
+	return Catalog.Format(msgs.locale, "gitBranchesCompare", nil)
+}
+
+// GitBranchesBack says "返回分支列表"
+// in the language the app shows.
+func GitBranchesBack() string { return In(i18n.Locale()).GitBranchesBack() }
+
+// GitBranchesBack says "返回分支列表"
+// in the language of msgs.
+func (msgs Messages) GitBranchesBack() string {
+	return Catalog.Format(msgs.locale, "gitBranchesBack", nil)
+}
+
+// GitBranchesComparing says "正在比较…"
+// in the language the app shows.
+func GitBranchesComparing() string { return In(i18n.Locale()).GitBranchesComparing() }
+
+// GitBranchesComparing says "正在比较…"
+// in the language of msgs.
+func (msgs Messages) GitBranchesComparing() string {
+	return Catalog.Format(msgs.locale, "gitBranchesComparing", nil)
+}
+
+// GitBranchesIdentical says "两个分支没有差异"
+// in the language the app shows.
+func GitBranchesIdentical() string { return In(i18n.Locale()).GitBranchesIdentical() }
+
+// GitBranchesIdentical says "两个分支没有差异"
+// in the language of msgs.
+func (msgs Messages) GitBranchesIdentical() string {
+	return Catalog.Format(msgs.locale, "gitBranchesIdentical", nil)
+}
+
+// GitBranchesDelete says "删除分支"
+// in the language the app shows.
+func GitBranchesDelete() string { return In(i18n.Locale()).GitBranchesDelete() }
+
+// GitBranchesDelete says "删除分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesDelete() string {
+	return Catalog.Format(msgs.locale, "gitBranchesDelete", nil)
+}
+
+// GitBranchesDeleteConfirm says "删除分支 {branch}？"
+// in the language the app shows.
+func GitBranchesDeleteConfirm(branch string) string {
+	return In(i18n.Locale()).GitBranchesDeleteConfirm(branch)
+}
+
+// GitBranchesDeleteConfirm says "删除分支 {branch}？"
+// in the language of msgs.
+func (msgs Messages) GitBranchesDeleteConfirm(branch string) string {
+	return Catalog.Format(msgs.locale, "gitBranchesDeleteConfirm", map[string]any{"branch": branch})
+}
+
+// GitBranchesDeleteDetail says "只删本地这一份。没有合并进别的分支的提交会跟着消失，除非你还记得它们的哈希。"
+// in the language the app shows.
+func GitBranchesDeleteDetail() string { return In(i18n.Locale()).GitBranchesDeleteDetail() }
+
+// GitBranchesDeleteDetail says "只删本地这一份。没有合并进别的分支的提交会跟着消失，除非你还记得它们的哈希。"
+// in the language of msgs.
+func (msgs Messages) GitBranchesDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "gitBranchesDeleteDetail", nil)
+}
+
+// GitRelJustNow says "刚刚"
+// in the language the app shows.
+func GitRelJustNow() string { return In(i18n.Locale()).GitRelJustNow() }
+
+// GitRelJustNow says "刚刚"
+// in the language of msgs.
+func (msgs Messages) GitRelJustNow() string {
+	return Catalog.Format(msgs.locale, "gitRelJustNow", nil)
+}
+
+// GitRelMinutesAgo says "{count} 分钟前"
+// in the language the app shows.
+func GitRelMinutesAgo(count int) string { return In(i18n.Locale()).GitRelMinutesAgo(count) }
+
+// GitRelMinutesAgo says "{count} 分钟前"
+// in the language of msgs.
+func (msgs Messages) GitRelMinutesAgo(count int) string {
+	return Catalog.Format(msgs.locale, "gitRelMinutesAgo", map[string]any{"count": count})
+}
+
+// GitRelHoursAgo says "{count} 小时前"
+// in the language the app shows.
+func GitRelHoursAgo(count int) string { return In(i18n.Locale()).GitRelHoursAgo(count) }
+
+// GitRelHoursAgo says "{count} 小时前"
+// in the language of msgs.
+func (msgs Messages) GitRelHoursAgo(count int) string {
+	return Catalog.Format(msgs.locale, "gitRelHoursAgo", map[string]any{"count": count})
+}
+
+// GitRelDaysAgo says "{count} 天前"
+// in the language the app shows.
+func GitRelDaysAgo(count int) string { return In(i18n.Locale()).GitRelDaysAgo(count) }
+
+// GitRelDaysAgo says "{count} 天前"
+// in the language of msgs.
+func (msgs Messages) GitRelDaysAgo(count int) string {
+	return Catalog.Format(msgs.locale, "gitRelDaysAgo", map[string]any{"count": count})
+}

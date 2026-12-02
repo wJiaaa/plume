@@ -23,7 +23,7 @@ func (a *app) view(c *ui.Context) {
 	applyPlumeThemeContext(c, p)
 
 	// 全局快捷键：⌘K 命令面板，⌘, 设置，⌘B 侧栏，⌘N 新对话，⌃` 终端面板，⌘P 项目文件，⌥⌘P 文件预览，⇧⌘G Git 面板，⌘[/⌘] 后退/前进，Esc 停止。
-	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.hasSkinStudioDialog() && !a.fullAccessConfirm && a.revertConfirm == nil && !a.retryConfirm && a.lightbox == nil {
+	if !a.settingsOpen && !a.hasSessionDialog() && !a.hasProjectDialog() && !a.hasSkinStudioDialog() && !a.hasGitDialog() && !a.fullAccessConfirm && a.revertConfirm == nil && !a.retryConfirm && a.lightbox == nil {
 		if c.Shortcut(ui.Cmd, ui.KeyK) {
 			a.toggleCmdK(c)
 		}

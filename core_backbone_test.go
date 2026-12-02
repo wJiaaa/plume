@@ -324,24 +324,27 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		t.Fatalf("输入框工作区条应显示当前分支 main，画面上是 %q", h.tester.Texts())
 	}
 
-	// ⇧⌘G 打开 Git 面板，校验改动列表与 editor.DiffView 加载。
+	// ⇧⌘G 打开 Git 面板，校验工具栏、改动列表与手风琴内联 editor.DiffView 加载。
 	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyG)
-	h.applyUntil("Git 面板与 Diff 加载完", func() bool {
+	h.applyUntil("Git 面板状态加载完", func() bool {
 		tab := h.app.findPanelTabByKind(panelGit)
-		return tab != nil && tab.git != nil && !tab.git.loading && tab.git.diffState != nil
+		return tab != nil && tab.git != nil && !tab.git.loading && len(tab.git.status.Changes) == 2
 	})
 	h.settle()
 
 	gitTab := h.app.findPanelTabByKind(panelGit)
-	if len(gitTab.git.status.Changes) != 2 {
-		t.Fatalf("Git 面板应看到 2 个改动文件，实际 %d", len(gitTab.git.status.Changes))
+	// 点击展开 main.go 的手风琴内联 Diff 并验证分栏渲染不出错。
+	if err := h.tester.Click("main.go"); err != nil {
+		t.Fatalf("展开 main.go 手风琴 Diff 失败：%v", err)
 	}
-
-	// 切换分栏 Diff 并验证渲染不出错。
+	h.applyUntil("main.go 内联 Diff 加载完", func() bool {
+		ent := gitTab.git.diffCache[gitChangeDiffKey("main.go", false)]
+		return ent != nil && !ent.loading && ent.diffState != nil
+	})
 	h.app.prefs.DiffSplit = true
 	h.tester.Frame()
 
-	// 点击「全部暂存」并提交。
+	// 点击分区头「全部暂存」并通过提交弹窗提交。
 	if err := h.tester.Click("全部暂存"); err != nil {
 		t.Fatal(err)
 	}
@@ -359,16 +362,24 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 	})
 	h.settle()
 
+	// 点击同步行提交入口打开提交弹窗并完成提交。
+	if err := h.tester.Click("提交改动"); err != nil {
+		t.Fatalf("打开提交弹窗失败：%v", err)
+	}
+	h.settle()
+	if !gitTab.git.commitDialogOpen {
+		t.Fatal("点击同步行提交按钮后应打开提交弹窗")
+	}
 	gitTab.git.commitMsg = "feat: update demo"
 	h.tester.Frame()
 	if err := h.tester.Click("提交"); err != nil {
-		t.Fatal(err)
+		t.Fatalf("点击弹窗内提交按钮失败：%v", err)
 	}
 	h.applyUntil("提交后工作区干净", func() bool {
 		return !gitTab.git.busy && !gitTab.git.loading && len(gitTab.git.status.Changes) == 0
 	})
 	h.settle()
-	if !h.tester.HasText("工作区干净，没有未提交的改动。") {
+	if !h.tester.HasText("工作区干净") {
 		t.Fatalf("提交完成后应显示干净提示，画面上是 %q", h.tester.Texts())
 	}
 }
