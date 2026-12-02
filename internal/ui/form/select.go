@@ -10,17 +10,34 @@ import (
 
 // SelectSpec 描述下拉选择框触发按钮的展示与交互状态。
 type SelectSpec struct {
-	Key         string
-	Label       string
-	Value       string
-	Placeholder string
-	Width       float32 // >0 固定宽，否则按内容自适应或填满父容器
-	FillWidth   bool
-	Height      float32 // 0 时默认 HeightDefault (30)
-	Open        bool
-	Disabled    bool
-	Anchor      *ui.Handle
-	OnClick     func()
+	Key              string
+	Label            string
+	Value            string
+	Placeholder      string
+	LeadingImage     ui.ImageSource // 可选前置应用/品牌图标，nil 时不占宽
+	LeadingImageSize float32        // 0 时默认 15
+	Width            float32        // >0 固定宽，否则按内容自适应或填满父容器
+	FillWidth        bool
+	Height           float32 // 0 时默认 HeightDefault (30)
+	Open             bool
+	Disabled         bool
+	Anchor           *ui.Handle
+	OnClick          func()
+}
+
+func hasValidImage(src ui.ImageSource) bool {
+	if src == nil {
+		return false
+	}
+	switch s := src.(type) {
+	case *ui.Bitmap:
+		return s != nil
+	case *ui.SVG:
+		return s != nil
+	default:
+		w, h := ui.ImageSize(src)
+		return w > 0 && h > 0
+	}
 }
 
 // Select 渲染标准单行下拉选择触发器，遵循 Satin 扁平实面、聚焦/展开描边与主题平滑过渡规范。
@@ -67,6 +84,13 @@ func Select(c *ui.Context, p theme.Palette, spec SelectSpec) ui.Element {
 	p.Hover(btn.Background(bg).Border(1, borderCol))
 	btn.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).MinWidth(0).Children(func() {
+			if hasValidImage(spec.LeadingImage) {
+				imgSize := spec.LeadingImageSize
+				if imgSize <= 0 {
+					imgSize = 15
+				}
+				ui.Image(c, spec.LeadingImage).Size(imgSize, imgSize).Fit(ui.Contain).Shrink(0)
+			}
 			ui.Text(c, display).FontSize(theme.FontControl).TextColor(textCol).SingleLine().Grow(1).MinWidth(0)
 			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
 		})

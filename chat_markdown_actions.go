@@ -84,7 +84,11 @@ func (a *app) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref workspaceF
 		}
 		if !isAppBundlePath(ref.absPath) {
 			if prefEd, ok := a.preferredEditor(); ok {
-				if menu.Item(msgs.MdContextOpenInEditor(prefEd.Name)).Chosen() {
+				item := menu.Item(msgs.MdContextOpenInEditor(prefEd.Name))
+				if prefEd.MenuIcon != nil {
+					item.Icon(prefEd.MenuIcon)
+				}
+				if item.Chosen() {
 					if err := openPathInEditor(prefEd, ref.absPath, ref.line); err != nil {
 						a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
 					}
@@ -99,7 +103,11 @@ func (a *app) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref workspaceF
 				menu.Submenu(msgs.MdContextOpenWith(), func(sub *ui.Menu) {
 					for _, ed := range editors {
 						editorChoice := ed
-						if sub.Item(editorChoice.Name).Chosen() {
+						item := sub.Item(editorChoice.Name)
+						if editorChoice.MenuIcon != nil {
+							item.Icon(editorChoice.MenuIcon)
+						}
+						if item.Chosen() {
 							if err := openPathInEditor(editorChoice, ref.absPath, ref.line); err != nil {
 								a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
 							}
