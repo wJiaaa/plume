@@ -1,14 +1,14 @@
-// 项目 UI 状态、当前工作区 Scope/权限解析、项目与多源目录 CRUD/排序及持久化。
+// projects_ui.go 管理项目列表查找、重排、排序偏好与项目创建/持久化逻辑。
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/agent"
+	"plume/internal/locales"
 	"plume/internal/project"
 	"plume/internal/workspace"
 )
@@ -227,7 +227,7 @@ func (a *app) writeProjectsInOrder() {
 	dataDir, update := a.dataDir, a.update
 	for snap := range a.projectWrites {
 		if err := project.Save(dataDir, snap); err != nil {
-			msg := "保存项目列表失败：" + err.Error()
+			msg := locales.ProjectSaveFailed(err.Error())
 			update(func() { a.pushToast(ui.Toast{Title: msg, Type: "error"}) })
 		}
 	}
@@ -242,7 +242,7 @@ func (a *app) addProjectFromDialog() {
 	update := a.update
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{
-			Title:     "选择项目目录",
+			Title:     locales.ProjectChooseDirTitle(),
 			Directory: true,
 		})
 		if err != nil || len(paths) == 0 {
@@ -276,7 +276,7 @@ func (a *app) createProject(name string, folders []string) *project.Project {
 		a.prefs.SelectedProjectID = existing.ID
 		a.savePreferences()
 		a.onWorkspaceChanged()
-		a.pushToast(ui.Toast{Title: fmt.Sprintf("项目「%s」已存在，已选中", existing.Name)})
+		a.pushToast(ui.Toast{Title: locales.ProjectAlreadyExistsToast(existing.Name)})
 		return existing
 	}
 	a.projects = append(a.projects, created)
@@ -284,86 +284,6 @@ func (a *app) createProject(name string, folders []string) *project.Project {
 	a.saveProjects()
 	a.savePreferences()
 	a.onWorkspaceChanged()
-	a.pushToast(ui.Toast{Title: fmt.Sprintf("已添加项目「%s」", created.Name), Type: "success"})
+	a.pushToast(ui.Toast{Title: locales.ProjectAddedToast(created.Name), Type: "success"})
 	return &a.projects[len(a.projects)-1]
-}
-
-// addFolderToProjectFromDialog 给已有项目追加一个额外源目录。
-func (a *app) addFolderToProjectFromDialog(projectID string) {
-	dlg := a.openDirDialog
-	if dlg == nil {
-		return
-	}
-	update := a.update
-	go func() {
-		paths, err := dlg(mygo.OpenDialogOptions{
-			Title:     "选择要添加的源目录",
-			Directory: true,
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		dir := paths[0]
-		update(func() { a.addFolderToProject(projectID, dir) })
-	}()
-}
-
-func (a *app) addFolderToProject(projectID, dir string) {
-	p, _ := a.findProject(projectID)
-	if p == nil {
-		return
-	}
-	if err := p.AddFolder(dir); err != nil {
-		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		return
-	}
-	a.saveProjects()
-	a.syncOpenPanelsWorkspace(true)
-	a.pushToast(ui.Toast{Title: fmt.Sprintf("已为「%s」添加源目录", p.Name), Type: "success"})
-}
-
-func (a *app) removeFolderFromProject(projectID, dir string) {
-	p, _ := a.findProject(projectID)
-	if p == nil {
-		return
-	}
-	if err := p.RemoveFolder(dir); err != nil {
-		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		return
-	}
-	a.saveProjects()
-	a.onWorkspaceChanged()
-}
-
-func (a *app) setPrimaryFolder(projectID, dir string) {
-	p, _ := a.findProject(projectID)
-	if p == nil {
-		return
-	}
-	if err := p.SetPrimary(dir); err != nil {
-		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		return
-	}
-	a.saveProjects()
-	a.onWorkspaceChanged()
-	a.pushToast(ui.Toast{Title: "已更新项目主目录", Type: "success"})
-}
-
-func (a *app) removeProject(projectID string) {
-	_, idx := a.findProject(projectID)
-	if idx < 0 {
-		return
-	}
-	name := a.projects[idx].Name
-	a.projects = append(a.projects[:idx], a.projects[idx+1:]...)
-	if a.prefs.SelectedProjectID == projectID {
-		a.prefs.SelectedProjectID = ""
-		a.savePreferences()
-	}
-	if a.projectFoldersModal == projectID {
-		a.projectFoldersModal = ""
-	}
-	a.saveProjects()
-	a.onWorkspaceChanged()
-	a.pushToast(ui.Toast{Title: fmt.Sprintf("已移除项目「%s」", name)})
 }

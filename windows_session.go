@@ -1,4 +1,4 @@
-// 独立会话弹出窗口的创建、关闭、富文本预览与消息发送接线。
+// windows_session.go 负责独立会话弹出窗口的打开、关闭、消息发送与完整视图渲染。
 package main
 
 import (
@@ -10,16 +10,20 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
-func (a *app) buildRichPreviewMessage(c *ui.Context, keyPrefix string, m *chatMessage, p palette) {
+func (a *app) buildRichPreviewMessage(c *ui.Context, keyPrefix string, m *chatMessage, freshMount bool, p palette) {
 	text := strings.TrimSpace(m.text)
 	if m.mine {
 		if text == "" {
 			return
 		}
-		ui.Row(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.id))).FillWidth().Justify(ui.End).Children(func() {
+		row := ui.Row(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.id))).FillWidth().Justify(ui.End)
+		applyUserBubbleArrive(c, row, m, freshMount, a.reduceMotion(c))
+		row.Children(func() {
 			ui.Box(c).MaxWidth(540).Padding(9, 13).Radius(p.rCard).Background(p.bubbleUserBg).Border(1, p.lineSoft).Children(func() {
 				var opts markdown.Options
 				opts.Theme = a.bubbleMarkdownTheme(p)
@@ -28,11 +32,12 @@ func (a *app) buildRichPreviewMessage(c *ui.Context, keyPrefix string, m *chatMe
 		})
 		return
 	}
+	msg := locales.In(c.Locale())
 	ui.Column(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.id))).FillWidth().Gap(6).Children(func() {
 		if len(m.toolCalls) > 0 {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 8).Radius(p.rSM).Background(p.card).Border(1, p.lineSoft).Children(func() {
 				ui.Icon(c, iconWrench).Size(12.5, 12.5).TextColor(p.inkFaint)
-				ui.Text(c, fmt.Sprintf("执行了 %d 个工具调用", len(m.toolCalls))).FontSize(12).TextColor(p.inkMuted).SingleLine()
+				ui.Text(c, msg.WindowToolCallsSummary(len(m.toolCalls))).FontSize(12).TextColor(p.inkMuted).SingleLine()
 			})
 		}
 		if text != "" {
@@ -41,7 +46,7 @@ func (a *app) buildRichPreviewMessage(c *ui.Context, keyPrefix string, m *chatMe
 			markdown.View(c.Key(fmt.Sprintf("%smd-%d", keyPrefix, m.id)), text, &opts)
 		}
 		if !m.done {
-			ui.Text(c, "正在生成…").FontSize(12).TextColor(p.accent)
+			ui.Text(c, msg.WindowGenerating()).FontSize(12).TextColor(p.accent)
 		}
 	})
 }
@@ -139,6 +144,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 		leftPad = max(bar.Left+10, float32(78))
 	}
 
+	m := locales.In(c.Locale())
 	ui.Column(c.Key("sw-root-" + sw.sessionID)).Fill().Background(p.shell).Children(func() {
 		ui.Row(c.Key("sw-header-"+sw.sessionID)).Height(headerH).Shrink(0).FillWidth().
 			Padding(0, 12, 0, leftPad).Gap(8).AlignItems(ui.Center).
@@ -146,10 +152,10 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 			ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.inkFaint).Shrink(0)
 			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
 
-			pinTip := "置顶窗口"
+			pinTip := m.WindowPin()
 			pinIcon := iconPin
 			if sw.alwaysOnTop {
-				pinTip = "取消置顶"
+				pinTip = m.WindowUnpin()
 				pinIcon = iconPinOff
 			}
 			a.popoutHeaderButton(c, "sw-pin-"+sw.sessionID, pinTip, pinIcon, sw.alwaysOnTop, p, func() {
@@ -159,7 +165,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 				}
 			})
 
-			a.popoutHeaderButton(c, "sw-dock-"+sw.sessionID, "在主窗口中打开", iconArrowUpRight, false, p, func() {
+			a.popoutHeaderButton(c, "sw-dock-"+sw.sessionID, m.WindowOpenInMain(), iconArrowUpRight, false, p, func() {
 				sid := sw.sessionID
 				a.closeSessionWindow(sid)
 				a.openSession(sid)
@@ -169,29 +175,38 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 			})
 		})
 
-		ui.Scroll(c.Key("sw-scroll-" + sw.sessionID)).Grow(1).MinHeight(0).FillWidth().
-			TrackScroll(&sw.scrollState).Children(func() {
-			ui.Column(c).FillWidth().Padding(16, 20).Gap(12).Children(func() {
-				if view == nil || view.loading {
-					ui.Text(c, "加载会话中…").FontSize(13).TextColor(p.inkFaint)
-					return
-				}
-				if len(view.messages) == 0 {
-					ui.Text(c, "暂无消息").FontSize(13).TextColor(p.inkFaint)
-					return
-				}
-				for _, m := range view.messages {
-					a.buildRichPreviewMessage(c, "sw-"+sw.sessionID+"-", m, p)
-				}
+		if view == nil || view.loading {
+			ui.Box(c.Key("sw-loading-"+sw.sessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
+				ui.Text(c, m.WindowLoadingSession()).FontSize(13).TextColor(p.inkFaint)
 			})
-		})
+		} else if len(view.messages) == 0 {
+			ui.Box(c.Key("sw-empty-"+sw.sessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
+				ui.Text(c, m.WindowNoMessages()).FontSize(13).TextColor(p.inkFaint)
+			})
+		} else {
+			msgs := view.messages
+			sw.listState.Key = func(i int) any {
+				if i >= 0 && i < len(msgs) {
+					return msgs[i].id
+				}
+				return i
+			}
+			sw.listState.FollowEnd = true
+			listHost := ui.Box(c.Key("sw-list-host-" + sw.sessionID)).Grow(1).MinHeight(0).FillWidth()
+			freshMount := isFreshMount(c, listHost)
+			listHost.Children(func() {
+				ui.List(c.Key("sw-list-"+sw.sessionID), &sw.listState, len(msgs), func(i int) {
+					a.buildRichPreviewMessage(c, "sw-"+sw.sessionID+"-", msgs[i], freshMount, p)
+				}).Fill().Padding(16, 20).Gap(12).TrackScroll(&sw.scrollState)
+			})
+		}
 
 		ui.Box(c).FillWidth().Padding(8, 16, 14, 16).Children(func() {
 			card := ui.Column(c.Key("sw-composer-"+sw.sessionID)).FillWidth().Radius(p.rCard).
 				Background(p.float).Border(1, p.lineFloat).Bind(&sw.composerHandle)
 			card.Children(func() {
 				input := ui.TextAreaBase(c.Key("sw-input-"+sw.sessionID), &sw.input).
-					Label("独立窗口消息").Placeholder("输入消息…（Enter 发送）").
+					Label(m.WindowInputLabel()).Placeholder(m.WindowInputPlaceholder()).
 					PlaceholderColor(p.inkFaint).
 					FontSize(a.prefs.fontSizeValue()).LineHeight(1.45).TextColor(p.ink).CaretColor(p.ink).
 					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.inputHandle)
@@ -225,11 +240,12 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 					return false
 				})
 				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d 字", utf8.RuneCountInString(sw.input))).FontSize(11).TextColor(p.inkFaint).SingleLine()
+					ui.Text(c, m.WindowCharCount(utf8.RuneCountInString(sw.input))).FontSize(11).TextColor(p.inkFaint).SingleLine()
 					ui.Spacer(c)
 					btn := ui.ButtonBase(c.Key("sw-send-"+sw.sessionID)).Size(28, 28).Radius(p.rBtn).Center().Cursor(ui.CursorPointer)
 					if running {
-						btn.Background(p.elevated).Label("停止").Tooltip("停止").OnClick(func() {
+						stopLabel := m.CommonStop()
+						btn.Background(p.elevated).Label(stopLabel).Tooltip(stopLabel).OnClick(func() {
 							if v := a.views[sw.sessionID]; v != nil && v.cancel != nil {
 								v.cancel()
 							}
@@ -241,7 +257,8 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						if !can {
 							bg = p.ink.Alpha(0.4)
 						}
-						btn.Background(bg).Disabled(!can).Label("发送").Tooltip("发送").OnClick(func() {
+						sendLabel := m.CommonSend()
+						btn.Background(bg).Disabled(!can).Label(sendLabel).Tooltip(sendLabel).OnClick(func() {
 							txt := sw.input
 							sw.pendingDraft = ""
 							sw.pendingDraftSet = true

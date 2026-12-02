@@ -1,84 +1,11 @@
-// 模型选择器主视图：输入框触发按钮、设置页下拉、弹层框架与搜索框。
+// model_menu_view.go 渲染模型选择弹层主面板、顶部搜索条与左侧厂商筛选轨。
 package main
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
-
-// buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
-// 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
-func (a *app) buildModelTrigger(c *ui.Context, p palette) {
-	model := a.currentComposerModel(a.modelIdx)
-	clashes := a.ambiguousModelNames(a.modelGroupsAll())
-	label := model.name
-	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
-		label = model.provider + " · " + model.name
-	}
-	brand := brandOfModel(model.modelID, model.name)
-	tip := fmt.Sprintf("%s · %s · %s 上下文", model.provider, model.name, model.window)
-
-	// ButtonBase 默认 Shrink(0)；输入框变窄时要由模型名先截断让位，否则发送按钮会被挤出卡片。
-	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
-	background := ui.Transparent
-	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
-		background = p.cardHover
-	}
-	p.hover(btn.Background(background))
-
-	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
-	roll := verticalRollTransition()
-	btn.Children(func() {
-		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0), roll).Children(func() {
-			buildModelBrandIcon(c, brand, 13, p)
-			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().MinWidth(0)
-		})
-		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
-	})
-	if btn.Clicked() {
-		if a.modelMenuOpen && !a.modelMenuFromSettings {
-			a.closeModelMenu(c)
-		} else {
-			a.openModelMenu(c, false)
-		}
-	}
-}
-
-// buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「默认模型」下拉按钮，点开共用同一份 ModelMenu。
-func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
-	model := a.currentComposerModel(a.modelIdx)
-	clashes := a.ambiguousModelNames(a.modelGroupsAll())
-	label := model.name
-	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
-		label = model.name + " · " + model.provider
-	}
-	tip := fmt.Sprintf("%s · %s · %s 上下文", model.provider, model.name, model.window)
-
-	openHere := a.modelMenuOpen && a.modelMenuFromSettings
-	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 12, 0, 14).Radius(p.rBtn).Gap(8).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).
-		Label("当前模型：" + label).Tooltip(tip).Bind(&a.modelSelectHandle)
-	bg := p.card
-	if openHere || btn.Hovered() {
-		bg = p.cardHover
-	}
-	p.hover(btn.Background(bg))
-	reduced := a.reduceMotion(c)
-	btn.Children(func() {
-		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered(), reduced)
-		rotatingDropdownChevron(c, openHere, 12, p.inkFaint, reduced)
-	})
-	if btn.Clicked() {
-		if openHere {
-			a.closeModelMenu(c)
-		} else {
-			a.openModelMenu(c, true)
-		}
-	}
-}
 
 // buildModelMenu 对齐 Plume ModelMenu + ModelRail + MenuSearch + Popover：
 // - 模型 >= 8 时顶部固定 34px 搜索框（MenuSearch）+ 固定高度 420px 避免过滤时卡片上下跳动；
@@ -89,6 +16,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	if a.modelMenuFromSettings != forSettings || !a.modelMenuOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 
 	// 查询文字变化时把高亮和滚动位置重置回第一行（对齐 ModelMenu.tsx:309-312）。
 	if a.modelMenuQuery != a.modelMenuPrevQuery {
@@ -139,12 +67,12 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	var sections []modelMenuSection
 	if view == railPickFavourites {
 		if favs := a.favouriteIndices(shown, a.prefs.StarredModels); len(favs) > 0 {
-			sections = append(sections, modelMenuSection{key: "__favourites__", title: "收藏", models: favs, foldable: false})
+			sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})
 		}
 	} else {
 		if a.modelMenuQuery == "" && view == railPickAll {
 			if favs := a.favouriteIndices(groups, a.prefs.StarredModels); len(favs) > 0 {
-				sections = append(sections, modelMenuSection{key: "__favourites__", title: "收藏", models: favs, foldable: false})
+				sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})
 			}
 		}
 		for _, g := range shown {
@@ -200,7 +128,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 		align:        popoverAlignEnd,
 		width:        menuW,
 		role:         ui.RoleMenu,
-		label:        "选择模型",
+		label:        m.ModelMenuTitle(),
 		scrollState:  &a.modelMenuScroll,
 		handleEscape: true,
 		onClose:      func() { a.closeModelMenu(c) },
@@ -251,7 +179,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 	}
 	spec.body = func(_ ui.Element) {
 		if len(sections) == 0 {
-			popoverMenuEmpty(c, "没有匹配的模型", p)
+			popoverMenuEmpty(c, m.ModelMenuEmpty(), p)
 			return
 		}
 		for _, section := range sections {
@@ -283,6 +211,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette, forSettings bool) {
 // buildModelMenuSearch 对齐 Plume MenuSearch：复用 buildPopoverSearchBarEx 并接管 ↑↓/回车/Esc 键。
 // 下方的分隔线由 buildPopover 的 header 槽位统一绘制。
 func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at int) {
+	m := locales.In(c.Locale())
 	resetList := func() {
 		a.modelMenuPrevQuery = ""
 		a.modelMenuActive = 0
@@ -294,8 +223,8 @@ func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at
 		clearKey:    "model-search-clear",
 		query:       &a.modelMenuQuery,
 		handle:      &a.modelSearchHandle,
-		placeholder: "搜索模型或供应商",
-		clearLabel:  "清除搜索",
+		placeholder: m.ModelMenuSearchPlaceholder(),
+		clearLabel:  m.ModelMenuClearSearch(),
 		fontSize:    14,
 		autoFocus:   a.modelMenuOpen,
 		onClear:     resetList,
@@ -334,4 +263,63 @@ func (a *app) buildModelMenuSearch(c *ui.Context, p palette, reachable []int, at
 			return false
 		},
 	})
+}
+
+// buildModelRail 对齐 Plume ModelRail：左侧一列厂商筛选标（全部、可选收藏、分隔线、各厂商标），隐藏滚动条仍支持滚轮。
+func (a *app) buildModelRail(c *ui.Context, houses []modelBrand, hasStarred bool, view modelRailPick, p palette) {
+	m := locales.In(c.Locale())
+	ui.Box(c.Key("model-rail-aside")).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.lineFloat).Children(func() {
+		ui.Scroll(c.Key("model-rail-scroll")).FillHeight().Scrollbars(false).Children(func() {
+			ui.Column(c).Padding(6).Gap(2).AlignItems(ui.Center).Children(func() {
+				a.buildModelRailButton(c, "rail-all", m.ModelMenuAll(), view == railPickAll, p, func(fg ui.Color) {
+					ui.Icon(c, iconGrid2x2).Size(15, 15).TextColor(fg)
+				}, func() {
+					a.modelMenuPick = railPickAll
+				})
+				if hasStarred {
+					a.buildModelRailButton(c, "rail-fav", m.ModelMenuFavorites(), view == railPickFavourites, p, func(fg ui.Color) {
+						ui.Icon(c, iconStar).Size(15, 15).TextColor(fg)
+					}, func() {
+						a.modelMenuPick = railPickFavourites
+					})
+				}
+				// 分隔线：my-1 h-px w-5 shrink-0 bg-line-float
+				ui.Box(c).Margin(4, 0).Size(20, 1).Shrink(0).Background(p.lineFloat)
+
+				for _, house := range houses {
+					h := house
+					a.buildModelRailButton(c, "rail-"+string(h), brandDisplayName(m, h), view == modelRailPick(h), p, func(_ ui.Color) {
+						buildModelBrandIcon(c, h, 16, p)
+					}, func() {
+						a.modelMenuPick = modelRailPick(h)
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool, p palette, icon func(fg ui.Color), onPress func()) {
+	btn := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(p.rBtn).Center().
+		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	bg := ui.Transparent
+	fg := p.inkFaint
+	if active {
+		bg = p.cardHover
+		fg = p.ink
+	} else if btn.Hovered() {
+		bg = p.cardHover
+		fg = p.ink
+	}
+	p.hover(btn.Background(bg))
+	fg = p.animateColor(btn, "fg", fg, hoverFadeAnimation(a.reduceMotion(c)))
+	btn.Children(func() {
+		icon(fg)
+	})
+	if btn.Clicked() {
+		onPress()
+		a.modelMenuActive = 0
+		a.modelMenuScroll.Y = 0
+		a.modelSearchHandle.Focus(c)
+	}
 }

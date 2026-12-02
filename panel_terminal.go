@@ -1,4 +1,4 @@
-// 原生终端标签页生命周期、代码块运行转发、工作区同步与终端视图渲染。
+// panel_terminal.go 负责内嵌 PTY 终端的启动、重启、命令执行、工作区同步与视图渲染。
 package main
 
 import (
@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 func (a *app) restartTerminalTab(c *ui.Context, tab *panelTab) {
@@ -62,7 +64,7 @@ func (a *app) runCommandInTerminal(c *ui.Context, raw string) {
 		tab = a.newTerminalTab()
 	}
 	if tab == nil || tab.term == nil {
-		a.pushToast(ui.Toast{Title: "终端未就绪，无法执行命令", Type: "error"})
+		a.pushToast(ui.Toast{Title: locales.PanelTerminalNotReadyToast(), Type: "error"})
 		return
 	}
 	tab.term.Paste(cmd)
@@ -162,15 +164,16 @@ func (a *app) syncOpenPanelsWorkspace(force bool) {
 }
 
 func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW float32) {
+	m := locales.In(c.Locale())
 	if tab.initErr != "" {
 		panelPlaceholder(c, p, placeholderSpec{
 			key:       fmt.Sprintf("panel-err-%d", tab.id),
 			icon:      iconSquareTerminal,
-			title:     "终端无法启动",
+			title:     m.PanelTerminalStartFailed(),
 			subtitle:  tab.initErr,
 			padBottom: 20,
 			actions: func() {
-				a.panelActionButton(c, fmt.Sprintf("panel-retry-%d", tab.id), "重试", p, func() { a.restartTerminalTab(c, tab) })
+				a.panelActionButton(c, fmt.Sprintf("panel-retry-%d", tab.id), m.CommonRetry(), p, func() { a.restartTerminalTab(c, tab) })
 			},
 		})
 		return
@@ -192,8 +195,8 @@ func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW
 		if tab.exited {
 			ui.Row(c.Key(fmt.Sprintf("panel-exited-%d", tab.id))).Shrink(0).FillWidth().AlignItems(ui.Center).
 				Padding(8, 12).Gap(10).BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft).Children(func() {
-				ui.Text(c, fmt.Sprintf("shell 已退出（代码 %d）。", tab.exitCode)).FontSize(12.5).TextColor(p.inkFaint).Grow(1).MinWidth(0)
-				a.panelActionButton(c, fmt.Sprintf("panel-restart-%d", tab.id), "新建终端", p, func() { a.restartTerminalTab(c, tab) })
+				ui.Text(c, m.PanelTerminalExited(tab.exitCode)).FontSize(12.5).TextColor(p.inkFaint).Grow(1).MinWidth(0)
+				a.panelActionButton(c, fmt.Sprintf("panel-restart-%d", tab.id), m.PanelTerminalNew(), p, func() { a.restartTerminalTab(c, tab) })
 			})
 		}
 	})

@@ -1,4 +1,4 @@
-// 多窗口核心类型与按会话右侧面板状态持久化、恢复、迁移及可见性判定。
+// windows.go 管理多窗口会话面板状态持久化、恢复、迁移与跨窗口会话可见性判定。
 package main
 
 import (
@@ -39,6 +39,7 @@ type sessionPopoutWindow struct {
 	sessionID       string
 	win             popoutWindow
 	alwaysOnTop     bool
+	listState       ui.ListState
 	scrollState     ui.ScrollState
 	input           string
 	inputHandle     ui.Handle

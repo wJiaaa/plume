@@ -1,14 +1,15 @@
-// 消息流虚拟列表滚动视口（buildTranscript）、时间分隔线与平滑回到底部状态控制。
+// chat_transcript.go 负责虚拟化对话流列表渲染、条目签名缓存与跨元素选区文本拼接。
 package main
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
 // chatColumnInsets 给出对话列宽 width 下消息流和输入框共用的左右留白，两者靠同一组数在任何栏宽下都左右对齐。
@@ -21,28 +22,82 @@ func chatColumnInsets(width, maxW float32) (left, right float32) {
 	return 48, min(max(width-maxW-48, 24), 48)
 }
 
+func transcriptItemsSignature(messages []*chatMessage, running, showThinking bool) uint64 {
+	h := uint64(14695981039346656037)
+	h = fnvMixBool(h, running)
+	h = fnvMixBool(h, showThinking)
+	h = fnvMixUint64(h, uint64(len(messages)))
+	for _, m := range messages {
+		h = fnvMixUint64(h, uint64(m.id))
+		h = fnvMixBool(h, m.mine)
+		h = fnvMixBool(h, m.done)
+		h = fnvMixBool(h, m.stopped)
+		h = fnvMixBool(h, m.failed != "")
+		h = fnvMixUint64(h, uint64(len(m.text)))
+		h = fnvMixBool(h, strings.TrimSpace(m.text) != "")
+		h = fnvMixBool(h, m.thinking != "")
+		h = fnvMixBool(h, hasVisibleRetryRows(m))
+		h = fnvMixUint64(h, uint64(m.createdAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.startedAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.firstWordAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.finishedAt.UnixNano()))
+		h = fnvMixUint64(h, uint64(m.outputTokens))
+		h = fnvMixUint64(h, uint64(len(m.toolCalls)))
+		for _, tc := range m.toolCalls {
+			h = fnvMixString(h, tc.id)
+			h = fnvMixString(h, tc.name)
+			h = fnvMixBool(h, tc.pending)
+			h = fnvMixBool(h, tc.done)
+			h = fnvMixBool(h, isUnclassifiedPendingTool(tc))
+			h = fnvMixString(h, tc.category())
+		}
+	}
+	return h
+}
+
+func (v *sessionView) transcriptItemsCached(running, showThinking bool) []transcriptItem {
+	sig := transcriptItemsSignature(v.messages, running, showThinking)
+	if v.transcriptCacheValid && v.transcriptCacheSig == sig && v.transcriptCacheCount == len(v.messages) {
+		return v.transcriptCacheItems[:len(v.transcriptCacheItems):len(v.transcriptCacheItems)]
+	}
+	items := buildTranscriptItems(v.messages, running, showThinking)
+	v.transcriptCacheItems = items
+	v.transcriptCacheSig = sig
+	v.transcriptCacheCount = len(v.messages)
+	v.transcriptCacheValid = true
+	return items[:len(items):len(items)]
+}
+
 // buildTranscript 画消息流：时间分隔线、回合归并、顶部/底部轻渐隐、左侧放大镜问题导航、划词引用和正圆「回到底部」。
 func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
+	msgs := locales.In(c.Locale())
 	a.md.Theme = a.replyMarkdownTheme(p)
 	a.md.WrapCode = true
 	a.md.ShareSelection = true
-	// 出字的节奏归 streamPace（buildReplySegment 只交给它放出来的前缀）：Reveal 只管放出来的字淡入，
-	// 自己不再按积压量追——它那样追，上游一阵一阵来时屏幕也一阵一阵出。
+	// 出字的节奏归 streamPace（buildReplySegment 只交给它放出来的前缀）：
+	// Direct 直接放出当前前缀、不叠第二层 CatchUp/carry 抖动；
+	// CompleteTail 对齐 Electron stream-tail.ts 补齐/暂缓末尾未闭合标记并在露出时从 0% 起淡入；
+	// Phrase=32ms 配合 Fade=400ms 让 60/120Hz 屏上新字首帧透明度压在 ≤8%（消除 100ms 大组末字 25–30% 实色蹦出）；
+	// Rush=120ms 在流式结束时干净收尾。
 	a.md.Reveal = &markdown.Reveal{
-		Unit:    markdown.ByCharacter,
-		CatchUp: time.Millisecond,
-		Fade:    paceFade,
+		Unit:         markdown.ByCharacter,
+		Fade:         paceFade,
+		Phrase:       32 * time.Millisecond,
+		Rush:         120 * time.Millisecond,
+		Direct:       true,
+		CompleteTail: true,
 	}
 	now := c.Now()
 	a.syncReturnToBottom(view, now)
 	running := view.cancel != nil
-	items := buildTranscriptItems(view.messages, running, a.prefs.ShowThinking)
+	items := view.transcriptItemsCached(running, a.prefs.ShowThinking)
 
 	maxW := a.chatMaxWidth()
+	sessionKey := view.uiKey()
 	wrap := ui.Box(c.Key("transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
 	// 记录上一帧 itemSlack 是否实际参与构建与测量：若在视口和 overscan 之外，它未按 view.slack 计入 MaxY，
 	// 此时视口下方已有足够正文，锁定结束后可直接清零，避免用虚拟列表估算行高算出假余量。
-	slackMeasured := ui.Local(wrap, "slack-measured-"+view.id, func() float32 { return 0 })
+	slackMeasured := ui.Local(wrap, "slack-measured-"+sessionKey, func() float32 { return 0 })
 
 	// 读者刚点开、收起了一段时按住位置；末尾还垫着空白时也不跟，新内容先填进空白，填满了才往下推。
 	holding := now.Before(view.holdUntil)
@@ -75,7 +130,7 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 		return i
 	}
 	view.listState.FollowEnd = !holding && view.slack == 0
-	view.listState.FollowAnimation = &ui.Smooth
+	view.listState.FollowAnimation = view.updateFollowAnimation(now)
 
 	// 从欢迎页刚切回会话的首帧，新挂载的 transcript-wrap 尚未提交几何尺寸，回退到常驻的 chat-pane 宽度，
 	// 避免首帧按 0 宽度退化到窄窗留白 (28,28) 与 240px 气泡宽度并在下一帧水平/滚动闪跳。
@@ -96,69 +151,79 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 
 	*slackMeasured = 0
 	wrap.Children(func() {
-		listEl := ui.List(c.Key("transcript-"+view.id), &view.listState, len(items), func(i int) {
-			it := items[i]
-			if it.kind == itemSlack {
-				*slackMeasured = view.slack
-				ui.Box(c).FillWidth().Height(view.slack)
-				return
-			}
-			rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(it.topGap, padRight, 0, padLeft)
-			if it.kind != itemUser && rowEl.Hovered() {
-				hoveredTurn = it.turn
-			}
-			if rowEl.FocusWithin() {
-				if it.kind == itemUser {
-					selectedFrom = "user"
+		sessionHost := ui.Box(c.Key("transcript-session-" + sessionKey)).Fill()
+		freshMount := isFreshMount(c, sessionHost)
+		var listEl ui.Element
+		sessionHost.Children(func() {
+			listEl = ui.List(c.Key("transcript-"+sessionKey), &view.listState, len(items), func(i int) {
+				it := items[i]
+				if it.kind == itemSlack {
+					*slackMeasured = view.slack
+					ui.Box(c).FillWidth().Height(view.slack)
+					return
 				}
-				focusedRowRect = rowEl.Bounds()
-			}
-			rowEl.Children(func() {
-				ui.Column(c).Grow(1).MaxWidth(maxW).Children(func() {
-					switch it.kind {
-					case itemUser:
-						if it.showTimeSep {
-							a.buildConversationTime(c, it.msg.createdAt, now, p)
-						}
-						a.buildUserBubble(c, view, it.msg, it.isLastUser, running, bubbleColMaxW, p)
-					case itemThinking:
-						a.buildThinkingBlock(c, view, it.msg, it.thinkingLive, p)
-					case itemToolGroup:
-						a.buildToolGroup(c, view, it.groupKey, it.groupMembers, p)
-					case itemRetry:
-						a.buildRetryRow(c, view, it.msg, p)
-					case itemReply:
-						revealed := a.buildReplySegment(c, it.msg, it.showActions, it.turnStats, running, p)
-						if it.isTurnTail {
-							lastReplyRevealed = revealed
-						}
-					case itemFooter:
-						footer := ui.Column(c.Key(fmt.Sprintf("footer-wrap-%d", it.msg.id))).FillWidth()
-						turnHovered := hoveredTurn == it.turn
-						footer.Children(func() {
-							a.buildReplyActions(c, it.msg, footer, turnHovered, it.turnStats, running, p)
-						})
-					case itemTail:
-						a.buildTranscriptTail(c, view, it.turnMessages, it.lastReplyMsg, it.sessionActive, lastReplyRevealed, p)
+				rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(it.topGap, padRight, 0, padLeft)
+				if it.kind != itemUser && rowEl.Hovered() {
+					hoveredTurn = it.turn
+				}
+				if rowEl.FocusWithin() {
+					if it.kind == itemUser {
+						selectedFrom = "user"
 					}
+					focusedRowRect = rowEl.Bounds()
+				}
+				rowEl.Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).MaxWidth(maxW).Children(func() {
+						switch it.kind {
+						case itemUser:
+							if it.showTimeSep {
+								a.buildConversationTime(c, it.msg.createdAt, now, p)
+							}
+							a.buildUserBubble(c, view, it.msg, it.isLastUser, running, freshMount, bubbleColMaxW, p)
+						case itemThinking:
+							a.buildThinkingBlock(c, view, it.msg, it.thinkingLive, p)
+						case itemToolGroup:
+							a.buildToolGroup(c, view, it.groupKey, it.groupMembers, p)
+						case itemRetry:
+							a.buildRetryRow(c, view, it.msg, p)
+						case itemReply:
+							revealed := a.buildReplySegment(c, it.msg, it.showActions, it.turnStats, running, p)
+							if it.isTurnTail {
+								lastReplyRevealed = revealed
+							}
+						case itemFooter:
+							footer := ui.Column(c.Key(fmt.Sprintf("footer-wrap-%d", it.msg.id))).FillWidth()
+							turnHovered := hoveredTurn == it.turn
+							footer.Children(func() {
+								a.buildReplyActions(c, it.msg, footer, turnHovered, it.turnStats, running, p)
+							})
+						case itemTail:
+							a.buildTranscriptTail(c, view, it.turnMessages, it.lastReplyMsg, it.sessionActive, lastReplyRevealed, p)
+						}
+						if it.hasTail {
+							ui.Column(c.Key("embedded-tail")).FillWidth().Padding(6, 0, 0, 0).Children(func() {
+								a.buildTranscriptTail(c, view, it.turnMessages, it.lastReplyMsg, it.sessionActive, lastReplyRevealed, p)
+							})
+						}
+					})
 				})
-			})
-		}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&view.scrollState).Selectable().
-			Scrollbars(false)
+			}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&view.scrollState).Selectable().
+				Scrollbars(false)
+		})
 		listRect := listEl.Bounds()
 		view.selQuote.listRect = listRect
 		listEl.ObserveInput(func(ev ui.InputEvent) {
 			view.selQuote.observeListInput(ev, view.scrollState.Y)
 		})
 		// 内置滚动条悬停不加宽，换成自绘的 .plume-thumb（见 plumeScrollThumb）。
-		plumeScrollThumb(c, "transcript-thumb-"+view.id, &view.scrollState, listRect.H, wrap.Hovered(), a.reduceMotion(c), p)
+		plumeScrollThumb(c, "transcript-thumb-"+sessionKey, &view.scrollState, listRect.H, wrap.Hovered(), a.reduceMotion(c), p)
 
 		// 划词右键菜单：有选中文字时首项提供「引用到输入框」，并保留原生复制与全选（对齐 QuoteMenu）。
 		selectedParts := listEl.SelectedTexts()
 		selectedQuote := joinSelectedTexts(selectedParts)
 		listEl.ContextMenu(func(m *ui.Menu) {
 			if selectedQuote != "" {
-				if m.Item("引用到输入框").Chosen() {
+				if m.Item(msgs.ChatQuoteToComposer()).Chosen() {
 					a.addQuote(c, selectedQuote, selectedFrom)
 					view.selQuote.dismiss()
 				}
@@ -206,15 +271,15 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 			if !away {
 				return
 			}
-			tip := "回到最新"
+			tip := msgs.ChatScrollLatest()
 			if view.unreadWhileAway > 0 {
-				tip = "有新内容"
+				tip = msgs.ChatScrollNewContent()
 			}
 			back := ui.ButtonBase(c.Key("scroll-bottom")).Size(32, 32).Radius(16).
 				Background(p.float).Center().Cursor(ui.CursorPointer).
 				Shadow(0, 20, 25, -5, ui.RGBA(0, 0, 0, 0.05)).
 				Shadow(0, 8, 10, -6, ui.RGBA(0, 0, 0, 0.05)).
-				Label("回到底部").Tooltip(tip)
+				Label(msgs.ChatScrollBottomLabel()).Tooltip(tip)
 			p.motion(back, backToLatestTransition())
 			borderCol := p.lineSoft
 			iconCol := p.inkMuted
@@ -254,95 +319,4 @@ func joinSelectedTexts(parts []ui.SelectedText) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
-}
-
-// buildConversationTime 对齐旧 Plume QuestionNav.tsx 的 ConversationTime：居中极淡时间分隔线。
-func (a *app) buildConversationTime(c *ui.Context, at, now time.Time, p palette) {
-	ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.Center).Children(func() {
-		ui.Text(c, formatConversationTime(at, now)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
-	})
-}
-
-// formatConversationTime 对齐旧 Plume conversationTime：「今天 14:28」「昨天 9:05」「3月2日 9:05」，非今年带年份。
-func formatConversationTime(at, now time.Time) string {
-	timePart := fmt.Sprintf("%d:%02d", at.Hour(), at.Minute())
-	if sameCalendarDay(at, now) {
-		return "今天 " + timePart
-	}
-	if sameCalendarDay(at, now.AddDate(0, 0, -1)) {
-		return "昨天 " + timePart
-	}
-	if at.Year() != now.Year() {
-		return fmt.Sprintf("%d年%d月%d日 %s", at.Year(), at.Month(), at.Day(), timePart)
-	}
-	return fmt.Sprintf("%d月%d日 %s", at.Month(), at.Day(), timePart)
-}
-
-// transcriptHoldDuration 对齐旧 Plume useFollowBottom HOLD_MS：盖住 300ms 的展开动画再加上图片落位，
-// 又不长到把后面一次无关的长高也按住。
-const transcriptHoldDuration = 900 * time.Millisecond
-
-// holdTranscript 在读者点开、收起转录里的一段时调用（对齐旧 Plume useFollowBottom hold）：接下来
-// transcriptHoldDuration 里不跟随底部，点中的那块留在原处，点开的内容往下长、不把整页往上顶。
-// shrinking 是这一下最多会收短多少（点开时为 0）：先全数垫进末尾空白，免得贴底收起时整页往下掉，
-// 按住结束后再修剪到位置真正用得着的那截（见 buildTranscript）。
-func (v *sessionView) holdTranscript(now time.Time, shrinking float32) {
-	if v == nil {
-		return
-	}
-	v.listState.HoldPlace()
-	v.holdUntil = now.Add(transcriptHoldDuration)
-	if shrinking <= 0 || v.scrollState.Y <= 0.5 {
-		return
-	}
-	v.slack += shrinking
-	// 视口内可见行收起后最多只需要一屏末尾空白即可稳住当前位置，避免连续折叠把空白无限累加。
-	if viewH := v.selQuote.listRect.H; viewH > 0 && v.slack > viewH {
-		v.slack = viewH
-	}
-}
-
-// returnToBottom 启动点「回到底部」后的 420ms 平滑滑行；减少动态效果或已在底部时一步到位。
-func (a *app) returnToBottom(view *sessionView, now time.Time, reduced bool) {
-	// 贴底收起留下的空白垫先撤掉：回去要落在真正的末尾，不然刚发的话停在视口中间、下面一块空。
-	view.slack = 0
-	view.holdUntil = time.Time{}
-	if reduced || view.listState.AtEnd() || view.scrollState.MaxY-view.scrollState.Y <= 1 {
-		view.returning = false
-		view.listState.ScrollToEnd()
-		return
-	}
-	view.returning = true
-	view.returnEndAt = now.Add(returnGlideDuration)
-	view.returnGoal = view.scrollState.MaxY
-	view.scrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
-		Duration: returnGlideDuration,
-		Ease:     easeOutCubic,
-	})
-}
-
-// syncReturnToBottom 在每帧构建列表前同步回底滑行。
-func (a *app) syncReturnToBottom(view *sessionView, now time.Time) {
-	if !view.returning {
-		return
-	}
-	if !view.scrollState.Scrolling() {
-		if !now.Before(view.returnEndAt) || view.listState.AtEnd() {
-			view.listState.ScrollToEnd()
-		}
-		view.returning = false
-		return
-	}
-	if math.Abs(float64(view.scrollState.MaxY-view.returnGoal)) <= 1 {
-		return
-	}
-	remaining := view.returnEndAt.Sub(now)
-	if remaining <= 16*time.Millisecond {
-		return
-	}
-	view.returnGoal = view.scrollState.MaxY
-	view.scrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
-		Duration: remaining,
-		Ease:     easeOutCubic,
-	})
 }

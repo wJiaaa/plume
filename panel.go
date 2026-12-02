@@ -1,14 +1,16 @@
-// 右侧边面板目录定义、panelTab 模型、终端配色、宽度计算与边缘拖拽调宽。
+// panel.go 定义右侧面板标签目录、元数据模型、终端配色主题与宽度拖拽控制。
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // 右侧边面板（对齐旧 Plume 的 PanelArea.tsx）：
@@ -45,7 +47,7 @@ type panelCatalogEntry struct {
 }
 
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
-func listedPanelCatalog() []panelCatalogEntry {
+func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
 	gitKeys := []string{"Ctrl", "Shift", "G"}
 	gitHint := "Ctrl+Shift+G"
@@ -65,7 +67,7 @@ func listedPanelCatalog() []panelCatalogEntry {
 		{
 			kind:         panelGit,
 			title:        "Git",
-			description:  "查看改动、历史和分支，提交与同步",
+			description:  m.PanelGitDesc(),
 			icon:         iconGitBranch,
 			shortcutKeys: gitKeys,
 			shortcutHint: gitHint,
@@ -74,8 +76,8 @@ func listedPanelCatalog() []panelCatalogEntry {
 		},
 		{
 			kind:         panelFiles,
-			title:        "项目文件",
-			description:  "浏览、搜索和管理项目里的文件",
+			title:        m.MenuProjectFiles(),
+			description:  m.PanelFilesDesc(),
 			icon:         iconFolder,
 			shortcutKeys: filesKeys,
 			shortcutHint: filesHint,
@@ -84,8 +86,8 @@ func listedPanelCatalog() []panelCatalogEntry {
 		},
 		{
 			kind:         panelTerminal,
-			title:        "终端",
-			description:  "在会话工作区运行命令",
+			title:        m.PanelTerminalTitle(),
+			description:  m.PanelTerminalDesc(),
 			icon:         iconSquareTerminal,
 			shortcutKeys: termKeys,
 			shortcutHint: termHint,
@@ -121,20 +123,24 @@ type panelTab struct {
 }
 
 func (tab *panelTab) label() string {
+	return tab.labelFor(locales.In(i18n.Locale()))
+}
+
+func (tab *panelTab) labelFor(m locales.Messages) string {
 	switch tab.kind {
 	case panelStart:
-		return "开始"
+		return m.PanelStartTab()
 	case panelFiles:
-		return "项目文件"
+		return m.MenuProjectFiles()
 	case panelPreview:
 		if tab.preview != nil && tab.preview.path != "" {
 			return filepath.Base(tab.preview.path)
 		}
-		return "文件预览"
+		return m.PanelPreviewTab()
 	case panelGit:
 		return "Git"
 	default:
-		return fmt.Sprintf("终端 %d", tab.number)
+		return m.PanelTerminalTabTitle(tab.number)
 	}
 }
 
@@ -163,7 +169,7 @@ func (tab *panelTab) icon() *ui.SVG {
 	}
 }
 
-func (tab *panelTab) tooltip() string {
+func (tab *panelTab) tooltip(m locales.Messages) string {
 	switch tab.kind {
 	case panelStart:
 		return ""
@@ -171,7 +177,7 @@ func (tab *panelTab) tooltip() string {
 		if tab.files != nil {
 			return shortenHomePath(tab.files.rootPath)
 		}
-		return "项目文件"
+		return m.MenuProjectFiles()
 	case panelPreview:
 		if tab.preview != nil {
 			return shortenHomePath(tab.preview.path)
@@ -257,9 +263,10 @@ func (a *app) finishPanelDrag() {
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
 func (a *app) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
+	m := locales.In(c.Locale())
 	return buildEdgeResizer(c, &a.panelResizer, edgeResizerSpec{
 		key:          "panel-resizer",
-		label:        "调整面板宽度",
+		label:        m.PanelResizeLabel(),
 		enabled:      a.panelOpen && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
 		topInset:     topInset,
 		curWidth:     panelW,
@@ -276,4 +283,41 @@ func (a *app) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW
 		onReset:  a.savePreferences,
 		onCommit: a.syncCurrentSessionPanelPersistence,
 	})
+}
+
+func (a *app) activePanelTab() *panelTab {
+	for _, tab := range a.panelTabs {
+		if tab.id == a.activePanelTabID {
+			return tab
+		}
+	}
+	if len(a.panelTabs) > 0 {
+		a.activePanelTabID = a.panelTabs[0].id
+		return a.panelTabs[0]
+	}
+	return nil
+}
+
+func (a *app) findPanelTabByKind(kind panelTabKind) *panelTab {
+	for _, tab := range a.panelTabs {
+		if tab.kind == kind {
+			return tab
+		}
+	}
+	return nil
+}
+
+func (a *app) panelFocusWithin(c *ui.Context) bool {
+	if a.panelHandle.FocusWithin(c) {
+		return true
+	}
+	if tab := a.activePanelTab(); tab != nil && tab.handle.Focused(c) {
+		return true
+	}
+	return false
+}
+
+func (a *app) closePanelAddMenu() {
+	a.panelAddMenuOpen = false
+	a.panelAddMenuIdx = -1
 }

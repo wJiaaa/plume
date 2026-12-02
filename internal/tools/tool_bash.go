@@ -1,4 +1,4 @@
-// 受沙箱与权限审批约束的 shell 命令执行工具（bash）与流式输出合批写入器。
+// tool_bash.go 实现沙盒隔离的 Shell 命令执行工具与流式实时输出缓冲。
 package tools
 
 import (
@@ -14,8 +14,11 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/sandbox"
 )
+
+// --- bash ---
 
 type bashTool struct{}
 
@@ -48,7 +51,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Reason      string `json:"reason"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Command) == "" {
-		return agent.ToolOutput{Content: "缺少 command 参数", IsError: true, Summary: "bash 参数错误"}
+		return agent.ToolOutput{Content: "缺少 command 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("bash")}
 	}
 
 	desc := strings.TrimSpace(args.Description)
@@ -64,7 +67,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	risk := agent.AssessCommand(args.Command, tc.Scope)
 	policy := sandbox.Policy{WorkspaceRoot: tc.Scope.CWD}
 	needAsk := false
-	askTitle := "允许运行命令？"
+	askTitle := locales.ToolAskBashTitle()
 	askReason := risk.Reason
 	allowAlways := risk.AllowAlways
 	subject := "bash:" + firstCommandWord(args.Command)
@@ -74,10 +77,10 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		// 提权离开沙箱：任何档位都必须人点头且不允许「以后不再问」。
 		policy.Mode = sandbox.ModeFullAccess
 		needAsk = true
-		askTitle = "申请离开沙箱运行命令？"
+		askTitle = locales.ToolAskBashEscalateTitle()
 		askReason = strings.TrimSpace(args.Reason)
 		if askReason == "" {
-			askReason = "命令申请脱离沙箱以完全权限运行"
+			askReason = locales.ToolAskBashEscalateReason()
 		}
 		allowAlways = false
 		subject = ""
@@ -97,7 +100,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			needAsk = true
 			policy.Mode = sandbox.ModeWorkspaceWrite
 			if askReason == "" {
-				askReason = "当前为「请求批准」模式，非只读命令需确认"
+				askReason = locales.ToolAskBashReasonModeAsk()
 			}
 			allowAlways = !risk.Risky || risk.AllowAlways
 		}
@@ -123,7 +126,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			if ctx.Err() != nil {
 				status = "stopped"
 			}
-			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Status: status, Summary: "已拒绝运行 " + label}
+			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRun(label)}
 		}
 	}
 
@@ -140,10 +143,10 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			return agent.ToolOutput{
 				Content: err.Error() + "。如确实需要运行，可带 escalate=true 并说明理由向用户申请提权。",
 				IsError: true,
-				Summary: "沙箱不可用 " + label,
+				Summary: locales.ToolSummarySandboxUnavailable(label),
 			}
 		}
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "启动命令失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryStartCmdFailed()}
 	}
 
 	streamW := &liveToolWriter{emit: tc.EmitOutput}
@@ -162,14 +165,14 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 				Content: output,
 				IsError: true,
 				Status:  "stopped",
-				Summary: "已停止 " + label,
+				Summary: locales.ToolSummaryStoppedCmd(label),
 			}
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
 			return agent.ToolOutput{
 				Content: fmt.Sprintf("命令超时（%s）：\n%s", timeout, output),
 				IsError: true,
-				Summary: "超时 " + label,
+				Summary: locales.ToolSummaryTimeoutCmd(label),
 			}
 		}
 		if policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
@@ -178,10 +181,10 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("命令退出失败（%v）：\n%s", runErr, output),
 			IsError: true,
-			Summary: "失败 " + label,
+			Summary: locales.ToolSummaryFailedCmd(label),
 		}
 	}
-	summary := "运行 " + label
+	summary := locales.ToolSummaryRanCmd(label)
 	if desc != "" {
 		summary = desc
 	}

@@ -1,4 +1,4 @@
-// 文件读写与精确替换内置工具实现：read、write、edit。
+// tool_file.go 实现工作区内文件读取、写入与精确局部替换工具（read / write / edit）。
 package tools
 
 import (
@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/workspace"
 )
 
@@ -44,7 +45,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Limit  int    `json:"limit"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
-		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: "read 参数错误"}
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("read")}
 	}
 	abs, denied := checkReadApproval(ctx, tc, "read", args.Path)
 	if denied != nil {
@@ -52,13 +53,13 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	raw, err := os.ReadFile(abs)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取失败 " + filepath.Base(abs)}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 	}
 	if !utf8.Valid(raw) {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("二进制文件（%d 字节），无法按文本读取。", len(raw)),
 			IsError: true,
-			Summary: "无法读取二进制文件 " + filepath.Base(abs),
+			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
 		}
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
@@ -74,7 +75,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if start > len(lines) {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("%s 共 %d 行，offset=%d 超出范围。", shown, len(lines), start),
-			Summary: fmt.Sprintf("查看 %s", shown),
+			Summary: locales.ToolSummaryReadPath(shown),
 		}
 	}
 	end := min(len(lines), start-1+limit)
@@ -87,7 +88,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: truncateOutput(b.String()),
-		Summary: fmt.Sprintf("查看 %s（%d 行）", shown, end-(start-1)),
+		Summary: locales.ToolSummaryReadPathLines(shown, end-(start-1)),
 	}
 }
 
@@ -118,7 +119,7 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		Content string `json:"content"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
-		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: "write 参数错误"}
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("write")}
 	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
 	oldBytes, _ := os.ReadFile(abs)
@@ -129,20 +130,20 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		return *denied
 	}
 	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "创建目录失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
 	}
 	tmp := approvedPath + ".plume.tmp"
 	if err := os.WriteFile(tmp, []byte(args.Content), 0o644); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "写入失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryWriteFailed()}
 	}
 	if err := os.Rename(tmp, approvedPath); err != nil {
 		_ = os.Remove(tmp)
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "保存文件失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
 	return agent.ToolOutput{
 		Content:  fmt.Sprintf("已写入 %s（%d 字节）。", shown, len(args.Content)),
-		Summary:  "写入 " + shown,
+		Summary:  locales.ToolSummaryWritePath(shown),
 		DiffPath: shown,
 		DiffOld:  oldText,
 		DiffNew:  args.Content,
@@ -180,23 +181,23 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		ReplaceAll bool   `json:"replace_all"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" || args.OldString == "" {
-		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: "edit 参数错误"}
+		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("edit")}
 	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, args.Path)
 	raw, err := os.ReadFile(abs)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取待改文件失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
 	}
 	oldText := string(raw)
 	count := strings.Count(oldText, args.OldString)
 	if count == 0 {
-		return agent.ToolOutput{Content: "在文件中未找到完全匹配的 old_string。", IsError: true, Summary: "未找到匹配文本"}
+		return agent.ToolOutput{Content: "在文件中未找到完全匹配的 old_string。", IsError: true, Summary: locales.ToolSummaryMatchNotFound()}
 	}
 	if count > 1 && !args.ReplaceAll {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("old_string 在文件中出现了 %d 次，请提供更多上下文使其唯一，或设置 replace_all=true。", count),
 			IsError: true,
-			Summary: "匹配不唯一",
+			Summary: locales.ToolSummaryMatchNotUnique(),
 		}
 	}
 	var newText string
@@ -212,16 +213,16 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	tmp := approvedPath + ".plume.tmp"
 	if err := os.WriteFile(tmp, []byte(newText), 0o644); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "写入失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryWriteFailed()}
 	}
 	if err := os.Rename(tmp, approvedPath); err != nil {
 		_ = os.Remove(tmp)
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "保存失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
 	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, approvedPath)
 	return agent.ToolOutput{
 		Content:  fmt.Sprintf("已更新 %s（替换 %d 处）。", shown, map[bool]int{true: count, false: 1}[args.ReplaceAll]),
-		Summary:  "修改 " + shown,
+		Summary:  locales.ToolSummaryEditPath(shown),
 		DiffPath: shown,
 		DiffOld:  oldText,
 		DiffNew:  newText,

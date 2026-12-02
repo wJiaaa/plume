@@ -1,8 +1,10 @@
-// 右侧面板顶栏「添加面板」下拉菜单渲染。
+// panel_add_menu.go 渲染右侧面板顶栏“+”号新建面板弹出菜单。
 package main
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // buildPanelAddMenu 画点击「+」后贴在其下方的添加面板菜单（对齐旧 Plume PanelAddMenu）：
@@ -15,7 +17,8 @@ func (a *app) buildPanelAddMenu(c *ui.Context, p palette) {
 		a.closePanelAddMenu()
 		return
 	}
-	entries := listedPanelCatalog()
+	m := locales.In(c.Locale())
+	entries := listedPanelCatalog(m)
 	enabled := make([]bool, len(entries))
 	enabledIdx := make([]int, 0, len(entries))
 	for i, entry := range entries {
@@ -42,7 +45,7 @@ func (a *app) buildPanelAddMenu(c *ui.Context, p palette) {
 		maxHeight:    popoverMaxHeight,
 		surface:      popoverSurfaceMenu,
 		role:         ui.RoleMenu,
-		label:        "添加面板菜单",
+		label:        m.PanelAddMenuLabel(),
 		handleEscape: true,
 		onClose:      func() { a.closePanelAddMenu() },
 		onCard: func(card ui.Element) {

@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/gitutil"
 	"plume/internal/llm"
 	"plume/internal/project"
 	"plume/internal/session"
@@ -512,5 +516,307 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}, 2)
 	if len(gotRecent) != 2 || gotRecent[0].ID != "c" || gotRecent[1].ID != "d" {
 		t.Fatalf("recentSessionsForTray 排序与过滤不正确：%+v", gotRecent)
+	}
+}
+
+func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
+	h := newHarness(t)
+	loginOn := false
+	readCalls := 0
+	trayReadValue := false
+	h.app.openAtLogin = func() bool {
+		readCalls++
+		return loginOn
+	}
+	h.app.setOpenAtLogin = func(v bool) error {
+		loginOn = v
+		return nil
+	}
+	h.app.refreshTray = func() {
+		trayReadValue = h.app.isOpenAtLogin()
+	}
+
+	// 进入常规设置页：仅查询一次系统开机启动状态。
+	h.app.settingsOpen = true
+	h.app.settingsSection = secGeneral
+	h.settle()
+	if readCalls != 1 {
+		t.Fatalf("首次进入常规设置页应仅查询 1 次 openAtLogin，实际 %d 次", readCalls)
+	}
+
+	// 连续上下滚动多帧：不得再次触发系统查询。
+	for _, dy := range []float32{80, 80, 80, 80, -100, -100} {
+		h.tester.Scroll(500, 400, 0, dy)
+		h.settle()
+	}
+	if readCalls != 1 {
+		t.Fatalf("常规设置页滚动期间不应重复查询 openAtLogin，实际共调用 %d 次", readCalls)
+	}
+
+	// 滚动到底部切换开关：直接更新缓存并让托盘命中新状态，不额外查询。
+	h.tester.Scroll(500, 400, 0, 300)
+	h.settle()
+	swInfo, ok := h.tester.AccessByRole(ui.RoleSwitch, "开机时启动")
+	if !ok {
+		t.Fatalf("常规页应显示开机时启动开关")
+	}
+	h.tester.ClickAt(swInfo.Bounds.X+swInfo.Bounds.W/2, swInfo.Bounds.Y+swInfo.Bounds.H/2)
+	h.settle()
+	if !loginOn || !trayReadValue || readCalls != 1 {
+		t.Fatalf("切换开关应更新状态且复用缓存：loginOn=%v trayReadValue=%v readCalls=%d", loginOn, trayReadValue, readCalls)
+	}
+
+	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。
+	h.app.settingsSection = secAppearance
+	h.settle()
+	loginOn = false
+	h.app.settingsSection = secGeneral
+	h.settle()
+	if readCalls != 2 {
+		t.Fatalf("重新进入常规设置页应刷新 1 次 openAtLogin，实际共调用 %d 次", readCalls)
+	}
+	if h.app.isOpenAtLogin() {
+		t.Fatalf("重新进入常规设置页后应同步到外部变更后的状态 false")
+	}
+	if readCalls != 2 {
+		t.Fatalf("读取已缓存状态不应增加查询次数，实际 %d 次", readCalls)
+	}
+}
+
+func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now().UnixMilli()
+	h.app.sessions = []session.Summary{
+		{ID: "s1", Title: "会话一", UpdatedAt: now - 2000, CreatedAt: now - 2000},
+		{ID: "s2", Title: "会话二", Pinned: true, UpdatedAt: now - 1000, CreatedAt: now - 1000},
+	}
+
+	g1 := h.app.sidebarGroups()
+	g2 := h.app.sidebarGroups()
+	if g1 != g2 || len(g1.pinned) != 1 || len(g1.loose) != 1 || &g1.loose[0] != &g2.loose[0] {
+		t.Fatalf("侧栏分组未命中缓存：g1=%p g2=%p", g1, g2)
+	}
+	prevLoosePtr := &g1.loose[0]
+	h.app.sessions[0].Title = "会话一（改名）"
+	g3 := h.app.sidebarGroups()
+	if &g3.loose[0] == prevLoosePtr || g3.loose[0].Title != "会话一（改名）" {
+		t.Fatalf("修改会话标题后侧栏分组缓存应立即失效并反映新标题：%q", g3.loose[0].Title)
+	}
+
+	// 工具参数缓存与转录项缓存（含 append itemSlack 不写脏缓存）。
+	tc := &toolCallEntry{
+		id:    "tc-1",
+		name:  "bash",
+		input: json.RawMessage(`{"command":"git status"}`),
+		done:  true,
+	}
+	if cat := tc.category(); cat != "explore" {
+		t.Fatalf("只读 bash 分类应为 explore，实际 %q", cat)
+	}
+	tc.input = json.RawMessage(`{"command":"rm -rf tmp"}`)
+	if cat := tc.category(); cat != "terminal" {
+		t.Fatalf("input 变更后工具分类缓存应失效为 terminal，实际 %q", cat)
+	}
+
+	view := &sessionView{
+		id: "v1",
+		messages: []*chatMessage{
+			{id: 1, mine: true, text: "hello", createdAt: time.Now()},
+			{id: 2, mine: false, text: "world", done: true, toolCalls: []*toolCallEntry{tc}, createdAt: time.Now()},
+		},
+	}
+	items1 := view.transcriptItemsCached(false, false)
+	items2 := view.transcriptItemsCached(false, false)
+	if len(items1) == 0 || &items1[0] != &items2[0] {
+		t.Fatalf("转录项未命中缓存：len=%d", len(items1))
+	}
+	withSlack := append(items1, transcriptItem{kind: itemSlack, key: "slack"})
+	if len(withSlack) != len(items2)+1 || len(view.transcriptCacheItems) != len(items2) {
+		t.Fatalf("向返回值 append 不应污染缓存切片")
+	}
+	view.messages = append(view.messages, &chatMessage{id: 3, mine: true, text: "next", createdAt: time.Now()})
+	items3 := view.transcriptItemsCached(false, false)
+	if len(items3) <= len(items2) {
+		t.Fatalf("追加消息后转录项缓存应失效重建：old=%d new=%d", len(items2), len(items3))
+	}
+}
+
+func TestMediaBitmapAsyncLoadAndLRUEviction(t *testing.T) {
+	// 1. LRU 容量上限淘汰最旧项并保留热点项。
+	var cache mediaBitmapCache
+	b1 := &ui.Bitmap{}
+	b2 := &ui.Bitmap{}
+	b3 := &ui.Bitmap{}
+	b4 := &ui.Bitmap{}
+	cache.put("a", b1, 3)
+	cache.put("b", b2, 3)
+	cache.put("c", b3, 3)
+	if got, ok := cache.get("a"); !ok || got != b1 {
+		t.Fatalf("get(a) 应命中并刷新热度")
+	}
+	cache.put("d", b4, 3)
+	if cache.len() != 3 {
+		t.Fatalf("LRU 缓存条目数应限制为 3，实际 %d", cache.len())
+	}
+	if _, ok := cache.get("b"); ok {
+		t.Fatalf("最久未访问的 b 应被淘汰")
+	}
+	if _, ok := cache.get("a"); !ok {
+		t.Fatalf("刚访问过的 a 不应被淘汰")
+	}
+
+	// 2. 磁盘上已有但未在内存缓存的图片应异步加载，不阻塞主线程，完成后可命中。
+	h := newHarness(t)
+	raw := makeDemoPNG(t, 40, 40, color.RGBA{30, 120, 210, 255}, color.RGBA{10, 60, 140, 255})
+	if err := os.MkdirAll(h.app.mediaDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	diskName := "async-disk-img.png"
+	if err := os.WriteFile(filepath.Join(h.app.mediaDir(), diskName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bmp, loading := h.app.mediaBitmapState(diskName)
+	if bmp != nil || !loading {
+		t.Fatalf("未缓存图片首次访问应返回异步加载中：bmp=%v loading=%v", bmp, loading)
+	}
+	h.applyUntil("等待图片异步解码完成", func() bool {
+		got, still := h.app.mediaBitmapState(diskName)
+		return got != nil && !still
+	})
+}
+
+func TestComposerExpandEmptyCacheAvoidsRescanAndAsyncSessionRef(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	cwd := t.TempDir()
+	h.app.addProjectPath(cwd)
+
+	// 预热空工作区扩展缓存后，含 $ 的普通消息不应触发磁盘扫描。
+	h.app.ensureLocalExtensionsLoaded()
+	h.applyUntil("等待空工作区扩展预热完成", func() bool {
+		return !h.app.ac.extCacheLoading && !h.app.ac.extCacheAt.IsZero()
+	})
+	if _, needsIO := h.app.captureComposerExpandSnapshot("预算 $100 查看 $HOME"); needsIO {
+		t.Fatalf("空扩展缓存已预热后，含 $ 普通消息不应再触发同步或异步扫盘")
+	}
+
+	// 含 @session:<id> 的消息走后台查库展开并正确发出。
+	s1 := seedTestSession(t, h, "被引用的历史对话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "之前排查过登录项卡顿"}}, Timestamp: time.Now().UnixMilli() - 5000},
+	})
+	if _, needsIO := h.app.captureComposerExpandSnapshot("继续分析 @session:" + s1.ID); !needsIO {
+		t.Fatalf("引用有效 @session:<id> 时应标记需要后台查库展开")
+	}
+
+	h.app.sendFromComposer("继续分析 @session:" + s1.ID)
+	go func() {
+		h.model.next <- "好的"
+		close(h.model.next)
+	}()
+	h.applyUntil("等待后台展开并完成发送", func() bool {
+		v := h.app.currentView()
+		if v == nil || len(v.messages) < 2 {
+			return false
+		}
+		return strings.Contains(v.messages[0].text, "<referenced_sessions>") &&
+			strings.Contains(v.messages[0].text, "之前排查过登录项卡顿") &&
+			v.messages[1].done
+	})
+}
+
+func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now().UnixMilli()
+
+	// 1. 已归档页：80 条归档会话在虚拟列表下正常渲染、搜索与滚动。
+	for i := 0; i < 80; i++ {
+		h.app.sessions = append(h.app.sessions, session.Summary{
+			ID:           fmt.Sprintf("arch-%02d", i),
+			Title:        fmt.Sprintf("归档会话 %02d", i),
+			Archived:     true,
+			MessageCount: i + 1,
+			UpdatedAt:    now - int64(i)*1000,
+		})
+	}
+	h.app.settingsOpen = true
+	h.app.settingsSection = secArchived
+	h.settle()
+	if !h.tester.HasText("归档会话 00") {
+		t.Fatalf("已归档虚拟列表应渲染首屏条目，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.Scroll(600, 420, 0, 240)
+	h.settle()
+	h.app.archivedQuery = "归档会话 79"
+	h.settle()
+	if !h.tester.HasText("归档会话 79") {
+		t.Fatalf("归档搜索过滤应命中第 79 条，画面上是 %q", h.tester.Texts())
+	}
+	h.app.settingsOpen = false
+	h.app.archivedQuery = ""
+
+	// 2. 项目文件树虚拟化：展开目录与滚动正常。
+	projDir := t.TempDir()
+	for i := 0; i < 40; i++ {
+		_ = os.WriteFile(filepath.Join(projDir, fmt.Sprintf("file_%02d.go", i)), []byte("package demo\n"), 0o644)
+	}
+	h.app.addProjectPath(projDir)
+	h.app.openFilesPanel(nil)
+	h.applyUntil("等待文件树根目录加载", func() bool {
+		tab := h.app.findPanelTabByKind(panelFiles)
+		return tab != nil && tab.files != nil && len(tab.files.roots) > 0 && len(tab.files.roots[0].children) == 40
+	})
+	h.settle()
+	if !h.tester.HasText("file_00.go") {
+		t.Fatalf("虚拟化文件树应渲染首屏文件，画面上是 %q", h.tester.Texts())
+	}
+
+	// 3. Git 改动列表虚拟化：大量暂存与未暂存改动可渲染并滚动。
+	gitSt := &gitPanelState{
+		cwd: projDir,
+		status: gitutil.Status{
+			IsRepo: true,
+			Branch: "main",
+		},
+	}
+	for i := 0; i < 40; i++ {
+		gitSt.status.Changes = append(gitSt.status.Changes, gitutil.FileChange{
+			Path:     fmt.Sprintf("pkg/mod_%02d.go", i),
+			Staged:   i < 15,
+			Unstaged: i >= 15,
+			Index:    'M',
+			WorkTree: 'M',
+		})
+	}
+	h.app.nextPanelTabID++
+	gitTab := &panelTab{id: h.app.nextPanelTabID, kind: panelGit, git: gitSt}
+	h.app.panelTabs = append(h.app.panelTabs, gitTab)
+	h.app.activePanelTabID = gitTab.id
+	h.settle()
+	if !h.tester.HasText("mod_00.go") {
+		t.Fatalf("虚拟化 Git 列表应渲染改动项，画面上是 %q", h.tester.Texts())
+	}
+
+	// 4. 独立会话窗口虚拟化：30 条消息可正常渲染。
+	view := &sessionView{id: "pop-1"}
+	for i := 0; i < 30; i++ {
+		view.messages = append(view.messages, &chatMessage{
+			id:        i + 1,
+			mine:      i%2 == 0,
+			text:      fmt.Sprintf("弹窗消息 %02d", i),
+			done:      true,
+			createdAt: time.Now(),
+		})
+	}
+	h.app.views["pop-1"] = view
+	sw := &sessionPopoutWindow{sessionID: "pop-1"}
+	popTester := ui.NewTester(func(c *ui.Context) {
+		h.app.buildSessionWindowView(c, sw)
+	}, 760, 560)
+	for range 4 {
+		popTester.Frame()
+	}
+	if !popTester.HasText("弹窗消息 29") {
+		t.Fatalf("独立会话窗虚拟列表应跟底显示末尾消息，画面上是 %q", popTester.Texts())
 	}
 }

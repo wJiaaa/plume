@@ -1,4 +1,4 @@
-// 单轮多步 Agent 对话核心执行编排与流式事件回主线程接线（startTurn）。
+// app_turn.go 实现单轮对话执行驱动 startTurn，串联模型流式回调、工具事件与持久化更新。
 package main
 
 import (
@@ -14,12 +14,16 @@ import (
 func (a *app) startTurn(view *sessionView, text string, images []llm.Content, isContinue bool, model composerModel) {
 	now := time.Now()
 	wasFirstTurn := len(view.messages) == 0 && !isContinue
+	fromWelcome := view.id == "" && wasFirstTurn
 	var user *chatMessage
 	if !isContinue {
 		user = a.newMessage(true, text, now)
 		user.images = images
 		user.done = true
-		user.sentAt = now
+		// 欢迎页发出的新对话首句随整页一起挂上，那时只演输入框入场，不演气泡动画（对齐旧 Plume UserBubble.tsx）。
+		if !fromWelcome {
+			user.sentAt = now
+		}
 		view.messages = append(view.messages, user)
 		// 发出一句新话立刻贴回底部（对齐旧 Plume Transcript.tsx：回答在末尾，不等留在高处）。
 		view.returning = false

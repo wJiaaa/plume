@@ -1,4 +1,4 @@
-// 主窗口顶层布局与全局快捷键/浮层组合渲染入口（app.view）。
+// app_view.go 负责主窗口根视图装配，协调活动栏、侧栏、对话主区、右侧面板与全局浮层。
 package main
 
 import (
@@ -97,7 +97,7 @@ func (a *app) view(c *ui.Context) {
 		curPanelW := max(float32(0), innerPanelW*panelProgress)
 		// 消息流和输入框的左右留白按 Bounds 量列宽，拿到的是上一帧的布局；mygo 改完尺寸只建一帧，
 		// 列宽变了就再要一帧，拖完或改完窗口时留白落在最终列宽上，不停在差一步的那个宽度。
-		chatColumnLayout := [5]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress}
+		chatColumnLayout := [6]float32{winW, sidebarWidth, openProgress, panelWidth, panelProgress, a.chatMaxWidth()}
 		if chatColumnLayout != a.chatColumnLayout {
 			a.chatColumnLayout = chatColumnLayout
 			c.AnimationFrame()

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/locales"
 	"plume/internal/magpie"
 	"plume/internal/pluginruntime"
 	"plume/internal/project"
@@ -66,7 +67,7 @@ func main() {
 		a.sessions = sessions
 	}
 	if err := magpie.Setup(dataDir); err != nil {
-		a.errorText = "写不了 Magpie 用的 Agent 插件文件夹：" + err.Error()
+		a.errorText = locales.ErrorMagpieSetup(err.Error())
 	}
 
 	mygo.App.WhenReady(func() {

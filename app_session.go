@@ -1,4 +1,4 @@
-// 会话视图切换、草稿保存与恢复、导航历史、数据库记录载入与顶行会话标题控件。
+// app_session.go 负责当前会话状态查询、标题栏控制、草稿存取、历史导航与会话加载。
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -18,19 +19,20 @@ func (a *app) currentView() *sessionView {
 	return a.views[a.currentID]
 }
 
-func (a *app) currentTitle() string {
+func (a *app) currentTitle(m locales.Messages) string {
 	for _, summary := range a.sessions {
 		if summary.ID == a.currentID && summary.Title != "" {
 			return summary.Title
 		}
 	}
-	return "新会话"
+	return m.TrayNewSessionFallback()
 }
 
 // buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）：
 // 左侧 15×15 文件夹图标 + 常规字重纯文本标题（不响应点击、保留顶行拖窗与长标题截断让位）+ 右侧 28×28 的「⋯」会话操作按钮。
 func (a *app) buildChatTitleControl(c *ui.Context, p palette) {
-	title := a.currentTitle()
+	m := locales.In(c.Locale())
+	title := a.currentTitle(m)
 	ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkFaint).Shrink(0)
 	ui.Text(c, title).FontSize(a.prefs.fontSizeValue()).FontWeight(400).TextColor(p.ink).SingleLine().Shrink(1).MinWidth(0)
 	if a.currentID == "" {
@@ -41,8 +43,8 @@ func (a *app) buildChatTitleControl(c *ui.Context, p palette) {
 	iconButton(c, p, iconButtonSpec{
 		key:         "chat-title-menu",
 		icon:        iconMoreHorizontal,
-		label:       "会话操作",
-		tooltip:     "会话操作",
+		label:       m.SidebarSessionActions(),
+		tooltip:     m.SidebarSessionActions(),
 		noTooltip:   menuOpen,
 		size:        28,
 		iconSize:    15,

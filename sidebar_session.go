@@ -1,14 +1,12 @@
-// 会话列表活跃态、拖拽/菜单状态模型、分组排序与父子会话树构建。
+// sidebar_session.go 定义侧栏会话活动态、菜单/弹窗/拖拽状态与分组折叠控制。
 package main
 
 import (
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/project"
 	"plume/internal/session"
 )
 
@@ -99,6 +97,24 @@ type sessionTreeNode struct {
 	children []session.Summary
 }
 
+// sidebarGroupsCache 缓存侧栏分组、排序与父子会话树，签名未变时每帧零排序零重分配。
+type sidebarGroupsCache struct {
+	valid              bool
+	sig                uint64
+	sessionCount       int
+	projectCount       int
+	pinned             []session.Summary
+	pinnedTree         []sessionTreeNode
+	pinnedRootIDs      []string
+	byProject          map[string][]session.Summary
+	projectTrees       map[string][]sessionTreeNode
+	projectRootIDs     map[string][]string
+	allProjectSessions []session.Summary
+	loose              []session.Summary
+	looseTree          []sessionTreeNode
+	looseRootIDs       []string
+}
+
 type sessionListState struct {
 	activity         map[string]sessionActivity
 	menu             *sessionMenuState
@@ -114,6 +130,8 @@ type sessionListState struct {
 	projRects         map[string]ui.Rect
 	sessRects         map[string]ui.Rect
 	suppressNextClick bool
+
+	groupsCache sidebarGroupsCache
 }
 
 func newSessionListState() sessionListState {
@@ -186,189 +204,4 @@ func (a *app) toggleSectionCollapsed(key string) {
 		a.prefs.CollapsedSections = append(a.prefs.CollapsedSections, key)
 	}
 	a.savePreferences()
-}
-
-// groupedSidebarSessions 把未归档会话分成「置顶」、各「项目」分组和未归属项目的「聊天」三段。
-// 置顶和聊天按最近更新倒序排；项目内会话按项目自身或全局排序方式（最近更新 / 最近创建 / 手动顺序）排列。
-func (a *app) groupedSidebarSessions() (pinned []session.Summary, byProject map[string][]session.Summary, loose []session.Summary) {
-	validProjects := make(map[string]*project.Project, len(a.projects))
-	for i := range a.projects {
-		validProjects[a.projects[i].ID] = &a.projects[i]
-	}
-	byProject = make(map[string][]session.Summary, len(a.projects))
-	for _, s := range a.sessions {
-		if s.Archived {
-			continue
-		}
-		if s.Pinned {
-			pinned = append(pinned, s)
-			continue
-		}
-		if s.ProjectID != "" && validProjects[s.ProjectID] != nil {
-			byProject[s.ProjectID] = append(byProject[s.ProjectID], s)
-			continue
-		}
-		loose = append(loose, s)
-	}
-	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].UpdatedAt > pinned[j].UpdatedAt })
-	globalSort := a.prefs.projectSortMode()
-	for pid := range byProject {
-		list := byProject[pid]
-		proj := validProjects[pid]
-		mode := globalSort
-		if proj != nil && proj.SortMode != "" {
-			mode = proj.SortMode
-		}
-		sortProjectSessions(list, mode, proj)
-		byProject[pid] = list
-	}
-	sort.SliceStable(loose, func(i, j int) bool { return loose[i].UpdatedAt > loose[j].UpdatedAt })
-	return pinned, byProject, loose
-}
-
-func sortProjectSessions(list []session.Summary, mode string, proj *project.Project) {
-	switch mode {
-	case "created":
-		sort.SliceStable(list, func(i, j int) bool { return list[i].CreatedAt > list[j].CreatedAt })
-	case "manual":
-		orderIdx := map[string]int{}
-		if proj != nil {
-			for idx, id := range proj.SessionOrder {
-				orderIdx[id] = idx
-			}
-		}
-		sort.SliceStable(list, func(i, j int) bool {
-			oi, hasI := orderIdx[list[i].ID]
-			oj, hasJ := orderIdx[list[j].ID]
-			switch {
-			case !hasI && !hasJ:
-				// 新会话排在手动顺序最前，按创建时间倒序。
-				return list[i].CreatedAt > list[j].CreatedAt
-			case !hasI:
-				return true
-			case !hasJ:
-				return false
-			default:
-				return oi < oj
-			}
-		})
-	default:
-		sort.SliceStable(list, func(i, j int) bool { return list[i].UpdatedAt > list[j].UpdatedAt })
-	}
-}
-
-// buildSessionTree 把同组内的分叉/派生会话（ForkedFrom / SpawnedFrom）折叠到同组根会话下，统一缩进一层。
-// 若来源不在同组（被置顶、归档、移出项目或删除），子会话自动作为独立根会话显示。
-func buildSessionTree(list []session.Summary) []sessionTreeNode {
-	if len(list) == 0 {
-		return nil
-	}
-	byID := make(map[string]session.Summary, len(list))
-	for _, s := range list {
-		byID[s.ID] = s
-	}
-	rootOf := func(id string) string {
-		cur := id
-		visited := map[string]bool{cur: true}
-		for {
-			s, ok := byID[cur]
-			if !ok {
-				return id
-			}
-			pid := s.ParentID()
-			if pid == "" {
-				return cur
-			}
-			if _, exists := byID[pid]; !exists || visited[pid] {
-				return cur
-			}
-			visited[pid] = true
-			cur = pid
-		}
-	}
-
-	childrenByRoot := map[string][]session.Summary{}
-	roots := make([]session.Summary, 0, len(list))
-	for _, s := range list {
-		r := rootOf(s.ID)
-		if r == s.ID {
-			roots = append(roots, s)
-		} else {
-			childrenByRoot[r] = append(childrenByRoot[r], s)
-		}
-	}
-	out := make([]sessionTreeNode, 0, len(roots))
-	for _, r := range roots {
-		out = append(out, sessionTreeNode{
-			summary:  r,
-			children: childrenByRoot[r.ID],
-		})
-	}
-	return out
-}
-
-func (a *app) isParentSessionCollapsed(parentID string) bool {
-	if a.sessionList.collapsedParents == nil {
-		return false
-	}
-	return a.sessionList.collapsedParents[parentID]
-}
-
-func (a *app) toggleParentSessionCollapsed(parentID string) {
-	if a.sessionList.collapsedParents == nil {
-		a.sessionList.collapsedParents = map[string]bool{}
-	}
-	if a.sessionList.collapsedParents[parentID] {
-		delete(a.sessionList.collapsedParents, parentID)
-	} else {
-		a.sessionList.collapsedParents[parentID] = true
-	}
-}
-
-func (a *app) expandParentForSession(sessionID string) {
-	if sessionID == "" || len(a.sessionList.collapsedParents) == 0 {
-		return
-	}
-	cur := sessionID
-	visited := map[string]bool{cur: true}
-	for {
-		s, ok := a.findSession(cur)
-		if !ok {
-			return
-		}
-		pid := s.ParentID()
-		if pid == "" || visited[pid] {
-			return
-		}
-		delete(a.sessionList.collapsedParents, pid)
-		visited[pid] = true
-		cur = pid
-	}
-}
-
-// groupActivityOf 计算折叠分组标题右侧的状态摘要，次序对齐 activity.ts：在跑 > 失败 > 完成 > 无。
-func (a *app) groupActivityOf(sessions []session.Summary) (mark groupActivityMark, runningCount int) {
-	hasFailed := false
-	hasDone := false
-	for _, s := range sessions {
-		if a.isRunning(s.ID) {
-			runningCount++
-		}
-		switch a.sessionActivity(s.ID) {
-		case activityFailed:
-			hasFailed = true
-		case activityDone:
-			hasDone = true
-		}
-	}
-	switch {
-	case runningCount > 0:
-		return groupMarkRunning, runningCount
-	case hasFailed:
-		return groupMarkFailed, 0
-	case hasDone:
-		return groupMarkDone, 0
-	default:
-		return groupMarkNone, 0
-	}
 }

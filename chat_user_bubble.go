@@ -1,13 +1,15 @@
-// 用户消息气泡（支持超长折叠与 Markdown 渲染）及原地行内编辑框。
+// chat_user_bubble.go 渲染用户消息气泡及其原位行内编辑器。
 package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
 // buildUserBubble 对齐旧 Plume UserBubble.tsx + BubbleText.tsx + MessageEditor.tsx：
@@ -15,24 +17,19 @@ import (
 // - 气泡内支持 Markdown 渲染，超过 14 行自动折叠至 10 行并化开底部 3 行；
 // - 点击编辑直接在气泡原地切换内嵌编辑框；
 // - 底部操作行按钮常驻不消失（顺序：时间、复制、撤回、编辑、分叉），不可用时置灰并悬停说明原因。
-func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, isLastUser, sessionRunning bool, colW float32, p palette) {
+func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, isLastUser, sessionRunning, freshMount bool, colW float32, p palette) {
+	msgs := locales.In(c.Locale())
 	row := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.id))).FillWidth().AlignItems(ui.End)
-	if !m.sentAt.IsZero() && !a.reduceMotion(c) {
-		from := ui.Pose{}
-		if c.Now().Sub(m.sentAt) < freshWindow {
-			from = ui.Pose{Y: 6, Scale: 0.92}
-		}
-		row.TransformOrigin(1, 0.5)
-		animateFrom(c, row, from, ui.Pose{}, ui.Animation{Duration: 450 * time.Millisecond, Ease: easePlumeOvershoot})
-	}
 
-	// 原地编辑模式（对齐 MessageEditor.tsx）。
+	// 原地编辑模式（对齐 MessageEditor.tsx，编辑框不播气泡入场动画）。
 	if m.inlineEditing {
 		row.Children(func() {
 			a.buildInlineMessageEditor(c, m, p)
 		})
 		return
 	}
+
+	applyUserBubbleArrive(c, row, m, freshMount, a.reduceMotion(c))
 
 	bodySize := a.prefs.fontSizeValue()
 	lineH := bodySize * (24.0 / 14.0)
@@ -48,28 +45,32 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 			for _, img := range m.images {
 				name := img.Name
 				if name == "" {
-					name = "图片附件"
+					name = msgs.ChatImageAttachmentFallback()
 				}
 				lbImages = append(lbImages, lightboxImage{title: name, path: img.Path})
 			}
 			ui.Row(c).Wrap().GapX(8).GapY(12).Justify(ui.End).Padding(0, 0, 8, 0).MaxWidthPercent(85).Children(func() {
 				for idx, img := range m.images {
 					imgIdx := idx
-					if bmp := a.mediaBitmap(img.Path); bmp != nil {
+					if bmp, imgLoading := a.mediaBitmapState(img.Path); bmp != nil || imgLoading {
 						tile := ui.ButtonBase(c.Key(fmt.Sprintf("uimg-%d-%d", m.id, idx))).Size(80, 80).Radius(p.rBtn).
-							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).
-							Label("查看图片：" + lbImages[idx].title).Tooltip(lbImages[idx].title)
+							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).Center().
+							Label(msgs.ChatViewImageLabel(lbImages[idx].title)).Tooltip(lbImages[idx].title)
 						if tile.Hovered() {
 							tile.Border(1, p.lineFloat).Opacity(0.92)
 						}
 						tile.Children(func() {
-							ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							if bmp != nil {
+								ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							} else {
+								ui.Icon(c, iconImage).Size(18, 18).TextColor(p.inkFaint)
+							}
 						})
 						tile.OnClick(func() { a.openImageLightbox(lbImages, imgIdx) })
 					} else {
 						name := img.Name
 						if name == "" {
-							name = "图片附件"
+							name = msgs.ChatImageAttachmentFallback()
 						}
 						ui.Row(c).Height(32).Padding(0, 10, 0, 8).Gap(6).Radius(p.rBtn).Background(p.card).Border(1, p.line).AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, iconImage).Size(14, 14).TextColor(p.inkMuted)
@@ -83,7 +84,13 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 		if m.text != "" {
 			// 计算是否超过 14 行需要自动折叠（对齐 BubbleText.tsx FOLD_AT=14, FOLD_TO=10）。
 			innerTextW := max(float32(140), bubbleMaxW-32)
-			_, measuredH := c.MeasureText(innerTextW, ui.Span{Text: m.text, Size: bodySize})
+			if m.bubbleMeasureText != m.text || math.Abs(float64(m.bubbleMeasureWidth-innerTextW)) > 0.5 || m.bubbleMeasureSize != bodySize {
+				_, m.bubbleMeasuredH = c.MeasureText(innerTextW, ui.Span{Text: m.text, Size: bodySize})
+				m.bubbleMeasureText = m.text
+				m.bubbleMeasureWidth = innerTextW
+				m.bubbleMeasureSize = bodySize
+			}
+			measuredH := m.bubbleMeasuredH
 			explicitLines := strings.Count(m.text, "\n") + 1
 			estLines := max(float32(explicitLines), measuredH/max(float32(12), bodySize*1.25))
 			foldable := estLines > bubbleFoldAt
@@ -111,9 +118,9 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 				})
 
 				if foldable {
-					toggleLabel := "展开全文"
+					toggleLabel := msgs.ChatExpandFull()
 					if m.bubbleExpanded {
-						toggleLabel = "收起"
+						toggleLabel = msgs.ChatCollapse()
 					}
 					btn := ui.ButtonBase(c.Key(fmt.Sprintf("ubfold-%d", m.id))).AlignSelf(ui.Start).
 						Margin(6, 0, 0, -6).Height(22).Padding(0, 6).Radius(p.rSM).
@@ -148,11 +155,12 @@ func (a *app) buildUserBubble(c *ui.Context, view *sessionView, m *chatMessage, 
 
 // buildInlineMessageEditor 对齐旧 Plume MessageEditor.tsx：在用户气泡原地展开与主输入框同源的编辑框。
 func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette) {
+	msgs := locales.In(c.Locale())
 	box := ui.Column(c.Key(fmt.Sprintf("msgedit-%d", m.id))).FillWidth().Radius(min(2*p.rBtn, 16)).
 		Border(1, p.lineSoft).Background(ui.Transparent).Padding(12, 16).Gap(8)
 	box.Children(func() {
 		in := ui.TextAreaBase(c.Key(fmt.Sprintf("msgedit-in-%d", m.id)), &m.inlineEditDraft).
-			Label("编辑消息").FontSize(a.prefs.fontSizeValue()).LineHeight(1.6).
+			Label(msgs.ChatEditMessageLabel()).FontSize(a.prefs.fontSizeValue()).LineHeight(1.6).
 			TextColor(p.ink).CaretColor(p.ink).Lines(1, 12).AutoFocus().
 			Bind(&m.inlineEditHandle)
 		if m.inlineEditFocus {
@@ -177,7 +185,7 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 		canSubmit := strings.TrimSpace(m.inlineEditDraft) != "" || len(m.images) > 0
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
 			cancelBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-cancel-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Cursor(ui.CursorPointer).Label("取消").Tooltip("取消 (Esc)")
+				Center().Cursor(ui.CursorPointer).Label(msgs.CommonCancel()).Tooltip(msgs.ChatCancelShortcut())
 			p.hover(cancelBtn)
 			cancelFg := p.inkMuted
 			if cancelBtn.Hovered() {
@@ -186,13 +194,13 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 			}
 			cancelBtn.Children(func() {
 				ui.Icon(c, iconClose).Size(13, 13).TextColor(cancelFg).Shrink(0)
-				ui.Text(c, "取消").FontSize(12.5).FontWeight(500).TextColor(cancelFg).SingleLine()
+				ui.Text(c, msgs.CommonCancel()).FontSize(12.5).FontWeight(500).TextColor(cancelFg).SingleLine()
 			})
 			cancelBtn.OnClick(func() { a.cancelInlineEdit(m) })
 
 			// 对齐旧 Plume MessageEditor Button variant="primary" size="sm"：bg-ink text-shell 克制黑底。
 			okBtn := ui.ButtonBase(c.Key(fmt.Sprintf("msgedit-ok-%d", m.id))).Height(26).Padding(0, 10).Radius(p.rBtn).Gap(4).
-				Center().Label("发送").Tooltip("发送 (Enter)").Disabled(!canSubmit)
+				Center().Label(msgs.CommonSend()).Tooltip(msgs.ChatSendShortcut()).Disabled(!canSubmit)
 			p.hover(okBtn)
 			okBg := p.ink
 			if okBtn.Hovered() && canSubmit {
@@ -205,7 +213,7 @@ func (a *app) buildInlineMessageEditor(c *ui.Context, m *chatMessage, p palette)
 			}
 			okBtn.Background(okBg).Children(func() {
 				ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.shell).Shrink(0)
-				ui.Text(c, "发送").FontSize(12.5).FontWeight(500).TextColor(p.shell).SingleLine()
+				ui.Text(c, msgs.CommonSend()).FontSize(12.5).FontWeight(500).TextColor(p.shell).SingleLine()
 			})
 			okBtn.OnClick(func() { a.submitInlineEdit(m) })
 		})

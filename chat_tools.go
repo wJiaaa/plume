@@ -1,4 +1,4 @@
-// 工具调用前端状态模型、权限档文案图标、流式参数解析与工具语义分类归并规则。
+// chat_tools.go 定义工具调用状态模型、流式 JSON 参数增量解析缓存与语义图标分类。
 package main
 
 import (
@@ -14,6 +14,25 @@ import (
 
 // chat_tools.go 对齐旧 Plume ToolGroup.tsx / ToolBody.tsx / call-words.ts / shell-reads.ts /
 // streamed-arguments.ts / ApprovalFrame.tsx / ApprovalOverlay.tsx / PermissionPicker.tsx。
+
+type parsedToolArgs struct {
+	valid       bool
+	name        string
+	inputPtr    *byte
+	inputLen    int
+	partial     string
+	effective   json.RawMessage
+	category    string
+	path        string
+	command     string
+	pattern     string
+	description string
+	offset      int
+	hasOffset   bool
+	limit       int
+	hasLimit    bool
+	bashSummary string
+}
 
 type toolCallEntry struct {
 	id             string
@@ -45,6 +64,7 @@ type toolCallEntry struct {
 	readEdTailNote string
 	copiedUntil    time.Time
 	outCopiedUntil time.Time
+	parsedArgs     parsedToolArgs
 }
 
 // toolGroupMember 是聚合工具组内的单个成员：一次工具调用或穿插在其中的思考块。
@@ -74,14 +94,107 @@ func (tc *toolCallEntry) isRealFailure() bool {
 	return tc.done && tc.isError && tc.status != "stopped" && tc.status != "denied"
 }
 
-func (tc *toolCallEntry) effectiveInput() json.RawMessage {
+func (tc *toolCallEntry) ensureParsedArgs() *parsedToolArgs {
+	p := &tc.parsedArgs
+	var ptr *byte
 	if len(tc.input) > 0 {
-		return tc.input
+		ptr = &tc.input[0]
 	}
-	if strings.TrimSpace(tc.partialInput) != "" && json.Valid([]byte(tc.partialInput)) {
-		return json.RawMessage(tc.partialInput)
+	if p.valid && p.name == tc.name && p.inputPtr == ptr && p.inputLen == len(tc.input) && p.partial == tc.partialInput {
+		return p
 	}
-	return nil
+	var eff json.RawMessage
+	if len(tc.input) > 0 {
+		eff = tc.input
+	} else if strings.TrimSpace(tc.partialInput) != "" && json.Valid([]byte(tc.partialInput)) {
+		eff = json.RawMessage(tc.partialInput)
+	}
+	next := parsedToolArgs{
+		valid:     true,
+		name:      tc.name,
+		inputPtr:  ptr,
+		inputLen:  len(tc.input),
+		partial:   tc.partialInput,
+		effective: eff,
+	}
+	var effCmd string
+	if len(eff) > 0 {
+		var m map[string]any
+		if json.Unmarshal(eff, &m) == nil {
+			if s, ok := m["path"].(string); ok {
+				next.path = s
+			}
+			if s, ok := m["command"].(string); ok {
+				effCmd = s
+				next.command = s
+			}
+			if s, ok := m["pattern"].(string); ok {
+				next.pattern = s
+			}
+			if s, ok := m["description"].(string); ok {
+				next.description = s
+			}
+			if f, ok := m["offset"].(float64); ok {
+				next.offset, next.hasOffset = int(f), true
+			}
+			if f, ok := m["limit"].(float64); ok {
+				next.limit, next.hasLimit = int(f), true
+			}
+		}
+	}
+	if tc.partialInput != "" {
+		if next.path == "" {
+			next.path = extractStreamedJSONString(tc.partialInput, "path")
+		}
+		if next.command == "" {
+			next.command = extractStreamedJSONString(tc.partialInput, "command")
+		}
+		if next.pattern == "" {
+			next.pattern = extractStreamedJSONString(tc.partialInput, "pattern")
+		}
+		if next.description == "" {
+			next.description = extractStreamedJSONString(tc.partialInput, "description")
+		}
+	}
+	switch tc.name {
+	case "read", "ls", "glob", "grep":
+		next.category = "explore"
+	case "write", "edit":
+		next.category = "files"
+	case "bash":
+		if isReadOnlyShellCommand(effCmd) {
+			next.category = "explore"
+		} else {
+			next.category = "terminal"
+		}
+		if cmd := strings.TrimSpace(next.command); cmd != "" {
+			if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
+				cmd = cmd[:idx] + " …"
+			}
+			if r := []rune(cmd); len(r) > 60 {
+				cmd = string(r[:60]) + "…"
+			}
+			next.bashSummary = cmd
+		}
+	default:
+		next.category = tc.name
+	}
+	*p = next
+	return p
+}
+
+func (tc *toolCallEntry) effectiveInput() json.RawMessage {
+	if tc == nil {
+		return nil
+	}
+	return tc.ensureParsedArgs().effective
+}
+
+func (tc *toolCallEntry) category() string {
+	if tc == nil {
+		return ""
+	}
+	return tc.ensureParsedArgs().category
 }
 
 // extractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值（对齐 streamed-arguments.ts）。
@@ -183,44 +296,7 @@ func isUnclassifiedPendingTool(tc *toolCallEntry) bool {
 	if tc.name != "bash" {
 		return false
 	}
-	cmd := extractToolJSONString(tc.effectiveInput(), "command")
-	if cmd == "" {
-		cmd = extractStreamedJSONString(tc.partialInput, "command")
-	}
-	return strings.TrimSpace(cmd) == ""
-}
-
-func permissionModeLabel(mode agent.PermissionMode) string {
-	switch agent.NormalizePermissionMode(mode) {
-	case agent.PermissionAsk:
-		return "请求批准"
-	case agent.PermissionFull:
-		return "完全访问"
-	default:
-		return "帮我批准"
-	}
-}
-
-func permissionModeDesc(mode agent.PermissionMode) string {
-	switch agent.NormalizePermissionMode(mode) {
-	case agent.PermissionAsk:
-		return "编辑文件和运行会改动东西的命令时始终询问"
-	case agent.PermissionFull:
-		return "可不受限制地访问网络和你电脑上的任何文件"
-	default:
-		return "仅对检测到的风险操作请求批准"
-	}
-}
-
-func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
-	switch agent.NormalizePermissionMode(mode) {
-	case agent.PermissionAsk:
-		return iconHand
-	case agent.PermissionFull:
-		return iconCircleAlert
-	default:
-		return iconSquareTerminal
-	}
+	return strings.TrimSpace(tc.ensureParsedArgs().command) == ""
 }
 
 // toolSemanticIcon 对齐旧 Plume tool-icons.tsx 的工具语义图标。

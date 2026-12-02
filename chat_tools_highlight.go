@@ -1,4 +1,4 @@
-// 工具卡片内 Shell 命令与 JSON 参数的轻量语法高亮 Span 分词器。
+// chat_tools_highlight.go 提供轻量 Shell 与 JSON 语法高亮分词器。
 package main
 
 import (

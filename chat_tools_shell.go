@@ -1,4 +1,4 @@
-// 只读 Shell 命令分段词法分析与安全命令判定。
+// chat_tools_shell.go 实现只读 Shell 管道命令词法拆解与安全分级判定。
 package main
 
 import (

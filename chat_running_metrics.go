@@ -1,12 +1,16 @@
-// 底部运行行滑动速率采样、停滞/阶段状态机与下一次唤醒时间计算。
+// chat_running_metrics.go 追踪流式输出速率滑动窗口、运行阶段状态与思考球情绪短语。
 package main
 
 import (
-	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/egoist/mygo/i18n"
+
+	"plume/internal/locales"
 )
 
 const (
@@ -38,9 +42,11 @@ var (
 		"searching":  {"Hunting", "Rummaging", "Casting about", "Following the thread", "Combing through"},
 		"solving":    {"Proving it", "Running the gauntlet", "Making sure", "Putting it through its paces"},
 		"connecting": {"Having a look", "Reaching out"},
+		"weaving":    {"Plotting", "Lining it up", "Sketching the order", "Working out the steps"},
 		"breathing":  {"Thinking", "Mulling", "Turning it over", "Chewing on it", "Working it out", "Pondering"},
 	}
-	longPhrases = []string{"Still at it", "This one's stubborn", "Taking its time", "Nearly there", "Wrestling with it"}
+	longPhrases     = []string{"Still at it", "This one's stubborn", "Taking its time", "Nearly there", "Wrestling with it"}
+	runningTestHint = regexp.MustCompile(`(?i)\b(test|jest|vitest|pytest|spec|coverage)\b`)
 )
 
 type rateSample struct {
@@ -198,21 +204,29 @@ func runningMood(toolName, summary string, retrying, writing bool) string {
 	if retrying {
 		return "connecting"
 	}
-	lower := strings.ToLower(summary)
-	if lower != "" && (strings.Contains(lower, "test") || strings.Contains(lower, "vitest") || strings.Contains(lower, "pytest") || strings.Contains(lower, "jest")) {
+	if summary != "" && runningTestHint.MatchString(summary) {
 		return "solving"
 	}
-	switch toolName {
-	case "read":
-		return "listening"
-	case "write":
-		return "composing"
-	case "edit":
-		return "shaping"
-	case "bash":
-		return "working"
-	case "ls", "glob", "grep":
-		return "searching"
+	name := strings.ToLower(strings.TrimSpace(toolName))
+	if name != "" {
+		if strings.Contains(name, "todo") || strings.Contains(name, "checklist") || name == "plan" || strings.HasSuffix(name, "_plan") {
+			return "weaving"
+		}
+		switch name {
+		case "read", "view":
+			return "listening"
+		case "write", "create":
+			return "composing"
+		case "edit", "modify":
+			return "shaping"
+		case "bash", "command", "watch":
+			return "working"
+		case "ls", "glob", "grep", "find", "search", "list":
+			return "searching"
+		case "job":
+			return "breathing"
+		}
+		return "breathing"
 	}
 	if writing {
 		return "composing"
@@ -233,14 +247,18 @@ func runningPhraseForMood(mood string, elapsed time.Duration) string {
 }
 
 func runningStageStatus(awaiting bool, quiet time.Duration) (text string, warn bool) {
+	return runningStageStatusFor(locales.In(i18n.Locale()), awaiting, quiet)
+}
+
+func runningStageStatusFor(m locales.Messages, awaiting bool, quiet time.Duration) (text string, warn bool) {
 	if awaiting {
 		if quiet >= runningSilentThreshold {
-			return "静候回音", true
+			return m.ChatRunningIdleInitial(), true
 		}
 		return "", false
 	}
 	if quiet >= runningStreamStall {
-		return fmt.Sprintf("静候下文 %d 秒", int(quiet.Seconds())), quiet >= runningSilentThreshold
+		return m.ChatRunningIdleQuiet(int(quiet.Seconds())), quiet >= runningSilentThreshold
 	}
 	return "", false
 }

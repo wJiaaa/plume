@@ -1,4 +1,4 @@
-// 项目选择器弹层、Git 分支切换弹层与侧栏项目操作菜单。
+// projects_popovers.go 渲染工作区项目选择器、Git 分支切换菜单与侧栏项目右键操作菜单。
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/locales"
 	"plume/internal/project"
 )
 
@@ -16,6 +17,7 @@ func (a *app) buildProjectPickerPopover(c *ui.Context, p palette) {
 	if !a.projectPickerOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 
 	curProj := a.currentProject()
 	curID := ""
@@ -55,7 +57,7 @@ func (a *app) buildProjectPickerPopover(c *ui.Context, p palette) {
 		width:        popoverWidthWide,
 		maxHeight:    popoverMaxHeight,
 		role:         ui.RoleMenu,
-		label:        "切换项目",
+		label:        m.ProjectPickerLabel(),
 		scrollState:  &a.projectPickerScroll,
 		handleEscape: true,
 		onClose:      func() { a.closeProjectPicker(c) },
@@ -70,16 +72,16 @@ func (a *app) buildProjectPickerPopover(c *ui.Context, p palette) {
 			}
 		},
 		header: func() {
-			buildPopoverSearchBar(c, "ppick-search", &a.projectPickerQuery, &a.projectSearchHandle, "搜索项目", p, func() {
+			buildPopoverSearchBar(c, "ppick-search", &a.projectPickerQuery, &a.projectSearchHandle, m.ProjectPickerSearchPlaceholder(), p, func() {
 				a.closeProjectPicker(c)
 			})
 		},
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				if len(listed) == 0 {
-					emptyText := "还没有项目"
+					emptyText := m.ProjectPickerEmpty()
 					if len(a.projects) > 0 && needle != "" {
-						emptyText = "没有匹配的项目"
+						emptyText = m.ProjectPickerNoMatch()
 					}
 					popoverMenuEmpty(c, emptyText, p)
 					return
@@ -108,12 +110,12 @@ func (a *app) buildProjectPickerPopover(c *ui.Context, p palette) {
 		footer: func() {
 			// 底部操作区：新建项目 +（已选项目时）不在项目中工作
 			ui.Column(c).FillWidth().Padding(popoverMenuInset).Gap(2).Children(func() {
-				a.sessionMenuItem(c, "ppick-add", iconPlus, "新建项目", false, rowRadius, p, func() {
+				a.sessionMenuItem(c, "ppick-add", iconPlus, m.SidebarNewProject(), false, rowRadius, p, func() {
 					a.closeProjectPicker(c)
 					a.addProjectFromDialog()
 				})
 				if curProj != nil {
-					a.sessionMenuItem(c, "ppick-none", iconClose, "不在项目中工作", false, rowRadius, p, func() {
+					a.sessionMenuItem(c, "ppick-none", iconClose, m.WorkspaceNoProject(), false, rowRadius, p, func() {
 						a.closeProjectPicker(c)
 						a.selectWorkspaceProject("")
 					})
@@ -133,6 +135,7 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 		a.branchMenuOpen = false
 		return
 	}
+	m := locales.In(c.Locale())
 	currentBranch := a.gitStatus.Branch
 
 	list, hasList := a.branchCache[cwd]
@@ -163,7 +166,7 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 		width:        popoverWidthWide,
 		maxHeight:    popoverMaxHeight,
 		role:         ui.RoleMenu,
-		label:        "切换分支",
+		label:        m.BranchMenuLabel(),
 		scrollState:  &a.branchMenuScroll,
 		handleEscape: true,
 		onClose:      func() { a.closeBranchMenu(c) },
@@ -178,7 +181,7 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 			}
 		},
 		header: func() {
-			buildPopoverSearchBar(c, "branch-search", &a.branchMenuQuery, &a.branchSearchHandle, "搜索分支", p, func() {
+			buildPopoverSearchBar(c, "branch-search", &a.branchMenuQuery, &a.branchSearchHandle, m.BranchMenuSearchPlaceholder(), p, func() {
 				a.closeBranchMenu(c)
 			})
 		},
@@ -196,9 +199,9 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 					return
 				}
 				if len(local) == 0 && len(remote) == 0 {
-					emptyText := "没有匹配的分支"
+					emptyText := m.BranchMenuNoMatch()
 					if len(list.Local) == 0 && len(list.Remote) == 0 {
-						emptyText = "当前项目不是 Git 仓库"
+						emptyText = m.BranchMenuNotGitRepo()
 					}
 					popoverMenuEmpty(c, emptyText, p)
 					return
@@ -230,7 +233,7 @@ func (a *app) buildBranchMenuPopover(c *ui.Context, p palette) {
 					renderBranchRow("branch-local-", name, name == currentBranch)
 				}
 				if len(remote) > 0 {
-					popoverMenuSectionLabel(c, "", "远程", 6, p)
+					popoverMenuSectionLabel(c, "", m.BranchMenuRemoteSection(), 6, p)
 					for _, name := range remote {
 						renderBranchRow("branch-remote-", name, false)
 					}
@@ -251,6 +254,7 @@ func (a *app) buildProjectMenu(c *ui.Context, p palette) {
 		a.projectMenu = nil
 		return
 	}
+	m := locales.In(c.Locale())
 	projCopy := *proj
 
 	spec := popoverSpec{
@@ -259,7 +263,7 @@ func (a *app) buildProjectMenu(c *ui.Context, p palette) {
 		align:     popoverAlignStart,
 		width:     popoverWidthCompact,
 		role:      ui.RoleMenu,
-		label:     "项目操作",
+		label:     m.SidebarProjectActions(),
 		onClose:   func() { a.projectMenu = nil },
 	}
 	if menu.fromPoint {
@@ -272,38 +276,38 @@ func (a *app) buildProjectMenu(c *ui.Context, p palette) {
 
 	rowRadius := popoverRowRadius(p)
 	spec.body = func(_ ui.Element) {
-		a.sessionMenuItem(c, "pmenu-new", iconSquarePen, "在此项目新建会话", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-new", iconSquarePen, m.ProjectMenuNewSession(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.newChatInProject(projCopy.ID)
 		})
-		a.sessionMenuItem(c, "pmenu-files", iconFileCode, "打开项目文件", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-files", iconFileCode, m.ProjectMenuOpenFiles(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.prefs.SelectedProjectID = projCopy.ID
 			a.openFilesPanelFor(c, projCopy.Path, projCopy.ExtraFolders())
 		})
-		a.sessionMenuItem(c, "pmenu-git", iconGitBranch, "打开 Git 面板", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-git", iconGitBranch, m.ProjectMenuOpenGit(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.openGitPanelFor(c, projCopy.Path)
 		})
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "pmenu-add-folder", iconFolderPlus, "添加源目录…", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-add-folder", iconFolderPlus, m.ProjectMenuAddFolder(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.addFolderToProjectFromDialog(projCopy.ID)
 		})
-		a.sessionMenuItem(c, "pmenu-folders", iconFolderOpen, fmt.Sprintf("管理源目录（%d）", len(projCopy.Folders)), false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-folders", iconFolderOpen, m.ProjectMenuManageFolders(len(projCopy.Folders)), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.projectFoldersModal = projCopy.ID
 		})
-		a.sessionMenuItem(c, "pmenu-reveal", iconExternalLink, "在访达中显示", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-reveal", iconExternalLink, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			mygo.Shell.ShowItemInFolder(projCopy.Path)
 		})
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "pmenu-archive-all", iconArchive, "归档该项目会话", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-archive-all", iconArchive, m.ProjectMenuArchiveAll(), false, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.archiveProjectSessions(projCopy.ID)
 		})
-		a.sessionMenuItem(c, "pmenu-remove", iconTrash2, "移除项目", true, rowRadius, p, func() {
+		a.sessionMenuItem(c, "pmenu-remove", iconTrash2, m.ProjectMenuRemove(), true, rowRadius, p, func() {
 			a.projectMenu = nil
 			a.projectRemoveConfirm = &projectRemoveState{
 				projectID: projCopy.ID,

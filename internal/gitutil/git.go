@@ -1,11 +1,10 @@
-// Package gitutil 封装针对本地工作区的 git 只读查询与基础暂存/提交操作，
-// 供输入框分支签与右侧 Git 面板使用。执行 git 时关闭仓库配置里的外部钩子/凭据提示，避免阻塞。
-// 本文件负责状态巡检 Inspect、porcelain/numstat 解析与上游距离统计。
+// git.go 定义 Git 仓库状态模型并实现子进程调用、状态解析与变更行数统计。
 package gitutil
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"plume/internal/locales"
 )
 
 const (
@@ -45,9 +46,16 @@ type Status struct {
 	Behind   int    // 落后上游提交数
 }
 
+// BranchList 汇总本地和仅存在于远端的分支列表。
+type BranchList struct {
+	Current string
+	Local   []string
+	Remote  []string
+}
+
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
-		return "", fmt.Errorf("未指定目录")
+		return "", errors.New(locales.GitErrEmptyDir())
 	}
 	runCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()

@@ -1,9 +1,7 @@
-// 输入框自动补全状态模型、@/$/斜杠触发器解析与候选项打分匹配算法。
+// composer_autocomplete.go 定义输入框 @/#// 自动补全类型、光标触发词解析与缓存失效。
 package main
 
 import (
-	"path/filepath"
-	"strings"
 	"time"
 	"unicode"
 
@@ -43,6 +41,7 @@ const (
 
 type acItem struct {
 	id          string
+	groupKey    string
 	group       string
 	kind        acItemKind
 	title       string
@@ -62,18 +61,23 @@ type acFileEntry struct {
 	rootLabel string
 }
 
+const (
+	acSourceProject  = "project"
+	acSourcePersonal = "personal"
+)
+
 type localCommand struct {
 	name        string
 	description string
 	path        string
-	source      string
+	sourceKind  string
 }
 
 type localSkill struct {
 	name        string
 	description string
 	path        string
-	source      string
+	sourceKind  string
 }
 
 type composerAutocompleteState struct {
@@ -181,38 +185,4 @@ func (a *app) invalidateAutocompleteCaches() {
 	a.ac.fileCacheAt = time.Time{}
 	a.ac.extCacheKey = ""
 	a.ac.extCacheAt = time.Time{}
-}
-
-func acMatchScore(query, target string) (int, bool) {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return 1, true
-	}
-	t := strings.ToLower(target)
-	base := strings.ToLower(filepath.Base(target))
-	switch {
-	case base == q || t == q:
-		return 100, true
-	case strings.HasPrefix(base, q):
-		return 80, true
-	case strings.HasPrefix(t, q):
-		return 70, true
-	case strings.Contains(base, q):
-		return 50, true
-	case strings.Contains(t, q):
-		return 30, true
-	default:
-		// 简单子序列匹配（如 "cs" 匹配 "composer_state.go"）。
-		qi := 0
-		qRunes := []rune(q)
-		for _, r := range t {
-			if r == qRunes[qi] {
-				qi++
-				if qi == len(qRunes) {
-					return 15, true
-				}
-			}
-		}
-		return 0, false
-	}
 }

@@ -1,8 +1,10 @@
-// 锚点浮层通用子组件：内置搜索栏、菜单行 popoverMenuItem、分组标题与空态提示。
+// popover_menu.go 提供浮层内通用搜索条、菜单项行、分割线、分组标签与空态视图组件。
 package main
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // popoverSearchBarSpec 描述浮层顶部 34px 无内框搜索栏（对齐旧 Plume MenuSearch）。
@@ -31,7 +33,7 @@ func buildPopoverSearchBar(c *ui.Context, key string, query *string, handle *ui.
 		query:       query,
 		handle:      handle,
 		placeholder: placeholder,
-		clearLabel:  "清空搜索",
+		clearLabel:  locales.In(c.Locale()).CommonClearSearch(),
 		fontSize:    13.5,
 		autoFocus:   true,
 		onEscape:    onEscape,
@@ -45,7 +47,7 @@ func buildPopoverSearchBarEx(c *ui.Context, p palette, spec popoverSearchBarSpec
 	}
 	clearLabel := spec.clearLabel
 	if clearLabel == "" {
-		clearLabel = "清空搜索"
+		clearLabel = locales.In(c.Locale()).CommonClearSearch()
 	}
 	ui.Row(c.Key(spec.barKey)).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).
 		AlignItems(ui.Center).Children(func() {

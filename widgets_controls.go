@@ -1,268 +1,190 @@
-// 全应用通用小控件：复制图标按钮、搜索输入框、空态占位、Diff 行数统计与状态点。
+// widgets_controls.go 提供可拖拽分栏边界条、分栏开关按钮与平滑拨动开关控件。
 package main
 
 import (
-	"fmt"
-	"time"
-
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 )
 
-type copyButtonSpec struct {
-	key      string
-	label    string
-	tooltip  string
-	text     string
-	until    *time.Time // 可选外部截止时间（供父行保持悬停显示）；为 nil 时使用 ui.Local
-	size     float32
-	iconSize float32
-	radius   float32
-	idleBg   ui.Color
-	hoverBg  ui.Color
-	idleFg   ui.Color
-	hoverFg  ui.Color
+// edgeResizerState 保存侧栏或右侧面板分界线的拖拽状态。
+type edgeResizerState struct {
+	dragging  bool
+	dirty     bool
+	overshoot float32
 }
 
-// copyIconButton 画带 1.5s 对勾反馈的复制图标按钮，自动写入剪贴板并安排反馈到期重绘。
-func copyIconButton(c *ui.Context, p palette, spec copyButtonSpec) (ui.Element, bool) {
-	size := spec.size
-	if size <= 0 {
-		size = 24
+func (s *edgeResizerState) reset() {
+	s.dragging = false
+	s.dirty = false
+	s.overshoot = 0
+}
+
+func (s *edgeResizerState) finish(onCommit func()) {
+	if !s.dragging && !s.dirty {
+		return
 	}
-	iconSize := spec.iconSize
-	if iconSize <= 0 {
-		if size >= 26 {
-			iconSize = 12.5
-		} else if size >= 24 {
-			iconSize = 13.5
-		} else {
-			iconSize = 12
+	dirty := s.dirty
+	s.reset()
+	if dirty && onCommit != nil {
+		onCommit()
+	}
+}
+
+type edgeResizerSpec struct {
+	key          string
+	label        string
+	enabled      bool
+	topInset     float32
+	curWidth     float32
+	minWidth     float32
+	maxWidth     float32
+	defaultWidth float32
+	prefWidth    *float32
+	invertDelta  bool // 右侧面板向左拖（dx < 0）变宽时设为 true
+	leftX        func(width float32) float32
+	recompute    func() float32
+	onReset      func()
+	onCommit     func()
+}
+
+// buildEdgeResizer 画无可见外观的分界线拖拽热区：悬停切左右调宽光标、拖动即时改宽、双击恢复默认宽度。
+func buildEdgeResizer(c *ui.Context, st *edgeResizerState, spec edgeResizerSpec) (width float32, active bool) {
+	width = spec.curWidth
+	if !spec.enabled {
+		st.finish(spec.onCommit)
+		return width, false
+	}
+	handle := ui.Box(c.Key(spec.key)).Absolute().Top(spec.topInset).Bottom(cardInset).Width(8).ZIndex(25).
+		Cursor(ui.CursorResizeColumn).Role(ui.RoleSplitter).Label(spec.label)
+	hovered := handle.Hovered()
+	doubleClicked := handle.DoubleClicked()
+	dx, _, held := handle.Dragged()
+
+	if doubleClicked {
+		st.reset()
+		if *spec.prefWidth != spec.defaultWidth {
+			*spec.prefWidth = spec.defaultWidth
+			if spec.onReset != nil {
+				spec.onReset()
+			}
 		}
-	}
-	radius := spec.radius
-	if radius <= 0 {
-		if size >= 26 {
-			radius = p.rBtn
-		} else {
-			radius = p.rSM
+		if spec.recompute != nil {
+			width = spec.recompute()
 		}
+	} else if held {
+		if !st.dragging {
+			st.dragging = true
+			st.overshoot = 0
+		}
+		if dx != 0 {
+			delta := dx
+			if spec.invertDelta {
+				delta = -dx
+			}
+			want := width + delta + st.overshoot
+			clamped := min(max(want, spec.minWidth), spec.maxWidth)
+			st.overshoot = want - clamped
+			if clamped != *spec.prefWidth {
+				*spec.prefWidth = clamped
+				st.dirty = true
+			}
+			if spec.recompute != nil {
+				width = spec.recompute()
+			}
+		}
+	} else if st.dragging {
+		st.finish(spec.onCommit)
 	}
-	label := spec.label
-	if label == "" {
-		label = "复制"
+
+	if spec.leftX != nil {
+		handle.Left(spec.leftX(width))
 	}
-	tip := spec.tooltip
+	return width, held || hovered
+}
+
+// splitPaneToggleButton 画侧栏与右侧面板共用的 28×28 分栏开关图标按钮；
+// rightSide=false 时填充左侧格（侧边栏），rightSide=true 时填充右侧格（右侧面板）。
+func splitPaneToggleButton(c *ui.Context, key, label, tip string, open, rightSide, reduced bool, p palette, onClick func()) ui.Element {
 	if tip == "" {
 		tip = label
 	}
-
-	btn := applyHoverColors(ui.ButtonBase(c.Key(spec.key)).Size(size, size).Radius(radius).Center().
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip), p)
-
-	untilPtr := spec.until
-	if untilPtr == nil {
-		untilPtr = ui.Local(btn, "copy-until", func() time.Time { return time.Time{} })
+	toggle := ui.ButtonBase(c.Key(key)).Size(28, 28).Radius(p.rBtn).Center().
+		Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+	background := ui.Transparent
+	foreground := p.inkFaint
+	if toggle.Hovered() {
+		background = p.cardHover
+		foreground = p.ink
 	}
-	if btn.Clicked() {
-		mygo.Clipboard.WriteText(spec.text)
-		*untilPtr = c.Now().Add(copyFeedbackDuration)
+	applyHoverColors(toggle.Background(background), p).TextColor(foreground)
+	fillTarget := float32(0)
+	if open {
+		fillTarget = 0.55
 	}
-
-	copied := c.Now().Before(*untilPtr)
-	if copied {
-		c.After(untilPtr.Sub(c.Now()))
-	}
-
-	bg := spec.idleBg
-	if bg == (ui.Color{}) {
-		bg = ui.Transparent
-	}
-	hoverBg := spec.hoverBg
-	if hoverBg == (ui.Color{}) {
-		hoverBg = p.cardHover
-	}
-	fg := spec.idleFg
-	if fg == (ui.Color{}) {
-		fg = p.inkFaint
-	}
-	hoverFg := spec.hoverFg
-	if hoverFg == (ui.Color{}) {
-		hoverFg = p.ink
-	}
-
-	if btn.Hovered() {
-		bg = hoverBg
-		fg = hoverFg
-	}
-	ic := iconCopy
-	if copied {
-		ic = iconCheck
-		fg = p.ok
-	}
-
-	btn.Background(bg).Children(func() {
-		ui.Icon(c, ic).Size(iconSize, iconSize).TextColor(fg).ContentTransition(ui.ContentTransition{})
+	fillAlpha := toggle.AnimateTo("fill", fillTarget, animOrInstant(ui.Animation{
+		Duration: motion.DurationSmall,
+		Ease:     motion.EaseInOut,
+	}, reduced))
+	iconColor := foreground
+	toggle.Draw(func(painter *ui.Painter, r ui.Rect) {
+		iconWidth, iconHeight := float32(15), float32(12.5)
+		iconX := r.X + (r.W-iconWidth)/2
+		iconY := r.Y + (r.H-iconHeight)/2
+		if rightSide {
+			splitX := iconX + iconWidth - 5.4
+			if fillAlpha > 0.01 {
+				painter.Fill(ui.Rect{X: splitX + 0.6, Y: iconY + 0.8, W: 4.8, H: iconHeight - 1.6}, iconColor.Alpha(fillAlpha), 1.5)
+			}
+			painter.Stroke(ui.Rect{X: iconX, Y: iconY, W: iconWidth, H: iconHeight}, iconColor, 2.4, 1.4)
+			painter.Line(splitX, iconY+0.7, splitX, iconY+iconHeight-0.7, 1.3, iconColor)
+			return
+		}
+		if fillAlpha > 0.01 {
+			painter.Fill(ui.Rect{X: iconX + 0.8, Y: iconY + 0.8, W: 4.8, H: iconHeight - 1.6}, iconColor.Alpha(fillAlpha), 1.5)
+		}
+		painter.Stroke(ui.Rect{X: iconX, Y: iconY, W: iconWidth, H: iconHeight}, iconColor, 2.4, 1.4)
+		painter.Line(iconX+5.4, iconY+0.7, iconX+5.4, iconY+iconHeight-0.7, 1.3, iconColor)
 	})
-	return btn, copied
+	toggle.OnClick(onClick)
+	return toggle
 }
 
-type searchInputSpec struct {
-	boxKey      string
-	inputKey    string
-	clearKey    string
-	query       *string
-	label       string
-	placeholder string
-	clearLabel  string
-	height      float32
-	fontSize    float32
-	iconSize    float32
-	padX        float32
-	handle      *ui.Handle
-}
-
-// searchInputBox 画带搜索图标与条件清除钮的卡片式搜索输入框，供设置页与文件面板共用。
-func searchInputBox(c *ui.Context, p palette, spec searchInputSpec) ui.Element {
-	h := spec.height
-	if h <= 0 {
-		h = 28
+// plumeSwitch 画带弹性过冲动效的 38×22 开关，遵循三态 ReduceMotion 降级。
+func plumeSwitch(c *ui.Context, key, label string, checked, reduced bool, p palette, onChange func(bool)) {
+	on := checked
+	sw := ui.SwitchBase(c.Key(key), &on).Size(38, 22).Radius(11).
+		Cursor(ui.CursorPointer).Label(label)
+	if sw.Changed() {
+		sw.Checked(on)
+		onChange(on)
 	}
-	fontSize := spec.fontSize
-	if fontSize <= 0 {
-		fontSize = 12.5
+	trackBg := p.line
+	if on {
+		trackBg = p.accent
 	}
-	iconSize := spec.iconSize
-	if iconSize <= 0 {
-		iconSize = 13
-	}
-	padX := spec.padX
-	if padX <= 0 {
-		padX = 8
-	}
-	clearLabel := spec.clearLabel
-	if clearLabel == "" {
-		clearLabel = "清空搜索"
-	}
-
-	field := ui.Row(c.Key(spec.boxKey)).Grow(1).MinWidth(0).Height(h).Padding(0, padX).Gap(6).
-		Radius(p.rBtn).Background(p.card).Border(1, p.lineSoft).AlignItems(ui.Center)
-	field.Children(func() {
-		ui.Icon(c, iconSearch).Size(iconSize, iconSize).TextColor(p.inkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key(spec.inputKey), spec.query).
-			Label(spec.label).Placeholder(spec.placeholder).PlaceholderColor(p.inkFaint).
-			FontSize(fontSize).TextColor(p.ink).Grow(1).MinWidth(0)
-		if spec.handle != nil {
-			in.Bind(spec.handle)
-		}
-		if *spec.query != "" {
-			iconButton(c, p, iconButtonSpec{
-				key:      spec.clearKey,
-				icon:     iconClose,
-				label:    clearLabel,
-				size:     18,
-				iconSize: 11,
-				radius:   p.rSM,
-				onClick:  func() { *spec.query = "" },
-			})
-		}
+	p.hoverWith(sw.Background(trackBg), ui.ElementTransition{
+		Duration: motion.DurationSmall,
+		Ease:     motion.EaseOut,
+		Colors:   true,
 	})
-	return field
-}
-
-type placeholderSpec struct {
-	key       string
-	icon      *ui.SVG
-	iconSize  float32
-	iconColor ui.Color
-	title     string
-	subtitle  string
-	subColor  ui.Color
-	subSize   float32
-	gap       float32
-	padBottom float32
-	actions   func()
-}
-
-// panelPlaceholder 画居中图标 + 标题 + 副标题 + 可选操作按钮的空态或错误态占位视图。
-func panelPlaceholder(c *ui.Context, p palette, spec placeholderSpec) {
-	iconSize := spec.iconSize
-	if iconSize <= 0 {
-		iconSize = 28
+	knobX := float32(0)
+	if on {
+		knobX = 16
 	}
-	iconColor := spec.iconColor
-	if iconColor == (ui.Color{}) {
-		iconColor = p.inkFaint
-	}
-	subColor := spec.subColor
-	if subColor == (ui.Color{}) {
-		subColor = p.inkMuted
-	}
-	subSize := spec.subSize
-	if subSize <= 0 {
-		subSize = 12.5
-	}
-	gap := spec.gap
-	if gap <= 0 {
-		gap = 10
-	}
-
-	col := ui.Column(c.Key(spec.key)).Grow(1).MinHeight(0).FillWidth().Center().Gap(gap).
-		Padding(0, 24, spec.padBottom, 24)
-	col.Children(func() {
-		if spec.icon != nil {
-			ui.Icon(c, spec.icon).Size(iconSize, iconSize).TextColor(iconColor)
-		}
-		if spec.title != "" {
-			ui.Text(c, spec.title).FontSize(14).FontWeight(500).TextColor(p.ink)
-		}
-		if spec.subtitle != "" {
-			ui.Text(c, spec.subtitle).FontSize(subSize).TextColor(subColor).TextAlign(ui.Center)
-		}
-		if spec.actions != nil {
-			spec.actions()
-		}
+	knobBorder := ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.32, p.darkMix))
+	shadowBlur := lerpFloat32(2.5, 3, p.darkMix)
+	shadowAlpha := lerpFloat32(0.16, 0.55, p.darkMix)
+	sw.Children(func() {
+		ui.Box(c.Key(key+"-knob")).Absolute().Left(3).Top(3).Size(16, 16).Radius(8).
+			Background(ui.RGB(255, 255, 255)).Border(1, knobBorder).
+			Shadow(0, 1, shadowBlur, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
+			AnimatePose(ui.Pose{X: knobX}, animOrInstant(motion.SwitchOvershootAnim(), reduced))
 	})
 }
 
-// diffStat 画统一风格的绿 +N / 红 −M 改动行数统计（等宽数字 tnum + Unicode 负号 −）。
-func diffStat(c *ui.Context, p palette, added, removed int, fontSize, gap float32, grouped, showZero bool) {
-	if !showZero && added <= 0 && removed <= 0 {
-		return
-	}
-	if fontSize <= 0 {
-		fontSize = 12
-	}
-	if gap <= 0 {
-		gap = 4
-	}
-	fmtNum := func(n int) string {
-		if grouped {
-			return formatGroupedInt(n)
-		}
-		return fmt.Sprintf("%d", n)
-	}
-	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if showZero || added > 0 {
-			ui.Text(c, "+"+fmtNum(added)).Font("monospace").FontSize(fontSize).TextColor(p.ok).FontFeatures("tnum").SingleLine()
-		}
-		if showZero || removed > 0 {
-			ui.Text(c, "−"+fmtNum(removed)).Font("monospace").FontSize(fontSize).TextColor(p.danger).FontFeatures("tnum").SingleLine()
-		}
-	})
-}
-
-// statusDot 画实心或空心状态圆点（常用于侧栏状态、通知项、Magpie 连接状态与未读角标）。
-func statusDot(c *ui.Context, size float32, col ui.Color, hollow bool) ui.Element {
-	if size <= 0 {
-		size = 7
-	}
-	r := size / 2
-	el := ui.Box(c).Size(size, size).Radius(r).Shrink(0)
-	if hollow {
-		el.Border(1.2, col)
-	} else {
-		el.Background(col)
-	}
-	return el
+// drawWhiteKnob 在自绘控件（推理滑杆、对比度滑杆）上画统一投影与描边的白色旋钮，阴影与描边随 darkMix 平滑过渡。
+func drawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix float32) {
+	painter.Shadow(rect, radius, 0, 1, lerpFloat32(2.5, 3, darkMix), 0, ui.RGBA(0, 0, 0, lerpFloat32(0.16, 0.55, darkMix)))
+	painter.Fill(rect, ui.RGB(255, 255, 255), radius)
+	painter.Stroke(rect, ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.32, darkMix)), radius, 1)
 }

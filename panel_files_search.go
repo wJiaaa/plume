@@ -1,10 +1,15 @@
-// 右侧「项目文件」后台工作区文件名过滤搜索。
+// panel_files_search.go 实现工作区文件名实时检索与在面板内新建文件。
 package main
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 func (a *app) runFilesSearch(st *filesPanelState) {
@@ -72,4 +77,43 @@ func (a *app) runFilesSearch(st *filesPanelState) {
 			st.searchHits = hits
 		})
 	}()
+}
+
+func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
+	if st == nil || st.rootPath == "" {
+		return
+	}
+	rel := strings.TrimSpace(st.newFileDraft)
+	if rel == "" {
+		st.creatingFile = false
+		return
+	}
+	target := rel
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(st.rootPath, filepath.FromSlash(rel))
+	}
+	cleanTarget := filepath.Clean(target)
+	if !strings.HasPrefix(cleanTarget, filepath.Clean(st.rootPath)+string(filepath.Separator)) && cleanTarget != filepath.Clean(st.rootPath) {
+		a.pushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(cleanTarget), 0o755); err != nil {
+		a.pushToast(ui.Toast{Title: locales.FilesCreateDirFailedToast(err.Error()), Type: "error"})
+		return
+	}
+	if _, err := os.Stat(cleanTarget); err == nil {
+		a.pushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast()})
+		st.creatingFile = false
+		st.newFileDraft = ""
+		a.openFilePreview(c, cleanTarget)
+		return
+	}
+	if err := os.WriteFile(cleanTarget, nil, 0o644); err != nil {
+		a.pushToast(ui.Toast{Title: locales.FilesCreateFailedToast(err.Error()), Type: "error"})
+		return
+	}
+	st.creatingFile = false
+	st.newFileDraft = ""
+	a.refreshFilesPanel(st)
+	a.openFilePreview(c, cleanTarget)
 }

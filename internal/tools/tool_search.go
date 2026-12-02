@@ -1,4 +1,4 @@
-// 工作区目录浏览与内容检索内置工具实现：ls、glob、grep。
+// tool_search.go 实现工作区目录列举、通配符匹配与正则全文检索工具（ls / glob / grep）。
 package tools
 
 import (
@@ -15,12 +15,9 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/workspace"
 )
-
-var skippedWalkDirs = map[string]bool{
-	".git": true, "node_modules": true, ".build": true, ".next": true, "dist": true, "target": true,
-}
 
 // --- ls ---
 
@@ -52,7 +49,7 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "列目录失败"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryListDirFailed()}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].IsDir() != entries[j].IsDir() {
@@ -76,7 +73,7 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
 	return agent.ToolOutput{
 		Content: strings.TrimRight(b.String(), "\n"),
-		Summary: fmt.Sprintf("浏览 %s（%d 项）", shown, len(entries)),
+		Summary: locales.ToolSummaryListDir(shown, len(entries)),
 	}
 }
 
@@ -101,13 +98,17 @@ func (globTool) Definition() llm.ToolDefinition {
 	}
 }
 
+var skippedWalkDirs = map[string]bool{
+	".git": true, "node_modules": true, ".build": true, ".next": true, "dist": true, "target": true,
+}
+
 func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	var args struct {
 		Pattern string `json:"pattern"`
 		Path    string `json:"path"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Pattern) == "" {
-		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: "glob 参数错误"}
+		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("glob")}
 	}
 	root, denied := checkReadApproval(ctx, tc, "glob", args.Path)
 	if denied != nil {
@@ -115,7 +116,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	re, err := globToRegexp(args.Pattern)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "glob 表达式无效"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 	}
 	var matches []string
 	const maxMatches = 200
@@ -149,7 +150,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: out,
-		Summary: fmt.Sprintf("查找 %s（%d 个文件）", args.Pattern, len(matches)),
+		Summary: locales.ToolSummaryGlobMatches(args.Pattern, len(matches)),
 	}
 }
 
@@ -210,7 +211,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Glob    string `json:"glob"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Pattern) == "" {
-		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: "grep 参数错误"}
+		return agent.ToolOutput{Content: "缺少 pattern 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("grep")}
 	}
 	root, denied := checkReadApproval(ctx, tc, "grep", args.Path)
 	if denied != nil {
@@ -218,13 +219,13 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	re, err := regexp.Compile(args.Pattern)
 	if err != nil {
-		return agent.ToolOutput{Content: "正则表达式无效：" + err.Error(), IsError: true, Summary: "grep 正则无效"}
+		return agent.ToolOutput{Content: "正则表达式无效：" + err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidRegex()}
 	}
 	var fileRe *regexp.Regexp
 	if strings.TrimSpace(args.Glob) != "" {
 		fileRe, err = globToRegexp(args.Glob)
 		if err != nil {
-			return agent.ToolOutput{Content: "glob 过滤无效：" + err.Error(), IsError: true, Summary: "grep 过滤无效"}
+			return agent.ToolOutput{Content: "glob 过滤无效：" + err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlobFilter()}
 		}
 	}
 
@@ -257,7 +258,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 
 	info, err := os.Stat(root)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "grep 路径无效"}
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
 	}
 	if !info.IsDir() {
 		searchFile(root, workspace.DisplayPath(tc.Scope.CWD, root))
@@ -289,6 +290,6 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: truncateOutput(out),
-		Summary: fmt.Sprintf("搜索 %s（%d 处）", args.Pattern, len(hits)),
+		Summary: locales.ToolSummaryGrepMatches(args.Pattern, len(hits)),
 	}
 }

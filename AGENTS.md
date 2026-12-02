@@ -12,8 +12,8 @@
    - 所有 Go 命令必须显式设置 `GOWORK=off`。
 2. **单向依赖白名单（`scripts/ci/check-imports.sh`）**
    - 任何包不得反向引用根包 `plume`。
-   - 领域与基础包（`agent`、`tools`、`workspace`、`sandbox`、`project`、`gitutil`、`llm`、`session`、`magpie`、`prefs`、`assets`、`pluginhost`）严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `session` 允许 `mygo/plugins/sqlite`）。
-   - `internal/ui/*`（含 `theme`、`pluginsurface`）严禁引用 `internal/pluginhost` 或 `pkg/pluginsdk`。
+   - 领域与基础包（`agent`、`tools`、`workspace`、`sandbox`、`project`、`gitutil`、`llm`、`session`、`magpie`、`prefs`、`assets`、`locales`、`pluginhost`）严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `session` 允许 `mygo/plugins/sqlite`、`locales` 允许 `mygo/i18n`）。
+   - `internal/ui/*`（含 `theme`、`pluginsurface`）与 `internal/markdown` 严禁引用 `internal/pluginhost` 或 `pkg/pluginsdk`。
    - 根包 `plume` 严禁直引 `internal/pluginhost` 或 `pkg/pluginsdk`，必须经 `internal/pluginruntime` 装配。
    - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。
 3. **原生插件生产安全红线（ADR-0002）**
@@ -25,8 +25,8 @@
 ## 2. 文件规模、命名与可读性规范（CI 强制）
 
 1. **单文件 ≤ 400 行硬红线（`scripts/ci/check-file-size.sh`）**
-   - 所有新增生产 `.go` 文件不得超过 **400 行**（含注释与空行）。
-   - 历史超限文件受 `scripts/ci/file-size-baseline.txt` 棘轮约束：**只允许缩减、禁止增加哪怕 1 行**；缩减至 ≤ 400 行后立即移出基线。
+   - 所有手写生产 `.go` 文件不得超过 **400 行**（含注释与空行）；仅按 Go 官方约定自动豁免包声明前带 `// Code generated .* DO NOT EDIT\.` 标记的机器生成文件（如 `internal/locales/catalog_gen.go`）。
+   - 历史基线 `scripts/ci/file-size-baseline.txt` 已清零，严禁新增任何超限手写文件或回添基线。
    - 测试文件建议控制在 **600 行以内**，按场景拆分独立测试文件。
 2. **函数与结构体高内聚**
    - 业务逻辑/算法函数目标 **≤ 80 行**，UI 布局构建函数目标 **≤ 120 行**，嵌套深度不超过 4 层；超过时优先提取语义清晰的子函数或纯计算辅助函数。
@@ -42,7 +42,7 @@
 
 ## 3. UI 主题、动效与 MyGo 约束（CI 强制）
 
-所有 UI 生产代码（根包 `*.go` 与 `internal/ui/**`，除 `internal/ui/theme/` 外）必须遵守以下四条红线，由 `scripts/ci/check-theme-transitions.sh` 自动检查：
+所有 UI 生产代码（根包 `*.go`、`internal/ui/**` 与 `internal/markdown/**`，除 `internal/ui/theme/` 外）必须遵守以下四条红线，由 `scripts/ci/check-theme-transitions.sh` 自动检查：
 
 1. **悬停/聚焦颜色过渡**：使用 `p.hover(el)` / `p.hoverWith(el, tr)`，禁止裸调 `el.Transition(motion.HoverColors())`。
 2. **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `p.motion(el, tr)` 或 `theme.ApplyMotion(el, tr)`，禁止裸调 `el.Transition(...)`。

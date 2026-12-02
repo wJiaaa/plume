@@ -1,14 +1,15 @@
-// Anthropic Messages 协议流式客户端：负责退避重试、单次 SSE 流事件消费与内容块组装。
+// anthropic.go 实现 Anthropic Messages API 客户端配置、流式调用入口与单次 SSE 流解析主循环。
 package llm
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"plume/internal/locales"
 )
 
 // Anthropic 的 Messages 协议，`api` 字段记的名字和旧实现一致。
@@ -38,7 +39,6 @@ type Anthropic struct {
 	config AnthropicConfig
 }
 
-// NewAnthropic 创建 Anthropic Messages 协议客户端。
 func NewAnthropic(config AnthropicConfig) *Anthropic {
 	return &Anthropic{config: config}
 }
@@ -223,7 +223,7 @@ func (a *Anthropic) streamOnce(
 		if err := json.Unmarshal(data, &payload); err != nil {
 			return Failure{
 				Kind:    FailureUpstream,
-				Summary: fmt.Sprintf("读不懂模型服务发来的 %s 事件", event),
+				Summary: locales.LlmBadStreamEvent(event),
 				Detail:  err.Error(),
 			}
 		}
@@ -323,7 +323,7 @@ func (a *Anthropic) streamOnce(
 	}
 	switch stopReason {
 	case "":
-		return failed(Failure{Kind: FailureUpstream, Summary: "模型服务没发 stop_reason 就断开了"})
+		return failed(Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
 	case "tool_use":
 		return finish(StopToolUse, nil)
 	case "max_tokens":

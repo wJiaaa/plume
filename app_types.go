@@ -1,8 +1,9 @@
-// 桌面端核心视图状态模型：chatMessage、sessionView、draftQuote、retryEntry 与看图器状态。
+// app_types.go 定义聊天消息、草稿引用、重试记录、图片灯箱、会话视图与模型工厂等核心视图模型。
 package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -26,8 +27,12 @@ type chatMessage struct {
 	thinkingDurationMs int64
 	thinkingScroll     ui.ScrollState
 	thinkingPinned     bool
-	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态。
-	bubbleExpanded bool
+	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态；以下字段缓存测字高度避免每帧重测。
+	bubbleExpanded     bool
+	bubbleMeasureText  string
+	bubbleMeasureWidth float32
+	bubbleMeasureSize  float32
+	bubbleMeasuredH    float32
 	// inlineEditing 与 inlineEditDraft 承载用户气泡原地编辑状态（对齐旧 Plume MessageEditor）。
 	inlineEditing    bool
 	inlineEditDraft  string
@@ -120,7 +125,9 @@ type sessionDraft struct {
 // sessionView 是一个打开过的会话：消息、队列、在不在跑、滚到哪里。
 type sessionView struct {
 	// id 为空时是还没存进会话库的新对话。
-	id       string
+	id string
+	// viewKey 是稳定的界面节点 key，避免新对话 adoptDraft 拿到正式 id 时重建整棵转录树。
+	viewKey  string
 	messages []*chatMessage
 	queue    []session.QueueItem
 	loading  bool
@@ -131,6 +138,8 @@ type sessionView struct {
 
 	listState   ui.ListState
 	scrollState ui.ScrollState
+	// followFlow 跟踪流式长高速率并驱动速率自适应临界阻尼跟底弹簧（对齐 Electron useFollowBottom.ts）。
+	followFlow transcriptFollowFlow
 	// returning 为真时正在执行点「回到底部」后的 420ms 平滑滑行。
 	returning   bool
 	returnEndAt time.Time
@@ -165,6 +174,27 @@ type sessionView struct {
 	touchedFiles map[string]bool
 	// selQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。
 	selQuote selectionQuoteState
+	// transcriptCache 按轻量签名缓存 buildTranscriptItems 结果，避免每帧全量扫描历史消息与重算回合统计。
+	transcriptCacheValid bool
+	transcriptCacheSig   uint64
+	transcriptCacheCount int
+	transcriptCacheItems []transcriptItem
+}
+
+// uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：
+// 同一新对话从草稿落盘拿到正式 id 时保持不变，切换不同 sessionView 时变化。
+func (v *sessionView) uiKey() string {
+	if v == nil {
+		return ""
+	}
+	if v.viewKey == "" {
+		if v.id != "" {
+			v.viewKey = v.id
+		} else {
+			v.viewKey = fmt.Sprintf("draft-%p", v)
+		}
+	}
+	return v.viewKey
 }
 
 type revertConfirmState struct {

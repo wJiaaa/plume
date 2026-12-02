@@ -1,8 +1,7 @@
-// 输入历史翻阅、上下文占用估算与主输入框卡片渲染（buildComposer）。
+// chat_composer.go 负责主输入框卡片、历史输入上下翻阅与当前上下文窗口用量计算。
 package main
 
 import (
-	"fmt"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -10,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 // userInputHistory 收集当前会话用户发过的历史文案（最新在前），供空输入框 ↑/↓ 翻阅。
@@ -78,6 +78,7 @@ func (a *app) currentContextUsage() (contextUsageInfo, bool) {
 
 // buildComposer 对齐旧 Plume Composer.tsx + ComposerShell.tsx + QueuedMessages.tsx + QuoteChip.tsx + AttachmentStrip.tsx。
 func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
+	m := locales.In(c.Locale())
 	view := a.currentView()
 	loading := view != nil && view.loading
 	running := view != nil && view.cancel != nil
@@ -105,7 +106,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 	}
 
 	outer.Children(func() {
-		ui.Column(c.Key("composer-stack")).Grow(1).MaxWidth(maxW).Gap(8).Children(func() {
+		ui.Column(c.Key("composer-stack")).Grow(1).MinWidth(0).MaxWidth(maxW).Gap(8).Children(func() {
 			a.buildApprovalBanner(c, p)
 			if view != nil && len(view.queue) > 0 {
 				a.buildQueueStrip(c, view, p)
@@ -133,7 +134,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 							if a.inputHistoryCursor >= 0 {
 								hist := a.userInputHistory()
 								ui.Row(c.Key("history-banner")).FillWidth().Padding(10, 16, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, fmt.Sprintf("历史 %d/%d", a.inputHistoryCursor+1, len(hist))).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
+									ui.Text(c, m.ChatHistoryPosition(a.inputHistoryCursor+1, len(hist))).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
 								})
 							}
 
@@ -144,12 +145,12 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								a.buildAttachmentStrip(c, p)
 							}
 
-							placeholder := "输入消息，/ 命令，$ 技能，@ 引用"
+							placeholder := m.ChatComposerPlaceholder()
 							if running {
-								placeholder = "正在生成…（Enter 加入排队，Esc 停止）"
+								placeholder = m.ChatComposerPlaceholderBusy()
 							}
 							input := ui.TextAreaBase(c.Key("composer-input"), &a.input).
-								Label("消息").Placeholder(placeholder).
+								Label(m.ChatComposerLabel()).Placeholder(placeholder).
 								PlaceholderColor(p.inkFaint).
 								FontSize(a.prefs.fontSizeValue()).LineHeight(20.0/14.0).TextColor(p.ink).CaretColor(p.ink).
 								Padding(12, 16, 12, 16).Lines(2, 8).AutoFocus().
@@ -248,7 +249,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 							ui.Row(c).Padding(0, 16, 12, 12).AlignItems(ui.Center).Gap(4).Children(func() {
 								// 左侧工具栏：+ 添加附件按钮（对齐 useComposerAttachments Plus 16px）+ 权限签。
 								attBtn := ui.ButtonBase(c.Key("composer-attach")).Size(28, 28).Radius(p.rBtn).Center().
-									Cursor(ui.CursorPointer).Label("添加附件").Tooltip("添加附件文件或图片")
+									Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
 								p.hover(attBtn)
 								attFg := p.ink
 								if attBtn.Hovered() {
@@ -282,7 +283,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									if action.Hovered() {
 										bg = p.cardHover
 									}
-									action.Background(bg).Cursor(ui.CursorPointer).Label("停止").Tooltip("停止")
+									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
 									icon, iconSize, iconColor = iconStop, 18, p.ink
 									action.OnClick(a.stopCurrent)
 								case canSend:
@@ -290,10 +291,10 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									if action.Hovered() {
 										bg = p.ink.Alpha(0.80)
 									}
-									action.Background(bg).Cursor(ui.CursorPointer).Label("发送").Tooltip("发送")
+									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
 									action.OnClick(submit)
 								default:
-									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label("发送").Tooltip("发送")
+									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
 								}
 								action.Children(func() {
 									ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)

@@ -19,11 +19,12 @@ if [ -n "$unformatted" ]; then
 fi
 echo "OK  gofmt 通过"
 
-echo "==> [2/8] 双模块 go vet 与 mygo vet"
+echo "==> [2/8] 双模块 go vet、mygo vet 与 i18n 词表检查"
 go vet ./...
 go tool mygo vet .
+go tool mygo i18n check
 (cd pkg && go vet ./...)
-echo "OK  双模块 vet 与 mygo vet 通过"
+echo "OK  双模块 vet、mygo vet 与 i18n 检查通过"
 
 echo "==> [3/8] 双模块生产依赖边界与标签隔离门禁"
 bash scripts/ci/check-imports.sh

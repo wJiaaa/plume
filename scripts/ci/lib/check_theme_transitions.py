@@ -69,18 +69,19 @@ def collect_ui_go_files(base: str):
             full = os.path.join(base, name)
             if os.path.isfile(full):
                 files.append((name, full))
-    ui_root = os.path.join(base, "internal", "ui")
-    if os.path.isdir(ui_root):
-        for dirpath, dirnames, filenames in os.walk(ui_root):
-            dirnames.sort()
-            rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
-            if rel_dir == "internal/ui/theme" or rel_dir.startswith("internal/ui/theme/"):
-                continue
-            for name in sorted(filenames):
-                if name.endswith(".go") and not name.endswith("_test.go"):
-                    full = os.path.join(dirpath, name)
-                    rel = os.path.relpath(full, base).replace(os.sep, "/")
-                    files.append((rel, full))
+    for sub_dir in ("internal/ui", "internal/markdown"):
+        ui_root = os.path.join(base, *sub_dir.split("/"))
+        if os.path.isdir(ui_root):
+            for dirpath, dirnames, filenames in os.walk(ui_root):
+                dirnames.sort()
+                rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
+                if rel_dir == "internal/ui/theme" or rel_dir.startswith("internal/ui/theme/"):
+                    continue
+                for name in sorted(filenames):
+                    if name.endswith(".go") and not name.endswith("_test.go"):
+                        full = os.path.join(dirpath, name)
+                        rel = os.path.relpath(full, base).replace(os.sep, "/")
+                        files.append((rel, full))
     return files
 
 

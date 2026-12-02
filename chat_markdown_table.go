@@ -1,19 +1,35 @@
-// Markdown 原生表格渲染、行内节点转 Span 与纯文本摘要提取。
+// chat_markdown_table.go 实现支持流式列宽生长、右对齐数值与自定义横向滚动条的 Markdown 表格渲染。
 package main
 
 import (
 	"fmt"
-	"strings"
+	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
-// buildMarkdownTable 对齐旧 Plume MarkdownTable.tsx + markdown.css：
+type tableColWidthKey struct {
+	gen int
+	col int
+}
+
+type tableGrowState struct {
+	wasStreaming bool
+	peakCols     []float32
+	lastWrapped  bool
+	wrapGen      int
+}
+
+// buildMarkdownTable 对齐旧 Plume MarkdownTable.tsx + growing-width.ts + markdown.css：
 // - 外框 1px solid line + 6px 圆角画在撑满栏宽的外层容器上，仅表头底边有横线与行间轻分隔线；
-// - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动，仅溢出悬停或已换行时在表头右上角浮出渐变遮罩与切换按钮；
-// - 单元格保留加粗、斜体、删除线、行内代码与链接高亮，数值用 tabular-nums。
+// - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动并绘制底边悬停细横滚滑块；
+// - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留完整行内格式、可点击链接、文件芯片、悬停预览、右键菜单与流式逐字淡入，数值用 tabular-nums；
+// - 流式阶段列宽只增不缩并按 200ms easePlumeOut 平滑过渡，静态历史表格直接按计算宽排版不播动画。
 func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int, p palette, msgID int) {
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
@@ -23,38 +39,40 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 	th := a.replyMarkdownTheme(p)
 	tableKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 	wrapped := a.mdTableWrap[tableKey]
+	reduced := a.reduceMotion(c)
+	streaming := markdown.StreamingActive(c)
 
-	type cellData struct {
-		spans []ui.Span
-		width float32
-	}
 	type rowData struct {
 		header bool
-		cells  []cellData
+		cells  []int
 	}
 
 	colWidths := make([]float32, cols)
 	var rows []rowData
 	const padX, padY float32 = 11, 6
+	const minCellW = 2*padX + 2
 	for r := tableIdx + 1; r < b.Next; r = d.Block(r).Next {
 		rb := d.Block(r)
-		rd := rowData{header: rb.Header, cells: make([]cellData, cols)}
+		cells := make([]int, cols)
+		for k := range cells {
+			cells[k] = -1
+		}
 		k := 0
 		for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-			spans := markdownInlinesToSpans(d.Inlines(cell), th, p, rb.Header)
-			w, _ := c.MeasureText(0, spans...)
-			rd.cells[k] = cellData{spans: spans, width: w}
+			w := markdown.MeasureCell(c, cell, rb.Header)
+			cells[k] = cell
 			colWidths[k] = max(colWidths[k], w+2*padX+2)
 			k++
 		}
-		rows = append(rows, rd)
+		rows = append(rows, rowData{header: rb.Header, cells: cells})
 	}
 	if len(rows) == 0 {
 		return
 	}
-	var naturalW float32
-	for _, w := range colWidths {
-		naturalW += w
+	for k := range colWidths {
+		if colWidths[k] < minCellW {
+			colWidths[k] = minCellW
+		}
 	}
 
 	wrapBox := ui.Box(c.Key("mdtbl-wrap-"+tableKey)).FillWidth().Margin(2, 0).
@@ -69,9 +87,66 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 			c.AnimationFrame()
 		}
 	}
-	overflow := availW > 0 && naturalW > availW+1
+
+	// 对齐 Electron growing-width.ts：流式未换行时记忆每列历史最大宽并用 AnimateTo 平滑增长；
+	// 静态历史表格不触发动画，减少动态效果或切换换行时立即落位。
+	displayWidths := colWidths
+	growing := false
+	gs := ui.Local(wrapBox, "mdtbl-grow", func() tableGrowState { return tableGrowState{} })
+	if wrapped || reduced {
+		if gs.wasStreaming || gs.lastWrapped != wrapped {
+			gs.wrapGen++
+		}
+		gs.wasStreaming = false
+		gs.peakCols = nil
+		gs.lastWrapped = wrapped
+	} else if streaming || gs.wasStreaming {
+		if gs.lastWrapped != wrapped {
+			gs.wrapGen++
+			gs.peakCols = nil
+		}
+		targetWidths := colWidths
+		if streaming {
+			gs.wasStreaming = true
+			if len(gs.peakCols) != cols {
+				gs.wrapGen++
+				gs.peakCols = append(gs.peakCols[:0], colWidths...)
+			} else {
+				for k := range colWidths {
+					gs.peakCols[k] = max(gs.peakCols[k], colWidths[k])
+				}
+			}
+			targetWidths = gs.peakCols
+		}
+		displayWidths = make([]float32, cols)
+		anim := ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}
+		anyMoving := false
+		for k := range cols {
+			w := wrapBox.AnimateTo(tableColWidthKey{gen: gs.wrapGen, col: k}, targetWidths[k], anim)
+			displayWidths[k] = w
+			if math.Abs(float64(w-targetWidths[k])) > 0.5 {
+				anyMoving = true
+			}
+		}
+		growing = anyMoving
+		if !streaming && !anyMoving {
+			gs.wasStreaming = false
+			gs.peakCols = nil
+			gs.wrapGen++
+		}
+		gs.lastWrapped = wrapped
+	} else {
+		gs.lastWrapped = wrapped
+	}
+
+	var displayNaturalW float32
+	for _, w := range displayWidths {
+		displayNaturalW += w
+	}
+	overflow := availW > 0 && displayNaturalW > availW+1
 	// 仅在真的横向溢出时悬停显示切换按钮；已进入换行态则常驻，方便随时切回横滚。
 	showActions := (overflow && hovered) || wrapped
+	hscroll := ui.Local(wrapBox, "mdtbl-hscroll", func() ui.ScrollState { return ui.ScrollState{} })
 
 	wrapBox.Children(func() {
 		var headRowH float32
@@ -114,19 +189,24 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 								rightPad = 44
 							}
 							cellEl := ui.Column(c).Padding(padY, rightPad, padY, padX).Role(role)
+							if growing {
+								// 列宽过渡期间裁剪溢出字形，让新字从右沿顺滑露出来而不压到下一列。
+								cellEl.Clip()
+							}
+							colW := displayWidths[k]
 							switch {
 							case wrapCells:
-								minW := min(float32(84), colWidths[k])
+								minW := min(float32(84), colW)
 								if k == cols-1 {
 									// 各行对末列用相同的最小宽且大于表头右侧避让内边距，避免 Basis 被 pad 抬高导致表头与正文错列。
 									minW = max(minW, padX+44+12)
 								}
-								cellEl.Basis(minW).Grow(max(float32(1), colWidths[k])).MinWidth(minW)
+								cellEl.Basis(minW).Grow(max(float32(1), colW)).MinWidth(minW)
 							case fillParent:
 								// 未溢出时按自然列宽起步并按比例分配剩余空间，既不折行又铺满整栏外框。
-								cellEl.Basis(colWidths[k]).MinWidth(colWidths[k]).Grow(max(float32(1), colWidths[k]))
+								cellEl.Basis(colW).MinWidth(colW).Grow(max(float32(1), colW))
 							default:
-								cellEl.Width(colWidths[k]).Shrink(0)
+								cellEl.Width(colW).Shrink(0)
 							}
 							align := ui.Start
 							switch b.Align[k] {
@@ -135,11 +215,10 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 							case parser.AlignRight:
 								align = ui.End
 							}
-							spans := rd.cells[k].spans
+							cellIdx := rd.cells[k]
 							cellEl.Children(func() {
-								rt := ui.RichText(c, spans...).TextAlign(align).FontFeatures("tnum")
-								if !wrapCells {
-									rt.NoWrap()
+								if cellIdx >= 0 {
+									markdown.RenderCell(c, cellIdx, rd.header, align, wrapCells)
 								}
 							})
 						}
@@ -149,18 +228,22 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 		}
 
 		if wrapped {
+			hscroll.X = 0
 			renderGrid(true, true)
 		} else if !overflow {
+			hscroll.X = 0
 			renderGrid(true, false)
 		} else {
 			ui.ScrollHorizontal(c.Key("mdtbl-scroll-" + tableKey)).FillWidth().
-				ScrollbarStyle(plumeSubtleScrollbarStyle(p, 6)).Children(func() {
+				TrackScroll(hscroll).Scrollbars(false).Children(func() {
 				renderGrid(false, false)
 			})
+			markdownTableHScrollThumb(c, "mdtbl-hthumb-"+tableKey, hscroll, availW, displayNaturalW, hovered, reduced, p)
 		}
 
 		// 溢出悬停或已开启换行时，在表格外框右上角表头内浮现渐变遮罩 + 切换按钮（对齐 MarkdownTable.tsx）。
 		if showActions {
+			m := locales.In(c.Locale())
 			actionsH := headRowH
 			if actionsH <= 0 {
 				actionsH = th.FontSize*th.LineHeight + 2*padY
@@ -177,10 +260,10 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 					}, 0)
 				}).Children(func() {
 				ic := iconWrapText
-				tip := "自动换行"
+				tip := m.PreviewWrapTooltip()
 				if wrapped {
 					ic = iconMoveHorizontal
-					tip = "横向滚动"
+					tip = m.MdTableScrollX()
 				}
 				iconButton(c, p, iconButtonSpec{
 					key:      "mdtbl-wrapbtn-" + tableKey,
@@ -203,108 +286,51 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 	})
 }
 
-func markdownInlinesToSpans(in []parser.Inline, th *markdown.Theme, p palette, header bool) []ui.Span {
-	if len(in) == 0 {
-		return []ui.Span{{Text: " ", Size: th.FontSize, Color: th.Text}}
+// markdownTableHScrollThumb 在横向溢出的表格外框底边自绘 4px 细横滚滑块，对齐旧 Plume
+// OverlayScrollbar + scroll.css .plume-hthumb 与 plumeScrollThumb：
+// 悬停表格淡入，悬停滑块或拖动时加深并加宽至 6px，支持直接拖拽水平滚动。
+func markdownTableHScrollThumb(c *ui.Context, key string, st *ui.ScrollState, viewW, contentW float32, hostHovered, reduced bool, p palette) {
+	maxX := st.MaxX
+	if maxX <= 1 && contentW > viewW+1 {
+		maxX = contentW - viewW
 	}
-	baseColor := th.Text
-	baseWeight := 0
-	if header {
-		baseColor = p.ink
-		baseWeight = 600
+	if viewW <= 16 || maxX <= 1 {
+		return
 	}
-	var out []ui.Span
-	var walk func(from, to int, weight int, italic, strike bool, col ui.Color)
-	walk = func(from, to int, weight int, italic, strike bool, col ui.Color) {
-		for k := from; k < to; k = in[k].Next {
-			n := &in[k]
-			switch n.Kind {
-			case parser.Text:
-				out = append(out, ui.Span{
-					Text:          n.Text,
-					Size:          th.FontSize,
-					Weight:        weight,
-					Italic:        italic,
-					Strikethrough: strike,
-					Color:         col,
-				})
-			case parser.SoftBreak, parser.LineBreak:
-				out = append(out, ui.Span{Text: " ", Size: th.FontSize, Color: col})
-			case parser.Code:
-				out = append(out, ui.Span{
-					Text:       n.Text,
-					Font:       "monospace",
-					Size:       th.FontSize * th.CodeSize,
-					Color:      th.Code,
-					Background: th.CodeBackground,
-				})
-			case parser.Strong:
-				w := th.StrongWeight
-				if header {
-					w = 600
-				}
-				walk(k+1, n.Next, w, italic, strike, th.Strong)
-			case parser.Emphasis:
-				walk(k+1, n.Next, weight, true, strike, col)
-			case parser.Strikethrough:
-				walk(k+1, n.Next, weight, italic, true, p.inkMuted)
-			case parser.Link:
-				walk(k+1, n.Next, max(weight, 500), italic, strike, th.Link)
-			default:
-				if txt := parser.PlainText(in[k:n.Next]); txt != "" {
-					out = append(out, ui.Span{Text: txt, Size: th.FontSize, Weight: weight, Color: col})
-				}
-			}
-		}
+	const inset float32 = 4
+	trackW := max(float32(0), viewW-2*inset)
+	if trackW <= 0 {
+		return
 	}
-	walk(0, len(in), baseWeight, false, false, baseColor)
-	if len(out) == 0 {
-		out = append(out, ui.Span{Text: " ", Size: th.FontSize, Color: baseColor})
-	}
-	return out
-}
+	thumbW := min(trackW, max(float32(28), viewW/(maxX+viewW)*trackW))
+	travel := max(float32(0), trackW-thumbW)
+	left := inset + travel*min(1, max(0, st.X/maxX))
 
-// markdownExcerpt 剥离常见 Markdown 语法符号，供左侧问题导航预览卡显示干净的回答前几行（对齐旧 Plume markdownExcerpt）。
-func markdownExcerpt(src string) string {
-	if src == "" {
-		return ""
+	grab := ui.Box(c.Key(key)).Absolute().Left(left - 4).Bottom(0).Width(thumbW + 8).Height(14).ZIndex(20)
+	dx, _, dragging := grab.Dragged()
+	if dragging && dx != 0 && travel > 0 {
+		st.X = min(maxX, max(0, st.X+dx*maxX/travel))
+		left = inset + travel*min(1, max(0, st.X/maxX))
+		grab.Left(left - 4)
 	}
-	var out []string
-	inFence := false
-	for _, rawLine := range strings.Split(src, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if line == "" || inFence {
-			continue
-		}
-		// 跳过 Markdown 表格分隔线（如 | --- | --- |）并把表格单元格竖线转为空格。
-		if strings.HasPrefix(line, "|") {
-			trimmedCols := strings.Trim(line, "|:- \t")
-			if trimmedCols == "" {
-				continue
-			}
-			line = strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " ")), " ")
-		}
-		for strings.HasPrefix(line, "#") || strings.HasPrefix(line, ">") {
-			line = strings.TrimSpace(line[1:])
-		}
-		for _, prefix := range []string{"- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "} {
-			if strings.HasPrefix(line, prefix) {
-				line = strings.TrimSpace(line[len(prefix):])
-				break
-			}
-		}
-		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-			if len(out) >= 4 {
-				break
-			}
-		}
+	hot := grab.Hovered() || grab.Pressed() || dragging
+	targetOpacity := float32(0)
+	if hostHovered {
+		targetOpacity = 0.55
 	}
-	return strings.Join(out, " ")
+	targetHeight := float32(4)
+	if hot {
+		targetOpacity = 0.85
+		targetHeight = 6
+	}
+	opacity := targetOpacity
+	height := targetHeight
+	if !reduced {
+		opacity = grab.AnimateTo("hthumb-opacity", targetOpacity, ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut})
+		height = grab.AnimateTo("hthumb-height", targetHeight, ui.Animation{Duration: motion.DurationInstant, Ease: easePlumeOut})
+	}
+	grab.Children(func() {
+		ui.Box(c).Absolute().Left(4).Bottom(2 - (height-4)/2).Width(thumbW).Height(height).
+			Radius(height / 2).Background(p.inkFaint).Opacity(opacity).IgnoreInput(true)
+	})
 }

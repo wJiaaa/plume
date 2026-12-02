@@ -1,13 +1,18 @@
-// 项目多源目录管理弹窗、移除确认弹窗与新建多源项目弹窗。
+// projects_dialogs.go 渲染项目目录管理、移除项目、新建多目录项目弹窗及路径缩短辅助。
 package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // buildProjectFoldersDialog 画管理项目多源目录弹窗：设为主目录、移除额外目录、添加源目录。
@@ -20,6 +25,7 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 		a.projectFoldersModal = ""
 		return
 	}
+	m := locales.In(c.Locale())
 	projID := proj.ID
 	projName := proj.Name
 	primary := proj.Path
@@ -28,15 +34,15 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 	a.buildModalDialog(c, p, modalDialogSpec{
 		backdropKey: "pfolders-backdrop",
 		dialogKey:   "pfolders-dialog",
-		label:       "管理项目源目录",
+		label:       m.ProjectFoldersModalLabel(),
 		width:       480,
 		minWidth:    320,
 		estHeight:   min(float32(420), float32(180+len(folders)*46)),
 		onClose:     func() { a.projectFoldersModal = "" },
 		body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(4).Children(func() {
-				ui.Text(c, fmt.Sprintf("「%s」的源目录", projName)).FontSize(14).FontWeight(500).TextColor(p.ink)
-				ui.Text(c, "主目录作为会话工作目录与 Git 根目录；额外源目录可供 Agent 与文件面板共同访问。").
+				ui.Text(c, m.ProjectFoldersModalTitle(projName)).FontSize(14).FontWeight(500).TextColor(p.ink)
+				ui.Text(c, m.ProjectFoldersModalDesc()).
 					FontSize(12.5).LineHeight(1.5).TextColor(p.inkMuted)
 			})
 			ui.Scroll(c.Key("pfolders-scroll")).FillWidth().MaxHeight(240).Children(func() {
@@ -51,7 +57,7 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 									ui.Text(c, filepath.Base(d)).FontSize(13).FontWeight(500).TextColor(p.ink).SingleLine()
 									if isPrimary {
-										ui.Text(c, "主目录").FontSize(11).FontWeight(500).TextColor(p.accent).
+										ui.Text(c, m.ProjectFoldersPrimaryBadge()).FontSize(11).FontWeight(500).TextColor(p.accent).
 											Padding(1, 5).Radius(p.rXS).Background(p.accentDim).SingleLine()
 									}
 								})
@@ -60,7 +66,7 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 							if !isPrimary {
 								actionButton(c, p, actionButtonSpec{
 									key:     fmt.Sprintf("pfolder-pri-%d", i),
-									label:   "设为主目录",
+									label:   m.ProjectFoldersSetPrimary(),
 									tone:    actionToneGhost,
 									size:    actionSizeSM,
 									onClick: func() { a.setPrimaryFolder(projID, d) },
@@ -70,8 +76,8 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 								iconButton(c, p, iconButtonSpec{
 									key:      fmt.Sprintf("pfolder-rm-%d", i),
 									icon:     iconClose,
-									label:    "移除源目录 " + filepath.Base(d),
-									tooltip:  "移除源目录",
+									label:    m.ProjectFoldersRemoveLabel(filepath.Base(d)),
+									tooltip:  m.ProjectFoldersRemoveTooltip(),
 									size:     24,
 									iconSize: 12,
 									radius:   p.rSM,
@@ -84,11 +90,11 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 				})
 			})
 			ui.Row(c).FillWidth().Padding(16, 20, 20, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-				a.dialogActionButton(c, "pfolders-add", "添加源目录…", dialogToneSecondary, false, p, func() {
+				a.dialogActionButton(c, "pfolders-add", m.ProjectMenuAddFolder(), dialogToneSecondary, false, p, func() {
 					a.addFolderToProjectFromDialog(projID)
 				})
 				ui.Spacer(c)
-				a.dialogActionButton(c, "pfolders-done", "完成", dialogTonePrimary, false, p, func() {
+				a.dialogActionButton(c, "pfolders-done", m.CommonDone(), dialogTonePrimary, false, p, func() {
 					a.projectFoldersModal = ""
 				})
 			})
@@ -102,18 +108,19 @@ func (a *app) buildProjectRemoveDialog(c *ui.Context, p palette) {
 	if st == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	pid := st.projectID
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "premove-backdrop",
 		dialogKey:    "premove-dialog",
-		label:        "移除这个项目？",
+		label:        m.ProjectRemoveDialogLabel(),
 		width:        400,
 		estHeight:    176,
-		title:        fmt.Sprintf("移除项目「%s」？", st.name),
-		detail:       "只会从 Plume 项目列表中移除，不会删除磁盘上的任何文件；原有会话会保留在「聊天」分组里。",
+		title:        m.ProjectRemoveDialogTitle(st.name),
+		detail:       m.ProjectRemoveDialogDetail(),
 		cancelKey:    "premove-cancel",
 		confirmKey:   "premove-confirm",
-		confirmLabel: "移除",
+		confirmLabel: m.CommonRemove(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.projectRemoveConfirm = nil },
 		onConfirm: func() {
@@ -141,7 +148,7 @@ func (a *app) pickProjectCreateFolder() {
 	update := a.update
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{
-			Title:     "在此电脑上添加文件夹",
+			Title:     locales.ProjectCreateAddFolderTitle(),
 			Directory: true,
 		})
 		if err != nil || len(paths) == 0 {
@@ -175,6 +182,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 	if state == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	_, winH := c.Size()
 	reduced := a.reduceMotion(c)
 	closeDialog := func() { a.projectCreate = nil }
@@ -182,13 +190,13 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 	a.buildModalDialog(c, p, modalDialogSpec{
 		backdropKey: "pcreate-backdrop",
 		dialogKey:   "pcreate-dialog",
-		label:       "创建项目",
+		label:       m.ProjectCreateTitle(),
 		width:       520,
 		estHeight:   float32(300 + len(state.folders)*44),
 		onClose:     closeDialog,
 		body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 0, 20).Children(func() {
-				ui.Text(c, "创建项目").FontSize(14).FontWeight(500).TextColor(p.ink)
+				ui.Text(c, m.ProjectCreateTitle()).FontSize(14).FontWeight(500).TextColor(p.ink)
 			})
 			ui.Scroll(c.Key("pcreate-scroll")).FillWidth().MaxHeight(min(float32(420), winH*0.5)).Children(func() {
 				ui.Column(c).FillWidth().Padding(16, 20, 4, 20).Children(func() {
@@ -201,7 +209,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 					p.hover(field.Background(fieldBackground)).Children(func() {
 						ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
 						input := ui.TextInputBase(c.Key("pcreate-name"), &state.name).
-							Label("项目名称").Placeholder("项目名称").PlaceholderColor(p.inkFaint).
+							Label(m.ProjectCreateNamePlaceholder()).Placeholder(m.ProjectCreateNamePlaceholder()).PlaceholderColor(p.inkFaint).
 							FontSize(14).TextColor(p.ink).Grow(1).MinWidth(0).Bind(&state.nameInput)
 						// 名称往往是按「创建」前最后碰的东西，回车直接创建。
 						input.OnTextKey(func(k ui.TextKey) bool {
@@ -218,12 +226,12 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 					})
 
 					ui.Row(c).FillWidth().Padding(20, 0, 8, 0).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "源文件夹").FontSize(14).TextColor(p.ink).SingleLine()
+						ui.Text(c, m.ProjectCreateSourceFolders()).FontSize(14).TextColor(p.ink).SingleLine()
 						ui.Spacer(c)
 						if len(state.folders) > 0 {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, iconMonitor).Size(13, 13).TextColor(p.inkFaint).Shrink(0)
-								ui.Text(c, "此电脑").FontSize(13).TextColor(p.inkFaint).SingleLine()
+								ui.Text(c, m.ProjectCreateThisComputer()).FontSize(13).TextColor(p.inkFaint).SingleLine()
 							})
 						}
 					})
@@ -231,10 +239,10 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 					ui.Column(c.Key("pcreate-folders")).FillWidth().Radius(16).Background(p.card).Clip().Children(func() {
 						if len(state.folders) == 0 {
 							ui.Column(c).FillWidth().Padding(28, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "在此电脑上添加文件夹").FontSize(14).TextColor(p.inkMuted).SingleLine()
+								ui.Text(c, m.ProjectCreateAddFolderTitle()).FontSize(14).TextColor(p.inkMuted).SingleLine()
 								actionButton(c, p, actionButtonSpec{
 									key:      "pcreate-add-first",
-									label:    "添加",
+									label:    m.CommonAdd(),
 									icon:     iconFolderPlus,
 									iconSize: 14,
 									tone:     actionToneSecondary,
@@ -248,7 +256,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 							a.buildProjectCreateFolderRow(c, p, state, index, folder, reduced)
 						}
 						addRow := ui.ButtonBase(c.Key("pcreate-add-folder")).FillWidth().Height(44).Padding(0, 16).
-							Cursor(ui.CursorPointer).Label("添加文件夹")
+							Cursor(ui.CursorPointer).Label(m.ProjectCreateAddFolderButton())
 						addForeground := p.inkMuted
 						addBackground := ui.Transparent
 						if addRow.Hovered() {
@@ -258,7 +266,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 						p.hover(addRow.Background(addBackground)).Children(func() {
 							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, iconFolderPlus).Size(15, 15).TextColor(addForeground).Shrink(0)
-								ui.Text(c, "添加文件夹").FontSize(14).TextColor(addForeground).SingleLine()
+								ui.Text(c, m.ProjectCreateAddFolderButton()).FontSize(14).TextColor(addForeground).SingleLine()
 							})
 						})
 						addRow.OnClick(a.pickProjectCreateFolder)
@@ -267,8 +275,8 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 			})
 			ui.Row(c).FillWidth().Padding(20).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
-				a.dialogActionButton(c, "pcreate-cancel", "取消", dialogToneSecondary, false, p, closeDialog)
-				a.dialogActionButton(c, "pcreate-submit", "创建项目", dialogTonePrimary, len(state.folders) == 0, p, a.submitProjectCreate)
+				a.dialogActionButton(c, "pcreate-cancel", m.CommonCancel(), dialogToneSecondary, false, p, closeDialog)
+				a.dialogActionButton(c, "pcreate-submit", m.ProjectCreateTitle(), dialogTonePrimary, len(state.folders) == 0, p, a.submitProjectCreate)
 			})
 		},
 	})
@@ -277,6 +285,7 @@ func (a *app) buildProjectCreateDialog(c *ui.Context, p palette) {
 // buildProjectCreateFolderRow 画源文件夹卡片里的一行：行上只写文件夹名，完整路径放悬停提示里，
 // 一行绝对路径要读过一长串前缀才看到不同的那一段。「设为主文件夹」只在悬停时显出，但一直占位，露出来时行不挪。
 func (a *app) buildProjectCreateFolderRow(c *ui.Context, p palette, state *projectCreateState, index int, folder string, reduced bool) {
+	m := locales.In(c.Locale())
 	name := filepath.Base(folder)
 	row := ui.Row(c.Key("pcreate-folder-"+folder)).FillWidth().Height(44).Padding(0, 16).Gap(10).
 		AlignItems(ui.Center).Tooltip(folder)
@@ -285,8 +294,8 @@ func (a *app) buildProjectCreateFolderRow(c *ui.Context, p palette, state *proje
 		ui.Icon(c, iconFolder).Size(15, 15).TextColor(p.inkMuted).Shrink(0)
 		ui.Text(c, name).FontSize(14).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
 		if index == 0 {
-			ui.Text(c, "主文件夹").FontSize(12).TextColor(p.inkFaint).SingleLine().Padding(0, 6).Shrink(0).
-				Tooltip("新对话在这个文件夹里运行，git 也读这里；已有的对话留在原来的文件夹里")
+			ui.Text(c, m.ProjectCreatePrimaryBadge()).FontSize(12).TextColor(p.inkFaint).SingleLine().Padding(0, 6).Shrink(0).
+				Tooltip(m.ProjectCreatePrimaryTooltip())
 		} else {
 			reveal := ui.Box(c.Key("pcreate-make-main-wrap-" + folder)).Shrink(0)
 			revealTarget := float32(0)
@@ -297,8 +306,8 @@ func (a *app) buildProjectCreateFolderRow(c *ui.Context, p palette, state *proje
 			reveal.Opacity(alpha).IgnoreInput(!hovered).Children(func() {
 				actionButton(c, p, actionButtonSpec{
 					key:     "pcreate-make-main-" + folder,
-					label:   "设为主文件夹",
-					tooltip: fmt.Sprintf("把 %s 设为主文件夹", name),
+					label:   m.ProjectCreateSetPrimary(),
+					tooltip: m.ProjectCreateSetPrimaryTooltip(name),
 					tone:    actionToneGhost,
 					size:    actionSizeXS,
 					onClick: func() {
@@ -308,8 +317,35 @@ func (a *app) buildProjectCreateFolderRow(c *ui.Context, p palette, state *proje
 				})
 			})
 		}
-		a.sidebarSmallIconButton(c, "pcreate-remove-"+folder, fmt.Sprintf("把 %s 从这个项目里拿掉", name), "移除文件夹", iconClose, false, p, func() {
+		a.sidebarSmallIconButton(c, "pcreate-remove-"+folder, m.ProjectCreateRemoveFolderLabel(name), m.ProjectCreateRemoveFolderTooltip(), iconClose, false, p, func() {
 			state.folders = slices.DeleteFunc(slices.Clone(state.folders), func(entry string) bool { return entry == folder })
 		}, nil)
 	})
+}
+
+var (
+	cachedHomeOnce sync.Once
+	cachedHomeDir  string
+)
+
+func shortenHomePath(p string) string {
+	cachedHomeOnce.Do(func() {
+		if h, err := os.UserHomeDir(); err == nil {
+			cachedHomeDir = h
+		}
+	})
+	if cachedHomeDir != "" && strings.HasPrefix(p, cachedHomeDir) {
+		rel := strings.TrimPrefix(p, cachedHomeDir)
+		if rel == "" || strings.HasPrefix(rel, string(filepath.Separator)) {
+			return "~" + rel
+		}
+	}
+	return p
+}
+
+func shiftShortcutLabel(key string) string {
+	if shortcutLabel("A") == "⌘A" {
+		return "⇧⌘" + key
+	}
+	return "Ctrl+Shift+" + key
 }

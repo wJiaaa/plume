@@ -1,4 +1,4 @@
-// 多步对话中单批工具调用调度：相邻只读工具并发执行，写入/命令工具按序串行，并串联 BeforeTool/AfterTool 钩子。
+// tool_batch.go 负责模型单轮输出的工具调用批处理（并发只读工具、串行写工具）与单工具审批执行。
 package agent
 
 import (
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 func (a *Agent) executeToolBatch(
@@ -93,7 +94,7 @@ func (a *Agent) executeToolBatch(
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
 	if ctx.Err() != nil {
-		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: "已停止"}
+		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
 	}
 	for _, h := range hooks {
 		if h.BeforeTool != nil {
@@ -107,7 +108,7 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 		return ToolOutput{
 			Content: fmt.Sprintf("未注册的工具：%s", call.Name),
 			IsError: true,
-			Summary: "未知工具 " + call.Name,
+			Summary: locales.AgentUnknownToolSummary(call.Name),
 		}
 	}
 	in := call.Input

@@ -1,4 +1,4 @@
-// 右侧「项目文件」树状态模型、多源目录绑定、mygo.WatchFiles 监听与懒加载目录。
+// panel_files.go 管理文件面板树节点状态、文件系统监听与异步目录加载。
 package main
 
 import (
@@ -39,16 +39,18 @@ type fileSearchHit struct {
 }
 
 type filesPanelState struct {
-	rootPath     string
-	extraRoots   []string
-	roots        []*fileTreeNode
-	selectedPath string
-	query        string
-	prevQuery    string
-	searchHits   []fileSearchHit
-	searching    bool
-	searchGen    int
-	treeScroll   ui.ScrollState
+	rootPath        string
+	extraRoots      []string
+	roots           []*fileTreeNode
+	selectedPath    string
+	query           string
+	prevQuery       string
+	searchHits      []fileSearchHit
+	searching       bool
+	searchGen       int
+	treeListState   ui.ListState
+	searchListState ui.ListState
+	treeScroll      ui.ScrollState
 
 	creatingFile bool
 	newFileDraft string

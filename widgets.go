@@ -1,4 +1,4 @@
-// 全应用通用按钮原语：iconButton 与 actionButton（多色调、多尺寸与主题安全悬停态）。
+// widgets.go 提供全应用统一的图标按钮与操作按钮（iconButton / actionButton）基础组件。
 package main
 
 import (

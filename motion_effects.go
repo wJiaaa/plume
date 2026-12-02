@@ -1,4 +1,4 @@
-// Plume 特色视觉动效：扫光着色器、呼吸点、流式尾迹、长文本悬停滚动、思考球与状态圈。
+// motion_effects.go 实现流光 Shader、呼吸指示条、滚动字幕、思考球画布与虚线环转圈器。
 package main
 
 import (
@@ -10,23 +10,59 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-// plumeGlideShader 让 100° 倾斜光带在 2.6s 内自左向右匀速扫过一行文字，字始终可读，只让经过处更亮。
+// plumeGlidePhase 返回全局同步的 2.6s 线性循环相位 [0, 1)，保证换句或同行元素扫光连续不断光。
+func plumeGlidePhase(now time.Time) float32 {
+	ms := math.Mod(float64(now.UnixMilli()), plumeGlidePeriodMs)
+	if ms < 0 {
+		ms += plumeGlidePeriodMs
+	}
+	return float32(ms / plumeGlidePeriodMs)
+}
+
+// plumeGlideFallbackGlow 是软件渲染降级路径的同节奏亮度曲线（前 48% 扫亮，后 52% 安静底色）。
+func plumeGlideFallbackGlow(phase float32) float32 {
+	if phase <= 0 || phase >= plumeGlideActiveFrac {
+		return 0
+	}
+	s := math.Sin(float64(phase/plumeGlideActiveFrac) * math.Pi)
+	return float32(s * s)
+}
+
+// plumeGlideShader 对齐 Electron .plume-glide（100deg 倾斜、2.6s 线性循环、300% 扫程留出清晰呼吸留白）：
+// 光带半宽按文字有效宽度在 [28, 56] DIP 内受控封顶，短文案不挤成光点、长文案不拉成宽糊块；
+// 前 48% 周期干脆扫过文字，后 52% 保持安静底色；钟形曲线 pow(smoothstep, 1.5) 核心纯亮、边缘干净收口。
 var plumeGlideShader = shader.MustCompile(`package main
 
 var BaseColor vec4
 var LitColor vec4
 var Phase float
+var SpanWidth float
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	sz := rectSize()
-	u := pos.x / max(sz.x, 1.0)
-	v := pos.y / max(sz.y, 1.0)
-	// 100deg 轻微前倾光带
-	diag := u - (v-0.5)*0.12
-	center := -0.35 + Phase*1.70
+	w := SpanWidth
+	if w <= 0.0 {
+		w = sz.x
+	}
+	w = max(w, 1.0)
+	h := max(sz.y, 1.0)
+
+	// 100deg 倾斜（tan(10deg) ≈ 0.1763），按 DIP 垂直偏移确保倾角不随文长变形。
+	slant := h * 0.17632698
+	diag := pos.x + (pos.y-h*0.5)*0.17632698
+
+	band := clamp(w*0.18, 28.0, 56.0)
+	start := -band - slant*0.5
+	end := w + band + slant*0.5
+
+	// 前 48% 周期从 -band 扫到 w+band，余下 52% 留在文字右侧之外保持安静底色。
+	sweep := Phase / 0.48
+	center := start + sweep*(end-start)
 	dist := abs(diag - center)
-	glow := clamp(1.0 - dist/0.22, 0.0, 1.0)
-	glow = glow * glow * (3.0 - 2.0*glow)
+	t := clamp(1.0-dist/band, 0.0, 1.0)
+	s := t * t * (3.0 - 2.0*t)
+	glow := s * sqrt(max(s, 0.0))
+
 	col := mix(BaseColor, LitColor, glow)
 	return vec4(col.rgb*col.a, col.a)
 }
@@ -125,32 +161,44 @@ func drawStreamTrace(c *ui.Context, arrivals []textArrival, accent ui.Color, red
 	})
 }
 
-// plumeGlideText 画 2.6s 一遍的扫光文字。
+// plumeGlideText 画 2.6s 一遍的扫光文字，支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
 func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, reduced bool) {
 	if reduced {
-		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine()
+		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
 		return
 	}
-	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
-	h := fontSize * 1.45
+	textW, textH := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
+	h := max(textH, fontSize*1.45)
+	boxW := float32(0)
+	if textW > 0 {
+		boxW = textW + 2
+	}
 
 	// 字是着色器画的，读屏和自动化读这个标签。
-	ui.Box(c).Size(textW+2, h).Shrink(0).Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
+	ui.Box(c).Size(boxW, h).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text).Draw(func(painter *ui.Painter, r ui.Rect) {
+		if text == "" || r.W <= 0 {
+			return
+		}
 		painter.AnimationFrameRate(decorativeFrameRate)
-		phase := float32(math.Mod(float64(painter.Now().UnixMilli()), 2600.0) / 2600.0)
+		phase := plumeGlidePhase(painter.Now())
+		drawY := r.Y + (r.H-textH)/2
 		if painter.Accelerated() {
-			plumeGlideShader.Text(painter, r.X, r.Y+1, text, fontSize, shader.Options{
+			spanW := max(float32(1), min(r.W, textW))
+			plumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{
 				Uniforms: map[string]any{
 					"BaseColor": baseCol,
 					"LitColor":  litCol,
 					"Phase":     phase,
+					"SpanWidth": spanW,
 				},
+			}, func() {
+				painter.Text(r.X, drawY, text, fontSize, ui.RGB(255, 255, 255))
 			})
 			return
 		}
-		// 没有 GPU（如 headless Tester）时退化成整行明暗起伏。
-		col := baseCol.Mix(litCol, float32(0.5+0.5*math.Sin(float64(phase)*2*math.Pi)))
-		painter.Text(r.X, r.Y+1, text, fontSize, col)
+		// 没有 GPU（如 headless Tester）时退化成同节奏的整行明暗起伏。
+		col := baseCol.Mix(litCol, plumeGlideFallbackGlow(phase))
+		painter.Text(r.X, drawY, text, fontSize, col)
 	})
 }
 
@@ -160,6 +208,14 @@ func plumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 // 整个过程只重绘，不重跑视图。
 func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced bool) {
 	plumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0, reduced)
+}
+
+type scrollTextMeasureCache struct {
+	text     string
+	fontSize float32
+	weight   int
+	width    float32
+	valid    bool
 }
 
 // plumeScrollTextWithClear 在 plumeScrollText 基础上支持悬停控件让位（对齐旧 Plume HoverRow + ScrollText）：
@@ -173,7 +229,12 @@ func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	wrap := ui.Box(c.Key(key)).Grow(1).MinWidth(0).Height(fontSize * 1.45).Justify(ui.Center).Clip()
 	bounds := wrap.Bounds()
 	boxW := bounds.W
-	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
+	mc := ui.Local(wrap, "plume-scroll-tw", func() scrollTextMeasureCache { return scrollTextMeasureCache{} })
+	if !mc.valid || mc.text != text || mc.fontSize != fontSize || mc.weight != weight {
+		mc.width, _ = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
+		mc.text, mc.fontSize, mc.weight, mc.valid = text, fontSize, weight, true
+	}
+	textW := mc.width
 	clipped := boxW > 10 && textW > boxW+1
 	clearPx := max(float32(0), hoverClear)
 	unread := boxW > 10 && textW > max(float32(0), boxW-clearPx)+1
@@ -248,94 +309,49 @@ func drawThinkingOrb(c *ui.Context, size float32, p palette, reduced bool) {
 	drawThinkingOrbForMood(c, size, "breathing", p, reduced)
 }
 
-// drawThinkingOrbForMood 对齐旧 Plume ThinkingOrb 9 种 Mood 的几何波形与速度预设。
+// drawThinkingOrbForMood 使用完整移植的 thinking-orbs@0.3.2 引擎画 9 种 Mood 的纯单色思考球。
 func drawThinkingOrbForMood(c *ui.Context, size float32, mood string, p palette, reduced bool) {
-	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
-		seconds := 0.6
+	box := ui.Box(c).Size(size, size).Shrink(0)
+	origin := *ui.Local(box, "orb-t0", func() time.Time { return c.Now() })
+	resolved := resolveOrbPreset(mood, float64(size))
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		orbSize := float64(min(r.W, r.H))
+		if orbSize <= 0 {
+			return
+		}
+		t := thinkingOrbStaticSeconds
 		if !reduced {
-			painter.AnimationFrameRate(decorativeFrameRate)
-			seconds = float64(painter.Now().UnixMilli()) / 1000.0
+			painter.AnimationFrameRate(thinkingOrbFrameRate)
+			elapsed := max(0.0, painter.Now().Sub(origin).Seconds())
+			t = elapsed * resolved.speed
 		}
-		const grid = 7
-		step := r.W / grid
-		radius := r.W / 2
-		for row := 0; row < grid; row++ {
-			for col := 0; col < grid; col++ {
-				x := (float32(col) + 0.5) * step
-				y := (float32(row) + 0.5) * step
-				dx, dy := x-radius, y-radius
-				dist := float32(math.Hypot(float64(dx), float64(dy)))
-				if dist > radius-step*0.25 {
-					continue
-				}
-				nx := float64(dx) / float64(max(radius, 1))
-				ny := float64(dy) / float64(max(radius, 1))
-				nd := float64(dist) / float64(max(radius, 1))
-
-				var wave float64
-				switch mood {
-				case "listening": // 自左向右阅读扫描波
-					wave = 0.5 + 0.5*math.Sin(nx*3.6-seconds*4.2+ny*0.5)
-				case "searching": // 双脉冲雷达回波
-					ang := math.Atan2(ny, nx)
-					wave = 0.5 + 0.5*math.Sin(ang*2-seconds*3.8+nd*2.4)
-				case "working": // 快节奏双斜波带
-					wave = 0.5 + 0.5*math.Sin((nx+ny)*3.8-seconds*5.2)
-				case "solving": // 中心汇聚星波
-					wave = 0.5 + 0.5*math.Sin(nd*5.6-seconds*4.4)
-				case "connecting": // 对角闪烁连接信号
-					wave = 0.5 + 0.5*math.Sin((nx-ny)*2.6-seconds*2.8)
-				case "composing": // 逐行书写脉冲
-					wave = 0.5 + 0.5*math.Sin(ny*4.0-seconds*3.4+nx*1.8)
-				case "shaping": // 交叉塑形波
-					wave = 0.5 + 0.5*math.Sin(nx*3.2+seconds*2.6)*math.Cos(ny*3.2-seconds*2.6)
-				case "weaving": // 旋转编织网
-					ang := seconds * 2.8
-					along := nx*math.Cos(ang) + ny*math.Sin(ang)
-					cross := -nx*math.Sin(ang) + ny*math.Cos(ang)
-					wave = 0.5 + 0.5*math.Sin(along*3.4)*math.Cos(cross*3.4-seconds*2.4)
-				default: // breathing：柔和旋转亮带
-					ang := seconds * 2.1
-					along := nx*math.Cos(ang) + ny*math.Sin(ang)
-					wave = 0.5 + 0.5*math.Sin(along*3.2-seconds*3.0)
-				}
-				w := float32(wave)
-				depth := 1 - dist/radius*0.55
-				alpha := (0.18 + 0.82*w) * depth
-				dot := step * (0.27 + 0.14*w)
-				color := p.violet.Mix(p.accent, w)
-				painter.Fill(ui.Rect{X: r.X + x - dot, Y: r.Y + y - dot, W: dot * 2, H: dot * 2}, color.Alpha(alpha), dot)
-			}
-		}
+		frame := buildThinkingOrbFrame(mood, orbSize, t)
+		paintThinkingOrbFrame(painter, r, frame, p.darkMix)
 	})
 }
 
-// drawStatusSpinner 对齐旧 Plume StatusSpinner：6 段等分虚线旋转环（工具运行、审批等待、重试行）。
+// drawStatusSpinner 对齐原版 Plume StatusSpinner（motion.css .plume-dash）：
+// 6 段等分圆头等亮度虚线环，1100ms 匀速旋转（无渐亮旋转头）；减少动态效果时切为 0.5 透明度实线圆。
 func drawStatusSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
 	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		strokeW := max(float32(1.3), size*0.115)
-		rad := max(float32(1), (min(r.W, r.H)-strokeW)/2)
-		offset := float32(0)
-		if !reduced {
-			painter.AnimationFrameRate(decorativeFrameRate)
-			offset = float32(math.Mod(float64(painter.Now().UnixMilli()), 1100.0) / 1100.0)
+		boxSize := min(r.W, r.H)
+		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
+		rad := max(float32(1), boxSize*(10.0/24.0))
+		if reduced {
+			circle := (&ui.Path{}).Circle(cx, cy, rad)
+			painter.StrokePath(circle, strokeW, col.Alpha(0.5))
+			return
 		}
-		const segs = 6
-		const segFrac = 0.085
-		for i := 0; i < segs; i++ {
-			a := float32(math.Mod(float64(offset+float32(i)/segs), 1.0))
-			b := a + segFrac
-			alpha := float32(0.32 + 0.68*(float64(i+1)/segs))
-			if b <= 1 {
-				arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(a, b)
-				painter.StrokePath(arc, strokeW, col.Alpha(alpha))
-			} else {
-				arc1 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(a, 1)
-				arc2 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(0, b-1)
-				painter.StrokePath(arc1, strokeW, col.Alpha(alpha))
-				painter.StrokePath(arc2, strokeW, col.Alpha(alpha))
-			}
+		painter.AnimationFrameRate(thinkingOrbFrameRate)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), 1100.0)
+		if ms < 0 {
+			ms += 1100.0
 		}
+		progress := float32(ms / 1100.0)
+		circum := float32(2 * math.Pi * float64(rad))
+		dash := circum / 12.0
+		ring := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Dash(-progress*circum, dash, dash)
+		painter.StrokePath(ring, strokeW, col)
 	})
 }

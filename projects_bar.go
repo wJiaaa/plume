@@ -1,19 +1,114 @@
-// 输入框顶部工作区条（项目签、Git 分支签、改动计数）、项目菜单入口与路径缩写辅助。
+// projects_bar.go 渲染输入框下方的工作区项目、Git 分支与未提交改动状态栏及菜单控制。
 package main
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/gitutil"
+	"plume/internal/locales"
 )
+
+func (a *app) openProjectPicker(c *ui.Context) {
+	a.closeTransientPopovers()
+	a.projectPickerOpen = true
+	a.projectPickerQuery = ""
+	a.projectPickerScroll = ui.ScrollState{}
+	a.projectSearchHandle.Focus(c)
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *app) closeProjectPicker(c *ui.Context) {
+	if !a.projectPickerOpen {
+		return
+	}
+	a.projectPickerOpen = false
+	a.projectPickerQuery = ""
+	if c != nil {
+		a.projectSearchHandle.CancelFocus(c)
+		c.Invalidate()
+	}
+}
+
+func (a *app) openBranchMenu(c *ui.Context, cwd string) {
+	a.closeTransientPopovers()
+	a.branchMenuOpen = true
+	a.branchMenuQuery = ""
+	a.branchMenuScroll = ui.ScrollState{}
+	a.branchSearchHandle.Focus(c)
+	a.loadBranchesFor(cwd)
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *app) closeBranchMenu(c *ui.Context) {
+	if !a.branchMenuOpen {
+		return
+	}
+	a.branchMenuOpen = false
+	a.branchMenuQuery = ""
+	if c != nil {
+		a.branchSearchHandle.CancelFocus(c)
+		c.Invalidate()
+	}
+}
+
+func (a *app) loadBranchesFor(cwd string) {
+	if cwd == "" {
+		return
+	}
+	a.branchLoadingCWD = cwd
+	a.branchLoadGen++
+	gen := a.branchLoadGen
+	update := a.update
+	go func() {
+		list, err := gitutil.ListBranches(context.Background(), cwd)
+		update(func() {
+			if a.branchLoadGen != gen {
+				return
+			}
+			a.branchLoadingCWD = ""
+			if err != nil {
+				return
+			}
+			if a.branchCache == nil {
+				a.branchCache = map[string]gitutil.BranchList{}
+			}
+			a.branchCache[cwd] = list
+		})
+	}()
+}
+
+func (a *app) switchGitBranch(cwd, target string) {
+	if cwd == "" || target == "" || a.branchSwitching {
+		return
+	}
+	a.branchSwitching = true
+	update := a.update
+	go func() {
+		err := gitutil.SwitchBranch(context.Background(), cwd, target)
+		update(func() {
+			a.branchSwitching = false
+			if err != nil {
+				a.pushToast(ui.Toast{Title: locales.GitSwitchBranchFailedToast(err.Error()), Type: "error"})
+				return
+			}
+			a.refreshGitStatusFor(cwd, true)
+			a.loadBranchesFor(cwd)
+			a.syncOpenPanelsWorkspace(true)
+		})
+	}()
+}
 
 // buildComposerWorkspaceBar 画在输入框灰色外层托盘顶部的工作区状态条（对齐旧 Plume ProjectPicker + BranchChip + ChangeBar）：
 // 左侧为项目切换签（悬停可一键清除项目）与 Git 分支切换签，右侧有未提交改动时显示 +N −M 行数统计与打开 Git 面板按钮。
 func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	curProj := a.currentProject()
 	cwd := a.currentSessionCWD()
 	// 自动保持 Git 分支与项目配置同步。
@@ -28,9 +123,9 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 
 	ui.Row(c.Key("composer-workspace-bar")).FillWidth().AlignItems(ui.Center).Padding(6).Gap(2).Children(func() {
 		// 1. 项目切换签（未选项目显示「聊天」与对话气泡图标；已选项目显示闭合文件夹与项目名，悬停时右侧下拉箭头切换为 × 清除按钮）
-		projLabel := "聊天"
+		projLabel := m.SidebarSectionChats()
 		projIcon := iconMessageSquare
-		projTip := "聊天"
+		projTip := projLabel
 		if curProj != nil {
 			projLabel = curProj.Name
 			projIcon = iconFolder
@@ -43,7 +138,7 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 
 		projWrap.Children(func() {
 			pBtn := ui.ButtonBase(c.Key("workspace-project-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.rBtn).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("项目：" + projLabel).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.WorkspaceProjectLabel(projLabel)).
 				Tooltip(projTip).Bind(&a.projectPickerHandle)
 			p.hover(pBtn)
 			bg := ui.Transparent
@@ -73,7 +168,7 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 				iconButton(c, p, iconButtonSpec{
 					key:      "workspace-project-clear",
 					icon:     iconClose,
-					label:    "不在项目中工作",
+					label:    m.WorkspaceNoProject(),
 					size:     22,
 					iconSize: 14,
 					radius:   p.rBtn,
@@ -93,18 +188,18 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 			}
 			gitTip := branch
 			if a.branchSwitching {
-				gitTip = "正在切换分支…"
+				gitTip = m.WorkspaceSwitchingBranch()
 			} else if a.gitStatus.Upstream != "" {
 				if a.gitStatus.Ahead > 0 || a.gitStatus.Behind > 0 {
-					gitTip = fmt.Sprintf("%s：比 %s 领先 %d、落后 %d（以上次获取为准）",
+					gitTip = m.WorkspaceBranchAheadBehind(
 						branch, a.gitStatus.Upstream, a.gitStatus.Ahead, a.gitStatus.Behind)
 				} else {
-					gitTip = fmt.Sprintf("%s：和 %s 一致（以上次获取为准）", branch, a.gitStatus.Upstream)
+					gitTip = m.WorkspaceBranchUpToDate(branch, a.gitStatus.Upstream)
 				}
 			}
 
 			gBtn := ui.ButtonBase(c.Key("workspace-git-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.rBtn).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("Git 分支：" + branch).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.WorkspaceGitBranchLabel(branch)).
 				Tooltip(gitTip).Bind(&a.branchChipHandle)
 			p.hover(gBtn)
 			if a.branchMenuOpen || gBtn.Hovered() {
@@ -153,8 +248,8 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 
 			cBtn := ui.ButtonBase(c.Key("workspace-git-changes")).Height(28).Padding(0, 8).Radius(p.rBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
-				Label(fmt.Sprintf("未提交改动 %s %s", addedText, removedText)).
-				Tooltip(fmt.Sprintf("%d 个文件有未提交的改动 · 点击查看", fileCount))
+				Label(m.WorkspaceUncommittedLabel(addedText, removedText)).
+				Tooltip(m.WorkspaceUncommittedTooltip(fileCount))
 			p.hover(cBtn)
 			if cBtn.Hovered() {
 				cBtn.Background(p.cardHover)
@@ -167,8 +262,8 @@ func (a *app) buildComposerWorkspaceBar(c *ui.Context, p palette) {
 			iconButton(c, p, iconButtonSpec{
 				key:        "workspace-git-open",
 				icon:       iconGitCommitVertical,
-				label:      "在 Git 面板中查看并提交",
-				tooltip:    "在 Git 面板中查看并提交 (" + shiftShortcutLabel("G") + ")",
+				label:      m.WorkspaceOpenGitPanel(),
+				tooltip:    m.WorkspaceOpenGitPanelTooltip(shiftShortcutLabel("G")),
 				size:       26,
 				iconSize:   14,
 				radius:     p.rBtn,
@@ -193,31 +288,4 @@ func (a *app) openProjectMenuAtPoint(projectID string, pt ui.Point) {
 		fromPoint: true,
 		point:     pt,
 	}
-}
-
-var (
-	cachedHomeOnce sync.Once
-	cachedHomeDir  string
-)
-
-func shortenHomePath(p string) string {
-	cachedHomeOnce.Do(func() {
-		if h, err := os.UserHomeDir(); err == nil {
-			cachedHomeDir = h
-		}
-	})
-	if cachedHomeDir != "" && strings.HasPrefix(p, cachedHomeDir) {
-		rel := strings.TrimPrefix(p, cachedHomeDir)
-		if rel == "" || strings.HasPrefix(rel, string(filepath.Separator)) {
-			return "~" + rel
-		}
-	}
-	return p
-}
-
-func shiftShortcutLabel(key string) string {
-	if shortcutLabel("A") == "⌘A" {
-		return "⇧⌘" + key
-	}
-	return "Ctrl+Shift+" + key
 }

@@ -1,4 +1,4 @@
-// 原生系统应用菜单栏（File / Edit / View / Window / Help）构建。
+// desktop_menu.go 构建 macOS/桌面端原生顶部应用程序菜单栏与快捷键映射。
 package main
 
 import (
@@ -6,18 +6,24 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/locales"
 )
 
 func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Menu {
+	return buildApplicationMenuFor(locales.In(mygo.App.Locale()), window, a, showMain)
+}
+
+func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, showMain func()) *mygo.Menu {
 	var top []*mygo.MenuItem
 	if runtime.GOOS == "darwin" {
 		top = append(top, &mygo.MenuItem{
 			Label: "Plume",
 			Submenu: []*mygo.MenuItem{
-				{Label: "关于 Plume", Role: mygo.RoleAbout},
+				{Label: m.MenuAboutApp(), Role: mygo.RoleAbout},
 				mygo.Separator(),
 				{
-					Label:       "设置…",
+					Label:       m.MenuSettings(),
 					Accelerator: "CmdOrCtrl+,",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -38,10 +44,10 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 	}
 	top = append(top,
 		&mygo.MenuItem{
-			Label: "文件",
+			Label: m.MenuFile(),
 			Submenu: []*mygo.MenuItem{
 				{
-					Label:       "新对话",
+					Label:       m.MenuNewChat(),
 					Accelerator: "CmdOrCtrl+N",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -49,7 +55,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "命令面板",
+					Label:       m.MenuCommandPalette(),
 					Accelerator: "CmdOrCtrl+K",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -66,7 +72,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 			},
 		},
 		&mygo.MenuItem{
-			Label: "编辑",
+			Label: m.MenuEdit(),
 			Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleUndo},
 				{Role: mygo.RoleRedo},
@@ -79,10 +85,10 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 			},
 		},
 		&mygo.MenuItem{
-			Label: "视图",
+			Label: m.MenuView(),
 			Submenu: []*mygo.MenuItem{
 				{
-					Label:       "切换侧边栏",
+					Label:       m.MenuToggleSidebar(),
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -90,7 +96,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "切换终端面板",
+					Label:       m.MenuToggleTerminal(),
 					Accelerator: "Ctrl+`",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -98,7 +104,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "项目文件",
+					Label:       m.MenuProjectFiles(),
 					Accelerator: "CmdOrCtrl+P",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -106,7 +112,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 					},
 				},
 				{
-					Label:       "Git 面板",
+					Label:       m.MenuGitPanel(),
 					Accelerator: "CmdOrCtrl+Shift+G",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
@@ -118,7 +124,7 @@ func buildApplicationMenu(window *mygo.Window, a *app, showMain func()) *mygo.Me
 			},
 		},
 		&mygo.MenuItem{
-			Label: "窗口",
+			Label: m.MenuWindow(),
 			Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleMinimize},
 				{Role: mygo.RoleZoom},

@@ -1,15 +1,14 @@
-// 工具内联 Diff 统计/构建、read 工具输出解析、审批队列管理与权限切换逻辑。
+// chat_tools_diff.go 负责内联 Diff 统计与状态构建、read 工具输出解析及通用 JSON/时长提取辅助。
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-
-	"plume/internal/agent"
 )
 
 // computeDiffCounts 计算旧新文本的增删行数，供工具行尾与工具组汇总的 +N −M 展示。
@@ -156,93 +155,57 @@ func parseReadToolOutput(raw string) (code string, startLine int, tailNote strin
 	return strings.Join(codeLines, "\n"), firstNum, strings.Join(notes, " "), true
 }
 
-func (a *app) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.ApprovalDecision) {
-	pa := &pendingApproval{
-		req:    req,
-		respCh: respCh,
-	}
-	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
-		pa.diffState, pa.diffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
-	}
-	a.approvals = append(a.approvals, pa)
-}
-
-func (a *app) cancelApproval(id string) {
-	for i, pa := range a.approvals {
-		if pa.req.ID == id {
-			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
-			if a.collapsedApprovalID == id {
-				a.collapsedApprovalID = ""
-			}
-			return
-		}
-	}
-}
-
-func (a *app) resolveApproval(id string, dec agent.ApprovalDecision) {
-	for i, pa := range a.approvals {
-		if pa.req.ID == id {
-			if pa.answering {
-				return
-			}
-			pa.answering = true
-			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
-			if a.collapsedApprovalID == id {
-				a.collapsedApprovalID = ""
-			}
-			select {
-			case pa.respCh <- dec:
-			default:
-			}
-			return
-		}
-	}
-}
-
-func (a *app) hasPendingApprovalForCurrent() bool {
-	for _, pa := range a.approvals {
-		if pa.req.SessionID == "" || pa.req.SessionID == a.currentID {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *app) requestPermissionModeChange(mode agent.PermissionMode) {
-	mode = agent.NormalizePermissionMode(mode)
-	if mode == a.prefs.permissionMode() {
-		return
-	}
-	if mode == agent.PermissionFull {
-		a.fullAccessConfirm = true
-		return
-	}
-	a.prefs.PermissionMode = string(mode)
-	a.savePreferences()
-	if cwd := a.currentSessionCWD(); cwd != "" {
-		a.refreshProjectConfigFor(cwd)
-	}
-}
-
-func (a *app) confirmEnableFullAccess() {
-	a.fullAccessConfirm = false
-	a.prefs.PermissionMode = string(agent.PermissionFull)
-	a.savePreferences()
-	if cwd := a.currentSessionCWD(); cwd != "" {
-		a.refreshProjectConfigFor(cwd)
-	}
-	a.pushToast(ui.Toast{Title: "已切换为「完全访问」权限模式"})
-}
-
-func relativeDisplayPath(cwd, rawPath string) string {
-	rawPath = strings.TrimSpace(rawPath)
-	if rawPath == "" {
+func extractToolJSONString(raw json.RawMessage, key string) string {
+	if len(raw) == 0 {
 		return ""
 	}
-	if cwd != "" && filepath.IsAbs(rawPath) {
-		if rel, err := filepath.Rel(cwd, rawPath); err == nil && !strings.HasPrefix(rel, "..") {
-			return rel
-		}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return ""
 	}
-	return shortenHomePath(rawPath)
+	if s, ok := m[key].(string); ok {
+		return s
+	}
+	return ""
+}
+
+func extractToolJSONInt(raw json.RawMessage, key string) (int, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return 0, false
+	}
+	if f, ok := m[key].(float64); ok {
+		return int(f), true
+	}
+	return 0, false
+}
+
+func summarizeToolInput(name string, raw json.RawMessage) string {
+	switch name {
+	case "read", "write", "edit", "ls":
+		return extractToolJSONString(raw, "path")
+	case "glob", "grep":
+		return extractToolJSONString(raw, "pattern")
+	case "bash":
+		cmd := strings.TrimSpace(extractToolJSONString(raw, "command"))
+		if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
+			cmd = cmd[:idx] + " …"
+		}
+		if r := []rune(cmd); len(r) > 60 {
+			cmd = string(r[:60]) + "…"
+		}
+		return cmd
+	default:
+		return ""
+	}
+}
+
+func formatDurationMs(ms int64) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
 }

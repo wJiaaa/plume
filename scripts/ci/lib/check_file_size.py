@@ -2,10 +2,12 @@
 """生产 Go 文件 400 行硬红线与棘轮基线门禁：禁止新增超限文件，存量基线只降不升。"""
 
 import os
+import re
 import sys
 
 MAX_LINES = 400
 SKIP_DIRS = {".git", "build", "node_modules", "vendor", ".agents"}
+RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 
 
 def load_baseline(path: str) -> dict[str, int]:
@@ -24,8 +26,21 @@ def load_baseline(path: str) -> dict[str, int]:
     return baseline
 
 
-def scan_prod_go_files(root: str) -> dict[str, int]:
+def is_generated_go_file(path: str) -> bool:
+    """按 Go 官方约定识别包声明前的标准代码生成头，避免把机器生成词表计入手写行数红线。"""
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            stripped = line.rstrip("\r\n")
+            if RE_GENERATED.match(stripped):
+                return True
+            if stripped.startswith("package "):
+                return False
+    return False
+
+
+def scan_prod_go_files(root: str) -> tuple[dict[str, int], list[str]]:
     result: dict[str, int] = {}
+    skipped_generated: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in sorted(filenames):
@@ -33,16 +48,19 @@ def scan_prod_go_files(root: str) -> dict[str, int]:
                 continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if is_generated_go_file(full):
+                skipped_generated.append(rel)
+                continue
             with open(full, "r", encoding="utf-8", errors="ignore") as f:
                 result[rel] = sum(1 for _ in f)
-    return result
+    return result, skipped_generated
 
 
 def main() -> int:
     root = sys.argv[1]
     baseline_path = sys.argv[2]
     baseline = load_baseline(baseline_path)
-    files = scan_prod_go_files(root)
+    files, skipped_generated = scan_prod_go_files(root)
 
     errors = []
     stale_baseline = []
@@ -83,8 +101,9 @@ def main() -> int:
         )
         return 1
 
+    gen_note = f"，跳过 {len(skipped_generated)} 个标准自动生成文件" if skipped_generated else ""
     print(
-        f"OK  check-file-size: 已检查 {len(files)} 个生产 Go 文件（硬上限 {MAX_LINES} 行，当前历史基线剩余 {over_count} 个，零新增/零膨胀）。"
+        f"OK  check-file-size: 已检查 {len(files)} 个手写生产 Go 文件{gen_note}（硬上限 {MAX_LINES} 行，当前历史基线剩余 {over_count} 个，零新增/零膨胀）。"
     )
     return 0
 

@@ -1,26 +1,26 @@
-// 应用主壳状态结构体 app 定义（仅在主 UI 线程读写，后台结果经 update 回调送回主线程）。
-// 各子域方法分布：app_runtime.go / app_session.go / app_queue.go / app_turn.go / app_actions.go / app_lifecycle.go / app_view.go。
+// app.go 定义主应用状态结构体 app 与初始化入口 newApp。
 package main
 
 import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"plume/internal/agent"
 	"plume/internal/gitutil"
 	"plume/internal/magpie"
+	"plume/internal/markdown"
 	"plume/internal/project"
 	"plume/internal/session"
+	"plume/internal/tools"
 	"plume/internal/ui/pluginsurface"
 )
 
 // app 是窗口显示的状态，只在主线程上读写；后台的活经 update 把结果送回主线程。
-// 字段按功能子域清晰分区，每个分区旁注明对应的主要实现文件簇，方便快速定位源码。
 type app struct {
-	// --- 1. 核心依赖、桌面桥接与异步落盘（main.go / desktop*.go / app_runtime.go） ---
+	// ---- 1. 核心服务与宿主桥接（存储、Agent、原生桌面回调） ----
 	dataDir  string
 	store    *session.Store
 	agent    *agent.Agent
@@ -36,6 +36,8 @@ type app struct {
 	refreshTray        func()
 	openAtLogin        func() bool
 	setOpenAtLogin     func(bool) error
+	chosenLocale       func() string
+	setLocale          func(string)
 	updater            appUpdater
 	upd                updateState
 	newPopoutWindow    popoutWindowFactory
@@ -47,7 +49,7 @@ type app struct {
 	projectWrites      chan []project.Project
 	keepAwakeActive    bool
 
-	// --- 2. 全局提示、用户偏好与 Magpie 网关/模型列表（preferences.go / app_runtime.go） ---
+	// ---- 2. 全局提示、用户偏好与模型网关 ----
 	// errorText 不为空时画在窗口顶上（常驻级错误）。
 	errorText     string
 	pendingToasts []ui.Toast
@@ -58,7 +60,7 @@ type app struct {
 	models       []composerModel
 	modelIdx     int
 
-	// --- 3. 会话列表、草稿与导航历史（app_session.go / app_turn.go / app_queue.go） ---
+	// ---- 3. 会话列表、草稿视图与历史导航 ----
 	sessions   []session.Summary
 	projects   []project.Project
 	views      map[string]*sessionView
@@ -69,7 +71,7 @@ type app struct {
 	historyIdx int
 	nextMsgID  int
 
-	// --- 4. 项目管理、多源目录、Git 分支/状态与项目配置（projects_*.go） ---
+	// ---- 4. 项目菜单、多源目录、Git 分支状态与项目配置缓存 ----
 	projectMenu             *projectMenuState
 	projectMenuAnchorHandle ui.Handle
 	projectPickerOpen       bool
@@ -100,7 +102,7 @@ type app struct {
 	projectCfg              project.ProjectConfig
 	projectCfgGen           int
 
-	// --- 5. 侧栏与主工作区列宽布局（sidebar*.go / app_view.go） ---
+	// ---- 5. 侧栏与主内容列宽布局 ----
 	sidebarOpen             bool
 	sidebarResizer          edgeResizerState
 	sidebarScroll           ui.ScrollState
@@ -109,10 +111,10 @@ type app struct {
 	sessionMenuAnchorHandle ui.Handle
 	chatTitleMenuHandle     ui.Handle
 	chatPaneHandle          ui.Handle
-	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度），见 buildUnifiedFrame。
-	chatColumnLayout [5]float32
+	// 上一帧决定对话列宽的几个量（窗口宽、侧栏宽与展开进度、面板宽与展开进度、正文上限宽），见 buildUnifiedFrame。
+	chatColumnLayout [6]float32
 
-	// --- 6. 右侧多标签面板（终端 / 文件 / 预览 / Git）（panel*.go） ---
+	// ---- 6. 右侧多标签面板与内嵌终端 ----
 	newTerminal        terminalFactory
 	panelOpen          bool
 	panelResizer       edgeResizerState
@@ -129,33 +131,44 @@ type app struct {
 	panelAddMenuHandle ui.Handle
 	sessionPanels      map[string]*sessionPanelState
 
-	// --- 7. 独立多窗口（会话独立窗口、面板独立窗口）（windows*.go） ---
+	// ---- 7. 独立多窗口（会话独立窗口、面板独立窗口） ----
 	sessionWindows map[string]*sessionPopoutWindow
 	panelWindows   []*panelPopoutWindow
 	nextPanelWinID int
 
-	// --- 8. 设置弹窗、已归档与存储统计（settings*.go） ---
-	settingsOpen    bool
-	settingsSection settingsSectionID
-	settingsScroll  ui.ScrollState
+	// ---- 8. 设置弹窗、归档会话与存储统计 ----
+	settingsOpen          bool
+	settingsSection       settingsSectionID
+	settingsScroll        ui.ScrollState
+	settingsGeneralActive bool
+	openAtLoginState      bool
+	openAtLoginLoaded     bool
 
+	// 已归档页面搜索与批量选择状态
 	archivedQuery        string
 	archivedSelectMode   bool
 	archivedSelected     map[string]bool
 	archivedClearConfirm bool
+	archivedListState    ui.ListState
+	archivedCacheValid   bool
+	archivedCacheSig     uint64
+	archivedCacheCount   int
+	archivedAllCount     int
+	archivedFiltered     []session.Summary
 
+	// 存储设置页状态
 	storageStats     session.StorageStats
 	storageLoaded    bool
 	storageLoading   bool
 	storagePurgeBusy bool
 
-	// --- 9. 输入框、附件、引文、自动补全与 Markdown 渲染缓存（chat_*.go / composer_autocomplete*.go） ---
+	// ---- 9. 输入框、附件、引文、输入历史与 Markdown 渲染缓存 ----
 	input              string
 	inputHandle        ui.Handle
 	composerHandle     ui.Handle
 	attachments        []pendingAttachment
 	nextAttachmentID   int
-	mediaBitmaps       map[string]*ui.Bitmap
+	mediaBitmaps       mediaBitmapCache
 	quotes             []draftQuote
 	nextQuoteID        int
 	quotePreviewID     string
@@ -182,7 +195,7 @@ type app struct {
 	fileExistCache   map[string]workspacePathKind
 	fileExistCWD     string
 
-	// --- 10. 模型选择器弹层（model_menu*.go） ---
+	// ---- 10. 模型选择器弹层 ----
 	modelMenuOpen         bool
 	modelMenuFromSettings bool
 	modelBtnHandle        ui.Handle
@@ -197,7 +210,7 @@ type app struct {
 	modelMenuScroll       ui.ScrollState
 	modelSearchHandle     ui.Handle
 
-	// --- 11. 全局浮层、确认框与看图器（overlays*.go / effort.go） ---
+	// ---- 11. 全局浮层（Cmd+K、通知、上下文用量、思考档位、确认弹窗、灯箱） ----
 	cmdKOpen          bool
 	cmdKQuery         string
 	cmdKPrevQuery     string
@@ -216,13 +229,58 @@ type app struct {
 	retryConfirm      bool
 	lightbox          *imageLightboxState
 
-	// --- 12. 工具审批队列与权限模式选择器（chat_tools_approval.go / chat_tools_diff.go） ---
+	// ---- 12. 工具审批队列与权限模式 ----
 	approvals           []*pendingApproval
 	collapsedApprovalID string
 	permMenuOpen        bool
 	permBtnHandle       ui.Handle
 	fullAccessConfirm   bool
 
-	// --- 13. 声明式插件 UI 表面停靠区（internal/ui/pluginsurface） ---
+	// ---- 13. 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调，不持有 pluginhost 引用） ----
 	pluginSurfaces *pluginsurface.State
+}
+
+// newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
+func newApp(dataDir string, store *session.Store, prefs preferences, update func(fn func())) *app {
+	prefs.SidebarWidth = normalizeSidebarWidth(prefs.SidebarWidth)
+	prefs.PanelWidth = normalizePanelWidth(prefs.PanelWidth)
+	a := &app{
+		dataDir:            dataDir,
+		store:              store,
+		newModel:           anthropicModel,
+		newTerminal:        terminal.New,
+		updater:            mygoUpdaterAdapter{},
+		newPopoutWindow:    defaultPopoutWindowFactory,
+		openFileDialog:     mygo.Dialog.Open,
+		openDirDialog:      mygo.Dialog.Open,
+		saveFileDialog:     mygo.Dialog.Save,
+		readClipboardImage: mygo.Clipboard.ReadImage,
+		applyThemeSource:   mygo.Theme.SetSource,
+		update:             update,
+		preferenceWrites:   make(chan []byte, 16),
+		projectWrites:      make(chan []project.Project, 16),
+		prefs:              prefs,
+		views:              map[string]*sessionView{},
+		drafts:             map[string]sessionDraft{},
+		sessionPanels:      map[string]*sessionPanelState{},
+		sessionWindows:     map[string]*sessionPopoutWindow{},
+		history:            []string{""},
+		sidebarOpen:        true,
+		sessionList:        newSessionListState(),
+		settingsSection:    secAppearance,
+		modelMenuPick:      railPickAll,
+		modelMenuLastPtr:   ui.Point{X: -1, Y: -1},
+		inputHistoryCursor: -1,
+		archivedSelected:   map[string]bool{},
+		ac:                 composerAutocompleteState{pendingCursor: -1},
+		pluginSurfaces:     pluginsurface.NewState(nil),
+	}
+	if store != nil {
+		reg := agent.NewRegistry()
+		tools.RegisterBuiltins(reg)
+		a.agent = agent.NewWithRegistry(store, reg)
+	}
+	go a.writePreferencesInOrder()
+	go a.writeProjectsInOrder()
+	return a
 }

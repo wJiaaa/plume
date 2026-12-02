@@ -1,29 +1,29 @@
-// 会话消息记录的读写、增量落盘、截断重发与分支分叉（Fork）。
+// records.go 负责会话消息记录的查询、追加、原位更新、截断回滚与分叉复制。
 package session
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 // Records 按顺序返回会话的全部消息记录及序号。
 func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error) {
 	rows, err := s.db.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("读会话 %s 的消息：%w", sessionID, err)
+		return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
 	}
 	records := make([]Record, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		var message llm.Message
 		if err := json.Unmarshal([]byte(row[1].(string)), &message); err != nil {
-			return nil, fmt.Errorf("读会话 %s 的消息：%w", sessionID, err)
+			return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
 		}
 		records = append(records, Record{Seq: asInt(row[0]), Message: message})
 	}
@@ -57,7 +57,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	}
 	seqRows, err := s.db.Query(ctx, "SELECT COALESCE(MAX(seq), -1) + 1 FROM records WHERE session_id = ?", sessionID)
 	if err != nil {
-		return 0, fmt.Errorf("读会话 %s 序号：%w", sessionID, err)
+		return 0, locales.Wrap(locales.SessionErrReadSeq(sessionID, err.Error()), err)
 	}
 	seq := 0
 	if len(seqRows.Values) > 0 {
@@ -69,7 +69,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser {
 		title := titleOf(message.Text())
 		if title == "" && len(message.Images()) > 0 {
-			title = "图片消息"
+			title = locales.ChatImageMessageFallback()
 		}
 		summary.Title = title
 	}
@@ -93,7 +93,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 		},
 	})
 	if err != nil {
-		return 0, fmt.Errorf("往会话 %s 里写消息：%w", sessionID, err)
+		return 0, locales.Wrap(locales.SessionErrAppendMessage(sessionID, err.Error()), err)
 	}
 	return seq, nil
 }
@@ -125,7 +125,7 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("更新会话 %s 第 %d 条消息：%w", sessionID, seq, err)
+		return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, seq, err.Error()), err)
 	}
 	return nil
 }
@@ -137,7 +137,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		return Summary{}, err
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM records WHERE session_id = ? AND seq >= ?", sessionID, fromSeq); err != nil {
-		return Summary{}, fmt.Errorf("截断会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 	}
 	_, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
@@ -150,7 +150,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		return Summary{}, err
 	}
 	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
-		return Summary{}, fmt.Errorf("更新截断后会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 	}
 	return summary, nil
 }
@@ -175,10 +175,11 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 	now := time.Now().UnixMilli()
 	title := strings.TrimSpace(srcSummary.Title)
 	if title == "" {
-		title = "新会话"
+		title = locales.TrayNewSessionFallback()
 	}
-	if !strings.HasSuffix(title, "（分叉）") {
-		title += "（分叉）"
+	suffix := locales.SessionForkSuffix()
+	if !strings.HasSuffix(title, suffix) {
+		title += suffix
 	}
 	forkSummary := Summary{
 		ID:           newID(),
@@ -211,7 +212,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		})
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
-		return Summary{}, fmt.Errorf("分叉会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrFork(sessionID, err.Error()), err)
 	}
 	return forkSummary, nil
 }

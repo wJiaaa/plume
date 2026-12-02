@@ -1,183 +1,14 @@
-// 工具调用语义化短语格式化（formatToolCallLabel）与可折叠工具组卡片渲染（buildToolGroup）。
+// chat_tools_group.go 渲染合并工具调用折叠分组、组内思考提示与单条调用行。
 package main
 
 import (
 	"fmt"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
-
-func formatToolCallLabel(tc *toolCallEntry, running bool, cwd string) toolCallLabel {
-	raw := tc.effectiveInput()
-	strField := func(k string) string {
-		if v := extractToolJSONString(raw, k); v != "" {
-			return v
-		}
-		return extractStreamedJSONString(tc.partialInput, k)
-	}
-
-	switch tc.name {
-	case "read":
-		fp := relativeDisplayPath(cwd, strField("path"))
-		if fp == "" {
-			if running {
-				return toolCallLabel{verb: "正在查看文件"}
-			}
-			return toolCallLabel{verb: "查看文件"}
-		}
-		verb := "查看"
-		if running {
-			verb = "正在查看"
-		}
-		var note string
-		if offset, ok := extractToolJSONInt(raw, "offset"); ok && offset > 0 {
-			if limit, ok2 := extractToolJSONInt(raw, "limit"); ok2 && limit > 0 {
-				note = fmt.Sprintf("(%d–%d)", offset, offset+limit-1)
-			} else {
-				note = fmt.Sprintf("(%d–)", offset)
-			}
-		}
-		return toolCallLabel{verb: verb, subject: fp, note: note}
-	case "write":
-		fp := strField("path")
-		if fp != "" {
-			fp = filepath.Base(fp)
-		}
-		var note string
-		if tc.pending && !tc.done {
-			if lines := countStreamedContentLines(tc.partialInput); lines > 0 {
-				note = fmt.Sprintf("已写 %d 行", lines)
-			}
-		}
-		if fp == "" {
-			if running {
-				return toolCallLabel{verb: "正在新建文件", note: note}
-			}
-			return toolCallLabel{verb: "新建文件", note: note}
-		}
-		verb := "新建"
-		if running {
-			verb = "正在新建"
-		}
-		return toolCallLabel{verb: verb, subject: fp, note: note}
-	case "edit":
-		fp := strField("path")
-		if fp != "" {
-			fp = filepath.Base(fp)
-		}
-		if fp == "" {
-			if running {
-				return toolCallLabel{verb: "正在修改文件"}
-			}
-			return toolCallLabel{verb: "修改文件"}
-		}
-		verb := "修改"
-		if running {
-			verb = "正在修改"
-		}
-		return toolCallLabel{verb: verb, subject: fp}
-	case "ls":
-		fp := relativeDisplayPath(cwd, strField("path"))
-		if fp == "" {
-			// 参数还在写且尚未收到目录时，不先猜成 ./（对齐 call-words.ts locationOf）。
-			if tc.pending && !tc.done {
-				return toolCallLabel{verb: "正在浏览目录"}
-			}
-			fp = "./"
-		} else if !strings.HasSuffix(fp, "/") {
-			fp += "/"
-		}
-		verb := "浏览"
-		if running {
-			verb = "正在浏览"
-		}
-		return toolCallLabel{verb: verb, subject: fp}
-	case "glob":
-		// 对齐旧 Plume call-words.ts（lineNote）：模型写了 description 就直接说它，不拼动作前缀。
-		if desc := strings.TrimSpace(strField("description")); desc != "" {
-			return toolCallLabel{verb: desc}
-		}
-		pat := strings.TrimSpace(strField("pattern"))
-		if pat == "" {
-			if running {
-				return toolCallLabel{verb: "正在查找文件"}
-			}
-			return toolCallLabel{verb: "查找文件"}
-		}
-		verb := "查找"
-		if running {
-			verb = "正在查找"
-		}
-		return toolCallLabel{verb: verb, subject: pat}
-	case "grep":
-		if desc := strings.TrimSpace(strField("description")); desc != "" {
-			return toolCallLabel{verb: desc}
-		}
-		pat := strings.TrimSpace(strField("pattern"))
-		if pat == "" {
-			if running {
-				return toolCallLabel{verb: "正在搜索内容"}
-			}
-			return toolCallLabel{verb: "搜索内容"}
-		}
-		verb := "搜索"
-		if running {
-			verb = "正在搜索"
-		}
-		return toolCallLabel{verb: verb, subject: pat}
-	case "bash":
-		// 对齐旧 Plume call-words.ts（lineNote）：模型写了 description 就直接说它，不拼「运行 / 正在运行」前缀。
-		if desc := strings.TrimSpace(strField("description")); desc != "" {
-			return toolCallLabel{verb: desc}
-		}
-		sub := ""
-		if len(raw) > 0 {
-			sub = summarizeToolInput("bash", raw)
-		} else if cmd := strings.TrimSpace(strField("command")); cmd != "" {
-			if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
-				cmd = cmd[:idx] + " …"
-			}
-			if r := []rune(cmd); len(r) > 60 {
-				cmd = string(r[:60]) + "…"
-			}
-			sub = cmd
-		}
-		if sub == "" {
-			if running {
-				return toolCallLabel{verb: "正在运行命令"}
-			}
-			return toolCallLabel{verb: "运行命令"}
-		}
-		verb := "运行"
-		if running {
-			verb = "正在运行"
-		}
-		return toolCallLabel{verb: verb, subject: sub}
-	default:
-		verb := toolDisplayName(tc.name)
-		if running {
-			verb = "正在" + verb
-		}
-		return toolCallLabel{verb: verb, subject: summarizeToolInput(tc.name, raw)}
-	}
-}
-
-func (l toolCallLabel) plainText() string {
-	var parts []string
-	if l.verb != "" {
-		parts = append(parts, l.verb)
-	}
-	if l.subject != "" {
-		parts = append(parts, l.subject)
-	}
-	if l.note != "" {
-		parts = append(parts, l.note)
-	}
-	return strings.Join(parts, " ")
-}
 
 // buildToolGroup 对齐旧 Plume ToolGroup.tsx：
 // - 支持工作流聚合（连续 explore/files/terminal 及穿插在其中的思考合为一段 Step）；
@@ -238,15 +69,16 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 	}
 
 	// 只有一次调用时标题说它；跑着的这一段前面挂着推理也还是说它，跑完才收成总的那一句（对齐 ToolGroup.tsx want）。
+	m := locales.In(c.Locale())
 	showOne := single || (isLive && len(calls) == 1)
 	var headlinePlain string
 	var singleLbl toolCallLabel
 	if showOne {
-		singleLbl = formatToolCallLabel(calls[0], !calls[0].done, cwd)
+		singleLbl = formatToolCallLabelFor(m, calls[0], !calls[0].done, cwd)
 		headlinePlain = singleLbl.plainText()
 	} else {
 		thoughtFirst := members[0].thinkingMsg != nil
-		headlinePlain = toolGroupHeadlineWithThoughts(calls, completedThoughts, thoughtFirst)
+		headlinePlain = toolGroupHeadlineWithThoughtsFor(m, calls, completedThoughts, thoughtFirst)
 	}
 
 	reduced := a.reduceMotion(c)
@@ -287,9 +119,9 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 
 				if isLive {
 					if single {
-						plumeGlideText(c, shownHeadline, 13.5, p.inkMuted, p.ink, reduced)
+						plumeGlideText(c, shownHeadline, 13.5, p.inkFaint, p.ink, reduced)
 					} else {
-						plumeSwapText(c, "grp-swap-"+groupKey, shownHeadline, 13.5, p.inkMuted, p.ink, true, reduced)
+						plumeSwapText(c, "grp-swap-"+groupKey, shownHeadline, 13.5, p.inkFaint, p.ink, true, reduced)
 					}
 				} else if single {
 					a.renderToolLabelWords(c, singleLbl, baseFg, p.ink, p.inkFaint, 13.5)
@@ -326,9 +158,7 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 					a.renderToolMarks(c, statusMark, totalAdded, totalRemoved, p)
 				}
 
-				if expandable {
-					rotatingChevron(c, open, 12, baseFg.Alpha(0.80), 0.25, reduced)
-				}
+				toolChevron(c, "toolgrp-chev-"+groupKey, open, expandable, baseFg, reduced)
 			})
 		})
 		// 卡片上一帧露出的高度；OnClick 在这次构建完才跑，读得到下面赋的值。
@@ -361,31 +191,176 @@ func (a *app) buildToolGroup(c *ui.Context, view *sessionView, groupKey string, 
 							})
 							return
 						}
-						// 卡片打开时已经有几行：之后在跑的这一轮里新来的行才淡入（对齐旧 Plume useArrival）。
+						// 卡片打开时已经有几行：之后在跑的这一轮里新来的行经卡片级双级临界阻尼弹簧平滑露出并淡入
+						// （对齐旧 Plume scroll/reveal.ts useRevealRows + .tool-fade-in）。
 						rowsAtOpen := ui.Local(card, "rows-at-open", func() int { return -1 })
-						rowIdx := 0
+						visibleRows := 0
 						for _, mb := range members {
 							isCall := mb.call != nil && !isUnclassifiedPendingTool(mb.call)
 							isThought := mb.call == nil && mb.thinkingMsg != nil
-							if !isCall && !isThought {
-								continue
+							if isCall || isThought {
+								visibleRows++
 							}
-							idx := rowIdx
-							rowIdx++
-							rowWrap := ui.Box(c.Key(fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
-							if isLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen {
-								animateArrivalFade(c, rowWrap, plumeDurationSlow, easePlumeOut, reduced)
-							}
-							rowWrap.Children(func() {
-								if isCall {
-									a.buildToolCallRow(c, view, groupKey, idx, mb.call, cwd, p)
-								} else {
-									a.buildInlineGroupThought(c, view, groupKey, idx, mb.thinkingMsg, mb.thinkingLive, p)
-								}
-							})
 						}
-						*rowsAtOpen = max(*rowsAtOpen, rowIdx)
+						plumeRevealRows(c, "toolgrp-rows-"+groupKey, visibleRows, open && isLive, reduced, func() {
+							rowIdx := 0
+							for _, mb := range members {
+								isCall := mb.call != nil && !isUnclassifiedPendingTool(mb.call)
+								isThought := mb.call == nil && mb.thinkingMsg != nil
+								if !isCall && !isThought {
+									continue
+								}
+								idx := rowIdx
+								rowIdx++
+								fresh := open && isLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen
+								rowWrap := ui.Column(c.Key(fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
+								if fresh {
+									animateArrivalFade(c, rowWrap, plumeDurationBase, easePlumeOut, reduced)
+								}
+								rowWrap.Children(func() {
+									if isCall {
+										a.buildToolCallRow(c, view, groupKey, idx, mb.call, cwd, p)
+									} else {
+										a.buildInlineGroupThought(c, view, groupKey, idx, mb.thinkingMsg, mb.thinkingLive, p)
+									}
+								})
+							}
+						})
+						if *rowsAtOpen < 0 {
+							*rowsAtOpen = visibleRows
+						}
 					})
+				})
+			})
+		}
+	})
+}
+
+func (a *app) buildInlineGroupThought(c *ui.Context, view *sessionView, groupKey string, idx int, m *chatMessage, live bool, p palette) {
+	box := ui.Box(c.Key(fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.id))).FillWidth().Padding(4, 10)
+	if idx > 0 {
+		box.BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
+	}
+	box.Children(func() {
+		a.buildThinkingBlock(c, view, m, live, p)
+	})
+}
+
+func (a *app) renderToolLabelWords(c *ui.Context, lbl toolCallLabel, verbCol, subjectCol, noteCol ui.Color, fontSize float32) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+		if lbl.verb != "" {
+			vt := ui.Text(c, lbl.verb).FontSize(fontSize).TextColor(verbCol).SingleLine()
+			if lbl.subject == "" {
+				vt.Shrink(1).MinWidth(0)
+			} else {
+				vt.Shrink(0)
+			}
+		}
+		if lbl.subject != "" {
+			ui.Text(c, lbl.subject).FontSize(fontSize).TextColor(subjectCol).SingleLine().Shrink(1).MinWidth(0)
+		}
+		if lbl.note != "" {
+			ui.Text(c, lbl.note).FontSize(fontSize - 0.5).TextColor(noteCol).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+	})
+}
+
+func (a *app) renderToolMarks(c *ui.Context, status string, added, removed int, p palette) {
+	m := locales.In(c.Locale())
+	switch status {
+	case "failed":
+		ui.Text(c, m.ToolStatusFailed()).FontSize(12.5).TextColor(p.danger).SingleLine().Shrink(0)
+	case "stopped":
+		ui.Text(c, m.ToolStatusStopped()).FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
+	case "denied":
+		ui.Text(c, m.ToolStatusCanceled()).FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
+	}
+	diffStat(c, p, added, removed, 12, 4, false, false)
+}
+
+func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string, idx int, tc *toolCallEntry, cwd string, p palette) {
+	itemKey := fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.id)
+	running := !tc.done
+	expandable := !tc.pending || tc.done
+	m := locales.In(c.Locale())
+	lbl := formatToolCallLabelFor(m, tc, running, cwd)
+
+	reduced := a.reduceMotion(c)
+	item := ui.Column(c.Key(itemKey)).FillWidth()
+	if idx > 0 {
+		item.BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
+	}
+	item.Children(func() {
+		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(5, 10).
+			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable)
+		p.hover(row)
+		if expandable {
+			row.Cursor(ui.CursorPointer)
+		}
+		hovered := expandable && row.Hovered()
+		if hovered {
+			row.Background(p.cardHover)
+		}
+
+		// 对齐 tool-group.css：跑完的行淡一档、对象略深一档；开跑/展开/悬停的行正文色。
+		verbCol, subjectCol := p.inkFaint, p.inkMuted
+		if running || tc.expanded || hovered {
+			verbCol, subjectCol = p.ink, p.ink
+		}
+		iconCol := p.inkFaint
+		if tc.isRealFailure() {
+			iconCol = p.danger
+		} else if running || tc.expanded || hovered {
+			iconCol = p.ink
+		}
+
+		row.Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				if running {
+					drawStatusSpinner(c, 13, p.ink, reduced)
+				} else {
+					ui.Icon(c, toolSemanticIcon(tc.name)).Size(13, 13).TextColor(iconCol).Shrink(0)
+				}
+
+				if running {
+					plumeGlideText(c, lbl.plainText(), 13.5, p.inkFaint, p.ink, reduced)
+				} else {
+					a.renderToolLabelWords(c, lbl, verbCol, subjectCol, p.inkFaint, 13.5)
+					statusMark := tc.status
+					if tc.isRealFailure() {
+						statusMark = "failed"
+					}
+					a.renderToolMarks(c, statusMark, tc.diffAdded, tc.diffRemoved, p)
+				}
+
+				toolChevron(c, itemKey+"-chev", tc.expanded, expandable, verbCol, reduced)
+
+				// 跑着的那一行行尾数着跑了几秒，靠右（对齐 .tool-row-elapsed）。
+				if running && !tc.startedAt.IsZero() {
+					ui.Spacer(c)
+					elapsed := max(time.Duration(0), c.Now().Sub(tc.startedAt))
+					c.After(time.Second - elapsed%time.Second)
+					ui.Text(c, formatElapsed(elapsed)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+				}
+			})
+		})
+		// 详情上一帧露出的高度；OnClick 在这次构建完才跑，读得到下面赋的值。
+		var detailShown float32
+		if expandable {
+			row.OnClick(func() {
+				shrinking := float32(0)
+				if tc.expanded {
+					shrinking = detailShown
+				}
+				view.holdTranscript(c.Now(), shrinking)
+				tc.expanded = !tc.expanded
+			})
+		}
+
+		if expandable {
+			detailShown = plumeCollapse(c, itemKey+"-body", tc.expanded, reduced, func() {
+				ui.Box(c).FillWidth().Padding(0, 8, 8, 8).Children(func() {
+					a.buildToolCallDetail(c, itemKey, tc, cwd, p)
 				})
 			})
 		}

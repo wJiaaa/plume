@@ -1,4 +1,4 @@
-// 对话交互动作：续写、重试、消息原地编辑、撤回确认、会话分叉、引文与看图器控制。
+// app_actions.go 负责续跑、重试、行内编辑、撤回确认、会话分叉、消息引用与灯箱控制。
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -160,7 +161,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "撤回消息失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.replaceSessionSummary(updated)
@@ -190,7 +191,7 @@ func (a *app) forkAtMessage(msg *chatMessage) {
 		forked, err := store.Fork(context.Background(), sid, throughSeq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "分叉失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppForkFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.sessions = append([]session.Summary{forked}, a.sessions...)
@@ -278,35 +279,4 @@ func (a *app) openImageLightbox(images []lightboxImage, index int) {
 
 func (a *app) closeImageLightbox() {
 	a.lightbox = nil
-}
-
-// adoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它。
-func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
-	view.id = summary.ID
-	a.views[summary.ID] = view
-	a.sessions = append([]session.Summary{summary}, a.sessions...)
-	// 若在建库完成前已经入队过消息，补写进数据库队列。
-	if len(view.queue) > 0 && a.store != nil {
-		pending := make([]session.QueueItem, len(view.queue))
-		copy(pending, view.queue)
-		store, sid := a.store, summary.ID
-		go func() {
-			for _, item := range pending {
-				_, _ = store.Enqueue(context.Background(), sid, item)
-			}
-		}()
-	}
-	if a.draft != view {
-		return
-	}
-	a.draft = nil
-	if a.currentID == "" {
-		a.migrateDraftPanelState(summary.ID)
-		a.currentID = summary.ID
-		// 后退不回到一个已经发出去的空白新对话。
-		a.history[a.historyIdx] = summary.ID
-	}
-	if a.refreshTray != nil {
-		a.refreshTray()
-	}
 }

@@ -1,6 +1,4 @@
-// Package tools 提供 Plume 的 7 个基础内置工具：read、write、edit、ls、glob、grep、bash。
-// 所有工具都通过 internal/agent 的 Tool 接口注册，并统一遵守 internal/workspace 的路径边界与 internal/sandbox 的命令沙箱。
-// 文件组织：tools.go（注册与审批公共逻辑）、tool_file.go（read/write/edit）、tool_search.go（ls/glob/grep）、tool_bash.go（bash）。
+// tools.go 负责注册内置工具集并提供统一输出截断与读写权限审批校验。
 package tools
 
 import (
@@ -10,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/agent"
+	"plume/internal/locales"
 	"plume/internal/workspace"
 )
 
@@ -57,7 +56,7 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 	}
 	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 		ToolName:    toolName,
-		Title:       "允许读取文件？",
+		Title:       locales.ToolAskReadTitle(),
 		Summary:     shown,
 		Reason:      dec.Reason,
 		Detail:      dec.Path,
@@ -69,7 +68,7 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 		if ctx.Err() != nil {
 			status = "stopped"
 		}
-		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: "已拒绝读取 " + filepath.Base(shown)}
+		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRead(filepath.Base(shown))}
 	}
 	return dec.Path, nil
 }
@@ -86,7 +85,7 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 	}
 	reason := dec.Reason
 	if reason == "" {
-		reason = "当前为「请求批准」模式，修改文件前需要确认"
+		reason = locales.ToolAskWriteReasonModeAsk()
 	}
 	allowAlways := dec.AllowAlways && !dec.MustAskHuman
 	subj := ""
@@ -97,9 +96,13 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 			subj = "write:" + filepath.Dir(dec.Path)
 		}
 	}
+	title := locales.ToolAskEditTitle()
+	if toolName == "write" {
+		title = locales.ToolAskWriteTitle()
+	}
 	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 		ToolName:    toolName,
-		Title:       fmt.Sprintf("允许%s文件？", map[string]string{"write": "写入", "edit": "修改"}[toolName]),
+		Title:       title,
 		Summary:     shown,
 		Reason:      reason,
 		Detail:      dec.Path,
@@ -114,7 +117,7 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 		if ctx.Err() != nil {
 			status = "stopped"
 		}
-		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: "已拒绝修改 " + filepath.Base(shown)}
+		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
 	}
 	return dec.Path, nil
 }

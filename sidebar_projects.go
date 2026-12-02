@@ -1,4 +1,4 @@
-// 侧栏项目分组头渲染、折叠控制与项目快捷操作按钮。
+// sidebar_projects.go 渲染侧栏项目分组块、拖拽重排交互与项目级快捷新建/菜单按钮。
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/locales"
 	"plume/internal/project"
 	"plume/internal/session"
 )
@@ -19,17 +20,16 @@ func (a *app) buildSidebarProjectGroup(
 	projIdx int,
 	proj project.Project,
 	sessions []session.Summary,
+	nodes []sessionTreeNode,
+	rootIDs []string,
 	now time.Time,
 	p palette,
 ) {
+	m := locales.In(c.Locale())
 	secKey := projectKeyPrefix + proj.ID
 	open := !a.isSectionCollapsed(secKey)
 	rowKey := keyPrefix + "proj-" + proj.ID
 	canDragProj := len(a.projects) > 1
-	projIDs := make([]string, len(a.projects))
-	for i, pr := range a.projects {
-		projIDs[i] = pr.ID
-	}
 
 	dropBefore := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from > projIdx
 	dropAfter := canDragProj && a.sessionList.projDrag.started && a.sessionList.projDrag.to == projIdx && a.sessionList.projDrag.from < projIdx
@@ -67,7 +67,7 @@ func (a *app) buildSidebarProjectGroup(
 
 		shell.Children(func() {
 			btn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(30).Padding(0, 8, 0, 8).Radius(p.rBtn).
-				Cursor(ui.CursorPointer).Label("项目 " + proj.Name).Tooltip(shortenHomePath(proj.Path))
+				Cursor(ui.CursorPointer).Label(m.SidebarProjectLabel(proj.Name)).Tooltip(shortenHomePath(proj.Path))
 			if btn.RightClicked() {
 				openMenuAtPoint(btn)
 			}
@@ -90,6 +90,10 @@ func (a *app) buildSidebarProjectGroup(
 							pd.started = true
 						}
 						if pd.started {
+							projIDs := make([]string, len(a.projects))
+							for i, pr := range a.projects {
+								projIDs[i] = pr.ID
+							}
 							pd.to = computeDropTargetIndex(projIDs, a.sessionList.projRects, "", pd.from, pd.startY+pd.deltaY)
 						}
 					}
@@ -134,10 +138,10 @@ func (a *app) buildSidebarProjectGroup(
 					ui.Row(c.Key(rowKey+"-actions")).Absolute().Right(4).Top(4).Height(22).Gap(2).AlignItems(ui.Center),
 					hoverRevealTransition(),
 				).Children(func() {
-					a.sidebarSmallIconButton(c, rowKey+"-new", fmt.Sprintf("在「%s」新建会话", proj.Name), "新建会话", iconPlus, false, p, func() {
+					a.sidebarSmallIconButton(c, rowKey+"-new", m.SidebarProjectNewSessionLabel(proj.Name), m.SidebarProjectNewSession(), iconPlus, false, p, func() {
 						a.newChatInProject(pid)
 					}, openMenuAtPoint)
-					moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", fmt.Sprintf("「%s」的项目操作", proj.Name), "项目操作", iconMoreHorizontal, menuOpen, p, nil, openMenuAtPoint)
+					moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", m.SidebarProjectActionsLabel(proj.Name), m.SidebarProjectActions(), iconMoreHorizontal, menuOpen, p, nil, openMenuAtPoint)
 					if menuOpen && !a.projectMenu.fromPoint {
 						moreBtn.Bind(&a.projectMenuAnchorHandle)
 					}
@@ -156,7 +160,7 @@ func (a *app) buildSidebarProjectGroup(
 		if len(sessions) > 0 {
 			plumeCollapsibleBlock(c, rowKey+"-children", open, a.reduceMotion(c), func() {
 				ui.Column(c).FillWidth().Padding(0, 0, 0, 8).Children(func() {
-					a.buildSessionTreeRows(c, keyPrefix+"psess-", proj.ID, sessions, true, now, p)
+					a.buildSessionTreeNodes(c, keyPrefix+"psess-", proj.ID, nodes, rootIDs, true, now, p)
 				})
 			})
 		}

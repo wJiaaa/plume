@@ -3,6 +3,10 @@
   "identifier": "ai.plume.app",
   "version": "0.1.0",
   "out": "build",
+  "i18n": {
+    "dir": "internal/locales",
+    "source": "zh-Hans"
+  },
   "macos": { "minimumSystemVersion": "13.0" },
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }

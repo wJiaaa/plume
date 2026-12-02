@@ -1,4 +1,4 @@
-// 全屏图片看图器（缩放、平移、上下张切换与媒体文件读取）。
+// overlays_lightbox.go 负责媒体原图读取与支持缩放/切图/复制/保存的全屏图片灯箱。
 package main
 
 import (
@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 func (a *app) readMediaImageBytes(relOrAbs string) ([]byte, error) {
@@ -34,6 +36,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 	if lb == nil || len(lb.images) == 0 {
 		return
 	}
+	m := locales.In(c.Locale())
 	if lb.index < 0 || lb.index >= len(lb.images) {
 		lb.index = 0
 	}
@@ -41,7 +44,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		lb.scale = 1
 	}
 	cur := lb.images[lb.index]
-	bmp := a.mediaBitmap(cur.path)
+	bmp, bmpLoading := a.mediaBitmapState(cur.path)
 	winW, winH := c.Size()
 
 	resetTransform := func() {
@@ -73,7 +76,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		// 底层 72% 深色遮罩：点击空白关闭，不包裹图片与按钮避免误关。
 		scrim := ui.ButtonBase(c.Key("lightbox-backdrop")).Absolute().Fill().
 			Background(ui.RGBA(0, 0, 0, 0.72)).Modal().
-			Role(ui.RoleDialog).Label("图片预览：" + cur.title)
+			Role(ui.RoleDialog).Label(m.LightboxLabel(cur.title))
 		p.motion(scrim, motion.BackdropFade())
 
 		if scrim.OverlayShortcut(0, ui.KeyEscape) {
@@ -125,9 +128,13 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 			stage.Children(func() {
 				if bmp != nil {
 					ui.Image(c, bmp).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
+				} else if bmpLoading {
+					ui.Box(c).Padding(24, 32).Background(p.float).Children(func() {
+						ui.Text(c, m.CommonLoading()).FontSize(13).TextColor(p.inkMuted)
+					})
 				} else {
 					ui.Box(c).Padding(24, 32).Background(p.float).Children(func() {
-						ui.Text(c, "无法加载图片："+cur.title).FontSize(13).TextColor(p.inkMuted)
+						ui.Text(c, m.LightboxLoadFailed(cur.title)).FontSize(13).TextColor(p.inkMuted)
 					})
 				}
 			})
@@ -158,25 +165,25 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 				if copied {
 					cpIcon, cpCol = iconCheck, p.ok
 				}
-				glassIconBtn("lightbox-copy", cpIcon, "复制图片", "复制图片到剪贴板", cpCol, func() {
+				glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
 					raw, err := a.readMediaImageBytes(cur.path)
 					if err != nil {
-						a.pushToast(ui.Toast{Title: "复制图片失败：" + err.Error(), Type: "error"})
+						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					if err := mygo.Clipboard.WriteImage(raw); err != nil {
-						a.pushToast(ui.Toast{Title: "复制图片失败：" + err.Error(), Type: "error"})
+						a.pushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					lb.copiedUntil = c.Now().Add(1500 * time.Millisecond)
 				})
-				glassIconBtn("lightbox-save", iconDownload, "另存为", "保存图片到本地", ui.RGB(255, 255, 255), func() {
+				glassIconBtn("lightbox-save", iconDownload, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), ui.RGB(255, 255, 255), func() {
 					if a.saveFileDialog == nil {
 						return
 					}
 					raw, err := a.readMediaImageBytes(cur.path)
 					if err != nil {
-						a.pushToast(ui.Toast{Title: "读取原图失败：" + err.Error(), Type: "error"})
+						a.pushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
 						return
 					}
 					saveDlg, update := a.saveFileDialog, a.update
@@ -186,7 +193,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					}
 					go func() {
 						dst, err := saveDlg(mygo.SaveDialogOptions{
-							Title:       "保存图片",
+							Title:       locales.LightboxSaveDialogTitle(),
 							DefaultPath: defName,
 						})
 						if err != nil || strings.TrimSpace(dst) == "" {
@@ -194,28 +201,28 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 						}
 						if wErr := os.WriteFile(dst, raw, 0o644); wErr != nil {
 							update(func() {
-								a.pushToast(ui.Toast{Title: "保存图片失败：" + wErr.Error(), Type: "error"})
+								a.pushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
 							})
 							return
 						}
 						update(func() {
-							a.pushToast(ui.Toast{Title: "已保存图片到 " + filepath.Base(dst)})
+							a.pushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
 						})
 					}()
 				})
-				glassIconBtn("lightbox-close", iconClose, "关闭图片预览", "关闭 (Esc)", ui.RGB(255, 255, 255), a.closeImageLightbox)
+				glassIconBtn("lightbox-close", iconClose, m.LightboxCloseLabel(), m.SettingsCloseTooltip(), ui.RGB(255, 255, 255), a.closeImageLightbox)
 			})
 		})
 
 		// 左下角毛玻璃缩放条（- / 100% / + / 适应）。
 		ui.Row(c.Key("lightbox-zoombar")).Absolute().Left(20).Bottom(20).Padding(4, 6).Gap(2).Radius(19).
 			Background(glassPillBg).Border(1, glassPillBorder).AlignItems(ui.Center).Children(func() {
-			glassIconBtn("lightbox-zoom-out", iconZoomOut, "缩小", "缩小 (-)", ui.RGB(255, 255, 255), func() {
+			glassIconBtn("lightbox-zoom-out", iconZoomOut, m.LightboxZoomOutLabel(), m.LightboxZoomOutTooltip(), ui.RGB(255, 255, 255), func() {
 				setScale(lb.scale / 1.25)
 			})
 			pctLabel := fmt.Sprintf("%d%%", int(math.Round(float64(lb.scale)*100)))
 			pctBtn := ui.ButtonBase(c.Key("lightbox-zoom-pct")).Height(28).Padding(0, 8).Radius(14).Center().
-				Cursor(ui.CursorPointer).Label("重置缩放").Tooltip("重置为 100% (0)")
+				Cursor(ui.CursorPointer).Label(m.LightboxZoomResetLabel()).Tooltip(m.LightboxZoomResetTooltip())
 			p.hover(pctBtn)
 			if pctBtn.Hovered() {
 				pctBtn.Background(ui.RGBA(255, 255, 255, 0.14))
@@ -224,11 +231,11 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 				ui.Text(c, pctLabel).FontSize(12).TextColor(ui.RGB(255, 255, 255)).FontFeatures("tnum").SingleLine()
 			})
 			pctBtn.OnClick(resetTransform)
-			glassIconBtn("lightbox-zoom-in", iconZoomIn, "放大", "放大 (+)", ui.RGB(255, 255, 255), func() {
+			glassIconBtn("lightbox-zoom-in", iconZoomIn, m.LightboxZoomInLabel(), m.LightboxZoomInTooltip(), ui.RGB(255, 255, 255), func() {
 				setScale(lb.scale * 1.25)
 			})
 			if lb.scale != 1 || lb.offsetX != 0 || lb.offsetY != 0 {
-				glassIconBtn("lightbox-zoom-fit", iconMaximize2, "适应窗口", "适应窗口 (0)", ui.RGB(255, 255, 255), resetTransform)
+				glassIconBtn("lightbox-zoom-fit", iconMaximize2, m.LightboxZoomFitLabel(), m.LightboxZoomFitTooltip(), ui.RGB(255, 255, 255), resetTransform)
 			}
 		})
 
@@ -244,7 +251,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 
 			prevBtn := ui.ButtonBase(c.Key("lightbox-prev")).Absolute().Left(20).Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
 				Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).
-				Label("上一张")
+				Label(m.LightboxPrev())
 			p.hover(prevBtn)
 			if prevBtn.Hovered() {
 				prevBtn.Background(ui.RGBA(255, 255, 255, 0.24))
@@ -256,7 +263,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 
 			nextBtn := ui.ButtonBase(c.Key("lightbox-next")).Absolute().Right(20).Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
 				Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).
-				Label("下一张")
+				Label(m.LightboxNext())
 			p.hover(nextBtn)
 			if nextBtn.Hovered() {
 				nextBtn.Background(ui.RGBA(255, 255, 255, 0.24))

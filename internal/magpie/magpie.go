@@ -10,10 +10,11 @@ package magpie
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"plume/internal/locales"
 )
 
 // 都在数据目录的 `magpie/` 下。
@@ -175,7 +176,7 @@ func Read(dataDir string) (Gateway, error) {
 	path := CredentialsPath(dataDir)
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return Gateway{}, fmt.Errorf("读不了 %s：%w", path, err)
+		return Gateway{}, locales.Wrap(locales.MagpieReadFailed(path, err.Error()), err)
 	}
 	var file struct {
 		Magpie *struct {
@@ -191,7 +192,7 @@ func Read(dataDir string) (Gateway, error) {
 	}
 	if strings.TrimSpace(string(raw)) != "" {
 		if err := json.Unmarshal(raw, &file); err != nil {
-			return Gateway{}, fmt.Errorf("%s 不是有效的 JSON", path)
+			return Gateway{}, errors.New(locales.MagpieInvalidJSON(path))
 		}
 	}
 	// 缺字段是常态：Magpie 断开时逐键删掉，留下空的 `magpie` 块。

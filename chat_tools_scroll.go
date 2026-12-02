@@ -1,4 +1,4 @@
-// 工具详情/Diff 等内嵌滚动容器的滚动接管与边界冒泡防抖锁（nestedScrollLock）。
+// chat_tools_scroll.go 实现工具输出嵌套滚动防穿透状态锁，避免滚轮误触外层对话流。
 package main
 
 import (

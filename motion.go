@@ -1,4 +1,4 @@
-// Plume 动效曲线、安全过渡预设、元素入场/旋转箭头与可折叠容器原语。
+// motion.go 定义全局动效曲线常量、过渡参数、气泡到达入场动画与旋转指示箭头。
 package main
 
 import (
@@ -7,8 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
-
-	"plume/internal/ui/theme"
 )
 
 // Plume 自己的动效。曲线、时长和过渡预设优先用 satin-mygo/motion；这里集中放 Plume 特有曲线、
@@ -23,9 +21,18 @@ const (
 	decorativeFrameRate = 60
 
 	// 对齐旧 Plume theme.css 的自定义时长档位。
+	plumeDurationQuick  = 120 * time.Millisecond // --plume-t-quick
 	plumeDurationBase   = 200 * time.Millisecond // --plume-t-base
 	plumeDurationReveal = 260 * time.Millisecond // --plume-t-reveal
 	plumeDurationSlow   = 300 * time.Millisecond // --plume-t-slow
+	plumeDurationArrive = 450 * time.Millisecond // --plume-t-arrive
+
+	// userBubbleSentWindow 对齐旧 Plume UserBubble.tsx 的 SENT_JUST_NOW（3000ms）。
+	userBubbleSentWindow = 3 * time.Second
+
+	// 对齐旧 Plume motion.css .plume-glide：2.6s 周期，前 48% 扫过文字，后 52% 保持安静底色留白。
+	plumeGlidePeriodMs   = 2600.0
+	plumeGlideActiveFrac = 0.48
 
 	// returnGlideDuration 对齐旧 Plume useFollowBottom.ts 的 GLIDE_MS（点「回到底部」的滑行时长）。
 	returnGlideDuration = 420 * time.Millisecond
@@ -107,21 +114,23 @@ func hoverRevealTransition() ui.ElementTransition {
 	}
 }
 
-// drawActionSpinner 画对齐旧 Plume ActionSpinner 的旋转圆弧：淡圆轨 + 1/4 亮弧 900ms 匀速旋转。
+// drawActionSpinner 对齐原版 Plume ActionSpinner（motion.css .plume-arc）：
+// 0.18 淡圆轨 + 110° 亮弧 1100ms 匀速旋转；减少动态效果时隐藏亮弧并把轨道提亮到 0.5。
 func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
 	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		strokeW := max(float32(1.4), size*0.115)
-		rad := max(float32(1), (min(r.W, r.H)-strokeW)/2)
+		boxSize := min(r.W, r.H)
+		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
+		rad := max(float32(1), boxSize*(10.0/24.0))
 		track := (&ui.Path{}).Circle(cx, cy, rad)
-		painter.StrokePath(track, strokeW, col.Alpha(0.22))
-
-		start := float32(0)
-		if !reduced {
-			painter.AnimationFrameRate(decorativeFrameRate)
-			start = float32(math.Mod(float64(painter.Now().UnixMilli()), 900.0) / 900.0)
+		if reduced {
+			painter.StrokePath(track, strokeW, col.Alpha(0.5))
+			return
 		}
-		const arcLen float32 = 0.28
+		painter.StrokePath(track, strokeW, col.Alpha(0.18))
+		painter.AnimationFrameRate(thinkingOrbFrameRate)
+		start := float32(math.Mod(float64(painter.Now().UnixMilli()), 1100.0) / 1100.0)
+		const arcLen float32 = 19.2 / (2 * math.Pi * 10)
 		end := start + arcLen
 		if end <= 1 {
 			arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(start, end)
@@ -135,17 +144,135 @@ func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) 
 	})
 }
 
+type poseFromState struct {
+	armed         bool
+	armedAt       time.Time
+	hadZeroBounds bool
+	started       bool
+}
+
 // animateFrom 让元素第一次构建时摆在 from，下一帧起按 anim 走向 to。mygo 第一次拿到姿态会直接摆上去，
-// 所以要先摆起点、再要一帧给终点。动画只重绘，不重跑视图；减少动态效果时直接到位，只有 Fade 照样淡入。
+// 所以要先摆起点、再要一帧给终点。若同一帧内因事件消费或悬停节点消失触发多轮 pass，须继续保持在 from，
+// 直到该帧真正提交后再切到 to，避免 Pass 2 在 samplePose 首次提交前把动画覆写吞掉。
 func animateFrom(c *ui.Context, el ui.Element, from, to ui.Pose, anim ui.Animation) {
-	started := ui.Local(el, "plume-pose-started", func() bool { return false })
-	pose := to
-	if !*started {
-		pose = from
-		*started = true
-		c.Invalidate()
+	st := ui.Local(el, "plume-pose-started", func() poseFromState { return poseFromState{} })
+	now := c.Now()
+	b := el.Bounds()
+	if !st.armed {
+		st.armed = true
+		st.armedAt = now
+		st.hadZeroBounds = b.W == 0 && b.H == 0
+		el.AnimatePose(from, anim)
+		c.AnimationFrame()
+		return
 	}
-	el.AnimatePose(pose, anim)
+	if !st.started {
+		sameFrame := !now.After(st.armedAt) && (!st.hadZeroBounds || (b.W == 0 && b.H == 0))
+		if sameFrame {
+			el.AnimatePose(from, anim)
+			c.AnimationFrame()
+			return
+		}
+		st.started = true
+	}
+	el.AnimatePose(to, anim)
+}
+
+type mountFreshState struct {
+	seenAt        time.Time
+	hadZeroBounds bool
+	settled       bool
+}
+
+// isFreshMount 判断容器是否正处于首次挂载的同一帧（含该帧内的多轮 pass），对齐旧 Plume Arrival.fresh：
+// 打开、切回会话或新开独立窗口时已有消息不播入场动画；下一帧起返回 false，再发出的消息按实时到达处理。
+func isFreshMount(c *ui.Context, container ui.Element) bool {
+	st := ui.Local(container, "plume-fresh-mount", func() mountFreshState { return mountFreshState{} })
+	if st.settled {
+		return false
+	}
+	now := c.Now()
+	b := container.Bounds()
+	if st.seenAt.IsZero() {
+		st.seenAt = now
+		st.hadZeroBounds = b.W == 0 && b.H == 0
+		return true
+	}
+	sameFrame := !now.After(st.seenAt) && (!st.hadZeroBounds || (b.W == 0 && b.H == 0))
+	if sameFrame {
+		return true
+	}
+	st.settled = true
+	return false
+}
+
+type userBubbleArriveState struct {
+	startAt time.Time
+	sentAt  time.Time
+	done    bool
+}
+
+// userBubbleArriveTransform 计算用户消息气泡入场在时刻 elapsed 下的位移与缩放，
+// 严格对齐旧 Plume conversation.css .plume-user-arrive + theme.css：
+// 450ms、cubic-bezier(0.34, 1.3, 0.64, 1)、translateY(6px) scale(0.92) -> 原位、无淡入。
+func userBubbleArriveTransform(elapsed time.Duration) (y, scale float32, done bool) {
+	if elapsed <= 0 {
+		return 6, 0.92, false
+	}
+	if elapsed >= plumeDurationArrive {
+		return 0, 1, true
+	}
+	frac := float32(elapsed) / float32(plumeDurationArrive)
+	p := easePlumeOvershoot(frac)
+	return 6 * (1 - p), 0.92 + 0.08*p, false
+}
+
+// applyUserBubbleArrive 对齐旧 Plume UserBubble.tsx + conversation.css .plume-user-arrive：
+// 1. 变换原点 (1, 0.5)，自 translateY(6px) scale(0.92) 按 450ms cubic-bezier(0.34, 1.3, 0.64, 1) 落定微弹，不淡入；
+// 2. 直接按视图时钟从第 0 帧推进，避免 AnimatePose 首两帧停在起点造成的起步发沉感与同帧多 pass 吞动画；
+// 3. 按窗口独立跟踪单次播放，且尊重应用三态 ReduceMotion（含「关闭」覆盖系统减少动态效果）；
+// 4. 首次挂载帧（freshMount，对应旧版 Arrival.fresh）、超时消息（>=3s）与虚拟列表重挂均不重播。
+func applyUserBubbleArrive(c *ui.Context, row ui.Element, m *chatMessage, freshMount, reduced bool) {
+	if m == nil || m.sentAt.IsZero() {
+		return
+	}
+	tracker := *ui.Local(c.Root(), "plume-user-arrive-tracker", func() map[int]*userBubbleArriveState {
+		return map[int]*userBubbleArriveState{}
+	})
+	bound := ui.Local(row, "plume-user-arrive-bound", func() bool { return false })
+	st, exists := tracker[m.id]
+	if !exists {
+		// 顺手清理早已超过新鲜窗口的已完成记录，避免长会话无限增长。
+		if len(tracker) > 32 {
+			for id, item := range tracker {
+				if item.done && time.Since(item.sentAt) >= userBubbleSentWindow {
+					delete(tracker, id)
+				}
+			}
+		}
+		if reduced || freshMount || time.Since(m.sentAt) >= userBubbleSentWindow {
+			tracker[m.id] = &userBubbleArriveState{sentAt: m.sentAt, done: true}
+			return
+		}
+		st = &userBubbleArriveState{startAt: c.Now(), sentAt: m.sentAt}
+		tracker[m.id] = st
+		*bound = true
+	} else {
+		if st.done || reduced || !*bound {
+			// 已播完、开启减少动态效果或元素卸载重挂（滚出回收/切走切回）时不再重播。
+			st.done = true
+			return
+		}
+	}
+
+	y, scale, done := userBubbleArriveTransform(c.Now().Sub(st.startAt))
+	if done {
+		st.done = true
+		return
+	}
+	// 先 Scale 再 Translate 对应矩阵 T(0, y) * S(scale, scale)，与 CSS translateY(y) scale(scale) 完全一致。
+	row.TransformOrigin(1, 0.5).Scale(scale, scale).Translate(0, y)
+	c.AnimationFrame()
 }
 
 // animateArrivalFade 让新出现在实时消息流里的元素按 dur 轻柔淡入；减少动态效果时直接到位。
@@ -161,14 +288,40 @@ func staggerAnimation(index int) ui.Animation {
 	return *motion.Stagger(index).Animation
 }
 
-// rotatingChevron 画 0°→90° 旋转的展开/折叠小箭头，统一曲线与基线微调。
+// rotatingChevron 画 0°→90° 旋转的展开/折叠小箭头，统一曲线（200ms --plume-e-out）与基线微调。
 func rotatingChevron(c *ui.Context, open bool, size float32, col ui.Color, offsetY float32, reduced bool) ui.Element {
 	pose := ui.Pose{Y: offsetY}
 	if open {
 		pose.Rotate = 90
 	}
 	return ui.Icon(c, iconChevron).Size(size, size).TextColor(col).Shrink(0).
-		AnimatePose(pose, animOrInstant(ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced))
+		AnimatePose(pose, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
+}
+
+// toolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px、下沉 0.25px 居中、
+// 旋转走 200ms --plume-e-out，显隐走 120ms --plume-e-soft（可展开时 0.80 透明度，不可展开时透明占位防行内跳动）。
+func toolChevron(c *ui.Context, key string, open, shown bool, col ui.Color, reduced bool) ui.Element {
+	ic := ui.Icon(c.Key(key), iconChevron).Size(12, 12).TextColor(col).Shrink(0)
+	targetAlpha := float32(0)
+	if shown {
+		targetAlpha = 0.80
+	}
+	alpha := targetAlpha
+	if !reduced {
+		alpha = ic.AnimateTo("tool-chev-alpha", targetAlpha, ui.Animation{
+			Duration:  plumeDurationQuick,
+			Ease:      easePlumeSoft,
+			NonMotion: true,
+		})
+	} else {
+		ic.Jump("tool-chev-alpha", targetAlpha)
+	}
+	ic.Opacity(alpha)
+	pose := ui.Pose{Y: 0.25}
+	if open {
+		pose.Rotate = 90
+	}
+	return ic.AnimatePose(pose, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
 }
 
 // rotatingChevronReveal 画带悬停显隐的 0°→90° 折叠箭头（用于侧栏分组头）。
@@ -192,63 +345,4 @@ func rotatingDropdownChevron(c *ui.Context, open bool, size float32, col ui.Colo
 	}
 	return ui.Icon(c, iconChevronDown).Size(size, size).TextColor(col).Shrink(0).
 		AnimatePose(pose, animOrInstant(ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced))
-}
-
-// plumeCollapseTransition 对齐旧 Plume Collapse：展开 220ms 柔和淡入上浮；
-// 正常流中收起/移除不做退出残影，避免下方兄弟容器上移时重叠。
-func plumeCollapseTransition() ui.ElementTransition {
-	return ui.ElementTransition{
-		Duration: 220 * time.Millisecond,
-		Ease:     easePlumeOut,
-		Enter:    &ui.Motion{Y: -4, Opacity: 0},
-	}
-}
-
-// plumeCollapsibleBlock 用 satin 的折叠过渡做常规分组/说明块的展开收起（高度同步过渡）。
-func plumeCollapsibleBlock(c *ui.Context, key string, open, reduced bool, body func()) {
-	ui.Column(c.Key(key)).FillWidth().Clip().Children(func() {
-		if !open {
-			return
-		}
-		inner := ui.Column(c.Key(key + "-inner")).FillWidth()
-		if !reduced {
-			transition := motion.Collapse()
-			transition.Height = true
-			theme.ApplyMotion(inner, transition)
-		}
-		inner.Children(body)
-	})
-}
-
-// plumeCollapse 对齐旧 Plume Collapse（scroll.css .plume-reveal）：展开、收起时高度在 300ms 里长出、收回
-// （--plume-t-slow），透明度 200ms（--plume-t-base），同用 --plume-e-out；下面的行跟着平滑推开、收拢。
-// 收起时内容留到高度归零才放掉。外层在收起时也一直构建：动画从它记着的 0 起步，第一次点开才有过程；
-// 打开着第一次构建（翻回来看历史）时原样出现，不演。
-// 返回上一帧露出的高度：开关收起时用它给转录末尾垫空白（见 sessionView.holdTranscript）。
-func plumeCollapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 {
-	target := float32(0)
-	if open {
-		target = 1
-	}
-	clip := ui.Column(c.Key(key)).FillWidth().Shrink(0)
-	grow := clip.AnimateTo("collapse-grow", target, animOrInstant(ui.Animation{Duration: plumeDurationSlow, Ease: easePlumeOut}, reduced))
-	fade := clip.AnimateTo("collapse-fade", target, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
-	if !open && grow == 0 {
-		return 0
-	}
-	shown := clip.Bounds().H
-	clip.Opacity(fade)
-	var body ui.Element
-	clip.Children(func() {
-		body = ui.Column(c.Key(key + "-body")).FillWidth().Shrink(0)
-		body.Children(fn)
-	})
-	if grow < 1 {
-		// 过渡中内容脱离文档流按自身高度排（同旧版 grid 行里 min-height: 0 的内容不被压扁），
-		// 外层只裁切；不然里面定高的块（读文件的编辑器框）会跟着被压扁、还自己滚动。
-		// 内容上一帧的高度：刚展开时是 0，下一帧量到真高再随进度长出来。
-		body.Absolute().Top(0).Left(0).Right(0)
-		clip.ClipY().Height(grow * body.Bounds().H)
-	}
-	return shown
 }

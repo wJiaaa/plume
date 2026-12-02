@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/prefs"
 )
 
@@ -237,7 +238,7 @@ func loadPreferences(dataDir string) (preferences, error) {
 		return prefs, err
 	}
 	if err := json.Unmarshal(raw, &prefs); err != nil {
-		return defaultPreferences(), fmt.Errorf("%s 不是有效的 JSON：%w", preferencesPath(dataDir), err)
+		return defaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(preferencesPath(dataDir), err.Error()))
 	}
 	if prefs.Accent < 0 || prefs.Accent >= len(accentPresets) {
 		prefs.Accent = 0
@@ -267,7 +268,7 @@ func (a *app) writePreferencesInOrder() {
 	dataDir, update := a.dataDir, a.update
 	for body := range a.preferenceWrites {
 		if err := writePreferences(dataDir, body); err != nil {
-			message := "保存偏好设置失败：" + err.Error()
+			message := locales.ErrorPrefsSaveFailed(err.Error())
 			update(func() { a.errorText = message })
 		}
 	}

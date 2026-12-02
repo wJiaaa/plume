@@ -1,4 +1,4 @@
-// 消息发送入口、待发送队列入队/编辑/排序/插队发送与截断重发调度。
+// app_queue.go 负责输入框发送调度、异步扩展触发、待发送消息队列管理与截断重跑。
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -33,16 +34,29 @@ func (a *app) sendFromComposer(text string) {
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
 	delete(a.drafts, a.currentID)
-	if len(atts) == 0 && len(qs) == 0 {
-		expanded, handled := a.expandComposerText(text)
-		if handled {
+	if trimmed := strings.TrimSpace(text); trimmed == "/clear" {
+		a.openSession("")
+		return
+	}
+	if text != "" {
+		snap, needsIO := a.captureComposerExpandSnapshot(text)
+		if needsIO && a.update != nil {
+			update := a.update
+			rawText := text
+			go func() {
+				expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(rawText, snap)
+				update(func() {
+					if scanned {
+						a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
+					}
+					a.sendMessageWithQuotes(expanded, atts, qs)
+				})
+			}()
 			return
 		}
-		text = expanded
-	} else if text != "" {
-		expanded, handled := a.expandComposerText(text)
-		if handled {
-			return
+		expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(text, snap)
+		if scanned {
+			a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
 		}
 		text = expanded
 	}
@@ -104,7 +118,7 @@ func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content
 		saved, err := store.Enqueue(context.Background(), sid, item)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "写入排队消息失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			for i := range view.queue {
@@ -227,7 +241,7 @@ func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, im
 		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "更新历史失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.replaceSessionSummary(updated)

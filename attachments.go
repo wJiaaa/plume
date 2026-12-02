@@ -1,8 +1,10 @@
 package main
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,12 +15,79 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 const (
 	maxImageAttachmentBytes = 10 * 1024 * 1024 // 10 MiB
 	maxTextAttachmentBytes  = 512 * 1024       // 512 KiB
+	maxMediaBitmapCache     = 48
 )
+
+type mediaBitmapEntry struct {
+	key string
+	bmp *ui.Bitmap
+}
+
+// mediaBitmapCache 以固定容量 LRU 缓存已解码的会话图片，并记录异步加载中与失败项。
+type mediaBitmapCache struct {
+	order   *list.List
+	entries map[string]*list.Element
+	loading map[string]bool
+	failed  map[string]bool
+}
+
+func (c *mediaBitmapCache) init() {
+	if c.order == nil {
+		c.order = list.New()
+	}
+	if c.entries == nil {
+		c.entries = map[string]*list.Element{}
+	}
+	if c.loading == nil {
+		c.loading = map[string]bool{}
+	}
+	if c.failed == nil {
+		c.failed = map[string]bool{}
+	}
+}
+
+func (c *mediaBitmapCache) get(key string) (*ui.Bitmap, bool) {
+	if c.entries == nil {
+		return nil, false
+	}
+	el, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	c.order.MoveToFront(el)
+	return el.Value.(*mediaBitmapEntry).bmp, true
+}
+
+func (c *mediaBitmapCache) put(key string, bmp *ui.Bitmap, limit int) {
+	c.init()
+	delete(c.loading, key)
+	delete(c.failed, key)
+	if el, ok := c.entries[key]; ok {
+		el.Value.(*mediaBitmapEntry).bmp = bmp
+		c.order.MoveToFront(el)
+		return
+	}
+	el := c.order.PushFront(&mediaBitmapEntry{key: key, bmp: bmp})
+	c.entries[key] = el
+	for limit > 0 && c.order.Len() > limit {
+		tail := c.order.Back()
+		if tail == nil {
+			break
+		}
+		c.order.Remove(tail)
+		delete(c.entries, tail.Value.(*mediaBitmapEntry).key)
+	}
+}
+
+func (c *mediaBitmapCache) len() int {
+	return len(c.entries)
+}
 
 // pendingAttachment 是输入框上挂着、尚未发出的附件（图片或文本文件）。
 type pendingAttachment struct {
@@ -39,17 +108,17 @@ func (a *app) mediaDir() string {
 // saveImageAttachment 把图片字节按内容哈希存进 session-media/，返回待发附件。
 func (a *app) saveImageAttachment(name string, raw []byte, mediaType string) (pendingAttachment, error) {
 	if len(raw) == 0 {
-		return pendingAttachment{}, fmt.Errorf("图片内容为空")
+		return pendingAttachment{}, errors.New(locales.AttachImageEmpty())
 	}
 	if len(raw) > maxImageAttachmentBytes {
-		return pendingAttachment{}, fmt.Errorf("图片超过 10 MiB 上限")
+		return pendingAttachment{}, errors.New(locales.AttachImageTooLarge())
 	}
 	if mediaType == "" {
 		mediaType = detectImageMediaType(raw, name)
 	}
 	ext := extForImageMediaType(mediaType)
 	if ext == "" {
-		return pendingAttachment{}, fmt.Errorf("暂不支持的图片格式：%s", mediaType)
+		return pendingAttachment{}, errors.New(locales.AttachImageUnsupported(mediaType))
 	}
 	dir := a.mediaDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -63,8 +132,11 @@ func (a *app) saveImageAttachment(name string, raw []byte, mediaType string) (pe
 			return pendingAttachment{}, err
 		}
 	}
+	if bmp, err := ui.DecodeBitmap(raw); err == nil {
+		a.mediaBitmaps.put(filename, bmp, maxMediaBitmapCache)
+	}
 	if name == "" {
-		name = "剪贴板图片" + ext
+		name = locales.AttachClipboardName() + ext
 	}
 	a.nextAttachmentID++
 	return pendingAttachment{
@@ -83,7 +155,7 @@ func (a *app) loadFileAttachment(path string) (pendingAttachment, error) {
 		return pendingAttachment{}, err
 	}
 	if info.IsDir() {
-		return pendingAttachment{}, fmt.Errorf("不能直接附加文件夹：%s", filepath.Base(path))
+		return pendingAttachment{}, errors.New(locales.AttachFolderUnsupported(filepath.Base(path)))
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -94,10 +166,10 @@ func (a *app) loadFileAttachment(path string) (pendingAttachment, error) {
 		return a.saveImageAttachment(name, raw, mt)
 	}
 	if len(raw) > maxTextAttachmentBytes {
-		return pendingAttachment{}, fmt.Errorf("文本文件 %s 超过 512 KiB 上限", name)
+		return pendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
 	}
 	if !utf8.Valid(raw) {
-		return pendingAttachment{}, fmt.Errorf("不支持的二进制文件：%s", name)
+		return pendingAttachment{}, errors.New(locales.AttachBinaryUnsupported(name))
 	}
 	a.nextAttachmentID++
 	return pendingAttachment{
@@ -108,28 +180,60 @@ func (a *app) loadFileAttachment(path string) (pendingAttachment, error) {
 	}, nil
 }
 
-// mediaBitmap 读取并缓存 session-media/ 里的位图，避免每帧重复解码。
-func (a *app) mediaBitmap(relPath string) *ui.Bitmap {
+func (a *app) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
+	a.mediaBitmaps.init()
+	delete(a.mediaBitmaps.loading, key)
+	if err != nil || bmp == nil {
+		a.mediaBitmaps.failed[key] = true
+		return
+	}
+	a.mediaBitmaps.put(key, bmp, maxMediaBitmapCache)
+}
+
+// mediaBitmapState 查询 session-media/ 中图片的 LRU 缓存；未命中时在后台异步读盘解码并经 update 回填，不阻塞 UI 线程。
+func (a *app) mediaBitmapState(relPath string) (bmp *ui.Bitmap, loading bool) {
 	if relPath == "" {
-		return nil
+		return nil, false
 	}
-	if a.mediaBitmaps == nil {
-		a.mediaBitmaps = map[string]*ui.Bitmap{}
+	key := filepath.Base(relPath)
+	if cached, ok := a.mediaBitmaps.get(key); ok {
+		return cached, false
 	}
-	if bmp, ok := a.mediaBitmaps[relPath]; ok {
-		return bmp
+	if a.mediaBitmaps.failed[key] {
+		return nil, false
 	}
-	raw, err := os.ReadFile(filepath.Join(a.mediaDir(), filepath.Base(relPath)))
-	if err != nil {
-		a.mediaBitmaps[relPath] = nil
-		return nil
+	filePath := filepath.Join(a.mediaDir(), key)
+	if a.update == nil {
+		raw, err := os.ReadFile(filePath)
+		if err != nil {
+			a.finishMediaBitmapLoad(key, nil, err)
+			return nil, false
+		}
+		decoded, err := ui.DecodeBitmap(raw)
+		a.finishMediaBitmapLoad(key, decoded, err)
+		return decoded, false
 	}
-	bmp, err := ui.DecodeBitmap(raw)
-	if err != nil {
-		a.mediaBitmaps[relPath] = nil
-		return nil
+	a.mediaBitmaps.init()
+	if !a.mediaBitmaps.loading[key] {
+		a.mediaBitmaps.loading[key] = true
+		update := a.update
+		go func() {
+			raw, err := os.ReadFile(filePath)
+			var decoded *ui.Bitmap
+			if err == nil {
+				decoded, err = ui.DecodeBitmap(raw)
+			}
+			update(func() {
+				a.finishMediaBitmapLoad(key, decoded, err)
+			})
+		}()
 	}
-	a.mediaBitmaps[relPath] = bmp
+	return nil, true
+}
+
+// mediaBitmap 读取并缓存 session-media/ 里的位图，未加载完成时返回 nil 并在后台触发解码。
+func (a *app) mediaBitmap(relPath string) *ui.Bitmap {
+	bmp, _ := a.mediaBitmapState(relPath)
 	return bmp
 }
 

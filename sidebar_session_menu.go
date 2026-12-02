@@ -1,11 +1,74 @@
-// 会话右键与标题区上下文菜单（置顶、移到项目、独立窗口、导出、归档与删除）。
+// sidebar_session_menu.go 渲染项目排序菜单与会话右键/更多操作菜单。
 package main
 
 import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
+
+// buildProjectSortMenu 画「项目」标题右侧的列表排序与展开/收起菜单。
+func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
+	if !a.sessionList.projectSortMenuOpen {
+		return
+	}
+	m := locales.In(c.Locale())
+	curMode := a.prefs.projectSortMode()
+	a.buildPopover(c, p, popoverSpec{
+		key:          "project-sort-menu",
+		anchorHandle: a.sessionList.projectSortBtnHandle,
+		placement:    popoverBottom,
+		align:        popoverAlignEnd,
+		width:        popoverWidthCompact,
+		role:         ui.RoleMenu,
+		label:        m.ProjectSortMenuLabel(),
+		onClose:      func() { a.sessionList.projectSortMenuOpen = false },
+		body: func(_ ui.Element) {
+			sortOpts := []struct {
+				mode  string
+				label string
+			}{
+				{"updated", m.ProjectSortUpdated()},
+				{"created", m.ProjectSortCreated()},
+				{"manual", m.ProjectSortManual()},
+			}
+			for _, opt := range sortOpts {
+				mode := opt.mode
+				popoverMenuItem(c, p, popoverMenuItemSpec{
+					key:      "psort-" + mode,
+					icon:     iconListOrdered,
+					title:    opt.label,
+					selected: curMode == mode,
+					onClick: func() {
+						a.sessionList.projectSortMenuOpen = false
+						a.setGlobalProjectSortMode(mode)
+					},
+				})
+			}
+			popoverMenuSeparator(c, p)
+			popoverMenuItem(c, p, popoverMenuItemSpec{
+				key:   "psort-expand-all",
+				icon:  iconFolderOpen,
+				title: m.ProjectExpandAll(),
+				onClick: func() {
+					a.sessionList.projectSortMenuOpen = false
+					a.setAllProjectsCollapsed(false)
+				},
+			})
+			popoverMenuItem(c, p, popoverMenuItemSpec{
+				key:   "psort-collapse-all",
+				icon:  iconFolder,
+				title: m.ProjectCollapseAll(),
+				onClick: func() {
+					a.sessionList.projectSortMenuOpen = false
+					a.setAllProjectsCollapsed(true)
+				},
+			})
+		},
+	})
+}
 
 // buildSessionMenu 画对齐旧 Plume SessionMenu.tsx + Popover.tsx 的 190px 动作菜单。
 func (a *app) buildSessionMenu(c *ui.Context, p palette) {
@@ -18,6 +81,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		a.closeSessionMenu()
 		return
 	}
+	m := locales.In(c.Locale())
 
 	hasMoveSubmenu := !summary.Archived && len(a.projects) > 0
 	if !hasMoveSubmenu {
@@ -37,7 +101,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		align:     popoverAlignStart,
 		width:     sessionMenuWidth,
 		role:      ui.RoleMenu,
-		label:     "会话选项",
+		label:     m.SessionMenuLabel(),
 		onClose:   func() { a.closeSessionMenu() },
 	}
 	switch {
@@ -73,30 +137,30 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 	rowRadius := popoverRowRadius(p)
 	spec.body = func(_ ui.Element) {
 		if !summary.Archived {
-			pinIcon, pinLabel := iconPin, "置顶"
+			pinIcon, pinLabel := iconPin, m.SessionMenuPin()
 			if summary.Pinned {
-				pinIcon, pinLabel = iconPinOff, "取消置顶"
+				pinIcon, pinLabel = iconPinOff, m.SessionMenuUnpin()
 			}
 			a.sessionMenuItem(c, "smenu-pin", pinIcon, pinLabel, false, rowRadius, p, func() {
 				a.closeSessionMenu()
 				a.setSessionPinned(summary.ID, !summary.Pinned)
 			})
 		}
-		a.sessionMenuItem(c, "smenu-rename", iconPencil, "重命名", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-rename", iconPencil, m.SessionMenuRename(), false, rowRadius, p, func() {
 			a.openSessionRename(c, summary)
 		})
-		archiveIcon, archiveLabel := iconArchive, "归档"
+		archiveIcon, archiveLabel := iconArchive, m.SessionMenuArchive()
 		if summary.Archived {
-			archiveIcon, archiveLabel = iconArchiveRestore, "取消归档"
+			archiveIcon, archiveLabel = iconArchiveRestore, m.SettingsArchivedRestore()
 		}
 		a.sessionMenuItem(c, "smenu-archive", archiveIcon, archiveLabel, false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.setSessionArchived(summary.ID, !summary.Archived)
 		})
 		if !summary.Archived {
-			readIcon, readLabel := iconMail, "标记为未读"
+			readIcon, readLabel := iconMail, m.SessionMenuMarkUnread()
 			if summary.Unread {
-				readIcon, readLabel = iconMailOpen, "标记为已读"
+				readIcon, readLabel = iconMailOpen, m.SessionMenuMarkRead()
 			}
 			a.sessionMenuItem(c, "smenu-unread", readIcon, readLabel, false, rowRadius, p, func() {
 				a.closeSessionMenu()
@@ -106,7 +170,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 				moveBtn := popoverMenuItem(c, p, popoverMenuItemSpec{
 					key:           "smenu-move-toggle",
 					icon:          iconFolderInput,
-					title:         "移到项目",
+					title:         m.SessionMenuMoveToProject(),
 					active:        a.sessionMoveSubmenu,
 					trailingIcon:  iconChevron,
 					trailingSize:  13,
@@ -133,28 +197,28 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		}
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-open-window", iconExternalLink, "在新窗口中打开", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-open-window", iconExternalLink, m.SessionMenuOpenInNewWindow(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.openSessionWindow(summary.ID)
 		})
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-export-md", iconFileText, "导出为 Markdown", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-export-md", iconFileText, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.exportSessionMarkdown(summary.ID)
 		})
-		a.sessionMenuItem(c, "smenu-export-db", iconDownload, "导出为 SQLite", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-export-db", iconDownload, m.SessionMenuExportSQLite(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.exportSessionSQLite(summary.ID)
 		})
-		a.sessionMenuItem(c, "smenu-copy-id", iconCopy, "复制会话 ID", false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-copy-id", iconCopy, m.SessionMenuCopyID(), false, rowRadius, p, func() {
 			c.WriteClipboard(summary.ID)
 			a.closeSessionMenu()
-			a.pushToast(ui.Toast{Title: "已复制会话 ID", Type: "success"})
+			a.pushToast(ui.Toast{Title: m.SessionMenuCopiedIDToast(), Type: "success"})
 		})
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-delete", iconTrash2, "删除", true, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-delete", iconTrash2, m.CommonDelete(), true, rowRadius, p, func() {
 			a.openSessionDeleteConfirm(summary)
 		})
 	}
@@ -173,7 +237,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		width:        sessionMenuWidth,
 		maxHeight:    popoverMaxHeight,
 		role:         ui.RoleMenu,
-		label:        "选择目标项目",
+		label:        m.SessionMoveTargetLabel(),
 		onClose: func() {
 			a.sessionMoveSubmenu = false
 			menu.moveLeaveAt = time.Time{}
@@ -186,7 +250,7 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 			popoverMenuItem(c, p, popoverMenuItemSpec{
 				key:          "smenu-move-none",
 				icon:         iconMessagesSquare,
-				title:        "无项目",
+				title:        m.SessionMoveNoProject(),
 				selected:     summary.ProjectID == "",
 				trailingSize: 14,
 				onClick: func() {

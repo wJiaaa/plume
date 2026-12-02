@@ -1,10 +1,12 @@
-// 模型选择器数据层：模型分组、收藏管理、模糊搜索、同名消歧与弹层开关状态。
+// model_menu.go 管理模型元数据分组、收藏过滤、检索逻辑以及输入框/设置页模型触发器。
 package main
 
 import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // composerModel 是输入框模型菜单里的一个模型，来自 Magpie 网关（见 app.setGateway）。
@@ -249,5 +251,79 @@ func (a *app) closeModelMenu(c *ui.Context) {
 	if c != nil {
 		a.modelSearchHandle.CancelFocus(c)
 		c.Invalidate()
+	}
+}
+
+// buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
+// 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
+func (a *app) buildModelTrigger(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
+	model := a.currentComposerModel(a.modelIdx)
+	clashes := a.ambiguousModelNames(a.modelGroupsAll())
+	label := model.name
+	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
+		label = model.provider + " · " + model.name
+	}
+	brand := brandOfModel(model.modelID, model.name)
+	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
+
+	// ButtonBase 默认 Shrink(0)；输入框变窄时要由模型名先截断让位，否则发送按钮会被挤出卡片。
+	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
+	background := ui.Transparent
+	if (a.modelMenuOpen && !a.modelMenuFromSettings) || btn.Hovered() {
+		background = p.cardHover
+	}
+	p.hover(btn.Background(background))
+
+	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
+	roll := verticalRollTransition()
+	btn.Children(func() {
+		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0), roll).Children(func() {
+			buildModelBrandIcon(c, brand, 13, p)
+			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().MinWidth(0)
+		})
+		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
+	})
+	if btn.Clicked() {
+		if a.modelMenuOpen && !a.modelMenuFromSettings {
+			a.closeModelMenu(c)
+		} else {
+			a.openModelMenu(c, false)
+		}
+	}
+}
+
+// buildSettingsModelSelect 对齐 Plume ModelSelect：设置页「默认模型」下拉按钮，点开共用同一份 ModelMenu。
+func (a *app) buildSettingsModelSelect(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
+	model := a.currentComposerModel(a.modelIdx)
+	clashes := a.ambiguousModelNames(a.modelGroupsAll())
+	label := model.name
+	if clashes[strings.ToLower(strings.TrimSpace(model.name))] {
+		label = model.name + " · " + model.provider
+	}
+	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
+
+	openHere := a.modelMenuOpen && a.modelMenuFromSettings
+	btn := ui.ButtonBase(c.Key("settings-model-select")).Height(34).Width(240).Padding(0, 12, 0, 14).Radius(p.rBtn).Gap(8).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).
+		Label(m.ModelCurrentPrefix(label)).Tooltip(tip).Bind(&a.modelSelectHandle)
+	bg := p.card
+	if openHere || btn.Hovered() {
+		bg = p.cardHover
+	}
+	p.hover(btn.Background(bg))
+	reduced := a.reduceMotion(c)
+	btn.Children(func() {
+		plumeScrollText(c, "settings-model-select-label", label, 14, 400, p.ink, btn.Hovered(), reduced)
+		rotatingDropdownChevron(c, openHere, 12, p.inkFaint, reduced)
+	})
+	if btn.Clicked() {
+		if openHere {
+			a.closeModelMenu(c)
+		} else {
+			a.openModelMenu(c, true)
+		}
 	}
 }

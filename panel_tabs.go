@@ -1,46 +1,9 @@
-// 右侧面板开关、标签页增删切选、面板快捷键与标签关闭清理。
+// panel_tabs.go 管理面板开关、快捷键切换以及多标签页的创建、激活与清理。
 package main
 
 import (
 	"github.com/egoist/mygo/ui"
 )
-
-func (a *app) activePanelTab() *panelTab {
-	for _, tab := range a.panelTabs {
-		if tab.id == a.activePanelTabID {
-			return tab
-		}
-	}
-	if len(a.panelTabs) > 0 {
-		a.activePanelTabID = a.panelTabs[0].id
-		return a.panelTabs[0]
-	}
-	return nil
-}
-
-func (a *app) findPanelTabByKind(kind panelTabKind) *panelTab {
-	for _, tab := range a.panelTabs {
-		if tab.kind == kind {
-			return tab
-		}
-	}
-	return nil
-}
-
-func (a *app) panelFocusWithin(c *ui.Context) bool {
-	if a.panelHandle.FocusWithin(c) {
-		return true
-	}
-	if tab := a.activePanelTab(); tab != nil && tab.handle.Focused(c) {
-		return true
-	}
-	return false
-}
-
-func (a *app) closePanelAddMenu() {
-	a.panelAddMenuOpen = false
-	a.panelAddMenuIdx = -1
-}
 
 func (a *app) newStartTab() *panelTab {
 	a.nextPanelTabID++

@@ -28,7 +28,9 @@ ALLOWED_MATRIX = {
         "plume/internal/assets",
         "plume/internal/gitutil",
         "plume/internal/llm",
+        "plume/internal/locales",
         "plume/internal/magpie",
+        "plume/internal/markdown",
         "plume/internal/pluginruntime",
         "plume/internal/prefs",
         "plume/internal/project",
@@ -49,26 +51,36 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
     },
     "plume/internal/ui/theme": set(),
+    "plume/internal/markdown": set(),
+    "plume/internal/locales": set(),
     "plume/internal/assets": set(),
     "plume/internal/prefs": set(),
-    "plume/internal/llm": set(),
-    "plume/internal/magpie": set(),
-    "plume/internal/project": set(),
-    "plume/internal/gitutil": set(),
-    "plume/internal/workspace": set(),
-    "plume/internal/sandbox": {"plume/internal/workspace"},
+    "plume/internal/llm": {"plume/internal/locales"},
+    "plume/internal/magpie": {"plume/internal/locales"},
+    "plume/internal/project": {"plume/internal/locales"},
+    "plume/internal/gitutil": {"plume/internal/locales"},
+    "plume/internal/workspace": {"plume/internal/locales"},
+    "plume/internal/sandbox": {
+        "plume/internal/locales",
+        "plume/internal/workspace",
+    },
     "plume/internal/agent": {
         "plume/internal/llm",
+        "plume/internal/locales",
         "plume/internal/session",
         "plume/internal/workspace",
     },
     "plume/internal/tools": {
         "plume/internal/agent",
         "plume/internal/llm",
+        "plume/internal/locales",
         "plume/internal/sandbox",
         "plume/internal/workspace",
     },
-    "plume/internal/session": {"plume/internal/llm"},
+    "plume/internal/session": {
+        "plume/internal/llm",
+        "plume/internal/locales",
+    },
     "plume/internal/pluginhost": {
         f"{P}/pluginapi",
         f"{P}/uischema",
@@ -93,6 +105,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/magpie",
     "plume/internal/prefs",
     "plume/internal/assets",
+    "plume/internal/locales",
     "plume/internal/pluginhost",
 }
 
@@ -177,7 +190,7 @@ def main() -> int:
                 if dep == P:
                     errors.append(f"{imp_path} 禁止直接引用无子包根路径 {P}")
                     continue
-                if imp_path.startswith("plume/internal/ui/"):
+                if imp_path.startswith("plume/internal/ui/") or imp_path == "plume/internal/markdown":
                     if (
                         dep == "plume/internal/pluginhost"
                         or dep.startswith("plume/internal/pluginhost/")

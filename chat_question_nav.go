@@ -1,4 +1,4 @@
-// 左侧放大镜式问题导航刻痕与悬停预览卡片（buildQuestionNav）。
+// chat_question_nav.go 负责对话时间分割线与右侧历史提问快速跳转导航条。
 package main
 
 import (
@@ -6,9 +6,39 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
+
+// buildConversationTime 对齐旧 Plume QuestionNav.tsx 的 ConversationTime：居中极淡时间分隔线。
+func (a *app) buildConversationTime(c *ui.Context, at, now time.Time, p palette) {
+	m := locales.In(c.Locale())
+	ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.Center).Children(func() {
+		ui.Text(c, formatConversationTimeFor(m, at, now)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
+	})
+}
+
+// formatConversationTime 对齐旧 Plume conversationTime：「今天 14:28」「昨天 9:05」「3月2日 9:05」，非今年带年份。
+func formatConversationTime(at, now time.Time) string {
+	return formatConversationTimeFor(locales.In(i18n.Locale()), at, now)
+}
+
+func formatConversationTimeFor(m locales.Messages, at, now time.Time) string {
+	timePart := fmt.Sprintf("%d:%02d", at.Hour(), at.Minute())
+	if sameCalendarDay(at, now) {
+		return m.ChatTimeToday(timePart)
+	}
+	if sameCalendarDay(at, now.AddDate(0, 0, -1)) {
+		return m.ChatTimeYesterday(timePart)
+	}
+	if at.Year() != now.Year() {
+		return m.ChatDateWithYear(at, timePart)
+	}
+	return m.ChatDateThisYear(at, timePart)
+}
 
 type navQuestion struct {
 	itemIdx int
@@ -17,6 +47,10 @@ type navQuestion struct {
 }
 
 func collectNavQuestions(items []transcriptItem, messages []*chatMessage) []navQuestion {
+	return collectNavQuestionsFor(locales.In(i18n.Locale()), items, messages)
+}
+
+func collectNavQuestionsFor(msgs locales.Messages, items []transcriptItem, messages []*chatMessage) []navQuestion {
 	// 按消息对象找到每条用户提问后面的最后一段助手正文作为预览回答。
 	answerByUserID := map[int]string{}
 	lastUserID := 0
@@ -42,7 +76,7 @@ func collectNavQuestions(items []transcriptItem, messages []*chatMessage) []navQ
 		}
 		text := strings.TrimSpace(it.msg.text)
 		if text == "" && len(it.msg.images) > 0 {
-			text = "图片消息"
+			text = msgs.ChatImageMessageFallback()
 		}
 		out = append(out, navQuestion{
 			itemIdx: idx,
@@ -64,7 +98,8 @@ func questionWindowBounds(total, center int) (start, end int) {
 // - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
 // - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
 func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcriptItem, paneW float32, p palette) {
-	questions := collectNavQuestions(items, view.messages)
+	m := locales.In(c.Locale())
+	questions := collectNavQuestionsFor(m, items, view.messages)
 	if len(questions) < 2 {
 		return
 	}
@@ -93,7 +128,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		left = 12
 	}
 	nav := ui.Box(c.Key("question-nav-rail")).Absolute().Left(left).Top(12).Bottom(12).
-		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label("用户问题导航")
+		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label(m.ChatQuestionNavLabel())
 
 	nav.Children(func() {
 		rail := ui.Column(c.Key("qnav-rail")).FillWidth().AlignItems(ui.Start)
@@ -132,7 +167,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		rail.Children(func() {
 			if start > 0 && railHovered {
 				upBtn := ui.ButtonBase(c.Key("qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("更早的问题")
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavEarlier())
 				upBtn.Children(func() {
 					ui.Icon(c, iconChevronUp).Size(10, 10).TextColor(p.inkFaint)
 				})
@@ -147,7 +182,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 				q := questions[at]
 				btn := ui.ButtonBase(c.Key(fmt.Sprintf("qnav-mark-%d", q.itemIdx))).Size(28, 12).
 					Padding(0, 0, 0, 6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Label(fmt.Sprintf("跳转到第 %d 个问题：%s", at+1, q.text))
+					Label(m.ChatQuestionNavJump(at+1, q.text))
 				if btn.Hovered() {
 					hoveredThisFrame = at
 				}
@@ -193,7 +228,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 
 			if end < len(questions) && railHovered {
 				dnBtn := ui.ButtonBase(c.Key("qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("更晚的问题")
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavLater())
 				dnBtn.Children(func() {
 					ui.Icon(c, iconChevronDown).Size(10, 10).TextColor(p.inkFaint)
 				})

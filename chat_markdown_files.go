@@ -1,4 +1,4 @@
-// Markdown 内联工作区文件路径与行号识别、磁盘存在性缓存与文件芯片外观辅助。
+// chat_markdown_files.go 负责识别与渲染 Markdown 中的工作区文件路径芯片、存在性缓存与文本摘要提取。
 package main
 
 import (
@@ -281,4 +281,49 @@ func applyTooltipLook(c *ui.Context, tip ui.Element) {
 	tip.MaxWidth(t.Space(80)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Space(1.25)).
 		Background(fill).TextColor(text).FontSize(t.FontSize-1).
 		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
+}
+
+// markdownExcerpt 剥离常见 Markdown 语法符号，供左侧问题导航预览卡显示干净的回答前几行（对齐旧 Plume markdownExcerpt）。
+func markdownExcerpt(src string) string {
+	if src == "" {
+		return ""
+	}
+	var out []string
+	inFence := false
+	for _, rawLine := range strings.Split(src, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if line == "" || inFence {
+			continue
+		}
+		// 跳过 Markdown 表格分隔线（如 | --- | --- |）并把表格单元格竖线转为空格。
+		if strings.HasPrefix(line, "|") {
+			trimmedCols := strings.Trim(line, "|:- \t")
+			if trimmedCols == "" {
+				continue
+			}
+			line = strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " ")), " ")
+		}
+		for strings.HasPrefix(line, "#") || strings.HasPrefix(line, ">") {
+			line = strings.TrimSpace(line[1:])
+		}
+		for _, prefix := range []string{"- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "} {
+			if strings.HasPrefix(line, prefix) {
+				line = strings.TrimSpace(line[len(prefix):])
+				break
+			}
+		}
+		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)
+		line = strings.TrimSpace(line)
+		if line != "" {
+			out = append(out, line)
+			if len(out) >= 4 {
+				break
+			}
+		}
+	}
+	return strings.Join(out, " ")
 }

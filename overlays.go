@@ -1,14 +1,14 @@
-// 全局浮层核心入口：顶部 ToastViewport 提示条与 Cmd+K 快速命令面板。
+// overlays.go 渲染全局 Toast 通知视口与 Cmd+K 快速命令面板。
 package main
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -19,6 +19,7 @@ import (
 // - 输入框上下文用量详情弹层、消息撤回确认框
 
 func (a *app) buildToastViewport(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.Padding(mainToolbarHeight+10, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
 		for _, t := range toasts {
@@ -53,7 +54,7 @@ func (a *app) buildToastViewport(c *ui.Context, p palette) {
 						ui.Text(c, t.Action).FontSize(12).FontWeight(500).TextColor(p.accent).SingleLine()
 					})
 				}
-				closeBtn := toast.CloseButton().Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label("关闭提示")
+				closeBtn := toast.CloseButton().Size(22, 22).Radius(p.rSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
 				if closeBtn.Hovered() {
 					closeBtn.Background(p.cardHover)
 				}
@@ -88,7 +89,7 @@ type cmdKEntry struct {
 	run      func(c *ui.Context)
 }
 
-func (a *app) cmdKEntries(query string) []cmdKEntry {
+func (a *app) cmdKEntries(m locales.Messages, query string) []cmdKEntry {
 	q := strings.ToLower(strings.TrimSpace(query))
 	match := func(parts ...string) bool {
 		if q == "" {
@@ -112,47 +113,47 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 
 	// 常用动作
 	add(cmdKEntry{
-		id: "act-new", group: "操作", title: "新对话", subtitle: shortcutLabel("N"), icon: iconSquarePen,
+		id: "act-new", group: m.CmdKGroupAction(), title: m.MenuNewChat(), subtitle: shortcutLabel("N"), icon: iconSquarePen,
 		run: func(_ *ui.Context) { a.openSession("") },
 	}, "new chat")
 	if cur, ok := a.findSession(a.currentID); ok && !cur.Archived {
-		pinLabel := "置顶当前会话"
+		pinLabel := m.CmdKPinCurrent()
 		if cur.Pinned {
-			pinLabel = "取消置顶当前会话"
+			pinLabel = m.CmdKUnpinCurrent()
 		}
 		add(cmdKEntry{
-			id: "act-pin", group: "操作", title: pinLabel, subtitle: cur.Title, icon: iconPin,
+			id: "act-pin", group: m.CmdKGroupAction(), title: pinLabel, subtitle: cur.Title, icon: iconPin,
 			run: func(_ *ui.Context) { a.setSessionPinned(cur.ID, !cur.Pinned) },
 		}, "pin")
 		add(cmdKEntry{
-			id: "act-archive", group: "操作", title: "归档当前会话", subtitle: cur.Title, icon: iconArchive,
+			id: "act-archive", group: m.CmdKGroupAction(), title: m.CmdKArchiveCurrent(), subtitle: cur.Title, icon: iconArchive,
 			run: func(_ *ui.Context) { a.setSessionArchived(cur.ID, true) },
 		}, "archive")
 	}
-	panelLabel := "打开终端面板"
+	panelLabel := m.CmdKOpenTerminal()
 	if cur := a.activePanelTab(); a.panelOpen && cur != nil && cur.kind == panelTerminal {
-		panelLabel = "收起终端面板"
+		panelLabel = m.CmdKCloseTerminal()
 	}
 	add(cmdKEntry{
-		id: "act-panel", group: "面板", title: panelLabel, subtitle: ctrlShortcutLabel("`"), icon: iconSquareTerminal,
+		id: "act-panel", group: m.CmdKGroupPanel(), title: panelLabel, subtitle: ctrlShortcutLabel("`"), icon: iconSquareTerminal,
 		run: func(c *ui.Context) { a.togglePanelKindShortcut(c, panelTerminal) },
 	}, "terminal")
 	add(cmdKEntry{
-		id: "act-files-panel", group: "面板", title: "打开项目文件", subtitle: shortcutLabel("P"), icon: iconFolderOpen,
+		id: "act-files-panel", group: m.CmdKGroupPanel(), title: m.ProjectMenuOpenFiles(), subtitle: shortcutLabel("P"), icon: iconFolderOpen,
 		run: func(c *ui.Context) { a.openFilesPanel(c) },
 	}, "files", "tree", "explorer")
 	add(cmdKEntry{
-		id: "act-git-panel", group: "面板", title: "打开 Git 面板", subtitle: shiftShortcutLabel("G"), icon: iconGitBranch,
+		id: "act-git-panel", group: m.CmdKGroupPanel(), title: m.ProjectMenuOpenGit(), subtitle: shiftShortcutLabel("G"), icon: iconGitBranch,
 		run: func(c *ui.Context) { a.openGitPanel(c) },
 	}, "git", "diff", "commit")
 	add(cmdKEntry{
-		id: "act-add-project", group: "项目", title: "添加项目…", icon: iconFolderPlus,
+		id: "act-add-project", group: m.CmdKGroupProject(), title: m.CmdKAddProject(), icon: iconFolderPlus,
 		run: func(_ *ui.Context) { a.addProjectFromDialog() },
 	}, "project", "folder")
 	for _, proj := range a.projects {
 		prj := proj
 		add(cmdKEntry{
-			id: "proj-" + prj.ID, group: "项目", title: "在「" + prj.Name + "」新建会话", subtitle: shortenHomePath(prj.Path), icon: iconFolderOpen,
+			id: "proj-" + prj.ID, group: m.CmdKGroupProject(), title: m.SidebarProjectNewSessionLabel(prj.Name), subtitle: shortenHomePath(prj.Path), icon: iconFolderOpen,
 			run: func(_ *ui.Context) { a.newChatInProject(prj.ID) },
 		}, prj.Name, prj.Path)
 	}
@@ -173,24 +174,25 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 		sess := s
 		title := sess.Title
 		if title == "" {
-			title = "新会话"
+			title = m.TrayNewSessionFallback()
 		}
-		sub := fmt.Sprintf("%d 条消息", sess.MessageCount)
+		sub := m.CmdKMessageCount(sess.MessageCount)
 		if sess.Pinned {
-			sub = "置顶 · " + sub
+			sub = m.CmdKPinnedPrefix(sub)
 		}
 		add(cmdKEntry{
-			id: "sess-" + sess.ID, group: "会话", title: title, subtitle: sub, icon: iconMessagesSquare,
+			id: "sess-" + sess.ID, group: m.CmdKGroupSession(), title: title, subtitle: sub, icon: iconMessagesSquare,
 			run: func(_ *ui.Context) { a.openSession(sess.ID) },
 		})
 	}
 
 	// 主题切换
+	themeLabels := themeOptionLabels(m)
 	for i, src := range themeSources {
 		source := src
 		label := themeLabels[i]
 		add(cmdKEntry{
-			id: "theme-" + string(source), group: "主题", title: "切换主题：" + label, icon: iconPalette,
+			id: "theme-" + string(source), group: m.CmdKGroupTheme(), title: m.CmdKThemePrefix(label), icon: iconPalette,
 			run: func(_ *ui.Context) {
 				a.setThemeSource(source)
 			},
@@ -202,7 +204,7 @@ func (a *app) cmdKEntries(query string) []cmdKEntry {
 		for _, item := range grp.items {
 			sec := item
 			add(cmdKEntry{
-				id: "set-" + string(sec.id), group: "设置", title: "设置 › " + sec.label, icon: sec.icon,
+				id: "set-" + string(sec.id), group: m.CmdKGroupSettings(), title: m.CmdKSettingsPrefix(sec.label(m)), icon: sec.icon,
 				run: func(_ *ui.Context) {
 					a.settingsSection = sec.id
 					a.settingsOpen = true
@@ -218,6 +220,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 	if !a.cmdKOpen {
 		return
 	}
+	m := locales.In(c.Locale())
 	winW, winH := c.Size()
 	panelW := min(float32(560), max(float32(320), winW-40))
 	maxListH := min(float32(380), max(float32(180), winH*0.55))
@@ -226,7 +229,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 		a.cmdKPrevQuery = a.cmdKQuery
 		a.cmdKActive = 0
 	}
-	entries := a.cmdKEntries(a.cmdKQuery)
+	entries := a.cmdKEntries(m, a.cmdKQuery)
 	if len(entries) == 0 {
 		a.cmdKActive = 0
 	} else if a.cmdKActive >= len(entries) {
@@ -246,7 +249,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 
 		card := ui.Column(c.Key("cmdk-card")).Absolute().Left((winW-panelW)/2).Top(max(float32(56), winH*0.14)).
 			Width(panelW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Clip().
-			Modal().Role(ui.RoleDialog).Label("命令面板")
+			Modal().Role(ui.RoleDialog).Label(m.MenuCommandPalette())
 		p.motion(card, motion.CmdK())
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
@@ -265,7 +268,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
 				ui.Icon(c, iconSearch).Size(15, 15).TextColor(p.inkFaint).Shrink(0)
 				in := ui.TextInputBase(c.Key("cmdk-input"), &a.cmdKQuery).
-					Label("搜索会话或命令").Placeholder("搜索会话、主题、设置或快捷操作…").
+					Label(m.CmdKSearchLabel()).Placeholder(m.CmdKSearchPlaceholder()).
 					PlaceholderColor(p.inkFaint).FontSize(14).TextColor(p.ink).
 					Grow(1).MinWidth(0).AutoFocus().Bind(&a.cmdKInputHandle)
 				in.OnTextKey(func(k ui.TextKey) bool {
@@ -298,7 +301,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				ui.Column(c).FillWidth().Padding(6).Gap(2).Children(func() {
 					if len(entries) == 0 {
 						ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {
-							ui.Text(c, "没有匹配的会话或命令").FontSize(13).TextColor(p.inkFaint)
+							ui.Text(c, m.CmdKEmpty()).FontSize(13).TextColor(p.inkFaint)
 						})
 						return
 					}

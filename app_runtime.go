@@ -1,65 +1,14 @@
-// 应用构造器 newApp 与全局运行时协调（网关/模型切换、主题与毛玻璃、Toast、防休眠与浮层清理）。
+// app_runtime.go 负责插件面渲染桥接、Toast、主题/毛玻璃外观控制、网关与当前模型切换。
 package main
 
 import (
 	"fmt"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/agent"
 	"plume/internal/magpie"
-	"plume/internal/project"
-	"plume/internal/session"
-	"plume/internal/tools"
-	"plume/internal/ui/pluginsurface"
 )
-
-// newApp 给出停在新对话上的 app，并开始按顺序写偏好。store 为 nil 时只能看不能用，原因在 errorText。
-func newApp(dataDir string, store *session.Store, prefs preferences, update func(fn func())) *app {
-	prefs.SidebarWidth = normalizeSidebarWidth(prefs.SidebarWidth)
-	prefs.PanelWidth = normalizePanelWidth(prefs.PanelWidth)
-	a := &app{
-		dataDir:            dataDir,
-		store:              store,
-		newModel:           anthropicModel,
-		newTerminal:        terminal.New,
-		updater:            mygoUpdaterAdapter{},
-		newPopoutWindow:    defaultPopoutWindowFactory,
-		openFileDialog:     mygo.Dialog.Open,
-		openDirDialog:      mygo.Dialog.Open,
-		saveFileDialog:     mygo.Dialog.Save,
-		readClipboardImage: mygo.Clipboard.ReadImage,
-		applyThemeSource:   mygo.Theme.SetSource,
-		update:             update,
-		preferenceWrites:   make(chan []byte, 16),
-		projectWrites:      make(chan []project.Project, 16),
-		prefs:              prefs,
-		views:              map[string]*sessionView{},
-		drafts:             map[string]sessionDraft{},
-		sessionPanels:      map[string]*sessionPanelState{},
-		sessionWindows:     map[string]*sessionPopoutWindow{},
-		history:            []string{""},
-		sidebarOpen:        true,
-		sessionList:        newSessionListState(),
-		settingsSection:    secAppearance,
-		modelMenuPick:      railPickAll,
-		modelMenuLastPtr:   ui.Point{X: -1, Y: -1},
-		inputHistoryCursor: -1,
-		archivedSelected:   map[string]bool{},
-		ac:                 composerAutocompleteState{pendingCursor: -1},
-		pluginSurfaces:     pluginsurface.NewState(nil),
-	}
-	if store != nil {
-		reg := agent.NewRegistry()
-		tools.RegisterBuiltins(reg)
-		a.agent = agent.NewWithRegistry(store, reg)
-	}
-	go a.writePreferencesInOrder()
-	go a.writeProjectsInOrder()
-	return a
-}
 
 func (a *app) buildPluginSurfaces(c *ui.Context, p palette) {
 	if a.pluginSurfaces == nil || !a.pluginSurfaces.HasSurfaces() {

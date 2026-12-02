@@ -1,6 +1,4 @@
-// Package agent 跑对话的一轮（支持多步工具调用循环）：
-// 写人的话、带历史与工具定义调模型、流式增量落盘、按只读并发/写入串行执行工具并接入审批与钩子、再续写下一轮。
-// 本文件承载核心类型定义、主循环 SendTurn 与单步流式调度 streamStep。
+// agent.go 定义 Agent 核心接口、对话轮次请求/回调契约以及流式推演主循环。
 package agent
 
 import (
@@ -66,7 +64,6 @@ type TurnResult struct {
 	Reply    llm.Message
 }
 
-// Agent 编排多步对话循环、会话级永久放行审批缓存与工具注册表。
 type Agent struct {
 	store    *session.Store
 	registry *Registry
@@ -75,12 +72,10 @@ type Agent struct {
 	alwaysAllow map[string]map[string]bool
 }
 
-// New 创建不带工具注册表的纯对话 Agent。
 func New(store *session.Store) *Agent {
 	return NewWithRegistry(store, nil)
 }
 
-// NewWithRegistry 创建接入工具与钩子注册表的多步 Agent。
 func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 	return &Agent{
 		store:       store,
@@ -89,7 +84,6 @@ func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 	}
 }
 
-// Registry 返回当前 Agent 绑定的工具与钩子注册表。
 func (a *Agent) Registry() *Registry {
 	return a.registry
 }

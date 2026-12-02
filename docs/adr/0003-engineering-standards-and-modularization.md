@@ -16,8 +16,8 @@
 
 ### 1. 生产 Go 单文件 ≤ 400 行硬红线（CI 棘轮强制）
 
-- 所有新增生产 `.go` 文件严格控制在 **≤ 400 行**（含注释与空行）。
-- 通过 `scripts/ci/check-file-size.sh` 与 `scripts/ci/file-size-baseline.txt` 实施硬门禁（目前历史基线已清零，全仓库 100% 生产 Go 文件均已达标 ≤ 400 行，禁止新增任何超限豁免）。
+- 所有手写生产 `.go` 文件严格控制在 **≤ 400 行**（含注释与空行）；仅按 Go 官方标准豁免 `// Code generated .* DO NOT EDIT\.` 机器生成文件（如 `internal/locales/catalog_gen.go`）。
+- 通过 `scripts/ci/check-file-size.sh` 与 `scripts/ci/file-size-baseline.txt` 实施硬门禁（目前历史基线已清零，全仓库 100% 手写生产 Go 文件均已达标 ≤ 400 行，禁止新增任何超限豁免）。
 - 生产逻辑函数目标 ≤ 80 行（UI 布局组装函数 ≤ 120 行），测试文件建议 ≤ 600 行。
 
 ### 2. 文件命名即模块归属（高内聚、易检索）

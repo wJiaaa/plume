@@ -1,0 +1,528 @@
+package main
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
+)
+
+// TestToolMotionGlideShaderAndText 验证重构后的 plumeGlideShader（受控像素级光带半宽、
+// 100deg 倾斜、前 48% 扫过与后 52% 安静留白）以及 plumeGlideText 在正常、ReduceMotion、
+// 与相邻 ui.Text 垂直对齐和窄行裁切下的行为。
+func TestToolMotionGlideShaderAndText(t *testing.T) {
+	baseCol := ui.RGBA(110, 110, 110, 255)
+	litCol := ui.RGBA(250, 250, 250, 255)
+
+	sampleShader := func(w, h int, phase float32) func(x, y int) [4]uint8 {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Size(float32(w), float32(h)).Draw(func(p *ui.Painter, r ui.Rect) {
+				plumeGlideShader.Draw(p, r, shader.Options{
+					Uniforms: map[string]any{
+						"BaseColor": baseCol,
+						"LitColor":  litCol,
+						"Phase":     phase,
+						"SpanWidth": r.W,
+					},
+				})
+			})
+		}, w, h)
+		img := tt.Image()
+		return func(x, y int) [4]uint8 {
+			off := img.PixOffset(x, y)
+			return [4]uint8{img.Pix[off], img.Pix[off+1], img.Pix[off+2], img.Pix[off+3]}
+		}
+	}
+
+	nearVal := func(got, want uint8, tol int) bool {
+		d := int(got) - int(want)
+		if d < 0 {
+			d = -d
+		}
+		return d <= tol
+	}
+
+	// 1. 起点（Phase=0）与后半安静留白期（Phase=0.65 / 0.90）应保持纯底色 BaseColor。
+	for _, phase := range []float32{0.0, 0.65, 0.90} {
+		at := sampleShader(240, 20, phase)
+		for _, x := range []int{4, 60, 120, 180, 236} {
+			px := at(x, 10)
+			if !nearVal(px[0], baseCol.R, 2) {
+				t.Fatalf("phase=%.2f x=%d 像素 R=%d，期望安静底色 %d", phase, x, px[0], baseCol.R)
+			}
+		}
+	}
+
+	// 2. 扫程中点（Phase=0.24）：中心纯亮接近 LitColor，两侧边缘干净收口回 BaseColor。
+	atMid := sampleShader(240, 20, 0.24)
+	centerPx := atMid(120, 10)
+	if !nearVal(centerPx[0], litCol.R, 4) {
+		t.Fatalf("phase=0.24 中心像素 R=%d，期望接近亮峰 %d", centerPx[0], litCol.R)
+	}
+	for _, edgeX := range []int{10, 230} {
+		edgePx := atMid(edgeX, 10)
+		if !nearVal(edgePx[0], baseCol.R, 2) {
+			t.Fatalf("phase=0.24 边缘 x=%d 像素 R=%d，期望已收口为底色 %d", edgeX, edgePx[0], baseCol.R)
+		}
+	}
+
+	// 3. 超长文本（500 DIP）下光带半宽封顶在 56 DIP，距中心 70 DIP 处应回到底色，不拉成宽糊块。
+	atLong := sampleShader(500, 20, 0.24)
+	if !nearVal(atLong(250, 10)[0], litCol.R, 4) {
+		t.Fatalf("长文案中心 R=%d，期望接近 %d", atLong(250, 10)[0], litCol.R)
+	}
+	if !nearVal(atLong(175, 10)[0], baseCol.R, 2) || !nearVal(atLong(325, 10)[0], baseCol.R, 2) {
+		t.Fatalf("长文案距中心 75px 处应回到底色 %d，实际左=%d 右=%d", baseCol.R, atLong(175, 10)[0], atLong(325, 10)[0])
+	}
+
+	// 4. 100deg 前倾验证：光带顶部偏右、底部偏左（y=2 在中心右侧比左侧更亮，y=18 反之）。
+	atSlant := sampleShader(240, 30, 0.24)
+	if atSlant(145, 2)[0] <= atSlant(95, 2)[0] {
+		t.Errorf("100deg 倾斜顶部应向右偏，实际 x=145(%d) <= x=95(%d)", atSlant(145, 2)[0], atSlant(95, 2)[0])
+	}
+	if atSlant(95, 28)[0] <= atSlant(145, 28)[0] {
+		t.Errorf("100deg 倾斜底部应向左偏，实际 x=95(%d) <= x=145(%d)", atSlant(95, 28)[0], atSlant(145, 28)[0])
+	}
+
+	// 5. plumeGlideText 正常与 ReduceMotion 渲染、基线垂直对齐及窄行裁切。
+	const sampleText = "正在查看 motion.go"
+	var glideBox, textBox ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Size(360, 32).Padding(0, 8).Gap(12).AlignItems(ui.Center).Background(ui.Hex("#191919")).Children(func() {
+			plumeGlideText(c, sampleText, 13.5, baseCol, litCol, false)
+			ui.Text(c, sampleText).FontSize(13.5).TextColor(litCol).SingleLine()
+		})
+	}, 360, 32)
+	if !tt.HasText(sampleText) {
+		t.Fatalf("plumeGlideText 应暴露可访问标签 %q，实际 %q", sampleText, tt.Texts())
+	}
+	advanceToPhase := func(target float64) {
+		curMs := math.Mod(float64(tt.Now().UnixMilli()), plumeGlidePeriodMs)
+		if curMs < 0 {
+			curMs += plumeGlidePeriodMs
+		}
+		targetMs := target * plumeGlidePeriodMs
+		deltaMs := targetMs - curMs
+		if deltaMs <= 0 {
+			deltaMs += plumeGlidePeriodMs
+		}
+		tt.Advance(time.Duration(math.Round(deltaMs)) * time.Millisecond)
+	}
+	// 测量左侧流光文字与右侧普通 ui.Text 墨迹的垂直中心，确认不偏下错位。
+	advanceToPhase(0.24) // 落入活跃亮峰期
+	imgPeak := tt.Image()
+	inkMidY := func(x0, x1 int) (float64, int) {
+		minY, maxY, count := imgPeak.Bounds().Dy(), -1, 0
+		for y := 0; y < imgPeak.Bounds().Dy(); y++ {
+			for x := x0; x < x1; x++ {
+				off := imgPeak.PixOffset(x, y)
+				if imgPeak.Pix[off] > 35 {
+					if y < minY {
+						minY = y
+					}
+					if y > maxY {
+						maxY = y
+					}
+					count++
+				}
+			}
+		}
+		if count == 0 {
+			return 0, 0
+		}
+		return float64(minY+maxY) / 2.0, count
+	}
+	if b, ok := tt.Find(sampleText); ok {
+		glideBox = b
+	}
+	textBox.X = glideBox.X + glideBox.W + 12
+	midGlide, nGlide := inkMidY(int(glideBox.X), int(glideBox.X+glideBox.W))
+	midPlain, nPlain := inkMidY(int(textBox.X), 350)
+	if nGlide == 0 || nPlain == 0 {
+		t.Fatalf("流光文字(%d)与普通文字(%d)均应绘出可见像素", nGlide, nPlain)
+	}
+	if math.Abs(midGlide-midPlain) > 1.5 {
+		t.Errorf("plumeGlideText 与相邻 ui.Text 垂直中心偏差过大：glide=%.2f plain=%.2f", midGlide, midPlain)
+	}
+
+	// 软件渲染降级路径：前 48% 活跃期与后 52% 安静期亮度应有区分，且后半周期保持安静稳定。
+	advanceToPhase(0.62)
+	quietA := append([]byte(nil), tt.Image().Pix...)
+	advanceToPhase(0.85)
+	quietB := tt.Image().Pix
+	quietDiff := 0
+	for i := range quietA {
+		if quietA[i] != quietB[i] {
+			quietDiff++
+		}
+	}
+	if quietDiff != 0 {
+		t.Errorf("流光安静留白期内像素应保持稳定，实际差异字节数=%d", quietDiff)
+	}
+	peakDiff := 0
+	for i := range imgPeak.Pix {
+		if imgPeak.Pix[i] != quietA[i] {
+			peakDiff++
+		}
+	}
+	if peakDiff == 0 {
+		t.Error("流光活跃期与安静期像素应有明显明暗变化")
+	}
+
+	// ReduceMotion 降级：保留标签且推进时间像素完全不变。
+	ttReduced := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Size(240, 32).AlignItems(ui.Center).Background(ui.Hex("#191919")).Children(func() {
+			plumeGlideText(c, sampleText, 13.5, baseCol, litCol, true)
+		})
+	}, 240, 32)
+	if !ttReduced.HasText(sampleText) {
+		t.Fatalf("ReduceMotion 下 plumeGlideText 应显示文本 %q", sampleText)
+	}
+	before := append([]byte(nil), ttReduced.Image().Pix...)
+	ttReduced.Advance(700 * time.Millisecond)
+	after := ttReduced.Image().Pix
+	for i := range before {
+		if before[i] != after[i] {
+			t.Fatalf("ReduceMotion 下 plumeGlideText 不应随时间变化（字节 %d: %d != %d）", i, before[i], after[i])
+		}
+	}
+
+	// 窄行裁切：超长标题放入 130px 行内，不得把右侧定宽徽标推出行外。
+	const longTitle = "正在运行 go test -v -run TestToolMotionGlideShaderAndText ./..."
+	ttNarrow := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Size(130, 28).Gap(6).AlignItems(ui.Center).Children(func() {
+			plumeGlideText(c, longTitle, 13.5, baseCol, litCol, false)
+			ui.Text(c, "END").FontSize(12).SingleLine().Shrink(0)
+		})
+	}, 130, 28)
+	endRect, ok := ttNarrow.Find("END")
+	if !ok {
+		t.Fatal("窄行中右侧 END 标签未找到")
+	}
+	if endRect.X+endRect.W > 131 {
+		t.Errorf("超长 plumeGlideText 撑破了 130px 窄行：END 右边界=%.1f", endRect.X+endRect.W)
+	}
+}
+
+// TestToolMotionStatusSpinnerUniformDash 验证 drawStatusSpinner 对齐 .plume-dash：
+// 6 段等分圆头虚线环均匀等亮（无旋转亮头）、匀速旋转，ReduceMotion 下切为 0.5 透明度静止实心环。
+func TestToolMotionStatusSpinnerUniformDash(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Size(28, 28).Background(ui.Hex("#000000")).Center().Children(func() {
+			drawStatusSpinner(c, 24, ui.Hex("#ffffff"), false)
+		})
+	}, 28, 28)
+	tt.SetScale(2)
+	img0 := tt.Image()
+
+	w, h := img0.Bounds().Dx(), img0.Bounds().Dy()
+	cx, cy := float64(w)/2.0, float64(h)/2.0
+	// 中心保持中空黑底。
+	centerOff := img0.PixOffset(w/2, h/2)
+	if img0.Pix[centerOff] != 0 {
+		t.Fatalf("虚线环中心应中空，实际 R=%d", img0.Pix[centerOff])
+	}
+
+	// 统计 6 个 60° 扇区的峰值亮度：等亮虚线环所有扇区峰值应基本一致（排除 0.32..1.0 渐亮头）。
+	var sectorPeak [6]uint8
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
+			dist := math.Hypot(dx, dy)
+			if dist < 14 || dist > 26 {
+				continue
+			}
+			ang := math.Atan2(dy, dx)
+			if ang < 0 {
+				ang += 2 * math.Pi
+			}
+			idx := int(ang / (math.Pi / 3.0))
+			if idx >= 6 {
+				idx = 5
+			}
+			off := img0.PixOffset(x, y)
+			if v := img0.Pix[off]; v > sectorPeak[idx] {
+				sectorPeak[idx] = v
+			}
+		}
+	}
+	minPeak, maxPeak := uint8(255), uint8(0)
+	for i, v := range sectorPeak {
+		if v == 0 {
+			t.Fatalf("扇区 %d 未绘出虚线段（peaks=%v）", i, sectorPeak)
+		}
+		if v < minPeak {
+			minPeak = v
+		}
+		if v > maxPeak {
+			maxPeak = v
+		}
+	}
+	if float64(minPeak) < float64(maxPeak)*0.90 {
+		t.Errorf("6 段虚线应统一等亮而非存在旋转亮头：peaks=%v（min=%d max=%d）", sectorPeak, minPeak, maxPeak)
+	}
+
+	// 推进 150ms 后应旋转（像素变化）。
+	tt.Advance(150 * time.Millisecond)
+	img1 := tt.Image()
+	diff := 0
+	for i := range img0.Pix {
+		if img0.Pix[i] != img1.Pix[i] {
+			diff++
+		}
+	}
+	if diff == 0 {
+		t.Error("drawStatusSpinner 推进 150ms 后应发生旋转")
+	}
+
+	// ReduceMotion 下应绘出 0.5 透明度实心环且静止不动。
+	ttReduced := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Size(28, 28).Background(ui.Hex("#000000")).Center().Children(func() {
+			drawStatusSpinner(c, 24, ui.Hex("#ffffff"), true)
+		})
+	}, 28, 28)
+	ttReduced.SetScale(2)
+	rImg0 := append([]byte(nil), ttReduced.Image().Pix...)
+	peak := uint8(0)
+	for i := 0; i < len(rImg0); i += 4 {
+		if rImg0[i] > peak {
+			peak = rImg0[i]
+		}
+	}
+	if peak < 100 || peak > 155 {
+		t.Errorf("ReduceMotion 下实线环峰值亮度应接近 0.5*255，实际 %d", peak)
+	}
+	ttReduced.Advance(300 * time.Millisecond)
+	rImg1 := ttReduced.Image().Pix
+	for i := range rImg0 {
+		if rImg0[i] != rImg1[i] {
+			t.Fatalf("ReduceMotion 下 drawStatusSpinner 不应变化（字节 %d: %d != %d）", i, rImg0[i], rImg1[i])
+		}
+	}
+}
+
+// TestToolMotionSwapAndRollTextCrossfadeAndWidth 验证 plumeSwapText 与 plumeRollText：
+// 换句时保留旧句淡出层（120ms）、淡出完毕后卸载、宽度平滑过渡推开后续元素，且 ReduceMotion 直接瞬切。
+func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
+	baseCol := ui.Hex("#777777")
+	litCol := ui.Hex("#eeeeee")
+
+	// 1. plumeSwapText 交叉淡入淡出 + 宽度平滑推进。
+	phrase := "短句"
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Size(420, 32).Gap(6).AlignItems(ui.Center).Children(func() {
+			plumeSwapText(c, "swap-demo", phrase, 13.5, baseCol, litCol, true, false)
+			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
+		})
+	}, 420, 32)
+
+	tail0, ok := tt.Find("TAIL")
+	if !ok {
+		t.Fatal("初始未找到 TAIL 标记")
+	}
+
+	const nextPhrase = "查看 3 个文件，修改 2 个文件，运行 1 个命令"
+	phrase = nextPhrase
+	tt.Frame()
+
+	// 换句当帧：旧句作为退出层仍在容器内，新句同步挂载；宽度尚未瞬间跳到终点。
+	if !tt.HasText("短句") || !tt.HasText(nextPhrase) {
+		t.Fatalf("换句当帧应同时存在旧句退出层与新句进入层，实际文本=%q", tt.Texts())
+	}
+	tailSwap, _ := tt.Find("TAIL")
+
+	// 推进 50ms（< 120ms 退出时长）：旧句仍在淡出，宽度已平滑推进。
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("短句") {
+		t.Fatalf("换句 50ms 后旧句淡出层仍应保留（退出时长 120ms），实际文本=%q", tt.Texts())
+	}
+	tailMid, _ := tt.Find("TAIL")
+
+	// 再推进 80ms（累计 130ms > 120ms）：旧句淡出完毕应已卸载。
+	tt.Advance(80 * time.Millisecond)
+	if tt.HasText("短句") {
+		t.Fatalf("换句 130ms 后旧句淡出层应已卸载，实际文本=%q", tt.Texts())
+	}
+	if !tt.HasText(nextPhrase) {
+		t.Fatalf("新句应持续显示，实际文本=%q", tt.Texts())
+	}
+
+	// 再推进 120ms（累计 250ms > 200ms 宽度时长）：宽度应落定到最终宽度。
+	tt.Advance(120 * time.Millisecond)
+	tailEnd, _ := tt.Find("TAIL")
+
+	if !(tailSwap.X < tailMid.X && tailMid.X < tailEnd.X) {
+		t.Errorf("宽度过渡应平滑递增推开 TAIL：t0=%.1f swap=%.1f mid50=%.1f end=%.1f",
+			tail0.X, tailSwap.X, tailMid.X, tailEnd.X)
+	}
+	if tailEnd.X-tail0.X < 60 {
+		t.Errorf("长句切换后最终宽度增量过小：t0=%.1f end=%.1f", tail0.X, tailEnd.X)
+	}
+
+	// 2. plumeSwapText 在 ReduceMotion 下应立即切换、不挂旧句退出层且宽度一步到位。
+	reducedPhrase := "短句"
+	ttRed := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Size(420, 32).Gap(6).AlignItems(ui.Center).Children(func() {
+			plumeSwapText(c, "swap-reduced", reducedPhrase, 13.5, baseCol, litCol, true, true)
+			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
+		})
+	}, 420, 32)
+	redTail0, _ := ttRed.Find("TAIL")
+	reducedPhrase = nextPhrase
+	ttRed.Frame()
+	if ttRed.HasText("短句") {
+		t.Fatalf("ReduceMotion 换句不应保留旧句退出层，实际=%q", ttRed.Texts())
+	}
+	redTail1, _ := ttRed.Find("TAIL")
+	if redTail1.X-redTail0.X < 60 {
+		t.Errorf("ReduceMotion 下宽度应首帧即到位：before=%.1f after=%.1f", redTail0.X, redTail1.X)
+	}
+
+	// 3. plumeRollText 同样具备旧句 120ms 淡出与宽度缓动。
+	rollWord := "思考中"
+	ttRoll := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Size(360, 32).Gap(6).AlignItems(ui.Center).Children(func() {
+			plumeRollText(c, "roll-demo", rollWord, 12.5, baseCol, litCol, true, false)
+			ui.Text(c, "MARK").FontSize(12).SingleLine().Shrink(0)
+		})
+	}, 360, 32)
+	mark0, _ := ttRoll.Find("MARK")
+	rollWord = "正在整理更长阶段的推理"
+	ttRoll.Frame()
+	if !ttRoll.HasText("思考中") || !ttRoll.HasText(rollWord) {
+		t.Fatalf("plumeRollText 换词当帧应叠放旧词与新词，实际=%q", ttRoll.Texts())
+	}
+	ttRoll.Advance(50 * time.Millisecond)
+	markMid, _ := ttRoll.Find("MARK")
+	if !ttRoll.HasText("思考中") {
+		t.Fatalf("plumeRollText 50ms 时旧词仍应保留，实际=%q", ttRoll.Texts())
+	}
+	ttRoll.Advance(90 * time.Millisecond) // 140ms > 120ms
+	if ttRoll.HasText("思考中") {
+		t.Fatalf("plumeRollText 140ms 后旧词应卸载，实际=%q", ttRoll.Texts())
+	}
+	ttRoll.Advance(200 * time.Millisecond)
+	markEnd, _ := ttRoll.Find("MARK")
+	if !(mark0.X < markMid.X && markMid.X < markEnd.X) {
+		t.Errorf("plumeRollText 宽度应平滑递增：t0=%.1f mid=%.1f end=%.1f", mark0.X, markMid.X, markEnd.X)
+	}
+}
+
+// TestToolMotionToolGroupLiveRowRevealVsHistoryOpen 验证工具组展开卡片的新行露出：
+// 1. 实时展开（isLive=true）追加新行时，首帧新增高度远小于完整行高并随帧平滑长到完整高度；
+// 2. 打开历史已结束卡片（isLive=false）或开启 ReduceMotion 时，首帧直接满高不重播动画。
+func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
+	mustJSON := func(v map[string]any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	p := plumePalette(true, ui.Hex("#339cff"), 0)
+
+	// 场景 1：实时展开工具组，初始 2 行，随后追加第 3 行。
+	aLive := &app{}
+	viewLive := &sessionView{groupExpanded: map[string]bool{"live-grp": true}}
+	members := []toolGroupMember{
+		{call: &toolCallEntry{id: "c1", name: "read", input: mustJSON(map[string]any{"path": "motion.go"}), done: true}},
+		{call: &toolCallEntry{id: "c2", name: "read", input: mustJSON(map[string]any{"path": "chat_tools.go"}), done: false}},
+	}
+	ttLive := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).FillWidth().Padding(8).Children(func() {
+			aLive.buildToolGroup(c, viewLive, "live-grp", members, p)
+			ui.Text(c, "SENTINEL").FontSize(12).SingleLine()
+		})
+	}, 520, 420)
+	ttLive.Advance(400 * time.Millisecond)
+	baseSentinel, ok := ttLive.Find("SENTINEL")
+	if !ok {
+		t.Fatal("未找到 SENTINEL 参照元素")
+	}
+
+	// 追加第 3 条正在运行的工具调用。
+	members = append(members, toolGroupMember{
+		call: &toolCallEntry{id: "c3", name: "edit", input: mustJSON(map[string]any{"path": "tool_motion_test.go"}), done: false},
+	})
+	ttLive.Frame()
+	afterAppend, _ := ttLive.Find("SENTINEL")
+	deltaFrame0 := afterAppend.Y - baseSentinel.Y
+
+	// 推进 60ms 与 150ms：卡片高度应逐步增长且仍小于完整行高。
+	ttLive.Advance(60 * time.Millisecond)
+	mid60, _ := ttLive.Find("SENTINEL")
+	delta60 := mid60.Y - baseSentinel.Y
+
+	ttLive.Advance(90 * time.Millisecond)
+	mid150, _ := ttLive.Find("SENTINEL")
+	delta150 := mid150.Y - baseSentinel.Y
+
+	// 推进至 > 300ms：完成高度展开到达完整行高（>= 32px）。
+	ttLive.Advance(250 * time.Millisecond)
+	settled, _ := ttLive.Find("SENTINEL")
+	deltaFinal := settled.Y - baseSentinel.Y
+
+	if deltaFinal < 30 {
+		t.Fatalf("新追加行最终展开高度过小：deltaFinal=%.1f（期望 >= 30）", deltaFinal)
+	}
+	if deltaFrame0 >= deltaFinal*0.5 {
+		t.Errorf("新行首帧不应瞬间顶跳至满高：frame0=%.1f final=%.1f", deltaFrame0, deltaFinal)
+	}
+	if !(deltaFrame0 < delta60 && delta60 < delta150 && delta150 <= deltaFinal) {
+		t.Errorf("新行高度应随帧平滑递增至满高：frame0=%.1f d60=%.1f d150=%.1f final=%.1f",
+			deltaFrame0, delta60, delta150, deltaFinal)
+	}
+
+	// 场景 2：打开历史已结束卡片（isLive=false），首帧直接满高不重播。
+	aHist := &app{}
+	viewHist := &sessionView{groupExpanded: map[string]bool{"hist-grp": true}}
+	histMembers := []toolGroupMember{
+		{call: &toolCallEntry{id: "h1", name: "read", input: mustJSON(map[string]any{"path": "a.go"}), done: true}},
+		{call: &toolCallEntry{id: "h2", name: "read", input: mustJSON(map[string]any{"path": "b.go"}), done: true}},
+		{call: &toolCallEntry{id: "h3", name: "edit", input: mustJSON(map[string]any{"path": "c.go"}), done: true}},
+	}
+	ttHist := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).FillWidth().Padding(8).Children(func() {
+			aHist.buildToolGroup(c, viewHist, "hist-grp", histMembers, p)
+			ui.Text(c, "HIST_END").FontSize(12).SingleLine()
+		})
+	}, 520, 420)
+	histFrame0, ok := ttHist.Find("HIST_END")
+	if !ok {
+		t.Fatal("历史卡片未找到 HIST_END")
+	}
+	ttHist.Advance(400 * time.Millisecond)
+	histSettled, _ := ttHist.Find("HIST_END")
+	if histFrame0.Y < 120 {
+		t.Errorf("历史 3 行卡片首帧高度过小：y=%.1f（期望含标题与 3 行满高）", histFrame0.Y)
+	}
+	if math.Abs(float64(histSettled.Y-histFrame0.Y)) > 1.0 {
+		t.Errorf("历史卡片首帧应直接满高不播展开动画：frame0=%.1f settled=%.1f", histFrame0.Y, histSettled.Y)
+	}
+
+	// 场景 3：ReduceMotion 开启时，实时追加新行首帧即满高。
+	aRed := &app{prefs: preferences{ReduceMotion: "on"}}
+	viewRed := &sessionView{groupExpanded: map[string]bool{"red-grp": true}}
+	redMembers := []toolGroupMember{
+		{call: &toolCallEntry{id: "r1", name: "read", input: mustJSON(map[string]any{"path": "a.go"}), done: true}},
+		{call: &toolCallEntry{id: "r2", name: "read", input: mustJSON(map[string]any{"path": "b.go"}), done: false}},
+	}
+	ttRed := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).FillWidth().Padding(8).Children(func() {
+			aRed.buildToolGroup(c, viewRed, "red-grp", redMembers, p)
+			ui.Text(c, "RED_END").FontSize(12).SingleLine()
+		})
+	}, 520, 420)
+	redBase, _ := ttRed.Find("RED_END")
+	redMembers = append(redMembers, toolGroupMember{
+		call: &toolCallEntry{id: "r3", name: "edit", input: mustJSON(map[string]any{"path": "c.go"}), done: false},
+	})
+	ttRed.Frame()
+	redAfter, _ := ttRed.Find("RED_END")
+	if redAfter.Y-redBase.Y < 30 {
+		t.Errorf("ReduceMotion 下追加新行应首帧直接满高：delta=%.1f", redAfter.Y-redBase.Y)
+	}
+}

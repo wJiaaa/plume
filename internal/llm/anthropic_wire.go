@@ -1,4 +1,4 @@
-// Anthropic Messages 协议请求编码、图片附件加载、SSE 事件切片器与线协议数据结构。
+// anthropic_wire.go 负责 Anthropic HTTP 请求构造、内容块编码、SSE 事件读取与协议数据结构。
 package llm
 
 import (
@@ -8,12 +8,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"plume/internal/locales"
 )
 
 func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts StreamOptions) (*http.Request, error) {
@@ -117,7 +118,7 @@ func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContent
 					if errors.Is(err, os.ErrNotExist) {
 						continue
 					}
-					return nil, fmt.Errorf("读取附件图片失败：%w", err)
+					return nil, locales.Wrap(locales.LlmReadImageFailed(err.Error()), err)
 				}
 				data = base64.StdEncoding.EncodeToString(raw)
 			}
@@ -192,7 +193,7 @@ func readEvents(body io.Reader, handle func(event string, data []byte) error) er
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return classifyTransportError(fmt.Errorf("读模型服务的回复时断开：%w", err))
+		return classifyTransportError(locales.Wrap(locales.LlmReadStreamDisconnected(err.Error()), err))
 	}
 	return dispatch()
 }

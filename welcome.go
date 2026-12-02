@@ -12,7 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"plume/internal/locales"
 )
 
 //go:embed resources/welcome-mark.png
@@ -25,27 +27,32 @@ type welcomePrompt struct {
 	prompt string
 }
 
-var welcomePrompts = []welcomePrompt{
-	{
-		icon:   iconTelescope,
-		label:  "理解代码",
-		prompt: "帮我梳理这个项目的整体架构：入口在哪里、核心模块怎么划分、数据是怎么流动的。",
-	},
-	{
-		icon:   iconHammer,
-		label:  "开发功能",
-		prompt: "我想新增一个功能，先帮我确认现有代码里应该改哪些文件，再给出实现方案。",
-	},
-	{
-		icon:   iconRefreshCw,
-		label:  "审查改动",
-		prompt: "审查当前工作区未提交的改动，指出其中的缺陷和风险，按严重程度排序。",
-	},
-	{
-		icon:   iconBug,
-		label:  "报错修复",
-		prompt: "帮我定位一个问题的根因。先复现，再定位，最后给出最小改动的修复。",
-	},
+// welcomePrompts 保留默认中文模板供测试兼容；界面渲染请走 localizedWelcomePrompts。
+var welcomePrompts = localizedWelcomePrompts(locales.In("zh-Hans"))
+
+func localizedWelcomePrompts(m locales.Messages) []welcomePrompt {
+	return []welcomePrompt{
+		{
+			icon:   iconTelescope,
+			label:  m.WelcomePromptUnderstandLabel(),
+			prompt: m.WelcomePromptUnderstandBody(),
+		},
+		{
+			icon:   iconHammer,
+			label:  m.WelcomePromptFeatureLabel(),
+			prompt: m.WelcomePromptFeatureBody(),
+		},
+		{
+			icon:   iconRefreshCw,
+			label:  m.WelcomePromptReviewLabel(),
+			prompt: m.WelcomePromptReviewBody(),
+		},
+		{
+			icon:   iconBug,
+			label:  m.WelcomePromptDebugLabel(),
+			prompt: m.WelcomePromptDebugBody(),
+		},
+	}
 }
 
 var (
@@ -175,31 +182,39 @@ func buildDarkWelcomeMark(src image.Image) *ui.Bitmap {
 
 // greeting 按本机时间给出 6 个时段的问候（对齐旧 Plume Welcome.tsx 与 zh-CN.ts）。
 func greeting(now time.Time) string {
+	return greetingFor(locales.In(i18n.Locale()), now)
+}
+
+func greetingFor(m locales.Messages, now time.Time) string {
 	switch hour := now.Hour(); {
 	case hour < 5:
-		return "夜深了"
+		return m.WelcomeGreetingLateNight()
 	case hour < 9:
-		return "早上好"
+		return m.WelcomeGreetingEarlyMorning()
 	case hour < 11:
-		return "上午好"
+		return m.WelcomeGreetingMorning()
 	case hour < 13:
-		return "中午好"
+		return m.WelcomeGreetingNoon()
 	case hour < 18:
-		return "下午好"
+		return m.WelcomeGreetingAfternoon()
 	}
-	return "晚上好"
+	return m.WelcomeGreetingEvening()
 }
 
 // buildWelcome 对齐旧 Plume Welcome.tsx：
 // 顶部按 max(16, 40% 窗高 - 150) 留白、整页可滚；左对齐问候和副标题（右边让出插图宽度）；
 // 半身像趴在输入框右上沿露出肩膀以上；下方左对齐排四个快捷建议芯片，点击填入草稿并把光标移到末尾。
 func (a *app) buildWelcome(c *ui.Context, p palette) {
-	subtitle := "想聊点什么？"
+	m := locales.In(c.Locale())
+	subtitleKey := "default"
+	subtitle := m.WelcomeSubtitleDefault()
 	if curProj := a.currentProject(); curProj != nil {
-		subtitle = fmt.Sprintf("要在 %s 里开发什么？", curProj.Name)
+		subtitleKey = "project-" + curProj.ID
+		subtitle = m.WelcomeSubtitleProject(curProj.Name)
 	}
 	if _, ok := a.activeModel(); !ok {
-		subtitle = "先在设置 › 模型里把 Plume 接到 Magpie"
+		subtitleKey = "connect"
+		subtitle = m.WelcomeSubtitleConnectMagpie()
 	}
 
 	winW, winH := c.Size()
@@ -225,12 +240,12 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 
 			// 问候与副标题：和输入框左缘对齐，右侧让出探头插图的宽度，长句换行也不压到插图。
 			ui.Column(c).FillWidth().MaxWidth(welcomeMaxWidth).Shrink(0).Padding(0, headerPadRight, 0, 2).Gap(8).Children(func() {
-				ui.Text(c, greeting(c.Now())).FontSize(heroSize).FontWeight(500).
+				ui.Text(c, greetingFor(m, c.Now())).FontSize(heroSize).FontWeight(500).
 					LineHeight(heroLH).LetterSpacing(heroTracking).TextColor(p.ink)
 
 				// 保留 1lh 最小高度，副标题切换时不把输入框往下推。
 				ui.Box(c).FillWidth().MinHeight(subSize * subLH).Children(func() {
-					line := ui.Text(c.Key("welcome-line-"+subtitle), subtitle).
+					line := ui.Text(c.Key("welcome-line-"+subtitleKey), subtitle).
 						FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).TextColor(p.inkMuted)
 					if !reduced {
 						animateFrom(c, line, ui.Pose{Y: 6, Fade: 1}, ui.Pose{}, ui.Animation{
@@ -253,7 +268,7 @@ func (a *app) buildWelcome(c *ui.Context, p palette) {
 			// 四个快捷建议芯片：按 1/4 展开时长错峰展开，点击填入草稿并把光标移到末尾。
 			ui.Row(c.Key("welcome-prompts")).FillWidth().MaxWidth(welcomeMaxWidth).Shrink(0).
 				Wrap().AlignItems(ui.Center).GapX(16).GapY(12).Children(func() {
-				for i, item := range welcomePrompts {
+				for i, item := range localizedWelcomePrompts(m) {
 					a.buildWelcomePromptChip(c, i, item, reduced, p)
 				}
 			})

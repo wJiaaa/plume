@@ -1,8 +1,9 @@
-// Markdown 渲染选项装配（链接/文件芯片点击与悬停）及可执行代码块头部渲染。
+// chat_markdown_options.go 装配本地 Markdown 渲染选项并解析渲染可折叠 HTML <details> 卡片。
 package main
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,12 +11,16 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+
+	"plume/internal/locales"
+	"plume/internal/markdown"
 )
 
 // configureMarkdownOptions 为回复/气泡 Markdown 接通文件芯片、内嵌图片、右键菜单、悬停预览与极简表格钩子。
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
+	msgs := locales.In(c.Locale())
+	svc := c.Services()
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
 		a.buildCodeBlock(c, b, p, msgID)
 	}
@@ -66,7 +71,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			_ = mygo.Shell.OpenExternal(dest)
+			svc.OpenURL(dest)
 		}
 	}
 	// 文件签悬停时显示相对路径（对齐旧 Plume MarkdownLink 的 FileLink 路径提示）。
@@ -86,37 +91,37 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			relText := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
 			absText := formatPathWithLine(ref.absPath, ref.line, ref.endLine)
 			if ref.isDir {
-				if m.Item("打开").Chosen() {
+				if m.Item(msgs.MdContextOpen()).Chosen() {
 					_ = mygo.Shell.OpenPath(ref.absPath)
 				}
 			} else {
-				if m.Item("在文件面板中打开").Chosen() {
+				if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
 					a.openFilePreviewAtLine(c, ref.absPath, ref.line)
 				}
-				if m.Item("在默认应用中打开").Chosen() {
+				if m.Item(msgs.MdContextOpenDefault()).Chosen() {
 					_ = mygo.Shell.OpenPath(ref.absPath)
 				}
 			}
-			if m.Item("在访达中显示").Chosen() {
+			if m.Item(msgs.SettingsRevealInFinder()).Chosen() {
 				mygo.Shell.ShowItemInFolder(ref.absPath)
 			}
 			m.Separator()
-			if m.Item("复制相对路径").Chosen() {
-				mygo.Clipboard.WriteText(relText)
+			if m.Item(msgs.MdContextCopyRelPath()).Chosen() {
+				svc.WriteClipboard(relText)
 			}
-			if m.Item("复制绝对路径").Chosen() {
-				mygo.Clipboard.WriteText(absText)
+			if m.Item(msgs.MdContextCopyAbsPath()).Chosen() {
+				svc.WriteClipboard(absText)
 			}
 			m.Separator()
 			m.EditItems()
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			if m.Item("在浏览器中打开").Chosen() {
-				_ = mygo.Shell.OpenExternal(dest)
+			if m.Item(msgs.MdContextOpenBrowser()).Chosen() {
+				svc.OpenURL(dest)
 			}
-			if m.Item("复制链接").Chosen() {
-				mygo.Clipboard.WriteText(dest)
+			if m.Item(msgs.MdContextCopyLink()).Chosen() {
+				svc.WriteClipboard(dest)
 			}
 			m.Separator()
 		}
@@ -149,69 +154,188 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		return ui.DecodeBitmap(data)
 	}
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
-		if d.Block(i).Kind != parser.Table {
+		switch d.Block(i).Kind {
+		case parser.Table:
+			a.buildMarkdownTable(c, d, i, p, msgID)
+			return true
+		case parser.HTMLBlock:
+			return a.buildMarkdownDetails(c, d, i, opts, p, msgID)
+		default:
 			return false
 		}
-		a.buildMarkdownTable(c, d, i, p, msgID)
-		return true
 	}
 }
 
-func isRunnableShellLang(lang string) bool {
-	switch strings.ToLower(strings.TrimSpace(lang)) {
-	case "bash", "sh", "zsh", "shell", "console", "terminal":
-		return true
-	default:
+// buildMarkdownDetails 对单块完整闭合的 <details>...</details> HTMLBlock 渲染轻量折叠卡片
+// （对齐旧 Plume Disclosure variant="framed"）。被空行拆分成多块的片段返回 false 交由默认渲染。
+func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options, p palette, msgID int) bool {
+	b := d.Block(blockIdx)
+	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
+	summary, body, defaultOpen, ok := parseDetailsHTML(raw)
+	if !ok {
 		return false
 	}
-}
-
-// buildCodeBlock 对齐 Plume .markdown-code：没有标题栏、默认自动换行、流式未闭合也允许复制；
-// 右上角提供复制按钮，可执行 shell 代码块在复制左侧增加「在终端运行」▶ 按钮。
-func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette, msgID int) {
+	if summary == "" {
+		if strings.HasPrefix(strings.ToLower(c.Locale()), "en") {
+			summary = "Details"
+		} else {
+			summary = "详情"
+		}
+	}
 	th := a.replyMarkdownTheme(p)
-	bodySize := a.prefs.fontSizeValue()
-	codeSize := a.prefs.codeFontSizeValue()
-	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
-	runnable := isRunnableShellLang(b.Language) && cleanShellCommand(b.Code()) != ""
+	reduced := a.reduceMotion(c)
+	now := c.Now()
+	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 
-	box := ui.Row(c).AlignSelf(ui.Start).MaxWidthPercent(100).AlignItems(ui.Start).Margin(3, 0).
-		Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().
-		// mygo 的代码体顶上只留 0.25em，补到上下各 12px。
-		Padding(12-0.25*bodySize, 0, 0, 0)
-	box.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).FontSize(codeSize).Children(func() {
-			b.Body(c)
+	card := ui.Column(c.Key("mddetails-"+detailsKey)).FillWidth().Margin(2, 0).
+		Radius(p.rBtn).Border(1, p.lineSoft).Clip()
+	open := ui.Local(card, "details-open", func() bool { return defaultOpen })
+	card.Children(func() {
+		hdr := ui.ButtonBase(c.Key("mddetails-hdr-"+detailsKey)).FillWidth().
+			Padding(8, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
+		arrowCol := p.inkFaint
+		titleCol := p.inkMuted
+		if hdr.Hovered() {
+			arrowCol = p.inkMuted
+			titleCol = p.ink
+		}
+		hdr.Children(func() {
+			rotatingChevron(c, *open, 13, arrowCol, 0, reduced)
+			ui.Text(c, summary).FontSize(th.FontSize).TextColor(titleCol).Grow(1).MinWidth(0)
 		})
-
-		// 按钮与第一行代码居中对齐。
-		topPad := max(float32(0), 10.5-(12-0.25*bodySize))
-		ui.Row(c).Shrink(0).Padding(topPad, 8, 0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
-			if runnable {
-				runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(24, 24).Radius(p.rSM).Center().
-					Cursor(ui.CursorPointer).Label("在终端运行").Tooltip("在终端运行").Disabled(b.Open)
-				p.hover(runBtn)
-				if runBtn.Hovered() && !b.Open {
-					runBtn.Background(p.ink.Alpha(0.08))
-				}
-				runBtn.Children(func() {
-					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.ink.Alpha(0.70))
-				})
-				if runBtn.Clicked() && !b.Open {
-					a.runCommandInTerminal(c, b.Code())
-				}
+		var bodyShown float32
+		hdr.OnClick(func() {
+			next := !*open
+			shrinking := float32(0)
+			if !next {
+				shrinking = bodyShown
 			}
-
-			copyIconButton(c, p, copyButtonSpec{
-				key:      "code-copy-" + copyKey,
-				label:    "复制代码",
-				text:     b.Code(),
-				size:     24,
-				iconSize: 13.5,
-				radius:   p.rSM,
-				hoverBg:  p.ink.Alpha(0.08),
-				idleFg:   p.ink.Alpha(0.65),
+			if view := a.currentView(); view != nil {
+				view.holdTranscript(now, shrinking)
+			}
+			*open = next
+		})
+		bodyShown = plumeCollapse(c, "mddetails-body-"+detailsKey, *open, reduced, func() {
+			if body == "" {
+				return
+			}
+			ui.Column(c).FillWidth().Padding(0, 12, 12, 12).Children(func() {
+				markdown.View(c.Key("mddetails-md-"+detailsKey), body, opts)
 			})
 		})
 	})
+	return true
+}
+
+// parseDetailsHTML 仅解析完整闭合在同一 HTMLBlock 内的单个 <details>...</details> 块。
+// 按 CommonMark Type 6 规则，中间含空行的 <details> 会被解析器拆成多个块，此类片段返回 ok=false。
+func parseDetailsHTML(raw string) (summary, body string, defaultOpen, ok bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) < len("<details></details>") {
+		return "", "", false, false
+	}
+	lower := strings.ToLower(s)
+	if !strings.HasPrefix(lower, "<details") || !isDetailsTagBoundary(lower, len("<details")) {
+		return "", "", false, false
+	}
+	openEnd := strings.IndexByte(s, '>')
+	if openEnd < 0 || !strings.HasSuffix(lower, "</details>") {
+		return "", "", false, false
+	}
+	depth := 0
+	for i := 0; i < len(lower); {
+		lt := strings.IndexByte(lower[i:], '<')
+		if lt < 0 {
+			break
+		}
+		i += lt
+		switch {
+		case strings.HasPrefix(lower[i:], "<details") && isDetailsTagBoundary(lower, i+len("<details")):
+			depth++
+			i += len("<details")
+		case strings.HasPrefix(lower[i:], "</details>"):
+			depth--
+			endPos := i + len("</details>")
+			if depth < 0 {
+				return "", "", false, false
+			}
+			if depth == 0 && endPos < len(lower) {
+				return "", "", false, false
+			}
+			i = endPos
+		default:
+			i++
+		}
+	}
+	if depth != 0 {
+		return "", "", false, false
+	}
+
+	openAttrs := lower[len("<details"):openEnd]
+	defaultOpen = hasHTMLBoolAttr(openAttrs, "open")
+
+	inner := s[openEnd+1 : len(s)-len("</details>")]
+	innerLower := strings.ToLower(inner)
+	trimmedStart := len(inner) - len(strings.TrimLeft(inner, " \t\r\n"))
+	if strings.HasPrefix(innerLower[trimmedStart:], "<summary") && isDetailsTagBoundary(innerLower, trimmedStart+len("<summary")) {
+		if sumOpenEnd := strings.IndexByte(inner[trimmedStart:], '>'); sumOpenEnd >= 0 {
+			sumContentStart := trimmedStart + sumOpenEnd + 1
+			if sumClose := strings.Index(innerLower[sumContentStart:], "</summary>"); sumClose >= 0 {
+				rawSummary := inner[sumContentStart : sumContentStart+sumClose]
+				summary = strings.TrimSpace(html.UnescapeString(stripInlineHTMLTags(rawSummary)))
+				body = inner[sumContentStart+sumClose+len("</summary>"):]
+			} else {
+				body = inner
+			}
+		} else {
+			body = inner
+		}
+	} else {
+		body = inner
+	}
+	body = strings.Trim(body, "\r\n")
+	return summary, body, defaultOpen, true
+}
+
+func isDetailsTagBoundary(s string, pos int) bool {
+	if pos >= len(s) {
+		return false
+	}
+	switch s[pos] {
+	case '>', ' ', '\t', '\n', '\r', '/':
+		return true
+	}
+	return false
+}
+
+func hasHTMLBoolAttr(attrs, name string) bool {
+	for _, tok := range strings.Fields(attrs) {
+		if tok == name || strings.HasPrefix(tok, name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+func stripInlineHTMLTags(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inTag := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			inTag = true
+		case '>':
+			if inTag {
+				inTag = false
+				continue
+			}
+			b.WriteByte(s[i])
+		default:
+			if !inTag {
+				b.WriteByte(s[i])
+			}
+		}
+	}
+	return b.String()
 }

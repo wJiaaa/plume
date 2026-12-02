@@ -1,4 +1,4 @@
-// 底部统一运行指示行（Thinking/Writing/速率/耗时）与快捷复制按钮渲染。
+// chat_running_view.go 渲染对话底部的实时思考球与流式运行状态指示行。
 package main
 
 import (
@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 // buildRunningIndicator 对齐旧 Plume RunningRow.tsx + RunningIndicator.tsx：
@@ -17,11 +19,12 @@ import (
 // - 思考与流式工具参数均驱动进展、心电图、估算 token 与速率，不再满 15s 误报静候回音；
 // - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + CountUp 缓走。
 func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs []*chatMessage, m *chatMessage, p palette) {
+	msgs := locales.In(c.Locale())
 	reduced := a.reduceMotion(c)
 	if a.hasPendingApprovalForCurrent() {
 		ui.Row(c.Key("run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 			drawStatusSpinner(c, 14, p.inkMuted, reduced)
-			ui.Text(c, "等待你的确认").FontSize(13).TextColor(p.inkMuted).SingleLine()
+			ui.Text(c, msgs.ChatWaitingApproval()).FontSize(13).TextColor(p.inkMuted).SingleLine()
 		})
 		return
 	}
@@ -68,17 +71,25 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	c.After(nextRunningWake(elapsed, quietFor, awaiting))
 
 	mood := "breathing"
-	var phraseText string
-	var phraseGlide bool
+	var idlePhrase string
+	var factKey string
+	var factText string
 	if retrying {
 		mood = "connecting"
-		phraseText = ""
+		factKey = "idle"
 	} else if toolsBusy {
 		toolName := activeCalls[len(activeCalls)-1].name
 		toolSum := summarizeToolInput(toolName, activeCalls[len(activeCalls)-1].effectiveInput())
 		mood = runningMood(toolName, toolSum, false, false)
-		phraseText = describeRunningCalls(activeCalls, a.currentSessionCWD())
-		phraseGlide = true
+		factText = describeRunningCallsFor(msgs, activeCalls, a.currentSessionCWD())
+		if len(activeCalls) == 1 && activeCalls[0].id != "" {
+			factKey = activeCalls[0].id
+		} else if len(activeCalls) > 1 {
+			factKey = "parallel"
+		} else {
+			factKey = "tool:" + factText
+		}
+		idlePhrase = runningPhraseForMood(mood, elapsed)
 	} else {
 		toolHintName, toolHintSummary := "", ""
 		if !view.lastToolFinishedAt.IsZero() && now.Sub(view.lastToolFinishedAt) < runningToolHold {
@@ -86,7 +97,8 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 			toolHintSummary = view.lastToolSummary
 		}
 		mood = runningMood(toolHintName, toolHintSummary, retrying, answering)
-		phraseText = runningPhraseForMood(mood, elapsed)
+		factKey = "idle"
+		idlePhrase = runningPhraseForMood(mood, elapsed)
 	}
 
 	// 本轮累计已输出 token（含思考与工具参数估算；纯空白未开口时不计入）。
@@ -113,7 +125,7 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	var statusText string
 	var statusWarn bool
 	if !toolsBusy && !retrying {
-		statusText, statusWarn = runningStageStatus(awaiting, quietFor)
+		statusText, statusWarn = runningStageStatusFor(msgs, awaiting, quietFor)
 	}
 
 	readout := func(text string, sep bool) {
@@ -126,9 +138,29 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	row := ui.Row(c.Key(fmt.Sprintf("run-%d", m.id))).Height(24).Gap(8).AlignItems(ui.Center).Clip()
 	animateArrivalFade(c, row, motion.DurationSmall, motion.EaseOut, reduced)
 
-	shownPhrase := phraseText
-	if toolsBusy {
-		shownPhrase = plumeHeldKey(c, row, "run-phrase", phraseText, 650*time.Millisecond, reduced)
+	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
+	said := ui.Local(row, "run-fact-texts", func() map[string]string { return map[string]string{} })
+	heldFactKey := plumeHeldKey(c, row, "run-fact-key", factKey, 650*time.Millisecond, reduced)
+	if factKey != "idle" && factText != "" {
+		(*said)[factKey] = factText
+	}
+	for k := range *said {
+		if k != heldFactKey && k != factKey {
+			delete(*said, k)
+		}
+	}
+	shownPhrase := ""
+	phraseGlide := false
+	if !retrying {
+		if heldFactKey != "idle" {
+			if heldText := (*said)[heldFactKey]; heldText != "" {
+				shownPhrase = heldText
+				phraseGlide = true
+			}
+		}
+		if shownPhrase == "" {
+			shownPhrase = idlePhrase
+		}
 	}
 	shownTokens := tokens
 	if tokens > 0 {
@@ -140,13 +172,9 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 	}
 
 	row.Children(func() {
-		drawThinkingOrbForMood(c, 20, mood, p, reduced)
+		drawThinkingOrbForMood(c.Key("run-orb"), 20, mood, p, reduced)
 		if shownPhrase != "" {
-			if phraseGlide {
-				plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), shownPhrase, 13, p.inkMuted, p.ink, true, reduced)
-			} else {
-				ui.Text(c, shownPhrase).FontSize(13).TextColor(p.inkMuted).SingleLine().Shrink(1).MinWidth(0)
-			}
+			plumeSwapText(c, fmt.Sprintf("run-swap-%d", m.id), shownPhrase, 13, p.inkMuted, p.ink, phraseGlide, reduced)
 		}
 		readout(formatElapsed(elapsed), shownPhrase != "")
 		if shownTokens > 0 {
@@ -168,18 +196,5 @@ func (a *app) buildRunningIndicator(c *ui.Context, view *sessionView, turnMsgs [
 			}
 			plumeRollText(c, fmt.Sprintf("run-stage-%d", m.id), statusText, 13, baseCol, litCol, true, reduced)
 		}
-	})
-}
-
-func (a *app) copyMiniButton(c *ui.Context, m *chatMessage, p palette) {
-	copyIconButton(c, p, copyButtonSpec{
-		key:      fmt.Sprintf("copy-%d", m.id),
-		label:    "复制",
-		tooltip:  "复制这条消息",
-		text:     m.text,
-		until:    &m.copiedUntil,
-		size:     26,
-		iconSize: 12.5,
-		radius:   p.rBtn,
 	})
 }

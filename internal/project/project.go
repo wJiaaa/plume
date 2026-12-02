@@ -12,8 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"plume/internal/locales"
 )
 
 // PermissionRank 对齐三档权限模式（与 agent.PermissionMode 同名，数值越小越严格）。
@@ -100,11 +103,11 @@ func Load(dataDir string) ([]Project, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读项目列表失败：%w", err)
+		return nil, locales.Wrap(locales.ProjectErrReadList(err.Error()), err)
 	}
 	var pf projectsFile
 	if err := json.Unmarshal(raw, &pf); err != nil {
-		return nil, fmt.Errorf("projects.json 不是有效的 JSON：%w", err)
+		return nil, locales.Wrap(locales.ProjectErrInvalidJSON(err.Error()), err)
 	}
 	out := make([]Project, 0, len(pf.Projects))
 	for _, p := range pf.Projects {
@@ -181,7 +184,7 @@ func (p *Project) RemoveFolder(dir string) error {
 		}
 	}
 	if len(next) == 0 {
-		return fmt.Errorf("项目至少需要保留一个源目录")
+		return errors.New(locales.ProjectErrKeepOneFolder())
 	}
 	p.Folders = next
 	if filepath.Clean(p.Path) == clean {
@@ -216,28 +219,28 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 		if errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}
 		}
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{fmt.Sprintf("读不了项目配置：%v", err)}}
+		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed(err.Error())}}
 	}
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{"项目配置不是有效的 JSON，已使用全局设置"}}
+		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgInvalidJSON()}}
 	}
 	res := ProjectConfig{Found: true, Path: cfgPath}
 	forbidden := []string{"providers", "apiKey", "credentials", "githubToken", "mcpServers", "sessionManager", "hooks", "alwaysAllow"}
 	for _, key := range forbidden {
 		if _, exists := data[key]; exists {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("项目配置中的 %s 会放宽权限或涉及敏感项，已被忽略", key))
+			res.Warnings = append(res.Warnings, locales.ProjectCfgSensitiveIgnored(key))
 		}
 	}
 	if pm, ok := data["permissionMode"].(string); ok && pm != "" {
 		if _, valid := permStrictness(pm); !valid {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("项目配置中的 permissionMode=%q 无效，已被忽略", pm))
+			res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(strconv.Quote(pm)))
 		} else {
 			eff, tightened := EffectivePermission(globalMode, pm)
 			if tightened {
 				res.PermissionMode = eff
 			} else if pm != globalMode {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("项目配置中的 permissionMode=%q 会放宽权限，已被忽略", pm))
+				res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
 			}
 		}
 	}
@@ -247,7 +250,7 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 func normalizeDir(dir string) (string, error) {
 	trimmed := strings.TrimSpace(dir)
 	if trimmed == "" {
-		return "", fmt.Errorf("目录路径不能为空")
+		return "", errors.New(locales.ProjectErrEmptyPath())
 	}
 	abs, err := filepath.Abs(trimmed)
 	if err != nil {
@@ -255,10 +258,10 @@ func normalizeDir(dir string) (string, error) {
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", fmt.Errorf("目录不可访问 %s：%w", abs, err)
+		return "", locales.Wrap(locales.ProjectErrDirUnreadable(abs, err.Error()), err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("%s 不是文件夹", abs)
+		return "", errors.New(locales.ProjectErrNotDirectory(abs))
 	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved

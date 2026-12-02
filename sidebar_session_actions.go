@@ -1,4 +1,4 @@
-// 会话置顶、未读、归档、重命名、删除持久化操作与导航历史前进/后退。
+// sidebar_session_actions.go 处理会话置顶、未读、归档、重命名、删除与历史前后步进状态操作。
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/locales"
 	"plume/internal/session"
 )
 
@@ -62,7 +63,7 @@ func (a *app) openSessionDeleteConfirm(s session.Summary) {
 	a.closeSessionMenu()
 	title := s.Title
 	if title == "" {
-		title = "新会话"
+		title = locales.TrayNewSessionFallback()
 	}
 	count := s.MessageCount
 	if view := a.views[s.ID]; view != nil && len(view.messages) > count {

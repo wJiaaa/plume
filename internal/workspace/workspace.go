@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"plume/internal/locales"
 )
 
 // Verdict 表示一次路径访问判定结果。
@@ -137,7 +139,7 @@ func CheckRead(scope Scope, target string) Decision {
 		return Decision{
 			Verdict:      VerdictAsk,
 			Path:         abs,
-			Reason:       "读取本机密钥或凭据文件",
+			Reason:       locales.WorkspaceReadSecret(),
 			MustAskHuman: true,
 			AllowAlways:  false,
 		}
@@ -156,7 +158,7 @@ func CheckRead(scope Scope, target string) Decision {
 	return Decision{
 		Verdict:     VerdictAsk,
 		Path:        abs,
-		Reason:      "读取工作区之外的文件",
+		Reason:      locales.WorkspaceReadOutside(),
 		AllowAlways: true,
 	}
 }
@@ -169,7 +171,7 @@ func CheckWrite(scope Scope, target string) Decision {
 		return Decision{
 			Verdict:      VerdictAsk,
 			Path:         abs,
-			Reason:       "修改 Plume 数据目录",
+			Reason:       locales.WorkspaceWriteDataDir(),
 			MustAskHuman: true,
 			AllowAlways:  false,
 		}
@@ -178,7 +180,7 @@ func CheckWrite(scope Scope, target string) Decision {
 		return Decision{
 			Verdict:      VerdictAsk,
 			Path:         abs,
-			Reason:       "修改本机密钥或凭据文件",
+			Reason:       locales.WorkspaceWriteSecret(),
 			MustAskHuman: true,
 			AllowAlways:  false,
 		}
@@ -189,7 +191,7 @@ func CheckWrite(scope Scope, target string) Decision {
 	return Decision{
 		Verdict:     VerdictAsk,
 		Path:        abs,
-		Reason:      "写入工作区之外的路径",
+		Reason:      locales.WorkspaceWriteOutside(),
 		AllowAlways: true,
 	}
 }

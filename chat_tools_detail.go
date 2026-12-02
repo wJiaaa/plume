@@ -1,150 +1,21 @@
-// 工具组内单条工具行、展开详情面板、输出框、路径头与命令/JSON 代码框渲染。
+// chat_tools_detail.go 渲染工具调用展开详情、路径头、命令代码框、JSON 框与输出滚动区。
 package main
 
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/locales"
 )
 
-func (a *app) buildInlineGroupThought(c *ui.Context, view *sessionView, groupKey string, idx int, m *chatMessage, live bool, p palette) {
-	box := ui.Box(c.Key(fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.id))).FillWidth().Padding(4, 10)
-	if idx > 0 {
-		box.BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
-	}
-	box.Children(func() {
-		a.buildThinkingBlock(c, view, m, live, p)
-	})
-}
-
-func (a *app) renderToolLabelWords(c *ui.Context, lbl toolCallLabel, verbCol, subjectCol, noteCol ui.Color, fontSize float32) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-		if lbl.verb != "" {
-			vt := ui.Text(c, lbl.verb).FontSize(fontSize).TextColor(verbCol).SingleLine()
-			if lbl.subject == "" {
-				vt.Shrink(1).MinWidth(0)
-			} else {
-				vt.Shrink(0)
-			}
-		}
-		if lbl.subject != "" {
-			ui.Text(c, lbl.subject).FontSize(fontSize).TextColor(subjectCol).SingleLine().Shrink(1).MinWidth(0)
-		}
-		if lbl.note != "" {
-			ui.Text(c, lbl.note).FontSize(fontSize - 0.5).TextColor(noteCol).FontFeatures("tnum").SingleLine().Shrink(0)
-		}
-	})
-}
-
-func (a *app) renderToolMarks(c *ui.Context, status string, added, removed int, p palette) {
-	switch status {
-	case "failed":
-		ui.Text(c, "失败").FontSize(12.5).TextColor(p.danger).SingleLine().Shrink(0)
-	case "stopped":
-		ui.Text(c, "已停止").FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
-	case "denied":
-		ui.Text(c, "已取消").FontSize(12.5).TextColor(p.inkFaint).SingleLine().Shrink(0)
-	}
-	diffStat(c, p, added, removed, 12, 4, false, false)
-}
-
-func (a *app) buildToolCallRow(c *ui.Context, view *sessionView, groupKey string, idx int, tc *toolCallEntry, cwd string, p palette) {
-	itemKey := fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.id)
-	running := !tc.done
-	expandable := !tc.pending || tc.done
-	lbl := formatToolCallLabel(tc, running, cwd)
-
-	reduced := a.reduceMotion(c)
-	item := ui.Column(c.Key(itemKey)).FillWidth()
-	if idx > 0 {
-		item.BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
-	}
-	item.Children(func() {
-		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(5, 10).
-			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable)
-		p.hover(row)
-		if expandable {
-			row.Cursor(ui.CursorPointer)
-		}
-		hovered := expandable && row.Hovered()
-		if hovered {
-			row.Background(p.cardHover)
-		}
-
-		// 对齐 tool-group.css：跑完的行淡一档、对象略深一档；开跑/展开/悬停的行正文色。
-		verbCol, subjectCol := p.inkFaint, p.inkMuted
-		if running || tc.expanded || hovered {
-			verbCol, subjectCol = p.ink, p.ink
-		}
-		iconCol := p.inkFaint
-		if tc.isRealFailure() {
-			iconCol = p.danger
-		} else if running || tc.expanded || hovered {
-			iconCol = p.ink
-		}
-
-		row.Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				if running {
-					drawStatusSpinner(c, 13, p.ink, reduced)
-				} else {
-					ui.Icon(c, toolSemanticIcon(tc.name)).Size(13, 13).TextColor(iconCol).Shrink(0)
-				}
-
-				if running {
-					plumeGlideText(c, lbl.plainText(), 13.5, p.inkMuted, p.ink, reduced)
-				} else {
-					a.renderToolLabelWords(c, lbl, verbCol, subjectCol, p.inkFaint, 13.5)
-					statusMark := tc.status
-					if tc.isRealFailure() {
-						statusMark = "failed"
-					}
-					a.renderToolMarks(c, statusMark, tc.diffAdded, tc.diffRemoved, p)
-				}
-
-				if expandable {
-					rotatingChevron(c, tc.expanded, 11.5, p.inkFaint, 0.25, reduced)
-				}
-
-				// 跑着的那一行行尾数着跑了几秒，靠右（对齐 .tool-row-elapsed）。
-				if running && !tc.startedAt.IsZero() {
-					ui.Spacer(c)
-					elapsed := max(time.Duration(0), c.Now().Sub(tc.startedAt))
-					c.After(time.Second - elapsed%time.Second)
-					ui.Text(c, formatElapsed(elapsed)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-			})
-		})
-		// 详情上一帧露出的高度；OnClick 在这次构建完才跑，读得到下面赋的值。
-		var detailShown float32
-		if expandable {
-			row.OnClick(func() {
-				shrinking := float32(0)
-				if tc.expanded {
-					shrinking = detailShown
-				}
-				view.holdTranscript(c.Now(), shrinking)
-				tc.expanded = !tc.expanded
-			})
-		}
-
-		if expandable {
-			detailShown = plumeCollapse(c, itemKey+"-body", tc.expanded, reduced, func() {
-				ui.Box(c).FillWidth().Padding(0, 8, 8, 8).Children(func() {
-					a.buildToolCallDetail(c, itemKey, tc, cwd, p)
-				})
-			})
-		}
-	})
-}
-
 func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEntry, cwd string, p palette) {
+	m := locales.In(c.Locale())
 	rawInput := tc.effectiveInput()
 	ui.Column(c.Key(itemKey + "-detail")).FillWidth().Gap(6).Children(func() {
 		// 1. edit / write 带前后文本：路径行 + 内嵌 DiffView（DiffBars 左缘色条 + 词级差异）。
@@ -169,7 +40,7 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 				}
 			})
 			if tc.diffTruncated > 0 {
-				ui.Text(c, fmt.Sprintf("改动较长，已省略后 %d 行，点击上方路径可在文件面板查看完整内容。", tc.diffTruncated)).
+				ui.Text(c, m.ToolDiffTruncatedNotice(tc.diffTruncated)).
 					FontSize(11.5).TextColor(p.inkFaint)
 			}
 			return
@@ -177,7 +48,7 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 
 		// 2. read 工具：路径头 + 语法高亮只读 editor.View（带独立行号栏，复制不粘行号）。
 		if tc.name == "read" {
-			fp := extractToolJSONString(rawInput, "path")
+			fp := tc.ensureParsedArgs().path
 			resolved := fp
 			if resolved != "" && !filepath.IsAbs(resolved) && cwd != "" {
 				resolved = filepath.Join(cwd, resolved)
@@ -238,10 +109,7 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 
 		// 3. bash 命令框（对齐 CommandBox：$ 淡色前缀 + shell 词法着色 + 悬停复制按钮）。
 		if tc.name == "bash" {
-			cmd := extractToolJSONString(rawInput, "command")
-			if cmd == "" {
-				cmd = extractStreamedJSONString(tc.partialInput, "command")
-			}
+			cmd := tc.ensureParsedArgs().command
 			if cmd != "" {
 				a.buildCommandCodeBox(c, itemKey+"-cmd", cmd, &tc.copiedUntil, p)
 			}
@@ -256,11 +124,11 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 			if tc.liveOutput != "" {
 				a.buildToolOutputBox(c, itemKey+"-liveout", tc.liveOutput, false, &tc.outCopiedUntil, maxOutputRunes, p)
 			}
-			elapsedText := "等待输出…"
+			elapsedText := m.ToolWaitingOutput()
 			if !tc.startedAt.IsZero() {
 				elapsed := max(time.Duration(0), c.Now().Sub(tc.startedAt))
 				c.After(time.Second - elapsed%time.Second)
-				elapsedText = "运行中 · " + formatElapsed(elapsed)
+				elapsedText = m.ToolRunningElapsed(formatElapsed(elapsed))
 			}
 			ui.Text(c, elapsedText).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
 			return
@@ -271,19 +139,20 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 		}
 		switch tc.status {
 		case "stopped":
-			ui.Text(c, "已停止").FontSize(12).TextColor(p.inkFaint)
+			ui.Text(c, m.ToolStatusStopped()).FontSize(12).TextColor(p.inkFaint)
 		case "denied":
-			ui.Text(c, "已取消").FontSize(12).TextColor(p.inkFaint)
+			ui.Text(c, m.ToolStatusCanceled()).FontSize(12).TextColor(p.inkFaint)
 		default:
-			ui.Text(c, "没有输出").FontSize(12).TextColor(p.inkFaint)
+			ui.Text(c, m.ToolNoOutput()).FontSize(12).TextColor(p.inkFaint)
 		}
 	})
 }
 
 func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, copiedUntil *time.Time, maxRunes int, p palette) {
+	m := locales.In(c.Locale())
 	out := raw
 	if r := []rune(out); len(r) > maxRunes {
-		out = string(r[:maxRunes]) + "\n…（输出过长，已截断显示）"
+		out = string(r[:maxRunes]) + "\n" + m.ToolOutputTruncatedNotice()
 	}
 	col := p.ink
 	if isErr {
@@ -309,7 +178,7 @@ func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, cop
 		if hovered || copied {
 			btn, _ := copyIconButton(c, p, copyButtonSpec{
 				key:      key + "-copy",
-				label:    "复制输出",
+				label:    m.ToolCopyOutput(),
 				text:     raw,
 				until:    copiedUntil,
 				size:     22,
@@ -322,8 +191,9 @@ func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, cop
 }
 
 func (a *app) buildToolPathHeader(c *ui.Context, key, shownPath, openPath string, p palette) {
+	m := locales.In(c.Locale())
 	btn := ui.ButtonBase(c.Key(key)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(22).Padding(0, 4).
-		Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("打开文件：" + shownPath).Tooltip("在预览面板打开")
+		Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ToolOpenFileLabel(shownPath)).Tooltip(m.ToolOpenInPreviewTooltip())
 	p.hover(btn)
 	fg := p.inkFaint
 	if btn.Hovered() {
@@ -337,6 +207,7 @@ func (a *app) buildToolPathHeader(c *ui.Context, key, shownPath, openPath string
 }
 
 func (a *app) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *time.Time, p palette) {
+	m := locales.In(c.Locale())
 	// 右侧常驻留出复制按钮的位置：按钮悬停才出现，若参与排版会挤窄命令文字、让折行来回跳。
 	// 对齐旧 Plume CommandBox：沿用页面底色，不铺 Markdown 代码块的下沉灰底。
 	box := ui.Row(c.Key(key)).FillWidth().Padding(6, 32, 6, 10).Gap(6).Radius(p.rBtn).
@@ -353,7 +224,7 @@ func (a *app) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *t
 		if box.Hovered() || copied {
 			btn, _ := copyIconButton(c, p, copyButtonSpec{
 				key:      key + "-copy",
-				label:    "复制命令",
+				label:    m.ToolCopyCommand(),
 				text:     cmd,
 				until:    copiedUntil,
 				size:     22,

@@ -1,4 +1,4 @@
-// 全局轻量浮层与确认弹窗：通知铃菜单、上下文用量弹层、引文预览及撤回/重试/清空确认框。
+// overlays_popovers.go 渲染活动栏通知菜单、上下文用量弹层、引用预览及各类危险确认弹窗。
 package main
 
 import (
@@ -7,6 +7,8 @@ import (
 	"sort"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 type notificationEntry struct {
@@ -17,7 +19,7 @@ type notificationEntry struct {
 	priority  int
 }
 
-func (a *app) notificationEntries(p palette) []notificationEntry {
+func (a *app) notificationEntries(m locales.Messages, p palette) []notificationEntry {
 	var out []notificationEntry
 	for _, s := range a.sessions {
 		if s.Archived {
@@ -25,15 +27,15 @@ func (a *app) notificationEntries(p palette) []notificationEntry {
 		}
 		title := s.Title
 		if title == "" {
-			title = "新会话"
+			title = m.TrayNewSessionFallback()
 		}
 		switch {
 		case a.sessionActivity(s.ID) == activityFailed:
-			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: "执行失败", color: p.danger, priority: 0})
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusFailed(), color: p.danger, priority: 0})
 		case a.sessionActivity(s.ID) == activityDone:
-			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: "已完成", color: p.ok, priority: 1})
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusDone(), color: p.ok, priority: 1})
 		case a.isRunning(s.ID):
-			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: "正在运行", color: p.accent, priority: 2})
+			out = append(out, notificationEntry{sessionID: s.ID, title: title, status: m.NotifyStatusRunning(), color: p.accent, priority: 2})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].priority < out[j].priority })
@@ -57,7 +59,8 @@ func (a *app) buildNotifyMenu(c *ui.Context, p palette) {
 	if !a.notifyMenuOpen {
 		return
 	}
-	entries := a.notificationEntries(p)
+	m := locales.In(c.Locale())
+	entries := a.notificationEntries(m, p)
 	rowRadius := popoverRowRadius(p)
 
 	a.buildPopover(c, p, popoverSpec{
@@ -68,19 +71,19 @@ func (a *app) buildNotifyMenu(c *ui.Context, p palette) {
 		width:        popoverWidthPanel,
 		maxHeight:    popoverMaxHeight,
 		role:         ui.RoleMenu,
-		label:        "通知",
+		label:        m.RailNotifications(),
 		onClose:      func() { a.notifyMenuOpen = false },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				ui.Row(c).FillWidth().Padding(4, 8, 6, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "通知").FontSize(12.5).FontWeight(500).TextColor(p.inkMuted)
+					ui.Text(c, m.RailNotifications()).FontSize(12.5).FontWeight(500).TextColor(p.inkMuted)
 					ui.Spacer(c)
 					if len(entries) > 0 {
-						ui.Text(c, fmt.Sprintf("%d 项", len(entries))).FontSize(11.5).TextColor(p.inkFaint)
+						ui.Text(c, m.NotifyItemCount(len(entries))).FontSize(11.5).TextColor(p.inkFaint)
 					}
 				})
 				if len(entries) == 0 {
-					popoverMenuEmpty(c, "暂无待查看通知", p)
+					popoverMenuEmpty(c, m.NotifyEmpty(), p)
 					return
 				}
 				for _, item := range entries {
@@ -119,6 +122,7 @@ func (a *app) buildContextPopover(c *ui.Context, p palette) {
 		a.contextMenuOpen = false
 		return
 	}
+	m := locales.In(c.Locale())
 
 	pct := int(math.Round(min(max(info.ratio, 0), 1) * 100))
 	barCol := p.accent
@@ -137,14 +141,14 @@ func (a *app) buildContextPopover(c *ui.Context, p palette) {
 		width:        popoverWidthPanel,
 		surface:      popoverSurfacePanel,
 		role:         ui.RoleDialog,
-		label:        "上下文窗口用量",
+		label:        m.ContextMenuLabel(),
 		onClose:      func() { a.contextMenuOpen = false },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(14).Gap(10).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "上下文窗口").FontSize(13).FontWeight(500).TextColor(p.ink)
+					ui.Text(c, m.ContextWindowTitle()).FontSize(13).FontWeight(500).TextColor(p.ink)
 					ui.Spacer(c)
-					ui.Text(c, fmt.Sprintf("已用 %d%%", pct)).FontSize(12.5).FontWeight(500).TextColor(barCol).FontFeatures("tnum")
+					ui.Text(c, m.ContextUsedPercent(pct)).FontSize(12.5).FontWeight(500).TextColor(barCol).FontFeatures("tnum")
 				})
 				// 进度条
 				ui.Box(c).FillWidth().Height(6).Radius(3).Background(p.ink.Alpha(0.10)).Clip().Children(func() {
@@ -160,15 +164,15 @@ func (a *app) buildContextPopover(c *ui.Context, p palette) {
 							ui.Text(c, v).FontSize(12).TextColor(p.inkMuted).FontFeatures("tnum")
 						})
 					}
-					ctxRow("输入", formatTokens(info.input))
-					ctxRow("输出", formatTokens(info.output))
+					ctxRow(m.ContextInput(), formatTokens(info.input))
+					ctxRow(m.ContextOutput(), formatTokens(info.output))
 					if info.cacheRead > 0 || info.cacheWrite > 0 {
-						ctxRow("缓存读取 / 写入", fmt.Sprintf("%s / %s", formatTokens(info.cacheRead), formatTokens(info.cacheWrite)))
+						ctxRow(m.ContextCacheReadWrite(), fmt.Sprintf("%s / %s", formatTokens(info.cacheRead), formatTokens(info.cacheWrite)))
 					}
-					ctxRow("剩余空间", formatTokens(remaining))
+					ctxRow(m.ContextRemaining(), formatTokens(remaining))
 				})
 				if info.ratio >= 0.80 {
-					ui.Text(c, "已接近上下文窗口上限，建议开新对话继续。").FontSize(11.5).TextColor(p.danger)
+					ui.Text(c, m.ContextNearLimit()).FontSize(11.5).TextColor(p.danger)
 				}
 			})
 		},
@@ -179,16 +183,17 @@ func (a *app) buildRevertConfirmDialog(c *ui.Context, p palette) {
 	if a.revertConfirm == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "revert-backdrop",
 		dialogKey:    "revert-dialog",
 		width:        400,
 		estHeight:    168,
-		title:        "撤销这轮对话？",
-		detail:       "撤销此消息将同时清除该消息之后的所有回复与操作记录。",
+		title:        m.RevertConfirmTitle(),
+		detail:       m.RevertConfirmDetail(),
 		cancelKey:    "revert-cancel",
 		confirmKey:   "revert-ok",
-		confirmLabel: "撤销",
+		confirmLabel: m.RevertConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.revertConfirm = nil },
 		onConfirm:    func() { a.confirmRevertMessage(c) },
@@ -200,16 +205,17 @@ func (a *app) buildRetryConfirmDialog(c *ui.Context, p palette) {
 	if !a.retryConfirm {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "retry-backdrop",
 		dialogKey:    "retry-dialog",
 		width:        420,
 		estHeight:    190,
-		title:        "重新生成这次回答？",
-		detail:       "这会丢掉本轮已经做过的工作——读过的文件、跑过的命令、写到一半的回答——并从你最后一条消息重新开始，重新消耗一次 token。\n想保留这些、只把没做完的做完，请选「继续」。",
+		title:        m.RetryConfirmTitle(),
+		detail:       m.RetryConfirmDetail(),
 		cancelKey:    "retry-cancel",
 		confirmKey:   "retry-ok",
-		confirmLabel: "重新生成",
+		confirmLabel: m.RetryConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.retryConfirm = false },
 		onConfirm: func() {
@@ -235,9 +241,10 @@ func (a *app) buildQuotePreviewPopover(c *ui.Context, p palette) {
 		a.quotePreviewID = ""
 		return
 	}
-	sourceLabel := "助手消息"
+	m := locales.In(c.Locale())
+	sourceLabel := m.QuoteSourceAssistant()
 	if current.from == "user" {
-		sourceLabel = "你的消息"
+		sourceLabel = m.QuoteSourceUser()
 	}
 
 	a.buildPopover(c, p, popoverSpec{
@@ -250,7 +257,7 @@ func (a *app) buildQuotePreviewPopover(c *ui.Context, p palette) {
 		maxHeight:    360,
 		surface:      popoverSurfacePanel,
 		role:         ui.RoleDialog,
-		label:        "对话引用",
+		label:        m.QuotePopoverLabel(),
 		onClose:      func() { a.quotePreviewID = "" },
 		body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Children(func() {
@@ -265,16 +272,17 @@ func (a *app) buildArchivedClearDialog(c *ui.Context, p palette) {
 	if !a.archivedClearConfirm {
 		return
 	}
+	m := locales.In(c.Locale())
 	a.buildConfirmDialog(c, p, confirmDialogSpec{
 		backdropKey:  "arch-clear-backdrop",
 		dialogKey:    "arch-clear-dialog",
 		width:        400,
 		estHeight:    168,
-		title:        "清空全部已归档聊天？",
-		detail:       "这会永久删除所有已归档会话及其消息，无法恢复。",
+		title:        m.ArchivedClearConfirmTitle(),
+		detail:       m.ArchivedClearConfirmDetail(),
 		cancelKey:    "arch-clear-cancel",
 		confirmKey:   "arch-clear-ok",
-		confirmLabel: "永久清空",
+		confirmLabel: m.ArchivedClearConfirmButton(),
 		confirmTone:  dialogToneDanger,
 		onCancel:     func() { a.archivedClearConfirm = false },
 		onConfirm: func() {

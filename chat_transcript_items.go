@@ -1,4 +1,4 @@
-// 消息流条目归并（buildTranscriptItems）与单轮墙钟/出字/token 统计计算。
+// chat_transcript_items.go 将原始会话消息编排为扁平化的对话流渲染项（消息、思考块、工具组与日期分割线）。
 package main
 
 import (
@@ -47,8 +47,9 @@ type transcriptItem struct {
 	isTurnTail    bool
 	turnStats     *turnFooterStats
 	thinkingLive  bool
-	turnMessages  []*chatMessage // 供 itemTail 计算运行行与暂停/失败续写状态
-	lastReplyMsg  *chatMessage   // 供 itemTail 追踪流式进度与失败/停止状态
+	hasTail       bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
+	turnMessages  []*chatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
+	lastReplyMsg  *chatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
 	sessionActive bool
 }
 
@@ -151,7 +152,7 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 				if isUnclassifiedPendingTool(tc) {
 					continue
 				}
-				cat := toolKindCategory(tc.name, tc.effectiveInput())
+				cat := tc.category()
 				if len(pendingMembers) > 0 && pendingCat != cat && !(toolCategoryMerges(pendingCat) && toolCategoryMerges(cat)) {
 					flushTools()
 				}
@@ -287,14 +288,33 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 	}
 	needTail := running || (lastReply != nil && (!lastReply.done || lastReply.stopped || lastReply.failed != ""))
 	if needTail {
-		items = append(items, transcriptItem{
-			kind:          itemTail,
-			key:           "transcript-tail",
-			topGap:        8,
-			turnMessages:  lastTurn,
-			lastReplyMsg:  lastReply,
-			sessionActive: running,
-		})
+		// 当末尾行是本轮活跃内容块（回复/工具组/思考/重试）时，将运行行/续写槽嵌在该行底部，
+		// 保持 PaddingTop(6) + Height(24) = 30dp（与操作栏 Gap(4)+Height(26)=30dp 等高）。
+		// 这样流式折行、工具加行直接增大 items[n-1] 高度，ui.List.glideToEnd 的 FollowAnimation 才能全程平滑滑行，
+		// 避免独立 itemTail 占据 items[n-1] 导致上方长高被忽略而每行单帧硬顶。
+		embeddable := false
+		if len(items) > 0 {
+			switch items[len(items)-1].kind {
+			case itemReply, itemToolGroup, itemThinking, itemRetry:
+				embeddable = true
+			}
+		}
+		if embeddable {
+			last := &items[len(items)-1]
+			last.hasTail = true
+			last.turnMessages = lastTurn
+			last.lastReplyMsg = lastReply
+			last.sessionActive = running
+		} else {
+			items = append(items, transcriptItem{
+				kind:          itemTail,
+				key:           "transcript-tail",
+				topGap:        6,
+				turnMessages:  lastTurn,
+				lastReplyMsg:  lastReply,
+				sessionActive: running,
+			})
+		}
 	}
 	return items
 }
@@ -332,66 +352,4 @@ func hasVisibleRetryRows(m *chatMessage) bool {
 		}
 	}
 	return false
-}
-
-func computeTurnStats(turnMsgs []*chatMessage) *turnFooterStats {
-	if len(turnMsgs) == 0 {
-		return nil
-	}
-	var firstStart, lastEnd, prevEnd time.Time
-	var halted time.Duration
-	var modelSum, decodeSum time.Duration
-	var outTokens, reqCount int
-	for _, m := range turnMsgs {
-		if !m.startedAt.IsZero() {
-			if firstStart.IsZero() || m.startedAt.Before(firstStart) {
-				firstStart = m.startedAt
-			}
-			// 若上一步曾暂停或失败，扣掉人回来点「继续」前的等待空窗（对齐 turns.ts Clock.halted）。
-			if !prevEnd.IsZero() && m.startedAt.After(prevEnd) {
-				if gap := m.startedAt.Sub(prevEnd); gap > 30*time.Second {
-					halted += gap
-				}
-			}
-		}
-		if !m.finishedAt.IsZero() {
-			if lastEnd.IsZero() || m.finishedAt.After(lastEnd) {
-				lastEnd = m.finishedAt
-			}
-			if m.stopped || m.failed != "" {
-				prevEnd = m.finishedAt
-			} else {
-				prevEnd = time.Time{}
-			}
-		}
-		if !m.startedAt.IsZero() && !m.finishedAt.IsZero() && m.finishedAt.After(m.startedAt) {
-			reqCount++
-			dur := m.finishedAt.Sub(m.startedAt)
-			modelSum += dur
-			if !m.firstWordAt.IsZero() && m.finishedAt.After(m.firstWordAt) {
-				decodeSum += m.finishedAt.Sub(m.firstWordAt)
-			} else {
-				decodeSum += dur
-			}
-		}
-		if m.outputTokens > 0 {
-			outTokens += m.outputTokens
-		} else if strings.TrimSpace(m.text) != "" {
-			outTokens += estimateTokens(m.text)
-		}
-	}
-	if firstStart.IsZero() || lastEnd.IsZero() || !lastEnd.After(firstStart) {
-		return nil
-	}
-	total := lastEnd.Sub(firstStart) - halted
-	if total < modelSum {
-		total = modelSum
-	}
-	return &turnFooterStats{
-		totalDuration:  total,
-		modelDuration:  modelSum,
-		decodeDuration: decodeSum,
-		outputTokens:   outTokens,
-		requestCount:   reqCount,
-	}
 }

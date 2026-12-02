@@ -1,4 +1,4 @@
-// 对话区 Markdown 与代码高亮主题预设、缓存及编辑/只读配色映射。
+// chat_markdown.go 负责代码主题预设、语法高亮配色与正文/气泡/思考区 Markdown 主题缓存。
 package main
 
 import (
@@ -6,7 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
+
+	"plume/internal/markdown"
 )
 
 type codeThemePreset struct {
@@ -15,7 +16,7 @@ type codeThemePreset struct {
 }
 
 var codeThemePresets = []codeThemePreset{
-	{id: "default", name: "Plume 默认"},
+	{id: "default", name: "Plume Default"},
 	{id: "github", name: "GitHub"},
 	{id: "one", name: "One"},
 	{id: "tokyo", name: "Tokyo Night"},
@@ -53,6 +54,7 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		FontSize:            bodyFontSize,
 		LineHeight:          1.6,
 		CodeLineHeight:      1.6,
+		LetterSpacing:       0.012,
 		Text:                p.shell.Mix(p.ink, 0.88),
 		Muted:               p.inkMuted,
 		Link:                p.accent,
@@ -84,13 +86,15 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	sizes := [6]float32{1.33333, 1.2, 1.06667, 1, 1, 1}
 	margins := [6]float32{0.65, 0.6, 0.55, 0.35, 0, 0}
 	bottoms := [6]float32{0.05, 0.05, 0.05, 0, 0, 0}
+	letterSpacings := [6]float32{-0.015, -0.012, -0.01, -0.005, 0, 0}
 	for i := range th.Headings {
 		th.Headings[i] = markdown.HeadingStyle{
-			Size:   sizes[i],
-			Weight: 600,
-			Color:  p.ink,
-			Top:    gap + margins[i]*sizes[i],
-			Bottom: gap + bottoms[i]*sizes[i],
+			Size:          sizes[i],
+			Weight:        600,
+			LetterSpacing: letterSpacings[i],
+			Color:         p.ink,
+			Top:           gap + margins[i]*sizes[i],
+			Bottom:        gap + bottoms[i]*sizes[i],
 		}
 	}
 	return th
@@ -205,6 +209,7 @@ func (a *app) bubbleMarkdownTheme(p palette) *markdown.Theme {
 	}
 	th := *base
 	th.LineHeight = 24.0 / 14.0
+	th.LetterSpacing = 0
 	th.Text = p.ink
 	th.Strong = p.ink
 	a.bubbleMDTheme = &th
@@ -229,21 +234,4 @@ func (a *app) thinkingMarkdownTheme(p palette) *markdown.Theme {
 	}
 	a.thinkingMDTheme = &th
 	return a.thinkingMDTheme
-}
-
-// plumeEditorTheme 返回与 Plume 色板和所选代码主题一致的 MyGo editor.Theme，供文件预览、Git Diff 与审批卡共用。
-func (a *app) plumeEditorTheme(p palette, bg ui.Color) *editor.Theme {
-	ct := plumeSyntaxColors(p, bg, a.prefs.codeThemeID())
-	ct.LineNumber = p.inkFaint.Alpha(0.65)
-	ct.ActiveLineNumber = p.ink
-	ct.ActiveLine = p.ink.Alpha(0.04)
-	ct.Selection = p.accent.Alpha(0.24)
-	ct.InactiveSelection = p.ink.Alpha(0.10)
-	ct.Cursor = p.ink
-	ct.IndentGuide = p.lineSoft
-	ct.ActiveIndentGuide = p.lineFloat
-	ct.Added = p.ok
-	ct.Deleted = p.danger
-	ct.Modified = p.accent
-	return ct
 }

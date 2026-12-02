@@ -1,8 +1,7 @@
-// 输入框附属条带：可拖拽排队条、引文签条、附件条、上下文圆环与连接 Magpie 按钮。
+// chat_composer_strips.go 渲染输入框上方的待发送队列条、引用条、附件条、上下文环形指示器与连接引导按钮。
 package main
 
 import (
-	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -10,25 +9,28 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/locales"
 )
 
 // buildQueueStrip 对齐旧 Plume QueuedMessages.tsx：
 // 外圈单层轻描边卡片（rounded-xl bg-card/40 border-line-soft），无多余标题和每行套娃边框；
 // 每行 32px，含拖拽排序手柄、截断预览文本与右侧紧凑图标按钮（现在就发 / 删除 / 编辑）。
 func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
+	m := locales.In(c.Locale())
 	running := view.cancel != nil
-	statusText := "这一轮已停止；点「现在就发」，或再说一句把队伍推起来"
-	nowTip := "现在就发"
+	statusText := m.ChatQueuePausedStatus()
+	nowTip := m.ChatQueueSendNow()
 	if running {
-		statusText = "等这一轮结束后发出"
-		nowTip = "现在就发：停下正在跑的这一轮，拿这条重新开始"
+		statusText = m.ChatQueueWaitingStatus()
+		nowTip = m.ChatQueueSendNowBusyTooltip()
 	}
 	sortable := len(view.queue) > 1
 	const rowH float32 = 32
 
 	p.motion(
 		ui.Column(c.Key("queue-strip")).FillWidth().Radius(p.rCard).Background(p.card.Alpha(0.65)).
-			Border(1, p.lineSoft).Clip().Role(ui.RoleList).Label("排队中的消息"),
+			Border(1, p.lineSoft).Clip().Role(ui.RoleList).Label(m.ChatQueueListLabel()),
 		motion.Collapse(),
 	).Children(func() {
 		for i, item := range view.queue {
@@ -39,7 +41,7 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 				preview = preview[:nl]
 			}
 			if preview == "" && len(q.Attachments) > 0 {
-				preview = fmt.Sprintf("[%d 个附件]", len(q.Attachments))
+				preview = m.ChatQueueAttachmentsPreview(len(q.Attachments))
 			}
 
 			// 拖拽排序偏移量（对齐 QueuedMessages.tsx offsetOf）。
@@ -75,9 +77,9 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 			row.Children(func() {
 				// 拖拽手柄（多条时支持拖动排序与 ↑↓ 键调整顺序）。
 				grip := ui.ButtonBase(c.Key("qgrip-"+q.ID)).Size(16, 24).Center().Disabled(!sortable).
-					Label("拖动调整顺序，也可以用 ↑↓")
+					Label(m.ChatQueueDragTooltip())
 				if sortable {
-					grip.Cursor(ui.CursorGrab).Tooltip("拖动调整顺序，也可以用 ↑↓")
+					grip.Cursor(ui.CursorGrab).Tooltip(m.ChatQueueDragTooltip())
 				}
 				gripFg := p.inkFaint
 				if sortable && grip.Hovered() {
@@ -123,13 +125,13 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 					Tooltip(preview + "\n\n" + statusText)
 
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-					a.queueIconButton(c, "qnow-"+q.ID, iconCornerDownLeft, "现在就发", nowTip, false, p, func() {
+					a.queueIconButton(c, "qnow-"+q.ID, iconCornerDownLeft, m.ChatQueueSendNow(), nowTip, false, p, func() {
 						a.sendQueueItemNow(view, q.ID)
 					})
-					a.queueIconButton(c, "qdel-"+q.ID, iconTrash2, "删除这一条", "删除这一条", true, p, func() {
+					a.queueIconButton(c, "qdel-"+q.ID, iconTrash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, p, func() {
 						a.removeQueueItem(view, q.ID)
 					})
-					a.queueIconButton(c, "qedit-"+q.ID, iconPencil, "编辑消息", "编辑消息", false, p, func() {
+					a.queueIconButton(c, "qedit-"+q.ID, iconPencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, p, func() {
 						a.editQueueItem(c, view, q.ID)
 					})
 				})
@@ -159,6 +161,7 @@ func (a *app) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, ti
 // buildQuoteStrip 对齐旧 Plume QuoteChip.tsx：
 // 多条引用横向紧凑排列（每枚高 32px、最宽 240px、ClipboardPen 图标 + 首行截断 + 右侧 ×），点击签打开 6 行完整引文预览弹层。
 func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	ui.Row(c.Key("composer-quotes")).FillWidth().Wrap().Padding(10, 16, 0, 16).Gap(6).Children(func() {
 		for i := range a.quotes {
 			q := a.quotes[i]
@@ -181,7 +184,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 			chip.Children(func() {
 				openBtn := ui.ButtonBase(c.Key("quote-open-"+q.id)).FillHeight().Padding(0, 4, 0, 8).
 					Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).
-					Label("查看引用：" + firstLine)
+					Label(m.ChatViewQuoteLabel(firstLine))
 				openBtn.Children(func() {
 					ui.Icon(c, iconClipboardPen).Size(12, 12).TextColor(fg).Shrink(0)
 					ui.Text(c, firstLine).FontSize(12).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
@@ -196,7 +199,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 				})
 
 				rmBtn := ui.ButtonBase(c.Key("quote-clear-"+q.id)).FillHeight().Padding(0, 6).Center().
-					Cursor(ui.CursorPointer).Shrink(0).Label("删除这条引用").Tooltip("删除这条引用")
+					Cursor(ui.CursorPointer).Shrink(0).Label(m.ChatRemoveQuote()).Tooltip(m.ChatRemoveQuote())
 				rmFg := p.inkFaint
 				if rmBtn.Hovered() {
 					rmFg = p.ink
@@ -215,6 +218,7 @@ func (a *app) buildQuoteStrip(c *ui.Context, p palette) {
 // - 文件为 32px 高横签（按扩展名显示图标 + 中间截断保留扩展名）；
 // - 移除按钮 × 仅在悬停附件时在右上角淡入显现，平时无遮挡。
 func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	var lbImages []lightboxImage
 	imgIndexByID := map[string]int{}
 	for _, item := range a.attachments {
@@ -232,16 +236,20 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 			hovered := wrap.Hovered()
 			wrap.Children(func() {
 				if att.isImage {
-					if bmp := a.mediaBitmap(att.mediaPath); bmp != nil {
+					if bmp, imgLoading := a.mediaBitmapState(att.mediaPath); bmp != nil || imgLoading {
 						imgIdx := imgIndexByID[att.id]
 						tile := ui.ButtonBase(c.Key("att-tile-"+att.id)).Size(56, 56).Radius(p.rBtn).
-							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).
-							Label("预览图片：" + att.name).Tooltip(att.name)
+							Border(1, p.line).Background(p.card).Clip().Cursor(ui.CursorPointer).Center().
+							Label(m.ChatPreviewImageLabel(att.name)).Tooltip(att.name)
 						if tile.Hovered() {
 							tile.Border(1, p.lineFloat).Opacity(0.92)
 						}
 						tile.Children(func() {
-							ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							if bmp != nil {
+								ui.Image(c, bmp).Fill().Fit(ui.Cover)
+							} else {
+								ui.Icon(c, iconImage).Size(16, 16).TextColor(p.inkFaint)
+							}
 						})
 						tile.OnClick(func() { a.openImageLightbox(lbImages, imgIdx) })
 					} else {
@@ -255,7 +263,7 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 				rmReveal := fadeRevealPose(hovered)
 				rm := ui.ButtonBase(c.Key("att-rm-"+att.id)).Absolute().Top(-6).Right(-6).Size(18, 18).
 					Radius(9).Background(p.float).Border(1, p.line).Center().Cursor(ui.CursorPointer).
-					Label("移除附件 "+att.name).Tooltip("移除 "+att.name).
+					Label(m.ChatRemoveAttachmentLabel(att.name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.name)).
 					AnimatePose(rmReveal, hoverFadeAnimation(a.reduceMotion(c)))
 				rmFg := p.inkMuted
 				if rm.Hovered() {
@@ -290,10 +298,11 @@ func (a *app) buildFileAttachmentChip(c *ui.Context, att pendingAttachment, p pa
 
 // buildContextRingTrigger 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
 func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p palette) {
+	m := locales.In(c.Locale())
 	pct := int(math.Round(min(max(info.ratio, 0), 1) * 100))
-	tip := fmt.Sprintf("上下文占用 %d%%（%s / %s）", pct, formatTokens(info.usedTokens), formatTokens(info.windowTotal))
+	tip := m.ChatContextUsageTooltip(pct, formatTokens(info.usedTokens), formatTokens(info.windowTotal))
 	btn := ui.ButtonBase(c.Key("ctx-meter-btn")).Size(28, 28).Radius(p.rBtn).Center().
-		Cursor(ui.CursorPointer).Label("上下文用量").Tooltip(tip).
+		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
 		Bind(&a.contextBtnHandle)
 	p.hover(btn)
 	if a.contextMenuOpen || btn.Hovered() {
@@ -328,15 +337,16 @@ func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p pa
 
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。
 func (a *app) buildConnectMagpieButton(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("连接 Magpie")
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatConnectMagpie())
 	p.hover(button)
 	if button.Hovered() {
 		button.Background(p.cardHover)
 	}
 	button.Children(func() {
 		ui.Icon(c, iconLayers).Size(13, 13).TextColor(p.inkMuted)
-		ui.Text(c, "连接 Magpie").FontSize(13).TextColor(p.inkMuted).SingleLine()
+		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.inkMuted).SingleLine()
 	})
 	button.OnClick(func() {
 		a.settingsSection = secModels

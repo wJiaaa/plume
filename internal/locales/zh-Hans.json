@@ -1,0 +1,2770 @@
+{
+  "@@locale": "zh-Hans",
+  "menuAboutApp": "关于 Plume",
+  "menuSettings": "设置…",
+  "menuFile": "文件",
+  "menuNewChat": "新对话",
+  "menuCommandPalette": "命令面板",
+  "menuEdit": "编辑",
+  "menuView": "视图",
+  "menuToggleSidebar": "切换侧边栏",
+  "menuToggleTerminal": "切换终端面板",
+  "menuProjectFiles": "项目文件",
+  "menuGitPanel": "Git 面板",
+  "menuWindow": "窗口",
+  "trayNoSessions": "还没有会话",
+  "trayNewSessionFallback": "新会话",
+  "trayToggleWindow": "显示 / 隐藏 Plume",
+  "trayRecentSessions": "最近会话",
+  "trayCheckUpdates": "检查更新…",
+  "trayLaunchAtLogin": "开机时启动",
+  "trayQuitApp": "退出 Plume",
+  "powerKeepAwakeReason": "Plume 正在生成回复",
+  "settingsTitle": "设置",
+  "settingsCloseLabel": "关闭设置",
+  "settingsCloseTooltip": "关闭 (Esc)",
+  "settingsNavGroupBasic": "基础设置",
+  "settingsNavGroupData": "数据与会话",
+  "settingsNavGroupAbout": "关于",
+  "settingsNavAppearance": "外观",
+  "settingsNavGeneral": "常规",
+  "settingsNavModels": "模型",
+  "settingsNavStorage": "存储",
+  "settingsNavArchived": "已归档的聊天",
+  "settingsNavAbout": "关于",
+  "settingsAccentBlue": "Plume 蓝",
+  "settingsAccentViolet": "紫罗兰",
+  "settingsAccentEmerald": "翡翠绿",
+  "settingsAccentAmber": "琥珀橙",
+  "settingsAccentRose": "玫瑰红",
+  "settingsThemeSystem": "跟随系统",
+  "settingsThemeLight": "浅色",
+  "settingsThemeDark": "深色",
+  "settingsAppearanceThemeGroup": "主题与配色",
+  "settingsThemeTitle": "界面主题",
+  "settingsThemeDetail": "跟随系统，或固定浅色、深色",
+  "settingsAccentTitle": "强调色",
+  "settingsAccentDetail": "按钮、选中和运行中的呼吸点都用这个颜色",
+  "settingsContrastTitle": "界面对比度",
+  "settingsContrastDetail": "调整侧栏、分隔线与浮层的层级反差",
+  "settingsVibrancyTitle": "窗口毛玻璃",
+  "settingsVibrancyDetail": "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色",
+  "settingsAppearanceTypographyGroup": "排版与代码",
+  "settingsFontSizeTitle": "界面字号",
+  "settingsFontSizeDetail": "对话正文和输入框基准字号（px）",
+  "settingsChatWidthTitle": "对话宽度",
+  "settingsChatWidthDetail": "宽屏下减少正文两侧留白",
+  "settingsChatWidthStandard": "标准",
+  "settingsChatWidthWide": "宽",
+  "settingsCodeThemeTitle": "代码高亮主题",
+  "settingsCodeThemeDetail": "作用于回复里的代码块语法着色",
+  "settingsCodeThemeDefault": "Plume 默认",
+  "settingsCodeFontSizeTitle": "代码字号",
+  "settingsCodeFontSizeDetail": "代码块与行内代码参考字号（px）",
+  "settingsAppearanceMotionGroup": "动效与指示",
+  "settingsRunningIndicatorTitle": "运行指示",
+  "settingsRunningIndicatorDetail": "侧栏行首表示正在执行的图标样式",
+  "settingsRunningIndicatorBreathe": "呼吸点",
+  "settingsRunningIndicatorSpinner": "转圈",
+  "settingsReduceMotionTitle": "减少动态效果",
+  "settingsReduceMotionDetail": "关闭滑入和弹性过渡，直接切换到位",
+  "settingsReduceMotionSystem": "跟随系统",
+  "settingsReduceMotionOn": "开启",
+  "settingsReduceMotionOff": "关闭",
+  "settingsResetAppearanceTitle": "恢复外观默认",
+  "settingsResetAppearanceDetail": "重置配色、对比度、字号、代码主题与动效偏好",
+  "settingsResetAppearanceButton": "恢复默认",
+  "settingsResetAppearanceToast": "已恢复默认外观",
+  "settingsLanguageGroup": "语言",
+  "settingsLanguageTitle": "界面语言",
+  "settingsLanguageDetail": "切换 Plume 的菜单、设置和操作提示。会话内容、代码与终端输出保持原文。",
+  "settingsLanguageSystem": "跟随系统",
+  "settingsGeneralBehaviorGroup": "对话与模型行为",
+  "settingsAutoTitleTitle": "智能标题总结",
+  "settingsAutoTitleDetail": "首条长消息发出后，后台自动概括简短会话标题（不覆盖手动改过的名）",
+  "settingsThinkingEffortTitle": "默认推理强度",
+  "settingsThinkingEffortDetail": "发送请求时使用的思考预算，也可在输入框右侧随时调整",
+  "settingsThinkingOff": "关",
+  "settingsThinkingLow": "低",
+  "settingsThinkingMedium": "中",
+  "settingsThinkingHigh": "高",
+  "settingsShowThinkingTitle": "显示思考过程",
+  "settingsShowThinkingDetail": "在对话里显示模型的推理，点开能看全文。关闭时只在底部看到它正在思考。",
+  "settingsPermissionModeTitle": "默认权限模式",
+  "settingsPermissionModeDetail": "控制编程 Agent 读写文件与执行命令的审批与沙箱级别（项目 .plume/config.json 只可收紧）",
+  "settingsPermissionAsk": "请求批准",
+  "settingsPermissionAuto": "帮我批准",
+  "settingsPermissionFull": "完全访问",
+  "settingsGeneralRetryGroup": "请求重试",
+  "settingsRetryEnabledTitle": "自动重试",
+  "settingsRetryEnabledDetail": "遇到网络断连、限流（429）或 5xx 上游故障时按退避策略自动重发",
+  "settingsRetryMaxTitle": "最大重试次数",
+  "settingsRetryMaxDetail": "同一轮请求在输出正文前最多自动重发的次数",
+  "settingsRetryAttemptCount": "{count} 次",
+  "@settingsRetryAttemptCount": {
+    "description": "Option label for maximum retry attempts.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "settingsGeneralDesktopGroup": "桌面与电源",
+  "settingsNotificationsTitle": "系统通知",
+  "settingsNotificationsDetail": "窗口不在前台时，会话跑完或出错发系统桌面通知",
+  "settingsKeepAwakeTitle": "运行时防止休眠",
+  "settingsKeepAwakeDetail": "有会话正在生成回复期间保持系统唤醒，全部结束后自动释放",
+  "settingsLaunchAtLoginTitle": "开机时启动",
+  "settingsLaunchAtLoginDetail": "登录系统后自动启动 Plume",
+  "settingsModelsConnectionTitle": "连接状态",
+  "settingsModelsConnectionDetail": "模型都来自 Magpie 的网关：Magpie 在 Agent 页换了模型或改了网关，Plume 当场跟上",
+  "settingsModelsDisconnected": "未连接",
+  "settingsModelsConfigError": "读不了网关配置",
+  "settingsModelsConnected": "已连接 · {count} 个模型",
+  "@settingsModelsConnected": {
+    "description": "Gateway connected badge with available model count.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "settingsModelsAgentDirTitle": "Agent 插件文件夹",
+  "settingsModelsCopyPath": "复制路径",
+  "settingsModelsCopiedPathToast": "已复制路径",
+  "settingsRevealInFinder": "在访达中显示",
+  "settingsModelsHowToTitle": "怎么连接",
+  "settingsModelsHowToStep1": "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。",
+  "settingsModelsHowToStep2": "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。",
+  "settingsModelsGroupTitle": "模型",
+  "settingsModelsCurrentTitle": "当前模型",
+  "settingsModelsCurrentDetail": "新对话和输入框用这个；和输入框共用一份模型菜单",
+  "settingsModelsContextSuffix": "{window} 上下文",
+  "@settingsModelsContextSuffix": {
+    "description": "Context window size suffix for a model entry.",
+    "placeholders": {
+      "window": {
+        "type": "String",
+        "example": "200K"
+      }
+    }
+  },
+  "settingsModelsMagpieDefaultSuffix": "Magpie 给 Plume 选的",
+  "settingsStorageLoading": "读取中…",
+  "settingsStorageLoadFailed": "读取存储信息失败：{reason}",
+  "@settingsStorageLoadFailed": {
+    "description": "Toast when loading storage statistics fails.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsStorageSummary": "{size} · {sessions} 个会话（其中 {archived} 个已归档）· {messages} 条消息",
+  "@settingsStorageSummary": {
+    "description": "Summary of database size, session count, archived count, and message count.",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "1.20 MB"
+      },
+      "sessions": {
+        "type": "int",
+        "example": "12"
+      },
+      "archived": {
+        "type": "int",
+        "example": "3"
+      },
+      "messages": {
+        "type": "int",
+        "example": "180"
+      }
+    }
+  },
+  "settingsStorageRecordsGroup": "会话记录",
+  "settingsStorageDatabaseTitle": "本地数据库",
+  "settingsStorageRefresh": "刷新",
+  "settingsStorageUsageTitle": "当前占用",
+  "settingsStorageExportAll": "导出全部 (SQLite)",
+  "settingsStoragePurgeGroup": "清理旧会话",
+  "settingsStoragePurgeTitle": "按最后更新时间清理",
+  "settingsStoragePurgeDetail": "永久删除早于所选时间段的会话及其消息，操作不可撤销",
+  "settingsStoragePurgeButton": "清理 {days} 天前",
+  "@settingsStoragePurgeButton": {
+    "description": "Danger button to purge sessions older than N days.",
+    "placeholders": {
+      "days": {
+        "type": "int",
+        "example": "30"
+      }
+    }
+  },
+  "settingsStoragePurgeFailed": "清理旧会话失败：{reason}",
+  "@settingsStoragePurgeFailed": {
+    "description": "Toast when purging old sessions fails.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsStoragePurgeNone": "没有 {days} 天前的会话需要清理",
+  "@settingsStoragePurgeNone": {
+    "description": "Toast when no sessions match the purge threshold.",
+    "placeholders": {
+      "days": {
+        "type": "int",
+        "example": "30"
+      }
+    }
+  },
+  "settingsStoragePurgeDone": "已清理 {count} 个会话",
+  "@settingsStoragePurgeDone": {
+    "description": "Toast after purging old sessions.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "settingsArchivedClearFailed": "清空已归档失败：{reason}",
+  "@settingsArchivedClearFailed": {
+    "description": "Toast when clearing archived sessions fails.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsArchivedClearDone": "已永久删除 {count} 个归档会话",
+  "@settingsArchivedClearDone": {
+    "description": "Toast after permanently deleting archived sessions.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "settingsArchivedSearchLabel": "搜索已归档聊天",
+  "settingsArchivedSearchPlaceholder": "按标题筛选已归档聊天…",
+  "settingsArchivedSearchClear": "清空搜索",
+  "settingsArchivedBatchSelect": "批量选择",
+  "settingsArchivedBatchDone": "完成选择",
+  "settingsArchivedClearAll": "清空全部",
+  "settingsArchivedSelectAll": "全选",
+  "settingsArchivedDeselectAll": "取消全选",
+  "settingsArchivedSelectedCount": "已选 {count} 项",
+  "@settingsArchivedSelectedCount": {
+    "description": "Count of selected archived sessions in batch mode.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "settingsArchivedBatchRestore": "批量取消归档",
+  "settingsArchivedBatchDelete": "批量删除",
+  "settingsArchivedSectionTitle": "已归档的聊天（{count}）",
+  "@settingsArchivedSectionTitle": {
+    "description": "Header of archived sessions section.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "settingsArchivedEmpty": "没有已归档的聊天",
+  "settingsArchivedEmptySearch": "没有匹配的已归档聊天",
+  "settingsArchivedItemDetail": "{count} 条消息 · {age}",
+  "@settingsArchivedItemDetail": {
+    "description": "Subtitle of an archived session row.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "6"
+      },
+      "age": {
+        "type": "String",
+        "example": "刚刚"
+      }
+    }
+  },
+  "settingsArchivedSelectItemLabel": "选择 {title}",
+  "@settingsArchivedSelectItemLabel": {
+    "description": "Accessibility label for archived session selection checkbox.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsArchivedOpenItemLabel": "打开归档会话「{title}」",
+  "@settingsArchivedOpenItemLabel": {
+    "description": "Accessibility label for opening an archived session.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsArchivedRestore": "取消归档",
+  "settingsArchivedDelete": "删除",
+  "settingsAboutVersionBase": "v{version} (mygo 原生版)",
+  "@settingsAboutVersionBase": {
+    "description": "Base version label in About settings.",
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.1.0"
+      }
+    }
+  },
+  "settingsAboutStatusChecking": "正在检查更新…",
+  "settingsAboutStatusUpToDate": "已是最新版本",
+  "settingsAboutStatusAvailable": "发现新版本 v{version}",
+  "@settingsAboutStatusAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.2.0"
+      }
+    }
+  },
+  "settingsAboutStatusDownloading": "正在下载 v{version}（{percent}%）",
+  "@settingsAboutStatusDownloading": {
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.2.0"
+      },
+      "percent": {
+        "type": "int",
+        "example": "45"
+      }
+    }
+  },
+  "settingsAboutStatusReady": "v{version} 已下载就绪，重启后生效",
+  "@settingsAboutStatusReady": {
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.2.0"
+      }
+    }
+  },
+  "settingsAboutStatusUnsupported": "当前构建未启用自动更新",
+  "settingsAboutStatusError": "检查或下载失败",
+  "settingsAboutVersionTitle": "版本与更新",
+  "settingsAboutButtonChecking": "检查中…",
+  "settingsAboutButtonInstall": "下载并安装",
+  "settingsAboutButtonCancel": "取消下载",
+  "settingsAboutButtonRelaunch": "立即重启",
+  "settingsAboutButtonCheck": "检查更新",
+  "settingsAboutNotesTitle": "v{version} 更新内容",
+  "@settingsAboutNotesTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.2.0"
+      }
+    }
+  },
+  "settingsAboutUpdateFreqTitle": "自动检查更新频率",
+  "settingsAboutUpdateFreqDetail": "后台定期检查新版本并在活动栏底部提示",
+  "settingsAboutUpdateFreqManual": "仅手动",
+  "settingsAboutUpdateFreqHours": "{hours} 小时",
+  "@settingsAboutUpdateFreqHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int",
+        "example": "6"
+      }
+    }
+  },
+  "settingsAboutRuntimeTitle": "运行环境",
+  "settingsAboutDataDirTitle": "数据目录",
+  "cmdKThemePrefix": "切换主题：{theme}",
+  "@cmdKThemePrefix": {
+    "description": "Command palette item title for switching theme.",
+    "placeholders": {
+      "theme": {
+        "type": "String",
+        "example": "深色"
+      }
+    }
+  },
+  "cmdKSettingsPrefix": "设置 › {section}",
+  "@cmdKSettingsPrefix": {
+    "description": "Command palette item title for jumping to a settings section.",
+    "placeholders": {
+      "section": {
+        "type": "String",
+        "example": "常规"
+      }
+    }
+  },
+  "commonCancel": "取消",
+  "commonSave": "保存",
+  "commonDone": "完成",
+  "commonCopy": "复制",
+  "commonClearSearch": "清空搜索",
+  "commonRemove": "移除",
+  "commonAdd": "添加",
+  "commonDelete": "删除",
+  "commonStop": "停止",
+  "commonSend": "发送",
+  "errorMagpieSetup": "写不了 Magpie 用的 Agent 插件文件夹：{reason}",
+  "@errorMagpieSetup": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "errorPrefsInvalidJSON": "{path} 不是有效的 JSON：{reason}",
+  "@errorPrefsInvalidJSON": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "errorPrefsSaveFailed": "保存偏好设置失败：{reason}",
+  "@errorPrefsSaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "updaterUnsupportedToast": "当前为开发或未配置发布源的构建，暂不支持自动更新",
+  "updaterCheckFailedToast": "暂时查不到新版本：{reason}",
+  "@updaterCheckFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "updaterUpToDateToast": "当前已是最新版本",
+  "updaterDownloadFailedToast": "下载更新失败：{reason}",
+  "@updaterDownloadFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "updaterLaunchAtLoginFailedToast": "设置开机自启失败：{reason}",
+  "@updaterLaunchAtLoginFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "windowToolCallsSummary": "执行了 {count} 个工具调用",
+  "@windowToolCallsSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "windowGenerating": "正在生成…",
+  "windowPin": "置顶窗口",
+  "windowUnpin": "取消置顶",
+  "windowOpenInMain": "在主窗口中打开",
+  "windowDockToMain": "收回主窗口",
+  "windowLoadingSession": "加载会话中…",
+  "windowNoMessages": "暂无消息",
+  "windowInputLabel": "独立窗口消息",
+  "windowInputPlaceholder": "输入消息…（Enter 发送）",
+  "windowCharCount": "{count} 字",
+  "@windowCharCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "welcomePromptUnderstandLabel": "理解代码",
+  "welcomePromptUnderstandBody": "帮我梳理这个项目的整体架构：入口在哪里、核心模块怎么划分、数据是怎么流动的。",
+  "welcomePromptFeatureLabel": "开发功能",
+  "welcomePromptFeatureBody": "我想新增一个功能，先帮我确认现有代码里应该改哪些文件，再给出实现方案。",
+  "welcomePromptReviewLabel": "审查改动",
+  "welcomePromptReviewBody": "审查当前工作区未提交的改动，指出其中的缺陷和风险，按严重程度排序。",
+  "welcomePromptDebugLabel": "报错修复",
+  "welcomePromptDebugBody": "帮我定位一个问题的根因。先复现，再定位，最后给出最小改动的修复。",
+  "welcomeGreetingLateNight": "夜深了",
+  "welcomeGreetingEarlyMorning": "早上好",
+  "welcomeGreetingMorning": "上午好",
+  "welcomeGreetingNoon": "中午好",
+  "welcomeGreetingAfternoon": "下午好",
+  "welcomeGreetingEvening": "晚上好",
+  "welcomeSubtitleDefault": "想聊点什么？",
+  "welcomeSubtitleProject": "要在 {project} 里开发什么？",
+  "@welcomeSubtitleProject": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "welcomeSubtitleConnectMagpie": "先在设置 › 模型里把 Plume 接到 Magpie",
+  "modelBrandOther": "其他",
+  "modelTooltipWithWindow": "{provider} · {name} · {window} 上下文",
+  "@modelTooltipWithWindow": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      },
+      "window": {
+        "type": "String"
+      }
+    }
+  },
+  "modelCurrentPrefix": "当前模型：{name}",
+  "@modelCurrentPrefix": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "modelMenuFavorites": "收藏",
+  "modelMenuTitle": "选择模型",
+  "modelMenuEmpty": "没有匹配的模型",
+  "modelMenuSearchPlaceholder": "搜索模型或供应商",
+  "modelMenuClearSearch": "清除搜索",
+  "modelMenuAll": "全部模型",
+  "modelMenuFavoriteTooltip": "收藏",
+  "modelMenuUnfavoriteTooltip": "取消收藏",
+  "effortOffDetail": "不推理，直接作答。最快。",
+  "effortLowDetail": "简单任务够用。",
+  "effortMediumDetail": "日常编码的默认档。",
+  "effortHighDetail": "复杂重构、疑难排查。",
+  "effortTriggerTooltip": "推理强度：{level}",
+  "@effortTriggerTooltip": {
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "effortTitle": "推理强度",
+  "effortHelpButton": "各档位说明",
+  "effortFaster": "更快",
+  "effortSmarter": "更聪明",
+  "effortProviderNote": "供应商对推理档位的支持不一；「关闭」始终显式要求不要推理。",
+  "effortSliderLabel": "调整推理强度",
+  "sidebarResizeLabel": "调整侧边栏宽度",
+  "railChat": "对话",
+  "railSearch": "搜索",
+  "railCommandPaletteTooltip": "命令面板 ({shortcut})",
+  "@railCommandPaletteTooltip": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "railSettingsTooltip": "设置 ({shortcut})",
+  "@railSettingsTooltip": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "railUpdateReadyTooltip": "v{version} 已就绪，点击前往重启更新",
+  "@railUpdateReadyTooltip": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "railUpdateLabel": "应用更新",
+  "railNotifications": "通知",
+  "railNotificationsUnread": "通知（{count} 条未查看）",
+  "@railNotificationsUnread": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolbarBack": "后退",
+  "toolbarForward": "前进",
+  "toolbarCollapseSidebar": "收起侧边栏 ({shortcut})",
+  "@toolbarCollapseSidebar": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "toolbarExpandSidebar": "展开侧边栏 ({shortcut})",
+  "@toolbarExpandSidebar": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavLabel": "会话侧栏",
+  "sidebarNewChatTooltip": "新对话 ({shortcut})",
+  "@sidebarNewChatTooltip": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarSectionPinned": "置顶",
+  "sidebarSectionProjects": "项目",
+  "sidebarSectionChats": "聊天",
+  "sidebarNewProject": "新建项目",
+  "sidebarProjectListSettings": "列表设置",
+  "sidebarNewLooseChat": "新建聊天",
+  "sidebarEmptyLine1": "还没有会话。",
+  "sidebarEmptyLine2": "点击「新对话」开始。",
+  "sidebarGroupRunning": "{count} 个会话正在执行",
+  "@sidebarGroupRunning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarStatusFailedUnread": "执行失败 · 未查看",
+  "sidebarStatusDoneUnread": "已完成 · 未查看",
+  "sidebarStatusRunning": "正在执行",
+  "sidebarStatusUnread": "未读",
+  "sidebarCollapseChildren": "收起 {count} 个衍生会话",
+  "@sidebarCollapseChildren": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarExpandChildren": "展开 {count} 个衍生会话",
+  "@sidebarExpandChildren": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarPinSession": "置顶会话",
+  "sidebarPinSessionLabel": "置顶会话「{title}」",
+  "@sidebarPinSessionLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUnpinSessionLabel": "取消置顶「{title}」",
+  "@sidebarUnpinSessionLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarArchiveSession": "归档会话",
+  "sidebarArchiveSessionLabel": "归档会话「{title}」",
+  "@sidebarArchiveSessionLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarSessionActions": "会话操作",
+  "sidebarSessionActionsLabel": "「{title}」的会话操作",
+  "@sidebarSessionActionsLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarProjectLabel": "项目 {name}",
+  "@sidebarProjectLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarProjectNewSession": "新建会话",
+  "sidebarProjectNewSessionLabel": "在「{name}」新建会话",
+  "@sidebarProjectNewSessionLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarProjectActions": "项目操作",
+  "sidebarProjectActionsLabel": "「{name}」的项目操作",
+  "@sidebarProjectActionsLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectSortMenuLabel": "项目列表设置",
+  "projectSortUpdated": "按最近更新",
+  "projectSortCreated": "按最近创建",
+  "projectSortManual": "按手动顺序",
+  "projectExpandAll": "展开全部项目",
+  "projectCollapseAll": "收起全部项目",
+  "sessionMenuLabel": "会话选项",
+  "sessionMenuPin": "置顶",
+  "sessionMenuUnpin": "取消置顶",
+  "sessionMenuRename": "重命名",
+  "sessionMenuArchive": "归档",
+  "sessionMenuMarkUnread": "标记为未读",
+  "sessionMenuMarkRead": "标记为已读",
+  "sessionMenuMoveToProject": "移到项目",
+  "sessionMenuOpenInNewWindow": "在新窗口中打开",
+  "sessionMenuExportMarkdown": "导出为 Markdown",
+  "sessionMenuExportSQLite": "导出为 SQLite",
+  "sessionMenuCopyID": "复制会话 ID",
+  "sessionMenuCopiedIDToast": "已复制会话 ID",
+  "sessionMoveTargetLabel": "选择目标项目",
+  "sessionMoveNoProject": "无项目",
+  "sessionRenameTitle": "重命名会话",
+  "sessionRenameFieldLabel": "会话标题",
+  "sessionRenamePlaceholder": "输入会话标题",
+  "sessionDeleteTitle": "删除这个会话？",
+  "sessionDeleteDetail": "「{title}」的 {count} 条消息会被永久删除，拿不回来。",
+  "@sessionDeleteDetail": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relativeTimeJustNow": "刚刚",
+  "relativeTimeMinutes": "{count} 分钟",
+  "@relativeTimeMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relativeTimeHours": "{count} 小时",
+  "@relativeTimeHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relativeTimeDays": "{count} 天",
+  "@relativeTimeDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relativeTimeMonths": "{count} 个月",
+  "@relativeTimeMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relativeTimeYears": "{count} 年",
+  "@relativeTimeYears": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectSaveFailed": "保存项目列表失败：{reason}",
+  "@projectSaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectChooseDirTitle": "选择项目目录",
+  "projectAlreadyExistsToast": "项目「{name}」已存在，已选中",
+  "@projectAlreadyExistsToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAddedToast": "已添加项目「{name}」",
+  "@projectAddedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAddFolderDialogTitle": "选择要添加的源目录",
+  "projectFolderAddedToast": "已为「{name}」添加源目录",
+  "@projectFolderAddedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPrimaryUpdatedToast": "已更新项目主目录",
+  "projectRemovedToast": "已移除项目「{name}」",
+  "@projectRemovedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectMoveSessionFailedToast": "移动会话到项目失败：{reason}",
+  "@projectMoveSessionFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectArchivedSessionsToast": "已归档 {count} 个会话",
+  "@projectArchivedSessionsToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitSwitchBranchFailedToast": "切换分支失败：{reason}",
+  "@gitSwitchBranchFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceProjectLabel": "项目：{name}",
+  "@workspaceProjectLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceNoProject": "不在项目中工作",
+  "workspaceSwitchingBranch": "正在切换分支…",
+  "workspaceBranchAheadBehind": "{branch}：比 {upstream} 领先 {ahead}、落后 {behind}（以上次获取为准）",
+  "@workspaceBranchAheadBehind": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      },
+      "upstream": {
+        "type": "String"
+      },
+      "ahead": {
+        "type": "int"
+      },
+      "behind": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceBranchUpToDate": "{branch}：和 {upstream} 一致（以上次获取为准）",
+  "@workspaceBranchUpToDate": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      },
+      "upstream": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceGitBranchLabel": "Git 分支：{branch}",
+  "@workspaceGitBranchLabel": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceUncommittedLabel": "未提交改动 {added} {removed}",
+  "@workspaceUncommittedLabel": {
+    "placeholders": {
+      "added": {
+        "type": "String"
+      },
+      "removed": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceUncommittedTooltip": "{count} 个文件有未提交的改动 · 点击查看",
+  "@workspaceUncommittedTooltip": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceOpenGitPanel": "在 Git 面板中查看并提交",
+  "workspaceOpenGitPanelTooltip": "在 Git 面板中查看并提交 ({shortcut})",
+  "@workspaceOpenGitPanelTooltip": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPickerLabel": "切换项目",
+  "projectPickerSearchPlaceholder": "搜索项目",
+  "projectPickerEmpty": "还没有项目",
+  "projectPickerNoMatch": "没有匹配的项目",
+  "branchMenuLabel": "切换分支",
+  "branchMenuSearchPlaceholder": "搜索分支",
+  "branchMenuNoMatch": "没有匹配的分支",
+  "branchMenuNotGitRepo": "当前项目不是 Git 仓库",
+  "branchMenuRemoteSection": "远程",
+  "projectMenuNewSession": "在此项目新建会话",
+  "projectMenuOpenFiles": "打开项目文件",
+  "projectMenuOpenGit": "打开 Git 面板",
+  "projectMenuAddFolder": "添加源目录…",
+  "projectMenuManageFolders": "管理源目录（{count}）",
+  "@projectMenuManageFolders": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectMenuArchiveAll": "归档该项目会话",
+  "projectMenuRemove": "移除项目",
+  "projectFoldersModalLabel": "管理项目源目录",
+  "projectFoldersModalTitle": "「{name}」的源目录",
+  "@projectFoldersModalTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectFoldersModalDesc": "主目录作为会话工作目录与 Git 根目录；额外源目录可供 Agent 与文件面板共同访问。",
+  "projectFoldersPrimaryBadge": "主目录",
+  "projectFoldersSetPrimary": "设为主目录",
+  "projectFoldersRemoveLabel": "移除源目录 {name}",
+  "@projectFoldersRemoveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectFoldersRemoveTooltip": "移除源目录",
+  "projectRemoveDialogLabel": "移除这个项目？",
+  "projectRemoveDialogTitle": "移除项目「{name}」？",
+  "@projectRemoveDialogTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectRemoveDialogDetail": "只会从 Plume 项目列表中移除，不会删除磁盘上的任何文件；原有会话会保留在「聊天」分组里。",
+  "projectCreateAddFolderTitle": "在此电脑上添加文件夹",
+  "projectCreateTitle": "创建项目",
+  "projectCreateNamePlaceholder": "项目名称",
+  "projectCreateSourceFolders": "源文件夹",
+  "projectCreateThisComputer": "此电脑",
+  "projectCreateAddFolderButton": "添加文件夹",
+  "projectCreatePrimaryBadge": "主文件夹",
+  "projectCreatePrimaryTooltip": "新对话在这个文件夹里运行，git 也读这里；已有的对话留在原来的文件夹里",
+  "projectCreateSetPrimary": "设为主文件夹",
+  "projectCreateSetPrimaryTooltip": "把 {name} 设为主文件夹",
+  "@projectCreateSetPrimaryTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCreateRemoveFolderLabel": "把 {name} 从这个项目里拿掉",
+  "@projectCreateRemoveFolderLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCreateRemoveFolderTooltip": "移除文件夹",
+  "commonRetry": "重试",
+  "commonCreate": "创建",
+  "commonLoading": "加载中…",
+  "commonDismissToast": "关闭提示",
+  "cmdKGroupAction": "操作",
+  "cmdKGroupPanel": "面板",
+  "cmdKGroupProject": "项目",
+  "cmdKGroupSession": "会话",
+  "cmdKGroupTheme": "主题",
+  "cmdKGroupSettings": "设置",
+  "cmdKPinCurrent": "置顶当前会话",
+  "cmdKUnpinCurrent": "取消置顶当前会话",
+  "cmdKArchiveCurrent": "归档当前会话",
+  "cmdKOpenTerminal": "打开终端面板",
+  "cmdKCloseTerminal": "收起终端面板",
+  "cmdKAddProject": "添加项目…",
+  "cmdKMessageCount": "{count} 条消息",
+  "@cmdKMessageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cmdKPinnedPrefix": "置顶 · {detail}",
+  "@cmdKPinnedPrefix": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdKSearchLabel": "搜索会话或命令",
+  "cmdKSearchPlaceholder": "搜索会话、主题、设置或快捷操作…",
+  "cmdKEmpty": "没有匹配的会话或命令",
+  "notifyStatusFailed": "执行失败",
+  "notifyStatusDone": "已完成",
+  "notifyStatusRunning": "正在运行",
+  "notifyItemCount": "{count} 项",
+  "@notifyItemCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifyEmpty": "暂无待查看通知",
+  "contextMenuLabel": "上下文窗口用量",
+  "contextWindowTitle": "上下文窗口",
+  "contextUsedPercent": "已用 {percent}%",
+  "@contextUsedPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "contextInput": "输入",
+  "contextOutput": "输出",
+  "contextCacheReadWrite": "缓存读取 / 写入",
+  "contextRemaining": "剩余空间",
+  "contextNearLimit": "已接近上下文窗口上限，建议开新对话继续。",
+  "revertConfirmTitle": "撤销这轮对话？",
+  "revertConfirmDetail": "撤销此消息将同时清除该消息之后的所有回复与操作记录。",
+  "revertConfirmButton": "撤销",
+  "retryConfirmTitle": "重新生成这次回答？",
+  "retryConfirmDetail": "这会丢掉本轮已经做过的工作——读过的文件、跑过的命令、写到一半的回答——并从你最后一条消息重新开始，重新消耗一次 token。\n想保留这些、只把没做完的做完，请选「继续」。",
+  "retryConfirmButton": "重新生成",
+  "quoteSourceAssistant": "助手消息",
+  "quoteSourceUser": "你的消息",
+  "quotePopoverLabel": "对话引用",
+  "lightboxLabel": "图片预览：{title}",
+  "@lightboxLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxLoadFailed": "无法加载图片：{title}",
+  "@lightboxLoadFailed": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxCopyLabel": "复制图片",
+  "lightboxCopyTooltip": "复制图片到剪贴板",
+  "lightboxCopyFailedToast": "复制图片失败：{reason}",
+  "@lightboxCopyFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxSaveAsLabel": "另存为",
+  "lightboxSaveAsTooltip": "保存图片到本地",
+  "lightboxReadSourceFailedToast": "读取原图失败：{reason}",
+  "@lightboxReadSourceFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxSaveDialogTitle": "保存图片",
+  "lightboxSaveFailedToast": "保存图片失败：{reason}",
+  "@lightboxSaveFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxSavedToast": "已保存图片到 {name}",
+  "@lightboxSavedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxCloseLabel": "关闭图片预览",
+  "lightboxZoomOutLabel": "缩小",
+  "lightboxZoomOutTooltip": "缩小 (-)",
+  "lightboxZoomResetLabel": "重置缩放",
+  "lightboxZoomResetTooltip": "重置为 100% (0)",
+  "lightboxZoomInLabel": "放大",
+  "lightboxZoomInTooltip": "放大 (+)",
+  "lightboxZoomFitLabel": "适应窗口",
+  "lightboxZoomFitTooltip": "适应窗口 (0)",
+  "lightboxPrev": "上一张",
+  "lightboxNext": "下一张",
+  "archivedClearConfirmTitle": "清空全部已归档聊天？",
+  "archivedClearConfirmDetail": "这会永久删除所有已归档会话及其消息，无法恢复。",
+  "archivedClearConfirmButton": "永久清空",
+  "panelGitDesc": "查看改动、历史和分支，提交与同步",
+  "panelFilesDesc": "浏览、搜索和管理项目里的文件",
+  "panelTerminalTitle": "终端",
+  "panelTerminalDesc": "在会话工作区运行命令",
+  "panelStartTab": "开始",
+  "panelPreviewTab": "文件预览",
+  "panelTerminalTabTitle": "终端 {number}",
+  "@panelTerminalTabTitle": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "panelResizeLabel": "调整面板宽度",
+  "panelTerminalNotReadyToast": "终端未就绪，无法执行命令",
+  "panelToggleOpen": "打开面板",
+  "panelToggleClose": "收起面板",
+  "panelTabListLabel": "面板标签",
+  "panelAddLabel": "添加面板",
+  "panelPopoutLabel": "在独立窗口中打开",
+  "panelCloseTabLabel": "关闭{title}",
+  "@panelCloseTabLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "panelAddMenuLabel": "添加面板菜单",
+  "panelTerminalStartFailed": "终端无法启动",
+  "panelTerminalExited": "shell 已退出（代码 {code}）。",
+  "@panelTerminalExited": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "panelTerminalNew": "新建终端",
+  "filesOutsideProjectToast": "只能把新文件建在项目目录内",
+  "filesCreateDirFailedToast": "创建目录失败：{reason}",
+  "@filesCreateDirFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "filesAlreadyExistsToast": "文件已存在，直接打开预览",
+  "filesCreateFailedToast": "创建文件失败：{reason}",
+  "@filesCreateFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "filesEmptyTitle": "先选择一个项目目录",
+  "filesEmptySubtitle": "添加项目后可在这里浏览代码树、实时监听文件变动并预览文件。",
+  "filesFilterLabel": "筛选项目文件",
+  "filesFilterPlaceholder": "筛选文件名或路径…",
+  "filesFilterClear": "清空筛选",
+  "filesNewFileLabel": "新建文件",
+  "filesNewFileTooltip": "在项目根目录新建文件",
+  "filesRefreshLabel": "刷新文件树",
+  "filesNewPathLabel": "新文件路径",
+  "filesNewPathPlaceholder": "例如 src/utils.go",
+  "filesSearching": "正在搜索…",
+  "filesNoMatch": "没有匹配的文件。",
+  "filesIsDirectoryError": "这是文件夹，请在文件树中展开查看。",
+  "previewMarkdownSource": "源码",
+  "previewMarkdownRendered": "渲染",
+  "previewMarkdownToggleLabel": "切换 Markdown {mode}",
+  "@previewMarkdownToggleLabel": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "previewMarkdownToggleTooltip": "切换为{mode}",
+  "@previewMarkdownToggleTooltip": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "previewWrapLabel": "切换自动换行",
+  "previewWrapTooltip": "自动换行",
+  "previewOpenDefault": "用默认应用打开",
+  "previewReloadLabel": "刷新文件预览",
+  "previewReloadTooltip": "重新读取",
+  "previewLoading": "正在读取文件…",
+  "previewOpenFailedTitle": "无法打开文件",
+  "previewPdfFirstPageNote": "已渲染 PDF 首页预览；完整翻页与批注请用默认应用打开。",
+  "previewPdfMeta": "PDF 文档 · {size}",
+  "@previewPdfMeta": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "previewBinarySubtitle": "二进制或大文件（{size}），不支持文本内嵌预览。",
+  "@previewBinarySubtitle": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "gitMutationFailedToast": "{op}失败：{reason}",
+  "@gitMutationFailedToast": {
+    "placeholders": {
+      "op": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "gitCommit": "提交",
+  "gitCommitSuccessToast": "提交成功",
+  "gitNoProjectTitle": "当前没有关联项目目录",
+  "gitNoProjectSubtitle": "选择一个 Git 项目后，可在这里查看分支、分栏 Diff 并暂存提交。",
+  "gitNotRepoTitle": "当前目录不是 Git 仓库",
+  "gitRecheck": "重新检测",
+  "gitStageAll": "全部暂存",
+  "gitUnstageAll": "全部取消",
+  "gitUnstage": "取消暂存",
+  "gitStage": "暂存",
+  "gitStageChange": "暂存改动",
+  "gitDiscardChange": "放弃改动",
+  "gitRefreshLabel": "刷新 Git 状态",
+  "gitCommitMsgLabel": "提交信息",
+  "gitCommitMsgPlaceholder": "输入提交信息（先暂存改动）…",
+  "gitDiscardConfirm": "确定放弃 {name} 的未暂存改动？",
+  "@gitDiscardConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "gitDiscardConfirmButton": "确认放弃",
+  "gitCleanWorkspace": "工作区干净，没有未提交的改动。",
+  "gitStagedSection": "已暂存（{count}）",
+  "@gitStagedSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitUnstagedSection": "未暂存（{count}）",
+  "@gitUnstagedSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitClickFileForDiff": "点击上方文件查看 Diff",
+  "gitScopeUnstaged": "未暂存",
+  "gitScopeStaged": "已暂存",
+  "gitDiffSwitchToSplit": "切换分栏视图",
+  "gitDiffSwitchToUnified": "切换统一视图",
+  "gitDiffWrapLabel": "切换 Diff 换行",
+  "gitDiffPreviewLabel": "预览该文件",
+  "gitDiffPreviewTooltip": "在文件预览中打开",
+  "gitDiffLoading": "正在加载 Diff…",
+  "appQueueWriteFailedToast": "写入排队消息失败：{reason}",
+  "@appQueueWriteFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appHistoryUpdateFailedToast": "更新历史失败：{reason}",
+  "@appHistoryUpdateFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appRevertFailedToast": "撤回消息失败：{reason}",
+  "@appRevertFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appForkFailedToast": "分叉失败：{reason}",
+  "@appForkFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appSessionFailedToast": "「{title}」执行失败",
+  "@appSessionFailedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "appSessionDoneToast": "「{title}」已完成",
+  "@appSessionDoneToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "appToastJump": "跳转",
+  "appNotifyReplyDone": "已完成回复",
+  "appExportMarkdownTitle": "导出会话为 Markdown",
+  "appExportMarkdownFailedToast": "导出 Markdown 失败：{reason}",
+  "@appExportMarkdownFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appExportMarkdownDoneToast": "已导出为 Markdown",
+  "appExportSQLiteTitle": "导出会话为 SQLite",
+  "appFileFilterSQLite": "SQLite 数据库",
+  "appExportSQLiteFailedToast": "导出 SQLite 失败：{reason}",
+  "@appExportSQLiteFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appExportSQLiteDoneToast": "已导出为 SQLite",
+  "appExportAllTitle": "导出全部会话",
+  "appExportAllFailedToast": "导出全部会话失败：{reason}",
+  "@appExportAllFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appExportAllDoneToast": "已导出全部会话记录",
+  "appAttachDialogTitle": "添加附件",
+  "appFileFilterMediaAndText": "图片与文本",
+  "appFileFilterAllFiles": "所有文件",
+  "attachImageEmpty": "图片内容为空",
+  "attachImageTooLarge": "图片超过 10 MiB 上限",
+  "attachImageUnsupported": "暂不支持的图片格式：{format}",
+  "@attachImageUnsupported": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "attachClipboardName": "剪贴板图片",
+  "attachFolderUnsupported": "不能直接附加文件夹：{name}",
+  "@attachFolderUnsupported": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachTextTooLarge": "文本文件 {name} 超过 512 KiB 上限",
+  "@attachTextTooLarge": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachBinaryUnsupported": "不支持的二进制文件：{name}",
+  "@attachBinaryUnsupported": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "acSourcePersonal": "个人",
+  "acCommandDesc": "{source}命令",
+  "@acCommandDesc": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "acSkillDesc": "{source}技能",
+  "@acSkillDesc": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "acGroupCommands": "命令",
+  "acClearSubtitle": "开启一段新对话",
+  "acBadgeBuiltin": "内置",
+  "acGroupSkills": "技能",
+  "acGroupFilesDirs": "文件与目录",
+  "acGroupHistory": "历史会话",
+  "acBrowseFilesTitle": "浏览本机文件…",
+  "acBrowseFilesSubtitle": "通过系统文件选择器添加附件",
+  "acHeaderRefs": "引用文件或历史会话",
+  "acEmptyRefs": "没有匹配的引用",
+  "acEmptyCommands": "没有匹配的命令",
+  "acEmptySkills": "未发现匹配的技能",
+  "acScanningWorkspace": "正在扫描工作区文件…",
+  "acFooterHints": "↑↓ 选择 · Tab/Enter 确认",
+  "chatDropToAttach": "松开即可添加",
+  "chatQuoteToComposer": "引用到输入框",
+  "chatScrollLatest": "回到最新",
+  "chatScrollNewContent": "有新内容",
+  "chatScrollBottomLabel": "回到底部",
+  "chatQuoteSelectionLabel": "引用选中内容",
+  "chatTimeToday": "今天 {time}",
+  "@chatTimeToday": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimeYesterday": "昨天 {time}",
+  "@chatTimeYesterday": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "chatDateWithYear": "{at, date, ::yMMMd} {time}",
+  "@chatDateWithYear": {
+    "placeholders": {
+      "at": {
+        "type": "DateTime"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "chatDateThisYear": "{at, date, ::MMMd} {time}",
+  "@chatDateThisYear": {
+    "placeholders": {
+      "at": {
+        "type": "DateTime"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "chatImageMessageFallback": "图片消息",
+  "chatQuestionNavLabel": "用户问题导航",
+  "chatQuestionNavEarlier": "更早的问题",
+  "chatQuestionNavJump": "跳转到第 {index} 个问题：{text}",
+  "@chatQuestionNavJump": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "chatQuestionNavLater": "更晚的问题",
+  "chatImageAttachmentFallback": "图片附件",
+  "chatViewImageLabel": "查看图片：{title}",
+  "@chatViewImageLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "chatExpandFull": "展开全文",
+  "chatCollapse": "收起",
+  "chatEditMessageLabel": "编辑消息",
+  "chatCancelShortcut": "取消 (Esc)",
+  "chatSendShortcut": "发送 (Enter)",
+  "chatThinkingLabel": "思考过程：{summary}",
+  "@chatThinkingLabel": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "chatThinkingOmitted": "前面还有 {count} 字，想完后可看全文",
+  "@chatThinkingOmitted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatThinkingPhase0": "正在思考",
+  "chatThinkingPhase1": "琢磨一下",
+  "chatThinkingPhase2": "头脑风暴中",
+  "chatThinkingPhase3": "理理思路",
+  "chatThinkingPhase4": "掂量掂量",
+  "chatThinkingPhase5": "想想怎么办",
+  "chatThinkingDurationBrief": "思考了一会儿",
+  "chatThinkingDurationSec": "思考了 {seconds} 秒",
+  "@chatThinkingDurationSec": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "chatThinkingDurationMinSec": "思考了 {minutes} 分 {seconds} 秒",
+  "@chatThinkingDurationMinSec": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRetryRecovered": "重试后已恢复（第 {attempt} 次）· {reason}",
+  "@chatRetryRecovered": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRetryStopped": "重试已中止（第 {attempt}/{max} 次）· {reason}",
+  "@chatRetryStopped": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRetryRepeatedReason": "连续 {count} 次遇到相同错误：{reason}",
+  "@chatRetryRepeatedReason": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRetryWaiting": "正在重试（第 {attempt}/{max} 次）· {reason} · {seconds}s 后重发",
+  "@chatRetryWaiting": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "chatOpenSettingsCheckKey": "前往模型设置检查连接与密钥",
+  "chatOpenSettingsCheckModel": "前往设置检查可用模型",
+  "chatGoToSettings": "前往设置",
+  "chatContinue": "继续",
+  "chatContinueTooltip": "接着做完没做完的部分",
+  "chatRegenerateTooltip": "丢掉这次的回答，重新生成",
+  "chatPaused": "已暂停",
+  "chatRevertEditLabel": "撤回并重新编辑",
+  "chatRevertDisabledRunning": "回合进行中，无法撤销",
+  "chatEditResendLabel": "编辑并重新发送",
+  "chatEditDisabledRunning": "回合进行中，无法编辑",
+  "chatEditDisabledNotLast": "只能编辑最后一条消息",
+  "chatForkHere": "从这里分叉",
+  "chatTurnMetaSummary": "这一轮 {total}，模型应答 {model}，{requests} 次请求",
+  "@chatTurnMetaSummary": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      },
+      "requests": {
+        "type": "int"
+      }
+    }
+  },
+  "chatTurnMetaDecode": "{tokens} tokens ÷ 纯出字 {duration}",
+  "@chatTurnMetaDecode": {
+    "placeholders": {
+      "tokens": {
+        "type": "int"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRunningIdleInitial": "静候回音",
+  "chatRunningIdleQuiet": "静候下文 {seconds} 秒",
+  "@chatRunningIdleQuiet": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "chatWaitingApproval": "等待你的确认",
+  "chatCopyMessageTooltip": "复制这条消息",
+  "chatHistoryPosition": "历史 {current}/{total}",
+  "@chatHistoryPosition": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "chatComposerPlaceholder": "输入消息，/ 命令，$ 技能，@ 引用",
+  "chatComposerPlaceholderBusy": "正在生成…（Enter 加入排队，Esc 停止）",
+  "chatComposerLabel": "消息",
+  "chatAttachTooltip": "添加附件文件或图片",
+  "chatQueuePausedStatus": "这一轮已停止；点「现在就发」，或再说一句把队伍推起来",
+  "chatQueueSendNow": "现在就发",
+  "chatQueueWaitingStatus": "等这一轮结束后发出",
+  "chatQueueSendNowBusyTooltip": "现在就发：停下正在跑的这一轮，拿这条重新开始",
+  "chatQueueListLabel": "排队中的消息",
+  "chatQueueAttachmentsPreview": "[{count} 个附件]",
+  "@chatQueueAttachmentsPreview": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatQueueDragTooltip": "拖动调整顺序，也可以用 ↑↓",
+  "chatQueueDeleteItem": "删除这一条",
+  "chatViewQuoteLabel": "查看引用：{preview}",
+  "@chatViewQuoteLabel": {
+    "placeholders": {
+      "preview": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRemoveQuote": "删除这条引用",
+  "chatPreviewImageLabel": "预览图片：{name}",
+  "@chatPreviewImageLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRemoveAttachmentLabel": "移除附件 {name}",
+  "@chatRemoveAttachmentLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRemoveAttachmentTooltip": "移除 {name}",
+  "@chatRemoveAttachmentTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatContextUsageTooltip": "上下文占用 {percent}%（{used} / {total}）",
+  "@chatContextUsageTooltip": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      },
+      "used": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "chatContextUsageLabel": "上下文用量",
+  "chatConnectMagpie": "连接 Magpie",
+  "mdContextOpen": "打开",
+  "mdContextOpenInFiles": "在文件面板中打开",
+  "mdContextOpenDefault": "在默认应用中打开",
+  "mdContextCopyRelPath": "复制相对路径",
+  "mdContextCopyAbsPath": "复制绝对路径",
+  "mdContextOpenBrowser": "在浏览器中打开",
+  "mdContextCopyLink": "复制链接",
+  "mdTableScrollX": "横向滚动",
+  "mdRunInTerminal": "在终端运行",
+  "mdCopyCode": "复制代码",
+  "permAskDetail": "编辑文件和运行会改动东西的命令时始终询问",
+  "permFullDetail": "可不受限制地访问网络和你电脑上的任何文件",
+  "permAutoDetail": "仅对检测到的风险操作请求批准",
+  "permFullEnabledToast": "已切换为「完全访问」权限模式",
+  "toolReadingFile": "正在查看文件",
+  "toolReadFile": "查看文件",
+  "toolVerbRead": "查看",
+  "toolVerbReading": "正在查看",
+  "toolWriteLinesNote": "已写 {lines} 行",
+  "@toolWriteLinesNote": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "toolCreatingFile": "正在新建文件",
+  "toolCreatedFile": "新建文件",
+  "toolVerbCreate": "新建",
+  "toolVerbCreating": "正在新建",
+  "toolEditingFile": "正在修改文件",
+  "toolEditedFile": "修改文件",
+  "toolVerbEdit": "修改",
+  "toolVerbEditing": "正在修改",
+  "toolListingDir": "正在浏览目录",
+  "toolVerbList": "浏览",
+  "toolVerbListing": "正在浏览",
+  "toolFindingFiles": "正在查找文件",
+  "toolFoundFiles": "查找文件",
+  "toolVerbFind": "查找",
+  "toolVerbFinding": "正在查找",
+  "toolSearchingContent": "正在搜索内容",
+  "toolSearchedContent": "搜索内容",
+  "toolVerbSearch": "搜索",
+  "toolVerbSearching": "正在搜索",
+  "toolRunningCommand": "正在运行命令",
+  "toolRanCommand": "运行命令",
+  "toolVerbRun": "运行",
+  "toolVerbRunning": "正在运行",
+  "toolVerbRunningGeneric": "正在{verb}",
+  "@toolVerbRunningGeneric": {
+    "placeholders": {
+      "verb": {
+        "type": "String"
+      }
+    }
+  },
+  "toolStatusFailed": "失败",
+  "toolStatusStopped": "已停止",
+  "toolStatusCanceled": "已取消",
+  "toolDiffTruncatedNotice": "改动较长，已省略后 {lines} 行，点击上方路径可在文件面板查看完整内容。",
+  "@toolDiffTruncatedNotice": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "toolWaitingOutput": "等待输出…",
+  "toolRunningElapsed": "运行中 · {elapsed}",
+  "@toolRunningElapsed": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "toolNoOutput": "没有输出",
+  "toolOutputTruncatedNotice": "…（输出过长，已截断显示）",
+  "toolCopyOutput": "复制输出",
+  "toolOpenFileLabel": "打开文件：{path}",
+  "@toolOpenFileLabel": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "toolOpenInPreviewTooltip": "在预览面板打开",
+  "toolCopyCommand": "复制命令",
+  "approvalKindCommand": "执行命令",
+  "approvalKindWrite": "写入文件",
+  "approvalKindEdit": "修改文件",
+  "approvalKindRead": "读取文件",
+  "approvalOtherSessionBanner": "来自「{title}」的请求：{request}",
+  "@approvalOtherSessionBanner": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "request": {
+        "type": "String"
+      }
+    }
+  },
+  "approvalJumpButton": "前往审批",
+  "approvalExpiresIn": "{remaining} 后失效",
+  "@approvalExpiresIn": {
+    "placeholders": {
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "approvalDialogLabel": "操作审批：{title}",
+  "@approvalDialogLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "approvalCollapseCard": "收起确认卡片",
+  "approvalExpandCard": "展开确认卡片",
+  "approvalDeny": "拒绝",
+  "approvalAllowAlwaysTooltip": "以后不再询问此类操作",
+  "approvalAllowAlwaysSubjectTooltip": "本次会话不再询问：{subject}",
+  "@approvalAllowAlwaysSubjectTooltip": {
+    "placeholders": {
+      "subject": {
+        "type": "String"
+      }
+    }
+  },
+  "approvalAllowAlways": "以后不再问",
+  "approvalAllowOnce": "允许一次",
+  "permRestrictedTooltip": "{mode}（由项目配置限定）",
+  "@permRestrictedTooltip": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "permTriggerLabel": "权限模式：{mode}",
+  "@permTriggerLabel": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "permMenuLabel": "选择权限模式",
+  "permSectionTitle": "权限模式",
+  "permProjectConstraintNote": "这个项目的 .plume/config.json 要求「{mode}」，这里的对话都按它来。",
+  "@permProjectConstraintNote": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "permFullConfirmTitle": "开启完全访问？",
+  "permFullConfirmDetail": "Plume 将直接执行操作，不再逐项请求批准。",
+  "permFullScopeFilesTitle": "文件和文件夹",
+  "permFullScopeFilesDetail": "读写、上传或删除此电脑上的文件，不限于当前项目。",
+  "permFullScopeTerminalTitle": "终端与 Git",
+  "permFullScopeTerminalDetail": "运行命令、安装软件、更改系统设置与 Git 历史。",
+  "permFullScopeNetworkTitle": "网络与插件",
+  "permFullScopeNetworkDetail": "访问网络、发送数据及调用已连接的工具。",
+  "permFullConfirmWarning": "可能造成数据丢失或泄露。可随时切回「帮我批准」。",
+  "permFullConfirmButton": "确认开启",
+  "toolGroupReadFiles": "查看 {count} 个文件",
+  "@toolGroupReadFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupListDirs": "浏览 {count} 个目录",
+  "@toolGroupListDirs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFindFiles": "查找文件 {count} 次",
+  "@toolGroupFindFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupSearch": "搜索 {count} 次",
+  "@toolGroupSearch": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupCreateFiles": "新建 {count} 个文件",
+  "@toolGroupCreateFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupEditFiles": "修改 {count} 个文件",
+  "@toolGroupEditFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupRunCommands": "运行 {count} 个命令",
+  "@toolGroupRunCommands": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupOtherCalls": "另外 {count} 个调用",
+  "@toolGroupOtherCalls": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFailedSuffix": "（{count} 个失败）",
+  "@toolGroupFailedSuffix": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupThoughts": "思考 {count} 次",
+  "@toolGroupThoughts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupListSep": "，",
+  "toolGroupActivePrefix": "正在{summary}",
+  "@toolGroupActivePrefix": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "agentUnknownToolSummary": "未知工具 {name}",
+  "@agentUnknownToolSummary": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskModifyDataDir": "命令试图修改 Plume 数据目录",
+  "riskTouchSecret": "命令涉及本机密钥或凭据路径",
+  "riskPrivEsc": "命令包含提权操作（sudo/su）",
+  "riskDiskDestruct": "命令包含磁盘或系统级危险操作",
+  "riskPipeToShell": "命令将远程下载内容直接交给脚本解释器执行",
+  "riskGitForcePush": "命令会强制推送覆盖远端 Git 历史",
+  "riskGitHardReset": "命令会丢弃未提交的工作区改动",
+  "riskRmRecursive": "命令包含递归删除（rm -r）",
+  "riskFindDelete": "命令会批量删除匹配到的文件",
+  "riskShellStartup": "命令可能修改 shell 启动脚本或系统目录",
+  "workspaceReadSecret": "读取本机密钥或凭据文件",
+  "workspaceReadOutside": "读取工作区之外的文件",
+  "workspaceWriteDataDir": "修改 Plume 数据目录",
+  "workspaceWriteSecret": "修改本机密钥或凭据文件",
+  "workspaceWriteOutside": "写入工作区之外的路径",
+  "sandboxUnavailable": "当前环境不支持或无法启动命令沙箱",
+  "sandboxUnavailablePlatform": "（{os} 需要确认提权后运行）",
+  "@sandboxUnavailablePlatform": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "llmFailureWithDetail": "{summary}：{detail}",
+  "@llmFailureWithDetail": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "llmAuthFailed": "鉴权失败（{code}）",
+  "@llmAuthFailed": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "llmQuotaExceeded": "配额或余额不足（402）",
+  "llmNotFound": "模型或接口不存在（404）",
+  "llmUpstreamBusy": "上游暂时繁忙（{code}）",
+  "@llmUpstreamBusy": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "llmBadRequest": "请求参数被拒绝（{code}）",
+  "@llmBadRequest": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "llmRateLimited": "触发限流（429）",
+  "llmUnavailable": "模型服务临时不可用（{code}）",
+  "@llmUnavailable": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "llmStatusReturned": "模型服务返回 {status}",
+  "@llmStatusReturned": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "llmServiceError": "模型服务报错",
+  "llmStreamInterrupted": "模型服务流中断",
+  "llmConnectFailed": "连不上模型服务",
+  "llmBadStreamEvent": "读不懂模型服务发来的 {event} 事件",
+  "@llmBadStreamEvent": {
+    "placeholders": {
+      "event": {
+        "type": "String"
+      }
+    }
+  },
+  "llmDisconnectedNoStop": "模型服务没发 stop_reason 就断开了",
+  "llmReadImageFailed": "读取附件图片失败：{reason}",
+  "@llmReadImageFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "llmReadStreamDisconnected": "读模型服务的回复时断开：{reason}",
+  "@llmReadStreamDisconnected": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "gitErrEmptyDir": "未指定目录",
+  "gitErrEmptyBranch": "分支名不能为空",
+  "gitErrEmptyCommitMessage": "提交信息不能为空",
+  "magpieReadFailed": "读不了 {path}：{reason}",
+  "@magpieReadFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "magpieInvalidJSON": "{path} 不是有效的 JSON",
+  "@magpieInvalidJSON": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "projectErrReadList": "读项目列表失败：{reason}",
+  "@projectErrReadList": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectErrInvalidJSON": "projects.json 不是有效的 JSON：{reason}",
+  "@projectErrInvalidJSON": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectErrKeepOneFolder": "项目至少需要保留一个源目录",
+  "projectCfgReadFailed": "读不了项目配置：{reason}",
+  "@projectCfgReadFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCfgInvalidJSON": "项目配置不是有效的 JSON，已使用全局设置",
+  "projectCfgSensitiveIgnored": "项目配置中的 {key} 会放宽权限或涉及敏感项，已被忽略",
+  "@projectCfgSensitiveIgnored": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCfgInvalidPermissionMode": "项目配置中的 permissionMode={mode} 无效，已被忽略",
+  "@projectCfgInvalidPermissionMode": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCfgLoosenPermissionIgnored": "项目配置中的 permissionMode={mode} 会放宽权限，已被忽略",
+  "@projectCfgLoosenPermissionIgnored": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "projectErrEmptyPath": "目录路径不能为空",
+  "projectErrDirUnreadable": "目录不可访问 {path}：{reason}",
+  "@projectErrDirUnreadable": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectErrNotDirectory": "{path} 不是文件夹",
+  "@projectErrNotDirectory": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrFilterExpired": "筛选过期会话：{reason}",
+  "@sessionErrFilterExpired": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrPurgeExpired": "清理过期会话：{reason}",
+  "@sessionErrPurgeExpired": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrClearArchived": "清空已归档会话：{reason}",
+  "@sessionErrClearArchived": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionExportUntitled": "未命名会话",
+  "sessionExportCreatedAt": "创建时间：{time}",
+  "@sessionExportCreatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionExportUpdatedAt": "更新时间：{time}",
+  "@sessionExportUpdatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionExportSessionID": "会话 ID：`{id}`",
+  "@sessionExportSessionID": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionExportRoleUser": "用户",
+  "sessionExportRoleAssistant": "助手",
+  "sessionExportAttachment": "[附件：{name}]",
+  "@sessionExportAttachment": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionExportStopped": "（已停止）",
+  "sessionExportError": "（出错：{reason}）",
+  "@sessionExportError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrWriteExportDB": "写入导出库失败：{reason}",
+  "@sessionErrWriteExportDB": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrOpenDB": "打不开会话库 {path}：{reason}",
+  "@sessionErrOpenDB": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrInitDB": "初始化会话库 {path}：{reason}",
+  "@sessionErrInitDB": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrCreate": "新建会话：{reason}",
+  "@sessionErrCreate": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrList": "读会话列表：{reason}",
+  "@sessionErrList": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadSummary": "读会话摘要：{reason}",
+  "@sessionErrReadSummary": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrEmptyTitle": "会话标题不能为空",
+  "sessionErrDelete": "删除会话 {id}：{reason}",
+  "@sessionErrDelete": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrRead": "读会话 {id}：{reason}",
+  "@sessionErrRead": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrNotFound": "没有会话 {id}",
+  "@sessionErrNotFound": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadSessionSummary": "读会话 {id} 的摘要：{reason}",
+  "@sessionErrReadSessionSummary": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrUpdate": "更新会话 {id}：{reason}",
+  "@sessionErrUpdate": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadMessages": "读会话 {id} 的消息：{reason}",
+  "@sessionErrReadMessages": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadSeq": "读会话 {id} 序号：{reason}",
+  "@sessionErrReadSeq": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrAppendMessage": "往会话 {id} 里写消息：{reason}",
+  "@sessionErrAppendMessage": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrUpdateMessage": "更新会话 {id} 第 {seq} 条消息：{reason}",
+  "@sessionErrUpdateMessage": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "seq": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrTruncate": "截断会话 {id}：{reason}",
+  "@sessionErrTruncate": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrUpdateTruncated": "更新截断后会话 {id}：{reason}",
+  "@sessionErrUpdateTruncated": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionForkSuffix": "（分叉）",
+  "sessionErrFork": "分叉会话 {id}：{reason}",
+  "@sessionErrFork": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadQueue": "读会话 {id} 队列：{reason}",
+  "@sessionErrReadQueue": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrParseQueue": "解析排队消息：{reason}",
+  "@sessionErrParseQueue": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrWriteQueue": "写入排队消息：{reason}",
+  "@sessionErrWriteQueue": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadQueueHead": "读取队首消息：{reason}",
+  "@sessionErrReadQueueHead": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrParseQueueHead": "解析队首消息：{reason}",
+  "@sessionErrParseQueueHead": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrRemoveQueueHead": "移除队首消息：{reason}",
+  "@sessionErrRemoveQueueHead": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrDeleteQueue": "删除排队消息：{reason}",
+  "@sessionErrDeleteQueue": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionErrReadQueueOrder": "读排队顺序：{reason}",
+  "@sessionErrReadQueueOrder": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "toolAskReadTitle": "允许读取文件？",
+  "toolAskWriteTitle": "允许写入文件？",
+  "toolAskEditTitle": "允许修改文件？",
+  "toolAskWriteReasonModeAsk": "当前为「请求批准」模式，修改文件前需要确认",
+  "toolAskBashTitle": "允许运行命令？",
+  "toolAskBashEscalateTitle": "申请离开沙箱运行命令？",
+  "toolAskBashEscalateReason": "命令申请脱离沙箱以完全权限运行",
+  "toolAskBashReasonModeAsk": "当前为「请求批准」模式，非只读命令需确认",
+  "toolSummaryDeniedRead": "已拒绝读取 {name}",
+  "@toolSummaryDeniedRead": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryDeniedEdit": "已拒绝修改 {name}",
+  "@toolSummaryDeniedEdit": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryDeniedRun": "已拒绝运行 {label}",
+  "@toolSummaryDeniedRun": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryInvalidArgs": "{tool} 参数错误",
+  "@toolSummaryInvalidArgs": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryReadFailed": "读取失败 {name}",
+  "@toolSummaryReadFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryBinaryUnreadable": "无法读取二进制文件 {name}",
+  "@toolSummaryBinaryUnreadable": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryReadPath": "查看 {path}",
+  "@toolSummaryReadPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryReadPathLines": "查看 {path}（{lines} 行）",
+  "@toolSummaryReadPathLines": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "toolSummaryCreateDirFailed": "创建目录失败",
+  "toolSummaryWriteFailed": "写入失败",
+  "toolSummarySaveFileFailed": "保存文件失败",
+  "toolSummarySaveFailed": "保存失败",
+  "toolSummaryWritePath": "写入 {path}",
+  "@toolSummaryWritePath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryReadTargetFailed": "读取待改文件失败",
+  "toolSummaryMatchNotFound": "未找到匹配文本",
+  "toolSummaryMatchNotUnique": "匹配不唯一",
+  "toolSummaryEditPath": "修改 {path}",
+  "@toolSummaryEditPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryListDirFailed": "列目录失败",
+  "toolSummaryListDir": "浏览 {path}（{count} 项）",
+  "@toolSummaryListDir": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolSummaryInvalidGlob": "glob 表达式无效",
+  "toolSummaryGlobMatches": "查找 {pattern}（{count} 个文件）",
+  "@toolSummaryGlobMatches": {
+    "placeholders": {
+      "pattern": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolSummaryInvalidRegex": "grep 正则无效",
+  "toolSummaryInvalidGlobFilter": "grep 过滤无效",
+  "toolSummaryInvalidGrepPath": "grep 路径无效",
+  "toolSummaryGrepMatches": "搜索 {pattern}（{count} 处）",
+  "@toolSummaryGrepMatches": {
+    "placeholders": {
+      "pattern": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolSummarySandboxUnavailable": "沙箱不可用 {label}",
+  "@toolSummarySandboxUnavailable": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryStartCmdFailed": "启动命令失败",
+  "toolSummaryStoppedCmd": "已停止 {label}",
+  "@toolSummaryStoppedCmd": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryTimeoutCmd": "超时 {label}",
+  "@toolSummaryTimeoutCmd": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryFailedCmd": "失败 {label}",
+  "@toolSummaryFailedCmd": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSummaryRanCmd": "运行 {label}",
+  "@toolSummaryRanCmd": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "railThemeToggleLabel": "切换明暗主题",
+  "railThemeSwitchToDark": "切换到深色主题",
+  "railThemeSwitchToLight": "切换到浅色主题",
+  "railThemeFollowingSystem": "{tip}（当前跟随系统）",
+  "@railThemeFollowingSystem": {
+    "placeholders": {
+      "tip": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAboutBrandTagline": "原生 AI 工作台 · MyGo"
+}

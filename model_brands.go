@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/assets"
+	"plume/internal/locales"
 )
 
 // modelBrand 对应 Plume apps/desktop/src/renderer/models/model-brand.ts 认出的厂商键。
@@ -88,11 +89,11 @@ func brandOfModel(modelID, displayName string) modelBrand {
 	return brandOther
 }
 
-func brandDisplayName(brand modelBrand) string {
+func brandDisplayName(m locales.Messages, brand modelBrand) string {
 	if spec, ok := brandMarks[brand]; ok {
 		return spec.name
 	}
-	return "其他"
+	return m.ModelBrandOther()
 }
 
 // buildModelBrandIcon 对齐 Plume ModelIcon：单色标用满墨色 p.ink，彩色标自带颜色，未知厂商退到 Box 图标。

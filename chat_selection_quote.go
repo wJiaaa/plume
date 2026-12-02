@@ -1,10 +1,12 @@
-// 消息流划词「引用到输入框」指针事件状态机与锚点浮条渲染。
+// chat_selection_quote.go 管理正文划词选区监听状态与悬浮“引用选中内容”气泡弹层。
 package main
 
 import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // selectionQuoteSnapshot 用于在根观察器先收起、浮条自身观察器紧接着命中时同步恢复锚点，
@@ -256,6 +258,7 @@ func (a *app) buildSelectionQuotePopover(
 		anchorWinX = min(max(anchorWinX, minX), maxX)
 	}
 
+	m := locales.In(c.Locale())
 	q.lastQuote = selectedQuote
 	ui.Overlay(c, func() {
 		target := ui.Box(c.Key("selection-quote-anchor")).Absolute().
@@ -265,7 +268,7 @@ func (a *app) buildSelectionQuotePopover(
 			AttachEdgeMargin(popoverEdgeMargin).
 			AttachedOrigin().
 			Radius(p.rBtn).Background(p.float).Border(1, p.lineFloat).Clip().
-			KeepFocus().Role(ui.RoleMenu).Label("引用选中内容")
+			KeepFocus().Role(ui.RoleMenu).Label(m.ChatQuoteSelectionLabel())
 		p.motion(card, popoverMotion(placement))
 		if placement == popoverBottom {
 			card.Margin(selectionQuoteGap, 0, 0, 0)
@@ -282,14 +285,14 @@ func (a *app) buildSelectionQuotePopover(
 		card.Children(func() {
 			qBtn := ui.ButtonBase(c.Key("selection-quote-btn")).Height(28).Padding(0, 10).Gap(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).KeepFocus().
-				Role(ui.RoleMenuItem).Label("引用到输入框")
+				Role(ui.RoleMenuItem).Label(m.ChatQuoteToComposer())
 			p.hover(qBtn)
 			if qBtn.Hovered() {
 				qBtn.Background(p.cardHover)
 			}
 			qBtn.Children(func() {
 				ui.Icon(c, iconClipboardPen).Size(12.5, 12.5).TextColor(p.inkMuted)
-				ui.Text(c, "引用到输入框").FontSize(12).FontWeight(500).TextColor(p.ink).SingleLine()
+				ui.Text(c, m.ChatQuoteToComposer()).FontSize(12).FontWeight(500).TextColor(p.ink).SingleLine()
 			})
 			qBtn.OnClick(func() {
 				a.addQuote(c, selectedQuote, selectedFrom)

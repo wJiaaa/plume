@@ -1,4 +1,4 @@
-// 工作区文件异步扫描与本地自定义命令/技能（Markdown frontmatter）发现。
+// composer_autocomplete_scan.go 异步扫描工作区文件、本地命令与技能元数据并计算模糊匹配分值。
 package main
 
 import (
@@ -138,21 +138,21 @@ func (a *app) ensureLocalExtensionsLoaded() {
 func discoverLocalCommands(cwd, dataDir string) []localCommand {
 	home, _ := os.UserHomeDir()
 	type dirSource struct {
-		dir    string
-		source string
+		dir        string
+		sourceKind string
 	}
 	var dirs []dirSource
 	if cwd != "" {
 		dirs = append(dirs,
-			dirSource{filepath.Join(cwd, ".plume", "commands"), "项目"},
-			dirSource{filepath.Join(cwd, ".claude", "commands"), "项目"},
+			dirSource{filepath.Join(cwd, ".plume", "commands"), acSourceProject},
+			dirSource{filepath.Join(cwd, ".claude", "commands"), acSourceProject},
 		)
 	}
 	if dataDir != "" {
-		dirs = append(dirs, dirSource{filepath.Join(dataDir, "commands"), "个人"})
+		dirs = append(dirs, dirSource{filepath.Join(dataDir, "commands"), acSourcePersonal})
 	}
 	if home != "" {
-		dirs = append(dirs, dirSource{filepath.Join(home, ".claude", "commands"), "个人"})
+		dirs = append(dirs, dirSource{filepath.Join(home, ".claude", "commands"), acSourcePersonal})
 	}
 
 	seen := map[string]bool{}
@@ -181,14 +181,11 @@ func discoverLocalCommands(cwd, dataDir string) []localCommand {
 			}
 			seen[key] = true
 			desc := extractMarkdownDescription(p)
-			if desc == "" {
-				desc = ds.source + "命令"
-			}
 			out = append(out, localCommand{
 				name:        name,
 				description: desc,
 				path:        p,
-				source:      ds.source,
+				sourceKind:  ds.sourceKind,
 			})
 			return nil
 		})
@@ -201,24 +198,24 @@ func discoverLocalCommands(cwd, dataDir string) []localCommand {
 func discoverLocalSkills(cwd, dataDir string) []localSkill {
 	home, _ := os.UserHomeDir()
 	type dirSource struct {
-		dir    string
-		source string
+		dir        string
+		sourceKind string
 	}
 	var dirs []dirSource
 	if cwd != "" {
 		dirs = append(dirs,
-			dirSource{filepath.Join(cwd, ".plume", "skills"), "项目"},
-			dirSource{filepath.Join(cwd, ".agents", "skills"), "项目"},
-			dirSource{filepath.Join(cwd, ".claude", "skills"), "项目"},
+			dirSource{filepath.Join(cwd, ".plume", "skills"), acSourceProject},
+			dirSource{filepath.Join(cwd, ".agents", "skills"), acSourceProject},
+			dirSource{filepath.Join(cwd, ".claude", "skills"), acSourceProject},
 		)
 	}
 	if dataDir != "" {
-		dirs = append(dirs, dirSource{filepath.Join(dataDir, "skills"), "个人"})
+		dirs = append(dirs, dirSource{filepath.Join(dataDir, "skills"), acSourcePersonal})
 	}
 	if home != "" {
 		dirs = append(dirs,
-			dirSource{filepath.Join(home, ".agents", "skills"), "个人"},
-			dirSource{filepath.Join(home, ".claude", "skills"), "个人"},
+			dirSource{filepath.Join(home, ".agents", "skills"), acSourcePersonal},
+			dirSource{filepath.Join(home, ".claude", "skills"), acSourcePersonal},
 		)
 	}
 
@@ -248,14 +245,11 @@ func discoverLocalSkills(cwd, dataDir string) []localSkill {
 			}
 			seen[key] = true
 			desc := strings.TrimSpace(fmDesc)
-			if desc == "" {
-				desc = ds.source + "技能"
-			}
 			out = append(out, localSkill{
 				name:        name,
 				description: desc,
 				path:        skillFile,
-				source:      ds.source,
+				sourceKind:  ds.sourceKind,
 			})
 		}
 	}
@@ -323,4 +317,38 @@ func stripMarkdownFrontmatter(s string) string {
 	}
 	body := rest[end+4:]
 	return strings.TrimSpace(body)
+}
+
+func acMatchScore(query, target string) (int, bool) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 1, true
+	}
+	t := strings.ToLower(target)
+	base := strings.ToLower(filepath.Base(target))
+	switch {
+	case base == q || t == q:
+		return 100, true
+	case strings.HasPrefix(base, q):
+		return 80, true
+	case strings.HasPrefix(t, q):
+		return 70, true
+	case strings.Contains(base, q):
+		return 50, true
+	case strings.Contains(t, q):
+		return 30, true
+	default:
+		// 简单子序列匹配（如 "cs" 匹配 "composer_state.go"）。
+		qi := 0
+		qRunes := []rune(q)
+		for _, r := range t {
+			if r == qRunes[qi] {
+				qi++
+				if qi == len(qRunes) {
+					return 15, true
+				}
+			}
+		}
+		return 0, false
+	}
 }

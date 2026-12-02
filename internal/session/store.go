@@ -1,10 +1,11 @@
-// Package session 把会话存进 SQLite：每个会话一行摘要，消息只往后追加，支持流式增量更新、截断、分叉、排队与导出。
-// 本文件负责表结构初始化、会话摘要 CRUD 与统计查询；消息记录见 records.go，待发送队列见 queue.go。
+// store.go 定义 SQLite 会话库 Schema、Summary/Store 生命周期与会话元数据 CRUD。
 package session
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 // mygo 的 sqlite 一次只执行一条语句，所以按条列。
@@ -101,24 +103,22 @@ type Store struct {
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("打不开会话库 %s：%w", path, err)
+		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
 	}
 	for _, statement := range setup {
 		// PRAGMA journal_mode 会返回一行，Execute 不收返回行的语句，统一用 Query。
 		if _, err := db.Query(ctx, statement); err != nil {
 			db.Close()
-			return nil, fmt.Errorf("初始化会话库 %s：%w", path, err)
+			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 		}
 	}
 	return &Store{db: db, path: path}, nil
 }
 
-// Path 返回底层 SQLite 数据库文件路径。
 func (s *Store) Path() string {
 	return s.path
 }
 
-// Close 关闭底层 SQLite 连接。
 func (s *Store) Close() error {
 	return s.db.Close()
 }
@@ -144,7 +144,7 @@ func (s *Store) CreateInProject(ctx context.Context, projectID, cwd string) (Sum
 	}
 	_, err = s.db.Execute(ctx, "INSERT INTO sessions (id, updated_at, summary) VALUES (?, ?, ?)", summary.ID, now, string(body))
 	if err != nil {
-		return Summary{}, fmt.Errorf("新建会话：%w", err)
+		return Summary{}, locales.Wrap(locales.SessionErrCreate(err.Error()), err)
 	}
 	return summary, nil
 }
@@ -167,13 +167,13 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 		ORDER BY s.updated_at DESC, s.rowid DESC
 	`)
 	if err != nil {
-		return nil, fmt.Errorf("读会话列表：%w", err)
+		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
 	}
 	summaries := make([]Summary, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		var summary Summary
 		if err := json.Unmarshal([]byte(row[0].(string)), &summary); err != nil {
-			return nil, fmt.Errorf("读会话摘要：%w", err)
+			return nil, locales.Wrap(locales.SessionErrReadSummary(err.Error()), err)
 		}
 		summary.MessageCount = asInt(row[1])
 		summaries = append(summaries, summary)
@@ -185,7 +185,7 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, error) {
 	trimmed := strings.TrimSpace(title)
 	if trimmed == "" {
-		return Summary{}, fmt.Errorf("会话标题不能为空")
+		return Summary{}, errors.New(locales.SessionErrEmptyTitle())
 	}
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
 		summary.Title = trimmed
@@ -234,7 +234,7 @@ func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (S
 // Delete 永久删除会话及其全部消息与队列记录（由外键 ON DELETE CASCADE 级联清理）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
-		return fmt.Errorf("删除会话 %s：%w", sessionID, err)
+		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
 	}
 	return nil
 }
@@ -273,14 +273,14 @@ func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int
 		WHERE s.id = ?
 	`, sessionID)
 	if err != nil {
-		return Summary{}, 0, fmt.Errorf("读会话 %s：%w", sessionID, err)
+		return Summary{}, 0, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
 	}
 	if len(rows.Values) == 0 {
-		return Summary{}, 0, fmt.Errorf("没有会话 %s", sessionID)
+		return Summary{}, 0, errors.New(locales.SessionErrNotFound(sessionID))
 	}
 	var summary Summary
 	if err := json.Unmarshal([]byte(rows.Values[0][0].(string)), &summary); err != nil {
-		return Summary{}, 0, fmt.Errorf("读会话 %s 的摘要：%w", sessionID, err)
+		return Summary{}, 0, locales.Wrap(locales.SessionErrReadSessionSummary(sessionID, err.Error()), err)
 	}
 	return summary, asInt(rows.Values[0][1]), nil
 }
@@ -297,7 +297,45 @@ func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func
 		return Summary{}, err
 	}
 	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
-		return Summary{}, fmt.Errorf("更新会话 %s：%w", sessionID, err)
+		return Summary{}, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return summary, nil
+}
+
+func asInt(v any) int {
+	switch n := v.(type) {
+	case int64:
+		return int(n)
+	case int:
+		return n
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+// titleOf 取第一行的前 40 个字。
+func titleOf(text string) string {
+	const limit = 40
+	runes := []rune(strings.TrimSpace(text))
+	for i, r := range runes {
+		if r == '\n' {
+			runes = runes[:i]
+			break
+		}
+	}
+	if len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return string(runes)
+}
+
+// newID 生成一个 UUID v4，和旧实现的会话 id 同一种格式。
+func newID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

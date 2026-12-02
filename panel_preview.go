@@ -1,4 +1,4 @@
-// 右侧「文件预览」面板打开、指定行号跳转、多格式异步加载与 macOS PDF 首页光栅化。
+// panel_preview.go 负责打开文件预览、定位代码行号、异步内容加载与 PDF 首页光栅化。
 package main
 
 import (
@@ -14,6 +14,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/locales"
 )
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
@@ -144,7 +146,7 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 					return
 				}
 				st.mode = previewError
-				st.errText = "这是文件夹，请在文件树中展开查看。"
+				st.errText = locales.FilesIsDirectoryError()
 			})
 			return
 		}

@@ -1,17 +1,14 @@
-// 设置弹窗主容器、侧导航、预设常量、存储清理操作与通用设置行/按钮/开关原语。
+// settings.go 定义设置分组导航元数据、主设置弹窗壳层与通用设置分组/行/按钮/开关控件。
 package main
 
 import (
-	"context"
-	"fmt"
-	"time"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 )
 
 type settingsSectionID string
@@ -27,173 +24,97 @@ const (
 
 type settingsNavItem struct {
 	id    settingsSectionID
-	label string
+	label func(locales.Messages) string
 	icon  *ui.SVG
 }
 
 type settingsNavGroup struct {
-	title string
+	id    string
+	title func(locales.Messages) string
 	items []settingsNavItem
 }
 
 var settingsNavGroups = []settingsNavGroup{
-	{title: "基础设置", items: []settingsNavItem{
-		{id: secAppearance, label: "外观", icon: iconPalette},
-		{id: secGeneral, label: "常规", icon: iconSliders},
-		{id: secModels, label: "模型", icon: iconLayers},
+	{id: "basic", title: func(m locales.Messages) string { return m.SettingsNavGroupBasic() }, items: []settingsNavItem{
+		{id: secAppearance, label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, icon: iconPalette},
+		{id: secGeneral, label: func(m locales.Messages) string { return m.SettingsNavGeneral() }, icon: iconSliders},
+		{id: secModels, label: func(m locales.Messages) string { return m.SettingsNavModels() }, icon: iconLayers},
 	}},
-	{title: "数据与会话", items: []settingsNavItem{
-		{id: secStorage, label: "存储", icon: iconDatabase},
-		{id: secArchived, label: "已归档的聊天", icon: iconArchive},
+	{id: "data", title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, items: []settingsNavItem{
+		{id: secStorage, label: func(m locales.Messages) string { return m.SettingsNavStorage() }, icon: iconDatabase},
+		{id: secArchived, label: func(m locales.Messages) string { return m.SettingsNavArchived() }, icon: iconArchive},
 	}},
-	{title: "关于", items: []settingsNavItem{
-		{id: secAbout, label: "关于", icon: iconInfo},
+	{id: "about", title: func(m locales.Messages) string { return m.SettingsNavGroupAbout() }, items: []settingsNavItem{
+		{id: secAbout, label: func(m locales.Messages) string { return m.SettingsNavAbout() }, icon: iconInfo},
 	}},
 }
 
 type accentPreset struct {
-	name  string
+	name  func(locales.Messages) string
 	color ui.Color
 }
 
 var accentPresets = []accentPreset{
-	{name: "Plume 蓝", color: ui.Hex("#339cff")},
-	{name: "紫罗兰", color: ui.Hex("#8b5cf6")},
-	{name: "翡翠绿", color: ui.Hex("#10b981")},
-	{name: "琥珀橙", color: ui.Hex("#f59e0b")},
-	{name: "玫瑰红", color: ui.Hex("#f43f5e")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentBlue() }, color: ui.Hex("#339cff")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentViolet() }, color: ui.Hex("#8b5cf6")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentEmerald() }, color: ui.Hex("#10b981")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentAmber() }, color: ui.Hex("#f59e0b")},
+	{name: func(m locales.Messages) string { return m.SettingsAccentRose() }, color: ui.Hex("#f43f5e")},
 }
 
 var (
 	themeSources        = []mygo.ThemeSource{mygo.ThemeSystem, mygo.ThemeLight, mygo.ThemeDark}
-	themeLabels         = []string{"跟随系统", "浅色", "深色"}
 	fontSizeOptions     = []int{13, 14, 15, 16}
 	fontSizeLabels      = []string{"13", "14", "15", "16"}
 	codeFontSizeOptions = []int{12, 13, 14, 15}
 	codeFontSizeLabels  = []string{"12", "13", "14", "15"}
-	widthLabels         = []string{"标准", "宽"}
 	runStyleValues      = []string{"breathe", "spinner"}
-	runStyleLabels      = []string{"呼吸点", "转圈"}
 	reduceMotionValues  = []string{"system", "on", "off"}
-	reduceMotionLabels  = []string{"跟随系统", "开启", "关闭"}
 	thinkingValues      = []llm.ThinkingEffort{llm.ThinkingOff, llm.ThinkingLow, llm.ThinkingMedium, llm.ThinkingHigh}
-	thinkingLabels      = []string{"关", "低", "中", "高"}
 	permissionValues    = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
-	permissionLabels    = []string{"请求批准", "帮我批准", "完全访问"}
 	retryAttemptOptions = []int{1, 2, 3, 5}
-	retryAttemptLabels  = []string{"1 次", "2 次", "3 次", "5 次"}
 )
 
-func settingsSectionName(id settingsSectionID) string {
+func themeOptionLabels(m locales.Messages) []string {
+	return []string{m.SettingsThemeSystem(), m.SettingsThemeLight(), m.SettingsThemeDark()}
+}
+
+func settingsSectionName(m locales.Messages, id settingsSectionID) string {
 	for _, group := range settingsNavGroups {
 		for _, item := range group.items {
 			if item.id == id {
-				return item.label
+				return item.label(m)
 			}
 		}
 	}
 	return ""
 }
 
-func (a *app) refreshStorageInfo() {
-	if a.store == nil || a.storageLoading {
-		return
+func codeThemeDisplayName(m locales.Messages, preset codeThemePreset) string {
+	if preset.id == "default" {
+		return m.SettingsCodeThemeDefault()
 	}
-	a.storageLoading = true
-	store, update := a.store, a.update
-	go func() {
-		stats, err := store.StorageInfo(context.Background())
-		update(func() {
-			a.storageLoading = false
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "读取存储信息失败：" + err.Error(), Type: "error"})
-				return
-			}
-			a.storageStats = stats
-			a.storageLoaded = true
-		})
-	}()
-}
-
-func (a *app) purgeSessionsOlderThan(days int) {
-	if a.store == nil || a.storagePurgeBusy {
-		return
-	}
-	a.storagePurgeBusy = true
-	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
-	store, update := a.store, a.update
-	go func() {
-		deleted, err := store.PurgeBefore(context.Background(), cutoff)
-		update(func() {
-			a.storagePurgeBusy = false
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "清理旧会话失败：" + err.Error(), Type: "error"})
-				return
-			}
-			a.reloadSessions()
-			a.refreshStorageInfo()
-			if deleted == 0 {
-				a.pushToast(ui.Toast{Title: fmt.Sprintf("没有 %d 天前的会话需要清理", days)})
-				return
-			}
-			a.pushToast(ui.Toast{Title: fmt.Sprintf("已清理 %d 个会话", deleted), Type: "success"})
-		})
-	}()
-}
-
-func (a *app) deleteAllArchivedSessions() {
-	if a.store == nil {
-		return
-	}
-	for _, s := range a.sessions {
-		if s.Archived {
-			if view := a.views[s.ID]; view != nil && view.cancel != nil {
-				view.cancel()
-			}
-		}
-	}
-	store, update := a.store, a.update
-	go func() {
-		ids, err := store.DeleteAllArchived(context.Background())
-		update(func() {
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "清空已归档失败：" + err.Error(), Type: "error"})
-				return
-			}
-			idSet := make(map[string]bool, len(ids))
-			for _, id := range ids {
-				idSet[id] = true
-				delete(a.views, id)
-				delete(a.drafts, id)
-				a.pruneHistorySession(id)
-				if a.currentID == id {
-					a.currentID = ""
-					a.welcomeShown++
-				}
-			}
-			kept := a.sessions[:0]
-			for _, s := range a.sessions {
-				if !idSet[s.ID] {
-					kept = append(kept, s)
-				}
-			}
-			a.sessions = kept
-			a.archivedSelectMode = false
-			clear(a.archivedSelected)
-			a.syncKeepAwake()
-			a.refreshStorageInfo()
-			a.pushToast(ui.Toast{Title: fmt.Sprintf("已永久删除 %d 个归档会话", len(ids)), Type: "success"})
-		})
-	}()
+	return preset.name
 }
 
 func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	if !a.settingsOpen {
+		a.settingsGeneralActive = false
 		return
+	}
+	if a.settingsSection == secGeneral {
+		if !a.settingsGeneralActive {
+			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 查询。
+			a.settingsGeneralActive = true
+			a.openAtLoginLoaded = false
+		}
+	} else {
+		a.settingsGeneralActive = false
 	}
 	if a.settingsSection == secStorage && !a.storageLoaded && !a.storageLoading {
 		a.refreshStorageInfo()
 	}
+	m := locales.In(c.Locale())
 
 	windowWidth, windowHeight := c.Size()
 	margin := float32(64)
@@ -224,7 +145,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
 			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
 			Modal().
-			Role(ui.RoleDialog).Label("设置")
+			Role(ui.RoleDialog).Label(m.SettingsTitle())
 		p.motion(card, motion.Dialog())
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
@@ -235,20 +156,20 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		}
 
 		card.Children(func() {
-			a.buildSettingsNav(c, p, compactNav)
+			a.buildSettingsNav(c, p, m, compactNav)
 			ui.Column(c.Key("settings-right")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
 					Padding(0, 10, 0, 20).Gap(10).DragWindow().
 					BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
-					ui.Text(c, "设置").FontSize(14).FontWeight(500).TextColor(p.inkMuted)
+					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.inkMuted)
 					ui.Text(c, "/").FontSize(14).TextColor(p.inkFaint)
-					ui.Text(c, settingsSectionName(a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
+					ui.Text(c, settingsSectionName(m, a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
 					ui.Spacer(c)
 					iconButton(c, p, iconButtonSpec{
 						key:      "settings-close",
 						icon:     iconClose,
-						label:    "关闭设置",
-						tooltip:  "关闭 (Esc)",
+						label:    m.SettingsCloseLabel(),
+						tooltip:  m.SettingsCloseTooltip(),
 						size:     30,
 						iconSize: 15,
 						radius:   p.rBtn,
@@ -259,37 +180,49 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 						},
 					})
 				})
-				ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
+				if a.settingsSection == secArchived {
+					ui.Row(c.Key("settings-archived-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
+						Padding(24, 28, 24, 28).Children(func() {
 						pageEnter := motion.SmallFade()
 						pageEnter.Exit = nil
 						p.motion(
-							ui.Column(c.Key("settings-page-"+string(a.settingsSection))).Grow(1).MaxWidth(720).Gap(24),
+							ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24),
 							pageEnter,
 						).Children(func() {
-							switch a.settingsSection {
-							case secAppearance:
-								a.buildAppearancePage(c, p)
-							case secGeneral:
-								a.buildGeneralPage(c, p)
-							case secModels:
-								a.buildModelsPage(c, p)
-							case secStorage:
-								a.buildStoragePage(c, p)
-							case secArchived:
-								a.buildArchivedPage(c, p)
-							case secAbout:
-								a.buildAboutPage(c, p)
-							}
+							a.buildArchivedPage(c, p, m)
 						})
 					})
-				})
+				} else {
+					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
+						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
+							pageEnter := motion.SmallFade()
+							pageEnter.Exit = nil
+							p.motion(
+								ui.Column(c.Key("settings-page-"+string(a.settingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24),
+								pageEnter,
+							).Children(func() {
+								switch a.settingsSection {
+								case secAppearance:
+									a.buildAppearancePage(c, p, m)
+								case secGeneral:
+									a.buildGeneralPage(c, p, m)
+								case secModels:
+									a.buildModelsPage(c, p, m)
+								case secStorage:
+									a.buildStoragePage(c, p, m)
+								case secAbout:
+									a.buildAboutPage(c, p, m)
+								}
+							})
+						})
+					})
+				}
 			})
 		})
 	})
 }
 
-func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
+func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, compact bool) {
 	navWidth := float32(236)
 	padX := float32(14)
 	if compact {
@@ -301,16 +234,17 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 		ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(10, padX, 16, padX).Gap(10).Children(func() {
 				for _, group := range settingsNavGroups {
-					ui.Column(c.Key("sgrp-" + group.title)).Gap(2).Children(func() {
+					ui.Column(c.Key("sgrp-" + group.id)).Gap(2).Children(func() {
 						if !compact {
-							ui.Text(c, group.title).FontSize(12).TextColor(p.inkMuted).Padding(8, 8, 4, 8)
+							ui.Text(c, group.title(m)).FontSize(12).TextColor(p.inkMuted).Padding(8, 8, 4, 8)
 						}
 						for _, item := range group.items {
+							label := item.label(m)
 							selected := a.settingsSection == item.id
 							button := ui.ButtonBase(c.Key("snav-" + string(item.id))).Height(32).FillWidth().Radius(p.rBtn).
-								Cursor(ui.CursorPointer).Label(item.label)
+								Cursor(ui.CursorPointer).Label(label)
 							if compact {
-								button.Center().Tooltip(item.label)
+								button.Center().Tooltip(label)
 							} else {
 								button.Padding(0, 10)
 							}
@@ -326,7 +260,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, compact bool) {
 								}
 								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
 									ui.Icon(c, item.icon).Size(15.5, 15.5).TextColor(p.inkMuted)
-									ui.Text(c, item.label).FontSize(13.5).TextColor(p.ink).SingleLine()
+									ui.Text(c, label).FontSize(13.5).TextColor(p.ink).SingleLine()
 								})
 							})
 							id := item.id

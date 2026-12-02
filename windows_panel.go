@@ -1,4 +1,4 @@
-// 右侧面板标签页弹出至独立窗口、收回主窗与多窗口统一重绘/关闭广播。
+// windows_panel.go 负责独立工具面板弹出窗口的脱离、停靠回主窗、关闭与批量刷新。
 package main
 
 import (
@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // --- 面板独立窗口（弹出 / 收回主窗口）---
@@ -149,17 +151,18 @@ func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 		leftPad = max(bar.Left+10, float32(76))
 	}
 
+	m := locales.In(c.Locale())
 	ui.Column(c.Key(fmt.Sprintf("pw-root-%d", pw.id))).Fill().Background(p.shell).Children(func() {
 		ui.Row(c.Key(fmt.Sprintf("pw-hdr-%d", pw.id))).Height(headerH).Shrink(0).FillWidth().
 			Padding(0, 10, 0, leftPad).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).DragWindow().Children(func() {
 			ui.Icon(c, pw.tab.icon()).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
-			ui.Text(c, pw.tab.label()).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, pw.tab.labelFor(m)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
 
-			pinTip := "置顶窗口"
+			pinTip := m.WindowPin()
 			pinIcon := iconPin
 			if pw.alwaysOnTop {
-				pinTip = "取消置顶"
+				pinTip = m.WindowUnpin()
 				pinIcon = iconPinOff
 			}
 			a.popoutHeaderButton(c, fmt.Sprintf("pw-pin-%d", pw.id), pinTip, pinIcon, pw.alwaysOnTop, p, func() {
@@ -169,7 +172,7 @@ func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 				}
 			})
 
-			a.popoutHeaderButton(c, fmt.Sprintf("pw-dock-%d", pw.id), "收回主窗口", iconCornerDownLeft, false, p, func() {
+			a.popoutHeaderButton(c, fmt.Sprintf("pw-dock-%d", pw.id), m.WindowDockToMain(), iconCornerDownLeft, false, p, func() {
 				a.dockPanelWindow(pw)
 			})
 		})

@@ -11,9 +11,10 @@ help: ## 显示全部可用命令
 fmt: ## 使用 gofmt 格式化双模块全部 Go 源码
 	gofmt -s -w . pkg
 
-vet: ## 运行双模块 go vet 与 mygo vet
+vet: ## 运行双模块 go vet、mygo vet 与 i18n 词表检查
 	go vet ./...
 	go tool mygo vet .
+	go tool mygo i18n check
 	cd pkg && go vet ./...
 
 lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
@@ -42,9 +43,9 @@ test: ## 运行双模块无头单元测试
 	cd pkg && CGO_ENABLED=0 go test -count=1 ./...
 	CGO_ENABLED=0 go test -p 1 -count=1 ./...
 
-race: ## 运行契约模块、插件微内核与主题包的竞态检测测试
+race: ## 运行契约模块、插件微内核、Markdown 与主题包的竞态检测测试
 	cd pkg && go test -race -count=1 ./...
-	go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface ./internal/prefs ./internal/assets
+	go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface ./internal/markdown ./internal/prefs ./internal/assets
 
 build: ## 构建当前平台原生桌面安装包（跳过 DMG）
 	GOFLAGS="" go tool mygo build -skip-dmg

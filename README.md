@@ -6,10 +6,11 @@ Plume 是一款基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的原
 
 ## 核心特性
 
-- **原生 GPU 渲染与丝滑主题体系**：基于 MyGo GPU 绘制与 Oklab 连续色彩插值实现全界面 `190ms` 零滞后明暗切换、4 阶量化原生控件同步、毛玻璃窗口缓冲与「减少动态效果」适配；由独立包 `internal/ui/theme/` 与 CI 静态门禁永久保证零组件撕裂。
+- **原生 GPU 渲染、思考球与丝滑主题体系**：基于 MyGo GPU 绘制与 Oklab 连续色彩插值实现全界面 `190ms` 零滞后明暗切换、9 种 Mood 单色点阵思考球（连续 `darkMix` 灰阶过渡）、4 阶量化原生控件同步、毛玻璃窗口缓冲与「减少动态效果」适配；由独立包 `internal/ui/theme/` 与 CI 静态门禁永久保证零组件撕裂。
+- **原生双语国际化与本地 Markdown 引擎**：内置 `internal/locales/`（简体中文 / English 完整词表与编译期强类型访问器，接入 `mygo i18n check` 门禁）与本地深度定制的 `internal/markdown/`（支持流式尾部语法补全、表格列宽与代码块平滑生长、跨块源码复制）。
 - **多步编程 Agent 与工作区安全边界**：内置 `read` / `write` / `edit` / `ls` / `glob` / `grep` / `bash` 七大工具，结合符号链接防逃逸、密钥与数据目录保护（`internal/workspace`）、macOS Seatbelt fail-closed 沙箱（`internal/sandbox`）及三档权限审批流。
-- **原生多面板工作台**：支持按会话持久化的多标签右侧边面板（原生终端、项目文件树、`editor.View` 代码预览、`editor.DiffView` Git 分栏/统一 Diff），以及独立会话窗口与弹出面板窗口。
-- **高效对话与输入体验**：流式出字节奏控制、无框思考块折叠、工具组 Diff 预览、排队条与拖拽重排、划词引用、问题导航、`@` / `/` / `$` 自动补全、附件与全屏看图器。
+- **高性能虚拟化多面板工作台**：支持按会话持久化的多标签右侧边面板（原生终端、虚拟化项目文件树与搜索、`editor.View` 代码预览、`editor.DiffView` 虚拟化 Git 分栏/统一 Diff），以及独立会话窗口与弹出面板窗口。
+- **高效对话与输入体验**：虚拟化消息流、流式出字节奏控制、无框思考块折叠、工具组参数解析缓存与实时行露出、排队条与拖拽重排、划词引用、问题导航、`@` / `/` / `$` 自动补全与发送前异步扩展、附件与全屏看图器。
 - **原生插件微内核（Wave 1）**：独立纯标准库契约模块 `pkg/`（`pluginapi` / `uischema` / `pluginsdk`）、Ed25519 签名验真、不可变私有 staging、双向 LF-JSON stdio 线协议、60Hz 声明式 UI 合批投影与生产默认拒绝型沙箱装配。
 
 ---
@@ -28,12 +29,14 @@ plume/
 ├── panel*.go                                        右侧多标签面板（终端、项目文件、预览、Git）
 ├── model_*.go / settings.go                         模型选择器、厂商标映射与设置弹窗
 ├── popover.go / overlays.go / dialog.go / widgets.go 浮层、命令面板、看图器、通用弹窗与控件原语
-├── theme.go / motion.go                             根包主题薄适配、线形图标与 Plume 特有动效
+├── theme.go / motion*.go / thinking_orb*.go         根包主题薄适配、Plume 动效与 9 Mood 思考球引擎
 │
 ├── internal/
 │   ├── ui/
 │   │   ├── theme/          高内聚主题与过渡安全封装包（零业务依赖：色板、Oklab、Hover/Motion/CacheLayer）
 │   │   └── pluginsurface/  编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings）
+│   ├── markdown/           本地 Markdown 渲染引擎（流式尾部补全、行内对象、跨块复制、单元格测量）
+│   ├── locales/            中/英双语词表（zh-Hans.json / en.json）与 mygo 自动生成强类型访问器
 │   ├── agent/              多步 Agent 主循环、Tool/Hook/Registry 接口与权限风险评估
 │   ├── tools/              内置 7 大编程工具实现（按工具职责拆文件）
 │   ├── llm/                中立消息模型、历史清洗与 Anthropic Messages 流式客户端
@@ -102,10 +105,10 @@ make check-gates
 
 所有贡献与迭代均需遵守 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 定义的硬性工程规范，并由 [scripts/ci/check.sh](scripts/ci/check.sh) 自动校验：
 
-1. **单文件规模红线（100% 达标）**：全仓库所有生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，历史基线已清零，禁止新增任何超限文件）。
-2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 19 个双模块生产包白名单、领域包零 GUI 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
-3. **主题过渡零撕裂约束**：UI 生产代码禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，必须统一经 `internal/ui/theme` 门面调用（由 `scripts/ci/check-theme-transitions.sh` 强制校验）。
-4. **离线 SDK 契约校验**：由 `scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 7 项违禁反例。
+1. **单文件规模红线（100% 达标）**：全仓库所有手写生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，仅按 Go 官方约定豁免 `// Code generated ... DO NOT EDIT.` 机器生成文件，历史基线已清零）。
+2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 21 个双模块生产包白名单、领域包零 GUI 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
+3. **主题过渡零撕裂约束**：UI 生产代码（含根包、`internal/ui/*` 与 `internal/markdown/`）禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，必须统一经 `internal/ui/theme` 门面调用（由 `scripts/ci/check-theme-transitions.sh` 强制校验）。
+4. **多语言与离线 SDK 契约校验**：`mygo i18n check` 校验中英双语词表参数/复数完备性；`scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 7 项违禁反例。
 
 ---
 

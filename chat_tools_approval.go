@@ -1,4 +1,4 @@
-// 排队式工具审批横幅、三档权限选择器触发/菜单与完全访问确认弹窗。
+// chat_tools_approval.go 管理待审批工具队列状态并渲染审批请求横幅与交互按钮。
 package main
 
 import (
@@ -6,22 +6,106 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/agent"
+	"plume/internal/locales"
 )
 
+func (a *app) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.ApprovalDecision) {
+	pa := &pendingApproval{
+		req:    req,
+		respCh: respCh,
+	}
+	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
+		pa.diffState, pa.diffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
+	}
+	a.approvals = append(a.approvals, pa)
+}
+
+func (a *app) cancelApproval(id string) {
+	for i, pa := range a.approvals {
+		if pa.req.ID == id {
+			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
+			if a.collapsedApprovalID == id {
+				a.collapsedApprovalID = ""
+			}
+			return
+		}
+	}
+}
+
+func (a *app) resolveApproval(id string, dec agent.ApprovalDecision) {
+	for i, pa := range a.approvals {
+		if pa.req.ID == id {
+			if pa.answering {
+				return
+			}
+			pa.answering = true
+			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
+			if a.collapsedApprovalID == id {
+				a.collapsedApprovalID = ""
+			}
+			select {
+			case pa.respCh <- dec:
+			default:
+			}
+			return
+		}
+	}
+}
+
+func (a *app) hasPendingApprovalForCurrent() bool {
+	for _, pa := range a.approvals {
+		if pa.req.SessionID == "" || pa.req.SessionID == a.currentID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) requestPermissionModeChange(mode agent.PermissionMode) {
+	mode = agent.NormalizePermissionMode(mode)
+	if mode == a.prefs.permissionMode() {
+		return
+	}
+	if mode == agent.PermissionFull {
+		a.fullAccessConfirm = true
+		return
+	}
+	a.prefs.PermissionMode = string(mode)
+	a.savePreferences()
+	if cwd := a.currentSessionCWD(); cwd != "" {
+		a.refreshProjectConfigFor(cwd)
+	}
+}
+
+func (a *app) confirmEnableFullAccess() {
+	a.fullAccessConfirm = false
+	a.prefs.PermissionMode = string(agent.PermissionFull)
+	a.savePreferences()
+	if cwd := a.currentSessionCWD(); cwd != "" {
+		a.refreshProjectConfigFor(cwd)
+	}
+	a.pushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
+}
+
 func approvalKindLabel(toolName string) string {
+	return approvalKindLabelFor(locales.In(i18n.Locale()), toolName)
+}
+
+func approvalKindLabelFor(m locales.Messages, toolName string) string {
 	switch toolName {
 	case "bash":
-		return "执行命令"
+		return m.ApprovalKindCommand()
 	case "write":
-		return "写入文件"
+		return m.ApprovalKindWrite()
 	case "edit":
-		return "修改文件"
+		return m.ApprovalKindEdit()
 	case "read", "ls", "glob", "grep":
-		return "读取文件"
+		return m.ApprovalKindRead()
 	default:
 		return ""
 	}
@@ -33,6 +117,7 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	if len(a.approvals) == 0 {
 		return
 	}
+	m := locales.In(c.Locale())
 	var current []*pendingApproval
 	var other *pendingApproval
 	for _, pa := range a.approvals {
@@ -52,9 +137,9 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 			plumeCollapseTransition(),
 		).Children(func() {
 			ui.Icon(c, iconTriangleAlert).Size(15, 15).TextColor(p.accent).Shrink(0)
-			ui.Text(c, fmt.Sprintf("来自「%s」的请求：%s", title, other.req.Title)).
+			ui.Text(c, m.ApprovalOtherSessionBanner(title, other.req.Title)).
 				FontSize(13).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
-			a.gitSmallPillButton(c, "approval-jump", "前往审批", p, false, func() {
+			a.gitSmallPillButton(c, "approval-jump", m.ApprovalJumpButton(), p, false, func() {
 				a.openSession(sid)
 			})
 		})
@@ -68,21 +153,21 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	req := pa.req
 	extraCount := len(current) - 1
 	collapsed := a.collapsedApprovalID == req.ID
-	kindLabel := approvalKindLabel(req.ToolName)
+	kindLabel := approvalKindLabelFor(m, req.ToolName)
 
 	var expiryText string
 	if !pa.expiresAt.IsZero() {
 		rem := pa.expiresAt.Sub(c.Now())
 		if rem > 0 {
 			secs := int(rem.Seconds())
-			expiryText = fmt.Sprintf("%d:%02d 后失效", secs/60, secs%60)
+			expiryText = m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
 			c.After(time.Second - rem%time.Second)
 		}
 	}
 
 	card := ui.Column(c.Key("approval-card-"+req.ID)).FillWidth().Radius(p.rCard).
 		Border(1, p.line).Clip().
-		Role(ui.RoleDialog).Label("操作审批：" + req.Title)
+		Role(ui.RoleDialog).Label(m.ApprovalDialogLabel(req.Title))
 	p.motion(card, plumeCollapseTransition())
 	d := p.darkMix
 	card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, lerpFloat32(0.14, 0.50, d))).
@@ -98,9 +183,9 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 	})
 
 	card.Children(func() {
-		toggleLabel := "收起确认卡片"
+		toggleLabel := m.ApprovalCollapseCard()
 		if collapsed {
-			toggleLabel = "展开确认卡片"
+			toggleLabel = m.ApprovalExpandCard()
 		}
 		hdr := ui.ButtonBase(c.Key("approval-head-"+req.ID)).FillWidth().Padding(10, 16).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Tooltip(req.Title)
@@ -171,7 +256,7 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 			// 按钮栏：「拒绝」推到最左，「允许一次」采用原版克制 bg-ink text-shell 实底。
 			reqID := req.ID
 			ui.Row(c).FillWidth().Padding(4, 16, 12, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-				a.approvalButton(c, "approve-deny-"+reqID, iconClose, "拒绝", "", false, pa.answering, p, func() {
+				a.approvalButton(c, "approve-deny-"+reqID, iconClose, m.ApprovalDeny(), "", false, pa.answering, p, func() {
 					a.resolveApproval(reqID, agent.DecisionDeny)
 					if len(a.approvals) == 0 {
 						a.inputHandle.Focus(c)
@@ -179,18 +264,18 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 				})
 				ui.Spacer(c)
 				if req.AllowAlways {
-					alwaysTip := "以后不再询问此类操作"
+					alwaysTip := m.ApprovalAllowAlwaysTooltip()
 					if req.Subject != "" {
-						alwaysTip = "本次会话不再询问：" + req.Subject
+						alwaysTip = m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)
 					}
-					a.approvalButton(c, "approve-always-"+reqID, iconShieldCheck, "以后不再问", alwaysTip, false, pa.answering, p, func() {
+					a.approvalButton(c, "approve-always-"+reqID, iconShieldCheck, m.ApprovalAllowAlways(), alwaysTip, false, pa.answering, p, func() {
 						a.resolveApproval(reqID, agent.DecisionAlwaysAllow)
 						if len(a.approvals) == 0 {
 							a.inputHandle.Focus(c)
 						}
 					})
 				}
-				a.approvalButton(c, "approve-once-"+reqID, iconCheck, "允许一次", "", true, pa.answering, p, func() {
+				a.approvalButton(c, "approve-once-"+reqID, iconCheck, m.ApprovalAllowOnce(), "", true, pa.answering, p, func() {
 					a.resolveApproval(reqID, agent.DecisionAllowOnce)
 					if len(a.approvals) == 0 {
 						a.inputHandle.Focus(c)
@@ -217,154 +302,5 @@ func (a *app) approvalButton(c *ui.Context, key string, icon *ui.SVG, label, tip
 		fontWeight: 500,
 		disabled:   disabled,
 		onClick:    onClick,
-	})
-}
-
-// buildPermissionTrigger 对齐旧 Plume PermissionChip（PermissionPicker.tsx）：
-// 14px 字号 + 下拉箭头；项目收紧用 FolderLock，其余用 CircleAlert；完全访问用红色 danger。
-func (a *app) buildPermissionTrigger(c *ui.Context, p palette) {
-	eff, tightened, _ := a.effectivePermission()
-	label := permissionModeLabel(eff)
-	tip := label
-	icon := iconCircleAlert
-	if tightened {
-		icon = iconFolderLock
-		tip = fmt.Sprintf("%s（由项目配置限定）", label)
-	}
-	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Label("权限模式：" + label).Tooltip(tip).
-		Bind(&a.permBtnHandle)
-	p.hover(btn)
-	fg := p.inkMuted
-	if a.permMenuOpen || btn.Hovered() {
-		fg = p.ink
-	}
-	if eff == agent.PermissionFull {
-		fg = p.danger
-		if a.permMenuOpen || btn.Hovered() {
-			btn.Background(p.danger.Alpha(0.10))
-		}
-	} else if a.permMenuOpen || btn.Hovered() {
-		btn.Background(p.cardHover)
-	}
-	btn.Children(func() {
-		ui.Icon(c, icon).Size(16, 16).TextColor(fg).Shrink(0)
-		ui.Text(c, label).FontSize(14).TextColor(fg).SingleLine()
-		chevronCol := p.inkMuted
-		if eff == agent.PermissionFull {
-			chevronCol = p.danger
-		}
-		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(chevronCol).Shrink(0)
-	})
-	btn.OnClick(func() {
-		open := !a.permMenuOpen
-		a.closeTransientPopovers()
-		a.permMenuOpen = open
-	})
-}
-
-// buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单。
-func (a *app) buildPermissionMenu(c *ui.Context, p palette) {
-	if !a.permMenuOpen {
-		return
-	}
-	eff, tightened, warnings := a.effectivePermission()
-	globalMode := a.prefs.permissionMode()
-	opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
-	rowRadius := popoverRowRadius(p)
-
-	a.buildPopover(c, p, popoverSpec{
-		key:          "permission-menu",
-		anchorHandle: a.permBtnHandle,
-		columnHandle: a.chatPaneHandle,
-		placement:    popoverTop,
-		align:        popoverAlignStart,
-		width:        popoverWidthWide,
-		role:         ui.RoleMenu,
-		label:        "选择权限模式",
-		onClose:      func() { a.permMenuOpen = false },
-		body: func(_ ui.Element) {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				popoverMenuSectionLabel(c, "", "权限模式", 4, p)
-				if tightened {
-					ui.Row(c).FillWidth().Padding(6, 10).Gap(6).Radius(rowRadius).Background(p.card).AlignItems(ui.Start).Children(func() {
-						ui.Icon(c, iconFolderLock).Size(13, 13).TextColor(p.inkMuted).Shrink(0)
-						ui.Text(c, fmt.Sprintf("这个项目的 .plume/config.json 要求「%s」，这里的对话都按它来。", permissionModeLabel(eff))).
-							FontSize(12).LineHeight(1.4).TextColor(p.inkMuted).Grow(1).MinWidth(0)
-					})
-				}
-				for _, m := range opts {
-					mode := m
-					popoverMenuItem(c, p, popoverMenuItemSpec{
-						key:               "perm-opt-" + string(mode),
-						icon:              permissionMenuIcon(mode),
-						iconSize:          14,
-						iconSlotWidth:     -1,
-						title:             permissionModeLabel(mode),
-						subtitle:          permissionModeDesc(mode),
-						multilineSubtitle: true,
-						titleSize:         13.5,
-						selected:          mode == globalMode,
-						danger:            mode == agent.PermissionFull,
-						onClick: func() {
-							a.permMenuOpen = false
-							a.requestPermissionModeChange(mode)
-						},
-					})
-				}
-				if len(warnings) > 0 {
-					ui.Column(c).FillWidth().Padding(6, 10, 4, 10).Gap(2).BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft).Children(func() {
-						ui.Text(c, warnings[0]).FontSize(11.5).TextColor(p.warning)
-					})
-				}
-			})
-		},
-	})
-}
-
-// buildFullAccessConfirmDialog 对齐旧 Plume PermissionPicker.tsx 的「开启完全访问？」确认框（480px、bg-card 三项说明）。
-func (a *app) buildFullAccessConfirmDialog(c *ui.Context, p palette) {
-	if !a.fullAccessConfirm {
-		return
-	}
-	a.buildConfirmDialog(c, p, confirmDialogSpec{
-		backdropKey: "fullaccess-backdrop",
-		dialogKey:   "fullaccess-dialog",
-		width:       480,
-		minWidth:    320,
-		estHeight:   340,
-		icon:        iconTriangleAlert,
-		iconSize:    17,
-		iconColor:   p.danger,
-		title:       "开启完全访问？",
-		titleSize:   15,
-		detail:      "Plume 将直接执行操作，不再逐项请求批准。",
-		detailSize:  13.5,
-		body: func() {
-			scopeRow := func(ic *ui.SVG, icCol ui.Color, title, detail string) {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
-						ui.Icon(c, ic).Size(20, 20).TextColor(icCol)
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink)
-						ui.Text(c, detail).FontSize(12).LineHeight(1.45).TextColor(p.inkFaint)
-					})
-				})
-			}
-			ui.Column(c).FillWidth().Gap(12).Padding(14, 16).Radius(p.rCard).Background(p.card).Children(func() {
-				scopeRow(iconFolder, p.accent, "文件和文件夹", "读写、上传或删除此电脑上的文件，不限于当前项目。")
-				scopeRow(iconTerminal, p.inkMuted, "终端与 Git", "运行命令、安装软件、更改系统设置与 Git 历史。")
-				scopeRow(iconGlobe, p.accent, "网络与插件", "访问网络、发送数据及调用已连接的工具。")
-			})
-			ui.Text(c, "可能造成数据丢失或泄露。可随时切回「帮我批准」。").FontSize(12).LineHeight(1.45).TextColor(p.inkFaint)
-		},
-		cancelKey:    "fullaccess-cancel",
-		confirmKey:   "fullaccess-ok",
-		confirmLabel: "确认开启",
-		confirmTone:  dialogToneDanger,
-		onCancel:     func() { a.fullAccessConfirm = false },
-		onConfirm:    a.confirmEnableFullAccess,
 	})
 }

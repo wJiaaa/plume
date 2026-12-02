@@ -1,4 +1,4 @@
-// 项目内会话创建/移动/归档、Git 状态与分支后台刷新及 .plume/config.json 权限收紧加载。
+// projects_workspace.go 管理项目多目录增删、会话归属变更、工作区切换与 Git/配置异步刷新。
 package main
 
 import (
@@ -6,11 +6,93 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/gitutil"
+	"plume/internal/locales"
 	"plume/internal/project"
 )
+
+// addFolderToProjectFromDialog 给已有项目追加一个额外源目录。
+func (a *app) addFolderToProjectFromDialog(projectID string) {
+	dlg := a.openDirDialog
+	if dlg == nil {
+		return
+	}
+	update := a.update
+	go func() {
+		paths, err := dlg(mygo.OpenDialogOptions{
+			Title:     locales.ProjectAddFolderDialogTitle(),
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		dir := paths[0]
+		update(func() { a.addFolderToProject(projectID, dir) })
+	}()
+}
+
+func (a *app) addFolderToProject(projectID, dir string) {
+	p, _ := a.findProject(projectID)
+	if p == nil {
+		return
+	}
+	if err := p.AddFolder(dir); err != nil {
+		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		return
+	}
+	a.saveProjects()
+	a.syncOpenPanelsWorkspace(true)
+	a.pushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(p.Name), Type: "success"})
+}
+
+func (a *app) removeFolderFromProject(projectID, dir string) {
+	p, _ := a.findProject(projectID)
+	if p == nil {
+		return
+	}
+	if err := p.RemoveFolder(dir); err != nil {
+		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		return
+	}
+	a.saveProjects()
+	a.onWorkspaceChanged()
+}
+
+func (a *app) setPrimaryFolder(projectID, dir string) {
+	p, _ := a.findProject(projectID)
+	if p == nil {
+		return
+	}
+	if err := p.SetPrimary(dir); err != nil {
+		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		return
+	}
+	a.saveProjects()
+	a.onWorkspaceChanged()
+	a.pushToast(ui.Toast{Title: locales.ProjectPrimaryUpdatedToast(), Type: "success"})
+}
+
+func (a *app) removeProject(projectID string) {
+	_, idx := a.findProject(projectID)
+	if idx < 0 {
+		return
+	}
+	name := a.projects[idx].Name
+	a.projects = append(a.projects[:idx], a.projects[idx+1:]...)
+	if a.prefs.SelectedProjectID == projectID {
+		a.prefs.SelectedProjectID = ""
+		a.savePreferences()
+	}
+	if a.projectFoldersModal == projectID {
+		a.projectFoldersModal = ""
+	}
+	a.saveProjects()
+	a.onWorkspaceChanged()
+	a.pushToast(ui.Toast{Title: locales.ProjectRemovedToast(name)})
+}
 
 func (a *app) newChatInProject(projectID string) {
 	if a.prefs.SelectedProjectID != projectID {
@@ -65,7 +147,7 @@ func (a *app) moveSessionToProject(sessionID, projectID string) {
 		updated, err := store.MoveToProject(context.Background(), sessionID, projectID, cwd)
 		update(func() {
 			if err != nil {
-				a.pushToast(ui.Toast{Title: "移动会话到项目失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.ProjectMoveSessionFailedToast(err.Error()), Type: "error"})
 				a.reloadSessions()
 				return
 			}
@@ -83,7 +165,7 @@ func (a *app) archiveProjectSessions(projectID string) {
 		}
 	}
 	if count > 0 {
-		a.pushToast(ui.Toast{Title: fmt.Sprintf("已归档 %d 个会话", count), Type: "success"})
+		a.pushToast(ui.Toast{Title: locales.ProjectArchivedSessionsToast(count), Type: "success"})
 	}
 }
 
@@ -195,98 +277,4 @@ func formatGroupedInt(n int) string {
 		b.WriteString(s[i : i+3])
 	}
 	return b.String()
-}
-
-func (a *app) openProjectPicker(c *ui.Context) {
-	a.closeTransientPopovers()
-	a.projectPickerOpen = true
-	a.projectPickerQuery = ""
-	a.projectPickerScroll = ui.ScrollState{}
-	a.projectSearchHandle.Focus(c)
-	if c != nil {
-		c.Invalidate()
-	}
-}
-
-func (a *app) closeProjectPicker(c *ui.Context) {
-	if !a.projectPickerOpen {
-		return
-	}
-	a.projectPickerOpen = false
-	a.projectPickerQuery = ""
-	if c != nil {
-		a.projectSearchHandle.CancelFocus(c)
-		c.Invalidate()
-	}
-}
-
-func (a *app) openBranchMenu(c *ui.Context, cwd string) {
-	a.closeTransientPopovers()
-	a.branchMenuOpen = true
-	a.branchMenuQuery = ""
-	a.branchMenuScroll = ui.ScrollState{}
-	a.branchSearchHandle.Focus(c)
-	a.loadBranchesFor(cwd)
-	if c != nil {
-		c.Invalidate()
-	}
-}
-
-func (a *app) closeBranchMenu(c *ui.Context) {
-	if !a.branchMenuOpen {
-		return
-	}
-	a.branchMenuOpen = false
-	a.branchMenuQuery = ""
-	if c != nil {
-		a.branchSearchHandle.CancelFocus(c)
-		c.Invalidate()
-	}
-}
-
-func (a *app) loadBranchesFor(cwd string) {
-	if cwd == "" {
-		return
-	}
-	a.branchLoadingCWD = cwd
-	a.branchLoadGen++
-	gen := a.branchLoadGen
-	update := a.update
-	go func() {
-		list, err := gitutil.ListBranches(context.Background(), cwd)
-		update(func() {
-			if a.branchLoadGen != gen {
-				return
-			}
-			a.branchLoadingCWD = ""
-			if err != nil {
-				return
-			}
-			if a.branchCache == nil {
-				a.branchCache = map[string]gitutil.BranchList{}
-			}
-			a.branchCache[cwd] = list
-		})
-	}()
-}
-
-func (a *app) switchGitBranch(cwd, target string) {
-	if cwd == "" || target == "" || a.branchSwitching {
-		return
-	}
-	a.branchSwitching = true
-	update := a.update
-	go func() {
-		err := gitutil.SwitchBranch(context.Background(), cwd, target)
-		update(func() {
-			a.branchSwitching = false
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "切换分支失败：" + err.Error(), Type: "error"})
-				return
-			}
-			a.refreshGitStatusFor(cwd, true)
-			a.loadBranchesFor(cwd)
-			a.syncOpenPanelsWorkspace(true)
-		})
-	}()
 }

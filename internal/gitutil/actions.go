@@ -1,21 +1,16 @@
-// 本地 Git 分支枚举/切换、双侧文本 Diff 提取与暂存/放弃/提交写操作。
+// actions.go 封装分支列表/切换、文件 diff 原文读取及暂存/取消暂存/丢弃/提交操作。
 package gitutil
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-)
 
-// BranchList 汇总本地和仅存在于远端的分支列表。
-type BranchList struct {
-	Current string
-	Local   []string
-	Remote  []string
-}
+	"plume/internal/locales"
+)
 
 // ListBranches 列出仓库的本地分支与本地尚无同名的远端分支（对齐旧 Plume branches.ts）。
 func ListBranches(ctx context.Context, dir string) (BranchList, error) {
@@ -73,7 +68,7 @@ func ListBranches(ctx context.Context, dir string) (BranchList, error) {
 func SwitchBranch(ctx context.Context, dir, branch string) error {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
-		return fmt.Errorf("分支名不能为空")
+		return errors.New(locales.GitErrEmptyBranch())
 	}
 	rootOut, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -143,7 +138,7 @@ func Discard(ctx context.Context, root string, change FileChange) error {
 func Commit(ctx context.Context, root, message string) error {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
-		return fmt.Errorf("提交信息不能为空")
+		return errors.New(locales.GitErrEmptyCommitMessage())
 	}
 	_, err := runGit(ctx, root, "commit", "-m", msg)
 	return err

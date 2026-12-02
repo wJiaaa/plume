@@ -1,4 +1,4 @@
-// 右侧 Git 面板状态管理：状态刷新、选中文件对齐、Diff 文本加载与暂存/放弃/提交调度。
+// panel_git.go 管理 Git 面板状态、仓库刷新、Diff 加载、暂存提交操作与徽章辅助。
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/gitutil"
+	"plume/internal/locales"
 )
 
 // panel_git.go 实现右侧「Git」面板：
@@ -35,6 +36,7 @@ type gitPanelState struct {
 	diffDeleted int
 
 	discardConfirm *gitutil.FileChange
+	listState      ui.ListState
 	listScroll     ui.ScrollState
 }
 
@@ -222,7 +224,7 @@ func (a *app) runGitMutation(st *gitPanelState, opName string, fn func(ctx conte
 		update(func() {
 			st.busy = false
 			if err != nil {
-				a.pushToast(ui.Toast{Title: opName + "失败：" + err.Error(), Type: "error"})
+				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
 				return
 			}
 			if afterOK != nil {
@@ -243,10 +245,42 @@ func (a *app) submitGitCommit(st *gitPanelState) {
 	if msg == "" {
 		return
 	}
-	a.runGitMutation(st, "提交", func(ctx context.Context, root string) error {
+	a.runGitMutation(st, locales.GitCommit(), func(ctx context.Context, root string) error {
 		return gitutil.Commit(ctx, root, msg)
 	}, func() {
 		st.commitMsg = ""
-		a.pushToast(ui.Toast{Title: "提交成功", Type: "success"})
+		a.pushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
 	})
+}
+
+func (a *app) gitSmallPillButton(c *ui.Context, key, label string, p palette, disabled bool, onClick func()) {
+	actionButton(c, p, actionButtonSpec{
+		key:      key,
+		label:    label,
+		tone:     actionToneCard,
+		size:     actionSizeXS,
+		disabled: disabled,
+		onClick:  onClick,
+	})
+}
+
+func gitStatusBadge(ch gitutil.FileChange, staged bool, p palette) (string, ui.Color) {
+	code := ch.WorkTree
+	if staged {
+		code = ch.Index
+	} else if ch.Untracked {
+		return "?", p.ok
+	}
+	switch code {
+	case 'A':
+		return "A", p.ok
+	case 'D':
+		return "D", p.danger
+	case 'R':
+		return "R", p.accent
+	case 'M':
+		return "M", p.warning
+	default:
+		return "M", p.inkMuted
+	}
 }

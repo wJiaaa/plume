@@ -1,21 +1,51 @@
-// 回复收尾落定、停止生成、会话 Markdown/SQLite 导出、附件导入与重试/触达文件辅助。
+// app_lifecycle.go 负责草稿转正式会话、回复收尾、停止生成、重试状态记录与触碰文件追踪。
 package main
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
+	"plume/internal/session"
 )
+
+// adoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它。
+func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
+	view.id = summary.ID
+	a.views[summary.ID] = view
+	a.sessions = append([]session.Summary{summary}, a.sessions...)
+	// 若在建库完成前已经入队过消息，补写进数据库队列。
+	if len(view.queue) > 0 && a.store != nil {
+		pending := make([]session.QueueItem, len(view.queue))
+		copy(pending, view.queue)
+		store, sid := a.store, summary.ID
+		go func() {
+			for _, item := range pending {
+				_, _ = store.Enqueue(context.Background(), sid, item)
+			}
+		}()
+	}
+	if a.draft != view {
+		return
+	}
+	a.draft = nil
+	if a.currentID == "" {
+		a.migrateDraftPanelState(summary.ID)
+		a.currentID = summary.ID
+		// 后退不回到一个已经发出去的空白新对话。
+		a.history[a.historyIdx] = summary.ID
+	}
+	if a.refreshTray != nil {
+		a.refreshTray()
+	}
+}
 
 func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnResult, err error) {
 	stored := res.Reply
@@ -87,26 +117,26 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 				a.setSessionActivity(sessionID, activityFailed)
 				a.pushToast(ui.Toast{
 					ID:       "session-done-" + sessionID,
-					Title:    fmt.Sprintf("「%s」执行失败", title),
+					Title:    locales.AppSessionFailedToast(title),
 					Type:     "error",
-					Action:   "跳转",
+					Action:   locales.AppToastJump(),
 					OnAction: func() { a.openSession(sessionID) },
 				})
 			} else {
 				a.setSessionActivity(sessionID, activityDone)
 				a.pushToast(ui.Toast{
 					ID:       "session-done-" + sessionID,
-					Title:    fmt.Sprintf("「%s」已完成", title),
+					Title:    locales.AppSessionDoneToast(title),
 					Type:     "success",
-					Action:   "跳转",
+					Action:   locales.AppToastJump(),
 					OnAction: func() { a.openSession(sessionID) },
 				})
 			}
 		}
 		if a.prefs.notificationsEnabled() && a.notifyDesktop != nil {
-			body := "已完成回复"
+			body := locales.AppNotifyReplyDone()
 			if failed {
-				body = "执行失败"
+				body = locales.NotifyStatusFailed()
 			}
 			a.notifyDesktop(sessionID, title, body)
 		}
@@ -123,7 +153,7 @@ func (a *app) sessionTitleByID(id string) string {
 			return s.Title
 		}
 	}
-	return "新会话"
+	return locales.TrayNewSessionFallback()
 }
 
 func (a *app) stopCurrent() {
@@ -131,173 +161,6 @@ func (a *app) stopCurrent() {
 		view.pendingSendNow = nil
 		view.cancel()
 	}
-}
-
-// exportSessionMarkdown 经系统保存框导出单个会话为 Markdown。
-func (a *app) exportSessionMarkdown(sessionID string) {
-	if a.store == nil || a.saveFileDialog == nil {
-		return
-	}
-	title := sanitizeFilename(a.sessionTitleByID(sessionID))
-	store, saveDlg, update := a.store, a.saveFileDialog, a.update
-	go func() {
-		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       "导出会话为 Markdown",
-			DefaultPath: title + ".md",
-			Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
-		})
-		if err != nil || dst == "" {
-			return
-		}
-		md, err := store.ExportMarkdown(context.Background(), sessionID)
-		if err == nil {
-			err = os.WriteFile(dst, []byte(md), 0o644)
-		}
-		update(func() {
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "导出 Markdown 失败：" + err.Error(), Type: "error"})
-				return
-			}
-			out := dst
-			a.pushToast(ui.Toast{
-				Title:    "已导出为 Markdown",
-				Type:     "success",
-				Action:   "在访达中显示",
-				OnAction: func() { mygo.Shell.ShowItemInFolder(out) },
-			})
-		})
-	}()
-}
-
-// exportSessionSQLite 经系统保存框导出单个会话为独立 SQLite 文件。
-func (a *app) exportSessionSQLite(sessionID string) {
-	if a.store == nil || a.saveFileDialog == nil {
-		return
-	}
-	title := sanitizeFilename(a.sessionTitleByID(sessionID))
-	store, saveDlg, update := a.store, a.saveFileDialog, a.update
-	go func() {
-		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       "导出会话为 SQLite",
-			DefaultPath: title + ".db",
-			Filters:     []mygo.FileFilter{{Name: "SQLite 数据库", Extensions: []string{"db", "sqlite"}}},
-		})
-		if err != nil || dst == "" {
-			return
-		}
-		err = store.ExportSessionSQLite(context.Background(), sessionID, dst)
-		update(func() {
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "导出 SQLite 失败：" + err.Error(), Type: "error"})
-				return
-			}
-			out := dst
-			a.pushToast(ui.Toast{
-				Title:    "已导出为 SQLite",
-				Type:     "success",
-				Action:   "在访达中显示",
-				OnAction: func() { mygo.Shell.ShowItemInFolder(out) },
-			})
-		})
-	}()
-}
-
-// exportAllSQLite 导出整个会话库。
-func (a *app) exportAllSQLite() {
-	if a.store == nil || a.saveFileDialog == nil {
-		return
-	}
-	store, saveDlg, update := a.store, a.saveFileDialog, a.update
-	go func() {
-		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       "导出全部会话",
-			DefaultPath: "plume-sessions.db",
-			Filters:     []mygo.FileFilter{{Name: "SQLite 数据库", Extensions: []string{"db", "sqlite"}}},
-		})
-		if err != nil || dst == "" {
-			return
-		}
-		err = store.ExportAllSQLite(context.Background(), dst)
-		update(func() {
-			if err != nil {
-				a.pushToast(ui.Toast{Title: "导出全部会话失败：" + err.Error(), Type: "error"})
-				return
-			}
-			out := dst
-			a.pushToast(ui.Toast{
-				Title:    "已导出全部会话记录",
-				Type:     "success",
-				Action:   "在访达中显示",
-				OnAction: func() { mygo.Shell.ShowItemInFolder(out) },
-			})
-		})
-	}()
-}
-
-func sanitizeFilename(name string) string {
-	replacer := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "*", "-", "?", "", "\"", "", "<", "", ">", "", "|", "-")
-	clean := strings.TrimSpace(replacer.Replace(name))
-	if clean == "" {
-		return "session"
-	}
-	return clean
-}
-
-// addAttachmentsFromDialog 弹系统文件选择框添加图片或文本文件附件。
-func (a *app) addAttachmentsFromDialog() {
-	if a.openFileDialog == nil {
-		return
-	}
-	openDlg, update := a.openFileDialog, a.update
-	go func() {
-		paths, err := openDlg(mygo.OpenDialogOptions{
-			Title:    "添加附件",
-			Multiple: true,
-			Filters: []mygo.FileFilter{
-				{Name: "图片与文本", Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
-				{Name: "所有文件", Extensions: []string{"*"}},
-			},
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		update(func() { a.attachFilePaths(paths) })
-	}()
-}
-
-// attachFilePaths 把拖拽或选中的本地路径加载为待发附件。
-func (a *app) attachFilePaths(paths []string) {
-	added := 0
-	for _, p := range paths {
-		att, err := a.loadFileAttachment(p)
-		if err != nil {
-			a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			continue
-		}
-		a.attachments = append(a.attachments, att)
-		added++
-	}
-	if added > 0 {
-		a.pendingFocus = true
-	}
-}
-
-// tryPasteClipboardImage 尝试从系统剪贴板读取图片并添加为附件；若剪贴板里没有图片返回 false，交还默认文本粘贴。
-func (a *app) tryPasteClipboardImage() bool {
-	if a.readClipboardImage == nil {
-		return false
-	}
-	raw := a.readClipboardImage()
-	if len(raw) == 0 {
-		return false
-	}
-	att, err := a.saveImageAttachment("", raw, "")
-	if err != nil {
-		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		return true
-	}
-	a.attachments = append(a.attachments, att)
-	return true
 }
 
 func recordRetryWaiting(m *chatMessage, notice llm.RetryNotice, now time.Time) {
@@ -351,6 +214,7 @@ func classifyFailureHint(msg string) string {
 	switch {
 	case strings.Contains(lower, "401") || strings.Contains(lower, "403") ||
 		strings.Contains(lower, "api key") || strings.Contains(lower, "unauthorized") ||
+		strings.Contains(lower, "authentication") || strings.Contains(lower, "disconnected") ||
 		strings.Contains(lower, "密钥") || strings.Contains(lower, "鉴权") || strings.Contains(lower, "未连接"):
 		return "check-key"
 	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") || strings.Contains(lower, "invalid") || strings.Contains(lower, "不支持") || strings.Contains(lower, "不存在")):
