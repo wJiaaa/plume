@@ -2,15 +2,29 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"plume/internal/locales"
 )
+
+// defaultAnthropicClient 设置连接、TLS 与首字节响应头超时（不设总 Client.Timeout，避免打断正常长流式回复）。
+var defaultAnthropicClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	},
+}
 
 // Anthropic 的 Messages 协议，`api` 字段记的名字和旧实现一致。
 const anthropicAPI = "anthropic-messages"
@@ -158,7 +172,7 @@ func (a *Anthropic) streamOnce(
 			case "tool_use":
 				if b.id != "" && b.name != "" {
 					raw := strings.TrimSpace(b.inputJSON.String())
-					if raw == "" || !json.Valid([]byte(raw)) {
+					if !isJSONObject([]byte(raw)) {
 						raw = "{}"
 					}
 					content = append(content, Content{
@@ -205,7 +219,7 @@ func (a *Anthropic) streamOnce(
 	}
 	client := a.config.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultAnthropicClient
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -246,10 +260,11 @@ func (a *Anthropic) streamOnce(
 					if cb.OnToolUseStart != nil && b.id != "" {
 						cb.OnToolUseStart(b.id, b.name)
 					}
-					if len(cbStart.Input) > 0 && string(cbStart.Input) != "{}" && string(cbStart.Input) != "null" {
-						b.inputJSON.Write(cbStart.Input)
+					trimmedInput := bytes.TrimSpace(cbStart.Input)
+					if len(trimmedInput) > 0 && !bytes.Equal(trimmedInput, []byte("null")) && !isEmptyJSONObject(trimmedInput) {
+						b.inputJSON.Write(trimmedInput)
 						if cb.OnToolUseDelta != nil && b.id != "" {
-							cb.OnToolUseDelta(b.id, string(cbStart.Input))
+							cb.OnToolUseDelta(b.id, string(trimmedInput))
 						}
 					}
 					emitted = true
@@ -294,9 +309,9 @@ func (a *Anthropic) streamOnce(
 				}
 			}
 		case "content_block_stop":
-			if b := findLatestByIndex(payload.Index); b != nil && b.kind == "tool_use" && cb.OnToolUse != nil {
+			if b := findLatestByIndex(payload.Index); b != nil && b.kind == "tool_use" && b.id != "" && b.name != "" && cb.OnToolUse != nil {
 				raw := strings.TrimSpace(b.inputJSON.String())
-				if raw == "" || !json.Valid([]byte(raw)) {
+				if !isJSONObject([]byte(raw)) {
 					raw = "{}"
 				}
 				cb.OnToolUse(Content{

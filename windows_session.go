@@ -247,7 +247,11 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						stopLabel := m.CommonStop()
 						btn.Background(p.elevated).Label(stopLabel).Tooltip(stopLabel).OnClick(func() {
 							if v := a.views[sw.sessionID]; v != nil && v.cancel != nil {
+								v.pendingSendNow = nil
 								v.cancel()
+								if a.update != nil {
+									a.update(func() {})
+								}
 							}
 						})
 						btn.Children(func() { ui.Icon(c, iconStop).Size(16, 16).TextColor(p.ink) })
@@ -278,7 +282,7 @@ func (a *app) sendToSession(sessionID, text string) {
 		return
 	}
 	view := a.views[sessionID]
-	if view == nil || view.loading {
+	if view == nil || view.loading || view.truncating {
 		return
 	}
 	if view.cancel != nil {

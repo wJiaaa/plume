@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -45,8 +46,11 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 				// As GitHub shows them.
 				cs.weight = sb.th.StrongWeight
 			}
+			prev := sb.cur
 			sb.addText(n, exact, cs, k)
-			sb.cur.dest = dest
+			if sb.cur != nil && sb.cur != prev {
+				sb.cur.dest = dest
+			}
 		case parser.Code:
 			cs := sb.htmlStyle(s)
 			cs.code = true
@@ -70,8 +74,11 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 			}
 			// A link of its own that keeps the code's look.
 			cs.inLink = true
+			prev := sb.cur
 			sb.add(n.Text, a, min(a+len(n.Text), z), z-a == len(n.Text), cs, k)
-			sb.cur.dest = dest
+			if sb.cur != nil && sb.cur != prev {
+				sb.cur.dest = dest
+			}
 		case parser.Emphasis:
 			cs := s
 			cs.italic = true
@@ -226,17 +233,7 @@ func mathStart(src string, n *parser.Inline) int {
 }
 
 func itoa(n int) string {
-	if n < 10 {
-		return string(rune('0' + n))
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
+	return strconv.Itoa(n)
 }
 
 // inlineHTML applies the inline HTML tags of formatting language models

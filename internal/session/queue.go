@@ -84,7 +84,7 @@ func (s *Store) RemoveQueueItem(ctx context.Context, sessionID, itemID string) e
 	return nil
 }
 
-// MoveQueueItem 将排队消息上移（delta < 0）或下移（delta > 0）一位。
+// MoveQueueItem 将排队消息向上（delta < 0）或向下（delta > 0）移动指定步数，按顺序插入目标位并重排区间 seq。
 func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, delta int) error {
 	if delta == 0 {
 		return nil
@@ -111,17 +111,28 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 	if idx < 0 {
 		return nil
 	}
-	target := idx + 1
-	if delta < 0 {
-		target = idx - 1
-	}
-	if target < 0 || target >= len(entries) {
+	target := min(max(idx+delta, 0), len(entries)-1)
+	if target == idx {
 		return nil
 	}
-	a, b := entries[idx], entries[target]
-	_, err = s.db.Transaction(ctx, []sqlite.Statement{
-		{SQL: "UPDATE queue SET seq = ? WHERE id = ?", Args: []any{b.seq, a.id}},
-		{SQL: "UPDATE queue SET seq = ? WHERE id = ?", Args: []any{a.seq, b.id}},
-	})
+	// 保存原 seq 槽位，将目标项移出并顺移插入 target 位置后按新顺序写回 seq。
+	seqs := make([]int, len(entries))
+	for i, e := range entries {
+		seqs[i] = e.seq
+	}
+	moved := entries[idx]
+	reordered := make([]entry, 0, len(entries))
+	reordered = append(reordered, entries[:idx]...)
+	reordered = append(reordered, entries[idx+1:]...)
+	reordered = append(reordered[:target], append([]entry{moved}, reordered[target:]...)...)
+	lo, hi := min(idx, target), max(idx, target)
+	stmts := make([]sqlite.Statement, 0, hi-lo+1)
+	for i := lo; i <= hi; i++ {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "UPDATE queue SET seq = ? WHERE id = ? AND session_id = ?",
+			Args: []any{seqs[i], reordered[i].id, sessionID},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
 	return err
 }

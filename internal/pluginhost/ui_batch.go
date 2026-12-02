@@ -192,6 +192,9 @@ func (b *UIBatch) InvalidatePlugin(pluginID, generation string) {
 		if b.revokedGen[pluginID] == nil {
 			b.revokedGen[pluginID] = make(map[string]struct{})
 		}
+		if len(b.revokedGen[pluginID]) >= 64 {
+			clear(b.revokedGen[pluginID])
+		}
 		b.revokedGen[pluginID][generation] = struct{}{}
 	}
 	removed := false
@@ -228,6 +231,7 @@ func (b *UIBatch) Close() {
 	}
 	b.docs = make(map[docKey]storedDoc)
 	b.perPluginCount = make(map[string]int)
+	b.revokedGen = make(map[string]map[string]struct{})
 	b.totalBytes = 0
 	b.dirty = false
 	b.ticketPending = false
@@ -311,11 +315,13 @@ func (b *UIBatch) scheduleLocked() bool {
 		return false
 	}
 	now := b.clock.Now()
-	if b.lastDelivery.IsZero() || now.Sub(b.lastDelivery) >= b.minInterval {
+	elapsed := now.Sub(b.lastDelivery)
+	// 若系统时钟回拨（elapsed < 0），立刻派发而不算出超大 wait 造成合批器假死。
+	if b.lastDelivery.IsZero() || elapsed < 0 || elapsed >= b.minInterval {
 		b.ticketPending = true
 		return true
 	}
-	wait := b.minInterval - now.Sub(b.lastDelivery)
+	wait := b.minInterval - elapsed
 	b.ticketPending = true
 	b.scheduledTimer = b.clock.AfterFunc(wait, func() {
 		b.mu.Lock()

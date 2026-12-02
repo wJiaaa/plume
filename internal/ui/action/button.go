@@ -169,7 +169,7 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 		}
 	}
 
-	if spec.Disabled && (spec.Tone == TonePrimary || spec.Tone == ToneAccent || spec.Tone == ToneDanger || spec.Tone == ToneSecondary || spec.Tone == ToneGhost) {
+	if spec.Disabled {
 		btn.Opacity(0.42)
 	}
 	p.Hover(btn.Background(bg))

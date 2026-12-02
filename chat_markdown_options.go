@@ -4,8 +4,6 @@ package main
 import (
 	"fmt"
 	"html"
-	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +14,16 @@ import (
 	"plume/internal/locales"
 	"plume/internal/markdown"
 )
+
+// isAppBundlePath 识别 macOS 应用包或可执行脚本包，避免通过普通目录/链接点击直接启动外部程序。
+func isAppBundlePath(p string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimRight(p, `/\`))) {
+	case ".app", ".pkg", ".dmg", ".command", ".workflow", ".prefpane", ".action":
+		return true
+	default:
+		return false
+	}
+}
 
 // configureMarkdownOptions 为回复/气泡 Markdown 接通文件芯片、内嵌图片、右键菜单、悬停预览与极简表格钩子。
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
@@ -62,6 +70,11 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 	}
 	opts.OnLink = func(dest string) {
 		if ref := a.parseWorkspaceFileRef(cwd, dest); ref.ok {
+			// 应用包/可执行包仅在文件管理器中定位，绝不直接启动执行。
+			if isAppBundlePath(ref.absPath) {
+				mygo.Shell.ShowItemInFolder(ref.absPath)
+				return
+			}
 			// 文件面板读不了文件夹；和旧 Plume 一样交给系统文件管理器打开。
 			if ref.isDir {
 				_ = mygo.Shell.OpenPath(ref.absPath)
@@ -91,14 +104,14 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			relText := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
 			absText := formatPathWithLine(ref.absPath, ref.line, ref.endLine)
 			if ref.isDir {
-				if m.Item(msgs.MdContextOpen()).Chosen() {
+				if !isAppBundlePath(ref.absPath) && m.Item(msgs.MdContextOpen()).Chosen() {
 					_ = mygo.Shell.OpenPath(ref.absPath)
 				}
 			} else {
 				if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
 					a.openFilePreviewAtLine(c, ref.absPath, ref.line)
 				}
-				if m.Item(msgs.MdContextOpenDefault()).Chosen() {
+				if !isAppBundlePath(ref.absPath) && m.Item(msgs.MdContextOpenDefault()).Chosen() {
 					_ = mygo.Shell.OpenPath(ref.absPath)
 				}
 			}
@@ -127,31 +140,11 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		}
 		m.EditItems()
 	}
-	opts.LoadImage = func(rawURL string) (ui.ImageSource, error) {
-		if strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") || strings.HasPrefix(rawURL, "data:") {
-			return nil, os.ErrNotExist
-		}
-		path := rawURL
-		if strings.HasPrefix(path, "file://") {
-			path = strings.TrimPrefix(path, "file://")
-			if unesc, err := url.PathUnescape(path); err == nil {
-				path = unesc
-			}
-		}
-		if !filepath.IsAbs(path) {
-			if cwd == "" {
-				return nil, os.ErrNotExist
-			}
-			path = filepath.Join(cwd, filepath.FromSlash(path))
-		}
-		data, err := os.ReadFile(filepath.Clean(path))
-		if err != nil {
-			return nil, err
-		}
-		if strings.EqualFold(filepath.Ext(path), ".svg") {
-			return ui.ParseSVG(data)
-		}
-		return ui.DecodeBitmap(data)
+	// 统一复用加固后的 markdown.FileImages：禁止绝对路径/file://穿越与越界软链，且受常规文件与 20 MiB 上限保护。
+	if cwd != "" {
+		opts.LoadImage = markdown.FileImages(cwd)
+	} else {
+		opts.LoadImage = nil
 	}
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
@@ -185,7 +178,7 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 	th := a.replyMarkdownTheme(p)
 	reduced := a.reduceMotion(c)
 	now := c.Now()
-	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
+	detailsKey := fmt.Sprintf("%d:%d:%d", msgID, b.Start, len(raw))
 
 	card := ui.Column(c.Key("mddetails-"+detailsKey)).FillWidth().Margin(2, 0).
 		Radius(p.rBtn).Border(1, p.lineSoft).Clip()
@@ -210,8 +203,10 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 			if !next {
 				shrinking = bodyShown
 			}
-			if view := a.currentView(); view != nil {
-				view.holdTranscript(now, shrinking)
+			if msgID > 0 {
+				if view := a.currentView(); view != nil {
+					view.holdTranscript(now, shrinking)
+				}
 			}
 			*open = next
 		})

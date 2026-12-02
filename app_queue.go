@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -44,6 +45,7 @@ func (a *app) sendFromComposer(text string) {
 			update := a.update
 			rawText := text
 			targetID := a.currentID
+			targetView := a.currentView()
 			go func() {
 				expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(rawText, snap)
 				update(func() {
@@ -53,6 +55,13 @@ func (a *app) sendFromComposer(text string) {
 					if a.currentID == targetID {
 						a.sendMessageWithQuotes(expanded, atts, qs)
 						return
+					}
+					// 若发送时还在草稿态但期间刚完成 adoptDraft 拿到正式会话 ID，仍投递给原视图避免被吞进空草稿。
+					if targetID == "" && targetView != nil && targetView.id != "" {
+						if v := a.views[targetView.id]; v != nil {
+							a.sendMessageToView(v, false, expanded, atts, qs)
+							return
+						}
 					}
 					// 异步展开期间若用户已切换会话，定向投递到原会话，绝不误发到新切入的会话。
 					if targetID != "" {
@@ -113,7 +122,7 @@ func (a *app) sendMessageToView(view *sessionView, allowCreateDraft bool, rawTex
 		a.draft = view
 		a.composerArriveAt = time.Now()
 	}
-	if view.loading {
+	if view.loading || view.truncating {
 		return
 	}
 
@@ -126,9 +135,63 @@ func (a *app) sendMessageToView(view *sessionView, allowCreateDraft bool, rawTex
 	a.startTurn(view, outText, images, false, model)
 }
 
+// submitQueueDB 按 FIFO 顺序串行执行队列写库任务，杜绝并发 Enqueue/Remove/Move 乱序导致已发消息复活。
+func (a *app) submitQueueDB(fn func()) {
+	if fn == nil {
+		return
+	}
+	if a.queueDBCond == nil {
+		go fn()
+		return
+	}
+	a.queueDBMu.Lock()
+	if a.queueDBClosed {
+		a.queueDBMu.Unlock()
+		return
+	}
+	a.queueDBTasks = append(a.queueDBTasks, fn)
+	a.queueDBCond.Signal()
+	a.queueDBMu.Unlock()
+}
+
+func (a *app) runQueueDBLoop() {
+	defer close(a.queueDBDone)
+	for {
+		a.queueDBMu.Lock()
+		for len(a.queueDBTasks) == 0 && !a.queueDBClosed {
+			a.queueDBCond.Wait()
+		}
+		if len(a.queueDBTasks) == 0 && a.queueDBClosed {
+			a.queueDBMu.Unlock()
+			return
+		}
+		fn := a.queueDBTasks[0]
+		a.queueDBTasks[0] = nil
+		a.queueDBTasks = a.queueDBTasks[1:]
+		a.queueDBMu.Unlock()
+		fn()
+	}
+}
+
+func (a *app) closeQueueDBWriter() {
+	if a.queueDBCond == nil {
+		return
+	}
+	a.queueDBMu.Lock()
+	if !a.queueDBClosed {
+		a.queueDBClosed = true
+		a.queueDBCond.Signal()
+	}
+	a.queueDBMu.Unlock()
+	<-a.queueDBDone
+}
+
+var nextQueueSeq atomic.Uint64
+
 func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content) {
+	seq := nextQueueSeq.Add(1)
 	item := session.QueueItem{
-		ID:          fmt.Sprintf("q-%d", time.Now().UnixNano()),
+		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
 		Text:        text,
 		Attachments: images,
 		CreatedAt:   time.Now().UnixMilli(),
@@ -138,7 +201,7 @@ func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content
 		return
 	}
 	store, update, sid := a.store, a.update, view.id
-	go func() {
+	a.submitQueueDB(func() {
 		saved, err := store.Enqueue(context.Background(), sid, item)
 		update(func() {
 			if err != nil {
@@ -152,7 +215,7 @@ func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content
 				}
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) removeQueueItem(view *sessionView, itemID string) {
@@ -163,8 +226,12 @@ func (a *app) removeQueueItem(view *sessionView, itemID string) {
 		}
 	}
 	if view.id != "" && a.store != nil {
-		store, sid := a.store, view.id
-		go func() { _ = store.RemoveQueueItem(context.Background(), sid, itemID) }()
+		store, update, sid := a.store, a.update, view.id
+		a.submitQueueDB(func() {
+			if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
+				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
 	}
 }
 
@@ -182,10 +249,15 @@ func (a *app) editQueueItem(c *ui.Context, view *sessionView, itemID string) {
 		return
 	}
 	if view.id != "" && a.store != nil {
-		store, sid := a.store, view.id
-		go func() { _ = store.RemoveQueueItem(context.Background(), sid, itemID) }()
+		store, update, sid := a.store, a.update, view.id
+		a.submitQueueDB(func() {
+			if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
+				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
 	}
 	a.pendingDraft = picked.Text
+	a.pendingDraftSet = true
 	a.pendingFocusEnd = true
 	for _, img := range picked.Attachments {
 		if img.Type == "image" {
@@ -203,6 +275,9 @@ func (a *app) editQueueItem(c *ui.Context, view *sessionView, itemID string) {
 }
 
 func (a *app) moveQueueItem(view *sessionView, itemID string, delta int) {
+	if delta == 0 {
+		return
+	}
 	idx := -1
 	for i := range view.queue {
 		if view.queue[i].ID == itemID {
@@ -213,18 +288,34 @@ func (a *app) moveQueueItem(view *sessionView, itemID string, delta int) {
 	if idx < 0 {
 		return
 	}
-	target := idx + delta
-	if target < 0 || target >= len(view.queue) {
+	target := min(max(idx+delta, 0), len(view.queue)-1)
+	if target == idx {
 		return
 	}
-	view.queue[idx], view.queue[target] = view.queue[target], view.queue[idx]
+	// 与拖拽预览及 SQLite 保持一致：移出原位并顺移插入目标位，不做跨多格首尾 swap。
+	moved := view.queue[idx]
+	rest := make([]session.QueueItem, 0, len(view.queue)-1)
+	rest = append(rest, view.queue[:idx]...)
+	rest = append(rest, view.queue[idx+1:]...)
+	next := make([]session.QueueItem, 0, len(view.queue))
+	next = append(next, rest[:target]...)
+	next = append(next, moved)
+	next = append(next, rest[target:]...)
+	view.queue = next
 	if view.id != "" && a.store != nil {
-		store, sid := a.store, view.id
-		go func() { _ = store.MoveQueueItem(context.Background(), sid, itemID, delta) }()
+		store, update, sid := a.store, a.update, view.id
+		a.submitQueueDB(func() {
+			if err := store.MoveQueueItem(context.Background(), sid, itemID, delta); err != nil && update != nil {
+				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
 	}
 }
 
 func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
+	if view == nil || view.loading || view.truncating {
+		return
+	}
 	var picked *session.QueueItem
 	for i := range view.queue {
 		if view.queue[i].ID == itemID {
@@ -238,8 +329,12 @@ func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
 		return
 	}
 	if view.id != "" && a.store != nil {
-		store, sid := a.store, view.id
-		go func() { _ = store.RemoveQueueItem(context.Background(), sid, itemID) }()
+		store, update, sid := a.store, a.update, view.id
+		a.submitQueueDB(func() {
+			if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
+				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
 	}
 	if view.cancel != nil {
 		view.pendingSendNow = picked
@@ -274,6 +369,9 @@ func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, im
 				return
 			}
 			a.replaceSessionSummary(updated)
+			if view.cancel != nil {
+				return
+			}
 			a.startTurn(view, text, images, false, model)
 		})
 	}()

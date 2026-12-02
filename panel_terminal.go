@@ -106,6 +106,7 @@ func (a *app) startTerminal(tab *panelTab) {
 					return
 				}
 				tab.title = title
+				a.notifyPopoutWindows()
 			})
 		},
 		OnExit: func(code int) {
@@ -115,6 +116,7 @@ func (a *app) startTerminal(tab *panelTab) {
 				}
 				tab.exited = true
 				tab.exitCode = code
+				a.notifyPopoutWindows()
 			})
 		},
 	})

@@ -2,15 +2,21 @@
 package gitutil
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/locales"
 )
+
+const maxDiffFileBytes = 4 << 20 // Diff 面板单侧文本上限 4 MiB，防大文件或二进制文件 OOM/卡顿
 
 // ListBranches 列出仓库的本地分支与本地尚无同名的远端分支（对齐旧 Plume branches.ts）。
 func ListBranches(ctx context.Context, dir string) (BranchList, error) {
@@ -84,25 +90,107 @@ func SwitchBranch(ctx context.Context, dir, branch string) error {
 }
 
 // FileDiffTexts 返回文件改动前后的完整文本，直接喂给 MyGo editor.DiffView 以获得完整语法高亮与折叠上下文。
+// 超过 4 MiB 或包含二进制字节的文件返回明确错误，避免前端逐行 Diff OOM/卡顿。
 func FileDiffTexts(ctx context.Context, root string, change FileChange, staged bool) (oldText, newText string, err error) {
 	if staged {
-		oldText, _ = runGit(ctx, root, "show", "HEAD:"+change.Path)
-		newText, _ = runGit(ctx, root, "show", ":"+change.Path)
+		if oldText, err = readGitDiffObject(ctx, root, "HEAD:"+change.Path); err != nil {
+			return "", "", err
+		}
+		if newText, err = readGitDiffObject(ctx, root, ":"+change.Path); err != nil {
+			return "", "", err
+		}
 		return oldText, newText, nil
 	}
 	if !change.Untracked {
 		// 未暂存 diff 对比暂存区（或 HEAD）与工作区文件。
-		if txt, e := runGit(ctx, root, "show", ":"+change.Path); e == nil {
+		if txt, e := readGitDiffObject(ctx, root, ":"+change.Path); e == nil && txt != "" {
 			oldText = txt
+		} else if e != nil {
+			return "", "", e
+		} else if txt, e2 := readGitDiffObject(ctx, root, "HEAD:"+change.Path); e2 != nil {
+			return "", "", e2
 		} else {
-			oldText, _ = runGit(ctx, root, "show", "HEAD:"+change.Path)
+			oldText = txt
 		}
 	}
-	raw, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(change.Path)))
-	if readErr == nil {
-		newText = string(raw)
+	newText, err = readWorktreeDiffFile(root, change.Path)
+	if err != nil {
+		return "", "", err
 	}
 	return oldText, newText, nil
+}
+
+func readGitDiffObject(ctx context.Context, root, spec string) (string, error) {
+	out, err := runGitLimited(ctx, root, maxDiffFileBytes, "show", spec)
+	if err != nil {
+		// 新建文件在 HEAD 中不存在、删除文件在索引中不存在均属正常空侧。
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "does not exist") || strings.Contains(lower, "exists on disk, but not in") ||
+			strings.Contains(lower, "invalid object name") || strings.Contains(lower, "path ") {
+			return "", nil
+		}
+		return "", err
+	}
+	if !isTextDiffBytes([]byte(out)) {
+		return "", errors.New("binary file cannot be shown as text diff")
+	}
+	return out, nil
+}
+
+func readWorktreeDiffFile(root, relPath string) (string, error) {
+	full, err := safePathInRoot(root, relPath)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil
+	}
+	if info.Size() > maxDiffFileBytes {
+		return "", fmt.Errorf("file too large for text diff (%d bytes)", info.Size())
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxDiffFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxDiffFileBytes {
+		return "", fmt.Errorf("file too large for text diff (>%d bytes)", maxDiffFileBytes)
+	}
+	if !isTextDiffBytes(raw) {
+		return "", errors.New("binary file cannot be shown as text diff")
+	}
+	return string(raw), nil
+}
+
+func isTextDiffBytes(raw []byte) bool {
+	return utf8.Valid(raw) && bytes.IndexByte(raw, 0) < 0
+}
+
+func safePathInRoot(root, relPath string) (string, error) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	targetAbs, err := filepath.Abs(filepath.Join(rootAbs, filepath.FromSlash(relPath)))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("path escapes repository root")
+	}
+	return targetAbs, nil
 }
 
 // Stage 暂存指定文件（path 为空时暂存全部）。
@@ -115,8 +203,16 @@ func Stage(ctx context.Context, root, path string) error {
 	return err
 }
 
-// Unstage 取消暂存指定文件（path 为空时取消全部暂存）。
+// Unstage 取消暂存指定文件（path 为空时取消全部暂存；无首次提交的空仓自动回落 git rm --cached）。
 func Unstage(ctx context.Context, root, path string) error {
+	if _, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
+		if path == "" {
+			_, rmErr := runGit(ctx, root, "rm", "--cached", "-r", "-q", "--", ".")
+			return rmErr
+		}
+		_, rmErr := runGit(ctx, root, "rm", "--cached", "-r", "-q", "--", path)
+		return rmErr
+	}
 	if path == "" {
 		_, err := runGit(ctx, root, "reset", "HEAD")
 		return err
@@ -125,10 +221,14 @@ func Unstage(ctx context.Context, root, path string) error {
 	return err
 }
 
-// Discard 放弃单个工作区未暂存改动（未跟踪文件直接删除）。
+// Discard 放弃单个工作区未暂存改动（未跟踪文件/目录严格限制在仓库根目录内再删除）。
 func Discard(ctx context.Context, root string, change FileChange) error {
 	if change.Untracked {
-		return os.Remove(filepath.Join(root, filepath.FromSlash(change.Path)))
+		target, err := safePathInRoot(root, change.Path)
+		if err != nil {
+			return err
+		}
+		return os.RemoveAll(target)
 	}
 	_, err := runGit(ctx, root, "checkout", "--", change.Path)
 	return err

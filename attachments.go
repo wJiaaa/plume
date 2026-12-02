@@ -157,11 +157,30 @@ func (a *app) loadFileAttachment(path string) (pendingAttachment, error) {
 	if info.IsDir() {
 		return pendingAttachment{}, errors.New(locales.AttachFolderUnsupported(filepath.Base(path)))
 	}
+	name := filepath.Base(path)
+	if !info.Mode().IsRegular() {
+		return pendingAttachment{}, errors.New(locales.AttachBinaryUnsupported(name))
+	}
+	// 先按磁盘体积拦截超大文件，避免在 UI 主线程把大归档/视频整文件读入内存导致卡死或 OOM。
+	if info.Size() > maxImageAttachmentBytes {
+		return pendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
+	}
+	if info.Size() > maxTextAttachmentBytes {
+		f, err := os.Open(path)
+		if err != nil {
+			return pendingAttachment{}, err
+		}
+		var head [512]byte
+		n, _ := f.Read(head[:])
+		_ = f.Close()
+		if extForImageMediaType(detectImageMediaType(head[:n], name)) == "" {
+			return pendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
+		}
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return pendingAttachment{}, err
 	}
-	name := filepath.Base(path)
 	if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
 		return a.saveImageAttachment(name, raw, mt)
 	}

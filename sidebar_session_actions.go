@@ -142,6 +142,9 @@ func (a *app) setSessionArchived(id string, archived bool) {
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()
 		}
+		if a.revertConfirm != nil && a.revertConfirm.sessionID == id {
+			a.revertConfirm = nil
+		}
 		a.onSessionArchivedOrDeleted(id, false, wasArchived)
 		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts）。
 		if !wasArchived && a.currentID == id {
@@ -150,7 +153,9 @@ func (a *app) setSessionArchived(id string, archived bool) {
 			if a.historyIdx >= 0 && a.historyIdx < len(a.history) && a.history[a.historyIdx] == id {
 				a.history[a.historyIdx] = ""
 			}
+			a.restoreDraft("")
 			a.restoreSessionPanelState("")
+			a.onWorkspaceChanged()
 		}
 	}
 	if a.refreshTray != nil {
@@ -231,6 +236,9 @@ func (a *app) deleteSession(id string) {
 	if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 		a.closeSessionMenu()
 	}
+	if a.revertConfirm != nil && a.revertConfirm.sessionID == id {
+		a.revertConfirm = nil
+	}
 
 	filtered := a.sessions[:0]
 	for _, s := range a.sessions {
@@ -252,7 +260,9 @@ func (a *app) deleteSession(id string) {
 			a.history = append(a.history, "")
 			a.historyIdx = len(a.history) - 1
 		}
+		a.restoreDraft("")
 		a.restoreSessionPanelState("")
+		a.onWorkspaceChanged()
 	}
 	if a.refreshTray != nil {
 		a.refreshTray()

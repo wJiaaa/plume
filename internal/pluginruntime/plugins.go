@@ -2,6 +2,8 @@ package pluginruntime
 
 import (
 	"context"
+	"errors"
+	"log"
 	"sync"
 	"time"
 
@@ -14,10 +16,13 @@ import (
 // Runtime 封装桌面端插件宿主、按帧 UI 合批器与动作回传桥接。
 // 生产装配固定注入拒绝型 DenySandboxLauncher，且绝不向 internal/ui/* 暴露 *pluginhost.Host。
 type Runtime struct {
-	host *pluginhost.Host
+	host       *pluginhost.Host
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 
 	mu          sync.RWMutex
 	setSurfaces func([]pluginsurface.Surface)
+	onError     func(error)
 }
 
 // New 构造默认拒绝型桌面插件运行时：在无 OS 隔离后端时拒绝启动任何外部二进制。
@@ -32,7 +37,8 @@ func New(dataDir string, update func(fn func())) *Runtime {
 
 // NewWithConfig 使用显式配置构造插件运行时（供测试或受控隔离后端使用）。
 func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
-	rt := &Runtime{}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	rt := &Runtime{baseCtx: baseCtx, baseCancel: baseCancel}
 	if cfg.UIBatch == nil {
 		cfg.UIBatch = pluginhost.NewUIBatch(pluginhost.UIBatchConfig{
 			Deliver: update,
@@ -88,16 +94,45 @@ func (rt *Runtime) deliverSnapshot(docs []pluginhost.PublishedDocument) {
 	setter(surfaces)
 }
 
+// SetErrorCallback 绑定后台插件动作/扫描失败的错误上报回调（可选）。
+func (rt *Runtime) SetErrorCallback(fn func(error)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.onError = fn
+	rt.mu.Unlock()
+}
+
+func (rt *Runtime) reportError(op string, err error) {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	log.Printf("plugin runtime %s error: %v", op, err)
+	rt.mu.RLock()
+	fn := rt.onError
+	rt.mu.RUnlock()
+	if fn != nil {
+		fn(err)
+	}
+}
+
 // OnAction 返回注入给声明式表面组件的纯值动作回调：
 // 携带点击发生时屏幕快照的实例代际，异步在后台经 DispatchActionForGeneration 核对后派发至宿主，绝不在主 UI 线程阻塞等待 IPC。
 func (rt *Runtime) OnAction(owner, generation string, event uischema.ActionEvent) error {
 	if rt == nil || rt.host == nil {
 		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
 	}
+	parent := rt.baseCtx
+	if parent == nil {
+		parent = context.Background()
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 		defer cancel()
-		_ = rt.host.DispatchActionForGeneration(ctx, owner, generation, event)
+		if err := rt.host.DispatchActionForGeneration(ctx, owner, generation, event); err != nil {
+			rt.reportError("action", err)
+		}
 	}()
 	return nil
 }
@@ -108,7 +143,9 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 		return
 	}
 	go func() {
-		_, _ = rt.host.Refresh(ctx)
+		if _, err := rt.host.Refresh(ctx); err != nil {
+			rt.reportError("refresh", err)
+		}
 	}()
 }
 
@@ -116,6 +153,9 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
+	}
+	if rt.baseCancel != nil {
+		rt.baseCancel()
 	}
 	return rt.host.Close(ctx)
 }

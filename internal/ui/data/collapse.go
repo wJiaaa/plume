@@ -88,14 +88,15 @@ func advanceCritSpring(s *critSpring, target, omega, dtMs float64) {
 }
 
 type revealRowsState struct {
-	initialized bool
-	seenRows    int
-	pendingRows int
-	lastTotalH  float64
-	ramp        critSpring
-	shown       critSpring
-	lastAt      time.Time
-	active      bool
+	initialized   bool
+	seenRows      int
+	pendingRows   int
+	pendingFrames int
+	lastTotalH    float64
+	ramp          critSpring
+	shown         critSpring
+	lastAt        time.Time
+	active        bool
 }
 
 // RevealRows 使用双级串联临界阻尼弹簧实现连续新增行的顺滑露出（位置、速度与加速度全程连续）。
@@ -136,6 +137,7 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 	if rowCount > st.seenRows {
 		if live && st.lastTotalH > 0 {
 			st.pendingRows += rowCount - st.seenRows
+			st.pendingFrames = 0
 			st.active = true
 			if st.lastAt.IsZero() {
 				st.lastAt = now
@@ -148,6 +150,7 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 	} else if rowCount < st.seenRows {
 		st.seenRows = rowCount
 		st.pendingRows = 0
+		st.pendingFrames = 0
 		st.lastTotalH = innerH
 		st.ramp = critSpring{}
 		st.shown = critSpring{}
@@ -164,12 +167,23 @@ func RevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn 
 		return
 	}
 
-	if st.pendingRows > 0 && innerH > st.lastTotalH+0.5 {
-		added := innerH - st.lastTotalH
-		st.ramp.at += added
-		st.shown.at += added
-		st.lastTotalH = innerH
-		st.pendingRows = 0
+	if st.pendingRows > 0 {
+		if innerH > st.lastTotalH+0.5 {
+			added := innerH - st.lastTotalH
+			st.ramp.at += added
+			st.shown.at += added
+			st.lastTotalH = innerH
+			st.pendingRows = 0
+			st.pendingFrames = 0
+		} else {
+			// 新增行未引起总高度增长时最多等 2 帧即解除等待，避免永久空转 AnimationFrame。
+			st.pendingFrames++
+			if st.pendingFrames >= 2 {
+				st.lastTotalH = innerH
+				st.pendingRows = 0
+				st.pendingFrames = 0
+			}
+		}
 	}
 
 	dtMs := float64(now.Sub(st.lastAt)) / float64(time.Millisecond)

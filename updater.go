@@ -200,6 +200,13 @@ func (a *app) installPendingUpdate() {
 		update(func() {
 			a.upd.cancel = nil
 			if err != nil {
+				// 用户主动取消下载时退回可安装态，不误报下载失败错误。
+				if errors.Is(err, context.Canceled) {
+					a.upd.status = updateAvailable
+					a.upd.errText = ""
+					a.upd.downloaded = 0
+					return
+				}
 				a.upd.status = updateError
 				a.upd.errText = err.Error()
 				a.pushToast(ui.Toast{Title: locales.UpdaterDownloadFailedToast(err.Error()), Type: "error"})

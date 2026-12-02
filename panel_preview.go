@@ -4,6 +4,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +20,11 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/locales"
+)
+
+const (
+	maxPreviewPDFBytes   = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
+	maxPreviewImagePixel = 64 * 1000 * 1000 // 图片解码像素上限 64M（防高压缩比解压炸弹 OOM）
 )
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
@@ -121,12 +130,24 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 	if st == nil || st.path == "" {
 		return
 	}
+	st.stopLoad()
+	ctx, cancel := context.WithCancel(context.Background())
+	st.loadCancel = cancel
 	st.loadGen++
 	gen := st.loadGen
 	st.mode = previewLoading
 	st.errText = ""
+	st.md.ClearImages()
 	filePath := st.path
-	update := a.update
+	update := func(fn func()) {
+		if a.update == nil {
+			return
+		}
+		a.update(func() {
+			fn()
+			a.notifyPopoutWindows()
+		})
+	}
 
 	go func() {
 		info, err := os.Stat(filePath)
@@ -167,7 +188,7 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 			}
 			raw, readErr := os.ReadFile(filePath)
 			var bmp *ui.Bitmap
-			if readErr == nil {
+			if readErr == nil && isImageDimensionsSafe(raw) {
 				bmp, readErr = ui.DecodeBitmap(raw)
 			}
 			update(func() {
@@ -186,11 +207,11 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 			return
 		}
 
-		// PDF 预览：macOS 下用系统 sips 渲染首页位图，失败或非 macOS 回落到 PDF 摘要卡。
+		// PDF 预览：macOS 下用系统 sips 渲染首页位图（受体积与取消控制），失败或非 macOS 回落到 PDF 摘要卡。
 		if ext == ".pdf" {
 			var bmp *ui.Bitmap
-			if runtime.GOOS == "darwin" {
-				bmp = rasterizePDFFirstPage(filePath)
+			if runtime.GOOS == "darwin" && size <= maxPreviewPDFBytes {
+				bmp = rasterizePDFFirstPage(ctx, filePath)
 			}
 			update(func() {
 				if st.loadGen != gen {
@@ -274,21 +295,30 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 	}()
 }
 
-func rasterizePDFFirstPage(pdfPath string) *ui.Bitmap {
+func isImageDimensionsSafe(raw []byte) bool {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		// 仅拦截标准解码器可识别但尺寸超限的解压炸弹；WebP/BMP 等交由下游安全解码。
+		return true
+	}
+	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= maxPreviewImagePixel
+}
+
+func rasterizePDFFirstPage(parent context.Context, pdfPath string) *ui.Bitmap {
 	tmpDir, err := os.MkdirTemp("", "plume-pdf-*")
 	if err != nil {
 		return nil
 	}
 	defer os.RemoveAll(tmpDir)
 	outPNG := filepath.Join(tmpDir, "page1.png")
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sips", "-s", "format", "png", "-Z", "1400", pdfPath, "--out", outPNG)
 	if err := cmd.Run(); err != nil {
 		return nil
 	}
 	raw, err := os.ReadFile(outPNG)
-	if err != nil {
+	if err != nil || !isImageDimensionsSafe(raw) {
 		return nil
 	}
 	bmp, err := ui.DecodeBitmap(raw)

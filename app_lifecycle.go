@@ -21,16 +21,16 @@ func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
 	view.id = summary.ID
 	a.views[summary.ID] = view
 	a.sessions = append([]session.Summary{summary}, a.sessions...)
-	// 若在建库完成前已经入队过消息，补写进数据库队列。
+	// 若在建库完成前已经入队过消息，走串行队列补写进数据库，确保不与后续 Remove/Move 乱序。
 	if len(view.queue) > 0 && a.store != nil {
 		pending := make([]session.QueueItem, len(view.queue))
 		copy(pending, view.queue)
 		store, sid := a.store, summary.ID
-		go func() {
+		a.submitQueueDB(func() {
 			for _, item := range pending {
 				_, _ = store.Enqueue(context.Background(), sid, item)
 			}
-		}()
+		})
 	}
 	if a.draft != view {
 		return
@@ -83,7 +83,7 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 	}
 	a.syncKeepAwake()
 
-	// 若用户点了「现在就发」打断当前轮，立即发出该条排队消息。
+	// 若用户点了「现在就发」打断当前轮，立即发出该条排队消息；模型暂不可用时放回队首不静默丢失。
 	if view.pendingSendNow != nil {
 		next := view.pendingSendNow
 		view.pendingSendNow = nil
@@ -91,17 +91,22 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 			a.startTurn(view, next.Text, next.Attachments, false, model)
 			return
 		}
+		view.queue = append([]session.QueueItem{*next}, view.queue...)
 	}
 
-	// 本轮正常完成且队列有待发消息：自动继续发出下一条。
+	// 本轮正常完成且队列有待发消息：先确认有可用模型再出队，避免网关断开时静默丢消息。
 	if !reply.stopped && err == nil && len(view.queue) > 0 {
-		next := view.queue[0]
-		view.queue = view.queue[1:]
-		if view.id != "" && a.store != nil {
-			store, sid, qid := a.store, view.id, next.ID
-			go func() { _ = store.RemoveQueueItem(context.Background(), sid, qid) }()
-		}
 		if model, ok := a.activeModel(); ok {
+			next := view.queue[0]
+			view.queue = view.queue[1:]
+			if view.id != "" && a.store != nil {
+				store, update, sid, qid := a.store, a.update, view.id, next.ID
+				a.submitQueueDB(func() {
+					if rerr := store.RemoveQueueItem(context.Background(), sid, qid); rerr != nil && update != nil {
+						update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(rerr.Error()), Type: "error"}) })
+					}
+				})
+			}
 			a.startTurn(view, next.Text, next.Attachments, false, model)
 			return
 		}

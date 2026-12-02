@@ -129,3 +129,65 @@ func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 		t.Fatalf("close 返回前项目文件应已落盘：%v", err)
 	}
 }
+
+func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) {
+	h := newHarness(t)
+
+	// 1. 超过 10 MiB 的普通文件必须在读取前即被 loadFileAttachment 拦截（零 OOM）。
+	hugePath := filepath.Join(t.TempDir(), "huge.bin")
+	f, err := os.Create(hugePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxImageAttachmentBytes + 1024); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if _, err := h.app.loadFileAttachment(hugePath); err == nil {
+		t.Fatal("超过 10 MiB 的文件必须在读取前被拦截")
+	}
+
+	// 2. Markdown 链接解析拒绝工作区外 file:// 穿越，且识别 macOS .app 应用包。
+	ws := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	_ = os.WriteFile(outside, []byte("x"), 0o600)
+	if ref := h.app.parseWorkspaceFileRef(ws, "file://"+outside); ref.ok {
+		t.Fatalf("工作区外 file:// 链接不应被识别为可打开工作区文件：%+v", ref)
+	}
+	if !isAppBundlePath("/Applications/Calculator.app") || isAppBundlePath("/tmp/docs") {
+		t.Fatal("isAppBundlePath 判定异常")
+	}
+
+	// 3. selectWorkspaceProject 丢弃运行中草稿前必须先调用 cancel()。
+	var draftCanceled atomic.Bool
+	h.app.draft = &sessionView{cancel: func() { draftCanceled.Store(true) }}
+	h.app.selectWorkspaceProject("")
+	if !draftCanceled.Load() {
+		t.Fatal("selectWorkspaceProject 丢弃运行中草稿前应调用 cancel()")
+	}
+
+	// 4. 多步队列拖拽（[A, B, C] 移动 A delta=+2）在内存与 SQLite 中均应变为 [B, C, A]。
+	s := seedTestSession(t, h, "队列拖拽", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}},
+	})
+	view := &sessionView{id: s.ID}
+	h.app.views[s.ID] = view
+	h.app.enqueueToView(view, "A", nil)
+	h.app.enqueueToView(view, "B", nil)
+	h.app.enqueueToView(view, "C", nil)
+	firstID := view.queue[0].ID
+	h.app.moveQueueItem(view, firstID, 2)
+	if len(view.queue) != 3 || view.queue[0].Text != "B" || view.queue[1].Text != "C" || view.queue[2].Text != "A" {
+		t.Fatalf("内存多步拖拽顺序错误：%+v", view.queue)
+	}
+	// 关闭队列写盘器确保串行队列全部落盘后核对 SQLite 顺序。
+	h.app.closeQueueDBWriter()
+	dbItems, err := h.app.store.ListQueue(context.Background(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dbItems) != 3 || dbItems[0].Text != "B" || dbItems[1].Text != "C" || dbItems[2].Text != "A" {
+		t.Fatalf("SQLite 多步拖拽顺序与内存不一致：%+v", dbItems)
+	}
+}

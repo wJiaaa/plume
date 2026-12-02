@@ -218,7 +218,12 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 	openDeepLink := func(raw string) {
 		if sid, ok := parseDeepLinkSessionID(raw); ok {
 			showMain()
-			window.Update(func() { a.openSession(sid) })
+			window.Update(func() {
+				if _, exists := a.findSession(sid); !exists {
+					return
+				}
+				a.openSession(sid)
+			})
 		}
 	}
 

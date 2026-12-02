@@ -17,7 +17,7 @@ import (
 func (a *app) continueCurrent() {
 	view := a.currentView()
 	model, ok := a.activeModel()
-	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || view.loading {
+	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || view.loading || view.truncating {
 		return
 	}
 	a.startTurn(view, "", nil, true, model)
@@ -27,7 +27,7 @@ func (a *app) continueCurrent() {
 func (a *app) retryLastTurn() {
 	view := a.currentView()
 	model, ok := a.activeModel()
-	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || view.loading {
+	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || view.loading || view.truncating {
 		return
 	}
 	var lastUser *chatMessage
@@ -46,7 +46,7 @@ func (a *app) retryLastTurn() {
 // beginInlineEdit 让最后一条用户消息在气泡原地切换成内嵌编辑框（对齐旧 Plume UserBubble + MessageEditor）。
 func (a *app) beginInlineEdit(c *ui.Context, msg *chatMessage) {
 	view := a.currentView()
-	if view == nil || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
+	if view == nil || view.cancel != nil || view.truncating || msg == nil || !msg.mine || msg.seq < 0 {
 		return
 	}
 	for _, m := range view.messages {
@@ -71,7 +71,7 @@ func (a *app) cancelInlineEdit(msg *chatMessage) {
 func (a *app) submitInlineEdit(msg *chatMessage) {
 	view := a.currentView()
 	model, ok := a.activeModel()
-	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
+	if !ok || a.agent == nil || view == nil || view.id == "" || view.cancel != nil || view.truncating || msg == nil || !msg.mine || msg.seq < 0 {
 		return
 	}
 	edited := strings.TrimSpace(msg.inlineEditDraft)
@@ -86,7 +86,7 @@ func (a *app) submitInlineEdit(msg *chatMessage) {
 // requestRevertMessage 撤回指定用户消息：最后一条直接撤回并放回输入框，更早的弹确认框（对齐旧 Plume RevertAction）。
 func (a *app) requestRevertMessage(c *ui.Context, msg *chatMessage, isLastUser bool) {
 	view := a.currentView()
-	if view == nil || view.id == "" || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
+	if view == nil || view.id == "" || view.cancel != nil || view.truncating || msg == nil || !msg.mine || msg.seq < 0 {
 		return
 	}
 	if isLastUser {
@@ -103,7 +103,7 @@ func (a *app) requestRevertMessage(c *ui.Context, msg *chatMessage, isLastUser b
 
 func (a *app) openRevertConfirm(msg *chatMessage) {
 	view := a.currentView()
-	if view == nil || view.id == "" || view.cancel != nil || msg == nil || !msg.mine || msg.seq < 0 {
+	if view == nil || view.id == "" || view.cancel != nil || view.truncating || msg == nil || !msg.mine || msg.seq < 0 {
 		return
 	}
 	preview := strings.TrimSpace(msg.text)
@@ -125,9 +125,10 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	}
 	a.revertConfirm = nil
 	view := a.views[st.sessionID]
-	if view == nil || view.cancel != nil || a.store == nil {
+	if view == nil || view.cancel != nil || view.truncating || a.store == nil {
 		return
 	}
+	view.truncating = true
 	kept := view.messages[:0]
 	var restoredImgs []llm.Content
 	for _, m := range view.messages {
@@ -139,7 +140,10 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		}
 	}
 	view.messages = kept
+	a.inputHistoryCursor = -1
+	a.inputHistoryBackup = ""
 	a.pendingDraft = st.restore
+	a.pendingDraftSet = true
 	a.pendingFocusEnd = true
 	a.attachments = nil
 	for _, img := range restoredImgs {
@@ -160,6 +164,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	go func() {
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
 		update(func() {
+			view.truncating = false
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
@@ -198,6 +203,7 @@ func (a *app) forkAtMessage(msg *chatMessage) {
 			a.openSession(forked.ID)
 			if restoreText != "" || len(restoreImages) > 0 {
 				a.pendingDraft = restoreText
+				a.pendingDraftSet = true
 				a.pendingFocusEnd = true
 				a.pendingFocus = true
 				a.attachments = nil

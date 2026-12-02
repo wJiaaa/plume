@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -31,11 +32,11 @@ func main() {
 	prefs, prefsErr := loadPreferences(dataDir)
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
 
-	// 后台送回主线程的更新都在窗口开出来之后；启动早期的零星回调判空保护避免空指针崩溃。
-	var window *mygo.Window
+	// 后台送回主线程的更新都在窗口开出来之后；通过 atomic.Pointer 消除启动早期并发读写竞态。
+	var window atomic.Pointer[mygo.Window]
 	update := func(fn func()) {
-		if window != nil {
-			window.Update(fn)
+		if w := window.Load(); w != nil {
+			w.Update(fn)
 		}
 	}
 	store, storeErr := openStore(dataDir)
@@ -97,20 +98,21 @@ func main() {
 				options.Vibrancy = mygo.VibrancyUnderWindow
 			}
 		}
-		window = mygo.NewWindow(options)
+		win := mygo.NewWindow(options)
+		window.Store(win)
 		if runtime.GOOS == "darwin" {
 			a.setVibrancy = func(on bool) {
 				if on {
-					window.SetVibrancy(mygo.VibrancyUnderWindow)
+					win.SetVibrancy(mygo.VibrancyUnderWindow)
 					return
 				}
-				window.SetVibrancy(mygo.VibrancyNone)
+				win.SetVibrancy(mygo.VibrancyNone)
 			}
 		}
 		a.restoreSessionPanelState("")
-		_ = setupDesktopBridge(window, a, pluginRT)
+		_ = setupDesktopBridge(win, a, pluginRT)
 		pluginRT.StartAsync(appCtx)
-		go watchGateway(appCtx, dataDir, window.Update, a)
+		go watchGateway(appCtx, dataDir, win.Update, a)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

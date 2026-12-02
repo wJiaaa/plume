@@ -3,6 +3,7 @@ package markdown
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -128,7 +129,17 @@ type Options struct {
 	// the Markdown of its own source.
 	ShareSelection bool
 
-	images sync.Map // url → *imageEntry
+	images     sync.Map // url → *imageEntry
+	imageCount atomic.Int32
+}
+
+// ClearImages 清空已缓存的解码图片条目，在切换工作区或重载预览文件时释放内存并允许重试。
+func (o *Options) ClearImages() {
+	if o == nil {
+		return
+	}
+	o.images.Clear()
+	o.imageCount.Store(0)
 }
 
 // InlineObject is math within text, as Options.InlineMath makes it, or a

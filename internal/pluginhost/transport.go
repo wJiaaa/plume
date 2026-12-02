@@ -179,13 +179,14 @@ func (t *hostTransport) fail(err error, protocolFault bool) {
 		t.tombstones.add(id)
 		ch <- hostCallResult{err: exitErr}
 	}
+	var acks []func()
 	for id, entry := range t.cancelGraces {
 		if entry.timer != nil {
 			entry.timer.Stop()
 		}
 		delete(t.cancelGraces, id)
 		if entry.onAck != nil {
-			entry.onAck()
+			acks = append(acks, entry.onAck)
 		}
 	}
 	for id, cancel := range t.inboundCaps {
@@ -195,6 +196,11 @@ func (t *hostTransport) fail(err error, protocolFault bool) {
 	t.activeToolCallID = ""
 	t.activeUIActionID = ""
 	t.mu.Unlock()
+
+	// 在释放 transport.mu (L4) 后再触发取消确认回调，严格遵守 L1->L2->L3->L4 锁序防 ABBA 死锁。
+	for _, ack := range acks {
+		ack()
+	}
 
 	t.writer.close()
 	if t.stdout != nil {
@@ -222,13 +228,14 @@ func (t *hostTransport) closeClean() {
 		t.tombstones.add(id)
 		ch <- hostCallResult{err: pluginapi.NewError(pluginapi.CodeProcessExited, "plugin transport closed")}
 	}
+	var acks []func()
 	for id, entry := range t.cancelGraces {
 		if entry.timer != nil {
 			entry.timer.Stop()
 		}
 		delete(t.cancelGraces, id)
 		if entry.onAck != nil {
-			entry.onAck()
+			acks = append(acks, entry.onAck)
 		}
 	}
 	for id, cancel := range t.inboundCaps {
@@ -238,6 +245,11 @@ func (t *hostTransport) closeClean() {
 	t.activeToolCallID = ""
 	t.activeUIActionID = ""
 	t.mu.Unlock()
+
+	// 在释放 transport.mu (L4) 后再触发取消确认回调，严格遵守 L1->L2->L3->L4 锁序防 ABBA 死锁。
+	for _, ack := range acks {
+		ack()
+	}
 
 	t.writer.close()
 	if t.stdout != nil {

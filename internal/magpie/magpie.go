@@ -79,7 +79,14 @@ func Setup(dataDir string) error {
 		if err != nil {
 			return err
 		}
-	case !errors.Is(err, os.ErrExist):
+	case errors.Is(err, os.ErrExist):
+		// 若已有 credentials.json 权限过宽（如 0644），统一收紧为 0600 防止同机其他用户读取 API Key。
+		if info, lerr := os.Lstat(credentials); lerr == nil && info.Mode().IsRegular() && info.Mode().Perm() != 0o600 {
+			if cerr := os.Chmod(credentials, 0o600); cerr != nil {
+				return cerr
+			}
+		}
+	default:
 		return err
 	}
 
@@ -93,7 +100,27 @@ func Setup(dataDir string) error {
 		if existing, err := os.ReadFile(path); err == nil && string(existing) == content {
 			continue
 		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		tmp, err := os.CreateTemp(agentDir, ".agent-*.tmp")
+		if err != nil {
+			return err
+		}
+		tmpPath := tmp.Name()
+		if _, err := tmp.WriteString(content); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Chmod(0o644); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			_ = os.Remove(tmpPath)
 			return err
 		}
 	}

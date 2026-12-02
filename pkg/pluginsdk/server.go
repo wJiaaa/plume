@@ -241,6 +241,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	case <-readDone:
 	}
 
+	// 退出 Serve 前先取消并等待在途业务处理协程收尾，避免调用方重启或关闭资源时发生竞态。
+	p.cancelSession()
+	p.businessWG.Wait()
 	p.writer.close()
 	<-p.writer.done
 

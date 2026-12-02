@@ -75,24 +75,38 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 		}
 	}
 
+	// updateAndNotify 推送到主线程更新状态，并在存在独立会话窗口时同步触发子窗口重绘。
+	updateAndNotify := func(fn func()) {
+		update(func() {
+			fn()
+			if len(a.sessionWindows) > 0 {
+				a.notifyPopoutWindows()
+			}
+		})
+	}
+
+	a.turnWG.Add(1)
 	go func() {
+		defer a.turnWG.Done()
 		if sessionID == "" {
-			summary, err := store.CreateInProject(context.Background(), newProjectID, newCWD)
+			summary, err := store.CreateInProject(ctx, newProjectID, newCWD)
 			if err != nil {
-				update(func() { a.finishReply(view, curReply, agent.TurnResult{}, err) })
+				updateAndNotify(func() { a.finishReply(view, curReply, agent.TurnResult{}, err) })
 				return
 			}
 			sessionID = summary.ID
-			update(func() { a.adoptDraft(view, summary) })
+			updateAndNotify(func() { a.adoptDraft(view, summary) })
 		}
 
-		// 若本会话是新开的首轮且消息足够长，后台并行生成智能标题，不阻塞主回复。
+		// 若本会话是新开的首轮且消息足够长，后台并行生成智能标题，绑定本轮 ctx 便于退出或取消时中止。
 		if wantAutoTitle {
 			titleModel := a.newModel(gatewaySnap, modelIDSnap)
+			a.turnWG.Add(1)
 			go func(sid, firstText string) {
-				updated, ok, err := turnAgent.GenerateTitle(context.Background(), titleModel, sid, firstText)
+				defer a.turnWG.Done()
+				updated, ok, err := turnAgent.GenerateTitle(ctx, titleModel, sid, firstText)
 				if err == nil && ok {
-					update(func() { a.replaceSessionSummary(updated) })
+					updateAndNotify(func() { a.replaceSessionSummary(updated) })
 				}
 			}(sessionID, text)
 		}
@@ -131,7 +145,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			Approver:    approver,
 		}, agent.TurnCallbacks{
 			OnStepStart: func(_ int, replySeq int) {
-				update(func() {
+				updateAndNotify(func() {
 					closeThinkingTimer(curReply)
 					curReply.done = true
 					curReply.retry = nil
@@ -147,7 +161,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				})
 			},
 			OnText: func(delta string) {
-				update(func() {
+				updateAndNotify(func() {
 					curReply.retry = nil
 					markWaitingRetries(curReply, "recovered")
 					closeThinkingTimer(curReply)
@@ -156,13 +170,10 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 					}
 					curReply.text += delta
 					view.recordUnreadIfAway()
-					if len(a.sessionWindows) > 0 {
-						a.notifyPopoutWindows()
-					}
 				})
 			},
 			OnThinking: func(delta string) {
-				update(func() {
+				updateAndNotify(func() {
 					curReply.retry = nil
 					markWaitingRetries(curReply, "recovered")
 					if curReply.thinkingStartedAt.IsZero() {
@@ -172,7 +183,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				})
 			},
 			OnToolUseStart: func(id, name string) {
-				update(func() {
+				updateAndNotify(func() {
 					curReply.retry = nil
 					markWaitingRetries(curReply, "recovered")
 					closeThinkingTimer(curReply)
@@ -249,7 +260,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				})
 			},
 			OnToolOutputDelta: func(id, chunk string) {
-				update(func() {
+				updateAndNotify(func() {
 					for _, tc := range curReply.toolCalls {
 						if tc.id == id {
 							if len(tc.liveOutput) < 24*1024 {
@@ -262,7 +273,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			},
 			OnToolDone: func(call llm.Content, tr llm.Content) {
 				cCopy, rCopy := call, tr
-				update(func() {
+				updateAndNotify(func() {
 					var target *toolCallEntry
 					for _, tc := range curReply.toolCalls {
 						if tc.id == cCopy.ID {
@@ -304,13 +315,13 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			},
 			OnRetry: func(notice llm.RetryNotice) {
 				n := notice
-				update(func() {
+				updateAndNotify(func() {
 					curReply.retry = &n
 					recordRetryWaiting(curReply, n, time.Now())
 				})
 			},
 		})
-		update(func() {
+		updateAndNotify(func() {
 			closeThinkingTimer(curReply)
 			if user != nil && res.UserSeq >= 0 {
 				user.seq = res.UserSeq

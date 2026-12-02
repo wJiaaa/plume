@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -46,7 +48,17 @@ func (k TrustedKey) allowsPluginID(id string) bool {
 		}
 	}
 	for _, prefix := range k.AllowedPrefixes {
-		if prefix != "" && strings.HasPrefix(id, prefix) {
+		if prefix == "" {
+			continue
+		}
+		if strings.HasSuffix(prefix, ".") {
+			if strings.HasPrefix(id, prefix) {
+				return true
+			}
+			continue
+		}
+		// 未带尾点的前缀必须按命名空间段精确边界匹配，防止 com.acme 越权匹配 com.acmeevil.plugin。
+		if id == prefix || strings.HasPrefix(id, prefix+".") {
 			return true
 		}
 	}
@@ -241,7 +253,7 @@ func parseStrictSignatureFile(raw []byte) (SignatureFile, error) {
 	if d, ok := endTok.(json.Delim); !ok || d != '}' {
 		return SignatureFile{}, fmt.Errorf("expected closing brace in signature JSON")
 	}
-	if _, err := dec.Token(); err == nil {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return SignatureFile{}, fmt.Errorf("trailing data in signature JSON")
 	}
 	if !seen["alg"] || !seen["keyId"] || !seen["sig"] {

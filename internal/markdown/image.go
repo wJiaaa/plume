@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,19 +22,23 @@ type imageEntry struct {
 // maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
 const maxMarkdownImageBytes = 20 << 20
 
+// maxCachedMarkdownImages 限制单个 Options 缓存的本地图片条目数，防止长会话内存无限增长。
+const maxCachedMarkdownImages = 64
+
 // FileImages returns a LoadImage for the files of directory dir, which
 // paths without a scheme are relative to: PNG, JPEG, GIF, WebP, BMP and
-// SVG. Absolute paths and paths escaping dir are rejected.
+// SVG. Absolute paths, non-regular files, and paths escaping dir are rejected.
 func FileImages(dir string) func(url string) (ui.ImageSource, error) {
-	baseAbs, baseErr := filepath.Abs(dir)
-	if baseErr == nil {
-		if resolved, err := filepath.EvalSymlinks(baseAbs); err == nil {
-			baseAbs = resolved
-		}
-	}
 	return func(url string) (ui.ImageSource, error) {
-		if baseErr != nil || dir == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
+		if dir == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
 			return nil, os.ErrNotExist
+		}
+		baseAbs, err := filepath.Abs(dir)
+		if err != nil {
+			return nil, err
+		}
+		if resolvedBase, err := filepath.EvalSymlinks(baseAbs); err == nil {
+			baseAbs = resolvedBase
 		}
 		raw := filepath.FromSlash(strings.TrimPrefix(url, "file:"))
 		if filepath.IsAbs(raw) {
@@ -49,12 +54,20 @@ func FileImages(dir string) func(url string) (ui.ImageSource, error) {
 			return nil, os.ErrPermission
 		}
 		info, err := os.Stat(resolved)
-		if err != nil || info.IsDir() || info.Size() > maxMarkdownImageBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxMarkdownImageBytes {
 			return nil, os.ErrPermission
 		}
-		data, err := os.ReadFile(resolved)
+		f, err := os.Open(resolved)
 		if err != nil {
 			return nil, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, maxMarkdownImageBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxMarkdownImageBytes {
+			return nil, os.ErrPermission
 		}
 		if strings.EqualFold(filepath.Ext(resolved), ".svg") {
 			return ui.ParseSVG(data)
@@ -70,7 +83,16 @@ func (st *viewState) image(c *ui.Context, url string) ui.ImageSource {
 	if o.LoadImage == nil || url == "" {
 		return nil
 	}
-	v, loaded := o.images.LoadOrStore(url, &imageEntry{})
+	v, loaded := o.images.Load(url)
+	if !loaded {
+		if o.imageCount.Load() >= maxCachedMarkdownImages {
+			o.ClearImages()
+		}
+		v, loaded = o.images.LoadOrStore(url, &imageEntry{})
+		if !loaded {
+			o.imageCount.Add(1)
+		}
+	}
 	e := v.(*imageEntry)
 	if !loaded {
 		load, services := o.LoadImage, c.Services()

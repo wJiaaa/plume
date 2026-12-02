@@ -56,6 +56,9 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()
 		}
+		if a.revertConfirm != nil && a.revertConfirm.sessionID == id {
+			a.revertConfirm = nil
+		}
 		a.onSessionArchivedOrDeleted(id, true, false)
 		a.pruneHistorySession(id)
 		if a.currentID == id {
@@ -72,6 +75,7 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 	if currentRemoved {
 		a.currentID = ""
 		a.welcomeShown++
+		a.restoreDraft("")
 		a.restoreSessionPanelState("")
 		a.onWorkspaceChanged()
 	}
@@ -109,9 +113,10 @@ func (a *app) purgeSessionsOlderThan(days int) {
 }
 
 func (a *app) deleteAllArchivedSessions() {
-	if a.store == nil {
+	if a.store == nil || a.archivedClearBusy {
 		return
 	}
+	a.archivedClearBusy = true
 	for _, s := range a.sessions {
 		if s.Archived {
 			if view := a.views[s.ID]; view != nil && view.cancel != nil {
@@ -123,6 +128,7 @@ func (a *app) deleteAllArchivedSessions() {
 	go func() {
 		ids, err := store.DeleteAllArchived(context.Background())
 		update(func() {
+			a.archivedClearBusy = false
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
 				return
@@ -131,7 +137,9 @@ func (a *app) deleteAllArchivedSessions() {
 			a.archivedSelectMode = false
 			clear(a.archivedSelected)
 			a.refreshStorageInfo()
-			a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
+			if len(ids) > 0 {
+				a.pushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
+			}
 		})
 	}()
 }

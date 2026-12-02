@@ -44,6 +44,14 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts Stre
 		if len(blocks) == 0 {
 			continue
 		}
+		// 若中间某条纯图消息因磁盘文件缺失被跳过，重新合并可能相邻的同角色消息并保持 thinking 前置。
+		if n := len(messages); n > 0 && messages[n-1].Role == message.Role {
+			messages[n-1].Content = append(messages[n-1].Content, blocks...)
+			if message.Role == RoleAssistant {
+				messages[n-1].Content = orderWireAssistantBlocks(messages[n-1].Content)
+			}
+			continue
+		}
 		messages = append(messages, anthropicMessage{
 			Role:    message.Role,
 			Content: blocks,
@@ -88,7 +96,7 @@ func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContent
 		case "tool_use":
 			if message.Role == RoleAssistant && part.ID != "" && part.Name != "" {
 				in := part.Input
-				if len(in) == 0 || !json.Valid(in) {
+				if !isJSONObject(in) {
 					in = json.RawMessage(`{}`)
 				}
 				blocks = append(blocks, anthropicContentBlock{
@@ -113,7 +121,18 @@ func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContent
 			}
 			data := part.Data
 			if data == "" && part.Path != "" && mediaDir != "" {
-				raw, err := os.ReadFile(filepath.Join(mediaDir, filepath.Base(part.Path)))
+				imgPath := filepath.Join(mediaDir, filepath.Base(part.Path))
+				info, statErr := os.Stat(imgPath)
+				if statErr != nil {
+					if errors.Is(statErr, os.ErrNotExist) {
+						continue
+					}
+					return nil, locales.Wrap(locales.LlmReadImageFailed(statErr.Error()), statErr)
+				}
+				if !info.Mode().IsRegular() || info.Size() > maxWireImageBytes {
+					continue
+				}
+				raw, err := os.ReadFile(imgPath)
 				if err != nil {
 					if errors.Is(err, os.ErrNotExist) {
 						continue
@@ -155,11 +174,46 @@ func joinURL(base, path string) string {
 	return base + path
 }
 
+const (
+	maxSSEEventBytes  = 16 << 20 // 单个 SSE 事件累计载荷上限 16 MiB
+	maxWireImageBytes = 20 << 20 // 发送给模型的本地图片单文件上限 20 MiB
+)
+
+func orderWireAssistantBlocks(blocks []anthropicContentBlock) []anthropicContentBlock {
+	hasNonThinking := false
+	needsReorder := false
+	for _, b := range blocks {
+		if b.Type == "thinking" {
+			if hasNonThinking {
+				needsReorder = true
+				break
+			}
+		} else {
+			hasNonThinking = true
+		}
+	}
+	if !needsReorder {
+		return blocks
+	}
+	out := make([]anthropicContentBlock, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == "thinking" {
+			out = append(out, b)
+		}
+	}
+	for _, b := range blocks {
+		if b.Type != "thinking" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // readEvents 按 SSE 的规则把流切成事件，每个事件调一次 handle。
 func readEvents(body io.Reader, handle func(event string, data []byte) error) error {
 	scanner := bufio.NewScanner(body)
 	// 一个事件可能很长（一段大的工具参数），默认 64KB 的行上限不够。
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), maxSSEEventBytes)
 	event := ""
 	var data bytes.Buffer
 	dispatch := func() error {
@@ -186,6 +240,13 @@ func readEvents(body io.Reader, handle func(event string, data []byte) error) er
 		case "event":
 			event = value
 		case "data":
+			if data.Len()+len(value)+1 > maxSSEEventBytes {
+				return Failure{
+					Kind:    FailureUpstream,
+					Summary: locales.LlmBadStreamEvent(event),
+					Detail:  "SSE event exceeds 16 MiB limit",
+				}
+			}
 			if data.Len() > 0 {
 				data.WriteByte('\n')
 			}

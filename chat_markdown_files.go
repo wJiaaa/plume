@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/workspace"
 )
 
 // --- Markdown 文件链接芯片、内嵌图片与表格扩展（对齐旧 Plume MarkdownLink / MarkdownImage / MarkdownTable）---
@@ -198,14 +200,34 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
 		return workspaceFileRef{}
 	}
+	if cwd == "" {
+		return workspaceFileRef{}
+	}
 	abs := pathPart
 	if !filepath.IsAbs(abs) {
-		if cwd == "" {
-			return workspaceFileRef{}
-		}
 		abs = filepath.Join(cwd, filepath.FromSlash(pathPart))
 	}
 	abs = filepath.Clean(abs)
+	canonCWD := workspace.Canonical(cwd)
+	canonAbs := workspace.Canonical(abs)
+	// 仅识别当前工作区（及当前项目额外源目录）内非敏感路径，阻止 file:// 与 ../ 越界访问。
+	if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.dataDir, canonAbs) {
+		return workspaceFileRef{}
+	}
+	inWorkspace := workspace.WithinOrIs(canonCWD, canonAbs)
+	if !inWorkspace {
+		if p := a.currentProject(); p != nil {
+			for _, extra := range p.ExtraFolders() {
+				if workspace.WithinOrIs(extra, canonAbs) {
+					inWorkspace = true
+					break
+				}
+			}
+		}
+	}
+	if !inWorkspace {
+		return workspaceFileRef{}
+	}
 	kind := a.workspacePathKindOf(cwd, abs)
 	if kind == workspacePathMissing {
 		return workspaceFileRef{}
@@ -214,7 +236,7 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 	if kind == workspacePathDir && line > 0 {
 		return workspaceFileRef{}
 	}
-	rel := relativeDisplayPath(cwd, abs)
+	rel := relativeDisplayPath(canonCWD, canonAbs)
 	if kind == workspacePathDir {
 		// 和旧 Plume 一样，提示和复制出来的路径以分隔符结尾，一眼看出是文件夹。
 		rel += string(filepath.Separator)
