@@ -11,10 +11,10 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/locales"
 	"plume/internal/markdown"
+	"plume/internal/ui/theme"
 )
 
 func (a *app) readMediaImageBytes(relOrAbs string) ([]byte, error) {
@@ -180,7 +180,7 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 		scrim := ui.ButtonBase(c.Key("lightbox-backdrop")).Absolute().Fill().
 			Background(ui.RGBA(0, 0, 0, 0.72)).Modal().
 			Role(ui.RoleDialog).Label(m.LightboxLabel(cur.title))
-		p.motion(scrim, motion.BackdropFade())
+		p.motion(scrim, theme.DialogBackdropTransition(p.core.Reduced))
 
 		if scrim.OverlayShortcut(0, ui.KeyEscape) {
 			a.closeImageLightbox()

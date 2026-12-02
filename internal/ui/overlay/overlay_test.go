@@ -1,8 +1,10 @@
 package overlay
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -160,5 +162,99 @@ func TestPopoverMotionAvoidsFadeScaleClipMask(t *testing.T) {
 		if !tr.Enter.Flip || !tr.Exit.Flip {
 			t.Fatalf("placement=%v: 应保留 Flip 镜像翻转", placement)
 		}
+	}
+}
+
+func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
+	open := false
+	reduced := false
+	bgClicks := 0
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+		p.Reduced = reduced
+		c.Root().Background(p.Shell)
+		ui.Box(c.Key("root")).Fill().Padding(16).Children(func() {
+			ui.ButtonBase(c.Key("bg-btn")).Size(80, 32).Background(p.Card).Label("底层按钮").OnClick(func() {
+				bgClicks++
+			})
+		})
+		ui.Overlay(c, func() {})
+		if open {
+			ModalDialog(c, p, ModalDialogSpec{
+				DialogKey: "demo-modal",
+				Label:     "演示弹窗",
+				Width:     320,
+				OnClose:   func() { open = false },
+				Body: func() {
+					ui.Box(c).FillWidth().Height(140).Center().Children(func() {
+						ui.Text(c, "弹窗正文").FontSize(14).TextColor(p.Ink)
+					})
+				},
+			})
+		}
+	}, 640, 480)
+
+	tester.Frame()
+	beforePix := bytes.Clone(tester.Image().Pix)
+	bgBtnRect, ok := tester.Find("底层按钮")
+	if !ok {
+		t.Fatal("找不到底层按钮")
+	}
+
+	// 1. 打开弹窗：0ms 从 opacity=0 起步（无 0.15 硬跳），40ms 处于入场中段，240ms 完整落定且精确居中。
+	open = true
+	tester.Frame()
+	if !bytes.Equal(beforePix, tester.Image().Pix) {
+		t.Fatal("ModalDialog 0ms 首帧应从 opacity=0 起步，不得出现 0.15 硬跳")
+	}
+	tester.Advance(40 * time.Millisecond)
+	tester.Frame()
+	midEnterPix := bytes.Clone(tester.Image().Pix)
+	if bytes.Equal(beforePix, midEnterPix) {
+		t.Fatal("ModalDialog 40ms 时应已明显显现")
+	}
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+	settledPix := bytes.Clone(tester.Image().Pix)
+	if bytes.Equal(midEnterPix, settledPix) {
+		t.Fatal("ModalDialog 40ms 时不应已落定（应按 200ms 完成入场）")
+	}
+
+	// 2. 在暗幕覆盖底层按钮的位置按下（mousedown）：立即关闭弹窗，且不得穿透触发底层按钮。
+	cx, cy := bgBtnRect.X+bgBtnRect.W/2, bgBtnRect.Y+bgBtnRect.H/2
+	tester.Press(cx, cy)
+	tester.Frame()
+	if open {
+		t.Fatal("按下暗幕（mousedown）应立即关闭 ModalDialog")
+	}
+	tester.Release(cx, cy)
+	tester.Frame()
+	if bgClicks != 0 {
+		t.Fatalf("按下暗幕关闭弹窗时不得穿透触发底层按钮，实际 bgClicks=%d", bgClicks)
+	}
+
+	// 3. 退场按 120ms EasePlumeIn 淡出：50ms 仍在退场途中，150ms 后彻底卸载还原底图。
+	tester.Advance(50 * time.Millisecond)
+	tester.Frame()
+	if bytes.Equal(beforePix, tester.Image().Pix) {
+		t.Fatal("ModalDialog 退场 50ms 时应仍在 120ms 淡出途中")
+	}
+	tester.Advance(100 * time.Millisecond)
+	tester.Frame()
+	if !bytes.Equal(beforePix, tester.Image().Pix) {
+		t.Fatal("ModalDialog 退场 150ms 后应彻底卸载并还原底图")
+	}
+
+	// 4. 应用内 Reduced=true：打开与关闭均单帧瞬时落定。
+	reduced = true
+	open = true
+	tester.Frame()
+	if !bytes.Equal(settledPix, tester.Image().Pix) {
+		t.Fatal("Reduced=true 时 ModalDialog 打开应单帧直接到位")
+	}
+	open = false
+	tester.Frame()
+	if !bytes.Equal(beforePix, tester.Image().Pix) {
+		t.Fatal("Reduced=true 时 ModalDialog 关闭应单帧瞬时卸载")
 	}
 }

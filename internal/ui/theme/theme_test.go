@@ -69,6 +69,58 @@ func TestSanitizeMotionStripsFadeScaleWithoutMutatingInput(t *testing.T) {
 	}
 }
 
+func TestScaleFadeEffectSymmetryOpacityAndSteadyParity(t *testing.T) {
+	margin := ui.Point{X: 20, Y: 20}
+	if got := ScaleFadeEffect(0.98, 0.5, margin).EffectMargin(); got != margin {
+		t.Fatalf("EffectMargin = %+v, want %+v", got, margin)
+	}
+
+	var curScale, curOpacity float32
+	var useEffect bool
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		card := ui.Box(c.Key("card")).Absolute().Left(50).Top(50).Size(200, 200).
+			Background(ui.RGB(200, 200, 200)).Cache()
+		if useEffect {
+			card.Effect(ScaleFadeEffect(curScale, curOpacity, margin))
+		}
+	}, 300, 300)
+
+	// 1. Opacity=0：整块卡片完全不可见。
+	useEffect, curScale, curOpacity = true, 0.98, 0
+	tester.Frame()
+	if px := tester.Image().RGBAAt(150, 150); px.R != 0 || px.G != 0 || px.B != 0 {
+		t.Fatalf("Opacity=0 时中心像素应为黑底，got=%v", px)
+	}
+
+	// 2. Scale=0.90, Opacity=0.5：围绕中心 (150, 150) 严格对称缩放（上下边距各缩 10px，零纵向位移）并按 50% 混合。
+	useEffect, curScale, curOpacity = true, 0.90, 0.5
+	tester.Frame()
+	imgMid := tester.Image()
+	center := imgMid.RGBAAt(150, 150)
+	if center.R < 85 || center.R > 115 {
+		t.Fatalf("Opacity=0.5 中心像素亮度应在 ~100 左右，got=%v", center)
+	}
+	// 上缘 y=54 与下缘 y=245 位于 0.90 缩放盒 [60, 240] 之外，应对称保持纯黑；盒内 y=65 与 y=234 对称亮起。
+	if topOut, botOut := imgMid.RGBAAt(150, 54).R, imgMid.RGBAAt(150, 245).R; topOut != 0 || botOut != 0 {
+		t.Fatalf("Scale=0.90 缩放盒外上下缘应对称为黑：top=%d bot=%d", topOut, botOut)
+	}
+	if topIn, botIn := imgMid.RGBAAt(150, 65).R, imgMid.RGBAAt(150, 234).R; topIn != botIn || topIn < 85 {
+		t.Fatalf("Scale=0.90 缩放盒内上下缘应对称点亮（零 Y 位移）：top=%d bot=%d", topIn, botIn)
+	}
+
+	// 3. Scale=1, Opacity=1 与关闭 Effect 的稳态渲染结果一致。
+	useEffect, curScale, curOpacity = true, 1, 1
+	tester.Frame()
+	atOne := tester.Image().RGBAAt(150, 150)
+	useEffect = false
+	tester.Frame()
+	steady := tester.Image().RGBAAt(150, 150)
+	if atOne != steady || steady.R != 200 {
+		t.Fatalf("Scale=1,Opacity=1 应与稳态完全一致：atOne=%v steady=%v", atOne, steady)
+	}
+}
+
 func TestMixAndWindowOuterColorAndQuantize(t *testing.T) {
 	light := Compute(false, ui.Hex("#339cff"), 0.6)
 	dark := Compute(true, ui.Hex("#339cff"), 0.6)

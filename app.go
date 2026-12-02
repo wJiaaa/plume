@@ -156,6 +156,7 @@ type app struct {
 	settingsSection       settingsSectionID
 	settingsScroll        ui.ScrollState
 	settingsGeneralActive bool
+	settingsOverlay       settingsOverlayState
 	settingsModels        settingsModelsState
 	openAtLoginState      bool
 	openAtLoginLoaded     bool

@@ -2,9 +2,11 @@
 package main
 
 import (
+	"math"
+	"runtime"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/agent"
 	"plume/internal/llm"
@@ -99,11 +101,33 @@ func codeThemeDisplayName(m locales.Messages, preset codeThemePreset) string {
 }
 
 func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
-	if !a.settingsOpen {
+	windowWidth, windowHeight := c.Size()
+	reduced := a.reduceMotion(c)
+	progress := a.settingsOverlayProgress(c, a.settingsOpen, reduced)
+
+	if a.settingsOpen && !a.settingsOverlay.wasOpen {
+		a.settingsOverlay.wasOpen = true
+		a.settingsOverlay.focusStage = 1
+		if reduced {
+			c.Invalidate()
+		}
+		if windowWidth > 0 && windowWidth < compactWindowWidth && a.sidebarOpen {
+			a.sidebarOpen = false
+		}
+	} else if a.settingsOpen && a.settingsOverlay.focusStage == 1 {
+		a.settingsOverlay.focusStage = 2
+	} else if !a.settingsOpen {
+		a.settingsOverlay.wasOpen = false
+		a.settingsOverlay.focusStage = 0
+	}
+
+	if !a.settingsOpen && progress <= settingsOverlayEpsilon {
 		a.settingsGeneralActive = false
 		return
 	}
-	if a.settingsSection == secGeneral {
+
+	leaving := !a.settingsOpen
+	if a.settingsOpen && a.settingsSection == secGeneral {
 		if !a.settingsGeneralActive {
 			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 查询。
 			a.settingsGeneralActive = true
@@ -112,12 +136,11 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	} else {
 		a.settingsGeneralActive = false
 	}
-	if a.settingsSection == secStorage && !a.storageLoaded && !a.storageLoading {
+	if a.settingsOpen && a.settingsSection == secStorage && !a.storageLoaded && !a.storageLoading {
 		a.refreshStorageInfo()
 	}
 	m := locales.In(c.Locale())
 
-	windowWidth, windowHeight := c.Size()
 	margin := float32(64)
 	if windowWidth < 640 {
 		margin = 32
@@ -130,38 +153,56 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	if dialogHeight < 400 {
 		dialogHeight = max(windowHeight-32, 320)
 	}
-	compactNav := dialogWidth < 720
+	compactNav := windowWidth > 0 && windowWidth < compactWindowWidth
 
 	ui.Overlay(c, func() {
 		tintAlpha := lerpFloat32(0.60, 0.64, p.darkMix)
 		tint := p.shell.Alpha(tintAlpha)
-		p.motion(
-			ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0),
-			motion.BackdropFade(),
-		).Draw(func(painter *ui.Painter, r ui.Rect) {
+		backdrop := ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Opacity(progress)
+		backdropPressed := false
+		if leaving {
+			backdrop.IgnoreInput(true).AccessHidden(true)
+		} else {
+			// 让整屏磨砂遮罩成为输入屏障（对齐旧版 Overlay 的全屏 scrim + no-drag），
+			// 阻止点击/悬停/顶部标题栏拖动穿透到底层窗口，并在按下即触发关闭。
+			backdropPressed = backdrop.Pressed()
+		}
+		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
 			drawFrostedSurface(painter, r, 4, tint, tint, 0)
 		})
 
-		card := ui.Row(c.Key("settings-card")).Absolute().Left((windowWidth-dialogWidth)/2).Top((windowHeight-dialogHeight)/2).
+		left := float32(math.Round(float64((windowWidth - dialogWidth) / 2)))
+		top := float32(math.Round(float64((windowHeight - dialogHeight) / 2)))
+		card := ui.Row(c.Key("settings-card")).Absolute().Left(left).Top(top).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
-			Radius(p.rDialog).Background(p.shell).Border(1, p.lineSoft).Clip().
-			Modal().
+			Radius(p.rDialog).Background(p.shell).Border(1, p.lineFloat).Clip().
 			Role(ui.RoleDialog).Label(m.SettingsTitle())
-		p.motion(card, motion.Dialog())
+		if leaving {
+			card.IgnoreInput(true).AccessHidden(true)
+		} else {
+			card.Modal()
+		}
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
-		if !a.modelMenuOpen && !a.hasSessionDialog() && !a.archivedClearConfirm && !a.fullAccessConfirm && !a.hasSettingsModelsOverlay() &&
-			(card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyComma)) {
+		card.Effect(settingsDialogEffect(progress))
+		if !leaving && !a.hasSettingsChildOverlay() &&
+			(backdropPressed || card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape)) {
 			a.settingsOpen = false
 			c.Invalidate()
 		}
 
 		card.Children(func() {
-			a.buildSettingsNav(c, p, m, compactNav)
+			a.buildSettingsNav(c, p, m, compactNav, leaving)
 			ui.Column(c.Key("settings-right")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
-					Padding(0, 10, 0, 20).Gap(10).DragWindow().
-					BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
+				header := ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
+					Padding(0, 10, 0, 20).Gap(10).
+					BorderWidth(0, 0, 1, 0).BorderColor(p.line)
+				if runtime.GOOS == "darwin" {
+					// macOS 上遮罩覆盖顶部标题栏，由设置右栏顶行接管窗口拖动；Windows/Linux 保留系统标题带，不另给拖动区。
+					header.DragWindow()
+				}
+				header.Children(func() {
 					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.inkMuted)
 					ui.Text(c, "/").FontSize(14).TextColor(p.inkFaint)
 					ui.Text(c, settingsSectionName(m, a.settingsSection)).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
@@ -176,6 +217,9 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 						radius:   p.rBtn,
 						tone:     iconToneMuted,
 						onClick: func() {
+							if leaving {
+								return
+							}
 							a.modelMenuOpen = false
 							a.settingsOpen = false
 						},
@@ -184,36 +228,21 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 				if a.settingsSection == secArchived {
 					ui.Row(c.Key("settings-archived-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
 						Padding(24, 28, 24, 28).Children(func() {
-						pageEnter := motion.SmallFade()
-						pageEnter.Exit = nil
-						p.motion(
-							ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24),
-							pageEnter,
-						).Children(func() {
+						ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24).Children(func() {
 							a.buildArchivedPage(c, p, m)
 						})
 					})
 				} else if a.settingsSection == secModels {
 					ui.Row(c.Key("settings-models-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
 						Padding(20, 24, 20, 24).Children(func() {
-						pageEnter := motion.SmallFade()
-						pageEnter.Exit = nil
-						p.motion(
-							ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).MaxWidth(960).FillHeight().Gap(16),
-							pageEnter,
-						).Children(func() {
+						ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).MaxWidth(960).FillHeight().Gap(16).Children(func() {
 							a.buildModelsPage(c, p, m)
 						})
 					})
 				} else {
 					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.settingsScroll).Children(func() {
 						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
-							pageEnter := motion.SmallFade()
-							pageEnter.Exit = nil
-							p.motion(
-								ui.Column(c.Key("settings-page-"+string(a.settingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24),
-								pageEnter,
-							).Children(func() {
+							ui.Column(c.Key("settings-page-" + string(a.settingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).Children(func() {
 								switch a.settingsSection {
 								case secAppearance:
 									a.buildAppearancePage(c, p, m)
@@ -233,7 +262,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	})
 }
 
-func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, compact bool) {
+func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, compact, leaving bool) {
 	navWidth := float32(236)
 	padX := float32(14)
 	if compact {
@@ -254,6 +283,10 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, com
 							selected := a.settingsSection == item.id
 							button := ui.ButtonBase(c.Key("snav-" + string(item.id))).Height(32).FillWidth().Radius(p.rBtn).
 								Cursor(ui.CursorPointer).Label(label)
+							if selected && a.settingsOverlay.focusStage == 2 && !leaving {
+								button.Focus()
+								a.settingsOverlay.focusStage = 0
+							}
 							if compact {
 								button.Center().Tooltip(label)
 							} else {
@@ -276,6 +309,9 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, com
 							})
 							id := item.id
 							button.OnClick(func() {
+								if !a.settingsOpen {
+									return
+								}
 								if a.settingsSection != id {
 									a.settingsSection = id
 									a.settingsScroll = ui.ScrollState{}
