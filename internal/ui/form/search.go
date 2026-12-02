@@ -66,7 +66,12 @@ func SearchBox(c *ui.Context, p theme.Palette, spec SearchBoxSpec) ui.Element {
 				Size:     18,
 				IconSize: 11,
 				Radius:   p.RSM,
-				OnClick:  func() { *spec.Query = "" },
+				OnClick: func() {
+					*spec.Query = ""
+					if spec.Handle != nil {
+						spec.Handle.Focus(c)
+					}
+				},
 			})
 		}
 	})

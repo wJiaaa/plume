@@ -89,9 +89,11 @@ def main() -> int:
     root = sys.argv[1]
     re_transition_dot = re.compile(r"\.Transition\(")
     re_transition_line = re.compile(r"^\s*Transition\(")
-    re_cache = re.compile(r"\.Cache\(\)")
-    re_animate_color = re.compile(r"\.AnimateColor\(")
-    re_pdark = re.compile(r"\bp\.dark\b")
+    re_cache_dot = re.compile(r"\.Cache\(\)")
+    re_cache_line = re.compile(r"^\s*Cache\(\)")
+    re_animate_color_dot = re.compile(r"\.AnimateColor\(")
+    re_animate_color_line = re.compile(r"^\s*AnimateColor\(")
+    re_pdark = re.compile(r"\bp\.(?:dark|Dark)\b")
 
     violations = []
     checked_files = collect_ui_go_files(root)
@@ -107,18 +109,18 @@ def main() -> int:
                 violations.append(
                     f"{rel}:{lineno}: 禁止裸调 Element.Transition(...)，请改用 p.hover / p.hoverWith / p.motion 或 theme.ApplyMotion | {raw_line}"
                 )
-            if re_cache.search(line):
+            if re_cache_dot.search(line) or re_cache_line.search(line):
                 violations.append(
                     f"{rel}:{lineno}: 禁止裸调 Element.Cache()，请改用 p.cacheLayer(el) 或 p.CacheLayer(el) | {raw_line}"
                 )
-            if re_animate_color.search(line):
+            if re_animate_color_dot.search(line) or re_animate_color_line.search(line):
                 if not (rel == "theme.go" and "p.core.AnimateColor(" in line):
                     violations.append(
                         f"{rel}:{lineno}: 禁止裸调 Element.AnimateColor(...)，请改用 p.animateColor / p.AnimateColor | {raw_line}"
                     )
             if re_pdark.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止使用 p.dark 布尔硬切颜色/透明度，请使用连续 p.darkMix 与 lerpFloat32/theme.Lerp | {raw_line}"
+                    f"{rel}:{lineno}: 禁止使用 p.dark / p.Dark 布尔硬切颜色/透明度，请使用连续 p.darkMix/p.DarkMix 与 lerpFloat32/theme.Lerp | {raw_line}"
                 )
 
     if violations:

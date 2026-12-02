@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/workspace"
 )
 
 // --- Markdown 文件链接芯片、内嵌图片与表格扩展（对齐旧 Plume MarkdownLink / MarkdownImage / MarkdownTable）---
@@ -222,6 +224,10 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 	if relErr != nil || workspacePathHasSymlink(cwd, filepath.ToSlash(rel)) {
 		return workspaceFileRef{}
 	}
+	canonAbs := workspace.Canonical(absPath)
+	if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.dataDir, canonAbs) {
+		return workspaceFileRef{}
+	}
 	info, err := os.Lstat(absPath)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() && !info.Mode().IsRegular() || info.IsDir() && line > 0 {
 		return workspaceFileRef{}
@@ -237,7 +243,7 @@ func (a *app) parseWorkspaceFileRef(cwd, raw string) workspaceFileRef {
 
 func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) workspaceFileRef {
 	s, decoded := decodeWorkspaceFileQuery(raw)
-	if !decoded || s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
+	if !decoded || cwd == "" || s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
 		return workspaceFileRef{}
 	}
 	pathPart, line, endLine := splitFilePathAndLine(s)
@@ -252,6 +258,15 @@ func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) wor
 		if safe, indexed := markdownWorkspaceIndexes.pathSafe(cwd, query); indexed && safe {
 			matches = a.touchedWorkspacePaths(cwd, query)
 		}
+	}
+	if a.dataDir != "" && len(matches) > 0 {
+		filtered := make([]workspacePathMatch, 0, len(matches))
+		for _, match := range matches {
+			if !isLexicalSubpath(a.dataDir, match.absPath) {
+				filtered = append(filtered, match)
+			}
+		}
+		matches = filtered
 	}
 	if len(matches) == 0 {
 		return workspaceFileRef{}

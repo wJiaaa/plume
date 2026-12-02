@@ -58,6 +58,12 @@ type app struct {
 	projectWrites      [][]project.Project
 	projectClosed      bool
 	projectDone        chan struct{}
+	queueDBMu          sync.Mutex
+	queueDBCond        *sync.Cond
+	queueDBTasks       []func()
+	queueDBClosed      bool
+	queueDBDone        chan struct{}
+	turnWG             sync.WaitGroup
 	closeOnce          sync.Once
 	keepAwakeActive    bool
 
@@ -166,6 +172,7 @@ type app struct {
 	archivedSelectMode   bool
 	archivedSelected     map[string]bool
 	archivedClearConfirm bool
+	archivedClearBusy    bool
 	archivedListState    ui.ListState
 	archivedCacheValid   bool
 	archivedCacheSig     uint64
@@ -282,6 +289,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 		applyThemeSource:   mygo.Theme.SetSource,
 		update:             update,
 		projectDone:        make(chan struct{}),
+		queueDBDone:        make(chan struct{}),
 		prefs:              pref,
 		views:              map[string]*sessionView{},
 		drafts:             map[string]sessionDraft{},
@@ -299,6 +307,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 		pluginSurfaces:     pluginsurface.NewState(nil),
 	}
 	a.projectWritesCond = sync.NewCond(&a.projectWritesMu)
+	a.queueDBCond = sync.NewCond(&a.queueDBMu)
 	a.prefsWriter = prefs.NewWriter(dataDir, func(err error) {
 		message := locales.ErrorPrefsSaveFailed(err.Error())
 		if update != nil {
@@ -313,10 +322,11 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 		a.agent = agent.NewWithRegistry(store, reg)
 	}
 	go a.writeProjectsInOrder()
+	go a.runQueueDBLoop()
 	return a
 }
 
-// close 幂等回收全部运行中会话、更新任务、面板终端及后台写盘协程，确保进程退出无泄漏。
+// close 幂等回收全部运行中会话、更新任务、面板终端及后台写盘协程，有界等待在途落盘后再返回。
 func (a *app) close() {
 	a.closeOnce.Do(func() {
 		for _, view := range a.views {
@@ -330,7 +340,18 @@ func (a *app) close() {
 		if a.upd.cancel != nil {
 			a.upd.cancel()
 		}
+		// 有界等待已取消的在途对话完成最后一次落盘，避免随后的 store.Close() 截断中断内容。
+		turnsDone := make(chan struct{})
+		go func() {
+			a.turnWG.Wait()
+			close(turnsDone)
+		}()
+		select {
+		case <-turnsDone:
+		case <-time.After(2 * time.Second):
+		}
 		a.closeAllSessionTerminals()
+		a.closeQueueDBWriter()
 		a.prefsWriter.Close()
 		a.closeProjectWriter()
 	})

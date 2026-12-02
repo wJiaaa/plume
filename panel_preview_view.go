@@ -88,17 +88,16 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 				editor.View(c.Key(fmt.Sprintf("prev-md-ed-%d-%d", tab.id, st.loadGen)), st.ed).
 					Grow(1).MinHeight(0).FillWidth().Bind(&tab.handle)
 			} else {
-				// 预览页使用独立的 markdown.Options，避免覆盖聊天共享的 a.md 回调或跨窗口串用上下文。
-				previewMD := markdown.Options{
-					Theme:          a.replyMarkdownTheme(p),
-					WrapCode:       true,
-					ShareSelection: true,
-				}
-				a.configureMarkdownOptions(c, &previewMD, p, filepath.Dir(st.path), 0)
+				// 复用标签页持久持有的 st.md（保留图片缓存），既隔离聊天共享的 a.md，又避免每帧重建触发读盘死循环。
+				st.md.Theme = a.replyMarkdownTheme(p)
+				st.md.WrapCode = true
+				st.md.ShareSelection = true
+				st.md.Reveal = nil
+				a.configureMarkdownOptions(c, &st.md, p, filepath.Dir(st.path), 0)
 				ui.Scroll(c.Key(fmt.Sprintf("prev-md-scroll-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().
 					TrackScroll(&st.scrollState).Children(func() {
 					ui.Box(c).FillWidth().Padding(16, 20, 32, 20).Children(func() {
-						markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.id, st.loadGen)), st.text, &previewMD)
+						markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.id, st.loadGen)), st.text, &st.md)
 					})
 				})
 			}

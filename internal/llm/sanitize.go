@@ -1,6 +1,55 @@
 package llm
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
+
+// isJSONObject 判断 raw 去除空白后是否为合法 JSON Object（{...}），拦截字符串/数组/数字/null 误入 tool_use.input。
+func isJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' && json.Valid(trimmed)
+}
+
+// isEmptyJSONObject 判断 raw 去除空白后是否为空对象 {}（兼容 "{ }" 等含空白写法）。
+func isEmptyJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return false
+	}
+	return len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
+}
+
+// orderAssistantBlocks 保证助手消息中的 thinking 块始终排在其它内容块之前，满足 Anthropic Extended Thinking 约束。
+func orderAssistantBlocks(parts []Content) []Content {
+	hasNonThinking := false
+	needsReorder := false
+	for _, p := range parts {
+		if p.Type == "thinking" {
+			if hasNonThinking {
+				needsReorder = true
+				break
+			}
+		} else {
+			hasNonThinking = true
+		}
+	}
+	if !needsReorder {
+		return parts
+	}
+	out := make([]Content, 0, len(parts))
+	for _, p := range parts {
+		if p.Type == "thinking" {
+			out = append(out, p)
+		}
+	}
+	for _, p := range parts {
+		if p.Type != "thinking" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // SanitizeHistory 在发往模型 API 前清洗对话历史，保证严格满足协议约束：
 //  1. 过滤掉空内容块和空消息；
@@ -29,7 +78,7 @@ func SanitizeHistory(history []Message) []Message {
 			case "tool_use":
 				if msg.Role == RoleAssistant && part.ID != "" && part.Name != "" {
 					cp := part
-					if len(cp.Input) == 0 || !json.Valid(cp.Input) {
+					if !isJSONObject(cp.Input) {
 						cp.Input = json.RawMessage(`{}`)
 					}
 					parts = append(parts, cp)
@@ -123,15 +172,27 @@ func SanitizeHistory(history []Message) []Message {
 	}
 	flushMissingResults()
 
-	// 第三步：合并连续相同角色的消息，满足 user/assistant 交替协议约束。
+	// 第三步：合并连续相同角色的消息，满足 user/assistant 交替与 thinking 前置协议约束。
 	merged := make([]Message, 0, len(paired))
 	for _, msg := range paired {
 		if n := len(merged); n > 0 && merged[n-1].Role == msg.Role {
 			merged[n-1].Content = append(merged[n-1].Content, msg.Content...)
+			if msg.Role == RoleAssistant {
+				merged[n-1].Content = orderAssistantBlocks(merged[n-1].Content)
+			}
+			if msg.StopReason != "" {
+				merged[n-1].StopReason = msg.StopReason
+			}
+			if msg.ErrorMessage != "" {
+				merged[n-1].ErrorMessage = msg.ErrorMessage
+			}
 			continue
 		}
 		cp := msg
 		cp.Content = append([]Content(nil), msg.Content...)
+		if cp.Role == RoleAssistant {
+			cp.Content = orderAssistantBlocks(cp.Content)
+		}
 		merged = append(merged, cp)
 	}
 	return merged

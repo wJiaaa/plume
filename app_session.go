@@ -115,6 +115,10 @@ func (a *app) restoreDraft(sessionID string) {
 // openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进、各会话草稿与面板状态跟着走。
 func (a *app) openSession(sessionID string) {
 	a.closeTransientPopovers()
+	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
+	if a.revertConfirm != nil && a.revertConfirm.sessionID != sessionID {
+		a.revertConfirm = nil
+	}
 	if sessionID != "" {
 		a.expandParentForSession(sessionID)
 		a.markSessionViewed(sessionID)
@@ -225,6 +229,9 @@ func (a *app) showSession(sessionID string) {
 				view.messages = append(view.messages, m)
 			}
 			view.queue = queue
+			if len(a.sessionWindows) > 0 {
+				a.notifyPopoutWindows()
+			}
 		})
 	}()
 }

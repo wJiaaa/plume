@@ -177,7 +177,7 @@ func (st *State) buildFields(c *ui.Context, p Palette, keyPrefix string, s Surfa
 					Key:   fKey,
 					Label: fld.Label,
 				}, func() {
-					ui.Row(c.Key(fKey + "-opts")).FillWidth().Gap(theme.Space6).Children(func() {
+					ui.Row(c.Key(fKey + "-opts")).FillWidth().Wrap().Gap(theme.Space6).Children(func() {
 						for _, opt := range fld.Options {
 							optID := opt.ID
 							action.Chip(c, p, action.ChipSpec{

@@ -113,6 +113,7 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 				a.gitStatus = &cp
 			}
 			a.reconcileGitSelection(st)
+			a.notifyPopoutWindows()
 		})
 	}()
 }
@@ -207,6 +208,7 @@ func (a *app) loadGitFileDiff(st *gitPanelState, change gitutil.FileChange, stag
 			st.diffState = ds
 			st.diffAdded = added
 			st.diffDeleted = deleted
+			a.notifyPopoutWindows()
 		})
 	}()
 }
@@ -217,7 +219,6 @@ func (a *app) runGitMutation(st *gitPanelState, opName string, fn func(ctx conte
 	}
 	st.busy = true
 	root := st.status.Root
-	cwd := st.cwd
 	update := a.update
 	go func() {
 		err := fn(context.Background(), root)
@@ -230,9 +231,9 @@ func (a *app) runGitMutation(st *gitPanelState, opName string, fn func(ctx conte
 			if afterOK != nil {
 				afterOK()
 			}
+			// refreshGitPanel 成功后会自动同步底部工作区条 a.gitStatus，无需重复调用 refreshGitStatusFor。
 			a.refreshGitPanel(st)
-			a.refreshGitStatusFor(cwd, true)
-			a.syncOpenPanelsWorkspace(true)
+			a.notifyPopoutWindows()
 		})
 	}()
 }

@@ -82,9 +82,10 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 		return err
 	}
 	slotReleased := false
+	var boundInst *runningInstance
 	defer func() {
 		if !slotReleased {
-			ext.releaseSlot(nil, false)
+			ext.releaseSlot(boundInst, false)
 		}
 	}()
 
@@ -95,6 +96,7 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 		ext.finishNeutralProbe(isProbe)
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
 	}
+	boundInst = inst
 	ext.mu.Unlock()
 
 	budgetMs := effectiveBudgetMs(ctx, defaultUIActionTimeoutMs)

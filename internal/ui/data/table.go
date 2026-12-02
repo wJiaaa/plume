@@ -126,7 +126,7 @@ func Table(c *ui.Context, p theme.Palette, spec TableSpec) ui.Element {
 		var inner ui.Element
 		sc := ui.ScrollHorizontal(c.Key(spec.Key + "-scroll")).FillWidth().Scrollbars(false).TrackScroll(spec.Scroll)
 		sc.Children(func() {
-			inner = ui.Column(c.Key(spec.Key + "-inner")).FillWidth()
+			inner = ui.Column(c.Key(spec.Key + "-inner")).MinWidthPercent(100)
 			inner.Children(buildBody)
 		})
 		HorizontalScrollThumb(c, p, spec.Key+"-hthumb", spec.Scroll, sc.Bounds().W, inner.Bounds().W, wrap.Hovered(), spec.Reduced)
@@ -152,6 +152,9 @@ func tableCellBox(c *ui.Context, key string, col TableColumn) ui.Element {
 		row.Justify(ui.End)
 	default:
 		row.Justify(ui.Start)
+	}
+	if col.Numeric {
+		row.FontFeatures("tnum")
 	}
 	return row
 }

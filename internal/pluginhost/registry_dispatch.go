@@ -162,6 +162,7 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 		return pluginapi.ToolResult{}, err
 	}
 	slotReleased := false
+	var boundInst *runningInstance
 	releaseSlotOnce := func(inst *runningInstance, touchActivity bool) {
 		if !slotReleased {
 			slotReleased = true
@@ -170,7 +171,7 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 	}
 	defer func() {
 		if !slotReleased {
-			releaseSlotOnce(nil, false)
+			releaseSlotOnce(boundInst, false)
 		}
 	}()
 
@@ -179,6 +180,7 @@ func (h *Host) callExternal(ctx context.Context, p *externalPlugin, localName st
 	if startErr != nil {
 		return pluginapi.ToolResult{}, startErr
 	}
+	boundInst = inst
 
 	// 8. 发起 tool.call（剩余预算 = 总预算减去启动握手耗时）。
 	if errors.Is(ctx.Err(), context.Canceled) {

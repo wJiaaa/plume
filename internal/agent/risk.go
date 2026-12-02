@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,31 +19,31 @@ type CommandRisk struct {
 }
 
 var (
-	pipeToShellPattern   = regexp.MustCompile(`(?i)\b(curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|fish|python[0-9.]*|perl|ruby|node)\b`)
-	gitForcePushPattern  = regexp.MustCompile(`(?i)\bgit\s+(?:-\S+\s+)*push\b.*(?:\s--force\b|\s--force-with-lease\b|\s-f\b)`)
-	gitHardResetPattern  = regexp.MustCompile(`(?i)\bgit\s+(?:-\S+\s+)*(?:reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s+\.)`)
-	rmRecursivePattern   = regexp.MustCompile(`(?i)\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b`)
-	findDeletePattern    = regexp.MustCompile(`(?i)\bfind\b.*(?:-delete\b|-exec(?:dir)?\b|-ok(?:dir)?\b)`)
-	privEscPattern       = regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:sudo|su|doas)\b`)
+	pipeToShellPattern   = regexp.MustCompile(`(?i)\b(curl|wget)\b.*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|fish|python[0-9.]*|perl|ruby|node)\b`)
+	gitForcePushPattern  = regexp.MustCompile(`(?i)\bgit\b.*\bpush\b.*(?:\s--force\b|\s--force-with-lease\b|\s-f\b|\s\+[^\s]+|\s[^\s:]+:\+[^\s]+)`)
+	gitHardResetPattern  = regexp.MustCompile(`(?i)\bgit\b.*\b(?:reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s+\.)`)
+	rmRecursivePattern   = regexp.MustCompile(`(?i)\brm\b(?:\s+[^\s;&|]+)*\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b`)
+	findDeletePattern    = regexp.MustCompile(`(?i)\bfind\b.*(?:-delete\b|-exec(?:dir)?\b|-ok(?:dir)?\b|-fprint(?:0|f)?\b|-fls\b)`)
+	privEscPattern       = regexp.MustCompile(`(?im)(?:^|[;&|(\s])(?:/[^\s]*/)?(?:sudo|su|doas)\b`)
 	diskDestructPattern  = regexp.MustCompile(`(?i)\b(?:mkfs(?:\.\w+)?|dd\s+.*\bof=|diskutil\s+erase|shutdown|reboot|halt)\b`)
 	shellStartupPattern  = regexp.MustCompile(`(?i)(?:^|[/\\\s"'])(\.(?:zshrc|zprofile|zshenv|bashrc|bash_profile|profile)|/etc/|/System/|/Library/)`)
 	writeRedirectPattern = regexp.MustCompile(`(?:>|>>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\bchmod\b|\bchown\b|\btouch\b|\bmkdir\b)`)
 )
 
 // AssessCommand 评估一条 shell 命令在「帮我批准」和「完全访问」下的风险（对齐旧版 packages/builtin/approval/risk.ts 思路：
-// 默认放行正常开发命令，专门拦住不可逆删除、强推、远程脚本直接进 shell、提权以及写入密钥/系统/数据目录）。
+// 默认放行正常开发命令，专门拦住不可逆删除、强推、远程脚本直接进 shell、提权以及任何对密钥/系统/数据目录的读写）。
 func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 	cmd := strings.TrimSpace(command)
 	if cmd == "" {
 		return CommandRisk{}
 	}
 
-	// 1. 写入 Plume 自身数据目录：任何档位都必须人工确认，且禁止「以后不再问」。
-	if scope.DataDir != "" && writeRedirectPattern.MatchString(cmd) {
-		normData := filepath.ToSlash(workspace.Canonical(scope.DataDir))
-		baseData := filepath.Base(normData)
-		slashCmd := filepath.ToSlash(cmd)
-		if strings.Contains(slashCmd, normData) || strings.Contains(slashCmd, "~/"+baseData) || strings.Contains(slashCmd, "$HOME/"+baseData) {
+	// 1. 逐词检查命令中是否触碰 Plume 自身数据目录或本机密钥文件（无论读或写，任何档位都必须人工确认）。
+	homeDir, _ := os.UserHomeDir()
+	for _, tok := range extractCommandPathTokens(cmd) {
+		expanded := expandShellHomePrefix(tok, homeDir)
+		abs := workspace.ExpandAndAbs(scope.CWD, expanded)
+		if scope.DataDir != "" && (workspace.IsDataDirPath(scope.DataDir, abs) || matchesDataDirAlias(expanded, scope.DataDir)) {
 			return CommandRisk{
 				Risky:        true,
 				Reason:       locales.RiskModifyDataDir(),
@@ -50,19 +51,17 @@ func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 				AllowAlways:  false,
 			}
 		}
-	}
-
-	// 2. 碰本机密钥文件。
-	if workspace.IsSecretPath(cmd) {
-		return CommandRisk{
-			Risky:        true,
-			Reason:       locales.RiskTouchSecret(),
-			MustAskHuman: true,
-			AllowAlways:  false,
+		if workspace.IsSecretPath(expanded) || workspace.IsSecretPath(abs) {
+			return CommandRisk{
+				Risky:        true,
+				Reason:       locales.RiskTouchSecret(),
+				MustAskHuman: true,
+				AllowAlways:  false,
+			}
 		}
 	}
 
-	// 3. 明确危险命令规则。
+	// 2. 明确危险命令规则。
 	switch {
 	case privEscPattern.MatchString(cmd):
 		return CommandRisk{Risky: true, Reason: locales.RiskPrivEsc(), AllowAlways: false}
@@ -127,6 +126,9 @@ func IsReadOnlyCommand(command string) bool {
 		}
 		prog := strings.ToLower(filepath.Base(fields[0]))
 		if readOnlyPrograms[prog] {
+			if !isReadOnlyProgramArgsSafe(prog, fields[1:]) {
+				return false
+			}
 			continue
 		}
 		if prog == "find" {
@@ -136,28 +138,123 @@ func IsReadOnlyCommand(command string) bool {
 			continue
 		}
 		if prog == "git" && len(fields) >= 2 && readOnlyGitSubs[strings.ToLower(fields[1])] {
-			// 排除 git branch -d/-D/-m
-			if strings.ToLower(fields[1]) == "branch" {
-				for _, f := range fields[2:] {
-					if f == "-d" || f == "-D" || f == "-m" || f == "-M" || f == "--delete" {
-						return false
-					}
-				}
+			if !isReadOnlyGitArgsSafe(strings.ToLower(fields[1]), fields[2:]) {
+				return false
 			}
 			continue
 		}
 		if prog == "go" && len(fields) >= 2 && readOnlyGoSubs[strings.ToLower(fields[1])] {
-			// 排除 go vet -vettool=<任意外部程序>
-			if strings.ToLower(fields[1]) == "vet" {
-				for _, f := range fields[2:] {
-					if strings.HasPrefix(f, "-vettool") || strings.HasPrefix(f, "--vettool") {
-						return false
-					}
-				}
+			if !isReadOnlyGoArgsSafe(strings.ToLower(fields[1]), fields[2:]) {
+				return false
 			}
 			continue
 		}
 		return false
 	}
 	return true
+}
+
+func isReadOnlyProgramArgsSafe(prog string, args []string) bool {
+	for _, f := range args {
+		switch prog {
+		case "fd":
+			if f == "-x" || f == "-X" || f == "--exec" || f == "--exec-batch" ||
+				strings.HasPrefix(f, "--exec=") || strings.HasPrefix(f, "--exec-batch=") {
+				return false
+			}
+		case "rg":
+			if f == "--pre" || f == "--pre-glob" ||
+				strings.HasPrefix(f, "--pre=") || strings.HasPrefix(f, "--pre-glob=") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isReadOnlyGitArgsSafe(sub string, args []string) bool {
+	for _, f := range args {
+		if f == "-c" || f == "--config-env" || strings.HasPrefix(f, "--config-env=") ||
+			f == "--output" || strings.HasPrefix(f, "--output=") {
+			return false
+		}
+	}
+	if sub == "branch" {
+		// 仅允许纯查询参数，拒绝新建/强移/删除/重命名/改上游分支。
+		for _, f := range args {
+			switch {
+			case f == "-a" || f == "--all" || f == "-r" || f == "--remotes" ||
+				f == "-v" || f == "-vv" || f == "--verbose" ||
+				f == "-l" || f == "--list" || f == "--show-current" ||
+				f == "--contains" || f == "--no-contains" ||
+				f == "--merged" || f == "--no-merged" ||
+				strings.HasPrefix(f, "--sort=") || strings.HasPrefix(f, "--format="):
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isReadOnlyGoArgsSafe(sub string, args []string) bool {
+	for _, f := range args {
+		switch sub {
+		case "vet", "list":
+			if strings.HasPrefix(f, "-vettool") || strings.HasPrefix(f, "--vettool") ||
+				strings.HasPrefix(f, "-toolexec") || strings.HasPrefix(f, "--toolexec") {
+				return false
+			}
+		case "env":
+			if f == "-w" || f == "-u" || strings.HasPrefix(f, "-w=") || strings.HasPrefix(f, "-u=") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func extractCommandPathTokens(cmd string) []string {
+	raw := strings.FieldsFunc(cmd, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' ||
+			r == '|' || r == ';' || r == '&' || r == '<' || r == '>' || r == '(' || r == ')'
+	})
+	out := make([]string, 0, len(raw)*2)
+	for _, tok := range raw {
+		clean := strings.Trim(tok, `"'`+"`")
+		if clean == "" {
+			continue
+		}
+		out = append(out, clean)
+		// 兼容 --file=/path 或 KEY=/path 形式的键值参数。
+		if idx := strings.IndexByte(clean, '='); idx > 0 && idx+1 < len(clean) {
+			val := strings.Trim(clean[idx+1:], `"'`)
+			if val != "" {
+				out = append(out, val)
+			}
+		}
+	}
+	return out
+}
+
+func expandShellHomePrefix(tok, homeDir string) string {
+	if homeDir == "" {
+		return tok
+	}
+	switch {
+	case strings.HasPrefix(tok, "$HOME/"):
+		return filepath.Join(homeDir, tok[len("$HOME/"):])
+	case strings.HasPrefix(tok, "${HOME}/"):
+		return filepath.Join(homeDir, tok[len("${HOME}/"):])
+	case tok == "$HOME" || tok == "${HOME}":
+		return homeDir
+	default:
+		return tok
+	}
+}
+
+func matchesDataDirAlias(tok, dataDir string) bool {
+	normData := strings.ToLower(filepath.ToSlash(workspace.Canonical(dataDir)))
+	normTok := strings.ToLower(filepath.ToSlash(tok))
+	return normData != "" && strings.Contains(normTok, normData)
 }

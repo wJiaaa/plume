@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
+	"plume/internal/workspace"
 )
 
 var markdownExecutableExtensions = map[string]map[string]bool{
@@ -28,7 +29,7 @@ var markdownExecutableExtensions = map[string]map[string]bool{
 		".url": true, ".cpl": true, ".reg": true, ".chm": true,
 	},
 	"darwin": {
-		".app": true, ".tool": true, ".scpt": true, ".scptd": true,
+		".app": true, ".dmg": true, ".tool": true, ".scpt": true, ".scptd": true,
 		".applescript": true, ".workflow": true, ".action": true, ".pkg": true,
 		".mpkg": true, ".terminal": true, ".fileloc": true, ".inetloc": true,
 		".webloc": true, ".prefpane": true, ".saver": true, ".osax": true,
@@ -38,6 +39,15 @@ var markdownExecutableExtensions = map[string]map[string]bool{
 }
 
 func (a *app) openMarkdownFile(c *ui.Context, ref workspaceFileRef) {
+	canon := workspace.Canonical(ref.absPath)
+	if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.dataDir, canon) {
+		return
+	}
+	// 应用包/可执行包仅在文件管理器中定位，绝不直接启动执行。
+	if isAppBundlePath(ref.absPath) {
+		mygo.Shell.ShowItemInFolder(ref.absPath)
+		return
+	}
 	if ref.isDir {
 		a.openMarkdownPathDefault(ref.absPath)
 		return
@@ -65,7 +75,7 @@ func (a *app) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref workspaceF
 		return
 	}
 	if ref.isDir {
-		if menu.Item(msgs.MdContextOpen()).Chosen() {
+		if !isAppBundlePath(ref.absPath) && menu.Item(msgs.MdContextOpen()).Chosen() {
 			a.openMarkdownPathDefault(ref.absPath)
 		}
 	} else {
@@ -76,7 +86,7 @@ func (a *app) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref workspaceF
 		if name := markdownDefaultAppName("file://"+filepath.ToSlash(ref.absPath), services); name != "" {
 			defaultLabel = fmt.Sprintf("%s（%s）", defaultLabel, name)
 		}
-		if menu.Item(defaultLabel).Chosen() {
+		if !isAppBundlePath(ref.absPath) && menu.Item(defaultLabel).Chosen() {
 			a.openMarkdownPathDefault(ref.absPath)
 		}
 	}
@@ -140,7 +150,7 @@ func (a *app) openMarkdownPathDefault(path string) {
 }
 
 func markdownPathNeedsReveal(path, platform string) (bool, error) {
-	if strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//") {
+	if strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//") || isAppBundlePath(path) {
 		return true, nil
 	}
 	info, err := os.Stat(path)

@@ -157,7 +157,7 @@ func (rs *revealState) step(c *ui.Context, src string, streaming bool, r *Reveal
 		return rs.shown, false
 	}
 	dt := now.Sub(rs.last)
-	if rs.last.IsZero() || dt > 100*time.Millisecond {
+	if rs.last.IsZero() || dt < 0 || dt > 100*time.Millisecond {
 		dt = 16 * time.Millisecond
 	}
 	rs.last = now
@@ -171,7 +171,7 @@ func (rs *revealState) step(c *ui.Context, src string, streaming bool, r *Reveal
 	rate := max(float64(backlog)/catchUp.Seconds(), 240)
 	rs.carry += rate * dt.Seconds()
 	n := int(rs.carry)
-	if n == 0 {
+	if n <= 0 {
 		return rs.shown, true
 	}
 	rs.carry -= float64(n)

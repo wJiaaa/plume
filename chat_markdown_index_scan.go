@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/workspace"
 )
 
 func buildWorkspacePathIndex(root string) (*workspacePathSnapshot, error) {
@@ -43,7 +45,7 @@ func buildWorkspacePathIndex(root string) (*workspacePathSnapshot, error) {
 			snapshot.blocked[rel] = struct{}{}
 			return filepath.SkipDir
 		}
-		if !entry.IsDir() && !entry.Type().IsRegular() {
+		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPath(path)) {
 			return nil
 		}
 		if count >= workspaceIndexFileLimit {
@@ -217,7 +219,7 @@ func locateWorkspaceQuery(root, query string) []workspacePathMatch {
 		if entry.IsDir() && (workspaceIndexSkipDirs[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
 			return filepath.SkipDir
 		}
-		if !entry.IsDir() && !entry.Type().IsRegular() {
+		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPath(path)) {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -248,7 +250,7 @@ func locateWorkspaceQuery(root, query string) []workspacePathMatch {
 
 func statWorkspacePath(path, rel string) []workspacePathMatch {
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || workspace.IsSecretPath(path) {
 		return nil
 	}
 	kind := workspacePathFile

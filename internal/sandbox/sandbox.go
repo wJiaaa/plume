@@ -170,6 +170,7 @@ func Command(ctx context.Context, policy Policy, command, cwd string) (*exec.Cmd
 	if cwd != "" {
 		cmd.Dir = filepath.Clean(cwd)
 	}
+	configureProcessGroup(cmd)
 	return cmd, nil
 }
 

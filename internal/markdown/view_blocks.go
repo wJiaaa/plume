@@ -279,7 +279,10 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 // its kind's color, its text the color of text.
 func (st *viewState) alert(c *ui.Context, i int, a parser.Alert, base spanStyle) ui.Element {
 	th := &st.th
-	color := th.Alerts[a-1]
+	color := th.Text
+	if a >= 1 && int(a) <= len(th.Alerts) {
+		color = th.Alerts[a-1]
+	}
 	q := ui.Column(c).BorderStartWidth(th.QuoteBarWidth).BorderColor(color).PaddingStart(th.em(0.85))
 	return q.Children(func() {
 		title := ui.Row(c).AlignItems(ui.Center).Gap(th.em(0.5)).TextColor(color).Margin(0, 0, th.em(th.ItemSpacing*2), 0)

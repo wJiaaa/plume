@@ -133,9 +133,16 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 						card.Children(func() {
 							if a.inputHistoryCursor >= 0 {
 								hist := a.userInputHistory()
-								ui.Row(c.Key("history-banner")).FillWidth().Padding(10, 16, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, m.ChatHistoryPosition(a.inputHistoryCursor+1, len(hist))).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
-								})
+								if len(hist) == 0 {
+									a.inputHistoryCursor = -1
+								} else {
+									if a.inputHistoryCursor >= len(hist) {
+										a.inputHistoryCursor = len(hist) - 1
+									}
+									ui.Row(c.Key("history-banner")).FillWidth().Padding(10, 16, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, m.ChatHistoryPosition(a.inputHistoryCursor+1, len(hist))).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
+									})
+								}
 							}
 
 							if len(a.quotes) > 0 {
@@ -197,18 +204,24 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 											a.inputHistoryCursor = 0
 										} else if a.inputHistoryCursor+1 < len(hist) {
 											a.inputHistoryCursor++
+										} else if a.inputHistoryCursor >= len(hist) {
+											a.inputHistoryCursor = len(hist) - 1
 										}
 										key.SetText(hist[a.inputHistoryCursor])
 										return true
 									}
+									a.inputHistoryCursor = -1
 								}
 								if key.Key == ui.KeyDown && key.Mods == 0 && a.inputHistoryCursor >= 0 {
 									hist := a.userInputHistory()
+									if a.inputHistoryCursor >= len(hist) {
+										a.inputHistoryCursor = len(hist) - 1
+									}
 									a.inputHistoryCursor--
 									if a.inputHistoryCursor < 0 {
 										key.SetText(a.inputHistoryBackup)
 										a.inputHistoryBackup = ""
-									} else if a.inputHistoryCursor < len(hist) {
+									} else {
 										key.SetText(hist[a.inputHistoryCursor])
 									}
 									return true

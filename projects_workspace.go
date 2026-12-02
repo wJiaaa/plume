@@ -110,11 +110,17 @@ func (a *app) selectWorkspaceProject(projectID string) {
 		a.savePreferences()
 	}
 	if a.currentID != "" {
+		if a.draft != nil && a.draft.cancel != nil {
+			a.draft.cancel()
+		}
 		a.draft = nil
 		a.openSession("")
 		return
 	}
 	if a.draft != nil {
+		if a.draft.cancel != nil {
+			a.draft.cancel()
+		}
 		a.draft = nil
 		a.showSession("")
 	}
@@ -176,6 +182,9 @@ func (a *app) onWorkspaceChanged() {
 		a.branchSwitching = false
 	}
 	a.invalidateAutocompleteCaches()
+	a.md.ClearImages()
+	a.bubbleMD.ClearImages()
+	a.thinkingMD.ClearImages()
 	a.refreshGitStatusFor(cwd, false)
 	a.refreshProjectConfigFor(cwd)
 	a.syncOpenPanelsWorkspace(false)

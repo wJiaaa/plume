@@ -112,8 +112,8 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	if needAsk {
-		// 复合命令与高危命令禁止按首词「以后不再问」，防止借同一首词拼接任意命令绕过审批。
-		if risk.Risky || agent.IsCompoundCommand(args.Command) {
+		// 复合命令、高危命令及带环境变量赋值/命令包装器前缀（如 A=1 / env / command）禁止按首词「以后不再问」。
+		if risk.Risky || agent.IsCompoundCommand(args.Command) || !canAllowAlwaysCommand(args.Command) {
 			allowAlways = false
 			subject = ""
 		}
@@ -252,4 +252,25 @@ func firstCommandWord(cmd string) string {
 		return ""
 	}
 	return filepath.Base(fields[0])
+}
+
+// commandWrapperWords 列出可转发执行任意后续命令的包装器与 shell，禁止按首词授予「以后不再问」。
+var commandWrapperWords = map[string]bool{
+	"env": true, "command": true, "time": true, "nohup": true,
+	"exec": true, "xargs": true, "nice": true, "timeout": true,
+	"stdbuf": true, "builtin": true, "sh": true, "bash": true,
+	"zsh": true, "dash": true, "fish": true,
+}
+
+func canAllowAlwaysCommand(cmd string) bool {
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return false
+	}
+	first := fields[0]
+	if strings.Contains(first, "=") {
+		return false
+	}
+	word := strings.ToLower(filepath.Base(first))
+	return word != "" && !commandWrapperWords[word]
 }

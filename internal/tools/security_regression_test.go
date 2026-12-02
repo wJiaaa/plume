@@ -204,3 +204,16 @@ func TestBashCompoundCommandDisablesAllowAlways(t *testing.T) {
 		t.Fatalf("复合 bash 命令禁止提供 AllowAlways/Subject：%+v", *gotReq)
 	}
 }
+
+func TestBashWrapperAndEnvPrefixDisableAllowAlways(t *testing.T) {
+	for _, cmd := range []string{"A=1 echo hi", "env echo hi", "command echo hi", "time echo hi", "nohup echo hi"} {
+		if canAllowAlwaysCommand(cmd) {
+			t.Errorf("canAllowAlwaysCommand(%q) = true, want false", cmd)
+		}
+	}
+	for _, cmd := range []string{"go test ./...", "npm run build"} {
+		if !canAllowAlwaysCommand(cmd) {
+			t.Errorf("canAllowAlwaysCommand(%q) = false, want true", cmd)
+		}
+	}
+}

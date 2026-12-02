@@ -259,5 +259,9 @@ func (a *app) cleanupPanelTab(tab *panelTab) {
 		if tab.files != nil {
 			tab.files.stopWatchers()
 		}
+	case panelPreview:
+		if tab.preview != nil {
+			tab.preview.stopLoad()
+		}
 	}
 }

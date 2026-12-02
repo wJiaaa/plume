@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"plume/internal/locales"
@@ -42,15 +43,20 @@ var secretPathPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[
 
 // ExpandAndAbs 将相对路径按 cwd 解析并展开开头的 ~。
 func ExpandAndAbs(cwd, raw string) string {
+	abs, _ := expandAndAbsChecked(cwd, raw)
+	return abs
+}
+
+func expandAndAbsChecked(cwd, raw string) (string, bool) {
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		if cwd != "" {
-			return Canonical(cwd)
+			return canonicalDepth(cwd, 0)
 		}
 		if wd, err := os.Getwd(); err == nil {
-			return Canonical(wd)
+			return canonicalDepth(wd, 0)
 		}
-		return "."
+		return ".", true
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -63,30 +69,35 @@ func ExpandAndAbs(cwd, raw string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	return Canonical(p)
+	return canonicalDepth(p, 0)
 }
 
 // Canonical 解析路径中的真实符号链接（包含断裂软链），防止通过软链父目录或未落盘软链目标逃逸工作区。
 func Canonical(p string) string {
-	return canonicalDepth(p, 0)
+	res, _ := canonicalDepth(p, 0)
+	return res
 }
 
-func canonicalDepth(p string, depth int) string {
+func canonicalDepth(p string, depth int) (string, bool) {
 	clean := filepath.Clean(p)
 	if depth >= 16 {
-		return clean
+		return clean, false
 	}
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return filepath.Clean(resolved)
+		return filepath.Clean(resolved), true
 	}
-	// 向上找最近存在的节点：若本身是断裂符号链接则展开其指向，再拼回尾部继续归约。
+	// 向上找最近存在的节点：若本身是断裂符号链接，先规范化其父目录再展开相对指向，避免 .. 错消在软链目录名上。
 	var tail []string
 	cur := clean
 	for {
 		if info, err := os.Lstat(cur); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if linkTarget, rerr := os.Readlink(cur); rerr == nil {
 				if !filepath.IsAbs(linkTarget) {
-					linkTarget = filepath.Join(filepath.Dir(cur), linkTarget)
+					parentCanon, ok := canonicalDepth(filepath.Dir(cur), depth+1)
+					if !ok {
+						return clean, false
+					}
+					linkTarget = filepath.Join(parentCanon, linkTarget)
 				}
 				for i := len(tail) - 1; i >= 0; i-- {
 					linkTarget = filepath.Join(linkTarget, tail[i])
@@ -96,7 +107,7 @@ func canonicalDepth(p string, depth int) string {
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return clean
+			return clean, true
 		}
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
@@ -104,18 +115,26 @@ func canonicalDepth(p string, depth int) string {
 			for i := len(tail) - 1; i >= 0; i-- {
 				resolved = filepath.Join(resolved, tail[i])
 			}
-			return filepath.Clean(resolved)
+			return filepath.Clean(resolved), true
 		}
 	}
 }
 
 // WithinOrIs 判断 target 是否等于 root 或位于 root 目录内（按整段目录边界比较，/a/bc 不在 /a/b 内）。
+// 在 macOS/Windows 默认大小写不敏感文件系统上按不区分大小写比较，防止大小写变体绕过目录边界。
 func WithinOrIs(root, target string) bool {
 	if root == "" || target == "" {
 		return false
 	}
-	r := Canonical(root)
-	t := Canonical(target)
+	r, okR := canonicalDepth(root, 0)
+	t, okT := canonicalDepth(target, 0)
+	if !okR || !okT {
+		return false
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		r = strings.ToLower(r)
+		t = strings.ToLower(t)
+	}
 	if r == t {
 		return true
 	}
@@ -152,7 +171,16 @@ func isSystemReadRoot(target string) bool {
 
 // CheckRead 判定读取 target 是否直接放行或需要人工确认。
 func CheckRead(scope Scope, target string) Decision {
-	abs := ExpandAndAbs(scope.CWD, target)
+	abs, ok := expandAndAbsChecked(scope.CWD, target)
+	if !ok {
+		return Decision{
+			Verdict:      VerdictAsk,
+			Path:         abs,
+			Reason:       locales.WorkspaceReadOutside(),
+			MustAskHuman: true,
+			AllowAlways:  false,
+		}
+	}
 	if IsDataDirPath(scope.DataDir, abs) {
 		return Decision{
 			Verdict:      VerdictAsk,
@@ -193,7 +221,16 @@ func CheckRead(scope Scope, target string) Decision {
 // CheckWrite 判定写入/修改 target 的边界。
 // 命中 Plume 数据目录或密钥文件时，任何权限档都必须人工确认且不允许「以后不再问」。
 func CheckWrite(scope Scope, target string) Decision {
-	abs := ExpandAndAbs(scope.CWD, target)
+	abs, ok := expandAndAbsChecked(scope.CWD, target)
+	if !ok {
+		return Decision{
+			Verdict:      VerdictAsk,
+			Path:         abs,
+			Reason:       locales.WorkspaceWriteOutside(),
+			MustAskHuman: true,
+			AllowAlways:  false,
+		}
+	}
 	if IsDataDirPath(scope.DataDir, abs) {
 		return Decision{
 			Verdict:      VerdictAsk,

@@ -153,7 +153,18 @@ type Options struct {
 	// the Markdown of its own source.
 	ShareSelection bool
 
-	images sync.Map // ImageScope + URL → *imageEntry
+	images     sync.Map // ImageScope + URL → *imageEntry
+	imageCount atomic.Int32
+}
+
+// ClearImages 清空已缓存的解码图片条目，在切换工作区或重载预览文件时释放内存并允许重试。
+func (o *Options) ClearImages() {
+	if o == nil {
+		return
+	}
+	o.images.Clear()
+	o.imageCount.Store(0)
+	o.imageRevision.Add(1)
 }
 
 // FileLink is the renderer-owned visual and interaction data for one file link.

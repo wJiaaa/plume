@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,8 +120,11 @@ func Load(dataDir string) ([]Project, error) {
 	return out, nil
 }
 
-// Save 原子写入 dataDir/projects.json。
+// Save 通过同目录唯一 0600 临时文件原子写入 dataDir/projects.json。
 func Save(dataDir string, list []Project) error {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
 	clean := make([]Project, 0, len(list))
 	for _, p := range list {
 		clean = append(clean, normalizeProject(p))
@@ -129,12 +133,30 @@ func Save(dataDir string, list []Project) error {
 	if err != nil {
 		return err
 	}
-	dst := filePath(dataDir)
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dataDir, ".projects-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, filePath(dataDir)); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // New 根据主目录创建一个新项目（校验目录存在并规范化路径）。
@@ -177,9 +199,25 @@ func (p *Project) AddFolder(dir string) error {
 // RemoveFolder 移除一个源目录；至少保留一个源目录，移除主目录时自动切到剩余第一个。
 func (p *Project) RemoveFolder(dir string) error {
 	clean := filepath.Clean(dir)
+	resolved := clean
+	if abs, err := filepath.Abs(clean); err == nil {
+		if real, err := filepath.EvalSymlinks(abs); err == nil {
+			resolved = filepath.Clean(real)
+		}
+	}
+	matches := func(candidate string) bool {
+		c := filepath.Clean(candidate)
+		if c == clean || c == resolved {
+			return true
+		}
+		if real, err := filepath.EvalSymlinks(c); err == nil && filepath.Clean(real) == resolved {
+			return true
+		}
+		return false
+	}
 	next := make([]string, 0, len(p.Folders))
 	for _, f := range p.Folders {
-		if filepath.Clean(f) != clean {
+		if !matches(f) {
 			next = append(next, f)
 		}
 	}
@@ -187,7 +225,7 @@ func (p *Project) RemoveFolder(dir string) error {
 		return errors.New(locales.ProjectErrKeepOneFolder())
 	}
 	p.Folders = next
-	if filepath.Clean(p.Path) == clean {
+	if matches(p.Path) {
 		p.Path = next[0]
 	}
 	p.UpdatedAt = time.Now().UnixMilli()
@@ -214,12 +252,25 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 		return ProjectConfig{}
 	}
 	cfgPath := filepath.Join(cwd, ".plume", "config.json")
-	raw, err := os.ReadFile(cfgPath)
+	info, err := os.Stat(cfgPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}
 		}
 		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed(err.Error())}}
+	}
+	const maxProjectConfigBytes = 256 * 1024
+	if !info.Mode().IsRegular() || info.Size() > maxProjectConfigBytes {
+		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("config file is irregular or exceeds 256 KiB")}}
+	}
+	f, err := os.Open(cfgPath)
+	if err != nil {
+		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed(err.Error())}}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxProjectConfigBytes+1))
+	_ = f.Close()
+	if err != nil || len(raw) > maxProjectConfigBytes {
+		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("config file read failed or too large")}}
 	}
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
@@ -239,7 +290,7 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 			eff, tightened := EffectivePermission(globalMode, pm)
 			if tightened {
 				res.PermissionMode = eff
-			} else if pm != globalMode {
+			} else if pm != eff {
 				res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
 			}
 		}

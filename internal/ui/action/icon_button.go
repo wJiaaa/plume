@@ -122,7 +122,7 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 			ic.AnimatePose(ui.Pose{Rotate: 90}, ui.Animation{})
 		}
 	})
-	if spec.OnRightClick != nil && btn.RightClicked() {
+	if !spec.Disabled && spec.OnRightClick != nil && btn.RightClicked() {
 		spec.OnRightClick(btn)
 	}
 	if !spec.Disabled && spec.OnClick != nil {

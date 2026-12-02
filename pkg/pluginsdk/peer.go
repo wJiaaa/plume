@@ -22,7 +22,8 @@ type peer struct {
 	cancelSession context.CancelFunc
 
 	// sendReqMu 串行化插件侧出站请求 ID 分配与单 FIFO 入队，确保线上 p:<seq> 严格递增不逆序。
-	sendReqMu sync.Mutex
+	sendReqMu  sync.Mutex
+	businessWG sync.WaitGroup
 
 	mu              sync.Mutex
 	handshaked      bool
@@ -202,7 +203,11 @@ func (p *peer) handleInboundRequest(env pluginapi.Envelope) error {
 		p.activeInbound[env.ID] = reqCancel
 		p.mu.Unlock()
 
-		go p.dispatchBusiness(env, reqCtx, reqCancel)
+		p.businessWG.Add(1)
+		go func() {
+			defer p.businessWG.Done()
+			p.dispatchBusiness(env, reqCtx, reqCancel)
+		}()
 		return nil
 	default:
 		_ = p.sendError(env.ID, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported operation"), true)

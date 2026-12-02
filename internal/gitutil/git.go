@@ -54,6 +54,11 @@ type BranchList struct {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitLimited(ctx, dir, 0, args...)
+}
+
+// runGitLimited 执行 git 子命令；maxStdout > 0 时限制标准输出上限防止超大文件或异常 diff 撑爆内存。
+func runGitLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())
 	}
@@ -62,10 +67,15 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	fullArgs := append([]string{"-c", "core.quotepath=false", "-c", "gc.auto=0"}, args...)
 	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// 固定英文 locale，确保 status --branch 等头信息解析不受系统中文环境影响。
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
 	var out bytes.Buffer
 	var stderr bytes.Buffer
-	cmd.Stdout = &out
+	if maxStdout > 0 {
+		cmd.Stdout = &limitedBuffer{buf: &out, limit: maxStdout}
+	} else {
+		cmd.Stdout = &out
+	}
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
@@ -74,7 +84,23 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 		}
 		return "", fmt.Errorf("%s", msg)
 	}
+	if maxStdout > 0 && int64(out.Len()) > maxStdout {
+		return "", fmt.Errorf("file diff exceeds %d MiB limit", maxStdout/(1<<20))
+	}
 	return out.String(), nil
+}
+
+type limitedBuffer struct {
+	buf   *bytes.Buffer
+	limit int64
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if remain := l.limit + 1 - int64(l.buf.Len()); remain > 0 {
+		n := min(int64(len(p)), remain)
+		l.buf.Write(p[:n])
+	}
+	return len(p), nil
 }
 
 // Inspect 读取 dir 所属 Git 仓库的根路径、当前分支、改动文件列表、未提交增删行数与上游距离。
@@ -229,7 +255,7 @@ func parseNumstatZ(out string) map[string]numstatEntry {
 func workspaceDiffStats(ctx context.Context, root string, changes []FileChange, hasHead bool) (added, removed int) {
 	var tracked map[string]numstatEntry
 	if hasHead {
-		if out, err := runGit(ctx, root, "diff", "--numstat", "-z", "--ignore-submodules=dirty", "HEAD"); err == nil {
+		if out, err := runGit(ctx, root, "diff", "--numstat", "-z", "--ignore-submodules=dirty", "HEAD", "--"); err == nil {
 			tracked = parseNumstatZ(out)
 		}
 	}

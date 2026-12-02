@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/markdown"
 )
 
 // panel_files.go 实现右侧面板的「项目文件」文件树与「文件预览」标签页：
@@ -48,6 +50,8 @@ type filesPanelState struct {
 	searchHits      []fileSearchHit
 	searching       bool
 	searchGen       int
+	searchCancel    context.CancelFunc
+	searchTimer     *time.Timer
 	treeListState   ui.ListState
 	searchListState ui.ListState
 	treeScroll      ui.ScrollState
@@ -65,6 +69,18 @@ func (st *filesPanelState) stopWatchers() {
 	if st.watchCancel != nil {
 		st.watchCancel()
 		st.watchCancel = nil
+	}
+	st.stopSearch()
+}
+
+func (st *filesPanelState) stopSearch() {
+	if st.searchTimer != nil {
+		st.searchTimer.Stop()
+		st.searchTimer = nil
+	}
+	if st.searchCancel != nil {
+		st.searchCancel()
+		st.searchCancel = nil
 	}
 }
 
@@ -107,8 +123,18 @@ type previewPanelState struct {
 	imgW, imgH  int
 	errText     string
 	loadGen     int
+	loadCancel  context.CancelFunc
 	targetLine  int
 	scrollState ui.ScrollState
+	// md 按预览标签页持久保留 Markdown 选项与图片缓存，避免每帧新建触发重复读盘重绘死循环。
+	md markdown.Options
+}
+
+func (st *previewPanelState) stopLoad() {
+	if st != nil && st.loadCancel != nil {
+		st.loadCancel()
+		st.loadCancel = nil
+	}
 }
 
 // openFilesPanel 打开或聚焦当前工作区的「项目文件」标签页。
@@ -361,6 +387,7 @@ func (a *app) loadFileTreeDir(st *filesPanelState, node *fileTreeNode, openPaths
 					}
 				}
 			}
+			a.notifyPopoutWindows()
 		})
 	}()
 }

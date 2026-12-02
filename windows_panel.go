@@ -129,9 +129,24 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 		}
 	}
 	a.panelOpen = true
+	// 收回单实例面板（文件树/Git/换肤工坊）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
+	if tab.kind == panelFiles || tab.kind == panelGit || tab.kind == panelSkinStudio {
+		kept := a.panelTabs[:0]
+		for _, existing := range a.panelTabs {
+			if existing != nil && existing.kind == tab.kind && existing.id != tab.id {
+				a.cleanupPanelTab(existing)
+				continue
+			}
+			kept = append(kept, existing)
+		}
+		a.panelTabs = kept
+	}
 	a.insertPanelTab(tab)
 	a.activePanelTabID = tab.id
 	a.syncCurrentSessionPanelPersistence()
+	if a.update != nil {
+		a.update(func() {})
+	}
 	if a.focusMainWindow != nil {
 		a.focusMainWindow()
 	}

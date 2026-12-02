@@ -32,3 +32,29 @@ func TestSanitizeHistoryMergesAdjacentSameRole(t *testing.T) {
 		t.Fatalf("SanitizeHistory 不应改写调用方原始 Content 切片")
 	}
 }
+
+func TestSanitizeHistoryOrdersThinkingFirstAndNormalizesToolInput(t *testing.T) {
+	in := []Message{
+		{Role: RoleUser, Content: []Content{{Type: "text", Text: "hi"}}},
+		{Role: RoleAssistant, Content: []Content{{Type: "text", Text: "前段回复"}}},
+		{Role: RoleAssistant, Content: []Content{
+			{Type: "thinking", Thinking: "深度思考", Signature: "sig-ok"},
+			{Type: "tool_use", ID: "c1", Name: "read", Input: []byte(`"not-an-object"`)},
+		}},
+		{Role: RoleUser, Content: []Content{{Type: "tool_result", ToolUseID: "c1", Result: "ok"}}},
+	}
+	got := SanitizeHistory(in)
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3: %+v", len(got), got)
+	}
+	asst := got[1].Content
+	if len(asst) != 3 || asst[0].Type != "thinking" {
+		t.Fatalf("合并连续 assistant 后 thinking 必须重排至首位：%+v", asst)
+	}
+	if string(asst[2].Input) != "{}" {
+		t.Fatalf("非 JSON Object 的 tool_use.Input 必须归一为 {}，实际 %s", string(asst[2].Input))
+	}
+	if !isEmptyJSONObject([]byte(" { \n } ")) || isEmptyJSONObject([]byte(`{"a":1}`)) {
+		t.Fatal("isEmptyJSONObject 判定异常")
+	}
+}

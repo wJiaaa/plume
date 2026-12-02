@@ -35,6 +35,18 @@ func workspacePathAllowed(cwd, path string) bool {
 	return ok
 }
 
+// isLexicalSubpath 以纯词法方式判断 target 是否落在 dir 之下，供渲染热路径免 I/O 拦截数据目录。
+func isLexicalSubpath(dir, target string) bool {
+	if dir == "" || target == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
 func workspacePathHasSymlink(root, rel string) bool {
 	clean, ok := cleanWorkspaceQuery(rel)
 	if !ok {

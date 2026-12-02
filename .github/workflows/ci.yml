@@ -38,6 +38,4 @@ jobs:
           go-version-file: go.mod
 
       - name: Race tests on macOS
-        run: |
-          (cd pkg && go test -race -count=1 ./...)
-          go test -race -count=1 ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/pluginsurface ./internal/prefs ./internal/assets ./internal/sandbox ./internal/workspace
+        run: make race

@@ -55,7 +55,7 @@ type EdgeResizerSpec struct {
 // EdgeResizer 渲染可悬停变光标、拖动调宽与双击复位的分栏拖拽热区。
 func EdgeResizer(c *ui.Context, st *EdgeResizerState, spec EdgeResizerSpec) (width float32, active bool) {
 	width = spec.CurWidth
-	if !spec.Enabled {
+	if !spec.Enabled || spec.PrefWidth == nil {
 		st.Finish(spec.OnCommit)
 		return width, false
 	}

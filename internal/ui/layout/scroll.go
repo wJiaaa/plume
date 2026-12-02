@@ -103,11 +103,12 @@ func VerticalFadeMask(topFrac, bottomFrac float32) ui.LinearGradient {
 	}
 	if bottomFrac > 0.002 {
 		bStart := max(topFrac, 1-bottomFrac)
+		span := max(0.0, 1-bStart)
 		stops = append(stops,
 			ui.GradientStop{Color: solid, At: bStart},
-			ui.GradientStop{Color: solid.Alpha(0.94), At: 1 - bottomFrac*0.86},
-			ui.GradientStop{Color: solid.Alpha(0.60), At: 1 - bottomFrac*0.57},
-			ui.GradientStop{Color: solid.Alpha(0.19), At: 1 - bottomFrac*0.26},
+			ui.GradientStop{Color: solid.Alpha(0.94), At: bStart + span*0.14},
+			ui.GradientStop{Color: solid.Alpha(0.60), At: bStart + span*0.43},
+			ui.GradientStop{Color: solid.Alpha(0.19), At: bStart + span*0.74},
 			ui.GradientStop{Color: ui.Transparent, At: 1},
 		)
 	} else {

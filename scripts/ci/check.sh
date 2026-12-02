@@ -43,9 +43,13 @@ echo "==> [7/8] 双模块全量无头单元测试"
 CGO_ENABLED=0 go test -p 1 -count=1 ./...
 
 echo "==> [8/8] Windows 测试目标交叉编译校验"
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginhost
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/pluginruntime
-for pkg in ./internal/ui/theme ./internal/ui/icons ./internal/ui/layout ./internal/ui/action ./internal/ui/form ./internal/ui/feedback ./internal/ui/data ./internal/ui/overlay ./internal/ui/pluginsurface; do
+(
+	cd pkg
+	for sub in ./pluginapi ./pluginsdk ./uischema; do
+		GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null "$sub"
+	done
+)
+for pkg in ./internal/agent ./internal/tools ./internal/llm ./internal/workspace ./internal/sandbox ./internal/gitutil ./internal/project ./internal/magpie ./internal/markdown ./internal/prefs ./internal/assets ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/icons ./internal/ui/layout ./internal/ui/action ./internal/ui/form ./internal/ui/feedback ./internal/ui/data ./internal/ui/overlay ./internal/ui/pluginsurface; do
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null "$pkg"
 done
 echo "OK  Windows 测试目标交叉编译通过"

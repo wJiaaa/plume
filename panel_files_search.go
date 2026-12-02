@@ -2,20 +2,24 @@
 package main
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
+	"plume/internal/workspace"
 )
 
 func (a *app) runFilesSearch(st *filesPanelState) {
 	q := strings.ToLower(strings.TrimSpace(st.query))
 	st.searchGen++
 	gen := st.searchGen
+	st.stopSearch()
 	if q == "" {
 		st.searching = false
 		st.searchHits = nil
@@ -28,14 +32,26 @@ func (a *app) runFilesSearch(st *filesPanelState) {
 		return
 	}
 	st.searching = true
+	ctx, cancel := context.WithCancel(context.Background())
+	st.searchCancel = cancel
 	update := a.update
-	go func() {
+	// 80ms 防抖 + context 取消旧搜索，大仓库快速打字不堆积并发全量 WalkDir。
+	st.searchTimer = time.AfterFunc(80*time.Millisecond, func() {
+		if ctx.Err() != nil {
+			return
+		}
 		const maxHits = 200
 		var hits []fileSearchHit
 		multiRoot := len(roots) > 1
 		for _, root := range roots {
+			if ctx.Err() != nil {
+				return
+			}
 			base := filepath.Base(root)
 			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+				if ctx.Err() != nil {
+					return fs.SkipAll
+				}
 				if err != nil {
 					return nil
 				}
@@ -69,14 +85,18 @@ func (a *app) runFilesSearch(st *filesPanelState) {
 				return nil
 			})
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		update(func() {
 			if st.searchGen != gen {
 				return
 			}
 			st.searching = false
 			st.searchHits = hits
+			a.notifyPopoutWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
@@ -92,8 +112,10 @@ func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(st.rootPath, filepath.FromSlash(rel))
 	}
-	cleanTarget := filepath.Clean(target)
-	if !strings.HasPrefix(cleanTarget, filepath.Clean(st.rootPath)+string(filepath.Separator)) && cleanTarget != filepath.Clean(st.rootPath) {
+	// 用规范路径校验真实边界（穿透符号链接）且禁止直接把项目根目录当作文件创建。
+	canonRoot := workspace.Canonical(st.rootPath)
+	cleanTarget := workspace.Canonical(target)
+	if !workspace.WithinOrIs(canonRoot, cleanTarget) || cleanTarget == canonRoot {
 		a.pushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
 		return
 	}
@@ -101,7 +123,11 @@ func (a *app) createNewFileInFilesPanel(c *ui.Context, st *filesPanelState) {
 		a.pushToast(ui.Toast{Title: locales.FilesCreateDirFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	if _, err := os.Stat(cleanTarget); err == nil {
+	if info, err := os.Stat(cleanTarget); err == nil {
+		if info.IsDir() {
+			a.pushToast(ui.Toast{Title: locales.FilesIsDirectoryError(), Type: "error"})
+			return
+		}
 		a.pushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast()})
 		st.creatingFile = false
 		st.newFileDraft = ""
