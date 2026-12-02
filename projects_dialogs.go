@@ -39,7 +39,10 @@ func (a *app) buildProjectFoldersDialog(c *ui.Context, p palette) {
 		width:       480,
 		minWidth:    320,
 		estHeight:   min(float32(420), float32(180+len(folders)*46)),
-		onClose:     func() { a.projectFoldersModal = "" },
+		onClose: func() {
+			a.projectFoldersModal = ""
+			a.projectEditName = ""
+		},
 		body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(8).Children(func() {
 				ui.Text(c, m.ProjectFoldersModalTitle(projName)).FontSize(14).FontWeight(500).TextColor(p.ink)
@@ -328,7 +331,7 @@ func (a *app) buildProjectCreateFolderRow(c *ui.Context, p palette, state *proje
 			if hovered {
 				revealTarget = 1
 			}
-			alpha := reveal.AnimateTo("op", revealTarget, hoverFadeAnimation(reduced))
+			alpha := animateToOrJump(reveal, "op", revealTarget, hoverFadeAnimation(), reduced)
 			reveal.Opacity(alpha).IgnoreInput(!hovered).Children(func() {
 				actionButton(c, p, actionButtonSpec{
 					key:     "pcreate-make-main-" + folder,

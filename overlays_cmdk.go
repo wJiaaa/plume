@@ -194,7 +194,8 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 			})
 		})
 
-		if !leaving && (backdropPressed || card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK)) {
+		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击上层 Toast 时误关命令面板。
+		if !leaving && (backdropPressed || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK)) {
 			a.cmdKOpen = false
 			c.Invalidate()
 		}

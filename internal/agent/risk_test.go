@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"plume/internal/workspace"
@@ -145,6 +148,86 @@ func TestAssessCommandForFullAccessDistinguishesDataDirReadVsWrite(t *testing.T)
 		r := AssessCommandFor(cmd, scope, PermissionFull)
 		if !r.Risky || !r.MustAskHuman || r.AllowAlways {
 			t.Errorf("PermissionFull 写 DataDir 或读密钥 %q 必须强制人工确认：%+v", cmd, r)
+		}
+	}
+}
+
+func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
+	scope := workspace.Scope{CWD: "/tmp/ws", DataDir: "/tmp/plume-data"}
+	for _, safeCmd := range []string{
+		`echo "a > /tmp/plume-data/settings.json"`,
+		`grep 'foo>bar' README.md`,
+		`echo "1>> /tmp/plume-data/out.txt"`,
+	} {
+		if targets := CommandWriteTargets(safeCmd, scope.CWD); len(targets) != 0 {
+			t.Errorf("引号内 > 不应被识别为写文件目标，cmd=%q got=%v", safeCmd, targets)
+		}
+		if CommandWritesDataDir(safeCmd, scope) {
+			t.Errorf("引号内 > 不应触发 CommandWritesDataDir，cmd=%q", safeCmd)
+		}
+	}
+	if !CommandWritesDataDir(`echo "ok" > /tmp/plume-data/out.txt`, scope) {
+		t.Fatal("引号外真实重定向到 DataDir 必须命中 CommandWritesDataDir")
+	}
+	// 回归：引号紧贴重定向与 GNU cp -t/-ft/--target-directory 变体不可绕过 PermissionFull DataDir 保护。
+	for _, bypassCmd := range []string{
+		`>"/tmp/plume-data/projects.json"`,
+		`1>>"/tmp/plume-data/sessions.db"`,
+		`echo "x">/tmp/plume-data/projects.json`,
+		`cp -ft /tmp/plume-data /tmp/ws/evil.json`,
+		`cp -rt /tmp/plume-data /tmp/ws/evil.json`,
+		`cp -t/tmp/plume-data /tmp/ws/a.json /tmp/ws/b.json`,
+		`cp --target-directory=/tmp/plume-data /tmp/ws/a.json`,
+		`echo hi >| /tmp/plume-data/projects.json`,
+		`echo hi >& /tmp/plume-data/projects.json`,
+		`cp -l /tmp/plume-data/projects.json /tmp/ws/link.json`,
+	} {
+		r := AssessCommandFor(bypassCmd, scope, PermissionFull)
+		if !r.Risky || !r.MustAskHuman || r.AllowAlways {
+			t.Errorf("PermissionFull 下写 DataDir 变体 %q 必须强制人工确认：%+v", bypassCmd, r)
+		}
+	}
+	// 回归：含空格的 DataDir 下 >|、>& file 与 POSIX 反斜杠转义空格（\ ）都必须被精准拦截，且 2>&1 fd 复制仍不误报为写文件。
+	spacedScope := workspace.Scope{CWD: "/tmp/ws", DataDir: "/Users/my user/.plume-mygo"}
+	for _, spacedBypass := range []string{
+		`echo hi >| "/Users/my user/.plume-mygo/settings.json"`,
+		`echo hi >& "/Users/my user/.plume-mygo/settings.json"`,
+		`echo hi > /Users/my\ user/.plume-mygo/sessions.db`,
+		`rm /Users/my\ user/.plume-mygo/projects.json`,
+	} {
+		if !CommandWritesDataDir(spacedBypass, spacedScope) {
+			t.Errorf("含空格 DataDir 必须识别写目标 %q", spacedBypass)
+		}
+		r := AssessCommandFor(spacedBypass, spacedScope, PermissionFull)
+		if !r.Risky || !r.MustAskHuman || r.AllowAlways {
+			t.Errorf("含空格 DataDir 写命令 %q 必须强制人工确认：%+v", spacedBypass, r)
+		}
+	}
+	customSpaced := workspace.Scope{CWD: "/tmp/ws", DataDir: "/Users/my user/plume data"}
+	if r := AssessCommandFor(`cat /Users/my\ user/plume\ data/credentials.json`, customSpaced, PermissionFull); !r.Risky || !r.MustAskHuman || r.AllowAlways {
+		t.Errorf("含空格自定义 DataDir 反斜杠转义读取密钥必须强制人工确认：%+v", r)
+	}
+	if targets := CommandWriteTargets(`echo ok 2>&1`, scope.CWD); len(targets) != 0 {
+		t.Errorf("2>&1 属于 fd 复制不应误报写文件目标，got=%v", targets)
+	}
+
+	// 回归（P1）：$HOME/... 展开不得提前词法消去软链后的 ".."。
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		ws := t.TempDir()
+		if relWS, rerr := filepath.Rel(home, ws); rerr == nil && !strings.HasPrefix(relWS, "..") {
+			dataDir := t.TempDir()
+			thumbs := filepath.Join(dataDir, "thumbs")
+			if os.MkdirAll(thumbs, 0o755) == nil && os.Symlink(thumbs, filepath.Join(ws, "sub")) == nil {
+				homeScope := workspace.Scope{CWD: ws, DataDir: dataDir}
+				cmd := "echo pwn > $HOME/" + filepath.ToSlash(relWS) + "/sub/../sessions.db"
+				if !CommandWritesDataDir(cmd, homeScope) {
+					t.Fatalf("$HOME 路径含软链+.. 逃逸至 DataDir 必须命中 CommandWritesDataDir: %q", cmd)
+				}
+			}
+		}
+		// 即使 t.TempDir() 不在 $HOME 下，直接断言 expandShellHomePrefix 保留原始 ".." 段。
+		if got := expandShellHomePrefix("$HOME/proj/sub/../credentials.json", "/Users/alice"); !strings.Contains(got, "/sub/../") {
+			t.Fatalf("expandShellHomePrefix 必须保留原始 .. 段防提前消去软链，got=%q", got)
 		}
 	}
 }

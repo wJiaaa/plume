@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
+	"plume/internal/project"
 	"plume/internal/session"
 	"plume/internal/ui/form"
 )
@@ -33,11 +34,16 @@ type archivedFlatRow struct {
 	summary  session.Summary
 }
 
-func archivedSessionsSignature(sessions []session.Summary, query, projectFilter string) uint64 {
+func archivedSessionsSignature(sessions []session.Summary, projects []project.Project, query, projectFilter string) uint64 {
 	h := uint64(14695981039346656037)
 	h = fnvMixString(h, query)
 	h = fnvMixString(h, projectFilter)
 	h = fnvMixUint64(h, uint64(len(sessions)))
+	h = fnvMixUint64(h, uint64(len(projects)))
+	for i := range projects {
+		h = fnvMixString(h, projects[i].ID)
+		h = fnvMixString(h, projects[i].Name)
+	}
 	for i := range sessions {
 		s := &sessions[i]
 		if !s.Archived {
@@ -63,7 +69,7 @@ func (a *app) archivedGroupKeyFor(s session.Summary) string {
 }
 
 func (a *app) archivedSessionsCached(query, projectFilter string) (allCount int, filtered []session.Summary) {
-	sig := archivedSessionsSignature(a.sessions, query, projectFilter)
+	sig := archivedSessionsSignature(a.sessions, a.projects, query, projectFilter)
 	if a.archivedCacheValid && a.archivedCacheSig == sig && a.archivedCacheCount == len(a.sessions) {
 		return a.archivedAllCount, a.archivedFiltered
 	}
@@ -173,7 +179,8 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette, m locales.Messages) {
 					a.archivedProjectFilter = archivedLooseGroupKey
 				}
 			})
-			if len(groups) > 0 && query == "" {
+			forceExpanded := query != "" || a.archivedProjectFilter != "" || a.archivedSelectMode
+			if len(groups) > 0 && !forceExpanded {
 				anyCollapsed := false
 				for _, g := range groups {
 					if !a.archivedExpandedGroups[g.key] {
@@ -221,33 +228,24 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette, m locales.Messages) {
 			if query != "" || a.archivedProjectFilter != "" {
 				emptyMsg = m.SettingsArchivedEmptySearch()
 			}
-			ui.Column(c).FillWidth().Radius(p.rCard).Background(p.card).Border(1, p.lineSoft).Children(func() {
-				ui.Box(c).FillWidth().Padding(28, 16).Center().Children(func() {
-					ui.Text(c, emptyMsg).FontSize(13).TextColor(p.inkFaint)
-				})
+			ui.Box(c).FillWidth().Padding(28, 16).Center().Radius(p.rCard).Background(p.card).Border(1, p.lineSoft).Children(func() {
+				ui.Text(c, emptyMsg).FontSize(13).TextColor(p.inkFaint)
 			})
 			return
 		}
 		now := c.Now()
 		reduced := a.reduceMotion(c)
+		forceExpanded := query != "" || a.archivedProjectFilter != "" || a.archivedSelectMode
 		rows := make([]archivedFlatRow, 0, len(groups)+len(archived))
 		for gi, g := range groups {
-			expanded := query != "" || a.archivedExpandedGroups[g.key]
+			expanded := forceExpanded || a.archivedExpandedGroups[g.key]
 			rows = append(rows, archivedFlatRow{
-				key:      "hdr:" + g.key,
-				isHeader: true,
-				first:    gi == 0,
-				groupKey: g.key,
-				label:    g.label,
-				count:    len(g.sessions),
-				expanded: expanded,
+				key: "hdr:" + g.key, isHeader: true, first: gi == 0,
+				groupKey: g.key, label: g.label, count: len(g.sessions), expanded: expanded,
 			})
 			if expanded {
 				for _, s := range g.sessions {
-					rows = append(rows, archivedFlatRow{
-						key:     "sess:" + s.ID,
-						summary: s,
-					})
+					rows = append(rows, archivedFlatRow{key: "sess:" + s.ID, summary: s})
 				}
 			}
 		}
@@ -260,30 +258,35 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette, m locales.Messages) {
 		ui.List(c.Key("arch-groups-list"), &a.archivedListState, len(rows), func(i int) {
 			r := rows[i]
 			if r.isHeader {
-				hdr := ui.ButtonBase(c.Key("arch-grp-hdr-"+r.groupKey)).FillWidth().Height(38).Padding(0, 14).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(r.label)
+				hdr := ui.ButtonBase(c.Key("arch-grp-hdr-"+r.groupKey)).FillWidth().Height(38).Padding(0, 14).AlignItems(ui.Center).Label(r.label)
 				if !r.first {
 					hdr.BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
 				}
-				if hdr.Hovered() {
-					hdr.Background(p.cardHover.Alpha(0.6))
+				if !forceExpanded {
+					hdr.Cursor(ui.CursorPointer)
+					if hdr.Hovered() {
+						hdr.Background(p.cardHover.Alpha(0.6))
+					}
+					p.hover(hdr)
 				}
 				gKey := r.groupKey
-				p.hover(hdr).Children(func() {
+				hdr.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						rotatingChevron(c, r.expanded, 12, p.inkFaint, 0, reduced)
+						if !forceExpanded {
+							rotatingChevron(c, r.expanded, 12, p.inkFaint, 0, reduced)
+						}
 						ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
 						ui.Text(c, r.label).FontSize(13).FontWeight(500).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
 						ui.Text(c, fmt.Sprintf("%d", r.count)).FontSize(11.5).TextColor(p.inkFaint).FontFeatures("tnum").Shrink(0)
 					})
 				})
-				hdr.OnClick(func() {
-					a.archivedExpandedGroups[gKey] = !a.archivedExpandedGroups[gKey]
-				})
+				if !forceExpanded {
+					hdr.OnClick(func() { a.archivedExpandedGroups[gKey] = !a.archivedExpandedGroups[gKey] })
+				}
 				return
 			}
 			a.buildArchivedSessionRow(c, r.summary, now, p, m)
-		}).Grow(1).MinHeight(0).FillWidth().Radius(p.rCard).Background(p.card).
+		}).Shrink(1).MinHeight(0).FillWidth().Radius(p.rCard).Background(p.card).
 			Border(1, p.lineSoft).Clip().TrackScroll(&a.settingsScroll)
 	})
 }
@@ -361,7 +364,12 @@ func (a *app) buildArchivedSessionRow(c *ui.Context, s session.Summary, now time
 		}
 		p.hover(openBtn).Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					if s.Pinned {
+						ui.Icon(c, iconPin).Size(12, 12).TextColor(p.accent).Shrink(0)
+					}
+					ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
+				})
 				ui.Text(c, detail).FontSize(12).TextColor(p.inkFaint).SingleLine()
 			})
 		})

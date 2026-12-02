@@ -89,6 +89,16 @@ func (a *app) buildSidebarTopRow(c *ui.Context, p palette, topBarH, sidebarW, op
 
 // buildSidebarInner 画侧栏内部的新对话按钮与可滚动会话列表，供常规卡片侧栏和窄窗抽屉共用。
 func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scroll *ui.ScrollState) {
+	if a.sessionList.projDrag.active {
+		if _, idx := a.findProject(a.sessionList.projDrag.projID); idx < 0 || a.isSectionCollapsed(sectionKeyProjects) {
+			a.sessionList.projDrag = sidebarProjectDragState{}
+		}
+	}
+	if a.sessionList.sessDrag.active {
+		if _, ok := a.findSession(a.sessionList.sessDrag.sessionID); !ok {
+			a.sessionList.sessDrag = sidebarSessionDragState{}
+		}
+	}
 	m := locales.In(c.Locale())
 	ui.Box(c).Shrink(0).Padding(6, 10, 4, 10).Children(func() {
 		a.newChatRow(c, p)
@@ -99,16 +109,10 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 		ScrollbarStyle(plumeSubtleScrollbarStyle(p, 8)).Children(func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Children(func() {
 			groups := a.sidebarGroups()
-			inProgress := a.syncInProgressOrder()
 			pinned, byProject, loose := groups.pinned, groups.byProject, groups.loose
 			now := c.Now()
 			c.After(sessionTimeRefreshStep)
 			firstSection := true
-
-			if len(inProgress) > 0 {
-				a.buildSidebarInProgressSection(c, keyPrefix, inProgress, now, p)
-				firstSection = false
-			}
 
 			if len(pinned) > 0 {
 				pinWrap := ui.Column(c.Key(keyPrefix + "sec-wrap-pinned")).FillWidth()
@@ -182,7 +186,6 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 			}
 		})
 	})
-	a.sessionList.suppressNextClick = false
 }
 
 // buildSidebarDrawer 在窄窗口（< compactWindowWidth）下把侧栏画成覆盖正文的浮层抽屉，不挤压对话列。
@@ -195,18 +198,20 @@ func (a *app) buildSidebarDrawer(c *ui.Context, p palette, topInset float32) {
 	drawerW := min(sidebarDefaultWidth, max(float32(220), winW-railWidth-48))
 	scrimAlpha := lerpFloat32(0.24, 0.40, p.darkMix)
 	ui.Overlay(c, func() {
-		p.motion(
+		backdrop := p.motion(
 			ui.Box(c.Key("sidebar-drawer-backdrop")).Absolute().Left(railWidth).Top(topInset).Right(0).Bottom(0).
 				Background(ui.RGBA(0, 0, 0, scrimAlpha)),
 			motion.BackdropFade(),
 		)
+		backdropPressed := backdrop.Pressed()
 		drawer := ui.Column(c.Key("sidebar-drawer")).Absolute().Left(railWidth).Top(topInset).
 			Width(drawerW).Height(max(float32(0), winH-topInset-cardInset)).
 			Radius(p.rCard).Background(p.sidebarSurface).Border(1, p.lineFloat).Clip().
 			Role(ui.RoleNavigation).Label(m.SidebarNavLabel())
 		p.motion(drawer, motion.Drawer(false))
 		a.applyDialogShadow(drawer, p)
-		if !a.hasSessionOverlay() && (drawer.PressedOutside() || drawer.OverlayShortcut(0, ui.KeyEscape)) {
+		hasTopOverlay := a.hasSessionOverlay() || a.projectMenu != nil || a.sessionList.projectSortMenuOpen || a.hasProjectDialog() || a.hasModalBackdropOpen()
+		if !hasTopOverlay && (backdropPressed || drawer.OverlayShortcut(0, ui.KeyEscape)) {
 			a.sidebarOpen = false
 		}
 		drawer.Children(func() {
@@ -317,7 +322,7 @@ func (a *app) sectionHeader(
 						summaryAlpha = 0
 					}
 					summaryBox := ui.Row(c.Key(key + "-summary")).MinWidth(20).Justify(ui.End).AlignItems(ui.Center)
-					alpha := summaryBox.AnimateTo("alpha", summaryAlpha, hoverFadeAnimation(reduced))
+					alpha := animateToOrJump(summaryBox, "alpha", summaryAlpha, hoverFadeAnimation(), reduced)
 					summaryBox.Opacity(alpha).Children(func() {
 						a.buildGroupActivity(c, sessions, foreground, p)
 					})

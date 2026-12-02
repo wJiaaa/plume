@@ -61,8 +61,8 @@ func VerticalScrollThumb(c *ui.Context, p theme.Palette, key string, st *ui.Scro
 		targetOpacity = 0.85
 		targetWidth = 6
 	}
-	opacity := grab.AnimateTo("thumb-opacity", targetOpacity, theme.AnimOrInstant(ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut}, reduced))
-	width := grab.AnimateTo("thumb-width", targetWidth, theme.AnimOrInstant(ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, reduced))
+	opacity := theme.AnimateToOrJump(grab, "thumb-opacity", targetOpacity, ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut}, reduced)
+	width := theme.AnimateToOrJump(grab, "thumb-width", targetWidth, ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, reduced)
 	grab.Children(func() {
 		ui.Box(c).Absolute().Top(4).Right(2 - (width-4)/2).Width(width).Height(thumbH).
 			Radius(width / 2).Background(p.InkFaint).Opacity(opacity).IgnoreInput(true)

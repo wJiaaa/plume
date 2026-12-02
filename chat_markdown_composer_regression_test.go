@@ -34,21 +34,15 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 		t.Fatalf("界面字号 16 时正文应为 17，got=%v", th16.FontSize)
 	}
 
-	// 宽档随窗口宽度动态伸缩 864–1200px，且侧栏开合不改目标列宽。
+	// 宽档固定为 1120px（与 95f1c993 基线一致），且侧栏开合不改目标列宽。
 	h.app.prefs.WideChat = false
 	h.app.lastWinW = 1600
 	if got := h.app.chatMaxWidth(); got != contentMaxWidth {
 		t.Fatalf("标准档应固定 864，got=%v", got)
 	}
 	h.app.prefs.WideChat = true
-	if got := wideChatMaxWidthFor(900); got != 864 {
-		t.Fatalf("900px 窗宽档下限应夹到 864，got=%v", got)
-	}
-	if got := wideChatMaxWidthFor(1220); got != 1000 {
-		t.Fatalf("1220px 窗宽档应为 1000，got=%v", got)
-	}
-	if got := wideChatMaxWidthFor(1800); got != 1200 {
-		t.Fatalf("超宽窗宽档上限应夹到 1200，got=%v", got)
+	if got := h.app.chatMaxWidth(); got != contentWideMaxWidth {
+		t.Fatalf("宽档应固定 1120，got=%v", got)
 	}
 	h.app.lastWinW = 1320
 	wOpen := h.app.chatMaxWidth()

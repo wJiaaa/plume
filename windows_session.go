@@ -176,16 +176,19 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 
 	headerH := float32(32)
 	leftPad := float32(12)
+	rightPad := float32(12)
 	if runtime.GOOS == "darwin" {
 		headerH = 44
 		bar := c.TitleBar()
 		leftPad = max(bar.Left+10, float32(78))
+	} else if runtime.GOOS == "windows" {
+		rightPad = 0
 	}
 
 	m := locales.In(c.Locale())
 	ui.Column(c.Key("sw-root-" + sw.sessionID)).Fill().Background(p.shell).Children(func() {
 		ui.Row(c.Key("sw-header-"+sw.sessionID)).Height(headerH).Shrink(0).FillWidth().
-			Padding(0, 12, 0, leftPad).Gap(8).AlignItems(ui.Center).
+			Padding(0, rightPad, 0, leftPad).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).DragWindow().Children(func() {
 			ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.inkFaint).Shrink(0)
 			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)

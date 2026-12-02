@@ -12,51 +12,30 @@ import (
 	"plume/internal/session"
 )
 
-func TestSidebarInProgressStayUntilLeaveAndZeroMsgFilter(t *testing.T) {
+func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 	h := newHarness(t)
 	now := time.Now().UnixMilli()
 	s1 := session.Summary{ID: "s-run-1", Title: "任务一", MessageCount: 2, UpdatedAt: now}
-	s2 := session.Summary{ID: "s-run-2", Title: "任务二", MessageCount: 2, UpdatedAt: now}
 	sEmpty := session.Summary{ID: "s-empty", Title: "", MessageCount: 0, UpdatedAt: now - 5000}
-	h.app.sessions = []session.Summary{s1, s2, sEmpty}
+	h.app.sessions = []session.Summary{s1, sEmpty}
 
-	// 0 消息且无标题的历史会话在侧栏隐藏。
+	// 0 消息且无标题的历史会话在侧栏隐藏；有消息或正在运行则保留展示。
 	if h.app.shouldShowSessionInSidebar(sEmpty) {
 		t.Fatal("0 消息且无标题的历史会话应在侧栏过滤隐藏")
 	}
-
-	// 按进入先后排序：s2 先开始，s1 后开始。
-	_, c2 := context.WithCancel(context.Background())
-	_, c1 := context.WithCancel(context.Background())
-	h.app.views[s2.ID] = &sessionView{id: s2.ID, cancel: c2}
-	h.app.currentID = s2.ID
-	got := h.app.syncInProgressOrder()
-	if len(got) != 1 || got[0].ID != s2.ID {
-		t.Fatalf("进行中应仅有 s2，got=%+v", got)
+	if !h.app.shouldShowSessionInSidebar(s1) {
+		t.Fatal("有消息会话应在侧栏展示")
 	}
-	h.app.views[s1.ID] = &sessionView{id: s1.ID, cancel: c1}
-	got = h.app.syncInProgressOrder()
-	if len(got) != 2 || got[0].ID != s2.ID || got[1].ID != s1.ID {
-		t.Fatalf("进行中应保持进入先后顺序 [s2, s1]，got=%+v", got)
-	}
-
-	// 当前正看着 s2，s2 跑完时不立即从进行中撤出；切走后才撤出。
-	h.app.views[s2.ID].cancel = nil
-	got = h.app.syncInProgressOrder()
-	if len(got) != 2 || got[0].ID != s2.ID {
-		t.Fatalf("当前会话跑完尚未切走时应继续留驻「进行中」，got=%+v", got)
-	}
-	h.app.currentID = s1.ID
-	got = h.app.syncInProgressOrder()
-	if len(got) != 1 || got[0].ID != s1.ID {
-		t.Fatalf("切走后已完成的 s2 应从「进行中」撤出，got=%+v", got)
+	h.app.views[sEmpty.ID] = &sessionView{id: sEmpty.ID, cancel: func() {}}
+	if !h.app.shouldShowSessionInSidebar(sEmpty) {
+		t.Fatal("正在运行的空会话应在侧栏展示")
 	}
 }
 
-func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
+func TestProjectDefaultUpdatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 	h := newHarness(t)
-	if got := (preferences{}).projectSortMode(); got != "created" {
-		t.Fatalf("项目默认排序应为 created，got=%q", got)
+	if got := (preferences{}).projectSortMode(); got != "updated" {
+		t.Fatalf("项目默认排序应保持队友基线 updated，got=%q", got)
 	}
 
 	dir := t.TempDir()

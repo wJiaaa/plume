@@ -121,7 +121,7 @@ func (a *app) panelStateForSave(open bool, width float32, tabs []*panelTab, acti
 			}
 			saved = savedPanelTab{Kind: string(panelGit), Dir: dir}
 		case panelTerminal:
-			saved = savedPanelTab{Kind: string(panelTerminal), Dir: tab.dir}
+			saved = savedPanelTab{Kind: string(panelTerminal), Dir: tab.dir, CustomTitle: tab.customTitle}
 		case panelSkinStudio:
 			saved = savedPanelTab{Kind: string(panelSkinStudio)}
 		default:
@@ -167,6 +167,17 @@ func (a *app) saveCurrentSessionPanelState() {
 }
 
 func (a *app) restoreSessionPanelState(sessionID string) {
+	// 离开旧会话前暂停其面板内正在播放的音视频，防止隐藏会话持续解码发声。
+	for _, tab := range a.panelTabs {
+		if tab != nil && tab.preview != nil {
+			if tab.preview.videoPlayer != nil {
+				tab.preview.videoPlayer.Pause()
+			}
+			if tab.preview.audioPlayer != nil {
+				tab.preview.audioPlayer.Pause()
+			}
+		}
+	}
 	a.closePanelAddMenu()
 	a.resetPanelHeaderTransient()
 	if a.sessionPanels != nil {
@@ -253,7 +264,7 @@ func (a *app) restoreSessionPanelState(sessionID string) {
 		case panelTerminal:
 			a.nextPanelTabID++
 			a.nextTerminalNum++
-			tab = &panelTab{id: a.nextPanelTabID, kind: panelTerminal, number: a.nextTerminalNum, dir: st.Dir}
+			tab = &panelTab{id: a.nextPanelTabID, kind: panelTerminal, number: a.nextTerminalNum, dir: st.Dir, customTitle: st.CustomTitle}
 			a.startTerminal(tab)
 		case panelSkinStudio:
 			a.nextPanelTabID++

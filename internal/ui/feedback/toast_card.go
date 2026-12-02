@@ -60,7 +60,7 @@ func ToastCard(c *ui.Context, p theme.Palette, spec ToastCardSpec) ui.Element {
 	}
 	card.MaxWidth(480).Padding(theme.Space8, theme.Space8, theme.Space8, theme.Space12).Gap(theme.Space8).
 		Radius(p.RCard).Background(p.Float).Border(1, p.LineFloat).AlignItems(ui.Center)
-	p.ApplyPopoverShadow(card)
+	p.ApplyDialogShadow(card)
 	if spec.OnHover != nil {
 		spec.OnHover(card.Hovered())
 	}
@@ -96,8 +96,9 @@ func ToastCard(c *ui.Context, p theme.Palette, spec ToastCardSpec) ui.Element {
 				btn = ui.ButtonBase(c.Key(a.Key))
 			}
 			if a.Icon != nil {
+				// Toast 已位于 coreOverlay 内，严禁在此对子按钮追加 .Tooltip(...) 触发嵌套 Overlay。
 				btn.Size(theme.HeightXS, theme.HeightXS).Radius(p.RSM).Center().
-					Cursor(ui.CursorPointer).Shrink(0).Label(a.Label).Tooltip(a.Tooltip)
+					Cursor(ui.CursorPointer).Shrink(0).Label(a.Label)
 				bg := ui.Transparent
 				fg := p.InkMuted
 				if a.Accent {

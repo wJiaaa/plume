@@ -131,22 +131,29 @@ func (a *app) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 	store, update := a.store, a.update
 	go func() {
 		updated, err := store.SetModelAndThinking(context.Background(), sessionID, modelID, effort)
-		if err != nil {
+		if update == nil {
 			return
 		}
-		if update != nil {
+		if err != nil {
 			update(func() {
 				if a.sessionModelPersistGen[sessionID] != gen {
 					return
 				}
-				a.replaceSessionSummary(updated)
+				a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				a.reloadSessions()
 			})
+			return
 		}
+		update(func() {
+			if a.sessionModelPersistGen[sessionID] != gen {
+				return
+			}
+			a.replaceSessionSummary(updated)
+		})
 	}()
 }
 
-// chooseModel 是人在模型菜单里选了一个模型：
-// - 从设置页打开：更新全局默认 a.prefs.Model；
+// chooseModel 是人在输入框模型菜单里选了一个模型：
 // - 在空白页选择：若首句正在连接/等重试弹确认重发，否则仅记为草稿临时选择（不改全局默认）；
 // - 在已有会话选择：若正连接/等待重试弹确认重发，否则记入该会话独立模型。
 func (a *app) chooseModel(index int) {
@@ -154,12 +161,6 @@ func (a *app) chooseModel(index int) {
 		return
 	}
 	chosen := a.models[index]
-	if a.modelMenuFromSettings {
-		a.modelIdx = index
-		a.prefs.Model = chosen.id
-		a.savePreferences()
-		return
-	}
 	if a.modelIdx != index && a.sessionIsConnectingOrRetrying(a.currentID) {
 		a.modelSwitchConfirm = &modelSwitchConfirmState{
 			sessionID: a.currentID,
@@ -212,6 +213,7 @@ func (a *app) confirmModelSwitchAndResend() {
 		msg := view.messages[i]
 		if msg.mine && (strings.TrimSpace(msg.text) != "" || len(msg.images) > 0) {
 			resend = &pendingModelResend{
+				msgID:   msg.id,
 				seq:     msg.seq,
 				text:    msg.text,
 				images:  append([]llm.Content(nil), msg.images...),
@@ -248,16 +250,32 @@ func (a *app) executeModelResend(view *sessionView, req *pendingModelResend) {
 	if !ok {
 		return
 	}
-	// 从内存中截断旧轮用户消息及后续回复。
-	cutIdx := len(view.messages)
-	for i := len(view.messages) - 1; i >= 0; i-- {
-		if view.messages[i].mine {
-			cutIdx = i
-			break
+	// 刷新最新 seq：连接/重试期确认时 user.seq 可能还是 -1，待旧轮取消收尾后 app_turn.go 已把真实 UserSeq 回填到该消息。
+	if req.seq < 0 {
+		for i := len(view.messages) - 1; i >= 0; i-- {
+			msg := view.messages[i]
+			if (req.msgID != 0 && msg.id == req.msgID) || (req.msgID == 0 && msg.mine) {
+				if msg.seq >= 0 {
+					req.seq = msg.seq
+				}
+				break
+			}
 		}
 	}
-	view.messages = view.messages[:cutIdx]
+	// 截断内存中旧轮用户消息及后续回复的辅助动作（仅在无持久化或 SQLite 截断成功后执行，避免失败时丢失内存状态）。
+	trimLastUserTurn := func() {
+		cutIdx := len(view.messages)
+		for i := len(view.messages) - 1; i >= 0; i-- {
+			msg := view.messages[i]
+			if (req.msgID != 0 && msg.id == req.msgID) || (req.msgID == 0 && msg.mine) {
+				cutIdx = i
+				break
+			}
+		}
+		view.messages = view.messages[:cutIdx]
+	}
 	if view.id == "" || a.store == nil || req.seq < 0 {
+		trimLastUserTurn()
 		a.startTurn(view, req.text, req.images, false, model)
 		return
 	}
@@ -268,9 +286,12 @@ func (a *app) executeModelResend(view *sessionView, req *pendingModelResend) {
 		if update != nil {
 			update(func() {
 				view.truncating = false
-				if err == nil {
-					a.replaceSessionSummary(updated)
+				if err != nil {
+					a.pushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
+					return
 				}
+				trimLastUserTurn()
+				a.replaceSessionSummary(updated)
 				a.startTurn(view, req.text, req.images, false, model)
 			})
 		}

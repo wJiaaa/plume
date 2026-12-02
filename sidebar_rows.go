@@ -102,13 +102,12 @@ func (a *app) buildSessionTreeNodes(
 }
 
 type sessionRowOpts struct {
-	nested      bool
-	childCount  int
-	projectID   string
-	dragIndex   int
-	canDrag     bool
-	rootIDs     []string
-	trailingTag string
+	nested     bool
+	childCount int
+	projectID  string
+	dragIndex  int
+	canDrag    bool
+	rootIDs    []string
 }
 
 func computeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix string, from int, pointerY float32) int {
@@ -150,15 +149,13 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		!a.sessionList.menu.belowAnchor &&
 		(a.sessionList.menu.anchorKey == "" || a.sessionList.menu.anchorKey == rowKey)
 	reveal := hovered || menuOpen
-	shellBounds := shell.Bounds()
-	prevTitleRight := ui.Local(shell, "title-r", func() float32 { return 0 })
 
-	// 3 颗 22px 按钮 + 2 处 2px 间距 + 6px 右内距 + 8px 左侧呼吸缝 = 84px。
+	// 3 颗 22px 按钮 + 2 处 2px 间距 + 6px 右内距 + 8px 左侧呼吸缝 = 84px；
+	// reveal 时行尾时间与子会话角标已卸载，标题容器右缘恒贴 mainBtn 右内距（6px），固定让位 78px 零滞后防叠字。
 	const controlsReserve float32 = 22*3 + 2*2 + 6 + 8
 	hoverClear := float32(0)
-	if shellBounds.W > 0 && *prevTitleRight > 0 {
-		controlsLeft := shellBounds.X + shellBounds.W - controlsReserve
-		hoverClear = max(float32(0), *prevTitleRight-controlsLeft)
+	if reveal {
+		hoverClear = controlsReserve - 6
 	}
 
 	openContextMenu := func(src ui.Element) {
@@ -175,13 +172,15 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 	pressed := false
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(32).Padding(0, 6, 0, 10).Radius(p.rBtn).
-			Cursor(ui.CursorPointer).Label(title).Tooltip(a.sessionHoverDetail(m, summary))
+			Cursor(ui.CursorPointer).Label(title)
 		pressed = mainBtn.Pressed()
 		if mainBtn.RightClicked() {
 			openContextMenu(mainBtn)
 		}
+		dragSuppressed := false
 		if opts.canDrag {
-			if _, dy, ok := mainBtn.Dragged(); ok {
+			_, dy, held := mainBtn.Dragged()
+			if held {
 				sd := &a.sessionList.sessDrag
 				if !sd.active {
 					b := shell.Bounds()
@@ -204,16 +203,18 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 						sd.to = computeDropTargetIndex(opts.rootIDs, a.sessionList.sessRects, opts.projectID+":", sd.from, sd.startY+sd.deltaY)
 					}
 				}
-			}
-			if _, _, ended := mainBtn.DragEnded(); ended && a.sessionList.sessDrag.active && a.sessionList.sessDrag.sessionID == summary.ID {
+			} else if a.sessionList.sessDrag.active && a.sessionList.sessDrag.sessionID == summary.ID {
 				sd := a.sessionList.sessDrag
 				a.sessionList.sessDrag = sidebarSessionDragState{}
-				if sd.started {
-					a.sessionList.suppressNextClick = true
+				if _, _, ended := mainBtn.DragEnded(); ended && sd.started {
+					dragSuppressed = true
 					if sd.from != sd.to {
 						a.reorderProjectSession(sd.projectID, sd.rootIDs, sd.from, sd.to)
 					}
 				}
+			}
+			if mainBtn.PressCanceled() && a.sessionList.sessDrag.active && a.sessionList.sessDrag.sessionID == summary.ID {
+				a.sessionList.sessDrag = sidebarSessionDragState{}
 			}
 		}
 		reduced := a.reduceMotion(c)
@@ -224,10 +225,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 				if opts.nested {
 					fontSize = 13.5
 				}
-				tb := plumeScrollTextWithClear(c, rowKey+"-title", title, fontSize, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, reduced)
-				if tb.W > 0 {
-					*prevTitleRight = tb.X + tb.W
-				}
+				plumeScrollTextWithClear(c, rowKey+"-title", title, fontSize, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, reduced)
 				if opts.childCount > 0 && !reveal {
 					collapsed := a.isParentSessionCollapsed(summary.ID)
 					tip := m.SidebarCollapseChildren(opts.childCount)
@@ -246,29 +244,16 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 					sid := summary.ID
 					badge.OnClick(func() { a.toggleParentSessionCollapsed(sid) })
 				}
-				tailTarget := float32(1)
-				if reveal {
-					tailTarget = 0
-				}
-				tailBox := ui.Box(c.Key(rowKey + "-tail")).Shrink(0)
-				tailAlpha := tailBox.AnimateTo("op", tailTarget, hoverFadeAnimation(reduced))
-				tailBox.Opacity(tailAlpha).Children(func() {
-					if opts.trailingTag != "" {
-						ui.Text(c, opts.trailingTag).FontSize(11).TextColor(p.inkFaint).SingleLine().MaxWidth(76)
-						return
-					}
+				if !reveal {
 					at := time.UnixMilli(summary.UpdatedAt)
-					ui.Text(c, sessionAgeFor(m, at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Tooltip(sessionExactTime(at))
-				})
+					ui.Text(c, sessionAgeFor(m, at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Shrink(0).Tooltip(sessionExactTime(at))
+				}
 			})
 		})
 		sessionID := summary.ID
-		mainBtn.OnClick(func() {
-			if a.sessionList.suppressNextClick {
-				return
-			}
+		if !dragSuppressed && mainBtn.Clicked() {
 			a.openSession(sessionID)
-		})
+		}
 
 		if reveal {
 			p.motion(

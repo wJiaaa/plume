@@ -147,6 +147,7 @@ type sessionDraft struct {
 
 // pendingModelResend 保存连接中/重试期间确认切换模型后的原位截断重发载荷，避免误入队列或丢失图片附件。
 type pendingModelResend struct {
+	msgID   int
 	seq     int
 	text    string
 	images  []llm.Content

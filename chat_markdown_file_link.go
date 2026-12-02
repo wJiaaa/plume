@@ -62,7 +62,7 @@ func (a *app) workspaceResolveRevision() uint64 {
 }
 
 func (a *app) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) workspaceFileRef {
-	if cwd == "" || raw == "" {
+	if raw == "" || (cwd == "" && !strings.HasPrefix(raw, localLinkScheme)) {
 		return workspaceFileRef{}
 	}
 	rev := markdownWorkspaceIndexes.revision.Load()

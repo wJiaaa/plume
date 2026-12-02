@@ -25,6 +25,41 @@ func unreadableRepoReason(dir string, err error) string {
 	return ""
 }
 
+func findNearestGitConfigs(dir string) []string {
+	cur, err := filepath.Abs(dir)
+	if err != nil {
+		return nil
+	}
+	for range 12 {
+		dotGit := filepath.Join(cur, ".git")
+		info, err := os.Lstat(dotGit)
+		if err == nil {
+			if info.IsDir() {
+				return []string{filepath.Join(dotGit, "config")}
+			}
+			if info.Mode().IsRegular() && info.Size() <= 4096 {
+				if raw, rerr := os.ReadFile(dotGit); rerr == nil {
+					line := strings.TrimSpace(string(raw))
+					if strings.HasPrefix(strings.ToLower(line), "gitdir:") {
+						gd := strings.TrimSpace(line[len("gitdir:"):])
+						if !filepath.IsAbs(gd) {
+							gd = filepath.Join(cur, gd)
+						}
+						return []string{filepath.Join(gd, "config")}
+					}
+				}
+			}
+			return nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return nil
+		}
+		cur = parent
+	}
+	return nil
+}
+
 // DiscoverSubRepos 在非 Git 根目录下探测最多 2 层深度的嵌套子仓库（上限 12 个），忽略依赖与构建目录。
 func DiscoverSubRepos(dir string) []string {
 	if strings.TrimSpace(dir) == "" {

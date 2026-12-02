@@ -331,7 +331,7 @@ func (a *app) buildModelRailButton(c *ui.Context, key, label string, active bool
 		fg = p.ink
 	}
 	p.hover(btn.Background(bg))
-	fg = p.animateColor(btn, "fg", fg, hoverFadeAnimation(a.reduceMotion(c)))
+	fg = p.animateColor(btn, "fg", fg, hoverFadeAnimation())
 	btn.Children(func() {
 		icon(fg)
 	})

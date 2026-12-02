@@ -27,6 +27,9 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 		nowTip = m.ChatQueueSendNowBusyTooltip()
 	}
 	sortable := len(view.queue) > 1
+	if view.queueDragging && (!sortable || !queueHasDragTarget(view)) {
+		view.queueDragging, view.queueDragID, view.queueDragDeltaY = false, "", 0
+	}
 	const rowH float32 = 32
 
 	p.motion(
@@ -63,15 +66,16 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 				AlignItems(ui.Center).Gap(8)
 			p.hover(row)
 			if draggingThis {
-				row.Background(p.cardHover).ZIndex(2).AnimatePose(ui.Pose{Y: offsetY}, ui.Animation{})
+				row.Background(p.cardHover).ZIndex(2)
+				if offsetY != 0 {
+					row.Translate(0, offsetY)
+				}
 			} else {
 				if row.Hovered() {
 					row.Background(p.cardHover)
 				}
 				if offsetY != 0 {
-					row.AnimatePose(ui.Pose{Y: offsetY}, animOrInstant(ui.Animation{Duration: 180 * time.Millisecond, Ease: easePlumeOut}, a.reduceMotion(c)))
-				} else {
-					row.AnimatePose(ui.Pose{}, ui.Animation{})
+					animatePoseOrInstant(row, ui.Pose{Y: offsetY}, ui.Animation{Duration: 180 * time.Millisecond, Ease: easePlumeOut}, a.reduceMotion(c))
 				}
 			}
 
@@ -90,29 +94,25 @@ func (a *app) buildQueueStrip(c *ui.Context, view *sessionView, p palette) {
 					ui.Icon(c, iconGripVertical).Size(13, 13).TextColor(gripFg)
 				})
 				if sortable {
-					if _, dy, ok := grip.Dragged(); ok {
+					if _, dy, held := grip.Dragged(); held {
 						if !view.queueDragging {
-							view.queueDragging = true
-							view.queueDragID = q.ID
-							view.queueDragFrom = idx
-							view.queueDragDeltaY = 0
+							view.queueDragging, view.queueDragID, view.queueDragFrom, view.queueDragDeltaY = true, q.ID, idx, 0
 						}
 						if view.queueDragID == q.ID {
 							minDelta := -float32(view.queueDragFrom) * rowH
 							maxDelta := float32(len(view.queue)-1-view.queueDragFrom) * rowH
 							view.queueDragDeltaY = min(max(view.queueDragDeltaY+dy, minDelta), maxDelta)
-							target := min(max(view.queueDragFrom+int(math.Round(float64(view.queueDragDeltaY/rowH))), 0), len(view.queue)-1)
-							view.queueDragTo = target
+							view.queueDragTo = min(max(view.queueDragFrom+int(math.Round(float64(view.queueDragDeltaY/rowH))), 0), len(view.queue)-1)
 						}
-					}
-					if _, _, ended := grip.DragEnded(); ended && view.queueDragging && view.queueDragID == q.ID {
+					} else if view.queueDragging && view.queueDragID == q.ID {
 						from, to := view.queueDragFrom, view.queueDragTo
-						view.queueDragging = false
-						view.queueDragID = ""
-						view.queueDragDeltaY = 0
-						if from != to && from >= 0 && from < len(view.queue) {
+						view.queueDragging, view.queueDragID, view.queueDragDeltaY = false, "", 0
+						if _, _, ended := grip.DragEnded(); ended && from != to && from >= 0 && from < len(view.queue) {
 							a.moveQueueItem(view, q.ID, to-from)
 						}
+					}
+					if grip.PressCanceled() && view.queueDragging && view.queueDragID == q.ID {
+						view.queueDragging, view.queueDragID, view.queueDragDeltaY = false, "", 0
 					}
 					if grip.Shortcut(0, ui.KeyUp) && idx > 0 {
 						a.moveQueueItem(view, q.ID, -1)
@@ -264,8 +264,8 @@ func (a *app) buildAttachmentStrip(c *ui.Context, p palette) {
 				rmReveal := fadeRevealPose(hovered)
 				rm := ui.ButtonBase(c.Key("att-rm-"+att.id)).Absolute().Top(-6).Right(-6).Size(18, 18).
 					Radius(9).Background(p.float).Border(1, p.line).Center().Cursor(ui.CursorPointer).
-					Label(m.ChatRemoveAttachmentLabel(att.name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.name)).
-					AnimatePose(rmReveal, hoverFadeAnimation(a.reduceMotion(c)))
+					Label(m.ChatRemoveAttachmentLabel(att.name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.name))
+				animatePoseOrInstant(rm, rmReveal, hoverFadeAnimation(), a.reduceMotion(c))
 				rmFg := p.inkMuted
 				if rm.Hovered() {
 					rm.Background(p.cardHover)
@@ -296,6 +296,15 @@ func quoteHoverExcerpt(text string) string {
 	return t
 }
 
+func queueHasDragTarget(view *sessionView) bool {
+	for _, it := range view.queue {
+		if it.ID == view.queueDragID {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) buildFileAttachmentChip(c *ui.Context, att pendingAttachment, p palette) {
 	ic, icCol := fileKindSVGAndColor(filepath.Ext(att.name), p)
 	tip := att.name
@@ -305,7 +314,9 @@ func (a *app) buildFileAttachmentChip(c *ui.Context, att pendingAttachment, p pa
 	chip := ui.ButtonBase(c.Key("att-file-"+att.id)).Height(32).MaxWidth(240).Padding(0, 12, 0, 8).Gap(6).
 		Radius(p.rBtn).Background(p.card).Border(1, p.line).AlignItems(ui.Center).
 		Label(att.name).Tooltip(tip)
-	if att.sourcePath != "" {
+	if att.sourcePath == "" {
+		chip.Disabled(true)
+	} else {
 		chip.Cursor(ui.CursorPointer)
 		if chip.Hovered() {
 			chip.Background(p.cardHover)

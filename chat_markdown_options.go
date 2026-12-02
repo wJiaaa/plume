@@ -27,15 +27,13 @@ func isAppBundlePath(p string) bool {
 
 // configureMarkdownOptions 为回复/气泡 Markdown 接通文件芯片、内嵌图片、右键菜单、悬停预览与极简表格钩子。
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
-	allowFuzzy, fuzzyWait := a.fuzzyFileRefWindow(msgID, c.Now())
-	fuzzyWakeScheduled := false
 	msgs := locales.In(c.Locale())
 	svc := c.Services()
 	opts.FileActionBar = func(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int) {
 		markdownFileActionBar(c, link, actions, start, p, a.reduceMotion(c))
 	}
 	opts.StripEmoji = opts == &a.md || opts == &a.thinkingMD
-	anim := hoverFadeAnimation(a.reduceMotion(c))
+	anim := hoverFadeAnimation()
 	opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
 		return p.animateColor(el, key, target, anim)
 	}
@@ -49,16 +47,26 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		if ref := a.resolveWorkspaceFileRef(cwd, code, svc); ref.ok {
 			return encodeWorkspaceFileQuery(code), true
 		}
-		// 工作区外本机绝对路径（含 ~/）通过随机 Nonce 令牌安全放行，严禁直接注入裸路径。
+		// 工作区外本机绝对路径（含 ~/）复用与当前会话一致的 touched 维度，避免与工作区解析交替清空 fileRefCache。
 		pathPart, line, endLine := splitFilePathAndLine(strings.TrimSpace(code))
 		if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
-			if extRef := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine); extRef.ok {
+			cacheKey := "ext:" + code
+			rev := markdownWorkspaceIndexes.revision.Load()
+			touched := 0
+			if view := a.currentView(); view != nil {
+				touched = len(view.touchedFiles)
+			}
+			if cached, ok := a.fileRefCache.lookup(cwd, rev, a.currentID, touched, cacheKey); ok {
+				if cached.ok {
+					return encodeLocalFileLinkDest(cached), true
+				}
+				return "", false
+			}
+			extRef := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine)
+			a.fileRefCache.store(cwd, rev, a.currentID, touched, cacheKey, extRef)
+			if extRef.ok {
 				return encodeLocalFileLinkDest(extRef), true
 			}
-		}
-		if !allowFuzzy && !fuzzyWakeScheduled && fuzzyWait > 0 {
-			fuzzyWakeScheduled = true
-			c.After(fuzzyWait)
 		}
 		return "", false
 	}
@@ -167,18 +175,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		}
 	}
 	opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
-		if tipFn := a.buildFileRefPreviewTooltip(c, p, dest, cwd); tipFn != nil {
-			return tipFn
-		}
-		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
-		if !ref.ok {
-			return nil
-		}
-		shown := markdownFileRefTooltip(ref)
-		return func(tip ui.Element) {
-			applyTooltipLook(c, tip, p)
-			tip.Children(func() { ui.Text(c, shown).FontSize(12).TextColor(p.ink) })
-		}
+		return a.buildFileRefPreviewTooltip(c, p, dest, cwd)
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		if _, _, _, ok := decodeCandidatesLinkDest(dest); ok {
@@ -222,9 +219,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 			}
 			a.openMarkdownImageLightbox(cwd, msgID, info.URL, title)
 		}
-		opts.OnImageClick = func(dest, alt string) {
-			a.openMarkdownImageLightbox(cwd, msgID, dest, alt)
-		}
+		opts.OnImageClick = nil
 	} else {
 		opts.LoadImage = nil
 		opts.OpenImage = nil
@@ -257,7 +252,7 @@ func (a *app) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Opt
 	opts.CodeLink = nil
 	opts.LinkIcon = nil
 	opts.Preview = nil
-	anim := hoverFadeAnimation(a.reduceMotion(c))
+	anim := hoverFadeAnimation()
 	opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
 		return p.animateColor(el, key, target, anim)
 	}

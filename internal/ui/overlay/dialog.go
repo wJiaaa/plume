@@ -107,8 +107,9 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 			}
 		})
 
+		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 时误关弹窗。
 		if !spec.BlockClose && spec.OnClose != nil &&
-			(backdropPressed || card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape)) {
+			(backdropPressed || card.OverlayShortcut(0, ui.KeyEscape)) {
 			spec.OnClose()
 		}
 	})

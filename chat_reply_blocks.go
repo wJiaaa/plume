@@ -148,7 +148,11 @@ func (a *app) buildThinkingBlock(c *ui.Context, view *sessionView, m *chatMessag
 						}
 					}
 					if m.thinkingPinned {
-						m.thinkingScroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+						if a.reduceMotion(c) {
+							m.thinkingScroll.Y = math.MaxFloat32
+						} else {
+							m.thinkingScroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: 150 * time.Millisecond, Ease: easePlumeOut})
+						}
 					}
 				}
 				ui.Scroll(c.Key("think-scroll-" + stateKey)).FillWidth().MaxHeight(maxH).TrackScroll(&m.thinkingScroll).

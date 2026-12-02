@@ -70,15 +70,19 @@ func (a *app) buildFileRefPreviewTooltip(c *ui.Context, p palette, dest, cwd str
 			})
 		}
 	}
-	ref := a.parseWorkspaceFileRef(cwd, dest)
+	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRef 与非阻塞 preferredEditorCached，严禁同步磁盘 I/O。
+	ref := a.resolveWorkspaceFileRef(cwd, dest, c.Services())
 	if !ref.ok {
 		return nil
 	}
-	shown := formatPathWithLine(ref.relPath, ref.line, ref.endLine)
+	shown := markdownFileRefTooltip(ref)
+	if shown == "" {
+		shown = formatPathWithLine(ref.relPath, ref.line, ref.endLine)
+	}
 	hint := m.MdFileHoverOpenHint()
 	if ref.isDir {
 		hint = m.SettingsRevealInFinder()
-	} else if ed, ok := a.preferredEditor(); ok {
+	} else if ed, ok := a.preferredEditorCached(); ok {
 		hint = hint + " · " + ed.Name
 	}
 	return func(tip ui.Element) {
@@ -245,10 +249,11 @@ func (a *app) buildFileCandidatesPopover(c *ui.Context, p palette) {
 	scrimAlpha := lerpFloat32(0.22, 0.38, p.darkMix)
 
 	ui.Overlay(c, func() {
-		p.motion(
+		backdrop := p.motion(
 			ui.Box(c.Key("fcand-backdrop")).Absolute().Fill().Background(ui.RGBA(0, 0, 0, scrimAlpha)),
 			motion.BackdropFade(),
 		)
+		backdropPressed := backdrop.Pressed()
 		card := ui.Column(c.Key("fcand-card")).Absolute().Left((winW-cardW)/2).Top(max(float32(64), winH*0.20)).
 			Width(cardW).Radius(p.rDialog).Background(p.float).Border(1, p.lineFloat).Padding(12).Gap(6).
 			Modal().Role(ui.RoleDialog).Label(m.MdFileCandidatesTitle())
@@ -256,7 +261,7 @@ func (a *app) buildFileCandidatesPopover(c *ui.Context, p palette) {
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
 
-		if card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape) {
+		if backdropPressed || card.OverlayShortcut(0, ui.KeyEscape) {
 			a.fileCandidatesMenu = nil
 		}
 		card.Children(func() {

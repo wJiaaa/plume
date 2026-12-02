@@ -204,20 +204,25 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 	p := a.resolvedThemePalette(c)
 	applyPlumeThemeContext(c, p)
-	c.Root().Background(p.shell)
+	c.Root().Background(p.shell).ObserveInput(func(ev ui.InputEvent) {
+		a.shiftHeld = ev.Mods&ui.Shift != 0
+	})
 
 	headerH := float32(32)
 	leftPad := float32(12)
+	rightPad := float32(10)
 	if runtime.GOOS == "darwin" {
 		headerH = 40
 		bar := c.TitleBar()
 		leftPad = max(bar.Left+10, float32(76))
+	} else if runtime.GOOS == "windows" {
+		rightPad = 0
 	}
 
 	m := locales.In(c.Locale())
 	ui.Column(c.Key(fmt.Sprintf("pw-root-%d", pw.id))).Fill().Background(p.shell).Children(func() {
 		ui.Row(c.Key(fmt.Sprintf("pw-hdr-%d", pw.id))).Height(headerH).Shrink(0).FillWidth().
-			Padding(0, 10, 0, leftPad).Gap(8).AlignItems(ui.Center).
+			Padding(0, rightPad, 0, leftPad).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).DragWindow().Children(func() {
 			ui.Icon(c, pw.tab.icon()).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
 			ui.Text(c, pw.tab.labelFor(m)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)

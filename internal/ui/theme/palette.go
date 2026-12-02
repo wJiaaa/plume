@@ -109,7 +109,7 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 			Dark:           true,
 			DarkMix:        1,
 			WindowBg:       bg,
-			WindowTint:     bg.Mix(fg, 0.04*k).Alpha(0.78),
+			WindowTint:     floatCol.Alpha(0.60),
 			Shell:          bg,
 			Sidebar:        sidebarBase,
 			SidebarSurface: sidebarSurface,

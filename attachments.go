@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -133,8 +134,30 @@ func (a *app) saveImageAttachment(name string, raw []byte, mediaType string) (pe
 		if err := writeFileAtomic(dst, raw, 0o600); err != nil {
 			return pendingAttachment{}, err
 		}
+	} else {
+		// 复贴旧哈希文件时刷新原图与缩略图 mtime，若恰被并发 GC 删去则回落原子补写，彻底消除竞态微窗。
+		now := time.Now()
+		if err := os.Chtimes(dst, now, now); err != nil {
+			if werr := writeFileAtomic(dst, raw, 0o600); werr != nil {
+				return pendingAttachment{}, werr
+			}
+		}
+		_ = os.Chtimes(mediaThumbPath(dir, filename, mediaThumbLargeMax), now, now)
+		_ = os.Chtimes(mediaThumbPath(dir, filename, mediaThumbSmallMax), now, now)
 	}
-	generateMediaThumbnails(dir, filename, raw, mediaType)
+	if a.update != nil {
+		rawCopy := append([]byte(nil), raw...)
+		update := a.update
+		go func() {
+			generateMediaThumbnails(dir, filename, rawCopy, mediaType)
+			update(func() {
+				delete(a.mediaBitmaps.failed, mediaThumbPath(dir, filename, mediaThumbLargeMax))
+				delete(a.mediaBitmaps.failed, mediaThumbPath(dir, filename, mediaThumbSmallMax))
+			})
+		}()
+	} else {
+		generateMediaThumbnails(dir, filename, raw, mediaType)
+	}
 	if bmp, err := ui.DecodeBitmap(raw); err == nil {
 		a.mediaBitmaps.put(filename, bmp, maxMediaBitmapCache)
 	}
@@ -258,14 +281,17 @@ func (a *app) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) {
 	return nil, true
 }
 
-// mediaThumbBitmapState 优先解码 session-media/thumbs/ 对应尺寸缩略图（非 GIF），缺失时平滑回退原图。
+// mediaThumbBitmapState 优先读取内存缓存中的缩略图（零同步 os.Stat），未命中时由后台异步解码，缩略图缺失则自动回退原图。
 func (a *app) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool) {
 	if relPath == "" {
 		return nil, false
 	}
 	if !filepath.IsAbs(relPath) && !strings.EqualFold(filepath.Ext(relPath), ".gif") && a.dataDir != "" {
 		if thumb := mediaThumbPath(a.mediaDir(), relPath, maxSide); thumb != "" {
-			if _, err := os.Stat(thumb); err == nil {
+			if cached, ok := a.mediaBitmaps.get(thumb); ok {
+				return cached, false
+			}
+			if !a.mediaBitmaps.failed[thumb] {
 				return a.mediaBitmapState(thumb)
 			}
 		}

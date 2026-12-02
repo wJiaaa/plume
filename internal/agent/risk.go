@@ -233,15 +233,11 @@ func isReadOnlyGoArgsSafe(sub string, args []string) bool {
 }
 
 func extractCommandPathTokens(cmd string) []string {
-	raw := strings.FieldsFunc(cmd, func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == '\r' ||
-			r == '|' || r == ';' || r == '&' || r == '<' || r == '>' || r == '(' || r == ')'
-	})
-	out := make([]string, 0, len(raw)*2)
-	for _, tok := range raw {
-		clean := strings.Trim(tok, `"'`+"`")
+	var out []string
+	addTok := func(tok string) {
+		clean := strings.Trim(strings.TrimSpace(tok), `"'`+"`")
 		if clean == "" {
-			continue
+			return
 		}
 		out = append(out, clean)
 		// 兼容 --file=/path 或 KEY=/path 形式的键值参数。
@@ -252,6 +248,20 @@ func extractCommandPathTokens(cmd string) []string {
 			}
 		}
 	}
+	// 先按引号感知的词法切分，完整保留带空格的引用路径（如 "/Users/my user/.plume-mygo/x"）。
+	for _, piece := range splitShellPieces(cmd) {
+		for _, w := range splitShellWords(piece) {
+			addTok(w.text)
+		}
+	}
+	// 再补充经典标点分隔切词以兼容括号/未切开粘连路径。
+	raw := strings.FieldsFunc(cmd, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' ||
+			r == '|' || r == ';' || r == '&' || r == '<' || r == '>' || r == '(' || r == ')'
+	})
+	for _, tok := range raw {
+		addTok(tok)
+	}
 	return out
 }
 
@@ -259,11 +269,20 @@ func expandShellHomePrefix(tok, homeDir string) string {
 	if homeDir == "" {
 		return tok
 	}
+	joinRaw := func(base, rest string) string {
+		// 保留原始 ".." 段交由 workspace.ExpandAndAbs 先解软链，避免 filepath.Join 提前词法消去。
+		trimmed := strings.TrimRight(base, `/\`)
+		cleanRest := strings.TrimLeft(rest, `/\`)
+		if cleanRest == "" {
+			return base
+		}
+		return trimmed + string(filepath.Separator) + cleanRest
+	}
 	switch {
 	case strings.HasPrefix(tok, "$HOME/"):
-		return filepath.Join(homeDir, tok[len("$HOME/"):])
+		return joinRaw(homeDir, tok[len("$HOME/"):])
 	case strings.HasPrefix(tok, "${HOME}/"):
-		return filepath.Join(homeDir, tok[len("${HOME}/"):])
+		return joinRaw(homeDir, tok[len("${HOME}/"):])
 	case tok == "$HOME" || tok == "${HOME}":
 		return homeDir
 	default:

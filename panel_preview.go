@@ -10,7 +10,6 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -146,12 +145,11 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 	st.stopLoad()
 	st.cleanupMedia()
 	ctx, cancel := context.WithCancel(context.Background())
-	st.loadCancel = cancel
+	st.loadCtx, st.loadCancel = ctx, cancel
 	st.loadGen++
 	gen := st.loadGen
-	st.mode = previewLoading
-	st.errText = ""
-	st.pdfWebViewFailed = false
+	st.mode, st.errText, st.pdfWebViewFailed = previewLoading, "", false
+	st.bitmap, st.imgW, st.imgH = nil, 0, 0
 	st.md.ClearImages()
 	filePath := st.path
 	wsRoots := a.currentWorkspaceRoots()
@@ -295,21 +293,14 @@ func (a *app) loadFilePreview(st *previewPanelState) {
 			return
 		}
 
-		// PDF 预览：macOS 下用系统 sips 渲染首页位图（受体积与取消控制），失败或非 macOS 回落到 PDF 摘要卡。
+		// PDF 预览：优先走原生 WebView 多页展示，仅在 WebView 不可用时再按需懒降级为 macOS sips 首页位图。
 		if ext == ".pdf" {
-			var bmp *ui.Bitmap
-			if runtime.GOOS == "darwin" && size <= maxPreviewPDFBytes {
-				bmp = rasterizePDFFirstPage(ctx, filePath)
-			}
 			update(func() {
 				if st.loadGen != gen {
 					return
 				}
 				st.sizeBytes = size
-				st.bitmap = bmp
-				if bmp != nil {
-					st.imgW, st.imgH = bmp.Size()
-				}
+				st.pdfFallbackTried = false
 				st.mode = previewPDF
 			})
 			return

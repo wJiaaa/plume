@@ -4,6 +4,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -19,8 +20,12 @@ func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueueItem, e
 	}
 	items := make([]QueueItem, 0, len(rows.Values))
 	for _, row := range rows.Values {
+		raw, ok := row[0].(string)
+		if !ok {
+			continue
+		}
 		var item QueueItem
-		if err := json.Unmarshal([]byte(row[0].(string)), &item); err != nil {
+		if err := json.Unmarshal([]byte(raw), &item); err != nil {
 			return nil, locales.Wrap(locales.SessionErrParseQueue(err.Error()), err)
 		}
 		items = append(items, item)
@@ -63,9 +68,13 @@ func (s *Store) Dequeue(ctx context.Context, sessionID string) (QueueItem, bool,
 	if len(rows.Values) == 0 {
 		return QueueItem{}, false, nil
 	}
-	id := rows.Values[0][0].(string)
+	id, okID := rows.Values[0][0].(string)
+	body, okBody := rows.Values[0][1].(string)
+	if !okID || !okBody {
+		return QueueItem{}, false, errors.New(locales.SessionErrParseQueueHead("invalid queue row"))
+	}
 	var item QueueItem
-	if err := json.Unmarshal([]byte(rows.Values[0][1].(string)), &item); err != nil {
+	if err := json.Unmarshal([]byte(body), &item); err != nil {
 		return QueueItem{}, false, locales.Wrap(locales.SessionErrParseQueueHead(err.Error()), err)
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM queue WHERE id = ? AND session_id = ?", id, sessionID); err != nil {
@@ -101,10 +110,14 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 	}
 	entries := make([]entry, 0, len(rows.Values))
 	idx := -1
-	for i, r := range rows.Values {
-		e := entry{id: r[0].(string), seq: asInt(r[1])}
+	for _, r := range rows.Values {
+		id, ok := r[0].(string)
+		if !ok {
+			continue
+		}
+		e := entry{id: id, seq: asInt(r[1])}
 		if e.id == itemID {
-			idx = i
+			idx = len(entries)
 		}
 		entries = append(entries, e)
 	}

@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/theme"
 )
 
 // Plume 自己的动效。曲线、时长和过渡预设优先用 satin-mygo/motion；这里集中放 Plume 特有曲线、
@@ -48,17 +50,20 @@ var (
 	easePlumeOvershoot = ui.CubicBezier(0.34, 1.3, 0.64, 1)
 )
 
-// animOrInstant 在开启「减少动态效果」时把动画降级为零时长瞬切。
-func animOrInstant(anim ui.Animation, reduced bool) ui.Animation {
-	if reduced {
-		return ui.Animation{}
-	}
-	return anim
+// animateToOrJump 在未启用减少动态效果时调用 AnimateTo，开启时调用 Jump 立即到位，
+// 防止传入零时长 ui.Animation{} 在 MyGo 中反向退化为默认 500ms 弹簧。
+func animateToOrJump(el ui.Element, key any, target float32, anim ui.Animation, reduced bool) float32 {
+	return theme.AnimateToOrJump(el, key, target, anim, reduced)
 }
 
-// hoverFadeAnimation 返回悬停显隐与次要元素淡入淡出的标准即时动画。
-func hoverFadeAnimation(reduced bool) ui.Animation {
-	return animOrInstant(ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut}, reduced)
+// animatePoseOrInstant 在 instant 为 true 时直接施加静态变换与不透明度，避免零时长 ui.Animation{} 变成 500ms 弹簧。
+func animatePoseOrInstant(el ui.Element, pose ui.Pose, anim ui.Animation, instant bool) ui.Element {
+	return theme.AnimatePoseOrInstant(el, pose, anim, instant)
+}
+
+// hoverFadeAnimation 返回悬停显隐与次要元素淡入淡出的标准非零即时动画（永远不返回零时长动画）。
+func hoverFadeAnimation() ui.Animation {
+	return ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut}
 }
 
 // fadeRevealPose 返回常驻占位元素的悬停显隐姿态（不带位移和缩放）。
@@ -102,15 +107,12 @@ func backToLatestTransition() ui.ElementTransition {
 	}
 }
 
-// hoverRevealTransition 对齐旧 Plume HoverRowReveal 的纯淡入淡出（120ms），不带位移和缩放，避免小按钮跳动。
+// hoverRevealTransition 用于侧栏悬停操作按钮：120ms 纯淡入、即时退场（无 Exit 延迟防移出时与行尾时间/角标重影）。
 func hoverRevealTransition() ui.ElementTransition {
 	return ui.ElementTransition{
-		Duration:     motion.DurationInstant,
-		Ease:         motion.EaseOut,
-		ExitDuration: motion.DurationInstant,
-		ExitEase:     motion.EaseOut,
-		Enter:        &ui.Motion{Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
+		Duration: motion.DurationInstant,
+		Ease:     motion.EaseOut,
+		Enter:    &ui.Motion{Opacity: 0},
 	}
 }
 
@@ -294,8 +296,8 @@ func rotatingChevron(c *ui.Context, open bool, size float32, col ui.Color, offse
 	if open {
 		pose.Rotate = 90
 	}
-	return ui.Icon(c, iconChevron).Size(size, size).TextColor(col).Shrink(0).
-		AnimatePose(pose, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
+	ic := ui.Icon(c, iconChevron).Size(size, size).TextColor(col).Shrink(0)
+	return animatePoseOrInstant(ic, pose, ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced)
 }
 
 // toolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px、下沉 0.25px 居中、
@@ -306,22 +308,17 @@ func toolChevron(c *ui.Context, key string, open, shown bool, col ui.Color, redu
 	if shown {
 		targetAlpha = 0.80
 	}
-	alpha := targetAlpha
-	if !reduced {
-		alpha = ic.AnimateTo("tool-chev-alpha", targetAlpha, ui.Animation{
-			Duration:  plumeDurationQuick,
-			Ease:      easePlumeSoft,
-			NonMotion: true,
-		})
-	} else {
-		ic.Jump("tool-chev-alpha", targetAlpha)
-	}
+	alpha := animateToOrJump(ic, "tool-chev-alpha", targetAlpha, ui.Animation{
+		Duration:  plumeDurationQuick,
+		Ease:      easePlumeSoft,
+		NonMotion: true,
+	}, reduced)
 	ic.Opacity(alpha)
 	pose := ui.Pose{Y: 0.25}
 	if open {
 		pose.Rotate = 90
 	}
-	return ic.AnimatePose(pose, animOrInstant(ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced))
+	return animatePoseOrInstant(ic, pose, ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}, reduced)
 }
 
 // rotatingChevronReveal 画带悬停显隐的 0°→90° 折叠箭头（用于侧栏分组头）。
@@ -333,8 +330,8 @@ func rotatingChevronReveal(c *ui.Context, open, visible bool, size float32, col 
 	if visible {
 		pose.Fade = 0
 	}
-	return ui.Icon(c, iconChevron).Size(size, size).TextColor(col).Shrink(0).
-		AnimatePose(pose, animOrInstant(ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced))
+	ic := ui.Icon(c, iconChevron).Size(size, size).TextColor(col).Shrink(0)
+	return animatePoseOrInstant(ic, pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced)
 }
 
 // rotatingDropdownChevron 画 0°→180° 翻转的下拉选择箭头。
@@ -343,6 +340,6 @@ func rotatingDropdownChevron(c *ui.Context, open bool, size float32, col ui.Colo
 	if open {
 		pose.Rotate = 180
 	}
-	return ui.Icon(c, iconChevronDown).Size(size, size).TextColor(col).Shrink(0).
-		AnimatePose(pose, animOrInstant(ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced))
+	ic := ui.Icon(c, iconChevronDown).Size(size, size).TextColor(col).Shrink(0)
+	return animatePoseOrInstant(ic, pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced)
 }

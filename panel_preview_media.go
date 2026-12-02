@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -54,9 +55,11 @@ type previewPanelState struct {
 	audioFile        *os.File
 	pdfWebView       *mygo.WebView
 	pdfWebViewFailed bool
+	pdfFallbackTried bool
 	newWebView       func(mygo.WebViewOptions) (*mygo.WebView, error)
 	errText          string
 	loadGen          int
+	loadCtx          context.Context
 	loadCancel       context.CancelFunc
 	targetLine       int
 	pendingScrollY   float32
@@ -163,19 +166,49 @@ func (a *app) ensurePDFWebView(st *previewPanelState) {
 		factory = a.newWebView
 	}
 	if factory == nil {
+		st.pdfWebViewFailed = true
+		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
 	wv, err := factory(mygo.WebViewOptions{})
 	if err != nil || wv == nil {
 		st.pdfWebViewFailed = true
+		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
 	if err := wv.Page().LoadFile(st.path); err != nil {
 		wv.Destroy()
 		st.pdfWebViewFailed = true
+		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
 	st.pdfWebView = wv
+}
+
+func (a *app) maybeStartPDFFallbackBitmap(st *previewPanelState) {
+	if st == nil || st.pdfFallbackTried || st.bitmap != nil || runtime.GOOS != "darwin" || st.sizeBytes > maxPreviewPDFBytes || st.path == "" {
+		return
+	}
+	st.pdfFallbackTried = true
+	gen, filePath, update := st.loadGen, st.path, a.update
+	parentCtx := st.loadCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	go func() {
+		bmp := rasterizePDFFirstPage(parentCtx, filePath)
+		if bmp == nil || update == nil {
+			return
+		}
+		update(func() {
+			if st.loadGen != gen || st.bitmap != nil {
+				return
+			}
+			st.bitmap = bmp
+			st.imgW, st.imgH = bmp.Size()
+			a.notifyPopoutWindows()
+		})
+	}()
 }
 
 func rasterizePDFFirstPage(parent context.Context, pdfPath string) *ui.Bitmap {

@@ -15,6 +15,8 @@ import (
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"golang.org/x/image/draw"
+
+	"plume/internal/llm"
 )
 
 const (
@@ -130,40 +132,91 @@ func scaleImageMaxSide(src image.Image, maxSide int) image.Image {
 	return dst
 }
 
-// activeDraftMediaKeepSet 收集当前与各会话未发草稿附件里的图片文件名，避免 GC 误删待发草稿图片。
+// activeDraftMediaKeepSet 收集当前与各会话未发草稿、内存队列、待重发及草稿视图中的图片文件名，避免并发 GC 误删。
 func (a *app) activeDraftMediaKeepSet() map[string]bool {
 	keep := map[string]bool{}
+	addPath := func(p string) {
+		if p != "" {
+			keep[filepath.Base(p)] = true
+		}
+	}
+	addBlocks := func(blocks []llm.Content) {
+		for _, blk := range blocks {
+			if blk.Type == "image" {
+				addPath(blk.Path)
+			}
+		}
+	}
+	addView := func(v *sessionView) {
+		if v == nil {
+			return
+		}
+		for _, q := range v.queue {
+			addBlocks(q.Attachments)
+		}
+		if v.pendingSendNow != nil {
+			addBlocks(v.pendingSendNow.Attachments)
+		}
+		if v.pendingResend != nil {
+			addBlocks(v.pendingResend.images)
+		}
+		for _, msg := range v.messages {
+			if v.id == "" || msg.seq < 0 {
+				addBlocks(msg.images)
+			}
+		}
+	}
 	for _, att := range a.attachments {
-		if att.isImage && att.mediaPath != "" {
-			keep[filepath.Base(att.mediaPath)] = true
+		if att.isImage {
+			addPath(att.mediaPath)
 		}
 	}
 	for _, d := range a.drafts {
 		for _, att := range d.attachments {
-			if att.isImage && att.mediaPath != "" {
-				keep[filepath.Base(att.mediaPath)] = true
+			if att.isImage {
+				addPath(att.mediaPath)
 			}
 		}
+	}
+	addView(a.draft)
+	for _, v := range a.views {
+		addView(v)
 	}
 	return keep
 }
 
-// garbageCollectMediaAsync 在后台按 media_refs 串行防抖清理孤儿原图与 thumbs/ 缩略图。
+// garbageCollectMediaAsync 在后台按 media_refs 串行防抖清理孤儿原图与 thumbs/ 缩略图，
+// 使用互斥锁维护 pending 标记与最新活跃草稿 keep 快照，避免丢触发与误删新粘贴的草稿图。
 func (a *app) garbageCollectMediaAsync() {
 	if a.store == nil || a.dataDir == "" {
 		return
 	}
-	a.mediaGCPending.Store(true)
-	if !a.mediaGCRunning.CompareAndSwap(false, true) {
+	keep := a.activeDraftMediaKeepSet()
+	a.mediaGCMu.Lock()
+	a.mediaGCKeep = keep
+	a.mediaGCPending = true
+	if a.mediaGCRunning {
+		a.mediaGCMu.Unlock()
 		return
 	}
+	a.mediaGCRunning = true
+	a.mediaGCMu.Unlock()
+
 	store := a.store
 	mediaDir := a.mediaDir()
-	keep := a.activeDraftMediaKeepSet()
 	go func() {
-		defer a.mediaGCRunning.Store(false)
-		for a.mediaGCPending.Swap(false) {
-			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, keep); err != nil {
+		for {
+			a.mediaGCMu.Lock()
+			if !a.mediaGCPending {
+				a.mediaGCRunning = false
+				a.mediaGCMu.Unlock()
+				return
+			}
+			a.mediaGCPending = false
+			curKeep := a.mediaGCKeep
+			a.mediaGCMu.Unlock()
+
+			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, curKeep); err != nil {
 				log.Printf("plume: media gc failed: %v", err)
 			}
 		}
@@ -228,7 +281,7 @@ func resolveMarkdownLocalImagePath(cwd, dest string) (string, bool) {
 		return "", false
 	}
 	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 20<<20 {
 		return "", false
 	}
 	return resolved, true

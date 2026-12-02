@@ -104,9 +104,15 @@ func (a *app) commitFilesRename(c *ui.Context, st *filesPanelState) {
 		a.pushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
 		return
 	}
-	if _, err := os.Lstat(newPath); err == nil {
-		a.pushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast(), Type: "error"})
-		return
+	// 仅当目标名称与原名仅大小写不同且底层 inode 相同（不区分大小写卷的纯大小写改名）时放行，
+	// 既防止大小写敏感卷覆写已有同名异大小写文件，也防止不同名硬链接触发 POSIX rename 静默 no-op。
+	oldInfo, errOld := os.Lstat(oldPath)
+	if newInfo, errNew := os.Lstat(newPath); errNew == nil {
+		isCaseOnlySame := strings.EqualFold(filepath.Base(oldPath), newName) && errOld == nil && os.SameFile(oldInfo, newInfo)
+		if !isCaseOnlySame {
+			a.pushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast(), Type: "error"})
+			return
+		}
 	}
 	if err := os.Rename(oldPath, newPath); err != nil {
 		a.pushToast(ui.Toast{Title: locales.FilesRenameFailedToast(err.Error()), Type: "error"})
@@ -208,6 +214,12 @@ func (a *app) moveOrCopyFilePaths(c *ui.Context, st *filesPanelState, srcs []str
 					dstDir: dstDir,
 					cut:    cut,
 					name:   filepath.Base(dst),
+				}
+				if a.update != nil {
+					a.update(func() {})
+				}
+				if a.focusMainWindow != nil {
+					a.focusMainWindow()
 				}
 				return true
 			}
@@ -317,6 +329,12 @@ func (a *app) requestPermanentDeleteFiles(st *filesPanelState, paths []string) {
 		return
 	}
 	a.fileDeleteConfirm = &fileDeleteConfirmState{st: st, paths: valid}
+	if a.update != nil {
+		a.update(func() {})
+	}
+	if a.focusMainWindow != nil {
+		a.focusMainWindow()
+	}
 }
 
 func (a *app) confirmPermanentDeleteFiles(c *ui.Context) {

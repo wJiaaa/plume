@@ -1,0 +1,362 @@
+// regression_ui_smoke_test.go 提供真渲染级常驻冒烟回归套件：覆盖暗黑终端像素亮度、侧栏无进行中与悬停零重影、Toast 文本按钮与独立关闭、减少动态效果真瞬切及存量默认偏好。
+package main
+
+import (
+	"context"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/llm"
+	"plume/internal/session"
+	"plume/internal/ui/theme"
+)
+
+func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+
+	var capturedOpts terminal.Options
+	origFactory := h.app.newTerminal
+	h.app.newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+		capturedOpts = opts
+		return origFactory(opts)
+	}
+
+	h.app.prefs.Theme = string(mygo.ThemeDark)
+	h.tester.SetDark(true)
+	h.app.sidebarOpen = false
+	h.app.panelOpen = true
+	tab := h.app.newTerminalTab()
+	if tab == nil || tab.term == nil {
+		t.Fatalf("新建终端标签失败：initErr=%q", func() string {
+			if tab == nil {
+				return "<nil tab>"
+			}
+			return tab.initErr
+		}())
+	}
+	if capturedOpts.DarkTheme == nil || capturedOpts.DarkTheme.Background.R > 60 {
+		t.Fatalf("终端初始化 Options.DarkTheme 应为深色底，实际=%+v", capturedOpts.DarkTheme)
+	}
+
+	for range 25 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	img := h.tester.Image()
+	b := img.Bounds()
+	// 采样右侧终端画布中腹区域（避开顶栏、边框与顶部几行 prompt）。
+	darkLuma := regionMeanLuma(img, b.Dx()-260, b.Dy()/2, b.Dx()-60, b.Dy()/2+120)
+	if darkLuma > 55 {
+		t.Fatalf("暗黑模式下右侧终端画布背景应为深色（luma<=55），实际=%.1f（疑似仍为纯白背景）", darkLuma)
+	}
+
+	// 切换至浅色模式，终端画布应同步变为浅白底。
+	h.app.setThemeSource(mygo.ThemeLight)
+	h.tester.SetDark(false)
+	for range 25 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	imgLight := h.tester.Image()
+	lightLuma := regionMeanLuma(imgLight, b.Dx()-260, b.Dy()/2, b.Dx()-60, b.Dy()/2+120)
+	if lightLuma < 210 {
+		t.Fatalf("浅色模式下右侧终端画布背景应为浅白（luma>=210），实际=%.1f", lightLuma)
+	}
+}
+
+func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
+	for _, rm := range []string{"off", "on"} {
+		t.Run("reduceMotion="+rm, func(t *testing.T) {
+			h := newHarness(t)
+			h.app.setGateway(testGateway)
+			h.app.prefs.ReduceMotion = rm
+			now := time.Now().UnixMilli()
+			s := session.Summary{
+				ID:           "s-hover-overlap",
+				Title:        "项目架构梳理：入口、核心模块与渲染链路",
+				MessageCount: 2,
+				UpdatedAt:    now,
+			}
+			h.app.sessions = []session.Summary{s}
+			h.app.currentID = ""
+			h.app.views[s.ID] = &sessionView{id: s.ID, cancel: func() {}}
+			h.settle()
+
+			if h.tester.HasText("进行中") {
+				t.Fatalf("侧栏不应恢复已删除的「进行中」镜像分区，画面上是 %q", h.tester.Texts())
+			}
+
+			rowRect, ok := h.tester.Find(s.Title)
+			if !ok {
+				t.Fatalf("找不到侧栏会话行，画面上是 %q", h.tester.Texts())
+			}
+			// 悬停到会话行中心，仅推 1 帧检查按钮浮出与行尾「刚刚」彻底互斥（零重影叠加）。
+			h.tester.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+			h.tester.Frame()
+			h.tester.Advance(16 * time.Millisecond)
+			h.tester.Frame()
+
+			if _, ok := h.tester.Find("置顶会话「" + s.Title + "」"); !ok {
+				t.Fatalf("悬停会话行应浮出置顶按钮，画面上是 %q", h.tester.Texts())
+			}
+			if h.tester.HasText("刚刚") {
+				t.Fatalf("reduceMotion=%s 悬停会话行显示三按钮时，行尾时间「刚刚」不应继续残留在按钮后方重叠，画面上是 %q", rm, h.tester.Texts())
+			}
+		})
+	}
+}
+
+func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.settingsOpen = true
+	h.settle()
+
+	// 1. 两条不同 ID 但同标题的 Toast：关闭后一条不应把前一条藏起来再原地弹回，且各自保留完整文本操作钮。
+	act1, act2 := false, false
+	h.app.pushToast(ui.Toast{
+		ID:       "exp-1",
+		Title:    "已导出",
+		Action:   "在 Finder 中显示",
+		OnAction: func() { act1 = true },
+	})
+	h.app.pushToast(ui.Toast{
+		ID:       "exp-2",
+		Title:    "已导出",
+		Action:   "查看明细",
+		OnAction: func() { act2 = true },
+	})
+	// 2. error Toast 不强行注入会关闭设置页的「排查」/「+」按钮。
+	h.app.pushToast(ui.Toast{
+		Title: "连接网关失败",
+		Type:  "error",
+	})
+	h.tester.Frame()
+	h.tester.Advance(16 * time.Millisecond)
+	h.tester.Frame()
+
+	if !h.tester.HasText("在 Finder 中显示") {
+		t.Fatalf("Toast 应保留清晰可读的文本动作按钮「在 Finder 中显示」，实际=%q", h.tester.Texts())
+	}
+	if !h.tester.HasText("查看明细") {
+		t.Fatalf("不同 ID 的两条 Toast 均应独立可见，不应按标题隐藏其中一条，实际=%q", h.tester.Texts())
+	}
+	if h.tester.HasText("排查") {
+		t.Fatalf("无自定义动作的 error Toast 不应强行注入「排查」按钮，实际=%q", h.tester.Texts())
+	}
+	if _, ok := h.tester.Find("排查"); ok {
+		t.Fatalf("error Toast 不应强行注入隐藏标签为「排查」的图标按钮")
+	}
+
+	if err := h.tester.Click("查看明细"); err != nil {
+		t.Fatalf("点击第二条 Toast 动作按钮失败：%v", err)
+	}
+	h.tester.Frame()
+	if !act2 || act1 {
+		t.Fatalf("应仅触发第二条 Toast 的 OnAction：act1=%v act2=%v", act1, act2)
+	}
+	if !h.app.settingsOpen {
+		t.Fatal("常规 Toast 操作不应误关设置弹窗")
+	}
+
+	// 3. 关闭第一条后两条都彻底关闭，不会原地弹回。
+	if err := h.tester.Click("关闭提示"); err != nil {
+		t.Fatalf("点击关闭提示失败：%v", err)
+	}
+	h.tester.Frame()
+	h.tester.Advance(300 * time.Millisecond)
+	h.tester.Frame()
+	if h.tester.HasText("已导出") {
+		t.Fatalf("所有「已导出」Toast 关闭后不应再弹回，实际=%q", h.tester.Texts())
+	}
+}
+
+func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.prefs.ReduceMotion = "on"
+	h.app.sidebarOpen = true
+	h.settle()
+
+	// 确认初始侧栏展开（存在「新对话」按钮）。
+	if !h.tester.HasText("新对话") {
+		t.Fatalf("初始侧栏应展开显示「新对话」，实际=%q", h.tester.Texts())
+	}
+
+	// 关闭侧栏后仅推 1 帧（16ms）：ReduceMotion=on 必须真正瞬切，不得退化为 500ms 弹簧仍停在展开态。
+	h.app.sidebarOpen = false
+	h.tester.Frame()
+	h.tester.Advance(16 * time.Millisecond)
+	h.tester.Frame()
+
+	if _, ok := h.tester.Find("新对话"); ok {
+		t.Fatal("ReduceMotion=on 关闭侧栏后应在首帧瞬切收起，不应走 500ms 默认弹簧残留可见")
+	}
+}
+
+func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
+	def := defaultPreferences()
+	if got := def.thinkingEffort(); got != "" {
+		t.Fatalf("未设置 ThinkingEffort 时 thinkingEffort() 应返回空串以尊重模型默认档位，实际=%q", got)
+	}
+	if got := def.projectSortMode(); got != "updated" {
+		t.Fatalf("项目默认排序应保持队友基线 updated，实际=%q", got)
+	}
+	if def.diffWrapEnabled() {
+		t.Fatal("Git Diff 默认应保持队友基线不折行（false）")
+	}
+
+	// 带 IsDefault=true（medium）的模型在用户未手动设档时，应解析到 medium 而非被强压到 off。
+	h := newHarness(t)
+	h.app.models = []composerModel{{
+		id:               "p/reasoner",
+		name:             "Reasoner",
+		supportsThinking: true,
+		thinkingOptions: []llm.ThinkingOption{
+			{ID: llm.ThinkingOff},
+			{ID: llm.ThinkingLow},
+			{ID: llm.ThinkingMedium, IsDefault: true},
+			{ID: llm.ThinkingHigh},
+		},
+	}}
+	h.app.modelIdx = 0
+	model := h.app.currentComposerModel(0)
+	gotEffort := llm.EffectiveThinking(h.app.activeThinkingEffort(), model.supportsThinking, model.thinkingOptions)
+	if gotEffort != llm.ThinkingMedium {
+		t.Fatalf("未设全局思考偏好时 EffectiveThinking 应命中模型默认档位 medium，实际=%q", gotEffort)
+	}
+
+	// 宽屏对话固定 1120px，深色毛玻璃 WindowTint 保持 0.60 透明度。
+	h.app.prefs.WideChat = true
+	h.app.lastWinW = 1240
+	if got := h.app.chatMaxWidth(); math.Abs(float64(got-contentWideMaxWidth)) > 0.5 {
+		t.Fatalf("宽屏对话最大宽应保持 %v，实际=%v", contentWideMaxWidth, got)
+	}
+	darkPal := theme.Compute(true, theme.AccentBlue, 0.6)
+	wantAlpha := uint8(math.Round(0.60 * 255))
+	if math.Abs(float64(int(darkPal.WindowTint.A)-int(wantAlpha))) > 2 {
+		t.Fatalf("深色模式毛玻璃 WindowTint.A 应保持 0.60（~%d），实际=%d", wantAlpha, darkPal.WindowTint.A)
+	}
+}
+
+// TestRegressionSmokeClickDoesNotLockListDrag 验证普通 0px 单击松手不会令侧栏项目/会话拖拽态永久卡死。
+func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	p1 := h.app.createProject("ProjAlpha", []string{dir1})
+	_ = h.app.createProject("ProjBeta", []string{dir2})
+	s1, err := h.store.CreateInProject(ctx, p1.ID, dir1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.store.Append(ctx, s1.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli()})
+	_, _ = h.store.Rename(ctx, s1.ID, "项目内会话一")
+	s2, err := h.store.CreateInProject(ctx, p1.ID, dir1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.store.Append(ctx, s2.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi2"}}, Timestamp: time.Now().UnixMilli()})
+	_, _ = h.store.Rename(ctx, s2.ID, "项目内会话二")
+	list, err := h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.sessions = list
+	h.settle()
+
+	// 普通原地单击项目内会话，松手帧不得残留 sessDrag.active。
+	rowRect := findSidebarSessionRow(t, h, "项目内会话一")
+	h.tester.ClickAt(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+	h.settle()
+	if h.app.sessionList.sessDrag.active {
+		t.Fatalf("普通单击会话后 sessDrag.active 必须立刻清零，否则后续拖拽全部瘫痪：%#v", h.app.sessionList.sessDrag)
+	}
+
+	// 普通原地单击项目头，松手帧不得残留 projDrag.active。
+	projRect, ok := h.tester.Find(p1.Name)
+	if !ok {
+		t.Fatalf("找不到项目行 %q", p1.Name)
+	}
+	h.tester.ClickAt(projRect.X+projRect.W/2, projRect.Y+projRect.H/2)
+	h.settle()
+	if h.app.sessionList.projDrag.active {
+		t.Fatalf("普通单击项目后 projDrag.active 必须立刻清零，否则后续项目拖拽瘫痪：%#v", h.app.sessionList.projDrag)
+	}
+}
+
+// TestRegressionSmokeModelResendTruncatesAfterSeqBackfill 验证连接期确认切模型重发时，
+// 即使确认瞬间 user.seq 仍为 -1，待旧轮回填 seq 后仍会真正截断 SQLite，不产生重复用户消息。
+func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.app.setGateway(testGateway)
+	h.tester.Frame()
+	if len(h.app.models) < 2 {
+		t.Fatalf("testGateway 应至少提供 2 个模型，实际=%d", len(h.app.models))
+	}
+	targetModelID := h.app.models[0].id
+	h.app.modelIdx = 1
+	s, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Append(ctx, s.ID, llm.Message{
+		Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "重试前的提问"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	initialRecs, err := h.store.Records(ctx, s.ID)
+	if err != nil || len(initialRecs) != 1 {
+		t.Fatalf("预写用户消息失败：recs=%d err=%v", len(initialRecs), err)
+	}
+	seq := initialRecs[0].Seq
+	view := &sessionView{id: s.ID, viewKey: s.ID}
+	h.app.views[s.ID] = view
+	userMsg := &chatMessage{id: 101, mine: true, seq: -1, text: "重试前的提问"}
+	view.messages = []*chatMessage{userMsg}
+	h.app.currentID = s.ID
+
+	// 模拟连接期间用户确认切模型：此时 user.seq 尚未回填（为 -1），仅挂起 resend。
+	canceled := false
+	view.cancel = func() { canceled = true }
+	h.app.modelSwitchConfirm = &modelSwitchConfirmState{sessionID: s.ID, modelID: targetModelID, modelIdx: 0}
+	h.app.confirmModelSwitchAndResend()
+	if !canceled || view.pendingResend == nil || view.pendingResend.msgID != 101 {
+		t.Fatalf("确认切模型重发应取消旧轮并记录 msgID=101，got=%+v", view.pendingResend)
+	}
+
+	// 模拟旧轮 SendTurn 返回时回填真实 seq，随后 finishReply 执行 executeModelResend。
+	userMsg.seq = seq
+	view.cancel = nil
+	req := view.pendingResend
+	view.pendingResend = nil
+	h.app.executeModelResend(view, req)
+	h.applyUntil("切模型重发完成截断并发出新轮", func() bool {
+		return !view.truncating && view.cancel != nil
+	})
+	h.model.next <- "新模型回答"
+	close(h.model.next)
+	h.applyUntil("新轮回复完成", func() bool { return view.cancel == nil })
+
+	recs, err := h.store.Records(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userCount := 0
+	for _, r := range recs {
+		if r.Message.Role == llm.RoleUser {
+			userCount++
+		}
+	}
+	if userCount != 1 {
+		t.Fatalf("切模型原位重发后 SQLite 中用户消息应恰有 1 条（不重复落库），实际=%d", userCount)
+	}
+}

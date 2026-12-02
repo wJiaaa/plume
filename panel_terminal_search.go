@@ -52,6 +52,15 @@ func extractTerminalProcessName(rawTitle string) string {
 		if !strings.Contains(t, "/bin/") && !strings.Contains(t, "/sbin/") {
 			return ""
 		}
+	} else if strings.ContainsAny(t, `/\`) {
+		// 相对目录路径（如 opensource/plume、..source/plume）或带路径分隔符的 prompt 视为空闲 shell。
+		firstTok := t
+		if idx := strings.IndexAny(t, " \t—|"); idx > 0 {
+			firstTok = strings.TrimSpace(t[:idx])
+		}
+		if strings.ContainsAny(firstTok, `/\`) && !strings.Contains(firstTok, "/bin/") && !strings.Contains(firstTok, "/sbin/") {
+			return ""
+		}
 	}
 	// 若形如 "node — ~/dir" 或 "python3 - foo"，取首段程序名。
 	if idx := strings.IndexAny(t, " \t—|"); idx > 0 {
@@ -59,13 +68,27 @@ func extractTerminalProcessName(rawTitle string) string {
 	}
 	base := strings.ToLower(strings.TrimPrefix(filepath.Base(t), "-"))
 	base = strings.TrimSuffix(base, ".exe")
-	if base == "" || idleShellNames[base] {
+	if base == "" || base == "." || base == ".." || idleShellNames[base] {
 		return ""
 	}
 	if r := []rune(base); len(r) > 20 {
 		return string(r[:20]) + "…"
 	}
 	return base
+}
+
+func extractTerminalProcessNameForDir(rawTitle, dir string) string {
+	proc := extractTerminalProcessName(rawTitle)
+	if proc == "" {
+		return ""
+	}
+	// 常见 prompt（如 macOS zsh / starship）在空闲时直接把 OSC 标题设为当前工作目录短名（例如 "plume"），不应误判为前台进程。
+	if d := strings.TrimSpace(dir); d != "" {
+		if base := strings.ToLower(filepath.Base(filepath.Clean(d))); base != "" && strings.EqualFold(strings.TrimSpace(rawTitle), base) {
+			return ""
+		}
+	}
+	return proc
 }
 
 func terminalTabDisplayLabel(tab *panelTab, m locales.Messages) string {
@@ -76,7 +99,7 @@ func terminalTabDisplayLabel(tab *panelTab, m locales.Messages) string {
 	if tab.exited {
 		return base
 	}
-	if proc := extractTerminalProcessName(tab.title); proc != "" {
+	if proc := extractTerminalProcessNameForDir(tab.title, tab.dir); proc != "" {
 		return base + " · " + proc
 	}
 	return base
@@ -86,7 +109,7 @@ func (a *app) panelTabNeedsCloseConfirm(tab *panelTab) bool {
 	if tab == nil || tab.kind != panelTerminal || tab.exited || tab.term == nil {
 		return false
 	}
-	return extractTerminalProcessName(tab.title) != ""
+	return extractTerminalProcessNameForDir(tab.title, tab.dir) != ""
 }
 
 func (a *app) openTerminalSearch(c *ui.Context, tab *panelTab) {
@@ -122,12 +145,20 @@ func (a *app) handleTerminalOnKey(tab *panelTab, mods ui.Modifiers, key ui.Key) 
 	if tab == nil || tab.term == nil {
 		return false
 	}
-	// macOS ⌘F、Windows/Linux Ctrl+Shift+F 打开终端查找条。
+	runUI := func(fn func()) {
+		if a.update != nil {
+			a.update(fn)
+			return
+		}
+		fn()
+	}
+	// macOS ⌘F、Windows/Linux Ctrl+Shift+F 打开终端查找条（同步刷新 Popout 独立终端窗）。
 	if (runtime.GOOS == "darwin" && mods == ui.Cmd && key == ui.KeyF) ||
 		(runtime.GOOS != "darwin" && mods == (ui.Ctrl|ui.Shift) && key == ui.KeyF) {
-		a.update(func() {
+		runUI(func() {
 			tab.searchOpen = true
 			tab.searchFocusPending = true
+			a.notifyPopoutWindows()
 		})
 		return true
 	}
@@ -136,11 +167,11 @@ func (a *app) handleTerminalOnKey(tab *panelTab, mods ui.Modifiers, key ui.Key) 
 		(key == ui.KeyS || key == ui.KeyP || key == ui.KeyU) {
 		switch key {
 		case ui.KeyS:
-			a.update(func() { a.sidebarOpen = !a.sidebarOpen })
+			runUI(func() { a.sidebarOpen = !a.sidebarOpen })
 		case ui.KeyP:
-			a.update(func() { a.focusPreviewPanel(nil) })
+			runUI(func() { a.focusPreviewPanel(nil) })
 		case ui.KeyU:
-			a.update(func() {
+			runUI(func() {
 				a.closeTransientPopovers()
 				a.cmdKOpen = false
 				a.settingsOpen = true
@@ -249,22 +280,32 @@ func (a *app) resolveTerminalFileLink(tab *panelTab, raw string) (string, int, b
 	return "", 0, false
 }
 
-// splitPathAndLine 拆解 "src/app.go:42" 或 "src/app.go:42:10" 形式的文件路径与行号。
+// splitPathAndLine 拆解 "src/app.go:42"、"src/app.go:42:10" 或带尾冒号的 "src/app.go:42:10:" 路径与行号。
 func splitPathAndLine(s string) (string, int) {
-	// 兼容 Windows 盘符 C:\foo\bar.go:12，只从索引 > 2 往后找冒号。
-	parts := strings.Split(s, ":")
-	if len(parts) < 2 {
+	trimmed := strings.TrimRight(s, ":")
+	if trimmed == "" {
 		return s, 0
+	}
+	// 兼容 Windows 盘符 C:\foo\bar.go:12：若仅在索引 1 处有盘符冒号则不拆。
+	prefix := ""
+	rest := trimmed
+	if len(rest) >= 2 && rest[1] == ':' {
+		prefix = rest[:2]
+		rest = rest[2:]
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) < 2 {
+		return trimmed, 0
 	}
 	last := parts[len(parts)-1]
 	prev := parts[len(parts)-2]
 	if n, err := strconv.Atoi(last); err == nil && n > 0 {
 		if len(parts) >= 3 {
 			if ln, err2 := strconv.Atoi(prev); err2 == nil && ln > 0 {
-				return strings.Join(parts[:len(parts)-2], ":"), ln
+				return prefix + strings.Join(parts[:len(parts)-2], ":"), ln
 			}
 		}
-		return strings.Join(parts[:len(parts)-1], ":"), n
+		return prefix + strings.Join(parts[:len(parts)-1], ":"), n
 	}
-	return s, 0
+	return trimmed, 0
 }

@@ -116,14 +116,12 @@ func (a *app) buildImageLightbox(c *ui.Context, p palette) {
 					panning = true
 				}
 			}
-			poseAnim := ui.Animation{}
-			if !panning {
-				poseAnim = animOrInstant(ui.Animation{
-					Duration: 140 * time.Millisecond,
-					Ease:     easePlumeOut,
-				}, a.reduceMotion(c))
-			}
-			stage.AnimatePose(ui.Pose{X: lb.offsetX, Y: lb.offsetY, Scale: lb.scale}, poseAnim)
+			animatePoseOrInstant(
+				stage,
+				ui.Pose{X: lb.offsetX, Y: lb.offsetY, Scale: lb.scale},
+				ui.Animation{Duration: 140 * time.Millisecond, Ease: easePlumeOut},
+				panning || a.reduceMotion(c),
+			)
 			stage.Children(func() {
 				if source != nil {
 					ui.Image(c, source).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)

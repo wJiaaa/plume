@@ -228,7 +228,7 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				if label == "" {
 					label = dest
 				}
-				linkBtn := ui.ButtonBase(c).Padding(th.em(0.35), th.em(0.65)).Radius(th.em(0.3)).
+				linkBtn := ui.ButtonBase(c.Key("md-remote-img-"+itoa(i)+"-"+itoa(k))).Padding(th.em(0.35), th.em(0.65)).Radius(th.em(0.3)).
 					Background(th.CodeBackground).Cursor(ui.CursorPointer).Label(label).Tooltip(dest)
 				linkBtn.Children(func() { ui.Text(c, label).TextColor(th.Link).FontSize(th.em(0.875)) })
 				if st.o.OnLink != nil {

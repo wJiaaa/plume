@@ -180,19 +180,46 @@ func (a *app) preferredEditor() (detectedEditor, bool) {
 	return eds[0], true
 }
 
+// preferredEditorCached 仅读取已预热的编辑器缓存，绝不在渲染/悬停热路径触发同步 LookPath/os.Stat。
+func (a *app) preferredEditorCached() (detectedEditor, bool) {
+	editorsCacheMu.RLock()
+	done := editorsCacheDone
+	eds := editorsCacheList
+	editorsCacheMu.RUnlock()
+	if !done || len(eds) == 0 {
+		return detectedEditor{}, false
+	}
+	if pref := strings.TrimSpace(a.prefs.PreferredEditor); pref != "" {
+		for _, ed := range eds {
+			if ed.ID == pref {
+				return ed, true
+			}
+		}
+	}
+	return eds[0], true
+}
+
+func startDetachedCommand(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }() // 回收外部编辑器子进程，防止反复打开后积累僵尸进程。
+	return nil
+}
+
 func openPathInEditor(ed detectedEditor, absPath string, line int) error {
 	if ed.Cmd != "" {
 		arg := absPath
 		if line > 0 && (ed.ID == "zed" || ed.ID == "cursor" || ed.ID == "vscode" || ed.ID == "sublime") {
 			arg = formatPathWithLine(absPath, line, 0)
 			if ed.ID == "cursor" || ed.ID == "vscode" {
-				return exec.Command(ed.Cmd, "-g", arg).Start()
+				return startDetachedCommand(exec.Command(ed.Cmd, "-g", arg))
 			}
 		}
-		return exec.Command(ed.Cmd, arg).Start()
+		return startDetachedCommand(exec.Command(ed.Cmd, arg))
 	}
 	if runtime.GOOS == "darwin" && ed.AppName != "" {
-		return exec.Command("open", "-a", ed.AppName, absPath).Start()
+		return startDetachedCommand(exec.Command("open", "-a", ed.AppName, absPath))
 	}
 	return mygo.Shell.OpenPath(absPath)
 }

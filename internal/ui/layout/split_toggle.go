@@ -27,10 +27,10 @@ func SplitPaneToggle(c *ui.Context, p theme.Palette, key, label, tip string, ope
 	if open {
 		fillTarget = 0.55
 	}
-	fillAlpha := toggle.AnimateTo("fill", fillTarget, theme.AnimOrInstant(ui.Animation{
+	fillAlpha := theme.AnimateToOrJump(toggle, "fill", fillTarget, ui.Animation{
 		Duration: motion.DurationSmall,
 		Ease:     motion.EaseInOut,
-	}, reduced))
+	}, reduced)
 	iconColor := foreground
 	toggle.Draw(func(painter *ui.Painter, r ui.Rect) {
 		iconWidth, iconHeight := float32(15), float32(12.5)

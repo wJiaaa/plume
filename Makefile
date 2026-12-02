@@ -27,16 +27,17 @@ lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
 check-size: ## 检查生产 Go 文件 400 行红线与棘轮基线
 	bash scripts/ci/check-file-size.sh
 
-check-gates: ## 仅执行格式、vet、依赖白名单、主题同步、文件行数与离线 SDK 门禁
+check-gates: ## 仅执行格式、vet、依赖白名单、主题同步、MyGo 防坑、文件行数与离线 SDK 门禁
 	@unformatted="$$(gofmt -l . pkg)"; \
 	if [ -n "$$unformatted" ]; then echo "$$unformatted"; exit 1; fi
 	$(MAKE) vet
 	bash scripts/ci/check-imports.sh
 	bash scripts/ci/check-theme-transitions.sh
+	bash scripts/ci/check-mygo-pitfalls.sh
 	bash scripts/ci/check-file-size.sh
 	bash scripts/ci/check-plugin-sdk.sh
 
-check: ## 运行与 CI 完全一致的 8 步全量门禁与无头单测
+check: ## 运行与 CI 完全一致的 9 步全量门禁与无头单测
 	bash scripts/ci/check.sh
 
 test: ## 运行双模块无头单元测试

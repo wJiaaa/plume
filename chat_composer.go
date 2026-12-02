@@ -325,8 +325,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
 									action.OnClick(submit)
 								default:
-									action.Background(p.cardHover).Border(1, p.line).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
-									iconColor = p.ink
+									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
 								}
 								action.Children(func() {
 									ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)

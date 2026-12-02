@@ -223,7 +223,7 @@ func (a *app) buildFilesSearchResults(c *ui.Context, tab *panelTab, st *filesPan
 	}
 	ui.List(c.Key(fmt.Sprintf("files-search-list-%d", tab.id)), &st.searchListState, len(hits), func(i int) {
 		hit := hits[i]
-		row := ui.ButtonBase(c.Key(fmt.Sprintf("fhit-%d-%d", tab.id, i))).FillWidth().Height(28).
+		row := ui.ButtonBase(c.Key(fmt.Sprintf("fhit-%d-%s", tab.id, hit.path))).FillWidth().Height(28).
 			Padding(0, 8).Radius(p.rSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.rel)
 		bg := ui.Transparent
 		if st.selectedPath == hit.path {
@@ -241,5 +241,5 @@ func (a *app) buildFilesSearchResults(c *ui.Context, tab *panelTab, st *filesPan
 			st.selectedPath = hit.path
 			a.openFilePreview(c, hit.path)
 		})
-	}).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.treeScroll)
+	}).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.searchScroll)
 }

@@ -148,8 +148,10 @@ func (a *app) quietIconButton(c *ui.Context, key string, icon *ui.SVG, label, ti
 func (a *app) buildUserMessageActions(c *ui.Context, m *chatMessage, hoverTarget ui.Element, isLastUser, sessionRunning bool, p palette) {
 	msgs := locales.In(c.Locale())
 	reveal := fadeRevealPose(hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.copiedUntil))
-	actions := ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(26).Gap(6).AlignItems(ui.Center).
-		AnimatePose(reveal, hoverFadeAnimation(a.reduceMotion(c)))
+	actions := animatePoseOrInstant(
+		ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(26).Gap(6).AlignItems(ui.Center),
+		reveal, hoverFadeAnimation(), a.reduceMotion(c),
+	)
 	actions.Children(func() {
 		ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
 			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
@@ -187,8 +189,10 @@ func (a *app) buildReplyActions(c *ui.Context, m *chatMessage, hoverTarget ui.El
 	msgs := locales.In(c.Locale())
 	reveal := fadeRevealPose(turnHovered || hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.copiedUntil))
 	badge, badgeTip := formatTurnStatsBadgeFor(msgs, stats)
-	actions := ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(26).Gap(6).AlignItems(ui.Center).
-		AnimatePose(reveal, hoverFadeAnimation(a.reduceMotion(c)))
+	actions := animatePoseOrInstant(
+		ui.Row(c.Key(fmt.Sprintf("actions-%d", m.id))).Height(26).Gap(6).AlignItems(ui.Center),
+		reveal, hoverFadeAnimation(), a.reduceMotion(c),
+	)
 	actions.Children(func() {
 		ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
 			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))

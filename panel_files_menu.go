@@ -88,6 +88,7 @@ func (a *app) handleFileTreeShortcuts(c *ui.Context, st *filesPanelState, rows [
 			if rows[next].node != nil {
 				a.selectFileTreeNode(st, rows, next, 0)
 				st.pendingFocusPath = rows[next].node.path
+				st.treeListState.ScrollTo(next, ui.Center)
 				return
 			}
 		}
@@ -222,44 +223,120 @@ func (a *app) attachFileTreeContextMenu(c *ui.Context, st *filesPanelState, n *f
 	})
 }
 
-func (a *app) handleFileTreeRowDrag(c *ui.Context, st *filesPanelState, n *fileTreeNode, row ui.Element) {
+func resetFilesDragState(st *filesPanelState) {
+	st.dragActivePath = ""
+	st.dragDeltaX = 0
+	st.dragDeltaY = 0
+	st.dragSourcePaths = nil
+	st.dragHoverDir = ""
+	st.dragHoverSince = time.Time{}
+}
+
+type fileTreeDragSample struct {
+	activeRendered bool
+	held           bool
+	ended          bool
+	canceled       bool
+	ptrX, ptrY     float32
+	mods           ui.Modifiers
+}
+
+// captureFileTreeRowDrag 在单行渲染时捕获拖拽事件与松手状态，不在此处查 dragRowRects（避免漏掉下方尚未渲染的行）。
+// 若本帧确认拖拽松手提交，同步返回 dragSuppressed=true 以短路同帧 row.Clicked()。
+func (a *app) captureFileTreeRowDrag(c *ui.Context, st *filesPanelState, n *fileTreeNode, row ui.Element, sample *fileTreeDragSample) bool {
 	roots := st.allRoots()
-	if dx, dy, dragging := row.Dragged(); dragging {
-		if len(st.dragSourcePaths) == 0 && (dx*dx+dy*dy >= 9) && !isProtectedFilesRoot(roots, n.path) {
-			st.dragSourcePaths = a.filesEffectiveSelection(st, n.path)
+	dragSuppressed := false
+	dx, dy, held := row.Dragged()
+	if held {
+		if st.dragActivePath == "" && !isProtectedFilesRoot(roots, n.path) {
+			st.dragActivePath = n.path
+			st.dragDeltaX = 0
+			st.dragDeltaY = 0
 		}
-	}
-	if _, _, ended := row.DragEnded(); ended && len(st.dragSourcePaths) > 0 {
-		srcs := append([]string(nil), st.dragSourcePaths...)
-		dstDir := st.dragHoverDir
-		cut := c.Modifiers()&ui.Alt == 0
-		st.dragSourcePaths = nil
-		st.dragHoverDir = ""
-		st.dragHoverSince = time.Time{}
-		if dstDir != "" {
-			a.moveOrCopyFilePaths(c, st, srcs, dstDir, cut, false)
-		}
-		return
-	}
-	if len(st.dragSourcePaths) == 0 {
-		return
-	}
-	// 拖拽期间悬停文件夹 600ms 自动展开，方便拖入深层目录。
-	if row.Hovered() {
-		dstDir := n.path
-		if !n.isDir {
-			dstDir = filepath.Dir(n.path)
-		}
-		if st.dragHoverDir != dstDir {
-			st.dragHoverDir = dstDir
-			st.dragHoverSince = c.Now()
-		} else if n.isDir && !n.open && !st.dragHoverSince.IsZero() && c.Now().Sub(st.dragHoverSince) >= 600*time.Millisecond {
-			n.open = true
-			if !n.loaded && !n.loading {
-				a.loadFileTreeDir(st, n, nil)
+		if st.dragActivePath == n.path {
+			st.dragDeltaX += dx
+			st.dragDeltaY += dy
+			if len(st.dragSourcePaths) == 0 && (st.dragDeltaX*st.dragDeltaX+st.dragDeltaY*st.dragDeltaY >= 36) {
+				st.dragSourcePaths = a.filesEffectiveSelection(st, n.path)
 			}
-		} else if n.isDir && !n.open {
-			c.After(150 * time.Millisecond)
+			px, py, _ := row.PointerPosition()
+			rb := row.Bounds()
+			sample.activeRendered = true
+			sample.held = true
+			sample.ptrX = rb.X + px
+			sample.ptrY = rb.Y + py
 		}
+	} else if st.dragActivePath == n.path {
+		sample.activeRendered = true
+		sample.held = false
+		sample.mods = c.Modifiers()
+		if _, _, ended := row.DragEnded(); ended && len(st.dragSourcePaths) > 0 {
+			sample.ended = true
+			dragSuppressed = true
+		}
+	}
+	if row.PressCanceled() && st.dragActivePath == n.path {
+		sample.activeRendered = true
+		sample.canceled = true
+	}
+	return dragSuppressed
+}
+
+// finalizeFileTreeDrag 在整棵虚拟列表渲染完成并收集全量 frameRects 后统一判定上下任意方向落点目录、悬停展开与松手移动。
+func (a *app) finalizeFileTreeDrag(c *ui.Context, st *filesPanelState, rows []flatFileRow, frameRects map[string]ui.Rect, sample fileTreeDragSample) {
+	st.dragRowRects = frameRects
+	if st.dragActivePath == "" {
+		return
+	}
+	if !sample.activeRendered || sample.canceled {
+		resetFilesDragState(st)
+		return
+	}
+	if sample.held {
+		if len(st.dragSourcePaths) == 0 {
+			return
+		}
+		var hitNode *fileTreeNode
+		for _, r := range rows {
+			if r.node == nil {
+				continue
+			}
+			if b, ok := frameRects[r.node.path]; ok && b.W > 0 && b.H > 0 &&
+				sample.ptrX >= b.X && sample.ptrX <= b.X+b.W && sample.ptrY >= b.Y && sample.ptrY <= b.Y+b.H {
+				hitNode = r.node
+				break
+			}
+		}
+		if hitNode != nil {
+			dstDir := hitNode.path
+			if !hitNode.isDir {
+				dstDir = filepath.Dir(hitNode.path)
+			}
+			if st.dragHoverDir != dstDir {
+				st.dragHoverDir = dstDir
+				if c != nil {
+					st.dragHoverSince = c.Now()
+					c.Invalidate()
+				}
+			} else if hitNode.isDir && !hitNode.open && c != nil && !st.dragHoverSince.IsZero() && c.Now().Sub(st.dragHoverSince) >= 600*time.Millisecond {
+				hitNode.open = true
+				if !hitNode.loaded && !hitNode.loading {
+					a.loadFileTreeDir(st, hitNode, nil)
+				}
+			} else if hitNode.isDir && !hitNode.open && c != nil {
+				c.After(150 * time.Millisecond)
+			}
+		} else {
+			st.dragHoverDir = ""
+			st.dragHoverSince = time.Time{}
+		}
+		return
+	}
+	srcs := append([]string(nil), st.dragSourcePaths...)
+	dstDir := st.dragHoverDir
+	cut := sample.mods&ui.Alt == 0
+	resetFilesDragState(st)
+	if sample.ended && len(srcs) > 0 && dstDir != "" {
+		a.moveOrCopyFilePaths(c, st, srcs, dstDir, cut, false)
 	}
 }

@@ -36,10 +36,10 @@ func Switch(c *ui.Context, p theme.Palette, key, label string, checked, reduced 
 	shadowBlur := theme.Lerp(2.5, 3, p.DarkMix)
 	shadowAlpha := theme.Lerp(0.16, 0.55, p.DarkMix)
 	sw.Children(func() {
-		ui.Box(c.Key(key+"-knob")).Absolute().Left(3).Top(3).Size(16, 16).Radius(8).
+		knob := ui.Box(c.Key(key+"-knob")).Absolute().Left(3).Top(3).Size(16, 16).Radius(8).
 			Background(ui.RGB(255, 255, 255)).Border(1, knobBorder).
-			Shadow(0, 1, shadowBlur, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
-			AnimatePose(ui.Pose{X: knobX}, theme.AnimOrInstant(motion.SwitchOvershootAnim(), reduced))
+			Shadow(0, 1, shadowBlur, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		theme.AnimatePoseOrInstant(knob, ui.Pose{X: knobX}, motion.SwitchOvershootAnim(), reduced)
 	})
 	return sw
 }

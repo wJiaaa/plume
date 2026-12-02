@@ -187,8 +187,9 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		p.cacheLayer(card)
 		a.applyDialogShadow(card, p)
 		card.Effect(settingsDialogEffect(progress))
+		// backdrop 覆盖整屏并拦截设置卡片外的点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 按钮时误关设置。
 		if !leaving && !a.hasSettingsChildOverlay() &&
-			(backdropPressed || card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape)) {
+			(backdropPressed || card.OverlayShortcut(0, ui.KeyEscape)) {
 			a.settingsOpen = false
 			c.Invalidate()
 		}

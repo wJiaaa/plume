@@ -31,7 +31,7 @@ func (a *app) buildModelSectionHead(c *ui.Context, section modelMenuSection, fol
 		background = p.cardHover
 	}
 	reduced := a.reduceMotion(c)
-	color = p.animateColor(head, "color", color, hoverFadeAnimation(reduced))
+	color = p.animateColor(head, "color", color, hoverFadeAnimation())
 	p.hover(head.Background(background))
 	head.Children(func() {
 		rotatingChevron(c, !folded, 11, color, 0, reduced)
@@ -102,7 +102,7 @@ func (a *app) buildModelMenuRow(
 	p.hover(row.Background(background))
 	reduced := a.reduceMotion(c)
 	// 悬停时上下文窗口往上淡出、收藏星从下面浮进来；用姿态做，只重绘。
-	swapAnim := hoverFadeAnimation(reduced)
+	swapAnim := hoverFadeAnimation()
 	windowPose := ui.Pose{}
 	starPose := ui.Pose{Y: 4, Fade: 1}
 	if hovered {
@@ -140,8 +140,10 @@ func (a *app) buildModelMenuRow(
 
 		// 一格两用：宽度由窗口那几个字决定，星叠在上面，每行右边缘仍在一条线上。
 		ui.Box(c).FillHeight().Shrink(0).Padding(0, 12, 0, 10).Justify(ui.Center).Children(func() {
-			ui.Text(c, model.window).Font("monospace").FontSize(12).TextColor(p.inkFaint).
-				AnimatePose(windowPose, swapAnim).IgnoreInput(true)
+			animatePoseOrInstant(
+				ui.Text(c, model.window).Font("monospace").FontSize(12).TextColor(p.inkFaint).IgnoreInput(true),
+				windowPose, swapAnim, reduced,
+			)
 
 			tip := m.ModelMenuFavoriteTooltip()
 			if starred {
@@ -149,8 +151,8 @@ func (a *app) buildModelMenuRow(
 			}
 			star := ui.ButtonBase(c.Key(key+"-star")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(p.rSM).
 				Padding(0, 12, 0, 0).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer).
-				Label(tip+" "+model.name).Tooltip(tip).
-				AnimatePose(starPose, swapAnim)
+				Label(tip + " " + model.name).Tooltip(tip)
+			animatePoseOrInstant(star, starPose, swapAnim, reduced)
 			if !hovered {
 				star.IgnoreInput(true)
 			}

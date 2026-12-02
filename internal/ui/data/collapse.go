@@ -53,8 +53,8 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 		target = 1
 	}
 	clip := ui.Column(c.Key(key)).FillWidth().Shrink(0)
-	grow := clip.AnimateTo("collapse-grow", target, theme.AnimOrInstant(ui.Animation{Duration: collapseDurationSlow, Ease: collapseEaseOut}, reduced))
-	fade := clip.AnimateTo("collapse-fade", target, theme.AnimOrInstant(ui.Animation{Duration: collapseDurationBase, Ease: collapseEaseOut}, reduced))
+	grow := theme.AnimateToOrJump(clip, "collapse-grow", target, ui.Animation{Duration: collapseDurationSlow, Ease: collapseEaseOut}, reduced)
+	fade := theme.AnimateToOrJump(clip, "collapse-fade", target, ui.Animation{Duration: collapseDurationBase, Ease: collapseEaseOut}, reduced)
 	if !open && grow == 0 {
 		return 0
 	}

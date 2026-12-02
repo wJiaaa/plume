@@ -33,25 +33,10 @@ func (a *app) reduceMotion(c *ui.Context) bool {
 }
 
 func (a *app) chatMaxWidth() float32 {
-	if !a.prefs.WideChat {
-		return contentMaxWidth
-	}
-	return wideChatMaxWidthFor(a.lastWinW)
-}
-
-// wideChatMaxWidthFor 宽档按窗口总宽度在 864–1200px 间动态伸缩，不随侧栏开合抖动断行。
-func wideChatMaxWidthFor(winW float32) float32 {
-	if winW <= 0 {
+	if a.prefs.WideChat {
 		return contentWideMaxWidth
 	}
-	w := winW - 220
-	if w < contentMaxWidth {
-		return contentMaxWidth
-	}
-	if w > 1200 {
-		return 1200
-	}
-	return w
+	return contentMaxWidth
 }
 
 func (a *app) anyRunning() bool {

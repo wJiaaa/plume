@@ -150,11 +150,11 @@ func mergeBaseRef(ctx context.Context, root, base, head string) string {
 }
 
 func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChange, error) {
-	nsOut, err := runGit(ctx, root, "diff", "--name-status", "-z", "-M", base, head, "--")
+	nsOut, err := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", base, head, "--")
 	if err != nil {
 		return nil, err
 	}
-	statOut, _ := runGit(ctx, root, "diff", "--numstat", "-z", "-M", base, head, "--")
+	statOut, _ := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", base, head, "--")
 	stats := parseNumstatZ(statOut)
 
 	fields := strings.Split(nsOut, "\x00")

@@ -272,8 +272,12 @@ func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int
 	if len(rows.Values) == 0 {
 		return Summary{}, 0, errors.New(locales.SessionErrNotFound(sessionID))
 	}
+	rawSummary, ok := rows.Values[0][0].(string)
+	if !ok {
+		return Summary{}, 0, errors.New(locales.SessionErrReadSessionSummary(sessionID, "invalid summary column"))
+	}
 	var summary Summary
-	if err := json.Unmarshal([]byte(rows.Values[0][0].(string)), &summary); err != nil {
+	if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
 		return Summary{}, 0, locales.Wrap(locales.SessionErrReadSessionSummary(sessionID, err.Error()), err)
 	}
 	return summary, asInt(rows.Values[0][1]), nil

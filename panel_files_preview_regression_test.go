@@ -278,3 +278,75 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	}
 	_ = ui.KeyEnter
 }
+
+func TestFileTreeCaseOnlyRenameAllowed(t *testing.T) {
+	h := newHarness(t)
+	root := t.TempDir()
+	orig := filepath.Join(root, "readme.txt")
+	if err := os.WriteFile(orig, []byte("case-test"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := &filesPanelState{rootPath: root}
+	h.app.startFilesRename(nil, st, orig)
+	st.renameDraft = "README.txt"
+	h.app.commitFilesRename(nil, st)
+	if st.renamingPath != "" {
+		t.Fatalf("纯大小写重命名不应被误判冲突而卡在编辑态，renamingPath=%q", st.renamingPath)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "README.txt" {
+		t.Fatalf("重命名后磁盘文件名应为 README.txt，entries=%v err=%v", entries, err)
+	}
+}
+
+func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
+	h := newHarness(t)
+	root := t.TempDir()
+	topFile := filepath.Join(root, "a_top.txt")
+	subDir := filepath.Join(root, "z_sub")
+	if err := os.WriteFile(topFile, []byte("drag-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st := &filesPanelState{rootPath: root, dragActivePath: topFile, dragSourcePaths: []string{topFile}}
+	rows := []flatFileRow{
+		{key: "node:" + topFile, kind: flatFileNode, node: &fileTreeNode{path: topFile, name: "a_top.txt", isDir: false}},
+		{key: "node:" + subDir, kind: flatFileNode, node: &fileTreeNode{path: subDir, name: "z_sub", isDir: true}},
+	}
+	frameRects := map[string]ui.Rect{
+		topFile: {X: 10, Y: 40, W: 220, H: 26},
+		subDir:  {X: 10, Y: 68, W: 220, H: 26},
+	}
+
+	// 1. 向下拖到位于起点下方的 z_sub 目录，完整 frameRects 必须命中 z_sub。
+	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+		activeRendered: true, held: true, ptrX: 80, ptrY: 80,
+	})
+	if st.dragHoverDir != subDir {
+		t.Fatalf("向下拖拽到下方目录应命中 %q，实际=%q", subDir, st.dragHoverDir)
+	}
+
+	// 2. 水平拖出文件面板边界，应立即清空 dragHoverDir。
+	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+		activeRendered: true, held: true, ptrX: 400, ptrY: 80,
+	})
+	if st.dragHoverDir != "" {
+		t.Fatalf("拖出面板边界后 dragHoverDir 应清空，实际=%q", st.dragHoverDir)
+	}
+
+	// 3. 重新对准 z_sub 并松手，应实际将文件移入 z_sub 且清空拖拽态。
+	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+		activeRendered: true, held: true, ptrX: 80, ptrY: 80,
+	})
+	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+		activeRendered: true, held: false, ended: true,
+	})
+	if st.dragActivePath != "" || st.dragHoverDir != "" {
+		t.Fatalf("松手后拖拽态应彻底清空：active=%q hover=%q", st.dragActivePath, st.dragHoverDir)
+	}
+	if _, err := os.Stat(filepath.Join(subDir, "a_top.txt")); err != nil {
+		t.Fatalf("向下拖拽松手后文件应已移入 z_sub：%v", err)
+	}
+}

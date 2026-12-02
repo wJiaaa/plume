@@ -26,7 +26,7 @@ func (a *app) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx i
 	}
 	reduced := a.reduceMotion(c)
 	now := c.Now()
-	detailsKey := fmt.Sprintf("%d:%d:%d", msgID, b.Start, len(raw))
+	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 
 	card := ui.Column(c.Key("mddetails-"+detailsKey)).FillWidth().Margin(2, 0).
 		Radius(p.rBtn).Border(1, p.lineSoft).Clip()

@@ -203,10 +203,10 @@ func (a *app) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, ma
 	if maxIdx > 0 {
 		targetRatio = float32(curIdx) / float32(maxIdx)
 	}
-	animRatio := slider.AnimateTo("effort-knob-ratio", targetRatio, animOrInstant(ui.Animation{
+	animRatio := animateToOrJump(slider, "effort-knob-ratio", targetRatio, ui.Animation{
 		Duration: plumeDurationBase,
 		Ease:     easePlumeOut,
-	}, reduced))
+	}, reduced)
 	litCols := int(math.Round(float64(animRatio) * effortSliderCols))
 
 	slider.Draw(func(painter *ui.Painter, r ui.Rect) {

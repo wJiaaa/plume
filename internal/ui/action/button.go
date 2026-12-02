@@ -90,15 +90,10 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 	var bg, fg, border ui.Color
 	hasBorder := false
 
-	solidDisabled := false
 	switch spec.Tone {
 	case TonePrimary:
-		if spec.Disabled {
-			solidDisabled = true
-			hasBorder = true
-			bg, fg, border = p.CardHover, p.Ink, p.Line
-		} else {
-			bg, fg = p.Ink, p.Shell
+		bg, fg = p.Ink, p.Shell
+		if !spec.Disabled {
 			if pressed {
 				bg = p.Ink.Mix(p.Shell, 0.26)
 			} else if hovered {
@@ -106,12 +101,8 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 			}
 		}
 	case ToneAccent:
-		if spec.Disabled {
-			solidDisabled = true
-			hasBorder = true
-			bg, fg, border = p.CardHover, p.Ink, p.Line
-		} else {
-			bg, fg = p.Accent, ui.RGB(255, 255, 255)
+		bg, fg = p.Accent, ui.RGB(255, 255, 255)
+		if !spec.Disabled {
 			if pressed {
 				bg = p.Accent.Mix(ui.RGB(0, 0, 0), 0.20)
 			} else if hovered {
@@ -119,12 +110,8 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 			}
 		}
 	case ToneDanger:
-		if spec.Disabled {
-			solidDisabled = true
-			hasBorder = true
-			bg, fg, border = p.CardHover, p.Ink, p.Line
-		} else {
-			bg, fg = p.Danger, ui.RGB(255, 255, 255)
+		bg, fg = p.Danger, ui.RGB(255, 255, 255)
+		if !spec.Disabled {
 			if pressed {
 				bg = p.Danger.Mix(ui.RGB(0, 0, 0), 0.22)
 			} else if hovered {
@@ -182,7 +169,7 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 		}
 	}
 
-	if spec.Disabled && !solidDisabled {
+	if spec.Disabled {
 		btn.Opacity(0.42)
 	}
 	p.Hover(btn.Background(bg))

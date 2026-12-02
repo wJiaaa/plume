@@ -98,11 +98,38 @@ func FileExtColor(ext string, p Palette) ui.Color {
 	}
 }
 
-// AnimOrInstant 在用户启用「减少动态效果」时将动画时长归零，
-// 供所有 internal/ui/* 组件统一实现无障碍降级。
-func AnimOrInstant(anim ui.Animation, reduced bool) ui.Animation {
+// AnimateToOrJump 在未启用减少动态效果时执行 el.AnimateTo(key, target, anim)；
+// 在 reduced 为 true 时调用 el.Jump(key, target) 立即到位，
+// 避免向 MyGo 传入 Duration==0 的 ui.Animation{} 反向退化为默认 500ms 弹簧。
+func AnimateToOrJump(el ui.Element, key any, target float32, anim ui.Animation, reduced bool) float32 {
 	if reduced {
-		anim.Duration = 0
+		el.Jump(key, target)
+		return target
 	}
-	return anim
+	return el.AnimateTo(key, target, anim)
+}
+
+// AnimatePoseOrInstant 在 instant 为 false 时调用 el.AnimatePose(pose, anim)；
+// 在 instant 为 true（如开启减少动态效果或拖拽跟手）时直接设置静态变换与不透明度，
+// 避免传零时长 ui.Animation{} 退化为默认 500ms 弹簧拖尾。
+func AnimatePoseOrInstant(el ui.Element, pose ui.Pose, anim ui.Animation, instant bool) ui.Element {
+	if !instant {
+		return el.AnimatePose(pose, anim)
+	}
+	if pose.X != 0 || pose.Y != 0 {
+		el.Translate(pose.X, pose.Y)
+	}
+	if pose.XPercent != 0 || pose.YPercent != 0 {
+		el.TranslatePercent(pose.XPercent, pose.YPercent)
+	}
+	if pose.Scale != 0 && pose.Scale != 1 {
+		el.Scale(pose.Scale, pose.Scale)
+	}
+	if pose.Rotate != 0 {
+		el.Rotate(pose.Rotate)
+	}
+	if pose.Fade > 0 {
+		el.Opacity(max(float32(0), 1-pose.Fade))
+	}
+	return el
 }

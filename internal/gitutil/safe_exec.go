@@ -6,19 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 
 	"plume/internal/locales"
 )
 
 const (
-	maxGitConfigScanBytes = 256 * 1024
-	maxGitConfigIncludes  = 8
+	// maxGitConfigListBytes 限制 git config --list 最大输出体量，防止恶意超长配置 DoS；超限 fail-closed 阻断执行。
+	maxGitConfigListBytes = 2 * 1024 * 1024
 )
 
 var (
@@ -27,7 +24,7 @@ var (
 		"-c", "core.quotepath=false",
 		"-c", "gc.auto=0",
 		"-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "diff.external=",
 		"-c", "core.pager=cat",
 		"-c", "log.showSignature=false",
@@ -39,9 +36,6 @@ var (
 		"-c", "protocol.ext.allow=never",
 		"-c", "credential.interactive=false",
 	}
-
-	gitConfigSectionRe = regexp.MustCompile(`(?i)^\s*\[\s*(filter|diff|remote)\s+"([^"\r\n]+)"\s*\]`)
-	gitConfigIncludeRe = regexp.MustCompile(`(?i)^\s*path\s*=\s*(.+)$`)
 )
 
 // runGitSafe 以强隔离配置运行只读 Git 命令（用于自动刷新、状态检查、分支查询与 Diff 读取）。
@@ -51,8 +45,12 @@ func runGitSafe(ctx context.Context, dir string, args ...string) (string, error)
 
 // runGitSafeLimited 以强隔离配置运行只读 Git 命令，并可选限制标准输出上限。
 func runGitSafeLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
-	prefix := append([]string(nil), safeReadConfigArgs...)
-	prefix = append(prefix, dynamicDriverDisableArgs(dir)...)
+	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
+	dyn, err := dynamicDriverDisableArgs(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	prefix = append(prefix, dyn...)
 	return runGitExec(ctx, dir, maxStdout, true, prefix, args...)
 }
 
@@ -98,152 +96,148 @@ func cleanGitEnv(strictRead bool) []string {
 	base := CleanEnv(os.Environ())
 	env := make([]string, 0, len(base)+6)
 	for _, kv := range base {
-		if strictRead && strings.HasPrefix(kv, "GIT_") {
+		upper := strings.ToUpper(kv)
+		if strictRead && strings.HasPrefix(upper, "GIT_") {
+			continue
+		}
+		if strings.HasPrefix(upper, "LC_ALL=") || strings.HasPrefix(upper, "LANG=") {
 			continue
 		}
 		env = append(env, kv)
 	}
 	env = append(env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
 	if strictRead {
-		env = append(env, "GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1")
+		env = append(env, "GIT_NO_LAZY_FETCH=1")
 	}
 	return env
 }
 
-// dynamicDriverDisableArgs 扫描本地 .git/config（含 worktree commondir 与 [include]/[includeIf]）中声明的
-// 自定义 filter/diff/remote 驱动名并动态压空，防止绕过固定 -c 列表。
-func dynamicDriverDisableArgs(dir string) []string {
-	cfgPaths := findNearestGitConfigs(dir)
-	if len(cfgPaths) == 0 {
-		return nil
+// dynamicDriverDisableArgs 使用 Git 自身权威配置解析器（--includes --null --list）读取有效配置，
+// 原生覆盖引号转义、点分节小写化、同行键值、行尾注释、续航、include/includeIf、任意深度与 worktree commondir，
+// 并将所有自定义 filter/diff/remote 驱动及非标准 filter.lfs 命令动态压空；读取失败或超限时 fail-closed 返回错误。
+func dynamicDriverDisableArgs(ctx context.Context, dir string) ([]string, error) {
+	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
+	raw, err := runGitExec(ctx, dir, maxGitConfigListBytes, true, prefix, "config", "--includes", "--null", "--list")
+	if err != nil {
+		return nil, err
 	}
-	seen := map[string]bool{}
-	visitedFiles := map[string]bool{}
-	var extra []string
-	var scanFile func(path string, depth int)
-	scanFile = func(path string, depth int) {
-		if depth > 4 || len(visitedFiles) >= maxGitConfigIncludes {
-			return
-		}
-		clean := filepath.Clean(path)
-		if visitedFiles[clean] {
-			return
-		}
-		visitedFiles[clean] = true
-		info, err := os.Stat(clean)
-		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
-			return
-		}
-		f, err := os.Open(clean)
-		if err != nil {
-			return
-		}
-		raw, err := io.ReadAll(io.LimitReader(f, maxGitConfigScanBytes))
-		_ = f.Close()
-		if err != nil {
-			return
-		}
-		inInclude := false
-		for _, line := range strings.Split(string(raw), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "[") {
-				lower := strings.ToLower(trimmed)
-				inInclude = strings.HasPrefix(lower, "[include")
-			}
-			if inInclude {
-				if im := gitConfigIncludeRe.FindStringSubmatch(line); len(im) == 2 {
-					inc := strings.Trim(strings.TrimSpace(im[1]), `"'`)
-					if strings.HasPrefix(inc, "~/") {
-						if home, herr := os.UserHomeDir(); herr == nil && home != "" {
-							inc = filepath.Join(home, inc[2:])
-						}
-					} else if !filepath.IsAbs(inc) {
-						inc = filepath.Join(filepath.Dir(clean), inc)
-					}
-					scanFile(inc, depth+1)
-				}
-			}
-			m := gitConfigSectionRe.FindStringSubmatch(line)
-			if len(m) != 3 {
-				continue
-			}
-			kind := strings.ToLower(m[1])
-			name := m[2]
-			key := kind + ":" + name
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			switch kind {
-			case "filter":
-				extra = append(extra,
-					"-c", "filter."+name+".clean=",
-					"-c", "filter."+name+".smudge=",
-					"-c", "filter."+name+".process=",
-					"-c", "filter."+name+".required=false",
-				)
-			case "diff":
-				extra = append(extra,
-					"-c", "diff."+name+".textconv=",
-					"-c", "diff."+name+".command=",
-				)
-			case "remote":
-				extra = append(extra,
-					"-c", "remote."+name+".uploadpack=",
-				)
-			}
-		}
-	}
-	for _, p := range cfgPaths {
-		scanFile(p, 0)
-	}
-	return extra
+	return parseDriverDisableArgsFromNullConfig(raw)
 }
 
-func findNearestGitConfigs(dir string) []string {
-	cur, err := filepath.Abs(dir)
-	if err != nil {
-		return nil
-	}
-	for range 12 {
-		dotGit := filepath.Join(cur, ".git")
-		info, err := os.Lstat(dotGit)
-		if err == nil {
-			if info.IsDir() {
-				return []string{filepath.Join(dotGit, "config")}
-			}
-			// worktree/submodule 的 .git 为记录 gitdir: 的普通文件；同时检查 commondir/config。
-			if info.Mode().IsRegular() && info.Size() <= 4096 {
-				if raw, rerr := os.ReadFile(dotGit); rerr == nil {
-					line := strings.TrimSpace(string(raw))
-					if strings.HasPrefix(strings.ToLower(line), "gitdir:") {
-						gd := strings.TrimSpace(line[len("gitdir:"):])
-						if !filepath.IsAbs(gd) {
-							gd = filepath.Join(cur, gd)
-						}
-						out := []string{filepath.Join(gd, "config")}
-						if cdRaw, cerr := os.ReadFile(filepath.Join(gd, "commondir")); cerr == nil {
-							cd := strings.TrimSpace(string(cdRaw))
-							if cd != "" {
-								if !filepath.IsAbs(cd) {
-									cd = filepath.Join(gd, cd)
-								}
-								out = append(out, filepath.Join(cd, "config"))
-							}
-						}
-						return out
+// parseDriverDisableArgsFromNullConfig 解析 `git config --includes --null --list` 的 NUL 分隔输出并生成压空参数。
+// 若需压空的 filter/diff/remote 子节名包含 '='（git -c 会按首个 '=' 截断导致覆盖失效），直接 fail-closed 返回错误阻断执行。
+func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
+	seen := map[string]bool{}
+	lfsBadKeys := map[string]bool{}
+	var extra []string
+
+	for _, entry := range strings.Split(raw, "\x00") {
+		if entry == "" {
+			continue
+		}
+		key, val, hasVal := strings.Cut(entry, "\n")
+		if !hasVal {
+			// 无值布尔键仍需提取子节（如 filter.<name>.required），val 按空串处理。
+			val = ""
+		}
+		firstDot := strings.IndexByte(key, '.')
+		lastDot := strings.LastIndexByte(key, '.')
+		if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
+			continue
+		}
+		section := strings.ToLower(key[:firstDot])
+		// 保留 Git 还原后的精确子节名（含大小写、引号字符、甚至空子节 ""），使 -c 精确覆盖目标键。
+		subsec := key[firstDot+1 : lastDot]
+		varName := strings.ToLower(key[lastDot+1:])
+
+		switch section {
+		case "filter":
+			if subsec == "lfs" {
+				if varName == "clean" || varName == "smudge" || varName == "process" {
+					if !isSafeStandardGitLFSFilterCmd(varName, val) {
+						lfsBadKeys[varName] = true
 					}
 				}
+				continue
 			}
-			return nil
+			if varName != "clean" && varName != "smudge" && varName != "process" && varName != "required" {
+				continue
+			}
+			if strings.ContainsRune(subsec, '=') {
+				return nil, fmt.Errorf("unsafe git filter subsection name %q", subsec)
+			}
+			dedup := "filter\x00" + subsec
+			if seen[dedup] {
+				continue
+			}
+			seen[dedup] = true
+			extra = append(extra,
+				"-c", "filter."+subsec+".clean=",
+				"-c", "filter."+subsec+".smudge=",
+				"-c", "filter."+subsec+".process=",
+				"-c", "filter."+subsec+".required=false",
+			)
+		case "diff":
+			if varName != "textconv" && varName != "command" {
+				continue
+			}
+			if strings.ContainsRune(subsec, '=') {
+				return nil, fmt.Errorf("unsafe git diff subsection name %q", subsec)
+			}
+			dedup := "diff\x00" + subsec
+			if seen[dedup] {
+				continue
+			}
+			seen[dedup] = true
+			extra = append(extra,
+				"-c", "diff."+subsec+".textconv=",
+				"-c", "diff."+subsec+".command=",
+			)
+		case "remote":
+			if varName != "uploadpack" && varName != "receivepack" {
+				continue
+			}
+			if strings.ContainsRune(subsec, '=') {
+				return nil, fmt.Errorf("unsafe git remote subsection name %q", subsec)
+			}
+			dedup := "remote\x00" + subsec
+			if seen[dedup] {
+				continue
+			}
+			seen[dedup] = true
+			extra = append(extra,
+				"-c", "remote."+subsec+".uploadpack=",
+				"-c", "remote."+subsec+".receivepack=",
+			)
 		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return nil
-		}
-		cur = parent
 	}
-	return nil
+	if len(lfsBadKeys) > 0 {
+		for _, k := range []string{"clean", "smudge", "process"} {
+			if lfsBadKeys[k] {
+				extra = append(extra, "-c", "filter.lfs."+k+"=")
+			}
+		}
+		extra = append(extra, "-c", "filter.lfs.required=false")
+	}
+	return extra, nil
+}
+
+// isSafeStandardGitLFSFilterCmd 严格白名单校验 filter.lfs 命令，阻断任何伪装成 LFS 的恶意命令注入。
+func isSafeStandardGitLFSFilterCmd(key, rawVal string) bool {
+	val := strings.TrimSpace(rawVal)
+	if strings.ContainsAny(val, ";|&`$()<>\\\"'\r\n") {
+		return false
+	}
+	switch key {
+	case "clean":
+		return val == "git-lfs clean -- %f"
+	case "smudge":
+		return val == "git-lfs smudge -- %f" || val == "git-lfs smudge --skip -- %f"
+	case "process":
+		return val == "git-lfs filter-process" || val == "git-lfs filter-process --skip"
+	default:
+		return false
+	}
 }
 
 type limitedBuffer struct {

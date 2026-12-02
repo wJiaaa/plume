@@ -126,23 +126,20 @@ func TestPhase1MotionFramesSidebarStickyAndToastStability(t *testing.T) {
 	}
 	h.settle()
 	h.tester.Frame()
-	if !h.tester.HasText("进行中") || !h.tester.HasText("StickyProj") {
-		t.Fatalf("侧栏应同时渲染进行中与吸顶项目头，实际=%q", h.tester.Texts())
+	if h.tester.HasText("进行中") || !h.tester.HasText("StickyProj") {
+		t.Fatalf("侧栏不应恢复进行中分组，应渲染项目头 StickyProj，实际=%q", h.tester.Texts())
 	}
 
-	// 逐帧推进滚动与分组 Toast 入场，确认无 panic、文本与计数组件完整稳定。
-	h.app.enqueueToast(ui.Toast{Title: "同步失败示例", Type: "error"})
-	h.app.enqueueToast(ui.Toast{Title: "同步失败示例", Type: "error"})
+	// 逐帧推进滚动与同 ID 分组 Toast 入场，确认无 panic、文本与计数组件完整稳定。
+	h.app.enqueueToast(ui.Toast{ID: "sync-fail", Title: "同步失败示例", Type: "error"})
+	h.app.enqueueToast(ui.Toast{ID: "sync-fail", Title: "同步失败示例", Type: "error"})
 	for frame := 0; frame < 15; frame++ {
 		h.app.sidebarScroll.Y = float32(frame * 16)
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 	}
-	if !h.tester.HasText("StickyProj") {
-		t.Fatal("侧栏滚动后吸顶项目头应持续可见")
-	}
 	if !h.tester.HasText("同步失败示例") || !h.tester.HasText("×2") {
-		t.Fatalf("Toast 分组入场 15 帧后应稳定显示标题与 ×2 计数，实际=%q", h.tester.Texts())
+		t.Fatalf("同 ID Toast 分组入场 15 帧后应稳定显示标题与 ×2 计数，实际=%q", h.tester.Texts())
 	}
 }
 

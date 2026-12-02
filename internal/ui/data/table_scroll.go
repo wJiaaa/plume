@@ -38,21 +38,17 @@ func HorizontalScrollThumb(c *ui.Context, p theme.Palette, key string, st *ui.Sc
 		grab.Left(left - 4)
 	}
 	hot := grab.Hovered() || grab.Pressed() || dragging
-	targetOpacity := float32(0.28)
+	targetOpacity := float32(0)
 	if hostHovered {
-		targetOpacity = 0.60
+		targetOpacity = 0.50
 	}
 	targetHeight := float32(4)
 	if hot {
-		targetOpacity = 0.88
+		targetOpacity = 0.85
 		targetHeight = 6
 	}
-	opacity := targetOpacity
-	height := targetHeight
-	if !reduced {
-		opacity = grab.AnimateTo("hthumb-opacity", targetOpacity, ui.Animation{Duration: collapseDurationBase, Ease: collapseEaseOut})
-		height = grab.AnimateTo("hthumb-height", targetHeight, ui.Animation{Duration: motion.DurationInstant, Ease: collapseEaseOut})
-	}
+	opacity := theme.AnimateToOrJump(grab, "hthumb-opacity", targetOpacity, ui.Animation{Duration: collapseDurationBase, Ease: collapseEaseOut}, reduced)
+	height := theme.AnimateToOrJump(grab, "hthumb-height", targetHeight, ui.Animation{Duration: motion.DurationInstant, Ease: collapseEaseOut}, reduced)
 	grab.Children(func() {
 		ui.Box(c).Absolute().Left(4).Bottom(2 - (height-4)/2).Width(thumbW).Height(height).
 			Radius(height / 2).Background(p.InkFaint).Opacity(opacity).IgnoreInput(true)

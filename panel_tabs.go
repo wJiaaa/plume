@@ -71,9 +71,12 @@ func (a *app) panelConsumesEscape(c *ui.Context) bool {
 	}
 	switch tab.kind {
 	case panelTerminal:
-		return tab.handle.Focused(c)
+		return tab.handle.Focused(c) || (tab.searchOpen && tab.searchHandle.Focused(c))
 	case panelFiles:
 		if tab.files != nil {
+			if tab.files.renamingPath != "" && tab.files.renameInput.Focused(c) {
+				return true
+			}
 			if tab.files.creatingFile && tab.files.newFileInput.Focused(c) {
 				return true
 			}
@@ -149,8 +152,17 @@ func (a *app) openPanel(c *ui.Context) {
 	}
 }
 
+func (a *app) resetAllFilesDragStates() {
+	for _, tab := range a.panelTabs {
+		if tab.kind == panelFiles && tab.files != nil && tab.files.dragActivePath != "" {
+			resetFilesDragState(tab.files)
+		}
+	}
+}
+
 func (a *app) closePanel(c *ui.Context) {
 	a.closePanelAddMenu()
+	a.resetAllFilesDragStates()
 	if !a.panelOpen {
 		return
 	}
@@ -267,6 +279,7 @@ func (a *app) togglePanelKindShortcut(c *ui.Context, kind panelTabKind) {
 
 func (a *app) selectPanelTab(c *ui.Context, id int) {
 	a.closePanelAddMenu()
+	a.resetAllFilesDragStates()
 	if a.activePanelTabID == id {
 		a.panelHeader.revealActiveTab = true
 		if c != nil {

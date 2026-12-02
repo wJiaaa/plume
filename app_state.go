@@ -3,7 +3,6 @@ package main
 
 import (
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -212,8 +211,10 @@ type composerUIState struct {
 	fileExistCWD           string
 	fileRefCache           workspaceFileRefCache
 	extFileExistCache      map[string]workspacePathKind
-	mediaGCRunning         atomic.Bool
-	mediaGCPending         atomic.Bool
+	mediaGCMu              sync.Mutex
+	mediaGCRunning         bool
+	mediaGCPending         bool
+	mediaGCKeep            map[string]bool
 	draftModelID           string
 	draftThinkingEffort    string
 	sessionModelPersistGen map[string]int
@@ -222,21 +223,20 @@ type composerUIState struct {
 
 // overlayUIState 封装模型菜单、Cmd+K、通知、上下文、思考档位、确认弹窗、灯箱与待审批工具队列。
 type overlayUIState struct {
-	modelsGen             uint64
-	modelCache            modelMenuCache
-	modelMenuOpen         bool
-	modelMenuFromSettings bool
-	modelBtnHandle        ui.Handle
-	modelSelectHandle     ui.Handle
-	modelMenuCollapsed    map[string]bool
-	modelMenuQuery        string
-	modelMenuPrevQuery    string
-	modelMenuPick         modelRailPick
-	modelMenuActive       int
-	modelMenuKeyed        bool
-	modelMenuLastPtr      ui.Point
-	modelMenuScroll       ui.ScrollState
-	modelSearchHandle     ui.Handle
+	modelsGen          uint64
+	modelCache         modelMenuCache
+	modelMenuOpen      bool
+	modelBtnHandle     ui.Handle
+	modelSelectHandle  ui.Handle
+	modelMenuCollapsed map[string]bool
+	modelMenuQuery     string
+	modelMenuPrevQuery string
+	modelMenuPick      modelRailPick
+	modelMenuActive    int
+	modelMenuKeyed     bool
+	modelMenuLastPtr   ui.Point
+	modelMenuScroll    ui.ScrollState
+	modelSearchHandle  ui.Handle
 
 	cmdKOpen               bool
 	cmdKQuery              string

@@ -88,7 +88,7 @@ type colorMotionKey struct {
 // 在全局主题渐变期直接返回 target（零滞后跟随 Oklab 色板）；
 // 渐变结束进入新稳态时随 p.Epoch 自动切换到新状态键，防止从旧主题色回闪。
 func (p Palette) AnimateColor(el ui.Element, key any, target ui.Color, anim ui.Animation) ui.Color {
-	if p.Animating {
+	if p.Animating || p.Reduced {
 		return target
 	}
 	return el.AnimateColor(colorMotionKey{key: key, epoch: p.Epoch}, target, anim)

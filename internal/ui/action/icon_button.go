@@ -125,7 +125,7 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 	btn.Children(func() {
 		ic := ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg)
 		if spec.Rotate90 {
-			ic.AnimatePose(ui.Pose{Rotate: 90}, ui.Animation{})
+			ic.Rotate(90)
 		}
 		if spec.Badge > 0 {
 			badgeCol := p.Ink

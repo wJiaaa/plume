@@ -73,10 +73,7 @@ func (b *desktopBridge) setupTray(showMain func()) {
 		return
 	}
 	b.tray = tray
-	// 左键单击托盘图标切换主窗口显示/隐藏（Windows 与 macOS 均一致体验）。
-	tray.OnClick(func() {
-		b.toggleMainWindow(showMain)
-	})
+	// 按 MyGo Tray.OnClick 契约，托盘已挂 Menu 时不注册 OnClick（避免 Linux 降级为双击超时或 macOS 无效注册）。
 	b.app.refreshTray = func() {
 		if b.tray != nil {
 			b.tray.SetMenu(b.buildTrayMenu(showMain))

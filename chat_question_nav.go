@@ -209,11 +209,8 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 
 				btn.Children(func() {
 					anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: easePlumeOut}
-					if a.reduceMotion(c) || view.qnavDismissed {
-						anim = ui.Animation{}
-					}
 					bar := ui.Box(c.Key(fmt.Sprintf("qnav-bar-%d", q.itemIdx))).Height(2).Radius(1).Background(barCol)
-					w := bar.AnimateTo("qnav-w", targetW, anim)
+					w := animateToOrJump(bar, "qnav-w", targetW, anim, a.reduceMotion(c) || view.qnavDismissed)
 					bar.Width(w)
 				})
 				targetItemIdx := q.itemIdx

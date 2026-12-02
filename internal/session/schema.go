@@ -110,31 +110,46 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 }
 
 func (s *Store) backfillMediaRefs(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, "SELECT session_id, body FROM records")
-	if err != nil {
-		return err
-	}
-	var stmts []sqlite.Statement
-	for _, row := range rows.Values {
-		sid, _ := row[0].(string)
-		body, _ := row[1].(string)
-		if sid == "" || body == "" {
-			continue
+	const batchSize = 500
+	var lastRowID int64
+	for {
+		rows, err := s.db.Query(ctx, "SELECT rowid, session_id, body FROM records WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
+		if err != nil {
+			return err
 		}
-		var msg llm.Message
-		if json.Unmarshal([]byte(body), &msg) != nil {
-			continue
+		if len(rows.Values) == 0 {
+			return nil
 		}
-		for _, media := range extractMediaPaths(msg) {
-			stmts = append(stmts, sqlite.Statement{
-				SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-				Args: []any{sid, media},
-			})
+		var stmts []sqlite.Statement
+		for _, row := range rows.Values {
+			nextID := asInt64(row[0])
+			if nextID <= lastRowID {
+				return fmt.Errorf("invalid rowid progression during media_refs backfill: %d <= %d", nextID, lastRowID)
+			}
+			lastRowID = nextID
+			sid, _ := row[1].(string)
+			body, _ := row[2].(string)
+			if sid == "" || body == "" {
+				continue
+			}
+			var msg llm.Message
+			if json.Unmarshal([]byte(body), &msg) != nil {
+				continue
+			}
+			for _, media := range extractMediaPaths(msg) {
+				stmts = append(stmts, sqlite.Statement{
+					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+					Args: []any{sid, media},
+				})
+			}
+		}
+		if len(stmts) > 0 {
+			if _, err := s.db.Transaction(ctx, stmts); err != nil {
+				return err
+			}
+		}
+		if len(rows.Values) < batchSize {
+			return nil
 		}
 	}
-	if len(stmts) == 0 {
-		return nil
-	}
-	_, err = s.db.Transaction(ctx, stmts)
-	return err
 }

@@ -386,13 +386,13 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 	})
 	h.settle()
 
-	// 发一句话让新会话跑起来 -> 侧栏置顶出现「进行中」动态分区，同时原分组保留状态指示。
+	// 发一句话让新会话跑起来 -> 不再出现「进行中」镜像区，状态直接体现在原分组中。
 	h.sendByEnter("后台任务")
 	h.applyUntil("会话建好", func() bool { return h.app.currentID != "" })
 	runningID := h.app.currentID
 	h.settle()
-	if !h.tester.HasText("进行中") {
-		t.Fatalf("有运行中会话时侧栏应显示「进行中」动态分区，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("进行中") {
+		t.Fatalf("删除进行中分组后不应再出现进行中分区，画面上是 %q", h.tester.Texts())
 	}
 
 	// 折叠「聊天」分区应显示运行中指示。
@@ -408,7 +408,7 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 	}
 	h.settle()
 
-	// 切去别的会话，再让后台会话完成 -> 记为未查看完成并自动从「进行中」分区撤出。
+	// 切去别的会话，再让后台会话完成 -> 记为未查看完成。
 	h.app.openSession(sOther.ID)
 	h.tester.Frame()
 	h.model.next <- "做完了"
@@ -421,9 +421,6 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 	h.settle()
 	if got := h.app.sessionActivity(runningID); got != activityDone {
 		t.Fatalf("后台跑完应记为 activityDone，实际 %q", got)
-	}
-	if h.tester.HasText("进行中") {
-		t.Fatalf("切走且后台完成后应从「进行中」分区撤出，画面上是 %q", h.tester.Texts())
 	}
 
 	// 点开已完成的会话：未查看记号立刻清除。
@@ -580,7 +577,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 			p := plumePalette(tc.dark, accentPresets[0].color, 0.6)
 			wantTint := p.shell.Alpha(0.70)
 			if tc.dark {
-				wantTint = p.shell.Mix(p.ink, 0.04).Alpha(0.78)
+				wantTint = p.float.Alpha(0.60)
 			}
 			if p.windowTint != wantTint {
 				t.Fatalf("windowTint = %+v, want %+v", p.windowTint, wantTint)

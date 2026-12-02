@@ -211,6 +211,7 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 		st.errText = ""
 		st.status = gitutil.Status{}
 		st.worktrees = nil
+		st.subRepos = nil
 		return
 	}
 	st.loading = true

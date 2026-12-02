@@ -137,9 +137,10 @@ func (a *app) view(c *ui.Context) {
 		if panelEdgeActive && !panelFull {
 			panelEdgeTarget = 1
 		}
-		edgeAnim := hoverFadeAnimation(a.reduceMotion(c))
-		sidebarEdgeAlpha := mainFrame.AnimateTo("sidebar-resize-edge", sidebarEdgeTarget, edgeAnim)
-		panelEdgeAlpha := mainFrame.AnimateTo("panel-resize-edge", panelEdgeTarget, edgeAnim)
+		edgeAnim := hoverFadeAnimation()
+		reduced := a.reduceMotion(c)
+		sidebarEdgeAlpha := animateToOrJump(mainFrame, "sidebar-resize-edge", sidebarEdgeTarget, edgeAnim, reduced)
+		panelEdgeAlpha := animateToOrJump(mainFrame, "panel-resize-edge", panelEdgeTarget, edgeAnim, reduced)
 		showSidebarEdge := sidebarEdgeAlpha > 0.005 && curSidebarW >= 1
 		showPanelEdge := !panelFull && panelEdgeAlpha > 0.005 && curPanelW >= 1
 		if showSidebarEdge || showPanelEdge {
@@ -167,18 +168,16 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 
+	reduced := a.reduceMotion(c)
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
-	if a.reduceMotion(c) {
-		slideAnim = ui.Animation{}
-	}
 	if hasHeaderBar {
 		headerH := max(bar.Height, nativeHeaderHeight)
 		headerStart := max(bar.Left, float32(12))
 		headerEnd := bar.Right
 
 		root := ui.Column(c.Key("app-root")).Fill()
-		openProgress, _ := snapSplitProgress(root.AnimateTo("sidebar-open", target, slideAnim), inlineSidebarOpen)
-		panelProgress, _ := snapSplitProgress(root.AnimateTo("panel-open", panelTarget, slideAnim), a.panelOpen)
+		openProgress, _ := snapSplitProgress(animateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
+		panelProgress, _ := snapSplitProgress(animateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.panelOpen)
 
 		root.Children(func() {
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
@@ -236,8 +235,8 @@ func (a *app) view(c *ui.Context) {
 		collapsedPad := max(float32(10), navStartX+topToolbarWidth+10-railWidth)
 
 		root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch)
-		openProgress, _ := snapSplitProgress(root.AnimateTo("sidebar-open", target, slideAnim), inlineSidebarOpen)
-		panelProgress, _ := snapSplitProgress(root.AnimateTo("panel-open", panelTarget, slideAnim), a.panelOpen)
+		openProgress, _ := snapSplitProgress(animateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
+		panelProgress, _ := snapSplitProgress(animateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.panelOpen)
 
 		root.Children(func() {
 			var resizeEdgeActive, panelEdgeActive bool

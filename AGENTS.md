@@ -52,6 +52,13 @@
    - **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `p.motion(el, tr)` / `p.Motion` 或 `theme.ApplyMotion(el, tr)`，禁止裸调 `el.Transition(...)`。
    - **离屏 GPU 缓存**：使用 `p.cacheLayer(el)` / `p.CacheLayer`，禁止裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）。
    - **局部前景/图标色动画与明暗插值**：使用 `p.animateColor(el, key, target, anim)` / `p.AnimateColor`（带 `Epoch` 世代防回闪）以及连续 `p.darkMix` + `lerpFloat32`/`theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.dark` 布尔硬切。
+3. **MyGo v0.10.0 API 契约与防回归红线（`scripts/ci/check-mygo-pitfalls.sh` 自动检查）**
+   所有 UI 与桌面壳层生产代码必须遵守以下已实证的 MyGo 底层契约，杜绝隐式退化与真机破损：
+   - **终端主题同步**：带 `terminal.View` 的终端必须同时配置 `Options.Theme` 与 `Options.DarkTheme`，动态换肤或明暗过渡期调用 `term.SetTheme(light, dark)`；严禁调用 `term.UseTheme(...)`（仅供无 View 服务端终端，会被 `terminal/view.go` 每帧用默认浅色覆写）。
+   - **减弱动效瞬切**：MyGo 的 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧** 而非瞬切！严禁向 `AnimateTo`/`AnimatePose`/`ScrollTo` 传入零值 `ui.Animation{}` 或使用无 `Spring` 的 `Duration: 0`；瞬切必须改用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（或根包 `animateToOrJump` / `animatePoseOrInstant`，滚动瞬跳直接设 `ScrollState.Y`）。
+   - **Overlay 层级与 Toast 防误关**：`ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁对按钮调用 `.Tooltip(...)` 触发嵌套 Overlay；全屏暗幕模态弹窗已有 `backdropPressed := backdrop.Pressed()` 时严禁叠写 `card.PressedOutside()`，否则点击浮在最上层的 Toast 会误关弹窗。
+   - **列表内拖拽与单击清态**：鼠标拖动期间 `rt.hover` 冻结在按下瞬间、`Dragged()` 仅返回单帧位移增量，且**普通 0px 单击按下时 `Dragged()` 即返回 `true`、原地松手时 `DragEnded()` 与 `PressCanceled()` 均为 `false`**；列表内拖拽必须累计位移、每帧刷新并校验 X/Y `Bounds()`，并以 `Dragged()` 的 `!held` 作为必经清态收尾路径（配合 `PressCanceled()` 兜底），同时用行内同步 `dragSuppressed && el.Clicked()` 替代易被覆盖的跨阶段点击抑制标志。
+   - **托盘菜单契约**：`mygo.Tray.OnClick` 仅在无 `Menu` 时生效，配置了 `Menu:` 的托盘严禁注册 `OnClick`。
 
 ---
 
@@ -60,14 +67,18 @@
 1. **禁止静默吞掉关键错误**：文件读写、进程清理、桌面桥接与用户交互操作（打开文件/链接等）不得无故 `_ = fn(...)`；用户触发失败应反馈 Toast/提示，后台清理失败应记录诊断信息或向上传播；确属无害忽略的调用需附简短原因注释。
 2. **并发与时钟**：后台协程必须绑定 `context.Context` 或显式停止通道，确保进程退出可回收无泄漏；轮询优先使用 `time.Ticker` 配合 `select <-ctx.Done()`，避免裸 `time.Sleep`。
 3. **测试无 Magic Sleep**：测试同步等待异步状态时必须使用通道信号或有界条件轮询（`waitUntil` / `applyUntil`），禁止用固定 `time.Sleep` 猜测异步完成时间。
-4. **缺陷修复必须带回归测试**：修复逻辑/并发/UI 视觉缺陷时，必须补充在旧代码上会失败、在新代码上稳定通过的自动化测试（并发修复需跑通 `-race -count=3`）。
+4. **缺陷修复必须带先红后绿回归测试**：修复逻辑/并发/UI 视觉缺陷时，必须补充在旧代码上会失败、在新代码上稳定通过的自动化测试（并发修复需跑通 `-race -count=3`；涉及像素外观/重叠/浮层/暗黑渲染的 UI 缺陷必须补充真渲染回归测试，如 [regression_ui_smoke_test.go](file:///Users/kittors/Developer/opensource/plume/regression_ui_smoke_test.go)）。
+5. **协作合并对齐纪律（Merge Parity Gate）**：
+   - 合入远端/队友新提交前，必须先读完 `git log <base>..<theirs>` 逐条理解对方的功能变更与删除意图（例如对方刻意删除的分区、调整的默认偏好与新增防回归测试）。
+   - **严禁为了解决合并冲突而反改、削弱或删除队友已有的防回归测试断言**；若双方产品意图存在真实冲突，必须先与用户明确拍板再落地。
+   - 合并完成后必须按模块核对 `git diff <theirs> HEAD`，验证未回退对方已修复的缺陷或破坏既有 UI/默认偏好，并通过 `make check && make race && make build` 真机冒烟后再推送。
 
 ---
 
 ## 5. 标准验证命令（提交前必跑）
 
 ```bash
-# 全量 8 步双模块 CI 门禁与无头单元测试
+# 全量 9 步双模块 CI 门禁与无头单元测试
 make check
 # 等价于：bash scripts/ci/check.sh
 

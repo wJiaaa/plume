@@ -40,17 +40,17 @@ func (a *app) buildWindowsCaptionButtonsFor(
 		alpha = lerpFloat32(0.6, 0.5, p.darkMix)
 	}
 	ui.Row(c.Key(keyPrefix + "-caption-buttons")).Height(h).Shrink(0).AlignItems(ui.Stretch).Opacity(alpha).Children(func() {
-		a.winCaptionBtn(c, keyPrefix+"-btn-min", m.WindowMinimizeLabel(), iconMinus, false, p, func() {
+		a.winCaptionBtn(c, keyPrefix+"-btn-min", m.WindowMinimizeLabel(), iconMinus, false, false, p, func() {
 			if onMin != nil {
 				onMin()
 			}
 		})
-		a.winCaptionBtn(c, keyPrefix+"-btn-max", m.WindowMaximizeLabel(), iconMaximize2, false, p, func() {
+		a.winCaptionBtn(c, keyPrefix+"-btn-max", m.WindowMaximizeLabel(), iconMaximize2, false, true, p, func() {
 			if onMax != nil {
 				onMax()
 			}
 		})
-		a.winCaptionBtn(c, keyPrefix+"-btn-close", m.WindowCloseLabel(), iconClose, true, p, func() {
+		a.winCaptionBtn(c, keyPrefix+"-btn-close", m.WindowCloseLabel(), iconClose, true, false, p, func() {
 			if onClose != nil {
 				onClose()
 			}
@@ -58,9 +58,12 @@ func (a *app) buildWindowsCaptionButtonsFor(
 	})
 }
 
-func (a *app) winCaptionBtn(c *ui.Context, key, label string, icon *ui.SVG, danger bool, p palette, onClick func()) {
+func (a *app) winCaptionBtn(c *ui.Context, key, label string, icon *ui.SVG, danger, maximize bool, p palette, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Width(44).FillHeight().Center().
 		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	if maximize {
+		btn.MaximizeButton()
+	}
 	bg := ui.Transparent
 	fg := p.inkMuted
 	if btn.Hovered() {

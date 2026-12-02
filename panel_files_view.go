@@ -21,6 +21,9 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 		return
 	}
 	if len(st.roots) == 0 {
+		if st.dragActivePath != "" {
+			resetFilesDragState(st)
+		}
 		panelPlaceholder(c, p, placeholderSpec{
 			key:       fmt.Sprintf("files-empty-%d", tab.id),
 			icon:      iconFolderOpen,
@@ -127,6 +130,9 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 
 		// 搜索模式或虚拟化文件树视图
 		if strings.TrimSpace(st.query) != "" {
+			if st.dragActivePath != "" {
+				resetFilesDragState(st)
+			}
 			a.buildFilesSearchResults(c, tab, st, p)
 			return
 		}
@@ -174,6 +180,8 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 			collect(root, 0, true)
 		}
 
+		frameRects := make(map[string]ui.Rect, len(rows))
+		var dragSample fileTreeDragSample
 		reduced := a.reduceMotion(c)
 		st.treeListState.Key = func(i int) any {
 			if i >= 0 && i < len(rows) {
@@ -199,9 +207,10 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 				a.buildFileTreeInlineRenameRow(c, st, r, p)
 				return
 			}
-			a.buildFileTreeNodeRow(c, st, rows, i, r, multiRoot, reduced, p)
+			a.buildFileTreeNodeRow(c, st, rows, i, r, multiRoot, reduced, frameRects, &dragSample, p)
 		}).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Gap(1).
 			TrackScroll(&st.treeScroll).Role(ui.RoleTree)
+		a.finalizeFileTreeDrag(c, st, rows, frameRects, dragSample)
 	})
 }
 
@@ -236,7 +245,7 @@ func (a *app) buildFileTreeInlineRenameRow(c *ui.Context, st *filesPanelState, r
 	})
 }
 
-func (a *app) buildFileTreeNodeRow(c *ui.Context, st *filesPanelState, rows []flatFileRow, idx int, r flatFileRow, multiRoot, reduced bool, p palette) {
+func (a *app) buildFileTreeNodeRow(c *ui.Context, st *filesPanelState, rows []flatFileRow, idx int, r flatFileRow, multiRoot, reduced bool, frameRects map[string]ui.Rect, dragSample *fileTreeDragSample, p palette) {
 	m := locales.In(c.Locale())
 	n := r.node
 	h := float32(26)
@@ -270,25 +279,12 @@ func (a *app) buildFileTreeNodeRow(c *ui.Context, st *filesPanelState, rows []fl
 	}
 	p.hover(row.Background(bg))
 
+	if b := row.Bounds(); b.H > 0 {
+		frameRects[n.path] = b
+	}
 	a.handleFileTreeShortcuts(c, st, rows, idx, n, row)
 	a.attachFileTreeContextMenu(c, st, n, row)
-	a.handleFileTreeRowDrag(c, st, n, row)
-
-	row.OnClick(func() {
-		mods := c.Modifiers()
-		a.selectFileTreeNode(st, rows, idx, mods)
-		if mods&(ui.Cmd|ui.Ctrl|ui.Shift) != 0 {
-			return
-		}
-		if n.isDir {
-			n.open = !n.open
-			if n.open && !n.loaded && !n.loading {
-				a.loadFileTreeDir(st, n, nil)
-			}
-		} else {
-			a.openFilePreview(c, n.path)
-		}
-	})
+	dragSuppressed := a.captureFileTreeRowDrag(c, st, n, row, dragSample)
 
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
@@ -326,4 +322,19 @@ func (a *app) buildFileTreeNodeRow(c *ui.Context, st *filesPanelState, rows []fl
 			}
 		})
 	})
+
+	if !dragSuppressed && row.Clicked() {
+		mods := row.ClickModifiers()
+		a.selectFileTreeNode(st, rows, idx, mods)
+		if mods&(ui.Cmd|ui.Ctrl|ui.Shift) == 0 {
+			if n.isDir {
+				n.open = !n.open
+				if n.open && !n.loaded && !n.loading {
+					a.loadFileTreeDir(st, n, nil)
+				}
+			} else {
+				a.openFilePreview(c, n.path)
+			}
+		}
+	}
 }

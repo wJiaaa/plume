@@ -43,7 +43,9 @@ func (a *app) buildVideoPreviewPane(c *ui.Context, tab *panelTab, st *previewPan
 			Background(ui.RGB(10, 10, 12)).Center().Children(func() {
 			ui.Video(c, vp).Fill().Fit(ui.Contain)
 			if !vp.Ready() && vp.Err() == nil {
-				ui.Text(c, m.PreviewVideoLoading()).FontSize(12.5).TextColor(ui.RGB(210, 210, 214))
+				ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
+					ui.Text(c, m.PreviewVideoLoading()).FontSize(12.5).TextColor(ui.RGB(210, 210, 214))
+				})
 			}
 		})
 		a.buildMediaControlBar(c, fmt.Sprintf("vctrl-%d", tab.id), mediaControlState{

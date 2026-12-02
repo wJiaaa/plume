@@ -94,9 +94,6 @@ func isSafeLocalPreviewPath(rawPath string, roots []string) error {
 			return err
 		}
 	}
-	if isWithinFilesRoots(roots, p) {
-		return nil
-	}
 	return nil
 }
 
@@ -133,15 +130,23 @@ func copyPathRecursive(src, dst string) error {
 		return errors.New("refusing to copy symlink")
 	}
 	if info.IsDir() {
+		_, existedErr := os.Lstat(dst)
+		existed := existedErr == nil
 		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
 			return err
 		}
 		entries, err := os.ReadDir(src)
 		if err != nil {
+			if !existed {
+				_ = os.RemoveAll(dst)
+			}
 			return err
 		}
 		for _, e := range entries {
 			if err := copyPathRecursive(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+				if !existed {
+					_ = os.RemoveAll(dst)
+				}
 				return err
 			}
 		}

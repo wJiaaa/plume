@@ -10,7 +10,7 @@
 
 | 分类目录 | 中文分类 | 定位与职责 | 核心文件与导出组件 |
 | :--- | :--- | :--- | :--- |
-| `theme/` | **基础 · 令牌与主题** | 唯一色彩/圆角/字阶/间距/高度令牌源、Oklab 明暗插值、安全过渡与离屏缓存门面 | `palette.go`（`Palette`/`Compute`/`Mix`/`QuantizedDarkMix`）、`tokens.go`（`Font*`/`Space*`/`Height*`/`Weight*`/`AnimOrInstant`）、`animate.go`（`Resolve`/`ApplyContext`）、`transition.go`（`Hover`/`HoverWith`/`Motion`/`CacheLayer`/`AnimateColor`/`ApplyDialogShadow`/`ApplyPopoverShadow`） |
+| `theme/` | **基础 · 令牌与主题** | 唯一色彩/圆角/字阶/间距/高度令牌源、Oklab 明暗插值、安全过渡与离屏缓存门面 | `palette.go`（`Palette`/`Compute`/`Mix`/`QuantizedDarkMix`）、`tokens.go`（`Font*`/`Space*`/`Height*`/`Weight*`/`AnimateToOrJump`/`AnimatePoseOrInstant`）、`animate.go`（`Resolve`/`ApplyContext`）、`transition.go`（`Hover`/`HoverWith`/`Motion`/`CacheLayer`/`AnimateColor`/`ApplyDialogShadow`/`ApplyPopoverShadow`） |
 | `icons/` | **基础 · 图标库** | 统一 24×24 线形 SVG 图标资产，按 8 个语义域分区管理，严禁用 emoji 充当图标 | `icons.go`（`ArrowLeft`/`Search`/`Settings`/`Sun`/`Moon`/`Folder`/`GitBranch`/`ShieldCheck` 等 95+ 图标） |
 | `layout/` | **布局** | 分栏边界调宽、分栏开关按钮、统一滚动条样式、自绘悬停加宽竖滑块、边缘羽化遮罩 | `resizer.go`（`EdgeResizer`）、`split_toggle.go`（`SplitPaneToggle`）、`scroll.go`（`ScrollbarStyle`/`SubtleScrollbarStyle`/`VerticalScrollThumb`/`EdgeFadeGradient`/`VerticalFadeMask`） |
 | `action/` | **按钮与动作** | 扁平克制动作按钮、纯图标按钮、带对勾反馈的复制按钮、可切换标签芯片 | `button.go`（`Button` 8 语义 × 5 尺寸）、`icon_button.go`（`IconButton` 4 语义）、`copy_button.go`（`CopyButton`）、`chip.go`（`Chip`） |
@@ -72,7 +72,7 @@ theme (0 内部依赖)      icons (0 内部依赖)
 2. **颜色只表达状态**：`p.Ok` / `p.Warning` / `p.Danger` / `p.Accent` 只用于明确状态和主焦点，不做大面积彩色装饰块、彩色阴影或渐变堆砌。
 3. **主题过渡零撕裂（CI 强制）**：除 `internal/ui/theme/` 外，严禁裸写 `.Transition(...)`、`.Cache()`、`.AnimateColor(...)` 或 `p.Dark` 布尔硬切；统一经 `p.Hover` / `p.HoverWith` / `p.Motion` / `p.CacheLayer` / `p.AnimateColor` 与连续 `p.DarkMix`。
 4. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无阴影）；阴影仅用于浮层（`ApplyPopoverShadow`）与模态弹窗（`ApplyDialogShadow`）。
-5. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimOrInstant`；所有可点击纯图标必须提供清晰 `Label`；表单与浮层支持 Escape 退出。
+5. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有可点击纯图标必须提供清晰 `Label`；表单与浮层支持 Escape 退出。
 6. **新增组件 4 步准入清单**：
    - ① 放入对应分类目录（单文件 ≤ 400 行，顶部写清中文职责注释）；
    - ② 仅依赖 `theme` 及同规范下层 UI 包（零 `*app`、零业务依赖）；

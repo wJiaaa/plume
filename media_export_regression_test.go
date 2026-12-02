@@ -50,6 +50,11 @@ func TestMediaThumbnailsGeneratedForPNGAndSkippedForGIF(t *testing.T) {
 	}
 	thumb800 := mediaThumbPath(h.app.mediaDir(), attPNG.mediaPath, mediaThumbLargeMax)
 	thumb128 := mediaThumbPath(h.app.mediaDir(), attPNG.mediaPath, mediaThumbSmallMax)
+	h.applyUntil("异步缩略图落盘", func() bool {
+		_, e1 := os.Stat(thumb800)
+		_, e2 := os.Stat(thumb128)
+		return e1 == nil && e2 == nil
+	})
 	for _, tc := range []struct {
 		path    string
 		wantMax int

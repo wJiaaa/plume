@@ -3,10 +3,9 @@ package main
 
 import (
 	"fmt"
-	"math"
-	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
@@ -94,17 +93,24 @@ func (a *app) startTerminal(tab *panelTab) {
 		dir = a.currentSessionCWD()
 		tab.dir = dir
 	}
+	initTheme := plumeTerminalLightTheme
+	if a.prefs.Theme == string(mygo.ThemeDark) {
+		initTheme = plumeTerminalDarkTheme
+	}
 	term, err := factory(terminal.Options{
 		Dir:              dir,
 		Env:              freshTerminalEnv(),
 		Font:             terminal.Font{Size: 13, LineHeight: 1.2},
-		Theme:            plumeTerminalLightTheme,
-		DarkTheme:        plumeTerminalLightTheme,
+		Theme:            initTheme,
+		DarkTheme:        plumeTerminalDarkTheme,
 		Padding:          terminal.Padding{X: 10, Y: 8},
 		PaddingColor:     terminal.PaddingExtend,
 		ShellIntegration: true,
 		NoExitMessage:    true,
 		OnTitle: func(title string) {
+			if update == nil {
+				return
+			}
 			update(func() {
 				if tab.gen != gen {
 					return
@@ -114,6 +120,9 @@ func (a *app) startTerminal(tab *panelTab) {
 			})
 		},
 		OnSearch: func(s terminal.SearchStatus) {
+			if update == nil {
+				return
+			}
 			update(func() {
 				if tab.gen != gen {
 					return
@@ -125,20 +134,13 @@ func (a *app) startTerminal(tab *panelTab) {
 		OpenLink: func(link string) bool {
 			return a.handleTerminalOpenLink(tab, link)
 		},
-		OnDrop: func(paths []string) bool {
-			if tab.term == nil || tab.exited {
-				return false
-			}
-			if quoted := quotePathsForShell(paths, runtime.GOOS == "windows"); quoted != "" {
-				tab.term.Paste(quoted)
-				return true
-			}
-			return false
-		},
 		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
 			return a.handleTerminalOnKey(tab, mods, key)
 		},
 		OnExit: func(code int) {
+			if update == nil {
+				return
+			}
 			update(func() {
 				if tab.gen != gen {
 					return
@@ -212,11 +214,14 @@ func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW
 	if tab.term == nil {
 		return
 	}
-	// 终端配色统一跟随 Plume 的连续 darkMix 做 60fps Oklab 同步渐变，杜绝明暗切换瞬间半屏硬切。
-	if !tab.termDarkMixSet || math.Abs(float64(tab.termDarkMix-p.darkMix)) > 0.005 {
-		tab.termDarkMix = p.darkMix
+	// 终端配色必须调用 SetTheme(th, th)（UseTheme 仅对无 View 服务端终端生效），
+	// 并按量化 darkMix 同步：兼顾明暗平滑过渡、避免尾帧残色，且在主窗与 Popout 独立窗均保持准确深浅底色。
+	targetMix := quantizedDarkMix(p.darkMix)
+	if !tab.termDarkMixSet || tab.termDarkMix != targetMix {
+		tab.termDarkMix = targetMix
 		tab.termDarkMixSet = true
-		tab.term.UseTheme(mixTerminalTheme(p.darkMix))
+		th := mixTerminalTheme(targetMix)
+		tab.term.SetTheme(th, th)
 	}
 	ui.Column(c.Key(fmt.Sprintf("panel-pane-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		a.buildTerminalSearchBar(c, tab, p)

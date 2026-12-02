@@ -57,6 +57,7 @@ type filesPanelState struct {
 	treeListState    ui.ListState
 	searchListState  ui.ListState
 	treeScroll       ui.ScrollState
+	searchScroll     ui.ScrollState
 
 	creatingFile  bool
 	creatingDir   bool
@@ -70,6 +71,10 @@ type filesPanelState struct {
 	renameFocusPending bool
 
 	clipboard       fileClipboard
+	dragActivePath  string
+	dragDeltaX      float32
+	dragDeltaY      float32
+	dragRowRects    map[string]ui.Rect
 	dragSourcePaths []string
 	dragHoverDir    string
 	dragHoverSince  time.Time

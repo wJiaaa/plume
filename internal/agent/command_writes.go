@@ -38,8 +38,8 @@ var (
 		"nice": true, "command": true, "exec": true, "doas": true,
 	}
 
-	redirectPrefixRe = regexp.MustCompile(`^\d*(?:>>?|&>>?)`)
-	inlineRedirectRe = regexp.MustCompile(`(?:\d*>>?|&>>?)([^>&\s]+)`)
+	redirectPrefixRe = regexp.MustCompile(`^\d*(?:>>|>\||>&|>|&>>|&>)`)
+	inlineRedirectRe = regexp.MustCompile(`(?:\d*(?:>>|>\||>&|>)|&>>|&>)([^>&\s]+)`)
 	envAssignRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	inPlaceFlagRe    = regexp.MustCompile(`^-[a-zA-Z]*i`)
 	wrapperValueFlag = map[string]bool{"-n": true, "-u": true, "-c": true, "-s": true}
@@ -76,25 +76,36 @@ func CommandWriteTargets(command, cwd string) []string {
 		// 剩余位置词再做包装器与命令名解析。
 		var cmdWords []string
 		for i := 0; i < len(words); i++ {
-			w := strings.TrimLeft(words[i], "({")
-			if loc := redirectPrefixRe.FindStringIndex(w); loc != nil && !strings.HasPrefix(w[loc[1]:], "&") {
-				rest := w[loc[1]:]
-				if rest != "" {
-					addTarget(rest)
-				} else if i+1 < len(words) {
-					i++
-					addTarget(words[i])
+			sw := words[i]
+			w := sw.text
+			if !sw.quoted {
+				w = strings.TrimLeft(w, "({")
+				if loc := redirectPrefixRe.FindStringIndex(w); loc != nil {
+					op := w[:loc[1]]
+					rest := w[loc[1]:]
+					isFDJoin := strings.HasSuffix(op, ">&")
+					if rest != "" {
+						if !isFDJoin || !isFDTarget(rest) {
+							addTarget(rest)
+						}
+					} else if i+1 < len(words) {
+						i++
+						nextTok := words[i].text
+						if !isFDJoin || !isFDTarget(nextTok) {
+							addTarget(nextTok)
+						}
+					}
+					continue
 				}
-				continue
-			}
-			if idx := strings.IndexByte(w, '>'); idx > 0 {
-				if m := inlineRedirectRe.FindStringSubmatch(w[idx:]); len(m) == 2 && !strings.HasPrefix(m[1], "&") {
-					addTarget(m[1])
-					w = w[:idx]
+				if idx := strings.IndexByte(w, '>'); idx > 0 {
+					if m := inlineRedirectRe.FindStringSubmatch(w[idx:]); len(m) == 2 && !strings.HasPrefix(m[1], "&") {
+						addTarget(m[1])
+						w = w[:idx]
+					}
 				}
-			}
-			if strings.HasPrefix(w, "<") {
-				continue
+				if strings.HasPrefix(w, "<") {
+					continue
+				}
 			}
 			if w != "" {
 				cmdWords = append(cmdWords, w)
@@ -134,11 +145,26 @@ func CommandWriteTargets(command, cwd string) []string {
 
 		var operands []string
 		hasInPlace := false
-		for _, a := range args {
-			clean := cleanCommandWord(a)
+		parseTargetDir := writesLastArgPrograms[prog] || prog == "mv"
+		for i := 0; i < len(args); i++ {
+			clean := cleanCommandWord(args[i])
+			if clean == "--" {
+				for _, rest := range args[i+1:] {
+					operands = append(operands, cleanCommandWord(rest))
+				}
+				break
+			}
 			if strings.HasPrefix(clean, "-") {
 				if inPlaceFlagRe.MatchString(clean) {
 					hasInPlace = true
+				}
+				if parseTargetDir {
+					if td, consumedNext := extractTargetDirOption(clean, args, i); td != "" {
+						addTarget(td)
+						if consumedNext {
+							i++
+						}
+					}
 				}
 				continue
 			}
@@ -183,25 +209,30 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 	return false
 }
 
-// isSafeDataDirCopyOut 允许单段简单 `cp <dataDir>/non-secret <outside>` 只读备份，禁止复合符、重定向、-t/--target-directory 与向 DataDir 内写入。
+// isSafeDataDirCopyOut 允许单段简单 `cp <dataDir>/non-secret <outside>` 只读备份，
+// 仅放行严格白名单内的无参短选项，拒绝复合符、重定向、-t/--target-directory 与向 DataDir 内写入。
 func isSafeDataDirCopyOut(command string, scope workspace.Scope) bool {
-	if scope.DataDir == "" || IsCompoundCommand(command) {
+	if scope.DataDir == "" || IsCompoundCommand(command) || CommandWritesDataDir(command, scope) {
 		return false
 	}
 	words := splitShellWords(strings.TrimSpace(command))
 	if len(words) < 3 {
 		return false
 	}
-	prog := strings.ToLower(strings.TrimSuffix(filepath.Base(cleanCommandWord(words[0])), ".exe"))
+	prog := strings.ToLower(strings.TrimSuffix(filepath.Base(cleanCommandWord(words[0].text)), ".exe"))
 	if prog != "cp" && prog != "copy" && prog != "copy-item" {
 		return false
 	}
 	var operands []string
+	endOpts := false
 	for _, w := range words[1:] {
-		clean := cleanCommandWord(w)
-		if strings.HasPrefix(clean, "-") {
-			lower := strings.ToLower(clean)
-			if lower == "-t" || strings.HasPrefix(lower, "--target-directory") {
+		clean := cleanCommandWord(w.text)
+		if !endOpts && clean == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(clean, "-") {
+			if !isSafeCopyOutFlag(clean) {
 				return false
 			}
 			continue
@@ -238,90 +269,18 @@ func commandTouchesDataDir(command string, scope workspace.Scope, homeDir string
 	return false
 }
 
-func splitShellPieces(cmd string) []string {
-	var pieces []string
-	var cur strings.Builder
-	var quote byte
-	for i := 0; i < len(cmd); i++ {
-		ch := cmd[i]
-		if quote != 0 {
-			if ch == '\\' && quote == '"' && i+1 < len(cmd) {
-				cur.WriteByte(ch)
-				i++
-				cur.WriteByte(cmd[i])
-				continue
-			}
-			if ch == quote {
-				quote = 0
-			}
-			cur.WriteByte(ch)
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			cur.WriteByte(ch)
-			continue
-		}
-		// 保留重定向操作符 &> / &>> / >&，不把单个 & 当作命令分隔符切断。
-		if ch == '&' {
-			if (i+1 < len(cmd) && cmd[i+1] == '>') || (i > 0 && cmd[i-1] == '>') {
-				cur.WriteByte(ch)
-				continue
-			}
-		}
-		if ch == ';' || ch == '\n' || ch == '|' || ch == '&' {
-			if s := strings.TrimSpace(cur.String()); s != "" {
-				pieces = append(pieces, s)
-			}
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(ch)
+// isFDTarget 判断 >& 后紧跟的是否为文件描述符编号或关闭标记（如 1 / 2 / -），而非文件路径。
+func isFDTarget(s string) bool {
+	if s == "-" {
+		return true
 	}
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		pieces = append(pieces, s)
+	if s == "" {
+		return false
 	}
-	return pieces
-}
-
-func splitShellWords(piece string) []string {
-	var words []string
-	var cur strings.Builder
-	var quote byte
-	for i := 0; i < len(piece); i++ {
-		ch := piece[i]
-		if quote != 0 {
-			if ch == '\\' && quote == '"' && i+1 < len(piece) {
-				i++
-				cur.WriteByte(piece[i])
-				continue
-			}
-			if ch == quote {
-				quote = 0
-				continue
-			}
-			cur.WriteByte(ch)
-			continue
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
 		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			continue
-		}
-		if ch == ' ' || ch == '\t' || ch == '\r' {
-			if cur.Len() > 0 {
-				words = append(words, cur.String())
-				cur.Reset()
-			}
-			continue
-		}
-		cur.WriteByte(ch)
 	}
-	if cur.Len() > 0 {
-		words = append(words, cur.String())
-	}
-	return words
-}
-
-func cleanCommandWord(w string) string {
-	return strings.TrimSpace(strings.Trim(w, `"'`+"`"))
+	return true
 }

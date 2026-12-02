@@ -143,3 +143,51 @@ func TestHomeAsWorkspaceStillProtectsStartupAndKeyDirs(t *testing.T) {
 		t.Fatal("自定义 DataDir 大小写变体访问 credentials.json 必须被识别为敏感路径")
 	}
 }
+
+func TestIsSensitiveWritePathForRootsExemptsExtraRoots(t *testing.T) {
+	extra := "/var/plume-extra-workspace"
+	target := filepath.Join(extra, "src", "app.go")
+	if !IsSensitiveWritePath("/tmp/other-ws", target) {
+		t.Fatal("未包含在 roots 内的 /var 下路径应被识别为敏感系统写目录")
+	}
+	if IsSensitiveWritePathForRoots([]string{"/tmp/other-ws", extra}, target) {
+		t.Fatal("落在 ExtraRoots 内的路径不应被误判为敏感系统写目录")
+	}
+	dec := CheckWrite(Scope{CWD: "/tmp/other-ws", ExtraRoots: []string{extra}}, target)
+	if dec.Verdict != VerdictAsk || dec.MustAskHuman || !dec.AllowAlways {
+		t.Fatalf("ExtraRoots 内文件写入应作为普通工作区外审批（MustAskHuman=false, AllowAlways=true），got=%+v", dec)
+	}
+}
+
+func TestCanonicalResolvesSymlinkBeforeDotDot(t *testing.T) {
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	thumbs := filepath.Join(dataDir, "thumbs")
+	if err := os.MkdirAll(thumbs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(thumbs, filepath.Join(ws, "sub")); err != nil {
+		t.Skipf("当前环境不支持软链：%v", err)
+	}
+	// /ws/sub/../sessions.db 在 OS 内核指向 dataDir/sessions.db，不得被 filepath.Clean 提前消为 /ws/sessions.db。
+	raw := filepath.Join(ws, "sub") + string(filepath.Separator) + ".." + string(filepath.Separator) + "sessions.db"
+	dec := CheckWrite(Scope{CWD: ws, DataDir: dataDir}, raw)
+	if dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+		t.Fatalf("经软链目录 + .. 逃逸至 DataDir 必须强制人工确认，got=%+v", dec)
+	}
+	// 回归（P1-3）：断裂相对软链目标本身含 "mid/../sessions.db" 时，不得在拼接阶段被 filepath.Join 提前消去 mid/..。
+	escapeLink := filepath.Join(ws, "escape")
+	if err := os.Symlink("sub/../sessions.db", escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	dec2 := CheckWrite(Scope{CWD: ws, DataDir: dataDir}, escapeLink)
+	if dec2.Verdict != VerdictAsk || !dec2.MustAskHuman || dec2.AllowAlways {
+		t.Fatalf("相对软链目标含 sub/../sessions.db 必须强制拦截，got=%+v", dec2)
+	}
+	// 回归（P1）：~/ 前缀展开不得提前词法消去软链后的 ".."。
+	t.Setenv("HOME", ws)
+	dec3 := CheckWrite(Scope{CWD: ws, DataDir: dataDir}, "~/sub/../sessions.db")
+	if dec3.Verdict != VerdictAsk || !dec3.MustAskHuman || dec3.AllowAlways {
+		t.Fatalf("~/sub/../sessions.db 经软链逃逸至 DataDir 必须强制拦截，got=%+v", dec3)
+	}
+}

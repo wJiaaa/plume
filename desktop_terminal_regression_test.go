@@ -77,51 +77,34 @@ func TestDispatchFileDropRoutesByRectAndModals(t *testing.T) {
 	}
 }
 
-func TestToastGroupingAndErrorTroubleshootDraft(t *testing.T) {
+func TestToastExplicitIDGroupingAndIndependentToasts(t *testing.T) {
 	h := newHarness(t)
 
-	// 同类错误合并计数，只保留一条待展示项。
-	h.app.enqueueToast(ui.Toast{Title: "网络超时", Description: "first", Type: "error"})
-	h.app.enqueueToast(ui.Toast{Title: "网络超时", Description: "second", Type: "error"})
+	// 显式指定相同 ID 的 Toast 原地合并计数。
+	h.app.enqueueToast(ui.Toast{ID: "net-timeout", Title: "网络超时", Description: "first", Type: "error"})
+	h.app.enqueueToast(ui.Toast{ID: "net-timeout", Title: "网络超时", Description: "second", Type: "error"})
 	if len(h.app.pendingToasts) != 1 {
-		t.Fatalf("同类 Toast 应合并为 1 条，got=%d", len(h.app.pendingToasts))
+		t.Fatalf("显式同 ID Toast 应合并为 1 条，got=%d", len(h.app.pendingToasts))
 	}
-	key := toastGroupKey(h.app.pendingToasts[0])
-	if h.app.toastCounts[key] != 2 {
-		t.Fatalf("合并计数应为 2，got=%d", h.app.toastCounts[key])
+	if h.app.toastCounts["net-timeout"] != 2 {
+		t.Fatalf("合并计数应为 2，got=%d", h.app.toastCounts["net-timeout"])
 	}
-	gotToast := h.app.pendingToasts[0]
-	if gotToast.Action == "" || gotToast.OnAction == nil {
-		t.Fatal("未带自定义动作的错误 Toast 应自动附加排查按钮")
+	if h.app.pendingToasts[0].Action != "" {
+		t.Fatalf("未带自定义动作的错误 Toast 不应强行注入动作按钮，got=%q", h.app.pendingToasts[0].Action)
 	}
 
-	// 点击排查：打开新对话并将错误详情写入草稿而不自动发送。
-	gotToast.OnAction()
-	if h.app.currentID != "" {
-		t.Fatalf("排查应切到空白新对话，got=%q", h.app.currentID)
-	}
-	if !strings.Contains(h.app.input, "网络超时") || !strings.Contains(h.app.input, "second") {
-		t.Fatalf("草稿应包含错误标题与详情，got=%q", h.app.input)
-	}
-	if !h.app.pendingDraftSet || h.app.pendingDraft != h.app.input {
-		t.Fatalf("应同步设置 pendingDraft 刷新原生文本框：set=%v draft=%q", h.app.pendingDraftSet, h.app.pendingDraft)
-	}
-
-	// 自定义动作的错误 Toast 不应被覆盖。
-	customCalled := false
+	// 未指定 ID 的同标题 Toast 各自独立入队，不互相覆盖描述或回调。
 	h.app.pendingToasts = nil
-	h.app.enqueueToast(ui.Toast{
-		Title:    "导出失败",
-		Type:     "error",
-		Action:   "自定义",
-		OnAction: func() { customCalled = true },
-	})
-	if h.app.pendingToasts[0].Action != "自定义" {
-		t.Fatalf("不应覆盖自定义动作，got=%q", h.app.pendingToasts[0].Action)
+	act1, act2 := false, false
+	h.app.enqueueToast(ui.Toast{Title: "已导出", Description: "a.md", Action: "打开 A", OnAction: func() { act1 = true }})
+	h.app.enqueueToast(ui.Toast{Title: "已导出", Description: "b.md", Action: "打开 B", OnAction: func() { act2 = true }})
+	if len(h.app.pendingToasts) != 2 {
+		t.Fatalf("未指定 ID 的同标题 Toast 应各自独立保留，got=%d", len(h.app.pendingToasts))
 	}
 	h.app.pendingToasts[0].OnAction()
-	if !customCalled {
-		t.Fatal("自定义动作回调未被触发")
+	h.app.pendingToasts[1].OnAction()
+	if !act1 || !act2 {
+		t.Fatalf("独立 Toast 的回调均应保留：act1=%v act2=%v", act1, act2)
 	}
 }
 

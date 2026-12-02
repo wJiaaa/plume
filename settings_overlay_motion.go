@@ -32,6 +32,11 @@ func (a *app) hasSettingsChildOverlay() bool {
 		a.archivedClearConfirm ||
 		a.storagePurgeConfirm != nil ||
 		len(a.archivedBatchDeleteIDs) > 0 ||
+		a.terminalCloseConfirm != nil ||
+		a.terminalRename != nil ||
+		a.fileDeleteConfirm != nil ||
+		a.fileConflictConfirm != nil ||
+		a.modelSwitchConfirm != nil ||
 		a.fullAccessConfirm ||
 		a.revertConfirm != nil ||
 		a.retryConfirm ||

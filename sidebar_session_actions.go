@@ -254,9 +254,6 @@ func (a *app) deleteSession(id string) {
 	delete(a.drafts, id)
 	delete(a.sessionUIStore, id)
 	delete(a.sessionList.collapsedParents, id)
-	if a.sessionList.inProgressStayID == id {
-		a.sessionList.inProgressStayID = ""
-	}
 	a.syncKeepAwake()
 	a.setSessionActivity(id, activityNone)
 	if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {

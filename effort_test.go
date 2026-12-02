@@ -82,7 +82,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		if got := h.app.activeThinkingEffort(); got != tc.effort {
 			t.Fatalf("点击比例 %.2f 后档位应为 %q，实际 %q", tc.ratio, tc.effort, got)
 		}
-		if got := h.app.prefs.thinkingEffort(); got != llm.ThinkingOff {
+		if got := h.app.prefs.thinkingEffort(); got != "" {
 			t.Fatalf("空白页临时切档不应改写全局默认偏好，实际 %q", got)
 		}
 		if !h.tester.HasText(tc.detail) {

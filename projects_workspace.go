@@ -90,8 +90,8 @@ func (a *app) removeProject(projectID string) {
 	if idx < 0 {
 		return
 	}
-	// 移除项目前先归档该项目下全部未归档聊天，避免原项目聊天散落污染「聊天」顶层分组。
-	a.archiveProjectSessions(projectID)
+	// 移除项目前先归档该项目下全部未归档聊天（静默，不与移除提示重复弹双 Toast）。
+	a.archiveProjectSessionsSilent(projectID)
 	name := a.projects[idx].Name
 	a.projects = append(a.projects[:idx], a.projects[idx+1:]...)
 	if a.prefs.SelectedProjectID == projectID {
@@ -181,7 +181,7 @@ func (a *app) moveSessionToProject(sessionID, projectID string) {
 	}()
 }
 
-func (a *app) archiveProjectSessions(projectID string) {
+func (a *app) archiveProjectSessionsSilent(projectID string) int {
 	count := 0
 	for _, s := range a.sessions {
 		if !s.Archived && s.ProjectID == projectID {
@@ -189,13 +189,17 @@ func (a *app) archiveProjectSessions(projectID string) {
 			count++
 		}
 	}
-	if count > 0 {
-		if a.prefs.CollapseProjectOnArchive {
-			secKey := projectKeyPrefix + projectID
-			if !a.isSectionCollapsed(secKey) {
-				a.toggleSectionCollapsed(secKey)
-			}
+	if count > 0 && a.prefs.CollapseProjectOnArchive {
+		secKey := projectKeyPrefix + projectID
+		if !a.isSectionCollapsed(secKey) {
+			a.toggleSectionCollapsed(secKey)
 		}
+	}
+	return count
+}
+
+func (a *app) archiveProjectSessions(projectID string) {
+	if count := a.archiveProjectSessionsSilent(projectID); count > 0 {
 		a.pushToast(ui.Toast{Title: locales.ProjectArchivedSessionsToast(count), Type: "success"})
 	}
 }

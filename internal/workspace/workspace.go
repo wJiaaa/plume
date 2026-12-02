@@ -7,11 +7,8 @@ package workspace
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
-
-	"plume/internal/locales"
 )
 
 // Verdict 表示一次路径访问判定结果。
@@ -39,25 +36,6 @@ type Scope struct {
 	DataDir    string
 }
 
-var secretDirOrCredPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)|\.ssh|\.aws[/\\](?:credentials|config)|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker[/\\]config\.json|\.config[/\\](?:gh[/\\]hosts\.yml|gcloud)|\.azure|\.kube[/\\]config|[^/\\]+\.(?:pem|key))(?:$|[/\\])`)
-
-var secretEnvPattern = regexp.MustCompile(`(?i)(?:^|[/\\])\.env(?:\.[^/\\]+)?$`)
-
-var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
-
-var envExampleSuffixes = []string{".example", ".sample", ".template", ".dist", ".defaults"}
-
-var shellStartupFiles = map[string]bool{
-	".zshrc":        true,
-	".zprofile":     true,
-	".zshenv":       true,
-	".bashrc":       true,
-	".bash_profile": true,
-	".bash_login":   true,
-	".profile":      true,
-	".login":        true,
-}
-
 // ExpandAndAbs 将相对路径按 cwd 解析并展开开头的 ~。
 func ExpandAndAbs(cwd, raw string) string {
 	abs, _ := expandAndAbsChecked(cwd, raw)
@@ -77,14 +55,20 @@ func expandAndAbsChecked(cwd, raw string) (string, bool) {
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			p = filepath.Join(home, p[1:])
+			// 使用无 Clean 的原始段拼接，避免 ~/.../symlink/../secret 在软链解析前提前词法消去 ".."。
+			p = joinRawPath(home, p[1:])
 		}
 	}
-	if !filepath.IsAbs(p) && cwd != "" {
-		p = filepath.Join(cwd, p)
-	}
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
+	if !filepath.IsAbs(p) {
+		base := cwd
+		if base == "" {
+			base, _ = os.Getwd()
+		}
+		if base != "" {
+			p = joinRawPath(base, p)
+		} else if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
 	}
 	return canonicalDepth(p, 0)
 }
@@ -96,10 +80,16 @@ func Canonical(p string) string {
 }
 
 func canonicalDepth(p string, depth int) (string, bool) {
-	clean := filepath.Clean(p)
 	if depth >= 16 {
-		return clean, false
+		return filepath.Clean(p), false
 	}
+	// 含 ".." 时先逐段展开已存在前缀软链，避免 filepath.Clean 在软链目录名上提前词法消去 ".." 造成路径逃逸漏判。
+	if expanded, ok, changed := resolveSymlinkBeforeDotDot(p, depth); !ok {
+		return filepath.Clean(p), false
+	} else if changed {
+		return canonicalDepth(expanded, depth+1)
+	}
+	clean := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
 		return filepath.Clean(resolved), true
 	}
@@ -114,10 +104,10 @@ func canonicalDepth(p string, depth int) (string, bool) {
 					if !ok {
 						return clean, false
 					}
-					linkTarget = filepath.Join(parentCanon, linkTarget)
+					linkTarget = joinRawPath(parentCanon, linkTarget)
 				}
 				for i := len(tail) - 1; i >= 0; i-- {
-					linkTarget = filepath.Join(linkTarget, tail[i])
+					linkTarget = joinRawPath(linkTarget, tail[i])
 				}
 				return canonicalDepth(linkTarget, depth+1)
 			}
@@ -135,6 +125,83 @@ func canonicalDepth(p string, depth int) (string, bool) {
 			return filepath.Clean(resolved), true
 		}
 	}
+}
+
+// joinRawPath 拼接路径段而不调用 filepath.Clean，避免在软链解析前提前词法消去 ".."。
+func joinRawPath(base, rel string) string {
+	if base == "" {
+		return rel
+	}
+	if rel == "" {
+		return base
+	}
+	sep := string(filepath.Separator)
+	trimmed := strings.TrimRight(base, `/\`)
+	if trimmed == "" {
+		return sep + strings.TrimLeft(rel, `/\`)
+	}
+	return trimmed + sep + strings.TrimLeft(rel, `/\`)
+}
+
+// resolveSymlinkBeforeDotDot 在路径含 ".." 时逐段检查其前驱目录是否为软链，先按内核语义解软链再继续拼接余段。
+func resolveSymlinkBeforeDotDot(p string, depth int) (string, bool, bool) {
+	if !strings.Contains(p, "..") {
+		return p, true, false
+	}
+	slash := filepath.ToSlash(p)
+	vol := filepath.VolumeName(p)
+	rest := strings.TrimPrefix(slash, filepath.ToSlash(vol))
+	isAbs := strings.HasPrefix(rest, "/")
+	parts := strings.Split(rest, "/")
+	var built string
+	if isAbs {
+		built = vol + string(filepath.Separator)
+	} else {
+		built = vol
+	}
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if !isAbs && (built == "" || built == vol || built == "." || built == ".." || strings.HasSuffix(built, string(filepath.Separator)+"..")) {
+				if built == vol && vol != "" {
+					built = vol + ".."
+				} else {
+					built = joinRawPath(built, "..")
+				}
+			} else {
+				built = filepath.Dir(built)
+			}
+			continue
+		}
+		var next string
+		if !isAbs && vol != "" && built == vol {
+			next = vol + part
+		} else {
+			next = joinRawPath(built, part)
+		}
+		if info, err := os.Lstat(next); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			linkTarget, rerr := os.Readlink(next)
+			if rerr != nil {
+				return p, false, false
+			}
+			if !filepath.IsAbs(linkTarget) {
+				parentCanon, ok := canonicalDepth(built, depth+1)
+				if !ok {
+					return p, false, false
+				}
+				linkTarget = joinRawPath(parentCanon, linkTarget)
+			}
+			rem := strings.Join(parts[i+1:], string(filepath.Separator))
+			if rem != "" {
+				linkTarget = joinRawPath(linkTarget, rem)
+			}
+			return linkTarget, true, true
+		}
+		built = next
+	}
+	return p, true, false
 }
 
 // WithinOrIs 判断 target 是否等于 root 或位于 root 目录内（按整段目录边界比较，/a/bc 不在 /a/b 内）。
@@ -174,215 +241,6 @@ func relWithinCaseAware(root, target string) (string, bool) {
 		return "", false
 	}
 	return rel, true
-}
-
-// IsSecretPath 判断路径是否命中敏感凭据/私钥/.env 文件（.env.example 仅豁免 .env 规则，绝不绕过敏感目录规则）。
-func IsSecretPath(path string) bool {
-	slash := filepath.ToSlash(Canonical(path))
-	if secretDirOrCredPattern.MatchString(slash) {
-		return true
-	}
-	if !secretEnvPattern.MatchString(slash) {
-		return false
-	}
-	base := strings.ToLower(filepath.Base(slash))
-	if strings.HasPrefix(base, ".env.") {
-		for _, suf := range envExampleSuffixes {
-			if strings.HasSuffix(base, suf) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// IsSensitiveWritePath 判断写入 target 是否落在用户主目录敏感区（~/.ssh、~/.aws、~/.gnupg、~ 顶层 shell 启动文件）
-// 或工作区外的系统保护目录；即使项目根目录是 $HOME，写入主目录钥匙目录与启动文件也必须人工确认。
-func IsSensitiveWritePath(cwd, target string) bool {
-	t := Canonical(target)
-	if isTempWriteRoot(t) {
-		return false
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homeCanon := Canonical(home)
-		// 家目录钥匙与云凭据目录：无论 cwd 是不是 $HOME 一律保护。
-		homeProtectedDirs := []string{
-			filepath.Join(homeCanon, ".ssh"),
-			filepath.Join(homeCanon, ".aws"),
-			filepath.Join(homeCanon, ".gnupg"),
-			filepath.Join(homeCanon, ".kube"),
-			filepath.Join(homeCanon, ".config", "gh"),
-			filepath.Join(homeCanon, ".config", "gcloud"),
-			filepath.Join(homeCanon, ".azure"),
-		}
-		for _, dir := range homeProtectedDirs {
-			if WithinOrIs(dir, t) {
-				return true
-			}
-		}
-		// 仅拦截位于 $HOME 顶层的本机真实 shell 启动文件，不误伤仓库内的 dotfiles 模板；使用大小写感知比较防 macOS/Win 绕过。
-		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
-			if shellStartupFiles[strings.ToLower(rel)] {
-				return true
-			}
-		}
-	}
-	// 若项目自身就在系统目录（如 /var/www）下，工作区内的普通文件不按系统目录拦截。
-	if cwd != "" && WithinOrIs(cwd, t) {
-		return false
-	}
-	sysWriteRoots := []string{
-		"/etc", "/private/etc", "/usr", "/bin", "/sbin",
-		"/System", "/Library", "/var", "/private/var",
-		`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
-	}
-	for _, root := range sysWriteRoots {
-		if root != "" && WithinOrIs(root, t) {
-			return true
-		}
-	}
-	return false
-}
-
-func isTempWriteRoot(target string) bool {
-	tempRoots := []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", os.TempDir()}
-	for _, root := range tempRoots {
-		if root != "" && WithinOrIs(root, target) {
-			return true
-		}
-	}
-	return false
-}
-
-// IsDataDirPath 判断路径是否落在 Plume 自身数据目录内。
-func IsDataDirPath(dataDir, target string) bool {
-	if dataDir == "" {
-		return false
-	}
-	return WithinOrIs(dataDir, target)
-}
-
-// IsDataDirSecretPath 判断 target 是否命中自定义 DataDir 内的敏感凭据/配置文件（兼容 PLUME_MYGO_HOME 改名与大小写变体）。
-func IsDataDirSecretPath(dataDir, target string) bool {
-	if !IsDataDirPath(dataDir, target) {
-		return false
-	}
-	rel, ok := relWithinCaseAware(dataDir, target)
-	if !ok {
-		return false
-	}
-	return dataDirSecretRelPattern.MatchString(filepath.ToSlash(rel))
-}
-
-func isSystemReadRoot(target string) bool {
-	t := Canonical(target)
-	sysRoots := []string{"/usr", "/bin", "/sbin", "/opt", "/etc", "/Library", "/System", "/tmp", "/private/tmp", os.TempDir()}
-	for _, root := range sysRoots {
-		if root != "" && WithinOrIs(root, t) {
-			return true
-		}
-	}
-	return false
-}
-
-// CheckRead 判定读取 target 是否直接放行或需要人工确认。
-func CheckRead(scope Scope, target string) Decision {
-	abs, ok := expandAndAbsChecked(scope.CWD, target)
-	if !ok {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceReadOutside(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if IsDataDirPath(scope.DataDir, abs) {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceReadSecret(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if IsSecretPath(abs) {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceReadSecret(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if scope.CWD != "" && WithinOrIs(scope.CWD, abs) {
-		return Decision{Verdict: VerdictAllow, Path: abs}
-	}
-	for _, extra := range scope.ExtraRoots {
-		if extra != "" && WithinOrIs(extra, abs) {
-			return Decision{Verdict: VerdictAllow, Path: abs}
-		}
-	}
-	if isSystemReadRoot(abs) {
-		return Decision{Verdict: VerdictAllow, Path: abs}
-	}
-	return Decision{
-		Verdict:     VerdictAsk,
-		Path:        abs,
-		Reason:      locales.WorkspaceReadOutside(),
-		AllowAlways: true,
-	}
-}
-
-// CheckWrite 判定写入/修改 target 的边界。
-// 命中 Plume 数据目录或密钥文件时，任何权限档都必须人工确认且不允许「以后不再问」。
-func CheckWrite(scope Scope, target string) Decision {
-	abs, ok := expandAndAbsChecked(scope.CWD, target)
-	if !ok {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteOutside(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if IsDataDirPath(scope.DataDir, abs) {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteDataDir(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if IsSecretPath(abs) {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteSecret(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if IsSensitiveWritePath(scope.CWD, abs) {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteSensitive(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
-	if scope.CWD != "" && WithinOrIs(scope.CWD, abs) {
-		return Decision{Verdict: VerdictAllow, Path: abs, AllowAlways: true}
-	}
-	return Decision{
-		Verdict:     VerdictAsk,
-		Path:        abs,
-		Reason:      locales.WorkspaceWriteOutside(),
-		AllowAlways: true,
-	}
 }
 
 // DisplayPath 将绝对路径格式化为相对 cwd 的简洁展示形式（不在 cwd 内时返回原路径）。

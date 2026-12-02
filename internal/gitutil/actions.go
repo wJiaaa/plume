@@ -274,19 +274,40 @@ func safePathInRoot(root, relPath string) (string, error) {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errors.New("path escapes repository root")
 	}
-	// 解析仓库根与目标父目录真实符号链接，阻断通过仓内软链目录读写/删除仓外文件。
+	// 解析仓库根与最近存在祖先目录的真实符号链接，既阻断仓内软链目录逃逸，又允许对已删除目录内文件查看 Diff 或 Discard。
 	rootCanon := rootAbs
 	if resolved, rerr := filepath.EvalSymlinks(rootAbs); rerr == nil {
 		rootCanon = resolved
 	}
-	parentCanon := filepath.Dir(targetAbs)
-	if resolved, rerr := filepath.EvalSymlinks(parentCanon); rerr == nil {
-		parentCanon = resolved
-	}
+	parentCanon := evalNearestExistingDir(filepath.Dir(targetAbs))
 	if pRel, perr := filepath.Rel(rootCanon, parentCanon); perr != nil || pRel == ".." || strings.HasPrefix(pRel, ".."+string(filepath.Separator)) {
 		return "", errors.New("path escapes repository root via symlink")
 	}
 	return targetAbs, nil
+}
+
+func evalNearestExistingDir(dir string) string {
+	cur := filepath.Clean(dir)
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			if len(tail) == 0 {
+				return resolved
+			}
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Join(parts...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return dir
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // Stage 暂存指定文件（path 为空时暂存全部）。

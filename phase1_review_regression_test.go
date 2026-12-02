@@ -226,23 +226,19 @@ func TestPhase1ReviewTerminalLinksProcessNameAndRename(t *testing.T) {
 func TestPhase1ReviewToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	h := newHarness(t)
 
-	// 1. Toast 稳定 ID 分组与 OnClose 世代清零计数 + 语言无关 actionKind。
-	h.app.enqueueToast(ui.Toast{Title: "网络连接超时", Type: "error"})
-	h.app.enqueueToast(ui.Toast{Title: "网络连接超时", Type: "error"})
+	// 1. Toast 显式同 ID 分组与 OnClose 世代清零计数。
+	h.app.enqueueToast(ui.Toast{ID: "net-err", Title: "网络连接超时", Type: "error"})
+	h.app.enqueueToast(ui.Toast{ID: "net-err", Title: "网络连接超时", Type: "error"})
 	if len(h.app.pendingToasts) != 1 {
-		t.Fatalf("同帧重复错误提示应合并为 1 条，got=%d", len(h.app.pendingToasts))
+		t.Fatalf("同帧重复同 ID 提示应合并为 1 条，got=%d", len(h.app.pendingToasts))
 	}
 	tok := h.app.pendingToasts[0]
-	key := toastGroupKey(tok)
-	if tok.ID != key || h.app.toastCounts[key] != 2 {
-		t.Fatalf("Toast 应设置稳定 ID 且计数为 2：id=%q key=%q count=%d", tok.ID, key, h.app.toastCounts[key])
-	}
-	if ic, _, isIcon := toastActionIconAndTip(tok, locales.In("en")); !isIcon || ic == nil {
-		t.Fatal("切换为英文 locale 时错误排查 Toast 仍应按 toastActionMeta 识别出图标")
+	if tok.ID != "net-err" || h.app.toastCounts["net-err"] != 2 {
+		t.Fatalf("Toast 应保留显式 ID 且计数为 2：id=%q count=%d", tok.ID, h.app.toastCounts["net-err"])
 	}
 	tok.OnClose()
-	if h.app.toastCounts[key] != 0 {
-		t.Fatalf("关闭 Toast 后分组计数应清零，got=%d", h.app.toastCounts[key])
+	if h.app.toastCounts["net-err"] != 0 {
+		t.Fatalf("关闭 Toast 后分组计数应清零，got=%d", h.app.toastCounts["net-err"])
 	}
 
 	// 2. 侧栏单条归档空项目后自动收起该项目分组 + 菜单 anchorKey 隔离。

@@ -55,9 +55,6 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 		delete(a.drafts, id)
 		delete(a.sessionUIStore, id)
 		delete(a.sessionList.collapsedParents, id)
-		if a.sessionList.inProgressStayID == id {
-			a.sessionList.inProgressStayID = ""
-		}
 		a.setSessionActivity(id, activityNone)
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()

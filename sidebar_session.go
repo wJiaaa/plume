@@ -128,13 +128,10 @@ type sessionListState struct {
 	projectSortMenuOpen  bool
 	projectSortBtnHandle ui.Handle
 
-	projDrag          sidebarProjectDragState
-	sessDrag          sidebarSessionDragState
-	projRects         map[string]ui.Rect
-	sessRects         map[string]ui.Rect
-	suppressNextClick bool
-	inProgressOrder   []string
-	inProgressStayID  string
+	projDrag  sidebarProjectDragState
+	sessDrag  sidebarSessionDragState
+	projRects map[string]ui.Rect
+	sessRects map[string]ui.Rect
 
 	groupsCache sidebarGroupsCache
 }

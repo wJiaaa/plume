@@ -100,7 +100,7 @@ func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	if reveal && clearPx > 0.5 && unread {
 		clearTarget = min(boxW*0.80, clearPx)
 	}
-	clearAnimPx := wrap.AnimateTo("clear-r", clearTarget, hoverFadeAnimation(reduced))
+	clearAnimPx := animateToOrJump(wrap, "clear-r", clearTarget, hoverFadeAnimation(), reduced)
 
 	needRightFade := clipped || clearAnimPx > 0.5
 	if !(boxW > 10 && (needRightFade || scrolling)) {
