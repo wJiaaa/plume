@@ -26,6 +26,7 @@ type IconSpec struct {
 	Label        string
 	Tooltip      string
 	NoTooltip    bool
+	TooltipBelow bool // 为真时提示气泡锚定在按钮下方，避免遮挡上方关联内容
 	Size         float32
 	IconSize     float32
 	Radius       float32
@@ -87,7 +88,11 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 			tip = spec.Label
 		}
 		if tip != "" {
-			btn.Tooltip(tip)
+			if spec.TooltipBelow {
+				attachIconTooltipBelow(c, btn, tip)
+			} else {
+				btn.Tooltip(tip)
+			}
 		}
 	}
 	if spec.HasExpanded {
@@ -147,3 +152,22 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 }
 
 func (s IconSpec) disabled() bool { return s.Disabled }
+
+func attachIconTooltipBelow(c *ui.Context, btn ui.Element, text string) {
+	btn.Description(text)
+	t := c.Theme()
+	fill, fg := t.Inverse, t.InverseText
+	if fill == ui.Transparent {
+		fill = t.Text
+	}
+	if fg == ui.Transparent {
+		fg = t.Background
+	}
+	ui.TooltipBase(c, btn, func(tip ui.Element) {
+		tip.MaxWidth(t.Space(80)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Space(1.25)).
+			Background(fill).TextColor(fg).FontSize(t.FontSize - 1)
+		tip.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
+		tip.Children(func() { ui.Text(c, text) })
+		tip.AttachTo(btn, ui.AnchorBottom, ui.AnchorTop).Margin(t.Space(1.5), 0, 0, 0)
+	})
+}

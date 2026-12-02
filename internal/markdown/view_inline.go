@@ -290,11 +290,13 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, contai
 			return
 		}
 	}
-	if tip != "" {
-		l.Tooltip(tip)
-	}
+	lineH := st.linkLineHeight(c, pc)
+	var bar FileActionPlacement
 	if file != nil && len(file.Actions) > 0 && st.o.FileActionBar != nil {
-		st.o.FileActionBar(c, l, file.Actions, in.Start)
+		bar = st.o.FileActionBar(c, l, file.Actions, in.Start, lineH)
+	}
+	if tip != "" {
+		showLinkTooltip(c, l, tip, lineH, bar)
 	}
 }
 
