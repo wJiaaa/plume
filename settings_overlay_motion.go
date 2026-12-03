@@ -2,7 +2,11 @@
 // 动效进度与原地微缩放效果统一复用 dialog.go 与 internal/ui/theme 的旧版 Plume 对话框标准原语。
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/theme"
+)
 
 const settingsOverlayEpsilon = dialogOverlayEpsilon
 
@@ -15,12 +19,12 @@ type settingsOverlayState struct {
 	suppressBackdropPress bool
 }
 
-func (a *app) settingsOverlayProgress(c *ui.Context, open, reduced bool) float32 {
-	return dialogOverlayProgress(c, "settings-overlay-open", open, reduced)
+func (a *app) settingsOverlayMotion(c *ui.Context, open, reduced bool) (*theme.DialogMotionTrack, float32, bool) {
+	return dialogOverlayMotion(c, "settings-overlay-open", open, reduced)
 }
 
-func settingsDialogEffect(progress float32) ui.Effect {
-	return dialogOverlayEffect(progress)
+func settingsDialogEffect(track *theme.DialogMotionTrack, progress float32, moving bool) ui.Effect {
+	return dialogOverlayEffect(track, progress, moving)
 }
 
 // hasSettingsChildOverlay 返回当前是否有叠加在设置弹窗之上的子弹窗或浮层，避免外侧点击/Escape 误关设置。

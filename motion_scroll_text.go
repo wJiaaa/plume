@@ -1,9 +1,10 @@
-// motion_scroll_text.go 实现纯 GPU 边缘渐隐与悬停跑马灯文字（零 CPU ClipMask）。
+// motion_scroll_text.go 实现纯 GPU 边缘渐隐与悬停跑马灯文字（零 CPU ClipMask），软件后端走无解释器分段透明渲染。
 package main
 
 import (
 	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -11,7 +12,7 @@ import (
 
 // plumeEdgeFadeTextShader 在 GPU 片段阶段按水平位置柔化字形透明度，替代 MaskLinearGradient：
 // 左缘 [0, LeftFade] 线性淡入，右缘 [FadeStart, FadeEnd] 线性淡出，[FadeEnd, 1] 彻底清空供悬停按钮让位；
-// 不触发 CPU ClipMask 光栅化与离屏纹理分配，软件后端同样原生支持。
+// 不触发 CPU ClipMask 光栅化与离屏纹理分配，软件后端走等价值分段 Span 渲染绕开解释器开销。
 var plumeEdgeFadeTextShader = shader.MustCompile(`package main
 
 var TextColor vec4
@@ -46,19 +47,14 @@ var (
 )
 
 type scrollTextMeasureCache struct {
-	text         string
-	fontSize     float32
-	weight       int
-	width        float32
-	height       float32
-	valid        bool
+	runs         textGlyphRunCache
 	wasScrolling bool
 	scrollStart  time.Time
 }
 
 // plumeScrollText 画一行可能装不下的名字：装不下时右缘 22px 柔化渐隐（不画省略号）；
 // active（所在行悬停）时停 300ms，再以 46px/s 向左滚两遍（间隔 44px），滚动期间左边补 13px 渐隐接住滚出的字。
-// 整个渐隐与跑马灯都在 Draw 内用 GPU 字形着色器完成，零 CPU ClipMask、滚动期间不触发视图重排。
+// 整个渐隐与跑马灯都在 Draw 内完成，零 CPU ClipMask、滚动期间不触发视图重排。
 func plumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced bool) {
 	plumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0, reduced)
 }
@@ -76,12 +72,9 @@ func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	bounds := wrap.Bounds()
 	boxW := bounds.W
 	mc := ui.Local(wrap, "plume-scroll-tw", func() scrollTextMeasureCache { return scrollTextMeasureCache{} })
-	if !mc.valid || mc.text != text || mc.fontSize != fontSize || mc.weight != weight {
-		mc.width, mc.height = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
-		mc.text, mc.fontSize, mc.weight, mc.valid = text, fontSize, weight, true
-	}
-	textW := mc.width
-	textH := mc.height
+	mc.runs.ensure(c, text, fontSize, weight)
+	textW := mc.runs.width
+	textH := mc.runs.height
 	clipped := boxW > 10 && textW > boxW+1
 	clearPx := max(float32(0), hoverClear)
 	unread := boxW > 10 && textW > max(float32(0), boxW-clearPx)+1
@@ -124,7 +117,7 @@ func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	scrollStart := mc.scrollStart
 	span := ui.Span{Text: text, Size: fontSize, Weight: weight, Color: col}
 
-	// 字由着色器直接画在 wrap 上，保留文本语义标签供无障碍与测试查找。
+	// 字由 Draw 直接画在 wrap 上，保留文本语义标签供无障碍与测试查找。
 	wrap.Role(ui.RoleText).Label(text)
 	values := *ui.Local(wrap, "fade-text-values", plumeEdgeFadeTextShader.NewValues)
 	wrap.Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -162,23 +155,161 @@ func plumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 			}
 		}
 
-		values.
-			Color(plumeEdgeFadeTextColor, col).
-			Float(plumeEdgeFadeBoxWidth, max(r.W, 1)).
-			Float(plumeEdgeFadeLeft, leftFrac).
-			Float(plumeEdgeFadeStart, fadeStart).
-			Float(plumeEdgeFadeEnd, fadeEnd)
-
 		drawY := r.Y + (r.H-textH)/2
-		plumeEdgeFadeTextShader.Fill(painter, r, shader.Options{Values: values}, func() {
-			x1 := r.X - shift
-			if x1+textW > r.X {
-				painter.RichText(x1, drawY, 0, span)
-			}
-			if x2 := x1 + distance; shift > 0.5 && x2 < r.X+r.W {
-				painter.RichText(x2, drawY, 0, span)
-			}
-		})
+		if painter.Accelerated() {
+			values.
+				Color(plumeEdgeFadeTextColor, col).
+				Float(plumeEdgeFadeBoxWidth, max(r.W, 1)).
+				Float(plumeEdgeFadeLeft, leftFrac).
+				Float(plumeEdgeFadeStart, fadeStart).
+				Float(plumeEdgeFadeEnd, fadeEnd)
+			plumeEdgeFadeTextShader.Fill(painter, r, shader.Options{Values: values}, func() {
+				x1 := r.X - shift
+				if x1+textW > r.X {
+					painter.RichText(x1, drawY, 0, span)
+				}
+				if x2 := x1 + distance; shift > 0.5 && x2 < r.X+r.W {
+					painter.RichText(x2, drawY, 0, span)
+				}
+			})
+			return
+		}
+		// 软件后端用严格矩形裁切（清空 [fadeEnd, 1] 让位区）+ 渐隐带分段透明 Span，彻底绕开 Kage CPU 解释器。
+		paintEdgeFadeTextSoftware(painter, &mc.runs, r, drawY, shift, distance, textW, fontSize, weight, col, leftFrac, fadeStart, fadeEnd)
 	})
 	return bounds
+}
+
+func edgeFadeAlphaAt(u, leftFade, fadeStart, fadeEnd float32) float32 {
+	a := float32(1.0)
+	if leftFade > 0.002 {
+		if v := u / leftFade; v < a {
+			a = max(float32(0), v)
+		}
+	}
+	if fadeEnd < 0.999 && u >= fadeEnd {
+		return 0
+	}
+	if fadeEnd > fadeStart+0.0005 {
+		if v := (fadeEnd - u) / (fadeEnd - fadeStart); v < a {
+			a = max(float32(0), v)
+		}
+	}
+	return a
+}
+
+func paintEdgeFadeTextSoftware(
+	painter *ui.Painter,
+	runs *textGlyphRunCache,
+	r ui.Rect,
+	drawY, shift, distance, textW, fontSize float32,
+	weight int,
+	col ui.Color,
+	leftFade, fadeStart, fadeEnd float32,
+) {
+	clipW := r.W * fadeEnd
+	if clipW <= 0.5 {
+		return
+	}
+	runs.ensureRuneMids(painter)
+	boxW := max(r.W, float32(1))
+	invBoxW := float32(1.0) / boxW
+	baseAlpha := float32(col.A) / 255.0
+
+	drawCopy := func(originX float32) {
+		n := len(runs.midX)
+		if n == 0 {
+			return
+		}
+		spans := runs.spans[:0]
+		runStart := 0
+		var runCol ui.Color
+		for i := 0; i < n; i++ {
+			u := (originX + runs.midX[i] - r.X) * invBoxW
+			a := edgeFadeAlphaAt(u, leftFade, fadeStart, fadeEnd)
+			c := col
+			if a < 0.999 {
+				c = col.Alpha(baseAlpha * a)
+			}
+			if i == 0 {
+				runCol = c
+				continue
+			}
+			if c != runCol {
+				spans = append(spans, ui.Span{Text: runs.text[runs.byteOffs[runStart]:runs.byteOffs[i]], Size: fontSize, Weight: weight, Color: runCol})
+				runStart = i
+				runCol = c
+			}
+		}
+		spans = append(spans, ui.Span{Text: runs.text[runs.byteOffs[runStart]:], Size: fontSize, Weight: weight, Color: runCol})
+		runs.spans = spans
+		painter.RichText(originX, drawY, 0, spans...)
+	}
+
+	painter.Clip(ui.Rect{X: r.X, Y: r.Y, W: clipW, H: r.H}, 0, func() {
+		x1 := r.X - shift
+		if x1+textW > r.X {
+			drawCopy(x1)
+		}
+		if x2 := x1 + distance; shift > 0.5 && x2 < r.X+clipW {
+			drawCopy(x2)
+		}
+	})
+}
+
+type textGlyphRunCache struct {
+	text     string
+	fontSize float32
+	weight   int
+	width    float32
+	height   float32
+	valid    bool
+	// byteOffs/midX 缓存每个字簇的字节起止与水平中心坐标，供软件后端无解释器分段着彩/渐隐复用。
+	byteOffs []int
+	midX     []float32
+	spans    []ui.Span
+}
+
+func (gc *textGlyphRunCache) ensure(c *ui.Context, text string, fontSize float32, weight int) {
+	if gc.valid && gc.text == text && gc.fontSize == fontSize && gc.weight == weight {
+		return
+	}
+	gc.width, gc.height = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
+	gc.text, gc.fontSize, gc.weight, gc.valid = text, fontSize, weight, true
+	gc.byteOffs = gc.byteOffs[:0]
+	gc.midX = gc.midX[:0]
+}
+
+func (gc *textGlyphRunCache) ensureRuneMids(painter *ui.Painter) {
+	if len(gc.midX) > 0 || gc.text == "" {
+		return
+	}
+	s := gc.text
+	gc.byteOffs = append(gc.byteOffs[:0], 0)
+	prevX := float32(0)
+	for i := 0; i < len(s); {
+		_, sz := utf8.DecodeRuneInString(s[i:])
+		next := i + sz
+		w, _ := painter.MeasureText(0, ui.Span{Text: s[:next], Size: gc.fontSize, Weight: gc.weight})
+		gc.byteOffs = append(gc.byteOffs, next)
+		gc.midX = append(gc.midX, (prevX+w)*0.5)
+		prevX = w
+		i = next
+	}
+}
+
+func lerpColorSRGB(a, b ui.Color, t float32) ui.Color {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	u := 1 - t
+	return ui.RGBA(
+		uint8(float32(a.R)*u+float32(b.R)*t+0.5),
+		uint8(float32(a.G)*u+float32(b.G)*t+0.5),
+		uint8(float32(a.B)*u+float32(b.B)*t+0.5),
+		(float32(a.A)*u+float32(b.A)*t)/255.0,
+	)
 }

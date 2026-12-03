@@ -2,6 +2,7 @@ package theme
 
 import (
 	"math"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -284,13 +285,22 @@ func Fragment(dst vec4, pos vec2) vec4 {
 }
 `)
 
+var (
+	frostedTintVar   = frostedBackdropShader.Uniform("Tint")
+	frostedValuesMu  sync.Mutex
+	frostedValuesBuf = frostedBackdropShader.NewValues()
+)
+
 // DrawFrostedSurface 在支持 GPU 时画实时毛玻璃背景，headless/软件渲染时自动回退到纯色填充。
 func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius float32) {
 	if painter.Accelerated() {
+		frostedValuesMu.Lock()
+		frostedValuesBuf.Color(frostedTintVar, tint)
 		frostedBackdropShader.Draw(painter, r, shader.Options{
 			BackdropBlur: blur,
-			Uniforms:     map[string]any{"Tint": tint},
+			Values:       frostedValuesBuf,
 		})
+		frostedValuesMu.Unlock()
 		return
 	}
 	if fallback.A == 0 {

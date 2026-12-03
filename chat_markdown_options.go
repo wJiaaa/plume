@@ -25,129 +25,194 @@ func isAppBundlePath(p string) bool {
 	}
 }
 
+// mdOptionBinding 复用挂载在固定 markdown.Options 上的回调闭包，
+// 避免每帧每条消息重复分配 10 个堆闭包及逃逸 1.2KB 的 palette 值。
+type mdOptionBinding struct {
+	bound        bool
+	p            palette
+	cwd          string
+	msgID        int
+	msgs         locales.Messages
+	svc          ui.Services
+	opts         *markdown.Options
+	openImageFn  func(markdown.ImageInfo)
+	loadImageDir string
+	loadImageFn  func(url string) (ui.ImageSource, error)
+}
+
+func (a *app) mdBindingFor(opts *markdown.Options) *mdOptionBinding {
+	switch opts {
+	case &a.md:
+		return &a.mdBind
+	case &a.bubbleMD:
+		return &a.bubbleMDBind
+	case &a.thinkingMD:
+		return &a.thinkingMDBind
+	default:
+		return &mdOptionBinding{}
+	}
+}
+
 // configureMarkdownOptions 为回复/气泡 Markdown 接通文件芯片、内嵌图片、右键菜单、悬停预览与极简表格钩子。
 func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p palette, cwd string, msgID int) {
-	msgs := locales.In(c.Locale())
-	svc := c.Services()
-	opts.FileActionBar = func(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
-		return markdownFileActionBar(c, link, actions, start, lineH, p, a.reduceMotion(c))
-	}
+	b := a.mdBindingFor(opts)
+	b.p = p
+	b.cwd = cwd
+	b.msgID = msgID
+	b.msgs = locales.In(c.Locale())
+	b.svc = c.Services()
+	b.opts = opts
+
 	opts.StripEmoji = opts == &a.md || opts == &a.thinkingMD
-	anim := hoverFadeAnimation()
-	opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
-		return p.animateColor(el, key, target, anim)
-	}
-	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
-		a.buildCodeBlock(c, b, p, msgID)
-	}
-	opts.CodeLink = func(code string) (string, bool) {
-		if !isPlausibleFileCode(code) {
-			return "", false
-		}
-		if ref := a.resolveWorkspaceFileRef(cwd, code, svc); ref.ok {
-			return encodeWorkspaceFileQuery(code), true
-		}
-		// 工作区外本机绝对路径（含 ~/）复用与当前会话一致的 touched 维度，避免与工作区解析交替清空 fileRefCache。
-		pathPart, line, endLine := splitFilePathAndLine(strings.TrimSpace(code))
-		if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
-			cacheKey := "ext:" + code
-			rev := markdownWorkspaceIndexes.revision.Load()
-			touched := 0
-			if view := a.currentView(); view != nil {
-				touched = len(view.touchedFiles)
-			}
-			if cached, ok := a.fileRefCache.lookup(cwd, rev, a.currentID, touched, cacheKey); ok {
-				if cached.ok {
-					return encodeLocalFileLinkDest(cached), true
-				}
-				return "", false
-			}
-			extRef := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine)
-			a.fileRefCache.store(cwd, rev, a.currentID, touched, cacheKey, extRef)
-			if extRef.ok {
-				return encodeLocalFileLinkDest(extRef), true
-			}
-		}
-		return "", false
-	}
 	opts.LinkIconRevision = markdownWorkspaceIndexes.revision.Load()
 	opts.ResolveRevision = a.workspaceResolveRevision()
 	opts.ResolveScope = cwd
-	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
-		var ic *ui.SVG
-		var col ui.Color
-		if _, _, cands, ok := decodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
-			ic, col = fileKindSVGAndColor(filepath.Ext(cands[0]), p)
-		} else {
-			ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
-			if !ref.ok {
-				return markdown.InlineObject{}, false
-			}
-			iconPath := ref.absPath
-			if iconPath == "" {
-				iconPath, _, _ = splitFilePathAndLine(ref.written)
-			}
-			ic, col = fileKindSVGAndColor(filepath.Ext(iconPath), p)
-			if ref.isDir {
-				ic, col = iconFolder, theme.FolderIconColor(p.darkMix)
-			}
+	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
+
+	if !b.bound {
+		b.bound = true
+		anim := hoverFadeAnimation()
+		opts.FileActionBar = func(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
+			return markdownFileActionBar(c, link, actions, start, lineH, b.p, a.reduceMotion(c))
 		}
-		iconDim := max(float32(11), size*0.92)
-		return markdown.InlineObject{
-			Width:  iconDim + 3,
-			Height: iconDim * 0.84,
-			Depth:  iconDim * 0.16,
-			Draw: func(painter *ui.Painter, r ui.Rect) {
-				box := ui.Rect{
-					X: r.X,
-					Y: r.Y + (r.H-iconDim)/2,
-					W: iconDim,
-					H: iconDim,
+		opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
+			return b.p.animateColor(el, key, target, anim)
+		}
+		opts.CodeBlock = func(c *ui.Context, cb *markdown.CodeBlockView) {
+			a.buildCodeBlock(c, cb, b.p, b.msgID)
+		}
+		opts.CodeLink = func(code string) (string, bool) {
+			if !isPlausibleFileCode(code) {
+				return "", false
+			}
+			if ref := a.resolveWorkspaceFileRef(b.cwd, code, b.svc); ref.ok {
+				return encodeWorkspaceFileQuery(code), true
+			}
+			// 工作区外本机绝对路径（含 ~/）复用与当前会话一致的 touched 维度，避免与工作区解析交替清空 fileRefCache。
+			pathPart, line, endLine := splitFilePathAndLine(strings.TrimSpace(code))
+			if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
+				cacheKey := "ext:" + code
+				rev := markdownWorkspaceIndexes.revision.Load()
+				touched := 0
+				if view := a.currentView(); view != nil {
+					touched = len(view.touchedFiles)
 				}
-				painter.Icon(ic, box, col)
-			},
-		}, true
-	}
-	opts.FileLink = func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
-		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
-		if !ref.ok {
-			return markdown.FileLink{}, false
+				if cached, ok := a.fileRefCache.lookup(b.cwd, rev, a.currentID, touched, cacheKey); ok {
+					if cached.ok {
+						return encodeLocalFileLinkDest(cached), true
+					}
+					return "", false
+				}
+				extRef := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine)
+				a.fileRefCache.store(b.cwd, rev, a.currentID, touched, cacheKey, extRef)
+				if extRef.ok {
+					return encodeLocalFileLinkDest(extRef), true
+				}
+			}
+			return "", false
 		}
-		caption, line := markdownFileLinkCaption(ref, label)
-		file := markdown.FileLink{Label: caption, Line: line, Tooltip: markdownFileRefTooltip(ref)}
-		if len(ref.choices) > 1 {
-			file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.choices))
-			for _, choice := range ref.choices {
-				choice := choice
-				file.Choices = append(file.Choices, markdown.FileLinkChoice{
-					Label:   markdownChoiceLabel(ref, choice),
-					OnClick: func() { a.openMarkdownFile(c, ref.withChoice(choice)) },
-				})
+		opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
+			var ic *ui.SVG
+			var col ui.Color
+			if _, _, cands, ok := decodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
+				ic, col = fileKindSVGAndColor(filepath.Ext(cands[0]), b.p)
+			} else {
+				ref := a.resolveWorkspaceFileRef(b.cwd, dest, b.svc)
+				if !ref.ok {
+					return markdown.InlineObject{}, false
+				}
+				iconPath := ref.absPath
+				if iconPath == "" {
+					iconPath, _, _ = splitFilePathAndLine(ref.written)
+				}
+				ic, col = fileKindSVGAndColor(filepath.Ext(iconPath), b.p)
+				if ref.isDir {
+					ic, col = iconFolder, theme.FolderIconColor(b.p.darkMix)
+				}
+			}
+			iconDim := max(float32(11), size*0.92)
+			return markdown.InlineObject{
+				Width:  iconDim + 3,
+				Height: iconDim * 0.84,
+				Depth:  iconDim * 0.16,
+				Draw: func(painter *ui.Painter, r ui.Rect) {
+					box := ui.Rect{
+						X: r.X,
+						Y: r.Y + (r.H-iconDim)/2,
+						W: iconDim,
+						H: iconDim,
+					}
+					painter.Icon(ic, box, col)
+				},
+			}, true
+		}
+		opts.FileLink = func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+			ref := a.resolveWorkspaceFileRef(b.cwd, dest, b.svc)
+			if !ref.ok {
+				return markdown.FileLink{}, false
+			}
+			caption, line := markdownFileLinkCaption(ref, label)
+			file := markdown.FileLink{Label: caption, Line: line, Tooltip: markdownFileRefTooltip(ref)}
+			if len(ref.choices) > 1 {
+				file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.choices))
+				for _, choice := range ref.choices {
+					choice := choice
+					file.Choices = append(file.Choices, markdown.FileLinkChoice{
+						Label:   markdownChoiceLabel(ref, choice),
+						OnClick: func() { a.openMarkdownFile(c, ref.withChoice(choice)) },
+					})
+				}
+				return file, true
+			}
+			file.OnClick = func() { a.openMarkdownFile(c, ref) }
+			if isAppBundlePath(ref.absPath) {
+				file.Actions = []markdown.FileLinkAction{
+					{Label: b.msgs.SettingsRevealInFinder(), Icon: iconCornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.absPath) }},
+				}
+			} else {
+				file.Actions = []markdown.FileLinkAction{
+					{Label: b.msgs.MdContextOpenDefault(), Icon: iconExternalLink, OnClick: func() { a.openMarkdownPathDefault(ref.absPath) }},
+					{Label: b.msgs.SettingsRevealInFinder(), Icon: iconCornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.absPath) }},
+				}
 			}
 			return file, true
 		}
-		file.OnClick = func() { a.openMarkdownFile(c, ref) }
-		if isAppBundlePath(ref.absPath) {
-			file.Actions = []markdown.FileLinkAction{
-				{Label: msgs.SettingsRevealInFinder(), Icon: iconCornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.absPath) }},
+		opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
+			return a.buildFileRefPreviewTooltip(c, b.p, dest, b.cwd)
+		}
+		b.openImageFn = func(info markdown.ImageInfo) {
+			title := info.Alt
+			if title == "" {
+				title = info.Title
 			}
-		} else {
-			file.Actions = []markdown.FileLinkAction{
-				{Label: msgs.MdContextOpenDefault(), Icon: iconExternalLink, OnClick: func() { a.openMarkdownPathDefault(ref.absPath) }},
-				{Label: msgs.SettingsRevealInFinder(), Icon: iconCornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.absPath) }},
+			a.openMarkdownImageLightbox(b.cwd, b.msgID, info.URL, title)
+		}
+		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+			switch d.Block(i).Kind {
+			case parser.Table:
+				a.buildMarkdownTable(c, d, i, b.p, b.msgID)
+				return true
+			case parser.HTMLBlock:
+				if a.buildMarkdownDetails(c, d, i, b.opts, b.p, b.msgID) {
+					return true
+				}
+				return a.buildMarkdownHTMLContainer(c, d, i, b.opts)
+			default:
+				return false
 			}
 		}
-		return file, true
 	}
+
+	// OnLink 与 LinkMenu 需要当前帧的 *ui.Context，不在结构体中持久化它以符合 MyGo 生命周期约束（且不捕获 palette）。
 	opts.OnLink = func(dest string) {
 		if _, _, _, ok := decodeCandidatesLinkDest(dest); ok {
-			a.handleMarkdownLinkClick(c, dest, cwd)
+			a.handleMarkdownLinkClick(c, dest, b.cwd)
 			return
 		}
-		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
+		ref := a.resolveWorkspaceFileRef(b.cwd, dest, b.svc)
 		if !ref.ok {
 			// 点击为低频交互：若后台工作区索引尚未扫完，回落到同步安全路径校验，避免点击落空。
-			ref = a.parseWorkspaceFileRefFor(cwd, dest, false)
+			ref = a.parseWorkspaceFileRefFor(b.cwd, dest, false)
 		}
 		if ref.ok {
 			if len(ref.choices) > 1 {
@@ -164,81 +229,62 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 					}
 					return
 				}
-				a.pushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.choices)), Type: "warning"})
+				a.pushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", b.msgs.MdContextOpenInFiles(), len(ref.choices)), Type: "warning"})
 				return
 			}
 			a.openMarkdownFile(c, ref)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			svc.OpenURL(dest)
+			b.svc.OpenURL(dest)
 		}
-	}
-	opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
-		return a.buildFileRefPreviewTooltip(c, p, dest, cwd)
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		if _, _, _, ok := decodeCandidatesLinkDest(dest); ok {
-			a.buildMarkdownLinkContextMenu(c, m, dest, cwd)
+			a.buildMarkdownLinkContextMenu(c, m, dest, b.cwd)
 			return
 		}
-		ref := a.resolveWorkspaceFileRef(cwd, dest, svc)
+		ref := a.resolveWorkspaceFileRef(b.cwd, dest, b.svc)
 		if !ref.ok {
-			ref = a.parseWorkspaceFileRefFor(cwd, dest, false)
+			ref = a.parseWorkspaceFileRefFor(b.cwd, dest, false)
 		}
 		if ref.ok {
-			a.buildMarkdownFileMenu(c, m, ref, msgs, svc)
+			a.buildMarkdownFileMenu(c, m, ref, b.msgs, b.svc)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			browserLabel := msgs.MdContextOpenBrowser()
-			if name := markdownDefaultAppName(dest, svc); name != "" {
-				browserLabel = msgs.MdContextOpenInBrowserName(name)
+			browserLabel := b.msgs.MdContextOpenBrowser()
+			if name := markdownDefaultAppName(dest, b.svc); name != "" {
+				browserLabel = b.msgs.MdContextOpenInBrowserName(name)
 			} else if bn := detectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
-				browserLabel = msgs.MdContextOpenInBrowserName(bn)
+				browserLabel = b.msgs.MdContextOpenInBrowserName(bn)
 			}
 			if m.Item(browserLabel).Chosen() {
-				svc.OpenURL(dest)
+				b.svc.OpenURL(dest)
 			}
-			if m.Item(msgs.MdContextCopyLink()).Chosen() {
-				a.copyMarkdownText(svc, dest, msgs)
+			if m.Item(b.msgs.MdContextCopyLink()).Chosen() {
+				a.copyMarkdownText(b.svc, dest, b.msgs)
 			}
 			m.Separator()
 		}
 		m.EditItems()
 	}
+
 	opts.ImageScope = ""
 	// 统一复用加固后的 markdown.FileImages：禁止绝对路径/file://穿越与越界软链，且受常规文件与 20 MiB 上限保护。
 	if cwd != "" {
-		opts.ImageScope = filepath.Clean(cwd)
-		opts.LoadImage = markdown.FileImages(cwd)
-		opts.OpenImage = func(info markdown.ImageInfo) {
-			title := info.Alt
-			if title == "" {
-				title = info.Title
-			}
-			a.openMarkdownImageLightbox(cwd, msgID, info.URL, title)
+		if b.loadImageFn == nil || b.loadImageDir != cwd {
+			b.loadImageDir = cwd
+			b.loadImageFn = markdown.FileImages(cwd)
 		}
+		opts.ImageScope = filepath.Clean(cwd)
+		opts.LoadImage = b.loadImageFn
+		opts.OpenImage = b.openImageFn
 		opts.OnImageClick = nil
 	} else {
 		opts.LoadImage = nil
 		opts.OpenImage = nil
 		opts.OnImageClick = nil
-	}
-	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
-	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
-		switch d.Block(i).Kind {
-		case parser.Table:
-			a.buildMarkdownTable(c, d, i, p, msgID)
-			return true
-		case parser.HTMLBlock:
-			if a.buildMarkdownDetails(c, d, i, opts, p, msgID) {
-				return true
-			}
-			return a.buildMarkdownHTMLContainer(c, d, i, opts)
-		default:
-			return false
-		}
 	}
 }
 

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -119,15 +118,30 @@ func hoverRevealTransition() ui.ElementTransition {
 
 // spinnerRingShader 以纯 GPU SDF 绘制圆头旋转弧，避免每帧动态 Path.Trim 触发 CPU 光栅化并打爆全局 MaskAtlas。
 var spinnerRingShader = shader.MustCompile(`package main
+
 var Color vec4
-var Phase, Sweep, Radius, HalfW float
+var Phase float
+var Sweep float
+var Radius float
+var HalfW float
+var Mode float
+
 func Fragment(dst vec4, pos vec2) vec4 {
 	const twoPi = 6.2831853
-	p := pos - rectSize()*0.5
+	const sixthPi = 1.0471976
+	sz := rectSize()
+	p := pos - sz*0.5
 	distR := length(p)
+	ang := atan2(p.y, p.x)
 	hs := 0.5 * Sweep
-	rel := atan2(p.y, p.x) - (Phase + hs)
-	rel = rel - twoPi*floor((rel+3.1415927)/twoPi)
+	var rel float
+	if Mode > 0.5 {
+		rel = ang - Phase
+		rel = rel - sixthPi*floor(rel/sixthPi) - 0.5*sixthPi
+	} else {
+		rel = ang - (Phase + hs)
+		rel = rel - twoPi*floor((rel+3.1415927)/twoPi)
+	}
 	a := abs(rel)
 	var d float
 	if a <= hs {
@@ -150,11 +164,12 @@ var (
 	spinnerSweepVar  = spinnerRingShader.Uniform("Sweep")
 	spinnerRadiusVar = spinnerRingShader.Uniform("Radius")
 	spinnerHalfWVar  = spinnerRingShader.Uniform("HalfW")
+	spinnerModeVar   = spinnerRingShader.Uniform("Mode")
 )
 
 // drawActionSpinner 对齐原版 Plume ActionSpinner（motion.css .plume-arc）：
 // 0.18 淡圆轨 + 110° 亮弧 1100ms 匀速旋转；减少动态效果时隐藏亮弧并把轨道提亮到 0.5。
-// GPU 后端走纯 SDF 着色器避免污染 MaskAtlas，软件后端走矢量描边绕开 Kage CPU 解释器。
+// GPU 后端走纯 SDF 着色器避免污染 MaskAtlas，软件后端走原生矢量描边绕开 Kage CPU 解释器。
 func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
 	box := ui.Box(c).Size(size, size).Shrink(0)
 	var values *shader.Values
@@ -162,38 +177,7 @@ func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) 
 		values = *ui.Local(box, "action-spinner-values", spinnerRingShader.NewValues)
 	}
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		boxSize := min(r.W, r.H)
-		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
-		rad := max(float32(1), boxSize*(10.0/24.0))
-		// painter.Stroke 为内描边，外扩半线宽以对齐居中描边弧半径。
-		outerR := rad + strokeW*0.5
-		trackRect := ui.Rect{X: cx - outerR, Y: cy - outerR, W: outerR * 2, H: outerR * 2}
-		if reduced {
-			painter.Stroke(trackRect, col.Alpha(0.5), outerR, strokeW)
-			return
-		}
-		painter.Stroke(trackRect, col.Alpha(0.18), outerR, strokeW)
-		painter.AnimationFrameRate(thinkingOrbFrameRate)
-		ms := math.Mod(float64(painter.Now().UnixMilli()), 1100.0)
-		if ms < 0 {
-			ms += 1100.0
-		}
-		start := float32(ms / 1100.0)
-		const arcSweepRad float32 = 19.2 / 10.0
-		if painter.Accelerated() && values != nil {
-			values.Color(spinnerColorVar, col).
-				Float(spinnerPhaseVar, start*2*math.Pi).
-				Float(spinnerSweepVar, arcSweepRad).
-				Float(spinnerRadiusVar, rad).
-				Float(spinnerHalfWVar, strokeW*0.5)
-			spinnerRingShader.Draw(painter, r, shader.Options{Values: values})
-			return
-		}
-		circum := float32(2 * math.Pi * float64(rad))
-		arcLen := rad * arcSweepRad
-		arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Dash(-start*circum, arcLen, circum-arcLen)
-		painter.StrokePath(arc, strokeW, col)
+		paintActionSpinner(painter, r, col, reduced, values)
 	})
 }
 

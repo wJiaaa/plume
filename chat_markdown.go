@@ -7,7 +7,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/markdown"
+	"plume/internal/ui/theme"
 )
+
+type mdAnimPaletteKey struct {
+	q        float32
+	accent   ui.Color
+	contrast float64
+	base     theme.BaseColors
+}
 
 type mdThemeKey struct {
 	palette        palette
@@ -110,12 +118,19 @@ func plumeMarkdownTheme(p palette, uiFont, codeFont string, bodyFontSize, codeFo
 func (a *app) replyMarkdownTheme(p palette) *markdown.Theme {
 	if p.animating && !p.hasSkin {
 		q := quantizedDarkMix(p.darkMix)
+		contrast := a.prefs.contrastValue()
 		base := a.prefs.customBaseColors()
-		p = mixPalette(
-			plumePaletteWithColors(false, p.accent, a.prefs.contrastValue(), base),
-			plumePaletteWithColors(true, p.accent, a.prefs.contrastValue(), base),
-			q,
-		)
+		animKey := mdAnimPaletteKey{q: q, accent: p.accent, contrast: contrast, base: base}
+		if !a.mdAnimPalValid || a.mdAnimPalKey != animKey {
+			a.mdAnimPal = mixPalette(
+				plumePaletteWithColors(false, p.accent, contrast, base),
+				plumePaletteWithColors(true, p.accent, contrast, base),
+				q,
+			)
+			a.mdAnimPalKey = animKey
+			a.mdAnimPalValid = true
+		}
+		p = a.mdAnimPal
 	}
 	// 正文阅读字号对齐旧 Plume 规范：界面字号 + 1（行高 1.6、字距 0.012em）。
 	key := mdThemeKey{

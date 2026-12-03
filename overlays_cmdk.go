@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
+	"plume/internal/ui/theme"
 )
 
 type cmdKOverlayState struct {
@@ -14,13 +15,16 @@ type cmdKOverlayState struct {
 
 func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 	reduced := a.reduceMotion(c)
-	progress := dialogOverlayProgress(c, "cmdk-overlay-open", a.cmdKOpen, reduced)
+	track, progress, moving := dialogOverlayMotion(c, "cmdk-overlay-open", a.cmdKOpen, reduced)
 	st := ui.Local(c.Root(), "cmdk-overlay-state", func() cmdKOverlayState { return cmdKOverlayState{} })
 	if a.cmdKOpen && !st.wasOpen {
 		st.wasOpen = true
 		st.focusStage = 1
 		if reduced {
 			c.Invalidate()
+		} else {
+			// 仅多触发一帧视图重建让 focusStage 从 1 推进到 2 并落焦，其余入场帧走纯重绘。
+			c.AnimationFrame()
 		}
 	} else if a.cmdKOpen && st.focusStage == 1 {
 		st.focusStage = 2
@@ -28,10 +32,13 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 		st.wasOpen = false
 		st.focusStage = 0
 	}
-	if !a.cmdKOpen && progress <= dialogOverlayEpsilon {
+	if !a.cmdKOpen && !moving && progress <= dialogOverlayEpsilon {
 		return
 	}
+	a.buildCmdKOverlayBody(c, p, st, track, progress, moving)
+}
 
+func (a *app) buildCmdKOverlayBody(c *ui.Context, p palette, st *cmdKOverlayState, track *theme.DialogMotionTrack, progress float32, moving bool) {
 	leaving := !a.cmdKOpen
 	m := locales.In(c.Locale())
 	winW, winH := c.Size()
@@ -55,14 +62,23 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 	scrimAlpha := lerpFloat32(0.40, 0.50, p.darkMix)
 
 	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, scrimAlpha)).Opacity(progress)
+		backdrop := ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		backdropPressed := false
 		if leaving {
 			backdrop.IgnoreInput(true).AccessHidden(true)
 		} else {
 			backdropPressed = backdrop.Pressed()
 		}
+		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
+			cur, anim, _ := track.Sample(painter.Now())
+			if anim {
+				painter.AnimationFrame()
+			}
+			if cur <= dialogOverlayEpsilon {
+				return
+			}
+			painter.Fill(r, ui.RGBA(0, 0, 0, scrimAlpha*cur), 0)
+		})
 
 		host := ui.Box(c.Key("cmdk-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Center().PassThrough()
@@ -79,7 +95,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 			} else {
 				card.Modal()
 			}
-			fx := dialogOverlayEffect(progress)
+			fx := dialogOverlayEffect(track, progress, moving)
 			p.cacheLayerIf(card, fx != nil)
 			a.applyDialogShadow(card, p)
 			card.Effect(fx)

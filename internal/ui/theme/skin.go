@@ -3,7 +3,6 @@
 package theme
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -151,24 +150,33 @@ func (p Palette) DrawWindowBackdrop(painter *ui.Painter, r ui.Rect) {
 	}, 0)
 }
 
+type skinThemeKey struct {
+	isSkin   bool
+	skinKey  string
+	dark     bool
+	accent   ui.Color
+	contrast int32
+	base     BaseColors
+}
+
+func defaultThemeKey(dark bool, accent ui.Color, contrast float64, base BaseColors) skinThemeKey {
+	return skinThemeKey{
+		dark:     dark,
+		accent:   accent,
+		contrast: int32(math.Round(contrast * 1000)),
+		base:     base,
+	}
+}
+
 type skinTrack struct {
 	initialized bool
 	hasActive   bool
-	lastKey     string
+	lastKey     skinThemeKey
 	from        Palette
 	to          Palette
 	shown       Palette
 	wasMoving   bool
 	epoch       uint64
-}
-
-func defaultThemeSignature(dark bool, accent ui.Color, contrast float64, base BaseColors) string {
-	return fmt.Sprintf("def:%t:%d,%d,%d,%d:%.3f:%d,%d,%d,%d:%d,%d,%d,%d:%d,%d,%d,%d:%d,%d,%d,%d",
-		dark, accent.R, accent.G, accent.B, accent.A, math.Round(contrast*1000)/1000,
-		base.LightBg.R, base.LightBg.G, base.LightBg.B, base.LightBg.A,
-		base.LightFg.R, base.LightFg.G, base.LightFg.B, base.LightFg.A,
-		base.DarkBg.R, base.DarkBg.G, base.DarkBg.B, base.DarkBg.A,
-		base.DarkFg.R, base.DarkFg.G, base.DarkFg.B, base.DarkFg.A)
 }
 
 // ResolveWithSkin 在原有 Resolve 的基础上增加完整皮肤覆写与全色板 Oklab 平滑过渡。
@@ -190,24 +198,29 @@ func ResolveWithSkinAndColors(c *ui.Context, targetDark bool, targetAccent ui.Co
 		st.shown = p
 		st.from = p
 		st.to = p
-		st.lastKey = defaultThemeSignature(targetDark, targetAccent, targetContrast, base)
+		st.lastKey = defaultThemeKey(targetDark, targetAccent, targetContrast, base)
 		p.Epoch += st.epoch
 		return p
 	}
 
 	st.hasActive = true
-	var targetPalette Palette
-	var targetKey string
+	var targetKey skinThemeKey
 	if skin != nil {
-		baseAccent := skin.Accent
-		if baseAccent.A == 0 {
-			baseAccent = targetAccent
-		}
-		targetPalette = ApplySkin(Compute(skin.Dark, baseAccent, targetContrast), *skin)
-		targetKey = "skin:" + skin.Key
+		targetKey = skinThemeKey{isSkin: true, skinKey: skin.Key}
 	} else {
-		targetPalette = ComputeWithColors(targetDark, targetAccent, targetContrast, base)
-		targetKey = defaultThemeSignature(targetDark, targetAccent, targetContrast, base)
+		targetKey = defaultThemeKey(targetDark, targetAccent, targetContrast, base)
+	}
+	targetPalette := st.to
+	if !st.initialized || targetKey != st.lastKey {
+		if skin != nil {
+			baseAccent := skin.Accent
+			if baseAccent.A == 0 {
+				baseAccent = targetAccent
+			}
+			targetPalette = ApplySkin(Compute(skin.Dark, baseAccent, targetContrast), *skin)
+		} else {
+			targetPalette = ComputeWithColors(targetDark, targetAccent, targetContrast, base)
+		}
 	}
 
 	moving := false
