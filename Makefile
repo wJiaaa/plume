@@ -58,7 +58,7 @@ test: ## 运行双模块无头单元测试
 
 race: ## 运行契约模块、领域核心、插件微内核、Markdown 与全套 UI 组件包的竞态检测测试
 	cd pkg && go test -race -count=1 ./...
-	go test -race -count=1 ./internal/agent ./internal/tools ./internal/llm ./internal/session ./internal/workspace ./internal/sandbox ./internal/gitutil ./internal/project ./internal/magpie ./internal/skinstudio ./internal/pluginhost ./internal/pluginruntime ./internal/ui/... ./internal/markdown ./internal/prefs ./internal/assets
+	go test -race -count=1 ./internal/agent ./internal/tools ./internal/llm ./internal/session ./internal/workspace ./internal/sandbox ./internal/gitutil ./internal/project ./internal/magpie ./internal/skinstudio ./internal/pluginhost ./internal/pluginruntime ./internal/ui/... ./internal/markdown ./internal/prefs ./internal/vault ./internal/scratch ./internal/resources ./internal/assets
 
 build: ## 构建当前平台原生桌面安装包（跳过 DMG）
 	GOFLAGS="" go tool mygo build -skip-dmg
