@@ -245,6 +245,17 @@ type revertConfirmState struct {
 type modelFactory func(gateway magpie.Gateway, modelID string) agent.Model
 
 func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
-	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，哪个模型都能走 Messages 协议。
+	api := llm.APIFormat(gateway.API)
+	if api == llm.APIOpenAIResponses || api == llm.APIOpenAIChat {
+		return llm.NewProviderClient(llm.ProviderConfig{
+			ID:      "magpie",
+			Name:    "Magpie",
+			API:     api,
+			BaseURL: gateway.BaseURL,
+			APIKey:  gateway.APIKey,
+			Enabled: true,
+		}, modelID, llm.DefaultMaxOutputTokens, nil)
+	}
+	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，默认走 Messages 协议。
 	return llm.NewAnthropic(llm.AnthropicConfig{BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Model: modelID})
 }

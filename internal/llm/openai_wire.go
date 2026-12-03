@@ -2,8 +2,14 @@
 package llm
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
+
+	"plume/internal/locales"
 )
 
 func encodeOpenAIChatMessages(system string, history []Message, mediaDir string, supportsImages bool) ([]map[string]any, error) {
@@ -120,7 +126,7 @@ func encodeOpenAIChatMessages(system string, history []Message, mediaDir string,
 	return out, nil
 }
 
-func encodeOpenAIResponsesInput(history []Message, mediaDir string, supportsImages bool, imageMode string) ([]map[string]any, error) {
+func encodeOpenAIResponsesInput(history []Message, mediaDir string, supportsImages bool, imageMode string, toolNamespace string) ([]map[string]any, error) {
 	lifted := strings.EqualFold(strings.TrimSpace(imageMode), "lifted")
 	var out []map[string]any
 	for _, msg := range SanitizeHistory(history) {
@@ -192,12 +198,16 @@ func encodeOpenAIResponsesInput(history []Message, mediaDir string, supportsImag
 					if c.ID != "" && c.Name != "" {
 						// 保持原始块顺序：先输出之前的助手文本消息，再追加 function_call，避免块序倒置。
 						flushAssistantText()
-						out = append(out, map[string]any{
+						callItem := map[string]any{
 							"type":      "function_call",
 							"call_id":   c.ID,
 							"name":      c.Name,
 							"arguments": string(ReplayToolArguments(c)),
-						})
+						}
+						if toolNamespace != "" {
+							callItem["namespace"] = toolNamespace
+						}
+						out = append(out, callItem)
 					}
 				}
 			}
@@ -270,4 +280,57 @@ func appendLineText(base, extra string) string {
 		return extra
 	}
 	return base + "\n" + extra
+}
+
+func combineSSEErrorMessage(errCode, errType, message string) string {
+	msg := strings.TrimSpace(message)
+	if errType == "" || strings.EqualFold(errCode, errType) || strings.Contains(strings.ToLower(msg), strings.ToLower(errType)) {
+		return msg
+	}
+	if msg == "" {
+		return errType
+	}
+	return errType + ": " + msg
+}
+
+func resolveResponsesBearer(ctx context.Context, staticKey string, source func(context.Context) (string, error)) (string, error) {
+	if source == nil {
+		return staticKey, nil
+	}
+	tok, err := source(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return "", classifyTransportError(err)
+		}
+		return "", Failure{Kind: FailureFatal, Summary: locales.LlmAuthFailed(http.StatusUnauthorized), Detail: err.Error(), StatusCode: http.StatusUnauthorized}
+	}
+	return strings.TrimSpace(tok), nil
+}
+
+func buildResponsesToolsPayload(tools []ToolDefinition, isChatGPTPlan bool) []map[string]any {
+	if len(tools) == 0 {
+		return nil
+	}
+	wireTools := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		wireTools = append(wireTools, map[string]any{
+			"type":        "function",
+			"name":        t.Name,
+			"description": t.Description,
+			"parameters":  t.InputSchema,
+		})
+	}
+	if isChatGPTPlan {
+		return []map[string]any{{
+			"type":        "namespace",
+			"name":        "plume",
+			"description": "Tools available in this Plume session.",
+			"tools":       wireTools,
+		}}
+	}
+	return wireTools
 }

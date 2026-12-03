@@ -2,7 +2,6 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,12 +26,14 @@ func NewProviderClient(p ProviderConfig, modelID string, maxTokens int, client *
 	switch p.API {
 	case APIOpenAIResponses:
 		return NewOpenAIResponses(OpenAIResponsesConfig{
-			BaseURL:   p.BaseURL,
-			APIKey:    p.APIKey,
-			Model:     modelID,
-			Provider:  p.ID,
-			MaxTokens: maxTokens,
-			Client:    client,
+			BaseURL:     p.BaseURL,
+			APIKey:      p.APIKey,
+			TokenSource: p.TokenSource,
+			Model:       modelID,
+			Provider:    p.ID,
+			Route:       p.Route,
+			MaxTokens:   maxTokens,
+			Client:      client,
 		})
 	case APIOpenAIChat:
 		return NewOpenAIChat(OpenAIChatConfig{
@@ -150,46 +151,17 @@ func parseModelListJSON(raw []byte) ([]string, error) {
 	return ids, nil
 }
 
-func testImageProviderModel(ctx context.Context, p ProviderConfig, modelID string, client *http.Client) ProviderTestResult {
-	started := time.Now()
-	probeCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
-	defer cancel()
-	body, err := json.Marshal(map[string]any{
-		"model":  modelID,
-		"prompt": "A single small red dot on a plain white background.",
-		"n":      1,
-	})
-	if err != nil {
-		return ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: err.Error()}
-	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, joinURL(p.BaseURL, "/v1/images/generations"), bytes.NewReader(body))
-	if err != nil {
-		return ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: err.Error()}
-	}
-	req.Header.Set("content-type", "application/json")
-	req.Header.Set("user-agent", "Plume")
-	if p.APIKey != "" {
-		req.Header.Set("authorization", "Bearer "+p.APIKey)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: err.Error()}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		return ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))}
-	}
-	return ProviderTestResult{OK: true, LatencyMs: max(int64(1), time.Since(started).Milliseconds()), Message: modelID}
-}
-
 // TestProviderConnection 向供应商发送与真实对话同构的探测请求：收到首个增量即取消并返回首字延迟。
 // 当未指定目标模型且供应商尚未配置模型时，回退用 `/v1/models` 判断连通性。
 func TestProviderConnection(ctx context.Context, p ProviderConfig, targetModelID string, client *http.Client) ProviderTestResult {
 	started := time.Now()
+	if p.TokenSource != nil {
+		tok, err := p.TokenSource(ctx)
+		if err != nil {
+			return ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: err.Error()}
+		}
+		p.APIKey = strings.TrimSpace(tok)
+	}
 	var listedModels []string
 	if targetModelID == "" {
 		if listed := FetchProviderModels(ctx, p, client); listed.OK && len(listed.Models) > 0 {
@@ -258,16 +230,37 @@ func TestProviderConnection(ctx context.Context, p ProviderConfig, targetModelID
 	}
 
 	noRetry := NoRetryPolicy()
-	streamClient := NewProviderClient(p, model.ModelID, min(max(model.MaxOutputTokens, 64), 256), client)
+	supportsThinking := model.SupportsThinking
+	thinkingOpts := ModelThinkingOptions(supportsThinking, model.ThinkingOptions)
+	probeThinking := ThinkingOff
+	probeMaxTokens := 64
+	if supportsThinking {
+		probeThinking = defaultModelThinkingEffort(thinkingOpts)
+		if p.API == APIAnthropicMessages {
+			probeThinking, thinkingOpts, probeMaxTokens = clampAnthropicProbeThinking(model, probeThinking, thinkingOpts)
+		} else {
+			// OpenAI 思考模型若只给 64 token 容易全耗在 reasoning 或被网关拒收，给足最小探测窗口（首字即取消）。
+			probeMaxTokens = 256
+			if model.MaxOutputTokens > 0 && model.MaxOutputTokens < probeMaxTokens {
+				probeMaxTokens = model.MaxOutputTokens
+			}
+		}
+	} else if model.MaxOutputTokens > 0 && model.MaxOutputTokens < probeMaxTokens {
+		probeMaxTokens = model.MaxOutputTokens
+	}
+	streamClient := NewProviderClient(p, model.ModelID, probeMaxTokens, client)
 	history := []Message{{
 		Role:      RoleUser,
 		Content:   []Content{{Type: "text", Text: "hi"}},
 		Timestamp: probeStart.UnixMilli(),
 	}}
 	reply, err := streamClient.StreamWithOptions(probeCtx, history, StreamOptions{
-		Thinking:  ThinkingOff,
-		MaxTokens: 64,
-		Retry:     &noRetry,
+		Thinking:         probeThinking,
+		SupportsThinking: &supportsThinking,
+		ThinkingOptions:  thinkingOpts,
+		MaxTokens:        probeMaxTokens,
+		Retry:            &noRetry,
+		Route:            p.Route,
 	}, StreamCallbacks{
 		OnText:         func(string) { onFirst() },
 		OnThinking:     func(string) { onFirst() },
@@ -302,4 +295,60 @@ func TestProviderConnection(ctx context.Context, p ProviderConfig, targetModelID
 		msg = "no response before timeout"
 	}
 	return ProviderTestResult{OK: false, LatencyMs: latency, Message: msg, Models: listedModels}
+}
+
+func defaultModelThinkingEffort(options []ThinkingOption) ThinkingEffort {
+	for _, opt := range options {
+		if opt.IsDefault {
+			return opt.ID
+		}
+	}
+	if len(options) > 0 {
+		return ResolveThinkingOption(ThinkingMedium, options).ID
+	}
+	return ThinkingOff
+}
+
+// clampAnthropicProbeThinking 确保 Anthropic 探活请求满足 budget_tokens < max_tokens <= model.MaxOutputTokens，
+// 避免小上限模型（如 8192）在默认 medium/high 档位下被自动抬高超过模型硬上限而返回 400。
+func clampAnthropicProbeThinking(model *ProviderModel, effort ThinkingEffort, opts []ThinkingOption) (ThinkingEffort, []ThinkingOption, int) {
+	if effort == ThinkingOff {
+		maxTok := 64
+		if model.MaxOutputTokens > 0 && model.MaxOutputTokens < maxTok {
+			maxTok = model.MaxOutputTokens
+		}
+		return ThinkingOff, opts, maxTok
+	}
+	limit := model.MaxOutputTokens
+	if limit <= 0 {
+		limit = DefaultMaxOutputTokens
+	}
+	if limit <= 1088 {
+		return ThinkingOff, opts, min(limit, 64)
+	}
+	budget := ThinkingBudget(effort)
+	for _, opt := range opts {
+		if opt.ID == effort && opt.BudgetTokens > 0 {
+			budget = opt.BudgetTokens
+			break
+		}
+	}
+	maxBudget := limit - 64
+	if budget <= 0 || budget > maxBudget {
+		budget = min(1024, maxBudget)
+		cloned := append([]ThinkingOption(nil), opts...)
+		updated := false
+		for i := range cloned {
+			if cloned[i].ID == effort {
+				cloned[i].BudgetTokens = budget
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			cloned = append(cloned, ThinkingOption{ID: effort, BudgetTokens: budget})
+		}
+		opts = cloned
+	}
+	return effort, opts, min(limit, budget+64)
 }

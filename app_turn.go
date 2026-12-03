@@ -62,6 +62,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 		SupportsThinking: &supportsThinking,
 		ThinkingOptions:  model.thinkingOptions,
 		RetrySource:      a.currentRetryPolicy,
+		Route:            model.route,
 		MediaDir:         a.mediaDir(),
 	}
 	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12
@@ -354,6 +355,7 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				user.seq = res.UserSeq
 			}
 			a.finishReply(view, curReply, res, err)
+			a.handleTurnProviderFailure(modelSnap.providerID, err)
 			a.reloadSessions()
 		})
 	}()

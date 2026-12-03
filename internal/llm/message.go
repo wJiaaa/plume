@@ -336,6 +336,8 @@ type StreamOptions struct {
 	ResponsesImageMode string
 	// IdleTimeout 为 SSE 空闲断流超时；<= 0 时默认 DefaultStreamIdleTimeout（10 分钟）。
 	IdleTimeout time.Duration
+	// Route 指定特殊通道标识（如 ProviderRouteChatGPTPlan），透传协议级专属约束。
+	Route string
 	// MediaDir 用于按 Content.Path 读取本地图片文件。
 	MediaDir string
 }

@@ -1,18 +1,16 @@
-// settings_models_editor.go 渲染右侧供应商编辑器（标题重命名/启停/删除、连接配置表单与测速）以及 Magpie 托管视图。
+// settings_models_editor.go 渲染右侧供应商编辑器（标题重命名/启停/删除、常规与只读连接配置表单及测速）。
 package main
 
 import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
 	"plume/internal/locales"
-	"plume/internal/magpie"
+	"plume/internal/providers"
 	"plume/internal/ui/action"
-	"plume/internal/ui/data"
 	"plume/internal/ui/feedback"
 	"plume/internal/ui/form"
 	"plume/internal/ui/theme"
@@ -140,6 +138,11 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 	testing := st.testingProviders[prov.ID]
 	testRes, hasTestRes := st.providerTestResults[prov.ID]
 
+	if prov.ReadOnlyConnection {
+		a.buildReadOnlyProviderConnectionCard(c, prov, testing, hasTestRes, testRes, p, m)
+		return
+	}
+
 	a.settingsSectionBlock(c, m.ProviderConnectionSection(), p, func() {
 		// Base URL
 		buildProviderFieldRow(c, "Base URL", "", p, func() {
@@ -188,8 +191,18 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 		buildProviderFieldRow(c, "API Key", errNote, p, func() {
 			ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
 				placeholder := "sk-…"
-				if prov.APIKey != "" {
+				hasSavedKey := prov.HasKey || prov.APIKey != ""
+				if hasSavedKey {
 					placeholder = m.ProviderKeySavedPlaceholder()
+				}
+				commitKey := func() {
+					nextKey := strings.TrimSpace(st.draftAPIKey)
+					st.keyDirty = false
+					if nextKey != "" {
+						a.updateProvider(prov.ID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
+						st.draftAPIKey = ""
+						st.showAPIKey = false
+					}
 				}
 				box := ui.Row(c.Key("provider-key-wrap-" + prov.ID)).Grow(1).MinWidth(0)
 				box.Children(func() {
@@ -207,11 +220,20 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 					if !st.showAPIKey {
 						keyIn.Password()
 					}
-					if keyIn.Changed() {
-						nextKey := strings.TrimSpace(st.draftAPIKey)
-						if nextKey != "" {
-							a.updateProvider(prov.ID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
+					keyIn.OnTextKey(func(k ui.TextKey) bool {
+						if k.Mods == 0 && k.Key == ui.KeyEscape {
+							st.draftAPIKey = ""
+							st.keyDirty = false
+							st.showAPIKey = false
+							return true
 						}
+						return false
+					})
+					if keyIn.Changed() {
+						st.keyDirty = true
+					}
+					if keyIn.Submitted() {
+						commitKey()
 					}
 				})
 
@@ -227,8 +249,30 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 					IconSize: 14,
 					Tone:     action.IconToneActiveAccent,
 					Active:   st.showAPIKey,
+					Disabled: st.draftAPIKey == "",
 					OnClick:  func() { st.showAPIKey = !st.showAPIKey },
 				})
+				if strings.TrimSpace(st.draftAPIKey) != "" {
+					action.Button(c, p.core, action.ButtonSpec{
+						Key:     "provider-key-save-" + prov.ID,
+						Label:   m.CommonSave(),
+						Icon:    iconCheck,
+						Tone:    action.TonePrimary,
+						Size:    action.SizeLG,
+						OnClick: commitKey,
+					})
+				} else if hasSavedKey {
+					action.IconButton(c, p.core, action.IconSpec{
+						Key:      "provider-key-clear-" + prov.ID,
+						Icon:     iconTrash2,
+						Label:    m.ProviderClearKey(),
+						Tooltip:  m.ProviderClearKey(),
+						Size:     theme.HeightForm,
+						IconSize: 14,
+						Tone:     action.IconToneDangerHover,
+						OnClick:  func() { a.clearProviderAPIKey(prov.ID) },
+					})
+				}
 
 				a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m)
 			})
@@ -292,91 +336,43 @@ func (a *app) buildProviderTestButton(
 	}
 }
 
-func (a *app) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, p palette, m locales.Messages) {
-	agentDir := magpie.AgentDir(a.dataDir)
-	st := &a.settingsModels
-	reduced := a.reduceMotion(c)
-
-	ui.Scroll(c.Key("provider-editor-magpie")).Grow(1).MinHeight(0).FillWidth().
-		TrackScroll(&st.editorScroll).Children(func() {
-		ui.Column(c).FillWidth().Padding(theme.Space20, theme.Space24).Gap(theme.Space16).Children(func() {
-			ui.Row(c).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
-				buildProviderAvatar(c, "Magpie", 36, !prov.Enabled, p)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-					ui.Text(c, "Magpie").FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.ink)
-					ui.Text(c, m.ProviderSummary(llm.APIFormatLabel(prov.API), len(prov.Models))).
-						FontSize(theme.FontCaption).TextColor(p.inkMuted)
-				})
-				badgeText, tone := m.SettingsModelsDisconnected(), data.BadgeNeutral
-				if a.gatewayError != "" {
-					badgeText, tone = m.SettingsModelsConfigError(), data.BadgeDanger
-				} else if a.gateway.Connected {
-					badgeText, tone = m.SettingsModelsConnected(len(a.gateway.Models)), data.BadgeSuccess
-				}
-				data.Badge(c, p.core, data.BadgeSpec{Text: badgeText, Tone: tone, Dot: true, Outlined: true, FontSize: theme.FontCaption})
-			})
-
-			feedback.Banner(c, p.core, feedback.BannerSpec{
-				Key:    "magpie-managed-banner",
-				Tone:   feedback.BannerInfo,
-				Icon:   iconInfo,
-				Detail: m.ModelSettingsPluginManaged("Magpie"),
-			})
-
-			if a.gatewayError != "" {
-				feedback.Banner(c, p.core, feedback.BannerSpec{
-					Key:    "magpie-managed-error",
-					Tone:   feedback.BannerDanger,
-					Icon:   iconTriangleAlert,
-					Title:  m.SettingsModelsConfigError(),
-					Detail: a.gatewayError,
-				})
-			}
-
-			if a.gateway.Connected {
-				res, tested := st.providerTestResults[prov.ID]
-				a.buildProviderTestButton(c, prov.ID, st.testingProviders[prov.ID], tested, res, p, m)
-				if tested && !res.OK {
-					feedback.Banner(c, p.core, feedback.BannerSpec{Key: "magpie-test-error", Tone: feedback.BannerDanger, Icon: iconCircleAlert, Detail: res.Message})
-				}
-			}
-
-			// 折叠式 Agent 插件目录与说明
-			setupOpen := !a.gateway.Connected || a.gatewayError != "" || st.setupExpanded
-			a.settingsSectionBlock(c, m.SettingsModelsSetupDisclosure(), p, func() {
-				ui.Column(c).FillWidth().Children(func() {
-					if a.gateway.Connected && a.gatewayError == "" {
-						toggle := ui.ButtonBase(c.Key("magpie-setup-toggle")).FillWidth().Padding(theme.Space10, theme.Space16).
-							Gap(theme.Space8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-							Label(m.SettingsModelsSetupDisclosure()).Expanded(setupOpen)
-						bg := ui.Transparent
-						if toggle.Hovered() {
-							bg = p.cardHover
-						}
-						p.hover(toggle.Background(bg)).Children(func() {
-							ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.inkFaint).Shrink(0)
-							ui.Text(c, agentDir).Font("monospace").FontSize(theme.FontLabel).TextColor(p.inkMuted).SingleLine().Grow(1).MinWidth(0)
-							rotatingChevron(c, setupOpen, 12, p.inkFaint, 0, reduced)
-						})
-						toggle.OnClick(func() { st.setupExpanded = !st.setupExpanded })
-					}
-					data.CollapsibleBlock(c, "magpie-setup-body", setupOpen, reduced, func() {
-						a.settingsRow(c, m.SettingsModelsAgentDirTitle(), agentDir, p, func() {
-							ui.Row(c).Gap(theme.Space6).Children(func() {
-								a.settingsButton(c, "copy-agent-dir", m.SettingsModelsCopyPath(), p, func() {
-									mygo.Clipboard.WriteText(agentDir)
-									a.pushToast(ui.Toast{Title: m.SettingsModelsCopiedPathToast(), Type: "success"})
-								})
-								a.settingsButton(c, "show-agent-dir", m.SettingsRevealInFinder(), p, func() {
-									mygo.Shell.ShowItemInFolder(agentDir)
-								})
-							})
-						})
-					})
-				})
-			})
-
-			a.buildProviderModelsSection(c, prov, p, m)
+func (a *app) buildReadOnlyProviderConnectionCard(
+	c *ui.Context,
+	prov llm.ProviderConfig,
+	testing, hasTestRes bool,
+	testRes llm.ProviderTestResult,
+	p palette,
+	m locales.Messages,
+) {
+	a.settingsSectionBlock(c, m.ProviderConnectionSection(), p, func() {
+		buildProviderFieldRow(c, "Base URL", m.ProviderReadOnlyHint(), p, func() {
+			ui.Text(c, prov.BaseURL).Font("monospace").FontSize(theme.FontControl).TextColor(p.inkMuted).SingleLine()
 		})
+		buildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
+			ui.Text(c, llm.APIFormatLabel(prov.API)).FontSize(theme.FontControl).TextColor(p.inkMuted).SingleLine()
+		})
+		ui.Row(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+			a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m)
+			if prov.Route == llm.ProviderRouteChatGPTPlan {
+				action.Button(c, p.core, action.ButtonSpec{
+					Key:     "provider-usage-link-" + prov.ID,
+					Label:   m.ProviderUsageLink(),
+					Icon:    iconExternalLink,
+					Tone:    action.ToneGhost,
+					Size:    action.SizeLG,
+					OnClick: func() { c.Services().OpenURL(providers.ChatGPTUsageURL) },
+				})
+			}
+		})
+		if hasTestRes && !testRes.OK && !testing {
+			ui.Box(c).FillWidth().Padding(0, theme.Space16, theme.Space12, theme.Space16).Children(func() {
+				feedback.Banner(c, p.core, feedback.BannerSpec{
+					Key:    "provider-ro-test-err-" + prov.ID,
+					Tone:   feedback.BannerDanger,
+					Icon:   iconCircleAlert,
+					Detail: testRes.Message,
+				})
+			})
+		}
 	})
 }

@@ -11181,6 +11181,16 @@ func (msgs Messages) ProviderModelsTestOne() string {
 	return Catalog.Format(msgs.locale, "providerModelsTestOne", nil)
 }
 
+// ProviderModelsTestImage says "画一张小图测试（会计费）"
+// in the language the app shows.
+func ProviderModelsTestImage() string { return In(i18n.Locale()).ProviderModelsTestImage() }
+
+// ProviderModelsTestImage says "画一张小图测试（会计费）"
+// in the language of msgs.
+func (msgs Messages) ProviderModelsTestImage() string {
+	return Catalog.Format(msgs.locale, "providerModelsTestImage", nil)
+}
+
 // ProviderModelsDeleteConfirm says "删除模型「{id}」？"
 // in the language the app shows.
 //
@@ -11267,6 +11277,16 @@ func (msgs Messages) ModelCapImages() string {
 	return Catalog.Format(msgs.locale, "modelCapImages", nil)
 }
 
+// ModelCapImageOutput says "图像生成"
+// in the language the app shows.
+func ModelCapImageOutput() string { return In(i18n.Locale()).ModelCapImageOutput() }
+
+// ModelCapImageOutput says "图像生成"
+// in the language of msgs.
+func (msgs Messages) ModelCapImageOutput() string {
+	return Catalog.Format(msgs.locale, "modelCapImageOutput", nil)
+}
+
 // ModelCapTools says "工具调用"
 // in the language the app shows.
 func ModelCapTools() string { return In(i18n.Locale()).ModelCapTools() }
@@ -11275,6 +11295,92 @@ func ModelCapTools() string { return In(i18n.Locale()).ModelCapTools() }
 // in the language of msgs.
 func (msgs Messages) ModelCapTools() string {
 	return Catalog.Format(msgs.locale, "modelCapTools", nil)
+}
+
+// ProviderReadOnlyHint says "连接由订阅 OAuth 托管，地址与协议已锁定。"
+// in the language the app shows.
+func ProviderReadOnlyHint() string { return In(i18n.Locale()).ProviderReadOnlyHint() }
+
+// ProviderReadOnlyHint says "连接由订阅 OAuth 托管，地址与协议已锁定。"
+// in the language of msgs.
+func (msgs Messages) ProviderReadOnlyHint() string {
+	return Catalog.Format(msgs.locale, "providerReadOnlyHint", nil)
+}
+
+// ProviderUsageLink says "查看订阅用量"
+// in the language the app shows.
+func ProviderUsageLink() string { return In(i18n.Locale()).ProviderUsageLink() }
+
+// ProviderUsageLink says "查看订阅用量"
+// in the language of msgs.
+func (msgs Messages) ProviderUsageLink() string {
+	return Catalog.Format(msgs.locale, "providerUsageLink", nil)
+}
+
+// ProviderClearKey says "清除已保存密钥"
+// in the language the app shows.
+func ProviderClearKey() string { return In(i18n.Locale()).ProviderClearKey() }
+
+// ProviderClearKey says "清除已保存密钥"
+// in the language of msgs.
+func (msgs Messages) ProviderClearKey() string {
+	return Catalog.Format(msgs.locale, "providerClearKey", nil)
+}
+
+// ProviderMagpieDisconnect says "断开 Magpie"
+// in the language the app shows.
+func ProviderMagpieDisconnect() string { return In(i18n.Locale()).ProviderMagpieDisconnect() }
+
+// ProviderMagpieDisconnect says "断开 Magpie"
+// in the language of msgs.
+func (msgs Messages) ProviderMagpieDisconnect() string {
+	return Catalog.Format(msgs.locale, "providerMagpieDisconnect", nil)
+}
+
+// ProviderLegacyImport says "从旧版 Plume（~/.plume）导入…"
+// in the language the app shows.
+func ProviderLegacyImport() string { return In(i18n.Locale()).ProviderLegacyImport() }
+
+// ProviderLegacyImport says "从旧版 Plume（~/.plume）导入…"
+// in the language of msgs.
+func (msgs Messages) ProviderLegacyImport() string {
+	return Catalog.Format(msgs.locale, "providerLegacyImport", nil)
+}
+
+// ProviderLegacyImportDone says "已从旧版导入 {count} 个供应商（重加密迁移 {keys} 个密钥）"
+// in the language the app shows.
+//
+// Toast after migrating legacy providers and encrypted keys.
+func ProviderLegacyImportDone(count int, keys int) string {
+	return In(i18n.Locale()).ProviderLegacyImportDone(count, keys)
+}
+
+// ProviderLegacyImportDone says "已从旧版导入 {count} 个供应商（重加密迁移 {keys} 个密钥）"
+// in the language of msgs.
+//
+// Toast after migrating legacy providers and encrypted keys.
+func (msgs Messages) ProviderLegacyImportDone(count int, keys int) string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportDone", map[string]any{"count": count, "keys": keys})
+}
+
+// ProviderLegacyImportNone says "未在 ~/.plume 找到可导入的旧版数据"
+// in the language the app shows.
+func ProviderLegacyImportNone() string { return In(i18n.Locale()).ProviderLegacyImportNone() }
+
+// ProviderLegacyImportNone says "未在 ~/.plume 找到可导入的旧版数据"
+// in the language of msgs.
+func (msgs Messages) ProviderLegacyImportNone() string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportNone", nil)
+}
+
+// ProviderLegacyImportSkipped says "旧版供应商均已存在，未重复导入"
+// in the language the app shows.
+func ProviderLegacyImportSkipped() string { return In(i18n.Locale()).ProviderLegacyImportSkipped() }
+
+// ProviderLegacyImportSkipped says "旧版供应商均已存在，未重复导入"
+// in the language of msgs.
+func (msgs Messages) ProviderLegacyImportSkipped() string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportSkipped", nil)
 }
 
 // ProviderAddTitle says "添加模型供应商"

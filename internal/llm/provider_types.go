@@ -2,13 +2,16 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -26,6 +29,9 @@ const (
 	DefaultContextWindow   = 128000
 	DefaultMaxOutputTokens = 8192
 )
+
+// ProviderRouteChatGPTPlan 标记通过 ChatGPT 订阅 OAuth 通道访问 OpenAI Responses API 的托管供应商。
+const ProviderRouteChatGPTPlan = "chatgpt-plan"
 
 // PricingSourceManual / PricingSourceCatalog 标记价格来自手填还是模型目录。
 const (
@@ -71,14 +77,18 @@ type ProviderModel struct {
 
 // ProviderConfig 描述一个可持久化保存的模型供应商配置。
 type ProviderConfig struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	API       APIFormat       `json:"api"`
-	BaseURL   string          `json:"baseUrl"`
-	APIKey    string          `json:"apiKey,omitempty"`
-	Enabled   bool            `json:"enabled"`
-	Models    []ProviderModel `json:"models"`
-	ManagedBy string          `json:"-"` // 插件/外部网关托管标记，不落盘
+	ID                 string                                `json:"id"`
+	Name               string                                `json:"name"`
+	API                APIFormat                             `json:"api"`
+	BaseURL            string                                `json:"baseUrl"`
+	APIKey             string                                `json:"apiKey,omitempty"`
+	Enabled            bool                                  `json:"enabled"`
+	Models             []ProviderModel                       `json:"models"`
+	Route              string                                `json:"route,omitempty"` // 特殊通道标识（如 "chatgpt-plan"）
+	ManagedBy          string                                `json:"-"`               // 插件/外部网关托管标记，不落盘
+	ReadOnlyConnection bool                                  `json:"-"`               // 锁定 URL/API 且隐藏 Key 输入框（如 OAuth 托管通道）
+	HasKey             bool                                  `json:"-"`               // 标记凭据库中是否存在密钥（不向前端暴露明文）
+	TokenSource        func(context.Context) (string, error) `json:"-"`               // 运行期动态取令牌回调（如 OAuth 单飞刷新），不落盘
 }
 
 // ProviderStoreData 是 providers.json 落盘顶层结构。
@@ -232,6 +242,7 @@ func ValidateProvider(p ProviderConfig) (ProviderConfig, error) {
 		return ProviderConfig{}, errors.New("baseUrl must start with http:// or https://")
 	}
 	p.APIKey = strings.TrimSpace(p.APIKey)
+	p.Route = strings.TrimSpace(p.Route)
 
 	seen := make(map[string]bool, len(p.Models))
 	models := make([]ProviderModel, 0, len(p.Models))
@@ -257,6 +268,7 @@ func ValidateProvider(p ProviderConfig) (ProviderConfig, error) {
 		if m.MaxOutputTokens > m.ContextWindow {
 			m.MaxOutputTokens = m.ContextWindow
 		}
+		m.Pricing = SanitizePricing(m.Pricing)
 		models = append(models, m)
 	}
 	p.Models = models
@@ -355,9 +367,28 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameFileWithRetry(tmpPath, path); err != nil {
 		return err
 	}
 	ok = true
 	return nil
+}
+
+func renameFileWithRetry(src, dst string) error {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 8
+	}
+	var lastErr error
+	for i := range attempts {
+		if err := os.Rename(src, dst); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		if i+1 < attempts {
+			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
+		}
+	}
+	return lastErr
 }

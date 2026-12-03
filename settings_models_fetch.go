@@ -294,7 +294,7 @@ func buildFetchModelRow(
 		}
 		switch {
 		case image:
-			data.Badge(c, p.core, data.BadgeSpec{Text: m.ModelCapImages(), Tone: data.BadgeInfo, FontSize: theme.FontMicro})
+			data.Badge(c, p.core, data.BadgeSpec{Text: m.ModelCapImageOutput(), Tone: data.BadgeInfo, FontSize: theme.FontMicro})
 		case removing:
 			data.Badge(c, p.core, data.BadgeSpec{Text: m.FetchModelsWillRemove(), Tone: data.BadgeDanger, FontSize: theme.FontMicro})
 		case row.custom:

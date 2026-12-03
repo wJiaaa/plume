@@ -12,7 +12,7 @@
    - 所有 Go 命令必须显式设置 `GOWORK=off`。
 2. **单向依赖白名单（`scripts/ci/check-imports.sh`）**
    - 任何包不得反向引用根包 `plume`。
-   - 领域与基础包（`agent`、`tools`、`workspace`、`sandbox`、`project`、`gitutil`、`llm`、`session`、`magpie`、`prefs`、`vault`、`scratch`、`resources`、`assets`、`locales`、`pluginhost`）严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `session` 允许 `mygo/plugins/sqlite`、`locales` 允许 `mygo/i18n`）。
+   - 领域与基础包（`agent`、`tools`、`workspace`、`sandbox`、`project`、`gitutil`、`llm`、`providers`、`session`、`magpie`、`prefs`、`vault`、`scratch`、`resources`、`assets`、`locales`、`pluginhost`）严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `session` 允许 `mygo/plugins/sqlite`、`locales` 允许 `mygo/i18n`）。
    - `internal/ui/*`（含 `theme`、`icons`、`layout`、`action`、`form`、`overlay`、`feedback`、`data`、`pluginsurface`）与 `internal/markdown` 严禁引用 `internal/pluginhost`、`pkg/pluginsdk` 或任何业务领域包。
    - 根包 `plume` 严禁直引 `internal/pluginhost` 或 `pkg/pluginsdk`，必须经 `internal/pluginruntime` 装配。
    - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。

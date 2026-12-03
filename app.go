@@ -17,6 +17,7 @@ import (
 	"plume/internal/magpie"
 	"plume/internal/prefs"
 	"plume/internal/project"
+	"plume/internal/providers"
 	"plume/internal/session"
 	"plume/internal/skinstudio"
 	"plume/internal/tools"
@@ -38,7 +39,11 @@ type app struct {
 	retryPolicySnap    atomic.Pointer[llm.RetryPolicy]
 	gateway            magpie.Gateway
 	gatewayError       string
+	magpieFallback     providers.MagpieFallbackTracker
 	providers          []llm.ProviderConfig
+	chatgptProviders   []llm.ProviderConfig
+	providerStore      *providers.Store
+	chatgptSource      *providers.ChatGPTSource
 	providerHTTPClient *http.Client
 	newProviderModel   func(composerModel) agent.Model
 	models             []composerModel
@@ -130,6 +135,9 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 			modelMenuLastPtr: ui.Point{X: -1, Y: -1},
 		},
 		pluginSurfaces: pluginsurface.NewState(nil),
+	}
+	if pref.PreMagpieModel != "" {
+		a.magpieFallback.Restore(parseModelRefString(pref.PreMagpieModel))
 	}
 	a.projectWritesCond = sync.NewCond(&a.projectWritesMu)
 	a.queueDBCond = sync.NewCond(&a.queueDBMu)

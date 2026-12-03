@@ -16,7 +16,8 @@ import (
 
 func (a *app) buildProviderModelsSection(c *ui.Context, prov llm.ProviderConfig, p palette, m locales.Messages) {
 	st := &a.settingsModels
-	managed := prov.ManagedBy != ""
+	// 仅 Magpie 外部网关同步的模型目录保持只读；ChatGPT 订阅通道允许正常增删改测模型。
+	managed := prov.ID == magpieVirtualProviderID
 	fetching := st.fetchingProviders[prov.ID]
 	testingProvider := st.testingProviders[prov.ID]
 
@@ -79,21 +80,23 @@ func (a *app) buildProviderModelsSection(c *ui.Context, prov llm.ProviderConfig,
 					},
 				})
 			} else if !managed {
-				fetchLabel := m.ProviderModelsFetch()
-				fetchIcon := iconDownload
-				if fetching {
-					fetchLabel = m.ProviderModelsFetching()
-					fetchIcon = iconRefreshCw
+				if !prov.ReadOnlyConnection {
+					fetchLabel := m.ProviderModelsFetch()
+					fetchIcon := iconDownload
+					if fetching {
+						fetchLabel = m.ProviderModelsFetching()
+						fetchIcon = iconRefreshCw
+					}
+					action.Button(c, p.core, action.ButtonSpec{
+						Key:      "provider-fetch-models-" + prov.ID,
+						Label:    fetchLabel,
+						Icon:     fetchIcon,
+						Tone:     action.ToneGhost,
+						Size:     action.SizeSM,
+						Disabled: fetching || testingProvider,
+						OnClick:  func() { a.runProviderFetchModels(prov.ID) },
+					})
 				}
-				action.Button(c, p.core, action.ButtonSpec{
-					Key:      "provider-fetch-models-" + prov.ID,
-					Label:    fetchLabel,
-					Icon:     fetchIcon,
-					Tone:     action.ToneGhost,
-					Size:     action.SizeSM,
-					Disabled: fetching || testingProvider,
-					OnClick:  func() { a.runProviderFetchModels(prov.ID) },
-				})
 				action.Button(c, p.core, action.ButtonSpec{
 					Key:     "provider-add-model-" + prov.ID,
 					Label:   m.ProviderModelsAdd(),
@@ -266,10 +269,13 @@ func (a *app) buildProviderModelRow(
 					})
 				}
 
-				// 固定宽能力标记列，保证上下文窗口上下对齐
-				ui.Row(c).Width(68).Shrink(0).Justify(ui.End).Gap(theme.Space4).AlignItems(ui.Center).Children(func() {
+				// 固定宽能力标记列（最多 4 项：生图/视觉输入/思考/工具），保证上下文窗口上下对齐
+				ui.Row(c).Width(88).Shrink(0).Justify(ui.End).Gap(theme.Space4).AlignItems(ui.Center).Children(func() {
 					if isImage {
-						buildCapabilityPip(c, iconImage, m.ModelCapImages(), p.accent)
+						buildCapabilityPip(c, iconImage, m.ModelCapImageOutput(), p.accent)
+					}
+					if mod.SupportsImages {
+						buildCapabilityPip(c, iconEye, m.ModelCapImages(), p.accent)
 					}
 					if mod.SupportsThinking && !isImage {
 						buildCapabilityPip(c, iconBrain, m.ModelCapThinking(), p.violet)
@@ -313,11 +319,15 @@ func (a *app) buildProviderModelRow(
 							if testing {
 								testIc = iconRefreshCw
 							}
+							testTip := m.ProviderModelsTestOne()
+							if isImage {
+								testTip = m.ProviderModelsTestImage()
+							}
 							action.IconButton(c, p.core, action.IconSpec{
 								Key:      rowKey + "-test",
 								Icon:     testIc,
 								Label:    m.ProviderModelsTestOne() + " " + mod.ModelID,
-								Tooltip:  m.ProviderModelsTestOne(),
+								Tooltip:  testTip,
 								Size:     theme.HeightCompact,
 								IconSize: 12,
 								Tone:     action.IconToneGhost,

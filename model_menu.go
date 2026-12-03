@@ -28,6 +28,7 @@ type composerModel struct {
 	thinkingOptions  []llm.ThinkingOption
 	supportsImages   bool
 	supportsTools    bool
+	route            string
 	managedBy        string
 
 	// 以下字段由 ensureModelMenuCache 按模型目录版本预计算，避免渲染热路径重复跑正则与归一化。

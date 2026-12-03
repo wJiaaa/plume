@@ -6,32 +6,40 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/providers"
 )
 
 const magpieVirtualProviderID = "magpie"
 
-// loadProviders 从数据目录读取 providers.json 并刷新全局可用模型列表。
+// loadProviders 从数据目录经 Vault 加密加载自有供应商（绝不信任文件中的明文 apiKey）并刷新全局可用模型列表。
 func (a *app) loadProviders() error {
-	loaded, err := llm.LoadProviders(a.dataDir)
-	if err != nil {
-		return err
-	}
-	a.providers = loaded
-	a.rebuildModels()
-	return nil
-}
-
-func (a *app) persistProviders(providers []llm.ProviderConfig) error {
-	if a.dataDir == "" {
+	store := a.ensureProviderStore()
+	if store == nil {
 		return nil
 	}
-	return llm.SaveProviders(a.dataDir, providers)
+	a.refreshChatGPTProviders()
+	loaded, err := store.Load()
+	if loaded != nil || err == nil {
+		a.providers = loaded
+		a.rebuildModels()
+	}
+	return err
 }
 
-// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + 已连接/报错的 Magpie 托管供应商。
+func (a *app) persistProviders(list []llm.ProviderConfig) error {
+	store := a.ensureProviderStore()
+	if store == nil {
+		return nil
+	}
+	return store.Save(list)
+}
+
+// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + ChatGPT 订阅通道 + 已连接/报错的 Magpie 托管供应商。
 func (a *app) allDisplayProviders() []llm.ProviderConfig {
-	out := make([]llm.ProviderConfig, 0, len(a.providers)+1)
+	chatgptList := a.chatgptDisplayProviders()
+	out := make([]llm.ProviderConfig, 0, len(a.providers)+len(chatgptList)+1)
 	out = append(out, a.providers...)
+	out = append(out, chatgptList...)
 	if a.gateway.Connected || a.gatewayError != "" || a.settingsModels.setupExpanded {
 		models := make([]llm.ProviderModel, 0, len(a.gateway.Models))
 		for _, m := range a.gateway.Models {
@@ -49,13 +57,21 @@ func (a *app) allDisplayProviders() []llm.ProviderConfig {
 				SupportsTools:    true,
 			})
 		}
+		name := strings.TrimSpace(a.gateway.Name)
+		if name == "" {
+			name = "Magpie"
+		}
+		api := llm.APIFormat(strings.TrimSpace(a.gateway.API))
+		if !llm.IsValidAPIFormat(api) {
+			api = llm.APIAnthropicMessages
+		}
 		out = append(out, llm.ProviderConfig{
 			ID:        magpieVirtualProviderID,
-			Name:      "Magpie",
-			API:       llm.APIAnthropicMessages,
+			Name:      name,
+			API:       api,
 			BaseURL:   a.gateway.BaseURL,
 			APIKey:    a.gateway.APIKey,
-			Enabled:   a.gateway.Connected,
+			Enabled:   a.gateway.Connected && a.gateway.IsEnabled(),
 			Models:    models,
 			ManagedBy: "Magpie",
 		})
@@ -63,41 +79,56 @@ func (a *app) allDisplayProviders() []llm.ProviderConfig {
 	return out
 }
 
-// rebuildModels 合并已启用的用户供应商模型与已连接 Magpie 网关模型到全局 a.models，并维护当前选中下标。
+// rebuildModels 合并已启用的用户供应商模型、ChatGPT 订阅通道模型与已连接且启用的 Magpie 网关模型到全局 a.models。
 func (a *app) rebuildModels() {
 	a.models = nil
-	for _, p := range a.providers {
-		if !p.Enabled {
-			continue
-		}
-		for _, m := range p.Models {
-			if llm.IsImageModel(m) {
+	appendProviderModels := func(list []llm.ProviderConfig) {
+		for _, p := range list {
+			if !p.Enabled {
 				continue
 			}
-			display := m.Name
-			if display == "" {
-				display = m.ModelID
+			for _, m := range p.Models {
+				if llm.IsImageModel(m) {
+					continue
+				}
+				display := m.Name
+				if display == "" {
+					display = m.ModelID
+				}
+				a.models = append(a.models, composerModel{
+					id:               p.ID + "/" + m.ModelID,
+					providerID:       p.ID,
+					modelID:          m.ModelID,
+					name:             display,
+					provider:         p.Name,
+					window:           formatWindow(m.ContextWindow),
+					contextTokens:    m.ContextWindow,
+					api:              p.API,
+					baseURL:          p.BaseURL,
+					apiKey:           p.APIKey,
+					maxOutputTokens:  m.MaxOutputTokens,
+					supportsThinking: m.SupportsThinking,
+					thinkingOptions:  llm.ModelThinkingOptions(m.SupportsThinking, m.ThinkingOptions),
+					supportsImages:   m.SupportsImages,
+					supportsTools:    m.SupportsTools,
+					route:            p.Route,
+					managedBy:        p.ManagedBy,
+				})
 			}
-			a.models = append(a.models, composerModel{
-				id:               p.ID + "/" + m.ModelID,
-				providerID:       p.ID,
-				modelID:          m.ModelID,
-				name:             display,
-				provider:         p.Name,
-				window:           formatWindow(m.ContextWindow),
-				contextTokens:    m.ContextWindow,
-				api:              p.API,
-				baseURL:          p.BaseURL,
-				apiKey:           p.APIKey,
-				maxOutputTokens:  m.MaxOutputTokens,
-				supportsThinking: m.SupportsThinking,
-				thinkingOptions:  llm.ModelThinkingOptions(m.SupportsThinking, m.ThinkingOptions),
-				supportsImages:   m.SupportsImages,
-				supportsTools:    m.SupportsTools,
-			})
 		}
 	}
-	if a.gateway.Connected {
+	appendProviderModels(a.providers)
+	appendProviderModels(a.chatgptDisplayProviders())
+
+	if a.gateway.Connected && a.gateway.IsEnabled() {
+		name := strings.TrimSpace(a.gateway.Name)
+		if name == "" {
+			name = "Magpie"
+		}
+		magpieAPI := llm.APIFormat(strings.TrimSpace(a.gateway.API))
+		if !llm.IsValidAPIFormat(magpieAPI) {
+			magpieAPI = llm.APIAnthropicMessages
+		}
 		for _, model := range a.gateway.Models {
 			if llm.IsImageModel(llm.ProviderModel{ModelID: model.ID}) {
 				continue
@@ -107,10 +138,10 @@ func (a *app) rebuildModels() {
 				providerID:       magpieVirtualProviderID,
 				modelID:          model.ID,
 				name:             model.Name,
-				provider:         "Magpie",
+				provider:         name,
 				window:           formatWindow(model.Context),
 				contextTokens:    model.Context,
-				api:              llm.APIAnthropicMessages,
+				api:              magpieAPI,
 				baseURL:          a.gateway.BaseURL,
 				apiKey:           a.gateway.APIKey,
 				maxOutputTokens:  llm.DefaultMaxOutputTokens,
@@ -124,7 +155,7 @@ func (a *app) rebuildModels() {
 	}
 
 	a.modelIdx = a.modelIndexByID(a.prefs.Model)
-	if a.modelIdx < 0 && a.gateway.DefaultModel != "" {
+	if a.modelIdx < 0 && a.gateway.DefaultModel != "" && a.gateway.IsEnabled() {
 		a.modelIdx = a.modelIndexByID("magpie/" + a.gateway.DefaultModel)
 	}
 	if a.modelIdx < 0 {
@@ -151,7 +182,13 @@ func (a *app) createTurnModel(model composerModel) agent.Model {
 		API:     model.api,
 		BaseURL: model.baseURL,
 		APIKey:  model.apiKey,
+		Route:   model.route,
 		Enabled: true,
+	}
+	if model.providerID == providers.ChatGPTProviderID || model.route == llm.ProviderRouteChatGPTPlan {
+		if src := a.ensureChatGPTSource(); src != nil {
+			cfg.TokenSource = src.OAuth().EnsureAccessToken
+		}
 	}
 	return llm.NewProviderClient(cfg, model.modelID, model.maxOutputTokens, a.providerHTTPClient)
 }
@@ -222,6 +259,10 @@ func (a *app) addProvider(name, baseURL string, api llm.APIFormat, apiKey string
 }
 
 func (a *app) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
+	if id == providers.ChatGPTProviderID {
+		a.updateChatGPTProvider(mutate)
+		return
+	}
 	idx := a.findUserProviderIndex(id)
 	if idx < 0 {
 		return
@@ -245,6 +286,10 @@ func (a *app) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
 }
 
 func (a *app) deleteProvider(id string) {
+	if id == providers.ChatGPTProviderID {
+		a.deleteChatGPTProvider()
+		return
+	}
 	idx := a.findUserProviderIndex(id)
 	if idx < 0 {
 		return
@@ -266,6 +311,9 @@ func (a *app) deleteProvider(id string) {
 }
 
 func (a *app) saveProviderModel(providerID string, next llm.ProviderModel, origModelID string) string {
+	if providerID == providers.ChatGPTProviderID {
+		return a.saveChatGPTModel(next, origModelID)
+	}
 	idx := a.findUserProviderIndex(providerID)
 	if idx < 0 {
 		return "provider not found"
@@ -308,6 +356,10 @@ func (a *app) saveProviderModel(providerID string, next llm.ProviderModel, origM
 }
 
 func (a *app) deleteProviderModels(providerID string, modelIDs []string) {
+	if providerID == providers.ChatGPTProviderID {
+		a.deleteChatGPTModels(modelIDs)
+		return
+	}
 	idx := a.findUserProviderIndex(providerID)
 	if idx < 0 || len(modelIDs) == 0 {
 		return
@@ -337,58 +389,4 @@ func (a *app) deleteProviderModels(providerID string, modelIDs []string) {
 	}
 	a.providers = providers
 	a.rebuildModels()
-}
-
-// applyFetchedModels 应用拉取弹窗的改动。被删的若是默认模型、又加了新的，默认换成新加的第一个（对齐 Electron applyChange）；
-// 只删不加时由 rebuildModels 落到下一个可用的。
-func (a *app) applyFetchedModels(providerID string, addIDs, removeIDs []string) {
-	idx := a.findUserProviderIndex(providerID)
-	if idx < 0 {
-		return
-	}
-	removeSet := make(map[string]bool, len(removeIDs))
-	for _, id := range removeIDs {
-		removeSet[id] = true
-	}
-	lostDefault := a.prefs.Model == ""
-	cand := a.providers[idx]
-	kept := make([]llm.ProviderModel, 0, len(cand.Models)+len(addIDs))
-	seen := map[string]bool{}
-	for _, m := range cand.Models {
-		if removeSet[m.ModelID] {
-			if a.prefs.Model == providerID+"/"+m.ModelID {
-				lostDefault = true
-			}
-			continue
-		}
-		seen[m.ModelID] = true
-		kept = append(kept, m)
-	}
-	added := []string{}
-	for _, id := range addIDs {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] || removeSet[id] {
-			continue
-		}
-		seen[id] = true
-		added = append(added, id)
-		kept = append(kept, llm.ApplyImageModelDefaults(llm.DefaultProviderModel(cand.BaseURL, id)))
-	}
-	cand.Models = kept
-	clean, err := llm.ValidateProvider(cand)
-	if err != nil {
-		a.settingsModels.saveError = err.Error()
-		return
-	}
-	providers := append([]llm.ProviderConfig(nil), a.providers...)
-	providers[idx] = clean
-	if err := a.persistProviders(providers); err != nil {
-		a.settingsModels.saveError = err.Error()
-		return
-	}
-	a.providers = providers
-	a.rebuildModels()
-	if lostDefault && len(added) > 0 {
-		a.setDefaultModelID(providerID + "/" + added[0])
-	}
 }

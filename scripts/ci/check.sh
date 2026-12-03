@@ -52,7 +52,7 @@ echo "==> [9/9] Windows 测试目标交叉编译校验"
 		GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null "$sub"
 	done
 )
-for pkg in ./internal/agent ./internal/tools ./internal/llm ./internal/session ./internal/locales ./internal/workspace ./internal/sandbox ./internal/gitutil ./internal/project ./internal/magpie ./internal/markdown ./internal/prefs ./internal/vault ./internal/scratch ./internal/resources ./internal/assets ./internal/skinstudio ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/icons ./internal/ui/layout ./internal/ui/action ./internal/ui/form ./internal/ui/feedback ./internal/ui/data ./internal/ui/overlay ./internal/ui/pluginsurface; do
+for pkg in ./internal/agent ./internal/tools ./internal/llm ./internal/providers ./internal/session ./internal/locales ./internal/workspace ./internal/sandbox ./internal/gitutil ./internal/project ./internal/magpie ./internal/markdown ./internal/prefs ./internal/vault ./internal/scratch ./internal/resources ./internal/assets ./internal/skinstudio ./internal/pluginhost ./internal/pluginruntime ./internal/ui/theme ./internal/ui/icons ./internal/ui/layout ./internal/ui/action ./internal/ui/form ./internal/ui/feedback ./internal/ui/data ./internal/ui/overlay ./internal/ui/pluginsurface; do
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null "$pkg"
 done
 echo "OK  Windows 测试目标交叉编译通过"

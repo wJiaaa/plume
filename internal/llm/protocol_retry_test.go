@@ -500,7 +500,7 @@ func TestProtocolAndClassifierEdgeRegressions(t *testing.T) {
 		}},
 		{Role: RoleUser, Content: []Content{{Type: "tool_result", ToolUseID: "c1", Result: "ok"}}},
 	}
-	encoded, err := encodeOpenAIResponsesInput(history, "", true, "")
+	encoded, err := encodeOpenAIResponsesInput(history, "", true, "", "")
 	if err != nil || len(encoded) != 3 || encoded[0]["type"] != "message" || encoded[1]["type"] != "function_call" || encoded[2]["type"] != "function_call_output" {
 		t.Fatalf("P1-6 回归：Responses 助手块序不应倒置：%#v err=%v", encoded, err)
 	}
