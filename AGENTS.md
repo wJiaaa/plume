@@ -75,10 +75,22 @@
 
 ---
 
-## 5. 标准验证命令（提交前必跑）
+## 5. 标准验证命令（开发期极速闭环 & 提交前全量门禁）
 
 ```bash
-# 全量 9 步双模块 CI 门禁与无头单元测试
+# 开发期 <15s 极速反馈（格式 + 4 项静态红线 + 7 项真渲染冒烟 + 本次改动子包单测）
+make check-fast
+
+# 协作合并与推送前体检（检查既有测试删改、默认偏好变更、PR 规模与远端近期热改重叠）
+make merge-parity
+
+# 按需一键 8 屏无头视觉快照总览拼图（输出到 build/visual-snapshots/overview.png，不污染 git）
+make snapshots
+
+# （可选）安装本地轻量 pre-push 钩子（推送前自动跑 check-fast + merge-parity）
+make install-hooks
+
+# 提交/推送前必跑：全量 9 步双模块 CI 门禁与无头单元测试
 make check
 # 等价于：bash scripts/ci/check.sh
 
@@ -89,4 +101,4 @@ make race
 make build
 ```
 
-任何改动合并或提交前，必须保证 `make check` 全部绿灯且 `git status` 无未追踪临时产物。
+任何改动合并或提交前，必须保证 `make check` 全部绿灯、`make merge-parity` 经复核无误且 `git status` 无未追踪临时产物。

@@ -30,8 +30,20 @@ The native UI rules below apply where the app uses package `ui`; preserve a web 
 - Keep slow I/O and expensive computation off the UI thread. Publish results through `Window.Update`; it is asynchronous. `Invalidate` requests redraws without synchronizing model writes. Cancel obsolete jobs or reject stale results after source changes or window closure.
 - Keep drawing callbacks limited to painting; they can run repeatedly. Prefer MyGo widgets/base widgets to preserve keyboard, focus, disabled, and accessibility behavior. Follow the app's theme and sizing conventions.
 
+## Plume MyGo v0.10.0 Verified Pitfalls (CI-Enforced)
+
+When editing Plume UI, overlays, terminals, drag lists, or desktop shell code, obey these verified MyGo v0.10.0 runtime contracts (enforced by `scripts/ci/check-mygo-pitfalls.sh`):
+
+- **Terminal theming**: Never call `term.UseTheme(...)` on a `terminal.View`-backed terminal (`terminal/view.go` overwrites it every frame from `Options.Theme`/`DarkTheme`). Always pass both `Theme` and `DarkTheme` in `terminal.Options` and call `term.SetTheme(light, dark)` during theme transitions.
+- **Reduced motion / instant animations**: A zero `ui.Animation{}` (`Duration == 0` without `Spring`) does **not** jump instantly in MyGo—it falls back to a **500ms default Smooth spring**. Never pass `ui.Animation{}` or `Duration: 0` (without `Spring`) to `AnimateTo`, `AnimatePose`, or `ScrollTo`. Use `theme.AnimateToOrJump`, `theme.AnimatePoseOrInstant` (or root `animateToOrJump`/`animatePoseOrInstant`), and set `ScrollState.Y` directly for instant scroll.
+- **Overlay stacking & Toast safety**: `ui.ToastViewportBase` renders inside `coreOverlay`—never attach `.Tooltip(...)` to controls inside Toast cards. For full-screen modal overlays that already have a `backdrop.Pressed()` handler, never also check `card.PressedOutside()`, or clicking a top-layer Toast will dismiss the modal underneath.
+- **List dragging (`Dragged()` 0px click contract)**: During pointer drag, `rt.hover` stays frozen on the press target, `Dragged()` returns single-frame deltas, and a **0px click immediately yields `Dragged() -> held=true` on press while releasing in place leaves both `DragEnded()` and `PressCanceled()` false**. Always accumulate deltas, collect full-list `frameRects` before hit-testing `(X, Y)` bounds so downward dragging works, clear drag state on the `!held` branch (plus `PressCanceled()` and target-missing guards), and guard `el.Clicked()` synchronously with a local `dragSuppressed` boolean.
+- **Tray menu contract**: `mygo.Tray.OnClick` only fires when `Menu` is omitted; never register `OnClick` on a tray that also configures `Menu:`.
+
 ## Verification
 
 - Reproduce UI failures with `ui.NewTester`. Exercise extra frames while elements disappear and return, plus relevant focus, typing, and shortcut behavior.
-- Run targeted regression tests, `go tool mygo vet .` for stored build values and goroutine captures, and `CGO_ENABLED=0 go test ./...`. Use race checks when changing shared state, and inspect rendered output or the native app when changing layout/platform behavior, respecting the user's verification preferences.
+- Use the fast feedback loop while iterating (`make check-fast` runs in <15s: `gofmt`, static gates, `TestRegressionSmoke`, and changed subpackage tests) and `make merge-parity` before merging or pushing to audit existing test edits, default preference changes, and hot-file overlaps.
+- Use `make snapshots` when changing UI layout/themes to render an 8-screen headless overview PNG under `build/visual-snapshots/overview.png`.
+- Before pushing, run full `make check`, `make race`, and `make build` (stop any existing single-instance `Plume.app` before launching the freshly built bundle).
 - For upgrades, preview with `go tool mygo migrate-ui .`, apply with `-write`, and review persistent identity/services, separately assigned keys and derived bound values manually. Verify affected API/lifecycle assumptions against the new pinned source and rerun relevant UI tests. Report remaining platform-specific verification limits.
