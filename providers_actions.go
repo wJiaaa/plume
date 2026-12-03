@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/llm"
 	"plume/internal/locales"
+	"plume/internal/providers"
 )
 
 func (a *app) runProviderTest(providerID, targetModelID string) {
@@ -40,6 +41,11 @@ func (a *app) runProviderTest(providerID, targetModelID string) {
 	}
 
 	snap := *p
+	if providerID == providers.ChatGPTProviderID {
+		if src := a.ensureChatGPTSource(); src != nil {
+			snap.TokenSource = src.OAuth().EnsureAccessToken
+		}
+	}
 	client := a.providerHTTPClient
 	if client == nil {
 		client = http.DefaultClient
@@ -48,6 +54,10 @@ func (a *app) runProviderTest(providerID, targetModelID string) {
 	go func() {
 		res := llm.TestProviderConnection(context.Background(), snap, targetModelID, client)
 		update(func() {
+			if providerID == providers.ChatGPTProviderID {
+				a.refreshChatGPTProviders()
+				a.rebuildModels()
+			}
 			if targetModelID == "" {
 				delete(a.settingsModels.testingProviders, providerID)
 				if a.settingsModels.providerTestResults == nil {

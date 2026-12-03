@@ -106,6 +106,7 @@ type settingsModelsState struct {
 	draftName    string
 	draftBaseURL string
 	draftAPIKey  string
+	keyDirty     bool
 	showAPIKey   bool
 	renaming     bool
 	renameH      ui.Handle
@@ -147,13 +148,14 @@ type settingsModelsState struct {
 
 func (s *settingsModelsState) syncEditorDraft(p *llm.ProviderConfig) {
 	if p == nil {
-		s.draftForID, s.draftName, s.draftBaseURL, s.draftAPIKey, s.showAPIKey = "", "", "", "", false
+		s.draftForID, s.draftName, s.draftBaseURL, s.draftAPIKey, s.keyDirty, s.showAPIKey = "", "", "", "", false, false
 		return
 	}
 	s.draftForID = p.ID
 	s.draftName = p.Name
 	s.draftBaseURL = p.BaseURL
 	s.draftAPIKey = ""
+	s.keyDirty = false
 	s.showAPIKey = false
 }
 

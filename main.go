@@ -71,7 +71,10 @@ func main() {
 	} else {
 		a.projects = projects
 	}
-	if provErr := a.loadProviders(); provErr != nil && a.errorText == "" {
+	if err := magpie.Setup(dataDir); err != nil {
+		a.errorText = locales.ErrorMagpieSetup(err.Error())
+	}
+	if provErr := a.bootstrapProvidersAndGateway(); provErr != nil && a.errorText == "" {
 		a.errorText = provErr.Error()
 	}
 	if prefsErr != nil {
@@ -86,9 +89,6 @@ func main() {
 	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
 	defer a.close()
 	defer cancelApp()
-	if err := magpie.Setup(dataDir); err != nil {
-		a.errorText = locales.ErrorMagpieSetup(err.Error())
-	}
 
 	mygo.App.WhenReady(func() {
 		options := mygo.WindowOptions{

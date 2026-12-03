@@ -165,11 +165,38 @@ func (t *ProviderKeyTracker) Save(providerKeys map[string]string) error {
 		return err
 	}
 
-	// 仅在落盘成功后才解除本次已显式提交条目的 unreadable 保护，避免失败后误删旧密文。
+	// 仅在落盘成功后清理所有不再受 held 保护的 unreadable 键（包括本次重填或已删除的供应商）。
 	t.mu.Lock()
-	for sid := range entries {
-		delete(t.unreadable, sid)
+	for sid := range t.unreadable {
+		if !held[sid] {
+			delete(t.unreadable, sid)
+		}
 	}
+	t.mu.Unlock()
+	return nil
+}
+
+// HasUnreadable 返回当前是否仍有因 vault.key 不可读而受保护的供应商密钥条目。
+func (t *ProviderKeyTracker) HasUnreadable() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.unreadable) > 0
+}
+
+// Clear 显式删除指定供应商在 Vault 中的密文；仅在磁盘更新成功后同步解除 unreadable 标记。
+func (t *ProviderKeyTracker) Clear(providerID string) error {
+	id := strings.TrimSpace(providerID)
+	if id == "" {
+		return nil
+	}
+	sid := ProviderSecretID(id)
+	if err := t.vault.PutSecrets(map[string]string{sid: ""}, func(existingID string) bool {
+		return existingID != sid
+	}); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	delete(t.unreadable, sid)
 	t.mu.Unlock()
 	return nil
 }

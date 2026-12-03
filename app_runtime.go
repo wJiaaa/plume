@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -92,13 +93,27 @@ func (a *app) closeTransientPopovers() {
 	}
 }
 
-// setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：Magpie 在 Agent 页换了模型就跟着换，否则留着人选的。
+// setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：
+// Magpie 接入切换模型前先记住并持久化原非 Magpie 默认模型；断开时清空 MagpieDefault 并优先恢复原默认模型。
 func (a *app) setGateway(gateway magpie.Gateway) {
+	wasMagpieModel := strings.HasPrefix(a.prefs.Model, "magpie/")
 	a.gateway = gateway
-	if gateway.DefaultModel != "" && gateway.DefaultModel != a.prefs.MagpieDefault {
+	if gateway.Connected && gateway.IsEnabled() && gateway.DefaultModel != "" && gateway.DefaultModel != a.prefs.MagpieDefault {
+		if prev := parseModelRefString(a.prefs.Model); prev.ProviderID != "" && prev.ProviderID != magpieVirtualProviderID {
+			a.magpieFallback.RememberBeforeMagpie(prev)
+			a.prefs.PreMagpieModel = prev.ProviderID + "/" + prev.ModelID
+		}
 		a.prefs.MagpieDefault = gateway.DefaultModel
 		a.prefs.Model = "magpie/" + gateway.DefaultModel
 		a.savePreferences()
+	}
+	if !gateway.Connected {
+		a.rebuildModels()
+		if wasMagpieModel {
+			a.restorePreMagpieModel()
+		}
+		a.syncSessionModelAndEffortOnSwitch()
+		return
 	}
 	a.rebuildModels()
 	a.syncSessionModelAndEffortOnSwitch()

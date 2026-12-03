@@ -15,14 +15,16 @@ import (
 
 // OpenAIResponsesConfig 描述一个 OpenAI Responses 协议端点。
 type OpenAIResponsesConfig struct {
-	BaseURL   string
-	APIKey    string
-	Model     string
-	Provider  string
-	MaxTokens int
-	Client    *http.Client
-	Retry     *RetryPolicy
-	Sleep     func(context.Context, time.Duration) error
+	BaseURL     string
+	APIKey      string
+	TokenSource func(context.Context) (string, error)
+	Model       string
+	Provider    string
+	Route       string
+	MaxTokens   int
+	Client      *http.Client
+	Retry       *RetryPolicy
+	Sleep       func(context.Context, time.Duration) error
 }
 
 // OpenAIResponses 使用 `/v1/responses` 流式调用模型。
@@ -110,7 +112,7 @@ func (o *OpenAIResponses) streamOnce(
 
 	req, err := o.newRequest(ctx, history, opts)
 	if err != nil {
-		return finish(StopError, err)
+		return failed(err)
 	}
 	client := o.config.Client
 	if client == nil {
@@ -258,13 +260,31 @@ func (o *OpenAIResponses) streamOnce(
 				}
 			}
 		case "response.failed":
-			if ev.Response != nil && ev.Response.Error != nil && ev.Response.Error.Message != "" {
-				return classifyStreamEventError(ev.Response.Error.Code, ev.Response.Error.Message)
+			if ev.Response != nil && ev.Response.Error != nil {
+				e := ev.Response.Error
+				errCode := strings.TrimSpace(e.Code)
+				errType := strings.TrimSpace(e.Type)
+				if errCode == "" {
+					errCode = errType
+				}
+				msg := combineSSEErrorMessage(errCode, errType, e.Message)
+				if errCode != "" || msg != "" {
+					return classifyStreamEventError(errCode, msg)
+				}
 			}
 			return Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()}
 		case "error":
-			if ev.Error != nil && ev.Error.Message != "" {
-				return classifyStreamEventError(ev.Error.Type, ev.Error.Message)
+			if ev.Error != nil && (ev.Error.Message != "" || ev.Error.Code != "" || ev.Error.Type != "") {
+				errCode := strings.TrimSpace(ev.Error.Code)
+				errType := strings.TrimSpace(ev.Error.Type)
+				if errCode == "" {
+					errCode = errType
+				}
+				return classifyStreamEventError(errCode, combineSSEErrorMessage(errCode, errType, ev.Error.Message))
+			}
+			// 兼容 OpenAI Responses 规范的扁平 ResponseErrorEvent（顶层 code/message 无嵌套 error 对象）。
+			if strings.TrimSpace(ev.Code) != "" || strings.TrimSpace(ev.Message) != "" {
+				return classifyStreamEventError(strings.TrimSpace(ev.Code), ev.Message)
 			}
 		}
 		return nil
@@ -310,16 +330,29 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []Message, opt
 		maxTokens = defaultMaxTokens
 	}
 
-	input, err := encodeOpenAIResponsesInput(history, opts.MediaDir, supportsImagesFlag(opts.SupportsImages), opts.ResponsesImageMode)
+	route := strings.TrimSpace(opts.Route)
+	if route == "" {
+		route = strings.TrimSpace(o.config.Route)
+	}
+	isChatGPTPlan := route == ProviderRouteChatGPTPlan
+	toolNamespace := ""
+	if isChatGPTPlan {
+		toolNamespace = "plume"
+	}
+
+	input, err := encodeOpenAIResponsesInput(history, opts.MediaDir, supportsImagesFlag(opts.SupportsImages), opts.ResponsesImageMode, toolNamespace)
 	if err != nil {
 		return nil, err
 	}
 	payload := map[string]any{
-		"model":             o.config.Model,
-		"input":             input,
-		"stream":            true,
-		"store":             false,
-		"max_output_tokens": maxTokens,
+		"model":  o.config.Model,
+		"input":  input,
+		"stream": true,
+		"store":  false,
+	}
+	// chatgpt-plan 订阅通道禁止发送 max_output_tokens / temperature / top_p。
+	if !isChatGPTPlan {
+		payload["max_output_tokens"] = maxTokens
 	}
 	if strings.TrimSpace(opts.SessionID) != "" {
 		payload["prompt_cache_key"] = strings.TrimSpace(opts.SessionID)
@@ -334,17 +367,8 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []Message, opt
 	} else if supportsThinking && !thinkingAlwaysOn(o.config.Model) && !responsesRefusesThinkingNone(o.config.Model) && opts.SupportsThinking != nil {
 		payload["reasoning"] = map[string]any{"effort": "none"}
 	}
-	if len(opts.Tools) > 0 {
-		tools := make([]map[string]any, 0, len(opts.Tools))
-		for _, t := range opts.Tools {
-			tools = append(tools, map[string]any{
-				"type":        "function",
-				"name":        t.Name,
-				"description": t.Description,
-				"parameters":  t.InputSchema,
-			})
-		}
-		payload["tools"] = tools
+	if wireTools := buildResponsesToolsPayload(opts.Tools, isChatGPTPlan); len(wireTools) > 0 {
+		payload["tools"] = wireTools
 	}
 
 	body, err := json.Marshal(payload)
@@ -358,8 +382,12 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []Message, opt
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("accept", "text/event-stream")
 	req.Header.Set("user-agent", "Plume")
-	if o.config.APIKey != "" {
-		req.Header.Set("authorization", "Bearer "+o.config.APIKey)
+	bearer, err := resolveResponsesBearer(ctx, o.config.APIKey, o.config.TokenSource)
+	if err != nil {
+		return nil, err
+	}
+	if bearer != "" {
+		req.Header.Set("authorization", "Bearer "+bearer)
 	}
 	return req, nil
 }

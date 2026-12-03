@@ -3254,6 +3254,7 @@
   "providerModelsEdit": "编辑模型",
   "providerModelsDelete": "删除模型",
   "providerModelsTestOne": "测试此模型",
+  "providerModelsTestImage": "画一张小图测试（会计费）",
   "providerModelsDeleteConfirm": "删除模型「{id}」？",
   "@providerModelsDeleteConfirm": {
     "description": "Delete single model confirmation title.",
@@ -3277,7 +3278,27 @@
   "providerModelsConnectFailed": "连接失败：",
   "modelCapThinking": "思考推理",
   "modelCapImages": "视觉输入",
+  "modelCapImageOutput": "图像生成",
   "modelCapTools": "工具调用",
+  "providerReadOnlyHint": "连接由订阅 OAuth 托管，地址与协议已锁定。",
+  "providerUsageLink": "查看订阅用量",
+  "providerClearKey": "清除已保存密钥",
+  "providerMagpieDisconnect": "断开 Magpie",
+  "providerLegacyImport": "从旧版 Plume（~/.plume）导入…",
+  "providerLegacyImportDone": "已从旧版导入 {count} 个供应商（重加密迁移 {keys} 个密钥）",
+  "@providerLegacyImportDone": {
+    "description": "Toast after migrating legacy providers and encrypted keys.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "keys": {
+        "type": "int"
+      }
+    }
+  },
+  "providerLegacyImportNone": "未在 ~/.plume 找到可导入的旧版数据",
+  "providerLegacyImportSkipped": "旧版供应商均已存在，未重复导入",
   "providerAddTitle": "添加模型供应商",
   "providerAddName": "名称",
   "providerAddNamePlaceholder": "例如 OpenAI、Anthropic 或公司网关",

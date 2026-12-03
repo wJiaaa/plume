@@ -131,7 +131,7 @@ func (a *app) buildModelEditorDialog(c *ui.Context, p palette, m locales.Message
 						}
 						a.settingsSectionBlock(c, m.ModelEditorCapabilities(), p, func() {
 							reduced := a.reduceMotion(c)
-							buildCapSwitchRow(c, "medit-cap-image-output", m.ModelCapImages(), d.imageOutput, reduced, p, func(on bool) { d.imageTouched = true; d.imageOutput = on })
+							buildCapSwitchRow(c, "medit-cap-image-output", m.ModelCapImageOutput(), d.imageOutput, reduced, p, func(on bool) { d.imageTouched = true; d.imageOutput = on })
 							if !d.imageOutput {
 								buildCapSwitchRow(c, "medit-cap-think", m.ModelCapThinking(), d.supportsThinking, reduced, p, func(on bool) { d.supportsThinking = on })
 								if d.supportsThinking {

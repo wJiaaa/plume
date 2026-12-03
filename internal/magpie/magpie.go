@@ -39,11 +39,22 @@ type Model struct {
 // Gateway 是 Magpie 写进来的网关。Magpie 断开时只留下空的 `magpie` 块，这时 Connected 为假。
 type Gateway struct {
 	Connected bool
+	Name      string
+	Enabled   *bool
+	API       string
 	BaseURL   string
 	APIKey    string
 	Models    []Model
 	// DefaultModel 是 Magpie 在 Agent 页给 Plume 选的模型 id（去掉了 `magpie/` 前缀），没选时为空。
 	DefaultModel string
+}
+
+// IsEnabled 返回网关是否启用；未显式配置 Enabled 时默认为 true。
+func (g Gateway) IsEnabled() bool {
+	if g.Enabled == nil {
+		return true
+	}
+	return *g.Enabled
 }
 
 // Dir 是 dataDir 下放 Agent 插件文件夹和 credentials.json 的目录。
@@ -207,6 +218,9 @@ func Read(dataDir string) (Gateway, error) {
 	}
 	var file struct {
 		Magpie *struct {
+			Name    string `json:"name"`
+			Enabled *bool  `json:"enabled"`
+			API     string `json:"api"`
 			BaseURL string `json:"baseUrl"`
 			APIKey  string `json:"apiKey"`
 			Models  []struct {
@@ -226,7 +240,14 @@ func Read(dataDir string) (Gateway, error) {
 	if file.Magpie == nil || file.Magpie.BaseURL == "" || file.Magpie.APIKey == "" {
 		return Gateway{}, nil
 	}
-	gateway := Gateway{Connected: true, BaseURL: file.Magpie.BaseURL, APIKey: file.Magpie.APIKey}
+	gateway := Gateway{
+		Connected: true,
+		Name:      strings.TrimSpace(file.Magpie.Name),
+		Enabled:   file.Magpie.Enabled,
+		API:       strings.TrimSpace(file.Magpie.API),
+		BaseURL:   file.Magpie.BaseURL,
+		APIKey:    file.Magpie.APIKey,
+	}
 	for _, model := range file.Magpie.Models {
 		if model.ID == "" {
 			continue

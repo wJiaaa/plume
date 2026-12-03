@@ -65,6 +65,8 @@ type preferences struct {
 	// MagpieDefault 是最近一次照着换过的 Magpie 默认模型：Magpie 在 Agent 页换了模型才跟着换，
 	// 重启时不会把人后来在 Plume 里选的盖回去（和旧插件 plume.magpie 的 default-model.json 一样）。
 	MagpieDefault string `json:"magpieDefault,omitempty"`
+	// PreMagpieModel 记录进入 Magpie 前用户原本选用的非 Magpie 默认模型，用于断开或停用 Magpie 时跨重启恢复。
+	PreMagpieModel string `json:"preMagpieModel,omitempty"`
 	// ThinkingEffort 是默认思考档位（off / low / medium / high）。
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	// ShowThinking 控制对话里画不画模型的推理，默认不画（对齐旧 Plume conversation/prefs.ts）。

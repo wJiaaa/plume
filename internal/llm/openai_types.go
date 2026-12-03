@@ -93,6 +93,8 @@ type openAIChatChunk struct {
 
 type openAIResponsesEvent struct {
 	Type      string `json:"type"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
 	Delta     string `json:"delta"`
 	ItemID    string `json:"item_id"`
 	Arguments string `json:"arguments"`
@@ -109,6 +111,7 @@ type openAIResponsesEvent struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
 		Error *struct {
+			Type    string `json:"type"`
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
@@ -124,6 +127,7 @@ type openAIResponsesEvent struct {
 	} `json:"response"`
 	Error *struct {
 		Type    string `json:"type"`
+		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
 }

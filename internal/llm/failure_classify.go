@@ -123,6 +123,9 @@ func classifyHTTPFailure(statusCode int, statusText string, header http.Header, 
 		checkText = errCode + ": " + detail
 	}
 
+	if f, ok := classifyChatGPTPlanFailure(errCode, checkText, detail, statusCode); ok {
+		return f
+	}
 	if IsContextOverflowMessage(statusCode, checkText) {
 		return Failure{
 			Kind:       FailureContextTooLong,
@@ -180,6 +183,9 @@ func classifyStreamEventError(errType, message string) Failure {
 	checkText := detail
 	if errType != "" && !strings.Contains(strings.ToLower(detail), strings.ToLower(errType)) {
 		checkText = errType + ": " + detail
+	}
+	if f, ok := classifyChatGPTPlanFailure(errType, checkText, detail, 0); ok {
+		return f
 	}
 	if IsContextOverflowMessage(0, checkText) || strings.EqualFold(errType, "context_length_exceeded") || strings.EqualFold(errType, "request_too_large") {
 		return Failure{
@@ -244,6 +250,15 @@ func extractAPIErrorDetail(body string) (message string, code string) {
 	}
 	if code == "" {
 		code = payload.Code
+	}
+	// 当 error.code 与 error.type 同时存在且不同，保留二者信息供专有错误码匹配（避免其中一个遮蔽另一个）。
+	if payload.Error.Code != "" && payload.Error.Type != "" && !strings.EqualFold(payload.Error.Code, payload.Error.Type) {
+		if !strings.Contains(strings.ToLower(payload.Error.Message), strings.ToLower(payload.Error.Type)) {
+			if payload.Error.Message != "" {
+				return payload.Error.Type + ": " + payload.Error.Message, code
+			}
+			return payload.Error.Type, code
+		}
 	}
 	if payload.Error.Message != "" {
 		return payload.Error.Message, code
@@ -347,44 +362,6 @@ func parseBodyRetryDelay(body string) time.Duration {
 			default:
 				return safeScaledDuration(v, time.Second)
 			}
-		}
-	}
-	return 0
-}
-
-// safeScaledDuration 在浮点转 time.Duration 前先做上限截断，彻底避免超大值 int64 溢出变负。
-func safeScaledDuration(v float64, unit time.Duration) time.Duration {
-	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
-		return 0
-	}
-	maxUnits := float64(MaxServerRetryWait) / float64(unit)
-	if v >= maxUnits {
-		return MaxServerRetryWait
-	}
-	return clampServerWait(time.Duration(v * float64(unit)))
-}
-
-func clampServerWait(d time.Duration) time.Duration {
-	if d <= 0 {
-		return 0
-	}
-	if d > MaxServerRetryWait {
-		return MaxServerRetryWait
-	}
-	return d
-}
-
-func parseRetryAfter(raw string, now time.Time) time.Duration {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0
-	}
-	if sec, err := strconv.ParseFloat(raw, 64); err == nil && sec > 0 {
-		return safeScaledDuration(sec, time.Second)
-	}
-	if ts, err := http.ParseTime(raw); err == nil {
-		if d := ts.Sub(now); d > 0 {
-			return clampServerWait(d)
 		}
 	}
 	return 0

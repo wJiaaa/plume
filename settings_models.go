@@ -122,6 +122,9 @@ func (a *app) buildProviderListPane(
 						ui.Text(c, item.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
 							TextColor(nameFg).SingleLine().Grow(1).MinWidth(0)
 						if item.ManagedBy != "" {
+							if !item.Enabled {
+								ui.Text(c, m.ModelSettingsDisabled()).FontSize(theme.FontMicro).TextColor(p.inkFaint).Shrink(0)
+							}
 							data.Badge(c, p.core, data.BadgeSpec{
 								Text:     m.ModelSettingsPluginTag(),
 								Tone:     data.BadgeNeutral,
@@ -164,7 +167,7 @@ func (a *app) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConfi
 			})
 			return
 		}
-		if selected.ManagedBy != "" {
+		if selected.ID == magpieVirtualProviderID {
 			a.buildMagpieManagedEditor(c, *selected, p, m)
 			return
 		}
@@ -193,6 +196,15 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 					onClick: func() {
 						st.transferMenuOpen = false
 						a.openProviderImportPicker()
+					},
+				})
+				popoverMenuItem(c, p, popoverMenuItemSpec{
+					key:   "models-import-legacy",
+					icon:  iconFolder,
+					title: m.ProviderLegacyImport(),
+					onClick: func() {
+						st.transferMenuOpen = false
+						a.runLegacyPlumeImport()
 					},
 				})
 				popoverMenuItem(c, p, popoverMenuItemSpec{
