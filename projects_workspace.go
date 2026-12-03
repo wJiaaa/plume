@@ -107,6 +107,12 @@ func (a *app) removeProject(projectID string) {
 }
 
 func (a *app) newChatInProject(projectID string) {
+	if projectID != "" {
+		secKey := projectKeyPrefix + projectID
+		if a.isSectionCollapsed(secKey) {
+			a.toggleSectionCollapsed(secKey)
+		}
+	}
 	if a.prefs.SelectedProjectID != projectID {
 		a.prefs.SelectedProjectID = projectID
 		a.savePreferences()

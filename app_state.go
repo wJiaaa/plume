@@ -44,6 +44,7 @@ type hostBridgeState struct {
 	notifyDesktop            func(sessionID, title, body string)
 	setKeepAwake             func(active bool)
 	mainWindowBounds         func() mygo.Rectangle
+	isWindowFocused          func() bool
 	focusMainWindow          func()
 	minimizeMainWindow       func()
 	toggleMaximizeMainWindow func()
@@ -93,7 +94,6 @@ type workspaceUIState struct {
 	projectEditInput        ui.Handle
 	projectRemoveConfirm    *projectRemoveState
 	projectCreate           *projectCreateState
-	sessionMoveSubmenu      bool
 	branchMenuOpen          bool
 	branchChipHandle        ui.Handle
 	branchMenuQuery         string

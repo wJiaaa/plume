@@ -3001,28 +3001,6 @@ func (msgs Messages) SidebarStatusUnread() string {
 	return Catalog.Format(msgs.locale, "sidebarStatusUnread", nil)
 }
 
-// SidebarCollapseChildren says "收起 {count} 个衍生会话"
-// in the language the app shows.
-func SidebarCollapseChildren(count int) string {
-	return In(i18n.Locale()).SidebarCollapseChildren(count)
-}
-
-// SidebarCollapseChildren says "收起 {count} 个衍生会话"
-// in the language of msgs.
-func (msgs Messages) SidebarCollapseChildren(count int) string {
-	return Catalog.Format(msgs.locale, "sidebarCollapseChildren", map[string]any{"count": count})
-}
-
-// SidebarExpandChildren says "展开 {count} 个衍生会话"
-// in the language the app shows.
-func SidebarExpandChildren(count int) string { return In(i18n.Locale()).SidebarExpandChildren(count) }
-
-// SidebarExpandChildren says "展开 {count} 个衍生会话"
-// in the language of msgs.
-func (msgs Messages) SidebarExpandChildren(count int) string {
-	return Catalog.Format(msgs.locale, "sidebarExpandChildren", map[string]any{"count": count})
-}
-
 // SidebarPinSession says "置顶会话"
 // in the language the app shows.
 func SidebarPinSession() string { return In(i18n.Locale()).SidebarPinSession() }
@@ -3165,31 +3143,41 @@ func (msgs Messages) ProjectSortMenuLabel() string {
 	return Catalog.Format(msgs.locale, "projectSortMenuLabel", nil)
 }
 
-// ProjectSortUpdated says "按最近更新"
+// ProjectSortBy says "排序方式"
+// in the language the app shows.
+func ProjectSortBy() string { return In(i18n.Locale()).ProjectSortBy() }
+
+// ProjectSortBy says "排序方式"
+// in the language of msgs.
+func (msgs Messages) ProjectSortBy() string {
+	return Catalog.Format(msgs.locale, "projectSortBy", nil)
+}
+
+// ProjectSortUpdated says "最近更新"
 // in the language the app shows.
 func ProjectSortUpdated() string { return In(i18n.Locale()).ProjectSortUpdated() }
 
-// ProjectSortUpdated says "按最近更新"
+// ProjectSortUpdated says "最近更新"
 // in the language of msgs.
 func (msgs Messages) ProjectSortUpdated() string {
 	return Catalog.Format(msgs.locale, "projectSortUpdated", nil)
 }
 
-// ProjectSortCreated says "按最近创建"
+// ProjectSortCreated says "最近创建"
 // in the language the app shows.
 func ProjectSortCreated() string { return In(i18n.Locale()).ProjectSortCreated() }
 
-// ProjectSortCreated says "按最近创建"
+// ProjectSortCreated says "最近创建"
 // in the language of msgs.
 func (msgs Messages) ProjectSortCreated() string {
 	return Catalog.Format(msgs.locale, "projectSortCreated", nil)
 }
 
-// ProjectSortManual says "按手动顺序"
+// ProjectSortManual says "手动排序"
 // in the language the app shows.
 func ProjectSortManual() string { return In(i18n.Locale()).ProjectSortManual() }
 
-// ProjectSortManual says "按手动顺序"
+// ProjectSortManual says "手动排序"
 // in the language of msgs.
 func (msgs Messages) ProjectSortManual() string {
 	return Catalog.Format(msgs.locale, "projectSortManual", nil)
@@ -3353,16 +3341,6 @@ func SessionMoveTargetLabel() string { return In(i18n.Locale()).SessionMoveTarge
 // in the language of msgs.
 func (msgs Messages) SessionMoveTargetLabel() string {
 	return Catalog.Format(msgs.locale, "sessionMoveTargetLabel", nil)
-}
-
-// SessionMoveNoProject says "无项目"
-// in the language the app shows.
-func SessionMoveNoProject() string { return In(i18n.Locale()).SessionMoveNoProject() }
-
-// SessionMoveNoProject says "无项目"
-// in the language of msgs.
-func (msgs Messages) SessionMoveNoProject() string {
-	return Catalog.Format(msgs.locale, "sessionMoveNoProject", nil)
 }
 
 // SessionRenameTitle says "重命名会话"
@@ -10199,18 +10177,6 @@ func (msgs Messages) ProjectEditSave() string {
 	return Catalog.Format(msgs.locale, "projectEditSave", nil)
 }
 
-// SessionDeleteWithChildren says "连后续会话一起删 ({count})"
-// in the language the app shows.
-func SessionDeleteWithChildren(count int) string {
-	return In(i18n.Locale()).SessionDeleteWithChildren(count)
-}
-
-// SessionDeleteWithChildren says "连后续会话一起删 ({count})"
-// in the language of msgs.
-func (msgs Messages) SessionDeleteWithChildren(count int) string {
-	return Catalog.Format(msgs.locale, "sessionDeleteWithChildren", map[string]any{"count": count})
-}
-
 // ModelSwitchResendTitle says "切换模型并重发？"
 // in the language the app shows.
 func ModelSwitchResendTitle() string { return In(i18n.Locale()).ModelSwitchResendTitle() }
@@ -13923,4 +13889,330 @@ func GitRelDaysAgo(count int) string { return In(i18n.Locale()).GitRelDaysAgo(co
 // in the language of msgs.
 func (msgs Messages) GitRelDaysAgo(count int) string {
 	return Catalog.Format(msgs.locale, "gitRelDaysAgo", map[string]any{"count": count})
+}
+
+// CommonBack says "返回"
+// in the language the app shows.
+func CommonBack() string { return In(i18n.Locale()).CommonBack() }
+
+// CommonBack says "返回"
+// in the language of msgs.
+func (msgs Messages) CommonBack() string {
+	return Catalog.Format(msgs.locale, "commonBack", nil)
+}
+
+// CommonCollapse says "收起"
+// in the language the app shows.
+func CommonCollapse() string { return In(i18n.Locale()).CommonCollapse() }
+
+// CommonCollapse says "收起"
+// in the language of msgs.
+func (msgs Messages) CommonCollapse() string {
+	return Catalog.Format(msgs.locale, "commonCollapse", nil)
+}
+
+// SidebarCollapseFollowUps says "收起后续会话"
+// in the language the app shows.
+func SidebarCollapseFollowUps() string { return In(i18n.Locale()).SidebarCollapseFollowUps() }
+
+// SidebarCollapseFollowUps says "收起后续会话"
+// in the language of msgs.
+func (msgs Messages) SidebarCollapseFollowUps() string {
+	return Catalog.Format(msgs.locale, "sidebarCollapseFollowUps", nil)
+}
+
+// SidebarExpandFollowUps says "展开后续会话"
+// in the language the app shows.
+func SidebarExpandFollowUps() string { return In(i18n.Locale()).SidebarExpandFollowUps() }
+
+// SidebarExpandFollowUps says "展开后续会话"
+// in the language of msgs.
+func (msgs Messages) SidebarExpandFollowUps() string {
+	return Catalog.Format(msgs.locale, "sidebarExpandFollowUps", nil)
+}
+
+// SidebarCollapseFollowUpsOne says "收起「{title}」的后续会话"
+// in the language the app shows.
+func SidebarCollapseFollowUpsOne(title string) string {
+	return In(i18n.Locale()).SidebarCollapseFollowUpsOne(title)
+}
+
+// SidebarCollapseFollowUpsOne says "收起「{title}」的后续会话"
+// in the language of msgs.
+func (msgs Messages) SidebarCollapseFollowUpsOne(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarCollapseFollowUpsOne", map[string]any{"title": title})
+}
+
+// SidebarExpandFollowUpsOne says "展开「{title}」的后续会话"
+// in the language the app shows.
+func SidebarExpandFollowUpsOne(title string) string {
+	return In(i18n.Locale()).SidebarExpandFollowUpsOne(title)
+}
+
+// SidebarExpandFollowUpsOne says "展开「{title}」的后续会话"
+// in the language of msgs.
+func (msgs Messages) SidebarExpandFollowUpsOne(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarExpandFollowUpsOne", map[string]any{"title": title})
+}
+
+// ShowMoreExpand says "展开显示（{n}）"
+// in the language the app shows.
+func ShowMoreExpand(n int) string { return In(i18n.Locale()).ShowMoreExpand(n) }
+
+// ShowMoreExpand says "展开显示（{n}）"
+// in the language of msgs.
+func (msgs Messages) ShowMoreExpand(n int) string {
+	return Catalog.Format(msgs.locale, "showMoreExpand", map[string]any{"n": n})
+}
+
+// SessionMenuProject says "项目"
+// in the language the app shows.
+func SessionMenuProject() string { return In(i18n.Locale()).SessionMenuProject() }
+
+// SessionMenuProject says "项目"
+// in the language of msgs.
+func (msgs Messages) SessionMenuProject() string {
+	return Catalog.Format(msgs.locale, "sessionMenuProject", nil)
+}
+
+// SessionMenuCurrentProject says "当前项目"
+// in the language the app shows.
+func SessionMenuCurrentProject() string { return In(i18n.Locale()).SessionMenuCurrentProject() }
+
+// SessionMenuCurrentProject says "当前项目"
+// in the language of msgs.
+func (msgs Messages) SessionMenuCurrentProject() string {
+	return Catalog.Format(msgs.locale, "sessionMenuCurrentProject", nil)
+}
+
+// SessionMenuRemoveFrom says "从 {name} 中移除"
+// in the language the app shows.
+func SessionMenuRemoveFrom(name string) string { return In(i18n.Locale()).SessionMenuRemoveFrom(name) }
+
+// SessionMenuRemoveFrom says "从 {name} 中移除"
+// in the language of msgs.
+func (msgs Messages) SessionMenuRemoveFrom(name string) string {
+	return Catalog.Format(msgs.locale, "sessionMenuRemoveFrom", map[string]any{"name": name})
+}
+
+// SessionMenuOpenIn says "打开方式"
+// in the language the app shows.
+func SessionMenuOpenIn() string { return In(i18n.Locale()).SessionMenuOpenIn() }
+
+// SessionMenuOpenIn says "打开方式"
+// in the language of msgs.
+func (msgs Messages) SessionMenuOpenIn() string {
+	return Catalog.Format(msgs.locale, "sessionMenuOpenIn", nil)
+}
+
+// SessionMenuNewWindow says "新窗口"
+// in the language the app shows.
+func SessionMenuNewWindow() string { return In(i18n.Locale()).SessionMenuNewWindow() }
+
+// SessionMenuNewWindow says "新窗口"
+// in the language of msgs.
+func (msgs Messages) SessionMenuNewWindow() string {
+	return Catalog.Format(msgs.locale, "sessionMenuNewWindow", nil)
+}
+
+// SessionMenuPinnedToast says "已置顶会话"
+// in the language the app shows.
+func SessionMenuPinnedToast() string { return In(i18n.Locale()).SessionMenuPinnedToast() }
+
+// SessionMenuPinnedToast says "已置顶会话"
+// in the language of msgs.
+func (msgs Messages) SessionMenuPinnedToast() string {
+	return Catalog.Format(msgs.locale, "sessionMenuPinnedToast", nil)
+}
+
+// SessionMenuUnpinnedToast says "已取消置顶会话"
+// in the language the app shows.
+func SessionMenuUnpinnedToast() string { return In(i18n.Locale()).SessionMenuUnpinnedToast() }
+
+// SessionMenuUnpinnedToast says "已取消置顶会话"
+// in the language of msgs.
+func (msgs Messages) SessionMenuUnpinnedToast() string {
+	return Catalog.Format(msgs.locale, "sessionMenuUnpinnedToast", nil)
+}
+
+// SessionMenuMarkedUnreadToast says "已标记为未读"
+// in the language the app shows.
+func SessionMenuMarkedUnreadToast() string { return In(i18n.Locale()).SessionMenuMarkedUnreadToast() }
+
+// SessionMenuMarkedUnreadToast says "已标记为未读"
+// in the language of msgs.
+func (msgs Messages) SessionMenuMarkedUnreadToast() string {
+	return Catalog.Format(msgs.locale, "sessionMenuMarkedUnreadToast", nil)
+}
+
+// SessionMenuMarkedReadToast says "已标记为已读"
+// in the language the app shows.
+func SessionMenuMarkedReadToast() string { return In(i18n.Locale()).SessionMenuMarkedReadToast() }
+
+// SessionMenuMarkedReadToast says "已标记为已读"
+// in the language of msgs.
+func (msgs Messages) SessionMenuMarkedReadToast() string {
+	return Catalog.Format(msgs.locale, "sessionMenuMarkedReadToast", nil)
+}
+
+// SessionDeleteNested says "它下面嵌套着 {n} 个会话。只删这一个的话，它们会留下，成为独立的会话。"
+// in the language the app shows.
+func SessionDeleteNested(n int) string { return In(i18n.Locale()).SessionDeleteNested(n) }
+
+// SessionDeleteNested says "它下面嵌套着 {n} 个会话。只删这一个的话，它们会留下，成为独立的会话。"
+// in the language of msgs.
+func (msgs Messages) SessionDeleteNested(n int) string {
+	return Catalog.Format(msgs.locale, "sessionDeleteNested", map[string]any{"n": n})
+}
+
+// SessionDeleteOnlyThis says "删除此会话"
+// in the language the app shows.
+func SessionDeleteOnlyThis() string { return In(i18n.Locale()).SessionDeleteOnlyThis() }
+
+// SessionDeleteOnlyThis says "删除此会话"
+// in the language of msgs.
+func (msgs Messages) SessionDeleteOnlyThis() string {
+	return Catalog.Format(msgs.locale, "sessionDeleteOnlyThis", nil)
+}
+
+// SessionDeleteWithNested says "删除 {n} 个会话"
+// in the language the app shows.
+func SessionDeleteWithNested(n int) string { return In(i18n.Locale()).SessionDeleteWithNested(n) }
+
+// SessionDeleteWithNested says "删除 {n} 个会话"
+// in the language of msgs.
+func (msgs Messages) SessionDeleteWithNested(n int) string {
+	return Catalog.Format(msgs.locale, "sessionDeleteWithNested", map[string]any{"n": n})
+}
+
+// ProjectCardChats says "{n} 个聊天"
+// in the language the app shows.
+func ProjectCardChats(n int) string { return In(i18n.Locale()).ProjectCardChats(n) }
+
+// ProjectCardChats says "{n} 个聊天"
+// in the language of msgs.
+func (msgs Messages) ProjectCardChats(n int) string {
+	return Catalog.Format(msgs.locale, "projectCardChats", map[string]any{"n": n})
+}
+
+// SessionCardYesterday says "昨天"
+// in the language the app shows.
+func SessionCardYesterday() string { return In(i18n.Locale()).SessionCardYesterday() }
+
+// SessionCardYesterday says "昨天"
+// in the language of msgs.
+func (msgs Messages) SessionCardYesterday() string {
+	return Catalog.Format(msgs.locale, "sessionCardYesterday", nil)
+}
+
+// SessionCardDaysAgo says "{n} 天前"
+// in the language the app shows.
+func SessionCardDaysAgo(n int) string { return In(i18n.Locale()).SessionCardDaysAgo(n) }
+
+// SessionCardDaysAgo says "{n} 天前"
+// in the language of msgs.
+func (msgs Messages) SessionCardDaysAgo(n int) string {
+	return Catalog.Format(msgs.locale, "sessionCardDaysAgo", map[string]any{"n": n})
+}
+
+// SessionCardTurns says "轮次"
+// in the language the app shows.
+func SessionCardTurns() string { return In(i18n.Locale()).SessionCardTurns() }
+
+// SessionCardTurns says "轮次"
+// in the language of msgs.
+func (msgs Messages) SessionCardTurns() string {
+	return Catalog.Format(msgs.locale, "sessionCardTurns", nil)
+}
+
+// SessionCardTurnsSteps says "{turns} 轮 · {n} 步"
+// in the language the app shows.
+func SessionCardTurnsSteps(turns int, n int) string {
+	return In(i18n.Locale()).SessionCardTurnsSteps(turns, n)
+}
+
+// SessionCardTurnsSteps says "{turns} 轮 · {n} 步"
+// in the language of msgs.
+func (msgs Messages) SessionCardTurnsSteps(turns int, n int) string {
+	return Catalog.Format(msgs.locale, "sessionCardTurnsSteps", map[string]any{"turns": turns, "n": n})
+}
+
+// SessionCardTokens says "tokens"
+// in the language the app shows.
+func SessionCardTokens() string { return In(i18n.Locale()).SessionCardTokens() }
+
+// SessionCardTokens says "tokens"
+// in the language of msgs.
+func (msgs Messages) SessionCardTokens() string {
+	return Catalog.Format(msgs.locale, "sessionCardTokens", nil)
+}
+
+// SessionCardMainCache says "主会话缓存命中"
+// in the language the app shows.
+func SessionCardMainCache() string { return In(i18n.Locale()).SessionCardMainCache() }
+
+// SessionCardMainCache says "主会话缓存命中"
+// in the language of msgs.
+func (msgs Messages) SessionCardMainCache() string {
+	return Catalog.Format(msgs.locale, "sessionCardMainCache", nil)
+}
+
+// SessionCardUnpriced says "未定价"
+// in the language the app shows.
+func SessionCardUnpriced() string { return In(i18n.Locale()).SessionCardUnpriced() }
+
+// SessionCardUnpriced says "未定价"
+// in the language of msgs.
+func (msgs Messages) SessionCardUnpriced() string {
+	return Catalog.Format(msgs.locale, "sessionCardUnpriced", nil)
+}
+
+// SessionCardInput says "输入"
+// in the language the app shows.
+func SessionCardInput() string { return In(i18n.Locale()).SessionCardInput() }
+
+// SessionCardInput says "输入"
+// in the language of msgs.
+func (msgs Messages) SessionCardInput() string {
+	return Catalog.Format(msgs.locale, "sessionCardInput", nil)
+}
+
+// SessionCardOutput says "输出"
+// in the language the app shows.
+func SessionCardOutput() string { return In(i18n.Locale()).SessionCardOutput() }
+
+// SessionCardOutput says "输出"
+// in the language of msgs.
+func (msgs Messages) SessionCardOutput() string {
+	return Catalog.Format(msgs.locale, "sessionCardOutput", nil)
+}
+
+// SessionCardPartMain says "主会话"
+// in the language the app shows.
+func SessionCardPartMain() string { return In(i18n.Locale()).SessionCardPartMain() }
+
+// SessionCardPartMain says "主会话"
+// in the language of msgs.
+func (msgs Messages) SessionCardPartMain() string {
+	return Catalog.Format(msgs.locale, "sessionCardPartMain", nil)
+}
+
+// SessionCardStarted says "{at} 开始"
+// in the language the app shows.
+func SessionCardStarted(at string) string { return In(i18n.Locale()).SessionCardStarted(at) }
+
+// SessionCardStarted says "{at} 开始"
+// in the language of msgs.
+func (msgs Messages) SessionCardStarted(at string) string {
+	return Catalog.Format(msgs.locale, "sessionCardStarted", map[string]any{"at": at})
+}
+
+// SessionCardReadCache says "读缓存 {n}"
+// in the language the app shows.
+func SessionCardReadCache(n string) string { return In(i18n.Locale()).SessionCardReadCache(n) }
+
+// SessionCardReadCache says "读缓存 {n}"
+// in the language of msgs.
+func (msgs Messages) SessionCardReadCache(n string) string {
+	return Catalog.Format(msgs.locale, "sessionCardReadCache", map[string]any{"n": n})
 }

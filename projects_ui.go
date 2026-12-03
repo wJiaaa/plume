@@ -191,6 +191,18 @@ func (a *app) reorderProjectSession(projectID string, currentRootIDs []string, f
 	next = append(next, order[:to]...)
 	next = append(next, moved)
 	next = append(next, order[to:]...)
+	// 保留分页隐藏在后面的同项目顶层会话，避免拖拽前几条后把隐藏会话挤到手动排序最前面。
+	if fullIDs := a.sidebarGroups().projectRootIDs[projectID]; len(fullIDs) > len(next) {
+		seen := make(map[string]bool, len(next))
+		for _, id := range next {
+			seen[id] = true
+		}
+		for _, id := range fullIDs {
+			if !seen[id] {
+				next = append(next, id)
+			}
+		}
+	}
 	a.projects[idx].SessionOrder = next
 	a.projects[idx].SortMode = "manual"
 	a.saveProjects()
@@ -200,7 +212,7 @@ func (a *app) setGlobalProjectSortMode(mode string) {
 	switch mode {
 	case "created", "manual", "updated":
 	default:
-		mode = "updated"
+		mode = "created"
 	}
 	a.prefs.ProjectSortMode = mode
 	a.savePreferences()

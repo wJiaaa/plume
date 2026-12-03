@@ -162,6 +162,7 @@ func (a *app) close() {
 		if a.upd.cancel != nil {
 			a.upd.cancel()
 		}
+		a.sessionList.hoverCard.cancelLoad()
 		// 有界等待已取消的在途对话完成最后一次落盘，避免随后的 store.Close() 截断中断内容。
 		turnsDone := make(chan struct{})
 		go func() {

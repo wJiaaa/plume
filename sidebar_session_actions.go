@@ -22,7 +22,6 @@ func (a *app) replaceSessionSummary(updated session.Summary) {
 
 func (a *app) closeSessionMenu() {
 	a.sessionList.menu = nil
-	a.sessionMoveSubmenu = false
 }
 
 func (a *app) openSessionMenuAtAnchor(sessionID, anchorKey string) {
@@ -90,7 +89,12 @@ func (a *app) setSessionPinned(id string, pinned bool) {
 			break
 		}
 	}
+	doneMsg := locales.SessionMenuUnpinnedToast()
+	if pinned {
+		doneMsg = locales.SessionMenuPinnedToast()
+	}
 	if a.store == nil {
+		a.pushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		return
 	}
 	store, update := a.store, a.update
@@ -99,22 +103,35 @@ func (a *app) setSessionPinned(id string, pinned bool) {
 		update(func() {
 			if err != nil {
 				a.errorText = err.Error()
+				a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				a.reloadSessions()
 				return
 			}
 			a.replaceSessionSummary(updated)
+			a.pushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		})
 	}()
 }
 
 func (a *app) setSessionUnread(id string, unread bool) {
+	a.setSessionUnreadWithToast(id, unread, false)
+}
+
+func (a *app) setSessionUnreadWithToast(id string, unread, notifySuccess bool) {
 	for i := range a.sessions {
 		if a.sessions[i].ID == id {
 			a.sessions[i].Unread = unread
 			break
 		}
 	}
+	doneMsg := locales.SessionMenuMarkedReadToast()
+	if unread {
+		doneMsg = locales.SessionMenuMarkedUnreadToast()
+	}
 	if a.store == nil {
+		if notifySuccess {
+			a.pushToast(ui.Toast{Title: doneMsg, Type: "success"})
+		}
 		return
 	}
 	store, update := a.store, a.update
@@ -123,10 +140,14 @@ func (a *app) setSessionUnread(id string, unread bool) {
 		update(func() {
 			if err != nil {
 				a.errorText = err.Error()
+				a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				a.reloadSessions()
 				return
 			}
 			a.replaceSessionSummary(updated)
+			if notifySuccess {
+				a.pushToast(ui.Toast{Title: doneMsg, Type: "success"})
+			}
 		})
 	}()
 }
@@ -253,7 +274,7 @@ func (a *app) deleteSession(id string) {
 	}
 	delete(a.drafts, id)
 	delete(a.sessionUIStore, id)
-	delete(a.sessionList.collapsedParents, id)
+	a.removeCollapsedThread(id)
 	a.syncKeepAwake()
 	a.setSessionActivity(id, activityNone)
 	if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {

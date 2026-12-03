@@ -10,13 +10,20 @@ import (
 	"plume/internal/locales"
 )
 
-// buildProjectSortMenu 画「项目」标题右侧的列表排序与展开/收起菜单。
+// buildProjectSortMenu 画「项目」标题右侧的列表排序与展开/收起菜单（对齐旧版 ListMenu.tsx）。
 func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 	if !a.sessionList.projectSortMenuOpen {
 		return
 	}
 	m := locales.In(c.Locale())
 	curMode := a.prefs.projectSortMode()
+	allCollapsed := len(a.projects) > 0
+	for _, proj := range a.projects {
+		if !a.isSectionCollapsed(projectKeyPrefix + proj.ID) {
+			allCollapsed = false
+			break
+		}
+	}
 	a.buildPopover(c, p, popoverSpec{
 		key:          "project-sort-menu",
 		anchorHandle: a.sessionList.projectSortBtnHandle,
@@ -27,19 +34,22 @@ func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 		label:        m.ProjectSortMenuLabel(),
 		onClose:      func() { a.sessionList.projectSortMenuOpen = false },
 		body: func(_ ui.Element) {
+			popoverMenuSectionLabel(c, "psort-label", m.ProjectSortBy(), 4, p)
 			sortOpts := []struct {
 				mode  string
 				label string
+				icon  *ui.SVG
 			}{
-				{"updated", m.ProjectSortUpdated()},
-				{"created", m.ProjectSortCreated()},
-				{"manual", m.ProjectSortManual()},
+				{"manual", m.ProjectSortManual(), iconGripVertical},
+				{"updated", m.ProjectSortUpdated(), iconClock},
+				{"created", m.ProjectSortCreated(), iconCalendarPlus},
 			}
 			for _, opt := range sortOpts {
 				mode := opt.mode
 				popoverMenuItem(c, p, popoverMenuItemSpec{
 					key:      "psort-" + mode,
-					icon:     iconListOrdered,
+					icon:     opt.icon,
+					iconSize: 14,
 					title:    opt.label,
 					selected: curMode == mode,
 					onClick: func() {
@@ -48,25 +58,29 @@ func (a *app) buildProjectSortMenu(c *ui.Context, p palette) {
 					},
 				})
 			}
-			popoverMenuSeparator(c, p)
-			popoverMenuItem(c, p, popoverMenuItemSpec{
-				key:   "psort-expand-all",
-				icon:  iconFolderOpen,
-				title: m.ProjectExpandAll(),
-				onClick: func() {
-					a.sessionList.projectSortMenuOpen = false
-					a.setAllProjectsCollapsed(false)
-				},
-			})
-			popoverMenuItem(c, p, popoverMenuItemSpec{
-				key:   "psort-collapse-all",
-				icon:  iconFolder,
-				title: m.ProjectCollapseAll(),
-				onClick: func() {
-					a.sessionList.projectSortMenuOpen = false
-					a.setAllProjectsCollapsed(true)
-				},
-			})
+			if len(a.projects) > 0 {
+				popoverMenuSeparator(c, p)
+				foldKey := "psort-collapse-all"
+				foldIcon := iconChevronsDownUp
+				foldTitle := m.ProjectCollapseAll()
+				nextCollapsed := true
+				if allCollapsed {
+					foldKey = "psort-expand-all"
+					foldIcon = iconChevronsUpDown
+					foldTitle = m.ProjectExpandAll()
+					nextCollapsed = false
+				}
+				popoverMenuItem(c, p, popoverMenuItemSpec{
+					key:      foldKey,
+					icon:     foldIcon,
+					iconSize: 14,
+					title:    foldTitle,
+					onClick: func() {
+						a.sessionList.projectSortMenuOpen = false
+						a.setAllProjectsCollapsed(nextCollapsed)
+					},
+				})
+			}
 		},
 	})
 }
@@ -84,25 +98,28 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 	}
 	m := locales.In(c.Locale())
 
-	hasMoveSubmenu := !summary.Archived && len(a.projects) > 0
-	if !hasMoveSubmenu {
-		a.sessionMoveSubmenu = false
-		menu.moveLeaveAt = time.Time{}
-		menu.movePointerInside = false
-		menu.moveRowWasHovered = false
-	} else if a.sessionMoveSubmenu && !menu.moveLeaveAt.IsZero() && c.Now().Sub(menu.moveLeaveAt) >= sessionSubmenuLeaveDelay {
-		a.sessionMoveSubmenu = false
-		menu.moveLeaveAt = time.Time{}
-		menu.movePointerInside = false
+	if menu.mode != "" {
+		menu.openInSubmenu = false
+		menu.openInLeaveAt = time.Time{}
+		menu.openInPointerInside = false
+		menu.openInRowWasHovered = false
+	} else if menu.openInSubmenu && !menu.openInLeaveAt.IsZero() && c.Now().Sub(menu.openInLeaveAt) >= sessionSubmenuLeaveDelay {
+		menu.openInSubmenu = false
+		menu.openInLeaveAt = time.Time{}
+		menu.openInPointerInside = false
 	}
 
+	menuLabel := m.SessionMenuLabel()
+	if menu.mode == "projects" {
+		menuLabel = m.SessionMoveTargetLabel()
+	}
 	spec := popoverSpec{
 		key:       "session-menu-" + summary.ID,
 		placement: popoverRight,
 		align:     popoverAlignStart,
 		width:     sessionMenuWidth,
 		role:      ui.RoleMenu,
-		label:     m.SessionMenuLabel(),
+		label:     menuLabel,
 		onClose:   func() { a.closeSessionMenu() },
 	}
 	switch {
@@ -134,9 +151,14 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 		}
 	}
 
-	var moveRowHovered bool
+	var openInRowHovered bool
 	rowRadius := popoverRowRadius(p)
+	isRunning := a.isRunning(summary.ID)
 	spec.body = func(_ ui.Element) {
+		if menu.mode == "projects" {
+			a.buildSessionMenuProjectsPage(c, menu, summary, p)
+			return
+		}
 		if !summary.Archived {
 			pinIcon, pinLabel := iconPin, m.SessionMenuPin()
 			if summary.Pinned {
@@ -165,46 +187,54 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 			}
 			a.sessionMenuItem(c, "smenu-unread", readIcon, readLabel, false, rowRadius, p, func() {
 				a.closeSessionMenu()
-				a.setSessionUnread(summary.ID, !summary.Unread)
+				a.setSessionUnreadWithToast(summary.ID, !summary.Unread, true)
 			})
-			if hasMoveSubmenu {
-				moveBtn := popoverMenuItem(c, p, popoverMenuItemSpec{
-					key:           "smenu-move-toggle",
-					icon:          iconFolderInput,
-					title:         m.SessionMenuMoveToProject(),
-					active:        a.sessionMoveSubmenu,
-					trailingIcon:  iconChevron,
-					trailingSize:  13,
-					trailingColor: p.inkFaint,
-					anchor:        &menu.moveAnchorHandle,
-					onClick: func() {
-						a.sessionMoveSubmenu = true
-						menu.moveLeaveAt = time.Time{}
-						menu.movePointerInside = moveRowHovered
-					},
-				})
-				moveRowHovered = moveBtn.Hovered()
-				if moveRowHovered {
-					if !menu.moveRowWasHovered {
-						a.sessionMoveSubmenu = true
-					}
-					if a.sessionMoveSubmenu {
-						menu.moveLeaveAt = time.Time{}
-						menu.movePointerInside = true
-					}
-				}
-				menu.moveRowWasHovered = moveRowHovered
-			}
 		}
 
 		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-open-window", iconExternalLink, m.SessionMenuOpenInNewWindow(), false, rowRadius, p, func() {
-			a.closeSessionMenu()
-			a.openSessionWindow(summary.ID)
+		popoverMenuItem(c, p, popoverMenuItemSpec{
+			key:      "smenu-project",
+			icon:     iconFolder,
+			iconSize: 13,
+			title:    m.SessionMenuProject(),
+			disabled: isRunning,
+			onClick: func() {
+				menu.mode = "projects"
+				menu.openInSubmenu = false
+			},
 		})
+		openInBtn := popoverMenuItem(c, p, popoverMenuItemSpec{
+			key:           "smenu-open-in",
+			icon:          iconExternalLink,
+			iconSize:      13,
+			title:         m.SessionMenuOpenIn(),
+			active:        menu.openInSubmenu,
+			trailingIcon:  iconChevron,
+			trailingSize:  13,
+			trailingColor: p.inkFaint,
+			anchor:        &menu.openInAnchorHandle,
+			onClick: func() {
+				menu.openInSubmenu = true
+				menu.openInLeaveAt = time.Time{}
+				menu.openInPointerInside = openInRowHovered
+			},
+		})
+		openInRowHovered = openInBtn.Hovered()
+		if openInRowHovered {
+			if !menu.openInRowWasHovered {
+				menu.openInSubmenu = true
+			}
+			if menu.openInSubmenu {
+				menu.openInLeaveAt = time.Time{}
+				menu.openInPointerInside = true
+			}
+		}
+		menu.openInRowWasHovered = openInRowHovered
+
+		popoverMenuSeparator(c, p)
 		if cwd := a.sessionCWD(summary.ID); cwd != "" {
 			dir := cwd
-			a.sessionMenuItem(c, "smenu-reveal-cwd", iconFolderOpen, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
+			a.sessionMenuItem(c, "smenu-reveal-cwd", iconCornerUpRight, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
 				a.closeSessionMenu()
 				mygo.Shell.ShowItemInFolder(dir)
 			})
@@ -214,15 +244,13 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 				a.pushToast(ui.Toast{Title: m.SessionMenuCopiedCWDToast(), Type: "success"})
 			})
 		}
-
-		popoverMenuSeparator(c, p)
-		a.sessionMenuItem(c, "smenu-export-md", iconFileText, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {
-			a.closeSessionMenu()
-			a.exportSessionMarkdown(summary.ID)
-		})
-		a.sessionMenuItem(c, "smenu-export-db", iconDownload, m.SessionMenuExportSQLite(), false, rowRadius, p, func() {
+		a.sessionMenuItem(c, "smenu-export-db", iconFileDown, m.SessionMenuExportSQLite(), false, rowRadius, p, func() {
 			a.closeSessionMenu()
 			a.exportSessionSQLite(summary.ID)
+		})
+		a.sessionMenuItem(c, "smenu-export-md", iconFileDown, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {
+			a.closeSessionMenu()
+			a.exportSessionMarkdown(summary.ID)
 		})
 		a.sessionMenuItem(c, "smenu-copy-id", iconCopy, m.SessionMenuCopyID(), false, rowRadius, p, func() {
 			c.WriteClipboard(summary.ID)
@@ -237,79 +265,16 @@ func (a *app) buildSessionMenu(c *ui.Context, p palette) {
 	}
 	a.buildPopover(c, p, spec)
 
-	if a.sessionList.menu != menu || !hasMoveSubmenu || !a.sessionMoveSubmenu {
-		return
-	}
-
-	var submenuHovered bool
-	a.buildPopover(c, p, popoverSpec{
-		key:          "session-move-submenu-" + summary.ID,
-		anchorHandle: menu.moveAnchorHandle,
-		placement:    popoverRight,
-		align:        popoverAlignStart,
-		width:        sessionMenuWidth,
-		maxHeight:    popoverMaxHeight,
-		role:         ui.RoleMenu,
-		label:        m.SessionMoveTargetLabel(),
-		onClose: func() {
-			a.sessionMoveSubmenu = false
-			menu.moveLeaveAt = time.Time{}
-			menu.movePointerInside = false
-		},
-		onCard: func(card ui.Element) {
-			submenuHovered = card.Hovered()
-		},
-		body: func(_ ui.Element) {
-			popoverMenuItem(c, p, popoverMenuItemSpec{
-				key:          "smenu-move-none",
-				icon:         iconMessagesSquare,
-				title:        m.SessionMoveNoProject(),
-				selected:     summary.ProjectID == "",
-				trailingSize: 14,
-				onClick: func() {
-					a.closeSessionMenu()
-					a.moveSessionToProject(summary.ID, "")
-				},
-			})
-			for _, proj := range a.projects {
-				prj := proj
-				popoverMenuItem(c, p, popoverMenuItemSpec{
-					key:          "smenu-move-" + prj.ID,
-					icon:         iconFolderOpen,
-					title:        prj.Name,
-					selected:     summary.ProjectID == prj.ID,
-					trailingSize: 14,
-					onClick: func() {
-						a.closeSessionMenu()
-						a.moveSessionToProject(summary.ID, prj.ID)
-					},
-				})
-			}
-		},
-	})
-
-	if a.sessionList.menu != menu || !a.sessionMoveSubmenu {
-		return
-	}
-	if moveRowHovered || submenuHovered {
-		menu.movePointerInside = true
-		menu.moveLeaveAt = time.Time{}
-	} else if menu.movePointerInside || parentCardHovered {
-		if menu.moveLeaveAt.IsZero() {
-			menu.moveLeaveAt = c.Now()
-			c.After(sessionSubmenuLeaveDelay)
-		} else if elapsed := c.Now().Sub(menu.moveLeaveAt); elapsed < sessionSubmenuLeaveDelay {
-			c.After(sessionSubmenuLeaveDelay - elapsed)
-		}
-	}
+	a.buildSessionOpenInSubmenu(c, menu, summary, openInRowHovered, parentCardHovered, p)
 }
 
 func (a *app) sessionMenuItem(c *ui.Context, key string, icon *ui.SVG, label string, danger bool, _ float32, p palette, onClick func()) {
 	popoverMenuItem(c, p, popoverMenuItemSpec{
-		key:     key,
-		icon:    icon,
-		title:   label,
-		danger:  danger,
-		onClick: onClick,
+		key:      key,
+		icon:     icon,
+		iconSize: 13,
+		title:    label,
+		danger:   danger,
+		onClick:  onClick,
 	})
 }

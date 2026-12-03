@@ -70,6 +70,7 @@ func (a *app) hasAnyOverlayOpen() bool {
 }
 
 func (a *app) closeTransientPopovers() {
+	a.dismissSidebarHoverCard()
 	a.closeSessionMenu()
 	a.projectMenu = nil
 	a.sessionList.projectSortMenuOpen = false

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"time"
 
@@ -11,34 +10,6 @@ import (
 	"plume/internal/locales"
 	"plume/internal/session"
 )
-
-func (a *app) buildGroupActivity(c *ui.Context, sessions []session.Summary, countColor ui.Color, p palette) {
-	m := locales.In(c.Locale())
-	mark, activeCount := a.groupActivityOf(sessions)
-	switch mark {
-	case groupMarkApproval:
-		a.groupActivityDot(c, m.SidebarGroupApproval(activeCount), p.warning)
-	case groupMarkRunning:
-		tip := m.SidebarGroupRunning(activeCount)
-		ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
-			drawActionSpinner(c, 14, p.accent, a.reduceMotion(c))
-		})
-	case groupMarkFailed:
-		a.groupActivityDot(c, m.SidebarStatusFailedUnread(), p.danger)
-	case groupMarkDone:
-		a.groupActivityDot(c, m.SidebarStatusDoneUnread(), p.ok)
-	default:
-		if len(sessions) > 0 {
-			ui.Text(c, fmt.Sprintf("%d", len(sessions))).FontSize(12).TextColor(countColor).SingleLine()
-		}
-	}
-}
-
-func (a *app) groupActivityDot(c *ui.Context, tip string, col ui.Color) {
-	ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
-		statusDot(c, 7, col, false)
-	})
-}
 
 // buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
 func (a *app) buildSessionTreeNodes(
@@ -67,29 +38,30 @@ func (a *app) buildSessionTreeNodes(
 				ui.Box(c.Key(keyPrefix + "drop-before-" + n.summary.ID)).FillWidth().Height(2).Radius(1).Background(p.accent)
 			}
 
-			nodeWrap := ui.Column(c.Key(keyPrefix + "node-" + n.summary.ID)).FillWidth().Gap(2)
+			nodeWrap := ui.Column(c.Key(keyPrefix + "node-" + n.summary.ID)).FillWidth()
 			if canDrag {
 				if r := nodeWrap.Bounds(); r.H > 0 {
 					a.sessionList.sessRects[projectID+":"+n.summary.ID] = r
 				}
 			}
+			reduced := a.reduceMotion(c)
 			nodeWrap.Children(func() {
 				a.sessionRow(c, keyPrefix, n.summary, now, p, sessionRowOpts{
-					childCount: len(n.children),
-					projectID:  projectID,
-					dragIndex:  i,
-					canDrag:    canDrag,
-					rootIDs:    rootIDs,
+					children:  n.children,
+					projectID: projectID,
+					dragIndex: i,
+					canDrag:   canDrag,
+					rootIDs:   rootIDs,
 				})
-				if len(n.children) > 0 && !a.isParentSessionCollapsed(n.summary.ID) {
-					ui.Column(c.Key(keyPrefix+"children-"+n.summary.ID)).FillWidth().
-						Padding(0, 0, 2, 14).Gap(2).
-						BorderWidth(0, 0, 0, 1).BorderColor(p.lineSoft).Children(func() {
-						for _, child := range n.children {
-							a.sessionRow(c, keyPrefix+"child-", child, now, p, sessionRowOpts{
-								nested: true,
-							})
-						}
+				if len(n.children) > 0 {
+					plumeCollapse(c, keyPrefix+"children-"+n.summary.ID, !a.isParentSessionCollapsed(n.summary.ID), reduced, func() {
+						ui.Column(c).FillWidth().Padding(2, 0, 0, 0).Gap(2).Children(func() {
+							for _, child := range n.children {
+								a.sessionRow(c, keyPrefix+"child-", child, now, p, sessionRowOpts{
+									nested: true,
+								})
+							}
+						})
 					})
 				}
 			})
@@ -102,12 +74,12 @@ func (a *app) buildSessionTreeNodes(
 }
 
 type sessionRowOpts struct {
-	nested     bool
-	childCount int
-	projectID  string
-	dragIndex  int
-	canDrag    bool
-	rootIDs    []string
+	nested    bool
+	children  []session.Summary
+	projectID string
+	dragIndex int
+	canDrag   bool
+	rootIDs   []string
 }
 
 func computeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix string, from int, pointerY float32) int {
@@ -145,20 +117,23 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 	rowKey := keyPrefix + summary.ID
 	shell := ui.Box(c.Key(rowKey)).FillWidth().Height(32).Radius(p.rBtn)
 	hovered := shell.Hovered()
+	focusWithin := shell.FocusWithin()
+	rowKBMode := ui.Local(shell, "row-kb-focus", func() bool { return false })
+	if !focusWithin {
+		*rowKBMode = false
+	}
 	menuOpen := a.sessionList.menu != nil && a.sessionList.menu.sessionID == summary.ID &&
 		!a.sessionList.menu.belowAnchor &&
 		(a.sessionList.menu.anchorKey == "" || a.sessionList.menu.anchorKey == rowKey)
-	reveal := hovered || menuOpen
+	hasChildren := len(opts.children) > 0
+	collapsed := hasChildren && a.isParentSessionCollapsed(summary.ID)
 
 	// 3 颗 22px 按钮 + 2 处 2px 间距 + 6px 右内距 + 8px 左侧呼吸缝 = 84px；
-	// reveal 时行尾时间与子会话角标已卸载，标题容器右缘恒贴 mainBtn 右内距（6px），固定让位 78px 零滞后防叠字。
+	// reveal 时行尾时间与折起条数已卸载，标题容器右缘恒贴 mainBtn 右内距（6px），固定让位 78px 零滞后防叠字。
 	const controlsReserve float32 = 22*3 + 2*2 + 6 + 8
-	hoverClear := float32(0)
-	if reveal {
-		hoverClear = controlsReserve - 6
-	}
 
 	openContextMenu := func(src ui.Element) {
+		a.dismissSidebarHoverCard()
 		px, py, _ := src.PointerPosition()
 		b := src.Bounds()
 		a.openSessionMenuAtPointForRow(summary.ID, rowKey, ui.Point{X: b.X + px, Y: b.Y + py})
@@ -166,41 +141,76 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 
 	draggingThis := opts.canDrag && a.sessionList.sessDrag.started && a.sessionList.sessDrag.sessionID == summary.ID
 	if draggingThis {
-		shell.Opacity(0.55)
+		shell.Opacity(0.4)
+	}
+	if hovered && !menuOpen && !draggingThis && !a.isSidebarDragging() {
+		a.trackSidebarHoverCard(c, hoverCardSession, summary.ID, shell.Bounds())
 	}
 
 	pressed := false
+	reveal := hovered || menuOpen
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(32).Padding(0, 6, 0, 10).Radius(p.rBtn).
 			Cursor(ui.CursorPointer).Label(title)
 		pressed = mainBtn.Pressed()
+		if pressed {
+			*rowKBMode = false
+			a.dismissSidebarHoverCard()
+		}
+		if mainBtn.FocusVisible() {
+			*rowKBMode = true
+		}
+		kbFocused := mainBtn.FocusVisible() || (focusWithin && *rowKBMode)
+		reveal = hovered || kbFocused || menuOpen
+		showFold := hasChildren && (hovered || kbFocused)
+		hoverClear := float32(0)
+		if reveal {
+			hoverClear = controlsReserve - 6
+		}
 		if mainBtn.RightClicked() {
 			openContextMenu(mainBtn)
 		}
+		if mainBtn.Shortcut(0, ui.KeyContextMenu) || mainBtn.Shortcut(ui.Shift, ui.KeyF10) {
+			b := shell.Bounds()
+			a.openSessionMenuAtPointForRow(summary.ID, rowKey, ui.Point{X: b.X + 12, Y: b.Y + b.H})
+		}
 		dragSuppressed := false
 		if opts.canDrag {
-			_, dy, held := mainBtn.Dragged()
+			dx, dy, held := mainBtn.Dragged()
 			if held {
 				sd := &a.sessionList.sessDrag
 				if !sd.active {
 					b := shell.Bounds()
+					px, py, ok := mainBtn.PointerPosition()
+					startX, startY := b.X+b.W/2, b.Y+b.H/2
+					if ok {
+						startX, startY = b.X+px, b.Y+py
+					}
 					sd.active = true
 					sd.started = false
 					sd.projectID = opts.projectID
 					sd.sessionID = summary.ID
+					sd.title = title
 					sd.from = opts.dragIndex
 					sd.to = opts.dragIndex
-					sd.startY = b.Y + b.H/2
+					sd.startX = startX
+					sd.startY = startY
+					sd.deltaX = 0
 					sd.deltaY = 0
+					sd.pointerX = startX
+					sd.pointerY = startY
 					sd.rootIDs = opts.rootIDs
 				}
 				if sd.sessionID == summary.ID {
+					sd.deltaX += dx
 					sd.deltaY += dy
+					sd.pointerX = sd.startX + sd.deltaX
+					sd.pointerY = sd.startY + sd.deltaY
 					if !sd.started && float32(math.Abs(float64(sd.deltaY))) >= sidebarDragThreshold {
 						sd.started = true
 					}
 					if sd.started {
-						sd.to = computeDropTargetIndex(opts.rootIDs, a.sessionList.sessRects, opts.projectID+":", sd.from, sd.startY+sd.deltaY)
+						sd.to = computeDropTargetIndex(opts.rootIDs, a.sessionList.sessRects, opts.projectID+":", sd.from, sd.pointerY)
 					}
 				}
 			} else if a.sessionList.sessDrag.active && a.sessionList.sessDrag.sessionID == summary.ID {
@@ -220,29 +230,24 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		reduced := a.reduceMotion(c)
 		mainBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				a.sessionStatusMark(c, summary, p)
-				fontSize := float32(14)
 				if opts.nested {
-					fontSize = 13.5
+					drawThreadBranchConnector(c, p.inkFaint)
 				}
-				plumeScrollTextWithClear(c, rowKey+"-title", title, fontSize, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, reduced)
-				if opts.childCount > 0 && !reveal {
-					collapsed := a.isParentSessionCollapsed(summary.ID)
-					tip := m.SidebarCollapseChildren(opts.childCount)
-					if collapsed {
-						tip = m.SidebarExpandChildren(opts.childCount)
+				statusWrap := ui.Box(c.Key(rowKey + "-status-wrap")).Shrink(0)
+				if hasChildren {
+					targetAlpha := float32(1)
+					if showFold {
+						targetAlpha = 0
 					}
-					badge := ui.ButtonBase(c.Key(rowKey+"-children-toggle")).Height(18).Padding(0, 5).Radius(p.rSM).
-						Center().Cursor(ui.CursorPointer).Background(p.card).Border(1, p.lineSoft).
-						Label(tip).Tooltip(tip).Shrink(0)
-					badge.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-							ui.Icon(c, iconGitFork).Size(10.5, 10.5).TextColor(p.inkFaint)
-							ui.Text(c, fmt.Sprintf("%d", opts.childCount)).FontSize(11).TextColor(p.inkFaint).SingleLine()
-						})
-					})
-					sid := summary.ID
-					badge.OnClick(func() { a.toggleParentSessionCollapsed(sid) })
+					alpha := animateToOrJump(statusWrap, "status-alpha", targetAlpha, hoverFadeAnimation(), reduced)
+					statusWrap.Opacity(alpha)
+				}
+				statusWrap.Children(func() {
+					a.sessionStatusMark(c, summary, p)
+				})
+				plumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, p.ink, hovered && !menuOpen, reveal, hoverClear, reduced)
+				if hasChildren && collapsed && !reveal {
+					a.buildThreadFoldedBadge(c, opts.children, p, reduced)
 				}
 				if !reveal {
 					at := time.UnixMilli(summary.UpdatedAt)
@@ -252,7 +257,18 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 		})
 		sessionID := summary.ID
 		if !dragSuppressed && mainBtn.Clicked() {
+			a.dismissSidebarHoverCard()
 			a.openSession(sessionID)
+		}
+
+		if showFold {
+			fv, pr := a.buildThreadFoldButton(c, rowKey+"-fold", sessionID, title, collapsed, reduced, p, openContextMenu)
+			if fv {
+				*rowKBMode = true
+			}
+			if pr {
+				*rowKBMode = false
+			}
 		}
 
 		if reveal {
@@ -268,15 +284,19 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 					pinTip = m.SessionMenuUnpin()
 					pinLabel = m.SidebarUnpinSessionLabel(title)
 				}
-				a.sidebarSmallIconButton(c, rowKey+"-pin", pinLabel, pinTip, pinIcon, false, p, func() {
+				pinBtn := a.sidebarSmallIconButton(c, rowKey+"-pin", pinLabel, pinTip, pinIcon, false, p, func() {
 					a.setSessionPinned(sessionID, !summary.Pinned)
 				}, openContextMenu)
-
-				a.sidebarSmallIconButton(c, rowKey+"-archive", m.SidebarArchiveSessionLabel(title), m.SidebarArchiveSession(), iconArchive, false, p, func() {
+				archiveBtn := a.sidebarSmallIconButton(c, rowKey+"-archive", m.SidebarArchiveSessionLabel(title), m.SidebarArchiveSession(), iconArchive, false, p, func() {
 					a.setSessionArchived(sessionID, true)
 				}, openContextMenu)
-
 				moreBtn := a.sidebarSmallIconButton(c, rowKey+"-more", m.SidebarSessionActionsLabel(title), m.SidebarSessionActions(), iconMoreHorizontal, menuOpen, p, nil, openContextMenu)
+				if pinBtn.FocusVisible() || archiveBtn.FocusVisible() || moreBtn.FocusVisible() {
+					*rowKBMode = true
+				}
+				if pinBtn.Pressed() || archiveBtn.Pressed() || moreBtn.Pressed() {
+					*rowKBMode = false
+				}
 				if menuOpen && !a.sessionList.menu.fromPoint {
 					moreBtn.Bind(&a.sessionMenuAnchorHandle)
 				}

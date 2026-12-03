@@ -40,5 +40,7 @@ func (a *app) buildGlobalOverlays(c *ui.Context, p palette, drawerTop float32) {
 	a.buildModelSwitchConfirmDialog(c, p)
 	a.buildSkinStudioDialogs(c, p)
 	a.buildImageLightbox(c, p)
+	a.buildSidebarHoverCard(c, p, drawerTop)
+	a.buildSidebarCarriedPill(c, p)
 	a.buildToastViewport(c, p)
 }

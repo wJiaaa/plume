@@ -655,22 +655,6 @@
   "sidebarStatusDoneUnread": "已完成 · 未查看",
   "sidebarStatusRunning": "正在执行",
   "sidebarStatusUnread": "未读",
-  "sidebarCollapseChildren": "收起 {count} 个衍生会话",
-  "@sidebarCollapseChildren": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "sidebarExpandChildren": "展开 {count} 个衍生会话",
-  "@sidebarExpandChildren": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sidebarPinSession": "置顶会话",
   "sidebarPinSessionLabel": "置顶会话「{title}」",
   "@sidebarPinSessionLabel": {
@@ -733,9 +717,10 @@
     }
   },
   "projectSortMenuLabel": "项目列表设置",
-  "projectSortUpdated": "按最近更新",
-  "projectSortCreated": "按最近创建",
-  "projectSortManual": "按手动顺序",
+  "projectSortBy": "排序方式",
+  "projectSortUpdated": "最近更新",
+  "projectSortCreated": "最近创建",
+  "projectSortManual": "手动排序",
   "projectExpandAll": "展开全部项目",
   "projectCollapseAll": "收起全部项目",
   "sessionMenuLabel": "会话选项",
@@ -752,7 +737,6 @@
   "sessionMenuCopyID": "复制会话 ID",
   "sessionMenuCopiedIDToast": "已复制会话 ID",
   "sessionMoveTargetLabel": "选择目标项目",
-  "sessionMoveNoProject": "无项目",
   "sessionRenameTitle": "重命名会话",
   "sessionRenameFieldLabel": "会话标题",
   "sessionRenamePlaceholder": "输入会话标题",
@@ -3037,14 +3021,6 @@
   },
   "projectEditNameLabel": "项目名称",
   "projectEditSave": "保存",
-  "sessionDeleteWithChildren": "连后续会话一起删 ({count})",
-  "@sessionDeleteWithChildren": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "modelSwitchResendTitle": "切换模型并重发？",
   "modelSwitchResendDetail": "当前会话正在连接或等待重试，是否切换为「{model}」并重新发送这一轮？",
   "@modelSwitchResendDetail": {
@@ -3875,6 +3851,118 @@
     "placeholders": {
       "count": {
         "type": "int"
+      }
+    }
+  },
+  "commonBack": "返回",
+  "commonCollapse": "收起",
+  "sidebarCollapseFollowUps": "收起后续会话",
+  "sidebarExpandFollowUps": "展开后续会话",
+  "sidebarCollapseFollowUpsOne": "收起「{title}」的后续会话",
+  "@sidebarCollapseFollowUpsOne": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarExpandFollowUpsOne": "展开「{title}」的后续会话",
+  "@sidebarExpandFollowUpsOne": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "showMoreExpand": "展开显示（{n}）",
+  "@showMoreExpand": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionMenuProject": "项目",
+  "sessionMenuCurrentProject": "当前项目",
+  "sessionMenuRemoveFrom": "从 {name} 中移除",
+  "@sessionMenuRemoveFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMenuOpenIn": "打开方式",
+  "sessionMenuNewWindow": "新窗口",
+  "sessionMenuPinnedToast": "已置顶会话",
+  "sessionMenuUnpinnedToast": "已取消置顶会话",
+  "sessionMenuMarkedUnreadToast": "已标记为未读",
+  "sessionMenuMarkedReadToast": "已标记为已读",
+  "sessionDeleteNested": "它下面嵌套着 {n} 个会话。只删这一个的话，它们会留下，成为独立的会话。",
+  "@sessionDeleteNested": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionDeleteOnlyThis": "删除此会话",
+  "sessionDeleteWithNested": "删除 {n} 个会话",
+  "@sessionDeleteWithNested": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "projectCardChats": "{n} 个聊天",
+  "@projectCardChats": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionCardYesterday": "昨天",
+  "sessionCardDaysAgo": "{n} 天前",
+  "@sessionCardDaysAgo": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionCardTurns": "轮次",
+  "sessionCardTurnsSteps": "{turns} 轮 · {n} 步",
+  "@sessionCardTurnsSteps": {
+    "placeholders": {
+      "turns": {
+        "type": "int"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionCardTokens": "tokens",
+  "sessionCardMainCache": "主会话缓存命中",
+  "sessionCardUnpriced": "未定价",
+  "sessionCardInput": "输入",
+  "sessionCardOutput": "输出",
+  "sessionCardPartMain": "主会话",
+  "sessionCardStarted": "{at} 开始",
+  "@sessionCardStarted": {
+    "placeholders": {
+      "at": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionCardReadCache": "读缓存 {n}",
+  "@sessionCardReadCache": {
+    "placeholders": {
+      "n": {
+        "type": "String"
       }
     }
   }

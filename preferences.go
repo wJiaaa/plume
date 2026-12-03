@@ -64,6 +64,8 @@ type preferences struct {
 	PanelWidth float32 `json:"panelWidth,omitempty"`
 	// CollapsedSections 记录侧栏里被折起来的分区键（§pinned、§recent、§projects、proj:<id>），重启后保持。
 	CollapsedSections []string `json:"collapsedSections,omitempty"`
+	// CollapsedThreads 记录侧栏里被折起来的父会话 ID（只记收起的，展开是缺省），重启后保持。
+	CollapsedThreads []string `json:"collapsedThreads,omitempty"`
 	// Vibrancy 控制 macOS 主窗口毛玻璃；缺省（nil）为开启，与旧版 appearance.vibrancy !== false 一致。
 	Vibrancy *bool `json:"vibrancy,omitempty"`
 	// FontSmoothing 控制 macOS 是否启用更细锐的灰度抗锯齿（写应用域 AppleFontSmoothing=0 关闭笔画加粗，重启后生效）；缺省（nil）为开启。
@@ -79,7 +81,7 @@ type preferences struct {
 	DiffWrap *bool `json:"diffWrap,omitempty"`
 	// DiffTreeView 控制 Git 改动列表采用紧凑目录树（true）或扁平列表（false，默认）。
 	DiffTreeView bool `json:"diffTreeView,omitempty"`
-	// ProjectSortMode 控制项目分组内会话默认排序："updated"（默认，最近更新）、"created"（最近创建）、"manual"（手动顺序）。
+	// ProjectSortMode 控制项目分组内会话默认排序："created"（默认，最近创建）、"updated"（最近更新）、"manual"（手动顺序）。
 	ProjectSortMode string `json:"projectSortMode,omitempty"`
 	// PanelSessions 按会话持久化可恢复的侧边面板状态（开合、宽度、标签页与激活下标）。
 	PanelSessions map[string]savedPanelState `json:"panelSessions,omitempty"`
@@ -205,10 +207,10 @@ func (p preferences) diffWrapEnabled() bool {
 
 func (p preferences) projectSortMode() string {
 	switch p.ProjectSortMode {
-	case "created", "manual":
+	case "updated", "manual":
 		return p.ProjectSortMode
 	default:
-		return "updated"
+		return "created"
 	}
 }
 

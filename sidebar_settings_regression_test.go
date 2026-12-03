@@ -32,10 +32,10 @@ func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 	}
 }
 
-func TestProjectDefaultUpdatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
+func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 	h := newHarness(t)
-	if got := (preferences{}).projectSortMode(); got != "updated" {
-		t.Fatalf("项目默认排序应保持队友基线 updated，got=%q", got)
+	if got := (preferences{}).projectSortMode(); got != "created" {
+		t.Fatalf("项目默认排序应与旧版一致为 created，got=%q", got)
 	}
 
 	dir := t.TempDir()
@@ -114,13 +114,13 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 		t.Fatalf("应识别 2 条后续派生会话，got=%+v", h.app.sessionList.confirmDelete)
 	}
 	h.app.sessionUIEntryFor(sA.ID)
-	h.app.sessionList.collapsedParents[sA.ID] = true
+	h.app.toggleParentSessionCollapsed(sA.ID)
 	h.app.deleteSession(sA.ID)
 	if _, exists := h.app.sessionUIStore[sA.ID]; exists {
 		t.Fatal("删除会话应清理 sessionUIStore")
 	}
-	if _, exists := h.app.sessionList.collapsedParents[sA.ID]; exists {
-		t.Fatal("删除会话应清理 collapsedParents")
+	if h.app.isParentSessionCollapsed(sA.ID) {
+		t.Fatal("删除会话应清理 CollapsedThreads")
 	}
 }
 

@@ -90,6 +90,7 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 		window.Update(func() { a.notifyPopoutWindows() })
 	})
 	a.openAtLogin = mygo.App.OpenAtLogin
+	a.isWindowFocused = window.IsFocused
 	a.setOpenAtLogin = mygo.App.SetOpenAtLogin
 	a.chosenLocale = mygo.App.ChosenLocale
 	a.setLocale = mygo.App.SetLocale

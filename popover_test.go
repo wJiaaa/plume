@@ -432,7 +432,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	h.app.openSession(s.ID)
 	h.settle()
 
-	// 1. 打开侧栏会话菜单，悬停「移到项目」后子菜单浮在右侧且不撑高父菜单。
+	// 1. 打开侧栏会话菜单，悬停「打开方式」后子菜单浮在右侧且不撑高父菜单。
 	rowRect := findSidebarSessionRow(t, h, "移到项目子菜单测试")
 	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
 	h.settle()
@@ -441,47 +441,40 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if !ok {
 		t.Fatal("右键未弹出会话菜单")
 	}
-	moveRow, ok := h.tester.Find("移到项目")
+	openInRow, ok := h.tester.Find("打开方式")
 	if !ok {
-		t.Fatalf("会话菜单缺少「移到项目」项，画面上是 %q", h.tester.Texts())
+		t.Fatalf("会话菜单缺少「打开方式」项，画面上是 %q", h.tester.Texts())
 	}
-	if _, subEarly := h.tester.Find("选择目标项目"); subEarly {
-		t.Fatal("未悬停或点击「移到项目」前不应弹出子菜单")
+	if _, subEarly := h.tester.Find("新窗口"); subEarly {
+		t.Fatal("未悬停或点击「打开方式」前不应弹出子菜单")
 	}
 
-	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.tester.Move(openInRow.X+openInRow.W/2, openInRow.Y+openInRow.H/2)
 	h.settle()
 
 	parentAfter, ok := h.tester.Find("会话选项")
 	if !ok {
-		t.Fatal("悬停「移到项目」后父菜单不应关闭")
+		t.Fatal("悬停「打开方式」后父菜单不应关闭")
 	}
 	assertNear(t, "子菜单右侧弹出不应改变父菜单高度", parentAfter.H, parentBefore.H)
 
-	subCard, ok := h.tester.Find("选择目标项目")
+	newWinRow, ok := h.tester.Find("新窗口")
 	if !ok {
-		t.Fatal("悬停「移到项目」后应在右侧弹出目标项目子菜单")
+		t.Fatal("悬停「打开方式」后应在右侧弹出包含「新窗口」的子菜单")
 	}
-	assertNear(t, "子菜单宽度", subCard.W, sessionMenuWidth)
-	assertNear(t, "子菜单贴在触发行右侧 8px", subCard.X, moveRow.X+moveRow.W+popoverGap)
+	assertNear(t, "子菜单首行应与「打开方式」水平对齐", newWinRow.Y, openInRow.Y)
 
-	noneRow, ok := h.tester.Find("无项目")
-	if !ok {
-		t.Fatal("子菜单中找不到「无项目」行")
-	}
-	assertNear(t, "子菜单首行应与「移到项目」水平对齐", noneRow.Y, moveRow.Y)
-
-	// 2. 指针从「移到项目」经间隙移进子菜单（< 160ms）应保持打开。
-	gapX := (parentAfter.X + parentAfter.W + subCard.X) / 2
-	h.tester.Move(gapX, moveRow.Y+moveRow.H/2)
+	// 2. 指针从「打开方式」经间隙移进子菜单（< 160ms）应保持打开。
+	gapX := (parentAfter.X + parentAfter.W + newWinRow.X) / 2
+	h.tester.Move(gapX, openInRow.Y+openInRow.H/2)
 	h.tester.Advance(80 * time.Millisecond)
-	if !h.app.sessionMoveSubmenu {
-		t.Fatal("在 160ms 宽限内穿过间隙时子菜单不应提前关闭")
+	if h.app.sessionList.menu == nil || !h.app.sessionList.menu.openInSubmenu {
+		t.Fatal("在 160ms 宽限内穿过间隙时「打开方式」子菜单不应提前关闭")
 	}
-	h.tester.Move(noneRow.X+noneRow.W/2, noneRow.Y+noneRow.H/2)
+	h.tester.Move(newWinRow.X+newWinRow.W/2, newWinRow.Y+newWinRow.H/2)
 	h.settle()
-	if !h.app.sessionMoveSubmenu {
-		t.Fatal("指针进入子菜单后应保持打开")
+	if h.app.sessionList.menu == nil || !h.app.sessionList.menu.openInSubmenu {
+		t.Fatal("指针进入「打开方式」子菜单后应保持打开")
 	}
 
 	// 3. 离开子菜单移回父菜单其他项，超过 160ms 后仅收起子菜单，父菜单保持打开。
@@ -492,29 +485,23 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	h.tester.Move(renameRow.X+renameRow.W/2, renameRow.Y+renameRow.H/2)
 	h.tester.Advance(200 * time.Millisecond)
 	h.settle()
-	if h.app.sessionMoveSubmenu {
-		t.Fatal("离开子菜单超过 160ms 后应自动关闭子菜单")
+	if h.app.sessionList.menu == nil || h.app.sessionList.menu.openInSubmenu {
+		t.Fatal("离开子菜单超过 160ms 后应自动关闭「打开方式」子菜单且保留父菜单")
 	}
-	if _, still := h.tester.Find("选择目标项目"); still {
+	if _, still := h.tester.Find("新窗口"); still {
 		t.Fatal("子菜单关闭后不应残留浮层")
 	}
-	if h.app.sessionList.menu == nil {
-		t.Fatal("收起子菜单不应关闭父级会话菜单")
-	}
 
-	// 4. 再次悬停打开子菜单，按一次 Escape 仅关子菜单（即使指针仍在行上也不反弹），再按一次关父菜单。
-	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	// 4. 再次悬停打开子菜单，按一次 Escape 仅关子菜单，再按一次关父菜单。
+	h.tester.Move(openInRow.X+openInRow.W/2, openInRow.Y+openInRow.H/2)
 	h.settle()
-	if !h.app.sessionMoveSubmenu {
-		t.Fatal("再次悬停「移到项目」应重新打开子菜单")
+	if h.app.sessionList.menu == nil || !h.app.sessionList.menu.openInSubmenu {
+		t.Fatal("再次悬停「打开方式」应重新打开子菜单")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.sessionMoveSubmenu {
-		t.Fatal("首次按 Escape 应关闭子菜单且不因指针仍在行上立即反弹")
-	}
-	if h.app.sessionList.menu == nil {
-		t.Fatal("首次按 Escape 只应关闭子菜单，保留父级会话菜单")
+	if h.app.sessionList.menu == nil || h.app.sessionList.menu.openInSubmenu {
+		t.Fatal("首次按 Escape 应关闭子菜单且保留父级会话菜单")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -522,18 +509,24 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		t.Fatal("再次按 Escape 应关闭父级会话菜单")
 	}
 
-	// 5. 在子菜单中点击项目项：不被父菜单 PressedOutside 拦截，成功移动会话并关闭两层菜单。
+	// 5. 「项目」原地切换页：支持返回、选择项目、显示当前项目、以及「从 X 中移除」（不再有「无项目」）。
 	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
 	h.settle()
-	moveRow, ok = h.tester.Find("移到项目")
+	projEntry, ok := h.tester.AccessByRole(ui.RoleMenuItem, "项目")
 	if !ok {
-		t.Fatal("重新打开菜单后找不到「移到项目」")
+		t.Fatalf("会话菜单缺少「项目」项，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.tester.ClickAt(projEntry.Bounds.X+projEntry.Bounds.W/2, projEntry.Bounds.Y+projEntry.Bounds.H/2)
 	h.settle()
+	if h.tester.HasText("无项目") {
+		t.Fatal("「项目」页不应再出现「无项目」项")
+	}
+	if !h.tester.HasText("返回") {
+		t.Fatalf("「项目」页应显示「返回」项，画面上是 %q", h.tester.Texts())
+	}
 	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "alpha-proj")
 	if !ok {
-		t.Fatal("子菜单中找不到 RoleMenuItem「alpha-proj」")
+		t.Fatal("「项目」页中找不到 RoleMenuItem「alpha-proj」")
 	}
 	h.tester.ClickAt(projItem.Bounds.X+projItem.Bounds.W/2, projItem.Bounds.Y+projItem.Bounds.H/2)
 	h.applyUntil("会话已移到 alpha-proj", func() bool {
@@ -541,27 +534,53 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		return found && cur.ProjectID == pA.ID
 	})
 	h.settle()
-	if h.app.sessionList.menu != nil || h.app.sessionMoveSubmenu {
-		t.Fatalf("选中目标项目后应关闭两层菜单：menu=%v sub=%v", h.app.sessionList.menu != nil, h.app.sessionMoveSubmenu)
+	if h.app.sessionList.menu != nil {
+		t.Fatal("选中目标项目后应关闭菜单")
 	}
 
-	// 6. 靠近窗口右边缘时，子菜单应自动翻到父菜单左侧而不溢出窗口。
+	// 再次进入「项目」页：当前项目置灰带提示，并出现「从 alpha-proj 中移除」。
+	rowRect = findSidebarSessionRow(t, h, "移到项目子菜单测试")
+	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.settle()
+	projEntry, ok = h.tester.AccessByRole(ui.RoleMenuItem, "项目")
+	if !ok {
+		t.Fatal("再次打开会话菜单找不到「项目」")
+	}
+	h.tester.ClickAt(projEntry.Bounds.X+projEntry.Bounds.W/2, projEntry.Bounds.Y+projEntry.Bounds.H/2)
+	h.settle()
+	if !h.tester.HasText("当前项目") {
+		t.Fatalf("已归属项目时应标出「当前项目」，画面上是 %q", h.tester.Texts())
+	}
+	removeItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "从 alpha-proj 中移除")
+	if !ok {
+		t.Fatalf("已归属项目时应显示「从 alpha-proj 中移除」，画面上是 %q", h.tester.Texts())
+	}
+	h.tester.ClickAt(removeItem.Bounds.X+removeItem.Bounds.W/2, removeItem.Bounds.Y+removeItem.Bounds.H/2)
+	h.applyUntil("会话已从 alpha-proj 移出", func() bool {
+		cur, found := h.app.findSession(s.ID)
+		return found && cur.ProjectID == ""
+	})
+	h.settle()
+
+	// 6. 靠近窗口右边缘时，「打开方式」子菜单应自动翻到父菜单左侧而不溢出窗口。
 	h.app.openSessionMenuAtPoint(s.ID, ui.Point{X: 1120, Y: 200})
 	h.tester.Frame()
 	h.settle()
-	moveRow, ok = h.tester.Find("移到项目")
+	openInRow, ok = h.tester.Find("打开方式")
 	if !ok {
-		t.Fatal("右侧菜单中找不到「移到项目」")
+		t.Fatal("右侧菜单中找不到「打开方式」")
 	}
-	h.tester.Move(moveRow.X+moveRow.W/2, moveRow.Y+moveRow.H/2)
+	h.tester.Move(openInRow.X+openInRow.W/2, openInRow.Y+openInRow.H/2)
 	h.settle()
-	flippedSub, ok := h.tester.Find("选择目标项目")
+	flippedNewWin, ok := h.tester.Find("新窗口")
 	if !ok {
-		t.Fatal("窗口右侧打开子菜单失败")
+		t.Fatal("窗口右侧打开「打开方式」子菜单失败")
 	}
-	assertNear(t, "右侧空间不足时子菜单应翻到触发行左侧 8px", flippedSub.X+flippedSub.W, moveRow.X-popoverGap)
-	if flippedSub.X < popoverEdgeMargin-1 {
-		t.Fatalf("翻到左侧后的子菜单不应越过窗口左边界：sub=%v", flippedSub)
+	if flippedNewWin.X+flippedNewWin.W > openInRow.X {
+		t.Fatalf("右侧空间不足时子菜单应翻到触发行左侧：sub=%v row=%v", flippedNewWin, openInRow)
+	}
+	if flippedNewWin.X < popoverEdgeMargin-1 {
+		t.Fatalf("翻到左侧后的子菜单不应越过窗口左边界：sub=%v", flippedNewWin)
 	}
 }
 

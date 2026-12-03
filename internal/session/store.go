@@ -61,6 +61,14 @@ type QueueItem struct {
 	CreatedAt   int64         `json:"createdAt"`
 }
 
+// Usage 汇总一组 token 用量。
+type Usage struct {
+	Input      int
+	Output     int
+	CacheRead  int
+	CacheWrite int
+}
+
 // Stats 是单个会话的消息与 token 统计。
 type Stats struct {
 	MessageCount int
@@ -70,6 +78,10 @@ type Stats struct {
 	Output       int
 	CacheRead    int
 	CacheWrite   int
+	// Reply 汇总主会话助手回复的 token 用量，用于计算主会话缓存命中率。
+	Reply Usage
+	// ByModel 按模型标识汇总 token 用量，供上层按供应商/目录价格表估算费用。
+	ByModel map[string]Usage
 }
 
 // Store 是一个会话库，可以在任意 goroutine 里并发使用；写操作由 mu 串行化以防丢更新与序号冲突。
@@ -233,12 +245,8 @@ func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。
-func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
-	messages, err := s.Messages(ctx, sessionID)
-	if err != nil {
-		return Stats{}, err
-	}
+// ComputeStats 从消息切片计算消息数、轮次、步数、主回复用量及按模型聚合的 token 用量。
+func ComputeStats(messages []llm.Message) Stats {
 	var stats Stats
 	for _, m := range messages {
 		if m.IsToolResultOnly() {
@@ -255,9 +263,37 @@ func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
 			stats.Output += m.Usage.Output
 			stats.CacheRead += m.Usage.CacheRead
 			stats.CacheWrite += m.Usage.CacheWrite
+			if m.Role == llm.RoleAssistant {
+				stats.Reply.Input += m.Usage.Input
+				stats.Reply.Output += m.Usage.Output
+				stats.Reply.CacheRead += m.Usage.CacheRead
+				stats.Reply.CacheWrite += m.Usage.CacheWrite
+			}
+			modelKey := strings.TrimSpace(m.Model)
+			if prov := strings.TrimSpace(m.Provider); prov != "" && modelKey != "" && !strings.Contains(modelKey, "/") {
+				modelKey = prov + "/" + modelKey
+			}
+			if stats.ByModel == nil {
+				stats.ByModel = map[string]Usage{}
+			}
+			cur := stats.ByModel[modelKey]
+			cur.Input += m.Usage.Input
+			cur.Output += m.Usage.Output
+			cur.CacheRead += m.Usage.CacheRead
+			cur.CacheWrite += m.Usage.CacheWrite
+			stats.ByModel[modelKey] = cur
 		}
 	}
-	return stats, nil
+	return stats
+}
+
+// Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。
+func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
+	messages, err := s.Messages(ctx, sessionID)
+	if err != nil {
+		return Stats{}, err
+	}
+	return ComputeStats(messages), nil
 }
 
 func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int, error) {

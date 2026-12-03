@@ -130,7 +130,7 @@ func (a *app) buildSessionDeleteDialog(c *ui.Context, p palette) {
 		label:       m.SessionDeleteTitle(),
 		width:       440,
 		minWidth:    320,
-		estHeight:   188,
+		estHeight:   214,
 		onClose:     func() { a.sessionList.confirmDelete = nil },
 		body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(8).Children(func() {
@@ -139,17 +139,18 @@ func (a *app) buildSessionDeleteDialog(c *ui.Context, p palette) {
 					ui.Text(c, m.SessionDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.ink)
 				})
 				ui.Text(c, m.SessionDeleteDetail(st.title, st.messages)).FontSize(13.5).LineHeight(1.55).TextColor(p.inkMuted)
+				ui.Text(c, m.SessionDeleteNested(len(descendants))).FontSize(13.5).LineHeight(1.55).TextColor(p.inkMuted)
 			})
 			ui.Row(c).FillWidth().Padding(12, 20, 20, 20).Gap(8).AlignItems(ui.Center).Children(func() {
 				a.dialogActionButton(c, "delete-cancel", m.CommonCancel(), dialogToneSecondary, false, p, func() {
 					a.sessionList.confirmDelete = nil
 				})
 				ui.Spacer(c)
-				a.dialogActionButton(c, "delete-confirm", m.CommonDelete(), dialogToneSecondary, false, p, func() {
+				a.dialogActionButton(c, "delete-confirm", m.SessionDeleteOnlyThis(), dialogToneSecondary, false, p, func() {
 					a.sessionList.confirmDelete = nil
 					a.deleteSession(sessionID)
 				})
-				a.dialogActionButton(c, "delete-with-children", m.SessionDeleteWithChildren(len(descendants)), dialogToneDanger, false, p, func() {
+				a.dialogActionButton(c, "delete-with-children", m.SessionDeleteWithNested(len(descendants)+1), dialogToneDanger, false, p, func() {
 					a.sessionList.confirmDelete = nil
 					for _, cid := range descendants {
 						a.deleteSession(cid)

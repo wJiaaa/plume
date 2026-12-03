@@ -465,7 +465,7 @@ func TestSidebarRelativeTimeAndNoHoverCard(t *testing.T) {
 
 	h := newHarness(t)
 	now := time.Now().UnixMilli()
-	seedTestSession(t, h, "用于验证不显示悬停详情卡的会话", []llm.Message{
+	s := seedTestSession(t, h, "用于验证悬停详情卡的会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第一轮"}}, Timestamp: now - 300_000},
 		{
 			Role:       llm.RoleAssistant,
@@ -477,12 +477,15 @@ func TestSidebarRelativeTimeAndNoHoverCard(t *testing.T) {
 	})
 	h.settle()
 
-	rowRect := findSidebarSessionRow(t, h, "用于验证不显示悬停详情卡的会话")
+	rowRect := findSidebarSessionRow(t, h, "用于验证悬停详情卡的会话")
 	h.tester.Move(rowRect.X+24, rowRect.Y+rowRect.H/2)
-	h.tester.Advance(600 * time.Millisecond)
+	h.tester.Advance(500 * time.Millisecond)
 	h.tester.Frame()
-	if h.tester.HasText("轮次") || h.tester.HasText("读缓存") {
-		t.Fatalf("悬停会话行不应显示详情卡，画面上是 %q", h.tester.Texts())
+	h.applyUntil("悬停 420ms 后加载会话统计", func() bool {
+		return h.app.sessionList.hoverCard.statsCache[s.ID].loaded
+	})
+	if !h.tester.HasText("轮次") || !h.tester.HasText("读缓存 800") {
+		t.Fatalf("悬停 420ms 后应显示会话悬停卡，画面上是 %q", h.tester.Texts())
 	}
 }
 

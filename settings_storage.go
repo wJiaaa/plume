@@ -54,7 +54,6 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 		}
 		delete(a.drafts, id)
 		delete(a.sessionUIStore, id)
-		delete(a.sessionList.collapsedParents, id)
 		a.setSessionActivity(id, activityNone)
 		if a.sessionList.menu != nil && a.sessionList.menu.sessionID == id {
 			a.closeSessionMenu()
@@ -68,6 +67,7 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 			currentRemoved = true
 		}
 	}
+	a.removeCollapsedThread(ids...)
 	kept := a.sessions[:0]
 	for _, s := range a.sessions {
 		if !idSet[s.ID] {

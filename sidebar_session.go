@@ -45,15 +45,17 @@ const (
 )
 
 type sessionMenuState struct {
-	sessionID         string
-	anchorKey         string
-	fromPoint         bool
-	belowAnchor       bool
-	point             ui.Point
-	moveAnchorHandle  ui.Handle
-	moveLeaveAt       time.Time
-	movePointerInside bool
-	moveRowWasHovered bool
+	sessionID           string
+	anchorKey           string
+	fromPoint           bool
+	belowAnchor         bool
+	point               ui.Point
+	mode                string // "" 主菜单 | "projects" 原地切换的项目页
+	openInSubmenu       bool
+	openInAnchorHandle  ui.Handle
+	openInLeaveAt       time.Time
+	openInPointerInside bool
+	openInRowWasHovered bool
 }
 
 type sessionRenameState struct {
@@ -74,13 +76,18 @@ type sessionDeleteState struct {
 const sidebarDragThreshold = float32(4)
 
 type sidebarProjectDragState struct {
-	active  bool
-	started bool
-	projID  string
-	from    int
-	to      int
-	startY  float32
-	deltaY  float32
+	active   bool
+	started  bool
+	projID   string
+	title    string
+	from     int
+	to       int
+	startX   float32
+	startY   float32
+	deltaX   float32
+	deltaY   float32
+	pointerX float32
+	pointerY float32
 }
 
 type sidebarSessionDragState struct {
@@ -88,10 +95,15 @@ type sidebarSessionDragState struct {
 	started   bool
 	projectID string
 	sessionID string
+	title     string
 	from      int
 	to        int
+	startX    float32
 	startY    float32
+	deltaX    float32
 	deltaY    float32
+	pointerX  float32
+	pointerY  float32
 	rootIDs   []string
 }
 
@@ -119,29 +131,30 @@ type sidebarGroupsCache struct {
 }
 
 type sessionListState struct {
-	activity         map[string]sessionActivity
-	menu             *sessionMenuState
-	rename           *sessionRenameState
-	confirmDelete    *sessionDeleteState
-	collapsedParents map[string]bool
+	activity      map[string]sessionActivity
+	menu          *sessionMenuState
+	rename        *sessionRenameState
+	confirmDelete *sessionDeleteState
 
 	projectSortMenuOpen  bool
 	projectSortBtnHandle ui.Handle
+	shownByProject       map[string]int
 
 	projDrag  sidebarProjectDragState
 	sessDrag  sidebarSessionDragState
 	projRects map[string]ui.Rect
 	sessRects map[string]ui.Rect
 
+	hoverCard   sidebarHoverCardState
 	groupsCache sidebarGroupsCache
 }
 
 func newSessionListState() sessionListState {
 	return sessionListState{
-		activity:         map[string]sessionActivity{},
-		collapsedParents: map[string]bool{},
-		projRects:        map[string]ui.Rect{},
-		sessRects:        map[string]ui.Rect{},
+		activity:       map[string]sessionActivity{},
+		shownByProject: map[string]int{},
+		projRects:      map[string]ui.Rect{},
+		sessRects:      map[string]ui.Rect{},
 	}
 }
 

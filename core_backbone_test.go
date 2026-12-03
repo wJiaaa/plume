@@ -149,8 +149,8 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	if got := len(h.app.currentScope().ExtraRoots); got != 1 {
 		t.Fatalf("追加源目录后 ExtraRoots 应为 1，实际 %d", got)
 	}
-	if !h.tester.HasText("+1") {
-		t.Fatalf("多源目录项目应显示 +1 标记，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("+1") {
+		t.Fatalf("项目行不应再显示 +1 源文件夹数标记（改由项目悬停卡展示），画面上是 %q", h.tester.Texts())
 	}
 
 	// 在项目 A 中发一条消息 -> 会话归属于项目 A。

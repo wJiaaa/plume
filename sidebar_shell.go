@@ -89,6 +89,7 @@ func (a *app) buildSidebarTopRow(c *ui.Context, p palette, topBarH, sidebarW, op
 
 // buildSidebarInner 画侧栏内部的新对话按钮与可滚动会话列表，供常规卡片侧栏和窄窗抽屉共用。
 func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scroll *ui.ScrollState) {
+	a.beginSidebarHoverCardFrame()
 	if a.sessionList.projDrag.active {
 		if _, idx := a.findProject(a.sessionList.projDrag.projID); idx < 0 || a.isSectionCollapsed(sectionKeyProjects) {
 			a.sessionList.projDrag = sidebarProjectDragState{}
@@ -121,10 +122,10 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 				}
 				pinWrap.Children(func() {
 					open := !a.isSectionCollapsed(sectionKeyPinned)
-					a.sectionHeader(c, keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, false, open, pinned, p, func() {
+					a.sectionHeader(c, keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, false, open, pinned, len(pinned), p, func() {
 						a.toggleSectionCollapsed(sectionKeyPinned)
 					}, "", nil, nil)
-					plumeCollapsibleBlock(c, keyPrefix+"col-pinned", open, reduced, func() {
+					plumeCollapse(c, keyPrefix+"col-pinned", open, reduced, func() {
 						a.buildSessionTreeNodes(c, keyPrefix+"pin-", "", groups.pinnedTree, groups.pinnedRootIDs, false, now, p)
 					})
 				})
@@ -139,7 +140,7 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 				}
 				projWrap.Children(func() {
 					open := !a.isSectionCollapsed(sectionKeyProjects)
-					a.sectionHeader(c, keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, false, open, groups.allProjectSessions, p, func() {
+					a.sectionHeader(c, keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, false, open, groups.allProjectSessions, len(a.projects), p, func() {
 						a.toggleSectionCollapsed(sectionKeyProjects)
 					}, m.SidebarNewProject(), a.openProjectCreateDialog, func() {
 						sortBtn := a.sidebarSmallIconButton(c, keyPrefix+"sec-projects-sort", m.SidebarProjectListSettings(), m.SidebarProjectListSettings(), iconListFilter, a.sessionList.projectSortMenuOpen, p, func() {
@@ -149,8 +150,8 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 						}, nil)
 						sortBtn.Bind(&a.sessionList.projectSortBtnHandle)
 					})
-					plumeCollapsibleBlock(c, keyPrefix+"col-projects", open, reduced, func() {
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
+					plumeCollapse(c, keyPrefix+"col-projects", open, reduced, func() {
+						ui.Column(c).FillWidth().Children(func() {
 							for idx, proj := range a.projects {
 								a.buildSidebarProjectGroup(c, keyPrefix, idx, proj, byProject[proj.ID], groups.projectTrees[proj.ID], groups.projectRootIDs[proj.ID], now, p)
 							}
@@ -167,12 +168,12 @@ func (a *app) buildSidebarInner(c *ui.Context, p palette, keyPrefix string, scro
 				}
 				looseWrap.Children(func() {
 					open := !a.isSectionCollapsed(sectionKeyRecent)
-					a.sectionHeader(c, keyPrefix+"sec-recent", m.SidebarSectionChats(), true, true, open, loose, p, func() {
+					a.sectionHeader(c, keyPrefix+"sec-recent", m.SidebarSectionChats(), true, true, open, loose, len(loose), p, func() {
 						a.toggleSectionCollapsed(sectionKeyRecent)
 					}, m.SidebarNewLooseChat(), func() {
 						a.openSession("")
 					}, nil)
-					plumeCollapsibleBlock(c, keyPrefix+"col-recent", open, reduced, func() {
+					plumeCollapse(c, keyPrefix+"col-recent", open, reduced, func() {
 						a.buildSessionTreeNodes(c, keyPrefix+"sess-", "", groups.looseTree, groups.looseRootIDs, false, now, p)
 					})
 				})
@@ -286,6 +287,7 @@ func (a *app) sectionHeader(
 	key, title string,
 	first, held, open bool,
 	sessions []session.Summary,
+	count int,
 	p palette,
 	onToggle func(),
 	actionLabel string,
@@ -324,7 +326,7 @@ func (a *app) sectionHeader(
 					summaryBox := ui.Row(c.Key(key + "-summary")).MinWidth(20).Justify(ui.End).AlignItems(ui.Center)
 					alpha := animateToOrJump(summaryBox, "alpha", summaryAlpha, hoverFadeAnimation(), reduced)
 					summaryBox.Opacity(alpha).Children(func() {
-						a.buildGroupActivity(c, sessions, foreground, p)
+						a.buildGroupActivity(c, sessions, count, foreground, p)
 					})
 				}
 			})

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -205,8 +206,8 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 	if got := def.thinkingEffort(); got != "" {
 		t.Fatalf("未设置 ThinkingEffort 时 thinkingEffort() 应返回空串以尊重模型默认档位，实际=%q", got)
 	}
-	if got := def.projectSortMode(); got != "updated" {
-		t.Fatalf("项目默认排序应保持队友基线 updated，实际=%q", got)
+	if got := def.projectSortMode(); got != "created" {
+		t.Fatalf("项目默认排序应与旧版一致为 created，实际=%q", got)
 	}
 	if def.diffWrapEnabled() {
 		t.Fatal("Git Diff 默认应保持队友基线不折行（false）")
@@ -358,5 +359,107 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	}
 	if userCount != 1 {
 		t.Fatalf("切模型原位重发后 SQLite 中用户消息应恰有 1 条（不重复落库），实际=%d", userCount)
+	}
+}
+
+// TestRegressionSmokeSidebarThreadHoverCardAndSticky 覆盖迁移收尾的三项真渲染布局回归：
+// 1. 后续会话与父行等宽，L 形连线完整落在高亮块内部；
+// 2. 暗色模式下悬停卡在行右侧弹出、不与行重叠且不出界；
+// 3. 项目标题行在各自项目组内吸顶，滚过上一组时被下一组项目标题顶走。
+func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
+	h := newHarness(t)
+	h.app.prefs.Theme = string(mygo.ThemeDark)
+	now := time.Now().UnixMilli()
+
+	// 1. 后续会话与父行等宽、L 形连线不画到高亮块外部。
+	parent := seedTestSession(t, h, "父行宽度基线", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "p"}}, Timestamp: now - 6000},
+		{
+			Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "r"}}, StopReason: llm.StopDone,
+			Usage: &llm.Usage{Input: 1000, Output: 500, CacheRead: 600}, Timestamp: now - 5000,
+		},
+	})
+	child := session.Summary{
+		ID: "smoke-child-1", Title: "子行高亮对齐", ForkedFrom: parent.ID, MessageCount: 2,
+		CreatedAt: now - 4000, UpdatedAt: now - 3000,
+	}
+	h.app.sessions = append(h.app.sessions, child)
+	h.settle()
+
+	parentBtn, okP := h.tester.AccessByRole(ui.RoleButton, "父行宽度基线")
+	childBtn, okC := h.tester.AccessByRole(ui.RoleButton, "子行高亮对齐")
+	if !okP || !okC {
+		t.Fatalf("找不到父/子会话行按钮：okP=%v okC=%v", okP, okC)
+	}
+	assertNear(t, "子行左边界应与父行一致（不再外缩进 14px）", childBtn.Bounds.X, parentBtn.Bounds.X)
+	assertNear(t, "子行宽度应与父行一致", childBtn.Bounds.W, parentBtn.Bounds.W)
+
+	// 2. 暗色模式下悬停卡在行右侧弹出、不与行重叠、不越过窗口边界。
+	h.tester.Move(parentBtn.Bounds.X+24, parentBtn.Bounds.Y+parentBtn.Bounds.H/2)
+	h.tester.Advance(500 * time.Millisecond)
+	h.tester.Frame()
+	h.applyUntil("暗色悬停卡统计加载", func() bool {
+		return h.app.sessionList.hoverCard.statsCache[parent.ID].loaded
+	})
+	turnsRect, okT := h.tester.Find("轮次")
+	if !okT {
+		t.Fatalf("暗色模式下未渲染会话悬停卡，画面上是 %q", h.tester.Texts())
+	}
+	if turnsRect.X <= parentBtn.Bounds.X+parentBtn.Bounds.W {
+		t.Fatalf("暗色悬停卡应位于会话行右侧不重叠：cardX=%.1f rowRight=%.1f", turnsRect.X, parentBtn.Bounds.X+parentBtn.Bounds.W)
+	}
+	h.tester.Move(900, 300)
+	h.settle()
+
+	// 3. 项目名吸顶：两个项目各 20 条会话并展开分页，滚过项目 A 时项目 A 吸顶，继续滚过项目 A 后被项目 B 顶走。
+	dA, dB := t.TempDir(), t.TempDir()
+	pA := h.app.createProject("吸顶项目A", []string{dA})
+	pB := h.app.createProject("吸顶项目B", []string{dB})
+	h.app.sessionList.shownByProject[pA.ID] = 25
+	h.app.sessionList.shownByProject[pB.ID] = 25
+	for i := 0; i < 20; i++ {
+		h.app.sessions = append(h.app.sessions,
+			session.Summary{
+				ID: fmt.Sprintf("sticky-a-%d", i), Title: fmt.Sprintf("A会话%d", i),
+				ProjectID: pA.ID, CWD: dA, MessageCount: 2, CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
+			},
+			session.Summary{
+				ID: fmt.Sprintf("sticky-b-%d", i), Title: fmt.Sprintf("B会话%d", i),
+				ProjectID: pB.ID, CWD: dB, MessageCount: 2, CreatedAt: now - int64(40+i)*1000, UpdatedAt: now - int64(40+i)*1000,
+			},
+		)
+	}
+	h.settle()
+
+	headA0, okA := h.tester.Find("吸顶项目A")
+	headB0, okB := h.tester.Find("吸顶项目B")
+	if !okA || !okB {
+		t.Fatalf("找不到吸顶项目标题：okA=%v okB=%v", okA, okB)
+	}
+	// 向下滚动 220px（落在项目 A 中部）：项目 A 标题应吸顶不随内容滚出视口，项目 B 上移。
+	h.app.sidebarScroll.Y = 220
+	h.tester.Frame()
+	h.tester.Frame()
+	headA1, okA1 := h.tester.Find("吸顶项目A")
+	headB1, okB1 := h.tester.Find("吸顶项目B")
+	if !okA1 || !okB1 {
+		t.Fatalf("滚到项目 A 中部后项目标题应仍可见：okA1=%v okB1=%v", okA1, okB1)
+	}
+	if headA1.Y < headA0.Y-80 {
+		t.Fatalf("滚过 220px 时项目 A 标题应吸顶而不是线性滚走：y0=%.1f y1=%.1f", headA0.Y, headA1.Y)
+	}
+	if headB1.Y >= headB0.Y {
+		t.Fatalf("滚动后项目 B 应向上移动：y0=%.1f y1=%.1f", headB0.Y, headB1.Y)
+	}
+	// 继续滚过项目 A 全部会话（800px）：项目 B 标题顶上并吸顶。
+	h.app.sidebarScroll.Y = 800
+	h.tester.Frame()
+	h.tester.Frame()
+	headB2, okB2 := h.tester.Find("吸顶项目B")
+	if !okB2 {
+		t.Fatal("滚过项目 A 后项目 B 标题应吸顶可见")
+	}
+	if headB2.Y > headA1.Y+2 {
+		t.Fatalf("滚过项目 A 后项目 B 应顶替吸顶位：bY=%.1f aStickyY=%.1f", headB2.Y, headA1.Y)
 	}
 }

@@ -315,4 +315,8 @@ var (
 	iconGitPullRequestArrow = icons.GitPullRequestArrow
 	iconRows3               = icons.Rows3
 	iconList                = icons.List
+	iconChevronBold         = icons.ChevronBold
+	iconClock               = icons.Clock
+	iconCalendarPlus        = icons.CalendarPlus
+	iconFileDown            = icons.FileDown
 )

@@ -2,8 +2,12 @@
 package main
 
 import (
+	"fmt"
 	"sort"
 
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 	"plume/internal/project"
 	"plume/internal/session"
 )
@@ -256,45 +260,6 @@ func buildSessionTree(list []session.Summary) []sessionTreeNode {
 	return out
 }
 
-func (a *app) isParentSessionCollapsed(parentID string) bool {
-	if a.sessionList.collapsedParents == nil {
-		return false
-	}
-	return a.sessionList.collapsedParents[parentID]
-}
-
-func (a *app) toggleParentSessionCollapsed(parentID string) {
-	if a.sessionList.collapsedParents == nil {
-		a.sessionList.collapsedParents = map[string]bool{}
-	}
-	if a.sessionList.collapsedParents[parentID] {
-		delete(a.sessionList.collapsedParents, parentID)
-	} else {
-		a.sessionList.collapsedParents[parentID] = true
-	}
-}
-
-func (a *app) expandParentForSession(sessionID string) {
-	if sessionID == "" || len(a.sessionList.collapsedParents) == 0 {
-		return
-	}
-	cur := sessionID
-	visited := map[string]bool{cur: true}
-	for {
-		s, ok := a.findSession(cur)
-		if !ok {
-			return
-		}
-		pid := s.ParentID()
-		if pid == "" || visited[pid] {
-			return
-		}
-		delete(a.sessionList.collapsedParents, pid)
-		visited[pid] = true
-		cur = pid
-	}
-}
-
 // groupActivityOf 计算折叠分组标题右侧的状态摘要，次序对齐 activity.ts：等批准 > 在跑 > 失败 > 完成 > 无。
 func (a *app) groupActivityOf(sessions []session.Summary) (mark groupActivityMark, activeCount int) {
 	approvalCount := 0
@@ -327,4 +292,32 @@ func (a *app) groupActivityOf(sessions []session.Summary) (mark groupActivityMar
 	default:
 		return groupMarkNone, 0
 	}
+}
+
+func (a *app) buildGroupActivity(c *ui.Context, sessions []session.Summary, count int, countColor ui.Color, p palette) {
+	m := locales.In(c.Locale())
+	mark, activeCount := a.groupActivityOf(sessions)
+	switch mark {
+	case groupMarkApproval:
+		a.groupActivityDot(c, m.SidebarGroupApproval(activeCount), p.warning)
+	case groupMarkRunning:
+		tip := m.SidebarGroupRunning(activeCount)
+		ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
+			drawActionSpinner(c, 14, p.accent, a.reduceMotion(c))
+		})
+	case groupMarkFailed:
+		a.groupActivityDot(c, m.SidebarStatusFailedUnread(), p.danger)
+	case groupMarkDone:
+		a.groupActivityDot(c, m.SidebarStatusDoneUnread(), p.ok)
+	default:
+		if count > 0 {
+			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(12).TextColor(countColor).SingleLine()
+		}
+	}
+}
+
+func (a *app) groupActivityDot(c *ui.Context, tip string, col ui.Color) {
+	ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
+		statusDot(c, 7, col, false)
+	})
 }
