@@ -1,0 +1,201 @@
+// builtin_session.go 实现内置 session:// 只读处理器：顶层非归档排除自读列表、转录脱敏与 1-based 单条索引。
+package resources
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const maxListedSessions = 20
+
+// TranscriptRole 表示会话转录中的消息角色。
+type TranscriptRole string
+
+const (
+	// RoleUser 表示用户输入消息。
+	RoleUser TranscriptRole = "user"
+	// RoleAssistant 表示助手回复消息。
+	RoleAssistant TranscriptRole = "assistant"
+	// RoleToolResult 表示工具原始回传结果（在 session:// 转录中必须丢弃）。
+	RoleToolResult TranscriptRole = "toolResult"
+)
+
+// SessionSummary 描述供 session:// 列表筛选所需的最小会话摘要。
+type SessionSummary struct {
+	ID        string
+	Title     string
+	ParentID  string
+	Archived  bool
+	UpdatedAt int64
+}
+
+// TranscriptMessage 描述单条历史会话消息的脱敏视图。
+type TranscriptMessage struct {
+	Role      TranscriptRole
+	Text      string
+	Synthetic bool
+	// ToolNames 仅保留助手调用过的工具名，严禁携带调用参数或工具结果。
+	ToolNames []string
+}
+
+// SessionProvider 解耦 session:// 处理器与具体存储实现，避免直接依赖 internal/session。
+type SessionProvider interface {
+	ListSessions(ctx context.Context) ([]SessionSummary, error)
+	LoadTranscript(ctx context.Context, sessionID string) ([]TranscriptMessage, error)
+}
+
+type sessionHandler struct {
+	provider SessionProvider
+}
+
+// NewSessionHandler 创建内置 session:// 只读处理器。
+func NewSessionHandler(provider SessionProvider) Handler {
+	return &sessionHandler{provider: provider}
+}
+
+func (h *sessionHandler) Scheme() string      { return SchemeSession }
+func (h *sessionHandler) Description() string { return "其它顶层会话的对话转录" }
+func (h *sessionHandler) Writable() bool      { return false }
+
+func (h *sessionHandler) Locate(context.Context, ParsedURL, Scope) (string, error) {
+	return "", nil
+}
+
+func (h *sessionHandler) Write(context.Context, ParsedURL, string, Scope) error {
+	return ErrReadOnly
+}
+
+func (h *sessionHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
+	if h.provider == nil {
+		return nil, nil
+	}
+	all, err := h.provider.ListSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]SessionSummary, 0, len(all))
+	for _, s := range all {
+		if s.ID == "" || s.Archived || s.ParentID != "" || s.ID == scope.SessionID {
+			continue
+		}
+		filtered = append(filtered, s)
+	}
+	sort.Slice(filtered, func(i, j int) bool {
+		if filtered[i].UpdatedAt != filtered[j].UpdatedAt {
+			return filtered[i].UpdatedAt > filtered[j].UpdatedAt
+		}
+		return filtered[i].ID < filtered[j].ID
+	})
+	if len(filtered) > maxListedSessions {
+		filtered = filtered[:maxListedSessions]
+	}
+	out := make([]Entry, 0, len(filtered))
+	for _, s := range filtered {
+		title := strings.TrimSpace(s.Title)
+		if title == "" {
+			title = "未命名会话"
+		}
+		out = append(out, Entry{
+			Value:       SchemeSession + "://" + s.ID,
+			Description: title,
+		})
+	}
+	return out, nil
+}
+
+func (h *sessionHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
+	if h.provider == nil {
+		return Resource{}, ErrNotFound
+	}
+	if len(parsed.Segments) == 0 || len(parsed.Segments) > 2 {
+		return Resource{}, fmt.Errorf("%w: expected session://<id> or session://<id>/<n>", ErrInvalidURL)
+	}
+	targetID := parsed.Segments[0]
+	if scope.SessionID != "" && targetID == scope.SessionID {
+		return Resource{}, fmt.Errorf("%w: cannot read current session %s", ErrInvalidURL, targetID)
+	}
+	rawMsgs, err := h.provider.LoadTranscript(ctx, targetID)
+	if err != nil {
+		return Resource{}, err
+	}
+	rendered := renderVisibleTranscript(rawMsgs)
+
+	if len(parsed.Segments) == 2 {
+		if len(rendered) == 0 {
+			return Resource{}, fmt.Errorf("%w: session %s has no visible messages", ErrInvalidRange, targetID)
+		}
+		idx, err := strconv.Atoi(parsed.Segments[1])
+		if err != nil || idx < 1 || idx > len(rendered) {
+			return Resource{}, fmt.Errorf("%w: message index %q out of range (1..%d)", ErrInvalidRange, parsed.Segments[1], len(rendered))
+		}
+		return Resource{
+			URL:         fmt.Sprintf("%s://%s/%d", SchemeSession, targetID, idx),
+			Content:     rendered[idx-1],
+			ContentType: "text/plain",
+			Origin:      OriginSession,
+		}, nil
+	}
+
+	var b strings.Builder
+	for i, item := range rendered {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "[%d] %s", i+1, item)
+	}
+	return Resource{
+		URL:         SchemeSession + "://" + targetID,
+		Content:     b.String(),
+		ContentType: "text/plain",
+		Origin:      OriginSession,
+	}, nil
+}
+
+func renderVisibleTranscript(msgs []TranscriptMessage) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		switch m.Role {
+		case RoleUser:
+			if m.Synthetic {
+				continue
+			}
+			if text := strings.TrimSpace(m.Text); text != "" {
+				out = append(out, "用户: "+text)
+			}
+		case RoleAssistant:
+			text := strings.TrimSpace(m.Text)
+			cleanTools := filterToolNames(m.ToolNames)
+			if len(cleanTools) > 0 {
+				suffix := "（调用了 " + strings.Join(cleanTools, "、") + "）"
+				if text != "" {
+					text += "\n" + suffix
+				} else {
+					text = suffix
+				}
+			}
+			if text != "" {
+				out = append(out, "助手: "+text)
+			}
+		default:
+			// 显式白名单：丢弃 toolResult 及一切未知/内部角色（如 system）。
+			continue
+		}
+	}
+	return out
+}
+
+func filterToolNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
