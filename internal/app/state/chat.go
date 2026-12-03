@@ -4,6 +4,7 @@ package state
 import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -205,6 +206,7 @@ type AcItemKind uint8
 const (
 	AcKindCommand AcItemKind = iota
 	AcKindClear
+	AcKindManage
 	AcKindFile
 	AcKindDir
 	AcKindSession
@@ -221,6 +223,7 @@ type AcItem struct {
 	Subtitle    string
 	Badge       string
 	Insert      string
+	CommandName string
 	SessionID   string
 	CommandPath string
 	SkillPath   string
@@ -232,13 +235,6 @@ type AcFileEntry struct {
 	Abs       string
 	IsDir     bool
 	RootLabel string
-}
-
-type LocalCommand struct {
-	Name        string
-	Description string
-	Path        string
-	SourceKind  string
 }
 
 type LocalSkill struct {
@@ -264,6 +260,8 @@ type AcItemsCacheKey struct {
 
 type ComposerAutocompleteState struct {
 	Open           bool
+	SlashWasActive bool
+	Expanding      bool
 	Trigger        ComposerTrigger
 	Dismissed      ComposerTrigger
 	Items          []AcItem
@@ -291,7 +289,7 @@ type ComposerAutocompleteState struct {
 	ExtCacheAt      time.Time
 	ExtCacheLoading bool
 	ExtCacheGen     int
-	Commands        []LocalCommand
+	Commands        []commands.DiskCommand
 	Skills          []LocalSkill
 }
 

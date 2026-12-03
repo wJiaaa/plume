@@ -6,12 +6,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	subsettingsappearance "plume/internal/app/settings/appearance"
 	subsettingscatalog "plume/internal/app/settings/catalog"
+	subsettingscommands "plume/internal/app/settings/commands"
 	subsettingsdialog "plume/internal/app/settings/dialog"
 	subsettingsmodels "plume/internal/app/settings/models"
 	subsettingsproviders "plume/internal/app/settings/providers"
 	subsettingsstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
@@ -55,6 +57,34 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 func (a *app) hasSettingsChildOverlay() bool {
 	a.ensureBus()
 	return subsettingsdialog.HasSettingsChildOverlay(&a.App)
+}
+func (a *app) openCommandsSettings() {
+	a.ensureBus()
+	subsettingsdialog.OpenCommandsSettings(&a.App)
+}
+func (a *app) switchSettingsSection(id state.SettingsSectionID) {
+	a.ensureBus()
+	subsettingsdialog.SwitchSettingsSection(&a.App, id)
+}
+func (a *app) commandsState() *subsettingscommands.State {
+	a.ensureBus()
+	return subsettingsdialog.CommandsState(&a.App)
+}
+func (a *app) refreshSettingsCommands(force bool) {
+	a.ensureBus()
+	subsettingsdialog.RefreshSettingsCommands(&a.App, force)
+}
+func (a *app) commandsSettingsProjects() []subsettingscommands.ProjectChoice {
+	a.ensureBus()
+	return subsettingsdialog.CommandsSettingsProjects(&a.App)
+}
+func (a *app) commandsSettingsActiveCWD() string {
+	a.ensureBus()
+	return subsettingsdialog.CommandsSettingsActiveCWD(&a.App)
+}
+func (a *app) removeCommandFromSettings(cmd commands.DiskCommand, cwd string, m locales.Messages) {
+	a.ensureBus()
+	subsettingsdialog.RemoveCommandFromSettings(&a.App, cmd, cwd, m)
 }
 
 var accentPresets = subsettingsdialog.AccentPresets

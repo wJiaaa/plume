@@ -68,6 +68,7 @@ func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 
 	if !a.SettingsOpen && !moving && progress <= settingsOverlayEpsilon {
 		a.SettingsGeneralActive = false
+		a.deactivateCommandsSettings()
 		a.ColorPickerKey = ""
 		return
 	}
@@ -85,6 +86,10 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 		}
 	} else {
 		a.SettingsGeneralActive = false
+	}
+	if leaving || a.SettingsSection != state.SecCommands {
+		// 退场或切离命令页时立即清理激活态与子浮层；buildCommandsSettingsPage 在 !SettingsOpen 时仅静态渲染不再重扫。
+		a.deactivateCommandsSettings()
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
 		storage.RefreshStorageInfo(a.App)
@@ -226,6 +231,8 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									appearance.BuildAppearancePage(a.App, c, p, m)
 								case state.SecGeneral:
 									a.buildGeneralPage(c, p, m)
+								case state.SecCommands:
+									a.buildCommandsSettingsPage(c, p, m)
 								case state.SecStorage:
 									storage.BuildStoragePage(a.App, c, p, m)
 								case state.SecAbout:
@@ -292,12 +299,7 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 									return
 								}
 								if a.SettingsSection != id {
-									a.SettingsSection = id
-									a.SettingsScroll = ui.ScrollState{}
-									a.ColorPickerKey = ""
-									if id == state.SecStorage {
-										storage.RefreshStorageInfo(a.App)
-									}
+									a.switchSettingsSection(id)
 								}
 							})
 						}

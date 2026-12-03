@@ -34,7 +34,11 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 	cur := lb.Images[lb.Index]
 	var source ui.ImageSource
 	var bmpLoading bool
-	if filepath.IsAbs(cur.Path) {
+	if cur.Path == "" && cur.Data != "" {
+		var bmp *ui.Bitmap
+		bmp, bmpLoading = a.inlineImageBitmapState(cur.Data)
+		source = bmp
+	} else if filepath.IsAbs(cur.Path) {
 		source, bmpLoading = a.markdownImageSourceState(cur.Root, cur.Path)
 	} else {
 		var bmp *ui.Bitmap

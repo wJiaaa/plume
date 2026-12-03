@@ -203,6 +203,8 @@ func (a *app) view(c *ui.Context) {
 							topRow.Children(func() {
 								if showTitle {
 									a.buildChatTitleControl(c, p)
+									ui.Spacer(c).MinWidth(4)
+									deskoverlays.BuildEnvironmentToggle(&a.App, c, p)
 								}
 							})
 							ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
@@ -251,6 +253,8 @@ func (a *app) view(c *ui.Context) {
 							Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
 							if showTitle {
 								a.buildChatTitleControl(c, p)
+								ui.Spacer(c).MinWidth(4)
+								deskoverlays.BuildEnvironmentToggle(&a.App, c, p)
 							}
 						})
 					}

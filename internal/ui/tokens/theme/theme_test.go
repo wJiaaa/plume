@@ -378,3 +378,94 @@ func TestDrawFrostedSurfaceOpacity(t *testing.T) {
 		t.Fatalf("opacity=1 时 0.60 白色覆盖黑底应接近 153，got R=%d", rFull)
 	}
 }
+
+func TestDialogMotionTrackCustomDurationAndReduced(t *testing.T) {
+	var tr DialogMotionTrack
+	t0 := time.Unix(2000, 0)
+
+	// 初始开启且非减弱动效：按 CardEnterDuration (150ms) 启动。
+	p0, moving, rem := tr.SyncWithDuration(t0, true, false, CardEnterDuration, CardExitDuration)
+	if p0 != 0 || !moving || rem != CardEnterDuration {
+		t.Fatalf("自定义时长首帧开启异常: p=%v moving=%v rem=%v", p0, moving, rem)
+	}
+	pMid, moving, remMid := tr.Sample(t0.Add(75 * time.Millisecond))
+	if !moving || pMid <= 0.4 || pMid >= 1 || remMid != 75*time.Millisecond {
+		t.Fatalf("自定义入场中段异常: p=%v moving=%v rem=%v", pMid, moving, remMid)
+	}
+	if pEnd, moving, remEnd := tr.Sample(t0.Add(CardEnterDuration)); pEnd != 1 || moving || remEnd != 0 {
+		t.Fatalf("入场 150ms 后应收敛到 1: p=%v moving=%v rem=%v", pEnd, moving, remEnd)
+	}
+
+	// 关闭时按 CardExitDuration (120ms) 退场。
+	pClose, moving, remClose := tr.SyncWithDuration(t0.Add(200*time.Millisecond), false, false, CardEnterDuration, CardExitDuration)
+	if pClose != 1 || !moving || remClose != CardExitDuration {
+		t.Fatalf("自定义时长关闭首帧异常: p=%v moving=%v rem=%v", pClose, moving, remClose)
+	}
+	if pClosed, moving, _ := tr.Sample(t0.Add(200*time.Millisecond + CardExitDuration)); pClosed != 0 || moving {
+		t.Fatalf("退场 120ms 后应收敛到 0: p=%v moving=%v", pClosed, moving)
+	}
+
+	// 减弱动效立即瞬切。
+	if p, moving, rem := tr.SyncWithDuration(t0.Add(400*time.Millisecond), true, true, CardEnterDuration, CardExitDuration); p != 1 || moving || rem != 0 {
+		t.Fatalf("减弱动效打开应瞬切为 1: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+	if p, moving, rem := tr.SyncWithDuration(t0.Add(410*time.Millisecond), false, true, CardEnterDuration, CardExitDuration); p != 0 || moving || rem != 0 {
+		t.Fatalf("减弱动效关闭应瞬切为 0: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+}
+
+func TestDialogScaleFadeEffectAtOrigins(t *testing.T) {
+	margin := ui.Point{X: 16, Y: 16}
+	for _, tc := range []struct {
+		name    string
+		originX float32
+		originY float32
+	}{
+		{name: "top-right", originX: 1, originY: 0},
+		{name: "center", originX: 0.5, originY: 0.5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tr DialogMotionTrack
+			open := false
+			tester := ui.NewTester(func(c *ui.Context) {
+				tr.SyncWithDuration(c.Now(), open, false, CardEnterDuration, CardExitDuration)
+				c.Root().Background(ui.RGB(0, 0, 0))
+				ui.Box(c.Key("env-card")).Absolute().Left(40).Top(40).Size(200, 200).
+					Background(ui.RGB(220, 220, 220)).Cache().
+					Effect(DialogScaleFadeEffectAt(&tr, tc.originX, tc.originY, margin))
+			}, 300, 300)
+
+			// 初始关闭态：完全透明不可见。
+			tester.Frame()
+			if px := tester.Image().RGBAAt(140, 140); px.R != 0 {
+				t.Fatalf("关闭态不应绘制像素: got=%v", px)
+			}
+
+			// 开启并推进极短时间（~15ms，scale 约 0.985），验证无 panic 且锚点像素符合几何预期。
+			open = true
+			tester.Frame()
+			tester.Advance(15 * time.Millisecond)
+			tester.Frame()
+			imgMid := tester.Image()
+			if mid := imgMid.RGBAAt(140, 140); mid.R == 0 || mid.R >= 220 {
+				t.Fatalf("%s 中段中心亮度应在 (0, 220): got=%v", tc.name, mid)
+			}
+			if tc.originX == 1 && tc.originY == 0 {
+				// 右上角锚点 (240, 40) 保持贴边：右上角内侧 (239, 41) 应点亮，而左下角最外缘 (40, 239) 已向右上收缩为黑底。
+				if trPx := imgMid.RGBAAt(239, 41); trPx.R == 0 {
+					t.Fatalf("右上角锚点缩放时右上缘 (239,41) 应保持贴边点亮，got=%v", trPx)
+				}
+				if blPx := imgMid.RGBAAt(40, 239); blPx.R != 0 {
+					t.Fatalf("右上角锚点缩放时左下最外缘 (40,239) 应收缩回黑底，got=%v", blPx)
+				}
+			}
+
+			// 推进到落定：全卡片恢复满亮 220。
+			tester.Advance(CardEnterDuration)
+			tester.Frame()
+			if steady := tester.Image().RGBAAt(140, 140); steady.R != 220 {
+				t.Fatalf("%s 落定后中心应恢复 220，got=%v", tc.name, steady)
+			}
+		})
+	}
+}

@@ -27,7 +27,7 @@
    - `resources/` 仅留安装包图标源 `icon.png`；运行期图片/SVG 一律归入 `internal/infra/assets/`；
    - `pkg/` 保持独立 `go.mod`、纯 Go 标准库、零第三方依赖、零 cgo。
 
-### 2. 实际落地原子分层全景（双模块共 80 个生产包：根 `main` + 76 个 `internal/` 原子包 + 3 个 `pkg/` 契约包）
+### 2. 实际落地原子分层全景（双模块共 83 个生产包：根 `main` + 79 个 `internal/` 原子包 + 3 个 `pkg/` 契约包）
 
 ```text
 plume/
@@ -40,12 +40,13 @@ plume/
     │   ├── locales/                           ←   双语词表与生成访问器（mygo.json 指向本目录）
     │   ├── platform/                          ←   OS 原子原语（macOS 字体平滑 / Windows 环境变量）
     │   └── storage/{prefs,vault}              ←   本地原子持久化（preferences.json 队列 / 加密密钥库）
-    ├── core/                                  ← L1 核心业务领域（18 包，零 GUI）
+    ├── core/                                  ← L1 核心业务领域（19 包，零 GUI）
     │   ├── llm/{.,catalog,transfer,anthropic,openai,ops}
     │   ├── providers/{.,magpie}
     │   ├── workspace/{.,project,sandbox,gitutil,scratch,resources}
     │   ├── session/                           ←   SQLite 会话/记录/草稿/队列/费用账本（11 文件）
     │   ├── agent/{.,tools}
+    │   ├── commands/                          ←   自定义斜杠命令解析、多源发现与参数扩展（6 文件）
     │   └── skinstudio/                        ←   AI 换肤领域引擎（8 文件）
     ├── plugin/                                ← L1/L3 原生插件微内核（5 包）
     │   ├── host/{.,uibatch,trust,transport}
@@ -55,10 +56,10 @@ plume/
     │   ├── atoms/{layout,action,feedback,display}
     │   ├── molecules/{form,table,overlay}
     │   └── engines/{thinking,pluginsurface,markdown/{.,tail,syntax,spans}}
-    └── app/                                   ← L3 垂直原子桌面业务层（7 大域 32 包，每包 ≤ 12 文件）
-        ├── state/{.,anim,kit,prefs}           ←   共享状态内核、Bus 事件总线、动效/UI 工具箱与偏好模型
+    └── app/                                   ← L3 垂直原子桌面业务层（7 大域 34 包，每包 ≤ 12 文件）
+        ├── state/{.,anim,environment,kit,prefs} ← 共享状态内核、Bus 事件总线、环境卡片、动效/UI 工具箱与偏好模型
         ├── panel/{terminal,files,preview,git,skinstudio,frame}
-        ├── settings/{providers,catalog,appearance,storage,models,dialog}
+        ├── settings/{providers,catalog,appearance,storage,commands,models,dialog}
         ├── desktop/{bridge,media,overlays,updater,windows}
         ├── sidebar/{sessions,projects,rail}
         ├── chat/{filelink,modelmenu,markdown,tools,running,composer,transcript}

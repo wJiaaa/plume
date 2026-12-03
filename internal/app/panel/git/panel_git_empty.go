@@ -5,10 +5,12 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -216,4 +218,119 @@ func (a *view) buildGitDeleteBranchConfirmDialog(c *ui.Context, tabID int, st *s
 			})
 		},
 	})
+}
+
+func sameGitScope(panelCWD, panelRoot, cwd, root string) bool {
+	if cwd != "" && panelCWD != "" && filepath.Clean(panelCWD) == filepath.Clean(cwd) {
+		return true
+	}
+	return root != "" && panelRoot != "" && filepath.Clean(panelRoot) == filepath.Clean(root)
+}
+
+func (a *view) cachedGitStatusFor(cwd string) (*gitutil.Status, bool) {
+	if cwd == "" {
+		return nil, false
+	}
+	if a.GitStatusPath == cwd && a.GitStatus != nil {
+		cp := *a.GitStatus
+		return &cp, true
+	}
+	if e := a.WorkspaceCache[cwd]; e != nil && e.HasGit {
+		cp := e.GitStatus
+		return &cp, true
+	}
+	if st, ok := a.GitStatusCache[cwd]; ok {
+		cp := st
+		return &cp, true
+	}
+	return nil, false
+}
+
+func (a *view) findVisibleGitPanelForCWD(cwd string) *state.GitPanelState {
+	if !a.PanelOpen || cwd == "" {
+		return nil
+	}
+	root := ""
+	if st, ok := a.cachedGitStatusFor(cwd); ok && st != nil {
+		root = st.Root
+	}
+	for _, tab := range a.PanelTabs {
+		if tab != nil && tab.Id == a.ActivePanelTabID && tab.Kind == state.PanelGit && tab.Git != nil &&
+			sameGitScope(tab.Git.Cwd, tab.Git.Status.Root, cwd, root) {
+			return tab.Git
+		}
+	}
+	return nil
+}
+
+// populateEnvironmentGitHost 向环境卡片视图填充当前会话的共享 Git 快照、分支缓存与单飞安全回调。
+func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	hasProject := a.CurrentProject() != nil
+	if !hasProject && host.SessionID != "" {
+		if s, ok := a.FindSession(host.SessionID); ok && strings.TrimSpace(s.ProjectID) != "" {
+			hasProject = true
+		}
+	}
+	host.HasProject = hasProject
+	host.GitSwitching = a.BranchSwitching
+	if cwd == "" {
+		return
+	}
+	st, checked := a.cachedGitStatusFor(cwd)
+	if !checked && !a.GitStatusBusy {
+		a.Bus.RefreshGitStatusFor(cwd, false)
+	}
+	if checked && st != nil {
+		host.GitRepoChecked, host.GitRepoProblem = true, st.ErrReason
+		host.GitIsRepo, host.GitStatus = st.IsRepo && st.ErrReason == "", st
+		if st.IsDefaultBranch {
+			host.GitDefaultBranch = st.Branch
+		}
+	}
+	if list, ok := a.BranchCache[cwd]; ok {
+		cp := list
+		host.GitBranches = &cp
+	} else if e := a.WorkspaceCache[cwd]; e != nil && e.HasBranch {
+		cp := e.Branches
+		host.GitBranches = &cp
+	}
+	host.OnRefreshGit = func(dir string) {
+		if a.GitStatusBusy && a.GitStatusPath == dir {
+			return
+		}
+		a.Bus.RefreshGitStatusFor(dir, true)
+	}
+	host.OnLoadBranches = func(dir string) {
+		if a.BranchLoadingCWD != dir {
+			a.Bus.LoadBranchesFor(dir)
+		}
+	}
+	host.OnInitGit = a.initEnvGitRepo
+	host.OnSwitchBranch = a.Bus.SwitchGitBranch
+	host.OnCreateBranch = a.Bus.CreateAndSwitchGitBranch
+	host.OnOpenCommitDialog = a.openEnvCommitDialog
+	host.OnGitAction = func(dir string, action envview.GitActionKind, _ string) {
+		a.runEnvGitQuickAction(dir, action)
+	}
+}
+
+func (a *view) initEnvGitRepo(cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || a.EnvCard.GitWork.Initializing {
+		return
+	}
+	a.EnvCard.GitWork.Initializing = true
+	update := a.Update
+	go func() {
+		err := gitutil.InitRepo(context.Background(), cwd)
+		update(func() {
+			a.EnvCard.GitWork.Initializing = false
+			if err != nil {
+				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
+				return
+			}
+			a.syncAfterEnvOrPanelGitMutation(cwd)
+		})
+	}()
 }

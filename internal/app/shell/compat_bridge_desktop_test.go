@@ -9,6 +9,7 @@ import (
 	subdesktopupdater "plume/internal/app/desktop/updater"
 	subdesktopwindows "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -116,6 +117,22 @@ func (a *app) openSingleMarkdownImageLightbox(root, path, title string) {
 	a.ensureBus()
 	subdesktopoverlays.OpenSingleMarkdownImageLightbox(&a.App, root, path, title)
 }
+func (a *app) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
+	a.ensureBus()
+	subdesktopoverlays.BuildEnvironmentCard(&a.App, c, sv, width, p)
+}
+func (a *app) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
+	a.ensureBus()
+	subdesktopoverlays.BuildEnvironmentToggle(&a.App, c, p)
+}
+func (a *app) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, index int) {
+	a.ensureBus()
+	subdesktopoverlays.OpenContentImagesLightbox(&a.App, c, imgs, index)
+}
+func (a *app) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
+	a.ensureBus()
+	return subdesktopoverlays.InlineImageBitmapState(&a.App, data)
+}
 func (a *app) toggleCmdK(c *ui.Context) { a.ensureBus(); subdesktopoverlays.ToggleCmdK(&a.App, c) }
 func (a *app) unreadNotificationCount() int {
 	a.ensureBus()
@@ -219,6 +236,14 @@ func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
 func (a *app) pushDraftToSessionWindow(sessionID, text string) {
 	a.ensureBus()
 	subdesktopwindows.PushDraftToSessionWindow(&a.App, sessionID, text)
+}
+func (a *app) sessionWindowCommandArgHint(sw *state.SessionPopoutWindow, m locales.Messages) (string, string, bool) {
+	a.ensureBus()
+	return subdesktopwindows.SessionWindowCommandArgHint(&a.App, sw, m)
+}
+func (a *app) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw string, later bool, setText func(string)) {
+	a.ensureBus()
+	subdesktopwindows.SubmitSessionWindowComposer(&a.App, sw, raw, later, setText)
 }
 func (a *app) restoreSessionPanelState(sessionID string) {
 	a.ensureBus()

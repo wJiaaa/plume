@@ -100,6 +100,21 @@ func OnWorkspaceChanged(a *state.App) {
 	(&view{App: a}).onWorkspaceChanged()
 }
 
+// LoadBranchesFor 异步加载指定工作区目录的 Git 分支列表并缓存。
+func LoadBranchesFor(a *state.App, cwd string) {
+	(&view{App: a}).loadBranchesFor(cwd)
+}
+
+// SwitchGitBranch 将指定工作区切换到目标 Git 分支并刷新界面状态。
+func SwitchGitBranch(a *state.App, cwd, target string) {
+	(&view{App: a}).switchGitBranch(cwd, target)
+}
+
+// CreateAndSwitchGitBranch 在指定工作区新建并切换到目标 Git 分支。
+func CreateAndSwitchGitBranch(a *state.App, cwd, target string) {
+	(&view{App: a}).createAndSwitchGitBranch(cwd, target)
+}
+
 func OpenProjectCreateDialog(a *state.App) {
 	(&view{App: a}).openProjectCreateDialog()
 }

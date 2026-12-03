@@ -84,9 +84,10 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 			st.CommitDialogOpen = false
 			a.PushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
 			if pushAfter {
+				a.syncAfterEnvOrPanelGitMutation(st.Cwd)
 				a.runGitRemoteSync(st, "push", locales.GitPush(), gitutil.Push)
 			} else {
-				a.refreshGitPanel(st)
+				a.syncAfterEnvOrPanelGitMutation(st.Cwd)
 			}
 			a.Bus.NotifyPopoutWindows()
 		})

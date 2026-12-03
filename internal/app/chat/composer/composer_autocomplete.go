@@ -8,7 +8,7 @@ import (
 )
 
 // composer_autocomplete.go 实现输入框的 @ 引用（工作区文件/目录、历史会话、本机文件选择）、
-// / 命令（内置 /clear 与本地 Markdown 命令展开）和 $ 技能补全浮层。
+// / 命令（内置 /clear、/commands 与本地 Markdown 命令展开）和 $ 技能补全浮层。
 
 const (
 	acSourceProject  = "project"
@@ -21,7 +21,14 @@ const (
 	acMaxResults = 40
 )
 
-// parseComposerTrigger 检查光标前的词元是否处于 / 命令、@ 引用或 $ 技能补全上下文中。
+func isCommandTokenRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') ||
+		(r >= 'A' && r <= 'Z') ||
+		(r >= '0' && r <= '9') ||
+		r == ':' || r == '_' || r == '-'
+}
+
+// ParseComposerTrigger 检查光标前的词元是否处于 / 命令、@ 引用或 $ 技能补全上下文中。
 // cursorRunes 为 rune 偏移；若 < 0 则默认位于文本末尾。
 func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 	runes := []rune(text)
@@ -31,21 +38,33 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 	if cursorRunes == 0 {
 		return state.ComposerTrigger{}
 	}
+	// 光标紧贴后续非空白字符时不弹补全，避免在词中编辑时误弹。
+	if cursorRunes < len(runes) && !unicode.IsSpace(runes[cursorRunes]) {
+		return state.ComposerTrigger{}
+	}
 
-	// 1. 行首（允许前导空白）的 / 命令：/ 后直到光标之间不能出现空白。
+	backticks := 0
+	for i := 0; i < cursorRunes; i++ {
+		if runes[i] == '`' {
+			backticks++
+		}
+	}
+	inInlineCode := backticks%2 == 1
+
+	// 1. 行首（允许前导空白）的 / 命令：反引号行内代码中不触发，/ 后仅允许 [a-zA-Z0-9:_-]。
 	leading := 0
 	for leading < cursorRunes && unicode.IsSpace(runes[leading]) {
 		leading++
 	}
-	if leading < cursorRunes && runes[leading] == '/' {
-		hasSpace := false
+	if !inInlineCode && leading < cursorRunes && runes[leading] == '/' {
+		valid := true
 		for i := leading + 1; i < cursorRunes; i++ {
-			if unicode.IsSpace(runes[i]) {
-				hasSpace = true
+			if !isCommandTokenRune(runes[i]) {
+				valid = false
 				break
 			}
 		}
-		if !hasSpace {
+		if valid {
 			return state.ComposerTrigger{
 				Kind:      state.TriggerSlash,
 				StartRune: leading,
@@ -55,14 +74,14 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 		}
 	}
 
-	// 2. 光标所在词元开头的 @ 或 $（其前必须是行首或空白，避免 email 等误触发）。
+	// 2. 光标所在词元开头的 @ 或 $（其前必须是行首或空白，避免 email 等误触发；行内代码中不触发 $）。
 	wordStart := cursorRunes
 	for wordStart > 0 && !unicode.IsSpace(runes[wordStart-1]) {
 		wordStart--
 	}
 	if wordStart < cursorRunes {
 		ch := runes[wordStart]
-		if ch == '@' || ch == '$' {
+		if ch == '@' || (ch == '$' && !inInlineCode) {
 			kind := state.TriggerAt
 			if ch == '$' {
 				kind = state.TriggerDollar
@@ -90,10 +109,76 @@ func replaceRuneRange(text string, startRune, endRune int, replacement string) (
 	return string(out), startRune + len(rep)
 }
 
+// applyCompletionInsert 替换补全区间：若被替换段之后紧跟空白字符则不重复追加空格，否则追加一个空格。
+func applyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
+	runes := []rune(text)
+	end := min(max(endRune, 0), len(runes))
+	rep := baseInsert
+	if end >= len(runes) || !unicode.IsSpace(runes[end]) {
+		rep += " "
+	}
+	return replaceRuneRange(text, startRune, endRune, rep)
+}
+
 func (a *view) invalidateAutocompleteCaches() {
 	a.Ac.FileCacheKey = ""
 	a.Ac.FileCacheAt = time.Time{}
+	a.Ac.FileCacheLoading = false
+	a.Ac.FileCacheGen++
+	a.Ac.Files = nil
 	a.Ac.ExtCacheKey = ""
 	a.Ac.ExtCacheAt = time.Time{}
+	a.Ac.ExtCacheLoading = false
+	a.Ac.ExtCacheGen++
+	a.Ac.Commands = nil
+	a.Ac.Skills = nil
 	a.Ac.CachedItemsValid = false
+	for _, sw := range a.SessionWindows {
+		if sw != nil {
+			sw.ArgHint = state.SessionWindowArgHintCache{}
+		}
+	}
+}
+
+// clearComposerTextOnly 仅清空输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
+func (a *view) clearComposerTextOnly(setText func(string)) {
+	if setText != nil {
+		setText("")
+	} else {
+		a.PendingDraft = ""
+		a.PendingDraftSet = true
+	}
+	a.Input = ""
+	a.Ac.Open = false
+	a.Ac.Items = nil
+	a.Ac.SlashWasActive = false
+	a.InputHistoryCursor = -1
+	a.InputHistoryBackup = ""
+	if len(a.Attachments) > 0 || len(a.Quotes) > 0 {
+		if a.Drafts == nil {
+			a.Drafts = map[string]state.SessionDraft{}
+		}
+		atts := make([]state.PendingAttachment, len(a.Attachments))
+		copy(atts, a.Attachments)
+		qs := make([]state.DraftQuote, len(a.Quotes))
+		copy(qs, a.Quotes)
+		draft := state.SessionDraft{Attachments: atts, Quotes: qs}
+		a.Drafts[a.CurrentID] = draft
+		a.SessionUIEntryFor(a.CurrentID).Draft = draft
+	} else {
+		delete(a.Drafts, a.CurrentID)
+		if entry := a.SessionUIStore[a.CurrentID]; entry != nil {
+			entry.Draft = state.SessionDraft{}
+		}
+	}
+	if a.CurrentID != "" {
+		a.Bus.PushDraftToSessionWindow(a.CurrentID, "")
+	}
+}
+
+func (a *view) clearComposerDraft(setText func(string)) {
+	a.Attachments = nil
+	a.Quotes = nil
+	a.QuotePreviewID = ""
+	a.clearComposerTextOnly(setText)
 }

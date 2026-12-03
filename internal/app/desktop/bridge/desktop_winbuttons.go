@@ -15,7 +15,10 @@ import (
 
 func (a *view) hasModalBackdropOpen() bool {
 	return a.SettingsOpen || a.Lightbox != nil || a.CmdKOpen ||
-		a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() || (a.SettingsOpen && a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
+		a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() ||
+		a.EnvCard.GitWork.ConfirmDefault != nil ||
+		(a.SettingsOpen && a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
+		a.Bus.HasSettingsCommandsOverlay() ||
 		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
 		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
 		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
@@ -30,6 +33,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 		return true
 	}
 	if a.Lightbox != nil || a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() ||
+		a.EnvCard.GitWork.ConfirmDefault != nil ||
 		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
 		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
 		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||

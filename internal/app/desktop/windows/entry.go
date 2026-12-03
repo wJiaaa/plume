@@ -4,6 +4,7 @@ package windows
 import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/infra/locales"
 )
 
 type view struct {
@@ -76,6 +77,16 @@ func PopoutPanelTab(a *state.App, c *ui.Context, tabID int) {
 
 func PushDraftToSessionWindow(a *state.App, sessionID, text string) {
 	(&view{App: a}).pushDraftToSessionWindow(sessionID, text)
+}
+
+// SessionWindowCommandArgHint 返回独立会话窗口当前输入斜杠命令的参数提示。
+func SessionWindowCommandArgHint(a *state.App, sw *state.SessionPopoutWindow, m locales.Messages) (string, string, bool) {
+	return (&view{App: a}).sessionWindowCommandArgHint(sw, m)
+}
+
+// SubmitSessionWindowComposer 处理独立会话窗口的斜杠命令展开与消息提交。
+func SubmitSessionWindowComposer(a *state.App, sw *state.SessionPopoutWindow, raw string, later bool, setText func(string)) {
+	(&view{App: a}).submitSessionWindowComposer(sw, raw, later, setText)
 }
 
 func RestoreSessionPanelState(a *state.App, sessionID string) {

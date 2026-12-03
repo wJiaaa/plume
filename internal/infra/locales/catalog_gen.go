@@ -15606,3 +15606,897 @@ func ModelEditorThinkingLevelsDetail() string {
 func (msgs Messages) ModelEditorThinkingLevelsDetail() string {
 	return Catalog.Format(msgs.locale, "modelEditorThinkingLevelsDetail", nil)
 }
+
+// SettingsNavGroupAgent says "Agent 能力"
+// in the language the app shows.
+func SettingsNavGroupAgent() string { return In(i18n.Locale()).SettingsNavGroupAgent() }
+
+// SettingsNavGroupAgent says "Agent 能力"
+// in the language of msgs.
+func (msgs Messages) SettingsNavGroupAgent() string {
+	return Catalog.Format(msgs.locale, "settingsNavGroupAgent", nil)
+}
+
+// SettingsNavCommands says "命令"
+// in the language the app shows.
+func SettingsNavCommands() string { return In(i18n.Locale()).SettingsNavCommands() }
+
+// SettingsNavCommands says "命令"
+// in the language of msgs.
+func (msgs Messages) SettingsNavCommands() string {
+	return Catalog.Format(msgs.locale, "settingsNavCommands", nil)
+}
+
+// CmdGroupCustom says "自定义命令"
+// in the language the app shows.
+func CmdGroupCustom() string { return In(i18n.Locale()).CmdGroupCustom() }
+
+// CmdGroupCustom says "自定义命令"
+// in the language of msgs.
+func (msgs Messages) CmdGroupCustom() string {
+	return Catalog.Format(msgs.locale, "cmdGroupCustom", nil)
+}
+
+// CmdClearDesc says "开一个新对话"
+// in the language the app shows.
+func CmdClearDesc() string { return In(i18n.Locale()).CmdClearDesc() }
+
+// CmdClearDesc says "开一个新对话"
+// in the language of msgs.
+func (msgs Messages) CmdClearDesc() string {
+	return Catalog.Format(msgs.locale, "cmdClearDesc", nil)
+}
+
+// CmdManageDesc says "管理斜杠命令，或新建一个"
+// in the language the app shows.
+func CmdManageDesc() string { return In(i18n.Locale()).CmdManageDesc() }
+
+// CmdManageDesc says "管理斜杠命令，或新建一个"
+// in the language of msgs.
+func (msgs Messages) CmdManageDesc() string {
+	return Catalog.Format(msgs.locale, "cmdManageDesc", nil)
+}
+
+// CmdNoArgs says "这条命令不接收参数，输入内容已保留。"
+// in the language the app shows.
+func CmdNoArgs() string { return In(i18n.Locale()).CmdNoArgs() }
+
+// CmdNoArgs says "这条命令不接收参数，输入内容已保留。"
+// in the language of msgs.
+func (msgs Messages) CmdNoArgs() string {
+	return Catalog.Format(msgs.locale, "cmdNoArgs", nil)
+}
+
+// CmdNoFiles says "这条内置命令不接收附件，请先移除附件或单独发送消息。"
+// in the language the app shows.
+func CmdNoFiles() string { return In(i18n.Locale()).CmdNoFiles() }
+
+// CmdNoFiles says "这条内置命令不接收附件，请先移除附件或单独发送消息。"
+// in the language of msgs.
+func (msgs Messages) CmdNoFiles() string {
+	return Catalog.Format(msgs.locale, "cmdNoFiles", nil)
+}
+
+// CmdReadFailed says "读取命令失败：{reason}"
+// in the language the app shows.
+func CmdReadFailed(reason string) string { return In(i18n.Locale()).CmdReadFailed(reason) }
+
+// CmdReadFailed says "读取命令失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) CmdReadFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "cmdReadFailed", map[string]any{"reason": reason})
+}
+
+// CmdSourceProject says "项目"
+// in the language the app shows.
+func CmdSourceProject() string { return In(i18n.Locale()).CmdSourceProject() }
+
+// CmdSourceProject says "项目"
+// in the language of msgs.
+func (msgs Messages) CmdSourceProject() string {
+	return Catalog.Format(msgs.locale, "cmdSourceProject", nil)
+}
+
+// CmdSourcePersonal says "个人"
+// in the language the app shows.
+func CmdSourcePersonal() string { return In(i18n.Locale()).CmdSourcePersonal() }
+
+// CmdSourcePersonal says "个人"
+// in the language of msgs.
+func (msgs Messages) CmdSourcePersonal() string {
+	return Catalog.Format(msgs.locale, "cmdSourcePersonal", nil)
+}
+
+// CmdSourceClaudeProject says "Claude · 项目"
+// in the language the app shows.
+func CmdSourceClaudeProject() string { return In(i18n.Locale()).CmdSourceClaudeProject() }
+
+// CmdSourceClaudeProject says "Claude · 项目"
+// in the language of msgs.
+func (msgs Messages) CmdSourceClaudeProject() string {
+	return Catalog.Format(msgs.locale, "cmdSourceClaudeProject", nil)
+}
+
+// CmdSourceClaudePersonal says "Claude · 个人"
+// in the language the app shows.
+func CmdSourceClaudePersonal() string { return In(i18n.Locale()).CmdSourceClaudePersonal() }
+
+// CmdSourceClaudePersonal says "Claude · 个人"
+// in the language of msgs.
+func (msgs Messages) CmdSourceClaudePersonal() string {
+	return Catalog.Format(msgs.locale, "cmdSourceClaudePersonal", nil)
+}
+
+// CmdIntro says "在输入框里敲 “/” 就能用的指令。"
+// in the language the app shows.
+func CmdIntro() string { return In(i18n.Locale()).CmdIntro() }
+
+// CmdIntro says "在输入框里敲 “/” 就能用的指令。"
+// in the language of msgs.
+func (msgs Messages) CmdIntro() string {
+	return Catalog.Format(msgs.locale, "cmdIntro", nil)
+}
+
+// CmdWhatIsIt says "命令就是一个 Markdown 文件，正文是你要 Agent 执行的指令。"
+// in the language the app shows.
+func CmdWhatIsIt() string { return In(i18n.Locale()).CmdWhatIsIt() }
+
+// CmdWhatIsIt says "命令就是一个 Markdown 文件，正文是你要 Agent 执行的指令。"
+// in the language of msgs.
+func (msgs Messages) CmdWhatIsIt() string {
+	return Catalog.Format(msgs.locale, "cmdWhatIsIt", nil)
+}
+
+// CmdInstalled says "已安装"
+// in the language the app shows.
+func CmdInstalled() string { return In(i18n.Locale()).CmdInstalled() }
+
+// CmdInstalled says "已安装"
+// in the language of msgs.
+func (msgs Messages) CmdInstalled() string {
+	return Catalog.Format(msgs.locale, "cmdInstalled", nil)
+}
+
+// CmdBuiltin says "内置"
+// in the language the app shows.
+func CmdBuiltin() string { return In(i18n.Locale()).CmdBuiltin() }
+
+// CmdBuiltin says "内置"
+// in the language of msgs.
+func (msgs Messages) CmdBuiltin() string {
+	return Catalog.Format(msgs.locale, "cmdBuiltin", nil)
+}
+
+// CmdOpenPersonalDir says "打开个人命令目录"
+// in the language the app shows.
+func CmdOpenPersonalDir() string { return In(i18n.Locale()).CmdOpenPersonalDir() }
+
+// CmdOpenPersonalDir says "打开个人命令目录"
+// in the language of msgs.
+func (msgs Messages) CmdOpenPersonalDir() string {
+	return Catalog.Format(msgs.locale, "cmdOpenPersonalDir", nil)
+}
+
+// CmdOpenProjectDir says "打开项目命令目录"
+// in the language the app shows.
+func CmdOpenProjectDir() string { return In(i18n.Locale()).CmdOpenProjectDir() }
+
+// CmdOpenProjectDir says "打开项目命令目录"
+// in the language of msgs.
+func (msgs Messages) CmdOpenProjectDir() string {
+	return Catalog.Format(msgs.locale, "cmdOpenProjectDir", nil)
+}
+
+// CmdProjectScope says "查看的项目"
+// in the language the app shows.
+func CmdProjectScope() string { return In(i18n.Locale()).CmdProjectScope() }
+
+// CmdProjectScope says "查看的项目"
+// in the language of msgs.
+func (msgs Messages) CmdProjectScope() string {
+	return Catalog.Format(msgs.locale, "cmdProjectScope", nil)
+}
+
+// CmdScopeProjectNamed says "项目 · {name}"
+// in the language the app shows.
+func CmdScopeProjectNamed(name string) string { return In(i18n.Locale()).CmdScopeProjectNamed(name) }
+
+// CmdScopeProjectNamed says "项目 · {name}"
+// in the language of msgs.
+func (msgs Messages) CmdScopeProjectNamed(name string) string {
+	return Catalog.Format(msgs.locale, "cmdScopeProjectNamed", map[string]any{"name": name})
+}
+
+// CmdScopeProjectDetail says "跟着仓库走，团队都能用"
+// in the language the app shows.
+func CmdScopeProjectDetail() string { return In(i18n.Locale()).CmdScopeProjectDetail() }
+
+// CmdScopeProjectDetail says "跟着仓库走，团队都能用"
+// in the language of msgs.
+func (msgs Messages) CmdScopeProjectDetail() string {
+	return Catalog.Format(msgs.locale, "cmdScopeProjectDetail", nil)
+}
+
+// CmdScopePersonalDetail says "只有你，所有项目都能用"
+// in the language the app shows.
+func CmdScopePersonalDetail() string { return In(i18n.Locale()).CmdScopePersonalDetail() }
+
+// CmdScopePersonalDetail says "只有你，所有项目都能用"
+// in the language of msgs.
+func (msgs Messages) CmdScopePersonalDetail() string {
+	return Catalog.Format(msgs.locale, "cmdScopePersonalDetail", nil)
+}
+
+// CmdScopeNeedsProject says "先在页面顶上切到一个项目"
+// in the language the app shows.
+func CmdScopeNeedsProject() string { return In(i18n.Locale()).CmdScopeNeedsProject() }
+
+// CmdScopeNeedsProject says "先在页面顶上切到一个项目"
+// in the language of msgs.
+func (msgs Messages) CmdScopeNeedsProject() string {
+	return Catalog.Format(msgs.locale, "cmdScopeNeedsProject", nil)
+}
+
+// CmdRefresh says "刷新"
+// in the language the app shows.
+func CmdRefresh() string { return In(i18n.Locale()).CmdRefresh() }
+
+// CmdRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) CmdRefresh() string {
+	return Catalog.Format(msgs.locale, "cmdRefresh", nil)
+}
+
+// CmdNewCommand says "新建命令"
+// in the language the app shows.
+func CmdNewCommand() string { return In(i18n.Locale()).CmdNewCommand() }
+
+// CmdNewCommand says "新建命令"
+// in the language of msgs.
+func (msgs Messages) CmdNewCommand() string {
+	return Catalog.Format(msgs.locale, "cmdNewCommand", nil)
+}
+
+// CmdEmptyTitle says "尚未创建命令"
+// in the language the app shows.
+func CmdEmptyTitle() string { return In(i18n.Locale()).CmdEmptyTitle() }
+
+// CmdEmptyTitle says "尚未创建命令"
+// in the language of msgs.
+func (msgs Messages) CmdEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "cmdEmptyTitle", nil)
+}
+
+// CmdDeleteNamed says "删除命令 {name}"
+// in the language the app shows.
+func CmdDeleteNamed(name string) string { return In(i18n.Locale()).CmdDeleteNamed(name) }
+
+// CmdDeleteNamed says "删除命令 {name}"
+// in the language of msgs.
+func (msgs Messages) CmdDeleteNamed(name string) string {
+	return Catalog.Format(msgs.locale, "cmdDeleteNamed", map[string]any{"name": name})
+}
+
+// CmdEditNamed says "编辑 {name}"
+// in the language the app shows.
+func CmdEditNamed(name string) string { return In(i18n.Locale()).CmdEditNamed(name) }
+
+// CmdEditNamed says "编辑 {name}"
+// in the language of msgs.
+func (msgs Messages) CmdEditNamed(name string) string {
+	return Catalog.Format(msgs.locale, "cmdEditNamed", map[string]any{"name": name})
+}
+
+// CmdDeleteConfirm says "删除命令「{name}」？"
+// in the language the app shows.
+func CmdDeleteConfirm(name string) string { return In(i18n.Locale()).CmdDeleteConfirm(name) }
+
+// CmdDeleteConfirm says "删除命令「{name}」？"
+// in the language of msgs.
+func (msgs Messages) CmdDeleteConfirm(name string) string {
+	return Catalog.Format(msgs.locale, "cmdDeleteConfirm", map[string]any{"name": name})
+}
+
+// CmdDeleteDetailTrash says "文件会移到废纸篓。"
+// in the language the app shows.
+func CmdDeleteDetailTrash() string { return In(i18n.Locale()).CmdDeleteDetailTrash() }
+
+// CmdDeleteDetailTrash says "文件会移到废纸篓。"
+// in the language of msgs.
+func (msgs Messages) CmdDeleteDetailTrash() string {
+	return Catalog.Format(msgs.locale, "cmdDeleteDetailTrash", nil)
+}
+
+// CmdDeleteDetailRecycle says "文件会移到回收站。"
+// in the language the app shows.
+func CmdDeleteDetailRecycle() string { return In(i18n.Locale()).CmdDeleteDetailRecycle() }
+
+// CmdDeleteDetailRecycle says "文件会移到回收站。"
+// in the language of msgs.
+func (msgs Messages) CmdDeleteDetailRecycle() string {
+	return Catalog.Format(msgs.locale, "cmdDeleteDetailRecycle", nil)
+}
+
+// CmdDeleteDetailTrashLinux says "文件会移到回收站。"
+// in the language the app shows.
+func CmdDeleteDetailTrashLinux() string { return In(i18n.Locale()).CmdDeleteDetailTrashLinux() }
+
+// CmdDeleteDetailTrashLinux says "文件会移到回收站。"
+// in the language of msgs.
+func (msgs Messages) CmdDeleteDetailTrashLinux() string {
+	return Catalog.Format(msgs.locale, "cmdDeleteDetailTrashLinux", nil)
+}
+
+// CmdDeleteFailed says "删除失败：{reason}"
+// in the language the app shows.
+func CmdDeleteFailed(reason string) string { return In(i18n.Locale()).CmdDeleteFailed(reason) }
+
+// CmdDeleteFailed says "删除失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) CmdDeleteFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "cmdDeleteFailed", map[string]any{"reason": reason})
+}
+
+// CmdCreateAndEdit says "创建并编辑"
+// in the language the app shows.
+func CmdCreateAndEdit() string { return In(i18n.Locale()).CmdCreateAndEdit() }
+
+// CmdCreateAndEdit says "创建并编辑"
+// in the language of msgs.
+func (msgs Messages) CmdCreateAndEdit() string {
+	return Catalog.Format(msgs.locale, "cmdCreateAndEdit", nil)
+}
+
+// CmdNameLabel says "命令名"
+// in the language the app shows.
+func CmdNameLabel() string { return In(i18n.Locale()).CmdNameLabel() }
+
+// CmdNameLabel says "命令名"
+// in the language of msgs.
+func (msgs Messages) CmdNameLabel() string {
+	return Catalog.Format(msgs.locale, "cmdNameLabel", nil)
+}
+
+// CmdNameHint says "小写字母、数字和连字符，在输入框里敲 / 时按这个名字找到它。"
+// in the language the app shows.
+func CmdNameHint() string { return In(i18n.Locale()).CmdNameHint() }
+
+// CmdNameHint says "小写字母、数字和连字符，在输入框里敲 / 时按这个名字找到它。"
+// in the language of msgs.
+func (msgs Messages) CmdNameHint() string {
+	return Catalog.Format(msgs.locale, "cmdNameHint", nil)
+}
+
+// CmdNameInvalid says "只能用小写字母、数字和连字符，不能有空格或下划线"
+// in the language the app shows.
+func CmdNameInvalid() string { return In(i18n.Locale()).CmdNameInvalid() }
+
+// CmdNameInvalid says "只能用小写字母、数字和连字符，不能有空格或下划线"
+// in the language of msgs.
+func (msgs Messages) CmdNameInvalid() string {
+	return Catalog.Format(msgs.locale, "cmdNameInvalid", nil)
+}
+
+// CmdNameTaken says "这里已经有一个叫 /{name} 的命令了"
+// in the language the app shows.
+func CmdNameTaken(name string) string { return In(i18n.Locale()).CmdNameTaken(name) }
+
+// CmdNameTaken says "这里已经有一个叫 /{name} 的命令了"
+// in the language of msgs.
+func (msgs Messages) CmdNameTaken(name string) string {
+	return Catalog.Format(msgs.locale, "cmdNameTaken", map[string]any{"name": name})
+}
+
+// CmdWhereLabel says "存在哪："
+// in the language the app shows.
+func CmdWhereLabel() string { return In(i18n.Locale()).CmdWhereLabel() }
+
+// CmdWhereLabel says "存在哪："
+// in the language of msgs.
+func (msgs Messages) CmdWhereLabel() string {
+	return Catalog.Format(msgs.locale, "cmdWhereLabel", nil)
+}
+
+// CmdFailedToLoad says "{count} 个命令没能加载"
+// in the language the app shows.
+func CmdFailedToLoad(count int) string { return In(i18n.Locale()).CmdFailedToLoad(count) }
+
+// CmdFailedToLoad says "{count} 个命令没能加载"
+// in the language of msgs.
+func (msgs Messages) CmdFailedToLoad(count int) string {
+	return Catalog.Format(msgs.locale, "cmdFailedToLoad", map[string]any{"count": count})
+}
+
+// CmdWarnings says "{count} 个命令需要留意"
+// in the language the app shows.
+func CmdWarnings(count int) string { return In(i18n.Locale()).CmdWarnings(count) }
+
+// CmdWarnings says "{count} 个命令需要留意"
+// in the language of msgs.
+func (msgs Messages) CmdWarnings(count int) string {
+	return Catalog.Format(msgs.locale, "cmdWarnings", map[string]any{"count": count})
+}
+
+// CmdDiagUnclosed says "开头的 `---` 没有闭合，整个文件都被当成了正文。"
+// in the language the app shows.
+func CmdDiagUnclosed() string { return In(i18n.Locale()).CmdDiagUnclosed() }
+
+// CmdDiagUnclosed says "开头的 `---` 没有闭合，整个文件都被当成了正文。"
+// in the language of msgs.
+func (msgs Messages) CmdDiagUnclosed() string {
+	return Catalog.Format(msgs.locale, "cmdDiagUnclosed", nil)
+}
+
+// CmdDiagBadName says "命令名只能是小写字母、数字和连字符，用冒号分组；当前是“{name}”。"
+// in the language the app shows.
+func CmdDiagBadName(name string) string { return In(i18n.Locale()).CmdDiagBadName(name) }
+
+// CmdDiagBadName says "命令名只能是小写字母、数字和连字符，用冒号分组；当前是“{name}”。"
+// in the language of msgs.
+func (msgs Messages) CmdDiagBadName(name string) string {
+	return Catalog.Format(msgs.locale, "cmdDiagBadName", map[string]any{"name": name})
+}
+
+// CmdDiagShadowed says "同名的命令已由 {winner} 定义，这一个被遮蔽了。"
+// in the language the app shows.
+func CmdDiagShadowed(winner string) string { return In(i18n.Locale()).CmdDiagShadowed(winner) }
+
+// CmdDiagShadowed says "同名的命令已由 {winner} 定义，这一个被遮蔽了。"
+// in the language of msgs.
+func (msgs Messages) CmdDiagShadowed(winner string) string {
+	return Catalog.Format(msgs.locale, "cmdDiagShadowed", map[string]any{"winner": winner})
+}
+
+// CmdDiagUnreadable says "文件读不出来。"
+// in the language the app shows.
+func CmdDiagUnreadable() string { return In(i18n.Locale()).CmdDiagUnreadable() }
+
+// CmdDiagUnreadable says "文件读不出来。"
+// in the language of msgs.
+func (msgs Messages) CmdDiagUnreadable() string {
+	return Catalog.Format(msgs.locale, "cmdDiagUnreadable", nil)
+}
+
+// CmdDiagBadDeliver says "`deliver` 只能是 prompt、steer、followUp；当前是“{value}”，已按 prompt 处理。"
+// in the language the app shows.
+func CmdDiagBadDeliver(value string) string { return In(i18n.Locale()).CmdDiagBadDeliver(value) }
+
+// CmdDiagBadDeliver says "`deliver` 只能是 prompt、steer、followUp；当前是“{value}”，已按 prompt 处理。"
+// in the language of msgs.
+func (msgs Messages) CmdDiagBadDeliver(value string) string {
+	return Catalog.Format(msgs.locale, "cmdDiagBadDeliver", map[string]any{"value": value})
+}
+
+// CmdNotALoadedCommand says "这不是一个已经读到的命令文件。"
+// in the language the app shows.
+func CmdNotALoadedCommand() string { return In(i18n.Locale()).CmdNotALoadedCommand() }
+
+// CmdNotALoadedCommand says "这不是一个已经读到的命令文件。"
+// in the language of msgs.
+func (msgs Messages) CmdNotALoadedCommand() string {
+	return Catalog.Format(msgs.locale, "cmdNotALoadedCommand", nil)
+}
+
+// CmdTemplate says "---\ndescription: {name} 是做什么的，一句话\nargument-hint: <可选：这个命令接受什么参数>\n---\n\n…"
+// in the language the app shows.
+func CmdTemplate(name string) string { return In(i18n.Locale()).CmdTemplate(name) }
+
+// CmdTemplate says "---\ndescription: {name} 是做什么的，一句话\nargument-hint: <可选：这个命令接受什么参数>\n---\n\n…"
+// in the language of msgs.
+func (msgs Messages) CmdTemplate(name string) string {
+	return Catalog.Format(msgs.locale, "cmdTemplate", map[string]any{"name": name})
+}
+
+// EnvToggleLabel says "环境"
+// in the language the app shows.
+func EnvToggleLabel() string { return In(i18n.Locale()).EnvToggleLabel() }
+
+// EnvToggleLabel says "环境"
+// in the language of msgs.
+func (msgs Messages) EnvToggleLabel() string {
+	return Catalog.Format(msgs.locale, "envToggleLabel", nil)
+}
+
+// EnvSectionsTitle says "显示哪些内容"
+// in the language the app shows.
+func EnvSectionsTitle() string { return In(i18n.Locale()).EnvSectionsTitle() }
+
+// EnvSectionsTitle says "显示哪些内容"
+// in the language of msgs.
+func (msgs Messages) EnvSectionsTitle() string {
+	return Catalog.Format(msgs.locale, "envSectionsTitle", nil)
+}
+
+// EnvChooseSections says "选择显示的内容"
+// in the language the app shows.
+func EnvChooseSections() string { return In(i18n.Locale()).EnvChooseSections() }
+
+// EnvChooseSections says "选择显示的内容"
+// in the language of msgs.
+func (msgs Messages) EnvChooseSections() string {
+	return Catalog.Format(msgs.locale, "envChooseSections", nil)
+}
+
+// EnvSectionOpenIn says "打开方式"
+// in the language the app shows.
+func EnvSectionOpenIn() string { return In(i18n.Locale()).EnvSectionOpenIn() }
+
+// EnvSectionOpenIn says "打开方式"
+// in the language of msgs.
+func (msgs Messages) EnvSectionOpenIn() string {
+	return Catalog.Format(msgs.locale, "envSectionOpenIn", nil)
+}
+
+// EnvSectionBranch says "分支"
+// in the language the app shows.
+func EnvSectionBranch() string { return In(i18n.Locale()).EnvSectionBranch() }
+
+// EnvSectionBranch says "分支"
+// in the language of msgs.
+func (msgs Messages) EnvSectionBranch() string {
+	return Catalog.Format(msgs.locale, "envSectionBranch", nil)
+}
+
+// EnvSectionGitActions says "Git 操作"
+// in the language the app shows.
+func EnvSectionGitActions() string { return In(i18n.Locale()).EnvSectionGitActions() }
+
+// EnvSectionGitActions says "Git 操作"
+// in the language of msgs.
+func (msgs Messages) EnvSectionGitActions() string {
+	return Catalog.Format(msgs.locale, "envSectionGitActions", nil)
+}
+
+// EnvSectionReferences says "引用"
+// in the language the app shows.
+func EnvSectionReferences() string { return In(i18n.Locale()).EnvSectionReferences() }
+
+// EnvSectionReferences says "引用"
+// in the language of msgs.
+func (msgs Messages) EnvSectionReferences() string {
+	return Catalog.Format(msgs.locale, "envSectionReferences", nil)
+}
+
+// EnvOpenInApp says "在 {app} 中打开"
+// in the language the app shows.
+func EnvOpenInApp(app string) string { return In(i18n.Locale()).EnvOpenInApp(app) }
+
+// EnvOpenInApp says "在 {app} 中打开"
+// in the language of msgs.
+func (msgs Messages) EnvOpenInApp(app string) string {
+	return Catalog.Format(msgs.locale, "envOpenInApp", map[string]any{"app": app})
+}
+
+// EnvMoreItems says "还有 {count} 项"
+// in the language the app shows.
+func EnvMoreItems(count int) string { return In(i18n.Locale()).EnvMoreItems(count) }
+
+// EnvMoreItems says "还有 {count} 项"
+// in the language of msgs.
+func (msgs Messages) EnvMoreItems(count int) string {
+	return Catalog.Format(msgs.locale, "envMoreItems", map[string]any{"count": count})
+}
+
+// EnvGitInit says "初始化 Git"
+// in the language the app shows.
+func EnvGitInit() string { return In(i18n.Locale()).EnvGitInit() }
+
+// EnvGitInit says "初始化 Git"
+// in the language of msgs.
+func (msgs Messages) EnvGitInit() string {
+	return Catalog.Format(msgs.locale, "envGitInit", nil)
+}
+
+// EnvGitInitializing says "正在初始化 Git…"
+// in the language the app shows.
+func EnvGitInitializing() string { return In(i18n.Locale()).EnvGitInitializing() }
+
+// EnvGitInitializing says "正在初始化 Git…"
+// in the language of msgs.
+func (msgs Messages) EnvGitInitializing() string {
+	return Catalog.Format(msgs.locale, "envGitInitializing", nil)
+}
+
+// EnvGitWorktreeTip says "会话工作树分支：{branch}"
+// in the language the app shows.
+func EnvGitWorktreeTip(branch string) string { return In(i18n.Locale()).EnvGitWorktreeTip(branch) }
+
+// EnvGitWorktreeTip says "会话工作树分支：{branch}"
+// in the language of msgs.
+func (msgs Messages) EnvGitWorktreeTip(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitWorktreeTip", map[string]any{"branch": branch})
+}
+
+// EnvGitBranchLabel says "当前分支：{branch}"
+// in the language the app shows.
+func EnvGitBranchLabel(branch string) string { return In(i18n.Locale()).EnvGitBranchLabel(branch) }
+
+// EnvGitBranchLabel says "当前分支：{branch}"
+// in the language of msgs.
+func (msgs Messages) EnvGitBranchLabel(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitBranchLabel", map[string]any{"branch": branch})
+}
+
+// EnvGitCreateBranch says "创建并切换到「{name}」"
+// in the language the app shows.
+func EnvGitCreateBranch(name string) string { return In(i18n.Locale()).EnvGitCreateBranch(name) }
+
+// EnvGitCreateBranch says "创建并切换到「{name}」"
+// in the language of msgs.
+func (msgs Messages) EnvGitCreateBranch(name string) string {
+	return Catalog.Format(msgs.locale, "envGitCreateBranch", map[string]any{"name": name})
+}
+
+// EnvGitActionsLabel says "Git 快捷操作"
+// in the language the app shows.
+func EnvGitActionsLabel() string { return In(i18n.Locale()).EnvGitActionsLabel() }
+
+// EnvGitActionsLabel says "Git 快捷操作"
+// in the language of msgs.
+func (msgs Messages) EnvGitActionsLabel() string {
+	return Catalog.Format(msgs.locale, "envGitActionsLabel", nil)
+}
+
+// EnvGitMoreActions says "更多 Git 操作"
+// in the language the app shows.
+func EnvGitMoreActions() string { return In(i18n.Locale()).EnvGitMoreActions() }
+
+// EnvGitMoreActions says "更多 Git 操作"
+// in the language of msgs.
+func (msgs Messages) EnvGitMoreActions() string {
+	return Catalog.Format(msgs.locale, "envGitMoreActions", nil)
+}
+
+// EnvGitCommitAndPush says "提交并推送"
+// in the language the app shows.
+func EnvGitCommitAndPush() string { return In(i18n.Locale()).EnvGitCommitAndPush() }
+
+// EnvGitCommitAndPush says "提交并推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommitAndPush() string {
+	return Catalog.Format(msgs.locale, "envGitCommitAndPush", nil)
+}
+
+// EnvGitSyncBranch says "同步分支"
+// in the language the app shows.
+func EnvGitSyncBranch() string { return In(i18n.Locale()).EnvGitSyncBranch() }
+
+// EnvGitSyncBranch says "同步分支"
+// in the language of msgs.
+func (msgs Messages) EnvGitSyncBranch() string {
+	return Catalog.Format(msgs.locale, "envGitSyncBranch", nil)
+}
+
+// EnvGitActionInProgress says "操作正在进行中"
+// in the language the app shows.
+func EnvGitActionInProgress() string { return In(i18n.Locale()).EnvGitActionInProgress() }
+
+// EnvGitActionInProgress says "操作正在进行中"
+// in the language of msgs.
+func (msgs Messages) EnvGitActionInProgress() string {
+	return Catalog.Format(msgs.locale, "envGitActionInProgress", nil)
+}
+
+// EnvGitCleanReason says "工作区没有未提交的改动"
+// in the language the app shows.
+func EnvGitCleanReason() string { return In(i18n.Locale()).EnvGitCleanReason() }
+
+// EnvGitCleanReason says "工作区没有未提交的改动"
+// in the language of msgs.
+func (msgs Messages) EnvGitCleanReason() string {
+	return Catalog.Format(msgs.locale, "envGitCleanReason", nil)
+}
+
+// EnvGitUpToDateReason says "已与远端同步"
+// in the language the app shows.
+func EnvGitUpToDateReason() string { return In(i18n.Locale()).EnvGitUpToDateReason() }
+
+// EnvGitUpToDateReason says "已与远端同步"
+// in the language of msgs.
+func (msgs Messages) EnvGitUpToDateReason() string {
+	return Catalog.Format(msgs.locale, "envGitUpToDateReason", nil)
+}
+
+// EnvGitNoLocalCommits says "没有未推送的本地提交"
+// in the language the app shows.
+func EnvGitNoLocalCommits() string { return In(i18n.Locale()).EnvGitNoLocalCommits() }
+
+// EnvGitNoLocalCommits says "没有未推送的本地提交"
+// in the language of msgs.
+func (msgs Messages) EnvGitNoLocalCommits() string {
+	return Catalog.Format(msgs.locale, "envGitNoLocalCommits", nil)
+}
+
+// EnvGitDivergedReason says "当前分支与上游已分叉，请先拉取或变基后再同步"
+// in the language the app shows.
+func EnvGitDivergedReason() string { return In(i18n.Locale()).EnvGitDivergedReason() }
+
+// EnvGitDivergedReason says "当前分支与上游已分叉，请先拉取或变基后再同步"
+// in the language of msgs.
+func (msgs Messages) EnvGitDivergedReason() string {
+	return Catalog.Format(msgs.locale, "envGitDivergedReason", nil)
+}
+
+// EnvGitDetachedNotice says "当前处于游离 HEAD，请先切换到分支"
+// in the language the app shows.
+func EnvGitDetachedNotice() string { return In(i18n.Locale()).EnvGitDetachedNotice() }
+
+// EnvGitDetachedNotice says "当前处于游离 HEAD，请先切换到分支"
+// in the language of msgs.
+func (msgs Messages) EnvGitDetachedNotice() string {
+	return Catalog.Format(msgs.locale, "envGitDetachedNotice", nil)
+}
+
+// EnvGitBehindNotice says "当前分支落后于上游，请先拉取"
+// in the language the app shows.
+func EnvGitBehindNotice() string { return In(i18n.Locale()).EnvGitBehindNotice() }
+
+// EnvGitBehindNotice says "当前分支落后于上游，请先拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitBehindNotice() string {
+	return Catalog.Format(msgs.locale, "envGitBehindNotice", nil)
+}
+
+// EnvGitBehindBanner says "当前分支落后上游 {count} 个提交，请先拉取"
+// in the language the app shows.
+func EnvGitBehindBanner(count int) string { return In(i18n.Locale()).EnvGitBehindBanner(count) }
+
+// EnvGitBehindBanner says "当前分支落后上游 {count} 个提交，请先拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitBehindBanner(count int) string {
+	return Catalog.Format(msgs.locale, "envGitBehindBanner", map[string]any{"count": count})
+}
+
+// EnvGitPulling says "正在拉取…"
+// in the language the app shows.
+func EnvGitPulling() string { return In(i18n.Locale()).EnvGitPulling() }
+
+// EnvGitPulling says "正在拉取…"
+// in the language of msgs.
+func (msgs Messages) EnvGitPulling() string {
+	return Catalog.Format(msgs.locale, "envGitPulling", nil)
+}
+
+// EnvGitPulled says "已拉取"
+// in the language the app shows.
+func EnvGitPulled() string { return In(i18n.Locale()).EnvGitPulled() }
+
+// EnvGitPulled says "已拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitPulled() string {
+	return Catalog.Format(msgs.locale, "envGitPulled", nil)
+}
+
+// EnvGitPushing says "正在推送…"
+// in the language the app shows.
+func EnvGitPushing() string { return In(i18n.Locale()).EnvGitPushing() }
+
+// EnvGitPushing says "正在推送…"
+// in the language of msgs.
+func (msgs Messages) EnvGitPushing() string {
+	return Catalog.Format(msgs.locale, "envGitPushing", nil)
+}
+
+// EnvGitPushed says "已推送"
+// in the language the app shows.
+func EnvGitPushed() string { return In(i18n.Locale()).EnvGitPushed() }
+
+// EnvGitPushed says "已推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitPushed() string {
+	return Catalog.Format(msgs.locale, "envGitPushed", nil)
+}
+
+// EnvGitPublishing says "正在发布分支…"
+// in the language the app shows.
+func EnvGitPublishing() string { return In(i18n.Locale()).EnvGitPublishing() }
+
+// EnvGitPublishing says "正在发布分支…"
+// in the language of msgs.
+func (msgs Messages) EnvGitPublishing() string {
+	return Catalog.Format(msgs.locale, "envGitPublishing", nil)
+}
+
+// EnvGitPublished says "已发布"
+// in the language the app shows.
+func EnvGitPublished() string { return In(i18n.Locale()).EnvGitPublished() }
+
+// EnvGitPublished says "已发布"
+// in the language of msgs.
+func (msgs Messages) EnvGitPublished() string {
+	return Catalog.Format(msgs.locale, "envGitPublished", nil)
+}
+
+// EnvGitGeneratingMsg says "正在生成提交说明…"
+// in the language the app shows.
+func EnvGitGeneratingMsg() string { return In(i18n.Locale()).EnvGitGeneratingMsg() }
+
+// EnvGitGeneratingMsg says "正在生成提交说明…"
+// in the language of msgs.
+func (msgs Messages) EnvGitGeneratingMsg() string {
+	return Catalog.Format(msgs.locale, "envGitGeneratingMsg", nil)
+}
+
+// EnvGitGenerateFailed says "无法自动生成提交说明，请手动填写"
+// in the language the app shows.
+func EnvGitGenerateFailed() string { return In(i18n.Locale()).EnvGitGenerateFailed() }
+
+// EnvGitGenerateFailed says "无法自动生成提交说明，请手动填写"
+// in the language of msgs.
+func (msgs Messages) EnvGitGenerateFailed() string {
+	return Catalog.Format(msgs.locale, "envGitGenerateFailed", nil)
+}
+
+// EnvGitCommitting says "正在提交…"
+// in the language the app shows.
+func EnvGitCommitting() string { return In(i18n.Locale()).EnvGitCommitting() }
+
+// EnvGitCommitting says "正在提交…"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommitting() string {
+	return Catalog.Format(msgs.locale, "envGitCommitting", nil)
+}
+
+// EnvGitCommitted says "已提交"
+// in the language the app shows.
+func EnvGitCommitted() string { return In(i18n.Locale()).EnvGitCommitted() }
+
+// EnvGitCommitted says "已提交"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommitted() string {
+	return Catalog.Format(msgs.locale, "envGitCommitted", nil)
+}
+
+// EnvGitCommittedAndPushed says "已提交并推送"
+// in the language the app shows.
+func EnvGitCommittedAndPushed() string { return In(i18n.Locale()).EnvGitCommittedAndPushed() }
+
+// EnvGitCommittedAndPushed says "已提交并推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommittedAndPushed() string {
+	return Catalog.Format(msgs.locale, "envGitCommittedAndPushed", nil)
+}
+
+// EnvGitDefaultBranchTitle says "推送到默认分支？"
+// in the language the app shows.
+func EnvGitDefaultBranchTitle() string { return In(i18n.Locale()).EnvGitDefaultBranchTitle() }
+
+// EnvGitDefaultBranchTitle says "推送到默认分支？"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchTitle() string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchTitle", nil)
+}
+
+// EnvGitDefaultBranchPushBody says "当前位于默认分支「{branch}」，确认直接推送吗？"
+// in the language the app shows.
+func EnvGitDefaultBranchPushBody(branch string) string {
+	return In(i18n.Locale()).EnvGitDefaultBranchPushBody(branch)
+}
+
+// EnvGitDefaultBranchPushBody says "当前位于默认分支「{branch}」，确认直接推送吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchPushBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitDefaultBranchCommitPushBody says "当前位于默认分支「{branch}」，确认提交并直接推送吗？"
+// in the language the app shows.
+func EnvGitDefaultBranchCommitPushBody(branch string) string {
+	return In(i18n.Locale()).EnvGitDefaultBranchCommitPushBody(branch)
+}
+
+// EnvGitDefaultBranchCommitPushBody says "当前位于默认分支「{branch}」，确认提交并直接推送吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchCommitPushBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchCommitPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitDefaultBranchConfirm says "确认推送"
+// in the language the app shows.
+func EnvGitDefaultBranchConfirm() string { return In(i18n.Locale()).EnvGitDefaultBranchConfirm() }
+
+// EnvGitDefaultBranchConfirm says "确认推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchConfirm() string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchConfirm", nil)
+}

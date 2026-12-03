@@ -72,6 +72,22 @@ func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
 	}, true
 }
 
+// activeCommandArgHint 在输入行首已构成无参数 /命令且该命令声明了 argument-hint 时返回提示内容。
+func (a *view) activeCommandArgHint(m locales.Messages) (string, string, bool) {
+	invName, cmdName, argHint, hasHint := kit.ResolveCommandArgHint(m, a.Input, a.Ac.Commands)
+	if invName == "" {
+		return "", "", false
+	}
+	wantKey := a.CurrentSessionCWD() + "\x00" + a.DataDir
+	if invName != "clear" && invName != "commands" && (a.Ac.ExtCacheKey != wantKey || a.Ac.ExtCacheAt.IsZero()) {
+		a.ensureLocalExtensionsLoaded()
+	}
+	if !hasHint {
+		return "", "", false
+	}
+	return cmdName, argHint, true
+}
+
 // buildComposer 对齐旧 Plume Composer.tsx + ComposerShell.tsx + QueuedMessages.tsx + QuoteChip.tsx + AttachmentStrip.tsx。
 func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 	m := locales.In(c.Locale())
@@ -275,30 +291,22 @@ func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 									return true
 								}
 								if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
-									text := strings.TrimSpace(key.Text())
-									if text == "/clear" && len(a.Attachments) == 0 && len(a.Quotes) == 0 {
-										key.SetText("")
-										a.Bus.OpenSession("")
-										return true
-									}
-									if loading || !hasModel || a.Agent == nil || (text == "" && len(a.Attachments) == 0 && len(a.Quotes) == 0) {
-										return true
-									}
-									key.SetText("")
-									a.Bus.SendFromComposer(text)
+									a.Bus.SubmitComposer(key.Text(), key.Mods == ui.Cmd, key.SetText)
 									return true
 								}
 								return false
 							})
 
-							hasPayload := strings.TrimSpace(a.Input) != "" || len(a.Attachments) > 0 || len(a.Quotes) > 0
-							canSend := !loading && hasModel && a.Agent != nil && hasPayload
+							if hintName, argHint, ok := a.activeCommandArgHint(m); ok {
+								kit.BuildCommandArgHintRow(c, p, "composer-arg-hint", 16, hintName, argHint)
+							}
+
+							trimmedInput := strings.TrimSpace(a.Input)
+							isBuiltinCmd := kit.IsLocalBuiltinSlashCommand(trimmedInput)
+							hasPayload := trimmedInput != "" || len(a.Attachments) > 0 || len(a.Quotes) > 0
+							canSend := isBuiltinCmd || (!loading && hasModel && a.Agent != nil && hasPayload)
 							submit := func() {
-								text := strings.TrimSpace(a.Input)
-								if loading || !hasModel || a.Agent == nil || (text == "" && len(a.Attachments) == 0 && len(a.Quotes) == 0) {
-									return
-								}
-								a.Bus.SendFromComposer(text)
+								a.Bus.SubmitComposer(a.Input, false, nil)
 							}
 
 							a.buildComposerToolbar(c, p, cardW, hasModel, running, canSend, submit)

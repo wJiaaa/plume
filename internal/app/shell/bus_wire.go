@@ -29,6 +29,7 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/core/commands"
 	"plume/internal/ui/tokens/theme"
 	"time"
 )
@@ -148,7 +149,6 @@ func (a *app) wireBus() {
 	a.Bus.ProjectNameForSession = bind1R(s, sidebarsess.ProjectNameForSession)
 	a.Bus.SetSessionPinned = bind2(s, sidebarsess.SetSessionPinned)
 	a.Bus.BubbleMarkdownTheme = bind1R(s, chatmd.BubbleMarkdownTheme)
-	a.Bus.EnqueueToView = a.enqueueToView
 	a.Bus.ModelForSession = bind1R2(s, chatmodelmenu.ModelForSession)
 	a.Bus.SaveCurrentDraft = a.saveCurrentDraft
 	a.Bus.SessionTitleByID = a.sessionTitleByID
@@ -238,7 +238,6 @@ func (a *app) wireBus() {
 	a.Bus.ReplaceSessionSummary = bind1(s, sidebarsess.ReplaceSessionSummary)
 	a.Bus.AddAttachmentsFromDialog = a.addAttachmentsFromDialog
 	a.Bus.TryPasteClipboardImage = a.tryPasteClipboardImage
-	a.Bus.SendFromComposer = a.sendFromComposer
 	a.Bus.RemoveQueueItem = a.removeQueueItem
 	a.Bus.EditQueueItem = a.editQueueItem
 	a.Bus.MoveQueueItem = a.moveQueueItem
@@ -256,4 +255,23 @@ func (a *app) wireBus() {
 	a.Bus.BuildThinkingBlock = func(p0 *ui.Context, p1 *state.SessionView, p2 *state.ChatMessage, p3 bool, p4 theme.Palette) {
 		chattranscript.BuildThinkingBlock(&a.App, p0, p1, p2, p3, p4)
 	}
+	a.Bus.SubmitComposer = a.submitComposer
+	a.Bus.SendMessageToViewWithDelivery = a.sendMessageToViewWithDelivery
+	a.Bus.OpenCommandsSettings = bind0(s, setdialog.OpenCommandsSettings)
+	a.Bus.BuildCommandsSettingsOverlays = bind2(s, setdialog.BuildCommandsSettingsOverlays)
+	a.Bus.HasSettingsCommandsOverlay = bind0R(s, setdialog.HasSettingsCommandsOverlay)
+	a.Bus.OnMainWindowFocused = a.onMainWindowFocused
+	a.Bus.ClearComposerDraft = bind1(s, chatcomposer.ClearComposerDraft)
+	a.Bus.ApplySessionProjectForClear = bind1(s, chatcomposer.ApplySessionProjectForClear)
+	a.Bus.ExpandComposerForSessionAsync = func(sid, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+		return chatcomposer.ExpandComposerForSessionAsync(s, sid, raw, onDone)
+	}
+	a.Bus.BuildEnvironmentCard = bind4(s, deskoverlays.BuildEnvironmentCard)
+	a.Bus.PopulateEnvironmentGitHost = bind2(s, panelgit.PopulateEnvironmentGitHost)
+	a.Bus.BuildEnvCommitDialogOverlay = bind2(s, panelgit.BuildEnvCommitDialogOverlay)
+	a.Bus.LoadBranchesFor = bind1(s, sidebarproj.LoadBranchesFor)
+	a.Bus.SwitchGitBranch = bind2(s, sidebarproj.SwitchGitBranch)
+	a.Bus.CreateAndSwitchGitBranch = bind2(s, sidebarproj.CreateAndSwitchGitBranch)
+	a.Bus.CreateTurnModel = bind1R(s, setproviders.CreateTurnModel)
+	a.Bus.ResolveComposerModelPricing = bind1R(s, sidebarsess.ResolveComposerModelPricing)
 }

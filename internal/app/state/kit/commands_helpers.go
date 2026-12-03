@@ -1,0 +1,93 @@
+// commands_helpers.go 提供跨对话输入框、设置命令页与独立会话窗口复用的无状态斜杠命令展示与参数提示辅助。
+package kit
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+// BuiltinCommandEntries 返回应用内置的斜杠命令条目清单（唯一事实源）。
+func BuiltinCommandEntries(m locales.Messages) []commands.Entry {
+	return []commands.Entry{
+		{
+			Name:        "clear",
+			Description: m.CmdClearDesc(),
+			Action:      commands.ActionClear,
+		},
+		{
+			Name:        "commands",
+			Description: m.CmdManageDesc(),
+			Action:      commands.ActionManage,
+		},
+	}
+}
+
+// CommandSourceLabel 根据作用域与来源规范返回 4 种精准来源标签。
+func CommandSourceLabel(m locales.Messages, scope commands.Scope, origin commands.Origin) string {
+	switch {
+	case origin == commands.OriginClaude && scope == commands.ScopeWorkspace:
+		return m.CmdSourceClaudeProject()
+	case origin == commands.OriginClaude:
+		return m.CmdSourceClaudePersonal()
+	case scope == commands.ScopeWorkspace:
+		return m.CmdSourceProject()
+	default:
+		return m.CmdSourcePersonal()
+	}
+}
+
+// SlashCommandEntries 将内置命令与磁盘命令合并去重，生成统一候选条目列表。
+func SlashCommandEntries(m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
+	diskEntries := make([]commands.Entry, 0, len(disk))
+	for i := range disk {
+		cmd := disk[i]
+		diskCopy := cmd
+		diskEntries = append(diskEntries, commands.Entry{
+			Name:         cmd.Name,
+			Description:  cmd.Description,
+			ArgumentHint: cmd.ArgumentHint,
+			Source:       CommandSourceLabel(m, cmd.Scope, cmd.Origin),
+			Action:       commands.ActionNone,
+			Disk:         &diskCopy,
+		})
+	}
+	return commands.DedupeEntries(BuiltinCommandEntries(m), diskEntries)
+}
+
+// IsLocalBuiltinSlashCommand 判断原始输入是否为无需模型即可执行的内置斜杠命令（/clear 或 /commands）。
+func IsLocalBuiltinSlashCommand(text string) bool {
+	inv, ok := commands.ParseInvocation(strings.TrimSpace(text))
+	return ok && inv.Trigger == '/' && (inv.Name == "clear" || inv.Name == "commands")
+}
+
+// ResolveCommandArgHint 在输入行首已构成无参数 /命令且匹配命令声明了 argument-hint 时返回提示信息。
+func ResolveCommandArgHint(m locales.Messages, raw string, cmds []commands.DiskCommand) (invName, cmdName, argHint string, hasHint bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", "", false
+	}
+	inv, ok := commands.ParseInvocation(trimmed)
+	if !ok || inv.Trigger != '/' || inv.Rest != "" {
+		return "", "", "", false
+	}
+	entries := SlashCommandEntries(m, cmds)
+	entry, found := commands.ResolveEntry(entries, inv.Name)
+	if !found {
+		return inv.Name, "", "", false
+	}
+	return inv.Name, entry.Name, entry.ArgumentHint, entry.ArgumentHint != ""
+}
+
+// BuildCommandArgHintRow 渲染输入框上方轻提示行（/命令 + argument-hint）。
+func BuildCommandArgHintRow(c *ui.Context, p theme.Palette, key string, padX float32, name, hint string) {
+	ui.Row(c.Key(key)).FillWidth().Padding(0, padX, 6, padX).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icons.SquareTerminal).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
+		ui.Text(c, "/"+name+" "+hint).Font("monospace").FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+	})
+}

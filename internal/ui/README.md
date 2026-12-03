@@ -18,7 +18,7 @@
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、状态圆点、内联语义横幅、标准化 Toast 卡片 | `EmptyState`、`StatusDot`、`Banner`、`ToastCard` |
 | **L2-1 Atoms** | `atoms/display/` | 实面卡片、克制徽标、代码改动 +N/−M 统计、平滑折叠与行露出 | `Card`、`Badge`、`DiffStat`、`FormatGroupedInt`、`Collapse`、`RevealRows` |
 | **L2-2 Molecules** | `molecules/form/` | 字段容器、单行输入框、搜索框、开关、液态分段器、滑杆、下拉选择框、日期区间选择器 | `Field`、`TextField`、`SearchBox`、`Switch`、`Segmented`、`Slider`、`Select`、`DateRangePicker` |
-| **L2-2 Molecules** | `molecules/table/` | 设置分组块、设置行、零竖线数据表格与横向滚动滑块 | `SectionBlock`、`SettingRow`、`Table`、`HorizontalScrollThumb` |
+| **L2-2 Molecules** | `molecules/table/` | 设置分组块、设置行、环境卡片行、零竖线数据表格与横向滚动滑块 | `SectionBlock`、`SettingRow`、`EnvironmentRow`、`EnvironmentSplitRow`、`Table`、`HorizontalScrollThumb` |
 | **L2-2 Molecules** | `molecules/overlay/` | 锚点弹出面板、通用菜单套件、右键菜单、模态与确认弹窗 | `Popover`、`MenuItem`、`ContextMenu`、`ModalDialog`、`ConfirmDialog` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 单色点阵思考球几何、路径与像素光栅绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
 | **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings） | `State`、`NewState`、`BuildDock` |
@@ -33,7 +33,7 @@ Tier 0 · tokens    : theme (0) | icons (0) | codetheme (-> theme, infra/locales
                          ▲
 Tier 1 · atoms     : layout (-> theme) | feedback (-> theme) | display (-> theme) | action (-> theme, icons)
                          ▲
-Tier 2 · molecules : table (-> theme) | form (-> action, icons, theme) | overlay (-> action, layout, icons, theme)
+Tier 2 · molecules : table (-> icons, theme) | form (-> action, icons, theme) | overlay (-> action, layout, icons, theme)
                          ▲
 Tier 3 · engines   : thinking (0) | markdown/{tail,syntax,spans,.} | pluginsurface (-> action, display, form, theme, pkg/uischema)
 ```

@@ -1,7 +1,10 @@
 // compat_state_test.go 仅在 go test 编译，为迁移至 shell 的既有回归测试提供指向 internal/app/state 的类型别名。
 package shell
 
-import "plume/internal/app/state"
+import (
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+)
 
 type (
 	acFileEntry                = state.AcFileEntry
@@ -34,7 +37,6 @@ type (
 	imageLightboxState         = state.ImageLightboxState
 	legacyImportModalState     = state.LegacyImportModalState
 	lightboxImage              = state.LightboxImage
-	localCommand               = state.LocalCommand
 	localSkill                 = state.LocalSkill
 	markdownImageCache         = state.MarkdownImageCache
 	markdownImageEntry         = state.MarkdownImageEntry
@@ -126,6 +128,7 @@ type (
 const (
 	acKindClear            = state.AcKindClear
 	acKindCommand          = state.AcKindCommand
+	acKindManage           = state.AcKindManage
 	acKindDir              = state.AcKindDir
 	acKindFile             = state.AcKindFile
 	acKindPickFile         = state.AcKindPickFile
@@ -174,6 +177,7 @@ const (
 	secArchived            = state.SecArchived
 	secGeneral             = state.SecGeneral
 	secModels              = state.SecModels
+	secCommands            = state.SecCommands
 	secStorage             = state.SecStorage
 	triggerAt              = state.TriggerAt
 	triggerDollar          = state.TriggerDollar
@@ -193,18 +197,20 @@ const (
 )
 
 var (
-	withHanFallback           = state.WithHanFallback
-	splitFontStack            = state.SplitFontStack
-	unquoteFontName           = state.UnquoteFontName
-	boolPtr                   = state.BoolPtr
-	defaultPreferences        = state.DefaultPreferences
-	extractStreamedJSONString = state.ExtractStreamedJSONString
-	formatPrice               = state.FormatPrice
-	intPtr                    = state.IntPtr
-	loadPreferences           = state.LoadPreferences
-	normalizePanelWidth       = state.NormalizePanelWidth
-	normalizeSidebarWidth     = state.NormalizeSidebarWidth
-	preferencesPath           = state.PreferencesPath
-	sanitizeFontStack         = state.SanitizeFontStack
-	writePreferences          = state.WritePreferences
+	withHanFallback            = state.WithHanFallback
+	splitFontStack             = state.SplitFontStack
+	unquoteFontName            = state.UnquoteFontName
+	boolPtr                    = state.BoolPtr
+	defaultPreferences         = state.DefaultPreferences
+	extractStreamedJSONString  = state.ExtractStreamedJSONString
+	formatPrice                = state.FormatPrice
+	intPtr                     = state.IntPtr
+	loadPreferences            = state.LoadPreferences
+	normalizePanelWidth        = state.NormalizePanelWidth
+	normalizeSidebarWidth      = state.NormalizeSidebarWidth
+	preferencesPath            = state.PreferencesPath
+	sanitizeFontStack          = state.SanitizeFontStack
+	preferredEditorReveal      = kit.PreferredEditorReveal
+	preferredEditorRevealLabel = kit.PreferredEditorRevealLabel
+	writePreferences           = state.WritePreferences
 )

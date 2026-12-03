@@ -14,15 +14,41 @@ import (
 	subchattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 	"time"
 )
 
-func (a *app) applyScannedLocalExtensions(extKey string, cmds []state.LocalCommand, skills []state.LocalSkill) {
+func (a *app) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []state.LocalSkill) {
 	a.ensureBus()
 	subchatcomposer.ApplyScannedLocalExtensions(&a.App, extKey, cmds, skills)
+}
+func (a *app) activeCommandArgHint(m locales.Messages) (string, string, bool) {
+	a.ensureBus()
+	return subchatcomposer.ActiveCommandArgHint(&a.App, m)
+}
+func (a *app) applyAutocompleteFromClick(c *ui.Context, item state.AcItem) {
+	a.ensureBus()
+	subchatcomposer.ApplyAutocompleteFromClick(&a.App, c, item)
+}
+func (a *app) buildAutocompleteItems(m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
+	a.ensureBus()
+	return subchatcomposer.BuildAutocompleteItems(&a.App, m, trig, now)
+}
+func (a *app) clearComposerDraft(setText func(string)) {
+	a.ensureBus()
+	subchatcomposer.ClearComposerDraft(&a.App, setText)
+}
+func (a *app) handleAutocompleteTextKey(key ui.TextKey) bool {
+	a.ensureBus()
+	return subchatcomposer.HandleAutocompleteTextKey(&a.App, key)
+}
+func (a *app) refreshLocalExtensions(force bool) {
+	a.ensureBus()
+	subchatcomposer.RefreshLocalExtensions(&a.App, force)
 }
 func (a *app) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 	a.ensureBus()
@@ -72,6 +98,7 @@ const composerMinModelNameWidth = subchatcomposer.ComposerMinModelNameWidth
 const composerModelChromeWidth = subchatcomposer.ComposerModelChromeWidth
 const composerModelCompactChromeWidth = subchatcomposer.ComposerModelCompactChromeWidth
 
+var applyCompletionInsert = subchatcomposer.ApplyCompletionInsert
 var expandComposerTextWithSnapshot = subchatcomposer.ExpandComposerTextWithSnapshot
 var parseComposerTrigger = subchatcomposer.ParseComposerTrigger
 

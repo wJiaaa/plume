@@ -7,7 +7,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	envview "plume/internal/app/state/environment"
 	stateprefs "plume/internal/app/state/prefs"
+	"plume/internal/core/commands"
 	"time"
 )
 
@@ -66,6 +68,7 @@ type OverlayUIState struct {
 	PermMenuOpen        bool
 	PermBtnHandle       ui.Handle
 	FullAccessConfirm   bool
+	EnvCard             envview.State
 }
 
 // lightboxImage 是全屏看图器中的一张图片。
@@ -74,6 +77,8 @@ type LightboxImage struct {
 	Path  string
 	// Markdown 图片非空时保存 workspace 根目录，每次读取前重新校验。
 	Root string
+	// Data 为可选的 base64 内联图片数据（如仅携带 Data 的工具结果图片）。
+	Data string
 }
 
 type ImageLightboxState struct {
@@ -145,6 +150,14 @@ type SessionPanelState struct {
 	ActiveTabID int
 }
 
+// SessionWindowArgHintCache 缓存独立会话窗口的斜杠命令参数提示扫描快照。
+type SessionWindowArgHintCache struct {
+	Key     string
+	At      time.Time
+	Loading bool
+	Cmds    []commands.DiskCommand
+}
+
 // sessionPopoutWindow 表示通过「在新窗口中打开」弹出的独立会话窗口。
 type SessionPopoutWindow struct {
 	SessionID            string
@@ -160,6 +173,8 @@ type SessionPopoutWindow struct {
 	PendingDraftSet      bool
 	PendingDraftFromMain bool
 	InputDirty           bool
+	Expanding            bool
+	ArgHint              SessionWindowArgHintCache
 	Closing              bool
 	PendingToasts        []ui.Toast
 }

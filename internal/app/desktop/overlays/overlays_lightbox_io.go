@@ -2,6 +2,9 @@
 package overlays
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 )
@@ -64,6 +68,9 @@ func (a *view) saveLightboxImageWithBytes(cur state.LightboxImage, raw []byte) {
 }
 
 func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error) {
+	if image.Path == "" && image.Data != "" {
+		return base64.StdEncoding.DecodeString(image.Data)
+	}
 	if image.Root == "" {
 		return a.readMediaImageBytes(image.Path)
 	}
@@ -84,6 +91,31 @@ func (a *view) openSingleMarkdownImageLightbox(root, path, title string) {
 		return
 	}
 	a.OpenImageLightbox([]state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
+}
+
+// openContentImagesLightbox 从一组去重后的会话/工具图片块构造灯箱列表并定位到 index。
+func (a *view) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, index int) {
+	if len(imgs) == 0 {
+		return
+	}
+	fallback := locales.ChatImageAttachmentFallback()
+	if c != nil {
+		fallback = locales.In(c.Locale()).ChatImageAttachmentFallback()
+	}
+	lbImages := make([]state.LightboxImage, 0, len(imgs))
+	for _, img := range imgs {
+		p, d := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
+		title := strings.TrimSpace(img.Name)
+		if title == "" {
+			if p != "" {
+				title = filepath.Base(p)
+			} else {
+				title = fallback
+			}
+		}
+		lbImages = append(lbImages, state.LightboxImage{Title: title, Path: p, Data: d})
+	}
+	a.OpenImageLightbox(lbImages, index)
 }
 
 func (a *view) markdownImageSourceState(root, path string) (source ui.ImageSource, loading bool) {
@@ -140,5 +172,45 @@ func (a *view) markdownImageSourceState(root, path string) (source ui.ImageSourc
 			entry.Failed = source == nil || err != nil
 		})
 	}()
+	return nil, true
+}
+
+// inlineImageBitmapState 以内容键查询或异步解码 base64 内联图片，复用 MediaBitmaps LRU 缓存且不阻塞渲染线程。
+func (a *view) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
+	if data == "" {
+		return nil, false
+	}
+	key := "inline:" + data
+	if len(data) > 256 {
+		sum := sha256.Sum256([]byte(data))
+		key = "inline:" + hex.EncodeToString(sum[:16])
+	}
+	if cached, ok := a.MediaBitmaps.Get(key); ok {
+		return cached, false
+	}
+	if a.MediaBitmaps.Failed[key] {
+		return nil, false
+	}
+	decode := func(rawB64 string) (*ui.Bitmap, error) {
+		raw, err := base64.StdEncoding.DecodeString(rawB64)
+		if err != nil {
+			return nil, err
+		}
+		return ui.DecodeBitmap(raw)
+	}
+	if a.Update == nil {
+		bmp, err := decode(data)
+		media.FinishMediaBitmapLoad(a.App, key, bmp, err)
+		return bmp, false
+	}
+	a.MediaBitmaps.Init()
+	if !a.MediaBitmaps.Loading[key] {
+		a.MediaBitmaps.Loading[key] = true
+		update, payload := a.Update, data
+		go func() {
+			bmp, err := decode(payload)
+			update(func() { media.FinishMediaBitmapLoad(a.App, key, bmp, err) })
+		}()
+	}
 	return nil, true
 }

@@ -27,7 +27,7 @@ import (
 // approvalTimeout 审批卡默认 5 分钟超时自动拒绝（包级变量便于自动化单测注入短超时验证）。
 var approvalTimeout = 5 * time.Minute
 
-func (a *app) startTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel) {
+func (a *app) startTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
 	now := time.Now()
 	wasFirstTurn := len(view.Messages) == 0 && !isContinue
 	fromWelcome := view.Id == "" && wasFirstTurn
@@ -35,6 +35,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 	if !isContinue {
 		user = a.newMessage(true, text, now)
 		user.Images = images
+		user.FileRefs = append([]llm.FileAttachment(nil), fileRefs...)
 		user.Done = true
 		// 欢迎页发出的新对话首句随整页一起挂上，那时只演输入框入场，不演气泡动画（对齐旧 Plume UserBubble.tsx）。
 		if !fromWelcome {
@@ -102,11 +103,6 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 	globalPermSnap := a.Prefs.ResolvedPermissionMode()
 	// curReply 只在 update 回调（主线程）里读写，多步工具调用时随 OnStepStart 切到新一步。
 	curReply := reply
-	closeThinkingTimer := func(msg *state.ChatMessage) {
-		if msg != nil && !msg.ThinkingStartedAt.IsZero() && msg.ThinkingDurationMs == 0 {
-			msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
-		}
-	}
 
 	// updateAndNotify 推送到主线程更新状态，并在存在独立会话窗口时同步触发子窗口重绘。
 	updateAndNotify := func(fn func()) {
@@ -185,6 +181,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			SessionID:   sessionID,
 			Text:        text,
 			Attachments: images,
+			FileRefs:    fileRefs,
 			Continue:    isContinue,
 			Options:     streamOpts,
 			Scope:       scopeSnap,
@@ -196,7 +193,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		}, agent.TurnCallbacks{
 			OnStepStart: func(_ int, replySeq int) {
 				updateAndNotify(func() {
-					closeThinkingTimer(curReply)
+					state.CloseThinkingTimer(curReply)
 					curReply.Done = true
 					curReply.Retry = nil
 					markWaitingRetries(curReply, "recovered")
@@ -231,7 +228,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				updateAndNotify(func() {
 					curReply.Retry = nil
 					markWaitingRetries(curReply, "recovered")
-					closeThinkingTimer(curReply)
+					state.CloseThinkingTimer(curReply)
 					nowDelta := time.Now()
 					if curReply.FirstWordAt.IsZero() {
 						curReply.FirstWordAt = nowDelta
@@ -257,7 +254,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				updateAndNotify(func() {
 					curReply.Retry = nil
 					markWaitingRetries(curReply, "recovered")
-					closeThinkingTimer(curReply)
+					state.CloseThinkingTimer(curReply)
 					for _, tc := range curReply.ToolCalls {
 						if tc.Id == id {
 							return
@@ -306,7 +303,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				update(func() {
 					curReply.Retry = nil
 					markWaitingRetries(curReply, "recovered")
-					closeThinkingTimer(curReply)
+					state.CloseThinkingTimer(curReply)
 					started := time.Now()
 					for _, tc := range curReply.ToolCalls {
 						if tc.Id == cCopy.ID {
@@ -362,6 +359,9 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 					if rCopy.DiffPath != "" && (rCopy.DiffOld != "" || rCopy.DiffNew != "") {
 						target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(rCopy.DiffOld, rCopy.DiffNew)
 					}
+					if len(rCopy.Images) > 0 {
+						curReply.ToolImages = append(curReply.ToolImages, rCopy.Images...)
+					}
 					view.LastToolName, view.LastToolSummary, view.LastToolFinishedAt = cCopy.Name, chattools.SummarizeToolInput(cCopy.Name, cCopy.Input), target.FinishedAt
 					a.recordTouchedFile(view, scopeSnap.CWD, cCopy.Name, cCopy.Input, rCopy.DiffPath)
 
@@ -383,7 +383,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			},
 		})
 		updateAndNotify(func() {
-			closeThinkingTimer(curReply)
+			state.CloseThinkingTimer(curReply)
 			if user != nil && res.UserSeq >= 0 {
 				user.Seq = res.UserSeq
 			}

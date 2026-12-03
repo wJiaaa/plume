@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -272,4 +273,66 @@ func gitFileLookFor(name string, isDir bool, p theme.Palette) (*ui.SVG, ui.Color
 	default:
 		return icons.FileText, mix("#8a8d90", "#7e8184")
 	}
+}
+
+func (a *view) syncGitPanelAndWorkspace(st *state.GitPanelState) {
+	if st == nil {
+		return
+	}
+	if strings.TrimSpace(st.Cwd) != "" {
+		a.syncAfterEnvOrPanelGitMutation(st.Cwd)
+		if !a.isTrackedGitPanelState(st) {
+			a.refreshGitPanel(st)
+		}
+		return
+	}
+	a.refreshGitPanel(st)
+	a.Bus.NotifyPopoutWindows()
+}
+
+func (a *view) isTrackedGitPanelState(target *state.GitPanelState) bool {
+	if target == a.EnvCommitState {
+		return true
+	}
+	for _, tab := range a.PanelTabs {
+		if tab != nil && tab.Git == target {
+			return true
+		}
+	}
+	for _, pw := range a.PanelWindows {
+		if pw != nil && pw.Tab != nil && pw.Tab.Git == target {
+			return true
+		}
+	}
+	return false
+}
+
+// syncAfterEnvOrPanelGitMutation 在环境卡片或 Git 面板发生仓库写操作后统一刷新单一数据源与同仓库面板。
+func (a *view) syncAfterEnvOrPanelGitMutation(cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return
+	}
+	root := ""
+	if st, ok := a.cachedGitStatusFor(cwd); ok && st != nil {
+		root = st.Root
+	}
+	a.Bus.RefreshGitStatusFor(cwd, true)
+	a.Bus.LoadBranchesFor(cwd)
+	for _, tab := range a.PanelTabs {
+		if tab != nil && tab.Kind == state.PanelGit && tab.Git != nil && sameGitScope(tab.Git.Cwd, tab.Git.Status.Root, cwd, root) {
+			a.refreshGitPanel(tab.Git)
+		}
+	}
+	for _, pw := range a.PanelWindows {
+		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelGit && pw.Tab.Git != nil &&
+			sameGitScope(pw.Tab.Git.Cwd, pw.Tab.Git.Status.Root, cwd, root) {
+			a.refreshGitPanel(pw.Tab.Git)
+		}
+	}
+	if a.EnvCommitState != nil && a.EnvCommitState.CommitDialogOpen &&
+		sameGitScope(a.EnvCommitState.Cwd, a.EnvCommitState.Status.Root, cwd, root) {
+		a.refreshGitPanel(a.EnvCommitState)
+	}
+	a.Bus.NotifyPopoutWindows()
 }

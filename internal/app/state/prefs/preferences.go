@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"os"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -116,6 +117,8 @@ type Preferences struct {
 	PreferredEditor string `json:"preferredEditor,omitempty"`
 	// CollapseProjectOnArchive 控制归档项目全部聊天后是否自动收起该项目分组。
 	CollapseProjectOnArchive bool `json:"collapseProjectOnArchive,omitempty"`
+	// EnvironmentCard 记住会话右上角环境卡片的开合、隐藏分区与收起分组。
+	EnvironmentCard *envview.Prefs `json:"environmentCard,omitempty"`
 }
 
 // savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。
@@ -232,6 +235,14 @@ func (p Preferences) ResolvedUpdateCheckHours() int {
 		return 0
 	}
 	return v
+}
+
+// EnvironmentCardPrefs 返回归一化后的会话右上角环境卡片偏好配置。
+func (p Preferences) EnvironmentCardPrefs() envview.Prefs {
+	if p.EnvironmentCard == nil {
+		return envview.Prefs{}
+	}
+	return p.EnvironmentCard.Normalized()
 }
 
 func DefaultPreferences() Preferences {

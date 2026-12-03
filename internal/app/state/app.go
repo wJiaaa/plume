@@ -138,6 +138,9 @@ type HostBridgeState struct {
 	ReadClipboardImage       func() []byte
 	WriteClipboardText       func(string)
 	WriteClipboardImage      func([]byte) error
+	OpenPathFn               func(path string) error
+	OpenCommandFileFn        func(path string) error
+	TrashPathFn              func(path string) error
 	PrefsWriter              *prefs.Writer
 	ProjectWritesMu          sync.Mutex
 	ProjectWritesCond        *sync.Cond
@@ -182,6 +185,7 @@ type WorkspaceUIState struct {
 	GitStatusCache          map[string]gitutil.Status
 	GitStatusBusy           bool
 	GitStatusGen            int
+	EnvCommitState          *GitPanelState
 	ProjectCfgCWD           string
 	ProjectCfgLoaded        bool
 	ProjectCfg              project.ProjectConfig
@@ -354,6 +358,7 @@ func (a *App) CloseTransientPopovers() {
 	a.QuotePreviewID = ""
 	a.FileCandidatesMenu = nil
 	a.Ac.Open = false
+	a.EnvCard.CloseMenus()
 	if v := a.CurrentView(); v != nil {
 		v.SelQuote.Dismiss()
 	}

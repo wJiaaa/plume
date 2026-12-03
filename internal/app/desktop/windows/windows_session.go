@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -145,7 +146,7 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 	view := a.Views[sw.SessionID]
 	running := view != nil && view.Cancel != nil
 	ready := view != nil && !view.Disposed && !view.Loading && !view.Truncating
-	_, hasModel := a.ActiveModel()
+	_, hasModel := a.Bus.ModelForSession(sw.SessionID)
 
 	headerH := float32(32)
 	leftPad := float32(12)
@@ -261,28 +262,16 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 					sw.InputHandle.Focus(c)
 					sw.PendingFocus = false
 				}
-				sendNow := func(raw string) {
-					text := strings.TrimSpace(raw)
-					if !hasModel || a.Agent == nil || !ready || text == "" {
-						return
-					}
-					sw.Input = ""
-					sw.InputDirty = true
-					a.syncSessionWindowDraft(sw)
-					a.sendToSession(sw.SessionID, text)
-				}
 				input.OnTextKey(func(key ui.TextKey) bool {
 					if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
-						text := strings.TrimSpace(key.Text())
-						if !hasModel || a.Agent == nil || !ready || text == "" {
-							return true
-						}
-						key.SetText("")
-						sendNow(text)
+						a.submitSessionWindowComposer(sw, key.Text(), key.Mods == ui.Cmd, key.SetText)
 						return true
 					}
 					return false
 				})
+				if hintName, argHint, ok := a.sessionWindowCommandArgHint(sw, m); ok {
+					kit.BuildCommandArgHintRow(c, p, "sw-arg-hint", 12, hintName, argHint)
+				}
 				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, m.WindowCharCount(utf8.RuneCountInString(sw.Input))).FontSize(11).TextColor(p.InkFaint).SingleLine()
 					ui.Spacer(c)
@@ -301,17 +290,15 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 						})
 						btn.Children(func() { ui.Icon(c, icons.Stop).Size(16, 16).TextColor(p.Ink) })
 					} else {
-						can := hasModel && a.Agent != nil && ready && strings.TrimSpace(sw.Input) != ""
+						trimmedInput := strings.TrimSpace(sw.Input)
+						can := kit.IsLocalBuiltinSlashCommand(trimmedInput) || (hasModel && a.Agent != nil && ready && trimmedInput != "")
 						bg := p.Ink
 						if !can {
 							bg = p.Ink.Alpha(0.4)
 						}
 						sendLabel := m.CommonSend()
 						btn.Background(bg).Disabled(!can).Label(sendLabel).Tooltip(sendLabel).OnClick(func() {
-							txt := sw.Input
-							sw.PendingDraft = ""
-							sw.PendingDraftSet = true
-							sendNow(txt)
+							a.submitSessionWindowComposer(sw, sw.Input, false, nil)
 						})
 						btn.Children(func() { ui.Icon(c, icons.Send).Size(14, 14).TextColor(p.Shell) })
 					}

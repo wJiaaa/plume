@@ -32,12 +32,13 @@ plume/
 │   │   ├── platform/                跨平台 OS 原语（macOS 字体平滑、Windows/POSIX 终端环境）
 │   │   └── storage/{prefs,vault}    preferences.json 0600 队列写盘与本机加密密钥库
 │   │
-│   ├── core/                        L1 核心业务领域（18 包，零 GUI）
+│   ├── core/                        L1 核心业务领域（19 包，零 GUI）
 │   │   ├── llm/{.,catalog,transfer,anthropic,openai,ops}
 │   │   ├── providers/{.,magpie}     服务商配置、OAuth 授权与 Magpie 网关热同步
 │   │   ├── workspace/{.,project,sandbox,gitutil,scratch,resources}
 │   │   ├── session/                 SQLite 会话/记录/队列持久化、费用统计与导出
 │   │   ├── agent/{.,tools}          多步 Agent 循环、权限风险评估与 7 大内置编程工具
+│   │   ├── commands/                自定义斜杠命令解析、多源发现与占位符扩展
 │   │   └── skinstudio/              AI 皮肤工作室领域引擎与方案持久化
 │   │
 │   ├── plugin/                      L1/L3 原生插件微内核（5 包）
@@ -50,10 +51,10 @@ plume/
 │   │   ├── molecules/{form,table,overlay}
 │   │   └── engines/{thinking,pluginsurface,markdown/{.,tail,syntax,spans}}
 │   │
-│   └── app/                         L3 垂直原子桌面业务层（7 大域 32 包，每包 ≤ 12 生产文件）
-│       ├── state/{.,anim,kit,prefs} 共享状态内核、Bus 事件总线、动效/通用工具箱与偏好模型
+│   └── app/                         L3 垂直原子桌面业务层（7 大域 34 包，每包 ≤ 12 生产文件）
+│       ├── state/{.,anim,environment,kit,prefs} 共享状态内核、Bus 事件总线、环境卡片与偏好模型
 │       ├── panel/{terminal,files,preview,git,skinstudio,frame}
-│       ├── settings/{providers,catalog,appearance,storage,models,dialog}
+│       ├── settings/{providers,catalog,appearance,storage,commands,models,dialog}
 │       ├── desktop/{bridge,media,overlays,updater,windows}
 │       ├── sidebar/{sessions,projects,rail}
 │       ├── chat/{filelink,modelmenu,markdown,tools,running,composer,transcript}
@@ -64,7 +65,7 @@ plume/
 │   ├── uischema/                    声明式 UI 四种表面模型与严格校验
 │   └── pluginsdk/                   外部原生插件 Go 服务端 SDK
 │
-├── scripts/ci/                      10 步双模块 CI 门禁（含 ADR-0005 目录布局与 10 项仓库外反例）
+├── scripts/ci/                      10 步双模块 CI 门禁（含 ADR-0005 目录布局与 12 项仓库外反例）
 ├── docs/                            架构决策记录（ADR-0001~0005）与原生插件协议规范
 ├── ARCHITECTURE.md                  完整四层与垂直原子包架构说明
 └── AGENTS.md                        工程规范、代码红线与开发/AI 协作手册
@@ -115,7 +116,7 @@ make check-gates
 
 1. **薄根入口与原子目录硬红线（ADR-0005）**：仓库根目录仅允许 `main.go`（≤ 30 行）与 `automation_e2e.go`（≤ 15 行）、`resources/` 仅留安装包图标源、`internal/` 仅 5 个顶层大域、全仓任意目录扇出 ≤ 7、全仓任意单包手写生产文件上限 ≤ 12 个（零历史豁免基线，由 `scripts/ci/check-package-layout.sh` 强制守护）。
 2. **单文件规模红线（100% 达标）**：全仓库所有手写生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，仅按 Go 官方约定豁免 `// Code generated ... DO NOT EDIT.` 机器生成文件，历史基线已清零）。
-3. **严格自底向上单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验双模块全部 80 个生产包白名单、领域/平台包零 GUI 依赖、UI 四级原子单向递增且零 `*app`/零业务/零 `plugin/host` 依赖、`internal/app` 五大垂直业务域零横向耦合、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
+3. **严格自底向上单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验双模块全部 83 个生产包白名单、领域/平台包零 GUI 依赖、UI 四级原子单向递增且零 `*app`/零业务/零 `plugin/host` 依赖、`internal/app` 五大垂直业务域零横向耦合、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
 4. **主题过渡零撕裂与 MyGo 防坑门禁**：UI 生产代码（`internal/app/**` 与 `internal/ui/**`，除 `internal/ui/tokens/theme/`）禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.Dark` 布尔硬切，且严禁 7 类已实证 MyGo API 陷阱（由 `check-theme-transitions.sh` 与 `check-mygo-pitfalls.sh` 强制校验）。
 5. **多语言与离线 SDK 契约校验**：`mygo i18n check` 校验中英双语词表参数/复数完备性；`scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 12 项违禁反例。
 

@@ -179,8 +179,14 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		return
 	}
 
-	// 若用户在连接/等重试期间确认了切换模型并重发，等待旧轮收尾后在此原位截断重发。
+	// 若用户在连接/等重试期间确认了切换模型并重发，等待旧轮收尾后在此原位截断重发；
+	// 若同时挂起了待插发消息，先挪回队首并清零 PendingSendNow，避免重发后锁死后续 steer。
 	if view.PendingResend != nil {
+		if view.PendingSendNow != nil {
+			pending := view.PendingSendNow
+			view.PendingSendNow = nil
+			a.prependToQueue(view, *pending)
+		}
 		req := view.PendingResend
 		view.PendingResend = nil
 		chatmodelmenu.ExecuteModelResend(&a.App, view, req)
@@ -192,10 +198,10 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		next := view.PendingSendNow
 		view.PendingSendNow = nil
 		if model, ok := chatmodelmenu.ModelForSession(&a.App, view.Id); ok {
-			a.startTurn(view, next.Text, next.Attachments, false, model)
+			a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 			return
 		}
-		view.Queue = append([]session.QueueItem{*next}, view.Queue...)
+		a.prependToQueue(view, *next)
 	}
 
 	// 本轮正常完成且队列有待发消息：先确认有可用模型再出队，避免网关断开时静默丢消息。
@@ -203,15 +209,8 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		if model, ok := chatmodelmenu.ModelForSession(&a.App, view.Id); ok {
 			next := view.Queue[0]
 			view.Queue = view.Queue[1:]
-			if view.Id != "" && a.Store != nil {
-				store, update, sid, qid := a.Store, a.Update, view.Id, next.ID
-				a.submitQueueDB(func() {
-					if rerr := store.RemoveQueueItem(context.Background(), sid, qid); rerr != nil && update != nil {
-						update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(rerr.Error()), Type: "error"}) })
-					}
-				})
-			}
-			a.startTurn(view, next.Text, next.Attachments, false, model)
+			a.removeQueueItemDB(view.Id, next.ID)
+			a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 			return
 		}
 	}

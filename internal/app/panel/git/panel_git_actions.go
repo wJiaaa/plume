@@ -7,10 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -154,8 +157,7 @@ func (a *view) runGitMutation(st *state.GitPanelState, opName string, fn func(ct
 			if afterOK != nil {
 				afterOK()
 			}
-			a.refreshGitPanel(st)
-			a.Bus.NotifyPopoutWindows()
+			a.syncGitPanelAndWorkspace(st)
 		})
 	}()
 }
@@ -183,8 +185,7 @@ func (a *view) runGitRemoteSync(st *state.GitPanelState, kind, opName string, fn
 			if err != nil && !errors.Is(err, context.Canceled) {
 				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
 			}
-			a.refreshGitPanel(st)
-			a.Bus.NotifyPopoutWindows()
+			a.syncGitPanelAndWorkspace(st)
 		})
 	}()
 }
@@ -231,4 +232,107 @@ func (a *view) draftGitPrompt(c *ui.Context, prompt string) {
 	if c != nil {
 		c.Invalidate()
 	}
+}
+
+func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
+	var turnModel agent.Model
+	var pricing *llm.ModelPricing
+	var providerID, modelID string
+	if modelCfg, ok := a.ActiveModel(); ok && a.Agent != nil {
+		turnModel = a.Bus.CreateTurnModel(modelCfg)
+		pricing = a.Bus.ResolveComposerModelPricing(modelCfg)
+		providerID, modelID = modelCfg.ProviderID, modelCfg.ModelID
+	}
+	sessionID := a.CurrentID
+	locale := i18n.Locale()
+	ag := a.Agent
+	update := a.Update
+	a.EnvCard.GitWork.ProgressLabel = locales.EnvGitCommitting()
+
+	go func() {
+		ctx := context.Background()
+		fallbackDialog := func() {
+			fresh, freshErr := gitutil.Inspect(ctx, cwd)
+			update(func() {
+				a.EnvCard.GitWork.ProgressLabel = ""
+				if freshErr == nil && fresh.IsRepo {
+					if a.GitStatusCache == nil {
+						a.GitStatusCache = map[string]gitutil.Status{}
+					}
+					a.GitStatusCache[cwd] = fresh
+					if a.GitStatusPath == cwd {
+						cp := fresh
+						a.GitStatus = &cp
+					}
+				}
+				a.syncAfterEnvOrPanelGitMutation(cwd)
+				a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Type: "error"})
+				a.openEnvCommitDialog(cwd)
+			})
+		}
+		failToast := func(opLabel string, err error) {
+			update(func() {
+				a.EnvCard.GitWork.ProgressLabel = ""
+				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.syncAfterEnvOrPanelGitMutation(cwd)
+			})
+		}
+
+		st, err := gitutil.Inspect(ctx, cwd)
+		if err != nil || !st.IsRepo || st.Root == "" {
+			if err == nil {
+				err = errors.New(locales.GitNoRepoTitle())
+			}
+			failToast(locales.GitCommit(), err)
+			return
+		}
+		for _, ch := range st.Changes {
+			if ch.Unstaged {
+				if err := gitutil.Stage(ctx, st.Root, ""); err != nil {
+					failToast(locales.GitCommit(), err)
+					return
+				}
+				break
+			}
+		}
+		patch, ok, err := gitutil.CollectCommitPatch(ctx, st.Root)
+		if err != nil || !ok {
+			if err == nil {
+				err = errors.New(locales.EnvGitCleanReason())
+			}
+			failToast(locales.GitCommit(), err)
+			return
+		}
+		if turnModel == nil || ag == nil {
+			fallbackDialog()
+			return
+		}
+		update(func() { a.EnvCard.GitWork.ProgressLabel = locales.EnvGitGeneratingMsg() })
+		msg, err := ag.GenerateCommitMessage(ctx, turnModel, sessionID, patch.Patch, string(patch.Source), locale, providerID, modelID, pricing)
+		if err != nil || strings.TrimSpace(msg) == "" {
+			fallbackDialog()
+			return
+		}
+		update(func() { a.EnvCard.GitWork.ProgressLabel = locales.EnvGitCommitting() })
+		if err := gitutil.Commit(ctx, st.Root, msg); err != nil {
+			failToast(locales.GitCommit(), err)
+			return
+		}
+		if pushAfter {
+			update(func() { a.EnvCard.GitWork.ProgressLabel = locales.EnvGitPushing() })
+			if err := gitutil.Push(ctx, st.Root); err != nil {
+				failToast(locales.GitPush(), err)
+				return
+			}
+		}
+		doneLabel := locales.EnvGitCommitted()
+		if pushAfter {
+			doneLabel = locales.EnvGitCommittedAndPushed()
+		}
+		update(func() {
+			a.EnvCard.GitWork.ProgressLabel = ""
+			a.syncAfterEnvOrPanelGitMutation(cwd)
+			a.setEnvGitInlineSuccess(cwd, doneLabel)
+		})
+	}()
 }

@@ -4250,5 +4250,241 @@
   "effortMaxDetail": "把预算拉满，最慢也最稳。",
   "effortUltraDetail": "极致推理模式，算力全开。",
   "modelEditorThinkingLevels": "思考档位",
-  "modelEditorThinkingLevelsDetail": "选择这个模型可用的档位；导入的自定义档位会继续保留。"
+  "modelEditorThinkingLevelsDetail": "选择这个模型可用的档位；导入的自定义档位会继续保留。",
+  "settingsNavGroupAgent": "Agent 能力",
+  "settingsNavCommands": "命令",
+  "cmdGroupCustom": "自定义命令",
+  "cmdClearDesc": "开一个新对话",
+  "cmdManageDesc": "管理斜杠命令，或新建一个",
+  "cmdNoArgs": "这条命令不接收参数，输入内容已保留。",
+  "cmdNoFiles": "这条内置命令不接收附件，请先移除附件或单独发送消息。",
+  "cmdReadFailed": "读取命令失败：{reason}",
+  "@cmdReadFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdSourceProject": "项目",
+  "cmdSourcePersonal": "个人",
+  "cmdSourceClaudeProject": "Claude · 项目",
+  "cmdSourceClaudePersonal": "Claude · 个人",
+  "cmdIntro": "在输入框里敲 “/” 就能用的指令。",
+  "cmdWhatIsIt": "命令就是一个 Markdown 文件，正文是你要 Agent 执行的指令。",
+  "cmdInstalled": "已安装",
+  "cmdBuiltin": "内置",
+  "cmdOpenPersonalDir": "打开个人命令目录",
+  "cmdOpenProjectDir": "打开项目命令目录",
+  "cmdProjectScope": "查看的项目",
+  "cmdScopeProjectNamed": "项目 · {name}",
+  "@cmdScopeProjectNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdScopeProjectDetail": "跟着仓库走，团队都能用",
+  "cmdScopePersonalDetail": "只有你，所有项目都能用",
+  "cmdScopeNeedsProject": "先在页面顶上切到一个项目",
+  "cmdRefresh": "刷新",
+  "cmdNewCommand": "新建命令",
+  "cmdEmptyTitle": "尚未创建命令",
+  "cmdDeleteNamed": "删除命令 {name}",
+  "@cmdDeleteNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdEditNamed": "编辑 {name}",
+  "@cmdEditNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdDeleteConfirm": "删除命令「{name}」？",
+  "@cmdDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdDeleteDetailTrash": "文件会移到废纸篓。",
+  "cmdDeleteDetailRecycle": "文件会移到回收站。",
+  "cmdDeleteDetailTrashLinux": "文件会移到回收站。",
+  "cmdDeleteFailed": "删除失败：{reason}",
+  "@cmdDeleteFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdCreateAndEdit": "创建并编辑",
+  "cmdNameLabel": "命令名",
+  "cmdNameHint": "小写字母、数字和连字符，在输入框里敲 / 时按这个名字找到它。",
+  "cmdNameInvalid": "只能用小写字母、数字和连字符，不能有空格或下划线",
+  "cmdNameTaken": "这里已经有一个叫 /{name} 的命令了",
+  "@cmdNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdWhereLabel": "存在哪：",
+  "cmdFailedToLoad": "{count} 个命令没能加载",
+  "@cmdFailedToLoad": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cmdWarnings": "{count} 个命令需要留意",
+  "@cmdWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cmdDiagUnclosed": "开头的 `---` 没有闭合，整个文件都被当成了正文。",
+  "cmdDiagBadName": "命令名只能是小写字母、数字和连字符，用冒号分组；当前是“{name}”。",
+  "@cmdDiagBadName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdDiagShadowed": "同名的命令已由 {winner} 定义，这一个被遮蔽了。",
+  "@cmdDiagShadowed": {
+    "placeholders": {
+      "winner": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdDiagUnreadable": "文件读不出来。",
+  "cmdDiagBadDeliver": "`deliver` 只能是 prompt、steer、followUp；当前是“{value}”，已按 prompt 处理。",
+  "@cmdDiagBadDeliver": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "cmdNotALoadedCommand": "这不是一个已经读到的命令文件。",
+  "cmdTemplate": "---\ndescription: {name} 是做什么的，一句话\nargument-hint: <可选：这个命令接受什么参数>\n---\n\n在这里写下你希望 Agent 执行的指令。\n\n用 $ARGUMENTS 代表你在命令后面输入的全部内容，或者用 $1、$2 分别取第一个、第二个参数。\n如果这里一个占位符都没写，你输入的内容会被附加到末尾——所以留空也能用。\n",
+  "@cmdTemplate": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "envToggleLabel": "环境",
+  "envSectionsTitle": "显示哪些内容",
+  "envChooseSections": "选择显示的内容",
+  "envSectionOpenIn": "打开方式",
+  "envSectionBranch": "分支",
+  "envSectionGitActions": "Git 操作",
+  "envSectionReferences": "引用",
+  "envOpenInApp": "在 {app} 中打开",
+  "@envOpenInApp": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "envMoreItems": "还有 {count} 项",
+  "@envMoreItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "envGitInit": "初始化 Git",
+  "envGitInitializing": "正在初始化 Git…",
+  "envGitWorktreeTip": "会话工作树分支：{branch}",
+  "@envGitWorktreeTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitBranchLabel": "当前分支：{branch}",
+  "@envGitBranchLabel": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitCreateBranch": "创建并切换到「{name}」",
+  "@envGitCreateBranch": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitActionsLabel": "Git 快捷操作",
+  "envGitMoreActions": "更多 Git 操作",
+  "envGitCommitAndPush": "提交并推送",
+  "envGitSyncBranch": "同步分支",
+  "envGitActionInProgress": "操作正在进行中",
+  "envGitCleanReason": "工作区没有未提交的改动",
+  "envGitUpToDateReason": "已与远端同步",
+  "envGitNoLocalCommits": "没有未推送的本地提交",
+  "envGitDivergedReason": "当前分支与上游已分叉，请先拉取或变基后再同步",
+  "envGitDetachedNotice": "当前处于游离 HEAD，请先切换到分支",
+  "envGitBehindNotice": "当前分支落后于上游，请先拉取",
+  "envGitBehindBanner": "当前分支落后上游 {count} 个提交，请先拉取",
+  "@envGitBehindBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "envGitPulling": "正在拉取…",
+  "envGitPulled": "已拉取",
+  "envGitPushing": "正在推送…",
+  "envGitPushed": "已推送",
+  "envGitPublishing": "正在发布分支…",
+  "envGitPublished": "已发布",
+  "envGitGeneratingMsg": "正在生成提交说明…",
+  "envGitGenerateFailed": "无法自动生成提交说明，请手动填写",
+  "envGitCommitting": "正在提交…",
+  "envGitCommitted": "已提交",
+  "envGitCommittedAndPushed": "已提交并推送",
+  "envGitDefaultBranchTitle": "推送到默认分支？",
+  "envGitDefaultBranchPushBody": "当前位于默认分支「{branch}」，确认直接推送吗？",
+  "@envGitDefaultBranchPushBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitDefaultBranchCommitPushBody": "当前位于默认分支「{branch}」，确认提交并直接推送吗？",
+  "@envGitDefaultBranchCommitPushBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitDefaultBranchConfirm": "确认推送"
 }

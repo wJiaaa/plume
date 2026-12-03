@@ -94,6 +94,8 @@ func SanitizeHistory(history []Message) []Message {
 		}
 		cp := msg
 		cp.Content = parts
+		// Attachments 仅用于本地会话持久化与界面引用展示，发往模型前统一剥离。
+		cp.Attachments = nil
 		filtered = append(filtered, cp)
 	}
 

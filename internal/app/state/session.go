@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"path/filepath"
 	"plume/internal/app/state/anim"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
+	"strings"
 	"time"
 )
 
@@ -63,10 +65,12 @@ type ChatMessage struct {
 	InlineEditDraft  string
 	InlineEditHandle ui.Handle
 	InlineEditFocus  bool
-	// images 存用户消息附带的图片块。
-	Images []llm.Content
-	// toolCalls 存这一步助手调用的工具和配对结果；toolsExpanded 保留向后兼容。
+	// Images 存用户消息附带的图片块；FileRefs 存本地文件附件来源路径。
+	Images   []llm.Content
+	FileRefs []llm.FileAttachment
+	// ToolCalls 存这一步助手调用的工具和配对结果；ToolImages 存工具结果图片；ToolsExpanded 保留向后兼容。
 	ToolCalls     []*ToolCallEntry
+	ToolImages    []llm.Content
 	ToolsExpanded bool
 	// done 为假时回复还在流，用 markdown.Stream 画。
 	Done bool
@@ -333,4 +337,40 @@ type ModelSwitchConfirmState struct {
 	ModelIdx  int
 	ModelID   string
 	ModelName string
+}
+
+// CloseThinkingTimer 在思考阶段结束时固化耗时毫秒数，防止后续阶段继续累加。
+func CloseThinkingTimer(msg *ChatMessage) {
+	if msg != nil && !msg.ThinkingStartedAt.IsZero() && msg.ThinkingDurationMs == 0 {
+		msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
+	}
+}
+
+// ExtractFileAttachmentRefs 从待发送附件列表中去重提取非图片本地文件元数据，供落盘与环境卡片展示。
+func ExtractFileAttachmentRefs(atts []PendingAttachment) []llm.FileAttachment {
+	if len(atts) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(atts))
+	var refs []llm.FileAttachment
+	for _, att := range atts {
+		if att.IsImage {
+			continue
+		}
+		p := strings.TrimSpace(att.SourcePath)
+		if p == "" {
+			continue
+		}
+		p = filepath.Clean(p)
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		name := strings.TrimSpace(att.Name)
+		if name == "" {
+			name = filepath.Base(p)
+		}
+		refs = append(refs, llm.FileAttachment{Name: name, Path: p})
+	}
+	return refs
 }

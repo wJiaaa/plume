@@ -16,19 +16,21 @@ import (
 
 // settingsUIState 封装设置浮层、已归档列表检索选择与存储统计状态。
 type SettingsUIState struct {
-	SettingsOpen          bool
-	SettingsSection       SettingsSectionID
-	SettingsScroll        ui.ScrollState
-	SettingsGeneralActive bool
-	SettingsOverlay       SettingsOverlayState
-	SettingsModels        SettingsModelsState
-	OpenAtLoginState      bool
-	OpenAtLoginLoaded     bool
-	RetryOpenKind         llm.FailureKind
-	ProjectLayers         ProjectLayersState
-	ColorPickerKey        string
-	ColorPickerAnchors    map[string]*ui.Handle
-	AppearanceFonts       AppearanceFontsState
+	SettingsOpen           bool
+	SettingsSection        SettingsSectionID
+	SettingsScroll         ui.ScrollState
+	SettingsGeneralActive  bool
+	SettingsCommands       any // 惰性持有 *settings/commands.State，经 settings/commands.StateFor 强类型访问
+	SettingsCommandsActive bool
+	SettingsOverlay        SettingsOverlayState
+	SettingsModels         SettingsModelsState
+	OpenAtLoginState       bool
+	OpenAtLoginLoaded      bool
+	RetryOpenKind          llm.FailureKind
+	ProjectLayers          ProjectLayersState
+	ColorPickerKey         string
+	ColorPickerAnchors     map[string]*ui.Handle
+	AppearanceFonts        AppearanceFontsState
 
 	ArchivedQuery          string
 	ArchivedProjectFilter  string
@@ -60,6 +62,7 @@ const (
 	SecAppearance SettingsSectionID = "appearance"
 	SecGeneral    SettingsSectionID = "general"
 	SecModels     SettingsSectionID = "models"
+	SecCommands   SettingsSectionID = "commands"
 	SecStorage    SettingsSectionID = "storage"
 	SecArchived   SettingsSectionID = "archived"
 	SecAbout      SettingsSectionID = "about"
@@ -357,6 +360,9 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecGeneral, Label: func(m locales.Messages) string { return m.SettingsNavGeneral() }, Icon: icons.Settings2},
 		{ID: SecAppearance, Label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, Icon: icons.Palette},
 		{ID: SecModels, Label: func(m locales.Messages) string { return m.SettingsNavModels() }, Icon: icons.Layers},
+	}},
+	{ID: "agent", Title: func(m locales.Messages) string { return m.SettingsNavGroupAgent() }, Items: []SettingsNavItem{
+		{ID: SecCommands, Label: func(m locales.Messages) string { return m.SettingsNavCommands() }, Icon: icons.SquareTerminal},
 	}},
 	{ID: "data", Title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, Items: []SettingsNavItem{
 		{ID: SecStorage, Label: func(m locales.Messages) string { return m.SettingsNavStorage() }, Icon: icons.HardDrive},

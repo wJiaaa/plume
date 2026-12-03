@@ -10,6 +10,11 @@ type view struct {
 	*state.App
 }
 
+// FinishMediaBitmapLoad 将后台解码完成的媒体位图写回缓存并刷新界面。
+func FinishMediaBitmapLoad(a *state.App, key string, bmp *ui.Bitmap, err error) {
+	(&view{App: a}).finishMediaBitmapLoad(key, bmp, err)
+}
+
 func ForgetSessionScratchAsync(a *state.App, ids ...string) {
 	(&view{App: a}).forgetSessionScratchAsync(ids...)
 }

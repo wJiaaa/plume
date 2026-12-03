@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"plume/internal/app/state"
+	"plume/internal/core/commands"
 	"slices"
 	"sort"
 	"strings"
@@ -40,11 +41,14 @@ func (a *view) ensureWorkspaceFilesLoaded() {
 	if a.Ac.FileCacheLoading && a.Ac.FileCacheKey == key {
 		return
 	}
+	update := a.Update
+	if update == nil {
+		return
+	}
 	a.Ac.FileCacheKey = key
 	a.Ac.FileCacheLoading = true
 	a.Ac.FileCacheGen++
 	gen := a.Ac.FileCacheGen
-	update := a.Update
 	go func() {
 		entries := scanWorkspaceEntries(roots, acMaxFiles)
 		update(func() {
@@ -113,12 +117,22 @@ func scanWorkspaceEntries(roots []string, limit int) []state.AcFileEntry {
 }
 
 func (a *view) ensureLocalExtensionsLoaded() {
+	a.refreshLocalExtensions(false)
+}
+
+func (a *view) refreshLocalExtensions(force bool) {
 	cwd := a.CurrentSessionCWD()
 	key := cwd + "\x00" + a.DataDir
-	if a.Ac.ExtCacheKey == key && time.Since(a.Ac.ExtCacheAt) < acCacheTTL {
-		return
+	if !force {
+		if a.Ac.ExtCacheKey == key && time.Since(a.Ac.ExtCacheAt) < acCacheTTL {
+			return
+		}
+		if a.Ac.ExtCacheLoading && a.Ac.ExtCacheKey == key {
+			return
+		}
 	}
-	if a.Ac.ExtCacheLoading && a.Ac.ExtCacheKey == key {
+	update := a.Update
+	if update == nil {
 		return
 	}
 	a.Ac.ExtCacheKey = key
@@ -126,12 +140,11 @@ func (a *view) ensureLocalExtensionsLoaded() {
 	a.Ac.ExtCacheGen++
 	gen := a.Ac.ExtCacheGen
 	dataDir := a.DataDir
-	update := a.Update
 	go func() {
 		cmds := discoverLocalCommands(cwd, dataDir)
 		skills := discoverLocalSkills(cwd, dataDir)
 		update(func() {
-			if a.Ac.ExtCacheGen != gen {
+			if a.Ac.ExtCacheGen != gen || a.CurrentSessionCWD()+"\x00"+a.DataDir != key {
 				return
 			}
 			a.Ac.ExtCacheLoading = false
@@ -144,64 +157,62 @@ func (a *view) ensureLocalExtensionsLoaded() {
 	}()
 }
 
-// discoverLocalCommands 扫描项目与个人目录下的 Markdown 自定义命令（.plume/commands、.claude/commands）。
-func discoverLocalCommands(cwd, dataDir string) []state.LocalCommand {
-	home, _ := os.UserHomeDir()
-	type dirSource struct {
-		dir        string
-		sourceKind string
-	}
-	var dirs []dirSource
-	if cwd != "" {
-		dirs = append(dirs,
-			dirSource{filepath.Join(cwd, ".plume", "commands"), acSourceProject},
-			dirSource{filepath.Join(cwd, ".claude", "commands"), acSourceProject},
-		)
-	}
-	if dataDir != "" {
-		dirs = append(dirs, dirSource{filepath.Join(dataDir, "commands"), acSourcePersonal})
-	}
-	if home != "" {
-		dirs = append(dirs, dirSource{filepath.Join(home, ".claude", "commands"), acSourcePersonal})
-	}
+// discoverLocalCommands 委托 internal/core/commands 按四层优先级加载工作区与个人 Markdown 命令。
+func discoverLocalCommands(cwd, dataDir string) []commands.DiskCommand {
+	return commands.LoadForWorkspace(dataDir, cwd).Commands
+}
 
-	seen := map[string]bool{}
-	var out []state.LocalCommand
-	for _, ds := range dirs {
-		info, err := os.Stat(ds.dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		_ = filepath.WalkDir(ds.dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if !strings.EqualFold(filepath.Ext(d.Name()), ".md") {
-				return nil
-			}
-			rel, err := filepath.Rel(ds.dir, p)
-			if err != nil {
-				return nil
-			}
-			name := strings.TrimSuffix(filepath.ToSlash(rel), filepath.Ext(rel))
-			name = strings.ReplaceAll(name, "/", ":")
-			key := strings.ToLower(name)
-			if name == "" || key == "clear" || seen[key] {
-				return nil
-			}
-			seen[key] = true
-			desc := extractMarkdownDescription(p)
-			out = append(out, state.LocalCommand{
-				Name:        name,
-				Description: desc,
-				Path:        p,
-				SourceKind:  ds.sourceKind,
-			})
-			return nil
+func diskCommandsToEntries(cmds []commands.DiskCommand) []commands.Entry {
+	out := make([]commands.Entry, 0, len(cmds))
+	for i := range cmds {
+		cmd := cmds[i]
+		diskCopy := cmd
+		out = append(out, commands.Entry{
+			Name:         cmd.Name,
+			Description:  cmd.Description,
+			ArgumentHint: cmd.ArgumentHint,
+			Action:       commands.ActionNone,
+			Disk:         &diskCopy,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func unreadableCommandMatch(dataDir, cwd string, diags []commands.Diagnostic, diskEntries []commands.Entry, invName string) bool {
+	if len(diags) == 0 {
+		return false
+	}
+	sources := commands.Sources(dataDir, cwd)
+	var unreadable []commands.Entry
+	for _, d := range diags {
+		if d.Problem != commands.ProblemUnreadable {
+			continue
+		}
+		name := ""
+		for _, src := range sources {
+			if src.Dir == "" {
+				continue
+			}
+			rel, err := filepath.Rel(src.Dir, d.Path)
+			if err != nil || strings.HasPrefix(rel, "..") {
+				continue
+			}
+			if len(rel) >= 3 && strings.EqualFold(rel[len(rel)-3:], ".md") {
+				rel = rel[:len(rel)-3]
+			}
+			name = strings.ToLower(strings.ReplaceAll(filepath.ToSlash(rel), "/", ":"))
+			break
+		}
+		if name != "" && commands.ValidCommandName(name) {
+			unreadable = append(unreadable, commands.Entry{Name: name, Source: d.Path})
+		}
+	}
+	if len(unreadable) == 0 {
+		return false
+	}
+	combined := commands.DedupeEntries(diskEntries, unreadable)
+	resolved, found := commands.ResolveEntry(combined, invName)
+	return found && resolved.Disk == nil && resolved.Source != ""
 }
 
 // discoverLocalSkills 扫描项目与个人技能目录中的 */SKILL.md。
@@ -297,11 +308,6 @@ func parseSkillFrontmatter(path string) (name, desc string) {
 	return name, desc
 }
 
-func extractMarkdownDescription(path string) string {
-	_, desc := parseSkillFrontmatter(path)
-	return desc
-}
-
 func firstNonEmptyLine(s string) string {
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(strings.TrimLeft(line, "#"))
@@ -313,20 +319,6 @@ func firstNonEmptyLine(s string) string {
 		}
 	}
 	return ""
-}
-
-func stripMarkdownFrontmatter(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	if !strings.HasPrefix(s, "---\n") {
-		return strings.TrimSpace(s)
-	}
-	rest := s[4:]
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return strings.TrimSpace(s)
-	}
-	body := rest[end+4:]
-	return strings.TrimSpace(body)
 }
 
 func acMatchScore(query, target string) (int, bool) {

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -23,6 +24,7 @@ func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 		// 点击弹层与输入框外部时由 Popover 自身的 PressedOutside 关闭。
 		if !a.Ac.Open {
 			a.Ac.Items = nil
+			a.Ac.SlashWasActive = false
 		}
 		return
 	}
@@ -31,6 +33,7 @@ func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	if selStart != selEnd {
 		a.Ac.Open = false
 		a.Ac.Items = nil
+		a.Ac.SlashWasActive = false
 		return
 	}
 	totalRunes := utf8.RuneCountInString(a.Input)
@@ -50,6 +53,7 @@ func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	if trig.Kind == state.TriggerNone {
 		a.Ac.Open = false
 		a.Ac.Items = nil
+		a.Ac.SlashWasActive = false
 		a.Ac.Dismissed = state.ComposerTrigger{}
 		a.Ac.LastTriggerKey = ""
 		a.Ac.CachedItemsValid = false
@@ -57,16 +61,24 @@ func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	}
 	if a.Ac.Dismissed == trig {
 		a.Ac.Open = false
+		a.Ac.SlashWasActive = false
 		return
 	}
 	a.Ac.Dismissed = state.ComposerTrigger{}
 
 	switch trig.Kind {
 	case state.TriggerSlash:
-		a.ensureLocalExtensionsLoaded()
+		if !a.Ac.SlashWasActive {
+			a.Ac.SlashWasActive = true
+			a.refreshLocalExtensions(true)
+		} else {
+			a.ensureLocalExtensionsLoaded()
+		}
 	case state.TriggerAt:
+		a.Ac.SlashWasActive = false
 		a.ensureWorkspaceFilesLoaded()
 	case state.TriggerDollar:
+		a.Ac.SlashWasActive = false
 		a.ensureLocalExtensionsLoaded()
 	}
 
@@ -118,6 +130,11 @@ func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	}
 	a.Ac.Trigger = trig
 	a.Ac.Items = items
+	if trig.Kind == state.TriggerSlash && len(items) == 0 {
+		a.Ac.Open = false
+		a.Ac.Active = 0
+		return
+	}
 	if len(items) == 0 {
 		a.Ac.Active = 0
 	} else if a.Ac.Active >= len(items) {
@@ -139,44 +156,66 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 	q := trig.Query
 	switch trig.Kind {
 	case state.TriggerSlash:
-		var out []state.AcItem
-		lq := strings.ToLower(q)
-		if _, ok := acMatchScore(q, "clear"); ok || strings.Contains("新对话new chat", lq) || strings.Contains(strings.ToLower(m.MenuNewChat()), lq) {
-			out = append(out, state.AcItem{
-				Id:       "cmd-clear",
-				GroupKey: "commands",
-				Group:    m.AcGroupCommands(),
-				Kind:     state.AcKindClear,
-				Title:    "/clear",
-				Subtitle: m.AcClearSubtitle(),
-				Badge:    m.AcBadgeBuiltin(),
-				Insert:   "",
-				Icon:     icons.SquarePen,
-			})
-		}
-		for _, cmd := range a.Ac.Commands {
-			sourceLabel := acSourceLabel(m, cmd.SourceKind)
-			desc := cmd.Description
-			if desc == "" {
-				desc = m.AcCommandDesc(sourceLabel)
-			}
-			if _, ok := acMatchScore(q, cmd.Name); !ok {
-				if _, ok2 := acMatchScore(q, desc); !ok2 {
-					continue
+		all := kit.SlashCommandEntries(m, a.Ac.Commands)
+		ranked := commands.RankEntries(all, q)
+		out := make([]state.AcItem, 0, len(ranked))
+		for _, entry := range ranked {
+			switch entry.Action {
+			case commands.ActionClear:
+				out = append(out, state.AcItem{
+					Id:          "cmd-clear",
+					GroupKey:    "builtin",
+					Group:       m.AcGroupCommands(),
+					Kind:        state.AcKindClear,
+					Title:       "/clear",
+					Subtitle:    entry.Description,
+					Badge:       m.AcBadgeBuiltin(),
+					Insert:      "/clear",
+					CommandName: entry.Name,
+					Icon:        icons.Eraser,
+				})
+			case commands.ActionManage:
+				out = append(out, state.AcItem{
+					Id:          "cmd-commands",
+					GroupKey:    "builtin",
+					Group:       m.AcGroupCommands(),
+					Kind:        state.AcKindManage,
+					Title:       "/commands",
+					Subtitle:    entry.Description,
+					Badge:       m.AcBadgeBuiltin(),
+					Insert:      "/commands",
+					CommandName: entry.Name,
+					Icon:        icons.SquareTerminal,
+				})
+			default:
+				subtitle := entry.Description
+				if entry.ArgumentHint != "" {
+					if subtitle != "" {
+						subtitle = entry.ArgumentHint + " · " + subtitle
+					} else {
+						subtitle = entry.ArgumentHint
+					}
+				} else if subtitle == "" {
+					subtitle = m.AcCommandDesc(entry.Source)
 				}
+				cmdPath := ""
+				if entry.Disk != nil {
+					cmdPath = entry.Disk.Path
+				}
+				out = append(out, state.AcItem{
+					Id:          "cmd-" + entry.Name,
+					GroupKey:    "custom",
+					Group:       m.CmdGroupCustom(),
+					Kind:        state.AcKindCommand,
+					Title:       "/" + entry.Name,
+					Subtitle:    subtitle,
+					Badge:       entry.Source,
+					Insert:      "/" + entry.Name,
+					CommandName: entry.Name,
+					CommandPath: cmdPath,
+					Icon:        icons.SquareTerminal,
+				})
 			}
-			out = append(out, state.AcItem{
-				Id:          "cmd-" + cmd.Name,
-				GroupKey:    "commands",
-				Group:       m.AcGroupCommands(),
-				Kind:        state.AcKindCommand,
-				Title:       "/" + cmd.Name,
-				Subtitle:    desc,
-				Badge:       sourceLabel,
-				Insert:      "/" + cmd.Name + " ",
-				CommandPath: cmd.Path,
-				Icon:        icons.Terminal,
-			})
 		}
 		return out
 
@@ -201,7 +240,7 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 				Title:     "$" + sk.Name,
 				Subtitle:  desc,
 				Badge:     sourceLabel,
-				Insert:    "$" + sk.Name + " ",
+				Insert:    "$" + sk.Name,
 				SkillPath: sk.Path,
 				Icon:      icons.Sparkles,
 			})
@@ -242,11 +281,11 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 			kind := state.AcKindFile
 			base := filepath.Base(f.Rel)
 			icon := kit.FileIconForName(base)
-			insert := "@" + f.Rel + " "
+			insert := "@" + f.Rel
 			if f.IsDir {
 				kind = state.AcKindDir
 				icon = icons.Folder
-				insert = "@" + f.Rel + "/ "
+				insert = "@" + f.Rel + "/"
 			}
 			dirPart := filepath.Dir(f.Rel)
 			if dirPart == "." {
@@ -289,7 +328,7 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 				Title:     title,
 				Subtitle:  kit.SessionAgeIfValid(m, s.UpdatedAt, now),
 				Badge:     m.CmdKGroupSession(),
-				Insert:    "@session:" + s.ID + " ",
+				Insert:    "@session:" + s.ID,
 				SessionID: s.ID,
 				Icon:      icons.MessagesSquare,
 			})

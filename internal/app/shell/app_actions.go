@@ -44,7 +44,7 @@ func (a *app) retryLastTurn() {
 	if lastUser == nil {
 		return
 	}
-	a.truncateAndRunTurn(view, lastUser.Seq, lastUser.Text, lastUser.Images, model)
+	a.truncateAndRunTurn(view, lastUser.Seq, lastUser.Text, lastUser.Images, model, lastUser.FileRefs...)
 }
 
 // beginInlineEdit 让最后一条用户消息在气泡原地切换成内嵌编辑框（对齐旧 Plume UserBubble + MessageEditor）。
@@ -84,7 +84,7 @@ func (a *app) submitInlineEdit(msg *state.ChatMessage) {
 	if edited == "" && len(msg.Images) == 0 {
 		return
 	}
-	a.truncateAndRunTurn(view, msg.Seq, edited, msg.Images, model)
+	a.truncateAndRunTurn(view, msg.Seq, edited, msg.Images, model, msg.FileRefs...)
 }
 
 // requestRevertMessage 撤回指定用户消息：最后一条直接撤回并放回输入框，更早的弹确认框（对齐旧 Plume RevertAction）。
@@ -196,7 +196,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	}()
 }
 
-func (a *app) truncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel) {
+func (a *app) truncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
 	if a.Store == nil || view == nil || view.Disposed || view.Truncating || view.Cancel != nil {
 		return
 	}
@@ -228,7 +228,7 @@ func (a *app) truncateAndRunTurn(view *state.SessionView, fromSeq int, text stri
 			if view.Cancel != nil {
 				return
 			}
-			a.startTurn(view, text, images, false, model)
+			a.startTurn(view, text, images, false, model, fileRefs...)
 		})
 	}()
 }

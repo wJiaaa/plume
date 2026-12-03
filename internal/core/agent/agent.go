@@ -29,6 +29,8 @@ type TurnRequest struct {
 	SessionID   string
 	Text        string
 	Attachments []llm.Content
+	// FileRefs 记录用户消息附带的本地文件来源路径，随用户消息落盘供环境卡片引用分节展示。
+	FileRefs []llm.FileAttachment
 	// Continue 为真时不追加新的用户消息，而是用内部续写提示接着上一条中断的回复继续生成。
 	Continue   bool
 	Options    llm.StreamOptions
@@ -137,6 +139,9 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			Role:      llm.RoleUser,
 			Content:   content,
 			Timestamp: time.Now().UnixMilli(),
+		}
+		if len(req.FileRefs) > 0 {
+			user.Attachments = append([]llm.FileAttachment(nil), req.FileRefs...)
 		}
 		seq, err := a.store.AppendReturningSeq(ctx, req.SessionID, user)
 		if err != nil {

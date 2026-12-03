@@ -93,6 +93,18 @@ func SetEditorsCacheForTest(list []DetectedEditor) func() {
 	}
 }
 
+// CachedInstalledEditors 无阻塞读取已预热的本机编辑器缓存；尚未完成扫描时返回 ok=false。
+func CachedInstalledEditors() ([]DetectedEditor, bool) {
+	editorsCacheMu.RLock()
+	defer editorsCacheMu.RUnlock()
+	if !editorsCacheDone {
+		return nil, false
+	}
+	out := make([]DetectedEditor, len(editorsCacheList))
+	copy(out, editorsCacheList)
+	return out, true
+}
+
 // DetectInstalledEditors 返回已探测到的本机代码编辑器（零阻塞；首次按 PATH/常见目录扫描）。
 func DetectInstalledEditors() []DetectedEditor {
 	editorsCacheMu.RLock()

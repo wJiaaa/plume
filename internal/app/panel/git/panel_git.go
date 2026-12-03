@@ -3,13 +3,17 @@ package git
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -198,8 +202,11 @@ func PanelTabHasGitDialog(tab *state.PanelTab) bool {
 	return st.CommitDialogOpen || st.DiscardConfirm != nil || st.DeleteBranchConfirm != ""
 }
 
-// hasMainGitDialog 仅检查主窗口面板内的 Git 模态弹窗，避免独立面板窗中的 Git 弹窗误锁主窗口。
+// hasMainGitDialog 仅检查主窗口面板及环境卡片独立提交弹窗，避免独立面板窗中的 Git 弹窗误锁主窗口。
 func (a *view) hasMainGitDialog() bool {
+	if a.EnvCommitState != nil && a.EnvCommitState.CommitDialogOpen {
+		return true
+	}
 	for _, tab := range a.PanelTabs {
 		if PanelTabHasGitDialog(tab) {
 			return true
@@ -230,4 +237,122 @@ func (a *view) gitSmallPillButton(c *ui.Context, key, label string, p theme.Pale
 		Disabled: disabled,
 		OnClick:  onClick,
 	})
+}
+
+func splitGitChanges(changes []gitutil.FileChange) (staged, unstaged []gitutil.FileChange) {
+	for _, ch := range changes {
+		if ch.Staged {
+			staged = append(staged, ch)
+		}
+		if ch.Unstaged {
+			unstaged = append(unstaged, ch)
+		}
+	}
+	return staged, unstaged
+}
+
+// openEnvCommitDialog 从环境卡片唤起提交弹窗：若右侧已展示同仓库 Git 面板则直接复用，否则启用独立 EnvCommitState。
+func (a *view) openEnvCommitDialog(cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return
+	}
+	if panelSt := a.findVisibleGitPanelForCWD(cwd); panelSt != nil {
+		if !panelSt.Status.IsRepo {
+			if cached, ok := a.cachedGitStatusFor(cwd); ok && cached != nil && cached.IsRepo {
+				panelSt.Status = *cached
+				panelSt.StatusRev++
+			}
+		}
+		staged, unstaged := splitGitChanges(panelSt.Status.Changes)
+		a.openGitCommitDialog(panelSt, len(staged), len(unstaged))
+		return
+	}
+	if a.EnvCommitState == nil {
+		a.EnvCommitState = &state.GitPanelState{}
+	}
+	st := a.EnvCommitState
+	if st.Cwd != cwd {
+		st.Cwd = cwd
+		st.BranchesLoaded = false
+		st.Branches = gitutil.BranchList{}
+		st.CommitMsg = ""
+		st.CommitTargetNew = false
+		st.CommitNewBranch = ""
+	}
+	if cached, ok := a.cachedGitStatusFor(cwd); ok && cached != nil {
+		st.Status = *cached
+		st.StatusRev++
+	}
+	if list, ok := a.BranchCache[cwd]; ok {
+		st.Branches = list
+		st.BranchesLoaded = true
+	}
+	staged, unstaged := splitGitChanges(st.Status.Changes)
+	a.openGitCommitDialog(st, len(staged), len(unstaged))
+}
+
+// buildEnvCommitDialogOverlay 在未打开右侧 Git 面板时，经主窗口全局浮层独立挂载提交与推送弹窗。
+func (a *view) buildEnvCommitDialogOverlay(c *ui.Context, p theme.Palette) {
+	st := a.EnvCommitState
+	if st == nil || !st.CommitDialogOpen {
+		return
+	}
+	if cached, ok := a.cachedGitStatusFor(st.Cwd); ok && cached != nil && cached.IsRepo {
+		st.Status = *cached
+	}
+	m := locales.In(c.Locale())
+	staged, unstaged := splitGitChanges(st.Status.Changes)
+	plan := ComputeGitSyncPlan(st.Status, m)
+	a.buildGitCommitDialog(c, -1, st, staged, unstaged, plan, p)
+}
+
+func (a *view) setEnvGitInlineSuccess(cwd, label string) {
+	if a.EnvCard.ActiveCWD == cwd {
+		a.EnvCard.GitWork.InlineSuccess = label
+		a.EnvCard.GitWork.SuccessUntil = time.Time{}
+	}
+}
+
+func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || a.EnvCard.GitWork.Busy() {
+		return
+	}
+	a.EnvCard.GitWork.InlineSuccess = ""
+	a.EnvCard.GitWork.SuccessUntil = time.Time{}
+	if action == envview.GitActionCommit || action == envview.GitActionCommitPush {
+		a.runEnvGitCommitFlow(cwd, action == envview.GitActionCommitPush)
+		return
+	}
+	progress, doneLabel, opLabel := locales.EnvGitPushing(), locales.EnvGitPushed(), locales.GitPush()
+	op := gitutil.Push
+	switch action {
+	case envview.GitActionPull:
+		progress, doneLabel, opLabel, op = locales.EnvGitPulling(), locales.EnvGitPulled(), locales.GitPull(), gitutil.Pull
+	case envview.GitActionPublish:
+		progress, doneLabel, opLabel = locales.EnvGitPublishing(), locales.EnvGitPublished(), locales.GitPublishBranch()
+	}
+	a.EnvCard.GitWork.ProgressLabel = progress
+	update := a.Update
+	go func() {
+		ctx := context.Background()
+		st, err := gitutil.Inspect(ctx, cwd)
+		if err == nil && (!st.IsRepo || st.Root == "") {
+			err = errors.New(locales.GitNoRepoTitle())
+		}
+		if err == nil {
+			err = op(ctx, st.Root)
+		}
+		update(func() {
+			a.EnvCard.GitWork.ProgressLabel = ""
+			if err != nil {
+				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.syncAfterEnvOrPanelGitMutation(cwd)
+				return
+			}
+			a.syncAfterEnvOrPanelGitMutation(cwd)
+			a.setEnvGitInlineSuccess(cwd, doneLabel)
+		})
+	}()
 }

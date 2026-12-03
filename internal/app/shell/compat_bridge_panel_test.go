@@ -11,6 +11,7 @@ import (
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/core/skinstudio"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/tokens/theme"
@@ -177,6 +178,22 @@ func (a *app) openGitPanel(c *ui.Context) { a.ensureBus(); git.OpenGitPanel(&a.A
 func (a *app) openGitPanelFor(c *ui.Context, cwd string) {
 	a.ensureBus()
 	git.OpenGitPanelFor(&a.App, c, cwd)
+}
+func (a *app) openEnvCommitDialog(cwd string) {
+	a.ensureBus()
+	git.OpenEnvCommitDialog(&a.App, cwd)
+}
+func (a *app) populateEnvironmentGitHost(host *envview.Host, cwd string) {
+	a.ensureBus()
+	git.PopulateEnvironmentGitHost(&a.App, host, cwd)
+}
+func (a *app) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
+	a.ensureBus()
+	git.RunEnvGitQuickAction(&a.App, cwd, action)
+}
+func (a *app) syncAfterEnvOrPanelGitMutation(cwd string) {
+	a.ensureBus()
+	git.SyncAfterEnvOrPanelGitMutation(&a.App, cwd)
 }
 func (a *app) refreshGitPanel(st *state.GitPanelState) {
 	a.ensureBus()

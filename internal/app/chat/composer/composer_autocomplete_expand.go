@@ -1,18 +1,22 @@
-// composer_autocomplete_expand.go 在消息发送前捕获快照并异步展开斜杠命令、技能与会话引用。
+// composer_autocomplete_expand.go 在消息发送前捕获快照、校验内置斜杠命令并异步现读展开命令、技能与会话引用。
 package composer
 
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
+	"plume/internal/core/commands"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 type ComposerExpandSnapshot struct {
@@ -20,45 +24,71 @@ type ComposerExpandSnapshot struct {
 	dataDir       string
 	ExtKey        string
 	extLoaded     bool
-	commands      []state.LocalCommand
+	locale        string
+	commands      []commands.DiskCommand
 	skills        []state.LocalSkill
 	sessionTitles map[string]string
 	store         *session.Store
 }
 
+// ComposerExpandResult 承载斜杠命令、技能与会话引用的现读展开结果。
+type ComposerExpandResult struct {
+	Text    string
+	Deliver commands.Delivery
+	ErrMsg  string
+	Scanned bool
+	Cmds    []commands.DiskCommand
+	Skills  []state.LocalSkill
+}
+
+func (a *view) finishAsyncComposerSend(extKey, targetID string, targetView *state.SessionView, initialInput string, atts []state.PendingAttachment, qs []state.DraftQuote, later bool, res ComposerExpandResult) {
+	a.Ac.Expanding = false
+	if res.Scanned {
+		a.applyScannedLocalExtensions(extKey, res.Cmds, res.Skills)
+	}
+	if res.ErrMsg != "" {
+		a.PushToast(ui.Toast{Title: res.ErrMsg, Type: "error"})
+		return
+	}
+	sameSession := a.CurrentID == targetID ||
+		(targetID == "" && targetView != nil && targetView.Id != "" && a.CurrentID == targetView.Id && a.Views[targetView.Id] == targetView)
+	if !sameSession || a.Input != initialInput {
+		return
+	}
+	a.clearComposerDraft(nil)
+	a.Bus.SendMessageToViewWithDelivery(a.CurrentView(), true, res.Text, atts, qs, res.Deliver, later)
+}
+
 func (a *view) captureComposerExpandSnapshot(raw string) (ComposerExpandSnapshot, bool) {
-	cwd := a.CurrentSessionCWD()
+	return a.captureComposerExpandSnapshotForSession(a.CurrentID, raw)
+}
+
+func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (ComposerExpandSnapshot, bool) {
+	cwd := a.SessionCWD(sessionID)
 	extKey := cwd + "\x00" + a.DataDir
 	extLoaded := a.Ac.ExtCacheKey == extKey && !a.Ac.ExtCacheAt.IsZero()
+	var cmds []commands.DiskCommand
+	var skills []state.LocalSkill
+	if extLoaded {
+		cmds = slices.Clone(a.Ac.Commands)
+		skills = slices.Clone(a.Ac.Skills)
+	}
 	snap := ComposerExpandSnapshot{
 		cwd:       cwd,
 		dataDir:   a.DataDir,
 		ExtKey:    extKey,
 		extLoaded: extLoaded,
-		commands:  slices.Clone(a.Ac.Commands),
-		skills:    slices.Clone(a.Ac.Skills),
+		locale:    i18n.Locale(),
+		commands:  cmds,
+		skills:    skills,
 		store:     a.Store,
 	}
 
 	trimmed := strings.TrimSpace(raw)
 	needsIO := false
-	if strings.HasPrefix(trimmed, "/") && trimmed != "/clear" {
-		cmdToken := trimmed[1:]
-		if idx := strings.IndexFunc(cmdToken, unicode.IsSpace); idx >= 0 {
-			cmdToken = cmdToken[:idx]
-		}
-		if cmdToken != "" {
-			if !extLoaded {
-				needsIO = true
-			} else {
-				for _, cmd := range snap.commands {
-					if strings.EqualFold(cmd.Name, cmdToken) {
-						needsIO = true
-						break
-					}
-				}
-			}
-		}
+	// 任意非内置 /命令均在发送前现读磁盘，确保新建或修改后的命令立即生效。
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name != "clear" && inv.Name != "commands" {
+		needsIO = true
 	}
 	if strings.Contains(raw, "$") && !extLoaded {
 		needsIO = true
@@ -89,15 +119,18 @@ func (a *view) captureComposerExpandSnapshot(raw string) (ComposerExpandSnapshot
 	return snap, needsIO
 }
 
-func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) (expanded string, scanned bool, cmds []state.LocalCommand, skills []state.LocalSkill) {
+// ExpandComposerTextWithSnapshot 基于不可变快照同步执行斜杠命令、技能与会话引用展开。
+func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) ComposerExpandResult {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", false, nil, nil
+		return ComposerExpandResult{}
 	}
 	out := raw
-	cmds = snap.commands
-	skills = snap.skills
+	var deliver commands.Delivery
+	cmds := snap.commands
+	skills := snap.skills
 	loaded := snap.extLoaded
+	scanned := false
 
 	ensureExts := func() {
 		if loaded {
@@ -109,35 +142,31 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) (ex
 		scanned = true
 	}
 
-	// 2. 自定义 /命令 展开。
-	if strings.HasPrefix(trimmed, "/") {
-		cmdToken := trimmed[1:]
-		args := ""
-		if idx := strings.IndexFunc(cmdToken, unicode.IsSpace); idx >= 0 {
-			args = strings.TrimSpace(cmdToken[idx:])
-			cmdToken = cmdToken[:idx]
+	// 1. 自定义 /命令 现读磁盘并展开（支持精确匹配与唯一末段匹配）。
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name != "clear" && inv.Name != "commands" {
+		loadRes := commands.LoadForWorkspace(snap.dataDir, snap.cwd)
+		cmds = loadRes.Commands
+		scanned = true
+		if !loaded {
+			skills = discoverLocalSkills(snap.cwd, snap.dataDir)
+			loaded = true
 		}
-		if cmdToken != "" {
-			ensureExts()
-			for _, cmd := range cmds {
-				if strings.EqualFold(cmd.Name, cmdToken) {
-					if rawDoc, err := os.ReadFile(cmd.Path); err == nil {
-						body := stripMarkdownFrontmatter(string(rawDoc))
-						if strings.Contains(body, "$ARGUMENTS") {
-							out = strings.ReplaceAll(body, "$ARGUMENTS", args)
-						} else if args != "" {
-							out = body + "\n\n" + args
-						} else {
-							out = body
-						}
-					}
-					break
-				}
+		diskEntries := diskCommandsToEntries(cmds)
+		if resolved, found := commands.ResolveEntry(diskEntries, inv.Name); found && resolved.Disk != nil {
+			out = commands.ExpandTemplate(resolved.Disk.Content, inv.Rest)
+			deliver = resolved.Disk.Deliver
+		} else if unreadableCommandMatch(snap.dataDir, snap.cwd, loadRes.Diagnostics, diskEntries, inv.Name) {
+			m := locales.In(snap.locale)
+			return ComposerExpandResult{
+				ErrMsg:  m.CmdReadFailed(m.CmdDiagUnreadable()),
+				Scanned: scanned,
+				Cmds:    cmds,
+				Skills:  skills,
 			}
 		}
 	}
 
-	// 3. $技能引用：附带 SKILL.md 位置供模型读取。
+	// 2. $技能引用：附带 SKILL.md 位置供模型读取。
 	if strings.Contains(out, "$") {
 		ensureExts()
 		var skillNotes []string
@@ -152,7 +181,7 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) (ex
 		}
 	}
 
-	// 4. @session:<id> 历史会话引用：附带会话标题与近期摘要上下文。
+	// 3. @session:<id> 历史会话引用：附带会话标题与近期摘要上下文。
 	if strings.Contains(out, "@session:") && len(snap.sessionTitles) > 0 {
 		var sessNotes []string
 		seen := map[string]bool{}
@@ -199,11 +228,43 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) (ex
 		}
 	}
 
-	return out, scanned, cmds, skills
+	return ComposerExpandResult{
+		Text:    out,
+		Deliver: deliver,
+		Scanned: scanned,
+		Cmds:    cmds,
+		Skills:  skills,
+	}
 }
 
-func (a *view) applyScannedLocalExtensions(extKey string, cmds []state.LocalCommand, skills []state.LocalSkill) {
-	if a.Ac.ExtCacheKey != "" && a.Ac.ExtCacheKey != extKey && !a.Ac.ExtCacheAt.IsZero() {
+func (a *view) expandComposerForSessionAsync(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
+	snap, needsIO := a.captureComposerExpandSnapshotForSession(sessionID, raw)
+	if needsIO && a.Update != nil {
+		savedRaw := raw
+		update := a.Update
+		go func() {
+			res := ExpandComposerTextWithSnapshot(savedRaw, snap)
+			update(func() {
+				if res.Scanned {
+					a.applyScannedLocalExtensions(snap.ExtKey, res.Cmds, res.Skills)
+				}
+				if onDone != nil {
+					onDone(res.Text, res.Deliver, res.ErrMsg)
+				}
+			})
+		}()
+		return "", "", "", true
+	}
+	res := ExpandComposerTextWithSnapshot(raw, snap)
+	if res.Scanned {
+		a.applyScannedLocalExtensions(snap.ExtKey, res.Cmds, res.Skills)
+	}
+	return res.Text, res.Deliver, res.ErrMsg, false
+}
+
+func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []state.LocalSkill) {
+	wantKey := a.CurrentSessionCWD() + "\x00" + a.DataDir
+	if extKey != wantKey {
 		return
 	}
 	a.Ac.ExtCacheKey = extKey
@@ -211,28 +272,89 @@ func (a *view) applyScannedLocalExtensions(extKey string, cmds []state.LocalComm
 	a.Ac.ExtCacheLoading = false
 	a.Ac.Commands = cmds
 	a.Ac.Skills = skills
+	a.Ac.ExtCacheGen++
+	a.Ac.CachedItemsValid = false
+}
+
+func (a *view) applySessionProjectForClear(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	targetProjID := ""
+	if proj := a.ProjectForSession(sessionID); proj != nil {
+		targetProjID = proj.ID
+	}
+	if a.Prefs.SelectedProjectID != targetProjID {
+		a.Prefs.SelectedProjectID = targetProjID
+		a.SavePreferences()
+	}
+}
+
+func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
+	m := locales.In(i18n.Locale())
+	if len(a.Attachments) > 0 || len(a.Quotes) > 0 {
+		a.PushToast(ui.Toast{Title: m.CmdNoFiles(), Type: "warning"})
+		return false
+	}
+	if strings.TrimSpace(rest) != "" {
+		a.PushToast(ui.Toast{Title: m.CmdNoArgs(), Type: "warning"})
+		return false
+	}
+	a.applySessionProjectForClear(a.CurrentID)
+	a.clearComposerDraft(setText)
+	delete(a.Drafts, "")
+	if entry := a.SessionUIStore[""]; entry != nil {
+		entry.Draft = state.SessionDraft{}
+	}
+	a.Bus.DisposeSessionView(a.Draft)
+	a.Draft = nil
+	a.SyncKeepAwake()
+	if a.CurrentID == "" {
+		a.Bus.ShowSession("")
+	} else {
+		a.Bus.OpenSession("")
+	}
+	return true
+}
+
+func (a *view) executeBuiltinManage(rest string, setText func(string)) bool {
+	m := locales.In(i18n.Locale())
+	if strings.TrimSpace(rest) != "" {
+		a.PushToast(ui.Toast{Title: m.CmdNoArgs(), Type: "error"})
+		return false
+	}
+	a.clearComposerTextOnly(setText)
+	a.Bus.OpenCommandsSettings()
+	return true
 }
 
 // expandComposerText 在发送前展开自定义 /命令、附加 $技能路径提示与 @session: 会话摘要提示。
-// 若是内建立即动作（如 /clear），返回 handled=true 表示已处理且不发给模型。
+// 若是内建立即动作（如 /clear 或 /commands），返回 handled=true 表示已处理且不发给模型。
 func (a *view) expandComposerText(raw string) (expanded string, handled bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", false
 	}
-
-	// 1. 内建 /clear。
-	if trimmed == "/clear" {
-		a.Bus.OpenSession("")
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' {
+		switch inv.Name {
+		case "clear":
+			a.executeBuiltinClear(inv.Rest, nil)
+			return "", true
+		case "commands":
+			a.executeBuiltinManage(inv.Rest, nil)
+			return "", true
+		}
+	}
+	snap, _ := a.captureComposerExpandSnapshot(raw)
+	res := ExpandComposerTextWithSnapshot(raw, snap)
+	if res.Scanned {
+		a.applyScannedLocalExtensions(snap.ExtKey, res.Cmds, res.Skills)
+	}
+	if res.ErrMsg != "" {
+		a.PushToast(ui.Toast{Title: res.ErrMsg, Type: "error"})
 		return "", true
 	}
-
-	snap, _ := a.captureComposerExpandSnapshot(raw)
-	out, scanned, cmds, skills := ExpandComposerTextWithSnapshot(raw, snap)
-	if scanned {
-		a.applyScannedLocalExtensions(snap.ExtKey, cmds, skills)
-	}
-	return out, false
+	return res.Text, false
 }
 
 func containsWordToken(text, token string) bool {

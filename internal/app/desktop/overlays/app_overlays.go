@@ -50,10 +50,17 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.ModelMenuOpen {
 		a.Bus.BuildModelMenu(c, p)
 	}
+	if a.EnvCard.HasOpenOverlay() {
+		a.buildEnvironmentOverlays(c, p)
+	}
+	if a.EnvCommitState != nil && a.EnvCommitState.CommitDialogOpen {
+		a.Bus.BuildEnvCommitDialogOverlay(c, p)
+	}
 	a.buildCmdKOverlay(c, p)
 	a.Bus.BuildSettingsOverlay(c, p)
 	if a.SettingsOpen {
 		a.Bus.BuildSettingsModelsOverlays(c, p)
+		a.Bus.BuildCommandsSettingsOverlays(c, p)
 	}
 	if a.SessionList.Rename != nil {
 		a.Bus.BuildSessionRenameDialog(c, p)

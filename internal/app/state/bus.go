@@ -8,7 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	envview "plume/internal/app/state/environment"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
@@ -108,12 +110,11 @@ type Bus struct {
 	ProjectNameForSession        func(s session.Summary) string
 	SetSessionPinned             func(id string, pinned bool)
 	BubbleMarkdownTheme          func(p theme.Palette) *markdown.Theme
-	EnqueueToView                func(view *SessionView, text string, images []llm.Content)
 	ModelForSession              func(sessionID string) (ComposerModel, bool)
 	SaveCurrentDraft             func()
 	SessionTitleByID             func(id string) string
 	ShowSession                  func(sessionID string)
-	StartTurn                    func(view *SessionView, text string, images []llm.Content, isContinue bool, model ComposerModel)
+	StartTurn                    func(view *SessionView, text string, images []llm.Content, isContinue bool, model ComposerModel, fileRefs ...llm.FileAttachment)
 	BuildSinglePanelTabContent   func(c *ui.Context, tab *PanelTab, p theme.Palette, frozenTermW float32)
 	CleanupPanelTab              func(tab *PanelTab)
 	LoadFilePreview              func(st *PreviewPanelState)
@@ -202,7 +203,6 @@ type Bus struct {
 	ReplaceSessionSummary           func(updated session.Summary)
 	AddAttachmentsFromDialog        func()
 	TryPasteClipboardImage          func() bool
-	SendFromComposer                func(text string)
 	RemoveQueueItem                 func(view *SessionView, itemID string)
 	EditQueueItem                   func(c *ui.Context, view *SessionView, itemID string)
 	MoveQueueItem                   func(view *SessionView, itemID string, delta int)
@@ -218,4 +218,25 @@ type Bus struct {
 	RemoveQuote                     func(id string)
 	BuildComposer                   func(c *ui.Context, p theme.Palette, centered bool)
 	BuildThinkingBlock              func(c *ui.Context, view *SessionView, m *ChatMessage, live bool, p theme.Palette)
+
+	// 斜杠命令、设置管理页与独立窗口协同
+	SubmitComposer                func(raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery func(view *SessionView, allowCreateDraft bool, rawText string, atts []PendingAttachment, quotes []DraftQuote, deliver commands.Delivery, later bool)
+	OpenCommandsSettings          func()
+	BuildCommandsSettingsOverlays func(c *ui.Context, p theme.Palette)
+	HasSettingsCommandsOverlay    func() bool
+	OnMainWindowFocused           func()
+	ClearComposerDraft            func(setText func(string))
+	ApplySessionProjectForClear   func(sessionID string)
+	ExpandComposerForSessionAsync func(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
+
+	// 会话右上角环境卡片与 Git / AI 提交说明协同
+	BuildEnvironmentCard        func(c *ui.Context, view *SessionView, width float32, p theme.Palette)
+	PopulateEnvironmentGitHost  func(host *envview.Host, cwd string)
+	BuildEnvCommitDialogOverlay func(c *ui.Context, p theme.Palette)
+	LoadBranchesFor             func(cwd string)
+	SwitchGitBranch             func(cwd, target string)
+	CreateAndSwitchGitBranch    func(cwd, target string)
+	CreateTurnModel             func(model ComposerModel) agent.Model
+	ResolveComposerModelPricing func(model ComposerModel) *llm.ModelPricing
 }

@@ -317,6 +317,9 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 				a.returnToBottom(view, now, reduced)
 			})
 		})
+
+		// 右上角实底环境卡片浮层（空处点击穿透至下方消息流，不占用正文列宽）。
+		a.Bus.BuildEnvironmentCard(c, view, width, p)
 	})
 }
 

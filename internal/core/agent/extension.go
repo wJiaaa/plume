@@ -62,6 +62,7 @@ type Approver func(ctx context.Context, req ApprovalRequest) (ApprovalDecision, 
 // ToolOutput 是单个工具执行完返回给循环的结果与展示元数据。
 type ToolOutput struct {
 	Content  string
+	Images   []llm.Content
 	IsError  bool
 	Status   string // "stopped" | "denied" | ""
 	Summary  string

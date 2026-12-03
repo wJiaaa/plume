@@ -48,6 +48,7 @@ type DesktopBridge struct {
 	stopUpdate       chan struct{}
 	stopOnce         sync.Once
 	offLocaleChanged func()
+	offFocus         func()
 
 	awakeMu      sync.Mutex
 	awakeRelease func()
@@ -125,6 +126,10 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 		paths := append([]string(nil), e.Paths...)
 		x, y := float32(e.X), float32(e.Y)
 		window.Update(func() { v.dispatchFileDrop(paths, x, y) })
+	})
+	// 1b. 主窗口重新获焦时失效外部命令缓存，并在命令设置页打开时触发一次磁盘刷新。
+	b.offFocus = window.OnFocus(func() {
+		window.Update(func() { a.Bus.OnMainWindowFocused() })
 	})
 
 	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。
@@ -238,6 +243,9 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 		a.Bus.SaveCurrentSessionPanelState()
 		if b.offLocaleChanged != nil {
 			b.offLocaleChanged()
+		}
+		if b.offFocus != nil {
+			b.offFocus()
 		}
 		b.stopOnce.Do(func() { close(b.stopUpdate) })
 		a.SetKeepAwake(false)

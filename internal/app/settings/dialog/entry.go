@@ -3,7 +3,10 @@ package dialog
 
 import (
 	"github.com/egoist/mygo/ui"
+	commandsview "plume/internal/app/settings/commands"
 	"plume/internal/app/state"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -17,4 +20,50 @@ func BuildSettingsOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 
 func HasSettingsChildOverlay(a *state.App) bool {
 	return (&view{App: a}).hasSettingsChildOverlay()
+}
+
+// OpenCommandsSettings 打开设置弹窗并定位到自定义斜杠命令管理页。
+func OpenCommandsSettings(a *state.App) {
+	(&view{App: a}).openCommandsSettings()
+}
+
+// BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。
+func BuildCommandsSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
+	(&view{App: a}).buildCommandsSettingsOverlays(c, p)
+}
+
+// HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
+func HasSettingsCommandsOverlay(a *state.App) bool {
+	v := &view{App: a}
+	return a.SettingsOpen && a.SettingsSection == state.SecCommands && v.commandsState().HasChildOverlay()
+}
+
+// RefreshSettingsCommands 刷新设置命令页当前选定项目与全局目录的命令列表。
+func RefreshSettingsCommands(a *state.App, force bool) {
+	(&view{App: a}).refreshSettingsCommands(force)
+}
+
+// SwitchSettingsSection 切换设置弹窗的当前分组并清理上一分组的临时子浮层。
+func SwitchSettingsSection(a *state.App, id state.SettingsSectionID) {
+	(&view{App: a}).switchSettingsSection(id)
+}
+
+// CommandsState 返回挂接在 state.App 上的设置命令页状态实例。
+func CommandsState(a *state.App) *commandsview.State {
+	return (&view{App: a}).commandsState()
+}
+
+// CommandsSettingsProjects 返回设置命令页可用的项目目录选项。
+func CommandsSettingsProjects(a *state.App) []commandsview.ProjectChoice {
+	return (&view{App: a}).commandsSettingsProjects()
+}
+
+// CommandsSettingsActiveCWD 返回设置命令页当前选中的有效项目绝对路径。
+func CommandsSettingsActiveCWD(a *state.App) string {
+	return (&view{App: a}).commandsSettingsActiveCWD()
+}
+
+// RemoveCommandFromSettings 从设置命令页移出并删除指定磁盘命令。
+func RemoveCommandFromSettings(a *state.App, cmd commands.DiskCommand, cwd string, m locales.Messages) {
+	(&view{App: a}).removeCommandFromSettings(cmd, cwd, m)
 }
