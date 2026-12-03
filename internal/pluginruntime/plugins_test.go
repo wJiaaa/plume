@@ -138,28 +138,41 @@ func (l *desktopTestLauncher) Launch(_ context.Context, img pluginhost.VerifiedI
 		"FIXTURE_VERSION=" + img.Version,
 	}
 	configureDesktopTestCmd(cmd)
-	stdin, err := cmd.StdinPipe()
+	// 使用独立 os.Pipe 避免 cmd.Wait() 提前关闭父端 stdout/stderr 读管道。
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
 		return nil, err
 	}
-	ch := &desktopTestChild{cmd: cmd, pid: cmd.Process.Pid, stdin: stdin, stdout: stdout, stderr: stderr}
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+	ch := &desktopTestChild{cmd: cmd, pid: cmd.Process.Pid, stdin: stdinW, stdout: stdoutR, stderr: stderrR}
 	l.mu.Lock()
 	l.children = append(l.children, ch)
 	l.mu.Unlock()

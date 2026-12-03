@@ -232,34 +232,50 @@ func (l *testControlledLauncher) Launch(_ context.Context, img VerifiedImage, po
 	cmd.Env = env
 	configureTestChildCmd(cmd)
 
-	stdin, err := cmd.StdinPipe()
+	// 使用独立 os.Pipe 而非 cmd.StdinPipe/StdoutPipe/StderrPipe：
+	// 宿主会在独立协程中与 readStdoutLoop 并发调用 child.Wait()，若使用 cmd.StdoutPipe，
+	// cmd.Wait() 会在子进程退出瞬间关闭 stdout 读端，截断尚未读完的大帧/坏帧缓冲。
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
 		return nil, err
 	}
+	// 子进程已继承子端 fd，父进程立即关闭子端以确保子进程退出后读端正常收到 EOF。
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
 	pid := cmd.Process.Pid
 	child := &osProcessChild{
 		cmd:    cmd,
 		pid:    pid,
-		stdin:  stdin,
-		stdout: stdout,
-		stderr: stderr,
+		stdin:  stdinW,
+		stdout: stdoutR,
+		stderr: stderrR,
 	}
 	l.mu.Lock()
 	l.launchedPIDs = append(l.launchedPIDs, pid)

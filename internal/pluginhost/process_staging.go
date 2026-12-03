@@ -67,6 +67,9 @@ type LaunchPolicy struct {
 }
 
 // Child 抽象由隔离启动器返回的外部进程及其 stdio 管道与进程树回收接口。
+// Wait 必须仅等待进程退出而不提前关闭 Stdout/Stderr 读端（基于 os/exec 时须使用 os.Pipe
+// 并在 Start 后关闭子端，禁止使用会在 Wait 内关闭父端读管道的 cmd.StdoutPipe/StderrPipe），
+// 以确保宿主并发读循环在子进程退出后仍可完整排空内核管道缓冲中的协议帧。
 type Child interface {
 	PID() int
 	Stdin() io.WriteCloser
