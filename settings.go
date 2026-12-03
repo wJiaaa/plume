@@ -174,9 +174,10 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		} else {
 			card.Modal()
 		}
-		p.cacheLayer(card)
+		fx := settingsDialogEffect(progress)
+		p.cacheLayerIf(card, fx != nil)
 		a.applyDialogShadow(card, p)
-		card.Effect(settingsDialogEffect(progress))
+		card.Effect(fx)
 		// backdrop 覆盖整屏并拦截设置卡片外的点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 按钮时误关设置。
 		// 若本次按压开始时存在子弹窗/浮层（如取色器 Popover），锁定 suppressBackdropPress 直至松手，避免子浮层首帧关闭后在同一次按压内误关设置。
 		hasChild := a.hasSettingsChildOverlay()

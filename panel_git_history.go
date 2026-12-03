@@ -42,9 +42,11 @@ func (a *app) loadGitHistory(st *gitPanelState, force bool) {
 			st.historyLoaded = true
 			if err != nil {
 				st.commits = nil
+				st.commitsRev++
 				return
 			}
 			st.commits = commits
+			st.commitsRev++
 			a.notifyPopoutWindows()
 		})
 	}()
@@ -126,9 +128,20 @@ func (a *app) buildGitHistoryView(c *ui.Context, tab *panelTab, st *gitPanelStat
 		return
 	}
 
-	rows := buildGitCommitGraph(st.commits)
-	widths := gitCommitGraphWidths(rows, gitGraphLaneWidth)
-	now := time.Now()
+	headSHA := ""
+	if len(st.commits) > 0 {
+		headSHA = st.commits[0].SHA
+	}
+	if st.cachedGraphRev != st.commitsRev || st.cachedGraphCount != len(st.commits) || st.cachedGraphHeadSHA != headSHA || len(st.cachedGraphRows) != len(st.commits) {
+		st.cachedGraphRows = buildGitCommitGraph(st.commits)
+		st.cachedGraphWidths = gitCommitGraphWidths(st.cachedGraphRows, gitGraphLaneWidth)
+		st.cachedGraphRev = st.commitsRev
+		st.cachedGraphCount = len(st.commits)
+		st.cachedGraphHeadSHA = headSHA
+	}
+	rows := st.cachedGraphRows
+	widths := st.cachedGraphWidths
+	now := c.Now()
 
 	host := ui.Box(c.Key(fmt.Sprintf("git-hist-wrap-%d", tab.id))).Grow(1).MinHeight(0).FillWidth()
 	canSplit := host.Bounds().W == 0 || host.Bounds().W >= gitSplitMinWidth
@@ -243,10 +256,16 @@ func gitGraphLaneColor(index int, p palette) ui.Color {
 	return cols[index%len(cols)]
 }
 
+func drawGitVerticalLine(painter *ui.Painter, x, y1, y2 float32, col ui.Color) {
+	if y2 <= y1 {
+		return
+	}
+	painter.Fill(ui.Rect{X: x - gitGraphStrokeW*0.5, Y: y1, W: gitGraphStrokeW, H: y2 - y1}, col, 0)
+}
+
 func drawGitGraphCurve(painter *ui.Painter, x1, y1, x2, y2 float32, col ui.Color) {
 	if x1 == x2 {
-		path := (&ui.Path{}).MoveTo(x1, y1).LineTo(x2, y2)
-		painter.StrokePath(path, gitGraphStrokeW, col)
+		drawGitVerticalLine(painter, x1, y1, y2, col)
 		return
 	}
 	mx := (x1 + x2) * 0.5
@@ -267,11 +286,11 @@ func drawGitCommitGraphRow(painter *ui.Painter, r ui.Rect, row gitGraphRow, p pa
 	for _, line := range row.through {
 		x := laneX(line.lane)
 		col := gitGraphLaneColor(line.colour, p).Alpha(gitGraphOpacity)
-		painter.StrokePath((&ui.Path{}).MoveTo(x, r.Y).LineTo(x, r.Y+r.H), gitGraphStrokeW, col)
+		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, col)
 	}
 	nodeX := laneX(row.lane)
 	nodeCol := gitGraphLaneColor(row.colour, p)
-	painter.StrokePath((&ui.Path{}).MoveTo(nodeX, r.Y).LineTo(nodeX, midY), gitGraphStrokeW, nodeCol.Alpha(gitGraphOpacity))
+	drawGitVerticalLine(painter, nodeX, r.Y, midY, nodeCol.Alpha(gitGraphOpacity))
 
 	for _, mLine := range row.merges {
 		col := gitGraphLaneColor(mLine.colour, p).Alpha(gitGraphOpacity)
@@ -282,27 +301,56 @@ func drawGitCommitGraphRow(painter *ui.Painter, r ui.Rect, row gitGraphRow, p pa
 		drawGitGraphCurve(painter, nodeX, midY, laneX(oLine.lane), r.Y+r.H, col)
 	}
 
-	// 合并提交画空心圆，普通提交画实心圆（对齐 Electron CommitGraph.tsx）。
+	// 合并提交画空心圆，普通提交画实心圆（painter.Stroke 为内描边，外扩半线宽以对齐原居中描边直径）。
 	const dotR float32 = 3.5
+	const outerR float32 = dotR + gitGraphStrokeW*0.5
+	dotRect := ui.Rect{X: nodeX - dotR, Y: midY - dotR, W: dotR * 2, H: dotR * 2}
+	strokeRect := ui.Rect{X: nodeX - outerR, Y: midY - outerR, W: outerR * 2, H: outerR * 2}
 	fillCol := nodeCol
 	if len(row.commit.Parents) > 1 {
 		fillCol = p.shell
 	}
-	painter.Fill(ui.Rect{X: nodeX - dotR, Y: midY - dotR, W: dotR * 2, H: dotR * 2}, fillCol, dotR)
-	painter.StrokePath((&ui.Path{}).Circle(nodeX, midY, dotR), gitGraphStrokeW, nodeCol)
+	painter.Fill(dotRect, fillCol, dotR)
+	painter.Stroke(strokeRect, nodeCol, outerR, gitGraphStrokeW)
 }
 
 func drawGitCommitThroughGraph(painter *ui.Painter, r ui.Rect, row gitGraphRow, p palette) {
-	active := map[int]int{}
+	// 泳道数通常 <= 8，优先用栈数组去重，超 64 泳道极端仓库自动回退到 map。
+	var seen [64]bool
+	var colByLane [64]int
+	var overflow map[int]int
+	maxLane := -1
+	record := func(lane, colour int) {
+		if lane >= 0 && lane < len(seen) {
+			seen[lane] = true
+			colByLane[lane] = colour
+			if lane > maxLane {
+				maxLane = lane
+			}
+			return
+		}
+		if overflow == nil {
+			overflow = map[int]int{}
+		}
+		overflow[lane] = colour
+	}
 	for _, line := range row.through {
-		active[line.lane] = line.colour
+		record(line.lane, line.colour)
 	}
 	for _, line := range row.out {
-		active[line.lane] = line.colour
+		record(line.lane, line.colour)
 	}
-	for lane, colour := range active {
+	for lane := 0; lane <= maxLane; lane++ {
+		if !seen[lane] {
+			continue
+		}
+		x := r.X + float32(lane)*gitGraphLaneWidth + gitGraphLaneWidth*0.5
+		col := gitGraphLaneColor(colByLane[lane], p).Alpha(gitGraphOpacity)
+		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, col)
+	}
+	for lane, colour := range overflow {
 		x := r.X + float32(lane)*gitGraphLaneWidth + gitGraphLaneWidth*0.5
 		col := gitGraphLaneColor(colour, p).Alpha(gitGraphOpacity)
-		painter.StrokePath((&ui.Path{}).MoveTo(x, r.Y).LineTo(x, r.Y+r.H), gitGraphStrokeW, col)
+		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, col)
 	}
 }

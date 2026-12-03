@@ -62,6 +62,7 @@ type para struct {
 	// strip tells it was built with Options.StripEmoji on.
 	strip           bool
 	queriedLinkIcon bool
+	queriedImage    bool
 	// width is the width of its text on one line, once measured.
 	width    float32
 	measured bool

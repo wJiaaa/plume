@@ -120,6 +120,7 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 			// an image nested in a link keeps the link's existing behavior.
 			alt := parser.PlainText(in[k+1 : n.Next])
 			if sb.image != nil {
+				sb.p.queriedImage = true
 				size := sb.th.FontSize
 				if s.size != 0 {
 					size = s.size

@@ -79,6 +79,15 @@ func (p Palette) CacheLayer(el ui.Element) ui.Element {
 	return el.Cache()
 }
 
+// CacheLayerIf 仅在 active 为真（如弹窗进出场缩放动画期间）且非主题渐变期时开启离屏缓存，
+// 避免大型交互弹窗在稳态打字/滚动/悬停时反复重光栅化整张离屏纹理。
+func (p Palette) CacheLayerIf(el ui.Element, active bool) ui.Element {
+	if !active || p.Animating {
+		return el
+	}
+	return el.Cache()
+}
+
 type colorMotionKey struct {
 	key   any
 	epoch uint64

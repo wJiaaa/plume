@@ -5,8 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -38,10 +40,11 @@ type ImageInfo struct {
 }
 
 type imageEntry struct {
-	mu   sync.Mutex
-	src  ui.ImageSource
-	err  error
-	done bool
+	mu       sync.Mutex
+	src      ui.ImageSource
+	err      error
+	done     bool
+	lastUsed atomic.Int64
 }
 
 // maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
@@ -134,14 +137,17 @@ func (st *viewState) imageInfoWithServices(services ui.Services, url, alt, title
 	value, loaded := o.images.Load(cacheKey)
 	if !loaded {
 		if o.imageCount.Load() >= maxCachedMarkdownImages {
-			o.ClearImages()
+			o.evictOldestImages(maxCachedMarkdownImages / 4)
 		}
-		value, loaded = o.images.LoadOrStore(cacheKey, &imageEntry{})
+		entry := &imageEntry{}
+		entry.lastUsed.Store(o.imageClock.Add(1))
+		value, loaded = o.images.LoadOrStore(cacheKey, entry)
 		if !loaded {
 			o.imageCount.Add(1)
 		}
 	}
 	entry := value.(*imageEntry)
+	entry.lastUsed.Store(o.imageClock.Add(1))
 	if !loaded {
 		load := st.o.LoadImage
 		revision := &st.o.imageRevision // 加载结果只更新发起请求时的缓存，不读取下一帧的视图状态。
@@ -166,6 +172,49 @@ func (st *viewState) imageInfoWithServices(services ui.Services, url, alt, title
 		info.State = ImageLoading
 	}
 	return info
+}
+
+// evictOldestImages 按最近使用序号驱逐最久未用的若干图片条目，避免满容时全量清空正在显示的视口图片。
+func (o *Options) evictOldestImages(count int) {
+	if count <= 0 {
+		return
+	}
+	type agedKey struct {
+		key  any
+		used int64
+	}
+	items := make([]agedKey, 0, maxCachedMarkdownImages)
+	o.images.Range(func(k, v any) bool {
+		if e, ok := v.(*imageEntry); ok {
+			items = append(items, agedKey{key: k, used: e.lastUsed.Load()})
+		}
+		return true
+	})
+	if len(items) == 0 {
+		return
+	}
+	slices.SortFunc(items, func(a, b agedKey) int {
+		if a.used < b.used {
+			return -1
+		}
+		if a.used > b.used {
+			return 1
+		}
+		return 0
+	})
+	limit := min(count, len(items))
+	evicted := int32(0)
+	for i := 0; i < limit; i++ {
+		if _, existed := o.images.LoadAndDelete(items[i].key); existed {
+			evicted++
+		}
+	}
+	if evicted > 0 {
+		if next := o.imageCount.Add(-evicted); next < 0 {
+			o.imageCount.Store(0)
+		}
+		o.imageRevision.Add(1)
+	}
 }
 
 func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, bool) {

@@ -147,10 +147,8 @@ func (a *app) handleFileTreeShortcuts(c *ui.Context, st *filesPanelState, rows [
 	}
 }
 
-func (a *app) attachFileTreeContextMenu(c *ui.Context, st *filesPanelState, n *fileTreeNode, row ui.Element) {
+func (a *app) attachFileTreeContextMenu(c *ui.Context, st *filesPanelState, n *fileTreeNode, rowIsRoot bool, row ui.Element) {
 	m := locales.In(c.Locale())
-	roots := st.allRoots()
-	isRoot := isProtectedFilesRoot(roots, n.path)
 	targetDir := n.path
 	if !n.isDir {
 		targetDir = filepath.Dir(n.path)
@@ -158,7 +156,10 @@ func (a *app) attachFileTreeContextMenu(c *ui.Context, st *filesPanelState, n *f
 	nodePath := n.path
 	nodeIsDir := n.isDir
 
+	// 将 isProtectedFilesRoot（内含 EvalSymlinks 磁盘系统调用）延后到实际右键展开菜单时执行，
+	// 避免渲染帧对每个可见行发起同步磁盘 IO。
 	row.ContextMenu(func(menu *ui.Menu) {
+		isRoot := rowIsRoot || isProtectedFilesRoot(st.allRoots(), nodePath)
 		if menu.Item(m.FilesNewFileLabel()).Chosen() {
 			a.startFilesCreate(c, st, targetDir, false)
 		}
@@ -243,12 +244,11 @@ type fileTreeDragSample struct {
 
 // captureFileTreeRowDrag 在单行渲染时捕获拖拽事件与松手状态，不在此处查 dragRowRects（避免漏掉下方尚未渲染的行）。
 // 若本帧确认拖拽松手提交，同步返回 dragSuppressed=true 以短路同帧 row.Clicked()。
-func (a *app) captureFileTreeRowDrag(c *ui.Context, st *filesPanelState, n *fileTreeNode, row ui.Element, sample *fileTreeDragSample) bool {
-	roots := st.allRoots()
+func (a *app) captureFileTreeRowDrag(c *ui.Context, st *filesPanelState, n *fileTreeNode, rowIsRoot bool, row ui.Element, sample *fileTreeDragSample) bool {
 	dragSuppressed := false
 	dx, dy, held := row.Dragged()
 	if held {
-		if st.dragActivePath == "" && !isProtectedFilesRoot(roots, n.path) {
+		if st.dragActivePath == "" && !rowIsRoot && !isProtectedFilesRoot(st.allRoots(), n.path) {
 			st.dragActivePath = n.path
 			st.dragDeltaX = 0
 			st.dragDeltaY = 0

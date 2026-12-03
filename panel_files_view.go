@@ -180,7 +180,10 @@ func (a *app) buildFilesPane(c *ui.Context, tab *panelTab, p palette) {
 			collect(root, 0, true)
 		}
 
-		frameRects := make(map[string]ui.Rect, len(rows))
+		var frameRects map[string]ui.Rect
+		if st.dragActivePath != "" || len(st.dragSourcePaths) > 0 {
+			frameRects = make(map[string]ui.Rect, min(len(rows), 64))
+		}
 		var dragSample fileTreeDragSample
 		reduced := a.reduceMotion(c)
 		st.treeListState.Key = func(i int) any {
@@ -279,12 +282,14 @@ func (a *app) buildFileTreeNodeRow(c *ui.Context, st *filesPanelState, rows []fl
 	}
 	p.hover(row.Background(bg))
 
-	if b := row.Bounds(); b.H > 0 {
-		frameRects[n.path] = b
+	if frameRects != nil {
+		if b := row.Bounds(); b.H > 0 {
+			frameRects[n.path] = b
+		}
 	}
 	a.handleFileTreeShortcuts(c, st, rows, idx, n, row)
-	a.attachFileTreeContextMenu(c, st, n, row)
-	dragSuppressed := a.captureFileTreeRowDrag(c, st, n, row, dragSample)
+	a.attachFileTreeContextMenu(c, st, n, r.isRoot, row)
+	dragSuppressed := a.captureFileTreeRowDrag(c, st, n, r.isRoot, row, dragSample)
 
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {

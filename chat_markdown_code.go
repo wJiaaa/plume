@@ -48,12 +48,33 @@ func isRunnableShellLang(lang string) bool {
 type codeBlockWidthKey int
 
 type codeBlockGrowState struct {
-	wasStreaming bool
-	peakW        float32
-	measuredLen  int
-	longestW     float32
-	lastParentW  float32
-	gen          int
+	wasStreaming    bool
+	peakW           float32
+	measuredLines   int
+	measuredLastLen int
+	longestW        float32
+	lastParentW     float32
+	gen             int
+}
+
+func codeBlockHasRunnableShell(b *markdown.CodeBlockView) bool {
+	if !isRunnableShellLang(b.Language) {
+		return false
+	}
+	n := b.LineCount()
+	for k := 0; k < n; k++ {
+		trimmed := strings.TrimSpace(b.Line(k))
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "$ ") {
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "$ "))
+		}
+		if trimmed != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // buildCodeBlock 对齐 Plume .markdown-code + growing-width.ts：没有标题栏、默认自动换行、流式未闭合也允许复制；
@@ -64,12 +85,7 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 	th := a.replyMarkdownTheme(p)
 	codeSize := a.prefs.codeFontSizeValue()
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
-	code := b.Code()
-	runnable := isRunnableShellLang(b.Language) && cleanShellCommand(code) != ""
-	copyCode := code
-	if !b.Open {
-		copyCode = strings.TrimSuffix(copyCode, "\n")
-	}
+	runnable := codeBlockHasRunnableShell(b)
 	reduced := a.reduceMotion(c)
 
 	host := ui.Column(c.Key("mdcode-host-" + copyKey)).FillWidth().AlignItems(ui.Start)
@@ -82,7 +98,8 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 	if reduced {
 		gs.wasStreaming = false
 		gs.peakW = 0
-		gs.measuredLen = 0
+		gs.measuredLines = 0
+		gs.measuredLastLen = 0
 		gs.longestW = 0
 	} else if streaming || gs.wasStreaming {
 		capW := parentW
@@ -100,30 +117,24 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 			codeFont = "monospace"
 		}
 		measureSize := codeSize
-		if len(code) < gs.measuredLen || (parentW > 0 && gs.lastParentW > 0 && parentW > gs.lastParentW+1 && gs.longestW+extraW >= gs.lastParentW) {
-			gs.measuredLen = 0
+		lineCount := b.LineCount()
+		lastLineLen := 0
+		if lineCount > 0 {
+			lastLineLen = len(b.Line(lineCount - 1))
+		}
+		if lineCount < gs.measuredLines ||
+			(lineCount == gs.measuredLines && lastLineLen < gs.measuredLastLen) ||
+			(parentW > 0 && gs.lastParentW > 0 && parentW > gs.lastParentW+1 && gs.longestW+extraW >= gs.lastParentW) {
+			gs.measuredLines = 0
+			gs.measuredLastLen = 0
 			gs.longestW = 0
 		}
-		if len(code) > gs.measuredLen && (capW <= 0 || gs.longestW+extraW < capW) {
-			start := gs.measuredLen
-			if start > 0 {
-				if nl := strings.LastIndexByte(code[:start], '\n'); nl >= 0 {
-					start = nl + 1
-				} else {
-					start = 0
-				}
-			}
-			for start < len(code) {
-				end := strings.IndexByte(code[start:], '\n')
-				var line string
-				if end < 0 {
-					line = code[start:]
-					start = len(code)
-				} else {
-					line = code[start : start+end]
-					start += end + 1
-				}
-				line = strings.TrimRight(line, "\r")
+		if (lineCount > gs.measuredLines || (lineCount == gs.measuredLines && lastLineLen > gs.measuredLastLen)) &&
+			(capW <= 0 || gs.longestW+extraW < capW) {
+			// 流式代码块单调追加，从上次末行起增量测量即可。
+			startLine := max(0, gs.measuredLines-1)
+			for k := startLine; k < lineCount; k++ {
+				line := strings.TrimRight(b.Line(k), "\r")
 				if line != "" {
 					w, _ := c.MeasureText(0, ui.Span{Text: line, Font: codeFont, Size: measureSize})
 					if w > gs.longestW {
@@ -134,7 +145,8 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 					}
 				}
 			}
-			gs.measuredLen = len(code)
+			gs.measuredLines = lineCount
+			gs.measuredLastLen = lastLineLen
 		}
 		naturalW := gs.longestW + extraW
 		if streaming {
@@ -163,7 +175,8 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 		} else {
 			gs.wasStreaming = false
 			gs.peakW = 0
-			gs.measuredLen = 0
+			gs.measuredLines = 0
+			gs.measuredLastLen = 0
 			gs.longestW = 0
 			gs.gen++
 		}
@@ -210,7 +223,7 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 						ui.Icon(c, iconPlay).Size(12, 12).TextColor(codeInk.Alpha(0.70))
 					})
 					if runBtn.Clicked() {
-						a.runCommandInTerminal(c, code)
+						a.runCommandInTerminal(c, b.Code())
 					}
 				}
 
@@ -219,6 +232,10 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 				p.hover(copyBtn)
 				copiedUntil := ui.Local(copyBtn, "copy-until", func() time.Time { return time.Time{} })
 				if copyBtn.Clicked() {
+					copyCode := b.Code()
+					if !b.Open {
+						copyCode = strings.TrimSuffix(copyCode, "\n")
+					}
 					c.WriteClipboard(copyCode)
 					*copiedUntil = c.Now().Add(copyFeedbackDuration)
 				}

@@ -225,6 +225,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		opts.OpenImage = nil
 		opts.OnImageClick = nil
 	}
+	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
 		case parser.Table:
@@ -309,6 +310,7 @@ func (a *app) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Opt
 		opts.OpenImage = nil
 		opts.OnImageClick = nil
 	}
+	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
 		case parser.Table:

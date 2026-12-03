@@ -299,6 +299,7 @@ func ViewChunk(c *ui.Context, prep *PreparedDocument, chunkIdx int, o *Options) 
 		st.ext = prep.ext
 		st.paras, st.tasks = st.paras[:0], st.tasks[:0]
 		st.forget()
+		st.docVersion++
 	}
 	st.reveal.src = prep.src
 	st.reveal.shown = len(prep.src)

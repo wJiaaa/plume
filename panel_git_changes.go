@@ -39,8 +39,18 @@ func (a *app) buildGitChangesView(c *ui.Context, tab *panelTab, st *gitPanelStat
 		return
 	}
 
-	stagedItems, stagedAdded, stagedRemoved := gitChangeDiffItems(staged, true)
-	unstagedItems, unstagedAdded, unstagedRemoved := gitChangeDiffItems(unstaged, false)
+	totalRaw := len(staged) + len(unstaged)
+	if st.cachedChangesRev != st.statusRev || st.cachedChangesCount != totalRaw ||
+		len(st.cachedStagedItems) != len(staged) || len(st.cachedUnstagedItems) != len(unstaged) {
+		st.cachedStagedItems, st.cachedStagedAdded, st.cachedStagedRemoved = gitChangeDiffItems(staged, true)
+		st.cachedUnstagedItems, st.cachedUnstagedAdded, st.cachedUnstagedRemoved = gitChangeDiffItems(unstaged, false)
+		st.cachedStagedTree = nil
+		st.cachedUnstagedTree = nil
+		st.cachedChangesRev = st.statusRev
+		st.cachedChangesCount = totalRaw
+	}
+	stagedItems, stagedAdded, stagedRemoved := st.cachedStagedItems, st.cachedStagedAdded, st.cachedStagedRemoved
+	unstagedItems, unstagedAdded, unstagedRemoved := st.cachedUnstagedItems, st.cachedUnstagedAdded, st.cachedUnstagedRemoved
 	totalFiles := len(stagedItems) + len(unstagedItems)
 	totalAdded := stagedAdded + unstagedAdded
 	totalRemoved := stagedRemoved + unstagedRemoved
@@ -346,7 +356,18 @@ func (a *app) buildGitChangeSection(c *ui.Context, tabID int, st *gitPanelState,
 	}
 
 	if a.prefs.DiffTreeView {
-		tree := buildGitCompactTree(items)
+		var tree *gitTreeNode
+		if staged {
+			if st.cachedStagedTree == nil {
+				st.cachedStagedTree = buildGitCompactTree(items)
+			}
+			tree = st.cachedStagedTree
+		} else {
+			if st.cachedUnstagedTree == nil {
+				st.cachedUnstagedTree = buildGitCompactTree(items)
+			}
+			tree = st.cachedUnstagedTree
+		}
 		a.buildGitDiffTreeNodes(c, tabID, st, scopeKey, tree.Children, 0, isOpen, onToggle, actionsFor, canSplit, p)
 		return
 	}

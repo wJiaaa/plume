@@ -79,9 +79,10 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 			} else {
 				card.Modal()
 			}
-			p.cacheLayer(card)
+			fx := dialogOverlayEffect(progress)
+			p.cacheLayerIf(card, fx != nil)
 			a.applyDialogShadow(card, p)
-			card.Effect(dialogOverlayEffect(progress))
+			card.Effect(fx)
 
 			execEntry := func(e cmdKEntry) {
 				if leaving {

@@ -97,11 +97,13 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 		)
 		var card ui.Element
 		host.Children(func() {
-			card = p.CacheLayer(ui.Column(c.Key(spec.DialogKey)).Width(dialogW).MaxHeight(maxH).
+			card = ui.Column(c.Key(spec.DialogKey)).Width(dialogW).MaxHeight(maxH).
 				Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Clip().
-				Modal().Role(ui.RoleDialog).Label(spec.Label))
+				Modal().Role(ui.RoleDialog).Label(spec.Label)
+			fx := theme.DialogEnterScaleEffect(c, card, p.Reduced)
+			p.CacheLayerIf(card, fx != nil)
 			p.ApplyDialogShadow(card)
-			card.Effect(theme.DialogEnterScaleEffect(c, card, p.Reduced))
+			card.Effect(fx)
 			if spec.Body != nil {
 				card.Children(spec.Body)
 			}

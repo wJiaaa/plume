@@ -2,7 +2,6 @@ package markdown
 
 import (
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -26,6 +25,15 @@ type CodeBlockView struct {
 // Code returns the block's code, its lines ending with newlines.
 func (b *CodeBlockView) Code() string { return b.st.doc.Lines(b.Index) }
 
+// LineCount 返回当前代码块的行数，供调用方按需逐行读取而不必每帧拼接整块代码字符串。
+func (b *CodeBlockView) LineCount() int { return b.st.doc.LineCount(b.Index) }
+
+// Line 返回当前代码块第 k 行文本（不含换行符）。
+func (b *CodeBlockView) Line(k int) string {
+	line, _ := b.st.doc.Line(b.Index, k)
+	return line
+}
+
 // SourceLine returns the line of the view's source the block starts on,
 // from 1: its opening fence, or indented code's first line. Line k of a
 // fenced block's Code, from 1, is line SourceLine()+k of the source, and
@@ -39,17 +47,21 @@ func (b *CodeBlockView) SourceLine() int {
 // codeState is what a view keeps of a code block: the tokens of its lines
 // and the spans of its chunks of lines, to highlight only what changed.
 type codeState struct {
-	lang     string
-	tok      editor.Tokenizer
-	lines    []string
-	offs     []int // 每行首字节在文档源码中的偏移
-	pads     []int // 每行开头因 tab 缩进补出的空格数（不在源码中）
-	ends     []uint64
-	toks     [][]editor.Token
-	chunks   []codeChunk
-	plain    bool // 总字节数超过 codeHighlightLimit 时跳过词法高亮
-	copiedAt time.Time
-	seen     bool
+	lang       string
+	tok        editor.Tokenizer
+	lines      []string
+	offs       []int // 每行首字节在文档源码中的偏移
+	pads       []int // 每行开头因 tab 缩进补出的空格数（不在源码中）
+	ends       []uint64
+	toks       [][]editor.Token
+	chunks     []codeChunk
+	plain      bool // 总字节数超过 codeHighlightLimit 时跳过词法高亮
+	docVersion uint64
+	blockStart int
+	blockEnd   int
+	lineCount  int
+	copiedAt   time.Time
+	seen       bool
 }
 
 // codeChunk is chunkLines lines of a code block, laid out as one text, so
@@ -203,8 +215,15 @@ func (b *CodeBlockView) body(c *ui.Context, fontSize, padding float32) ui.Elemen
 // the spans of the chunks they are in anew.
 func (st *viewState) highlight(cs *codeState, i int) {
 	d := st.doc
-	src := d.Source()
+	b := d.Block(i)
 	n := d.LineCount(i)
+	wantChunks := max((n+chunkLines-1)/chunkLines, 1)
+	if st.docVersion != 0 && cs.docVersion == st.docVersion && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCount == n && len(cs.chunks) == wantChunks {
+		// 文档版本与块范围未变：仅当存在主题切换导致的脏 chunk 或流式淡入时才重建对应 chunk spans。
+		st.rebuildDirtyCodeChunks(cs, n)
+		return
+	}
+	src := d.Source()
 	// 单次扫描计算总字节数与首个变更行，避免超长代码块分配整段字符串。
 	k0 := 0
 	samePrefix := true
@@ -229,7 +248,6 @@ func (st *viewState) highlight(cs *codeState, i int) {
 		cs.plain = plain
 		k0 = 0
 	}
-	wantChunks := max((n+chunkLines-1)/chunkLines, 1)
 	contentChanged := k0 < n || len(cs.lines) != n || plainChanged
 	if contentChanged {
 		cs.lines, cs.offs, cs.pads = cs.lines[:k0], cs.offs[:k0], cs.pads[:k0]
@@ -271,6 +289,14 @@ func (st *viewState) highlight(cs *codeState, i int) {
 			cs.chunks[k].ok = false
 		}
 	}
+	cs.docVersion = st.docVersion
+	cs.blockStart = b.Start
+	cs.blockEnd = b.End
+	cs.lineCount = n
+	st.rebuildDirtyCodeChunks(cs, n)
+}
+
+func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, n int) {
 	ct := st.th.CodeColors
 	fallback := ct.Text
 	if fallback.A == 0 {
@@ -323,68 +349,4 @@ func (st *viewState) highlight(cs *codeState, i int) {
 		ch.fading = chunkFading
 		ch.ok = !chunkFading
 	}
-}
-
-// chunkFading 依据该分块最后一个非空字符的源码偏移，快速判断块内是否存在尚未淡完的字符。
-func (cs *codeState) chunkFading(k, n int, fade func(int) float32) bool {
-	first := k * chunkLines
-	last := min(first+chunkLines, n)
-	for l := last - 1; l >= first; l-- {
-		if len(cs.lines[l]) > 0 {
-			pos := len(cs.lines[l]) - 1
-			off := cs.offs[l]
-			if pos > cs.pads[l] {
-				off += pos - cs.pads[l]
-			}
-			return fade(off) < 1
-		}
-	}
-	return false
-}
-
-// appendCodeSpan 将单个代码片段追加到 spans；流式淡入期间按每字节在源码中的偏移切分并应用透明度。
-func appendCodeSpan(spans []ui.Span, sp ui.Span, lineOff, lineStart, pad int, fade func(int) float32, fallback ui.Color) ([]ui.Span, bool) {
-	if fade == nil || len(sp.Text) == 0 {
-		return append(spans, sp), false
-	}
-	srcOf := func(pos int) int {
-		if pos <= pad {
-			return lineOff
-		}
-		return lineOff + (pos - pad)
-	}
-	// fade 随源码偏移单调非递增：末字节已达 1.0 则整段已淡完，直接整段追加。
-	if fade(srcOf(lineStart+len(sp.Text)-1)) >= 1 {
-		return append(spans, sp), false
-	}
-	fading := false
-	text := sp.Text
-	pos := lineStart
-	for len(text) > 0 {
-		a := fade(srcOf(pos))
-		cut := len(text)
-		for k := 1; k < len(text); k++ {
-			if fade(srcOf(pos+k)) != a {
-				cut = k
-				break
-			}
-		}
-		for cut < len(text) && !utf8.RuneStart(text[cut]) {
-			cut++
-		}
-		seg := sp
-		seg.Text = text[:cut]
-		if a < 1 {
-			fading = true
-			col := seg.Color
-			if col.A == 0 {
-				col = fallback
-			}
-			seg.Color = col.Alpha(max(a, 0.02))
-		}
-		spans = append(spans, seg)
-		text = text[cut:]
-		pos += cut
-	}
-	return spans, fading
 }
