@@ -78,6 +78,7 @@ type ToolContext struct {
 	Permission  PermissionMode
 	OnOutput    func(chunk string)
 	approver    Approver
+	alwaysStore *AlwaysAllowStore
 	alwaysMu    *sync.Mutex
 	alwaysAllow map[string]bool
 }
@@ -89,7 +90,7 @@ func (tc *ToolContext) EmitOutput(chunk string) {
 	}
 }
 
-// Approve 请求人工审批；命中本次会话已记住的「以后不再问」且允许跳过时直接放行。
+// Approve 请求人工审批；命中本机永久授权或本次会话已记住的「以后不再问」且允许跳过时直接放行。
 func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, error) {
 	if req.ID == "" {
 		req.ID = newApprovalID()
@@ -100,12 +101,18 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 	if req.CallID == "" {
 		req.CallID = tc.CallID
 	}
-	if req.AllowAlways && req.Subject != "" && tc.alwaysMu != nil {
-		tc.alwaysMu.Lock()
-		ok := tc.alwaysAllow[req.Subject]
-		tc.alwaysMu.Unlock()
-		if ok {
-			return true, nil
+	if req.AllowAlways && req.Subject != "" {
+		if tc.alwaysStore != nil {
+			if tc.alwaysStore.Has(AlwaysAllowGrant{Subject: req.Subject}) {
+				return true, nil
+			}
+		} else if tc.alwaysMu != nil {
+			tc.alwaysMu.Lock()
+			ok := tc.alwaysAllow[req.Subject]
+			tc.alwaysMu.Unlock()
+			if ok {
+				return true, nil
+			}
 		}
 	}
 	if tc.approver == nil {
@@ -117,10 +124,15 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 	}
 	switch dec {
 	case DecisionAlwaysAllow:
-		if req.AllowAlways && req.Subject != "" && tc.alwaysMu != nil {
-			tc.alwaysMu.Lock()
-			tc.alwaysAllow[req.Subject] = true
-			tc.alwaysMu.Unlock()
+		if req.AllowAlways && req.Subject != "" {
+			if tc.alwaysStore != nil {
+				// 落盘失败不阻断本次已由人批准的执行；内存名单已更新。
+				_ = tc.alwaysStore.Grant(AlwaysAllowGrant{Subject: req.Subject})
+			} else if tc.alwaysMu != nil {
+				tc.alwaysMu.Lock()
+				tc.alwaysAllow[req.Subject] = true
+				tc.alwaysMu.Unlock()
+			}
 		}
 		return true, nil
 	case DecisionAllowOnce:

@@ -4,6 +4,7 @@ package main
 import (
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -29,10 +30,12 @@ type app struct {
 	dataDir            string
 	store              *session.Store
 	agent              *agent.Agent
+	alwaysAllow        *agent.AlwaysAllowStore
 	newModel           modelFactory
 	errorText          string
 	pendingToasts      []ui.Toast
 	prefs              preferences
+	retryPolicySnap    atomic.Pointer[llm.RetryPolicy]
 	gateway            magpie.Gateway
 	gatewayError       string
 	providers          []llm.ProviderConfig
@@ -136,12 +139,20 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 			update(func() { a.errorText = message })
 		}
 	})
+	a.alwaysAllow = agent.NewAlwaysAllowStore(dataDir)
+	if update != nil {
+		a.alwaysAllow.SetOnChange(func() {
+			update(func() {})
+		})
+	}
+	a.syncRetryPolicySnapshot()
 	a.initSkinStudio()
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
 		skinstudio.RegisterTool(reg, a.skinStudio.store)
 		a.agent = agent.NewWithRegistry(store, reg)
+		a.agent.SetAlwaysAllowStore(a.alwaysAllow)
 	}
 	go a.writeProjectsInOrder()
 	go a.runQueueDBLoop()

@@ -64,50 +64,9 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 
 // StreamWithOptions 发一次带思考块、工具定义、图片与自动退避重试支持的流式请求。
 func (a *Anthropic) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	policy := DefaultRetryPolicy()
-	if a.config.Retry != nil {
-		policy = *a.config.Retry
-	}
-	if opts.Retry != nil {
-		policy = *opts.Retry
-	}
-	maxRetries := 0
-	if policy.Enabled && policy.MaxRetries > 0 {
-		maxRetries = policy.MaxRetries
-	}
-	sleepFn := a.config.Sleep
-	if sleepFn == nil {
-		sleepFn = sleepContext
-	}
-
-	startedAt := time.Now()
-	for attempt := 0; ; attempt++ {
-		reply, emitted, err := a.streamOnce(ctx, history, opts, cb, startedAt)
-		if err == nil || ctx.Err() != nil {
-			return reply, err
-		}
-		failure, ok := asFailure(err)
-		if !ok || !failure.Retryable() || emitted || attempt >= maxRetries {
-			return reply, err
-		}
-		delay := backoffDelay(policy, attempt+1, failure.RetryAfter)
-		if cb.OnRetry != nil {
-			cb.OnRetry(RetryNotice{
-				Attempt:     attempt + 1,
-				MaxAttempts: maxRetries,
-				Delay:       delay,
-				Reason:      failure.Summary,
-				Detail:      failure.Detail,
-			})
-		}
-		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
-			reply.StopReason = StopAborted
-			reply.ErrorMessage = ""
-			reply.FinishedAt = time.Now().UnixMilli()
-			reply.Timestamp = reply.FinishedAt
-			return reply, nil
-		}
-	}
+	return runWithStreamRetry(ctx, a.config.Retry, opts.Retry, opts.RetrySource, a.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
+		return a.streamOnce(ctx, history, opts, cb, startedAt)
+	})
 }
 
 type streamBlock struct {

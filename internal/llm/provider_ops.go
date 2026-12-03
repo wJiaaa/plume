@@ -257,7 +257,7 @@ func TestProviderConnection(ctx context.Context, p ProviderConfig, targetModelID
 		}
 	}
 
-	noRetry := RetryPolicy{Enabled: false, MaxRetries: 0}
+	noRetry := NoRetryPolicy()
 	streamClient := NewProviderClient(p, model.ModelID, min(max(model.MaxOutputTokens, 64), 256), client)
 	history := []Message{{
 		Role:      RoleUser,

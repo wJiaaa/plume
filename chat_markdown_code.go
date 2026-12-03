@@ -14,19 +14,24 @@ import (
 	"plume/internal/markdown"
 )
 
-// plumeEditorTheme 返回与 Plume 色板和所选代码主题一致的 MyGo editor.Theme，供文件预览、Git Diff 与审批卡共用。
+// plumeEditorTheme 返回与 Plume 色板和所选浅/深代码主题一致的 MyGo editor.Theme，供文件预览、Git Diff 与审批卡共用。
 func (a *app) plumeEditorTheme(p palette, bg ui.Color) *editor.Theme {
-	ct := plumeSyntaxColors(p, bg, a.prefs.codeThemeID())
-	ct.LineNumber = p.inkFaint.Alpha(0.65)
-	ct.ActiveLineNumber = p.ink
-	ct.ActiveLine = p.ink.Alpha(0.04)
+	ct := plumeSyntaxColors(p, bg, a.prefs.codeLightThemeID(), a.prefs.codeDarkThemeID())
+	fg := ct.Text
+	ct.LineNumber = fg.Alpha(0.45)
+	ct.ActiveLineNumber = fg
+	ct.ActiveLine = fg.Alpha(0.04)
 	ct.Selection = p.accent.Alpha(0.24)
-	ct.InactiveSelection = p.ink.Alpha(0.10)
-	ct.Cursor = p.ink
-	ct.IndentGuide = p.lineSoft
-	ct.ActiveIndentGuide = p.lineFloat
-	ct.Added = p.ok
-	ct.Deleted = p.danger
+	ct.InactiveSelection = fg.Alpha(0.10)
+	ct.Cursor = fg
+	ct.IndentGuide = fg.Alpha(0.10)
+	ct.ActiveIndentGuide = fg.Alpha(0.22)
+	if ct.Added.A == 0 {
+		ct.Added = p.ok
+	}
+	if ct.Deleted.A == 0 {
+		ct.Deleted = p.danger
+	}
 	ct.Modified = p.accent
 	return ct
 }
@@ -187,7 +192,11 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 				})
 			}
 
-			// 按钮与第一行代码居中对齐。
+			// 按钮与第一行代码居中对齐，图标前景色取自当前代码块前景色以确保自定义深浅代码主题下清晰可读。
+			codeInk := p.ink
+			if th.CodeColors != nil && th.CodeColors.Text.A > 0 {
+				codeInk = th.CodeColors.Text
+			}
 			topPad := max(float32(0), 10.5-(12-0.25*codeSize))
 			ui.Row(c).Shrink(0).Padding(topPad, 8, 0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
 				if runnable {
@@ -195,10 +204,10 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 						Cursor(ui.CursorPointer).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal())
 					p.hover(runBtn)
 					if runBtn.Hovered() {
-						runBtn.Background(p.ink.Alpha(0.08))
+						runBtn.Background(codeInk.Alpha(0.08))
 					}
 					runBtn.Children(func() {
-						ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.ink.Alpha(0.70))
+						ui.Icon(c, iconPlay).Size(12, 12).TextColor(codeInk.Alpha(0.70))
 					})
 					if runBtn.Clicked() {
 						a.runCommandInTerminal(c, code)
@@ -217,10 +226,10 @@ func (a *app) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p palette
 				if copied {
 					c.After(copiedUntil.Sub(c.Now()))
 				}
-				copyFg := p.ink.Alpha(0.65)
+				copyFg := codeInk.Alpha(0.65)
 				if copyBtn.Hovered() {
-					copyBtn.Background(p.ink.Alpha(0.08))
-					copyFg = p.ink
+					copyBtn.Background(codeInk.Alpha(0.08))
+					copyFg = codeInk
 				}
 				copyIcon := iconCopy
 				if copied {

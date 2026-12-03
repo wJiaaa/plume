@@ -42,7 +42,7 @@ func (o *OpenAIResponses) Stream(ctx context.Context, history []Message, onText 
 
 // StreamWithOptions 发起带思考档位、工具定义与自动退避重试的 Responses 流式请求。
 func (o *OpenAIResponses) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	return runWithStreamRetry(ctx, o.config.Retry, opts.Retry, o.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
+	return runWithStreamRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
 		return o.streamOnce(ctx, history, opts, cb, startedAt)
 	})
 }

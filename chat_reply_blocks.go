@@ -282,7 +282,11 @@ func (a *app) buildRetryRow(c *ui.Context, view *sessionView, m *chatMessage, p 
 			case "recovered":
 				summary = msgs.ChatRetryRecovered(entry.attempt, entry.reason)
 			case "stopped":
-				summary = msgs.ChatRetryStopped(entry.attempt, entry.maxTries, entry.reason)
+				if entry.maxTries <= 0 {
+					summary = msgs.ChatRetryStoppedUnlimited(entry.attempt, entry.reason)
+				} else {
+					summary = msgs.ChatRetryStopped(entry.attempt, entry.maxTries, entry.reason)
+				}
 			default: // waiting
 				remSec := int(math.Ceil(max(1.0, entry.deadline.Sub(c.Now()).Seconds())))
 				if !entry.deadline.IsZero() {
@@ -292,7 +296,11 @@ func (a *app) buildRetryRow(c *ui.Context, view *sessionView, m *chatMessage, p 
 				if entry.repeated >= 3 {
 					reason = msgs.ChatRetryRepeatedReason(entry.repeated, reason)
 				}
-				summary = msgs.ChatRetryWaiting(entry.attempt, entry.maxTries, reason, remSec)
+				if entry.maxTries <= 0 {
+					summary = msgs.ChatRetryWaitingUnlimited(entry.attempt, reason, remSec)
+				} else {
+					summary = msgs.ChatRetryWaiting(entry.attempt, entry.maxTries, reason, remSec)
+				}
 			}
 			expandable := strings.TrimSpace(entry.detail) != "" && strings.TrimSpace(entry.detail) != strings.TrimSpace(entry.reason)
 			rowKey := fmt.Sprintf("retry-%d-%d", m.id, idx)

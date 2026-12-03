@@ -10,7 +10,7 @@ import (
 )
 
 // tokenizeShellSpans 对齐旧 Plume detail/tokens.ts tokenizeShell：对命令名、flag、字符串、变量、运算符和注释做词法着色。
-func tokenizeShellSpans(cmd string, size float32, ct *editor.Theme, p palette) []ui.Span {
+func tokenizeShellSpans(cmd, fontFamily string, size float32, ct *editor.Theme, p palette) []ui.Span {
 	colOf := func(kind editor.TokenKind, fallback ui.Color) ui.Color {
 		if ct != nil && ct.Tokens[kind].Color.A > 0 {
 			return ct.Tokens[kind].Color
@@ -31,7 +31,7 @@ func tokenizeShellSpans(cmd string, size float32, ct *editor.Theme, p palette) [
 		if text == "" {
 			return
 		}
-		out = append(out, ui.Span{Text: text, Font: "monospace", Size: size, Color: col})
+		out = append(out, ui.Span{Text: text, Font: fontFamily, Size: size, Color: col})
 	}
 
 	atCmdStart := true
@@ -155,7 +155,7 @@ func isAllDigits(s string) bool {
 }
 
 // tokenizeJSONSpans 对齐旧 Plume detail/tokens.ts tokenizeJson：对 JSON key/string/number/keyword/标点着色。
-func tokenizeJSONSpans(src string, size float32, ct *editor.Theme, p palette) []ui.Span {
+func tokenizeJSONSpans(src, fontFamily string, size float32, ct *editor.Theme, p palette) []ui.Span {
 	colOf := func(kind editor.TokenKind, fallback ui.Color) ui.Color {
 		if ct != nil && ct.Tokens[kind].Color.A > 0 {
 			return ct.Tokens[kind].Color
@@ -173,7 +173,7 @@ func tokenizeJSONSpans(src string, size float32, ct *editor.Theme, p palette) []
 		if text == "" {
 			return
 		}
-		out = append(out, ui.Span{Text: text, Font: "monospace", Size: size, Color: col})
+		out = append(out, ui.Span{Text: text, Font: fontFamily, Size: size, Color: col})
 	}
 	n := len(src)
 	for i := 0; i < n; {

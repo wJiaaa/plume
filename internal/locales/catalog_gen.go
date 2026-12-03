@@ -14216,3 +14216,989 @@ func SessionCardReadCache(n string) string { return In(i18n.Locale()).SessionCar
 func (msgs Messages) SessionCardReadCache(n string) string {
 	return Catalog.Format(msgs.locale, "sessionCardReadCache", map[string]any{"n": n})
 }
+
+// SettingsDiffMarkersTitle says "差异标记"
+// in the language the app shows.
+func SettingsDiffMarkersTitle() string { return In(i18n.Locale()).SettingsDiffMarkersTitle() }
+
+// SettingsDiffMarkersTitle says "差异标记"
+// in the language of msgs.
+func (msgs Messages) SettingsDiffMarkersTitle() string {
+	return Catalog.Format(msgs.locale, "settingsDiffMarkersTitle", nil)
+}
+
+// SettingsDiffMarkersDetail says "使用颜色或 +/− 标记显示更改"
+// in the language the app shows.
+func SettingsDiffMarkersDetail() string { return In(i18n.Locale()).SettingsDiffMarkersDetail() }
+
+// SettingsDiffMarkersDetail says "使用颜色或 +/− 标记显示更改"
+// in the language of msgs.
+func (msgs Messages) SettingsDiffMarkersDetail() string {
+	return Catalog.Format(msgs.locale, "settingsDiffMarkersDetail", nil)
+}
+
+// SettingsDiffMarkersColor says "颜色"
+// in the language the app shows.
+func SettingsDiffMarkersColor() string { return In(i18n.Locale()).SettingsDiffMarkersColor() }
+
+// SettingsDiffMarkersColor says "颜色"
+// in the language of msgs.
+func (msgs Messages) SettingsDiffMarkersColor() string {
+	return Catalog.Format(msgs.locale, "settingsDiffMarkersColor", nil)
+}
+
+// SettingsDiffMarkersSymbols says "+/−"
+// in the language the app shows.
+func SettingsDiffMarkersSymbols() string { return In(i18n.Locale()).SettingsDiffMarkersSymbols() }
+
+// SettingsDiffMarkersSymbols says "+/−"
+// in the language of msgs.
+func (msgs Messages) SettingsDiffMarkersSymbols() string {
+	return Catalog.Format(msgs.locale, "settingsDiffMarkersSymbols", nil)
+}
+
+// SettingsCodeAppearanceGroup says "代码外观"
+// in the language the app shows.
+func SettingsCodeAppearanceGroup() string { return In(i18n.Locale()).SettingsCodeAppearanceGroup() }
+
+// SettingsCodeAppearanceGroup says "代码外观"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeAppearanceGroup() string {
+	return Catalog.Format(msgs.locale, "settingsCodeAppearanceGroup", nil)
+}
+
+// SettingsCodeResetButton says "恢复默认"
+// in the language the app shows.
+func SettingsCodeResetButton() string { return In(i18n.Locale()).SettingsCodeResetButton() }
+
+// SettingsCodeResetButton says "恢复默认"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeResetButton() string {
+	return Catalog.Format(msgs.locale, "settingsCodeResetButton", nil)
+}
+
+// SettingsCodeResetToast says "已恢复代码外观默认设置"
+// in the language the app shows.
+func SettingsCodeResetToast() string { return In(i18n.Locale()).SettingsCodeResetToast() }
+
+// SettingsCodeResetToast says "已恢复代码外观默认设置"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeResetToast() string {
+	return Catalog.Format(msgs.locale, "settingsCodeResetToast", nil)
+}
+
+// SettingsCodeLightThemeTitle says "浅色代码高亮"
+// in the language the app shows.
+func SettingsCodeLightThemeTitle() string { return In(i18n.Locale()).SettingsCodeLightThemeTitle() }
+
+// SettingsCodeLightThemeTitle says "浅色代码高亮"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLightThemeTitle() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLightThemeTitle", nil)
+}
+
+// SettingsCodeLightThemeDetail says "浅色模式下文件预览与代码块的高亮主题"
+// in the language the app shows.
+func SettingsCodeLightThemeDetail() string { return In(i18n.Locale()).SettingsCodeLightThemeDetail() }
+
+// SettingsCodeLightThemeDetail says "浅色模式下文件预览与代码块的高亮主题"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLightThemeDetail() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLightThemeDetail", nil)
+}
+
+// SettingsCodeDarkThemeTitle says "深色代码高亮"
+// in the language the app shows.
+func SettingsCodeDarkThemeTitle() string { return In(i18n.Locale()).SettingsCodeDarkThemeTitle() }
+
+// SettingsCodeDarkThemeTitle says "深色代码高亮"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeDarkThemeTitle() string {
+	return Catalog.Format(msgs.locale, "settingsCodeDarkThemeTitle", nil)
+}
+
+// SettingsCodeDarkThemeDetail says "深色模式下文件预览与代码块的高亮主题"
+// in the language the app shows.
+func SettingsCodeDarkThemeDetail() string { return In(i18n.Locale()).SettingsCodeDarkThemeDetail() }
+
+// SettingsCodeDarkThemeDetail says "深色模式下文件预览与代码块的高亮主题"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeDarkThemeDetail() string {
+	return Catalog.Format(msgs.locale, "settingsCodeDarkThemeDetail", nil)
+}
+
+// SettingsInlineCodeTitle says "行内代码"
+// in the language the app shows.
+func SettingsInlineCodeTitle() string { return In(i18n.Locale()).SettingsInlineCodeTitle() }
+
+// SettingsInlineCodeTitle says "行内代码"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeTitle() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeTitle", nil)
+}
+
+// SettingsInlineCodeDetail says "正文里那一小块代码的底色和字色来源"
+// in the language the app shows.
+func SettingsInlineCodeDetail() string { return In(i18n.Locale()).SettingsInlineCodeDetail() }
+
+// SettingsInlineCodeDetail says "正文里那一小块代码的底色和字色来源"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeDetail() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeDetail", nil)
+}
+
+// SettingsInlineCodeApp says "跟界面"
+// in the language the app shows.
+func SettingsInlineCodeApp() string { return In(i18n.Locale()).SettingsInlineCodeApp() }
+
+// SettingsInlineCodeApp says "跟界面"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeApp() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeApp", nil)
+}
+
+// SettingsInlineCodeSyntax says "跟代码主题"
+// in the language the app shows.
+func SettingsInlineCodeSyntax() string { return In(i18n.Locale()).SettingsInlineCodeSyntax() }
+
+// SettingsInlineCodeSyntax says "跟代码主题"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeSyntax() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeSyntax", nil)
+}
+
+// SettingsInlineCodeCustom says "自定义"
+// in the language the app shows.
+func SettingsInlineCodeCustom() string { return In(i18n.Locale()).SettingsInlineCodeCustom() }
+
+// SettingsInlineCodeCustom says "自定义"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeCustom() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeCustom", nil)
+}
+
+// SettingsInlineCodeLightBg says "浅色底色"
+// in the language the app shows.
+func SettingsInlineCodeLightBg() string { return In(i18n.Locale()).SettingsInlineCodeLightBg() }
+
+// SettingsInlineCodeLightBg says "浅色底色"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeLightBg() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeLightBg", nil)
+}
+
+// SettingsInlineCodeDarkBg says "深色底色"
+// in the language the app shows.
+func SettingsInlineCodeDarkBg() string { return In(i18n.Locale()).SettingsInlineCodeDarkBg() }
+
+// SettingsInlineCodeDarkBg says "深色底色"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeDarkBg() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeDarkBg", nil)
+}
+
+// SettingsInlineCodeLightFg says "浅色字色"
+// in the language the app shows.
+func SettingsInlineCodeLightFg() string { return In(i18n.Locale()).SettingsInlineCodeLightFg() }
+
+// SettingsInlineCodeLightFg says "浅色字色"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeLightFg() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeLightFg", nil)
+}
+
+// SettingsInlineCodeDarkFg says "深色字色"
+// in the language the app shows.
+func SettingsInlineCodeDarkFg() string { return In(i18n.Locale()).SettingsInlineCodeDarkFg() }
+
+// SettingsInlineCodeDarkFg says "深色字色"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeDarkFg() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeDarkFg", nil)
+}
+
+// SettingsInlineCodeFollowsBg says "自动跟随底色"
+// in the language the app shows.
+func SettingsInlineCodeFollowsBg() string { return In(i18n.Locale()).SettingsInlineCodeFollowsBg() }
+
+// SettingsInlineCodeFollowsBg says "自动跟随底色"
+// in the language of msgs.
+func (msgs Messages) SettingsInlineCodeFollowsBg() string {
+	return Catalog.Format(msgs.locale, "settingsInlineCodeFollowsBg", nil)
+}
+
+// SettingsCodeLineHeightTitle says "代码行高"
+// in the language the app shows.
+func SettingsCodeLineHeightTitle() string { return In(i18n.Locale()).SettingsCodeLineHeightTitle() }
+
+// SettingsCodeLineHeightTitle says "代码行高"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLineHeightTitle() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLineHeightTitle", nil)
+}
+
+// SettingsCodeLineHeightDetail says "倍数，不是像素，换字号时不用重调"
+// in the language the app shows.
+func SettingsCodeLineHeightDetail() string { return In(i18n.Locale()).SettingsCodeLineHeightDetail() }
+
+// SettingsCodeLineHeightDetail says "倍数，不是像素，换字号时不用重调"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLineHeightDetail() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLineHeightDetail", nil)
+}
+
+// SettingsCodeLineHeightCompact says "紧凑"
+// in the language the app shows.
+func SettingsCodeLineHeightCompact() string { return In(i18n.Locale()).SettingsCodeLineHeightCompact() }
+
+// SettingsCodeLineHeightCompact says "紧凑"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLineHeightCompact() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLineHeightCompact", nil)
+}
+
+// SettingsCodeLineHeightStandard says "标准"
+// in the language the app shows.
+func SettingsCodeLineHeightStandard() string {
+	return In(i18n.Locale()).SettingsCodeLineHeightStandard()
+}
+
+// SettingsCodeLineHeightStandard says "标准"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLineHeightStandard() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLineHeightStandard", nil)
+}
+
+// SettingsCodeLineHeightRelaxed says "宽松"
+// in the language the app shows.
+func SettingsCodeLineHeightRelaxed() string { return In(i18n.Locale()).SettingsCodeLineHeightRelaxed() }
+
+// SettingsCodeLineHeightRelaxed says "宽松"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLineHeightRelaxed() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLineHeightRelaxed", nil)
+}
+
+// SettingsCodeLineHeightWidest says "最宽"
+// in the language the app shows.
+func SettingsCodeLineHeightWidest() string { return In(i18n.Locale()).SettingsCodeLineHeightWidest() }
+
+// SettingsCodeLineHeightWidest says "最宽"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeLineHeightWidest() string {
+	return Catalog.Format(msgs.locale, "settingsCodeLineHeightWidest", nil)
+}
+
+// SettingsCodePreviewInline says "在 `config.json` 中调整 `lineHeight` 以实时预览行内代码效果。"
+// in the language the app shows.
+func SettingsCodePreviewInline() string { return In(i18n.Locale()).SettingsCodePreviewInline() }
+
+// SettingsCodePreviewInline says "在 `config.json` 中调整 `lineHeight` 以实时预览行内代码效果。"
+// in the language of msgs.
+func (msgs Messages) SettingsCodePreviewInline() string {
+	return Catalog.Format(msgs.locale, "settingsCodePreviewInline", nil)
+}
+
+// SettingsCodePreviewLight says "浅色预览"
+// in the language the app shows.
+func SettingsCodePreviewLight() string { return In(i18n.Locale()).SettingsCodePreviewLight() }
+
+// SettingsCodePreviewLight says "浅色预览"
+// in the language of msgs.
+func (msgs Messages) SettingsCodePreviewLight() string {
+	return Catalog.Format(msgs.locale, "settingsCodePreviewLight", nil)
+}
+
+// SettingsCodePreviewDark says "深色预览"
+// in the language the app shows.
+func SettingsCodePreviewDark() string { return In(i18n.Locale()).SettingsCodePreviewDark() }
+
+// SettingsCodePreviewDark says "深色预览"
+// in the language of msgs.
+func (msgs Messages) SettingsCodePreviewDark() string {
+	return Catalog.Format(msgs.locale, "settingsCodePreviewDark", nil)
+}
+
+// SettingsDefaultPermissionTitle says "默认权限"
+// in the language the app shows.
+func SettingsDefaultPermissionTitle() string {
+	return In(i18n.Locale()).SettingsDefaultPermissionTitle()
+}
+
+// SettingsDefaultPermissionTitle says "默认权限"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultPermissionTitle() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultPermissionTitle", nil)
+}
+
+// SettingsDefaultPermissionDetail says "Plume 始终可以读取当前工作区内的文件。需要时它会请求额外的访问权限。"
+// in the language the app shows.
+func SettingsDefaultPermissionDetail() string {
+	return In(i18n.Locale()).SettingsDefaultPermissionDetail()
+}
+
+// SettingsDefaultPermissionDetail says "Plume 始终可以读取当前工作区内的文件。需要时它会请求额外的访问权限。"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultPermissionDetail() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultPermissionDetail", nil)
+}
+
+// SettingsDefaultPermissionAlwaysOn says "始终开启"
+// in the language the app shows.
+func SettingsDefaultPermissionAlwaysOn() string {
+	return In(i18n.Locale()).SettingsDefaultPermissionAlwaysOn()
+}
+
+// SettingsDefaultPermissionAlwaysOn says "始终开启"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultPermissionAlwaysOn() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultPermissionAlwaysOn", nil)
+}
+
+// SettingsPlatformTitle says "平台"
+// in the language the app shows.
+func SettingsPlatformTitle() string { return In(i18n.Locale()).SettingsPlatformTitle() }
+
+// SettingsPlatformTitle says "平台"
+// in the language of msgs.
+func (msgs Messages) SettingsPlatformTitle() string {
+	return Catalog.Format(msgs.locale, "settingsPlatformTitle", nil)
+}
+
+// SettingsPlatformDetail says "当前运行环境"
+// in the language the app shows.
+func SettingsPlatformDetail() string { return In(i18n.Locale()).SettingsPlatformDetail() }
+
+// SettingsPlatformDetail says "当前运行环境"
+// in the language of msgs.
+func (msgs Messages) SettingsPlatformDetail() string {
+	return Catalog.Format(msgs.locale, "settingsPlatformDetail", nil)
+}
+
+// SettingsLanguageSystemDetected says "当前系统语言：{lang}"
+// in the language the app shows.
+func SettingsLanguageSystemDetected(lang string) string {
+	return In(i18n.Locale()).SettingsLanguageSystemDetected(lang)
+}
+
+// SettingsLanguageSystemDetected says "当前系统语言：{lang}"
+// in the language of msgs.
+func (msgs Messages) SettingsLanguageSystemDetected(lang string) string {
+	return Catalog.Format(msgs.locale, "settingsLanguageSystemDetected", map[string]any{"lang": lang})
+}
+
+// SettingsPreferredEditorReveal says "在文件管理器中显示"
+// in the language the app shows.
+func SettingsPreferredEditorReveal() string { return In(i18n.Locale()).SettingsPreferredEditorReveal() }
+
+// SettingsPreferredEditorReveal says "在文件管理器中显示"
+// in the language of msgs.
+func (msgs Messages) SettingsPreferredEditorReveal() string {
+	return Catalog.Format(msgs.locale, "settingsPreferredEditorReveal", nil)
+}
+
+// SettingsPreferredEditorRevealMac says "在访达中显示"
+// in the language the app shows.
+func SettingsPreferredEditorRevealMac() string {
+	return In(i18n.Locale()).SettingsPreferredEditorRevealMac()
+}
+
+// SettingsPreferredEditorRevealMac says "在访达中显示"
+// in the language of msgs.
+func (msgs Messages) SettingsPreferredEditorRevealMac() string {
+	return Catalog.Format(msgs.locale, "settingsPreferredEditorRevealMac", nil)
+}
+
+// SettingsPreferredEditorNotInstalled says "{name}（未安装）"
+// in the language the app shows.
+func SettingsPreferredEditorNotInstalled(name string) string {
+	return In(i18n.Locale()).SettingsPreferredEditorNotInstalled(name)
+}
+
+// SettingsPreferredEditorNotInstalled says "{name}（未安装）"
+// in the language of msgs.
+func (msgs Messages) SettingsPreferredEditorNotInstalled(name string) string {
+	return Catalog.Format(msgs.locale, "settingsPreferredEditorNotInstalled", map[string]any{"name": name})
+}
+
+// ChatRetryWaitingUnlimited says "正在重试（第 {attempt} 次，{reason}），{sec}s 后重发…"
+// in the language the app shows.
+func ChatRetryWaitingUnlimited(attempt int, reason string, sec int) string {
+	return In(i18n.Locale()).ChatRetryWaitingUnlimited(attempt, reason, sec)
+}
+
+// ChatRetryWaitingUnlimited says "正在重试（第 {attempt} 次，{reason}），{sec}s 后重发…"
+// in the language of msgs.
+func (msgs Messages) ChatRetryWaitingUnlimited(attempt int, reason string, sec int) string {
+	return Catalog.Format(msgs.locale, "chatRetryWaitingUnlimited", map[string]any{"attempt": attempt, "reason": reason, "sec": sec})
+}
+
+// ChatRetryStoppedUnlimited says "重试已中止（第 {attempt} 次，{reason}）"
+// in the language the app shows.
+func ChatRetryStoppedUnlimited(attempt int, reason string) string {
+	return In(i18n.Locale()).ChatRetryStoppedUnlimited(attempt, reason)
+}
+
+// ChatRetryStoppedUnlimited says "重试已中止（第 {attempt} 次，{reason}）"
+// in the language of msgs.
+func (msgs Messages) ChatRetryStoppedUnlimited(attempt int, reason string) string {
+	return Catalog.Format(msgs.locale, "chatRetryStoppedUnlimited", map[string]any{"attempt": attempt, "reason": reason})
+}
+
+// SettingsRetryIntro says "断网与上游限流分别采用独立重试规则，改动对正在等待的请求立即生效。"
+// in the language the app shows.
+func SettingsRetryIntro() string { return In(i18n.Locale()).SettingsRetryIntro() }
+
+// SettingsRetryIntro says "断网与上游限流分别采用独立重试规则，改动对正在等待的请求立即生效。"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryIntro() string {
+	return Catalog.Format(msgs.locale, "settingsRetryIntro", nil)
+}
+
+// SettingsRetryNetworkTitle says "网络中断"
+// in the language the app shows.
+func SettingsRetryNetworkTitle() string { return In(i18n.Locale()).SettingsRetryNetworkTitle() }
+
+// SettingsRetryNetworkTitle says "网络中断"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryNetworkTitle() string {
+	return Catalog.Format(msgs.locale, "settingsRetryNetworkTitle", nil)
+}
+
+// SettingsRetryNetworkDetail says "连接失败、超时、传输中断"
+// in the language the app shows.
+func SettingsRetryNetworkDetail() string { return In(i18n.Locale()).SettingsRetryNetworkDetail() }
+
+// SettingsRetryNetworkDetail says "连接失败、超时、传输中断"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryNetworkDetail() string {
+	return Catalog.Format(msgs.locale, "settingsRetryNetworkDetail", nil)
+}
+
+// SettingsRetryUpstreamTitle says "上游故障"
+// in the language the app shows.
+func SettingsRetryUpstreamTitle() string { return In(i18n.Locale()).SettingsRetryUpstreamTitle() }
+
+// SettingsRetryUpstreamTitle says "上游故障"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryUpstreamTitle() string {
+	return Catalog.Format(msgs.locale, "settingsRetryUpstreamTitle", nil)
+}
+
+// SettingsRetryUpstreamDetail says "限流（429）、服务过载、5xx 暂时不可用"
+// in the language the app shows.
+func SettingsRetryUpstreamDetail() string { return In(i18n.Locale()).SettingsRetryUpstreamDetail() }
+
+// SettingsRetryUpstreamDetail says "限流（429）、服务过载、5xx 暂时不可用"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryUpstreamDetail() string {
+	return Catalog.Format(msgs.locale, "settingsRetryUpstreamDetail", nil)
+}
+
+// SettingsRetryForever says "无限重试"
+// in the language the app shows.
+func SettingsRetryForever() string { return In(i18n.Locale()).SettingsRetryForever() }
+
+// SettingsRetryForever says "无限重试"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryForever() string {
+	return Catalog.Format(msgs.locale, "settingsRetryForever", nil)
+}
+
+// SettingsRetryNever says "不重试"
+// in the language the app shows.
+func SettingsRetryNever() string { return In(i18n.Locale()).SettingsRetryNever() }
+
+// SettingsRetryNever says "不重试"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryNever() string {
+	return Catalog.Format(msgs.locale, "settingsRetryNever", nil)
+}
+
+// SettingsRetryCount says "重试 {count} 次"
+// in the language the app shows.
+func SettingsRetryCount(count int) string { return In(i18n.Locale()).SettingsRetryCount(count) }
+
+// SettingsRetryCount says "重试 {count} 次"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsRetryCount", map[string]any{"count": count})
+}
+
+// SettingsRetryEveryN says "每 {n} 秒"
+// in the language the app shows.
+func SettingsRetryEveryN(n int) string { return In(i18n.Locale()).SettingsRetryEveryN(n) }
+
+// SettingsRetryEveryN says "每 {n} 秒"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryEveryN(n int) string {
+	return Catalog.Format(msgs.locale, "settingsRetryEveryN", map[string]any{"n": n})
+}
+
+// SettingsRetryBackoff says "{from} 秒起递增，最长 {max} 秒"
+// in the language the app shows.
+func SettingsRetryBackoff(from int, max int) string {
+	return In(i18n.Locale()).SettingsRetryBackoff(from, max)
+}
+
+// SettingsRetryBackoff says "{from} 秒起递增，最长 {max} 秒"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryBackoff(from int, max int) string {
+	return Catalog.Format(msgs.locale, "settingsRetryBackoff", map[string]any{"from": from, "max": max})
+}
+
+// SettingsRetryTimes says "重试次数"
+// in the language the app shows.
+func SettingsRetryTimes() string { return In(i18n.Locale()).SettingsRetryTimes() }
+
+// SettingsRetryTimes says "重试次数"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryTimes() string {
+	return Catalog.Format(msgs.locale, "settingsRetryTimes", nil)
+}
+
+// SettingsRetryTimesUnit says "次"
+// in the language the app shows.
+func SettingsRetryTimesUnit() string { return In(i18n.Locale()).SettingsRetryTimesUnit() }
+
+// SettingsRetryTimesUnit says "次"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryTimesUnit() string {
+	return Catalog.Format(msgs.locale, "settingsRetryTimesUnit", nil)
+}
+
+// SettingsRetryUnlimited says "不限"
+// in the language the app shows.
+func SettingsRetryUnlimited() string { return In(i18n.Locale()).SettingsRetryUnlimited() }
+
+// SettingsRetryUnlimited says "不限"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryUnlimited() string {
+	return Catalog.Format(msgs.locale, "settingsRetryUnlimited", nil)
+}
+
+// SettingsRetrySpacing says "间隔方式"
+// in the language the app shows.
+func SettingsRetrySpacing() string { return In(i18n.Locale()).SettingsRetrySpacing() }
+
+// SettingsRetrySpacing says "间隔方式"
+// in the language of msgs.
+func (msgs Messages) SettingsRetrySpacing() string {
+	return Catalog.Format(msgs.locale, "settingsRetrySpacing", nil)
+}
+
+// SettingsRetryFixed says "固定间隔"
+// in the language the app shows.
+func SettingsRetryFixed() string { return In(i18n.Locale()).SettingsRetryFixed() }
+
+// SettingsRetryFixed says "固定间隔"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryFixed() string {
+	return Catalog.Format(msgs.locale, "settingsRetryFixed", nil)
+}
+
+// SettingsRetryGrowing says "逐次递增"
+// in the language the app shows.
+func SettingsRetryGrowing() string { return In(i18n.Locale()).SettingsRetryGrowing() }
+
+// SettingsRetryGrowing says "逐次递增"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryGrowing() string {
+	return Catalog.Format(msgs.locale, "settingsRetryGrowing", nil)
+}
+
+// SettingsRetryInterval says "间隔"
+// in the language the app shows.
+func SettingsRetryInterval() string { return In(i18n.Locale()).SettingsRetryInterval() }
+
+// SettingsRetryInterval says "间隔"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryInterval() string {
+	return Catalog.Format(msgs.locale, "settingsRetryInterval", nil)
+}
+
+// SettingsRetryFirstWait says "初始间隔"
+// in the language the app shows.
+func SettingsRetryFirstWait() string { return In(i18n.Locale()).SettingsRetryFirstWait() }
+
+// SettingsRetryFirstWait says "初始间隔"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryFirstWait() string {
+	return Catalog.Format(msgs.locale, "settingsRetryFirstWait", nil)
+}
+
+// SettingsRetryMaxWait says "最长间隔"
+// in the language the app shows.
+func SettingsRetryMaxWait() string { return In(i18n.Locale()).SettingsRetryMaxWait() }
+
+// SettingsRetryMaxWait says "最长间隔"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryMaxWait() string {
+	return Catalog.Format(msgs.locale, "settingsRetryMaxWait", nil)
+}
+
+// SettingsRetrySecUnit says "秒"
+// in the language the app shows.
+func SettingsRetrySecUnit() string { return In(i18n.Locale()).SettingsRetrySecUnit() }
+
+// SettingsRetrySecUnit says "秒"
+// in the language of msgs.
+func (msgs Messages) SettingsRetrySecUnit() string {
+	return Catalog.Format(msgs.locale, "settingsRetrySecUnit", nil)
+}
+
+// SettingsRetryFailFast says "失败后立即报错。"
+// in the language the app shows.
+func SettingsRetryFailFast() string { return In(i18n.Locale()).SettingsRetryFailFast() }
+
+// SettingsRetryFailFast says "失败后立即报错。"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryFailFast() string {
+	return Catalog.Format(msgs.locale, "settingsRetryFailFast", nil)
+}
+
+// SettingsRetryFixedDetail says "每次大致等待此时长（±20% 抖动）；若服务端返回 Retry-After，按服务端等待（上限 5 …"
+// in the language the app shows.
+func SettingsRetryFixedDetail() string { return In(i18n.Locale()).SettingsRetryFixedDetail() }
+
+// SettingsRetryFixedDetail says "每次大致等待此时长（±20% 抖动）；若服务端返回 Retry-After，按服务端等待（上限 5 …"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryFixedDetail() string {
+	return Catalog.Format(msgs.locale, "settingsRetryFixedDetail", nil)
+}
+
+// SettingsRetryGrowingDetail says "等待按初始间隔逐次递增（{a}、{b}、{c} 秒…），达到 {max} 秒后封顶。"
+// in the language the app shows.
+func SettingsRetryGrowingDetail(a int, b int, c int, max int) string {
+	return In(i18n.Locale()).SettingsRetryGrowingDetail(a, b, c, max)
+}
+
+// SettingsRetryGrowingDetail says "等待按初始间隔逐次递增（{a}、{b}、{c} 秒…），达到 {max} 秒后封顶。"
+// in the language of msgs.
+func (msgs Messages) SettingsRetryGrowingDetail(a int, b int, c int, max int) string {
+	return Catalog.Format(msgs.locale, "settingsRetryGrowingDetail", map[string]any{"a": a, "b": b, "c": c, "max": max})
+}
+
+// SettingsAlwaysAllowTitle says "以后不再问"
+// in the language the app shows.
+func SettingsAlwaysAllowTitle() string { return In(i18n.Locale()).SettingsAlwaysAllowTitle() }
+
+// SettingsAlwaysAllowTitle says "以后不再问"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowTitle() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowTitle", nil)
+}
+
+// SettingsAlwaysAllowEmpty says "还没有记录。在审批卡上点击「以后不再问」后，批准会列在这里，可随时撤销。"
+// in the language the app shows.
+func SettingsAlwaysAllowEmpty() string { return In(i18n.Locale()).SettingsAlwaysAllowEmpty() }
+
+// SettingsAlwaysAllowEmpty says "还没有记录。在审批卡上点击「以后不再问」后，批准会列在这里，可随时撤销。"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowEmpty() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowEmpty", nil)
+}
+
+// SettingsAlwaysAllowDetail says "在审批卡上点击「以后不再问」记下的本机授权，撤销后下次遇到相同操作将重新询问。"
+// in the language the app shows.
+func SettingsAlwaysAllowDetail() string { return In(i18n.Locale()).SettingsAlwaysAllowDetail() }
+
+// SettingsAlwaysAllowDetail says "在审批卡上点击「以后不再问」记下的本机授权，撤销后下次遇到相同操作将重新询问。"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowDetail() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowDetail", nil)
+}
+
+// SettingsAlwaysAllowClear says "全部撤销"
+// in the language the app shows.
+func SettingsAlwaysAllowClear() string { return In(i18n.Locale()).SettingsAlwaysAllowClear() }
+
+// SettingsAlwaysAllowClear says "全部撤销"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowClear() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowClear", nil)
+}
+
+// SettingsAlwaysAllowRevoke says "撤销"
+// in the language the app shows.
+func SettingsAlwaysAllowRevoke() string { return In(i18n.Locale()).SettingsAlwaysAllowRevoke() }
+
+// SettingsAlwaysAllowRevoke says "撤销"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowRevoke() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRevoke", nil)
+}
+
+// SettingsAlwaysAllowCore says "Plume"
+// in the language the app shows.
+func SettingsAlwaysAllowCore() string { return In(i18n.Locale()).SettingsAlwaysAllowCore() }
+
+// SettingsAlwaysAllowCore says "Plume"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowCore() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowCore", nil)
+}
+
+// SettingsAlwaysAllowRead says "读取 {path}"
+// in the language the app shows.
+func SettingsAlwaysAllowRead(path string) string {
+	return In(i18n.Locale()).SettingsAlwaysAllowRead(path)
+}
+
+// SettingsAlwaysAllowRead says "读取 {path}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowRead(path string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRead", map[string]any{"path": path})
+}
+
+// SettingsAlwaysAllowWrite says "写入 {path}"
+// in the language the app shows.
+func SettingsAlwaysAllowWrite(path string) string {
+	return In(i18n.Locale()).SettingsAlwaysAllowWrite(path)
+}
+
+// SettingsAlwaysAllowWrite says "写入 {path}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowWrite(path string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowWrite", map[string]any{"path": path})
+}
+
+// SettingsProjectConfigTitle says "项目配置：{name}"
+// in the language the app shows.
+func SettingsProjectConfigTitle(name string) string {
+	return In(i18n.Locale()).SettingsProjectConfigTitle(name)
+}
+
+// SettingsProjectConfigTitle says "项目配置：{name}"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigTitle(name string) string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigTitle", map[string]any{"name": name})
+}
+
+// SettingsProjectConfigNoOverrides says "存在项目配置文件，但未覆盖当前任何全局设置。"
+// in the language the app shows.
+func SettingsProjectConfigNoOverrides() string {
+	return In(i18n.Locale()).SettingsProjectConfigNoOverrides()
+}
+
+// SettingsProjectConfigNoOverrides says "存在项目配置文件，但未覆盖当前任何全局设置。"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigNoOverrides() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigNoOverrides", nil)
+}
+
+// SettingsProjectConfigProjectVal says "项目值："
+// in the language the app shows.
+func SettingsProjectConfigProjectVal() string {
+	return In(i18n.Locale()).SettingsProjectConfigProjectVal()
+}
+
+// SettingsProjectConfigProjectVal says "项目值："
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigProjectVal() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigProjectVal", nil)
+}
+
+// SettingsProjectConfigGlobalVal says "全局值："
+// in the language the app shows.
+func SettingsProjectConfigGlobalVal() string {
+	return In(i18n.Locale()).SettingsProjectConfigGlobalVal()
+}
+
+// SettingsProjectConfigGlobalVal says "全局值："
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigGlobalVal() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigGlobalVal", nil)
+}
+
+// SettingsProjectConfigOverrode says "（已由项目覆盖）"
+// in the language the app shows.
+func SettingsProjectConfigOverrode() string { return In(i18n.Locale()).SettingsProjectConfigOverrode() }
+
+// SettingsProjectConfigOverrode says "（已由项目覆盖）"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigOverrode() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigOverrode", nil)
+}
+
+// SettingsProjectConfigLoosened says "放宽权限已被忽略"
+// in the language the app shows.
+func SettingsProjectConfigLoosened() string { return In(i18n.Locale()).SettingsProjectConfigLoosened() }
+
+// SettingsProjectConfigLoosened says "放宽权限已被忽略"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigLoosened() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigLoosened", nil)
+}
+
+// SettingsProjectConfigRefused says "仓库配置禁止覆盖此敏感键"
+// in the language the app shows.
+func SettingsProjectConfigRefused() string { return In(i18n.Locale()).SettingsProjectConfigRefused() }
+
+// SettingsProjectConfigRefused says "仓库配置禁止覆盖此敏感键"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigRefused() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigRefused", nil)
+}
+
+// SettingsAppearanceLightThemeGroup says "浅色主题"
+// in the language the app shows.
+func SettingsAppearanceLightThemeGroup() string {
+	return In(i18n.Locale()).SettingsAppearanceLightThemeGroup()
+}
+
+// SettingsAppearanceLightThemeGroup says "浅色主题"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceLightThemeGroup() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceLightThemeGroup", nil)
+}
+
+// SettingsAppearanceDarkThemeGroup says "深色主题"
+// in the language the app shows.
+func SettingsAppearanceDarkThemeGroup() string {
+	return In(i18n.Locale()).SettingsAppearanceDarkThemeGroup()
+}
+
+// SettingsAppearanceDarkThemeGroup says "深色主题"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceDarkThemeGroup() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceDarkThemeGroup", nil)
+}
+
+// SettingsAppearancePresetLabel says "配色预设"
+// in the language the app shows.
+func SettingsAppearancePresetLabel() string { return In(i18n.Locale()).SettingsAppearancePresetLabel() }
+
+// SettingsAppearancePresetLabel says "配色预设"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearancePresetLabel() string {
+	return Catalog.Format(msgs.locale, "settingsAppearancePresetLabel", nil)
+}
+
+// SettingsAppearanceCurrentSkin says "当前皮肤"
+// in the language the app shows.
+func SettingsAppearanceCurrentSkin() string { return In(i18n.Locale()).SettingsAppearanceCurrentSkin() }
+
+// SettingsAppearanceCurrentSkin says "当前皮肤"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceCurrentSkin() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceCurrentSkin", nil)
+}
+
+// SettingsAppearanceBackground says "背景色"
+// in the language the app shows.
+func SettingsAppearanceBackground() string { return In(i18n.Locale()).SettingsAppearanceBackground() }
+
+// SettingsAppearanceBackground says "背景色"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceBackground() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceBackground", nil)
+}
+
+// SettingsAppearanceForeground says "前景色"
+// in the language the app shows.
+func SettingsAppearanceForeground() string { return In(i18n.Locale()).SettingsAppearanceForeground() }
+
+// SettingsAppearanceForeground says "前景色"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceForeground() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceForeground", nil)
+}
+
+// SettingsAppearanceUIFontTitle says "UI 字体"
+// in the language the app shows.
+func SettingsAppearanceUIFontTitle() string { return In(i18n.Locale()).SettingsAppearanceUIFontTitle() }
+
+// SettingsAppearanceUIFontTitle says "UI 字体"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceUIFontTitle() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceUIFontTitle", nil)
+}
+
+// SettingsAppearanceUIFontPlaceholder says "系统默认字体（支持逗号分隔字体栈）"
+// in the language the app shows.
+func SettingsAppearanceUIFontPlaceholder() string {
+	return In(i18n.Locale()).SettingsAppearanceUIFontPlaceholder()
+}
+
+// SettingsAppearanceUIFontPlaceholder says "系统默认字体（支持逗号分隔字体栈）"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearanceUIFontPlaceholder() string {
+	return Catalog.Format(msgs.locale, "settingsAppearanceUIFontPlaceholder", nil)
+}
+
+// SettingsCodeFontTitle says "代码字体"
+// in the language the app shows.
+func SettingsCodeFontTitle() string { return In(i18n.Locale()).SettingsCodeFontTitle() }
+
+// SettingsCodeFontTitle says "代码字体"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontTitle() string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontTitle", nil)
+}
+
+// SettingsCodeFontDetail says "用于代码块、文件预览、差异视图与终端的等宽字体"
+// in the language the app shows.
+func SettingsCodeFontDetail() string { return In(i18n.Locale()).SettingsCodeFontDetail() }
+
+// SettingsCodeFontDetail says "用于代码块、文件预览、差异视图与终端的等宽字体"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontDetail() string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontDetail", nil)
+}
+
+// SettingsCodeFontSystem says "系统等宽字体"
+// in the language the app shows.
+func SettingsCodeFontSystem() string { return In(i18n.Locale()).SettingsCodeFontSystem() }
+
+// SettingsCodeFontSystem says "系统等宽字体"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontSystem() string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontSystem", nil)
+}
+
+// SettingsCodeFontCustom says "自定义…"
+// in the language the app shows.
+func SettingsCodeFontCustom() string { return In(i18n.Locale()).SettingsCodeFontCustom() }
+
+// SettingsCodeFontCustom says "自定义…"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontCustom() string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontCustom", nil)
+}
+
+// SettingsCodeFontNotInstalled says "{name}（本机不可用）"
+// in the language the app shows.
+func SettingsCodeFontNotInstalled(name string) string {
+	return In(i18n.Locale()).SettingsCodeFontNotInstalled(name)
+}
+
+// SettingsCodeFontNotInstalled says "{name}（本机不可用）"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontNotInstalled(name string) string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontNotInstalled", map[string]any{"name": name})
+}
+
+// SettingsCodeFontCustomStackTitle says "自定义字体栈"
+// in the language the app shows.
+func SettingsCodeFontCustomStackTitle() string {
+	return In(i18n.Locale()).SettingsCodeFontCustomStackTitle()
+}
+
+// SettingsCodeFontCustomStackTitle says "自定义字体栈"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontCustomStackTitle() string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontCustomStackTitle", nil)
+}
+
+// SettingsCodeFontCustomStackDetail says "按 CSS 写法逗号分隔，带空格的名字可加引号"
+// in the language the app shows.
+func SettingsCodeFontCustomStackDetail() string {
+	return In(i18n.Locale()).SettingsCodeFontCustomStackDetail()
+}
+
+// SettingsCodeFontCustomStackDetail says "按 CSS 写法逗号分隔，带空格的名字可加引号"
+// in the language of msgs.
+func (msgs Messages) SettingsCodeFontCustomStackDetail() string {
+	return Catalog.Format(msgs.locale, "settingsCodeFontCustomStackDetail", nil)
+}

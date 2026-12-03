@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,7 +50,7 @@ func classifyHTTPFailure(statusCode int, statusText string, header http.Header, 
 		detail = strings.TrimSpace(body)
 	}
 	detail = truncateRuneString(detail, 600)
-	retryAfter := parseRetryAfter(header.Get("Retry-After"), time.Now())
+	retryAfter := parseServerRetryWait(header, time.Now())
 
 	switch statusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -122,6 +124,23 @@ func extractAPIErrorMessage(body string) string {
 	return trimmed
 }
 
+// parseServerRetryWait 优先识别 x-should-retry 与 retry-after-ms，其次解析标准 Retry-After 响应头。
+func parseServerRetryWait(header http.Header, now time.Time) time.Duration {
+	if header == nil {
+		return 0
+	}
+	should := strings.ToLower(strings.TrimSpace(header.Get("x-should-retry")))
+	if should == "false" || should == "0" {
+		return 0
+	}
+	if msRaw := strings.TrimSpace(header.Get("retry-after-ms")); msRaw != "" {
+		if ms, err := strconv.ParseFloat(msRaw, 64); err == nil && ms > 0 {
+			return time.Duration(math.Round(ms)) * time.Millisecond
+		}
+	}
+	return parseRetryAfter(header.Get("Retry-After"), now)
+}
+
 func parseRetryAfter(raw string, now time.Time) time.Duration {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -138,30 +157,113 @@ func parseRetryAfter(raw string, now time.Time) time.Duration {
 	return 0
 }
 
-func backoffDelay(policy RetryPolicy, attempt int, retryAfter time.Duration) time.Duration {
-	base := policy.BaseDelay
-	if base <= 0 {
-		base = time.Second
+// computeRetryDelay 按规则计算本次等待时长：fixed 带 ±20% 抖动，linear 按次线性递增至 maxIntervalMs；
+// 若服务端提供 Retry-After，按 max(policyDelay, min(serverWait, 5m)) 合并。
+func computeRetryDelay(rule RetryRule, kindAttempt int, serverWait time.Duration) time.Duration {
+	if kindAttempt < 1 {
+		kindAttempt = 1
 	}
-	limit := policy.MaxDelay
-	if limit <= 0 {
-		limit = 20 * time.Second
-	}
-	delay := base
-	for i := 1; i < attempt; i++ {
-		if delay >= limit/2 {
-			delay = limit
-			break
+	var policyDelay time.Duration
+	if rule.Strategy == RetryStrategyLinear {
+		interval := time.Duration(rule.IntervalMs) * time.Millisecond
+		limit := time.Duration(rule.MaxIntervalMs) * time.Millisecond
+		if kindAttempt >= math.MaxInt/max(1, rule.IntervalMs) {
+			policyDelay = limit
+		} else {
+			policyDelay = min(limit, interval*time.Duration(kindAttempt))
 		}
-		delay *= 2
+	} else {
+		jitter := 0.8 + rand.Float64()*0.4
+		policyDelay = time.Duration(math.Round(float64(rule.IntervalMs)*jitter)) * time.Millisecond
 	}
-	if retryAfter > delay {
-		delay = retryAfter
+	if serverWait > 0 {
+		capped := min(serverWait, MaxServerRetryWait)
+		if capped > policyDelay {
+			return capped
+		}
 	}
-	if delay > limit {
-		delay = limit
+	return policyDelay
+}
+
+// runWithStreamRetry 为 Anthropic 与 OpenAI 流式客户端提供统一的双规则实时退避重试循环。
+func runWithStreamRetry(
+	ctx context.Context,
+	cfgPolicy, optPolicy *RetryPolicy,
+	optSource func() RetryPolicy,
+	sleepFn func(context.Context, time.Duration) error,
+	cb StreamCallbacks,
+	once func(startedAt time.Time) (Message, bool, error),
+) (Message, error) {
+	readPolicy := func() RetryPolicy {
+		if optSource != nil {
+			return NormalizeRetryPolicy(optSource())
+		}
+		if optPolicy != nil {
+			return NormalizeRetryPolicy(*optPolicy)
+		}
+		if cfgPolicy != nil {
+			return NormalizeRetryPolicy(*cfgPolicy)
+		}
+		return DefaultRetryPolicy()
 	}
-	return delay
+	if sleepFn == nil {
+		sleepFn = sleepContext
+	}
+	startedAt := time.Now()
+	usedNetwork := 0
+	usedUpstream := 0
+	for {
+		reply, emitted, err := once(startedAt)
+		if err == nil || ctx.Err() != nil {
+			return reply, err
+		}
+		failure, ok := asFailure(err)
+		if !ok || !failure.Retryable() || emitted {
+			return reply, err
+		}
+		policy := readPolicy()
+		var rule RetryRule
+		var kindUsed int
+		if failure.Kind == FailureNetwork {
+			rule = policy.Network
+			kindUsed = usedNetwork
+		} else {
+			rule = policy.Upstream
+			kindUsed = usedUpstream
+		}
+		if rule.Retries != nil && kindUsed >= *rule.Retries {
+			return reply, err
+		}
+		if failure.Kind == FailureNetwork {
+			usedNetwork++
+			kindUsed = usedNetwork
+		} else {
+			usedUpstream++
+			kindUsed = usedUpstream
+		}
+		totalAttempt := usedNetwork + usedUpstream
+		maxAttempts := 0
+		if rule.Retries != nil {
+			maxAttempts = *rule.Retries
+		}
+		delay := computeRetryDelay(rule, kindUsed, failure.RetryAfter)
+		if cb.OnRetry != nil {
+			cb.OnRetry(RetryNotice{
+				Attempt:     totalAttempt,
+				MaxAttempts: maxAttempts,
+				Delay:       delay,
+				Reason:      failure.Summary,
+				Detail:      failure.Detail,
+			})
+		}
+		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
+			reply.StopReason = StopAborted
+			reply.ErrorMessage = ""
+			reply.FinishedAt = time.Now().UnixMilli()
+			reply.Timestamp = reply.FinishedAt
+			return reply, nil
+		}
+	}
 }
 
 func truncateRuneString(s string, maxRunes int) string {

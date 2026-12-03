@@ -10,8 +10,9 @@ const settingsOverlayEpsilon = dialogOverlayEpsilon
 // focusStage 采用两帧延迟（1=等待 coreOverlay 记录打开前焦点，2=把焦点切到当前选中章节），
 // 确保 MyGo 的 openOverlay 先保存原焦点，关闭设置时能自动归还给打开前的控件。
 type settingsOverlayState struct {
-	wasOpen    bool
-	focusStage uint8
+	wasOpen               bool
+	focusStage            uint8
+	suppressBackdropPress bool
 }
 
 func (a *app) settingsOverlayProgress(c *ui.Context, open, reduced bool) float32 {
@@ -40,5 +41,6 @@ func (a *app) hasSettingsChildOverlay() bool {
 		a.fullAccessConfirm ||
 		a.revertConfirm != nil ||
 		a.retryConfirm ||
-		a.lightbox != nil
+		a.lightbox != nil ||
+		a.colorPickerKey != ""
 }

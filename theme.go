@@ -157,6 +157,10 @@ func plumePalette(dark bool, accent ui.Color, contrast float64) palette {
 	return wrapPalette(theme.Compute(dark, accent, contrast))
 }
 
+func plumePaletteWithColors(dark bool, accent ui.Color, contrast float64, base theme.BaseColors) palette {
+	return wrapPalette(theme.ComputeWithColors(dark, accent, contrast, base))
+}
+
 func lerpFloat32(a, b, t float32) float32 { return theme.Lerp(a, b, t) }
 func quantizedDarkMix(d float32) float32  { return theme.QuantizedDarkMix(d) }
 func mixPalette(light, dark palette, t float32) palette {
@@ -168,6 +172,10 @@ func animatedPlumePalette(c *ui.Context, targetDark bool, targetAccent ui.Color,
 
 func animatedPlumePaletteWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, skin *theme.SkinOverride, reduced bool) palette {
 	return wrapPalette(theme.ResolveWithSkin(c, targetDark, targetAccent, targetContrast, skin, reduced))
+}
+
+func animatedPlumePaletteWithSkinAndColors(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, base theme.BaseColors, skin *theme.SkinOverride, reduced bool) palette {
+	return wrapPalette(theme.ResolveWithSkinAndColors(c, targetDark, targetAccent, targetContrast, base, skin, reduced))
 }
 
 func (p palette) windowOuterColor(vibrancy bool) ui.Color { return p.core.WindowOuterColor(vibrancy) }

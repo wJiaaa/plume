@@ -107,12 +107,12 @@ func (a *app) activeSkinOverride() *theme.SkinOverride {
 }
 
 func (a *app) resolvedThemePalette(c *ui.Context) palette {
-	accent := accentPresets[a.prefs.Accent].color
-	return animatedPlumePaletteWithSkin(
+	return animatedPlumePaletteWithSkinAndColors(
 		c,
 		a.resolvedDarkTarget(c),
-		accent,
+		a.prefs.accentColor(),
 		a.prefs.contrastValue(),
+		a.prefs.customBaseColors(),
 		a.activeSkinOverride(),
 		a.reduceMotion(c),
 	)

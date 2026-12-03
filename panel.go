@@ -131,6 +131,10 @@ type panelTab struct {
 	searchStatus       terminal.SearchStatus
 	termDarkMix        float32
 	termDarkMixSet     bool
+	termThemeBg        ui.Color
+	termThemeFg        ui.Color
+	termFontFamily     string
+	termFontSize       float32
 
 	// 非终端面板状态
 	files   *filesPanelState
@@ -278,6 +282,22 @@ func mixTerminalTheme(darkMix float32) *terminal.Theme {
 		out.Palette[i] = l.Palette[i].MixOklab(d.Palette[i], darkMix)
 	}
 	return out
+}
+
+// mixTerminalThemeFor 按 darkMix 插值 16 色 ANSI 槽，并将背景/前景同步为当前主界面 shell/ink（兼容自定义 4 色与皮肤）。
+func mixTerminalThemeFor(bg, fg ui.Color, darkMix float32) *terminal.Theme {
+	base := mixTerminalTheme(darkMix)
+	out := *base
+	if bg.A > 0 {
+		out.Background = bg
+		out.CursorText = bg
+	}
+	if fg.A > 0 {
+		out.Foreground = fg
+		out.Cursor = fg
+		out.Selection = fg.Alpha(lerpFloat32(0.12, 0.16, darkMix))
+	}
+	return &out
 }
 
 // panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；窗口变窄时只临时收窄，不改写偏好。

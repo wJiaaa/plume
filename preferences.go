@@ -18,18 +18,40 @@ import (
 type preferences struct {
 	// Theme 是 mygo.ThemeSource 的取值：system、light、dark。
 	Theme string `json:"theme"`
-	// Accent 是 accentPresets 的下标。
+	// Accent 是历史预设下标（0..4），保留用于兼容老配置；AccentColor 非空时优先生效。
 	Accent int `json:"accent"`
+	// AccentColor 及浅/深背景与前景色均为可选 #RRGGBB 自定义色值。
+	AccentColor     string `json:"accentColor,omitempty"`
+	LightBackground string `json:"lightBackground,omitempty"`
+	LightForeground string `json:"lightForeground,omitempty"`
+	DarkBackground  string `json:"darkBackground,omitempty"`
+	DarkForeground  string `json:"darkForeground,omitempty"`
+	// UIFont / CodeFont 为用户自定义界面与代码字体栈（空表示跟随系统默认）。
+	UIFont   string `json:"uiFont,omitempty"`
+	CodeFont string `json:"codeFont,omitempty"`
 	// Contrast 调整界面层级对比度（0.0–1.0），nil 表示默认 0.6。
 	Contrast *float64 `json:"contrast,omitempty"`
-	// FontSize 基准正文字号（13–16），0 表示默认 14。
+	// FontSize 基准正文字号（11–20），0 表示默认 14。
 	FontSize int `json:"fontSize,omitempty"`
 	// WideChat 为真时对话列放宽到 1120px（标准 864px）。
 	WideChat bool `json:"wideChat,omitempty"`
-	// CodeTheme 是代码高亮主题预设 id（default、github、one、tokyo、catppuccin）。
+	// DiffMarkers 控制差异标记样式："color"（默认色条）或 "symbols"（+/- 符号）。
+	DiffMarkers string `json:"diffMarkers,omitempty"`
+	// CodeTheme 为历史兼容字段（旧 5 套预设 id），新写入改用 CodeLightTheme / CodeDarkTheme。
 	CodeTheme string `json:"codeTheme,omitempty"`
-	// CodeFontSize 是代码块字号（12–15），0 表示默认 13。
+	// CodeLightTheme / CodeDarkTheme 分别控制浅色与深色模式的代码高亮主题 id。
+	CodeLightTheme string `json:"codeLightTheme,omitempty"`
+	CodeDarkTheme  string `json:"codeDarkTheme,omitempty"`
+	// CodeFontSize 是代码块字号（10–20），0 表示默认 13。
 	CodeFontSize int `json:"codeFontSize,omitempty"`
+	// CodeLineHeight 是代码块与编辑器行高倍数（1.0–3.0），0 表示默认 1.6。
+	CodeLineHeight float32 `json:"codeLineHeight,omitempty"`
+	// InlineCodeMode 控制行内代码配色来源："app"（默认）、"syntax"、"custom"。
+	InlineCodeMode    string `json:"inlineCodeMode,omitempty"`
+	InlineCodeLightBg string `json:"inlineCodeLightBg,omitempty"`
+	InlineCodeLightFg string `json:"inlineCodeLightFg,omitempty"`
+	InlineCodeDarkBg  string `json:"inlineCodeDarkBg,omitempty"`
+	InlineCodeDarkFg  string `json:"inlineCodeDarkFg,omitempty"`
 	// RunningIndicator 控制侧栏运行状态记号："breathe"（默认）或 "spinner"。
 	RunningIndicator string `json:"runningIndicator,omitempty"`
 	// ReduceMotion 三态偏好："system"（默认）、"on"、"off"。
@@ -50,9 +72,10 @@ type preferences struct {
 
 	// AutoTitle 控制首条长消息是否后台生成智能标题，默认开。
 	AutoTitle *bool `json:"autoTitle,omitempty"`
-	// RetryEnabled / RetryMaxAttempts 控制请求失败自动重试策略。
-	RetryEnabled     *bool `json:"retryEnabled,omitempty"`
-	RetryMaxAttempts int   `json:"retryMaxAttempts,omitempty"`
+	// RetryPolicy 存储网络/上游双规则重试策略；RetryEnabled / RetryMaxAttempts 仅保留用于兼容旧版 preferences.json。
+	RetryPolicy      *llm.RetryPolicy `json:"retryPolicy,omitempty"`
+	RetryEnabled     *bool            `json:"retryEnabled,omitempty"`
+	RetryMaxAttempts int              `json:"retryMaxAttempts,omitempty"`
 	// SystemNotifications 控制后台会话跑完或出错时是否发系统通知，默认开。
 	SystemNotifications *bool `json:"systemNotifications,omitempty"`
 	// KeepAwake 控制有会话在跑时是否阻止系统休眠，默认开。
@@ -131,29 +154,6 @@ func (p preferences) contrastValue() float64 {
 	return min(max(*p.Contrast, 0.0), 1.0)
 }
 
-func (p preferences) fontSizeValue() float32 {
-	if p.FontSize < 12 || p.FontSize > 18 {
-		return 14
-	}
-	return float32(p.FontSize)
-}
-
-func (p preferences) codeFontSizeValue() float32 {
-	if p.CodeFontSize < 11 || p.CodeFontSize > 16 {
-		return 13
-	}
-	return float32(p.CodeFontSize)
-}
-
-func (p preferences) codeThemeID() string {
-	switch p.CodeTheme {
-	case "github", "one", "tokyo", "catppuccin":
-		return p.CodeTheme
-	default:
-		return "default"
-	}
-}
-
 func (p preferences) runningIndicatorStyle() string {
 	if p.RunningIndicator == "spinner" {
 		return "spinner"
@@ -179,14 +179,21 @@ func (p preferences) autoTitleEnabled() bool {
 }
 
 func (p preferences) retryPolicy() llm.RetryPolicy {
-	pol := llm.DefaultRetryPolicy()
-	if p.RetryEnabled != nil {
-		pol.Enabled = *p.RetryEnabled
+	if p.RetryPolicy != nil {
+		return llm.NormalizeRetryPolicy(*p.RetryPolicy)
 	}
-	if p.RetryMaxAttempts >= 1 && p.RetryMaxAttempts <= 8 {
-		pol.MaxRetries = p.RetryMaxAttempts
+	if p.RetryEnabled != nil || p.RetryMaxAttempts > 0 {
+		pol := llm.DefaultRetryPolicy()
+		if p.RetryEnabled != nil && !*p.RetryEnabled {
+			return llm.NoRetryPolicy()
+		}
+		if p.RetryMaxAttempts >= 1 && p.RetryMaxAttempts <= 8 {
+			pol.Network.Retries = llm.RetryInt(p.RetryMaxAttempts)
+			pol.Upstream.Retries = llm.RetryInt(p.RetryMaxAttempts)
+		}
+		return llm.NormalizeRetryPolicy(pol)
 	}
-	return pol
+	return llm.DefaultRetryPolicy()
 }
 
 func (p preferences) notificationsEnabled() bool {
@@ -277,8 +284,21 @@ func writePreferences(dataDir string, body []byte) error {
 	return prefs.WriteRaw(dataDir, body)
 }
 
+func (a *app) syncRetryPolicySnapshot() {
+	pol := a.prefs.retryPolicy()
+	a.retryPolicySnap.Store(&pol)
+}
+
+func (a *app) currentRetryPolicy() llm.RetryPolicy {
+	if p := a.retryPolicySnap.Load(); p != nil {
+		return *p
+	}
+	return llm.DefaultRetryPolicy()
+}
+
 // savePreferences 在主线程上拍下当前的偏好，交给后台顺序写入器落盘。
 func (a *app) savePreferences() {
+	a.syncRetryPolicySnapshot()
 	body, err := json.MarshalIndent(a.prefs, "", "  ")
 	if err != nil {
 		a.errorText = err.Error()

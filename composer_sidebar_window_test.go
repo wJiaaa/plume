@@ -558,8 +558,10 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 滚动到底部切换开关：直接更新缓存并让托盘命中新状态，不额外查询。
-	h.tester.Scroll(500, 400, 0, 300)
-	h.settle()
+	for range 3 {
+		h.tester.Scroll(500, 400, 0, 360)
+		h.settle()
+	}
 	swInfo, ok := h.tester.AccessByRole(ui.RoleSwitch, "开机时启动")
 	if !ok {
 		t.Fatalf("常规页应显示开机时启动开关")

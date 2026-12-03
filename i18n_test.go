@@ -149,7 +149,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	// 切到外观页确认所有静态切片重构项也实时为英文。
 	h.app.settingsSection = secAppearance
 	h.settle()
-	for _, want := range []string{"Theme & colors", "Typography & code", "Plume Default", "Reset"} {
+	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("切到英文后外观设置页缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}

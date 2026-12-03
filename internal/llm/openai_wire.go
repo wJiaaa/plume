@@ -1,69 +1,16 @@
-// openai_wire.go 提供 OpenAI Chat Completions 与 Responses 协议共享的重试封装、消息编码与图片 Data URI 工具。
+// openai_wire.go 提供 OpenAI Chat Completions 与 Responses 协议共享的消息编码与图片 Data URI 工具。
 package llm
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"plume/internal/locales"
 )
-
-func runWithStreamRetry(
-	ctx context.Context,
-	cfgPolicy, optPolicy *RetryPolicy,
-	sleepFn func(context.Context, time.Duration) error,
-	cb StreamCallbacks,
-	once func(startedAt time.Time) (Message, bool, error),
-) (Message, error) {
-	policy := DefaultRetryPolicy()
-	if cfgPolicy != nil {
-		policy = *cfgPolicy
-	}
-	if optPolicy != nil {
-		policy = *optPolicy
-	}
-	maxRetries := 0
-	if policy.Enabled && policy.MaxRetries > 0 {
-		maxRetries = policy.MaxRetries
-	}
-	if sleepFn == nil {
-		sleepFn = sleepContext
-	}
-	startedAt := time.Now()
-	for attempt := 0; ; attempt++ {
-		reply, emitted, err := once(startedAt)
-		if err == nil || ctx.Err() != nil {
-			return reply, err
-		}
-		failure, ok := asFailure(err)
-		if !ok || !failure.Retryable() || emitted || attempt >= maxRetries {
-			return reply, err
-		}
-		delay := backoffDelay(policy, attempt+1, failure.RetryAfter)
-		if cb.OnRetry != nil {
-			cb.OnRetry(RetryNotice{
-				Attempt:     attempt + 1,
-				MaxAttempts: maxRetries,
-				Delay:       delay,
-				Reason:      failure.Summary,
-				Detail:      failure.Detail,
-			})
-		}
-		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
-			reply.StopReason = StopAborted
-			reply.ErrorMessage = ""
-			reply.FinishedAt = time.Now().UnixMilli()
-			reply.Timestamp = reply.FinishedAt
-			return reply, nil
-		}
-	}
-}
 
 func encodeOpenAIChatMessages(system string, history []Message, mediaDir string) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(history)+1)

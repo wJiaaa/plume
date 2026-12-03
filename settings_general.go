@@ -2,6 +2,9 @@
 package main
 
 import (
+	"runtime"
+	"strings"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
@@ -16,13 +19,21 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 		thinkingLabels[i] = thinkingEffortOption(level).label(m)
 	}
 	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
-	retryAttemptLabels := make([]string, len(retryAttemptOptions))
-	for i, n := range retryAttemptOptions {
-		retryAttemptLabels[i] = m.SettingsRetryAttemptCount(n)
-	}
+
+	a.buildProjectLayerCardsSection(c, p, m)
 
 	a.settingsSectionBlock(c, m.SettingsLanguageGroup(), p, func() {
-		a.settingsRow(c, m.SettingsLanguageTitle(), m.SettingsLanguageDetail(), p, func() {
+		langDetail := m.SettingsLanguageDetail()
+		if a.currentChosenLocale() == "" {
+			if matched := i18n.Match(i18n.Languages(), locales.Catalog.Languages()); matched != "" {
+				detected := i18n.Autonym(matched)
+				if detected == "" {
+					detected = matched
+				}
+				langDetail = langDetail + " · " + m.SettingsLanguageSystemDetected(detected)
+			}
+		}
+		a.settingsRow(c, m.SettingsLanguageTitle(), langDetail, p, func() {
 			langs := locales.Catalog.Languages()
 			tags := make([]string, 0, 1+len(langs))
 			labels := make([]string, 0, 1+len(langs))
@@ -87,6 +98,9 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 				a.savePreferences()
 			})
 		})
+		a.settingsRow(c, m.SettingsDefaultPermissionTitle(), m.SettingsDefaultPermissionDetail(), p, func() {
+			ui.Text(c, m.SettingsDefaultPermissionAlwaysOn()).FontSize(12.5).TextColor(p.inkFaint)
+		})
 		a.settingsRow(c, m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), p, func() {
 			selected := 1
 			cur := a.prefs.permissionMode()
@@ -99,6 +113,7 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 				a.requestPermissionModeChange(permissionValues[selected])
 			}
 		})
+		a.buildAlwaysAllowRow(c, p, m)
 		a.settingsRow(c, m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(), p, func() {
 			a.settingsSwitch(c, "set-collapse-archive", m.SettingsCollapseArchiveTitle(), a.prefs.CollapseProjectOnArchive, p, func(on bool) {
 				a.prefs.CollapseProjectOnArchive = on
@@ -107,17 +122,29 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 		})
 		a.settingsRow(c, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
 			eds := detectInstalledEditors()
+			pref := strings.TrimSpace(a.prefs.PreferredEditor)
 			curLabel := m.SettingsPreferredEditorAuto()
 			var curIcon ui.ImageSource
-			if a.prefs.PreferredEditor != "" {
+			matchedInstalled := pref == "" || pref == preferredEditorReveal
+			switch pref {
+			case "":
+				curLabel = m.SettingsPreferredEditorAuto()
+			case preferredEditorReveal:
+				curLabel = preferredEditorRevealLabel(m)
+				curIcon = iconFolderOpen
+			default:
 				for _, ed := range eds {
-					if ed.ID == a.prefs.PreferredEditor {
+					if ed.ID == pref {
 						curLabel = ed.Name
 						if ed.Bitmap != nil {
 							curIcon = ed.Bitmap
 						}
+						matchedInstalled = true
 						break
 					}
+				}
+				if !matchedInstalled {
+					curLabel = m.SettingsPreferredEditorNotInstalled(knownEditorDisplayName(pref))
 				}
 			}
 			sel := form.Select(c, p.core, form.SelectSpec{
@@ -125,25 +152,39 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 				Label:        m.SettingsPreferredEditorTitle(),
 				Value:        curLabel,
 				LeadingImage: curIcon,
-				Width:        176,
+				Width:        196,
 			})
 			sel.Menu(func(menu *ui.Menu) {
-				if menu.Item(m.SettingsPreferredEditorAuto()).Checked(a.prefs.PreferredEditor == "").Chosen() {
+				if menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").Chosen() {
 					a.prefs.PreferredEditor = ""
 					a.savePreferences()
+					a.notifyPopoutWindows()
 				}
-				if len(eds) > 0 {
+				if menu.Item(preferredEditorRevealLabel(m)).Checked(pref == preferredEditorReveal).Chosen() {
+					a.prefs.PreferredEditor = preferredEditorReveal
+					a.savePreferences()
+					a.notifyPopoutWindows()
+				}
+				if len(eds) > 0 || !matchedInstalled {
 					menu.Separator()
 				}
 				for _, ed := range eds {
 					choice := ed
-					item := menu.Item(choice.Name).Checked(a.prefs.PreferredEditor == choice.ID)
+					item := menu.Item(choice.Name).Checked(pref == choice.ID)
 					if choice.MenuIcon != nil {
 						item.Icon(choice.MenuIcon)
 					}
 					if item.Chosen() {
 						a.prefs.PreferredEditor = choice.ID
 						a.savePreferences()
+						a.notifyPopoutWindows()
+					}
+				}
+				if !matchedInstalled {
+					if menu.Item(curLabel).Checked(true).Chosen() {
+						a.prefs.PreferredEditor = pref
+						a.savePreferences()
+						a.notifyPopoutWindows()
 					}
 				}
 			})
@@ -154,29 +195,7 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 		a.buildImageModelPreference(c, p)
 	}
 
-	a.settingsSectionBlock(c, m.SettingsGeneralRetryGroup(), p, func() {
-		pol := a.prefs.retryPolicy()
-		a.settingsRow(c, m.SettingsRetryEnabledTitle(), m.SettingsRetryEnabledDetail(), p, func() {
-			a.settingsSwitch(c, "set-retry-en", m.SettingsRetryEnabledTitle(), pol.Enabled, p, func(on bool) {
-				a.prefs.RetryEnabled = boolPtr(on)
-				a.savePreferences()
-			})
-		})
-		if pol.Enabled {
-			a.settingsRow(c, m.SettingsRetryMaxTitle(), m.SettingsRetryMaxDetail(), p, func() {
-				selected := 2
-				for i, n := range retryAttemptOptions {
-					if n == pol.MaxRetries {
-						selected = i
-					}
-				}
-				if plumeSegmented(c, "set-retry-max", &selected, retryAttemptLabels, false, reduced, p) {
-					a.prefs.RetryMaxAttempts = retryAttemptOptions[selected]
-					a.savePreferences()
-				}
-			})
-		}
-	})
+	a.buildRetrySettingsSection(c, p, m)
 
 	a.settingsSectionBlock(c, m.SettingsGeneralDesktopGroup(), p, func() {
 		a.settingsRow(c, m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(), p, func() {
@@ -199,5 +218,8 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 				})
 			})
 		}
+		a.settingsRow(c, m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), p, func() {
+			ui.Text(c, runtime.GOOS).Font("monospace").FontSize(12.5).TextColor(p.inkFaint)
+		})
 	})
 }

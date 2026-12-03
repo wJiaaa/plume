@@ -263,10 +263,12 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 						ui.Text(c, req.Reason).FontSize(13.5).LineHeight(1.5).TextColor(p.ink)
 					}
 					if pa.diffState != nil {
+						pa.diffState.Indicators = a.prefs.diffIndicators()
 						pa.diffState.Theme = a.plumeEditorTheme(p, p.shell)
-						pa.diffState.Font = ui.Font{Size: max(float32(11.5), a.prefs.codeFontSizeValue()-1)}
+						pa.diffState.Font = ui.Font{Family: a.resolvedCodeFont(), Size: max(float32(11.5), a.prefs.codeFontSizeValue()-1)}
+						pa.diffState.LineHeight = a.prefs.codeLineHeightValue()
 						diffBox := ui.Box(c.Key("approval-diffbox-"+req.ID)).FillWidth().Radius(p.rBtn).
-							Border(1, p.lineSoft).Background(p.shell).Clip()
+							Border(1, p.lineSoft).Background(pa.diffState.Theme.Background).Clip()
 						if !pa.diffFits {
 							diffBox.Height(220)
 						} else {
@@ -283,7 +285,7 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 							a.buildCommandCodeBox(c, "approval-cmd-"+req.ID, req.Detail, &pa.copiedUntil, p)
 						} else {
 							ui.Box(c).FillWidth().Padding(8, 10).Radius(p.rBtn).Border(1, p.lineSoft).Children(func() {
-								ui.Text(c, req.Detail).Font("monospace").FontSize(12).LineHeight(1.5).TextColor(p.inkMuted).Selectable()
+								ui.Text(c, req.Detail).Font(a.resolvedCodeFont()).FontSize(12).LineHeight(1.5).TextColor(p.inkMuted).Selectable()
 							})
 						}
 					}

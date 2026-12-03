@@ -162,13 +162,22 @@ type skinTrack struct {
 	epoch       uint64
 }
 
-func defaultThemeSignature(dark bool, accent ui.Color, contrast float64) string {
-	return fmt.Sprintf("def:%t:%d,%d,%d,%d:%.3f", dark, accent.R, accent.G, accent.B, accent.A, math.Round(contrast*1000)/1000)
+func defaultThemeSignature(dark bool, accent ui.Color, contrast float64, base BaseColors) string {
+	return fmt.Sprintf("def:%t:%d,%d,%d,%d:%.3f:%d,%d,%d,%d:%d,%d,%d,%d:%d,%d,%d,%d:%d,%d,%d,%d",
+		dark, accent.R, accent.G, accent.B, accent.A, math.Round(contrast*1000)/1000,
+		base.LightBg.R, base.LightBg.G, base.LightBg.B, base.LightBg.A,
+		base.LightFg.R, base.LightFg.G, base.LightFg.B, base.LightFg.A,
+		base.DarkBg.R, base.DarkBg.G, base.DarkBg.B, base.DarkBg.A,
+		base.DarkFg.R, base.DarkFg.G, base.DarkFg.B, base.DarkFg.A)
 }
 
 // ResolveWithSkin 在原有 Resolve 的基础上增加完整皮肤覆写与全色板 Oklab 平滑过渡。
-// 未激活皮肤且不在撤下过渡期时直接委托给原 Resolve，零额外开销且与既有测试完全兼容。
 func ResolveWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, skin *SkinOverride, reduced bool) Palette {
+	return ResolveWithSkinAndColors(c, targetDark, targetAccent, targetContrast, BaseColors{}, skin, reduced)
+}
+
+// ResolveWithSkinAndColors 同时支持换肤工坊皮肤覆写与用户自定义浅/深基底色。
+func ResolveWithSkinAndColors(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, base BaseColors, skin *SkinOverride, reduced bool) Palette {
 	if targetAccent.A == 0 {
 		targetAccent = ui.Hex("#339cff")
 	}
@@ -176,12 +185,12 @@ func ResolveWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targ
 	st := ui.Local(root, "plume-theme-skin-track", func() skinTrack { return skinTrack{} })
 
 	if skin == nil && !st.hasActive {
-		p := Resolve(c, targetDark, targetAccent, targetContrast, reduced)
+		p := ResolveWithColors(c, targetDark, targetAccent, targetContrast, base, reduced)
 		st.initialized = true
 		st.shown = p
 		st.from = p
 		st.to = p
-		st.lastKey = defaultThemeSignature(targetDark, targetAccent, targetContrast)
+		st.lastKey = defaultThemeSignature(targetDark, targetAccent, targetContrast, base)
 		p.Epoch += st.epoch
 		return p
 	}
@@ -197,8 +206,8 @@ func ResolveWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targ
 		targetPalette = ApplySkin(Compute(skin.Dark, baseAccent, targetContrast), *skin)
 		targetKey = "skin:" + skin.Key
 	} else {
-		targetPalette = Compute(targetDark, targetAccent, targetContrast)
-		targetKey = defaultThemeSignature(targetDark, targetAccent, targetContrast)
+		targetPalette = ComputeWithColors(targetDark, targetAccent, targetContrast, base)
+		targetKey = defaultThemeSignature(targetDark, targetAccent, targetContrast, base)
 	}
 
 	moving := false
@@ -238,10 +247,10 @@ func ResolveWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targ
 	}
 	st.wasMoving = moving
 
-	// 撤下皮肤并收敛至稳态默认外观时，同步底层明暗/对比度/强调色轨道并交回原 Resolve 路径。
+	// 撤下皮肤并收敛至稳态默认外观时，同步底层明暗/对比度/强调色/自定义基底色轨道并交回原 Resolve 路径。
 	if skin == nil && !moving {
 		st.hasActive = false
-		syncDefaultTracks(root, targetDark, targetAccent, targetContrast)
+		syncDefaultTracks(root, targetDark, targetAccent, targetContrast, base)
 	}
 
 	out := st.shown
@@ -251,7 +260,7 @@ func ResolveWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targ
 	return out
 }
 
-func syncDefaultTracks(root ui.Element, dark bool, accent ui.Color, contrast float64) {
+func syncDefaultTracks(root ui.Element, dark bool, accent ui.Color, contrast float64, base BaseColors) {
 	wantDark := float32(0)
 	if dark {
 		wantDark = 1
@@ -264,4 +273,10 @@ func syncDefaultTracks(root ui.Element, dark bool, accent ui.Color, contrast flo
 	accTrack.to = accent
 	accTrack.shown = accent
 	root.Jump("plume-theme-accent-k", 1)
+	baseTrack := ui.Local(root, "plume-theme-base-track", func() baseColorsTrack { return baseColorsTrack{} })
+	baseTrack.initialized = true
+	baseTrack.from = base
+	baseTrack.to = base
+	baseTrack.shown = base
+	root.Jump("plume-theme-base-k", 1)
 }

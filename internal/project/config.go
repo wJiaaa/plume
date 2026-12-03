@@ -14,17 +14,38 @@ import (
 	"plume/internal/locales"
 )
 
-// ProjectConfig 是读取 `<cwd>/.plume/config.json` 后的安全配置与忽略告警。
+// ConfigOverride 描述一条被项目级配置文件实际覆盖的设置项（用于常规设置页明示项目值与全局值差异）。
+type ConfigOverride struct {
+	Key          string
+	Kind         string // "scalar" | "array"
+	ProjectValue string
+	GlobalValue  string
+}
+
+// ProjectConfig 是读取 `<cwd>/.plume/config.json` 后的安全配置、结构化覆写明细与兼容告警。
 type ProjectConfig struct {
 	Found          bool
 	Path           string
 	PermissionMode string
+	Error          string
+	Overrides      []ConfigOverride
+	Loosened       []string
+	Refused        []string
 	Warnings       []string
 }
 
 const maxProjectConfigBytes = 256 * 1024
 
-// LoadProjectConfig 只读 `<cwd>/.plume/config.json` 一处（不向上查找），用 Lstat 防符号链接穿透并收集告警。
+func projectConfigError(cfgPath, msg string) ProjectConfig {
+	return ProjectConfig{
+		Found:    true,
+		Path:     cfgPath,
+		Error:    msg,
+		Warnings: []string{msg},
+	}
+}
+
+// LoadProjectConfig 只读 `<cwd>/.plume/config.json` 一处（不向上查找），用 Lstat 防符号链接穿透并收集结构化覆写与告警。
 func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 	if strings.TrimSpace(cwd) == "" {
 		return ProjectConfig{}
@@ -37,10 +58,10 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 		if errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}
 		}
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("directory unreadable")}}
+		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("directory unreadable"))
 	}
 	if dirInfo.Mode()&os.ModeSymlink != 0 {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgSymlinkIgnored()}}
+		return projectConfigError(cfgPath, locales.ProjectCfgSymlinkIgnored())
 	}
 	if !dirInfo.IsDir() {
 		return ProjectConfig{}
@@ -51,13 +72,13 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 		if errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}
 		}
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("file unreadable")}}
+		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("file unreadable"))
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgSymlinkIgnored()}}
+		return projectConfigError(cfgPath, locales.ProjectCfgSymlinkIgnored())
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxProjectConfigBytes {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("config file is irregular or exceeds 256 KiB")}}
+		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("config file is irregular or exceeds 256 KiB"))
 	}
 
 	// 二次核验真实路径仍在 cwd 目录内，防止上层目录竞态替换。
@@ -67,7 +88,7 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 	}
 	cfgCanon, err := filepath.EvalSymlinks(cfgPath)
 	if err != nil {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("cannot resolve path")}}
+		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("cannot resolve path"))
 	}
 	cwdCmp, cfgCmp := cwdCanon, cfgCanon
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
@@ -76,38 +97,51 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 	}
 	rel, err := filepath.Rel(cwdCmp, cfgCmp)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgSymlinkIgnored()}}
+		return projectConfigError(cfgPath, locales.ProjectCfgSymlinkIgnored())
 	}
 
 	f, err := os.Open(cfgPath)
 	if err != nil {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("open failed")}}
+		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("open failed"))
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxProjectConfigBytes+1))
 	_ = f.Close()
 	if err != nil || len(raw) > maxProjectConfigBytes {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgReadFailed("config file read failed or too large")}}
+		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("config file read failed or too large"))
 	}
 
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return ProjectConfig{Found: true, Path: cfgPath, Warnings: []string{locales.ProjectCfgInvalidJSON()}}
+		return projectConfigError(cfgPath, locales.ProjectCfgInvalidJSON())
 	}
 	res := ProjectConfig{Found: true, Path: cfgPath}
 	forbidden := []string{"providers", "apiKey", "credentials", "githubToken", "mcpServers", "sessionManager", "hooks", "alwaysAllow"}
 	for _, key := range forbidden {
 		if _, exists := data[key]; exists {
+			res.Refused = append(res.Refused, key)
 			res.Warnings = append(res.Warnings, locales.ProjectCfgSensitiveIgnored(key))
 		}
 	}
 	if pm, ok := data["permissionMode"].(string); ok && pm != "" {
 		if _, valid := permStrictness(pm); !valid {
+			res.Loosened = append(res.Loosened, "permissionMode")
 			res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(sanitizeConfigToken(pm)))
 		} else {
+			effGlobal := strings.TrimSpace(globalMode)
+			if effGlobal == "" {
+				effGlobal = PermAuto
+			}
 			eff, tightened := EffectivePermission(globalMode, pm)
 			if tightened {
 				res.PermissionMode = eff
+				res.Overrides = append(res.Overrides, ConfigOverride{
+					Key:          "permissionMode",
+					Kind:         "scalar",
+					ProjectValue: strconv.Quote(eff),
+					GlobalValue:  strconv.Quote(effGlobal),
+				})
 			} else if pm != eff {
+				res.Loosened = append(res.Loosened, "permissionMode")
 				res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
 			}
 		}

@@ -13,44 +13,45 @@ const CornerRadius float32 = 8
 // Palette 汇总 Plume 全站语义色板、圆角梯度与当前明暗过渡态。
 // 本包高内聚管理色板、Oklab 插值、毛玻璃与过渡安全门面，零业务逻辑依赖。
 type Palette struct {
-	Dark           bool
-	DarkMix        float32 // 0.0 = 纯浅色，1.0 = 纯深色；明暗过渡期间在 (0, 1) 平滑推进
-	Animating      bool    // 明暗、强调色或对比度处于连续插值期时为 true
-	Reduced        bool    // 应用内三态「减少动态效果」最终生效状态（system/on/off）
-	Epoch          uint64  // 主题稳态世代号：每次主题切换收敛后递增，防止局部 AnimateColor 从旧主题色回闪
-	WindowBg       ui.Color
-	WindowTint     ui.Color
-	Shell          ui.Color
-	Sidebar        ui.Color
-	SidebarSurface ui.Color
-	Card           ui.Color
-	CardHover      ui.Color
-	Elevated       ui.Color
-	Input          ui.Color
-	Float          ui.Color
-	Line           ui.Color
-	LineSoft       ui.Color
-	LineFloat      ui.Color
-	Ink            ui.Color
-	InkMuted       ui.Color
-	InkFaint       ui.Color
-	Accent         ui.Color
-	AccentDim      ui.Color
-	OnAccent       ui.Color
-	Violet         ui.Color
-	Ok             ui.Color
-	Warning        ui.Color
-	Danger         ui.Color
-	BubbleUserBg   ui.Color
-	ComposerTray   ui.Color
-	CodeBg         ui.Color
-	CodeFg         ui.Color
-	InlineCodeBg   ui.Color
-	InlineCodeFg   ui.Color
-	BackdropFrom   ui.Color
-	BackdropTo     ui.Color
-	BackdropAlpha  float32
-	HasSkin        bool
+	Dark            bool
+	DarkMix         float32 // 0.0 = 纯浅色，1.0 = 纯深色；明暗过渡期间在 (0, 1) 平滑推进
+	Animating       bool    // 明暗、强调色或对比度处于连续插值期时为 true
+	Reduced         bool    // 应用内三态「减少动态效果」最终生效状态（system/on/off）
+	Epoch           uint64  // 主题稳态世代号：每次主题切换收敛后递增，防止局部 AnimateColor 从旧主题色回闪
+	WindowBg        ui.Color
+	WindowTint      ui.Color
+	Shell           ui.Color
+	Sidebar         ui.Color
+	SidebarSurface  ui.Color
+	Card            ui.Color
+	CardHover       ui.Color
+	Elevated        ui.Color
+	Input           ui.Color
+	Float           ui.Color
+	Line            ui.Color
+	LineSoft        ui.Color
+	LineFloat       ui.Color
+	Ink             ui.Color
+	InkMuted        ui.Color
+	InkFaint        ui.Color
+	Accent          ui.Color
+	AccentDim       ui.Color
+	OnAccent        ui.Color
+	Violet          ui.Color
+	Ok              ui.Color
+	Warning         ui.Color
+	Danger          ui.Color
+	BubbleUserBg    ui.Color
+	ComposerTray    ui.Color
+	CodeBg          ui.Color
+	CodeFg          ui.Color
+	InlineCodeBg    ui.Color
+	InlineCodeFg    ui.Color
+	BackdropFrom    ui.Color
+	BackdropTo      ui.Color
+	BackdropAlpha   float32
+	HasSkin         bool
+	HasCustomColors bool
 
 	RXS     float32 // 4
 	RSM     float32 // 6

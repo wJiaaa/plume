@@ -34,7 +34,7 @@ func (a *Agent) GenerateTitle(ctx context.Context, model Model, sessionID, first
 	var reply llm.Message
 	var err error
 	if rich, ok := model.(RichModel); ok {
-		noRetry := llm.RetryPolicy{Enabled: false}
+		noRetry := llm.NoRetryPolicy()
 		reply, err = rich.StreamWithOptions(reqCtx, history, llm.StreamOptions{
 			Thinking:  llm.ThinkingOff,
 			MaxTokens: 256,

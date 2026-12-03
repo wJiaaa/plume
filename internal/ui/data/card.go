@@ -75,9 +75,23 @@ func Card(c *ui.Context, p theme.Palette, spec CardSpec, body func()) ui.Element
 
 // SectionBlock 渲染带分组标题的设置/详情列表容器，内部子行自动带 1px 细腻分隔线。
 func SectionBlock(c *ui.Context, p theme.Palette, title string, rows func()) {
+	SectionBlockWithAction(c, p, title, nil, rows)
+}
+
+// SectionBlockWithAction 渲染带分组标题与可选右侧头部操作（如独立「恢复默认」）的设置分组容器。
+func SectionBlockWithAction(c *ui.Context, p theme.Palette, title string, headerAction func(), rows func()) {
 	ui.Column(c).FillWidth().Gap(theme.Space8).Children(func() {
-		if title != "" {
-			ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).Padding(0, theme.Space2)
+		if title != "" || headerAction != nil {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, theme.Space2).Gap(theme.Space8).Children(func() {
+				if title != "" {
+					ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).Grow(1).MinWidth(0)
+				} else {
+					ui.Spacer(c)
+				}
+				if headerAction != nil {
+					ui.Box(c).Shrink(0).Children(headerAction)
+				}
+			})
 		}
 		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
 			Dividers(1, p.LineSoft).Gap(1).Children(rows)

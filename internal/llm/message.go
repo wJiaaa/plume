@@ -183,25 +183,109 @@ func (m Message) IsToolResultOnly() bool {
 	return true
 }
 
-// RetryPolicy 控制可重试网络/上游错误的退避重试策略。
-type RetryPolicy struct {
-	Enabled    bool
-	MaxRetries int
-	BaseDelay  time.Duration
-	MaxDelay   time.Duration
+// RetryStrategy 定义两次重试之间的等待方式：固定间隔（含抖动）或线性递增。
+type RetryStrategy string
+
+const (
+	RetryStrategyFixed  RetryStrategy = "fixed"
+	RetryStrategyLinear RetryStrategy = "linear"
+
+	// RetryMinIntervalMs / RetryMaxIntervalMs 定义重试间隔合法边界（1 秒至 1 小时）。
+	RetryMinIntervalMs = 1_000
+	RetryMaxIntervalMs = 3_600_000
+	// RetryMaxCount 定义有限重试次数上限。
+	RetryMaxCount = 1_000_000
+	// MaxServerRetryWait 定义尊重服务端 Retry-After 的单次最长等待上限（5 分钟）。
+	MaxServerRetryWait = 5 * time.Minute
+)
+
+// RetryInt 返回指向整数重试次数的指针（nil 表示无限重试直到人工中止）。
+func RetryInt(n int) *int {
+	v := n
+	return &v
 }
 
-// DefaultRetryPolicy 返回默认重试策略：最多重试 3 次，起步 1 秒、上限 20 秒。
-func DefaultRetryPolicy() RetryPolicy {
-	return RetryPolicy{
-		Enabled:    true,
-		MaxRetries: 3,
-		BaseDelay:  time.Second,
-		MaxDelay:   20 * time.Second,
+// RetryRule 描述单一故障类别（网络中断或上游临时故障）的重试次数与退避节奏。
+type RetryRule struct {
+	// Retries 为 nil 表示无限重试，0 表示不重试，正整数表示最大重试次数。
+	Retries       *int          `json:"retries"`
+	Strategy      RetryStrategy `json:"strategy"`
+	IntervalMs    int           `json:"intervalMs"`
+	MaxIntervalMs int           `json:"maxIntervalMs"`
+}
+
+// RetryPolicy 分别控制网络故障与上游临时故障的独立重试策略。
+type RetryPolicy struct {
+	Network  RetryRule `json:"network"`
+	Upstream RetryRule `json:"upstream"`
+}
+
+// DefaultRetryRule 返回指定故障类别的默认规则。
+func DefaultRetryRule(kind FailureKind) RetryRule {
+	strategy := RetryStrategyFixed
+	if kind == FailureNetwork {
+		strategy = RetryStrategyLinear
+	}
+	return RetryRule{
+		Retries:       RetryInt(10),
+		Strategy:      strategy,
+		IntervalMs:    5_000,
+		MaxIntervalMs: 30_000,
 	}
 }
 
-// RetryNotice 在下一次重试等待前发给界面，展示原因和等待时间。
+// DefaultRetryPolicy 返回默认双规则重试策略（网络 10 次 5s 起线性递增至 30s；上游 10 次固定每 5s）。
+func DefaultRetryPolicy() RetryPolicy {
+	return RetryPolicy{
+		Network:  DefaultRetryRule(FailureNetwork),
+		Upstream: DefaultRetryRule(FailureUpstream),
+	}
+}
+
+// NoRetryPolicy 返回立即失败、不进行任何重试的策略（供连接探测与后台标题等非阻塞调用使用）。
+func NoRetryPolicy() RetryPolicy {
+	zero := func() *int { return RetryInt(0) }
+	return RetryPolicy{
+		Network:  RetryRule{Retries: zero(), Strategy: RetryStrategyLinear, IntervalMs: 5_000, MaxIntervalMs: 30_000},
+		Upstream: RetryRule{Retries: zero(), Strategy: RetryStrategyFixed, IntervalMs: 5_000, MaxIntervalMs: 30_000},
+	}
+}
+
+// NormalizeRetryRule 按合法边界钳制单条重试规则。
+func NormalizeRetryRule(r RetryRule, fallbackKind FailureKind) RetryRule {
+	def := DefaultRetryRule(fallbackKind)
+	out := RetryRule{
+		Strategy:      r.Strategy,
+		IntervalMs:    r.IntervalMs,
+		MaxIntervalMs: r.MaxIntervalMs,
+	}
+	if r.Retries != nil {
+		clamped := min(RetryMaxCount, max(0, *r.Retries))
+		out.Retries = &clamped
+	}
+	if out.Strategy != RetryStrategyFixed && out.Strategy != RetryStrategyLinear {
+		out.Strategy = def.Strategy
+	}
+	if out.IntervalMs <= 0 {
+		out.IntervalMs = def.IntervalMs
+	}
+	out.IntervalMs = min(RetryMaxIntervalMs, max(RetryMinIntervalMs, out.IntervalMs))
+	if out.MaxIntervalMs <= 0 {
+		out.MaxIntervalMs = max(def.MaxIntervalMs, out.IntervalMs)
+	}
+	out.MaxIntervalMs = min(RetryMaxIntervalMs, max(out.IntervalMs, out.MaxIntervalMs))
+	return out
+}
+
+// NormalizeRetryPolicy 规范化网络与上游两条重试规则。
+func NormalizeRetryPolicy(p RetryPolicy) RetryPolicy {
+	return RetryPolicy{
+		Network:  NormalizeRetryRule(p.Network, FailureNetwork),
+		Upstream: NormalizeRetryRule(p.Upstream, FailureUpstream),
+	}
+}
+
+// RetryNotice 在下一次重试等待前发给界面，展示原因、计数（MaxAttempts<=0 表示无限）与等待时长。
 type RetryNotice struct {
 	Attempt     int
 	MaxAttempts int
@@ -230,6 +314,8 @@ type StreamOptions struct {
 	ThinkingOptions  []ThinkingOption
 	MaxTokens        int
 	Retry            *RetryPolicy
+	// RetrySource 若非 nil，每次重试等待前同步读取最新策略，使设置页修改对进行中请求立即生效。
+	RetrySource func() RetryPolicy
 	// MediaDir 用于按 Content.Path 读取本地图片文件。
 	MediaDir string
 }

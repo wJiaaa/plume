@@ -79,7 +79,8 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 		case previewCode:
 			if st.ed != nil {
 				st.ed.Theme = a.plumeEditorTheme(p, p.shell)
-				st.ed.Font = ui.Font{Size: a.prefs.codeFontSizeValue()}
+				st.ed.Font = ui.Font{Family: a.resolvedCodeFont(), Size: a.prefs.codeFontSizeValue()}
+				st.ed.LineHeight = a.prefs.codeLineHeightValue()
 				st.ed.SoftWrap = st.wrap
 				editor.View(c.Key(fmt.Sprintf("prev-ed-%d-%d", tab.id, st.loadGen)), st.ed).
 					Grow(1).MinHeight(0).FillWidth().Bind(&tab.handle)
@@ -87,7 +88,8 @@ func (a *app) buildPreviewPane(c *ui.Context, tab *panelTab, p palette) {
 		case previewMarkdown:
 			if st.showSource && st.ed != nil {
 				st.ed.Theme = a.plumeEditorTheme(p, p.shell)
-				st.ed.Font = ui.Font{Size: a.prefs.codeFontSizeValue()}
+				st.ed.Font = ui.Font{Family: a.resolvedCodeFont(), Size: a.prefs.codeFontSizeValue()}
+				st.ed.LineHeight = a.prefs.codeLineHeightValue()
 				st.ed.SoftWrap = st.wrap
 				editor.View(c.Key(fmt.Sprintf("prev-md-ed-%d-%d", tab.id, st.loadGen)), st.ed).
 					Grow(1).MinHeight(0).FillWidth().Bind(&tab.handle)
