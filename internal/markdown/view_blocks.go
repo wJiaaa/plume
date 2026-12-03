@@ -8,6 +8,17 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+// BlockKindMask 返回指定 parser.Kind 集合对应的 Options.BlockKinds 位掩码。
+func BlockKindMask(kinds ...parser.Kind) uint32 {
+	var mask uint32
+	for _, k := range kinds {
+		if k >= 0 && k < 32 {
+			mask |= 1 << uint(k)
+		}
+	}
+	return mask
+}
+
 func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 	if o == nil {
 		o = &defaultOptions
@@ -52,7 +63,10 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 		documentChanged = true
 	}
 	st.lastRaw = rawShown
-	st.doc.Set(display)
+	if documentChanged || display != st.doc.Source() {
+		st.doc.Set(display)
+		st.docVersion++
+	}
 	if o.Anchor != "" && (documentChanged || st.anchor != o.Anchor || st.anchorVersion != o.AnchorVersion) {
 		st.scrollTo = st.anchorNamed(strings.TrimPrefix(o.Anchor, "#"))
 	}
@@ -182,11 +196,10 @@ func (st *viewState) blocks(c *ui.Context, parent int, tight bool, base spanStyl
 func (st *viewState) block(c *ui.Context, i int, tight bool, base spanStyle) ui.Element {
 	d := st.doc
 	o := st.o
-	th := &st.th
 	b := d.Block(i)
 	defer func(prev int) { st.cur = prev }(st.cur)
 	st.cur = i
-	if o.Block != nil {
+	if o.Block != nil && (o.BlockKinds == 0 || (b.Kind >= 0 && b.Kind < 32 && o.BlockKinds&(1<<uint(b.Kind)) != 0)) {
 		box := ui.Column(c)
 		done := false
 		box.Children(func() { done = o.Block(c, d, i) })
@@ -195,8 +208,6 @@ func (st *viewState) block(c *ui.Context, i int, tight bool, base spanStyle) ui.
 		}
 		return box.Children(func() { st.defaultBlock(c, i, tight, base) })
 	}
-	_ = b
-	_ = th
 	return st.defaultBlock(c, i, tight, base)
 }
 
@@ -324,7 +335,7 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
 	resolveTracked := st.o.ResolveRevision != 0 || st.o.ResolveScope != ""
 	resolveFresh := resolveTracked && pc.resolveRev == st.o.ResolveRevision && pc.resolveScope == st.o.ResolveScope && st.o.resolvers() == pc.p.resolvers
-	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && pc.imageRev == st.o.imageRevision.Load() && (!pc.p.queriedLinkIcon || pc.linkIconRev == st.o.LinkIconRevision) && pc.base == base && pc.p.strip == st.o.StripEmoji && !pc.p.fading && !fading && !b.Healed() && (resolveFresh || st.sameResolved(i, &pc.p)) {
+	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && (!pc.p.queriedImage || pc.imageRev == st.o.imageRevision.Load()) && (!pc.p.queriedLinkIcon || pc.linkIconRev == st.o.LinkIconRevision) && pc.base == base && pc.p.strip == st.o.StripEmoji && !pc.p.fading && !fading && !b.Healed() && (resolveFresh || st.sameResolved(i, &pc.p)) {
 		return &pc.p
 	}
 	pc.start, pc.end, pc.kind, pc.rev, pc.imageRev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), st.o.imageRevision.Load(), base, true

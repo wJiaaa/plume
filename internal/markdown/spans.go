@@ -16,8 +16,10 @@ import (
 // piece is a run of spans: a link's, when link >= 0 (an index into the
 // block's inlines), else plain text.
 type piece struct {
-	link  int
-	spans []ui.Span
+	link      int
+	spanStart int
+	spanEnd   int
+	spans     []ui.Span
 	// dest is where a mention, a reference (Options.Resolve) or code
 	// (Options.CodeLink) goes.
 	dest string
@@ -45,8 +47,9 @@ type mathObject struct {
 
 // para is what a paragraph, heading or cell shows.
 type para struct {
-	pieces []piece
-	marks  []runMark
+	pieces   []piece
+	spanPool []ui.Span
+	marks    []runMark
 	// objects are its math drawn by the app, in order: a slice of each
 	// build's own, which the view's drawing keeps.
 	objects []mathObject
@@ -62,6 +65,7 @@ type para struct {
 	// strip tells it was built with Options.StripEmoji on.
 	strip           bool
 	queriedLinkIcon bool
+	queriedImage    bool
 	// width is the width of its text on one line, once measured.
 	width    float32
 	measured bool
@@ -120,25 +124,42 @@ type spanBuilder struct {
 
 // build makes the paragraph of block i, of base style s.
 func (sb *spanBuilder) build(p *para, base spanStyle) {
-	*p = para{pieces: p.pieces[:0], marks: p.marks[:0], refs: p.refs[:0], resolved: p.resolved[:0], resolvers: sb.resolvers, strip: sb.stripEmoji}
+	*p = para{
+		pieces:    p.pieces[:0],
+		spanPool:  p.spanPool[:0],
+		marks:     p.marks[:0],
+		refs:      p.refs[:0],
+		resolved:  p.resolved[:0],
+		resolvers: sb.resolvers,
+		strip:     sb.stripEmoji,
+	}
 	sb.p = p
 	sb.in = sb.d.Inlines(sb.block)
 	sb.html = sb.html[:0]
 	sb.style = base
 	sb.cur = nil
 	sb.inlines(0, len(sb.in), base)
-	// A paragraph's pieces keep their own slices: they outlive the build.
+	// 从复用池按三索引切出每个 piece 独立只读区间，零额外切片分配且互不串写。
 	for i := range p.pieces {
-		p.pieces[i].spans = append([]ui.Span(nil), p.pieces[i].spans...)
+		pc := &p.pieces[i]
+		pc.spans = p.spanPool[pc.spanStart:pc.spanEnd:pc.spanEnd]
 	}
 }
 
 func (sb *spanBuilder) piece(link int) *piece {
 	if sb.cur == nil || sb.cur.link != link {
-		sb.p.pieces = append(sb.p.pieces, piece{link: link})
+		off := len(sb.p.spanPool)
+		sb.p.pieces = append(sb.p.pieces, piece{link: link, spanStart: off, spanEnd: off})
 		sb.cur = &sb.p.pieces[len(sb.p.pieces)-1]
 	}
 	return sb.cur
+}
+
+func (sb *spanBuilder) pushSpan(link int, sp ui.Span) *piece {
+	pc := sb.piece(link)
+	sb.p.spanPool = append(sb.p.spanPool, sp)
+	pc.spanEnd = len(sb.p.spanPool)
+	return pc
 }
 
 // add adds text, which comes from the source's [src, end) (exact when it
@@ -305,8 +326,7 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	if sb.fade != nil {
 		sb.p.fading = sb.p.fading || alpha < 1
 	}
-	pc := sb.piece(link)
-	pc.spans = append(pc.spans, sp)
+	sb.pushSpan(link, sp)
 	sb.p.marks = append(sb.p.marks, runMark{rune: sb.p.runes, src: src, end: end, exact: exact})
 	sb.p.runes += utf8.RuneCountInString(text)
 }

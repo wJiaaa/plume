@@ -58,6 +58,31 @@ func Fragment(dst vec4, pos vec2) vec4 {
 }
 `)
 
+// thinkingOrbDotShader 专用于无连线模式（8/9 种 Mood）的单次 GPU 实例化圆点绘制：
+// 每个实例仅携带 5 个浮点数据（cx, cy, rad, gray, alpha），消除线段投影分支与多余缓冲带宽。
+var thinkingOrbDotShader = shader.MustCompile(`package main
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	c := vec2(instanceData(0), instanceData(1))
+	rad := instanceData(2)
+	gray := instanceData(3)
+	alpha := instanceData(4)
+
+	d := length(pos - c)
+	s := pixelScale()
+	cov := clamp((rad-d)*s+0.5, 0.0, 1.0)
+	if rad*s < 0.5 {
+		cov *= rad * s * 2.0
+	}
+	outA := alpha * cov
+	if outA <= 0.001 {
+		return vec4(0.0)
+	}
+	g := gray * outA
+	return vec4(g, g, g, outA)
+}
+`)
+
 type orbDot struct {
 	x     float64
 	y     float64
@@ -154,6 +179,7 @@ type orbResolved struct {
 	mode  string
 	speed float64
 	opts  orbOpts
+	pre   orbPrecomputed
 }
 
 // orbStateToMode 映射 9 种运行行 Mood 到 thinking-orbs 的 9 种渲染模式。

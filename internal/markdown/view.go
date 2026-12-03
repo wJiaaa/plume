@@ -150,6 +150,9 @@ type Options struct {
 	// Block, when set, is asked first for each block, and builds it in
 	// its place when it returns true.
 	Block func(c *ui.Context, d *parser.Document, i int) bool
+	// BlockKinds 非零时限制仅对位掩码命中的 parser.Kind 调用 Block 回调，
+	// 其余普通块跳过外层 ui.Column 包装以减少节点数与布局开销。
+	BlockKinds uint32
 
 	// Reveal is how Stream shows text as it comes: DefaultReveal when nil.
 	Reveal *Reveal
@@ -162,6 +165,7 @@ type Options struct {
 
 	images     sync.Map // ImageScope + URL → *imageEntry
 	imageCount atomic.Int32
+	imageClock atomic.Int64
 }
 
 // ClearImages 清空已缓存的解码图片条目，在切换工作区或重载预览文件时释放内存并允许重试。
@@ -310,6 +314,8 @@ type viewState struct {
 	anchor        string
 	anchorVersion uint64
 	notes         map[string]int
+	docVersion    uint64
+	notesVersion  uint64
 	sb            spanBuilder
 	fade          func(src int) float32
 	// nested are the views with ShareSelection built within this one's

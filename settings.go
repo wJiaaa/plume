@@ -92,13 +92,16 @@ func settingsSectionName(m locales.Messages, id settingsSectionID) string {
 func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 	windowWidth, windowHeight := c.Size()
 	reduced := a.reduceMotion(c)
-	progress := a.settingsOverlayProgress(c, a.settingsOpen, reduced)
+	track, progress, moving := a.settingsOverlayMotion(c, a.settingsOpen, reduced)
 
 	if a.settingsOpen && !a.settingsOverlay.wasOpen {
 		a.settingsOverlay.wasOpen = true
 		a.settingsOverlay.focusStage = 1
 		if reduced {
 			c.Invalidate()
+		} else {
+			// 仅多触发一帧视图重建让 focusStage 从 1 推进到 2 并落焦，其余入场帧走纯重绘。
+			c.AnimationFrame()
 		}
 		if windowWidth > 0 && windowWidth < compactWindowWidth && a.sidebarOpen {
 			a.sidebarOpen = false
@@ -110,12 +113,15 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		a.settingsOverlay.focusStage = 0
 	}
 
-	if !a.settingsOpen && progress <= settingsOverlayEpsilon {
+	if !a.settingsOpen && !moving && progress <= settingsOverlayEpsilon {
 		a.settingsGeneralActive = false
 		a.colorPickerKey = ""
 		return
 	}
+	a.buildSettingsOverlayBody(c, p, track, progress, moving, windowWidth, windowHeight)
+}
 
+func (a *app) buildSettingsOverlayBody(c *ui.Context, p palette, track *theme.DialogMotionTrack, progress float32, moving bool, windowWidth, windowHeight float32) {
 	leaving := !a.settingsOpen
 	if a.settingsOpen && a.settingsSection == secGeneral {
 		if !a.settingsGeneralActive {
@@ -148,9 +154,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 
 	ui.Overlay(c, func() {
 		tintAlpha := lerpFloat32(0.60, 0.64, p.darkMix)
-		tint := p.shell.Alpha(tintAlpha)
-		backdrop := ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Opacity(progress)
+		backdrop := ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		backdropPressed := false
 		if leaving {
 			backdrop.IgnoreInput(true).AccessHidden(true)
@@ -160,7 +164,15 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 			backdropPressed = backdrop.Pressed()
 		}
 		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
-			drawFrostedSurface(painter, r, 4, tint, tint, 0)
+			cur, anim, _ := track.Sample(painter.Now())
+			if anim {
+				painter.AnimationFrame()
+			}
+			if cur <= settingsOverlayEpsilon {
+				return
+			}
+			tint := p.shell.Alpha(tintAlpha * cur)
+			drawFrostedSurface(painter, r, 4*cur, tint, tint, 0)
 		})
 
 		left := float32(math.Round(float64((windowWidth - dialogWidth) / 2)))
@@ -174,9 +186,10 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		} else {
 			card.Modal()
 		}
-		p.cacheLayer(card)
+		fx := settingsDialogEffect(track, progress, moving)
+		p.cacheLayerIf(card, fx != nil)
 		a.applyDialogShadow(card, p)
-		card.Effect(settingsDialogEffect(progress))
+		card.Effect(fx)
 		// backdrop 覆盖整屏并拦截设置卡片外的点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 按钮时误关设置。
 		// 若本次按压开始时存在子弹窗/浮层（如取色器 Popover），锁定 suppressBackdropPress 直至松手，避免子浮层首帧关闭后在同一次按压内误关设置。
 		hasChild := a.hasSettingsChildOverlay()

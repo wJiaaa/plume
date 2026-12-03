@@ -218,6 +218,10 @@ func lineAt(src string, off int) int {
 
 // numberNotes numbers the footnotes by the order of their definitions.
 func (st *viewState) numberNotes() {
+	if st.notesVersion == st.docVersion && st.docVersion != 0 {
+		return
+	}
+	st.notesVersion = st.docVersion
 	clear(st.notes)
 	n := 0
 	for i := 1; i < st.doc.Len(); i++ {

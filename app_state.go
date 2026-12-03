@@ -208,10 +208,16 @@ type composerUIState struct {
 	md                     markdown.Options
 	bubbleMD               markdown.Options
 	thinkingMD             markdown.Options
+	mdBind                 mdOptionBinding
+	bubbleMDBind           mdOptionBinding
+	thinkingMDBind         mdOptionBinding
 	mdTheme                *markdown.Theme
 	bubbleMDTheme          *markdown.Theme
 	thinkingMDTheme        *markdown.Theme
 	mdThemeKey             mdThemeKey
+	mdAnimPalKey           mdAnimPaletteKey
+	mdAnimPal              palette
+	mdAnimPalValid         bool
 	mdTableWrap            map[string]bool
 	fileExistCache         map[string]workspacePathKind
 	fileExistCWD           string

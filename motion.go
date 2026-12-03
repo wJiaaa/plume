@@ -2,10 +2,10 @@
 package main
 
 import (
-	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/theme"
@@ -116,33 +116,68 @@ func hoverRevealTransition() ui.ElementTransition {
 	}
 }
 
+// spinnerRingShader 以纯 GPU SDF 绘制圆头旋转弧，避免每帧动态 Path.Trim 触发 CPU 光栅化并打爆全局 MaskAtlas。
+var spinnerRingShader = shader.MustCompile(`package main
+
+var Color vec4
+var Phase float
+var Sweep float
+var Radius float
+var HalfW float
+var Mode float
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	const twoPi = 6.2831853
+	const sixthPi = 1.0471976
+	sz := rectSize()
+	p := pos - sz*0.5
+	distR := length(p)
+	ang := atan2(p.y, p.x)
+	hs := 0.5 * Sweep
+	var rel float
+	if Mode > 0.5 {
+		rel = ang - Phase
+		rel = rel - sixthPi*floor(rel/sixthPi) - 0.5*sixthPi
+	} else {
+		rel = ang - (Phase + hs)
+		rel = rel - twoPi*floor((rel+3.1415927)/twoPi)
+	}
+	a := abs(rel)
+	var d float
+	if a <= hs {
+		d = abs(distR - Radius)
+	} else {
+		da := a - hs
+		ex := distR*cos(da) - Radius
+		ey := distR*sin(da)
+		d = sqrt(ex*ex + ey*ey)
+	}
+	cov := clamp(HalfW+0.5-d, 0.0, 1.0)
+	outA := Color.a * cov
+	return vec4(Color.rgb*outA, outA)
+}
+`)
+
+var (
+	spinnerColorVar  = spinnerRingShader.Uniform("Color")
+	spinnerPhaseVar  = spinnerRingShader.Uniform("Phase")
+	spinnerSweepVar  = spinnerRingShader.Uniform("Sweep")
+	spinnerRadiusVar = spinnerRingShader.Uniform("Radius")
+	spinnerHalfWVar  = spinnerRingShader.Uniform("HalfW")
+	spinnerModeVar   = spinnerRingShader.Uniform("Mode")
+)
+
 // drawActionSpinner 对齐原版 Plume ActionSpinner（motion.css .plume-arc）：
 // 0.18 淡圆轨 + 110° 亮弧 1100ms 匀速旋转；减少动态效果时隐藏亮弧并把轨道提亮到 0.5。
+// GPU 后端走纯 SDF 着色器避免污染 MaskAtlas，软件后端走原生矢量描边绕开 Kage CPU 解释器。
 func drawActionSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
-	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		boxSize := min(r.W, r.H)
-		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
-		rad := max(float32(1), boxSize*(10.0/24.0))
-		track := (&ui.Path{}).Circle(cx, cy, rad)
-		if reduced {
-			painter.StrokePath(track, strokeW, col.Alpha(0.5))
-			return
-		}
-		painter.StrokePath(track, strokeW, col.Alpha(0.18))
-		painter.AnimationFrameRate(thinkingOrbFrameRate)
-		start := float32(math.Mod(float64(painter.Now().UnixMilli()), 1100.0) / 1100.0)
-		const arcLen float32 = 19.2 / (2 * math.Pi * 10)
-		end := start + arcLen
-		if end <= 1 {
-			arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(start, end)
-			painter.StrokePath(arc, strokeW, col)
-		} else {
-			arc1 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(start, 1)
-			arc2 := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Trim(0, end-1)
-			painter.StrokePath(arc1, strokeW, col)
-			painter.StrokePath(arc2, strokeW, col)
-		}
+	box := ui.Box(c).Size(size, size).Shrink(0)
+	var values *shader.Values
+	if !reduced {
+		values = *ui.Local(box, "action-spinner-values", spinnerRingShader.NewValues)
+	}
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		paintActionSpinner(painter, r, col, reduced, values)
 	})
 }
 

@@ -189,6 +189,9 @@ func (p palette) motion(el ui.Element, tr ui.ElementTransition) ui.Element {
 	return p.core.Motion(el, tr)
 }
 func (p palette) cacheLayer(el ui.Element) ui.Element { return p.core.CacheLayer(el) }
+func (p palette) cacheLayerIf(el ui.Element, active bool) ui.Element {
+	return p.core.CacheLayerIf(el, active)
+}
 func (p palette) animateColor(el ui.Element, key any, target ui.Color, anim ui.Animation) ui.Color {
 	return p.core.AnimateColor(el, key, target, anim)
 }

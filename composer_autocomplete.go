@@ -80,6 +80,20 @@ type localSkill struct {
 	sourceKind  string
 }
 
+type acItemsCacheKey struct {
+	trig         composerTrigger
+	fileCacheGen int
+	extCacheGen  int
+	locale       string
+	currentID    string
+	sessionsSig  uint64
+	touchedSig   uint64
+	nowMin       int64
+	filesLen     int
+	commandsLen  int
+	skillsLen    int
+}
+
 type composerAutocompleteState struct {
 	open           bool
 	trigger        composerTrigger
@@ -89,6 +103,14 @@ type composerAutocompleteState struct {
 	lastTriggerKey string
 	scroll         ui.ScrollState
 	pendingCursor  int
+
+	// 帧间触发词与候选列表缓存：输入、光标与数据源版本号不变时直接复用，避免每帧对 2500 文件重排。
+	cachedTrigValid  bool
+	cachedTrigInput  string
+	cachedTrigCursor int
+	cachedTrig       composerTrigger
+	cachedItemsValid bool
+	cachedItemsKey   acItemsCacheKey
 
 	// 异步扫描缓存：按工作区和额外源目录键缓存，避免每帧触碰磁盘。
 	fileCacheKey     string
@@ -185,4 +207,5 @@ func (a *app) invalidateAutocompleteCaches() {
 	a.ac.fileCacheAt = time.Time{}
 	a.ac.extCacheKey = ""
 	a.ac.extCacheAt = time.Time{}
+	a.ac.cachedItemsValid = false
 }

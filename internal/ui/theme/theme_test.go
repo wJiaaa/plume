@@ -314,3 +314,39 @@ func TestResolveWithSkinSmoothTransitionAndBackdrop(t *testing.T) {
 		t.Fatalf("撤下皮肤后应回到默认浅色: anim=%v hasSkin=%v bdAlpha=%.3f shell=%+v", lastPal.Animating, lastPal.HasSkin, lastPal.BackdropAlpha, lastPal.Shell)
 	}
 }
+
+func TestDialogMotionTrackEnterInterruptAndReduced(t *testing.T) {
+	var tr DialogMotionTrack
+	t0 := time.Unix(1000, 0)
+
+	// 初始关闭：静止在 0。
+	if p, moving, rem := tr.Sync(t0, false, false); p != 0 || moving || rem != 0 {
+		t.Fatalf("初始关闭状态异常: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+
+	// 打开：0ms 起步为 0，40ms 处于入场中段，中途关闭应从当前进度平滑回退。
+	p0, moving, rem := tr.Sync(t0, true, false)
+	if p0 != 0 || !moving || rem != DialogEnterDuration {
+		t.Fatalf("打开首帧异常: p=%v moving=%v rem=%v", p0, moving, rem)
+	}
+	pMid, moving, _ := tr.Sample(t0.Add(40 * time.Millisecond))
+	if !moving || pMid <= 0.1 || pMid >= 0.9 {
+		t.Fatalf("入场 40ms 进度应在中间段: p=%v moving=%v", pMid, moving)
+	}
+	pInt, moving, rem := tr.Sync(t0.Add(40*time.Millisecond), false, false)
+	if !moving || pInt != pMid || rem != DialogExitDuration {
+		t.Fatalf("中途关闭应从当前进度起退: p=%v want=%v moving=%v rem=%v", pInt, pMid, moving, rem)
+	}
+	pBack, moving, _ := tr.Sample(t0.Add(64 * time.Millisecond))
+	if !moving || pBack >= pMid {
+		t.Fatalf("中途回退后进度应严格下降: before=%v after=%v moving=%v", pMid, pBack, moving)
+	}
+	if pEnd, moving, _ := tr.Sample(t0.Add(200 * time.Millisecond)); pEnd != 0 || moving {
+		t.Fatalf("退场结束后应收敛到 0: p=%v moving=%v", pEnd, moving)
+	}
+
+	// ReduceMotion 瞬切。
+	if p, moving, rem := tr.Sync(t0.Add(300*time.Millisecond), true, true); p != 1 || moving || rem != 0 {
+		t.Fatalf("ReduceMotion 打开应瞬切为 1: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+}

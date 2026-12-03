@@ -43,6 +43,40 @@ type baseColorsTrack struct {
 	shown       BaseColors
 }
 
+// paletteEndpointCache 在根节点缓存当前 (accent, contrast, base) 对应的浅/深端点调色板，
+// 稳态与明暗过渡期间无需每帧重算 50+ 路 Oklab 衍生色。
+type paletteEndpointCache struct {
+	accent   ui.Color
+	contrast float32
+	base     BaseColors
+	hasLight bool
+	hasDark  bool
+	light    Palette
+	dark     Palette
+}
+
+func (c *paletteEndpointCache) get(dark bool, accent ui.Color, contrast float32, base BaseColors) Palette {
+	if c.accent != accent || c.contrast != contrast || c.base != base {
+		c.accent = accent
+		c.contrast = contrast
+		c.base = base
+		c.hasLight = false
+		c.hasDark = false
+	}
+	if dark {
+		if !c.hasDark {
+			c.dark = ComputeWithColors(true, accent, float64(contrast), base)
+			c.hasDark = true
+		}
+		return c.dark
+	}
+	if !c.hasLight {
+		c.light = ComputeWithColors(false, accent, float64(contrast), base)
+		c.hasLight = true
+	}
+	return c.light
+}
+
 func mixOptionalColor(a, b ui.Color, t float32, dark bool, isFg bool) ui.Color {
 	fallback := func(c ui.Color) ui.Color {
 		if c.A > 0 {
@@ -194,15 +228,16 @@ func ResolveWithColors(c *ui.Context, targetDark bool, targetAccent ui.Color, ta
 	}
 	ep.wasAnimating = animating
 
+	palCache := ui.Local(root, "plume-theme-palette-cache", func() paletteEndpointCache { return paletteEndpointCache{} })
 	var p Palette
 	switch {
 	case darkMix <= SnapEpsilon:
-		p = ComputeWithColors(false, accent, float64(contrast), shownBase)
+		p = palCache.get(false, accent, contrast, shownBase)
 	case darkMix >= 1-SnapEpsilon:
-		p = ComputeWithColors(true, accent, float64(contrast), shownBase)
+		p = palCache.get(true, accent, contrast, shownBase)
 	default:
-		light := ComputeWithColors(false, accent, float64(contrast), shownBase)
-		dark := ComputeWithColors(true, accent, float64(contrast), shownBase)
+		light := palCache.get(false, accent, contrast, shownBase)
+		dark := palCache.get(true, accent, contrast, shownBase)
 		p = Mix(light, dark, darkMix)
 		p.HasCustomColors = shownBase.HasCustom()
 	}
@@ -217,6 +252,19 @@ var (
 	nativeDarkTheme  = ui.DarkTheme()
 )
 
+type appliedThemeCache struct {
+	valid  bool
+	base   ui.Theme
+	uiFont string
+	custom bool
+	qMix   float32
+	shell  ui.Color
+	card   ui.Color
+	ink    ui.Color
+	accent ui.Color
+	theme  ui.Theme
+}
+
 // ApplyContext 同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。
 func ApplyContext(c *ui.Context, p Palette) {
 	ApplyContextWithFont(c, p, "")
@@ -224,11 +272,27 @@ func ApplyContext(c *ui.Context, p Palette) {
 
 // ApplyContextWithFont 在 ApplyContext 基础上同步全局 UI 字体栈，并在皮肤激活或自定义基底色下同步原生控件色板。
 func ApplyContextWithFont(c *ui.Context, p Palette, uiFont string) {
-	th := *c.Theme()
+	cache := ui.Local(c.Root(), "plume-applied-theme", func() appliedThemeCache { return appliedThemeCache{} })
+	cur := *c.Theme()
+	custom := p.HasSkin || p.HasCustomColors
+	qMix := QuantizedDarkMix(p.DarkMix)
+	sameInputs := cache.valid &&
+		cache.uiFont == uiFont &&
+		cache.custom == custom &&
+		cache.qMix == qMix &&
+		(!custom || (cache.shell == p.Shell && cache.card == p.Card && cache.ink == p.Ink && cache.accent == p.Accent))
+	if sameInputs && cur == cache.theme {
+		return
+	}
+	if sameInputs && cur == cache.base {
+		c.SetTheme(&cache.theme)
+		return
+	}
+	th := cur
 	th.ScrollbarStyle.TrackWidth = 8
 	th.ScrollbarStyle.ThumbWidth = 4
 	th.Font = uiFont
-	if p.HasSkin || p.HasCustomColors {
+	if custom {
 		th.Background = p.Shell
 		th.Surface = p.Card
 		th.SurfaceHover = p.CardHover
@@ -241,18 +305,28 @@ func ApplyContextWithFont(c *ui.Context, p Palette, uiFont string) {
 		th.Inverse = p.Ink
 		th.InverseText = p.Shell
 		th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
-	} else if d := QuantizedDarkMix(p.DarkMix); d > 0 && d < 1 {
+	} else if qMix > 0 && qMix < 1 {
 		lt, dt := nativeLightTheme, nativeDarkTheme
-		th.Background = lt.Background.MixOklab(dt.Background, d)
-		th.Surface = lt.Surface.MixOklab(dt.Surface, d)
-		th.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, d)
-		th.SurfacePressed = lt.SurfacePressed.MixOklab(dt.SurfacePressed, d)
-		th.Border = lt.Border.MixOklab(dt.Border, d)
-		th.Text = lt.Text.MixOklab(dt.Text, d)
-		th.TextMuted = lt.TextMuted.MixOklab(dt.TextMuted, d)
-		th.Inverse = lt.Inverse.MixOklab(dt.Inverse, d)
-		th.InverseText = lt.InverseText.MixOklab(dt.InverseText, d)
-		th.Scrollbar = lt.Scrollbar.MixOklab(dt.Scrollbar, d)
+		th.Background = lt.Background.MixOklab(dt.Background, qMix)
+		th.Surface = lt.Surface.MixOklab(dt.Surface, qMix)
+		th.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, qMix)
+		th.SurfacePressed = lt.SurfacePressed.MixOklab(dt.SurfacePressed, qMix)
+		th.Border = lt.Border.MixOklab(dt.Border, qMix)
+		th.Text = lt.Text.MixOklab(dt.Text, qMix)
+		th.TextMuted = lt.TextMuted.MixOklab(dt.TextMuted, qMix)
+		th.Inverse = lt.Inverse.MixOklab(dt.Inverse, qMix)
+		th.InverseText = lt.InverseText.MixOklab(dt.InverseText, qMix)
+		th.Scrollbar = lt.Scrollbar.MixOklab(dt.Scrollbar, qMix)
 	}
-	c.SetTheme(&th)
+	cache.valid = true
+	cache.base = cur
+	cache.uiFont = uiFont
+	cache.custom = custom
+	cache.qMix = qMix
+	cache.shell = p.Shell
+	cache.card = p.Card
+	cache.ink = p.Ink
+	cache.accent = p.Accent
+	cache.theme = th
+	c.SetTheme(&cache.theme)
 }

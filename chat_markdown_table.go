@@ -18,9 +18,38 @@ type tableColWidthKey struct {
 	col int
 }
 
+type mdTableElemKey struct {
+	kind  uint8
+	msgID int
+	start int
+}
+
+type tableRowData struct {
+	header     bool
+	cellsStart int
+}
+
+type tableMeasureCache struct {
+	valid       bool
+	tableIdx    int
+	nextIdx     int
+	cols        int
+	fontSize    float32
+	padX        float32
+	font        string
+	codeFont    string
+	resolveRev  uint64
+	linkIconRev uint64
+	src         string
+	colWidths   []float32
+	rows        []tableRowData
+	cellsFlat   []int
+}
+
 type tableGrowState struct {
 	wasStreaming  bool
 	peakCols      []float32
+	displayCols   []float32
 	lastWrapped   bool
 	lastAvailable float32
 	wrapGen       int
@@ -38,47 +67,81 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 		return
 	}
 	th := a.replyMarkdownTheme(p)
-	tableKey := fmt.Sprintf("%d:%d", msgID, b.Start)
-	wrapped := a.mdTableWrap[tableKey]
+	var tableKey string
+	wrapped := false
+	if len(a.mdTableWrap) > 0 {
+		tableKey = fmt.Sprintf("%d:%d", msgID, b.Start)
+		wrapped = a.mdTableWrap[tableKey]
+	}
 	reduced := a.reduceMotion(c)
 	streaming := markdown.StreamingActive(c)
 
-	type rowData struct {
-		header bool
-		cells  []int
-	}
-
-	colWidths := make([]float32, cols)
-	var rows []rowData
 	padX := th.FontSize * th.TableCellPadding[0]
 	padY := th.FontSize * th.TableCellPadding[1]
 	minCellW := 2*padX + 2
-	for r := tableIdx + 1; r < b.Next; r = d.Block(r).Next {
-		rb := d.Block(r)
-		cells := make([]int, cols)
-		for k := range cells {
-			cells[k] = -1
+
+	wrapBox := ui.Box(c.Key(mdTableElemKey{kind: 1, msgID: msgID, start: b.Start})).FillWidth().Margin(2, 0).
+		Radius(p.rSM).Border(1, p.line).Clip()
+	mc := ui.Local(wrapBox, "mdtbl-measure", func() tableMeasureCache { return tableMeasureCache{} })
+	src := d.Source()[b.Start:b.End]
+	resolveRev := a.workspaceResolveRevision()
+	linkIconRev := markdownWorkspaceIndexes.revision.Load()
+	if !mc.valid ||
+		mc.tableIdx != tableIdx ||
+		mc.nextIdx != b.Next ||
+		mc.cols != cols ||
+		mc.fontSize != th.FontSize ||
+		mc.padX != padX ||
+		mc.font != th.Font ||
+		mc.codeFont != th.CodeFont ||
+		mc.resolveRev != resolveRev ||
+		mc.linkIconRev != linkIconRev ||
+		mc.src != src {
+		if cap(mc.colWidths) < cols {
+			mc.colWidths = make([]float32, cols)
+		} else {
+			mc.colWidths = mc.colWidths[:cols]
+			clear(mc.colWidths)
 		}
-		k := 0
-		for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-			w := markdown.MeasureCell(c, cell, rb.Header)
-			cells[k] = cell
-			colWidths[k] = max(colWidths[k], w+2*padX+2)
-			k++
+		mc.rows = mc.rows[:0]
+		mc.cellsFlat = mc.cellsFlat[:0]
+		for r := tableIdx + 1; r < b.Next; r = d.Block(r).Next {
+			rb := d.Block(r)
+			base := len(mc.cellsFlat)
+			for range cols {
+				mc.cellsFlat = append(mc.cellsFlat, -1)
+			}
+			k := 0
+			for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
+				w := markdown.MeasureCell(c, cell, rb.Header)
+				mc.cellsFlat[base+k] = cell
+				mc.colWidths[k] = max(mc.colWidths[k], w+2*padX+2)
+				k++
+			}
+			mc.rows = append(mc.rows, tableRowData{header: rb.Header, cellsStart: base})
 		}
-		rows = append(rows, rowData{header: rb.Header, cells: cells})
+		for k := range mc.colWidths {
+			if mc.colWidths[k] < minCellW {
+				mc.colWidths[k] = minCellW
+			}
+		}
+		mc.valid = true
+		mc.tableIdx = tableIdx
+		mc.nextIdx = b.Next
+		mc.cols = cols
+		mc.fontSize = th.FontSize
+		mc.padX = padX
+		mc.font = th.Font
+		mc.codeFont = th.CodeFont
+		mc.resolveRev = resolveRev
+		mc.linkIconRev = linkIconRev
+		mc.src = src
 	}
+	colWidths := mc.colWidths
+	rows := mc.rows
 	if len(rows) == 0 {
 		return
 	}
-	for k := range colWidths {
-		if colWidths[k] < minCellW {
-			colWidths[k] = minCellW
-		}
-	}
-
-	wrapBox := ui.Box(c.Key("mdtbl-wrap-"+tableKey)).FillWidth().Margin(2, 0).
-		Radius(p.rSM).Border(1, p.line).Clip()
 	hovered := wrapBox.Hovered()
 	// 扣除左右各 1px 边框，得到表格内容区的实际可用宽度。
 	availW := max(float32(0), wrapBox.LayoutBounds().W-2)
@@ -130,7 +193,12 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 			}
 			targetWidths = gs.peakCols
 		}
-		displayWidths = make([]float32, cols)
+		if cap(gs.displayCols) < cols {
+			gs.displayCols = make([]float32, cols)
+		} else {
+			gs.displayCols = gs.displayCols[:cols]
+		}
+		displayWidths = gs.displayCols
 		anim := ui.Animation{Duration: plumeDurationBase, Ease: easePlumeOut}
 		anyMoving := false
 		for k := range cols {
@@ -166,7 +234,7 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 	wrapBox.Children(func() {
 		var headRowH float32
 		renderGrid := func(fillParent, wrapCells bool) {
-			grid := ui.Column(c.Key("mdtbl-grid-" + tableKey)).Role(ui.RoleTable)
+			grid := ui.Column(c.Key(mdTableElemKey{kind: 2, msgID: msgID, start: b.Start})).Role(ui.RoleTable)
 			if fillParent {
 				grid.FillWidth()
 			} else {
@@ -176,7 +244,7 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 				for _, rd := range rows {
 					var rowEl ui.Element
 					if rd.header {
-						rowEl = ui.Row(c.Key("mdtbl-head-" + tableKey)).AlignItems(ui.Stretch).Role(ui.RoleRow)
+						rowEl = ui.Row(c.Key(mdTableElemKey{kind: 3, msgID: msgID, start: b.Start})).AlignItems(ui.Stretch).Role(ui.RoleRow)
 						if h := rowEl.LayoutBounds().H; h > 1 {
 							// 扣除表头底部的 1px 分隔线，避免右上角遮罩压住分隔线。
 							headRowH = h - 1
@@ -228,7 +296,7 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 							case parser.AlignRight:
 								align = ui.End
 							}
-							cellIdx := rd.cells[k]
+							cellIdx := mc.cellsFlat[rd.cellsStart+k]
 							cellEl.Children(func() {
 								if cellIdx >= 0 {
 									markdown.RenderCell(c, cellIdx, rd.header, align, wrapCells)
@@ -247,12 +315,15 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 			hscroll.X = 0
 			renderGrid(true, false)
 		} else {
-			ui.ScrollHorizontal(c.Key("mdtbl-scroll-" + tableKey)).FillWidth().
+			if tableKey == "" {
+				tableKey = fmt.Sprintf("%d:%d", msgID, b.Start)
+			}
+			ui.ScrollHorizontal(c.Key(mdTableElemKey{kind: 4, msgID: msgID, start: b.Start})).FillWidth().
 				TrackScroll(hscroll).Scrollbars(false).Children(func() {
 				renderGrid(false, false)
 			})
 			if hscroll.X < displayNaturalW-availW-2 {
-				ui.Box(c.Key("mdtbl-fade-r-" + tableKey)).Absolute().Top(0).Right(0).Bottom(0).Width(20).PassThrough().
+				ui.Box(c.Key(mdTableElemKey{kind: 5, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Bottom(0).Width(20).PassThrough().
 					Draw(func(painter *ui.Painter, r ui.Rect) {
 						painter.FillGradient(r, ui.LinearGradient{
 							From:  p.shell.Alpha(0),
@@ -266,15 +337,17 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 
 		// 溢出时在表格外框右上角保留渐变遮罩，按钮随 hover 淡入；换行态常驻。
 		if showActions {
+			if tableKey == "" {
+				tableKey = fmt.Sprintf("%d:%d", msgID, b.Start)
+			}
 			m := locales.In(c.Locale())
 			actionsH := headRowH
 			if actionsH <= 0 {
 				actionsH = th.FontSize*th.LineHeight + 2*padY
 			}
-			actions := ui.Row(c.Key("mdtbl-actions-"+tableKey)).Absolute().Top(0).Right(0).Height(actionsH).Width(44).
+			actions := ui.Row(c.Key(mdTableElemKey{kind: 6, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Height(actionsH).Width(44).
 				Justify(ui.End).AlignItems(ui.Center).Padding(0, 6, 0, 0).PassThrough()
-			_, _, tableUnderPointer := wrapBox.PointerPosition()
-			visible := wrapped || tableUnderPointer || actions.FocusWithin()
+			visible := wrapped || hovered || actions.Hovered() || actions.FocusWithin()
 			actionOpacity := float32(0)
 			if visible {
 				actionOpacity = 1

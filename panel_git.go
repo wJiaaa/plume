@@ -57,6 +57,19 @@ type gitPanelState struct {
 	diffCache     map[string]*gitDiffEntry
 	changesScroll ui.ScrollState
 
+	// 改动视图派生缓存（仅在 status 实际写入时递增 statusRev，避免异步刷新期间用新 gen 锁死旧缓存）。
+	statusRev             int
+	cachedChangesRev      int
+	cachedChangesCount    int
+	cachedStagedItems     []gitDiffItem
+	cachedStagedAdded     int
+	cachedStagedRemoved   int
+	cachedUnstagedItems   []gitDiffItem
+	cachedUnstagedAdded   int
+	cachedUnstagedRemoved int
+	cachedStagedTree      *gitTreeNode
+	cachedUnstagedTree    *gitTreeNode
+
 	// 提交与推送弹窗状态（对齐 Electron CommitPushDialog）。
 	commitDialogOpen      bool
 	commitMsg             string
@@ -78,6 +91,12 @@ type gitPanelState struct {
 	historyLoading     bool
 	historyGen         int
 	commits            []gitutil.CommitEntry
+	commitsRev         int
+	cachedGraphRev     int
+	cachedGraphCount   int
+	cachedGraphHeadSHA string
+	cachedGraphRows    []gitGraphRow
+	cachedGraphWidths  []float32
 	historyScroll      ui.ScrollState
 	expandedCommit     string
 	commitFilesLoading bool
@@ -210,6 +229,7 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 		st.brokenRepo = false
 		st.errText = ""
 		st.status = gitutil.Status{}
+		st.statusRev++
 		st.worktrees = nil
 		st.subRepos = nil
 		return
@@ -239,11 +259,13 @@ func (a *app) refreshGitPanel(st *gitPanelState) {
 				st.brokenRepo = !res.IsRepo
 				if res.IsRepo {
 					st.status = res
+					st.statusRev++
 				}
 				a.notifyPopoutWindows()
 				return
 			}
 			st.status = res
+			st.statusRev++
 			st.worktrees = worktrees
 			st.subRepos = subRepos
 			if a.gitStatusPath == cwd {

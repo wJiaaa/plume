@@ -63,9 +63,33 @@ func collectNavQuestions(items []transcriptItem, messages []*chatMessage) []navQ
 	return collectNavQuestionsFor(locales.In(i18n.Locale()), items, messages)
 }
 
+func truncateUTF8Runes(s string, maxRunes int) string {
+	if len(s) <= maxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
+
 func collectNavQuestionsFor(msgs locales.Messages, items []transcriptItem, messages []*chatMessage) []navQuestion {
-	// 按消息对象找到每条用户提问后面的最后一段助手正文作为预览回答。
-	answerByUserID := map[int]string{}
+	// 仅统计用户提问条目，不足 2 条时外层不展示导航，避免每次流式重绘都扫描和分配 map。
+	userCount := 0
+	for _, it := range items {
+		if it.kind == itemUser && it.msg != nil {
+			userCount++
+		}
+	}
+	if userCount == 0 {
+		return nil
+	}
+	// 按消息对象找到每条用户提问后面的最后一段助手正文作为预览回答，仅对最终命中文本做零分配 UTF-8 截断。
+	answerByUserID := make(map[int]string, userCount)
 	lastUserID := 0
 	for _, m := range messages {
 		if m.mine {
@@ -74,15 +98,12 @@ func collectNavQuestionsFor(msgs locales.Messages, items []transcriptItem, messa
 		}
 		if lastUserID != 0 {
 			if t := strings.TrimSpace(m.text); t != "" {
-				if r := []rune(t); len(r) > 600 {
-					t = string(r[:600])
-				}
 				answerByUserID[lastUserID] = t
 			}
 		}
 	}
 
-	var out []navQuestion
+	out := make([]navQuestion, 0, userCount)
 	for idx, it := range items {
 		if it.kind != itemUser || it.msg == nil {
 			continue
@@ -91,10 +112,11 @@ func collectNavQuestionsFor(msgs locales.Messages, items []transcriptItem, messa
 		if text == "" && len(it.msg.images) > 0 {
 			text = msgs.ChatImageMessageFallback()
 		}
+		ans := truncateUTF8Runes(answerByUserID[it.msg.id], 600)
 		out = append(out, navQuestion{
 			itemIdx: idx,
 			text:    text,
-			answer:  answerByUserID[it.msg.id],
+			answer:  ans,
 		})
 	}
 	return out
@@ -111,6 +133,18 @@ func questionWindowBounds(total, center int) (start, end int) {
 // - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
 // - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
 func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcriptItem, paneW float32, p palette) {
+	userCount := 0
+	for _, it := range items {
+		if it.kind == itemUser && it.msg != nil {
+			userCount++
+			if userCount >= 2 {
+				break
+			}
+		}
+	}
+	if userCount < 2 {
+		return
+	}
 	m := locales.In(c.Locale())
 	questions := collectNavQuestionsFor(m, items, view.messages)
 	if len(questions) < 2 {

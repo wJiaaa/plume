@@ -15,6 +15,8 @@ const (
 	DialogExitDuration = 120 * time.Millisecond
 	// DialogStartScale 对齐旧 Plume overlay.css 的 scale(0.98)：只缩 2%，读起来像在原地长出来。
 	DialogStartScale float32 = 0.98
+	// dialogEffectEpsilon 用于判定弹窗淡入/淡出透明度是否已收敛到不可见或满不透明。
+	dialogEffectEpsilon float32 = 0.001
 )
 
 var (
@@ -52,7 +54,14 @@ func (e scaleFadeEffect) EffectMargin() ui.Point {
 }
 
 func (e scaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
-	if content == nil || e.opacity <= 0.001 || e.scale <= 0 {
+	paintScaleFade(p, box, content, inset, e.scale, e.opacity)
+}
+
+// paintScaleFade 直接以轴对齐目标矩形围绕 box 几何中心缩放绘制离屏位图，
+// 与 p.Transform(ui.Scaling(scale, scale), cx, cy, ...) 数学等价，
+// 但在 CPU 光栅后端绕开逐像素逆仿射 transformed()，在 GPU 后端省去矩阵栈推弹开销。
+func paintScaleFade(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity float32) {
+	if content == nil || opacity <= dialogEffectEpsilon || scale <= 0 {
 		return
 	}
 	pixelScale := p.Scale()
@@ -71,14 +80,149 @@ func (e scaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bit
 	}
 	cx := box.X + box.W/2
 	cy := box.Y + box.H/2
+	dst := ui.Rect{
+		X: cx + (from.X-cx)*scale,
+		Y: cy + (from.Y-cy)*scale,
+		W: from.W * scale,
+		H: from.H * scale,
+	}
 	var opts ui.ImageOptions
-	if e.opacity < 0.999 {
-		alpha := min(float32(1), max(float32(0), e.opacity))
+	if opacity < 1-dialogEffectEpsilon {
+		alpha := min(float32(1), max(float32(0), opacity))
 		opts.Tint = ui.RGBA(255, 255, 255, alpha)
 	}
-	p.Transform(ui.Scaling(e.scale, e.scale), cx, cy, func() {
-		p.ImageRegion(content, ui.Rect{}, from, opts)
-	})
+	p.ImageRegion(content, ui.Rect{}, dst, opts)
+}
+
+// DialogMotionTrack 追踪常驻弹窗（如设置、Cmd+K）的开关动画轨迹，
+// 让 200ms 入场与 120ms 退场的中间帧在 Painter 阶段按实时时钟采样，仅走纯重绘（repaintFrame），
+// 无需每帧重建整棵应用视图树，同时支持半途平滑折返与三态 ReduceMotion。
+type DialogMotionTrack struct {
+	initialized bool
+	open        bool
+	from        float32
+	to          float32
+	startAt     time.Time
+	duration    time.Duration
+	ease        ui.Easing
+}
+
+// Sync 在视图构建阶段同步弹窗开关目标，返回当前进度、是否处于过渡中以及距离落定的剩余时长。
+func (t *DialogMotionTrack) Sync(now time.Time, open, reduced bool) (progress float32, moving bool, remaining time.Duration) {
+	target := float32(0)
+	if open {
+		target = 1
+	}
+	if !t.initialized {
+		t.initialized = true
+		t.open = open
+		if !open || reduced {
+			t.from, t.to, t.duration, t.ease = target, target, 0, nil
+			return target, false, 0
+		}
+		t.from = 0
+		t.to = 1
+		t.startAt = now
+		t.duration = DialogEnterDuration
+		t.ease = EasePlumeOut
+		return 0, true, DialogEnterDuration
+	}
+	if reduced {
+		t.open = open
+		t.from, t.to, t.duration, t.ease = target, target, 0, nil
+		return target, false, 0
+	}
+	if open != t.open {
+		cur, _, _ := t.Sample(now)
+		t.open = open
+		t.from = cur
+		t.to = target
+		t.startAt = now
+		if cur == target {
+			t.duration, t.ease = 0, nil
+			return target, false, 0
+		}
+		if open {
+			t.duration = DialogEnterDuration
+			t.ease = EasePlumeOut
+		} else {
+			t.duration = DialogExitDuration
+			t.ease = EasePlumeIn
+		}
+		return cur, true, t.duration
+	}
+	return t.Sample(now)
+}
+
+// Sample 按给定时间戳计算当前开关进度 [0, 1]、是否仍在过渡及剩余时长。
+func (t *DialogMotionTrack) Sample(now time.Time) (progress float32, moving bool, remaining time.Duration) {
+	if t == nil {
+		return 1, false, 0
+	}
+	if t.duration <= 0 || t.from == t.to {
+		return t.to, false, 0
+	}
+	elapsed := now.Sub(t.startAt)
+	if elapsed <= 0 {
+		return t.from, true, t.duration
+	}
+	if elapsed >= t.duration {
+		return t.to, false, 0
+	}
+	u := float32(elapsed.Seconds() / t.duration.Seconds())
+	k := u
+	if t.ease != nil {
+		k = t.ease(u)
+	}
+	p := min(float32(1), max(float32(0), t.from+(t.to-t.from)*k))
+	return p, true, t.duration - elapsed
+}
+
+type dialogTrackScaleFadeEffect struct {
+	track  *DialogMotionTrack
+	margin ui.Point
+}
+
+// DialogScaleFadeEffect 返回由 DialogMotionTrack 驱动的纯重绘缩放淡变效果。
+func DialogScaleFadeEffect(track *DialogMotionTrack, margin ui.Point) ui.Effect {
+	return dialogTrackScaleFadeEffect{track: track, margin: margin}
+}
+
+func (e dialogTrackScaleFadeEffect) EffectMargin() ui.Point {
+	return e.margin
+}
+
+func (e dialogTrackScaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+	cur, moving, _ := e.track.Sample(p.Now())
+	if moving {
+		p.AnimationFrame()
+	}
+	if cur <= dialogEffectEpsilon {
+		return
+	}
+	scale := DialogStartScale + (1-DialogStartScale)*cur
+	paintScaleFade(p, box, content, inset, scale, cur)
+}
+
+type dialogEnterScaleEffect struct {
+	bornAt time.Time
+	margin ui.Point
+}
+
+func (e dialogEnterScaleEffect) EffectMargin() ui.Point {
+	return e.margin
+}
+
+func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+	elapsed := p.Now().Sub(e.bornAt)
+	scale := float32(1)
+	if elapsed < DialogEnterDuration {
+		t := float32(max(0.0, elapsed.Seconds()/DialogEnterDuration.Seconds()))
+		k := min(float32(1), max(float32(0), EasePlumeOut(t)))
+		scale = DialogStartScale + (1-DialogStartScale)*k
+		p.AnimationFrame()
+	}
+	paintScaleFade(p, box, content, inset, scale, 1)
 }
 
 // DialogBackdropTransition 返回对齐旧版 Plume 的弹窗遮罩/容器纯淡入淡出过渡：
@@ -104,7 +248,8 @@ func DialogBackdropTransition(reduced bool) ui.ElementTransition {
 }
 
 // DialogEnterScaleEffect 为调用方关闭即早返回的通用弹窗提供 200ms 原地微缩放（0.98 → 1）入场效果：
-// 透明度由外层宿主 Transition 统一驱动，此处仅叠加中心缩放并透传宿主透明度；落定或 reduced 时返回 nil。
+// 透明度由外层宿主 Transition 统一驱动，此处仅叠加中心缩放并透传宿主透明度；
+// 中间帧通过 PaintEffect 的 Painter.AnimationFrame() 纯重绘，仅在落定时由 c.After 卸载离屏缓存。
 func DialogEnterScaleEffect(c *ui.Context, card ui.Element, reduced bool) ui.Effect {
 	if reduced {
 		return nil
@@ -114,9 +259,6 @@ func DialogEnterScaleEffect(c *ui.Context, card ui.Element, reduced bool) ui.Eff
 	if elapsed >= DialogEnterDuration {
 		return nil
 	}
-	t := float32(max(0.0, elapsed.Seconds()/DialogEnterDuration.Seconds()))
-	k := min(float32(1), max(float32(0), EasePlumeOut(t)))
-	scale := DialogStartScale + (1-DialogStartScale)*k
-	c.AnimationFrame()
-	return ScaleFadeEffect(scale, 1, DialogEffectMargin)
+	c.After(DialogEnterDuration - elapsed)
+	return dialogEnterScaleEffect{bornAt: bornAt, margin: DialogEffectMargin}
 }

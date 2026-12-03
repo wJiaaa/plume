@@ -11,36 +11,24 @@ import (
 
 const dialogOverlayEpsilon float32 = 0.001
 
-// dialogOverlayProgress 在窗口根节点驱动常驻浮层（设置、Cmd+K）的统一开关进度 [0, 1]：
-// 入场 200ms EasePlumeOut，退场 120ms EasePlumeIn，支持半途平滑折返并严格遵循应用内三态 ReduceMotion。
-func dialogOverlayProgress(c *ui.Context, key string, open, reduced bool) float32 {
-	root := c.Root()
-	target := float32(0)
-	if open {
-		target = 1
+// dialogOverlayMotion 在窗口根节点追踪常驻浮层（设置、Cmd+K）的统一开关轨迹：
+// 入场 200ms EasePlumeOut，退场 120ms EasePlumeIn，支持半途平滑折返并严格遵循应用内三态 ReduceMotion；
+// 中间帧仅由 Painter.AnimationFrame() 驱动纯重绘（repaintFrame），动画落定由 c.After 触发一次视图收尾。
+func dialogOverlayMotion(c *ui.Context, key string, open, reduced bool) (track *theme.DialogMotionTrack, progress float32, moving bool) {
+	track = ui.Local(c.Root(), key, func() theme.DialogMotionTrack { return theme.DialogMotionTrack{} })
+	progress, moving, remaining := track.Sync(c.Now(), open, reduced)
+	if moving && remaining > 0 {
+		c.After(remaining)
 	}
-	if reduced {
-		return root.Jump(key, target)
-	}
-	anim := ui.Animation{
-		Duration:  theme.DialogExitDuration,
-		Ease:      theme.EasePlumeIn,
-		NonMotion: true,
-	}
-	if open {
-		anim.Duration = theme.DialogEnterDuration
-		anim.Ease = theme.EasePlumeOut
-	}
-	return min(float32(1), max(float32(0), root.AnimateTo(key, target, anim)))
+	return track, progress, moving
 }
 
-// dialogOverlayEffect 根据当前进度返回原地微缩放淡变效果；落定稳态时返回 nil 退回常规缓存绘制。
-func dialogOverlayEffect(progress float32) ui.Effect {
-	if progress >= 1-dialogOverlayEpsilon {
+// dialogOverlayEffect 根据当前动效轨迹返回原地微缩放淡变效果；落定稳态时返回 nil 退回常规无缓存绘制。
+func dialogOverlayEffect(track *theme.DialogMotionTrack, progress float32, moving bool) ui.Effect {
+	if !moving && progress >= 1-dialogOverlayEpsilon {
 		return nil
 	}
-	scale := theme.DialogStartScale + (1-theme.DialogStartScale)*progress
-	return theme.ScaleFadeEffect(scale, progress, theme.DialogEffectMargin)
+	return theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin)
 }
 
 type dialogActionTone = overlay.DialogActionTone

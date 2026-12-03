@@ -30,10 +30,16 @@ func markdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.Fi
 	s := ui.Local(link, fileActionStateKey{start}, func() fileActionState { return fileActionState{} })
 	now := c.Now()
 	bounds := link.Bounds()
-	x, y, over := link.PointerPosition()
-	// 跨行链接的 PointerPosition 覆盖整个联合包围盒；结合 Hovered 确保只在真实文字碎片上触发。
-	hovered := over && link.Hovered()
+	linkHovered := link.Hovered()
 	keyFocus := link.FocusVisible() || s.keyboard
+	// 仅在链接正被悬停或浮条处于展示/宽限期时读取 PointerPosition，避免给页内全部静止文件签永久挂上 flagTrackPointer。
+	var x, y float32
+	var over bool
+	if linkHovered || !s.shown.IsZero() || !s.since.IsZero() {
+		x, y, over = link.PointerPosition()
+	}
+	// 跨行链接的 PointerPosition 覆盖整个联合包围盒；结合 Hovered 确保只在真实文字碎片上触发。
+	hovered := over && linkHovered
 	width := float32(24*len(actions) + 4)
 	const clearance = fileActionHeight + fileActionGap
 	if hovered && !s.since.IsZero() && s.wrapped && (y < s.rowTop || y >= s.rowBottom) {

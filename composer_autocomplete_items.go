@@ -34,12 +34,22 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	if cursor < 0 || cursor > totalRunes {
 		cursor = totalRunes
 	}
-	trig := parseComposerTrigger(a.input, cursor)
+	var trig composerTrigger
+	if a.ac.cachedTrigValid && a.ac.cachedTrigInput == a.input && a.ac.cachedTrigCursor == cursor {
+		trig = a.ac.cachedTrig
+	} else {
+		trig = parseComposerTrigger(a.input, cursor)
+		a.ac.cachedTrigValid = true
+		a.ac.cachedTrigInput = a.input
+		a.ac.cachedTrigCursor = cursor
+		a.ac.cachedTrig = trig
+	}
 	if trig.kind == triggerNone {
 		a.ac.open = false
 		a.ac.items = nil
 		a.ac.dismissed = composerTrigger{}
 		a.ac.lastTriggerKey = ""
+		a.ac.cachedItemsValid = false
 		return
 	}
 	if a.ac.dismissed == trig {
@@ -57,7 +67,46 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 		a.ensureLocalExtensionsLoaded()
 	}
 
-	items := a.buildAutocompleteItems(locales.In(c.Locale()), trig, c.Now())
+	var sessionsSig, touchedSig uint64
+	var nowMin int64
+	if trig.kind == triggerAt {
+		sessionsSig = 14695981039346656037
+		for _, s := range a.sessions {
+			if s.Archived || s.ID == a.currentID {
+				continue
+			}
+			sessionsSig = fnvMixString(sessionsSig, s.ID)
+			sessionsSig = fnvMixString(sessionsSig, s.Title)
+			sessionsSig = fnvMixUint64(sessionsSig, uint64(s.UpdatedAt))
+		}
+		if view := a.currentView(); view != nil {
+			for p := range view.touchedFiles {
+				touchedSig ^= fnvMixString(14695981039346656037, p)
+			}
+		}
+		nowMin = c.Now().Unix() / 60
+	}
+	cacheKey := acItemsCacheKey{
+		trig:         trig,
+		fileCacheGen: a.ac.fileCacheGen,
+		extCacheGen:  a.ac.extCacheGen,
+		locale:       c.Locale(),
+		currentID:    a.currentID,
+		sessionsSig:  sessionsSig,
+		touchedSig:   touchedSig,
+		nowMin:       nowMin,
+		filesLen:     len(a.ac.files),
+		commandsLen:  len(a.ac.commands),
+		skillsLen:    len(a.ac.skills),
+	}
+	var items []acItem
+	if a.ac.cachedItemsValid && a.ac.cachedItemsKey == cacheKey {
+		items = a.ac.items
+	} else {
+		items = a.buildAutocompleteItems(locales.In(c.Locale()), trig, c.Now())
+		a.ac.cachedItemsKey = cacheKey
+		a.ac.cachedItemsValid = true
+	}
 	trigKey := fmt.Sprintf("%d:%d:%s", trig.kind, trig.startRune, trig.query)
 	if a.ac.lastTriggerKey != trigKey {
 		a.ac.lastTriggerKey = trigKey
@@ -157,13 +206,13 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 		return out
 
 	case triggerAt:
-		type scored struct {
-			item  acItem
+		type scoredFile struct {
+			idx   int
 			score int
 		}
-		var fileHits []scored
+		fileHits := make([]scoredFile, 0, min(len(a.ac.files), 64))
 		view := a.currentView()
-		for _, f := range a.ac.files {
+		for idx, f := range a.ac.files {
 			sc, ok := acMatchScore(q, f.rel)
 			if !ok {
 				continue
@@ -174,8 +223,22 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 			if !f.isDir {
 				sc += 5
 			}
+			fileHits = append(fileHits, scoredFile{idx: idx, score: sc})
+		}
+		sort.SliceStable(fileHits, func(i, j int) bool {
+			if fileHits[i].score != fileHits[j].score {
+				return fileHits[i].score > fileHits[j].score
+			}
+			return a.ac.files[fileHits[i].idx].rel < a.ac.files[fileHits[j].idx].rel
+		})
+		limit := min(len(fileHits), 28)
+		out := make([]acItem, 0, limit+10)
+		groupLabel := m.AcGroupFilesDirs()
+		for i := 0; i < limit; i++ {
+			f := a.ac.files[fileHits[i].idx]
 			kind := acKindFile
-			icon := fileIconForName(filepath.Base(f.rel))
+			base := filepath.Base(f.rel)
+			icon := fileIconForName(base)
 			insert := "@" + f.rel + " "
 			if f.isDir {
 				kind = acKindDir
@@ -186,30 +249,16 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 			if dirPart == "." {
 				dirPart = ""
 			}
-			fileHits = append(fileHits, scored{
-				score: sc,
-				item: acItem{
-					id:       "file-" + f.rel,
-					groupKey: "files",
-					group:    m.AcGroupFilesDirs(),
-					kind:     kind,
-					title:    filepath.Base(f.rel),
-					subtitle: dirPart,
-					insert:   insert,
-					icon:     icon,
-				},
+			out = append(out, acItem{
+				id:       "file-" + f.rel,
+				groupKey: "files",
+				group:    groupLabel,
+				kind:     kind,
+				title:    base,
+				subtitle: dirPart,
+				insert:   insert,
+				icon:     icon,
 			})
-		}
-		sort.SliceStable(fileHits, func(i, j int) bool {
-			if fileHits[i].score != fileHits[j].score {
-				return fileHits[i].score > fileHits[j].score
-			}
-			return fileHits[i].item.id < fileHits[j].item.id
-		})
-		out := make([]acItem, 0, min(len(fileHits), acMaxResults)+10)
-		limit := min(len(fileHits), 28)
-		for i := 0; i < limit; i++ {
-			out = append(out, fileHits[i].item)
 		}
 
 		// 历史会话引用（排除归档与当前会话）。
