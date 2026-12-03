@@ -1,0 +1,144 @@
+// desktop_winbuttons.go 在 Windows 隐去原生标题栏按钮后自绘三枚原生风控制钮，支持模态遮罩打开时同步压暗。
+package bridge
+
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *view) hasModalBackdropOpen() bool {
+	return a.SettingsOpen || a.Lightbox != nil || a.CmdKOpen ||
+		a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() || (a.SettingsOpen && a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
+		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
+		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
+		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
+		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||
+		a.FileCandidatesMenu != nil || a.ModelSwitchConfirm != nil
+}
+
+// hasBlockingNavModal 判定是否存在不可被菜单/托盘导航动作直接顶掉的阻塞模态弹窗；
+// 若设置页正开着子弹窗/确认框，同样视为阻塞，杜绝 !a.settingsOpen 短路穿透造成双模态叠层。
+func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
+	if a.SettingsOpen && a.Bus.HasSettingsChildOverlay() {
+		return true
+	}
+	if a.Lightbox != nil || a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() ||
+		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
+		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
+		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
+		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||
+		a.FileCandidatesMenu != nil || a.ModelSwitchConfirm != nil {
+		return true
+	}
+	if a.SettingsOpen && !allowSettings {
+		return true
+	}
+	if a.CmdKOpen && !allowCmdK {
+		return true
+	}
+	return false
+}
+
+func (a *view) toggleSidebarClean() {
+	a.CloseTransientPopovers()
+	a.SidebarOpen = !a.SidebarOpen
+	if !a.SidebarOpen {
+		a.SessionList.ProjDrag = state.SidebarProjectDragState{}
+		a.SessionList.SessDrag = state.SidebarSessionDragState{}
+	}
+}
+
+// buildWindowsCaptionButtons 仅在 Windows 顶带右侧绘制最小化、最大化/还原、关闭三枚按钮；
+// 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
+func (a *view) buildWindowsCaptionButtons(c *ui.Context, p theme.Palette, h float32) {
+	a.buildWindowsCaptionButtonsFor(c, p, h, "win", a.hasModalBackdropOpen(),
+		a.MinimizeMainWindow, a.ToggleMaximizeMainWindow, a.CloseMainWindow)
+}
+
+func (a *view) buildWindowsCaptionButtonsFor(
+	c *ui.Context, p theme.Palette, h float32, keyPrefix string, dimmed bool,
+	onMin, onMax, onClose func(),
+) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	m := locales.In(c.Locale())
+	alpha := float32(1)
+	if dimmed {
+		alpha = kit.LerpFloat32(0.6, 0.5, p.DarkMix)
+	}
+	ui.Row(c.Key(keyPrefix + "-caption-buttons")).Height(h).Shrink(0).AlignItems(ui.Stretch).Opacity(alpha).Children(func() {
+		a.winCaptionBtn(c, keyPrefix+"-btn-min", m.WindowMinimizeLabel(), icons.Minus, false, false, p, func() {
+			if onMin != nil {
+				onMin()
+			}
+		})
+		a.winCaptionBtn(c, keyPrefix+"-btn-max", m.WindowMaximizeLabel(), icons.Maximize2, false, true, p, func() {
+			if onMax != nil {
+				onMax()
+			}
+		})
+		a.winCaptionBtn(c, keyPrefix+"-btn-close", m.WindowCloseLabel(), icons.Close, true, false, p, func() {
+			if onClose != nil {
+				onClose()
+			}
+		})
+	})
+}
+
+func (a *view) winCaptionBtn(c *ui.Context, key, label string, icon *ui.SVG, danger, maximize bool, p theme.Palette, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Width(44).FillHeight().Center().
+		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	if maximize {
+		btn.MaximizeButton()
+	}
+	bg := ui.Transparent
+	fg := p.InkMuted
+	if btn.Hovered() {
+		if danger {
+			bg = p.Danger
+			fg = ui.RGB(255, 255, 255)
+		} else {
+			bg = p.CardHover
+			fg = p.Ink
+		}
+	}
+	p.Hover(btn.Background(bg)).Children(func() {
+		ui.Icon(c, icon).Size(12.5, 12.5).TextColor(fg)
+	})
+	btn.OnClick(onClick)
+}
+
+// bindPopoutWindowCaptionActions 为独立弹出窗口按可选接口绑定 Windows 自绘三钮回调，零破坏测试替身。
+func BindPopoutWindowCaptionActions(win state.PopoutWindow) (onMin, onMax, onClose func()) {
+	if win == nil {
+		return nil, nil, nil
+	}
+	onMin = func() {
+		if w, ok := win.(interface{ Minimize() }); ok {
+			w.Minimize()
+		}
+	}
+	onMax = func() {
+		if w, ok := win.(interface {
+			IsMaximized() bool
+			Restore()
+			Maximize()
+		}); ok {
+			if w.IsMaximized() {
+				w.Restore()
+			} else {
+				w.Maximize()
+			}
+		}
+	}
+	onClose = func() { win.Close() }
+	return onMin, onMax, onClose
+}

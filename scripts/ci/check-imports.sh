@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 校验 Plume 双模块（根 module plume + 独立纯标准库契约模块 pkg/）与外部夹具的生产依赖边界。
-# 严格遵循 ADR-0002 与 ADR-0004（四层生产包直接导入白名单矩阵）。
+# 严格遵循 ADR-0002 与 ADR-0005（全仓原子化分层生产包直接导入白名单矩阵）。
 # 兼容 macOS 默认 Bash 3.2 与 Linux Bash，显式 GOWORK=off，不吞 go list 退出码。
 
 set -euo pipefail
@@ -66,12 +66,12 @@ if ! (cd "$REPO_ROOT/pkg" && GOWORK=off go list -m all >"$PKG_MODS"); then
 	exit 1
 fi
 
-if ! (cd "$REPO_ROOT" && GOWORK=off go list -deps -json ./internal/pluginhost >"$HOST_DEPS_JSON"); then
-	echo "FAIL: internal/pluginhost go list -deps -json 执行失败。" >&2
+if ! (cd "$REPO_ROOT" && GOWORK=off go list -deps -json ./internal/plugin/host/... >"$HOST_DEPS_JSON"); then
+	echo "FAIL: internal/plugin/host/... go list -deps -json 执行失败。" >&2
 	exit 1
 fi
 
-FIXTURE_DIR="$REPO_ROOT/internal/pluginhost/testdata/external"
+FIXTURE_DIR="$REPO_ROOT/internal/plugin/host/testdata/external"
 if [ ! -f "$FIXTURE_DIR/go.mod" ]; then
 	echo "FAIL: 缺少外部夹具模块 $FIXTURE_DIR/go.mod" >&2
 	exit 1

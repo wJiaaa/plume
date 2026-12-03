@@ -1,0 +1,121 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+)
+
+// fakeModel 把收到的历史条数说出来，按 parts 一段段吐。
+type fakeModel struct {
+	parts   []string
+	err     error
+	history []llm.Message
+}
+
+func (m *fakeModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	m.history = history
+	text := ""
+	for _, part := range m.parts {
+		text += part
+		onText(part)
+	}
+	reply := llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: text}}, StopReason: llm.StopDone}
+	if m.err != nil {
+		reply.StopReason = llm.StopError
+		reply.ErrorMessage = m.err.Error()
+	}
+	return reply, m.err
+}
+
+func openStore(t *testing.T) (*session.Store, session.Summary) {
+	t.Helper()
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	summary, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, summary
+}
+
+func TestSendCarriesHistory(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	model := &fakeModel{parts: []string{"你", "好"}}
+	agent := New(store)
+
+	var streamed string
+	if _, err := agent.Send(ctx, model, summary.ID, "第一句", func(text string) { streamed += text }); err != nil {
+		t.Fatal(err)
+	}
+	if streamed != "你好" {
+		t.Errorf("流出来的正文 %q", streamed)
+	}
+	if _, err := agent.Send(ctx, model, summary.ID, "第二句", func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.history) != 3 || model.history[2].Text() != "第二句" {
+		t.Errorf("第二轮发给模型的历史 %+v", model.history)
+	}
+	messages, err := store.Messages(ctx, summary.ID)
+	if err != nil || len(messages) != 4 {
+		t.Errorf("会话里 %d 条消息，错误 %v", len(messages), err)
+	}
+}
+
+func TestSendKeepsFailedReply(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	agent := New(store)
+	model := &fakeModel{parts: []string{"一半"}, err: errors.New("断了")}
+
+	reply, err := agent.Send(ctx, model, summary.ID, "问", func(string) {})
+	if err == nil || reply.StopReason != llm.StopError {
+		t.Fatalf("回复 %+v，错误 %v", reply, err)
+	}
+	messages, _ := store.Messages(ctx, summary.ID)
+	if len(messages) != 2 || messages[1].Text() != "一半" {
+		t.Errorf("出错的回复应照样存下：%+v", messages)
+	}
+}
+
+func TestContinueAndGenerateTitle(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	a := New(store)
+
+	// 先发一句并模拟中断。
+	_, _ = a.Send(ctx, &fakeModel{parts: []string{"前半段"}, err: errors.New("断了")}, summary.ID, "请帮我写一段完整的 Go 并发教程", func(string) {})
+	// Continue 不追加新用户消息，直接续写。
+	contModel := &fakeModel{parts: []string{"后半段"}}
+	res, err := a.SendTurn(ctx, contModel, TurnRequest{
+		SessionID: summary.ID,
+		Continue:  true,
+	}, TurnCallbacks{})
+	if err != nil || res.Reply.Text() != "后半段" {
+		t.Fatalf("续写失败：%+v err=%v", res, err)
+	}
+	msgs, _ := store.Messages(ctx, summary.ID)
+	if len(msgs) != 3 || msgs[0].Role != llm.RoleUser || msgs[2].Text() != "后半段" {
+		t.Fatalf("续写不应追加用户消息气泡：%+v", msgs)
+	}
+
+	// 智能标题：长消息生成标题，短消息跳过。
+	shortSummary, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"短"}}, summary.ID, "你好")
+	if err != nil || updated || shortSummary.ID != "" {
+		t.Fatalf("短消息不应调用智能标题：%+v updated=%v err=%v", shortSummary, updated, err)
+	}
+	titled, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"「Go 并发教程」"}}, summary.ID, "请帮我写一段完整的 Go 并发教程和最佳实践")
+	if err != nil || !updated || titled.Title != "Go 并发教程" {
+		t.Fatalf("智能标题异常：%+v updated=%v err=%v", titled, updated, err)
+	}
+}

@@ -3,7 +3,7 @@
 # 1. 按 Go module proxy 协议（含规范大写转义 github.com/w!jiaaa/plume/pkg/@v/）打包当前 pkg/ 为临时 file:// 代理；
 # 2. 在全新独立消费者模块、空 GOMODCACHE、无 replace、无 go.work 下执行 go get github.com/wJiaaa/plume/pkg/pluginsdk@v1.0.0 并构建，
 #    校验其传递依赖仅含 github.com/wJiaaa/plume/pkg/* 与标准库；
-# 3. 在仓库外临时副本上构造 9 项违禁反例（含 go list 部分输出后失败与 ADR-0004 四层边界），确认 check-imports.sh 全部非零退出且绝不印“全部符合”。
+# 3. 在仓库外临时副本上构造 12 项违禁反例（含 go list 部分输出后失败与 ADR-0005 原子分层/同域白名单边界），确认 check-imports.sh 全部非零退出且绝不印“全部符合”。
 
 set -euo pipefail
 
@@ -148,7 +148,7 @@ if mods != want_mods:
 print("OK  离线代理冷构建通过，消费者依赖图仅含 github.com/wJiaaa/plume/pkg/* 与标准库。")
 PYEOF
 
-# 3. 在仓库外临时副本上验证 check-imports.sh 全部 7 项违禁反例均非零退出且不印通过。
+# 3. 在仓库外临时副本上验证 check-imports.sh 全部 12 项违禁反例均非零退出且不印通过。
 echo "==> [2/2] 仓库外临时副本验证 check-imports.sh 违禁反例"
 
 make_repo_copy() {
@@ -187,7 +187,7 @@ NEG_A="$TMP_BASE/neg-pkg-internal"
 make_repo_copy "$NEG_A"
 cat >"$NEG_A/pkg/pluginapi/bad_import.go" <<'EOF'
 package pluginapi
-import _ "plume/internal/prefs"
+import _ "plume/internal/infra/storage/prefs"
 EOF
 assert_gate_fails "pkg_imports_internal" "$NEG_A"
 
@@ -200,19 +200,19 @@ import _ "github.com/egoist/mygo/ui"
 EOF
 assert_gate_fails "pkg_imports_mygo" "$NEG_B"
 
-# 反例 C：UI 包 internal/ui/pluginsurface 试图直引 pluginhost。
+# 反例 C：UI 包 internal/ui/engines/pluginsurface 试图直引 plugin/host。
 NEG_C="$TMP_BASE/neg-ui-pluginhost"
 make_repo_copy "$NEG_C"
-cat >"$NEG_C/internal/ui/pluginsurface/bad_host_import.go" <<'EOF'
+cat >"$NEG_C/internal/ui/engines/pluginsurface/bad_host_import.go" <<'EOF'
 package pluginsurface
-import _ "plume/internal/pluginhost"
+import _ "plume/internal/plugin/host"
 EOF
 assert_gate_fails "ui_imports_pluginhost" "$NEG_C"
 
-# 反例 D：宿主 internal/pluginhost 试图直引 pluginsdk。
+# 反例 D：宿主 internal/plugin/host 试图直引 pluginsdk。
 NEG_D="$TMP_BASE/neg-host-pluginsdk"
 make_repo_copy "$NEG_D"
-cat >"$NEG_D/internal/pluginhost/bad_sdk_import.go" <<'EOF'
+cat >"$NEG_D/internal/plugin/host/bad_sdk_import.go" <<'EOF'
 package pluginhost
 import _ "github.com/wJiaaa/plume/pkg/pluginsdk"
 EOF
@@ -221,7 +221,7 @@ assert_gate_fails "pluginhost_imports_pluginsdk" "$NEG_D"
 # 反例 E：根模块 go list 在输出部分合法包后遇到包声明冲突中途失败（验证绝不吞退出码或印通过）。
 NEG_E="$TMP_BASE/neg-root-golist-partial-fail"
 make_repo_copy "$NEG_E"
-cat >"$NEG_E/internal/workspace/broken_pkg.go" <<'EOF'
+cat >"$NEG_E/internal/core/workspace/broken_pkg.go" <<'EOF'
 package conflicting_pkg
 EOF
 assert_gate_fails "root_golist_partial_failure" "$NEG_E"
@@ -243,22 +243,49 @@ import _ "github.com/wJiaaa/plume/pkg/uischema"
 EOF
 assert_gate_fails "pluginapi_imports_uischema" "$NEG_G"
 
-# 反例 H：桌面主壳 internal/app 越界直引 internal/pluginhost（ADR-0002 & ADR-0004 必须经 pluginruntime）。
+# 反例 H：桌面主壳 internal/app/shell 越界直引 internal/plugin/host（ADR-0002 & ADR-0005 必须经 plugin/runtime）。
 NEG_H="$TMP_BASE/neg-app-imports-pluginhost"
 make_repo_copy "$NEG_H"
-cat >"$NEG_H/internal/app/bad_host_import.go" <<'EOF'
-package app
-import _ "plume/internal/pluginhost"
+cat >"$NEG_H/internal/app/shell/bad_host_import.go" <<'EOF'
+package shell
+import _ "plume/internal/plugin/host"
 EOF
-assert_gate_fails "app_imports_pluginhost" "$NEG_H"
+assert_gate_fails "shell_imports_pluginhost" "$NEG_H"
 
-# 反例 I：底层领域包 internal/workspace 反向依赖 internal/app（ADR-0004 严格单向分层）。
-NEG_I="$TMP_BASE/neg-domain-imports-app"
+# 反例 I：底层领域包 internal/core/workspace 反向依赖 internal/app/shell（ADR-0005 严格单向分层）。
+NEG_I="$TMP_BASE/neg-domain-imports-shell"
 make_repo_copy "$NEG_I"
-cat >"$NEG_I/internal/workspace/bad_app_import.go" <<'EOF'
+cat >"$NEG_I/internal/core/workspace/bad_shell_import.go" <<'EOF'
 package workspace
-import _ "plume/internal/app"
+import _ "plume/internal/app/shell"
 EOF
-assert_gate_fails "domain_imports_app" "$NEG_I"
+assert_gate_fails "domain_imports_shell" "$NEG_I"
 
-echo "check-plugin-sdk: 离线代理冷构建与 9 项仓库外反例门禁全部通过。"
+# 反例 J：垂直业务域横向越界互引 panel/git -> settings/dialog（ADR-0005 严禁兄弟大域横向耦合）。
+NEG_J="$TMP_BASE/neg-cross-domain-import"
+make_repo_copy "$NEG_J"
+cat >"$NEG_J/internal/app/panel/git/bad_cross_domain.go" <<'EOF'
+package git
+import _ "plume/internal/app/settings/dialog"
+EOF
+assert_gate_fails "cross_domain_panel_imports_settings" "$NEG_J"
+
+# 反例 K：共享状态内核 internal/app/state 反向依赖业务域 panel/files（锁死 internal/app/* 白名单不可绕过）。
+NEG_K="$TMP_BASE/neg-state-imports-panel"
+make_repo_copy "$NEG_K"
+cat >"$NEG_K/internal/app/state/bad_panel_import.go" <<'EOF'
+package state
+import _ "plume/internal/app/panel/files"
+EOF
+assert_gate_fails "state_imports_panel" "$NEG_K"
+
+# 反例 L：同业务域内逆向越界依赖 settings/providers -> settings/dialog（锁死同大域原子包 DAG 不可绕过）。
+NEG_L="$TMP_BASE/neg-same-domain-reverse"
+make_repo_copy "$NEG_L"
+cat >"$NEG_L/internal/app/settings/providers/bad_reverse.go" <<'EOF'
+package providers
+import _ "plume/internal/app/settings/dialog"
+EOF
+assert_gate_fails "settings_providers_imports_dialog" "$NEG_L"
+
+echo "check-plugin-sdk: 离线代理冷构建与 12 项仓库外反例门禁全部通过。"

@@ -1,0 +1,309 @@
+// settings.go 定义设置分组导航元数据、主设置弹窗壳层与通用设置分组/行/按钮/开关控件。
+package dialog
+
+import (
+	"math"
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
+
+	"plume/internal/app/settings/appearance"
+	"plume/internal/app/settings/models"
+	"plume/internal/app/settings/storage"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+var SettingsNavGroups = state.SettingsNavGroups
+
+type accentPreset = state.AccentPreset
+
+var AccentPresets = state.AccentPresets
+
+var (
+	thinkingValues   = llm.StandardThinkingLevels
+	permissionValues = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+)
+
+func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string {
+	for _, group := range SettingsNavGroups {
+		for _, item := range group.Items {
+			if item.ID == id {
+				return item.Label(m)
+			}
+		}
+	}
+	return ""
+}
+
+func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
+	windowWidth, windowHeight := c.Size()
+	reduced := a.ReduceMotion(c)
+	track, progress, moving := a.settingsOverlayMotion(c, a.SettingsOpen, reduced)
+
+	if a.SettingsOpen && !a.SettingsOverlay.WasOpen {
+		a.SettingsOverlay.WasOpen = true
+		a.SettingsOverlay.FocusStage = 1
+		if reduced {
+			c.Invalidate()
+		} else {
+			// 仅多触发一帧视图重建让 focusStage 从 1 推进到 2 并落焦，其余入场帧走纯重绘。
+			c.AnimationFrame()
+		}
+		if windowWidth > 0 && windowWidth < kit.CompactWindowWidth && a.SidebarOpen {
+			a.SidebarOpen = false
+		}
+	} else if a.SettingsOpen && a.SettingsOverlay.FocusStage == 1 {
+		a.SettingsOverlay.FocusStage = 2
+	} else if !a.SettingsOpen {
+		a.SettingsOverlay.WasOpen = false
+		a.SettingsOverlay.FocusStage = 0
+	}
+
+	if !a.SettingsOpen && !moving && progress <= settingsOverlayEpsilon {
+		a.SettingsGeneralActive = false
+		a.ColorPickerKey = ""
+		return
+	}
+	a.buildSettingsOverlayBody(c, p, track, progress, moving, windowWidth, windowHeight)
+}
+
+func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *theme.DialogMotionTrack, progress float32, moving bool, windowWidth, windowHeight float32) {
+	leaving := !a.SettingsOpen
+	if a.SettingsOpen && a.SettingsSection == state.SecGeneral {
+		if !a.SettingsGeneralActive {
+			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
+			a.SettingsGeneralActive = true
+			a.OpenAtLoginLoaded = false
+			a.ProjectLayers.Loaded = false
+		}
+	} else {
+		a.SettingsGeneralActive = false
+	}
+	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
+		storage.RefreshStorageInfo(a.App)
+	}
+	m := locales.In(c.Locale())
+
+	margin := float32(64)
+	if windowWidth < 640 {
+		margin = 32
+	}
+	dialogWidth := min(windowWidth-margin, float32(1280))
+	if dialogWidth < 560 {
+		dialogWidth = max(windowWidth-24, 360)
+	}
+	dialogHeight := min(windowHeight*0.85, float32(872))
+	if dialogHeight < 400 {
+		dialogHeight = max(windowHeight-32, 320)
+	}
+	compactNav := windowWidth > 0 && windowWidth < kit.CompactWindowWidth
+
+	ui.Overlay(c, func() {
+		tintAlpha := kit.LerpFloat32(0.60, 0.64, p.DarkMix)
+		backdrop := ui.Box(c.Key("settings-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		backdropPressed := false
+		if leaving {
+			backdrop.IgnoreInput(true).AccessHidden(true)
+		} else {
+			// 让整屏磨砂遮罩成为输入屏障（对齐旧版 Overlay 的全屏 scrim + no-drag），
+			// 阻止点击/悬停/顶部标题栏拖动穿透到底层窗口，并在按下即触发关闭。
+			backdropPressed = backdrop.Pressed()
+		}
+		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
+			cur, anim, _ := track.Sample(painter.Now())
+			if anim {
+				painter.AnimationFrame()
+			}
+			if cur <= settingsOverlayEpsilon {
+				return
+			}
+			tint := p.Shell.Alpha(tintAlpha)
+			kit.DrawFrostedSurfaceOpacity(painter, r, 4, tint, tint, 0, cur)
+		})
+
+		left := float32(math.Round(float64((windowWidth - dialogWidth) / 2)))
+		top := float32(math.Round(float64((windowHeight - dialogHeight) / 2)))
+		card := ui.Row(c.Key("settings-card")).Absolute().Left(left).Top(top).
+			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
+			Radius(p.RDialog).Background(p.Shell).Border(1, p.LineFloat).Clip().
+			Role(ui.RoleDialog).Label(m.SettingsTitle())
+		if leaving {
+			card.IgnoreInput(true).AccessHidden(true)
+		} else {
+			card.Modal()
+		}
+		fx := settingsDialogEffect(track, progress, moving)
+		p.CacheLayerIf(card, fx != nil)
+		kit.ApplyDialogShadow(card, p)
+		card.Effect(fx)
+		// backdrop 覆盖整屏并拦截设置卡片外的点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 按钮时误关设置。
+		// 若本次按压开始时存在子弹窗/浮层（如取色器 Popover），锁定 suppressBackdropPress 直至松手，避免子浮层首帧关闭后在同一次按压内误关设置。
+		hasChild := a.hasSettingsChildOverlay()
+		if hasChild && backdropPressed {
+			a.SettingsOverlay.SuppressBackdropPress = true
+		} else if !backdropPressed {
+			a.SettingsOverlay.SuppressBackdropPress = false
+		}
+		if !leaving && !hasChild {
+			if (backdropPressed && !a.SettingsOverlay.SuppressBackdropPress) || card.OverlayShortcut(0, ui.KeyEscape) {
+				a.SettingsOpen = false
+				c.Invalidate()
+			} else if !a.Bus.HasBlockingNavModal(true, true) {
+				if card.OverlayShortcut(ui.Cmd, ui.KeyK) {
+					a.SettingsOpen = false
+					a.Bus.ToggleCmdK(c)
+					c.Invalidate()
+				} else if card.OverlayShortcut(ui.Cmd, ui.KeyN) {
+					a.SettingsOpen = false
+					a.CmdKOpen = false
+					a.CloseTransientPopovers()
+					a.Bus.OpenSession("")
+					c.Invalidate()
+				}
+			}
+		}
+
+		card.Children(func() {
+			a.buildSettingsNav(c, p, m, compactNav, leaving)
+			ui.Column(c.Key("settings-right")).Grow(1).MinWidth(0).FillHeight().Children(func() {
+				header := ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
+					Padding(0, 10, 0, 20).Gap(10).
+					BorderWidth(0, 0, 1, 0).BorderColor(p.Line)
+				if runtime.GOOS == "darwin" {
+					// macOS 上遮罩覆盖顶部标题栏，由设置右栏顶行接管窗口拖动；Windows/Linux 保留系统标题带，不另给拖动区。
+					header.DragWindow()
+				}
+				header.Children(func() {
+					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted)
+					ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint)
+					ui.Text(c, settingsSectionName(m, a.SettingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine()
+					ui.Spacer(c)
+					kit.IconButton(c, p, kit.IconButtonSpec{
+						Key:      "settings-close",
+						Icon:     icons.Close,
+						Label:    m.SettingsCloseLabel(),
+						Tooltip:  m.SettingsCloseTooltip(),
+						Size:     30,
+						IconSize: 15,
+						Radius:   p.RBtn,
+						Tone:     kit.IconToneMuted,
+						OnClick: func() {
+							if leaving {
+								return
+							}
+							a.ModelMenuOpen = false
+							a.SettingsOpen = false
+						},
+					})
+				})
+				if a.SettingsSection == state.SecArchived {
+					ui.Row(c.Key("settings-archived-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
+						Padding(24, 28, 24, 28).Children(func() {
+						ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24).Children(func() {
+							a.buildArchivedPage(c, p, m)
+						})
+					})
+				} else if a.SettingsSection == state.SecModels {
+					ui.Row(c.Key("settings-models-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
+						Padding(24, 32, 20, 32).Children(func() {
+						ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).FillHeight().Gap(24).Children(func() {
+							models.BuildModelsPage(a.App, c, p, m)
+						})
+					})
+				} else {
+					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.SettingsScroll).Children(func() {
+						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
+							ui.Column(c.Key("settings-page-" + string(a.SettingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).Children(func() {
+								switch a.SettingsSection {
+								case state.SecAppearance:
+									appearance.BuildAppearancePage(a.App, c, p, m)
+								case state.SecGeneral:
+									a.buildGeneralPage(c, p, m)
+								case state.SecStorage:
+									storage.BuildStoragePage(a.App, c, p, m)
+								case state.SecAbout:
+									storage.BuildAboutPage(a.App, c, p, m)
+								}
+							})
+						})
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messages, compact, leaving bool) {
+	navWidth := float32(240)
+	padX, padTop := theme.Space16, theme.Space4
+	fontSize := a.Prefs.FontSizeValue()
+	if compact {
+		navWidth = 56
+		padX, padTop = theme.Space8, theme.Space12
+	}
+	ui.Column(c.Key("settings-nav")).Width(navWidth).Shrink(0).FillHeight().
+		Background(p.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(p.Line).Children(func() {
+		ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).Padding(padTop, padX, theme.Space16, padX).Gap(theme.Space8).Children(func() {
+				for _, group := range SettingsNavGroups {
+					ui.Column(c.Key("sgrp-" + group.ID)).Gap(1).Children(func() {
+						if !compact {
+							ui.Text(c, group.Title(m)).FontSize(fontSize-2).FontWeight(theme.WeightRegular).LineHeight(1.45).TextColor(p.InkMuted).Padding(theme.Space12, 0, theme.Space6, 0)
+						}
+						for _, item := range group.Items {
+							label := item.Label(m)
+							selected := a.SettingsSection == item.ID
+							button := ui.ButtonBase(c.Key("snav-" + string(item.ID))).Height(theme.HeightForm).FillWidth().Radius(p.RBtn).
+								Cursor(ui.CursorPointer).Label(label)
+							if selected && a.SettingsOverlay.FocusStage == 2 && !leaving {
+								button.Focus()
+								a.SettingsOverlay.FocusStage = 0
+							}
+							if compact {
+								button.Center().Tooltip(label)
+							} else {
+								button.Padding(0, theme.Space8)
+							}
+							background := ui.Transparent
+							if selected || button.Hovered() {
+								background = p.CardHover
+							}
+							p.Hover(button.Background(background))
+							button.Children(func() {
+								if compact {
+									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted)
+									return
+								}
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted)
+									ui.Text(c, label).FontSize(fontSize).FontWeight(theme.WeightRegular).TextColor(p.Ink).SingleLine()
+								})
+							})
+							id := item.ID
+							button.OnClick(func() {
+								if !a.SettingsOpen {
+									return
+								}
+								if a.SettingsSection != id {
+									a.SettingsSection = id
+									a.SettingsScroll = ui.ScrollState{}
+									a.ColorPickerKey = ""
+									if id == state.SecStorage {
+										storage.RefreshStorageInfo(a.App)
+									}
+								}
+							})
+						}
+					})
+				}
+			})
+		})
+	})
+}

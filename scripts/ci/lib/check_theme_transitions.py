@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验除 internal/ui/theme/ 外的 UI 生产代码零裸写 Transition/Cache/AnimateColor 与零 p.dark 硬切。"""
+"""校验除 internal/ui/tokens/theme/ 外的 UI 生产代码零裸写 Transition/Cache/AnimateColor 与零 p.Dark 硬切。"""
 
 import os
 import re
@@ -69,13 +69,13 @@ def collect_ui_go_files(base: str):
             full = os.path.join(base, name)
             if os.path.isfile(full):
                 files.append((name, full))
-    for sub_dir in ("internal/app", "internal/view", "internal/ui", "internal/markdown"):
+    for sub_dir in ("internal/app", "internal/ui"):
         ui_root = os.path.join(base, *sub_dir.split("/"))
         if os.path.isdir(ui_root):
             for dirpath, dirnames, filenames in os.walk(ui_root):
                 dirnames[:] = sorted(d for d in dirnames if d not in {"testdata", ".git", "build", ".mygo", "vendor", "node_modules"})
                 rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
-                if rel_dir == "internal/ui/theme" or rel_dir.startswith("internal/ui/theme/"):
+                if rel_dir == "internal/ui/tokens/theme" or rel_dir.startswith("internal/ui/tokens/theme/"):
                     continue
                 for name in sorted(filenames):
                     if name.endswith(".go") and not name.endswith("_test.go"):
@@ -91,9 +91,23 @@ def main() -> int:
     re_transition_line = re.compile(r"^\s*Transition\(")
     re_cache_dot = re.compile(r"\.Cache\(\)")
     re_cache_line = re.compile(r"^\s*Cache\(\)")
+    # 仅放行 theme.Palette 封装方法 p.AnimateColor(...) / b.P.AnimateColor(...) / pal.AnimateColor(...) / palette.AnimateColor(...)，
+    # 严禁任何 Element.AnimateColor(...) 或经其他接收者链式裸调（如 x.p.AnimateColor(...)）。
     re_animate_color_dot = re.compile(r"\.AnimateColor\(")
+    allowed_palette_recv = {"p", "b.P", "pal", "palette"}
     re_animate_color_line = re.compile(r"^\s*AnimateColor\(")
-    re_pdark = re.compile(r"\bp\.(?:dark|Dark)\b")
+    re_pdark = re.compile(r"(?:^|[^A-Za-z0-9_.])(?:p|b\.P|pal|palette)\.(?:dark|Dark)\b")
+
+    def has_raw_animate_color(line_text: str) -> bool:
+        for m in re_animate_color_dot.finditer(line_text):
+            pos = m.start()
+            j = pos
+            while j > 0 and (line_text[j - 1].isalnum() or line_text[j - 1] in "_."):
+                j -= 1
+            recv = line_text[j:pos]
+            if recv not in allowed_palette_recv:
+                return True
+        return False
 
     violations = []
     checked_files = collect_ui_go_files(root)
@@ -107,20 +121,19 @@ def main() -> int:
             raw_line = raw_lines[lineno - 1].strip() if lineno - 1 < len(raw_lines) else ""
             if re_transition_dot.search(line) or re_transition_line.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止裸调 Element.Transition(...)，请改用 p.hover / p.hoverWith / p.motion 或 theme.ApplyMotion | {raw_line}"
+                    f"{rel}:{lineno}: 禁止裸调 Element.Transition(...)，请改用 p.Hover / p.HoverWith / p.Motion 或 theme.ApplyMotion | {raw_line}"
                 )
             if re_cache_dot.search(line) or re_cache_line.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止裸调 Element.Cache()，请改用 p.cacheLayer(el) 或 p.CacheLayer(el) | {raw_line}"
+                    f"{rel}:{lineno}: 禁止裸调 Element.Cache()，请改用 p.CacheLayer(el) | {raw_line}"
                 )
-            if re_animate_color_dot.search(line) or re_animate_color_line.search(line):
-                if not (rel == "internal/app/theme.go" and "p.core.AnimateColor(" in line):
-                    violations.append(
-                        f"{rel}:{lineno}: 禁止裸调 Element.AnimateColor(...)，请改用 p.animateColor / p.AnimateColor | {raw_line}"
-                    )
+            if has_raw_animate_color(line) or re_animate_color_line.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止裸调 Element.AnimateColor(...)，请改用 theme.Palette.AnimateColor | {raw_line}"
+                )
             if re_pdark.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止使用 p.dark / p.Dark 布尔硬切颜色/透明度，请使用连续 p.darkMix/p.DarkMix 与 lerpFloat32/theme.Lerp | {raw_line}"
+                    f"{rel}:{lineno}: 禁止使用 p.Dark 布尔硬切颜色/透明度，请使用连续 p.DarkMix 与 theme.Lerp | {raw_line}"
                 )
 
     if violations:

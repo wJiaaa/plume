@@ -1,0 +1,276 @@
+// panel_files.go 管理文件面板树节点状态、文件系统监听与异步目录加载。
+package files
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
+)
+
+// panel_files.go 实现右侧面板的「项目文件」文件树与「文件预览」标签页：
+// - 文件树：使用 MyGo 原生 ui.TreeBase 键盘导航与 mygo.WatchFiles 实时目录监听，目录读取和搜索全部在后台线程完成。
+// - 文件预览：代码/文本直接交给 MyGo editor.View（只读高亮 + 行号 + ⌘F 查找），Markdown 支持渲染/源码切换，
+//   图片用 ui.Image 展示，PDF 在 macOS 上用系统 sips 预览首页并提供默认应用直开。
+
+// openFilesPanel 打开或聚焦当前工作区的「项目文件」标签页。
+func (a *view) openFilesPanel(c *ui.Context) {
+	cwd := a.CurrentSessionCWD()
+	var extra []string
+	if proj := a.CurrentProject(); proj != nil {
+		extra = proj.ExtraFolders()
+	}
+	a.openFilesPanelFor(c, cwd, extra)
+}
+
+func (a *view) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
+	a.ClosePanelAddMenu()
+	a.PanelOpen = true
+	if existing := a.FindPanelTabByKind(state.PanelFiles); existing != nil {
+		a.DropActiveStartTab()
+		a.ActivePanelTabID = existing.Id
+		if existing.Files == nil {
+			existing.Files = &state.FilesPanelState{}
+		}
+		a.rebindFilesPanel(existing.Files, cwd, extra, false)
+		a.Bus.SyncCurrentSessionPanelPersistence()
+		if c != nil {
+			c.Invalidate()
+		}
+		return
+	}
+	a.NextPanelTabID++
+	st := &state.FilesPanelState{}
+	tab := &state.PanelTab{
+		Id:    a.NextPanelTabID,
+		Kind:  state.PanelFiles,
+		Files: st,
+	}
+	a.InsertPanelTab(tab)
+	a.rebindFilesPanel(st, cwd, extra, true)
+	a.Bus.SyncCurrentSessionPanelPersistence()
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) rebindFilesPanel(st *state.FilesPanelState, cwd string, extra []string, force bool) {
+	if st == nil {
+		return
+	}
+	cleanCWD := ""
+	if cwd != "" {
+		cleanCWD = filepath.Clean(cwd)
+	}
+	cleanExtra := make([]string, 0, len(extra))
+	for _, e := range extra {
+		if e != "" {
+			cleanExtra = append(cleanExtra, filepath.Clean(e))
+		}
+	}
+	same := st.RootPath == cleanCWD && slices.Equal(st.ExtraRoots, cleanExtra)
+	if same && !force && len(st.Roots) > 0 {
+		return
+	}
+
+	// 保留已展开目录的展开态，避免刷新或新增文件后树全部折回。
+	openPaths := map[string]bool{}
+	var collectOpen func(nodes []*state.FileTreeNode)
+	collectOpen = func(nodes []*state.FileTreeNode) {
+		for _, n := range nodes {
+			if n.IsDir && n.Open {
+				openPaths[n.Path] = true
+			}
+			if len(n.Children) > 0 {
+				collectOpen(n.Children)
+			}
+		}
+	}
+	collectOpen(st.Roots)
+
+	st.RootPath = cleanCWD
+	st.ExtraRoots = cleanExtra
+	st.Roots = nil
+	for _, r := range st.AllRoots() {
+		node := &state.FileTreeNode{
+			Name:  filepath.Base(r),
+			Path:  r,
+			IsDir: true,
+			Open:  true,
+		}
+		st.Roots = append(st.Roots, node)
+		a.loadFileTreeDir(st, node, openPaths)
+	}
+	if !same {
+		a.startFilesWatchers(st)
+	}
+	if strings.TrimSpace(st.Query) != "" {
+		a.runFilesSearch(st)
+	}
+}
+
+func (a *view) startFilesWatchers(st *state.FilesPanelState) {
+	st.StopWatchers()
+	roots := st.AllRoots()
+	if len(roots) == 0 {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	st.WatchCancel = cancel
+	st.WatchGen++
+	gen := st.WatchGen
+	update := a.Update
+
+	for _, root := range roots {
+		rootDir := root
+		go func() {
+			watcher, err := mygo.WatchFiles(ctx, rootDir, mygo.FileWatchOptions{Recursive: true})
+			if err != nil {
+				return
+			}
+			defer watcher.Close()
+			var debounce *time.Timer
+			trigger := func() {
+				if debounce != nil {
+					debounce.Stop()
+				}
+				debounce = time.AfterFunc(250*time.Millisecond, func() {
+					update(func() {
+						if st.WatchGen != gen {
+							return
+						}
+						a.refreshFilesPanel(st)
+						if a.GitStatusPath != "" {
+							a.Bus.RefreshGitStatusFor(a.GitStatusPath, true)
+						}
+					})
+				})
+			}
+			for {
+				events, err := watcher.Next(ctx)
+				if err != nil {
+					if debounce != nil {
+						debounce.Stop()
+					}
+					return
+				}
+				relevant := false
+				for _, ev := range events {
+					if !shouldIgnoreWatchPath(ev.Path) {
+						relevant = true
+						break
+					}
+				}
+				if relevant {
+					trigger()
+				}
+			}
+		}()
+	}
+}
+
+func shouldIgnoreWatchPath(rel string) bool {
+	if rel == "" {
+		return true
+	}
+	slash := filepath.ToSlash(rel)
+	parts := strings.Split(slash, "/")
+	for _, seg := range parts {
+		switch seg {
+		case ".git", "node_modules", ".DS_Store", "__pycache__":
+			return true
+		}
+	}
+	return false
+}
+
+func (a *view) refreshFilesPanel(st *state.FilesPanelState) {
+	if st == nil {
+		return
+	}
+	openPaths := map[string]bool{}
+	var collect func(nodes []*state.FileTreeNode)
+	collect = func(nodes []*state.FileTreeNode) {
+		for _, n := range nodes {
+			if n.IsDir && n.Open {
+				openPaths[n.Path] = true
+			}
+			if len(n.Children) > 0 {
+				collect(n.Children)
+			}
+		}
+	}
+	collect(st.Roots)
+	for _, root := range st.Roots {
+		a.loadFileTreeDir(st, root, openPaths)
+	}
+	if strings.TrimSpace(st.Query) != "" {
+		a.runFilesSearch(st)
+	}
+}
+
+func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNode, openPaths map[string]bool) {
+	if node == nil || !node.IsDir {
+		return
+	}
+	node.Loading = true
+	node.LoadErr = ""
+	dirPath := node.Path
+	update := a.Update
+	go func() {
+		entries, err := os.ReadDir(dirPath)
+		var kids []*state.FileTreeNode
+		if err == nil {
+			for _, ent := range entries {
+				name := ent.Name()
+				if name == ".DS_Store" || name == ".git" {
+					continue
+				}
+				full := filepath.Join(dirPath, name)
+				isDir := ent.IsDir()
+				if !isDir && ent.Type()&os.ModeSymlink != 0 {
+					if info, statErr := os.Stat(full); statErr == nil && info.IsDir() {
+						isDir = true
+					}
+				}
+				child := &state.FileTreeNode{
+					Name:  name,
+					Path:  full,
+					IsDir: isDir,
+					Open:  openPaths != nil && openPaths[full],
+				}
+				kids = append(kids, child)
+			}
+			sort.Slice(kids, func(i, j int) bool {
+				if kids[i].IsDir != kids[j].IsDir {
+					return kids[i].IsDir
+				}
+				return strings.ToLower(kids[i].Name) < strings.ToLower(kids[j].Name)
+			})
+		}
+		update(func() {
+			node.Loading = false
+			node.Loaded = true
+			if err != nil {
+				node.LoadErr = err.Error()
+				return
+			}
+			node.Children = kids
+			if openPaths != nil {
+				for _, child := range kids {
+					if child.IsDir && child.Open {
+						a.loadFileTreeDir(st, child, openPaths)
+					}
+				}
+			}
+			a.Bus.NotifyPopoutWindows()
+		})
+	}()
+}

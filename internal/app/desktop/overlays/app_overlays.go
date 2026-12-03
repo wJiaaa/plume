@@ -1,0 +1,112 @@
+// app_overlays.go 统一挂载主窗口常驻浮层、弹出菜单、确认弹窗、灯箱与顶部提示条，保证退场动画完整播完。
+package overlays
+
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop float32) {
+	// 常驻 Overlay 节点以保证退场动画播完。
+	ui.Overlay(c, func() {})
+	a.Bus.BuildSidebarDrawer(c, p, drawerTop)
+	// 以下弹层/弹窗在关闭态前置短路，避免进入函数即把 ~1.2KB 的 palette 值拷贝逃逸到堆上。
+	if a.SessionList.Menu != nil {
+		a.Bus.BuildSessionMenu(c, p)
+	}
+	if a.ProjectMenu != nil {
+		a.Bus.BuildProjectMenu(c, p)
+	}
+	if a.SessionList.ProjectSortMenuOpen {
+		a.Bus.BuildProjectSortMenu(c, p)
+	}
+	if a.ProjectPickerOpen {
+		a.Bus.BuildProjectPickerPopover(c, p)
+	}
+	if a.BranchMenuOpen {
+		a.Bus.BuildBranchMenuPopover(c, p)
+	}
+	if a.PermMenuOpen {
+		a.Bus.BuildPermissionMenu(c, p)
+	}
+	if a.NotifyMenuOpen {
+		a.buildNotifyMenu(c, p)
+	}
+	if a.ContextMenuOpen {
+		a.buildContextPopover(c, p)
+	}
+	if a.QuotePreviewID != "" {
+		a.buildQuotePreviewPopover(c, p)
+	}
+	if a.Ac.Open {
+		a.Bus.BuildComposerAutocompletePopover(c, p)
+	}
+	if a.ThinkingMenuOpen {
+		a.Bus.BuildThinkingMenu(c, p)
+	}
+	if a.PanelAddMenuOpen {
+		a.Bus.BuildPanelAddMenu(c, p)
+	}
+	if a.ModelMenuOpen {
+		a.Bus.BuildModelMenu(c, p)
+	}
+	a.buildCmdKOverlay(c, p)
+	a.Bus.BuildSettingsOverlay(c, p)
+	if a.SettingsOpen {
+		a.Bus.BuildSettingsModelsOverlays(c, p)
+	}
+	if a.SessionList.Rename != nil {
+		a.Bus.BuildSessionRenameDialog(c, p)
+	}
+	if a.SessionList.ConfirmDelete != nil {
+		a.Bus.BuildSessionDeleteDialog(c, p)
+	}
+	if a.ProjectFoldersModal != "" {
+		a.Bus.BuildProjectFoldersDialog(c, p)
+	}
+	if a.ProjectRemoveConfirm != nil {
+		a.Bus.BuildProjectRemoveDialog(c, p)
+	}
+	if a.ProjectCreate != nil {
+		a.Bus.BuildProjectCreateDialog(c, p)
+	}
+	if a.FullAccessConfirm {
+		a.Bus.BuildFullAccessConfirmDialog(c, p)
+	}
+	if a.RevertConfirm != nil {
+		a.buildRevertConfirmDialog(c, p)
+	}
+	if a.RetryConfirm {
+		a.buildRetryConfirmDialog(c, p)
+	}
+	if a.ArchivedClearConfirm {
+		a.buildArchivedClearDialog(c, p)
+	}
+	if a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 {
+		a.Bus.BuildStorageAndArchiveConfirmDialogs(c, p)
+	}
+	if a.TerminalCloseConfirm != nil {
+		a.Bus.BuildTerminalCloseConfirmDialog(c, p)
+	}
+	if a.TerminalRename != nil {
+		a.Bus.BuildTerminalRenameDialog(c, p)
+	}
+	if (a.FileDeleteConfirm != nil && len(a.FileDeleteConfirm.Paths) > 0) || a.FileConflictConfirm != nil {
+		a.Bus.BuildFilesConfirmDialogs(c, p)
+	}
+	if a.FileCandidatesMenu != nil && len(a.FileCandidatesMenu.Candidates) > 0 {
+		a.Bus.BuildFileCandidatesPopover(c, p)
+	}
+	if a.ModelSwitchConfirm != nil {
+		a.Bus.BuildModelSwitchConfirmDialog(c, p)
+	}
+	if a.SkinStudio.SaveDialogOpen || a.SkinStudio.ImportDialogOpen || a.SkinStudio.RemoveConfirm != nil {
+		a.Bus.BuildSkinStudioDialogs(c, p)
+	}
+	if a.Lightbox != nil && len(a.Lightbox.Images) > 0 {
+		a.buildImageLightbox(c, p)
+	}
+	a.Bus.BuildSidebarHoverCard(c, p, drawerTop)
+	a.Bus.BuildSidebarCarriedPill(c, p)
+	a.buildToastViewport(c, p)
+}

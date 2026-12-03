@@ -1,0 +1,327 @@
+// panel.go 定义右侧多标签面板、终端、文件树、Git、预览器与换肤工坊共享状态模型。
+package state
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/kit"
+	"plume/internal/core/skinstudio"
+	"plume/internal/ui/tokens/theme"
+)
+
+// panelHostState 封装右侧多标签面板、内嵌终端与独立多窗口（会话窗/面板窗）状态。
+type PanelHostState struct {
+	NewTerminal        TerminalFactory
+	PanelOpen          bool
+	PanelResizer       kit.EdgeResizerState
+	PanelLastBodyW     float32
+	PanelHandle        ui.Handle
+	PanelRect          ui.Rect
+	FilesDropHandler   func(st *FilesPanelState, paths []string) bool
+	PanelTabs          []*PanelTab
+	PanelTabScroll     ui.ScrollState
+	PanelTabScrollToID int
+	PanelHeader        PanelHeaderState
+	ActivePanelTabID   int
+	NextPanelTabID     int
+	NextTerminalNum    int
+	PanelAddMenuOpen   bool
+	PanelAddMenuIdx    int
+	PanelAddBtnHandle  ui.Handle
+	PanelAddMenuHandle ui.Handle
+	SessionPanels      map[string]*SessionPanelState
+	SessionWindows     map[string]*SessionPopoutWindow
+	PanelWindows       []*PanelPopoutWindow
+	NextPanelWinID     int
+}
+
+// terminalFactory 创建终端实例，默认用 terminal.New，测试里可换成自定义 shell 或故障替身。
+type TerminalFactory func(opts terminal.Options) (*terminal.Terminal, error)
+
+type PanelTabKind string
+
+const (
+	PanelStart      PanelTabKind = "start"
+	PanelTerminal   PanelTabKind = "terminal"
+	PanelFiles      PanelTabKind = "files"
+	PanelPreview    PanelTabKind = "preview"
+	PanelGit        PanelTabKind = "git"
+	PanelSkinStudio PanelTabKind = "skin-studio"
+)
+
+// panelTab 是右侧边面板里的一个标签页。
+type PanelTab struct {
+	Id     int
+	Kind   PanelTabKind
+	Handle ui.Handle
+
+	// 开始页滚动状态
+	StartScroll ui.ScrollState
+
+	// 终端标签字段
+	Number             int
+	Gen                int
+	Dir                string
+	Term               *terminal.Terminal
+	Title              string
+	CustomTitle        string
+	Exited             bool
+	ExitCode           int
+	InitErr            string
+	SearchOpen         bool
+	SearchFocusPending bool
+	SearchQuery        string
+	SearchHandle       ui.Handle
+	SearchStatus       terminal.SearchStatus
+	TermDarkMix        float32
+	TermDarkMixSet     bool
+	TermThemeBg        ui.Color
+	TermThemeFg        ui.Color
+	TermFontFamily     string
+	TermFontSize       float32
+
+	// 非终端面板状态
+	Files   *FilesPanelState
+	Preview *PreviewPanelState
+	Git     *GitPanelState
+}
+
+type FileTreeNode struct {
+	Name     string
+	Path     string
+	IsDir    bool
+	Open     bool
+	Loaded   bool
+	Loading  bool
+	LoadErr  string
+	Children []*FileTreeNode
+}
+
+type FileSearchHit struct {
+	Rel  string
+	Path string
+}
+
+type FilesPanelState struct {
+	RootPath         string
+	ExtraRoots       []string
+	Roots            []*FileTreeNode
+	SelectedPath     string
+	SelectedPaths    map[string]bool
+	AnchorPath       string
+	PendingFocusPath string
+	FocusHandle      ui.Handle
+	Query            string
+	PrevQuery        string
+	SearchScope      string
+	SearchHits       []FileSearchHit
+	Searching        bool
+	SearchGen        int
+	SearchCancel     context.CancelFunc
+	SearchTimer      *time.Timer
+	TreeListState    ui.ListState
+	SearchListState  ui.ListState
+	TreeScroll       ui.ScrollState
+	SearchScroll     ui.ScrollState
+
+	CreatingFile  bool
+	CreatingDir   bool
+	CreateBaseDir string
+	NewFileDraft  string
+	NewFileInput  ui.Handle
+
+	RenamingPath       string
+	RenameDraft        string
+	RenameInput        ui.Handle
+	RenameFocusPending bool
+
+	Clipboard       FileClipboard
+	DragActivePath  string
+	DragDeltaX      float32
+	DragDeltaY      float32
+	DragRowRects    map[string]ui.Rect
+	DragSourcePaths []string
+	DragHoverDir    string
+	DragHoverSince  time.Time
+
+	WatchCancel context.CancelFunc
+	WatchGen    int
+}
+
+func (st *FilesPanelState) StopWatchers() {
+	st.WatchGen++
+	if st.WatchCancel != nil {
+		st.WatchCancel()
+		st.WatchCancel = nil
+	}
+	st.StopSearch()
+}
+
+func (st *FilesPanelState) StopSearch() {
+	if st.SearchTimer != nil {
+		st.SearchTimer.Stop()
+		st.SearchTimer = nil
+	}
+	if st.SearchCancel != nil {
+		st.SearchCancel()
+		st.SearchCancel = nil
+	}
+}
+
+func (st *FilesPanelState) AllRoots() []string {
+	var out []string
+	if st.RootPath != "" {
+		out = append(out, filepath.Clean(st.RootPath))
+	}
+	for _, r := range st.ExtraRoots {
+		c := filepath.Clean(r)
+		if c != "" && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// MaxPreviewFileBytes 限制内建文本/代码预览加载上限（4 MiB 超过走大文件提示卡）。
+const MaxPreviewFileBytes = 4 * 1024 * 1024
+
+// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单。
+func (a *App) ClosePanelAddMenu() {
+	a.PanelAddMenuOpen = false
+	a.PanelAddMenuIdx = -1
+}
+
+// InsertPanelTab 插入新建面板标签：若当前停在开始页（或只剩开始页），原地替换它，不并排留空开始页。
+func (a *App) InsertPanelTab(tab *PanelTab) {
+	if cur := a.ActivePanelTab(); cur != nil && cur.Kind == PanelStart {
+		for i, existing := range a.PanelTabs {
+			if existing.Id == cur.Id {
+				a.PanelTabs[i] = tab
+				a.ActivePanelTabID = tab.Id
+				return
+			}
+		}
+	}
+	if len(a.PanelTabs) == 1 && a.PanelTabs[0].Kind == PanelStart {
+		a.PanelTabs[0] = tab
+		a.ActivePanelTabID = tab.Id
+		return
+	}
+	a.PanelTabs = append(a.PanelTabs, tab)
+	a.ActivePanelTabID = tab.Id
+}
+
+// DropActiveStartTab 在从开始页切换到已打开的单实例面板时顺手移除该开始页标签。
+func (a *App) DropActiveStartTab() {
+	cur := a.ActivePanelTab()
+	if cur == nil || cur.Kind != PanelStart {
+		return
+	}
+	for i, existing := range a.PanelTabs {
+		if existing.Id == cur.Id {
+			a.PanelTabs = append(a.PanelTabs[:i], a.PanelTabs[i+1:]...)
+			return
+		}
+	}
+}
+
+// ActivePanelTab 返回当前激活的右侧面板标签页（越界时回退到首标签）。
+func (a *App) ActivePanelTab() *PanelTab {
+	for _, tab := range a.PanelTabs {
+		if tab.Id == a.ActivePanelTabID {
+			return tab
+		}
+	}
+	if len(a.PanelTabs) > 0 {
+		a.ActivePanelTabID = a.PanelTabs[0].Id
+		return a.PanelTabs[0]
+	}
+	return nil
+}
+
+// FindPanelTabByKind 查找首个指定类型的右侧面板标签页。
+func (a *App) FindPanelTabByKind(kind PanelTabKind) *PanelTab {
+	for _, tab := range a.PanelTabs {
+		if tab.Kind == kind {
+			return tab
+		}
+	}
+	return nil
+}
+
+type FileClipboard struct {
+	Paths []string
+	Cut   bool
+}
+
+type FileDeleteConfirmState struct {
+	St    *FilesPanelState
+	Paths []string
+}
+
+type FileConflictConfirmState struct {
+	St     *FilesPanelState
+	Srcs   []string
+	DstDir string
+	Cut    bool
+	Name   string
+}
+
+type PanelHeaderState struct {
+	Maximized         bool
+	RevealActiveTab   bool
+	LastActiveTabID   int
+	LastTabCount      int
+	LastActiveLabel   string
+	LastPanelOpen     bool
+	LastMaximized     bool
+	LastScrollMaxX    float32
+	LastScrollViewW   float32
+	LastWheelAt       time.Time
+	NativeSideways    bool
+	WheelTargetX      float32
+	WheelActive       bool
+	MiddleDownTabID   int
+	PendingCloseTabID int
+}
+
+type TerminalCloseConfirmState struct {
+	TabID  int
+	Title  string
+	Popout *PanelPopoutWindow
+}
+
+type TerminalRenameState struct {
+	TabID        int
+	Draft        string
+	InputHandle  ui.Handle
+	FocusPending bool
+}
+
+type SkinStudioState struct {
+	Store     *skinstudio.Store
+	View      skinstudio.View
+	LoadErr   error
+	ActionErr error
+
+	OverrideKey string
+	OverrideRev int
+	OverrideVal *theme.SkinOverride
+
+	Scroll            ui.ScrollState
+	SaveDialogOpen    bool
+	SaveName          string
+	SaveInputHandle   ui.Handle
+	SaveFocusPending  bool
+	ImportDialogOpen  bool
+	ImportSource      string
+	ImportInputHandle ui.Handle
+	ImportFocusPend   bool
+	RemoveConfirm     *skinstudio.StudioSkin
+}

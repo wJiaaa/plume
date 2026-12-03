@@ -1,0 +1,259 @@
+// bus_wire.go 在主应用壳层装配 state.Bus 跨大域回调槽，并提供懒装配兜底以兼容测试零值构造。
+package shell
+
+import (
+	"github.com/egoist/mygo/ui"
+	chatcomposer "plume/internal/app/chat/composer"
+	chatfilelink "plume/internal/app/chat/filelink"
+	chatmd "plume/internal/app/chat/markdown"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
+	chattranscript "plume/internal/app/chat/transcript"
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskmedia "plume/internal/app/desktop/media"
+	deskoverlays "plume/internal/app/desktop/overlays"
+	deskupdater "plume/internal/app/desktop/updater"
+	deskwin "plume/internal/app/desktop/windows"
+	panelfiles "plume/internal/app/panel/files"
+	panelframe "plume/internal/app/panel/frame"
+	panelgit "plume/internal/app/panel/git"
+	panelpreview "plume/internal/app/panel/preview"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
+	panelterminal "plume/internal/app/panel/terminal"
+	setdialog "plume/internal/app/settings/dialog"
+	setmodels "plume/internal/app/settings/models"
+	setproviders "plume/internal/app/settings/providers"
+	setstorage "plume/internal/app/settings/storage"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarrail "plume/internal/app/sidebar/rail"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/ui/tokens/theme"
+	"time"
+)
+
+func bind0(s *state.App, fn func(*state.App)) func()             { return func() { fn(s) } }
+func bind0R[R any](s *state.App, fn func(*state.App) R) func() R { return func() R { return fn(s) } }
+func bind0R2[R1, R2 any](s *state.App, fn func(*state.App) (R1, R2)) func() (R1, R2) {
+	return func() (R1, R2) { return fn(s) }
+}
+func bind0R3[R1, R2, R3 any](s *state.App, fn func(*state.App) (R1, R2, R3)) func() (R1, R2, R3) {
+	return func() (R1, R2, R3) { return fn(s) }
+}
+func bind1[A any](s *state.App, fn func(*state.App, A)) func(A) { return func(x A) { fn(s, x) } }
+func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
+	return func(x A) R { return fn(s, x) }
+}
+func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
+	return func(x A) (R1, R2) { return fn(s, x) }
+}
+func bind2[A, B any](s *state.App, fn func(*state.App, A, B)) func(A, B) {
+	return func(x A, y B) { fn(s, x, y) }
+}
+func bind2R[A, B, R any](s *state.App, fn func(*state.App, A, B) R) func(A, B) R {
+	return func(x A, y B) R { return fn(s, x, y) }
+}
+func bind2R2[A, B, R1, R2 any](s *state.App, fn func(*state.App, A, B) (R1, R2)) func(A, B) (R1, R2) {
+	return func(x A, y B) (R1, R2) { return fn(s, x, y) }
+}
+func bind3[A, B, C any](s *state.App, fn func(*state.App, A, B, C)) func(A, B, C) {
+	return func(x A, y B, z C) { fn(s, x, y, z) }
+}
+func bind4[A, B, C, D any](s *state.App, fn func(*state.App, A, B, C, D)) func(A, B, C, D) {
+	return func(x A, y B, z C, w D) { fn(s, x, y, z, w) }
+}
+func bindVar1[A any](s *state.App, fn func(*state.App, ...A)) func(...A) {
+	return func(xs ...A) { fn(s, xs...) }
+}
+
+// ensureBus 确保状态总线已完成接线（含跳过 newApp 直接构造 &app{} 的测试场景）。
+func (a *app) ensureBus() {
+	if !a.Bus.Wired {
+		a.wireBus()
+	}
+}
+
+// wireBus 将主应用与各垂直原子业务包的跨大域动作绑定到 state.Bus。
+func (a *app) wireBus() {
+	a.Bus.Wired = true
+	s := &a.App
+	a.Bus.AddProjectFromDialog = bind0(s, sidebarproj.AddProjectFromDialog)
+	a.Bus.RefreshGitStatusFor = bind2(s, sidebarproj.RefreshGitStatusFor)
+	a.Bus.SyncCurrentSessionPanelPersistence = bind0(s, deskwin.SyncCurrentSessionPanelPersistence)
+	a.Bus.NotifyPopoutWindows = bind0(s, deskwin.NotifyPopoutWindows)
+	a.Bus.ClosePanelWindow = bind2(s, deskwin.ClosePanelWindow)
+	a.Bus.PopoutPanelTab = bind2(s, deskwin.PopoutPanelTab)
+	a.Bus.PlumeEditorTheme = bind2R(s, chatmd.PlumeEditorTheme)
+	a.Bus.ReplyMarkdownTheme = bind1R(s, chatmd.ReplyMarkdownTheme)
+	a.Bus.ConfigureDocumentMarkdownOptions = bind4(s, chatmd.ConfigureDocumentMarkdownOptions)
+	a.Bus.ResolvedDarkTarget = a.resolvedDarkTarget
+	a.Bus.SetThemeSource = a.setThemeSource
+	a.Bus.HasBlockingNavModal = bind2R(s, deskbridge.HasBlockingNavModal)
+	a.Bus.ToggleSidebarClean = bind0(s, deskbridge.ToggleSidebarClean)
+	a.Bus.OpenFilePreview = bind2(s, panelpreview.OpenFilePreview)
+	a.Bus.OpenFilePreviewAtLine = bind3(s, panelpreview.OpenFilePreviewAtLine)
+	a.Bus.FocusPreviewPanel = bind1(s, panelpreview.FocusPreviewPanel)
+	a.Bus.PreviewRelPath = bind1R(s, panelpreview.PreviewRelPath)
+	a.Bus.OpenFilesPanel = bind1(s, panelfiles.OpenFilesPanel)
+	a.Bus.StartTerminal = bind1(s, panelterminal.StartTerminal)
+	a.Bus.NewTerminalTab = bind0R(s, panelframe.NewTerminalTab)
+	a.Bus.ForceClosePanelTab = bind2(s, panelframe.ForceClosePanelTab)
+	a.Bus.ActiveSkinOverride = bind0R(s, panelskinstudio.ActiveSkinOverride)
+	a.Bus.ActiveStudioSkin = bind0R2(s, panelskinstudio.ActiveStudioSkin)
+	a.Bus.ApplySkinStudioID = bind1R(s, panelskinstudio.ApplySkinStudioID)
+	a.Bus.OpenSkinStudioPanel = bind1(s, panelskinstudio.OpenSkinStudioPanel)
+	a.Bus.HasSkinStudioDialog = bind0R(s, panelskinstudio.HasSkinStudioDialog)
+	a.Bus.SkinStudioDisplayName = panelskinstudio.SkinStudioDisplayName
+	a.Bus.SetWindowVibrancy = a.setWindowVibrancy
+	a.Bus.SetFontSmoothingPreference = a.setFontSmoothingPreference
+	a.Bus.SetGateway = a.setGateway
+	a.Bus.ToggleModelStar = bind1(s, chatmodelmenu.ToggleModelStar)
+	a.Bus.ChangeLocale = bind1(s, deskbridge.ChangeLocale)
+	a.Bus.CurrentChosenLocale = bind0R(s, deskbridge.CurrentChosenLocale)
+	a.Bus.IsOpenAtLogin = bind0R(s, deskupdater.IsOpenAtLogin)
+	a.Bus.ToggleOpenAtLogin = bind1(s, deskupdater.ToggleOpenAtLogin)
+	a.Bus.ToggleCmdK = bind1(s, deskoverlays.ToggleCmdK)
+	a.Bus.OpenSession = a.openSession
+	a.Bus.ReloadSessions = a.reloadSessions
+	a.Bus.RestoreDraft = a.restoreDraft
+	a.Bus.DisposeSessionView = a.disposeSessionView
+	a.Bus.OpenSessionDeleteConfirm = bind1(s, sidebarsess.OpenSessionDeleteConfirm)
+	a.Bus.SetSessionArchived = bind2(s, sidebarsess.SetSessionArchived)
+	a.Bus.SetSessionActivity = bind2(s, sidebarsess.SetSessionActivity)
+	a.Bus.PruneHistorySession = bind1(s, sidebarsess.PruneHistorySession)
+	a.Bus.RemoveCollapsedThread = bindVar1(s, sidebarsess.RemoveCollapsedThread)
+	a.Bus.RequestPermissionModeChange = bind1(s, chattools.RequestPermissionModeChange)
+	a.Bus.SyncSessionModelAndEffortOnSwitch = bind0(s, chatmodelmenu.SyncSessionModelAndEffortOnSwitch)
+	a.Bus.OnWorkspaceChanged = bind0(s, sidebarproj.OnWorkspaceChanged)
+	a.Bus.OnSessionArchivedOrDeleted = bind3(s, deskwin.OnSessionArchivedOrDeleted)
+	a.Bus.RestoreSessionPanelState = bind1(s, deskwin.RestoreSessionPanelState)
+	a.Bus.ExportAllSQLite = a.exportAllSQLite
+	a.Bus.GarbageCollectMediaAsync = bind0(s, deskmedia.GarbageCollectMediaAsync)
+	a.Bus.ForgetSessionScratchAsync = bindVar1(s, deskmedia.ForgetSessionScratchAsync)
+	a.Bus.AppVersionString = bind0R(s, deskupdater.AppVersionString)
+	a.Bus.UpdateProgressRatio = bind0R(s, deskupdater.UpdateProgressRatio)
+	a.Bus.CheckForUpdates = bind1(s, deskupdater.CheckForUpdates)
+	a.Bus.InstallPendingUpdate = bind0(s, deskupdater.InstallPendingUpdate)
+	a.Bus.RelaunchForUpdate = bind0(s, deskupdater.RelaunchForUpdate)
+	a.Bus.HandleFilesDropCopy = bind2R(s, panelfiles.HandleFilesDropCopy)
+	a.Bus.HasMainGitDialog = bind0R(s, panelgit.HasMainGitDialog)
+	a.Bus.HasSettingsChildOverlay = bind0R(s, setdialog.HasSettingsChildOverlay)
+	a.Bus.AttachFilePaths = a.attachFilePaths
+	a.Bus.ConfirmRevertMessage = a.confirmRevertMessage
+	a.Bus.RetryLastTurn = a.retryLastTurn
+	a.Bus.CurrentContextUsage = bind0R2(s, chatcomposer.CurrentContextUsage)
+	a.Bus.HasPendingApprovalForSession = bind1R(s, chattools.HasPendingApprovalForSession)
+	a.Bus.NewChatInProject = bind1(s, sidebarproj.NewChatInProject)
+	a.Bus.ProjectNameForSession = bind1R(s, sidebarsess.ProjectNameForSession)
+	a.Bus.SetSessionPinned = bind2(s, sidebarsess.SetSessionPinned)
+	a.Bus.BubbleMarkdownTheme = bind1R(s, chatmd.BubbleMarkdownTheme)
+	a.Bus.EnqueueToView = a.enqueueToView
+	a.Bus.ModelForSession = bind1R2(s, chatmodelmenu.ModelForSession)
+	a.Bus.SaveCurrentDraft = a.saveCurrentDraft
+	a.Bus.SessionTitleByID = a.sessionTitleByID
+	a.Bus.ShowSession = a.showSession
+	a.Bus.StartTurn = a.startTurn
+	a.Bus.BuildSinglePanelTabContent = bind4(s, panelframe.BuildSinglePanelTabContent)
+	a.Bus.CleanupPanelTab = bind1(s, panelframe.CleanupPanelTab)
+	a.Bus.LoadFilePreview = bind1(s, panelpreview.LoadFilePreview)
+	a.Bus.PanelTabNeedsCloseConfirm = bind1R(s, panelterminal.PanelTabNeedsCloseConfirm)
+	a.Bus.RebindFilesPanel = bind4(s, panelfiles.RebindFilesPanel)
+	a.Bus.RefreshGitPanel = bind1(s, panelgit.RefreshGitPanel)
+	a.Bus.ResetPanelHeaderTransient = bind0(s, panelframe.ResetPanelHeaderTransient)
+	a.Bus.ResolvedThemePalette = bind1R(s, panelskinstudio.ResolvedThemePalette)
+	a.Bus.ChooseSkinStudioSystemTheme = bind1(s, panelskinstudio.ChooseSkinStudioSystemTheme)
+	a.Bus.DeleteAllArchivedSessions = bind0(s, setstorage.DeleteAllArchivedSessions)
+	a.Bus.OpenGitPanel = bind1(s, panelgit.OpenGitPanel)
+	a.Bus.TogglePanelKindShortcut = bind2(s, panelframe.TogglePanelKindShortcut)
+	a.Bus.PanelTabIcon = panelframe.PanelTabIcon
+	a.Bus.PanelTabLabel = panelframe.PanelTabLabel
+	a.Bus.PanelTabLabelFor = panelframe.PanelTabLabelFor
+	a.Bus.PanelTabHasGitDialog = panelgit.PanelTabHasGitDialog
+	a.Bus.BuildFilesConfirmDialogs = bind2(s, panelfiles.BuildFilesConfirmDialogs)
+	a.Bus.BuildPanelAddMenu = bind2(s, panelframe.BuildPanelAddMenu)
+	a.Bus.BuildSettingsModelsOverlays = bind2(s, setmodels.BuildSettingsModelsOverlays)
+	a.Bus.BuildSettingsOverlay = bind2(s, setdialog.BuildSettingsOverlay)
+	a.Bus.BuildSkinStudioDialogs = bind2(s, panelskinstudio.BuildSkinStudioDialogs)
+	a.Bus.BuildStorageAndArchiveConfirmDialogs = bind2(s, setstorage.BuildStorageAndArchiveConfirmDialogs)
+	a.Bus.BuildTerminalCloseConfirmDialog = bind2(s, panelterminal.BuildTerminalCloseConfirmDialog)
+	a.Bus.BuildTerminalRenameDialog = bind2(s, panelterminal.BuildTerminalRenameDialog)
+	a.Bus.BuildBranchMenuPopover = bind2(s, sidebarproj.BuildBranchMenuPopover)
+	a.Bus.BuildComposerAutocompletePopover = bind2(s, chatcomposer.BuildComposerAutocompletePopover)
+	a.Bus.BuildFileCandidatesPopover = bind2(s, chatfilelink.BuildFileCandidatesPopover)
+	a.Bus.BuildFullAccessConfirmDialog = bind2(s, chattools.BuildFullAccessConfirmDialog)
+	a.Bus.BuildModelMenu = bind2(s, chatmodelmenu.BuildModelMenu)
+	a.Bus.BuildModelSwitchConfirmDialog = bind2(s, chatmodelmenu.BuildModelSwitchConfirmDialog)
+	a.Bus.BuildPermissionMenu = bind2(s, chattools.BuildPermissionMenu)
+	a.Bus.BuildProjectCreateDialog = bind2(s, sidebarproj.BuildProjectCreateDialog)
+	a.Bus.BuildProjectFoldersDialog = bind2(s, sidebarproj.BuildProjectFoldersDialog)
+	a.Bus.BuildProjectMenu = bind2(s, sidebarproj.BuildProjectMenu)
+	a.Bus.BuildProjectPickerPopover = bind2(s, sidebarproj.BuildProjectPickerPopover)
+	a.Bus.BuildProjectRemoveDialog = bind2(s, sidebarproj.BuildProjectRemoveDialog)
+	a.Bus.BuildProjectSortMenu = bind2(s, sidebarsess.BuildProjectSortMenu)
+	a.Bus.BuildSessionDeleteDialog = bind2(s, sidebarsess.BuildSessionDeleteDialog)
+	a.Bus.BuildSessionMenu = bind2(s, sidebarsess.BuildSessionMenu)
+	a.Bus.BuildSessionRenameDialog = bind2(s, sidebarsess.BuildSessionRenameDialog)
+	a.Bus.BuildSidebarCarriedPill = bind2(s, sidebarproj.BuildSidebarCarriedPill)
+	a.Bus.BuildSidebarDrawer = bind3(s, sidebarrail.BuildSidebarDrawer)
+	a.Bus.BuildSidebarHoverCard = bind3(s, sidebarsess.BuildSidebarHoverCard)
+	a.Bus.HasFocusedPopoutWindow = bind0R(s, deskwin.HasFocusedPopoutWindow)
+	a.Bus.SaveCurrentSessionPanelState = bind0(s, deskwin.SaveCurrentSessionPanelState)
+	a.Bus.CloseAllSessionTerminals = bind0(s, deskwin.CloseAllSessionTerminals)
+	a.Bus.StartAutoUpdateLoop = bind1(s, deskupdater.StartAutoUpdateLoop)
+	a.Bus.OpenAboutAndCheckUpdates = bind0(s, deskupdater.OpenAboutAndCheckUpdates)
+	a.Bus.BuildThinkingMenu = bind2(s, chatrun.BuildThinkingMenu)
+	a.Bus.AllDisplayProviders = bind0R(s, setproviders.AllDisplayProviders)
+	a.Bus.OpenSessionWindow = bind1(s, deskwin.OpenSessionWindow)
+	a.Bus.ExportSessionMarkdown = a.exportSessionMarkdown
+	a.Bus.ExportSessionSQLite = a.exportSessionSQLite
+	a.Bus.HasAnyOverlayOpen = a.hasAnyOverlayOpen
+	a.Bus.SessionDescendants = bind1R(s, chatmodelmenu.SessionDescendants)
+	a.Bus.MoveSessionToProject = bind2(s, sidebarproj.MoveSessionToProject)
+	a.Bus.SetAllProjectsCollapsed = bind1(s, sidebarproj.SetAllProjectsCollapsed)
+	a.Bus.SetGlobalProjectSortMode = bind1(s, sidebarproj.SetGlobalProjectSortMode)
+	a.Bus.OpenFilesPanelFor = bind3(s, panelfiles.OpenFilesPanelFor)
+	a.Bus.OpenGitPanelFor = bind2(s, panelgit.OpenGitPanelFor)
+	a.Bus.SyncOpenPanelsWorkspace = bind1(s, panelframe.SyncOpenPanelsWorkspace)
+	a.Bus.InvalidateAutocompleteCaches = bind0(s, chatcomposer.InvalidateAutocompleteCaches)
+	a.Bus.BuildSessionTreeNodes = func(p0 *ui.Context, p1 string, p2 string, p3 []state.SessionTreeNode, p4 []string, p5 bool, p6 time.Time, p7 theme.Palette) {
+		sidebarrail.BuildSessionTreeNodes(&a.App, p0, p1, p2, p3, p4, p5, p6, p7)
+	}
+	a.Bus.EffectiveDarkTarget = bind1R(s, panelskinstudio.EffectiveDarkTarget)
+	a.Bus.HasModalBackdropOpen = bind0R(s, deskbridge.HasModalBackdropOpen)
+	a.Bus.HasUpdateIndicator = bind0R(s, deskupdater.HasUpdateIndicator)
+	a.Bus.IsSessionHighlightedInSidebar = bind1R(s, deskwin.IsSessionHighlightedInSidebar)
+	a.Bus.UnreadNotificationCount = bind0R(s, deskoverlays.UnreadNotificationCount)
+	a.Bus.StepHistory = a.stepHistory
+	a.Bus.BuildComposerWorkspaceBar = bind2(s, sidebarproj.BuildComposerWorkspaceBar)
+	a.Bus.CurrentScope = bind0R(s, sidebarproj.CurrentScope)
+	a.Bus.EffectivePermission = bind0R3(s, sidebarproj.EffectivePermission)
+	a.Bus.RefreshProjectConfigFor = bind1(s, sidebarproj.RefreshProjectConfigFor)
+	a.Bus.MediaThumbBitmapState = bind2R2(s, deskmedia.MediaThumbBitmapState)
+	a.Bus.OpenMarkdownImageLightbox = bind4(s, deskmedia.OpenMarkdownImageLightbox)
+	a.Bus.OpenSingleMarkdownImageLightbox = bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox)
+	a.Bus.PushDraftToSessionWindow = bind2(s, deskwin.PushDraftToSessionWindow)
+	a.Bus.RunCommandInTerminal = bind2(s, panelterminal.RunCommandInTerminal)
+	a.Bus.SelectSettingsProvider = bind1(s, setproviders.SelectSettingsProvider)
+	a.Bus.ReplaceSessionSummary = bind1(s, sidebarsess.ReplaceSessionSummary)
+	a.Bus.AddAttachmentsFromDialog = a.addAttachmentsFromDialog
+	a.Bus.TryPasteClipboardImage = a.tryPasteClipboardImage
+	a.Bus.SendFromComposer = a.sendFromComposer
+	a.Bus.RemoveQueueItem = a.removeQueueItem
+	a.Bus.EditQueueItem = a.editQueueItem
+	a.Bus.MoveQueueItem = a.moveQueueItem
+	a.Bus.SendQueueItemNow = a.sendQueueItemNow
+	a.Bus.StopCurrent = a.stopCurrent
+	a.Bus.ContinueCurrent = a.continueCurrent
+	a.Bus.BeginInlineEdit = a.beginInlineEdit
+	a.Bus.CancelInlineEdit = a.cancelInlineEdit
+	a.Bus.SubmitInlineEdit = a.submitInlineEdit
+	a.Bus.RequestRevertMessage = a.requestRevertMessage
+	a.Bus.ForkAtMessage = a.forkAtMessage
+	a.Bus.AddQuote = a.addQuote
+	a.Bus.RemoveQuote = a.removeQuote
+	a.Bus.BuildComposer = bind3(s, chatcomposer.BuildComposer)
+	a.Bus.BuildThinkingBlock = func(p0 *ui.Context, p1 *state.SessionView, p2 *state.ChatMessage, p3 bool, p4 theme.Palette) {
+		chattranscript.BuildThinkingBlock(&a.App, p0, p1, p2, p3, p4)
+	}
+}

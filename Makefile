@@ -13,10 +13,10 @@ fmt: ## 使用 gofmt 格式化双模块全部 Go 源码
 
 vet: ## 运行双模块 go vet、全 UI 包 mygo vet 与 i18n 词表检查
 	go vet ./...
-	@for d in . ./internal/app ./internal/markdown ./internal/ui/* ./internal/view/*; do \
-		[ -d "$$d" ] || continue; \
+	@while IFS= read -r d; do \
+		[ -n "$$d" ] || continue; \
 		go tool mygo vet "$$d"; \
-	done
+	done < <(go list -f '{{.Dir}}' . ./internal/app/... ./internal/ui/...)
 	go tool mygo i18n check
 	cd pkg && go vet ./...
 
@@ -30,7 +30,7 @@ lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
 check-size: ## 检查生产 Go 文件 400 行红线与棘轮基线
 	bash scripts/ci/check-file-size.sh
 
-check-layout: ## 检查薄根入口、目录结构与 internal/app 文件数棘轮（ADR-0004）
+check-layout: ## 检查薄根入口、目录扇出 ≤ 7 与全仓单包 ≤ 12 生产文件红线（ADR-0005）
 	bash scripts/ci/check-package-layout.sh
 
 check-gates: ## 仅执行格式、vet、依赖白名单、主题同步、MyGo 防坑、文件行数、目录布局与离线 SDK 门禁
@@ -51,7 +51,7 @@ merge-parity: ## 协作合并与推送前体检（检测既有测试删改、默
 	bash scripts/ci/check-merge-parity.sh
 
 snapshots: ## 5 秒无头渲染 8 张核心界面状态并合成 build/visual-snapshots/overview.png 总览拼图
-	PLUME_WRITE_SNAPSHOTS="$(CURDIR)/build/visual-snapshots" CGO_ENABLED=0 go test -count=1 -run '^TestGenerateVisualSnapshots$$' ./internal/app
+	PLUME_WRITE_SNAPSHOTS="$(CURDIR)/build/visual-snapshots" CGO_ENABLED=0 go test -count=1 -run '^TestGenerateVisualSnapshots$$' ./internal/app/shell
 
 install-hooks: ## 安装可选本地轻量 pre-push 钩子（推送前自动跑 check-fast 与 merge-parity）
 	bash scripts/ci/install-hooks.sh
@@ -63,9 +63,9 @@ test: ## 运行双模块无头单元测试
 	cd pkg && CGO_ENABLED=0 go test -count=1 ./...
 	CGO_ENABLED=0 go test -p 1 -count=1 ./...
 
-race: ## 运行契约模块、领域核心、平台层、插件微内核、Markdown 与全套 UI 组件包的竞态检测测试
+race: ## 运行契约模块、基础设施、领域核心、插件微内核、UI 四级原子包与应用垂直原子包的竞态检测
 	cd pkg && go test -race -count=1 ./...
-	go test -race -count=1 ./internal/agent ./internal/tools ./internal/llm ./internal/providers ./internal/session ./internal/locales ./internal/workspace ./internal/sandbox ./internal/gitutil ./internal/project ./internal/magpie ./internal/platform ./internal/skinstudio ./internal/pluginhost ./internal/pluginruntime ./internal/ui/... ./internal/markdown ./internal/prefs ./internal/vault ./internal/scratch ./internal/resources ./internal/assets
+	go test -race -count=1 ./internal/infra/... ./internal/core/... ./internal/plugin/... ./internal/ui/... ./internal/app/state/... ./internal/app/panel/... ./internal/app/settings/... ./internal/app/desktop/... ./internal/app/sidebar/... ./internal/app/chat/...
 
 build: ## 构建当前平台原生桌面安装包（跳过 DMG）
 	GOFLAGS="" go tool mygo build -skip-dmg

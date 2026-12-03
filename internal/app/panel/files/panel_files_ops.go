@@ -1,0 +1,358 @@
+// panel_files_ops.go 封装文件树增删改名、剪贴复制粘贴、创建副本、外部拖入拷贝与废纸篓/永久删除动作。
+package files
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
+)
+
+func (a *view) filesEffectiveSelection(st *state.FilesPanelState, fallback string) []string {
+	if st == nil {
+		return nil
+	}
+	if fallback != "" && (len(st.SelectedPaths) == 0 || !st.SelectedPaths[fallback]) {
+		return []string{fallback}
+	}
+	out := make([]string, 0, len(st.SelectedPaths))
+	for p := range st.SelectedPaths {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	if len(out) == 0 && st.SelectedPath != "" {
+		return []string{st.SelectedPath}
+	}
+	return out
+}
+
+func (a *view) startFilesCreate(c *ui.Context, st *state.FilesPanelState, baseDir string, isDir bool) {
+	if st == nil {
+		return
+	}
+	if baseDir == "" {
+		baseDir = st.RootPath
+	}
+	st.CreatingFile = true
+	st.CreatingDir = isDir
+	st.CreateBaseDir = baseDir
+	st.NewFileDraft = ""
+	if c != nil {
+		st.NewFileInput.Focus(c)
+	}
+}
+
+func (a *view) startFilesRename(c *ui.Context, st *state.FilesPanelState, target string) {
+	if st == nil || target == "" {
+		return
+	}
+	if workspace.IsProtectedRoot(st.AllRoots(), target) {
+		a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+		return
+	}
+	st.RenamingPath = target
+	st.RenameDraft = filepath.Base(target)
+	st.RenameFocusPending = true
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) commitFilesRename(c *ui.Context, st *state.FilesPanelState) {
+	if st == nil || st.RenamingPath == "" {
+		return
+	}
+	oldPath := st.RenamingPath
+	newName := strings.TrimSpace(st.RenameDraft)
+	st.RenamingPath = ""
+	st.RenameDraft = ""
+	if newName == "" || newName == "." || newName == ".." || newName == filepath.Base(oldPath) || strings.ContainsAny(newName, `/\`) {
+		return
+	}
+	roots := st.AllRoots()
+	if workspace.IsProtectedRoot(roots, oldPath) {
+		a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+		return
+	}
+	newPath := filepath.Join(filepath.Dir(oldPath), newName)
+	if !workspace.IsWithinRoots(roots, newPath) {
+		a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+		return
+	}
+	// 仅当目标名称与原名仅大小写不同且底层 inode 相同（不区分大小写卷的纯大小写改名）时放行，
+	// 既防止大小写敏感卷覆写已有同名异大小写文件，也防止不同名硬链接触发 POSIX rename 静默 no-op。
+	oldInfo, errOld := os.Lstat(oldPath)
+	if newInfo, errNew := os.Lstat(newPath); errNew == nil {
+		isCaseOnlySame := strings.EqualFold(filepath.Base(oldPath), newName) && errOld == nil && os.SameFile(oldInfo, newInfo)
+		if !isCaseOnlySame {
+			a.PushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast(), Type: "error"})
+			return
+		}
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		a.PushToast(ui.Toast{Title: locales.FilesRenameFailedToast(err.Error()), Type: "error"})
+		return
+	}
+	if st.SelectedPath == oldPath {
+		st.SelectedPath = newPath
+	}
+	if st.SelectedPaths != nil && st.SelectedPaths[oldPath] {
+		delete(st.SelectedPaths, oldPath)
+		st.SelectedPaths[newPath] = true
+	}
+	a.repathPreviewTabs(oldPath, newPath)
+	a.refreshFilesPanel(st)
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) copyFilesToClipboard(st *state.FilesPanelState, paths []string, cut bool) {
+	if st == nil || len(paths) == 0 {
+		return
+	}
+	roots := st.AllRoots()
+	filtered := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if cut && workspace.IsProtectedRoot(roots, p) {
+			a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+			return
+		}
+		filtered = append(filtered, filepath.Clean(p))
+	}
+	st.Clipboard = state.FileClipboard{Paths: filtered, Cut: cut}
+	if cut {
+		a.PushToast(ui.Toast{Title: locales.FilesCutCountToast(len(filtered))})
+	} else {
+		a.PushToast(ui.Toast{Title: locales.FilesCopyCountToast(len(filtered))})
+	}
+}
+
+func (a *view) duplicateFilePaths(c *ui.Context, st *state.FilesPanelState, paths []string) {
+	if st == nil || len(paths) == 0 {
+		return
+	}
+	roots := st.AllRoots()
+	for _, src := range paths {
+		if workspace.IsProtectedRoot(roots, src) {
+			a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+			continue
+		}
+		dst := workspace.UniqueSiblingPath(filepath.Dir(src), filepath.Base(src))
+		if !workspace.IsWithinRoots(roots, dst) {
+			a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+			continue
+		}
+		if err := workspace.CopyPathRecursive(src, dst); err != nil {
+			a.PushToast(ui.Toast{Title: locales.FilesOpFailedToast(err.Error()), Type: "error"})
+			continue
+		}
+		st.SelectedPath = dst
+	}
+	a.refreshFilesPanel(st)
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) moveOrCopyFilePaths(c *ui.Context, st *state.FilesPanelState, srcs []string, dstDir string, cut, overwrite bool) bool {
+	if st == nil || len(srcs) == 0 || dstDir == "" {
+		return false
+	}
+	roots := st.AllRoots()
+	if !workspace.IsWithinRoots(roots, dstDir) {
+		a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+		return false
+	}
+	for _, src := range srcs {
+		if cut && !workspace.IsWithinRoots(roots, src) {
+			a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+			return false
+		}
+		if cut && workspace.IsProtectedRoot(roots, src) {
+			a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+			return false
+		}
+		if workspace.IsSelfOrDescendant(src, dstDir) {
+			a.PushToast(ui.Toast{Title: locales.FilesSelfOrChildMoveToast(), Type: "error"})
+			return false
+		}
+		dst := filepath.Join(dstDir, filepath.Base(src))
+		if filepath.Clean(src) == filepath.Clean(dst) {
+			continue
+		}
+		if !overwrite {
+			if _, err := os.Lstat(dst); err == nil {
+				a.FileConflictConfirm = &state.FileConflictConfirmState{
+					St:     st,
+					Srcs:   append([]string(nil), srcs...),
+					DstDir: dstDir,
+					Cut:    cut,
+					Name:   filepath.Base(dst),
+				}
+				if a.Update != nil {
+					a.Update(func() {})
+				}
+				if a.FocusMainWindow != nil {
+					a.FocusMainWindow()
+				}
+				return true
+			}
+		}
+	}
+	done := 0
+	for _, src := range srcs {
+		dst := filepath.Join(dstDir, filepath.Base(src))
+		if filepath.Clean(src) == filepath.Clean(dst) {
+			if !cut {
+				dst = workspace.UniqueSiblingPath(dstDir, filepath.Base(src))
+			} else {
+				continue
+			}
+		}
+		if err := workspace.TransferWithAtomicBackup(src, dst, cut, overwrite); err != nil {
+			a.PushToast(ui.Toast{Title: locales.FilesOpFailedToast(err.Error()), Type: "error"})
+			continue
+		}
+		if cut {
+			a.repathPreviewTabs(src, dst)
+		}
+		done++
+	}
+	if cut && done > 0 {
+		st.Clipboard = state.FileClipboard{}
+		a.PushToast(ui.Toast{Title: locales.FilesMovedCountToast(done), Type: "success"})
+	} else if done > 0 {
+		a.PushToast(ui.Toast{Title: locales.FilesCopyCountToast(done), Type: "success"})
+	}
+	a.refreshFilesPanel(st)
+	if c != nil {
+		c.Invalidate()
+	}
+	return done > 0
+}
+
+func (a *view) handleFilesDropCopy(st *state.FilesPanelState, paths []string) bool {
+	if st == nil || len(paths) == 0 || st.RootPath == "" {
+		return false
+	}
+	dstDir := st.RootPath
+	if st.SelectedPath != "" {
+		if info, err := os.Stat(st.SelectedPath); err == nil {
+			if info.IsDir() {
+				dstDir = st.SelectedPath
+			} else {
+				dstDir = filepath.Dir(st.SelectedPath)
+			}
+		}
+	}
+	return a.moveOrCopyFilePaths(nil, st, paths, dstDir, false, false)
+}
+
+func (a *view) trashFilePaths(c *ui.Context, st *state.FilesPanelState, paths []string) {
+	if st == nil || len(paths) == 0 {
+		return
+	}
+	roots := st.AllRoots()
+	valid := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if workspace.IsProtectedRoot(roots, p) {
+			a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+			continue
+		}
+		if !workspace.IsWithinRoots(roots, p) {
+			a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
+			continue
+		}
+		valid = append(valid, p)
+	}
+	if len(valid) == 0 {
+		return
+	}
+	// 先关闭受影响的预览标签并释放音视频句柄，避免 Windows 下文件被自身句柄占锁导致移入废纸篓失败。
+	a.closePreviewTabsUnder(c, valid)
+	removed := make([]string, 0, len(valid))
+	for _, p := range valid {
+		if err := mygo.Shell.TrashItem(p); err != nil {
+			a.PushToast(ui.Toast{Title: locales.FilesOpFailedToast(err.Error()), Type: "error"})
+			continue
+		}
+		removed = append(removed, p)
+	}
+	if len(removed) > 0 {
+		a.PushToast(ui.Toast{Title: locales.FilesTrashedCountToast(len(removed)), Type: "success"})
+		a.refreshFilesPanel(st)
+	}
+}
+
+func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []string) {
+	if st == nil || len(paths) == 0 {
+		return
+	}
+	roots := st.AllRoots()
+	valid := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if workspace.IsProtectedRoot(roots, p) {
+			a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
+			continue
+		}
+		if workspace.IsWithinRoots(roots, p) {
+			valid = append(valid, p)
+		}
+	}
+	if len(valid) == 0 {
+		return
+	}
+	a.FileDeleteConfirm = &state.FileDeleteConfirmState{St: st, Paths: valid}
+	if a.Update != nil {
+		a.Update(func() {})
+	}
+	if a.FocusMainWindow != nil {
+		a.FocusMainWindow()
+	}
+}
+
+func (a *view) confirmPermanentDeleteFiles(c *ui.Context) {
+	dc := a.FileDeleteConfirm
+	if dc == nil {
+		return
+	}
+	a.FileDeleteConfirm = nil
+	var roots []string
+	if dc.St != nil {
+		roots = dc.St.AllRoots()
+	}
+	valid := make([]string, 0, len(dc.Paths))
+	for _, p := range dc.Paths {
+		if workspace.IsProtectedRoot(roots, p) || !workspace.IsWithinRoots(roots, p) {
+			continue
+		}
+		valid = append(valid, p)
+	}
+	if len(valid) == 0 {
+		return
+	}
+	// 先关闭受影响的预览标签并释放媒体文件句柄，避免 Windows 占锁报错。
+	a.closePreviewTabsUnder(c, valid)
+	removed := make([]string, 0, len(valid))
+	for _, p := range valid {
+		if err := os.RemoveAll(p); err != nil {
+			a.PushToast(ui.Toast{Title: locales.FilesOpFailedToast(err.Error()), Type: "error"})
+			continue
+		}
+		removed = append(removed, p)
+	}
+	if len(removed) > 0 {
+		a.PushToast(ui.Toast{Title: locales.FilesDeletedCountToast(len(removed)), Type: "success"})
+		a.refreshFilesPanel(dc.St)
+	}
+}

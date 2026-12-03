@@ -1,0 +1,167 @@
+// settings_project_layers.go 负责常规页顶部的项目级配置覆写提示卡：按路径去重异步扫描 .plume/config.json 并展示覆写、放宽与拒绝项。
+package dialog
+
+import (
+	"fmt"
+	"hash/fnv"
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/core/workspace/project"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+type projectLayerTarget struct {
+	path string
+	name string
+}
+
+func (a *view) deduplicatedProjectTargets() []projectLayerTarget {
+	if len(a.Projects) == 0 {
+		return nil
+	}
+	indexByPath := make(map[string]int, len(a.Projects))
+	namesByIdx := make([][]string, 0, len(a.Projects))
+	paths := make([]string, 0, len(a.Projects))
+	for _, proj := range a.Projects {
+		clean := filepath.Clean(strings.TrimSpace(proj.Path))
+		if clean == "" || clean == "." {
+			continue
+		}
+		if idx, exists := indexByPath[clean]; exists {
+			namesByIdx[idx] = append(namesByIdx[idx], proj.Name)
+			continue
+		}
+		indexByPath[clean] = len(paths)
+		paths = append(paths, clean)
+		namesByIdx = append(namesByIdx, []string{proj.Name})
+	}
+	out := make([]projectLayerTarget, len(paths))
+	for i, p := range paths {
+		out[i] = projectLayerTarget{
+			path: p,
+			name: strings.Join(namesByIdx[i], "、"),
+		}
+	}
+	return out
+}
+
+func projectLayersSignature(targets []projectLayerTarget, globalPerm string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(globalPerm))
+	for _, t := range targets {
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(t.path))
+		_, _ = h.Write([]byte{1})
+		_, _ = h.Write([]byte(t.name))
+	}
+	return h.Sum64()
+}
+
+// ensureProjectLayersLoaded 在常规页打开或项目列表/全局权限变化时异步扫描项目配置，渲染帧零阻塞 IO。
+func (a *view) ensureProjectLayersLoaded() {
+	targets := a.deduplicatedProjectTargets()
+	globalPerm := string(a.Prefs.ResolvedPermissionMode())
+	sig := projectLayersSignature(targets, globalPerm)
+	st := &a.ProjectLayers
+
+	if len(targets) == 0 {
+		st.Loaded = true
+		st.Loading = false
+		st.Sig = sig
+		st.Items = nil
+		return
+	}
+	if st.Loaded && st.Sig == sig {
+		return
+	}
+	if st.Loading && st.Sig == sig {
+		return
+	}
+	st.Gen++
+	gen := st.Gen
+	st.Sig = sig
+	st.Loading = true
+	update := a.Update
+
+	go func() {
+		found := make([]state.ProjectLayerCard, 0, len(targets))
+		for _, target := range targets {
+			cfg := project.LoadProjectConfig(target.path, globalPerm)
+			if cfg.Found {
+				found = append(found, state.ProjectLayerCard{
+					Name: target.name,
+					Cfg:  cfg,
+				})
+			}
+		}
+		apply := func() {
+			if a.ProjectLayers.Gen != gen {
+				return
+			}
+			a.ProjectLayers.Items = found
+			a.ProjectLayers.Loaded = true
+			a.ProjectLayers.Loading = false
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+
+func (a *view) buildProjectLayerCardsSection(c *ui.Context, p theme.Palette, m locales.Messages) {
+	a.ensureProjectLayersLoaded()
+	if len(a.ProjectLayers.Items) == 0 {
+		return
+	}
+	ui.Column(c.Key("set-project-layers")).FillWidth().Gap(10).Children(func() {
+		for idx, item := range a.ProjectLayers.Items {
+			card := item
+			cfg := card.Cfg
+			ui.Column(c.Key(fmt.Sprintf("set-proj-layer-%d", idx))).FillWidth().Padding(14, 16).Gap(6).
+				Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
+				ui.Text(c, m.SettingsProjectConfigTitle(card.Name)).FontSize(13).FontWeight(500).TextColor(p.Ink)
+				ui.Text(c, cfg.Path).Font("monospace").FontSize(11.5).TextColor(p.InkFaint).Selectable()
+
+				if cfg.Error != "" {
+					ui.Text(c, cfg.Error).FontSize(12).TextColor(p.Danger).Selectable()
+				}
+				if cfg.Error == "" && len(cfg.Overrides) == 0 && len(cfg.Loosened) == 0 && len(cfg.Refused) == 0 {
+					ui.Text(c, m.SettingsProjectConfigNoOverrides()).FontSize(12).TextColor(p.InkMuted)
+				}
+				for _, ov := range cfg.Overrides {
+					ui.Column(c).FillWidth().Gap(2).Padding(2, 0).Children(func() {
+						ui.Text(c, ov.Key).Font("monospace").FontSize(12).TextColor(p.Ink)
+						ui.Row(c).Padding(0, 0, 0, 12).Gap(4).Wrap().Children(func() {
+							ui.Text(c, m.SettingsProjectConfigProjectVal()).FontSize(12).TextColor(p.InkMuted)
+							ui.Text(c, ov.ProjectValue).Font("monospace").FontSize(12).TextColor(p.Ink)
+						})
+						ui.Row(c).Padding(0, 0, 0, 12).Gap(4).Wrap().Children(func() {
+							ui.Text(c, m.SettingsProjectConfigGlobalVal()).FontSize(12).TextColor(p.InkMuted)
+							ui.Text(c, ov.GlobalValue).Font("monospace").FontSize(12).TextColor(p.InkMuted)
+							ui.Text(c, m.SettingsProjectConfigOverrode()).FontSize(12).TextColor(p.Accent)
+						})
+					})
+				}
+				for _, key := range cfg.Loosened {
+					ui.Row(c).Gap(6).Wrap().Children(func() {
+						ui.Text(c, key).Font("monospace").FontSize(12).TextColor(p.Ink)
+						ui.Text(c, m.SettingsProjectConfigLoosened()).FontSize(12).TextColor(p.InkMuted)
+					})
+				}
+				for _, key := range cfg.Refused {
+					ui.Row(c).Gap(6).Wrap().Children(func() {
+						ui.Text(c, key).Font("monospace").FontSize(12).TextColor(p.Ink)
+						ui.Text(c, m.SettingsProjectConfigRefused()).FontSize(12).TextColor(p.InkMuted)
+					})
+				}
+			})
+		}
+	})
+}

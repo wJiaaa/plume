@@ -1,0 +1,282 @@
+// preferences_appearance.go 定义外观、字号、代码主题与行内代码配色相关的偏好派生方法。
+package prefs
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	DefaultLightBgHex = "#FFFFFF"
+	DefaultLightFgHex = "#262626"
+	DefaultDarkBgHex  = "#191919"
+	DefaultDarkFgHex  = "#EEEEEE"
+	MaxFontStackLen   = 500
+)
+
+// AccentPreset 描述系统内置的强调色预设项。
+type AccentPreset struct {
+	Name  func(locales.Messages) string
+	Color ui.Color
+}
+
+// AccentPresets 列出系统内置的 5 组默认强调色预设。
+var AccentPresets = []AccentPreset{
+	{Name: func(m locales.Messages) string { return m.SettingsAccentBlue() }, Color: theme.AccentBlue},
+	{Name: func(m locales.Messages) string { return m.SettingsAccentViolet() }, Color: theme.AccentViolet},
+	{Name: func(m locales.Messages) string { return m.SettingsAccentEmerald() }, Color: theme.AccentEmerald},
+	{Name: func(m locales.Messages) string { return m.SettingsAccentAmber() }, Color: theme.AccentAmber},
+	{Name: func(m locales.Messages) string { return m.SettingsAccentRose() }, Color: theme.AccentRose},
+}
+
+func (p Preferences) FontSizeValue() float32 {
+	if p.FontSize < 11 || p.FontSize > 20 {
+		return 14
+	}
+	return float32(p.FontSize)
+}
+
+func (p Preferences) CodeFontSizeValue() float32 {
+	if p.CodeFontSize < 10 || p.CodeFontSize > 20 {
+		return 13
+	}
+	return float32(p.CodeFontSize)
+}
+
+func (p Preferences) CodeLineHeightValue() float32 {
+	if p.CodeLineHeight < 1.0 || p.CodeLineHeight > 3.0 {
+		return 1.6
+	}
+	return p.CodeLineHeight
+}
+
+func (p Preferences) DiffMarkersMode() string {
+	if p.DiffMarkers == "symbols" {
+		return "symbols"
+	}
+	return "color"
+}
+
+func (p Preferences) DiffIndicators() editor.DiffIndicators {
+	if p.DiffMarkersMode() == "symbols" {
+		return editor.DiffClassic
+	}
+	return editor.DiffBars
+}
+
+func (p Preferences) CodeLightThemeID() string {
+	if p.CodeLightTheme != "" {
+		return codetheme.FindLight(p.CodeLightTheme).ID
+	}
+	if p.CodeTheme != "" {
+		return codetheme.MapLegacy(p.CodeTheme, false)
+	}
+	return codetheme.DefaultLightID
+}
+
+func (p Preferences) CodeDarkThemeID() string {
+	if p.CodeDarkTheme != "" {
+		return codetheme.FindDark(p.CodeDarkTheme).ID
+	}
+	if p.CodeTheme != "" {
+		return codetheme.MapLegacy(p.CodeTheme, true)
+	}
+	return codetheme.DefaultDarkID
+}
+
+func (p Preferences) ResolvedInlineCodeMode() string {
+	switch p.InlineCodeMode {
+	case codetheme.InlineModeSyntax, codetheme.InlineModeCustom:
+		return p.InlineCodeMode
+	default:
+		return codetheme.InlineModeApp
+	}
+}
+
+func (p Preferences) ResolvedInlineCodeLightBg() string {
+	if norm, ok := form.CanonicalHex(p.InlineCodeLightBg); ok {
+		return norm
+	}
+	return codetheme.DefaultInlineLightBg
+}
+
+func (p Preferences) ResolvedInlineCodeLightFg() string {
+	if norm, ok := form.CanonicalHex(p.InlineCodeLightFg); ok {
+		return norm
+	}
+	return codetheme.DefaultInlineLightFg
+}
+
+func (p Preferences) ResolvedInlineCodeDarkBg() string {
+	if norm, ok := form.CanonicalHex(p.InlineCodeDarkBg); ok {
+		return norm
+	}
+	return codetheme.DefaultInlineDarkBg
+}
+
+func (p Preferences) ResolvedInlineCodeDarkFg() string {
+	if norm, ok := form.CanonicalHex(p.InlineCodeDarkFg); ok {
+		return norm
+	}
+	return codetheme.DefaultInlineDarkFg
+}
+
+func (p Preferences) InlineCodeSpec() codetheme.InlineSpec {
+	return codetheme.InlineSpec{
+		Mode:    p.ResolvedInlineCodeMode(),
+		LightBg: p.ResolvedInlineCodeLightBg(),
+		LightFg: p.ResolvedInlineCodeLightFg(),
+		DarkBg:  p.ResolvedInlineCodeDarkBg(),
+		DarkFg:  p.ResolvedInlineCodeDarkFg(),
+	}
+}
+
+// ResolvedAccentColor 返回最终生效强调色：优先合法自定义 AccentColor，否则回退历史 Accent 预设下标。
+func (p Preferences) ResolvedAccentColor() ui.Color {
+	if norm, ok := form.CanonicalHex(p.AccentColor); ok {
+		return ui.Hex(norm)
+	}
+	idx := p.Accent
+	if idx < 0 || idx >= len(AccentPresets) {
+		idx = 0
+	}
+	return AccentPresets[idx].Color
+}
+
+func (p Preferences) AccentHex() string {
+	if norm, ok := form.CanonicalHex(p.AccentColor); ok {
+		return norm
+	}
+	return form.ColorToHex(p.ResolvedAccentColor())
+}
+
+func (p Preferences) LightBgHex() string {
+	if norm, ok := form.CanonicalHex(p.LightBackground); ok {
+		return norm
+	}
+	return DefaultLightBgHex
+}
+
+func (p Preferences) LightFgHex() string {
+	if norm, ok := form.CanonicalHex(p.LightForeground); ok {
+		return norm
+	}
+	return DefaultLightFgHex
+}
+
+func (p Preferences) DarkBgHex() string {
+	if norm, ok := form.CanonicalHex(p.DarkBackground); ok {
+		return norm
+	}
+	return DefaultDarkBgHex
+}
+
+func (p Preferences) DarkFgHex() string {
+	if norm, ok := form.CanonicalHex(p.DarkForeground); ok {
+		return norm
+	}
+	return DefaultDarkFgHex
+}
+
+func (p Preferences) CustomBaseColors() theme.BaseColors {
+	var base theme.BaseColors
+	if norm, ok := form.CanonicalHex(p.LightBackground); ok {
+		base.LightBg = ui.Hex(norm)
+	}
+	if norm, ok := form.CanonicalHex(p.LightForeground); ok {
+		base.LightFg = ui.Hex(norm)
+	}
+	if norm, ok := form.CanonicalHex(p.DarkBackground); ok {
+		base.DarkBg = ui.Hex(norm)
+	}
+	if norm, ok := form.CanonicalHex(p.DarkForeground); ok {
+		base.DarkFg = ui.Hex(norm)
+	}
+	return base
+}
+
+func SanitizeFontStack(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > MaxFontStackLen {
+		return ""
+	}
+	return s
+}
+
+func (p Preferences) UiFontStack() string {
+	return SanitizeFontStack(p.UIFont)
+}
+
+func (p Preferences) CodeFontRaw() string {
+	return SanitizeFontStack(p.CodeFont)
+}
+
+var hanFallbackFamilies = []string{
+	`"Microsoft YaHei UI"`,
+	`"Microsoft YaHei"`,
+	`"PingFang SC"`,
+	`"Noto Sans CJK SC"`,
+}
+
+// WithHanFallback 在等宽字体栈的通用 monospace 之前补入跨平台中文无衬线回退。
+func WithHanFallback(stack string) string {
+	trimmed := strings.TrimSpace(stack)
+	if trimmed == "" {
+		return "monospace"
+	}
+	parts := SplitFontStack(trimmed)
+	present := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		present[strings.ToLower(UnquoteFontName(p))] = true
+	}
+	var missing []string
+	for _, han := range hanFallbackFamilies {
+		if !present[strings.ToLower(UnquoteFontName(han))] {
+			missing = append(missing, han)
+		}
+	}
+	if len(missing) == 0 {
+		return trimmed
+	}
+	monoIdx := -1
+	for i, p := range parts {
+		if strings.EqualFold(UnquoteFontName(p), "monospace") {
+			monoIdx = i
+			break
+		}
+	}
+	out := make([]string, 0, len(parts)+len(missing))
+	if monoIdx >= 0 {
+		out = append(out, parts[:monoIdx]...)
+		out = append(out, missing...)
+		out = append(out, parts[monoIdx:]...)
+	} else {
+		out = append(out, parts...)
+		out = append(out, missing...)
+	}
+	return strings.Join(out, ", ")
+}
+
+// SplitFontStack 按逗号拆分字体栈并去除两端空白。
+func SplitFontStack(stack string) []string {
+	raw := strings.Split(stack, ",")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// UnquoteFontName 去除字体名外层引号与空白。
+func UnquoteFontName(name string) string {
+	return strings.Trim(strings.TrimSpace(name), `"'`)
+}

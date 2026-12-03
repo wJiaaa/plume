@@ -1,0 +1,399 @@
+// providers_runtime.go 管理多协议模型供应商的持久化读写、模型目录聚合、多协议客户端路由与增删改操作。
+package providers
+
+import (
+	"plume/internal/app/state/kit"
+	"strings"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/llm/ops"
+	"plume/internal/core/providers"
+	"plume/internal/infra/locales"
+)
+
+const MagpieVirtualProviderID = "magpie"
+
+// loadProviders 从数据目录经 Vault 加密加载自有供应商（绝不信任文件中的明文 apiKey）并刷新全局可用模型列表。
+func (a *view) loadProviders() error {
+	store := a.ensureProviderStore()
+	if store == nil {
+		return nil
+	}
+	a.refreshChatGPTProviders()
+	loaded, err := store.Load()
+	if loaded != nil || err == nil {
+		a.Providers = loaded
+		a.rebuildModels()
+	}
+	return err
+}
+
+func (a *view) persistProviders(list []llm.ProviderConfig) error {
+	if store := a.ensureProviderStore(); store != nil {
+		return store.Save(list)
+	}
+	return nil
+}
+
+// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + ChatGPT 订阅通道 + 已连接/报错的 Magpie 托管供应商。
+func (a *view) allDisplayProviders() []llm.ProviderConfig {
+	chatgptList := a.chatgptDisplayProviders()
+	out := make([]llm.ProviderConfig, 0, len(a.Providers)+len(chatgptList)+1)
+	out = append(out, a.Providers...)
+	out = append(out, chatgptList...)
+	if a.Gateway.Connected || a.GatewayError != "" || a.SettingsModels.SetupExpanded {
+		models := make([]llm.ProviderModel, 0, len(a.Gateway.Models))
+		for _, m := range a.Gateway.Models {
+			ctxWin := m.Context
+			if ctxWin <= 0 {
+				ctxWin = llm.DefaultContextWindow
+			}
+			models = append(models, llm.ProviderModel{
+				ModelID:          m.ID,
+				Name:             m.Name,
+				ContextWindow:    ctxWin,
+				MaxOutputTokens:  llm.DefaultMaxOutputTokens,
+				SupportsThinking: true,
+				SupportsImages:   true,
+				SupportsTools:    true,
+			})
+		}
+		name := strings.TrimSpace(a.Gateway.Name)
+		if name == "" {
+			name = "Magpie"
+		}
+		api := llm.APIFormat(strings.TrimSpace(a.Gateway.API))
+		if !llm.IsValidAPIFormat(api) {
+			api = llm.APIAnthropicMessages
+		}
+		out = append(out, llm.ProviderConfig{
+			ID:        MagpieVirtualProviderID,
+			Name:      name,
+			API:       api,
+			BaseURL:   a.Gateway.BaseURL,
+			APIKey:    a.Gateway.APIKey,
+			Enabled:   a.Gateway.Connected && a.Gateway.IsEnabled(),
+			Models:    models,
+			ManagedBy: "Magpie",
+		})
+	}
+	return out
+}
+
+// rebuildModels 合并已启用的用户供应商模型、ChatGPT 订阅通道模型与已连接且启用的 Magpie 网关模型到全局 a.models。
+func (a *view) rebuildModels() {
+	a.Models = nil
+	appendProviderModels := func(list []llm.ProviderConfig) {
+		for _, p := range list {
+			if !p.Enabled {
+				continue
+			}
+			for _, m := range p.Models {
+				if llm.IsImageModel(m) {
+					continue
+				}
+				display := m.Name
+				if display == "" {
+					display = m.ModelID
+				}
+				a.Models = append(a.Models, state.ComposerModel{
+					Id:               p.ID + "/" + m.ModelID,
+					ProviderID:       p.ID,
+					ModelID:          m.ModelID,
+					Name:             display,
+					Provider:         p.Name,
+					Window:           kit.FormatWindow(m.ContextWindow),
+					ContextTokens:    m.ContextWindow,
+					Api:              p.API,
+					BaseURL:          p.BaseURL,
+					ApiKey:           p.APIKey,
+					MaxOutputTokens:  m.MaxOutputTokens,
+					SupportsThinking: m.SupportsThinking,
+					ThinkingOptions:  llm.ModelThinkingOptions(m.SupportsThinking, m.ThinkingOptions),
+					SupportsImages:   m.SupportsImages,
+					SupportsTools:    m.SupportsTools,
+					Route:            p.Route,
+					ManagedBy:        p.ManagedBy,
+				})
+			}
+		}
+	}
+	appendProviderModels(a.Providers)
+	appendProviderModels(a.chatgptDisplayProviders())
+
+	if a.Gateway.Connected && a.Gateway.IsEnabled() {
+		name := strings.TrimSpace(a.Gateway.Name)
+		if name == "" {
+			name = "Magpie"
+		}
+		magpieAPI := llm.APIFormat(strings.TrimSpace(a.Gateway.API))
+		if !llm.IsValidAPIFormat(magpieAPI) {
+			magpieAPI = llm.APIAnthropicMessages
+		}
+		for _, model := range a.Gateway.Models {
+			if llm.IsImageModel(llm.ProviderModel{ModelID: model.ID}) {
+				continue
+			}
+			a.Models = append(a.Models, state.ComposerModel{
+				Id:               "magpie/" + model.ID,
+				ProviderID:       MagpieVirtualProviderID,
+				ModelID:          model.ID,
+				Name:             model.Name,
+				Provider:         name,
+				Window:           kit.FormatWindow(model.Context),
+				ContextTokens:    model.Context,
+				Api:              magpieAPI,
+				BaseURL:          a.Gateway.BaseURL,
+				ApiKey:           a.Gateway.APIKey,
+				MaxOutputTokens:  llm.DefaultMaxOutputTokens,
+				SupportsThinking: true,
+				ThinkingOptions:  llm.DefaultThinkingOptions(),
+				SupportsImages:   true,
+				SupportsTools:    true,
+				ManagedBy:        "Magpie",
+			})
+		}
+	}
+
+	a.ModelIdx = a.ModelIndexByID(a.Prefs.Model)
+	if a.ModelIdx < 0 && a.Gateway.DefaultModel != "" && a.Gateway.IsEnabled() {
+		a.ModelIdx = a.ModelIndexByID("magpie/" + a.Gateway.DefaultModel)
+	}
+	if a.ModelIdx < 0 {
+		a.ModelIdx = 0
+	}
+	if len(a.Models) > 0 && a.Prefs.Model != "" && a.Prefs.Model != a.Models[a.ModelIdx].Id {
+		a.Prefs.Model = a.Models[a.ModelIdx].Id
+	}
+	a.ModelsGen++
+	a.Bus.NotifyPopoutWindows()
+}
+
+// createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。
+// Magpie 网关模型继续走 a.newModel，保证已有测试替身与行为完全兼容。
+func (a *view) createTurnModel(model state.ComposerModel) agent.Model {
+	if model.ProviderID == MagpieVirtualProviderID || model.ManagedBy == "Magpie" {
+		return a.NewModel(a.Gateway, model.ModelID)
+	}
+	if a.NewProviderModel != nil {
+		return a.NewProviderModel(model)
+	}
+	cfg := llm.ProviderConfig{
+		ID:      model.ProviderID,
+		Name:    model.Provider,
+		API:     model.Api,
+		BaseURL: model.BaseURL,
+		APIKey:  model.ApiKey,
+		Route:   model.Route,
+		Enabled: true,
+	}
+	if model.ProviderID == providers.ChatGPTProviderID && model.ManagedBy == providers.ChatGPTPluginID &&
+		model.Route == llm.ProviderRouteChatGPTPlan && strings.TrimRight(strings.TrimSpace(model.BaseURL), "/") == providers.ChatGPTBaseURL {
+		if src := a.ensureChatGPTSource(); src != nil {
+			cfg.TokenSource = src.OAuth().EnsureAccessToken
+		}
+	}
+	return ops.NewProviderClient(cfg, model.ModelID, model.MaxOutputTokens, a.ProviderHTTPClient)
+}
+
+func (a *view) findUserProviderIndex(id string) int {
+	for i := range a.Providers {
+		if a.Providers[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (a *view) findDisplayProvider(id string) *llm.ProviderConfig {
+	all := a.allDisplayProviders()
+	for i := range all {
+		if all[i].ID == id {
+			p := all[i]
+			return &p
+		}
+	}
+	return nil
+}
+
+func (a *view) selectSettingsProvider(id string) {
+	if a.SettingsModels.SelectedID == id {
+		return
+	}
+	st := &a.SettingsModels
+	st.SelectedID, st.Renaming, st.SaveError, st.FetchError = id, false, "", ""
+	st.SelectingModels, st.SelectedModels, st.RowMenuModelID = false, nil, ""
+	st.SyncEditorDraft(a.findDisplayProvider(id))
+}
+
+func (a *view) addProvider(name, baseURL string, api llm.APIFormat, apiKey string, autoFetch bool) error {
+	takenNames := make([]string, 0, len(a.Providers))
+	for _, existing := range a.Providers {
+		takenNames = append(takenNames, existing.Name)
+	}
+	p := llm.ProviderConfig{
+		ID:      llm.MakeProviderID(name, a.Providers),
+		Name:    llm.UniqueProviderName(takenNames, strings.TrimSpace(name)),
+		API:     api,
+		BaseURL: strings.TrimSpace(baseURL),
+		APIKey:  strings.TrimSpace(apiKey),
+		Enabled: true,
+		Models:  []llm.ProviderModel{},
+	}
+	clean, err := llm.ValidateProvider(p)
+	if err != nil {
+		return err
+	}
+	providers := append(append([]llm.ProviderConfig(nil), a.Providers...), clean)
+	if err := a.persistProviders(providers); err != nil {
+		return err
+	}
+	a.Providers = providers
+	a.rebuildModels()
+	a.selectSettingsProvider(clean.ID)
+	if autoFetch {
+		a.runProviderFetchModels(clean.ID)
+	}
+	return nil
+}
+
+func (a *view) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
+	if id == providers.ChatGPTProviderID {
+		a.updateChatGPTProvider(mutate)
+		return
+	}
+	idx := a.findUserProviderIndex(id)
+	if idx < 0 {
+		return
+	}
+	cand := a.Providers[idx]
+	mutate(&cand)
+	clean, err := llm.ValidateProvider(cand)
+	if err != nil {
+		a.SettingsModels.SaveError = err.Error()
+		return
+	}
+	providers := append([]llm.ProviderConfig(nil), a.Providers...)
+	providers[idx] = clean
+	if err := a.persistProviders(providers); err != nil {
+		a.SettingsModels.SaveError = err.Error()
+		return
+	}
+	a.Providers = providers
+	a.SettingsModels.SaveError = ""
+	a.rebuildModels()
+}
+
+func (a *view) deleteProvider(id string) {
+	if id == providers.ChatGPTProviderID {
+		a.deleteChatGPTProvider()
+		return
+	}
+	idx := a.findUserProviderIndex(id)
+	if idx < 0 {
+		return
+	}
+	providers := append([]llm.ProviderConfig(nil), a.Providers[:idx]...)
+	providers = append(providers, a.Providers[idx+1:]...)
+	if err := a.persistProviders(providers); err != nil {
+		a.SettingsModels.SaveError = err.Error()
+		return
+	}
+	a.Providers = providers
+	delete(a.SettingsModels.ProviderTestResults, id)
+	a.rebuildModels()
+	next := ""
+	if all := a.allDisplayProviders(); len(all) > 0 {
+		next = all[0].ID
+	}
+	a.selectSettingsProvider(next)
+}
+
+func (a *view) saveProviderModel(providerID string, next llm.ProviderModel, origModelID string) string {
+	if providerID == providers.ChatGPTProviderID {
+		return a.saveChatGPTModel(next, origModelID)
+	}
+	idx := a.findUserProviderIndex(providerID)
+	if idx < 0 {
+		return locales.ProviderNotFound()
+	}
+	cand := a.Providers[idx]
+	models := append([]llm.ProviderModel(nil), cand.Models...)
+	replaced := false
+	if origModelID != "" {
+		for i := range models {
+			if models[i].ModelID == origModelID {
+				models[i] = next
+				replaced = true
+				break
+			}
+		}
+	}
+	if !replaced {
+		models = append(models, next)
+	}
+	cand.Models = models
+	clean, err := llm.ValidateProvider(cand)
+	if err != nil {
+		return err.Error()
+	}
+	providers := append([]llm.ProviderConfig(nil), a.Providers...)
+	providers[idx] = clean
+	if err := a.persistProviders(providers); err != nil {
+		return err.Error()
+	}
+	a.Providers = providers
+	if origModelID != "" && origModelID != next.ModelID {
+		oldFull, newFull := providerID+"/"+origModelID, providerID+"/"+next.ModelID
+		changedPref := false
+		if a.Prefs.Model == oldFull {
+			a.Prefs.Model, changedPref = newFull, true
+		}
+		if a.Prefs.ImageModel == oldFull {
+			a.Prefs.ImageModel, changedPref = newFull, true
+		}
+		if changedPref {
+			a.SavePreferences()
+		}
+	}
+	a.rebuildModels()
+	if a.Prefs.Model == "" && len(a.Models) > 0 {
+		a.setDefaultModelID(providerID + "/" + next.ModelID)
+	}
+	return ""
+}
+
+func (a *view) deleteProviderModels(providerID string, modelIDs []string) {
+	if providerID == providers.ChatGPTProviderID {
+		a.deleteChatGPTModels(modelIDs)
+		return
+	}
+	idx := a.findUserProviderIndex(providerID)
+	if idx < 0 || len(modelIDs) == 0 {
+		return
+	}
+	drop := make(map[string]bool, len(modelIDs))
+	for _, id := range modelIDs {
+		drop[id] = true
+	}
+	cand, kept := a.Providers[idx], make([]llm.ProviderModel, 0, len(a.Providers[idx].Models))
+	for _, m := range cand.Models {
+		if !drop[m.ModelID] {
+			kept = append(kept, m)
+		}
+	}
+	cand.Models = kept
+	clean, err := llm.ValidateProvider(cand)
+	if err == nil {
+		nextList := append([]llm.ProviderConfig(nil), a.Providers...)
+		nextList[idx] = clean
+		if err = a.persistProviders(nextList); err == nil {
+			a.Providers = nextList
+			a.rebuildModels()
+			return
+		}
+	}
+	a.SettingsModels.SaveError = err.Error()
+}

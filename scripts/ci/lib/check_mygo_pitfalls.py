@@ -86,9 +86,7 @@ def is_ui_file(rel: str) -> bool:
     return (
         ("/" not in rel)
         or rel.startswith("internal/app/")
-        or rel.startswith("internal/view/")
         or rel.startswith("internal/ui/")
-        or rel.startswith("internal/markdown/")
     )
 
 
@@ -113,7 +111,7 @@ def main() -> int:
     re_drag_ended = re.compile(r"\.DragEnded\(")
     re_press_canceled = re.compile(r"\.PressCanceled\(")
 
-    toast_files = {"internal/app/overlays_toast.go", "internal/ui/feedback/toast_card.go"}
+    toast_files = {"internal/app/desktop/overlays/overlays_toast.go", "internal/ui/atoms/feedback/toast_card.go"}
 
     for rel, full in checked_files:
         with open(full, "r", encoding="utf-8") as f:

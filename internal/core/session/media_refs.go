@@ -1,0 +1,189 @@
+// media_refs.go 维护 media_refs 会话媒体引用索引并提供启动与删会话时的孤儿原图/缩略图垃圾回收。
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/plugins/sqlite"
+
+	"plume/internal/core/llm"
+)
+
+const defaultMediaGCGrace = 60 * time.Second
+
+func extractMediaPaths(msg llm.Message) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range msg.Content {
+		if part.Type != "image" || strings.TrimSpace(part.Path) == "" {
+			continue
+		}
+		base := filepath.Base(strings.TrimSpace(part.Path))
+		if base == "" || base == "." || base == string(filepath.Separator) || seen[base] {
+			continue
+		}
+		seen[base] = true
+		out = append(out, base)
+	}
+	return out
+}
+
+func (s *Store) rebuildSessionMediaRefsLocked(ctx context.Context, sessionID string) error {
+	rows, err := s.db.Query(ctx, "SELECT body FROM records WHERE session_id = ?", sessionID)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, row := range rows.Values {
+		body, _ := row[0].(string)
+		var msg llm.Message
+		if json.Unmarshal([]byte(body), &msg) != nil {
+			continue
+		}
+		for _, p := range extractMediaPaths(msg) {
+			seen[p] = true
+		}
+	}
+	stmts := []sqlite.Statement{{
+		SQL:  "DELETE FROM media_refs WHERE session_id = ?",
+		Args: []any{sessionID},
+	}}
+	for p := range seen {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+			Args: []any{sessionID, p},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
+	return err
+}
+
+// ReferencedMediaPaths 返回当前仍被任意会话（records 与 queue）引用的媒体文件名集合。
+func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	refs := map[string]bool{}
+	rows, err := s.db.Query(ctx, "SELECT DISTINCT media_path FROM media_refs")
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows.Values {
+		if p, ok := row[0].(string); ok && p != "" {
+			refs[filepath.Base(p)] = true
+		}
+	}
+	// 同时保留排队队列里待发消息引用的图片，防止用户刚排队就被误删。
+	qRows, err := s.db.Query(ctx, "SELECT body FROM queue")
+	if err == nil {
+		for _, row := range qRows.Values {
+			body, _ := row[0].(string)
+			var item QueueItem
+			if json.Unmarshal([]byte(body), &item) != nil {
+				continue
+			}
+			for _, att := range item.Attachments {
+				if att.Type == "image" && strings.TrimSpace(att.Path) != "" {
+					refs[filepath.Base(strings.TrimSpace(att.Path))] = true
+				}
+			}
+		}
+	}
+	return refs, nil
+}
+
+// thumbOwnerStem 从缩略图文件名 "<stem>.800.jpg" 或 "<stem>.128.jpg" 还原对应的原图 stem。
+func thumbOwnerStem(name string) string {
+	for _, suffix := range []string{".800.jpg", ".128.jpg"} {
+		if strings.HasSuffix(name, suffix) {
+			return strings.TrimSuffix(name, suffix)
+		}
+	}
+	return ""
+}
+
+// GarbageCollectMedia 清理 mediaDir 中不再被任何会话或 keepSet 引用的孤儿原图及 thumbs/ 下对应孤儿缩略图，
+// 默认跳过临时文件与 60 秒内新写入文件，防并发粘贴/发送/原子写盘 TOCTOU 误删。
+func (s *Store) GarbageCollectMedia(ctx context.Context, mediaDir string, keepSet map[string]bool) (int, error) {
+	return s.GarbageCollectMediaWithGrace(ctx, mediaDir, keepSet, defaultMediaGCGrace)
+}
+
+// GarbageCollectMediaWithGrace 按指定宽限期 minAge 清理孤儿媒体与缩略图（minAge<=0 时不按修改时间豁免）。
+func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir string, keepSet map[string]bool, minAge time.Duration) (int, error) {
+	if mediaDir == "" {
+		return 0, nil
+	}
+	refs, err := s.ReferencedMediaPaths(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for p := range keepSet {
+		if base := filepath.Base(strings.TrimSpace(p)); base != "" {
+			refs[base] = true
+		}
+	}
+	liveStems := map[string]bool{}
+	for name := range refs {
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		if stem != "" {
+			liveStems[stem] = true
+		}
+	}
+	now := time.Now()
+	isFreshOrTemp := func(entry os.DirEntry) bool {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, ".plume-tmp-") {
+			return true
+		}
+		if minAge <= 0 {
+			return false
+		}
+		info, ierr := entry.Info()
+		if ierr != nil {
+			return true
+		}
+		return now.Sub(info.ModTime()) < minAge
+	}
+
+	removed := 0
+	entries, err := os.ReadDir(mediaDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || isFreshOrTemp(entry) {
+			continue
+		}
+		name := entry.Name()
+		if refs[name] {
+			continue
+		}
+		if rmErr := os.Remove(filepath.Join(mediaDir, name)); rmErr == nil {
+			removed++
+		}
+	}
+
+	thumbsDir := filepath.Join(mediaDir, "thumbs")
+	if thumbEntries, tErr := os.ReadDir(thumbsDir); tErr == nil {
+		for _, entry := range thumbEntries {
+			if entry.IsDir() || isFreshOrTemp(entry) {
+				continue
+			}
+			stem := thumbOwnerStem(entry.Name())
+			if stem != "" && liveStems[stem] {
+				continue
+			}
+			if rmErr := os.Remove(filepath.Join(thumbsDir, entry.Name())); rmErr == nil {
+				removed++
+			}
+		}
+	}
+	return removed, nil
+}

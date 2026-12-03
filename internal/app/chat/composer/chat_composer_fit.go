@@ -1,0 +1,246 @@
+// chat_composer_fit.go 对齐旧 Plume composer/fit.ts，按卡片宽度与实测文案宽度计算底部工具栏分级退让并构建工具栏。
+package composer
+
+import (
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/chat/modelmenu"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+
+	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
+)
+
+const (
+	// ComposerFitAll 全量显示工具栏全部控件。
+	ComposerFitAll = 0
+	// composerFitNoPermLabel 权限签收起文字与下拉箭头，仅保留图标与完整悬停提示。
+	ComposerFitNoPermLabel = 1
+	// composerFitNoMeter 在 Level 1 基础上进一步收起上下文圆环与换肤工坊快捷图标。
+	ComposerFitNoMeter = 2
+	// composerFitNoThinkLabel 在极窄三栏（如 760px 最小窗口同时展开侧栏与面板）下进一步收起推理强度文字，
+	// 仅保留 28×28 大脑图标并收紧模型按钮内边距，确保发送按钮始终完整留在卡片内且不叠绘。
+	ComposerFitNoThinkLabel = 3
+	// composerFitMax 最高退让级别。
+	composerFitMax = ComposerFitNoThinkLabel
+
+	// composerMinModelNameWidth 模型名仍一眼可辨的最小宽度（对齐旧 Plume fit.ts MIN_NAME_WIDTH = 88）。
+	ComposerMinModelNameWidth float32 = 88
+	// composerBarButtonSize 工具栏方形图标按钮边长（28px）。
+	ComposerBarButtonSize float32 = 28
+	// composerBarGap 工具栏控件及左右组间距（4px）。
+	composerBarGap float32 = 4
+	// composerModelChromeWidth 模型按钮除模型名文字外的固定占位：padL(8)+图标(13)+gap(4)+gap(4)+箭头(14)+padR(6)。
+	ComposerModelChromeWidth float32 = 49
+	// composerModelCompactChromeWidth 极窄退让态模型按钮除模型名文字外的固定占位：padL(4)+图标(13)+gap(3)+gap(3)+箭头(14)+padR(4)。
+	ComposerModelCompactChromeWidth float32 = 41
+)
+
+type ComposerFitMetrics struct {
+	InnerW              float32
+	PermFullW           float32
+	PermIconW           float32
+	HasMeter            bool
+	HasModel            bool
+	ModelNameW          float32
+	ModelChromeW        float32
+	ModelCompactChromeW float32
+	ThinkingW           float32
+	ThinkingIconW       float32
+	ConnectMagpieW      float32
+}
+
+// composerFitSettle 从全量展示开始逐级试探，停在第一个不再紧迫或不再溢出的级别（纯函数，对齐 fit.ts settle）。
+func ComposerFitSettle(m ComposerFitMetrics) int {
+	if m.InnerW <= 0 {
+		return ComposerFitAll
+	}
+	for level := ComposerFitAll; level < composerFitMax; level++ {
+		if !composerFitTightAt(m, level) {
+			return level
+		}
+	}
+	return composerFitMax
+}
+
+func composerFitTightAt(m ComposerFitMetrics, level int) bool {
+	avail := m.InnerW - composerFitFixedWidthAt(m, level)
+	if avail < 0 {
+		return true
+	}
+	if !m.HasModel {
+		return false
+	}
+	// 与 Electron fit.ts 一致：模型名既被截断（留 1px 小数余量防抖）又窄于 88px 时才触发下一级退让。
+	truncated := m.ModelNameW > avail+1
+	return truncated && avail < ComposerMinModelNameWidth
+}
+
+func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
+	// 左侧组：附件按钮 + 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
+	leftW := ComposerBarButtonSize
+	if level < ComposerFitNoMeter {
+		leftW += composerBarGap + ComposerBarButtonSize
+	}
+	permW := m.PermFullW
+	if level >= ComposerFitNoPermLabel {
+		permW = m.PermIconW
+	}
+	leftW += composerBarGap + permW
+
+	// 右侧组：上下文圆环（Level 2 收起）+ 模型非文字部分/连接按钮 + 推理强度 + 发送按钮。
+	var rightW float32
+	addRight := func(w float32) {
+		if w <= 0 {
+			return
+		}
+		if rightW > 0 {
+			rightW += composerBarGap
+		}
+		rightW += w
+	}
+	if m.HasMeter && level < ComposerFitNoMeter {
+		addRight(ComposerBarButtonSize)
+	}
+	if m.HasModel {
+		chromeW := m.ModelChromeW
+		thinkW := m.ThinkingW
+		if level >= ComposerFitNoThinkLabel {
+			if m.ModelCompactChromeW > 0 {
+				chromeW = m.ModelCompactChromeW
+			}
+			if m.ThinkingIconW > 0 {
+				thinkW = m.ThinkingIconW
+			} else {
+				thinkW = ComposerBarButtonSize
+			}
+		}
+		addRight(chromeW)
+		addRight(thinkW)
+	} else {
+		addRight(m.ConnectMagpieW)
+	}
+	addRight(ComposerBarButtonSize)
+
+	return leftW + composerBarGap + rightW
+}
+
+// measureComposerFitLevel 根据当前帧卡片宽度与各按钮文案实测宽度同步计算退让级别。
+func (a *view) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, hasModel bool) int {
+	if cardW <= 0 {
+		return ComposerFitAll
+	}
+	m := locales.In(c.Locale())
+	eff, _, _ := a.Bus.EffectivePermission()
+	permTextW, _ := c.MeasureText(0, ui.Span{Text: chattools.PermissionModeLabelFor(m, eff), Size: 14})
+
+	metrics := ComposerFitMetrics{
+		// 卡片左右各 1px 边框 + 工具栏 Padding(0, 16, 12, 12) 左右共 28px。
+		InnerW:              cardW - 2 - 28,
+		PermFullW:           56 + permTextW, // padX(16) + icon(16) + 2*gap(10) + chevron(14)
+		PermIconW:           ComposerBarButtonSize,
+		HasMeter:            hasCtx,
+		HasModel:            hasModel,
+		ModelChromeW:        ComposerModelChromeWidth,
+		ModelCompactChromeW: ComposerModelCompactChromeWidth,
+		ThinkingIconW:       ComposerBarButtonSize,
+	}
+	if hasModel {
+		model, modelLabel := modelmenu.ComposerModelTriggerLabel(a.App)
+		metrics.ModelNameW, _ = c.MeasureText(0, ui.Span{Text: modelLabel, Size: 14})
+		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
+		opt := options[kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options)]
+		thinkTextW, _ := c.MeasureText(0, ui.Span{Text: opt.Label(m), Size: 14})
+		metrics.ThinkingW = 50 + thinkTextW // padX(12) + icon(16) + 2*gap(8) + chevron(14)
+	} else {
+		connTextW, _ := c.MeasureText(0, ui.Span{Text: m.ChatConnectMagpie(), Size: 13})
+		metrics.ConnectMagpieW = 34 + connTextW // padX(16) + icon(13) + gap(5)
+	}
+	return ComposerFitSettle(metrics)
+}
+
+// buildComposerToolbar 渲染输入框底部工具栏：左右分组防溢出，按 fitLevel 逐级退让。
+func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float32, hasModel, running, canSend bool, submit func()) {
+	m := locales.In(c.Locale())
+	ctxInfo, hasCtx := a.currentContextUsage()
+	fitLevel := a.measureComposerFitLevel(c, cardW, hasCtx, hasModel)
+	permIconOnly := fitLevel >= ComposerFitNoPermLabel
+	showMeterAndStudio := fitLevel < ComposerFitNoMeter
+	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
+	if !showMeterAndStudio && a.ContextMenuOpen {
+		a.ContextMenuOpen = false
+	}
+
+	ui.Row(c.Key("composer-bar")).FillWidth().Padding(0, 16, 12, 12).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap).Children(func() {
+		// 左侧工具栏：固定不收缩（对齐 ComposerShell.tsx left shrink-0）。
+		ui.Row(c.Key("composer-bar-left")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
+			attBtn := ui.ButtonBase(c.Key("composer-attach")).Size(28, 28).Radius(p.RBtn).Center().
+				Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
+			p.Hover(attBtn)
+			if attBtn.Hovered() {
+				attBtn.Background(p.CardHover)
+			}
+			attBtn.Children(func() {
+				ui.Icon(c, icons.Plus).Size(16, 16).TextColor(p.Ink)
+			})
+			attBtn.OnClick(a.Bus.AddAttachmentsFromDialog)
+
+			if showMeterAndStudio {
+				studioBtn := ui.ButtonBase(c.Key("composer-skin-studio")).Size(28, 28).Radius(p.RBtn).Center().
+					Cursor(ui.CursorPointer).Label(m.SkinStudioTitle()).Tooltip(m.SkinStudioTitle())
+				p.Hover(studioBtn)
+				if studioBtn.Hovered() {
+					studioBtn.Background(p.CardHover)
+				}
+				studioBtn.Children(func() {
+					ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Ink)
+				})
+				studioBtn.OnClick(func() { a.Bus.OpenSkinStudioPanel(c) })
+			}
+			chattools.BuildPermissionTrigger(a.App, c, p, permIconOnly)
+		})
+
+		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
+		ui.Row(c.Key("composer-bar-right")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
+			if hasCtx && showMeterAndStudio {
+				a.buildContextRingTrigger(c, ctxInfo, p)
+			}
+			if hasModel {
+				modelmenu.BuildModelTrigger(a.App, c, p, thinkIconOnly)
+				chatrun.BuildThinkingTrigger(a.App, c, p, thinkIconOnly)
+			} else {
+				a.buildConnectMagpieButton(c, p)
+			}
+
+			// 发送与停止始终是同一枚 28×28 按钮（对齐 ComposerSend，不在旁边另冒药丸按钮）。
+			action := ui.ButtonBase(c.Key("send-stop")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center()
+			icon, iconSize, iconColor := icons.Send, float32(15), p.Shell
+			switch {
+			case running:
+				bg := p.Elevated
+				if action.Hovered() {
+					bg = p.CardHover
+				}
+				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
+				icon, iconSize, iconColor = icons.Stop, 18, p.Ink
+				action.OnClick(a.Bus.StopCurrent)
+			case canSend:
+				bg := p.Ink
+				if action.Hovered() {
+					bg = p.Ink.Alpha(0.80)
+				}
+				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
+				action.OnClick(submit)
+			default:
+				action.Background(p.Ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
+			}
+			action.Children(func() {
+				ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)
+			})
+		})
+	})
+}

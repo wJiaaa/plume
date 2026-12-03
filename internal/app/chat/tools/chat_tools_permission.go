@@ -1,0 +1,214 @@
+// chat_tools_permission.go 渲染工具权限模式切换触发器、下拉菜单与完全访问确认弹窗。
+package tools
+
+import (
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+func permissionModeLabel(mode agent.PermissionMode) string {
+	return PermissionModeLabelFor(locales.In(i18n.Locale()), mode)
+}
+
+func PermissionModeLabelFor(m locales.Messages, mode agent.PermissionMode) string {
+	switch agent.NormalizePermissionMode(mode) {
+	case agent.PermissionAsk:
+		return m.SettingsPermissionAsk()
+	case agent.PermissionFull:
+		return m.SettingsPermissionFull()
+	default:
+		return m.SettingsPermissionAuto()
+	}
+}
+
+func permissionModeDesc(mode agent.PermissionMode) string {
+	return permissionModeDescFor(locales.In(i18n.Locale()), mode)
+}
+
+func permissionModeDescFor(m locales.Messages, mode agent.PermissionMode) string {
+	switch agent.NormalizePermissionMode(mode) {
+	case agent.PermissionAsk:
+		return m.PermAskDetail()
+	case agent.PermissionFull:
+		return m.PermFullDetail()
+	default:
+		return m.PermAutoDetail()
+	}
+}
+
+func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
+	switch agent.NormalizePermissionMode(mode) {
+	case agent.PermissionAsk:
+		return icons.Hand
+	case agent.PermissionFull:
+		return icons.CircleAlert
+	default:
+		return icons.SquareTerminal
+	}
+}
+
+// buildPermissionTrigger 对齐旧 Plume PermissionChip（PermissionPicker.tsx）：
+// 14px 字号 + 下拉箭头；项目收紧用 FolderLock，其余用 CircleAlert；完全访问用红色 danger。
+// iconOnly 为 true 时（窄栏退让 Level 1+）收起文字与下拉箭头，仅留 28×28 图标与完整悬停提示。
+func (a *view) buildPermissionTrigger(c *ui.Context, p theme.Palette, iconOnly bool) {
+	m := locales.In(c.Locale())
+	eff, tightened, _ := a.Bus.EffectivePermission()
+	label := PermissionModeLabelFor(m, eff)
+	tip := label
+	icon := icons.CircleAlert
+	if tightened {
+		icon = icons.FolderLock
+		tip = m.PermRestrictedTooltip(label)
+	}
+	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Radius(p.RBtn).
+		Cursor(ui.CursorPointer).
+		Label(m.PermTriggerLabel(label)).Tooltip(tip).
+		Bind(&a.PermBtnHandle)
+	if iconOnly {
+		btn.Size(28, 28).Center()
+	} else {
+		btn.Height(28).Padding(0, 8).Gap(5).AlignItems(ui.Center)
+	}
+	p.Hover(btn)
+	fg := p.InkMuted
+	if a.PermMenuOpen || btn.Hovered() {
+		fg = p.Ink
+	}
+	if eff == agent.PermissionFull {
+		fg = p.Danger
+		if a.PermMenuOpen || btn.Hovered() {
+			btn.Background(p.Danger.Alpha(0.10))
+		}
+	} else if a.PermMenuOpen || btn.Hovered() {
+		btn.Background(p.CardHover)
+	}
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(16, 16).TextColor(fg).Shrink(0)
+		if !iconOnly {
+			ui.Text(c, label).FontSize(14).TextColor(fg).SingleLine()
+			chevronCol := p.InkMuted
+			if eff == agent.PermissionFull {
+				chevronCol = p.Danger
+			}
+			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(chevronCol).Shrink(0)
+		}
+	})
+	btn.OnClick(func() {
+		open := !a.PermMenuOpen
+		a.CloseTransientPopovers()
+		a.PermMenuOpen = open
+	})
+}
+
+// buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单。
+func (a *view) buildPermissionMenu(c *ui.Context, p theme.Palette) {
+	if !a.PermMenuOpen {
+		return
+	}
+	m := locales.In(c.Locale())
+	eff, tightened, warnings := a.Bus.EffectivePermission()
+	globalMode := a.Prefs.ResolvedPermissionMode()
+	opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+	rowRadius := kit.PopoverRowRadius(p)
+
+	kit.Popover(c, p, kit.PopoverSpec{
+		Key:          "permission-menu",
+		AnchorHandle: a.PermBtnHandle,
+		ColumnHandle: a.ChatPaneHandle,
+		Placement:    kit.PopoverTop,
+		Align:        kit.PopoverAlignStart,
+		Width:        kit.PopoverWidthWide,
+		Role:         ui.RoleMenu,
+		Label:        m.PermMenuLabel(),
+		OnClose:      func() { a.PermMenuOpen = false },
+		Body: func(_ ui.Element) {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				kit.PopoverMenuSectionLabel(c, "", m.PermSectionTitle(), 4, p)
+				if tightened {
+					ui.Row(c).FillWidth().Padding(6, 10).Gap(6).Radius(rowRadius).Background(p.Card).AlignItems(ui.Start).Children(func() {
+						ui.Icon(c, icons.FolderLock).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
+						ui.Text(c, m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))).
+							FontSize(12).LineHeight(1.4).TextColor(p.InkMuted).Grow(1).MinWidth(0)
+					})
+				}
+				for _, opt := range opts {
+					mode := opt
+					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+						Key:               "perm-opt-" + string(mode),
+						Icon:              permissionMenuIcon(mode),
+						IconSize:          14,
+						IconSlotWidth:     -1,
+						Title:             PermissionModeLabelFor(m, mode),
+						Subtitle:          permissionModeDescFor(m, mode),
+						MultilineSubtitle: true,
+						TitleSize:         13.5,
+						Selected:          mode == globalMode,
+						Danger:            mode == agent.PermissionFull,
+						OnClick: func() {
+							a.PermMenuOpen = false
+							a.requestPermissionModeChange(mode)
+						},
+					})
+				}
+				if len(warnings) > 0 {
+					ui.Column(c).FillWidth().Padding(6, 10, 4, 10).Gap(2).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+						ui.Text(c, warnings[0]).FontSize(11.5).TextColor(p.Warning)
+					})
+				}
+			})
+		},
+	})
+}
+
+// buildFullAccessConfirmDialog 对齐旧 Plume PermissionPicker.tsx 的「开启完全访问？」确认框（480px、bg-card 三项说明）。
+func (a *view) buildFullAccessConfirmDialog(c *ui.Context, p theme.Palette) {
+	if !a.FullAccessConfirm {
+		return
+	}
+	m := locales.In(c.Locale())
+	kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
+		BackdropKey: "fullaccess-backdrop",
+		DialogKey:   "fullaccess-dialog",
+		Width:       480,
+		MinWidth:    320,
+		EstHeight:   340,
+		Icon:        icons.TriangleAlert,
+		IconSize:    17,
+		IconColor:   p.Danger,
+		Title:       m.PermFullConfirmTitle(),
+		TitleSize:   15,
+		Detail:      m.PermFullConfirmDetail(),
+		DetailSize:  13.5,
+		Body: func() {
+			scopeRow := func(ic *ui.SVG, icCol ui.Color, title, detail string) {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+					ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
+						ui.Icon(c, ic).Size(20, 20).TextColor(icCol)
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
+						ui.Text(c, detail).FontSize(12).LineHeight(1.45).TextColor(p.InkFaint)
+					})
+				})
+			}
+			ui.Column(c).FillWidth().Gap(12).Padding(14, 16).Radius(p.RCard).Background(p.Card).Children(func() {
+				scopeRow(icons.Folder, p.Accent, m.PermFullScopeFilesTitle(), m.PermFullScopeFilesDetail())
+				scopeRow(icons.Terminal, p.InkMuted, m.PermFullScopeTerminalTitle(), m.PermFullScopeTerminalDetail())
+				scopeRow(icons.Globe, p.Accent, m.PermFullScopeNetworkTitle(), m.PermFullScopeNetworkDetail())
+			})
+			ui.Text(c, m.PermFullConfirmWarning()).FontSize(12).LineHeight(1.45).TextColor(p.InkFaint)
+		},
+		CancelKey:    "fullaccess-cancel",
+		ConfirmKey:   "fullaccess-ok",
+		ConfirmLabel: m.PermFullConfirmButton(),
+		ConfirmTone:  kit.DialogToneDanger,
+		OnCancel:     func() { a.FullAccessConfirm = false },
+		OnConfirm:    a.confirmEnableFullAccess,
+	})
+}

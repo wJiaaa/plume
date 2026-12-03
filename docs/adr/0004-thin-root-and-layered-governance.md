@@ -1,6 +1,6 @@
 # ADR-0004：薄根入口、四层依赖边界与目录结构治理规范
 
-- 状态：已采纳（取代 [ADR-0003](0003-engineering-standards-and-modularization.md) 的根包平铺策略，继承其单文件 ≤ 400 行红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效）
+- 状态：已被 [ADR-0005](0005-atomic-modular-architecture.md) 取代（原薄根入口、`resources/` 资产净化与单文件 ≤ 400 行红线已由 ADR-0005 继承并强化为全仓扇出 ≤ 7、单包 ≤ 12 文件无豁免基线）
 - 适用范围：Plume 双模块仓库（`module plume` 与 `module github.com/wJiaaa/plume/pkg`）
 
 ## 背景与根因

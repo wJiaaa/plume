@@ -21,10 +21,10 @@ echo "OK  gofmt 通过"
 
 echo "==> [2/10] 双模块 go vet、全 UI 包 mygo vet 与 i18n 词表检查"
 go vet ./...
-for vet_dir in . ./internal/app ./internal/markdown ./internal/ui/* ./internal/view/*; do
-	[ -d "$vet_dir" ] || continue
+while IFS= read -r vet_dir; do
+	[ -n "$vet_dir" ] || continue
 	go tool mygo vet "$vet_dir"
-done
+done < <(go list -f '{{.Dir}}' . ./internal/app/... ./internal/ui/...)
 go tool mygo i18n check
 (cd pkg && go vet ./...)
 echo "OK  双模块 vet、mygo vet 与 i18n 检查通过"
@@ -41,7 +41,7 @@ bash scripts/ci/check-mygo-pitfalls.sh
 echo "==> [6/10] 生产 Go 单文件 400 行红线与棘轮基线门禁"
 bash scripts/ci/check-file-size.sh
 
-echo "==> [7/10] 目录结构治理与双棘轮门禁（ADR-0004）"
+echo "==> [7/10] 原子化分层目录结构与单包规模门禁（ADR-0005）"
 bash scripts/ci/check-package-layout.sh
 
 echo "==> [8/10] 离线 Go module proxy 冷构建与仓库外反例门禁"

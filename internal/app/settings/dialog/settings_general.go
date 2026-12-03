@@ -1,0 +1,233 @@
+// settings_general.go 渲染通用偏好页（界面语言、开机启动、思考深度、权限与重试策略）。
+package dialog
+
+import (
+	"runtime"
+	"strings"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+	reduced := a.ReduceMotion(c)
+	thinkingLabels := make([]string, len(thinkingValues))
+	for i, level := range thinkingValues {
+		thinkingLabels[i] = kit.ThinkingEffortOption(level).Label(m)
+	}
+	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
+
+	a.buildProjectLayerCardsSection(c, p, m)
+
+	kit.SettingsSectionBlock(c, m.SettingsLanguageGroup(), p, func() {
+		langDetail := m.SettingsLanguageDetail()
+		if a.Bus.CurrentChosenLocale() == "" {
+			if matched := i18n.Match(i18n.Languages(), locales.Catalog.Languages()); matched != "" {
+				detected := i18n.Autonym(matched)
+				if detected == "" {
+					detected = matched
+				}
+				langDetail = langDetail + " · " + m.SettingsLanguageSystemDetected(detected)
+			}
+		}
+		kit.SettingsRow(c, m.SettingsLanguageTitle(), langDetail, p, func() {
+			langs := locales.Catalog.Languages()
+			tags := make([]string, 0, 1+len(langs))
+			labels := make([]string, 0, 1+len(langs))
+			tags = append(tags, "")
+			labels = append(labels, m.SettingsLanguageSystem())
+			for _, tag := range langs {
+				tags = append(tags, tag)
+				name := i18n.Autonym(tag)
+				if name == "" {
+					name = tag
+				}
+				labels = append(labels, name)
+			}
+			chosen := a.Bus.CurrentChosenLocale()
+			selected := 0
+			for i, tag := range tags {
+				if tag != "" && tag == chosen {
+					selected = i
+					break
+				}
+			}
+			if chosen != "" && selected == 0 {
+				if matched := i18n.Match([]string{chosen}, langs); matched != "" {
+					for i, tag := range tags {
+						if tag == matched {
+							selected = i
+							break
+						}
+					}
+				}
+			}
+			if anim.PlumeSegmented(c, "set-language", &selected, labels, false, reduced, p) {
+				a.Bus.ChangeLocale(tags[selected])
+				c.Invalidate()
+			}
+		})
+	})
+
+	kit.SettingsSectionBlock(c, m.SettingsGeneralBehaviorGroup(), p, func() {
+		kit.SettingsRow(c, m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(), p, func() {
+			kit.SettingsSwitch(c, "set-autotitle", m.SettingsAutoTitleTitle(), a.Prefs.AutoTitleEnabled(), a.ReduceMotion(c), p, func(on bool) {
+				a.Prefs.AutoTitle = state.BoolPtr(on)
+				a.SavePreferences()
+			})
+		})
+		kit.SettingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
+			selected := -1
+			cur := a.Prefs.ResolvedThinkingEffort()
+			for i, v := range thinkingValues {
+				if v == cur {
+					selected = i
+				}
+			}
+			if anim.PlumeSegmented(c, "set-thinking", &selected, thinkingLabels, false, reduced, p) {
+				a.Prefs.ThinkingEffort = string(thinkingValues[selected])
+				a.SavePreferences()
+				a.Bus.SyncSessionModelAndEffortOnSwitch()
+				a.Bus.NotifyPopoutWindows()
+			}
+		})
+		kit.SettingsRow(c, m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(), p, func() {
+			kit.SettingsSwitch(c, "set-show-thinking", m.SettingsShowThinkingTitle(), a.Prefs.ShowThinking, a.ReduceMotion(c), p, func(on bool) {
+				a.Prefs.ShowThinking = on
+				a.SavePreferences()
+			})
+		})
+		kit.SettingsRow(c, m.SettingsDefaultPermissionTitle(), m.SettingsDefaultPermissionDetail(), p, func() {
+			ui.Text(c, m.SettingsDefaultPermissionAlwaysOn()).FontSize(12.5).TextColor(p.InkFaint)
+		})
+		kit.SettingsRow(c, m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), p, func() {
+			selected := 1
+			cur := a.Prefs.ResolvedPermissionMode()
+			for i, v := range permissionValues {
+				if v == cur {
+					selected = i
+				}
+			}
+			if anim.PlumeSegmented(c, "set-permission", &selected, permissionLabels, false, reduced, p) {
+				a.Bus.RequestPermissionModeChange(permissionValues[selected])
+			}
+		})
+		a.buildAlwaysAllowRow(c, p, m)
+		kit.SettingsRow(c, m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(), p, func() {
+			kit.SettingsSwitch(c, "set-collapse-archive", m.SettingsCollapseArchiveTitle(), a.Prefs.CollapseProjectOnArchive, a.ReduceMotion(c), p, func(on bool) {
+				a.Prefs.CollapseProjectOnArchive = on
+				a.SavePreferences()
+			})
+		})
+		kit.SettingsRow(c, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
+			eds := kit.DetectInstalledEditors()
+			pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+			curLabel := m.SettingsPreferredEditorAuto()
+			var curIcon ui.ImageSource
+			matchedInstalled := pref == "" || pref == kit.PreferredEditorReveal
+			switch pref {
+			case "":
+				curLabel = m.SettingsPreferredEditorAuto()
+			case kit.PreferredEditorReveal:
+				curLabel = kit.PreferredEditorRevealLabel(m)
+				curIcon = icons.FolderOpen
+			default:
+				for _, ed := range eds {
+					if ed.ID == pref {
+						curLabel = ed.Name
+						if ed.Bitmap != nil {
+							curIcon = ed.Bitmap
+						}
+						matchedInstalled = true
+						break
+					}
+				}
+				if !matchedInstalled {
+					curLabel = m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
+				}
+			}
+			sel := form.Select(c, p, form.SelectSpec{
+				Key:          "set-preferred-editor",
+				Label:        m.SettingsPreferredEditorTitle(),
+				Value:        curLabel,
+				LeadingImage: curIcon,
+				Width:        196,
+			})
+			sel.Menu(func(menu *ui.Menu) {
+				if menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").Chosen() {
+					a.Prefs.PreferredEditor = ""
+					a.SavePreferences()
+					a.Bus.NotifyPopoutWindows()
+				}
+				if menu.Item(kit.PreferredEditorRevealLabel(m)).Checked(pref == kit.PreferredEditorReveal).Chosen() {
+					a.Prefs.PreferredEditor = kit.PreferredEditorReveal
+					a.SavePreferences()
+					a.Bus.NotifyPopoutWindows()
+				}
+				if len(eds) > 0 || !matchedInstalled {
+					menu.Separator()
+				}
+				for _, ed := range eds {
+					choice := ed
+					item := menu.Item(choice.Name).Checked(pref == choice.ID)
+					if choice.MenuIcon != nil {
+						item.Icon(choice.MenuIcon)
+					}
+					if item.Chosen() {
+						a.Prefs.PreferredEditor = choice.ID
+						a.SavePreferences()
+						a.Bus.NotifyPopoutWindows()
+					}
+				}
+				if !matchedInstalled {
+					if menu.Item(curLabel).Checked(true).Chosen() {
+						a.Prefs.PreferredEditor = pref
+						a.SavePreferences()
+						a.Bus.NotifyPopoutWindows()
+					}
+				}
+			})
+		})
+	})
+
+	if len(setproviders.ImageModels(a.App)) > 0 {
+		setproviders.BuildImageModelPreference(a.App, c, p)
+	}
+
+	a.buildRetrySettingsSection(c, p, m)
+
+	kit.SettingsSectionBlock(c, m.SettingsGeneralDesktopGroup(), p, func() {
+		kit.SettingsRow(c, m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(), p, func() {
+			kit.SettingsSwitch(c, "set-notify", m.SettingsNotificationsTitle(), a.Prefs.NotificationsEnabled(), a.ReduceMotion(c), p, func(on bool) {
+				a.Prefs.SystemNotifications = state.BoolPtr(on)
+				a.SavePreferences()
+			})
+		})
+		kit.SettingsRow(c, m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(), p, func() {
+			kit.SettingsSwitch(c, "set-keepawake", m.SettingsKeepAwakeTitle(), a.Prefs.KeepAwakeEnabled(), a.ReduceMotion(c), p, func(on bool) {
+				a.Prefs.KeepAwake = state.BoolPtr(on)
+				a.SavePreferences()
+				a.SyncKeepAwake()
+			})
+		})
+		if a.SetOpenAtLogin != nil {
+			kit.SettingsRow(c, m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(), p, func() {
+				kit.SettingsSwitch(c, "set-open-at-login", m.SettingsLaunchAtLoginTitle(), a.Bus.IsOpenAtLogin(), a.ReduceMotion(c), p, func(on bool) {
+					a.Bus.ToggleOpenAtLogin(on)
+				})
+			})
+		}
+		kit.SettingsRow(c, m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), p, func() {
+			ui.Text(c, runtime.GOOS).Font("monospace").FontSize(12.5).TextColor(p.InkFaint)
+		})
+	})
+}

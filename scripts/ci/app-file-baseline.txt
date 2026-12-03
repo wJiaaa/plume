@@ -1,3 +1,0 @@
-# Plume internal/app 生产 Go 文件数只减不增棘轮基线（遵循 ADR-0004）
-# 本数值仅允许在将模块持续下沉至 internal/<domain> / internal/ui/<cat> / internal/view/<feature> 后下调，严禁调大。
-193

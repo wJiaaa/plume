@@ -1,0 +1,168 @@
+// motion_swap.go 实现换句动画内核（对齐旧 Plume SwapText / RollWords）：按 key 换句交叉淡入淡出，同一句变长变短只缓宽度。
+package anim
+
+import (
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// swapStyle 是一种换句动画的节奏：宽度缓多久、新句怎么进来。
+type swapStyle struct {
+	slot       string
+	widthDur   time.Duration
+	enterDur   time.Duration
+	enterEase  ui.Easing
+	enterY     float32
+	shrinkable bool
+}
+
+var (
+	// swapStyleSwap 对齐 SwapText：原地交叉淡入淡出（旧句 120ms、新句 200ms e-soft），宽度 200ms e-out，装不下时可缩窄。
+	SwapStyleSwap = swapStyle{slot: "swap-w", widthDur: PlumeDurationBase, enterDur: PlumeDurationBase, enterEase: EasePlumeSoft, shrinkable: true}
+	// swapStyleRoll 对齐 RollWords：新词从上方 5px 落入（200ms e-out），宽度 260ms。
+	swapStyleRoll = swapStyle{slot: "roll-w", widthDur: PlumeDurationReveal, enterDur: PlumeDurationBase, enterEase: EasePlumeOut, enterY: -5}
+)
+
+// swapState 是换句内核跨帧记下的东西。draw 是上一帧画那一句的函数：换句时它就是要淡出去的那一层，
+// 闭包里带着那一句自己的字和颜色，所以旧句照它原来的样子淡完。
+type swapState struct {
+	initialized  bool
+	key          string
+	draw         func(moving bool)
+	seq          int
+	leaveDraw    func(moving bool)
+	leaveSeq     int
+	leaveStarted bool
+	leaveStart   time.Time
+}
+
+// plumeSwapContent 画一格会换句的内容。swapKey 变了才算换了一句：旧句原地淡出、新句淡入（或落入）；
+// swapKey 不变而内容变宽变窄（参数流进来、句尾多了「失败」「+3 −1」）不淡，只把宽度从此刻画着的宽缓过去。
+// contentW 是内容的自然宽度，draw 画内容，moving 为真时宽度还在缓：这时只裁不打省略号、右沿 18px 渐隐，
+// 新句从左往右露出来；停下后才按框宽打省略号。
+func PlumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32, style swapStyle, reduced bool, draw func(moving bool)) {
+	targetW := float32(0)
+	if contentW > 0 {
+		targetW = contentW + 2
+	}
+	wrap := ui.Box(c.Key(key)).Height(boxH).Justify(ui.Center).AlignItems(ui.Start).Clip()
+	if style.shrinkable {
+		wrap.Shrink(1).MinWidth(0)
+	} else {
+		wrap.Shrink(0)
+	}
+
+	now := c.Now()
+	st := ui.Local(wrap, "swap-content", func() swapState { return swapState{} })
+	switch {
+	case !st.initialized:
+		st.initialized, st.key, st.seq = true, swapKey, 1
+	case swapKey != st.key:
+		st.leaveDraw, st.leaveSeq, st.leaveStarted, st.leaveStart = nil, 0, false, time.Time{}
+		if !reduced && st.draw != nil {
+			st.leaveDraw, st.leaveSeq = st.draw, st.seq
+		}
+		st.key = swapKey
+		st.seq++
+	}
+	st.draw = draw
+	if reduced {
+		st.leaveDraw = nil
+	}
+
+	showLeaving := false
+	if st.leaveDraw != nil {
+		showLeaving = true
+		if st.leaveStarted {
+			if st.leaveStart.IsZero() {
+				st.leaveStart = now
+			}
+			if elapsed := now.Sub(st.leaveStart); elapsed >= plumeDurationQuick {
+				st.leaveDraw, st.leaveStarted, st.leaveStart = nil, false, time.Time{}
+				showLeaving = false
+			} else {
+				c.After(plumeDurationQuick - elapsed)
+			}
+		}
+	}
+
+	w := targetW
+	if reduced {
+		wrap.Jump(style.slot, targetW)
+	} else {
+		w = wrap.AnimateTo(style.slot, targetW, ui.Animation{Duration: style.widthDur, Ease: EasePlumeOut})
+	}
+	wrap.Width(w)
+
+	// 宽度过渡期间右端 18px 柔化渐隐，用纯 GPU 叠加条替代 MaskLinearGradient，宽度稳定后自动撤掉。
+	moving := !reduced && math.Abs(float64(w-targetW)) > 0.5
+	if moving && w > 4 {
+		bg := plumeCurrentShellColor(c)
+		wrap.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+			fadeW := min(float32(18), r.W)
+			if fadeW <= 0.5 || r.H <= 0 {
+				return
+			}
+			painter.FillGradient(
+				ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H},
+				ui.LinearGradient{Angle: 90, From: bg.Alpha(0), To: bg},
+				0,
+			)
+		})
+	}
+
+	wrap.Children(func() {
+		if showLeaving {
+			out := ui.Row(c.Key(fmt.Sprintf("%s-out-%d", key, st.leaveSeq))).
+				Absolute().Top(0).Left(0).Height(boxH).AlignItems(ui.Center).IgnoreInput(true)
+			AnimateFrom(c, out, ui.Pose{}, ui.Pose{Fade: 1}, ui.Animation{Duration: plumeDurationQuick, Ease: EasePlumeSoft})
+			st.leaveStarted = true
+			leave := st.leaveDraw
+			out.Children(func() { leave(true) })
+		}
+		inner := ui.Row(c.Key(fmt.Sprintf("%s-in-%d", key, st.seq))).Height(boxH).AlignItems(ui.Center)
+		if !moving {
+			inner.FillWidth()
+		}
+		if !reduced && st.seq > 1 {
+			AnimateFrom(c, inner, ui.Pose{Y: style.enterY, Fade: 1}, ui.Pose{}, ui.Animation{Duration: style.enterDur, Ease: style.enterEase})
+		}
+		inner.Children(func() { draw(moving) })
+	})
+}
+
+// plumeTextSwapLayer 返回画一句纯文字的函数：跑着的扫光，缓宽度时只裁不省略，停下后单行省略。
+func plumeTextSwapLayer(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) func(moving bool) {
+	return func(moving bool) {
+		switch {
+		case glide:
+			PlumeGlideText(c, text, fontSize, baseCol, litCol, reduced)
+		case moving:
+			ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).NoWrap()
+		default:
+			ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
+		}
+	}
+}
+
+// plumeAnimatedText 是一句纯文字的换句：按 swapKey 换句，同一 swapKey 里字变了只缓宽度。
+func plumeAnimatedText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol ui.Color, glide bool, style swapStyle, reduced bool) {
+	textW, textH := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
+	PlumeSwapContent(c, key, swapKey, textW, max(textH, fontSize*1.45), style, reduced,
+		plumeTextSwapLayer(c, text, fontSize, baseCol, litCol, glide, reduced))
+}
+
+// plumeRollText 对齐旧 Plume RollWords：rollKey 换了才滚（旧词 120ms 柔和淡出、新词从上方 5px 以 200ms 落入），
+// 同一 rollKey 里字变了（停住时秒数在走）只缓宽度；宽度推开后续内容，变宽期间右沿 18px 渐隐。
+func PlumeRollText(c *ui.Context, key, rollKey, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) {
+	plumeAnimatedText(c, key, rollKey, text, fontSize, baseCol, litCol, glide, swapStyleRoll, reduced)
+}
+
+// plumeSwapText 对齐旧 Plume SwapText：swapKey 换了才原地交叉淡入淡出（旧句 120ms 淡出、新句 200ms 淡入），
+// 同一 swapKey 里字变了（参数流进来、汇总的数在长）只缓宽度，附带右沿 18px 渐隐遮罩，防止推挤后续箭头与读数跳动。
+func PlumeSwapText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) {
+	plumeAnimatedText(c, key, swapKey, text, fontSize, baseCol, litCol, glide, SwapStyleSwap, reduced)
+}

@@ -1,0 +1,231 @@
+// settings_kit.go 提供设置页共享分段/行/开关/按钮组件与跨业务域纯数值、哈希及时间格式化工具。
+package kit
+
+import (
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/table"
+	"plume/internal/ui/tokens/theme"
+)
+
+// RunStyleValues 与 ReduceMotionValues 列出设置页枚举控件的合法候选值。
+var (
+	RunStyleValues     = []string{"breathe", "spinner"}
+	ReduceMotionValues = []string{"system", "on", "off"}
+)
+
+// SettingsSectionBlock 渲染设置页分组标题与内容卡片容器。
+func SettingsSectionBlock(c *ui.Context, title string, p theme.Palette, rows func()) {
+	table.SectionBlock(c, p, title, rows)
+}
+
+// SettingsRow 渲染设置页标准「标题/说明 + 右侧控件」行。
+func SettingsRow(c *ui.Context, title, detail string, p theme.Palette, control func()) {
+	table.SettingRow(c, p, title, detail, control)
+}
+
+// SettingsSwitch 渲染设置页开关控件。
+func SettingsSwitch(c *ui.Context, key, label string, checked, reduceMotion bool, p theme.Palette, onChange func(bool)) {
+	PlumeSwitch(c, key, label, checked, reduceMotion, p, onChange)
+}
+
+// SettingsButton 渲染设置页常规轮廓按钮。
+func SettingsButton(c *ui.Context, key, label string, p theme.Palette, onClick func()) {
+	ActionButton(c, p, ActionButtonSpec{
+		Key:     key,
+		Label:   label,
+		Tone:    ActionToneOutline,
+		Size:    ActionSizeMD,
+		OnClick: onClick,
+	})
+}
+
+// SettingsDangerButton 渲染设置页危险操作轮廓按钮。
+func SettingsDangerButton(c *ui.Context, key, label string, p theme.Palette, onClick func()) {
+	ActionButton(c, p, ActionButtonSpec{
+		Key:     key,
+		Label:   label,
+		Tone:    ActionToneDangerOutline,
+		Size:    ActionSizeMD,
+		OnClick: onClick,
+	})
+}
+
+// BuildProviderFieldRow 渲染供应商与模型弹窗的定宽左标签表单行。
+func BuildProviderFieldRow(c *ui.Context, label, note string, p theme.Palette, control func()) {
+	ui.Column(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space6).Children(func() {
+		ui.Row(c).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+				TextColor(p.Ink).Width(84).Shrink(0)
+			ui.Box(c).Grow(1).MinWidth(0).Children(control)
+		})
+		if note != "" {
+			noteColor := p.InkFaint
+			if label == "API Key" {
+				noteColor = p.Danger
+			}
+			ui.Text(c, note).FontSize(theme.FontLabel).LineHeight(1.4).TextColor(noteColor).Padding(0, 0, 0, 96)
+		}
+	})
+}
+
+// FormatInt 将正整数格式化为无千分位十进制文本，非正数返回空串。
+func FormatInt(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
+// FormatWindow 将上下文窗口 token 数格式化为 400K / 1M 等紧凑标签。
+func FormatWindow(tokens int) string {
+	switch {
+	case tokens <= 0:
+		return ""
+	case tokens >= 1_000_000 && tokens%100_000 == 0:
+		return fmt.Sprintf("%gM", float64(tokens)/1_000_000)
+	case tokens >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(tokens)/1_000_000)
+	}
+	return fmt.Sprintf("%dK", tokens/1000)
+}
+
+// FnvMixUint64 按 FNV-1a 64 位规则混入无符号整数，用于构建零分配 UI 缓存签名。
+func FnvMixUint64(h, v uint64) uint64 {
+	const prime = 1099511628211
+	h ^= v
+	return h * prime
+}
+
+// FnvMixString 按 FNV-1a 64 位规则混入长度前缀与字符串字节。
+func FnvMixString(h uint64, s string) uint64 {
+	const prime = 1099511628211
+	h = FnvMixUint64(h, uint64(len(s)))
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime
+	}
+	return h
+}
+
+// FnvMixBool 按 FNV-1a 64 位规则混入布尔位。
+func FnvMixBool(h uint64, b bool) uint64 {
+	if b {
+		return FnvMixUint64(h, 1)
+	}
+	return FnvMixUint64(h, 0)
+}
+
+// SameCalendarDay 判断两个时间点是否处于同一本地日历日。
+func SameCalendarDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
+// SessionAge 返回基于当前全局语言的紧凑相对时长文案。
+func SessionAge(at, now time.Time) string {
+	return SessionAgeFor(locales.In(i18n.Locale()), at, now)
+}
+
+// SessionAgeFor 返回指定语言包的紧凑相对时长文案（分钟/小时/天/个月/年）。
+func SessionAgeFor(m locales.Messages, at, now time.Time) string {
+	minutes := int(math.Round(now.Sub(at).Minutes()))
+	if minutes < 1 {
+		return m.RelativeTimeJustNow()
+	}
+	if minutes < 60 {
+		return m.RelativeTimeMinutes(minutes)
+	}
+	hours := int(math.Round(float64(minutes) / 60.0))
+	if hours < 24 {
+		return m.RelativeTimeHours(hours)
+	}
+	days := int(math.Round(float64(hours) / 24.0))
+	if days < 30 {
+		return m.RelativeTimeDays(days)
+	}
+	months := int(math.Round(float64(days) / 30.0))
+	if months < 12 {
+		return m.RelativeTimeMonths(months)
+	}
+	years := int(math.Round(float64(months) / 12.0))
+	return m.RelativeTimeYears(years)
+}
+
+// SessionAgeIfValid 对有效毫秒时间戳返回紧凑相对时长，无效值返回空串。
+func SessionAgeIfValid(m locales.Messages, unixMs int64, now time.Time) string {
+	if unixMs <= 0 {
+		return ""
+	}
+	return SessionAgeFor(m, time.UnixMilli(unixMs), now)
+}
+
+// FormatSentAt 格式化消息发送时间戳（使用全局语言）。
+func FormatSentAt(at, now time.Time) string {
+	return FormatSentAtFor(locales.In(i18n.Locale()), at, now)
+}
+
+// FormatSentAtFor 格式化消息发送时间戳：当年省略年份，非当年附年份。
+func FormatSentAtFor(m locales.Messages, at, now time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	if at.Year() != now.Year() {
+		return m.ChatDateWithYear(at, at.Format("15:04"))
+	}
+	return m.ChatDateThisYear(at, at.Format("15:04"))
+}
+
+// FormatSpan 格式化模型/轮次精细耗时（小于 60s 保留一位小数）。
+func FormatSpan(d time.Duration) string {
+	seconds := d.Seconds()
+	if seconds < 60 {
+		return fmt.Sprintf("%.1fs", seconds)
+	}
+	whole := int(seconds)
+	minutes := whole / 60
+	if minutes >= 60 {
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+	}
+	return fmt.Sprintf("%dm %02ds", minutes, whole%60)
+}
+
+// FormatElapsed 格式化运行态整秒耗时。
+func FormatElapsed(d time.Duration) string {
+	total := max(0, int(d.Seconds()))
+	minutes := total / 60
+	if minutes >= 60 {
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+	}
+	if minutes > 0 {
+		return fmt.Sprintf("%dm %02ds", minutes, total%60)
+	}
+	return fmt.Sprintf("%ds", total)
+}
+
+// FormatTokens 将 Token 数量格式化为紧凑的 k / M / B 标签。
+func FormatTokens(n int) string {
+	switch {
+	case n >= 1_000_000_000:
+		return fmt.Sprintf("%.1fB", float64(n)/1_000_000_000)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	}
+	return fmt.Sprintf("%d", n)
+}

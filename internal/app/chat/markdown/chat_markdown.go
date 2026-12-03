@@ -1,0 +1,174 @@
+// chat_markdown.go 负责代码主题预设、语法高亮配色与正文/气泡/思考区 Markdown 主题缓存。
+package markdown
+
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/theme"
+)
+
+// plumeMarkdownTheme 对齐 Plume markdown.css 的回复正文排版，同时支持用户调整字体、字号、代码行高、浅深代码主题与行内代码配色。
+func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, codeFontSize, codeLineHeight float32, lightThemeID, darkThemeID string, inline codetheme.InlineSpec) *markdown.Theme {
+	if bodyFontSize <= 0 {
+		bodyFontSize = 14
+	}
+	if codeFontSize <= 0 {
+		codeFontSize = 13
+	}
+	if codeLineHeight < 1.0 || codeLineHeight > 3.0 {
+		codeLineHeight = 1.6
+	}
+	strong, strongWeight := p.Shell.Mix(p.Ink, 0.95), 600
+	// macOS 的苹方 / SF Pro 有真 500，配满色不发肥；其他平台用 600。
+	if runtime.GOOS == "darwin" {
+		strong, strongWeight = p.Ink, 500
+	}
+
+	d := p.DarkMix
+	fallbackCodeBg := p.CodeBg
+	if fallbackCodeBg.A == 0 {
+		fallbackCodeBg = p.Shell.Mix(ui.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, d))
+	}
+	lightSpec := codetheme.FindLight(lightThemeID)
+	darkSpec := codetheme.FindDark(darkThemeID)
+	codeColors := codetheme.SyntaxColors(p, fallbackCodeBg, lightThemeID, darkThemeID)
+	inlineCodeBg, inlineCodeFg := codetheme.ResolveInlineColors(p, fallbackCodeBg, lightSpec, darkSpec, inline)
+	markBg := p.Warning.Alpha(kit.LerpFloat32(0.26, 0.32, d))
+
+	const gap = 0.65
+	th := &markdown.Theme{
+		Font:                uiFont,
+		CodeFont:            codeFont,
+		FontSize:            bodyFontSize,
+		LineHeight:          1.6,
+		CodeLineHeight:      codeLineHeight,
+		LetterSpacing:       0.012,
+		Text:                p.Shell.Mix(p.Ink, 0.88),
+		Muted:               p.InkMuted,
+		Link:                p.Accent,
+		Strong:              strong,
+		StrongWeight:        strongWeight,
+		Code:                inlineCodeFg,
+		CodeBackground:      inlineCodeBg,
+		CodeSize:            (codeFontSize * 0.92) / bodyFontSize,
+		BlockSpacing:        gap,
+		ItemSpacing:         0.3333,
+		ListIndent:          1.3333,
+		QuoteBar:            p.LineSoft,
+		QuoteText:           p.InkMuted,
+		QuoteBarWidth:       2,
+		Rule:                p.Ink.Alpha(0.20),
+		CodeBlockBackground: codeColors.Background,
+		CodeBlockBorder:     p.Ink.Alpha(0.10),
+		CodeBlockRadius:     p.RBtn,
+		CodeBlockPadding:    12 / bodyFontSize,
+		CodeColors:          codeColors,
+		TableBorder:         p.Line,
+		TableHeader:         p.Card,
+		TableCellPadding:    [2]float32{0.75, 0.4375},
+		Mark:                markBg,
+		Checkbox:            p.Ok,
+		CheckboxBorder:      p.Line,
+		TaskDone:            p.InkMuted,
+		Kbd:                 p.Card,
+		KbdRadius:           p.RSM,
+	}
+
+	sizes := [6]float32{1.33333, 1.2, 1.06667, 1, 1, 1}
+	margins := [6]float32{0.65, 0.6, 0.55, 0.35, 0.35, 0.35}
+	bottoms := [6]float32{0.05, 0.05, 0.05, 0, 0, 0}
+	letterSpacings := [6]float32{-0.015, -0.012, -0.01, -0.005, -0.005, -0.005}
+	for i := range th.Headings {
+		th.Headings[i] = markdown.HeadingStyle{
+			Size:          sizes[i],
+			Weight:        600,
+			LetterSpacing: letterSpacings[i],
+			Color:         p.Ink,
+			Top:           gap + margins[i]*sizes[i],
+			Bottom:        gap + bottoms[i]*sizes[i],
+		}
+	}
+	return th
+}
+
+// replyMarkdownTheme 返回当前色板与排版偏好对应的回复主题，并按值键缓存避免每帧失效排版缓存。
+// 主题过渡期间将 darkMix 量化到 4 阶步进，大幅削减 Markdown 全文重排与语法高亮重建次数。
+func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
+	if p.Animating && !p.HasSkin {
+		q := kit.QuantizedDarkMix(p.DarkMix)
+		contrast := a.Prefs.ContrastValue()
+		base := a.Prefs.CustomBaseColors()
+		animKey := state.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
+		if !a.MdAnimPalValid || a.MdAnimPalKey != animKey {
+			a.MdAnimPal = kit.MixPalette(
+				kit.PlumePaletteWithColors(false, p.Accent, contrast, base),
+				kit.PlumePaletteWithColors(true, p.Accent, contrast, base),
+				q,
+			)
+			a.MdAnimPalKey = animKey
+			a.MdAnimPalValid = true
+		}
+		p = a.MdAnimPal
+	}
+	// 正文阅读字号对齐旧 Plume 规范：界面字号 + 1（行高 1.6、字距 0.012em）。
+	key := state.MdThemeKey{
+		Palette:        p,
+		UiFont:         a.Prefs.UiFontStack(),
+		CodeFont:       a.ResolvedCodeFont(),
+		FontSize:       a.Prefs.FontSizeValue() + 1,
+		CodeFontSize:   a.Prefs.CodeFontSizeValue(),
+		CodeLineHeight: a.Prefs.CodeLineHeightValue(),
+		CodeLightTheme: a.Prefs.CodeLightThemeID(),
+		CodeDarkTheme:  a.Prefs.CodeDarkThemeID(),
+		InlineCode:     a.Prefs.InlineCodeSpec(),
+	}
+	if a.MdTheme == nil || a.MdThemeKey != key {
+		a.MdTheme = plumeMarkdownTheme(p, key.UiFont, key.CodeFont, key.FontSize, key.CodeFontSize, key.CodeLineHeight, key.CodeLightTheme, key.CodeDarkTheme, key.InlineCode)
+		a.MdThemeKey = key
+		a.BubbleMDTheme = nil
+		a.ThinkingMDTheme = nil
+	}
+	return a.MdTheme
+}
+
+// bubbleMarkdownTheme 对齐旧 Plume .plume-user-bubble .markdown：继承气泡字号、紧行高（24/14）和满墨色。
+func (a *view) bubbleMarkdownTheme(p theme.Palette) *markdown.Theme {
+	base := a.replyMarkdownTheme(p)
+	if a.BubbleMDTheme != nil {
+		return a.BubbleMDTheme
+	}
+	th := *base
+	th.FontSize = a.Prefs.FontSizeValue()
+	th.LineHeight = 24.0 / 14.0
+	th.LetterSpacing = 0
+	th.Text = p.Ink
+	th.Strong = p.Ink
+	a.BubbleMDTheme = &th
+	return a.BubbleMDTheme
+}
+
+// thinkingMarkdownTheme 对齐旧 Plume ThinkingBlock 展开后的 Markdown（text-label + text-ink-faint）。
+func (a *view) thinkingMarkdownTheme(p theme.Palette) *markdown.Theme {
+	base := a.replyMarkdownTheme(p)
+	if a.ThinkingMDTheme != nil {
+		return a.ThinkingMDTheme
+	}
+	th := *base
+	th.FontSize = max(float32(12), a.Prefs.FontSizeValue()-1)
+	th.LineHeight = 1.5
+	th.Text = p.InkFaint
+	th.Muted = p.InkFaint
+	th.Strong = p.InkMuted
+	th.QuoteText = p.InkFaint
+	for i := range th.Headings {
+		th.Headings[i].Color = p.InkMuted
+	}
+	a.ThinkingMDTheme = &th
+	return a.ThinkingMDTheme
+}

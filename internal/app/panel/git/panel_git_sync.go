@@ -1,0 +1,275 @@
+// panel_git_sync.go 实现 Git 同步计划计算、数字与相对时间格式化以及按语言着色的文件图标映射。
+package git
+
+import (
+	"fmt"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/workspace/gitutil"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+type GitSyncButton struct {
+	Disabled bool
+	Tip      string
+	Emphasis bool
+	Count    int
+	HasCount bool
+}
+
+type GitSyncPlan struct {
+	Branch         string
+	Detail         string
+	Pull           GitSyncButton
+	Push           GitSyncButton
+	EmptyBody      string
+	NeverPublished bool
+	CanPush        bool
+}
+
+// ComputeGitSyncPlan 按 Electron sync-plan.ts 规则计算同步行分支/上游说明、拉取与推送按钮状态及空态副标题。
+func ComputeGitSyncPlan(st gitutil.Status, m locales.Messages) GitSyncPlan {
+	branch := st.Branch
+	if branch == "" {
+		branch = "—"
+	}
+	blocked := func(reason string) (GitSyncButton, GitSyncButton) {
+		b := GitSyncButton{Disabled: true, Tip: reason}
+		return b, b
+	}
+	if !st.IsRepo {
+		pull, push := blocked(m.GitNoRepoTitle())
+		return GitSyncPlan{Branch: branch, Pull: pull, Push: push, EmptyBody: m.GitSyncClean()}
+	}
+
+	switch st.RemoteState {
+	case gitutil.RemoteInProgress:
+		what := gitOperationLabel(st.Operation, m)
+		pull, push := blocked(m.GitSyncFinishFirst())
+		return GitSyncPlan{
+			Branch:    branch,
+			Detail:    m.GitSyncInProgress(what),
+			Pull:      pull,
+			Push:      push,
+			EmptyBody: m.GitSyncFinishFirstOf(what),
+		}
+	case gitutil.RemoteDetached:
+		pull, push := blocked(m.GitSyncNotOnBranch())
+		return GitSyncPlan{
+			Branch:    m.GitSyncDetached(),
+			Detail:    st.Head,
+			Pull:      pull,
+			Push:      push,
+			EmptyBody: m.GitSyncNotOnBranch(),
+		}
+	case gitutil.RemoteNoCommits:
+		pull, push := blocked(m.GitSyncNoCommits())
+		return GitSyncPlan{
+			Branch:    branch,
+			Pull:      pull,
+			Push:      push,
+			EmptyBody: m.GitSyncNoCommitsDot(),
+		}
+	case gitutil.RemoteNone, "":
+		pull, push := blocked(m.GitSyncNoRemoteDetail())
+		return GitSyncPlan{
+			Branch:    branch,
+			Detail:    m.GitSyncNoRemote(),
+			Pull:      pull,
+			Push:      push,
+			EmptyBody: m.GitSyncClean(),
+		}
+	case gitutil.RemoteNoUpstream:
+		noUp := GitSyncButton{Disabled: true, Tip: m.GitSyncNoUpstream()}
+		if st.Remote == "" {
+			return GitSyncPlan{
+				Branch:    branch,
+				Detail:    m.GitSyncUntracked(),
+				Pull:      noUp,
+				Push:      GitSyncButton{Disabled: true, Tip: m.GitSyncManyRemotes()},
+				EmptyBody: m.GitSyncManyRemotes(),
+			}
+		}
+		if st.Unpushed == nil {
+			return GitSyncPlan{
+				Branch:         branch,
+				Detail:         m.GitSyncUntracked(),
+				Pull:           noUp,
+				Push:           GitSyncButton{Tip: m.GitSyncPublishTo(st.Remote), Emphasis: true},
+				EmptyBody:      m.GitSyncNotPublished(st.Remote),
+				NeverPublished: true,
+				CanPush:        true,
+			}
+		}
+		cnt := *st.Unpushed
+		return GitSyncPlan{
+			Branch:    branch,
+			Detail:    m.GitSyncUntracked(),
+			Pull:      noUp,
+			Push:      GitSyncButton{Tip: m.GitSyncPushTo(st.Remote, branch), Emphasis: true, Count: cnt, HasCount: cnt > 0},
+			EmptyBody: m.GitSyncUnpushed(cnt, st.Remote+"/"+branch),
+			CanPush:   true,
+		}
+	default: // gitutil.RemoteTracking
+		ahead := st.Ahead
+		if st.Unpushed != nil {
+			ahead = *st.Unpushed
+		}
+		behind := st.Behind
+		pull := GitSyncButton{
+			Tip:      m.GitSyncUpToDate(st.Upstream),
+			Emphasis: behind > 0,
+			Count:    behind,
+			HasCount: behind > 0,
+		}
+		if behind > 0 {
+			pull.Tip = m.GitSyncPullFf(behind)
+		}
+		push := GitSyncButton{
+			Tip:      m.GitSyncUpToDate(st.Upstream),
+			Emphasis: ahead > 0,
+			Count:    ahead,
+			HasCount: ahead > 0,
+		}
+		if ahead > 0 {
+			push.Tip = m.GitSyncPushToUpstream(st.Upstream)
+		}
+		body := m.GitSyncClean()
+		switch {
+		case ahead > 0 && behind > 0:
+			body = m.GitSyncDiverged(ahead, behind)
+		case ahead > 0:
+			body = m.GitSyncUnpushed(ahead, st.Upstream)
+		case behind > 0:
+			body = m.GitSyncBehindBy(behind)
+		}
+		return GitSyncPlan{
+			Branch:    branch,
+			Detail:    st.Upstream,
+			Pull:      pull,
+			Push:      push,
+			EmptyBody: body,
+			CanPush:   true,
+		}
+	}
+}
+
+func gitOperationLabel(op string, m locales.Messages) string {
+	switch op {
+	case "rebase":
+		return m.GitSyncOpRebase()
+	case "cherry-pick":
+		return m.GitSyncOpCherryPick()
+	case "revert":
+		return m.GitSyncOpRevert()
+	case "bisect":
+		return m.GitSyncOpBisect()
+	default:
+		return m.GitSyncOpMerge()
+	}
+}
+
+// splitGitDisplayPath 将相对路径拆分为目录与末尾文件名（保留目录尾部斜杠）。
+func splitGitDisplayPath(p string) (dir, name string) {
+	p = strings.TrimPrefix(p, "./")
+	if strings.HasSuffix(p, "/") {
+		trimmed := strings.TrimSuffix(p, "/")
+		d, b := path.Split(trimmed)
+		return strings.TrimSuffix(d, "/"), b + "/"
+	}
+	d, b := path.Split(p)
+	return strings.TrimSuffix(d, "/"), b
+}
+
+func formatGitStatCount(n int) string {
+	if n >= 10000 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+func formatGitRelativeTime(t, now time.Time, m locales.Messages) string {
+	if t.IsZero() {
+		return ""
+	}
+	diff := now.Sub(t)
+	switch {
+	case diff < time.Minute:
+		return m.GitRelJustNow()
+	case diff < time.Hour:
+		return m.GitRelMinutesAgo(int(diff / time.Minute))
+	case diff < 24*time.Hour:
+		return m.GitRelHoursAgo(int(diff / time.Hour))
+	case diff < 30*24*time.Hour:
+		return m.GitRelDaysAgo(int(diff / (24 * time.Hour)))
+	default:
+		return t.Format("2006-01-02")
+	}
+}
+
+// gitFileLookFor 按 Electron fileIcon.tsx 色表返回文件图标与按 p.darkMix 平滑插值的语义色。
+func gitFileLookFor(name string, isDir bool, p theme.Palette) (*ui.SVG, ui.Color) {
+	mix := func(lightHex, darkHex string) ui.Color {
+		return ui.Hex(lightHex).MixOklab(ui.Hex(darkHex), p.DarkMix)
+	}
+	if isDir {
+		return icons.Folder, mix("#6f8ab0", "#93aed6")
+	}
+	lower := strings.ToLower(strings.TrimSuffix(name, "/"))
+	switch lower {
+	case ".gitignore", ".gitattributes":
+		return icons.GitBranch, mix("#d1533a", "#e8836b")
+	case "makefile":
+		return icons.Terminal, mix("#7d6b3f", "#bda878")
+	case "dockerfile":
+		return icons.FileCode, mix("#1d63ed", "#6f9bf0")
+	case "package.json":
+		return icons.FileJson, mix("#8b5a2b", "#cb9a63")
+	case "readme.md":
+		return icons.FileText, mix("#3d7cc9", "#7fb1e8")
+	case "tsconfig.json", "tsconfig.base.json":
+		return icons.Settings, mix("#2f74c0", "#63a6e8")
+	}
+	ext := strings.ToLower(filepath.Ext(lower))
+	switch ext {
+	case ".ts", ".tsx", ".mts", ".cts", ".cpp", ".hpp":
+		return icons.FileCode, mix("#2f74c0", "#63a6e8")
+	case ".js", ".jsx", ".mjs", ".cjs":
+		return icons.FileCode, mix("#b8951a", "#e6c85a")
+	case ".go":
+		return icons.FileCode, mix("#1c7d8e", "#5ec4d6")
+	case ".rs":
+		return icons.FileCode, mix("#a3562a", "#dd9160")
+	case ".py":
+		return icons.FileCode, mix("#2f6fa8", "#6fa8dc")
+	case ".json", ".jsonc":
+		return icons.FileJson, mix("#b0761c", "#e2ab55")
+	case ".yaml", ".yml", ".kt":
+		return icons.FileCode, mix("#7b52ab", "#b48ede")
+	case ".toml":
+		return icons.FileCode, mix("#7d6b3f", "#bda878")
+	case ".css":
+		return icons.Palette, mix("#2f74c0", "#63a6e8")
+	case ".scss", ".sass":
+		return icons.Palette, mix("#c04277", "#ec84b0")
+	case ".html", ".htm", ".svelte", ".swift":
+		return icons.FileCode, mix("#c1502a", "#ec8a63")
+	case ".sh", ".bash", ".zsh":
+		return icons.Terminal, mix("#4a7d4a", "#8cc48c")
+	case ".md", ".mdx":
+		return icons.FileText, mix("#3d7cc9", "#7fb1e8")
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico":
+		return icons.Image, mix("#2f9268", "#6fce9f")
+	case ".svg":
+		return icons.Image, mix("#b0761c", "#e2ab55")
+	default:
+		return icons.FileText, mix("#8a8d90", "#7e8184")
+	}
+}

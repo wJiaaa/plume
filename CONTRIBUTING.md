@@ -10,12 +10,16 @@
 
 ## 2. 编码与架构约定
 
-完整工程红线见 [AGENTS.md](AGENTS.md)，核心要求包括：
+完整工程红线见 [AGENTS.md](AGENTS.md) 与 [ADR-0005](docs/adr/0005-atomic-modular-architecture.md)，核心要求包括：
 
-- **薄根入口与目录双棘轮（ADR-0004）**：禁止在仓库根目录新增 `.go` 文件或向 `internal/app/` 净增新生产文件；新增领域能力落 `internal/<domain>`，通用 UI 原语落 `internal/ui/<category>`，独立复杂视图落 `internal/view/<feature>`；除 `internal/app/` 外单包生产文件数上限 ≤ 30。
-- **单文件 ≤ 400 行**：新增生产 `.go` 文件严格不超过 400 行；修改历史文件时优先按单一职责拆小。
+- **全仓原子化分层与零泥球红线**：
+  - 根目录仅允许 `main.go`（≤ 30 行，仅调 `shell.Run()`）与 `automation_e2e.go`；`resources/` 仅保留 `icon.png`。
+  - `internal/` 仅允许 5 个顶层大域：`infra/`、`core/`、`plugin/`、`ui/`、`app/`；全仓任意非叶子代码目录直接子目录扇出 **≤ 7**。
+  - 全仓**任意 Go 包手写生产 `.go` 文件数严格 ≤ 12**（无豁免基线），新增领域能力落 `internal/core/<domain>`，通用 UI 落 `internal/ui/{tokens,atoms,molecules,engines}/`，垂直交互功能落 `internal/app/<domain>/<atom>`。
+- **单文件 ≤ 400 行**：所有手写生产 `.go` 文件严格不超过 400 行。
+- **零横向耦合**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大业务域严禁横向 `import`，跨大域联动统一经 `internal/app/state` 的 `state.Bus` 由 `internal/app/shell/bus_wire.go` 装配。
 - **命名即归属**：按 `<模块前缀>_<子职责>.go` 组织文件，并在文件头写明 1–3 行职责说明。
-- **主题与动效统一封装**：所有过渡、离屏缓存与颜色动画统一走 `internal/ui/theme` 门面（`p.hover` / `p.motion` / `p.cacheLayer` / `p.animateColor`）。
+- **主题与动效统一封装**：所有过渡、离屏缓存与颜色动画统一走 `internal/ui/tokens/theme` 门面（`p.Hover` / `p.Motion` / `p.CacheLayer` / `p.AnimateColor`）。
 - **依赖单向隔离**：新增包或跨包依赖前请核对 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [scripts/ci/check-imports.sh](scripts/ci/check-imports.sh)。
 
 ## 3. 提交信息规范

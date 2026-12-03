@@ -1,0 +1,74 @@
+// layout.go 定义桌面窗口壳层几何常量、平台快捷键文案与色板/毛玻璃快捷入口。
+package kit
+
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+// DrawFrostedSurface 委托给 internal/ui/tokens/theme 的统一毛玻璃着色器实现。
+func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius float32) {
+	theme.DrawFrostedSurface(painter, r, blur, tint, fallback, radius)
+}
+
+// DrawFrostedSurfaceOpacity 以固定模糊半径配合整层不透明度绘制毛玻璃遮罩。
+func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius, opacity float32) {
+	theme.DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, opacity)
+}
+
+// ShortcutLabel 按平台生成快捷键文案：macOS 用 ⌘，Windows/Linux 用 Ctrl+。
+func ShortcutLabel(key string) string {
+	if runtime.GOOS == "darwin" {
+		return "⌘" + key
+	}
+	return "Ctrl+" + key
+}
+
+// CtrlShortcutLabel 按平台生成 Control 快捷键文案：macOS 用 ⌃，Windows/Linux 用 Ctrl+。
+func CtrlShortcutLabel(key string) string {
+	if runtime.GOOS == "darwin" {
+		return "⌃" + key
+	}
+	return "Ctrl+" + key
+}
+
+// 窗口壳层几何参数。
+const (
+	RailWidth           float32 = 48
+	SidebarDefaultWidth float32 = 248
+	SidebarMinWidth     float32 = 240
+	SidebarMaxWidth     float32 = 420
+	PanelDefaultWidth   float32 = 420
+	PanelMinWidth       float32 = 300
+	PanelToggleRoom     float32 = 42
+	ContentMinWidth     float32 = 420
+	CompactWindowWidth  float32 = 760
+	MainToolbarHeight   float32 = 40
+	NativeHeaderHeight  float32 = 32
+	CardInset           float32 = theme.CardInset
+	ContentMaxWidth     float32 = 864
+	ContentWideMaxWidth float32 = 1120
+	WelcomeMaxWidth     float32 = 672
+)
+
+const (
+	CornerRadius               = theme.CornerRadius
+	ThemeTransitionDuration    = theme.DarkDuration
+	ThemeAccentDuration        = theme.AccentDuration
+	ThemeContrastDuration      = theme.ContrastDuration
+	ThemeTransitionSnapEpsilon = theme.SnapEpsilon
+)
+
+var (
+	PlumePalette                          = theme.Compute
+	PlumePaletteWithColors                = theme.ComputeWithColors
+	LerpFloat32                           = theme.Lerp
+	QuantizedDarkMix                      = theme.QuantizedDarkMix
+	MixPalette                            = theme.Mix
+	AnimatedPlumePalette                  = theme.Resolve
+	AnimatedPlumePaletteWithSkin          = theme.ResolveWithSkin
+	AnimatedPlumePaletteWithSkinAndColors = theme.ResolveWithSkinAndColors
+)

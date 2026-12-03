@@ -16,13 +16,14 @@ from collections import defaultdict
 
 
 DEFAULT_SENTINEL_FILES = {
-    "internal/app/preferences.go",
-    "internal/ui/theme/palette.go",
-    "internal/app/app_runtime.go",
+    "internal/app/state/prefs/preferences.go",
+    "internal/app/state/kit/layout.go",
+    "internal/ui/tokens/theme/palette.go",
+    "internal/app/shell/app_runtime.go",
 }
 
 DEFAULT_SENTINEL_PATTERNS = re.compile(
-    r"defaultPreferences|projectSortMode|diffWrapEnabled|thinkingEffort|WindowTint|contentWideMaxWidth|Alpha\("
+    r"[Dd]efaultPreferences|[Pp]rojectSortMode|[Dd]iffWrapEnabled|[Tt]hinkingEffort|WindowTint|[Cc]ontentWideMaxWidth|Alpha\("
 )
 
 

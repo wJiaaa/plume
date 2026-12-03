@@ -1,0 +1,275 @@
+// panel.go 定义右侧面板标签目录、元数据模型、终端配色主题与宽度拖拽控制。
+// 右侧边面板（对齐旧 Plume 的 PanelArea.tsx）：
+// 统一多类型标签页外壳，支持：
+// - 开始页（start）：打开面板且尚无标签时展示所有可用面板入口
+// - 终端（terminal）：默认在当前会话/项目的工作目录启动 shell
+// - 项目文件（files）：基于 MyGo ui.TreeBase + mygo.WatchFiles 的工作区文件树
+// - 文件预览（preview）：基于 MyGo ui/editor（只读代码高亮+查找）、ui/markdown、ui.Image
+// - Git 面板（git）：基于 internal/core/workspace/gitutil + MyGo editor.DiffView（统一/分栏 Diff、暂存、提交）
+package frame
+
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/panel/files"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+
+	"plume/internal/app/panel/git"
+	"plume/internal/app/panel/terminal"
+	"plume/internal/app/state"
+)
+
+// panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
+type panelCatalogEntry struct {
+	kind         state.PanelTabKind
+	title        string
+	description  string
+	icon         *ui.SVG
+	shortcutKeys []string
+	shortcutHint string
+	tailKey      ui.Key
+	multiple     bool
+}
+
+// listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
+func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
+	mac := runtime.GOOS == "darwin"
+	gitKeys := []string{"Ctrl", "Shift", "G"}
+	gitHint := "Ctrl+Shift+G"
+	filesKeys := []string{"Ctrl", "P"}
+	filesHint := "Ctrl+P"
+	termKeys := []string{"Ctrl", "`"}
+	termHint := "Ctrl+`"
+	if mac {
+		gitKeys = []string{"⌘", "⇧", "G"}
+		gitHint = "⌘ ⇧ G"
+		filesKeys = []string{"⌘", "P"}
+		filesHint = "⌘ P"
+		termKeys = []string{"⌃", "`"}
+		termHint = "⌃ `"
+	}
+	return []panelCatalogEntry{
+		{
+			kind:         state.PanelGit,
+			title:        "Git",
+			description:  m.PanelGitDesc(),
+			icon:         icons.GitBranch,
+			shortcutKeys: gitKeys,
+			shortcutHint: gitHint,
+			tailKey:      ui.KeyG,
+			multiple:     false,
+		},
+		{
+			kind:         state.PanelFiles,
+			title:        m.MenuProjectFiles(),
+			description:  m.PanelFilesDesc(),
+			icon:         icons.Folder,
+			shortcutKeys: filesKeys,
+			shortcutHint: filesHint,
+			tailKey:      ui.KeyP,
+			multiple:     false,
+		},
+		{
+			kind:         state.PanelTerminal,
+			title:        m.PanelTerminalTitle(),
+			description:  m.PanelTerminalDesc(),
+			icon:         icons.SquareTerminal,
+			shortcutKeys: termKeys,
+			shortcutHint: termHint,
+			tailKey:      ui.KeyBackquote,
+			multiple:     true,
+		},
+		{
+			kind:        state.PanelSkinStudio,
+			title:       m.SkinStudioTitle(),
+			description: m.SkinStudioDesc(),
+			icon:        icons.Palette,
+			multiple:    false,
+		},
+	}
+}
+
+func PanelTabLabel(tab *state.PanelTab) string {
+	return PanelTabLabelFor(tab, locales.In(i18n.Locale()))
+}
+
+func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
+	switch tab.Kind {
+	case state.PanelStart:
+		return m.PanelStartTab()
+	case state.PanelFiles:
+		return m.MenuProjectFiles()
+	case state.PanelPreview:
+		if tab.Preview != nil && tab.Preview.Path != "" {
+			return filepath.Base(tab.Preview.Path)
+		}
+		return m.PanelPreviewTab()
+	case state.PanelGit:
+		return "Git"
+	case state.PanelSkinStudio:
+		return m.SkinStudioTitle()
+	default:
+		return terminal.TerminalTabDisplayLabel(tab, m)
+	}
+}
+
+func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
+	switch tab.Kind {
+	case state.PanelStart:
+		return icons.Compass
+	case state.PanelFiles:
+		return icons.Folder
+	case state.PanelPreview:
+		if tab.Preview != nil {
+			switch tab.Preview.Mode {
+			case state.PreviewImage:
+				return icons.Image
+			case state.PreviewMarkdown:
+				return icons.FileText
+			case state.PreviewCode:
+				return icons.FileCode
+			}
+		}
+		return icons.File
+	case state.PanelGit:
+		return icons.GitBranch
+	case state.PanelSkinStudio:
+		return icons.Palette
+	default:
+		return icons.SquareTerminal
+	}
+}
+
+func panelTabTooltip(tab *state.PanelTab, m locales.Messages) string {
+	switch tab.Kind {
+	case state.PanelStart:
+		return ""
+	case state.PanelFiles:
+		if tab.Files != nil {
+			return kit.ShortenHomePath(tab.Files.RootPath)
+		}
+		return m.MenuProjectFiles()
+	case state.PanelPreview:
+		if tab.Preview != nil {
+			return kit.ShortenHomePath(tab.Preview.Path)
+		}
+		return ""
+	case state.PanelGit:
+		if tab.Git != nil && tab.Git.Cwd != "" {
+			return kit.ShortenHomePath(tab.Git.Cwd)
+		}
+		return "Git"
+	case state.PanelSkinStudio:
+		return m.SkinStudioTitle()
+	default:
+		return strings.TrimSpace(tab.Title)
+	}
+}
+
+// panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；窗口变窄时只临时收窄，不改写偏好。
+func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
+	preferred := state.NormalizePanelWidth(a.Prefs.PanelWidth)
+	if windowWidth <= 0 {
+		return preferred, kit.PanelMinWidth, preferred
+	}
+	workspaceW := max(float32(0), windowWidth-kit.RailWidth-kit.CardInset)
+	available := max(float32(0), workspaceW-sidebarWidth)
+	if available <= 0 {
+		return 0, 0, 0
+	}
+	if available >= kit.ContentMinWidth+kit.PanelMinWidth {
+		maxWidth = available - kit.ContentMinWidth
+		minWidth = kit.PanelMinWidth
+		return min(max(preferred, minWidth), maxWidth), minWidth, maxWidth
+	}
+	// 窄窗下按一半上限收窄，保留对话与面板双方可见，窗口拉宽后恢复偏好宽度。
+	maxWidth = min(kit.PanelMinWidth, available*0.5)
+	minWidth = maxWidth
+	return min(preferred, maxWidth), minWidth, maxWidth
+}
+
+func (a *view) finishPanelDrag() {
+	a.PanelResizer.Finish(a.Bus.SyncCurrentSessionPanelPersistence)
+}
+
+// buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
+func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
+	m := locales.In(c.Locale())
+	return kit.BuildEdgeResizer(c, &a.PanelResizer, kit.EdgeResizerSpec{
+		Key:          "panel-resizer",
+		Label:        m.PanelResizeLabel(),
+		Enabled:      a.PanelOpen && !a.PanelHeader.Maximized && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
+		TopInset:     topInset,
+		CurWidth:     panelW,
+		MinWidth:     minPanelW,
+		MaxWidth:     maxPanelW,
+		DefaultWidth: kit.PanelDefaultWidth,
+		PrefWidth:    &a.Prefs.PanelWidth,
+		InvertDelta:  true,
+		LeftX:        func(w float32) float32 { return winW - kit.CardInset - w - 4 },
+		Recompute: func() float32 {
+			w, _, _ := a.panelWidthFor(winW, sidebarW)
+			return w
+		},
+		OnReset:  a.SavePreferences,
+		OnCommit: a.Bus.SyncCurrentSessionPanelPersistence,
+	})
+}
+
+func (a *view) panelFocusWithin(c *ui.Context) bool {
+	if a.PanelHandle.FocusWithin(c) {
+		return true
+	}
+	if tab := a.ActivePanelTab(); tab != nil && tab.Handle.Focused(c) {
+		return true
+	}
+	return false
+}
+
+func (a *view) closeAllTerminals() {
+	for _, tab := range a.PanelTabs {
+		a.cleanupPanelTab(tab)
+	}
+}
+
+// syncOpenPanelsWorkspace 在项目或工作目录变化、或工具修改工作区后刷新已打开的文件树与 Git 标签。
+func (a *view) syncOpenPanelsWorkspace(force bool) {
+	cwd := a.CurrentSessionCWD()
+	var extra []string
+	if proj := a.CurrentProject(); proj != nil {
+		extra = proj.ExtraFolders()
+	}
+	syncTab := func(tab *state.PanelTab) {
+		if tab == nil {
+			return
+		}
+		switch tab.Kind {
+		case state.PanelFiles:
+			if tab.Files != nil && cwd != "" {
+				files.RebindFilesPanel(a.App, tab.Files, cwd, extra, force)
+			}
+		case state.PanelGit:
+			if tab.Git != nil && cwd != "" {
+				if force || tab.Git.Cwd != cwd {
+					tab.Git.Cwd = cwd
+					git.RefreshGitPanel(a.App, tab.Git)
+				}
+			}
+		}
+	}
+	for _, tab := range a.PanelTabs {
+		syncTab(tab)
+	}
+	for _, pw := range a.PanelWindows {
+		if pw != nil && pw.OwnerSessionID == a.CurrentID {
+			syncTab(pw.Tab)
+		}
+	}
+}

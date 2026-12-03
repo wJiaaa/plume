@@ -1,0 +1,201 @@
+// model_menu.go 管理模型元数据分组、收藏过滤、检索逻辑以及输入框/设置页模型触发器。
+package modelmenu
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+// 对齐 Plume ModelMenu.tsx + Popover.tsx + theme.css 的常量。
+const (
+	modelMenuWideWidth          = kit.PopoverWidthWide // MENU_WIDTH.wide
+	modelMenuRailWidth  float32 = 380                  // MODEL_MENU_RAIL_WIDTH
+	modelMenuMaxHeight  float32 = 420                  // MODEL_MENU_MAX_HEIGHT
+	modelMenuSearchFrom         = 8                    // SEARCH_FROM
+	modelMenuShortcuts          = 4                    // SHORTCUTS
+	modelMenuInset              = kit.PopoverMenuInset
+	modelMenuRowHeight          = kit.PopoverMenuRowH
+)
+
+// modelMenuSection 是菜单里画出来的一块：收藏列表，或一个供应商。
+type modelMenuSection struct {
+	key      string
+	title    string
+	models   []int // a.models 的下标
+	foldable bool  // 收藏列表不能折：它已经是短的那版了
+}
+
+// toggleModelStar 对齐 Plume toggleFavourite：加在末尾、取消保序，避免重排常用列表。
+func (a *view) toggleModelStar(id string) {
+	for i, s := range a.Prefs.StarredModels {
+		if s == id {
+			a.Prefs.StarredModels = append(a.Prefs.StarredModels[:i], a.Prefs.StarredModels[i+1:]...)
+			a.SavePreferences()
+			return
+		}
+	}
+	a.Prefs.StarredModels = append(a.Prefs.StarredModels, id)
+	a.SavePreferences()
+}
+
+func normalizeModelSearch(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// filterModelGroups 对齐 Plume model-grouping.ts filterGroups：
+// 不分大小写、忽略空格/下划线/连字符；供应商名命中保留整组，否则匹配模型显示名或 modelID。
+func (a *view) filterModelGroups(groups []state.ModelGroup, query string) []state.ModelGroup {
+	needle := normalizeModelSearch(query)
+	if needle == "" {
+		return groups
+	}
+	var out []state.ModelGroup
+	for _, g := range groups {
+		normProv := g.NormProvider
+		if normProv == "" && g.Provider != "" {
+			normProv = normalizeModelSearch(g.Provider)
+		}
+		if strings.Contains(normProv, needle) {
+			out = append(out, g)
+			continue
+		}
+		var matched []int
+		for _, idx := range g.Models {
+			m := a.Models[idx]
+			normName := m.NormName
+			if normName == "" && m.Name != "" {
+				normName = normalizeModelSearch(m.Name)
+			}
+			normID := m.NormModelID
+			if normID == "" && m.ModelID != "" {
+				normID = normalizeModelSearch(m.ModelID)
+			}
+			if strings.Contains(normName, needle) || strings.Contains(normID, needle) {
+				matched = append(matched, idx)
+			}
+		}
+		if len(matched) > 0 {
+			out = append(out, state.ModelGroup{Provider: g.Provider, NormProvider: normProv, Models: matched})
+		}
+	}
+	return out
+}
+
+func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []int {
+	if len(starred) == 0 {
+		return nil
+	}
+	inGroups := map[string]int{}
+	for _, g := range groups {
+		for _, idx := range g.Models {
+			inGroups[a.Models[idx].Id] = idx
+		}
+	}
+	var rows []int
+	for _, id := range starred {
+		if idx, ok := inGroups[id]; ok {
+			rows = append(rows, idx)
+		}
+	}
+	return rows
+}
+
+func (a *view) openModelMenu(c *ui.Context) {
+	a.CloseTransientPopovers()
+	a.ModelMenuOpen = true
+	a.ModelMenuQuery = ""
+	a.ModelMenuPrevQuery = ""
+	a.ModelMenuPick = state.RailPickAll
+	a.ModelMenuActive = 0
+	a.ModelMenuKeyed = false
+	a.ModelMenuScroll = ui.ScrollState{}
+	a.ModelMenuPtrInit = false
+	a.ModelMenuLastPtr = ui.Point{X: -1, Y: -1}
+	if len(a.Models) >= modelMenuSearchFrom {
+		a.ModelSearchHandle.Focus(c)
+	}
+	c.Invalidate()
+}
+
+func (a *view) closeModelMenu(c *ui.Context) {
+	if !a.ModelMenuOpen {
+		return
+	}
+	a.ModelMenuOpen = false
+	if c != nil {
+		a.ModelSearchHandle.CancelFocus(c)
+		c.Invalidate()
+	}
+}
+
+// composerModelTriggerLabel 返回当前输入框生效模型及其展示名称（重名时带供应商前缀）。
+func (a *view) composerModelTriggerLabel() (state.ComposerModel, string) {
+	cache := a.ensureModelMenuCache()
+	model := a.CurrentComposerModel(a.ModelIdx)
+	label := model.Name
+	if cache.Clashes[modelLowerName(model)] {
+		label = model.Provider + " · " + model.Name
+	}
+	return model, label
+}
+
+// buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
+// 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
+func (a *view) buildModelTrigger(c *ui.Context, p theme.Palette, compact bool) {
+	m := locales.In(c.Locale())
+	model, label := a.composerModelTriggerLabel()
+	brand := modelBrandOf(model)
+	tip := m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+
+	// ButtonBase 默认 Shrink(0)；输入框变窄时由模型名先截断让位，并设 MinWidth(0)+Clip() 防止极窄时挤出发送按钮或图标叠绘。
+	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Clip().Radius(p.RBtn).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.ModelBtnHandle)
+	if compact {
+		btn.Padding(0, 4, 0, 4).Gap(3)
+	} else {
+		btn.Padding(0, 6, 0, 8).Gap(4)
+	}
+	background := ui.Transparent
+	if a.ModelMenuOpen || btn.Hovered() {
+		background = p.CardHover
+	}
+	p.Hover(btn.Background(background))
+
+	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
+	roll := anim.VerticalRollTransition()
+	innerGap := float32(4)
+	if compact {
+		innerGap = 3
+	}
+	btn.Children(func() {
+		p.Motion(ui.Row(c.Key("composer-model-"+model.Id)).Gap(innerGap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip(), roll).Children(func() {
+			kit.BuildModelBrandIcon(c, brand, 13, p)
+			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+		})
+		ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+	})
+	if btn.Clicked() {
+		if a.ModelMenuOpen {
+			a.closeModelMenu(c)
+		} else {
+			a.openModelMenu(c)
+		}
+	}
+}

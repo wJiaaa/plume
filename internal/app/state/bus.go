@@ -1,0 +1,221 @@
+// bus.go 定义由顶层 shell 启动时统一装配的跨大域动作总线 Bus，彻底消除垂直业务原子包间的横向耦合。
+package state
+
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/providers/magpie"
+	"plume/internal/core/session"
+	"plume/internal/core/skinstudio"
+	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
+)
+
+// Bus 汇总所有跨垂直大域（以及同域兄弟叶子包间）的动作回调槽；由 shell.wireBus 一次性装配。
+type Bus struct {
+	Wired bool
+
+	// 项目与工作区协同
+	AddProjectFromDialog func()
+	RefreshGitStatusFor  func(cwd string, force bool)
+
+	// 多窗口与面板状态持久化协同
+	SyncCurrentSessionPanelPersistence func()
+	NotifyPopoutWindows                func()
+	ClosePanelWindow                   func(pw *PanelPopoutWindow, cleanup bool)
+	PopoutPanelTab                     func(c *ui.Context, tabID int)
+
+	// 编辑器与 Markdown 渲染配置协同
+	PlumeEditorTheme                 func(p theme.Palette, bg ui.Color) *editor.Theme
+	ReplyMarkdownTheme               func(p theme.Palette) *markdown.Theme
+	ConfigureDocumentMarkdownOptions func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string)
+
+	// 运行时外观与导航壳层协同
+	ResolvedDarkTarget  func(c *ui.Context) bool
+	SetThemeSource      func(source mygo.ThemeSource)
+	HasBlockingNavModal func(allowSettings, allowCmdK bool) bool
+	ToggleSidebarClean  func()
+
+	// 右侧面板子模块联动（避免 terminal/files/preview/git/skinstudio 兄弟横向互引）
+	OpenFilePreview       func(c *ui.Context, filePath string)
+	OpenFilePreviewAtLine func(c *ui.Context, filePath string, line int)
+	FocusPreviewPanel     func(c *ui.Context)
+	PreviewRelPath        func(clean string) string
+	OpenFilesPanel        func(c *ui.Context)
+	StartTerminal         func(tab *PanelTab)
+	NewTerminalTab        func() *PanelTab
+	ForceClosePanelTab    func(c *ui.Context, id int)
+
+	// 换肤工坊协同（供设置外观页与弹窗门控使用）
+	ActiveSkinOverride    func() *theme.SkinOverride
+	ActiveStudioSkin      func() (skinstudio.StudioSkin, bool)
+	ApplySkinStudioID     func(id *string) bool
+	OpenSkinStudioPanel   func(c *ui.Context)
+	HasSkinStudioDialog   func() bool
+	SkinStudioDisplayName func(m locales.Messages, skin skinstudio.StudioSkin) string
+
+	// 设置、模型、会话与桌面更新协同
+	SetWindowVibrancy                 func(on bool)
+	SetFontSmoothingPreference        func(on bool, restartToast string)
+	SetGateway                        func(gateway magpie.Gateway)
+	ToggleModelStar                   func(id string)
+	ChangeLocale                      func(tag string)
+	CurrentChosenLocale               func() string
+	IsOpenAtLogin                     func() bool
+	ToggleOpenAtLogin                 func(enabled bool)
+	ToggleCmdK                        func(c *ui.Context)
+	OpenSession                       func(sessionID string)
+	ReloadSessions                    func()
+	RestoreDraft                      func(sessionID string)
+	DisposeSessionView                func(view *SessionView)
+	OpenSessionDeleteConfirm          func(s session.Summary)
+	SetSessionArchived                func(id string, archived bool)
+	SetSessionActivity                func(id string, mark SessionActivity)
+	PruneHistorySession               func(deletedID string)
+	RemoveCollapsedThread             func(ids ...string)
+	RequestPermissionModeChange       func(mode agent.PermissionMode)
+	SyncSessionModelAndEffortOnSwitch func()
+	OnWorkspaceChanged                func()
+	OnSessionArchivedOrDeleted        func(sessionID string, deleted bool, wasArchived bool)
+	RestoreSessionPanelState          func(sessionID string)
+	ExportAllSQLite                   func()
+	GarbageCollectMediaAsync          func()
+	ForgetSessionScratchAsync         func(ids ...string)
+	AppVersionString                  func() string
+	UpdateProgressRatio               func() float32
+	CheckForUpdates                   func(manual bool)
+	InstallPendingUpdate              func()
+	RelaunchForUpdate                 func()
+
+	// 桌面宿主、浮层编排与多窗口协同
+	HandleFilesDropCopy          func(st *FilesPanelState, paths []string) bool
+	HasMainGitDialog             func() bool
+	HasSettingsChildOverlay      func() bool
+	AttachFilePaths              func(paths []string)
+	ConfirmRevertMessage         func(c *ui.Context)
+	RetryLastTurn                func()
+	CurrentContextUsage          func() (ContextUsageInfo, bool)
+	HasPendingApprovalForSession func(sessionID string) bool
+	NewChatInProject             func(projectID string)
+	ProjectNameForSession        func(s session.Summary) string
+	SetSessionPinned             func(id string, pinned bool)
+	BubbleMarkdownTheme          func(p theme.Palette) *markdown.Theme
+	EnqueueToView                func(view *SessionView, text string, images []llm.Content)
+	ModelForSession              func(sessionID string) (ComposerModel, bool)
+	SaveCurrentDraft             func()
+	SessionTitleByID             func(id string) string
+	ShowSession                  func(sessionID string)
+	StartTurn                    func(view *SessionView, text string, images []llm.Content, isContinue bool, model ComposerModel)
+	BuildSinglePanelTabContent   func(c *ui.Context, tab *PanelTab, p theme.Palette, frozenTermW float32)
+	CleanupPanelTab              func(tab *PanelTab)
+	LoadFilePreview              func(st *PreviewPanelState)
+	PanelTabNeedsCloseConfirm    func(tab *PanelTab) bool
+	RebindFilesPanel             func(st *FilesPanelState, cwd string, extra []string, force bool)
+	RefreshGitPanel              func(st *GitPanelState)
+	ResetPanelHeaderTransient    func()
+	ResolvedThemePalette         func(c *ui.Context) theme.Palette
+	ChooseSkinStudioSystemTheme  func(source mygo.ThemeSource)
+	DeleteAllArchivedSessions    func()
+	OpenGitPanel                 func(c *ui.Context)
+	TogglePanelKindShortcut      func(c *ui.Context, kind PanelTabKind)
+	PanelTabIcon                 func(tab *PanelTab) *ui.SVG
+	PanelTabLabel                func(tab *PanelTab) string
+	PanelTabLabelFor             func(tab *PanelTab, m locales.Messages) string
+	PanelTabHasGitDialog         func(tab *PanelTab) bool
+
+	// 全局浮层与对话框渲染插槽
+	BuildFilesConfirmDialogs             func(c *ui.Context, p theme.Palette)
+	BuildPanelAddMenu                    func(c *ui.Context, p theme.Palette)
+	BuildSettingsModelsOverlays          func(c *ui.Context, p theme.Palette)
+	BuildSettingsOverlay                 func(c *ui.Context, p theme.Palette)
+	BuildSkinStudioDialogs               func(c *ui.Context, p theme.Palette)
+	BuildStorageAndArchiveConfirmDialogs func(c *ui.Context, p theme.Palette)
+	BuildTerminalCloseConfirmDialog      func(c *ui.Context, p theme.Palette)
+	BuildTerminalRenameDialog            func(c *ui.Context, p theme.Palette)
+	BuildBranchMenuPopover               func(c *ui.Context, p theme.Palette)
+	BuildComposerAutocompletePopover     func(c *ui.Context, p theme.Palette)
+	BuildFileCandidatesPopover           func(c *ui.Context, p theme.Palette)
+	BuildFullAccessConfirmDialog         func(c *ui.Context, p theme.Palette)
+	BuildModelMenu                       func(c *ui.Context, p theme.Palette)
+	BuildModelSwitchConfirmDialog        func(c *ui.Context, p theme.Palette)
+	BuildPermissionMenu                  func(c *ui.Context, p theme.Palette)
+	BuildProjectCreateDialog             func(c *ui.Context, p theme.Palette)
+	BuildProjectFoldersDialog            func(c *ui.Context, p theme.Palette)
+	BuildProjectMenu                     func(c *ui.Context, p theme.Palette)
+	BuildProjectPickerPopover            func(c *ui.Context, p theme.Palette)
+	BuildProjectRemoveDialog             func(c *ui.Context, p theme.Palette)
+	BuildProjectSortMenu                 func(c *ui.Context, p theme.Palette)
+	BuildSessionDeleteDialog             func(c *ui.Context, p theme.Palette)
+	BuildSessionMenu                     func(c *ui.Context, p theme.Palette)
+	BuildSessionRenameDialog             func(c *ui.Context, p theme.Palette)
+	BuildSidebarCarriedPill              func(c *ui.Context, p theme.Palette)
+	BuildSidebarDrawer                   func(c *ui.Context, p theme.Palette, topInset float32)
+	BuildSidebarHoverCard                func(c *ui.Context, p theme.Palette, topInset float32)
+	HasFocusedPopoutWindow               func() bool
+	SaveCurrentSessionPanelState         func()
+	CloseAllSessionTerminals             func()
+	StartAutoUpdateLoop                  func(stopCh <-chan struct{})
+	OpenAboutAndCheckUpdates             func()
+	BuildThinkingMenu                    func(c *ui.Context, p theme.Palette)
+
+	// 侧栏会话、项目与主轨协同
+	AllDisplayProviders           func() []llm.ProviderConfig
+	OpenSessionWindow             func(sessionID string)
+	ExportSessionMarkdown         func(sessionID string)
+	ExportSessionSQLite           func(sessionID string)
+	HasAnyOverlayOpen             func() bool
+	SessionDescendants            func(rootID string) []string
+	MoveSessionToProject          func(sessionID, projectID string)
+	SetAllProjectsCollapsed       func(collapsed bool)
+	SetGlobalProjectSortMode      func(mode string)
+	OpenFilesPanelFor             func(c *ui.Context, cwd string, extra []string)
+	OpenGitPanelFor               func(c *ui.Context, cwd string)
+	SyncOpenPanelsWorkspace       func(force bool)
+	InvalidateAutocompleteCaches  func()
+	BuildSessionTreeNodes         func(c *ui.Context, keyPrefix, projectID string, nodes []SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette)
+	EffectiveDarkTarget           func(c *ui.Context) bool
+	HasModalBackdropOpen          func() bool
+	HasUpdateIndicator            func() bool
+	IsSessionHighlightedInSidebar func(sessionID string) bool
+	UnreadNotificationCount       func() int
+	StepHistory                   func(delta int)
+
+	// 对话流、输入框、工具审批与消息动作协同
+	BuildComposerWorkspaceBar       func(c *ui.Context, p theme.Palette)
+	CurrentScope                    func() workspace.Scope
+	EffectivePermission             func() (mode agent.PermissionMode, tightened bool, warnings []string)
+	RefreshProjectConfigFor         func(cwd string)
+	MediaThumbBitmapState           func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
+	OpenMarkdownImageLightbox       func(cwd string, msgID int, clickedDest, clickedAlt string)
+	OpenSingleMarkdownImageLightbox func(root, path, title string)
+	PushDraftToSessionWindow        func(sessionID, text string)
+	RunCommandInTerminal            func(c *ui.Context, raw string)
+	SelectSettingsProvider          func(id string)
+	ReplaceSessionSummary           func(updated session.Summary)
+	AddAttachmentsFromDialog        func()
+	TryPasteClipboardImage          func() bool
+	SendFromComposer                func(text string)
+	RemoveQueueItem                 func(view *SessionView, itemID string)
+	EditQueueItem                   func(c *ui.Context, view *SessionView, itemID string)
+	MoveQueueItem                   func(view *SessionView, itemID string, delta int)
+	SendQueueItemNow                func(view *SessionView, itemID string)
+	StopCurrent                     func()
+	ContinueCurrent                 func()
+	BeginInlineEdit                 func(c *ui.Context, msg *ChatMessage)
+	CancelInlineEdit                func(msg *ChatMessage)
+	SubmitInlineEdit                func(msg *ChatMessage)
+	RequestRevertMessage            func(c *ui.Context, msg *ChatMessage, isLastUser bool)
+	ForkAtMessage                   func(msg *ChatMessage)
+	AddQuote                        func(c *ui.Context, rawText, from string)
+	RemoveQuote                     func(id string)
+	BuildComposer                   func(c *ui.Context, p theme.Palette, centered bool)
+	BuildThinkingBlock              func(c *ui.Context, view *SessionView, m *ChatMessage, live bool, p theme.Palette)
+}

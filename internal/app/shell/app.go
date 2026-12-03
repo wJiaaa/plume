@@ -1,0 +1,172 @@
+// app.go 定义主应用状态结构体 app 与初始化/收尾入口 newApp / close。
+package shell
+
+import (
+	"context"
+	"plume/internal/app/state"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	deskupdater "plume/internal/app/desktop/updater"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/tools"
+	"plume/internal/core/llm"
+	"plume/internal/core/llm/anthropic"
+	"plume/internal/core/llm/ops"
+	"plume/internal/core/providers/magpie"
+	"plume/internal/core/session"
+	"plume/internal/core/skinstudio"
+	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/prefs"
+	"plume/internal/ui/engines/pluginsurface"
+
+	deskwin "plume/internal/app/desktop/windows"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
+	setproviders "plume/internal/app/settings/providers"
+
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+)
+
+// app 值嵌入共享状态内核 state.App，零值安全且可直接把 &a.App 传入任意垂直原子业务包。
+type app struct {
+	state.App
+}
+
+// newApp 给出停在新对话上的 app，并启动后台顺序写盘。store 为 nil 时只能看不能用，原因在 errorText。
+func newApp(dataDir string, store *session.Store, pref state.Preferences, update func(fn func())) *app {
+	pref.SidebarWidth = state.NormalizeSidebarWidth(pref.SidebarWidth)
+	pref.PanelWidth = state.NormalizePanelWidth(pref.PanelWidth)
+	a := &app{App: state.App{
+		DataDir:     dataDir,
+		Store:       store,
+		NewModel:    anthropicModel,
+		Prefs:       pref,
+		Views:       map[string]*state.SessionView{},
+		Drafts:      map[string]state.SessionDraft{},
+		History:     []string{""},
+		SidebarOpen: true,
+		SessionList: sidebarsess.NewSessionListState(),
+		HostBridgeState: state.HostBridgeState{
+			Update:             update,
+			ApplyThemeSource:   mygo.Theme.SetSource,
+			Updater:            deskupdater.MygoUpdaterAdapter{},
+			NewPopoutWindow:    deskwin.DefaultPopoutWindowFactory,
+			OpenFileDialog:     mygo.Dialog.Open,
+			OpenDirDialog:      mygo.Dialog.Open,
+			SaveFileDialog:     mygo.Dialog.Save,
+			ReadClipboardImage: mygo.Clipboard.ReadImage,
+			WriteClipboardText: mygo.Clipboard.WriteText,
+			ProjectDone:        make(chan struct{}),
+			QueueDBDone:        make(chan struct{}),
+		},
+		WorkspaceUIState: state.WorkspaceUIState{
+			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{},
+		},
+		PanelHostState: state.PanelHostState{
+			NewTerminal:    terminal.New,
+			SessionPanels:  map[string]*state.SessionPanelState{},
+			SessionWindows: map[string]*state.SessionPopoutWindow{},
+		},
+		SettingsUIState: state.SettingsUIState{
+			SettingsSection:  state.SecGeneral,
+			ArchivedSelected: map[string]bool{},
+		},
+		ComposerUIState: state.ComposerUIState{
+			InputHistoryCursor: -1,
+			Ac:                 state.ComposerAutocompleteState{PendingCursor: -1},
+			SessionUIStore:     map[string]*state.SessionUIEntry{},
+		},
+		OverlayUIState: state.OverlayUIState{
+			ModelMenuPick:    state.RailPickAll,
+			ModelMenuLastPtr: ui.Point{X: -1, Y: -1},
+		},
+		PluginSurfaces: pluginsurface.NewState(nil),
+	}}
+	if pref.PreMagpieModel != "" {
+		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
+	}
+	a.LifeCtx, a.LifeCancel = context.WithCancel(context.Background())
+	a.ProjectWritesCond = sync.NewCond(&a.ProjectWritesMu)
+	a.QueueDBCond = sync.NewCond(&a.QueueDBMu)
+	a.PrefsWriter = prefs.NewWriter(dataDir, func(err error) {
+		message := locales.ErrorPrefsSaveFailed(err.Error())
+		if update != nil {
+			update(func() { a.ErrorText = message })
+		}
+	})
+	a.AlwaysAllow = agent.NewAlwaysAllowStore(dataDir)
+	if update != nil {
+		a.AlwaysAllow.SetOnChange(func() {
+			update(func() {})
+		})
+	}
+	a.SyncRetryPolicySnapshot()
+	a.wireBus()
+	panelskinstudio.InitSkinStudio(&a.App)
+	if store != nil {
+		reg := agent.NewRegistry()
+		tools.RegisterBuiltins(reg)
+		skinstudio.RegisterTool(reg, a.SkinStudio.Store)
+		a.Agent = agent.NewWithRegistry(store, reg)
+		a.Agent.SetAlwaysAllowStore(a.AlwaysAllow)
+	}
+	go sidebarproj.WriteProjectsInOrder(&a.App)
+	go a.runQueueDBLoop()
+	return a
+}
+
+// close 幂等回收全部运行中会话、更新任务、面板终端及后台写盘协程，有界等待在途落盘后再返回。
+func (a *app) close() {
+	a.CloseOnce.Do(func() {
+		if a.LifeCancel != nil {
+			a.LifeCancel()
+		}
+		for _, view := range a.Views {
+			if view != nil && view.Cancel != nil {
+				view.Cancel()
+			}
+		}
+		if a.Draft != nil && a.Draft.Cancel != nil {
+			a.Draft.Cancel()
+		}
+		if a.Upd.Cancel != nil {
+			a.Upd.Cancel()
+		}
+		a.SessionList.HoverCard.CancelLoad()
+		// 有界等待已取消的在途对话完成最后一次落盘，避免随后的 store.Close() 截断中断内容。
+		turnsDone := make(chan struct{})
+		go func() {
+			a.TurnWG.Wait()
+			close(turnsDone)
+		}()
+		select {
+		case <-turnsDone:
+		case <-time.After(2 * time.Second):
+		}
+		deskwin.CloseAllSessionTerminals(&a.App)
+		a.closeQueueDBWriter()
+		a.PrefsWriter.Close()
+		sidebarproj.CloseProjectWriter(&a.App)
+	})
+}
+
+func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
+	api := llm.APIFormat(gateway.API)
+	if api == llm.APIOpenAIResponses || api == llm.APIOpenAIChat {
+		return ops.NewProviderClient(llm.ProviderConfig{
+			ID:      "magpie",
+			Name:    "Magpie",
+			API:     api,
+			BaseURL: gateway.BaseURL,
+			APIKey:  gateway.APIKey,
+			Enabled: true,
+		}, modelID, llm.DefaultMaxOutputTokens, nil)
+	}
+	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，默认走 Messages 协议。
+	return anthropic.NewAnthropic(anthropic.AnthropicConfig{BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Model: modelID, Provider: "magpie"})
+}

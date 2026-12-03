@@ -1,0 +1,233 @@
+// panel_git.go 定义 Git 面板三视图状态结构，管理面板打开、仓库切换与状态刷新生命周期。
+package git
+
+import (
+	"context"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/workspace/gitutil"
+	"plume/internal/ui/tokens/theme"
+)
+
+func GitChangeDiffKey(path string, staged bool) string {
+	if staged {
+		return "s:" + path
+	}
+	return "u:" + path
+}
+
+func (a *view) openGitPanel(c *ui.Context) {
+	a.openGitPanelFor(c, a.CurrentSessionCWD())
+}
+
+func (a *view) openGitPanelFor(c *ui.Context, cwd string) {
+	a.ClosePanelAddMenu()
+	a.PanelOpen = true
+	if existing := a.FindPanelTabByKind(state.PanelGit); existing != nil {
+		a.DropActiveStartTab()
+		a.ActivePanelTabID = existing.Id
+		if existing.Git == nil {
+			existing.Git = &state.GitPanelState{}
+		}
+		if cwd != "" && existing.Git.Cwd != cwd {
+			a.switchGitPanelCWD(existing.Git, cwd)
+		} else {
+			if cwd != "" {
+				existing.Git.Cwd = cwd
+			}
+			a.refreshGitPanel(existing.Git)
+		}
+		a.Bus.SyncCurrentSessionPanelPersistence()
+		if c != nil {
+			c.Invalidate()
+		}
+		return
+	}
+	a.NextPanelTabID++
+	st := &state.GitPanelState{Cwd: cwd}
+	tab := &state.PanelTab{
+		Id:   a.NextPanelTabID,
+		Kind: state.PanelGit,
+		Git:  st,
+	}
+	a.InsertPanelTab(tab)
+	a.refreshGitPanel(st)
+	a.Bus.SyncCurrentSessionPanelPersistence()
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) switchGitPanelCWD(st *state.GitPanelState, cwd string) {
+	if st == nil {
+		return
+	}
+	a.cancelGitRemoteSync(st)
+	st.Cwd = cwd
+	st.RepoMenuOpen = false
+	st.OpenStaged = map[string]bool{}
+	st.OpenUnstaged = map[string]bool{}
+	st.CollapsedDirs = map[string]bool{}
+	st.DiffCache = map[string]*state.GitDiffEntry{}
+	st.HistoryLoaded = false
+	st.Commits = nil
+	st.ExpandedCommit = ""
+	st.CommitFiles = nil
+	st.CommitOpenFiles = map[string]bool{}
+	st.BranchesLoaded = false
+	st.Branches = gitutil.BranchList{}
+	st.CompareBase = ""
+	st.CompareHead = ""
+	st.CompareFiles = nil
+	st.CompareOpenFiles = map[string]bool{}
+	st.DiscardConfirm = nil
+	st.DeleteBranchConfirm = ""
+	a.refreshGitPanel(st)
+}
+
+func (a *view) refreshGitPanel(st *state.GitPanelState) {
+	if st == nil {
+		return
+	}
+	st.EnsureMaps()
+	cwd := strings.TrimSpace(st.Cwd)
+	if cwd == "" {
+		st.Loading = false
+		st.BrokenRepo = false
+		st.ErrText = ""
+		st.Status = gitutil.Status{}
+		st.StatusRev++
+		st.Worktrees = nil
+		st.SubRepos = nil
+		return
+	}
+	st.Loading = true
+	st.ErrText = ""
+	st.BrokenRepo = false
+	st.Gen++
+	gen := st.Gen
+	update := a.Update
+	go func() {
+		res, err := gitutil.Inspect(context.Background(), cwd)
+		var worktrees []gitutil.WorktreeRef
+		var subRepos []string
+		if err == nil && res.IsRepo && res.Root != "" {
+			worktrees, _ = gitutil.ListWorktrees(context.Background(), res.Root)
+		} else if err == nil && !res.IsRepo {
+			subRepos = gitutil.DiscoverSubRepos(cwd)
+		}
+		update(func() {
+			if st.Gen != gen {
+				return
+			}
+			st.Loading = false
+			if err != nil {
+				st.ErrText = err.Error()
+				st.BrokenRepo = !res.IsRepo
+				if res.IsRepo {
+					st.Status = res
+					st.StatusRev++
+				}
+				a.Bus.NotifyPopoutWindows()
+				return
+			}
+			st.Status = res
+			st.StatusRev++
+			st.Worktrees = worktrees
+			st.SubRepos = subRepos
+			if a.GitStatusPath == cwd {
+				cp := res
+				a.GitStatus = &cp
+			}
+			a.reconcileGitOpenDiffs(st)
+			if st.View == state.GitViewHistory {
+				a.loadGitHistory(st, true)
+			} else if st.View == state.GitViewBranches {
+				a.loadGitBranches(st, true)
+			}
+			a.Bus.NotifyPopoutWindows()
+		})
+	}()
+}
+
+// reconcileGitOpenDiffs 清理已消失文件的展开态，并对仍展开的改动文件重新拉取最新 Diff。
+func (a *view) reconcileGitOpenDiffs(st *state.GitPanelState) {
+	st.EnsureMaps()
+	if !st.Status.IsRepo || len(st.Status.Changes) == 0 {
+		st.OpenStaged = map[string]bool{}
+		st.OpenUnstaged = map[string]bool{}
+		return
+	}
+	stagedSet := map[string]gitutil.FileChange{}
+	unstagedSet := map[string]gitutil.FileChange{}
+	for _, ch := range st.Status.Changes {
+		if ch.Staged {
+			stagedSet[ch.Path] = ch
+		}
+		if ch.Unstaged {
+			unstagedSet[ch.Path] = ch
+		}
+	}
+	for path := range st.OpenStaged {
+		if ch, ok := stagedSet[path]; ok {
+			a.loadGitChangeDiff(st, ch, true)
+		} else {
+			delete(st.OpenStaged, path)
+			delete(st.DiffCache, GitChangeDiffKey(path, true))
+		}
+	}
+	for path := range st.OpenUnstaged {
+		if ch, ok := unstagedSet[path]; ok {
+			a.loadGitChangeDiff(st, ch, false)
+		} else {
+			delete(st.OpenUnstaged, path)
+			delete(st.DiffCache, GitChangeDiffKey(path, false))
+		}
+	}
+}
+
+func PanelTabHasGitDialog(tab *state.PanelTab) bool {
+	if tab == nil || tab.Git == nil {
+		return false
+	}
+	st := tab.Git
+	return st.CommitDialogOpen || st.DiscardConfirm != nil || st.DeleteBranchConfirm != ""
+}
+
+// hasMainGitDialog 仅检查主窗口面板内的 Git 模态弹窗，避免独立面板窗中的 Git 弹窗误锁主窗口。
+func (a *view) hasMainGitDialog() bool {
+	for _, tab := range a.PanelTabs {
+		if PanelTabHasGitDialog(tab) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *view) hasGitDialog() bool {
+	if a.hasMainGitDialog() {
+		return true
+	}
+	for _, pw := range a.PanelWindows {
+		if pw != nil && PanelTabHasGitDialog(pw.Tab) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
+func (a *view) gitSmallPillButton(c *ui.Context, key, label string, p theme.Palette, disabled bool, onClick func()) {
+	kit.ActionButton(c, p, kit.ActionButtonSpec{
+		Key:      key,
+		Label:    label,
+		Tone:     kit.ActionToneCard,
+		Size:     kit.ActionSizeXS,
+		Disabled: disabled,
+		OnClick:  onClick,
+	})
+}

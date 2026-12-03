@@ -27,3 +27,7 @@ coverage.*
 
 # 本地笔记，不进仓库
 /notes/
+
+# Python 字节码缓存（运行 CI 脚本时生成）
+__pycache__/
+*.pyc

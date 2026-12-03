@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 目录结构治理与双棘轮门禁（ADR-0004）：委托给 scripts/ci/lib/check_package_layout.py 执行。
+# 原子化分层目录结构门禁（ADR-0005）：委托给 scripts/ci/lib/check_package_layout.py 执行。
 
 set -euo pipefail
 
@@ -11,4 +11,4 @@ else
 	REPO_ROOT="$(git rev-parse --show-toplevel)"
 fi
 
-python3 "$SCRIPT_DIR/lib/check_package_layout.py" "$REPO_ROOT" "$SCRIPT_DIR/app-file-baseline.txt"
+python3 "$SCRIPT_DIR/lib/check_package_layout.py" "$REPO_ROOT"
