@@ -1,0 +1,129 @@
+// openai_types.go 定义 OpenAI Chat Completions 与 Responses API 的流式事件、用量归一化与工具累加辅助结构。
+package llm
+
+import "strings"
+
+type chatToolAccum struct {
+	slotIdx   int
+	id        string
+	name      string
+	args      strings.Builder
+	started   bool
+	emittedID string
+}
+
+type respToolAccum struct {
+	itemID  string
+	callID  string
+	name    string
+	args    strings.Builder
+	emitted bool
+}
+
+func (t *respToolAccum) resolvedID() string {
+	if t.callID != "" {
+		return t.callID
+	}
+	return t.itemID
+}
+
+func (t *respToolAccum) toContent() Content {
+	raw := t.args.String()
+	normalized, malformed := ParseToolArguments(raw)
+	return Content{
+		Type:           "tool_use",
+		ID:             t.resolvedID(),
+		Name:           t.name,
+		Input:          normalized,
+		RawInput:       strings.TrimSpace(raw),
+		InputMalformed: malformed,
+	}
+}
+
+func applyOpenAIChatUsage(dst *Usage, u *openAIChatUsage) {
+	cacheRead := u.PromptCacheHitTokens
+	cacheWrite := u.CacheWriteTokens
+	if u.PromptTokensDetails != nil {
+		if u.PromptTokensDetails.CachedTokens > 0 {
+			cacheRead = u.PromptTokensDetails.CachedTokens
+		}
+		if u.PromptTokensDetails.CacheWriteTokens > 0 {
+			cacheWrite = u.PromptTokensDetails.CacheWriteTokens
+		}
+	}
+	*dst = NormalizeOpenAIUsage(u.PromptTokens, u.CompletionTokens, cacheRead, cacheWrite, u.PromptCacheMissTokens)
+}
+
+type openAIChatUsage struct {
+	PromptTokens          int  `json:"prompt_tokens"`
+	CompletionTokens      int  `json:"completion_tokens"`
+	PromptCacheHitTokens  int  `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens *int `json:"prompt_cache_miss_tokens"`
+	CacheWriteTokens      int  `json:"cache_write_tokens"`
+	PromptTokensDetails   *struct {
+		CachedTokens     int `json:"cached_tokens"`
+		CacheWriteTokens int `json:"cache_write_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+type openAIChatChunk struct {
+	Choices []struct {
+		FinishReason string `json:"finish_reason"`
+		Delta        struct {
+			Content          string `json:"content"`
+			Refusal          string `json:"refusal"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+			ToolCalls        []struct {
+				Index    *int   `json:"index"`
+				ID       string `json:"id"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"delta"`
+	} `json:"choices"`
+	Usage *openAIChatUsage `json:"usage"`
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+type openAIResponsesEvent struct {
+	Type      string `json:"type"`
+	Delta     string `json:"delta"`
+	ItemID    string `json:"item_id"`
+	Arguments string `json:"arguments"`
+	Item      *struct {
+		ID        string `json:"id"`
+		Type      string `json:"type"`
+		CallID    string `json:"call_id"`
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"item"`
+	Response *struct {
+		Status            string `json:"status"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		Usage *struct {
+			InputTokens        int `json:"input_tokens"`
+			OutputTokens       int `json:"output_tokens"`
+			CacheWriteTokens   int `json:"cache_write_tokens"`
+			InputTokensDetails *struct {
+				CachedTokens     int `json:"cached_tokens"`
+				CacheWriteTokens int `json:"cache_write_tokens"`
+			} `json:"input_tokens_details"`
+		} `json:"usage"`
+	} `json:"response"`
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}

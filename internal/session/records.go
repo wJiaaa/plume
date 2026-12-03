@@ -107,10 +107,20 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 			Args: []any{sessionID, media},
 		})
 	}
+	if message.Role == llm.RoleAssistant {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "DELETE FROM drafts WHERE session_id = ?",
+			Args: []any{sessionID},
+		})
+	}
 	_, err = s.db.Transaction(ctx, stmts)
 	if err != nil {
 		return 0, locales.Wrap(locales.SessionErrAppendMessage(sessionID, err.Error()), err)
 	}
+	if message.Role == llm.RoleAssistant && s.drafts != nil {
+		s.drafts.dropMem(sessionID)
+	}
+	s.maybeCheckpointWALLocked(ctx)
 	return seq, nil
 }
 
@@ -183,12 +193,19 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 			Args: []any{sessionID, fromSeq},
 		},
 		{
+			SQL:  "DELETE FROM drafts WHERE session_id = ?",
+			Args: []any{sessionID},
+		},
+		{
 			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
 			Args: []any{summary.UpdatedAt, string(body), sessionID},
 		},
 	})
 	if err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
+	}
+	if s.drafts != nil {
+		s.drafts.dropMem(sessionID)
 	}
 	if err := s.rebuildSessionMediaRefsLocked(ctx, sessionID); err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)

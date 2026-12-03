@@ -40,25 +40,11 @@ func (o *OpenAIResponses) Stream(ctx context.Context, history []Message, onText 
 	return o.StreamWithOptions(ctx, history, StreamOptions{}, StreamCallbacks{OnText: onText})
 }
 
-// StreamWithOptions 发起带思考档位、工具定义与自动退避重试的 Responses 流式请求。
+// StreamWithOptions 发起带思考档位、多模态工具结果、工具定义与双轨热生效重试的 Responses 流式请求。
 func (o *OpenAIResponses) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
 	return runWithStreamRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
 		return o.streamOnce(ctx, history, opts, cb, startedAt)
 	})
-}
-
-type respToolAccum struct {
-	itemID string
-	callID string
-	name   string
-	args   strings.Builder
-}
-
-func (t *respToolAccum) resolvedID() string {
-	if t.callID != "" {
-		return t.callID
-	}
-	return t.itemID
 }
 
 func (o *OpenAIResponses) streamOnce(
@@ -81,7 +67,7 @@ func (o *OpenAIResponses) streamOnce(
 		StartedAt: startedAt.UnixMilli(),
 	}
 
-	var textBuf, thinkBuf strings.Builder
+	var textBuf, thinkBuf, refusalBuf strings.Builder
 	var toolOrder []string
 	toolsByItem := map[string]*respToolAccum{}
 	emitted := false
@@ -102,11 +88,7 @@ func (o *OpenAIResponses) streamOnce(
 			if tc == nil || tc.name == "" {
 				continue
 			}
-			raw := strings.TrimSpace(tc.args.String())
-			if raw == "" || !json.Valid([]byte(raw)) {
-				raw = "{}"
-			}
-			content = append(content, Content{Type: "tool_use", ID: tc.resolvedID(), Name: tc.name, Input: json.RawMessage(raw)})
+			content = append(content, tc.toContent())
 		}
 		if len(content) == 0 {
 			content = append(content, Content{Type: "text", Text: ""})
@@ -132,7 +114,7 @@ func (o *OpenAIResponses) streamOnce(
 	}
 	client := o.config.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultStreamHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -145,7 +127,7 @@ func (o *OpenAIResponses) streamOnce(
 	}
 
 	status, incompleteReason := "", ""
-	err = readEvents(resp.Body, func(event string, data []byte) error {
+	err = readEventsWithTimeout(ctx, resp.Body, opts.IdleTimeout, func(event string, data []byte) error {
 		trimmed := strings.TrimSpace(string(data))
 		if trimmed == "" || trimmed == "[DONE]" {
 			return nil
@@ -170,6 +152,18 @@ func (o *OpenAIResponses) streamOnce(
 					cb.OnText(ev.Delta)
 				}
 			}
+		case "response.refusal.delta":
+			if ev.Delta != "" {
+				emitted = true
+				refusalBuf.WriteString(ev.Delta)
+			}
+		case "response.reasoning_summary_part.added":
+			if thinkBuf.Len() > 0 {
+				thinkBuf.WriteString("\n\n")
+				if cb.OnThinking != nil {
+					cb.OnThinking("\n\n")
+				}
+			}
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			if ev.Delta != "" {
 				emitted = true
@@ -185,8 +179,9 @@ func (o *OpenAIResponses) streamOnce(
 					itemID = ev.Item.CallID
 				}
 				tc := &respToolAccum{itemID: itemID, callID: ev.Item.CallID, name: ev.Item.Name}
-				if ev.Item.Arguments != "" {
-					tc.args.WriteString(ev.Item.Arguments)
+				initArgs := strings.TrimSpace(ev.Item.Arguments)
+				if initArgs != "" && initArgs != "null" && !isEmptyJSONObject([]byte(initArgs)) {
+					tc.args.WriteString(initArgs)
 				}
 				toolsByItem[itemID] = tc
 				toolOrder = append(toolOrder, itemID)
@@ -203,6 +198,10 @@ func (o *OpenAIResponses) streamOnce(
 					cb.OnToolUseDelta(tc.resolvedID(), ev.Delta)
 				}
 			}
+		case "response.function_call_arguments.done":
+			if tc := toolsByItem[ev.ItemID]; tc != nil && ev.Arguments != "" && tc.args.Len() == 0 {
+				tc.args.WriteString(ev.Arguments)
+			}
 		case "response.output_item.done":
 			if ev.Item != nil && ev.Item.Type == "function_call" {
 				itemID := ev.Item.ID
@@ -214,16 +213,23 @@ func (o *OpenAIResponses) streamOnce(
 					tc = &respToolAccum{itemID: itemID, callID: ev.Item.CallID, name: ev.Item.Name}
 					toolsByItem[itemID] = tc
 					toolOrder = append(toolOrder, itemID)
+				} else {
+					if tc.callID == "" && ev.Item.CallID != "" {
+						tc.callID = ev.Item.CallID
+					}
+					if tc.name == "" && ev.Item.Name != "" {
+						tc.name = ev.Item.Name
+					}
 				}
 				if ev.Item.Arguments != "" && tc.args.Len() == 0 {
 					tc.args.WriteString(ev.Item.Arguments)
 				}
-				if cb.OnToolUse != nil && tc.name != "" {
-					raw := strings.TrimSpace(tc.args.String())
-					if raw == "" || !json.Valid([]byte(raw)) {
-						raw = "{}"
+				if !tc.emitted && tc.name != "" {
+					emitted = true
+					tc.emitted = true
+					if cb.OnToolUse != nil {
+						cb.OnToolUse(tc.toContent())
 					}
-					cb.OnToolUse(Content{Type: "tool_use", ID: tc.resolvedID(), Name: tc.name, Input: json.RawMessage(raw)})
 				}
 			}
 		case "response.completed", "response.incomplete":
@@ -233,11 +239,22 @@ func (o *OpenAIResponses) streamOnce(
 					incompleteReason = ev.Response.IncompleteDetails.Reason
 				}
 				if ev.Response.Usage != nil {
-					reply.Usage.Input = ev.Response.Usage.InputTokens
-					reply.Usage.Output = ev.Response.Usage.OutputTokens
-					if ev.Response.Usage.InputTokensDetails != nil {
-						reply.Usage.CacheRead = ev.Response.Usage.InputTokensDetails.CachedTokens
+					u := ev.Response.Usage
+					cacheRead, cacheWrite := 0, u.CacheWriteTokens
+					if u.InputTokensDetails != nil {
+						cacheRead = u.InputTokensDetails.CachedTokens
+						if u.InputTokensDetails.CacheWriteTokens > 0 {
+							cacheWrite = u.InputTokensDetails.CacheWriteTokens
+						}
 					}
+					*reply.Usage = NormalizeOpenAIUsage(u.InputTokens, u.OutputTokens, cacheRead, cacheWrite, nil)
+				}
+			}
+			if status == "" {
+				if evType == "response.incomplete" {
+					status = "incomplete"
+				} else {
+					status = "completed"
 				}
 			}
 		case "response.failed":
@@ -255,15 +272,31 @@ func (o *OpenAIResponses) streamOnce(
 	if err != nil {
 		return failed(err)
 	}
-
+	if refusalBuf.Len() > 0 && textBuf.Len() == 0 && len(toolOrder) == 0 {
+		return failed(Failure{Kind: FailureFatal, Summary: locales.LlmServiceError(), Detail: strings.TrimSpace(refusalBuf.String())})
+	}
+	if status == "incomplete" && incompleteReason == "content_filter" {
+		return failed(Failure{Kind: FailureFatal, Summary: locales.LlmServiceError(), Detail: "content_filter"})
+	}
+	if status == "" {
+		return failed(Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
+	}
+	if cb.OnToolUse != nil {
+		for _, itemID := range toolOrder {
+			if tc := toolsByItem[itemID]; tc != nil && tc.name != "" && !tc.emitted {
+				tc.emitted = true
+				cb.OnToolUse(tc.toContent())
+			}
+		}
+	}
 	if len(toolOrder) > 0 {
+		if status == "incomplete" && incompleteReason == "max_output_tokens" {
+			return finish(StopLength, nil)
+		}
 		return finish(StopToolUse, nil)
 	}
 	if status == "incomplete" && incompleteReason == "max_output_tokens" {
 		return finish(StopLength, nil)
-	}
-	if status == "" && !emitted {
-		return failed(Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
 	}
 	return finish(StopDone, nil)
 }
@@ -277,7 +310,7 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []Message, opt
 		maxTokens = defaultMaxTokens
 	}
 
-	input, err := encodeOpenAIResponsesInput(history, opts.MediaDir)
+	input, err := encodeOpenAIResponsesInput(history, opts.MediaDir, supportsImagesFlag(opts.SupportsImages), opts.ResponsesImageMode)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +318,11 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []Message, opt
 		"model":             o.config.Model,
 		"input":             input,
 		"stream":            true,
+		"store":             false,
 		"max_output_tokens": maxTokens,
+	}
+	if strings.TrimSpace(opts.SessionID) != "" {
+		payload["prompt_cache_key"] = strings.TrimSpace(opts.SessionID)
 	}
 	if strings.TrimSpace(opts.System) != "" {
 		payload["instructions"] = opts.System
@@ -325,38 +362,4 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []Message, opt
 		req.Header.Set("authorization", "Bearer "+o.config.APIKey)
 	}
 	return req, nil
-}
-
-type openAIResponsesEvent struct {
-	Type   string `json:"type"`
-	Delta  string `json:"delta"`
-	ItemID string `json:"item_id"`
-	Item   *struct {
-		ID        string `json:"id"`
-		Type      string `json:"type"`
-		CallID    string `json:"call_id"`
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"item"`
-	Response *struct {
-		Status            string `json:"status"`
-		IncompleteDetails *struct {
-			Reason string `json:"reason"`
-		} `json:"incomplete_details"`
-		Error *struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-		Usage *struct {
-			InputTokens        int `json:"input_tokens"`
-			OutputTokens       int `json:"output_tokens"`
-			InputTokensDetails *struct {
-				CachedTokens int `json:"cached_tokens"`
-			} `json:"input_tokens_details"`
-		} `json:"usage"`
-	} `json:"response"`
-	Error *struct {
-		Type    string `json:"type"`
-		Message string `json:"message"`
-	} `json:"error"`
 }
