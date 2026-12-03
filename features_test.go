@@ -566,7 +566,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	h.app.settingsOpen = true
 	h.app.settingsSection = secGeneral
 	h.settle()
-	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("自动重试") || !h.tester.HasText("运行时防止休眠") {
+	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("请求重试") || !h.tester.HasText("运行时防止休眠") {
 		t.Fatalf("常规设置页缺少关键项，画面上是 %q", h.tester.Texts())
 	}
 

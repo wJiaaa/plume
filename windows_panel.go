@@ -203,7 +203,7 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 
 func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 	p := a.resolvedThemePalette(c)
-	applyPlumeThemeContext(c, p)
+	applyPlumeThemeContextWithFont(c, p, a.prefs.uiFontStack())
 	c.Root().Background(p.shell).ObserveInput(func(ev ui.InputEvent) {
 		a.shiftHeld = ev.Mods&ui.Shift != 0
 	})

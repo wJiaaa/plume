@@ -25,9 +25,11 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 			}
 			diffPath := tc.diffPath
 			a.buildToolPathHeader(c, itemKey+"-diffpath", relativeDisplayPath(cwd, diffPath), diffPath, p)
+			tc.diffState.Indicators = a.prefs.diffIndicators()
 			tc.diffState.Theme = a.plumeEditorTheme(p, p.shell)
-			tc.diffState.Font = ui.Font{Size: max(float32(11.5), a.prefs.codeFontSizeValue()-1)}
-			box := ui.Box(c.Key(itemKey+"-diffbox")).FillWidth().Radius(p.rBtn).Border(1, p.lineSoft).Background(p.shell).Clip()
+			tc.diffState.Font = ui.Font{Family: a.resolvedCodeFont(), Size: max(float32(11.5), a.prefs.codeFontSizeValue()-1)}
+			tc.diffState.LineHeight = a.prefs.codeLineHeightValue()
+			box := ui.Box(c.Key(itemKey+"-diffbox")).FillWidth().Radius(p.rBtn).Border(1, p.lineSoft).Background(tc.diffState.Theme.Background).Clip()
 			if !tc.diffFits {
 				box.Height(260)
 				diffState := tc.diffState
@@ -85,9 +87,9 @@ func (a *app) buildToolCallDetail(c *ui.Context, itemKey string, tc *toolCallEnt
 				}
 				if tc.readEdState != nil {
 					tc.readEdState.Theme = a.plumeEditorTheme(p, p.shell)
-					tc.readEdState.Font = ui.Font{Size: max(float32(11.5), a.prefs.codeFontSizeValue()-1)}
-					tc.readEdState.LineHeight = 1.5
-					edBox := ui.Box(c.Key(itemKey+"-readbox")).FillWidth().Radius(p.rBtn).Border(1, p.lineSoft).Background(p.shell).Clip()
+					tc.readEdState.Font = ui.Font{Family: a.resolvedCodeFont(), Size: max(float32(11.5), a.prefs.codeFontSizeValue()-1)}
+					tc.readEdState.LineHeight = a.prefs.codeLineHeightValue()
+					edBox := ui.Box(c.Key(itemKey+"-readbox")).FillWidth().Radius(p.rBtn).Border(1, p.lineSoft).Background(tc.readEdState.Theme.Background).Clip()
 					if !tc.readEdFits {
 						edBox.Height(260)
 						readEdState := tc.readEdState
@@ -171,7 +173,7 @@ func (a *app) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, cop
 		sc.Children(func() {
 			// 右侧为滚动条轨道（8px）与悬停复制按钮（22px，Right(15)）留出余量，避免互相遮挡。
 			ui.Box(c).FillWidth().Padding(2, 40, 2, 2).Children(func() {
-				ui.Text(c, out).Font("monospace").FontSize(max(float32(11.5), a.prefs.codeFontSizeValue()-1)).
+				ui.Text(c, out).Font(a.resolvedCodeFont()).FontSize(max(float32(11.5), a.prefs.codeFontSizeValue()-1)).
 					LineHeight(1.5).TextColor(col).Selectable()
 			})
 		})
@@ -216,10 +218,11 @@ func (a *app) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *t
 	if copied {
 		c.After(copiedUntil.Sub(c.Now()))
 	}
+	codeFont := a.resolvedCodeFont()
 	codeSize := max(float32(11.5), a.prefs.codeFontSizeValue()-1)
-	spans := tokenizeShellSpans(cmd, codeSize, a.replyMarkdownTheme(p).CodeColors, p)
+	spans := tokenizeShellSpans(cmd, codeFont, codeSize, a.replyMarkdownTheme(p).CodeColors, p)
 	box.Children(func() {
-		ui.Text(c, "$").Font("monospace").FontSize(codeSize).LineHeight(1.5).TextColor(p.inkFaint).Shrink(0)
+		ui.Text(c, "$").Font(codeFont).FontSize(codeSize).LineHeight(1.5).TextColor(p.inkFaint).Shrink(0)
 		ui.RichText(c, spans...).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
 		if box.Hovered() || copied {
 			btn, _ := copyIconButton(c, p, copyButtonSpec{
@@ -246,7 +249,7 @@ func (a *app) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, p
 		return
 	}
 	codeSize := max(float32(11.5), a.prefs.codeFontSizeValue()-1)
-	spans := tokenizeJSONSpans(src, codeSize, a.replyMarkdownTheme(p).CodeColors, p)
+	spans := tokenizeJSONSpans(src, a.resolvedCodeFont(), codeSize, a.replyMarkdownTheme(p).CodeColors, p)
 	sc := ui.Scroll(c.Key(key)).FillWidth().MaxHeight(160).Radius(p.rBtn).Border(1, p.lineSoft)
 	guardNestedScroll(sc)
 	sc.Children(func() {

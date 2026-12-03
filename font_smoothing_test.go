@@ -95,6 +95,11 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	}
 
 	swRect := findSwitch()
+	if swRect.Y > 620 {
+		h.app.settingsScroll.Y = swRect.Y - 360
+		h.settle()
+		swRect = findSwitch()
+	}
 	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
 	h.settle()
 	if h.app.prefs.fontSmoothingEnabled() {

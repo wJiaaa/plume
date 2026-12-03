@@ -32,13 +32,50 @@ type epochTrack struct {
 	lastDark     bool
 	lastAccent   ui.Color
 	lastContrast float64
+	lastBase     BaseColors
 	epoch        uint64
 }
 
-// Resolve 在窗口根节点驱动明暗、强调色与界面对比度的平滑 Oklab 插值：
-// 首次开窗直接落位无闪屏；切换中途再次切换可无缝反向折返；开启「减少动态效果」时瞬间到位；
-// 过渡落定后自动停止请求动画帧，保持静默零开销。
+type baseColorsTrack struct {
+	initialized bool
+	from        BaseColors
+	to          BaseColors
+	shown       BaseColors
+}
+
+func mixOptionalColor(a, b ui.Color, t float32, dark bool, isFg bool) ui.Color {
+	fallback := func(c ui.Color) ui.Color {
+		if c.A > 0 {
+			return c
+		}
+		bg, fg := (BaseColors{}).ResolvePair(dark)
+		if isFg {
+			return fg
+		}
+		return bg
+	}
+	return fallback(a).MixOklab(fallback(b), t)
+}
+
+func mixBaseColors(a, b BaseColors, t float32) BaseColors {
+	if !a.HasCustom() && !b.HasCustom() {
+		return BaseColors{}
+	}
+	return BaseColors{
+		LightBg: mixOptionalColor(a.LightBg, b.LightBg, t, false, false),
+		LightFg: mixOptionalColor(a.LightFg, b.LightFg, t, false, true),
+		DarkBg:  mixOptionalColor(a.DarkBg, b.DarkBg, t, true, false),
+		DarkFg:  mixOptionalColor(a.DarkFg, b.DarkFg, t, true, true),
+	}
+}
+
+// Resolve 在窗口根节点驱动明暗、强调色与界面对比度的平滑 Oklab 插值。
 func Resolve(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, reduced bool) Palette {
+	return ResolveWithColors(c, targetDark, targetAccent, targetContrast, BaseColors{}, reduced)
+}
+
+// ResolveWithColors 在 Resolve 基础上增加自定义浅/深背景与前景色的平滑 Oklab 插值与 Epoch 世代同步。
+func ResolveWithColors(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, targetBase BaseColors, reduced bool) Palette {
 	if targetAccent.A == 0 {
 		targetAccent = ui.Hex("#339cff")
 	}
@@ -101,9 +138,39 @@ func Resolve(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContra
 		accent = accTrack.shown
 	}
 
+	baseTrack := ui.Local(root, "plume-theme-base-track", func() baseColorsTrack { return baseColorsTrack{} })
+	shownBase := targetBase
+	baseMoving := false
+	if !baseTrack.initialized || reduced {
+		baseTrack.initialized = true
+		baseTrack.from = targetBase
+		baseTrack.to = targetBase
+		baseTrack.shown = targetBase
+		root.Jump("plume-theme-base-k", 1)
+	} else {
+		if targetBase != baseTrack.to {
+			baseTrack.from = baseTrack.shown
+			baseTrack.to = targetBase
+			root.Jump("plume-theme-base-k", 0)
+		}
+		k := root.AnimateTo("plume-theme-base-k", 1, ui.Animation{
+			Duration:  AccentDuration,
+			Ease:      motion.EaseOutStrong,
+			NonMotion: true,
+		})
+		if k >= 1-SnapEpsilon {
+			baseTrack.from = baseTrack.to
+			baseTrack.shown = baseTrack.to
+		} else {
+			baseTrack.shown = mixBaseColors(baseTrack.from, baseTrack.to, max(0, k))
+			baseMoving = true
+		}
+		shownBase = baseTrack.shown
+	}
+
 	darkMoving := math.Abs(float64(darkMix-wantDark)) > float64(SnapEpsilon)
 	contrastMoving := math.Abs(float64(contrast)-targetContrast) > 0.002
-	animating := darkMoving || accentMoving || contrastMoving
+	animating := darkMoving || accentMoving || contrastMoving || baseMoving
 
 	ep := ui.Local(root, "plume-theme-epoch-track", func() epochTrack { return epochTrack{} })
 	if !ep.initialized {
@@ -111,29 +178,33 @@ func Resolve(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContra
 		ep.lastDark = targetDark
 		ep.lastAccent = targetAccent
 		ep.lastContrast = targetContrast
+		ep.lastBase = targetBase
 	} else if ep.wasAnimating && !animating {
 		ep.epoch++
 		ep.lastDark = targetDark
 		ep.lastAccent = targetAccent
 		ep.lastContrast = targetContrast
-	} else if !animating && (targetDark != ep.lastDark || targetAccent != ep.lastAccent || math.Abs(targetContrast-ep.lastContrast) > 0.002) {
+		ep.lastBase = targetBase
+	} else if !animating && (targetDark != ep.lastDark || targetAccent != ep.lastAccent || targetBase != ep.lastBase || math.Abs(targetContrast-ep.lastContrast) > 0.002) {
 		ep.epoch++
 		ep.lastDark = targetDark
 		ep.lastAccent = targetAccent
 		ep.lastContrast = targetContrast
+		ep.lastBase = targetBase
 	}
 	ep.wasAnimating = animating
 
 	var p Palette
 	switch {
 	case darkMix <= SnapEpsilon:
-		p = Compute(false, accent, float64(contrast))
+		p = ComputeWithColors(false, accent, float64(contrast), shownBase)
 	case darkMix >= 1-SnapEpsilon:
-		p = Compute(true, accent, float64(contrast))
+		p = ComputeWithColors(true, accent, float64(contrast), shownBase)
 	default:
-		light := Compute(false, accent, float64(contrast))
-		dark := Compute(true, accent, float64(contrast))
+		light := ComputeWithColors(false, accent, float64(contrast), shownBase)
+		dark := ComputeWithColors(true, accent, float64(contrast), shownBase)
 		p = Mix(light, dark, darkMix)
+		p.HasCustomColors = shownBase.HasCustom()
 	}
 	p.Animating = animating
 	p.Reduced = reduced
@@ -146,14 +217,18 @@ var (
 	nativeDarkTheme  = ui.DarkTheme()
 )
 
-// ApplyContext 在设置 Plume 4px 细滚动条的同时，于皮肤激活期或明暗过渡期同步原生 ui.Theme 语义色，
-// 使 MyGo 内置控件（Toast、Tooltip、TreeBase、Editor、DiffView、输入框光标与滚动条）与当前色板同频变色；
-// 未激活皮肤且过渡落定后恢复 MyGo 原生主题，绝不改动 theme.Dark。
+// ApplyContext 同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。
 func ApplyContext(c *ui.Context, p Palette) {
+	ApplyContextWithFont(c, p, "")
+}
+
+// ApplyContextWithFont 在 ApplyContext 基础上同步全局 UI 字体栈，并在皮肤激活或自定义基底色下同步原生控件色板。
+func ApplyContextWithFont(c *ui.Context, p Palette, uiFont string) {
 	th := *c.Theme()
 	th.ScrollbarStyle.TrackWidth = 8
 	th.ScrollbarStyle.ThumbWidth = 4
-	if p.HasSkin {
+	th.Font = uiFont
+	if p.HasSkin || p.HasCustomColors {
 		th.Background = p.Shell
 		th.Surface = p.Card
 		th.SurfaceHover = p.CardHover
@@ -161,6 +236,8 @@ func ApplyContext(c *ui.Context, p Palette) {
 		th.Border = p.Line
 		th.Text = p.Ink
 		th.TextMuted = p.InkMuted
+		th.Accent = p.Accent
+		th.AccentText = p.OnAccent
 		th.Inverse = p.Ink
 		th.InverseText = p.Shell
 		th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))

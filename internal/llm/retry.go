@@ -1,9 +1,10 @@
-// retry.go 实现双轨独立计数（网络中断 vs 上游故障）、固定 ±20% 抖动/线性/指数退避、无限重试、5 分钟 Retry-After 与在途热生效重试循环。
+// retry.go 实现双轨独立计数（网络中断 vs 上游故障）、固定 ±20% 抖动/线性退避、无限重试、OnReset 流重置与实时 RetrySource 热生效循环。
 package llm
 
 import (
 	"context"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"time"
 )
@@ -13,34 +14,66 @@ var jitterFactorFn = func() float64 {
 	return 0.8 + rand.Float64()*0.4
 }
 
+// computeRetryDelay 按规则计算本次等待时长：fixed 带 ±20% 抖动，linear 按次线性递增至 maxIntervalMs；
+// 若服务端提供 Retry-After，按 max(policyDelay, min(serverWait, 5m)) 合并。
+func computeRetryDelay(rule RetryRule, kindAttempt int, serverWait time.Duration) time.Duration {
+	if kindAttempt < 1 {
+		kindAttempt = 1
+	}
+	var policyDelay time.Duration
+	if rule.Strategy == RetryStrategyLinear {
+		interval := time.Duration(rule.IntervalMs) * time.Millisecond
+		limit := time.Duration(rule.MaxIntervalMs) * time.Millisecond
+		if interval > 0 && time.Duration(kindAttempt) > limit/interval {
+			policyDelay = limit
+		} else {
+			policyDelay = min(limit, interval*time.Duration(kindAttempt))
+		}
+	} else {
+		jitter := jitterFactorFn()
+		if jitter < 0.8 {
+			jitter = 0.8
+		} else if jitter > 1.2 {
+			jitter = 1.2
+		}
+		policyDelay = time.Duration(math.Round(float64(rule.IntervalMs)*jitter)) * time.Millisecond
+	}
+	if serverWait > 0 {
+		capped := min(serverWait, MaxServerRetryWait)
+		if capped > policyDelay {
+			return capped
+		}
+	}
+	return policyDelay
+}
+
+// runWithStreamRetry 为 Anthropic 与 OpenAI 流式客户端提供统一的双规则实时退避重试循环。
 func runWithStreamRetry(
 	ctx context.Context,
 	cfgPolicy, optPolicy *RetryPolicy,
-	provider func() RetryPolicy,
+	optSource func() RetryPolicy,
 	sleepFn func(context.Context, time.Duration) error,
 	cb StreamCallbacks,
 	once func(startedAt time.Time) (Message, bool, error),
 ) (Message, error) {
+	readPolicy := func() RetryPolicy {
+		if optSource != nil {
+			return NormalizeRetryPolicy(optSource())
+		}
+		if optPolicy != nil {
+			return NormalizeRetryPolicy(*optPolicy)
+		}
+		if cfgPolicy != nil {
+			return NormalizeRetryPolicy(*cfgPolicy)
+		}
+		return DefaultRetryPolicy()
+	}
 	if sleepFn == nil {
 		sleepFn = sleepContext
 	}
 	startedAt := time.Now()
-	networkAttempts := 0
-	upstreamAttempts := 0
-
-	resolvePolicy := func() RetryPolicy {
-		if provider != nil {
-			return provider()
-		}
-		if optPolicy != nil {
-			return *optPolicy
-		}
-		if cfgPolicy != nil {
-			return *cfgPolicy
-		}
-		return DefaultRetryPolicy()
-	}
-
+	usedNetwork := 0
+	usedUpstream := 0
 	for {
 		reply, emitted, err := once(startedAt)
 		if err == nil || ctx.Err() != nil {
@@ -50,54 +83,41 @@ func runWithStreamRetry(
 		if !ok || !failure.Retryable() {
 			return reply, err
 		}
-		// 若已向调用方吐出部分增量，仅在调用方支持 OnReset 清屏重建时才重试，防止重复输出半截脏文本。
+		// 若已向调用方输出半截流增量，仅当调用方提供 OnReset 清屏重建回调时才重发整轮。
 		if emitted && cb.OnReset == nil {
 			return reply, err
 		}
-
-		// 每次重试前动态读取策略，确保用户在运行中调整开关、策略或次数立刻在途热生效。
-		policy := resolvePolicy()
-		if !policy.Enabled {
+		policy := readPolicy()
+		var rule RetryRule
+		var kindUsed int
+		if failure.Kind == FailureNetwork {
+			rule = policy.Network
+			kindUsed = usedNetwork
+		} else {
+			rule = policy.Upstream
+			kindUsed = usedUpstream
+		}
+		if rule.Retries != nil && kindUsed >= *rule.Retries {
 			return reply, err
 		}
-
-		track := failure.Kind
-		if track == FailureNetwork {
-			networkAttempts++
+		if failure.Kind == FailureNetwork {
+			usedNetwork++
+			kindUsed = usedNetwork
 		} else {
-			upstreamAttempts++
+			usedUpstream++
+			kindUsed = usedUpstream
 		}
-		rule, dualTrack := selectTrackRule(policy, track)
-		var nextAttempt int
-		if dualTrack {
-			if track == FailureNetwork {
-				nextAttempt = networkAttempts
-			} else {
-				nextAttempt = upstreamAttempts
-			}
-		} else {
-			// 单双轨热切换时保持总计数连续递增，绝不因策略切换归零造成超额重试。
-			nextAttempt = networkAttempts + upstreamAttempts
-		}
-
-		infinite := rule.Retries == nil || *rule.Retries < 0
+		totalAttempt := usedNetwork + usedUpstream
 		maxAttempts := 0
-		if !infinite {
+		infinite := rule.Retries == nil
+		if rule.Retries != nil {
 			maxAttempts = *rule.Retries
-			if nextAttempt > maxAttempts {
-				return reply, err
-			}
 		}
-
-		maxServerWait := policy.MaxServerWait
-		if maxServerWait <= 0 {
-			maxServerWait = MaxRetryAfterWait
-		}
-		delay := computeRetryDelay(rule, nextAttempt, failure.RetryAfter, maxServerWait)
+		delay := computeRetryDelay(rule, kindUsed, failure.RetryAfter)
 		if cb.OnRetry != nil {
 			cb.OnRetry(RetryNotice{
-				Track:       track,
-				Attempt:     nextAttempt,
+				Track:       failure.Kind,
+				Attempt:     totalAttempt,
 				MaxAttempts: maxAttempts,
 				Infinite:    infinite,
 				Delay:       delay,
@@ -116,108 +136,6 @@ func runWithStreamRetry(
 			cb.OnReset()
 		}
 	}
-}
-
-func selectTrackRule(policy RetryPolicy, track FailureKind) (RetryRule, bool) {
-	if policy.Network != nil || policy.Upstream != nil {
-		var r *RetryRule
-		if track == FailureNetwork {
-			r = policy.Network
-		} else {
-			r = policy.Upstream
-		}
-		if r == nil {
-			zero := 0
-			return RetryRule{Retries: &zero}, true
-		}
-		return normalizeRule(*r, track), true
-	}
-	maxR := policy.MaxRetries
-	if maxR < 0 {
-		maxR = 0
-	}
-	base := policy.BaseDelay
-	if base <= 0 {
-		base = time.Second
-	}
-	limit := policy.MaxDelay
-	if limit <= 0 {
-		limit = 20 * time.Second
-	}
-	return RetryRule{
-		Retries:     &maxR,
-		Strategy:    RetryStrategyExponential,
-		Interval:    base,
-		MaxInterval: limit,
-	}, false
-}
-
-func normalizeRule(r RetryRule, track FailureKind) RetryRule {
-	if r.Strategy == "" {
-		if track == FailureNetwork {
-			r.Strategy = RetryStrategyLinear
-		} else {
-			r.Strategy = RetryStrategyFixed
-		}
-	}
-	if r.Interval <= 0 {
-		r.Interval = 5 * time.Second
-	}
-	if r.MaxInterval <= 0 {
-		r.MaxInterval = 30 * time.Second
-	}
-	if r.MaxInterval < r.Interval {
-		r.MaxInterval = r.Interval
-	}
-	return r
-}
-
-func computeRetryDelay(rule RetryRule, attempt int, retryAfter, maxServerWait time.Duration) time.Duration {
-	if attempt < 1 {
-		attempt = 1
-	}
-	var policyDelay time.Duration
-	switch rule.Strategy {
-	case RetryStrategyFixed:
-		factor := jitterFactorFn()
-		if factor < 0.8 {
-			factor = 0.8
-		} else if factor > 1.2 {
-			factor = 1.2
-		}
-		policyDelay = time.Duration(float64(rule.Interval) * factor)
-	case RetryStrategyLinear:
-		var d time.Duration
-		if rule.Interval > 0 && time.Duration(attempt) > rule.MaxInterval/rule.Interval {
-			d = rule.MaxInterval
-		} else {
-			d = rule.Interval * time.Duration(attempt)
-			if d > rule.MaxInterval || d < 0 {
-				d = rule.MaxInterval
-			}
-		}
-		policyDelay = d
-	default:
-		// RetryStrategyExponential（兼容旧版默认退避）。
-		d := rule.Interval
-		for i := 1; i < attempt; i++ {
-			if d >= rule.MaxInterval/2 {
-				d = rule.MaxInterval
-				break
-			}
-			d *= 2
-		}
-		policyDelay = d
-	}
-
-	serverDelay := retryAfter
-	if serverDelay > maxServerWait {
-		serverDelay = maxServerWait
-	}
-	if serverDelay > policyDelay {
-		return serverDelay
-	}
-	return policyDelay
 }
 
 func truncateRuneString(s string, maxRunes int) string {

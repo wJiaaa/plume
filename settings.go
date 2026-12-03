@@ -67,16 +67,11 @@ var accentPresets = []accentPreset{
 }
 
 var (
-	themeSources        = []mygo.ThemeSource{mygo.ThemeSystem, mygo.ThemeLight, mygo.ThemeDark}
-	fontSizeOptions     = []int{13, 14, 15, 16}
-	fontSizeLabels      = []string{"13", "14", "15", "16"}
-	codeFontSizeOptions = []int{12, 13, 14, 15}
-	codeFontSizeLabels  = []string{"12", "13", "14", "15"}
-	runStyleValues      = []string{"breathe", "spinner"}
-	reduceMotionValues  = []string{"system", "on", "off"}
-	thinkingValues      = llm.StandardThinkingLevels
-	permissionValues    = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
-	retryAttemptOptions = []int{1, 2, 3, 5}
+	themeSources       = []mygo.ThemeSource{mygo.ThemeSystem, mygo.ThemeLight, mygo.ThemeDark}
+	runStyleValues     = []string{"breathe", "spinner"}
+	reduceMotionValues = []string{"system", "on", "off"}
+	thinkingValues     = llm.StandardThinkingLevels
+	permissionValues   = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 )
 
 func themeOptionLabels(m locales.Messages) []string {
@@ -92,13 +87,6 @@ func settingsSectionName(m locales.Messages, id settingsSectionID) string {
 		}
 	}
 	return ""
-}
-
-func codeThemeDisplayName(m locales.Messages, preset codeThemePreset) string {
-	if preset.id == "default" {
-		return m.SettingsCodeThemeDefault()
-	}
-	return preset.name
 }
 
 func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
@@ -124,15 +112,17 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 
 	if !a.settingsOpen && progress <= settingsOverlayEpsilon {
 		a.settingsGeneralActive = false
+		a.colorPickerKey = ""
 		return
 	}
 
 	leaving := !a.settingsOpen
 	if a.settingsOpen && a.settingsSection == secGeneral {
 		if !a.settingsGeneralActive {
-			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 查询。
+			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
 			a.settingsGeneralActive = true
 			a.openAtLoginLoaded = false
+			a.projectLayers.loaded = false
 		}
 	} else {
 		a.settingsGeneralActive = false
@@ -188,8 +178,15 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 		a.applyDialogShadow(card, p)
 		card.Effect(settingsDialogEffect(progress))
 		// backdrop 覆盖整屏并拦截设置卡片外的点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 按钮时误关设置。
-		if !leaving && !a.hasSettingsChildOverlay() &&
-			(backdropPressed || card.OverlayShortcut(0, ui.KeyEscape)) {
+		// 若本次按压开始时存在子弹窗/浮层（如取色器 Popover），锁定 suppressBackdropPress 直至松手，避免子浮层首帧关闭后在同一次按压内误关设置。
+		hasChild := a.hasSettingsChildOverlay()
+		if hasChild && backdropPressed {
+			a.settingsOverlay.suppressBackdropPress = true
+		} else if !backdropPressed {
+			a.settingsOverlay.suppressBackdropPress = false
+		}
+		if !leaving && !hasChild &&
+			((backdropPressed && !a.settingsOverlay.suppressBackdropPress) || card.OverlayShortcut(0, ui.KeyEscape)) {
 			a.settingsOpen = false
 			c.Invalidate()
 		}
@@ -318,6 +315,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, com
 								if a.settingsSection != id {
 									a.settingsSection = id
 									a.settingsScroll = ui.ScrollState{}
+									a.colorPickerKey = ""
 									if id == secStorage {
 										a.refreshStorageInfo()
 									}

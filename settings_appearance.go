@@ -2,7 +2,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"runtime"
 
@@ -10,13 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/locales"
-	"plume/internal/ui/action"
 	"plume/internal/ui/form"
 )
 
 func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) {
 	reduced := a.reduceMotion(c)
-	themeLabels := themeOptionLabels(m)
 	widthLabels := []string{m.SettingsChatWidthStandard(), m.SettingsChatWidthWide()}
 	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
 	reduceMotionLabels := []string{m.SettingsReduceMotionSystem(), m.SettingsReduceMotionOn(), m.SettingsReduceMotionOff()}
@@ -37,79 +34,26 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 		})
 	}
 
-	a.settingsSectionBlock(c, m.SettingsAppearanceThemeGroup(), p, func() {
-		a.settingsRow(c, m.SettingsThemeTitle(), m.SettingsThemeDetail(), p, func() {
-			selected := 0
-			for i, source := range themeSources {
-				if string(source) == a.prefs.Theme {
-					selected = i
-				}
-			}
-			if plumeSegmented(c, "set-theme", &selected, themeLabels, false, reduced, p) {
-				a.chooseSkinStudioSystemTheme(themeSources[selected])
-			}
-		})
-		a.settingsRow(c, m.SettingsAccentTitle(), m.SettingsAccentDetail(), p, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				for i, preset := range accentPresets {
-					presetName := preset.name(m)
-					dot := ui.ButtonBase(c.Key(fmt.Sprintf("accent-%d", i))).Size(24, 24).Radius(p.rSM).Center().
-						Cursor(ui.CursorPointer).Label(presetName).Tooltip(presetName)
-					if a.prefs.Accent == i {
-						dot.Border(2, p.ink)
-					}
-					dot.Children(func() {
-						ui.Box(c).Size(15, 15).Radius(p.rXS).Background(preset.color)
-					})
-					index := i
-					dot.OnClick(func() {
-						a.prefs.Accent = index
-						a.savePreferences()
-						a.notifyPopoutWindows()
-					})
-				}
-			})
-		})
-		a.settingsRow(c, m.SettingsContrastTitle(), m.SettingsContrastDetail(), p, func() {
-			val := a.prefs.contrastValue()
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				form.Slider(c, p.core, form.SliderSpec{
-					Key:   "set-contrast",
-					Label: m.SettingsContrastTitle(),
-					Value: val,
-					Min:   0,
-					Max:   1,
-					OnChange: func(next float64) {
-						rounded := math.Round(next*20) / 20
-						a.prefs.Contrast = &rounded
-						a.savePreferences()
-						a.notifyPopoutWindows()
-					},
-				})
-				ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(val*100)))).FontSize(12).TextColor(p.inkMuted).FontFeatures("tnum").Width(34)
-			})
-		})
-		if runtime.GOOS == "darwin" {
-			a.settingsRow(c, m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), p, func() {
-				a.settingsSwitch(c, "set-vibrancy", m.SettingsVibrancyTitle(), a.prefs.vibrancyEnabled(), p, a.setWindowVibrancy)
-			})
-		}
-	})
+	a.buildThemeAndColorsSections(c, p, m)
+
+	a.buildCodeAppearanceSection(c, p, m)
 
 	a.settingsSectionBlock(c, m.SettingsAppearanceTypographyGroup(), p, func() {
 		a.settingsRow(c, m.SettingsFontSizeTitle(), m.SettingsFontSizeDetail(), p, func() {
-			selected := 1
-			cur := int(a.prefs.fontSizeValue())
-			for i, v := range fontSizeOptions {
-				if v == cur {
-					selected = i
-				}
-			}
-			if plumeSegmented(c, "set-fontsize", &selected, fontSizeLabels, false, reduced, p) {
-				a.prefs.FontSize = fontSizeOptions[selected]
-				a.savePreferences()
-				a.notifyPopoutWindows()
-			}
+			form.NumberField(c, p.core, form.NumberFieldSpec{
+				Key:   "set-fontsize",
+				Label: m.SettingsFontSizeTitle(),
+				Value: float64(a.prefs.fontSizeValue()),
+				Min:   11,
+				Max:   20,
+				Step:  1,
+				Unit:  "px",
+				OnChange: func(v float64) {
+					a.prefs.FontSize = int(math.Round(v))
+					a.savePreferences()
+					a.notifyPopoutWindows()
+				},
+			})
 		})
 		if runtime.GOOS == "darwin" {
 			a.settingsRow(c, m.SettingsFontSmoothingTitle(), m.SettingsFontSmoothingDetail(), p, func() {
@@ -118,6 +62,22 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 				})
 			})
 		}
+		a.settingsRow(c, m.SettingsDiffMarkersTitle(), m.SettingsDiffMarkersDetail(), p, func() {
+			selected := 0
+			if a.prefs.diffMarkersMode() == "symbols" {
+				selected = 1
+			}
+			diffLabels := []string{m.SettingsDiffMarkersColor(), m.SettingsDiffMarkersSymbols()}
+			if plumeSegmented(c, "set-diffmarkers", &selected, diffLabels, false, reduced, p) {
+				if selected == 1 {
+					a.prefs.DiffMarkers = "symbols"
+				} else {
+					a.prefs.DiffMarkers = "color"
+				}
+				a.savePreferences()
+				a.notifyPopoutWindows()
+			}
+		})
 		a.settingsRow(c, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), p, func() {
 			selected := 0
 			if a.prefs.WideChat {
@@ -125,40 +85,6 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 			}
 			if plumeSegmented(c, "set-chatwidth", &selected, widthLabels, false, reduced, p) {
 				a.prefs.WideChat = selected == 1
-				a.savePreferences()
-				a.notifyPopoutWindows()
-			}
-		})
-		a.settingsRow(c, m.SettingsCodeThemeTitle(), m.SettingsCodeThemeDetail(), p, func() {
-			cur := a.prefs.codeThemeID()
-			ui.Row(c).Wrap().Gap(6).Justify(ui.End).MaxWidth(440).Children(func() {
-				for _, preset := range codeThemePresets {
-					pr := preset
-					displayName := codeThemeDisplayName(m, pr)
-					action.Chip(c, p.core, action.ChipSpec{
-						Key:      "codetheme-" + pr.id,
-						Label:    displayName,
-						Selected: pr.id == cur,
-						Accent:   true,
-						OnClick: func() {
-							a.prefs.CodeTheme = pr.id
-							a.savePreferences()
-							a.notifyPopoutWindows()
-						},
-					})
-				}
-			})
-		})
-		a.settingsRow(c, m.SettingsCodeFontSizeTitle(), m.SettingsCodeFontSizeDetail(), p, func() {
-			selected := 1
-			cur := int(a.prefs.codeFontSizeValue())
-			for i, v := range codeFontSizeOptions {
-				if v == cur {
-					selected = i
-				}
-			}
-			if plumeSegmented(c, "set-codefontsize", &selected, codeFontSizeLabels, false, reduced, p) {
-				a.prefs.CodeFontSize = codeFontSizeOptions[selected]
 				a.savePreferences()
 				a.notifyPopoutWindows()
 			}
@@ -194,13 +120,22 @@ func (a *app) buildAppearancePage(c *ui.Context, p palette, m locales.Messages) 
 		a.settingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
 			a.settingsButton(c, "reset-appearance", m.SettingsResetAppearanceButton(), p, func() {
 				a.applySkinStudioID(nil)
+				a.colorPickerKey = ""
 				a.prefs.Theme = string(mygo.ThemeSystem)
 				a.prefs.Accent = 0
+				a.prefs.AccentColor = ""
+				a.prefs.LightBackground = ""
+				a.prefs.LightForeground = ""
+				a.prefs.DarkBackground = ""
+				a.prefs.DarkForeground = ""
+				a.prefs.UIFont = ""
+				a.appearanceFonts.uiFontEditing = false
+				a.appearanceFonts.uiFontDraft = ""
 				a.prefs.Contrast = nil
 				a.prefs.FontSize = 0
 				a.prefs.WideChat = false
-				a.prefs.CodeTheme = ""
-				a.prefs.CodeFontSize = 0
+				a.prefs.DiffMarkers = ""
+				a.resetCodeAppearanceDefaults()
 				a.prefs.RunningIndicator = ""
 				a.prefs.ReduceMotion = ""
 				a.prefs.Vibrancy = nil

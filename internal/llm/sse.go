@@ -169,10 +169,3 @@ func readEventsWithTimeout(ctx context.Context, body io.ReadCloser, idleTimeout 
 	}
 	return dispatch()
 }
-
-func pickRetryProvider(cfgFn, optFn func() RetryPolicy) func() RetryPolicy {
-	if optFn != nil {
-		return optFn
-	}
-	return cfgFn
-}

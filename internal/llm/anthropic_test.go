@@ -167,7 +167,9 @@ func TestAnthropicRetryableAndFatal(t *testing.T) {
 		Model:   "m",
 		Sleep:   func(context.Context, time.Duration) error { return nil },
 	})
-	reply, err := model.StreamWithOptions(context.Background(), nil, StreamOptions{}, StreamCallbacks{
+	shortPolicy := DefaultRetryPolicy()
+	shortPolicy.Upstream.IntervalMs = 1_000
+	reply, err := model.StreamWithOptions(context.Background(), nil, StreamOptions{Retry: &shortPolicy}, StreamCallbacks{
 		OnRetry: func(n RetryNotice) { notices = append(notices, n) },
 	})
 	if err != nil {

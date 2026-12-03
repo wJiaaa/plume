@@ -15,15 +15,14 @@ import (
 
 // OpenAIResponsesConfig 描述一个 OpenAI Responses 协议端点。
 type OpenAIResponsesConfig struct {
-	BaseURL       string
-	APIKey        string
-	Model         string
-	Provider      string
-	MaxTokens     int
-	Client        *http.Client
-	Retry         *RetryPolicy
-	RetryProvider func() RetryPolicy
-	Sleep         func(context.Context, time.Duration) error
+	BaseURL   string
+	APIKey    string
+	Model     string
+	Provider  string
+	MaxTokens int
+	Client    *http.Client
+	Retry     *RetryPolicy
+	Sleep     func(context.Context, time.Duration) error
 }
 
 // OpenAIResponses 使用 `/v1/responses` 流式调用模型。
@@ -43,17 +42,9 @@ func (o *OpenAIResponses) Stream(ctx context.Context, history []Message, onText 
 
 // StreamWithOptions 发起带思考档位、多模态工具结果、工具定义与双轨热生效重试的 Responses 流式请求。
 func (o *OpenAIResponses) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	return runWithStreamRetry(
-		ctx,
-		o.config.Retry,
-		opts.Retry,
-		pickRetryProvider(o.config.RetryProvider, opts.RetryProvider),
-		o.config.Sleep,
-		cb,
-		func(startedAt time.Time) (Message, bool, error) {
-			return o.streamOnce(ctx, history, opts, cb, startedAt)
-		},
-	)
+	return runWithStreamRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
+		return o.streamOnce(ctx, history, opts, cb, startedAt)
+	})
 }
 
 func (o *OpenAIResponses) streamOnce(

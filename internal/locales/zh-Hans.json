@@ -3965,5 +3965,204 @@
         "type": "String"
       }
     }
-  }
+  },
+  "settingsDiffMarkersTitle": "差异标记",
+  "settingsDiffMarkersDetail": "使用颜色或 +/− 标记显示更改",
+  "settingsDiffMarkersColor": "颜色",
+  "settingsDiffMarkersSymbols": "+/−",
+  "settingsCodeAppearanceGroup": "代码外观",
+  "settingsCodeResetButton": "恢复默认",
+  "settingsCodeResetToast": "已恢复代码外观默认设置",
+  "settingsCodeLightThemeTitle": "浅色代码高亮",
+  "settingsCodeLightThemeDetail": "浅色模式下文件预览与代码块的高亮主题",
+  "settingsCodeDarkThemeTitle": "深色代码高亮",
+  "settingsCodeDarkThemeDetail": "深色模式下文件预览与代码块的高亮主题",
+  "settingsInlineCodeTitle": "行内代码",
+  "settingsInlineCodeDetail": "正文里那一小块代码的底色和字色来源",
+  "settingsInlineCodeApp": "跟界面",
+  "settingsInlineCodeSyntax": "跟代码主题",
+  "settingsInlineCodeCustom": "自定义",
+  "settingsInlineCodeLightBg": "浅色底色",
+  "settingsInlineCodeDarkBg": "深色底色",
+  "settingsInlineCodeLightFg": "浅色字色",
+  "settingsInlineCodeDarkFg": "深色字色",
+  "settingsInlineCodeFollowsBg": "自动跟随底色",
+  "settingsCodeLineHeightTitle": "代码行高",
+  "settingsCodeLineHeightDetail": "倍数，不是像素，换字号时不用重调",
+  "settingsCodeLineHeightCompact": "紧凑",
+  "settingsCodeLineHeightStandard": "标准",
+  "settingsCodeLineHeightRelaxed": "宽松",
+  "settingsCodeLineHeightWidest": "最宽",
+  "settingsCodePreviewInline": "在 `config.json` 中调整 `lineHeight` 以实时预览行内代码效果。",
+  "settingsCodePreviewLight": "浅色预览",
+  "settingsCodePreviewDark": "深色预览",
+  "settingsDefaultPermissionTitle": "默认权限",
+  "settingsDefaultPermissionDetail": "Plume 始终可以读取当前工作区内的文件。需要时它会请求额外的访问权限。",
+  "settingsDefaultPermissionAlwaysOn": "始终开启",
+  "settingsPlatformTitle": "平台",
+  "settingsPlatformDetail": "当前运行环境",
+  "settingsLanguageSystemDetected": "当前系统语言：{lang}",
+  "@settingsLanguageSystemDetected": {
+    "placeholders": {
+      "lang": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsPreferredEditorReveal": "在文件管理器中显示",
+  "settingsPreferredEditorRevealMac": "在访达中显示",
+  "settingsPreferredEditorNotInstalled": "{name}（未安装）",
+  "@settingsPreferredEditorNotInstalled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRetryWaitingUnlimited": "正在重试（第 {attempt} 次，{reason}），{sec}s 后重发…",
+  "@chatRetryWaitingUnlimited": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      },
+      "sec": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRetryStoppedUnlimited": "重试已中止（第 {attempt} 次，{reason}）",
+  "@chatRetryStoppedUnlimited": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsRetryIntro": "断网与上游限流分别采用独立重试规则，改动对正在等待的请求立即生效。",
+  "settingsRetryNetworkTitle": "网络中断",
+  "settingsRetryNetworkDetail": "连接失败、超时、传输中断",
+  "settingsRetryUpstreamTitle": "上游故障",
+  "settingsRetryUpstreamDetail": "限流（429）、服务过载、5xx 暂时不可用",
+  "settingsRetryForever": "无限重试",
+  "settingsRetryNever": "不重试",
+  "settingsRetryCount": "重试 {count} 次",
+  "@settingsRetryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsRetryEveryN": "每 {n} 秒",
+  "@settingsRetryEveryN": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsRetryBackoff": "{from} 秒起递增，最长 {max} 秒",
+  "@settingsRetryBackoff": {
+    "placeholders": {
+      "from": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsRetryTimes": "重试次数",
+  "settingsRetryTimesUnit": "次",
+  "settingsRetryUnlimited": "不限",
+  "settingsRetrySpacing": "间隔方式",
+  "settingsRetryFixed": "固定间隔",
+  "settingsRetryGrowing": "逐次递增",
+  "settingsRetryInterval": "间隔",
+  "settingsRetryFirstWait": "初始间隔",
+  "settingsRetryMaxWait": "最长间隔",
+  "settingsRetrySecUnit": "秒",
+  "settingsRetryFailFast": "失败后立即报错。",
+  "settingsRetryFixedDetail": "每次大致等待此时长（±20% 抖动）；若服务端返回 Retry-After，按服务端等待（上限 5 分钟）。",
+  "settingsRetryGrowingDetail": "等待按初始间隔逐次递增（{a}、{b}、{c} 秒…），达到 {max} 秒后封顶。",
+  "@settingsRetryGrowingDetail": {
+    "placeholders": {
+      "a": {
+        "type": "int"
+      },
+      "b": {
+        "type": "int"
+      },
+      "c": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAlwaysAllowTitle": "以后不再问",
+  "settingsAlwaysAllowEmpty": "还没有记录。在审批卡上点击「以后不再问」后，批准会列在这里，可随时撤销。",
+  "settingsAlwaysAllowDetail": "在审批卡上点击「以后不再问」记下的本机授权，撤销后下次遇到相同操作将重新询问。",
+  "settingsAlwaysAllowClear": "全部撤销",
+  "settingsAlwaysAllowRevoke": "撤销",
+  "settingsAlwaysAllowCore": "Plume",
+  "settingsAlwaysAllowRead": "读取 {path}",
+  "@settingsAlwaysAllowRead": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowWrite": "写入 {path}",
+  "@settingsAlwaysAllowWrite": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProjectConfigTitle": "项目配置：{name}",
+  "@settingsProjectConfigTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProjectConfigNoOverrides": "存在项目配置文件，但未覆盖当前任何全局设置。",
+  "settingsProjectConfigProjectVal": "项目值：",
+  "settingsProjectConfigGlobalVal": "全局值：",
+  "settingsProjectConfigOverrode": "（已由项目覆盖）",
+  "settingsProjectConfigLoosened": "放宽权限已被忽略",
+  "settingsProjectConfigRefused": "仓库配置禁止覆盖此敏感键",
+  "settingsAppearanceLightThemeGroup": "浅色主题",
+  "settingsAppearanceDarkThemeGroup": "深色主题",
+  "settingsAppearancePresetLabel": "配色预设",
+  "settingsAppearanceCurrentSkin": "当前皮肤",
+  "settingsAppearanceBackground": "背景色",
+  "settingsAppearanceForeground": "前景色",
+  "settingsAppearanceUIFontTitle": "UI 字体",
+  "settingsAppearanceUIFontPlaceholder": "系统默认字体（支持逗号分隔字体栈）",
+  "settingsCodeFontTitle": "代码字体",
+  "settingsCodeFontDetail": "用于代码块、文件预览、差异视图与终端的等宽字体",
+  "settingsCodeFontSystem": "系统等宽字体",
+  "settingsCodeFontCustom": "自定义…",
+  "settingsCodeFontNotInstalled": "{name}（本机不可用）",
+  "@settingsCodeFontNotInstalled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCodeFontCustomStackTitle": "自定义字体栈",
+  "settingsCodeFontCustomStackDetail": "按 CSS 写法逗号分隔，带空格的名字可加引号"
 }

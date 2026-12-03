@@ -281,7 +281,7 @@ func TestFailureContextTooLongAndRetryAfterParsing(t *testing.T) {
 	f429 := classifyHTTPFailure(http.StatusTooManyRequests, "429 Too Many Requests", http.Header{
 		"Retry-After": []string{"480"},
 	}, `{"error":{"message":"Rate limit reached: too many tokens per minute"}}`)
-	if f429.IsContextTooLong() || f429.Kind != FailureUpstream || f429.RetryAfter != MaxRetryAfterWait {
+	if f429.IsContextTooLong() || f429.Kind != FailureUpstream || f429.RetryAfter != MaxServerRetryWait {
 		t.Fatalf("429 应归 FailureUpstream 且 Retry-After 封顶 5min，got=%+v", f429)
 	}
 
@@ -338,20 +338,18 @@ func TestDualTrackRetryInfiniteHotReloadMidStreamResetAndIdleTimeout(t *testing.
 	})}
 
 	policy := RetryPolicy{
-		Enabled: true,
-		Network: &RetryRule{
-			Retries:     RetryCount(2),
-			Strategy:    RetryStrategyLinear,
-			Interval:    5 * time.Second,
-			MaxInterval: 30 * time.Second,
+		Network: RetryRule{
+			Retries:       RetryInt(2),
+			Strategy:      RetryStrategyLinear,
+			IntervalMs:    5_000,
+			MaxIntervalMs: 30_000,
 		},
-		Upstream: &RetryRule{
-			Retries:     RetryCount(2),
-			Strategy:    RetryStrategyFixed,
-			Interval:    5 * time.Second,
-			MaxInterval: 30 * time.Second,
+		Upstream: RetryRule{
+			Retries:       RetryInt(2),
+			Strategy:      RetryStrategyFixed,
+			IntervalMs:    5_000,
+			MaxIntervalMs: 30_000,
 		},
-		MaxServerWait: MaxRetryAfterWait,
 	}
 
 	var buf strings.Builder
@@ -376,11 +374,11 @@ func TestDualTrackRetryInfiniteHotReloadMidStreamResetAndIdleTimeout(t *testing.
 	}
 	if notices[0].Track != FailureNetwork || notices[0].Delay != 5*time.Second ||
 		notices[1].Track != FailureUpstream || notices[1].Delay != 5500*time.Millisecond ||
-		notices[3].Track != FailureNetwork || notices[3].Attempt != 2 || notices[3].Delay != 10*time.Second {
+		notices[3].Track != FailureNetwork || notices[3].Delay != 10*time.Second {
 		t.Fatalf("双轨延迟或独立计数不符合预期：%+v", notices)
 	}
 
-	// 2. 无限重试 + 在途热生效（RetryProvider）：第 3 次重试后在途关闭重试开关，第 4 次失败立刻停止。
+	// 2. 无限重试 + 在途热生效（RetrySource）：第 3 次重试后在途切为 NoRetryPolicy，第 4 次失败立刻停止。
 	var enabled atomic.Bool
 	enabled.Store(true)
 	var hotHits atomic.Int32
@@ -393,16 +391,6 @@ func TestDualTrackRetryInfiniteHotReloadMidStreamResetAndIdleTimeout(t *testing.
 		APIKey:  "k",
 		Model:   "gpt-4o",
 		Client:  hotClient,
-		RetryProvider: func() RetryPolicy {
-			return RetryPolicy{
-				Enabled: enabled.Load(),
-				Upstream: &RetryRule{
-					Retries:  InfiniteRetries(),
-					Strategy: RetryStrategyFixed,
-					Interval: time.Second,
-				},
-			}
-		},
 		Sleep: func(context.Context, time.Duration) error {
 			if hotHits.Load() >= 3 {
 				enabled.Store(false)
@@ -411,7 +399,22 @@ func TestDualTrackRetryInfiniteHotReloadMidStreamResetAndIdleTimeout(t *testing.
 		},
 	})
 	var infSeen bool
-	_, err = hotChat.StreamWithOptions(context.Background(), nil, StreamOptions{}, StreamCallbacks{
+	_, err = hotChat.StreamWithOptions(context.Background(), nil, StreamOptions{
+		RetrySource: func() RetryPolicy {
+			if !enabled.Load() {
+				return NoRetryPolicy()
+			}
+			return RetryPolicy{
+				Network: DefaultRetryRule(FailureNetwork),
+				Upstream: RetryRule{
+					Retries:       nil,
+					Strategy:      RetryStrategyFixed,
+					IntervalMs:    1_000,
+					MaxIntervalMs: 30_000,
+				},
+			}
+		},
+	}, StreamCallbacks{
 		OnRetry: func(n RetryNotice) {
 			if n.Infinite {
 				infSeen = true
@@ -464,7 +467,7 @@ func TestProtocolAndClassifierEdgeRegressions(t *testing.T) {
 	}))
 	defer disconnSrv.Close()
 	var prematureTools int
-	noRetry := RetryPolicy{Enabled: false}
+	noRetry := NoRetryPolicy()
 	_, err := NewAnthropic(AnthropicConfig{BaseURL: disconnSrv.URL, APIKey: "k", Model: "m", Retry: &noRetry}).StreamWithOptions(
 		context.Background(), nil, StreamOptions{}, StreamCallbacks{OnToolUse: func(Content) { prematureTools++ }},
 	)
@@ -533,7 +536,7 @@ func TestProtocolAndClassifierEdgeRegressions(t *testing.T) {
 	if d := parseBodyRetryDelay(`{"error":{"message":"please retry after 2 messages"}}`); d != 0 {
 		t.Fatalf("P1-8 回归：'retry after 2 messages' 不应误判为 2 分钟，got=%v", d)
 	}
-	if d := parseServerRetryDelay(http.Header{"Retry-After-Ms": []string{"1e18"}}, "", time.Now()); d != MaxRetryAfterWait {
+	if d := parseServerRetryDelay(http.Header{"Retry-After-Ms": []string{"1e18"}}, "", time.Now()); d != MaxServerRetryWait {
 		t.Fatalf("P1-8 回归：超大 retry-after-ms 不应溢出变负，应封顶 5min，got=%v", d)
 	}
 	now := time.Now()

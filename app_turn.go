@@ -54,14 +54,14 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 
 	store, turnAgent, update := a.store, a.agent, a.update
 	turnModel := a.createTurnModel(model)
-	retryPolicy := a.prefs.retryPolicy()
+	a.syncRetryPolicySnapshot()
 	activeEffort := a.thinkingEffortForSession(view.id)
 	supportsThinking := model.supportsThinking
 	streamOpts := llm.StreamOptions{
 		Thinking:         llm.EffectiveThinking(activeEffort, supportsThinking, model.thinkingOptions),
 		SupportsThinking: &supportsThinking,
 		ThinkingOptions:  model.thinkingOptions,
-		Retry:            &retryPolicy,
+		RetrySource:      a.currentRetryPolicy,
 		MediaDir:         a.mediaDir(),
 	}
 	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12

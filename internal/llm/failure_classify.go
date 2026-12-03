@@ -254,6 +254,11 @@ func extractAPIErrorDetail(body string) (message string, code string) {
 	return trimmed, code
 }
 
+// parseServerRetryWait 优先识别 x-should-retry 与 retry-after-ms，其次解析标准 Retry-After 与限流重置头。
+func parseServerRetryWait(header http.Header, now time.Time) time.Duration {
+	return parseServerRetryDelay(header, "", now)
+}
+
 // parseServerRetryDelay 按优先级从响应头与正文提取服务端建议等待时间，受 x-should-retry 保护并封顶 5 分钟。
 func parseServerRetryDelay(header http.Header, body string, now time.Time) time.Duration {
 	if header != nil {
@@ -352,9 +357,9 @@ func safeScaledDuration(v float64, unit time.Duration) time.Duration {
 	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 		return 0
 	}
-	maxUnits := float64(MaxRetryAfterWait) / float64(unit)
+	maxUnits := float64(MaxServerRetryWait) / float64(unit)
 	if v >= maxUnits {
-		return MaxRetryAfterWait
+		return MaxServerRetryWait
 	}
 	return clampServerWait(time.Duration(v * float64(unit)))
 }
@@ -363,8 +368,8 @@ func clampServerWait(d time.Duration) time.Duration {
 	if d <= 0 {
 		return 0
 	}
-	if d > MaxRetryAfterWait {
-		return MaxRetryAfterWait
+	if d > MaxServerRetryWait {
+		return MaxServerRetryWait
 	}
 	return d
 }

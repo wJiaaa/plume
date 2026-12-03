@@ -166,7 +166,7 @@ func (a *app) closeSessionWindow(sessionID string) {
 
 func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 	p := a.resolvedThemePalette(c)
-	applyPlumeThemeContext(c, p)
+	applyPlumeThemeContextWithFont(c, p, a.prefs.uiFontStack())
 	c.Root().Background(p.shell)
 
 	title := a.sessionTitleByID(sw.sessionID)

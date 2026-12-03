@@ -16,15 +16,14 @@ import (
 
 // OpenAIChatConfig 描述一个 OpenAI Chat Completions 协议端点。
 type OpenAIChatConfig struct {
-	BaseURL       string
-	APIKey        string
-	Model         string
-	Provider      string
-	MaxTokens     int
-	Client        *http.Client
-	Retry         *RetryPolicy
-	RetryProvider func() RetryPolicy
-	Sleep         func(context.Context, time.Duration) error
+	BaseURL   string
+	APIKey    string
+	Model     string
+	Provider  string
+	MaxTokens int
+	Client    *http.Client
+	Retry     *RetryPolicy
+	Sleep     func(context.Context, time.Duration) error
 }
 
 // OpenAIChat 使用 `/v1/chat/completions` 流式调用模型，支持文本、思考增量、多模态工具结果与双轨重试。
@@ -44,17 +43,9 @@ func (o *OpenAIChat) Stream(ctx context.Context, history []Message, onText func(
 
 // StreamWithOptions 发起带思考档位、工具声明与双轨热生效重试的 Chat Completions 流式请求。
 func (o *OpenAIChat) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	return runWithStreamRetry(
-		ctx,
-		o.config.Retry,
-		opts.Retry,
-		pickRetryProvider(o.config.RetryProvider, opts.RetryProvider),
-		o.config.Sleep,
-		cb,
-		func(startedAt time.Time) (Message, bool, error) {
-			return o.streamOnce(ctx, history, opts, cb, startedAt)
-		},
-	)
+	return runWithStreamRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
+		return o.streamOnce(ctx, history, opts, cb, startedAt)
+	})
 }
 
 func (o *OpenAIChat) streamOnce(

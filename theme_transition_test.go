@@ -80,8 +80,8 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	h.tester.Frame()
 	midSetImg := h.tester.Image()
 	headerPx := midSetImg.RGBAAt(620, 81)
-	// 取主题行说明与右侧分段按钮之间的留白，避免采到文字的抗锯齿像素。
-	const cardX, cardY = 800, 185
+	// 取「浅色/深色主题」设置卡片内配色预设行留白，避免采到上方主题缩略图里的固定白/黑示意块。
+	const cardX, cardY = 640, 325
 	cardPx := midSetImg.RGBAAt(cardX, cardY)
 	if lHdr := pixelLuma(headerPx); !(lHdr < lStart-25 && lHdr > lDark+10) {
 		t.Fatalf("设置弹窗顶栏在明暗过渡中应迅速同步变色，50ms 亮度=%.1f (light=%.1f dark=%.1f)", lHdr, lStart, lDark)

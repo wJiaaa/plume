@@ -97,10 +97,12 @@ func (a *app) startTerminal(tab *panelTab) {
 	if a.prefs.Theme == string(mygo.ThemeDark) {
 		initTheme = plumeTerminalDarkTheme
 	}
+	initFontFamily := a.resolvedCodeFont()
+	initFontSize := a.prefs.codeFontSizeValue()
 	term, err := factory(terminal.Options{
 		Dir:              dir,
 		Env:              freshTerminalEnv(),
-		Font:             terminal.Font{Size: 13, LineHeight: 1.2},
+		Font:             terminal.Font{Family: initFontFamily, Size: initFontSize, LineHeight: 1.2},
 		Theme:            initTheme,
 		DarkTheme:        plumeTerminalDarkTheme,
 		Padding:          terminal.Padding{X: 10, Y: 8},
@@ -156,6 +158,8 @@ func (a *app) startTerminal(tab *panelTab) {
 		return
 	}
 	tab.term = term
+	tab.termFontFamily = initFontFamily
+	tab.termFontSize = initFontSize
 }
 
 func (a *app) stopTerminal(tab *panelTab) {
@@ -215,13 +219,22 @@ func (a *app) buildTerminalPane(c *ui.Context, tab *panelTab, p palette, frozenW
 		return
 	}
 	// 终端配色必须调用 SetTheme(th, th)（UseTheme 仅对无 View 服务端终端生效），
-	// 并按量化 darkMix 同步：兼顾明暗平滑过渡、避免尾帧残色，且在主窗与 Popout 独立窗均保持准确深浅底色。
+	// 并按 (darkMix, shell, ink) 缓存同步：兼顾明暗过渡、自定义基底色与换肤工坊皮肤。
 	targetMix := quantizedDarkMix(p.darkMix)
-	if !tab.termDarkMixSet || tab.termDarkMix != targetMix {
+	if !tab.termDarkMixSet || tab.termDarkMix != targetMix || tab.termThemeBg != p.shell || tab.termThemeFg != p.ink {
 		tab.termDarkMix = targetMix
+		tab.termThemeBg = p.shell
+		tab.termThemeFg = p.ink
 		tab.termDarkMixSet = true
-		th := mixTerminalTheme(targetMix)
+		th := mixTerminalThemeFor(p.shell, p.ink, targetMix)
 		tab.term.SetTheme(th, th)
+	}
+	wantFontFamily := a.resolvedCodeFont()
+	wantFontSize := a.prefs.codeFontSizeValue()
+	if tab.termFontFamily != wantFontFamily || tab.termFontSize != wantFontSize {
+		tab.termFontFamily = wantFontFamily
+		tab.termFontSize = wantFontSize
+		tab.term.SetFont(terminal.Font{Family: wantFontFamily, Size: wantFontSize, LineHeight: 1.2})
 	}
 	ui.Column(c.Key(fmt.Sprintf("panel-pane-%d", tab.id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		a.buildTerminalSearchBar(c, tab, p)

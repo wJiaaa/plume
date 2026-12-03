@@ -5,38 +5,32 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/markdown"
 )
 
-type codeThemePreset struct {
-	id   string
-	name string
-}
-
-var codeThemePresets = []codeThemePreset{
-	{id: "default", name: "Plume Default"},
-	{id: "github", name: "GitHub"},
-	{id: "one", name: "One"},
-	{id: "tokyo", name: "Tokyo Night"},
-	{id: "catppuccin", name: "Catppuccin"},
-}
-
 type mdThemeKey struct {
-	palette      palette
-	fontSize     float32
-	codeFontSize float32
-	codeTheme    string
+	palette        palette
+	uiFont         string
+	codeFont       string
+	fontSize       float32
+	codeFontSize   float32
+	codeLineHeight float32
+	codeLightTheme string
+	codeDarkTheme  string
+	inlineCode     inlineCodeThemeSpec
 }
 
-// plumeMarkdownTheme 对齐 Plume markdown.css 的回复正文排版，同时支持用户调整字号与代码主题。
-func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeThemeID string) *markdown.Theme {
+// plumeMarkdownTheme 对齐 Plume markdown.css 的回复正文排版，同时支持用户调整字体、字号、代码行高、浅深代码主题与行内代码配色。
+func plumeMarkdownTheme(p palette, uiFont, codeFont string, bodyFontSize, codeFontSize, codeLineHeight float32, lightThemeID, darkThemeID string, inline inlineCodeThemeSpec) *markdown.Theme {
 	if bodyFontSize <= 0 {
 		bodyFontSize = 14
 	}
 	if codeFontSize <= 0 {
 		codeFontSize = 13
+	}
+	if codeLineHeight < 1.0 || codeLineHeight > 3.0 {
+		codeLineHeight = 1.6
 	}
 	strong, strongWeight := p.shell.Mix(p.ink, 0.95), 600
 	// macOS 的苹方 / SF Pro 有真 500，配满色不发肥；其他平台用 600。
@@ -45,25 +39,23 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	}
 
 	d := p.darkMix
-	inlineCodeBg := p.inlineCodeBg
-	if inlineCodeBg.A == 0 {
-		inlineCodeBg = p.ink.Alpha(lerpFloat32(0.075, 0.10, d))
+	fallbackCodeBg := p.codeBg
+	if fallbackCodeBg.A == 0 {
+		fallbackCodeBg = p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
 	}
-	inlineCodeFg := p.inlineCodeFg
-	if inlineCodeFg.A == 0 {
-		inlineCodeFg = p.ink
-	}
-	sunk := p.codeBg
-	if sunk.A == 0 {
-		sunk = p.shell.Mix(ui.RGB(0, 0, 0), lerpFloat32(0.04, 0.18, d))
-	}
+	lightSpec := findLightCodeTheme(lightThemeID)
+	darkSpec := findDarkCodeTheme(darkThemeID)
+	codeColors := plumeSyntaxColors(p, fallbackCodeBg, lightThemeID, darkThemeID)
+	inlineCodeBg, inlineCodeFg := resolveInlineCodeColors(p, fallbackCodeBg, lightSpec, darkSpec, inline)
 	markBg := p.warning.Alpha(lerpFloat32(0.26, 0.32, d))
 
 	const gap = 0.65
 	th := &markdown.Theme{
+		Font:                uiFont,
+		CodeFont:            codeFont,
 		FontSize:            bodyFontSize,
 		LineHeight:          1.6,
-		CodeLineHeight:      1.6,
+		CodeLineHeight:      codeLineHeight,
 		LetterSpacing:       0.012,
 		Text:                p.shell.Mix(p.ink, 0.88),
 		Muted:               p.inkMuted,
@@ -80,11 +72,11 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 		QuoteText:           p.inkMuted,
 		QuoteBarWidth:       2,
 		Rule:                p.ink.Alpha(0.20),
-		CodeBlockBackground: sunk,
+		CodeBlockBackground: codeColors.Background,
 		CodeBlockBorder:     p.ink.Alpha(0.10),
 		CodeBlockRadius:     p.rBtn,
 		CodeBlockPadding:    12 / bodyFontSize,
-		CodeColors:          plumeSyntaxColors(p, sunk, codeThemeID),
+		CodeColors:          codeColors,
 		TableBorder:         p.line,
 		TableHeader:         p.card,
 		TableCellPadding:    [2]float32{0.75, 0.4375},
@@ -113,111 +105,32 @@ func plumeMarkdownTheme(p palette, bodyFontSize, codeFontSize float32, codeTheme
 	return th
 }
 
-type syntaxColorSpec struct {
-	kw, str, num, cmt, fn, typ, v, op, punc, tag, prop string
-}
-
-func syntaxColorsFor(dark bool, themeID string) syntaxColorSpec {
-	if dark {
-		switch themeID {
-		case "github":
-			return syntaxColorSpec{"#ff7b72", "#a5d6ff", "#79c0ff", "#8b949e", "#d2a8ff", "#ffa657", "#ffa657", "#ff7b72", "#c9d1d9", "#7ee787", "#79c0ff"}
-		case "one":
-			return syntaxColorSpec{"#c678dd", "#98c379", "#d19a66", "#5c6370", "#61afef", "#e5c07b", "#e06c75", "#56b6c2", "#abb2bf", "#e06c75", "#d19a66"}
-		case "tokyo":
-			return syntaxColorSpec{"#bb9af7", "#9ece6a", "#ff9e64", "#565f89", "#7aa2f7", "#2ac3de", "#c0caf5", "#89ddff", "#9aa5ce", "#f7768e", "#73daca"}
-		case "catppuccin":
-			return syntaxColorSpec{"#cba6f7", "#a6e3a1", "#fab387", "#6c7086", "#89b4fa", "#f9e2af", "#f38ba8", "#89dceb", "#9399b2", "#f38ba8", "#94e2d5"}
-		default:
-			return syntaxColorSpec{"#ff678d", "#5dcd70", "#68cdf2", "#787c82", "#a77bfa", "#38c6f4", "#ffa35a", "#b388ff", "#7d8288", "#d568ea", "#ffa35a"}
-		}
-	}
-	switch themeID {
-	case "github":
-		return syntaxColorSpec{"#cf222e", "#0a3069", "#0550ae", "#6e7781", "#8250df", "#953800", "", "#cf222e", "#57606a", "#116329", "#0550ae"}
-	case "one":
-		return syntaxColorSpec{"#a626a4", "#50a14f", "#986801", "#a0a1a7", "#4078f2", "#c18401", "#e45649", "#0184bc", "#383a42", "#e45649", "#986801"}
-	case "tokyo":
-		return syntaxColorSpec{"#7847bd", "#587539", "#b15c00", "#848cb5", "#2e7de9", "#007197", "", "#006a83", "#6172b0", "#f52a65", "#118c74"}
-	case "catppuccin":
-		return syntaxColorSpec{"#8839ef", "#40a02b", "#fe640b", "#9ca0b0", "#1e66f5", "#df8e1d", "#d20f39", "#04a5e5", "#6c6f85", "#d20f39", "#179299"}
-	default:
-		return syntaxColorSpec{"#d6285a", "#16803c", "#0369a1", "#6b7280", "#6d28d9", "#0e7490", "", "#6d28d9", "#6b7280", "#a21caf", "#b45309"}
-	}
-}
-
-// plumeSyntaxColors 按深浅模式与用户所选代码主题返回语法着色方案；明暗过渡期间逐 token 做 Oklab 平滑插值。
-func plumeSyntaxColors(p palette, background ui.Color, themeID string) *editor.Theme {
-	ct := &editor.Theme{Background: background, Text: p.ink}
-	set := func(kind editor.TokenKind, color ui.Color) { ct.Tokens[kind].Color = color }
-	resolve := func(lightHex, darkHex string) ui.Color {
-		lc := p.ink
-		if lightHex != "" {
-			lc = ui.Hex(lightHex)
-		}
-		dc := p.ink
-		if darkHex != "" {
-			dc = ui.Hex(darkHex)
-		}
-		switch {
-		case p.darkMix <= themeTransitionSnapEpsilon:
-			return lc
-		case p.darkMix >= 1-themeTransitionSnapEpsilon:
-			return dc
-		default:
-			return lc.MixOklab(dc, p.darkMix)
-		}
-	}
-	ls := syntaxColorsFor(false, themeID)
-	ds := syntaxColorsFor(true, themeID)
-	set(editor.TokenKeyword, resolve(ls.kw, ds.kw))
-	strCol := resolve(ls.str, ds.str)
-	set(editor.TokenString, strCol)
-	set(editor.TokenRegexp, strCol)
-	numCol := resolve(ls.num, ds.num)
-	set(editor.TokenNumber, numCol)
-	set(editor.TokenConstant, numCol)
-	set(editor.TokenComment, resolve(ls.cmt, ds.cmt))
-	set(editor.TokenFunction, resolve(ls.fn, ds.fn))
-	set(editor.TokenType, resolve(ls.typ, ds.typ))
-	set(editor.TokenVariable, resolve(ls.v, ds.v))
-	set(editor.TokenOperator, resolve(ls.op, ds.op))
-	set(editor.TokenPunctuation, resolve(ls.punc, ds.punc))
-	set(editor.TokenTag, resolve(ls.tag, ds.tag))
-	set(editor.TokenProperty, resolve(ls.prop, ds.prop))
-	// 对齐旧版高亮表：补丁 token 复用字符串/数字色，Markdown 元素沿用对应语法色槽。
-	set(editor.TokenEscape, resolve(ls.prop, ds.prop))
-	set(editor.TokenMeta, resolve(ls.cmt, ds.cmt))
-	set(editor.TokenAttribute, resolve(ls.prop, ds.prop))
-	set(editor.TokenHeading, resolve(ls.fn, ds.fn))
-	set(editor.TokenLink, resolve(ls.fn, ds.fn))
-	set(editor.TokenCode, strCol)
-	set(editor.TokenInserted, strCol)
-	set(editor.TokenDeleted, numCol)
-	set(editor.TokenInvalid, resolve(ls.tag, ds.tag))
-	return ct
-}
-
 // replyMarkdownTheme 返回当前色板与排版偏好对应的回复主题，并按值键缓存避免每帧失效排版缓存。
 // 主题过渡期间将 darkMix 量化到 4 阶步进，大幅削减 Markdown 全文重排与语法高亮重建次数。
 func (a *app) replyMarkdownTheme(p palette) *markdown.Theme {
-	if p.animating {
+	if p.animating && !p.hasSkin {
 		q := quantizedDarkMix(p.darkMix)
+		base := a.prefs.customBaseColors()
 		p = mixPalette(
-			plumePalette(false, p.accent, a.prefs.contrastValue()),
-			plumePalette(true, p.accent, a.prefs.contrastValue()),
+			plumePaletteWithColors(false, p.accent, a.prefs.contrastValue(), base),
+			plumePaletteWithColors(true, p.accent, a.prefs.contrastValue(), base),
 			q,
 		)
 	}
 	// 正文阅读字号对齐旧 Plume 规范：界面字号 + 1（行高 1.6、字距 0.012em）。
 	key := mdThemeKey{
-		palette:      p,
-		fontSize:     a.prefs.fontSizeValue() + 1,
-		codeFontSize: a.prefs.codeFontSizeValue(),
-		codeTheme:    a.prefs.codeThemeID(),
+		palette:        p,
+		uiFont:         a.prefs.uiFontStack(),
+		codeFont:       a.resolvedCodeFont(),
+		fontSize:       a.prefs.fontSizeValue() + 1,
+		codeFontSize:   a.prefs.codeFontSizeValue(),
+		codeLineHeight: a.prefs.codeLineHeightValue(),
+		codeLightTheme: a.prefs.codeLightThemeID(),
+		codeDarkTheme:  a.prefs.codeDarkThemeID(),
+		inlineCode:     a.prefs.inlineCodeSpec(),
 	}
 	if a.mdTheme == nil || a.mdThemeKey != key {
-		a.mdTheme = plumeMarkdownTheme(p, key.fontSize, key.codeFontSize, key.codeTheme)
+		a.mdTheme = plumeMarkdownTheme(p, key.uiFont, key.codeFont, key.fontSize, key.codeFontSize, key.codeLineHeight, key.codeLightTheme, key.codeDarkTheme, key.inlineCode)
 		a.mdThemeKey = key
 		a.bubbleMDTheme = nil
 		a.thinkingMDTheme = nil

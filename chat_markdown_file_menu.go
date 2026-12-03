@@ -80,8 +80,8 @@ func (a *app) buildFileRefPreviewTooltip(c *ui.Context, p palette, dest, cwd str
 		shown = formatPathWithLine(ref.relPath, ref.line, ref.endLine)
 	}
 	hint := m.MdFileHoverOpenHint()
-	if ref.isDir {
-		hint = m.SettingsRevealInFinder()
+	if ref.isDir || strings.TrimSpace(a.prefs.PreferredEditor) == preferredEditorReveal {
+		hint = preferredEditorRevealLabel(m)
 	} else if ed, ok := a.preferredEditorCached(); ok {
 		hint = hint + " · " + ed.Name
 	}

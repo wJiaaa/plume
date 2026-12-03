@@ -15,7 +15,11 @@ func plumeScrollbarStyle(p palette) ui.ScrollbarStyle {
 }
 
 func applyPlumeThemeContext(c *ui.Context, p palette) {
-	theme.ApplyContext(c, p.core)
+	applyPlumeThemeContextWithFont(c, p, "")
+}
+
+func applyPlumeThemeContextWithFont(c *ui.Context, p palette, uiFont string) {
+	theme.ApplyContextWithFont(c, p.core, uiFont)
 	*ui.Local(c.Root(), "plume-shell-bg", func() ui.Color { return p.shell }) = p.shell
 }
 

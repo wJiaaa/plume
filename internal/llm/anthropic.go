@@ -31,8 +31,6 @@ type AnthropicConfig struct {
 	Client *http.Client
 	// Retry 为空时使用默认重试策略。
 	Retry *RetryPolicy
-	// RetryProvider 非空时在每次重试前动态获取策略，支持在途热生效。
-	RetryProvider func() RetryPolicy
 	// Sleep 可在测试中替换，避免真实等待。
 	Sleep func(context.Context, time.Duration) error
 }
@@ -53,17 +51,9 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 
 // StreamWithOptions 发一次带缓存断点、思考块、多模态工具结果与双轨重试支持的流式请求。
 func (a *Anthropic) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	return runWithStreamRetry(
-		ctx,
-		a.config.Retry,
-		opts.Retry,
-		pickRetryProvider(a.config.RetryProvider, opts.RetryProvider),
-		a.config.Sleep,
-		cb,
-		func(startedAt time.Time) (Message, bool, error) {
-			return a.streamOnce(ctx, history, opts, cb, startedAt)
-		},
-	)
+	return runWithStreamRetry(ctx, a.config.Retry, opts.Retry, opts.RetrySource, a.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
+		return a.streamOnce(ctx, history, opts, cb, startedAt)
+	})
 }
 
 type streamBlock struct {

@@ -11,10 +11,31 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/locales"
 )
 
 // editorIconPixels 以 64×64 像素提取系统应用图标，满足 Retina 下 16pt 原生菜单与 15px 选择框清晰显示。
-const editorIconPixels = 64
+const (
+	editorIconPixels      = 64
+	preferredEditorReveal = "reveal"
+)
+
+func preferredEditorRevealLabel(m locales.Messages) string {
+	if runtime.GOOS == "darwin" {
+		return m.SettingsPreferredEditorRevealMac()
+	}
+	return m.SettingsPreferredEditorReveal()
+}
+
+func knownEditorDisplayName(id string) string {
+	for _, def := range knownEditorDefs {
+		if def.id == id {
+			return def.name
+		}
+	}
+	return id
+}
 
 // detectedEditor 表示探测到的本机代码编辑器，供设置页与文件签右键菜单共用。
 type detectedEditor struct {
@@ -252,13 +273,17 @@ func scanInstalledEditors(installedPaths map[string]string) []detectedEditor {
 	return found
 }
 
-// preferredEditor 返回用户选定或本机默认（优先 Zed）的已安装编辑器。
+// preferredEditor 返回用户选定或本机默认（优先 Zed）的已安装编辑器；若显式选择 reveal 则返回 false（由调用方直接走 reveal 项）。
 func (a *app) preferredEditor() (detectedEditor, bool) {
+	pref := strings.TrimSpace(a.prefs.PreferredEditor)
+	if pref == preferredEditorReveal {
+		return detectedEditor{}, false
+	}
 	eds := detectInstalledEditors()
 	if len(eds) == 0 {
 		return detectedEditor{}, false
 	}
-	if pref := strings.TrimSpace(a.prefs.PreferredEditor); pref != "" {
+	if pref != "" {
 		for _, ed := range eds {
 			if ed.ID == pref {
 				return ed, true
@@ -270,6 +295,10 @@ func (a *app) preferredEditor() (detectedEditor, bool) {
 
 // preferredEditorCached 仅读取已预热的编辑器缓存，绝不在渲染/悬停热路径触发同步 LookPath/os.Stat。
 func (a *app) preferredEditorCached() (detectedEditor, bool) {
+	pref := strings.TrimSpace(a.prefs.PreferredEditor)
+	if pref == preferredEditorReveal {
+		return detectedEditor{}, false
+	}
 	editorsCacheMu.RLock()
 	done := editorsCacheDone
 	eds := editorsCacheList
@@ -277,7 +306,7 @@ func (a *app) preferredEditorCached() (detectedEditor, bool) {
 	if !done || len(eds) == 0 {
 		return detectedEditor{}, false
 	}
-	if pref := strings.TrimSpace(a.prefs.PreferredEditor); pref != "" {
+	if pref != "" {
 		for _, ed := range eds {
 			if ed.ID == pref {
 				return ed, true

@@ -60,7 +60,7 @@ func (a *app) view(c *ui.Context) {
 	}
 
 	p := a.resolvedThemePalette(c)
-	applyPlumeThemeContext(c, p)
+	applyPlumeThemeContextWithFont(c, p, a.prefs.uiFontStack())
 
 	a.handleGlobalShortcuts(c)
 

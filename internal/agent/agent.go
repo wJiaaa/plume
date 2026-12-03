@@ -67,7 +67,8 @@ type TurnResult struct {
 type Agent struct {
 	store    *session.Store
 	registry *Registry
-	// 按会话记住用户点过「以后不再问」的审批键（只在本次进程有效）。
+	// alwaysStore 为本机持久化的「以后不再问」存储；为空时退回按会话内存 map（供无盘单测）。
+	alwaysStore *AlwaysAllowStore
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
 }
@@ -82,6 +83,13 @@ func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 		registry:    registry,
 		alwaysAllow: map[string]map[string]bool{},
 	}
+}
+
+// SetAlwaysAllowStore 注入本机持久化永久授权存储，供工具审批与设置页撤销实时共享。
+func (a *Agent) SetAlwaysAllowStore(s *AlwaysAllowStore) {
+	a.alwaysMu.Lock()
+	a.alwaysStore = s
+	a.alwaysMu.Unlock()
 }
 
 func (a *Agent) Registry() *Registry {
@@ -141,11 +149,16 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		hooks = a.registry.Hooks()
 	}
 
+	a.alwaysMu.Lock()
+	alwaysStore := a.alwaysStore
+	a.alwaysMu.Unlock()
+
 	tc := &ToolContext{
 		SessionID:   req.SessionID,
 		Scope:       req.Scope,
 		Permission:  perm,
 		approver:    req.Approver,
+		alwaysStore: alwaysStore,
 		alwaysMu:    &a.alwaysMu,
 		alwaysAllow: a.sessionAlwaysMap(req.SessionID),
 	}

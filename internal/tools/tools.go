@@ -90,8 +90,8 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 	allowAlways := dec.AllowAlways && !dec.MustAskHuman
 	subj := ""
 	if allowAlways {
-		if dec.Verdict == workspace.VerdictAllow {
-			subj = "write:workspace"
+		if dec.Verdict == workspace.VerdictAllow && tc.Scope.CWD != "" {
+			subj = "write:" + filepath.Clean(tc.Scope.CWD)
 		} else {
 			subj = "write:" + filepath.Dir(dec.Path)
 		}

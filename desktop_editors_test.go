@@ -164,6 +164,7 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	h.app.prefs.PreferredEditor = "vscode"
 	h.app.settingsOpen = true
 	h.app.settingsSection = secGeneral
+	h.app.settingsScroll.Y = 240
 	h.settle()
 
 	var box ui.Rect

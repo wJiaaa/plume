@@ -174,8 +174,10 @@ func (a *app) buildGitDiffFileBody(c *ui.Context, tabID int, st *gitPanelState, 
 				entry.diffState.Layout = editor.DiffUnified
 			}
 			entry.diffState.Wrap = a.prefs.diffWrapEnabled()
+			entry.diffState.Indicators = a.prefs.diffIndicators()
 			entry.diffState.Theme = a.plumeEditorTheme(p, p.codeBg)
-			entry.diffState.Font = ui.Font{Size: a.prefs.codeFontSizeValue()}
+			entry.diffState.Font = ui.Font{Family: a.resolvedCodeFont(), Size: a.prefs.codeFontSizeValue()}
+			entry.diffState.LineHeight = a.prefs.codeLineHeightValue()
 			dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, item.Key, entry.gen)
 			if entry.fit {
 				editor.DiffView(c.Key(dvKey), entry.diffState).FillWidth()

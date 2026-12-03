@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/gitutil"
+	"plume/internal/llm"
 	"plume/internal/markdown"
 	"plume/internal/prefs"
 	"plume/internal/project"
@@ -151,6 +152,11 @@ type settingsUIState struct {
 	settingsModels        settingsModelsState
 	openAtLoginState      bool
 	openAtLoginLoaded     bool
+	retryOpenKind         llm.FailureKind
+	projectLayers         projectLayersState
+	colorPickerKey        string
+	colorPickerAnchors    map[string]*ui.Handle
+	appearanceFonts       appearanceFontsState
 
 	archivedQuery          string
 	archivedProjectFilter  string
