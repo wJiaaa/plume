@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
+	"plume/internal/providers"
 	"plume/internal/ui/theme"
 )
 
@@ -87,6 +88,13 @@ type providerImportModalState struct {
 	scroll   ui.ScrollState
 }
 
+type legacyImportModalState struct {
+	scan              providers.LegacyScanResult
+	overwriteExisting bool
+	importing         bool
+	errText           string
+}
+
 type providerDeleteConfirmState struct {
 	providerID   string
 	providerName string
@@ -106,7 +114,6 @@ type settingsModelsState struct {
 	draftName    string
 	draftBaseURL string
 	draftAPIKey  string
-	keyDirty     bool
 	showAPIKey   bool
 	renaming     bool
 	renameH      ui.Handle
@@ -134,28 +141,32 @@ type settingsModelsState struct {
 
 	transferMenuOpen   bool
 	transferBtnH       ui.Handle
+	chatgptAuthorizing bool
 	rowMenuModelID     string
 	rowMenuProviderID  string
-	rowMenuAnchorH     ui.Handle
+	rowMenuHandles     map[string]*ui.Handle
 	addModal           *providerAddModalState
 	modelModal         *modelEditorModalState
 	fetchModal         *fetchModelsModalState
 	importModal        *providerImportModalState
+	legacyImportModal  *legacyImportModalState
 	deleteProviderConf *providerDeleteConfirmState
 	deleteModelsConf   *modelDeleteConfirmState
 	exportConfirm      bool
 }
 
 func (s *settingsModelsState) syncEditorDraft(p *llm.ProviderConfig) {
+	if s.rowMenuHandles != nil {
+		clear(s.rowMenuHandles)
+	}
 	if p == nil {
-		s.draftForID, s.draftName, s.draftBaseURL, s.draftAPIKey, s.keyDirty, s.showAPIKey = "", "", "", "", false, false
+		s.draftForID, s.draftName, s.draftBaseURL, s.draftAPIKey, s.showAPIKey = "", "", "", "", false
 		return
 	}
 	s.draftForID = p.ID
 	s.draftName = p.Name
 	s.draftBaseURL = p.BaseURL
 	s.draftAPIKey = ""
-	s.keyDirty = false
 	s.showAPIKey = false
 }
 
@@ -224,11 +235,25 @@ func (s *settingsModelsState) openImportModal(preview llm.ProviderImportPreview)
 	s.importModal = &providerImportModalState{preview: preview, selected: sel}
 }
 
+func (s *settingsModelsState) rowMenuHandleFor(providerID, modelID string) *ui.Handle {
+	if s.rowMenuHandles == nil {
+		s.rowMenuHandles = map[string]*ui.Handle{}
+	}
+	key := providerID + "/" + modelID
+	h, ok := s.rowMenuHandles[key]
+	if !ok {
+		h = &ui.Handle{}
+		s.rowMenuHandles[key] = h
+	}
+	return h
+}
+
 func (a *app) hasSettingsModelsOverlay() bool {
 	st := &a.settingsModels
 	return st.transferMenuOpen || st.rowMenuModelID != "" || st.addModal != nil ||
 		st.modelModal != nil || st.fetchModal != nil || st.importModal != nil ||
-		st.deleteProviderConf != nil || st.deleteModelsConf != nil || st.exportConfirm
+		st.legacyImportModal != nil || st.deleteProviderConf != nil ||
+		st.deleteModelsConf != nil || st.exportConfirm
 }
 
 // buildProviderAvatar 对齐 Electron ProviderAvatar：按名称稳定哈希生成色相，在浅/深色下自动与 ink 混合保证可读性。

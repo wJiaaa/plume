@@ -10,32 +10,33 @@ import (
 
 // MenuItemSpec 描述浮层菜单里的单行或双行条目，供下拉、右键与补全菜单共用。
 type MenuItemSpec struct {
-	Key               string
-	Title             string
-	Subtitle          string
-	MultilineSubtitle bool
-	Label             string
-	Tooltip           string
-	Icon              *ui.SVG
-	IconSize          float32
-	IconSlotWidth     float32 // 0 时单行默认 18，负值表示直接贴合图标宽度
-	IconColor         ui.Color
-	TitleSize         float32
-	TitleWeight       int
-	Monospace         bool
-	Selected          bool
-	Active            bool
-	AccentIconActive  bool
-	Danger            bool
-	Disabled          bool
-	TrailingIcon      *ui.SVG
-	TrailingSize      float32
-	TrailingColor     ui.Color
-	TrailingText      string
-	Badge             string
-	Anchor            *ui.Handle
-	OnHover           func()
-	OnClick           func()
+	Key                   string
+	Title                 string
+	Subtitle              string
+	MultilineSubtitle     bool
+	Label                 string
+	Tooltip               string
+	Icon                  *ui.SVG
+	IconSize              float32
+	IconSlotWidth         float32 // 0 时单行默认 18，负值表示直接贴合图标宽度
+	IconColor             ui.Color
+	TitleSize             float32
+	TitleWeight           int
+	Monospace             bool
+	Selected              bool
+	Active                bool
+	DisableHoverHighlight bool
+	AccentIconActive      bool
+	Danger                bool
+	Disabled              bool
+	TrailingIcon          *ui.SVG
+	TrailingSize          float32
+	TrailingColor         ui.Color
+	TrailingText          string
+	Badge                 string
+	Anchor                *ui.Handle
+	OnHover               func()
+	OnClick               func()
 }
 
 // MenuItem 渲染浮层菜单项，自动处理同心圆角、悬停/按下/激活/危险/禁用五态与勾选标记。
@@ -73,7 +74,7 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 	if hovered && spec.OnHover != nil {
 		spec.OnHover()
 	}
-	isActive := spec.Active || hovered
+	isActive := spec.Active || (!spec.DisableHoverHighlight && hovered)
 
 	bg := ui.Transparent
 	textCol := p.Ink

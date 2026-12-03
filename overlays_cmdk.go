@@ -10,6 +10,8 @@ import (
 type cmdKOverlayState struct {
 	wasOpen    bool
 	focusStage uint8
+	ptrInit    bool
+	lastPtr    ui.Point
 }
 
 func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
@@ -27,6 +29,7 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 	} else if !a.cmdKOpen {
 		st.wasOpen = false
 		st.focusStage = 0
+		st.ptrInit = false
 	}
 	if !a.cmdKOpen && progress <= dialogOverlayEpsilon {
 		return
@@ -91,6 +94,29 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 				e.run(c)
 			}
 
+			pointerMoved := false
+			if !leaving && progress >= 0.99 {
+				if px, py, over := card.PointerPosition(); over {
+					if !st.ptrInit {
+						st.lastPtr = ui.Point{X: px, Y: py}
+						st.ptrInit = true
+					} else if dx, dy := px-st.lastPtr.X, py-st.lastPtr.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
+						st.lastPtr = ui.Point{X: px, Y: py}
+						pointerMoved = true
+					}
+				}
+			}
+			scrollActiveIntoView := func() {
+				const estRowH float32 = 38
+				top := float32(a.cmdKActive) * estRowH
+				bot := top + estRowH
+				if top < a.cmdKScroll.Y {
+					a.cmdKScroll.Y = top
+				} else if bot > a.cmdKScroll.Y+maxListH-16 {
+					a.cmdKScroll.Y = max(float32(0), bot-(maxListH-16))
+				}
+			}
+
 			card.Children(func() {
 				ui.Row(c.Key("cmdk-search-row")).FillWidth().Height(46).Padding(0, 14).Gap(10).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(p.lineSoft).Children(func() {
@@ -113,11 +139,13 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 						case ui.KeyDown:
 							if len(entries) > 0 {
 								a.cmdKActive = (a.cmdKActive + 1) % len(entries)
+								scrollActiveIntoView()
 							}
 							return true
 						case ui.KeyUp:
 							if len(entries) > 0 {
 								a.cmdKActive = (a.cmdKActive - 1 + len(entries)) % len(entries)
+								scrollActiveIntoView()
 							}
 							return true
 						case ui.KeyEnter:
@@ -159,8 +187,11 @@ func (a *app) buildCmdKOverlay(c *ui.Context, p palette) {
 								selected := idx == a.cmdKActive
 								row := ui.ButtonBase(c.Key("cmdk-row-"+entry.id)).FillWidth().Height(34).Padding(0, 10).
 									Radius(p.rBtn).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(entry.title)
-								if !leaving && row.Hovered() {
-									a.cmdKActive = idx
+								if !leaving && pointerMoved && row.Hovered() {
+									if a.cmdKActive != idx {
+										a.cmdKActive = idx
+										c.Invalidate()
+									}
 									selected = true
 								}
 								bg := ui.Transparent

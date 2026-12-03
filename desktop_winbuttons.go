@@ -12,12 +12,45 @@ import (
 func (a *app) hasModalBackdropOpen() bool {
 	return a.settingsOpen || a.lightbox != nil || a.cmdKOpen ||
 		a.hasSessionDialog() || a.hasProjectDialog() ||
-		a.hasSkinStudioDialog() || a.hasGitDialog() || a.hasSettingsModelsOverlay() ||
+		a.hasSkinStudioDialog() || a.hasGitDialog() || (a.settingsOpen && a.settingsSection == secModels && a.hasSettingsModelsOverlay()) ||
 		a.fullAccessConfirm || a.revertConfirm != nil || a.retryConfirm ||
 		a.archivedClearConfirm || a.storagePurgeConfirm != nil || len(a.archivedBatchDeleteIDs) > 0 ||
 		a.terminalCloseConfirm != nil || a.terminalRename != nil ||
 		a.fileDeleteConfirm != nil || a.fileConflictConfirm != nil ||
 		a.fileCandidatesMenu != nil || a.modelSwitchConfirm != nil
+}
+
+// hasBlockingNavModal 判定是否存在不可被菜单/托盘导航动作直接顶掉的阻塞模态弹窗；
+// 若设置页正开着子弹窗/确认框，同样视为阻塞，杜绝 !a.settingsOpen 短路穿透造成双模态叠层。
+func (a *app) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
+	if a.settingsOpen && a.hasSettingsChildOverlay() {
+		return true
+	}
+	if a.lightbox != nil || a.hasSessionDialog() || a.hasProjectDialog() ||
+		a.hasSkinStudioDialog() || a.hasGitDialog() ||
+		a.fullAccessConfirm || a.revertConfirm != nil || a.retryConfirm ||
+		a.archivedClearConfirm || a.storagePurgeConfirm != nil || len(a.archivedBatchDeleteIDs) > 0 ||
+		a.terminalCloseConfirm != nil || a.terminalRename != nil ||
+		a.fileDeleteConfirm != nil || a.fileConflictConfirm != nil ||
+		a.fileCandidatesMenu != nil || a.modelSwitchConfirm != nil {
+		return true
+	}
+	if a.settingsOpen && !allowSettings {
+		return true
+	}
+	if a.cmdKOpen && !allowCmdK {
+		return true
+	}
+	return false
+}
+
+func (a *app) toggleSidebarClean() {
+	a.closeTransientPopovers()
+	a.sidebarOpen = !a.sidebarOpen
+	if !a.sidebarOpen {
+		a.sessionList.projDrag = sidebarProjectDragState{}
+		a.sessionList.sessDrag = sidebarSessionDragState{}
+	}
 }
 
 // buildWindowsCaptionButtons 仅在 Windows 顶带右侧绘制最小化、最大化/还原、关闭三枚按钮；

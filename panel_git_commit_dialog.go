@@ -70,6 +70,7 @@ func (a *app) submitGitCommitDialog(st *gitPanelState, pushAfter bool) {
 			st.commitAction = ""
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.refreshGitPanel(st)
 				a.notifyPopoutWindows()
 				return
 			}

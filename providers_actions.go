@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -41,7 +42,8 @@ func (a *app) runProviderTest(providerID, targetModelID string) {
 	}
 
 	snap := *p
-	if providerID == providers.ChatGPTProviderID {
+	if snap.ID == providers.ChatGPTProviderID && snap.ManagedBy == providers.ChatGPTPluginID &&
+		snap.Route == llm.ProviderRouteChatGPTPlan && strings.TrimRight(strings.TrimSpace(snap.BaseURL), "/") == providers.ChatGPTBaseURL {
 		if src := a.ensureChatGPTSource(); src != nil {
 			snap.TokenSource = src.OAuth().EnsureAccessToken
 		}
@@ -107,7 +109,7 @@ func (a *app) runProviderFetchModels(providerID string) {
 				}
 				return
 			}
-			if a.settingsModels.selectedID == providerID {
+			if a.settingsOpen && a.settingsSection == secModels && a.settingsModels.selectedID == providerID {
 				a.settingsModels.openFetchModal(providerID, res.Models)
 			}
 		})
@@ -175,7 +177,9 @@ func (a *app) openProviderImportPicker() {
 				a.pushToast(ui.Toast{Title: providerImportProblemText(preview.Problem), Type: "error"})
 				return
 			}
-			a.settingsModels.openImportModal(preview)
+			if a.settingsOpen && a.settingsSection == secModels {
+				a.settingsModels.openImportModal(preview)
+			}
 		})
 	}()
 }

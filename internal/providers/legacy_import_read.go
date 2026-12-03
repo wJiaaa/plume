@@ -80,7 +80,7 @@ func readLegacySettings(legacyDir string) (providers []llm.ProviderConfig, ignor
 						p.Route = ""
 					}
 					clean, verr := llm.ValidateProvider(p)
-					if verr != nil || seen[clean.ID] {
+					if verr != nil || seen[clean.ID] || isReservedOwnProviderID(clean.ID) {
 						continue
 					}
 					seen[clean.ID] = true

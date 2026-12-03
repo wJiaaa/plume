@@ -329,7 +329,9 @@ func (a *app) buildSessionHoverCard(
 			// 顶部：标题（最多 3 行）+ 时间
 			ui.Row(c).FillWidth().Padding(10, 12, 8, 12).Gap(8).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, title).FontSize(14).LineHeight(1.35).TextColor(p.ink).MaxLines(3).Grow(1).MinWidth(0)
-				ui.Text(c, formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).FontSize(12).TextColor(p.inkFaint).SingleLine().Shrink(0)
+				if summary.UpdatedAt > 0 {
+					ui.Text(c, formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).FontSize(12).TextColor(p.inkFaint).SingleLine().Shrink(0)
+				}
 			})
 			// 位置：项目名或目录名
 			if location != "" {
@@ -371,10 +373,10 @@ func (a *app) buildSessionHoverCard(
 				})
 			})
 			// 底部：开始时间 · 读缓存
-			foot := fmt.Sprintf("%s · %s",
-				m.SessionCardStarted(formatCardStarted(time.UnixMilli(summary.CreatedAt), now)),
-				m.SessionCardReadCache(formatCardTokens(stats.CacheRead)),
-			)
+			foot := m.SessionCardReadCache(formatCardTokens(stats.CacheRead))
+			if summary.CreatedAt > 0 {
+				foot = fmt.Sprintf("%s · %s", m.SessionCardStarted(formatCardStarted(time.UnixMilli(summary.CreatedAt), now)), foot)
+			}
 			ui.Box(c).FillWidth().Padding(0, 12, 10, 12).Children(func() {
 				ui.Text(c, foot).FontSize(12).TextColor(p.inkFaint).SingleLine()
 			})

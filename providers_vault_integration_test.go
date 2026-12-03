@@ -48,7 +48,6 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	// 3. 验证输入待提交 API Key 后点击「显示密钥」可安全预览不清空草稿，点「保存」加密落盘，点「清除已保存密钥」删除 Vault 密文。
 	h.app.settingsModels.modelModal = nil
 	h.app.settingsModels.draftAPIKey = "sk-draft-preview"
-	h.app.settingsModels.keyDirty = true
 	h.tester.Frame()
 	h.settle()
 	if err := h.tester.Click("显示密钥"); err != nil {

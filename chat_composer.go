@@ -204,6 +204,14 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									}
 									return false
 								}
+								// 若用户已修改回溯出来的历史文案，退出历史导航模式，避免后续方向键覆盖刚编辑的内容。
+								if a.inputHistoryCursor >= 0 {
+									hist := a.userInputHistory()
+									if a.inputHistoryCursor >= len(hist) || key.Text() != hist[a.inputHistoryCursor] {
+										a.inputHistoryCursor = -1
+										a.inputHistoryBackup = ""
+									}
+								}
 								if key.Key == ui.KeyUp && key.Mods == 0 && len(a.attachments) == 0 && (strings.TrimSpace(key.Text()) == "" || a.inputHistoryCursor >= 0) {
 									hist := a.userInputHistory()
 									if len(hist) > 0 {
@@ -235,9 +243,10 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									return true
 								}
 								if key.Key == ui.KeyEscape && key.Mods == 0 && a.inputHistoryCursor >= 0 {
+									backup := a.inputHistoryBackup
 									a.inputHistoryCursor = -1
 									a.inputHistoryBackup = ""
-									key.SetText("")
+									key.SetText(backup)
 									return true
 								}
 								if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {

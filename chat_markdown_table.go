@@ -274,7 +274,7 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 			actions := ui.Row(c.Key("mdtbl-actions-"+tableKey)).Absolute().Top(0).Right(0).Height(actionsH).Width(44).
 				Justify(ui.End).AlignItems(ui.Center).Padding(0, 6, 0, 0).PassThrough()
 			_, _, tableUnderPointer := wrapBox.PointerPosition()
-			visible := tableUnderPointer || actions.FocusWithin()
+			visible := wrapped || tableUnderPointer || actions.FocusWithin()
 			actionOpacity := float32(0)
 			if visible {
 				actionOpacity = 1

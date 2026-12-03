@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -28,26 +29,31 @@ import (
 // 各子模块状态按命名子结构体聚合定义在 app_state.go 中，避免顶层继续平铺散落字段。
 type app struct {
 	// 核心服务、偏好与模型网关
-	dataDir            string
-	store              *session.Store
-	agent              *agent.Agent
-	alwaysAllow        *agent.AlwaysAllowStore
-	newModel           modelFactory
-	errorText          string
-	pendingToasts      []ui.Toast
-	prefs              preferences
-	retryPolicySnap    atomic.Pointer[llm.RetryPolicy]
-	gateway            magpie.Gateway
-	gatewayError       string
-	magpieFallback     providers.MagpieFallbackTracker
-	providers          []llm.ProviderConfig
-	chatgptProviders   []llm.ProviderConfig
-	providerStore      *providers.Store
-	chatgptSource      *providers.ChatGPTSource
-	providerHTTPClient *http.Client
-	newProviderModel   func(composerModel) agent.Model
-	models             []composerModel
-	modelIdx           int
+	dataDir             string
+	lifeCtx             context.Context
+	lifeCancel          context.CancelFunc
+	store               *session.Store
+	agent               *agent.Agent
+	alwaysAllow         *agent.AlwaysAllowStore
+	newModel            modelFactory
+	errorText           string
+	pendingToasts       []ui.Toast
+	prefs               preferences
+	retryPolicySnap     atomic.Pointer[llm.RetryPolicy]
+	gateway             magpie.Gateway
+	gatewayError        string
+	magpieFallback      providers.MagpieFallbackTracker
+	providers           []llm.ProviderConfig
+	chatgptProviders    []llm.ProviderConfig
+	chatgptAccountLabel string
+	providerStore       *providers.Store
+	chatgptSource       *providers.ChatGPTSource
+	providerHTTPClient  *http.Client
+	openExternalURL     func(string) error
+	legacyHomeDir       string
+	newProviderModel    func(composerModel) agent.Model
+	models              []composerModel
+	modelIdx            int
 
 	// 会话列表、视图缓存与导航历史
 	sessions   []session.Summary
@@ -139,6 +145,7 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 	if pref.PreMagpieModel != "" {
 		a.magpieFallback.Restore(parseModelRefString(pref.PreMagpieModel))
 	}
+	a.lifeCtx, a.lifeCancel = context.WithCancel(context.Background())
 	a.projectWritesCond = sync.NewCond(&a.projectWritesMu)
 	a.queueDBCond = sync.NewCond(&a.queueDBMu)
 	a.prefsWriter = prefs.NewWriter(dataDir, func(err error) {
@@ -170,6 +177,9 @@ func newApp(dataDir string, store *session.Store, pref preferences, update func(
 // close 幂等回收全部运行中会话、更新任务、面板终端及后台写盘协程，有界等待在途落盘后再返回。
 func (a *app) close() {
 	a.closeOnce.Do(func() {
+		if a.lifeCancel != nil {
+			a.lifeCancel()
+		}
 		for _, view := range a.views {
 			if view != nil && view.cancel != nil {
 				view.cancel()

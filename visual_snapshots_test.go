@@ -190,7 +190,7 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.sessions = []session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1}}
+	h.app.sessions = []session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}}
 	h.app.openSession(s.ID)
 	h.app.openFilesPanel(nil)
 	h.tester.Frame()
@@ -212,13 +212,14 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mdReply := "## 回归核验摘要\n\n已修复 `main.go` 渲染异常。\n\n| 模块 | 状态 |\n| :--- | :--- |\n| 暗黑终端 | 通过 |\n| 侧栏悬停 | 通过 |\n\n```go\nfunc verify() bool { return true }\n```\n"
+	mdReply := "## 回归核验摘要\n\n已修复 `main.go` 渲染异常。\n\n> 引用块核验：Markdown 标题、表格、代码块与引用层级完整清晰。\n\n| 模块 | 状态 |\n| :--- | :--- |\n| 暗黑终端 | 通过 |\n| 侧栏悬停 | 通过 |\n\n```go\nfunc verify() bool { return true }\n```\n"
+	now := time.Now()
 	view := &sessionView{
 		id:      s.ID,
 		viewKey: s.ID,
 		messages: []*chatMessage{
-			{id: 1, mine: true, seq: 0, text: "帮我检查 main.go 渲染状态"},
-			{id: 2, mine: false, seq: 1, done: true, text: mdReply},
+			{id: 1, mine: true, seq: 0, text: "帮我检查 main.go 渲染状态", createdAt: now.Add(-time.Minute)},
+			{id: 2, mine: false, seq: 1, done: true, text: mdReply, createdAt: now},
 		},
 	}
 	h.app.views[s.ID] = view

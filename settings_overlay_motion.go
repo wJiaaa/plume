@@ -26,7 +26,7 @@ func settingsDialogEffect(progress float32) ui.Effect {
 // hasSettingsChildOverlay 返回当前是否有叠加在设置弹窗之上的子弹窗或浮层，避免外侧点击/Escape 误关设置。
 func (a *app) hasSettingsChildOverlay() bool {
 	return a.modelMenuOpen ||
-		a.hasSettingsModelsOverlay() ||
+		(a.settingsSection == secModels && a.hasSettingsModelsOverlay()) ||
 		a.hasSessionDialog() ||
 		a.hasProjectDialog() ||
 		a.hasSkinStudioDialog() ||

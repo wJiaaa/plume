@@ -128,6 +128,7 @@ func main() {
 		a.restoreSessionPanelState("")
 		_ = setupDesktopBridge(win, a, pluginRT)
 		a.garbageCollectMediaAsync()
+		a.pruneOrphanScratchAsync()
 		pluginRT.StartAsync(appCtx)
 		go watchGateway(appCtx, dataDir, win.Update, a)
 		a.startModelCatalogSync(appCtx)

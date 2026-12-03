@@ -253,6 +253,13 @@ func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 			a.buildSinglePanelTabContent(c, pw.tab, p, 0)
 		})
 	})
+	if len(pw.pendingToasts) > 0 {
+		for _, t := range pw.pendingToasts {
+			c.AddToast(t)
+		}
+		pw.pendingToasts = pw.pendingToasts[:0]
+	}
+	a.buildToastViewportAt(c, p, headerH+8)
 }
 
 func (a *app) popoutHeaderButton(c *ui.Context, key, tip string, icon *ui.SVG, active bool, p palette, onClick func()) {

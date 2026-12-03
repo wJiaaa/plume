@@ -208,8 +208,13 @@ func (a *app) buildProviderModelRow(
 				rowLabel = m.SettingsModelsSelectRowLabel(mod.ModelID)
 			}
 			mainBtn := ui.ButtonBase(c.Key(rowKey+"-main")).Grow(1).MinWidth(0).Padding(theme.Space2, 0).
-				Gap(theme.Space10).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).
+				Gap(theme.Space10).AlignItems(ui.Center).Justify(ui.Start).
 				Label(rowLabel).Tooltip(mod.ModelID)
+			if managed && !prov.Enabled {
+				mainBtn.Disabled(true)
+			} else {
+				mainBtn.Cursor(ui.CursorPointer)
+			}
 			mainBtn.Children(func() {
 				if selecting {
 					cbIcon, cbCol := iconSquare, p.inkFaint
@@ -248,7 +253,14 @@ func (a *app) buildProviderModelRow(
 					return
 				}
 				if managed {
-					a.setDefaultModelID(fullID)
+					if !prov.Enabled {
+						return
+					}
+					if isImage {
+						a.setImageModelID(fullID)
+					} else {
+						a.setDefaultModelID(fullID)
+					}
 					return
 				}
 				st.openModelModal(prov, &modSnap)
@@ -356,9 +368,7 @@ func (a *app) buildProviderModelRow(
 									st.rowMenuModelID = modSnap.ModelID
 								},
 							})
-							if menuOpen {
-								moreBtn.Bind(&st.rowMenuAnchorH)
-							}
+							moreBtn.Bind(st.rowMenuHandleFor(prov.ID, mod.ModelID))
 						})
 					}
 				}

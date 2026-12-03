@@ -198,7 +198,11 @@ func (a *app) buildApprovalBanner(c *ui.Context, p palette) {
 		if rem > 0 {
 			secs := int(rem.Seconds())
 			expiryText = m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
-			c.After(time.Second - rem%time.Second)
+			wait := rem % time.Second
+			if wait <= 0 {
+				wait = time.Second
+			}
+			c.After(wait)
 		}
 	}
 

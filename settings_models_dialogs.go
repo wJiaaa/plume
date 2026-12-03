@@ -16,7 +16,7 @@ import (
 )
 
 func (a *app) buildSettingsModelsOverlays(c *ui.Context, p palette) {
-	if !a.settingsOpen {
+	if !a.settingsOpen || a.settingsSection != secModels {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -25,6 +25,7 @@ func (a *app) buildSettingsModelsOverlays(c *ui.Context, p palette) {
 	a.buildModelEditorDialog(c, p, m)
 	a.buildFetchModelsDialog(c, p, m)
 	a.buildProviderImportDialog(c, p, m)
+	a.buildLegacyPlumeImportDialog(c, p, m)
 	a.buildSettingsModelsConfirmDialogs(c, p, m)
 }
 

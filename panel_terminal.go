@@ -183,7 +183,10 @@ func (a *app) syncOpenPanelsWorkspace(force bool) {
 	if proj := a.currentProject(); proj != nil {
 		extra = proj.ExtraFolders()
 	}
-	for _, tab := range a.panelTabs {
+	syncTab := func(tab *panelTab) {
+		if tab == nil {
+			return
+		}
 		switch tab.kind {
 		case panelFiles:
 			if tab.files != nil && cwd != "" {
@@ -196,6 +199,14 @@ func (a *app) syncOpenPanelsWorkspace(force bool) {
 					a.refreshGitPanel(tab.git)
 				}
 			}
+		}
+	}
+	for _, tab := range a.panelTabs {
+		syncTab(tab)
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && pw.ownerSessionID == a.currentID {
+			syncTab(pw.tab)
 		}
 	}
 }

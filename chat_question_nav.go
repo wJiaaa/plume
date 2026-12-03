@@ -15,6 +15,9 @@ import (
 
 // buildConversationTime 对齐旧 Plume QuestionNav.tsx 的 ConversationTime：居中极淡时间分隔线。
 func (a *app) buildConversationTime(c *ui.Context, at, now time.Time, p palette) {
+	if at.IsZero() {
+		return
+	}
 	m := locales.In(c.Locale())
 	ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.Center).Children(func() {
 		ui.Text(c, formatConversationTimeFor(m, at, now)).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum")
@@ -27,6 +30,9 @@ func formatConversationTime(at, now time.Time) string {
 }
 
 func formatConversationTimeFor(m locales.Messages, at, now time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
 	timePart := fmt.Sprintf("%d:%02d", at.Hour(), at.Minute())
 	if sameCalendarDay(at, now) {
 		return m.ChatTimeToday(timePart)
@@ -38,6 +44,13 @@ func formatConversationTimeFor(m locales.Messages, at, now time.Time) string {
 		return m.ChatDateWithYear(at, timePart)
 	}
 	return m.ChatDateThisYear(at, timePart)
+}
+
+func sessionAgeIfValid(m locales.Messages, unixMs int64, now time.Time) string {
+	if unixMs <= 0 {
+		return ""
+	}
+	return sessionAgeFor(m, time.UnixMilli(unixMs), now)
 }
 
 type navQuestion struct {

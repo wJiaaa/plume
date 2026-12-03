@@ -295,7 +295,11 @@ func (a *app) newMessage(mine bool, text string, at time.Time) *chatMessage {
 
 func (a *app) storedMessage(rec session.Record) *chatMessage {
 	msg := rec.Message
-	m := a.newMessage(msg.Role == llm.RoleUser, msg.Text(), time.UnixMilli(msg.Timestamp))
+	var createdAt time.Time
+	if msg.Timestamp > 0 {
+		createdAt = time.UnixMilli(msg.Timestamp)
+	}
+	m := a.newMessage(msg.Role == llm.RoleUser, msg.Text(), createdAt)
 	m.seq = rec.Seq
 	m.thinking = msg.ThinkingText()
 	m.images = msg.Images()

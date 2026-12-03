@@ -35,6 +35,9 @@ func (a *app) sendFromComposer(text string) {
 	a.inputHistoryCursor = -1
 	a.inputHistoryBackup = ""
 	delete(a.drafts, a.currentID)
+	if entry := a.sessionUIStore[a.currentID]; entry != nil {
+		entry.draft = sessionDraft{}
+	}
 	if trimmed := strings.TrimSpace(text); trimmed == "/clear" {
 		a.openSession("")
 		return
@@ -107,7 +110,11 @@ func (a *app) sendMessageToView(view *sessionView, allowCreateDraft bool, rawTex
 	if outText == "" && len(images) == 0 {
 		return
 	}
-	model, ok := a.activeModel()
+	targetSessionID := a.currentID
+	if view != nil {
+		targetSessionID = view.id
+	}
+	model, ok := a.modelForSession(targetSessionID)
 	if !ok || a.agent == nil {
 		return
 	}
@@ -313,7 +320,11 @@ func (a *app) moveQueueItem(view *sessionView, itemID string, delta int) {
 }
 
 func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
-	if view == nil || view.loading || view.truncating {
+	if view == nil || view.loading || view.truncating || view.pendingSendNow != nil {
+		return
+	}
+	model, ok := a.modelForSession(view.id)
+	if !ok || a.agent == nil {
 		return
 	}
 	var picked *session.QueueItem
@@ -341,9 +352,7 @@ func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
 		view.cancel()
 		return
 	}
-	if model, ok := a.activeModel(); ok {
-		a.startTurn(view, picked.Text, picked.Attachments, false, model)
-	}
+	a.startTurn(view, picked.Text, picked.Attachments, false, model)
 }
 
 func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, images []llm.Content, model composerModel) {

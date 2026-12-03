@@ -193,10 +193,8 @@ func (e HookEvent) Validate() error {
 		if !ValidHookOutcome(e.Outcome) {
 			return NewError(CodeInvalidArgument, "turn.finished requires valid outcome")
 		}
-	} else {
-		if e.TurnRef != "" || e.Outcome != "" {
-			return NewError(CodeInvalidArgument, "turnRef and outcome are only valid for turn.finished")
-		}
+	} else if e.TurnRef != "" || e.Outcome != "" {
+		return NewError(CodeInvalidArgument, "turnRef and outcome are only valid for turn.finished")
 	}
 	return nil
 }
@@ -212,9 +210,9 @@ const (
 	CapApprovalRequest Capability = "approval.request"
 )
 
-// ValidCapability 报告 cap 是否为 v1 支持的受控能力名称。
-func ValidCapability(cap Capability) bool {
-	switch cap {
+// ValidCapability 报告 c 是否为 v1 支持的受控能力名称。
+func ValidCapability(c Capability) bool {
+	switch c {
 	case CapUIPublish, CapWorkspaceRead, CapWorkspaceWrite, CapProcessExec, CapApprovalRequest:
 		return true
 	default:

@@ -33,9 +33,10 @@ func (a *app) ensureChatGPTSource() *providers.ChatGPTSource {
 	}
 	if a.chatgptSource == nil {
 		mgr := providers.NewChatGPTOAuthManager(providers.ChatGPTOAuthConfig{
-			DataDir:    a.dataDir,
-			Vault:      st.Vault(),
-			HTTPClient: a.providerHTTPClient,
+			DataDir:     a.dataDir,
+			Vault:       st.Vault(),
+			HTTPClient:  a.providerHTTPClient,
+			OpenBrowser: a.openOAuthBrowserURL,
 		})
 		a.chatgptSource = providers.NewChatGPTSource(mgr)
 	}
@@ -47,14 +48,17 @@ func (a *app) refreshChatGPTProviders() {
 	src := a.ensureChatGPTSource()
 	if src == nil {
 		a.chatgptProviders = nil
+		a.chatgptAccountLabel = ""
 		return
 	}
 	list, err := src.List()
 	if err != nil || len(list) == 0 {
 		a.chatgptProviders = nil
+		a.chatgptAccountLabel = ""
 		return
 	}
 	a.chatgptProviders = list
+	a.refreshChatGPTAccountLabel()
 }
 
 func (a *app) chatgptDisplayProviders() []llm.ProviderConfig {
@@ -84,11 +88,11 @@ func (a *app) updateChatGPTProvider(mutate func(*llm.ProviderConfig)) {
 func (a *app) saveChatGPTModel(next llm.ProviderModel, origModelID string) string {
 	src := a.ensureChatGPTSource()
 	if src == nil {
-		return "provider not found"
+		return locales.ProviderNotFound()
 	}
 	list, err := src.List()
 	if err != nil || len(list) == 0 {
-		return "provider not found"
+		return locales.ProviderNotFound()
 	}
 	cand := list[0]
 	next.Pricing = llm.ZeroPricing()
@@ -183,7 +187,6 @@ func (a *app) clearProviderAPIKey(providerID string) {
 	a.providers[idx].HasKey = false
 	if a.settingsModels.selectedID == providerID {
 		a.settingsModels.draftAPIKey = ""
-		a.settingsModels.keyDirty = false
 		a.settingsModels.showAPIKey = false
 	}
 	a.settingsModels.saveError = ""
@@ -268,6 +271,9 @@ func (a *app) handleTurnProviderFailure(providerID string, err error) {
 	nowEnabled := len(a.chatgptProviders) > 0 && a.chatgptProviders[0].Enabled
 	if handled || prevLen != len(a.chatgptProviders) || prevEnabled != nowEnabled {
 		a.rebuildModels()
+		if (prevEnabled && !nowEnabled) || handled {
+			a.pushToast(ui.Toast{Title: locales.ProviderChatGPTPausedToast(), Type: "warning"})
+		}
 	}
 }
 
@@ -342,42 +348,6 @@ func (a *app) disconnectMagpie() {
 	}
 	a.gatewayError = ""
 	a.setGateway(magpie.Gateway{})
-}
-
-func (a *app) runLegacyPlumeImport() {
-	store := a.ensureProviderStore()
-	if store == nil {
-		return
-	}
-	legacyDir := providers.DefaultLegacyHome()
-	update := a.update
-	go func() {
-		scan, err := providers.ScanLegacyHome(legacyDir)
-		if err != nil {
-			update(func() { a.pushToast(ui.Toast{Title: err.Error(), Type: "error"}) })
-			return
-		}
-		if !scan.Exists || scan.ProviderCount == 0 {
-			update(func() { a.pushToast(ui.Toast{Title: locales.ProviderLegacyImportNone()}) })
-			return
-		}
-		res, ierr := providers.ImportLegacy(legacyDir, store, providers.LegacyImportOptions{})
-		update(func() {
-			if ierr != nil {
-				a.pushToast(ui.Toast{Title: ierr.Error(), Type: "error"})
-				return
-			}
-			_ = a.loadProviders() // 刷新内存供应商列表与模型选择器
-			if res.ImportedProviders == 0 && res.SkippedProviders > 0 {
-				a.pushToast(ui.Toast{Title: locales.ProviderLegacyImportSkipped()})
-				return
-			}
-			a.pushToast(ui.Toast{
-				Title: locales.ProviderLegacyImportDone(res.ImportedProviders, res.ReencryptedKeys),
-				Type:  "success",
-			})
-		})
-	}()
 }
 
 func parseModelRefString(fullID string) providers.ModelRef {

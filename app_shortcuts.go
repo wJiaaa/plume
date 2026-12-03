@@ -23,8 +23,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		a.settingsOpen = true
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.cmdKOpen {
-		a.closeTransientPopovers()
-		a.sidebarOpen = !a.sidebarOpen
+		a.toggleSidebarClean()
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.cmdKOpen {
 		a.openSession("")

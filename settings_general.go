@@ -80,7 +80,7 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 			})
 		})
 		a.settingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
-			selected := 0
+			selected := -1
 			cur := a.prefs.thinkingEffort()
 			for i, v := range thinkingValues {
 				if v == cur {
@@ -90,6 +90,8 @@ func (a *app) buildGeneralPage(c *ui.Context, p palette, m locales.Messages) {
 			if plumeSegmented(c, "set-thinking", &selected, thinkingLabels, false, reduced, p) {
 				a.prefs.ThinkingEffort = string(thinkingValues[selected])
 				a.savePreferences()
+				a.syncSessionModelAndEffortOnSwitch()
+				a.notifyPopoutWindows()
 			}
 		})
 		a.settingsRow(c, m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(), p, func() {

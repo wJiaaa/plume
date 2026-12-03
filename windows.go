@@ -65,6 +65,7 @@ type sessionPopoutWindow struct {
 	pendingFocus    bool
 	pendingDraft    string
 	pendingDraftSet bool
+	inputDirty      bool
 	closing         bool
 }
 
@@ -77,6 +78,7 @@ type panelPopoutWindow struct {
 	alwaysOnTop    bool
 	docking        bool
 	closing        bool
+	pendingToasts  []ui.Toast
 }
 
 // --- 按会话保存与重启恢复面板状态 ---
@@ -310,6 +312,11 @@ func (a *app) migrateDraftPanelState(newSessionID string) {
 	if a.sessionUIStore != nil {
 		if e, ok := a.sessionUIStore[""]; ok {
 			e.panel = nil
+		}
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && pw.ownerSessionID == "" {
+			pw.ownerSessionID = newSessionID
 		}
 	}
 	if a.prefs.PanelSessions != nil {

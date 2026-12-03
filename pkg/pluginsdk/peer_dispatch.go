@@ -9,7 +9,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
-func (p *peer) dispatchBusiness(env pluginapi.Envelope, reqCtx context.Context, reqCancel context.CancelFunc) {
+func (p *peer) dispatchBusiness(reqCtx context.Context, env pluginapi.Envelope, reqCancel context.CancelFunc) {
 	defer func() {
 		reqCancel()
 		p.mu.Lock()

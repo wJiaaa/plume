@@ -107,7 +107,15 @@ func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *m
 				Label: title,
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 					showMain()
-					b.window.Update(func() { b.app.openSession(sid) })
+					b.window.Update(func() {
+						if b.app.hasBlockingNavModal(true, true) {
+							return
+						}
+						b.app.settingsOpen = false
+						b.app.cmdKOpen = false
+						b.app.closeTransientPopovers()
+						b.app.openSession(sid)
+					})
 				},
 			})
 		}
@@ -126,7 +134,15 @@ func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Accelerator: "CmdOrCtrl+N",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
-				b.window.Update(func() { b.app.openSession("") })
+				b.window.Update(func() {
+					if b.app.hasBlockingNavModal(true, true) {
+						return
+					}
+					b.app.settingsOpen = false
+					b.app.cmdKOpen = false
+					b.app.closeTransientPopovers()
+					b.app.openSession("")
+				})
 			},
 		},
 		{
@@ -140,6 +156,14 @@ func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
+					if b.app.cmdKOpen {
+						b.app.cmdKOpen = false
+						return
+					}
+					if b.app.hasBlockingNavModal(true, false) {
+						return
+					}
+					b.app.settingsOpen = false
 					b.app.closeTransientPopovers()
 					b.app.cmdKOpen = true
 					b.app.cmdKQuery = ""
@@ -153,6 +177,10 @@ func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
+					if b.app.hasBlockingNavModal(true, true) {
+						return
+					}
+					b.app.cmdKOpen = false
 					b.app.closeTransientPopovers()
 					b.app.settingsOpen = true
 				})
@@ -162,7 +190,12 @@ func (b *desktopBridge) buildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Label: m.TrayCheckUpdates(),
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
-				b.window.Update(func() { b.app.openAboutAndCheckUpdates() })
+				b.window.Update(func() {
+					if b.app.hasBlockingNavModal(true, true) {
+						return
+					}
+					b.app.openAboutAndCheckUpdates()
+				})
 			},
 		},
 		mygo.Separator(),

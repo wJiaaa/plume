@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/llm"
 	"plume/internal/locales"
+	"plume/internal/providers"
 	"plume/internal/ui/feedback"
 	"plume/internal/ui/form"
 	"plume/internal/ui/overlay"
@@ -65,9 +66,11 @@ func (a *app) buildModelEditorDialog(c *ui.Context, p palette, m locales.Message
 		pricesOK = pricesOK && priceValid[i]
 		pricingEmpty = pricingEmpty && strings.TrimSpace(raw) == ""
 	}
+	isChatGPT := d.providerID == providers.ChatGPTProviderID
 	pricingComplete := parsed[0] != nil && parsed[1] != nil
-	pricingOK := pricesOK && (pricingComplete || pricingEmpty)
-	ready := trimmedID != "" && ctxOK && outOK && pricingOK
+	pricingOK := isChatGPT || (pricesOK && (pricingComplete || pricingEmpty))
+	limitsOK := d.imageOutput || (ctxOK && outOK)
+	ready := trimmedID != "" && limitsOK && pricingOK
 	stored := d.storedPricing
 	if d.prices != d.pricesAtStore {
 		stored = nil
@@ -84,8 +87,10 @@ func (a *app) buildModelEditorDialog(c *ui.Context, p palette, m locales.Message
 		next := d.base
 		next.ModelID = trimmedID
 		next.Name = strings.TrimSpace(d.name)
-		next.ContextWindow = ctxVal
-		next.MaxOutputTokens = outVal
+		if ctxOK && outOK {
+			next.ContextWindow = ctxVal
+			next.MaxOutputTokens = outVal
+		}
 		next.SupportsThinking = d.supportsThinking
 		if d.supportsThinking && len(d.thinkingOptions) > 0 {
 			next.ThinkingOptions = llm.EncodeThinkingOptions(d.thinkingOptions)
@@ -143,7 +148,16 @@ func (a *app) buildModelEditorDialog(c *ui.Context, p palette, m locales.Message
 								buildCapSwitchRow(c, "medit-cap-tools", m.ModelCapTools(), d.supportsTools, reduced, p, func(on bool) { d.supportsTools = on })
 							}
 						})
-						buildModelEditorPrices(c, d, priceValid, pricesOK && !pricingComplete && !pricingEmpty, stored, pricingEmpty, p, m)
+						if isChatGPT {
+							feedback.Banner(c, p.core, feedback.BannerSpec{
+								Key:    "medit-chatgpt-pricing-lock",
+								Tone:   feedback.BannerInfo,
+								Icon:   iconInfo,
+								Detail: m.ProviderChatGPTPricingLocked(),
+							})
+						} else {
+							buildModelEditorPrices(c, d, priceValid, pricesOK && !pricingComplete && !pricingEmpty, stored, pricingEmpty, p, m)
+						}
 					})
 				})
 				ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {

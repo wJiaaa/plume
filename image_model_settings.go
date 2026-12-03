@@ -2,6 +2,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
@@ -67,22 +69,33 @@ func (a *app) setImageModelID(id string) {
 
 func (a *app) buildImageModelPreference(c *ui.Context, p palette) {
 	models := a.imageModels()
-	selected := a.effectiveImageModelID()
+	explicit := strings.TrimSpace(a.prefs.ImageModel)
+	explicitMatched := false
+	for _, model := range models {
+		if explicit != "" && model.id == explicit {
+			explicitMatched = true
+			break
+		}
+	}
 	a.settingsRow(c, imageModelSettingText("settingsImageModelTitle"), imageModelSettingText("settingsImageModelDetail"), p, func() {
-		ui.Row(c).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(theme.Space6).Wrap().AlignItems(ui.Center).Children(func() {
 			if len(models) == 0 {
 				data.Badge(c, p.core, data.BadgeSpec{Text: imageModelSettingText("settingsImageModelNone"), Tone: data.BadgeNeutral, FontSize: theme.FontMicro})
 				return
 			}
 			for _, model := range models {
 				label := model.name
-				if model.id == selected {
+				if explicitMatched && model.id == explicit {
 					label += " ✓"
 				}
 				candidate := model.id
 				a.settingsButton(c, "image-model-"+candidate, label, p, func() { a.setImageModelID(candidate) })
 			}
-			a.settingsButton(c, "image-model-auto", imageModelSettingText("settingsImageModelAuto"), p, func() { a.setImageModelID("") })
+			autoLabel := imageModelSettingText("settingsImageModelAuto")
+			if !explicitMatched {
+				autoLabel += " ✓"
+			}
+			a.settingsButton(c, "image-model-auto", autoLabel, p, func() { a.setImageModelID("") })
 		})
 	})
 }

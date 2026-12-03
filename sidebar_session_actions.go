@@ -198,6 +198,7 @@ func (a *app) setSessionArchived(id string, archived bool) {
 			a.restoreDraft("")
 			a.restoreSessionPanelState("")
 			a.onWorkspaceChanged()
+			a.syncSessionModelAndEffortOnSwitch()
 		}
 	}
 	if a.refreshTray != nil {
@@ -307,12 +308,14 @@ func (a *app) deleteSession(id string) {
 		a.restoreDraft("")
 		a.restoreSessionPanelState("")
 		a.onWorkspaceChanged()
+		a.syncSessionModelAndEffortOnSwitch()
 	}
 	if a.refreshTray != nil {
 		a.refreshTray()
 	}
 
 	if a.store == nil {
+		a.forgetSessionScratchAsync(id)
 		return
 	}
 	store, update := a.store, a.update
@@ -324,6 +327,7 @@ func (a *app) deleteSession(id string) {
 				a.reloadSessions()
 				return
 			}
+			a.forgetSessionScratchAsync(id)
 			a.garbageCollectMediaAsync()
 		})
 	}()

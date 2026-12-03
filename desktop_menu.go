@@ -28,6 +28,10 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
 						window.Update(func() {
+							if a.hasBlockingNavModal(true, true) {
+								return
+							}
+							a.cmdKOpen = false
 							a.closeTransientPopovers()
 							a.settingsOpen = true
 						})
@@ -51,7 +55,15 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Accelerator: "CmdOrCtrl+N",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() { a.openSession("") })
+						window.Update(func() {
+							if a.hasBlockingNavModal(true, true) {
+								return
+							}
+							a.settingsOpen = false
+							a.cmdKOpen = false
+							a.closeTransientPopovers()
+							a.openSession("")
+						})
 					},
 				},
 				{
@@ -60,6 +72,14 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
 						window.Update(func() {
+							if a.cmdKOpen {
+								a.cmdKOpen = false
+								return
+							}
+							if a.hasBlockingNavModal(true, false) {
+								return
+							}
+							a.settingsOpen = false
 							a.closeTransientPopovers()
 							a.cmdKOpen = true
 							a.cmdKQuery = ""
@@ -92,7 +112,12 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() { a.sidebarOpen = !a.sidebarOpen })
+						window.Update(func() {
+							if a.hasBlockingNavModal(false, false) {
+								return
+							}
+							a.toggleSidebarClean()
+						})
 					},
 				},
 				{
@@ -100,7 +125,13 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Accelerator: "Ctrl+`",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() { a.togglePanelKindShortcut(nil, panelTerminal) })
+						window.Update(func() {
+							if a.hasBlockingNavModal(false, false) {
+								return
+							}
+							a.closeTransientPopovers()
+							a.togglePanelKindShortcut(nil, panelTerminal)
+						})
 					},
 				},
 				{
@@ -108,7 +139,13 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Accelerator: "CmdOrCtrl+P",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() { a.togglePanelKindShortcut(nil, panelFiles) })
+						window.Update(func() {
+							if a.hasBlockingNavModal(false, false) {
+								return
+							}
+							a.closeTransientPopovers()
+							a.togglePanelKindShortcut(nil, panelFiles)
+						})
 					},
 				},
 				{
@@ -116,7 +153,13 @@ func buildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *app, sh
 					Accelerator: "CmdOrCtrl+Shift+G",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						showMain()
-						window.Update(func() { a.togglePanelKindShortcut(nil, panelGit) })
+						window.Update(func() {
+							if a.hasBlockingNavModal(false, false) {
+								return
+							}
+							a.closeTransientPopovers()
+							a.togglePanelKindShortcut(nil, panelGit)
+						})
 					},
 				},
 				mygo.Separator(),

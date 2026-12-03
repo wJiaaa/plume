@@ -55,13 +55,21 @@ func (a *app) confirmBatchDeleteArchivedSessions(ids []string) {
 	a.archivedSelectMode = false
 	go func() {
 		var firstErr error
+		var deleted []string
 		for _, id := range copied {
-			if err := store.Delete(context.Background(), id); err != nil && firstErr == nil {
-				firstErr = err
+			if err := store.Delete(context.Background(), id); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				deleted = append(deleted, id)
 			}
 		}
 		if update != nil {
 			update(func() {
+				if len(deleted) > 0 {
+					a.forgetSessionScratchAsync(deleted...)
+				}
 				if firstErr != nil {
 					a.pushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(firstErr.Error()), Type: "error"})
 					a.reloadSessions()

@@ -39,7 +39,7 @@ func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int,
 		return false
 	}
 	if *selected < 0 || *selected >= n {
-		*selected = 0
+		*selected = -1
 	}
 
 	outerR := p.RBtn
@@ -107,6 +107,9 @@ func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int,
 	})
 
 	current := *selected
+	if current < 0 || current >= n {
+		return changed
+	}
 	target := itemRects[current]
 	if target.W <= 0 || trackRect.W <= 0 {
 		return changed

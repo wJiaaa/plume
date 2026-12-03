@@ -35,6 +35,7 @@ ALLOWED_MATRIX = {
         "plume/internal/prefs",
         "plume/internal/project",
         "plume/internal/providers",
+        "plume/internal/scratch",
         "plume/internal/session",
         "plume/internal/skinstudio",
         "plume/internal/tools",

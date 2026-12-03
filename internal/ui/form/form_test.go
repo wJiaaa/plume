@@ -104,3 +104,28 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 		t.Fatal("未按 Esc 时不应触发 OnEscape")
 	}
 }
+
+func TestSegmentedUnselectedMinusOneCanPickFirstOption(t *testing.T) {
+	selected := -1
+	changed := false
+	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			if Segmented(c, p, "seg-unselected", &selected, []string{"关闭", "低", "中", "高"}, false, true) {
+				changed = true
+			}
+		})
+	}, 400, 120)
+
+	tester.Frame()
+	if selected != -1 {
+		t.Fatalf("未命中项不应被强行改写成 0，got=%d", selected)
+	}
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("点击第 0 项失败：%v", err)
+	}
+	tester.Frame()
+	if !changed || selected != 0 {
+		t.Fatalf("无选中态(-1)点击第 0 项应成功触发变更：selected=%d changed=%v", selected, changed)
+	}
+}

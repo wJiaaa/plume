@@ -120,9 +120,22 @@ func thinkingEffortOption(e llm.ThinkingEffort) thinkingOption {
 }
 
 func thinkingOptionIndex(e llm.ThinkingEffort, options []thinkingOption) int {
+	if len(options) == 0 {
+		return 0
+	}
 	e = llm.NormalizeThinkingEffort(e)
 	for i, option := range options {
 		if option.value == e {
+			return i
+		}
+	}
+	llmOpts := make([]llm.ThinkingOption, len(options))
+	for i, opt := range options {
+		llmOpts[i] = llm.ThinkingOption{ID: opt.value}
+	}
+	resolved := llm.ResolveThinkingOption(e, llmOpts)
+	for i, option := range options {
+		if option.value == resolved.ID {
 			return i
 		}
 	}

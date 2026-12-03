@@ -19,6 +19,13 @@ func (a *app) buildPluginSurfaces(c *ui.Context, p palette) {
 }
 
 func (a *app) pushToast(t ui.Toast) {
+	for _, pw := range a.panelWindows {
+		if pw != nil && !pw.closing && pw.win != nil && pw.win.IsFocused() {
+			pw.pendingToasts = append(pw.pendingToasts, t)
+			pw.win.Update(func() {})
+			return
+		}
+	}
 	a.enqueueToast(t)
 }
 
@@ -94,7 +101,7 @@ func (a *app) closeTransientPopovers() {
 }
 
 // setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：
-// Magpie 接入切换模型前先记住并持久化原非 Magpie 默认模型；断开时清空 MagpieDefault 并优先恢复原默认模型。
+// Magpie 接入切换模型前先记住并持久化原非 Magpie 默认模型；断开时保留上次 MagpieDefault 记忆并优先恢复 PreMagpieModel。
 func (a *app) setGateway(gateway magpie.Gateway) {
 	wasMagpieModel := strings.HasPrefix(a.prefs.Model, "magpie/")
 	a.gateway = gateway

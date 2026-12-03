@@ -153,8 +153,10 @@ func (a *app) buildUserMessageActions(c *ui.Context, m *chatMessage, hoverTarget
 		reveal, hoverFadeAnimation(), a.reduceMotion(c),
 	)
 	actions.Children(func() {
-		ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
-			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
+		if !m.createdAt.IsZero() {
+			ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
+				Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
+		}
 		a.copyMiniButton(c, m, p)
 		if m.seq >= 0 {
 			undoTip := msgs.ChatRevertEditLabel()
@@ -194,8 +196,10 @@ func (a *app) buildReplyActions(c *ui.Context, m *chatMessage, hoverTarget ui.El
 		reveal, hoverFadeAnimation(), a.reduceMotion(c),
 	)
 	actions.Children(func() {
-		ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
-			Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
+		if !m.createdAt.IsZero() {
+			ui.Text(c, formatSentAtFor(msgs, m.createdAt, c.Now())).FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").
+				Tooltip(m.createdAt.Format("2006/01/02 15:04:05"))
+		}
 		if badge != "" {
 			t := ui.Text(c, badge).Font("monospace").FontSize(12).TextColor(p.inkFaint).FontFeatures("tnum").Padding(2, 4)
 			if badgeTip != "" {
@@ -263,6 +267,9 @@ func formatSentAt(at, now time.Time) string {
 }
 
 func formatSentAtFor(m locales.Messages, at, now time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
 	if at.Year() != now.Year() {
 		return m.ChatDateWithYear(at, at.Format("15:04"))
 	}

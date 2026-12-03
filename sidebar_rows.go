@@ -249,7 +249,7 @@ func (a *app) sessionRow(c *ui.Context, keyPrefix string, summary session.Summar
 				if hasChildren && collapsed && !reveal {
 					a.buildThreadFoldedBadge(c, opts.children, p, reduced)
 				}
-				if !reveal {
+				if !reveal && summary.UpdatedAt > 0 {
 					at := time.UnixMilli(summary.UpdatedAt)
 					ui.Text(c, sessionAgeFor(m, at, now)).FontSize(12).TextColor(p.inkMuted).SingleLine().Shrink(0).Tooltip(sessionExactTime(at))
 				}

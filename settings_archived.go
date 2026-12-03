@@ -198,7 +198,7 @@ func (a *app) buildArchivedPage(c *ui.Context, p palette, m locales.Messages) {
 					}
 				})
 			}
-			if allArchivedCount > 1 {
+			if allArchivedCount > 1 || a.archivedSelectMode {
 				selLabel := m.SettingsArchivedBatchSelect()
 				if a.archivedSelectMode {
 					selLabel = m.SettingsArchivedBatchDone()
@@ -336,7 +336,7 @@ func (a *app) buildArchivedSessionRow(c *ui.Context, s session.Summary, now time
 	if title == "" {
 		title = m.TrayNewSessionFallback()
 	}
-	detail := m.SettingsArchivedItemDetail(s.MessageCount, sessionAgeFor(m, time.UnixMilli(s.UpdatedAt), now))
+	detail := m.SettingsArchivedItemDetail(s.MessageCount, sessionAgeIfValid(m, s.UpdatedAt, now))
 	row := ui.Row(c.Key("arch-"+s.ID)).FillWidth().Padding(10, 16, 10, 32).Gap(12).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.lineSoft)
 	row.Children(func() {

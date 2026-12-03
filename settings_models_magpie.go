@@ -63,7 +63,7 @@ func (a *app) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, p
 			if a.gateway.Connected {
 				ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
 					res, tested := st.providerTestResults[prov.ID]
-					a.buildProviderTestButton(c, prov.ID, st.testingProviders[prov.ID], tested, res, p, m)
+					a.buildProviderTestButton(c, prov.ID, st.testingProviders[prov.ID], tested, res, p, m, nil)
 					action.Button(c, p.core, action.ButtonSpec{
 						Key:     "magpie-disconnect",
 						Label:   m.ProviderMagpieDisconnect(),

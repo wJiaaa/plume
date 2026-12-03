@@ -235,7 +235,7 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 				group:     m.AcGroupHistory(),
 				kind:      acKindSession,
 				title:     title,
-				subtitle:  sessionAgeFor(m, time.UnixMilli(s.UpdatedAt), now),
+				subtitle:  sessionAgeIfValid(m, s.UpdatedAt, now),
 				badge:     m.CmdKGroupSession(),
 				insert:    "@session:" + s.ID + " ",
 				sessionID: s.ID,

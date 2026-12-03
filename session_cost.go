@@ -75,6 +75,10 @@ func computeUsageCost(usage session.Usage, pricing *llm.ModelPricing) float64 {
 		perMillion(usage.CacheWrite, rates.cacheWrite)
 }
 
+func (a *app) resolveComposerModelPricing(model composerModel) *llm.ModelPricing {
+	return resolveModelPricing(model.id, a.allDisplayProviders())
+}
+
 func resolveModelPricing(modelKey string, providers []llm.ProviderConfig) *llm.ModelPricing {
 	key := strings.TrimSpace(modelKey)
 	if key == "" {
@@ -86,6 +90,10 @@ func resolveModelPricing(modelKey string, providers []llm.ProviderConfig) *llm.M
 		modelID = key[idx+1:]
 	} else {
 		modelID = key
+	}
+	// ChatGPT 订阅套餐固定零费用计价，即使后续退出登录移除该供应商也不回落到按量目录价。
+	if providerID == "chatgpt" {
+		return llm.ZeroPricing()
 	}
 
 	var matchedBaseURL string
@@ -144,7 +152,10 @@ func estimateSessionCost(stats session.Stats, providers []llm.ProviderConfig) (c
 
 func formatSessionCost(stats session.Stats, providers []llm.ProviderConfig, m locales.Messages) (text string, priced bool) {
 	cost, hasPrice := estimateSessionCost(stats, providers)
-	if hasPrice && cost > 0.0001 {
+	if hasPrice {
+		if cost <= 0 {
+			return "$0.00", true
+		}
 		if cost < 0.005 {
 			return "<$0.01", true
 		}

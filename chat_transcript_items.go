@@ -239,9 +239,9 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 		m := messages[i]
 		if m.mine {
 			turn++
-			showTime := prevMsgTime.IsZero() ||
+			showTime := !m.createdAt.IsZero() && (prevMsgTime.IsZero() ||
 				m.createdAt.Sub(prevMsgTime) >= timeSeparatorPause ||
-				!sameCalendarDay(prevMsgTime, m.createdAt)
+				!sameCalendarDay(prevMsgTime, m.createdAt))
 			gap := float32(16)
 			if len(items) == 0 {
 				gap = 0
@@ -255,14 +255,18 @@ func buildTranscriptItems(messages []*chatMessage, running, showThinking bool) [
 				isLastUser:  i == lastUserIdx,
 				showTimeSep: showTime,
 			})
-			prevMsgTime = m.createdAt
+			if !m.createdAt.IsZero() {
+				prevMsgTime = m.createdAt
+			}
 			i++
 			continue
 		}
 
 		start := i
 		for i < len(messages) && !messages[i].mine {
-			prevMsgTime = messages[i].createdAt
+			if !messages[i].createdAt.IsZero() {
+				prevMsgTime = messages[i].createdAt
+			}
 			i++
 		}
 		turnMsgs := messages[start:i]

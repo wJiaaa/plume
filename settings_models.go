@@ -59,6 +59,17 @@ func (a *app) buildModelsPage(c *ui.Context, p palette, m locales.Messages) {
 		})
 	})
 
+	if store := a.ensureProviderStore(); store != nil {
+		if uerr := store.UnreadableError(); uerr != nil {
+			feedback.Banner(c, p.core, feedback.BannerSpec{
+				Key:    "models-vault-unreadable",
+				Tone:   feedback.BannerWarning,
+				Icon:   iconCircleAlert,
+				Detail: m.ProviderVaultUnreadableBanner(uerr.Error()),
+			})
+		}
+	}
+
 	// 主从分栏设置卡片（对齐 Electron ModelSettings.tsx：左侧供应商列表 + 右侧选中供应商编辑器）。
 	winW, _ := c.Size()
 	narrow := winW < 780
@@ -155,13 +166,28 @@ func (a *app) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConfi
 				Title:    m.ModelSettingsNoProviders(),
 				Subtitle: m.ModelSettingsNoProvidersHint(),
 				Actions: func() {
-					action.Button(c, p.core, action.ButtonSpec{
-						Key:     "models-add-first",
-						Label:   m.ModelSettingsAddFirst(),
-						Icon:    iconPlus,
-						Tone:    action.TonePrimary,
-						Size:    action.SizeLG,
-						OnClick: func() { a.settingsModels.openAddModal() },
+					ui.Row(c).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+						action.Button(c, p.core, action.ButtonSpec{
+							Key:     "models-add-first",
+							Label:   m.ModelSettingsAddFirst(),
+							Icon:    iconPlus,
+							Tone:    action.TonePrimary,
+							Size:    action.SizeLG,
+							OnClick: func() { a.settingsModels.openAddModal() },
+						})
+						connectLabel := m.ProviderChatGPTConnect()
+						if a.settingsModels.chatgptAuthorizing {
+							connectLabel = m.ProviderChatGPTConnecting()
+						}
+						action.Button(c, p.core, action.ButtonSpec{
+							Key:      "models-connect-chatgpt-empty",
+							Label:    connectLabel,
+							Icon:     iconSparkles,
+							Tone:     action.ToneOutline,
+							Size:     action.SizeLG,
+							Disabled: a.settingsModels.chatgptAuthorizing,
+							OnClick:  a.startChatGPTOAuth,
+						})
 					})
 				},
 			})
@@ -189,6 +215,24 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 			handleEscape: true,
 			onClose:      func() { st.transferMenuOpen = false },
 			body: func(_ ui.Element) {
+				chatGPTTitle := m.ProviderChatGPTConnect()
+				if len(a.chatgptProviders) > 0 {
+					chatGPTTitle = m.ProviderChatGPTSwitchAccount()
+				}
+				if st.chatgptAuthorizing {
+					chatGPTTitle = m.ProviderChatGPTConnecting()
+				}
+				popoverMenuItem(c, p, popoverMenuItemSpec{
+					key:      "models-connect-chatgpt",
+					icon:     iconSparkles,
+					title:    chatGPTTitle,
+					disabled: st.chatgptAuthorizing,
+					onClick: func() {
+						st.transferMenuOpen = false
+						a.startChatGPTOAuth()
+					},
+				})
+				popoverMenuSeparator(c, p)
 				popoverMenuItem(c, p, popoverMenuItemSpec{
 					key:   "models-import",
 					icon:  iconDownload,
@@ -204,7 +248,7 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 					title: m.ProviderLegacyImport(),
 					onClick: func() {
 						st.transferMenuOpen = false
-						a.runLegacyPlumeImport()
+						a.openLegacyPlumeImportPreview()
 					},
 				})
 				popoverMenuItem(c, p, popoverMenuItemSpec{
@@ -247,7 +291,7 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 
 		a.buildPopover(c, p, popoverSpec{
 			key:          "provider-model-row-menu",
-			anchorHandle: st.rowMenuAnchorH,
+			anchorHandle: *st.rowMenuHandleFor(st.rowMenuProviderID, st.rowMenuModelID),
 			placement:    popoverBottom,
 			align:        popoverAlignEnd,
 			width:        popoverWidthCompact,

@@ -136,7 +136,7 @@ func (c *ChatGPTSource) OnFailure(providerID string, failure llm.Failure) (bool,
 	if failure.Code != llm.FailureCodeProviderUsageLimit && failure.Code != llm.FailureCodeProviderNotEligible {
 		return false, nil
 	}
-	_, err := c.oauth.UpdateMetadata(func(st *ChatGPTAuthState) bool {
+	changed, err := c.oauth.UpdateMetadata(func(st *ChatGPTAuthState) bool {
 		if !st.Enabled {
 			return false
 		}
@@ -149,5 +149,5 @@ func (c *ChatGPTSource) OnFailure(providerID string, failure llm.Failure) (bool,
 		}
 		return false, err
 	}
-	return true, nil
+	return changed, nil
 }

@@ -143,6 +143,10 @@ func buildProviderImportRow(c *ui.Context, entry llm.ProviderImportEntry, d *pro
 			keyTip, keyCol = m.ProviderTransferKeyIncluded(), p.ok
 		case entry.KeepsLocalKey:
 			keyTip, keyCol = m.ProviderTransferKeyKept(), p.inkFaint
+			if entry.HostChanged {
+				keyTip = m.ProviderTransferKeyKeptHostChanged()
+				keyCol = p.warning
+			}
 		}
 		ui.Box(c).Shrink(0).Label(keyTip).Tooltip(keyTip).Children(func() {
 			ui.Icon(c, iconLock).Size(14, 14).TextColor(keyCol)

@@ -39,14 +39,22 @@ type TurnRequest struct {
 	MaxSteps int
 	// DisableTools 为真时不向模型暴露工具（如纯聊天或无工作区模式）。
 	DisableTools bool
+	// ProviderID 与 ModelID 为费用账本与流式草稿头的兜底标识（响应缺失时使用）。
+	ProviderID string
+	ModelID    string
+	// Pricing 为当前模型已解析定价（如 ZeroPricing 或目录/自定义单价），供 spend 账本入账。
+	Pricing *llm.ModelPricing
 }
 
 // TurnCallbacks 接收一轮多步对话中的流式增量、工具起止与重试通知。
 type TurnCallbacks struct {
 	// OnStepStart 在第 2 步及之后的模型调用开始时触发（第 1 步由界面预先建好占位回复）。
-	OnStepStart       func(step int, replySeq int)
+	OnStepStart func(step int, replySeq int)
+	// OnStepSaved 在某一步助手回复写入正式 records 后回调其真实 seq。
+	OnStepSaved       func(step int, replySeq int)
 	OnText            func(string)
 	OnThinking        func(string)
+	OnReset           func()
 	OnToolUseStart    func(id, name string)
 	OnToolUseDelta    func(id, partialJSON string)
 	OnToolUse         func(llm.Content)
@@ -182,24 +190,16 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 
 		startedAt := time.Now().UnixMilli()
-		placeholder := llm.Message{
-			Role:       llm.RoleAssistant,
-			Content:    []llm.Content{{Type: "text", Text: ""}},
-			Timestamp:  startedAt,
-			StartedAt:  startedAt,
-			StopReason: llm.StopAborted,
-		}
-		replySeq, err := a.store.AppendReturningSeq(ctx, req.SessionID, placeholder)
-		if err != nil {
-			return result, err
-		}
-		result.ReplySeq = replySeq
+		result.ReplySeq = -1
 		result.Steps = step + 1
 		if step > 0 && cb.OnStepStart != nil {
-			cb.OnStepStart(step, replySeq)
+			cb.OnStepStart(step, -1)
 		}
 
 		opts := req.Options
+		if opts.SessionID == "" {
+			opts.SessionID = req.SessionID
+		}
 		if len(toolDefs) > 0 {
 			opts.Tools = toolDefs
 		}
@@ -207,22 +207,52 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			opts.System = BuildSystemPrompt(req.Scope.CWD, req.Scope.ExtraRoots, perm, len(toolDefs) > 0, hooks)
 		}
 
-		reply, modelErr := a.streamStep(ctx, model, req.SessionID, replySeq, startedAt, history, opts, cb)
+		head := session.DraftHead{
+			Provider:  req.ProviderID,
+			Model:     req.ModelID,
+			Timestamp: startedAt,
+		}
+		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, history, opts, cb)
 		result.Reply = reply
-		if err := a.store.UpdateRecord(context.WithoutCancel(ctx), req.SessionID, replySeq, reply); err != nil {
+		if ctx.Err() != nil && modelErr == nil && !hasReplyContent(reply) {
+			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息。
+			_ = a.store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			return result, nil
+		}
+		if reply.Role == "" {
+			reply.Role = llm.RoleAssistant
+		}
+		replySeq, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, reply)
+		if err != nil {
 			return result, err
 		}
+		result.ReplySeq = replySeq
+		if cb.OnStepSaved != nil {
+			cb.OnStepSaved(step, replySeq)
+		}
 		if modelErr != nil || ctx.Err() != nil {
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 			return result, modelErr
 		}
 
 		calls := reply.ToolUses()
 		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || a.registry == nil {
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 			return result, nil
 		}
 
 		// 执行本步全部工具调用：相邻只读工具并发跑，写入/命令工具按序串行跑。
+		toolStart := time.Now()
 		results := a.executeToolBatch(ctx, tc, calls, hooks, cb)
+		toolMS := time.Since(toolStart).Milliseconds()
+		toolErrors := 0
+		for _, r := range results {
+			if r.IsError {
+				toolErrors++
+			}
+		}
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, len(calls), toolErrors, toolMS)
 		toolMsg := llm.Message{
 			Role:      llm.RoleUser,
 			Content:   results,
@@ -242,44 +272,39 @@ func (a *Agent) streamStep(
 	ctx context.Context,
 	model Model,
 	sessionID string,
-	replySeq int,
+	head session.DraftHead,
 	startedAt int64,
 	history []llm.Message,
 	opts llm.StreamOptions,
 	cb TurnCallbacks,
-) (llm.Message, error) {
+) (llm.Message, int64, error) {
 	var (
-		mu           sync.Mutex
-		partialText  strings.Builder
-		partialThink strings.Builder
-		firstWordAt  int64
-		lastFlush    = time.Now()
+		mu                sync.Mutex
+		partialText       strings.Builder
+		partialThink      strings.Builder
+		firstWordAt       int64
+		thinkingStartedAt time.Time
+		thinkingMS        int64
 	)
-	const flushInterval = 600 * time.Millisecond
-	maybeFlush := func() {
+	updateDraft := func() {
 		mu.Lock()
-		if time.Since(lastFlush) < flushInterval {
-			mu.Unlock()
+		blocks := draftContentSnapshot(partialThink.String(), partialText.String())
+		mu.Unlock()
+		if len(blocks) == 0 {
 			return
 		}
-		lastFlush = time.Now()
-		snap := llm.Message{
-			Role:        llm.RoleAssistant,
-			Timestamp:   time.Now().UnixMilli(),
-			StartedAt:   startedAt,
-			FirstWordAt: firstWordAt,
-			StopReason:  llm.StopAborted,
+		// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
+		_ = a.store.UpdateDraft(context.WithoutCancel(ctx), sessionID, head, blocks)
+	}
+	closeThink := func() {
+		if !thinkingStartedAt.IsZero() && thinkingMS == 0 {
+			thinkingMS = max(int64(1), time.Since(thinkingStartedAt).Milliseconds())
 		}
-		if partialThink.Len() > 0 {
-			snap.Content = append(snap.Content, llm.Content{Type: "thinking", Thinking: partialThink.String()})
-		}
-		snap.Content = append(snap.Content, llm.Content{Type: "text", Text: partialText.String()})
-		mu.Unlock()
-		_ = a.store.UpdateRecord(context.WithoutCancel(ctx), sessionID, replySeq, snap)
 	}
 
 	onText := func(delta string) {
 		mu.Lock()
+		closeThink()
 		if firstWordAt == 0 && delta != "" {
 			firstWordAt = time.Now().UnixMilli()
 		}
@@ -288,16 +313,32 @@ func (a *Agent) streamStep(
 		if cb.OnText != nil {
 			cb.OnText(delta)
 		}
-		maybeFlush()
+		updateDraft()
 	}
 	onThinking := func(delta string) {
 		mu.Lock()
+		if thinkingStartedAt.IsZero() && delta != "" {
+			thinkingStartedAt = time.Now()
+		}
 		partialThink.WriteString(delta)
 		mu.Unlock()
 		if cb.OnThinking != nil {
 			cb.OnThinking(delta)
 		}
-		maybeFlush()
+		updateDraft()
+	}
+	onReset := func() {
+		mu.Lock()
+		partialText.Reset()
+		partialThink.Reset()
+		firstWordAt = 0
+		thinkingStartedAt = time.Time{}
+		thinkingMS = 0
+		mu.Unlock()
+		_ = a.store.DropDraft(context.WithoutCancel(ctx), sessionID)
+		if cb.OnReset != nil {
+			cb.OnReset()
+		}
 	}
 
 	var reply llm.Message
@@ -310,15 +351,21 @@ func (a *Agent) streamStep(
 			OnToolUseDelta: cb.OnToolUseDelta,
 			OnToolUse:      cb.OnToolUse,
 			OnRetry:        cb.OnRetry,
+			OnReset:        onReset,
 		})
 	} else {
 		reply, modelErr = model.Stream(ctx, history, onText)
 	}
+	mu.Lock()
+	closeThink()
+	finalThinkingMS := thinkingMS
+	finalFirstWord := firstWordAt
+	mu.Unlock()
 	if reply.StartedAt == 0 {
 		reply.StartedAt = startedAt
 	}
-	if reply.FirstWordAt == 0 && firstWordAt != 0 {
-		reply.FirstWordAt = firstWordAt
+	if reply.FirstWordAt == 0 && finalFirstWord != 0 {
+		reply.FirstWordAt = finalFirstWord
 	}
 	if reply.FinishedAt == 0 {
 		reply.FinishedAt = time.Now().UnixMilli()
@@ -326,5 +373,5 @@ func (a *Agent) streamStep(
 	if reply.Timestamp == 0 {
 		reply.Timestamp = reply.FinishedAt
 	}
-	return reply, modelErr
+	return reply, finalThinkingMS, modelErr
 }

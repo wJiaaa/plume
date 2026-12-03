@@ -192,7 +192,11 @@ func (a *app) confirmModelSwitchAndResend() {
 		return
 	}
 	a.modelSwitchConfirm = nil
-	a.modelIdx = st.modelIdx
+	idx := a.modelIndexByID(st.modelID)
+	if idx < 0 {
+		return
+	}
+	a.modelIdx = idx
 	if st.sessionID == "" {
 		a.draftModelID = st.modelID
 	} else {

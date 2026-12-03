@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/llm"
 	"plume/internal/locales"
-	"plume/internal/providers"
 	"plume/internal/ui/action"
 	"plume/internal/ui/feedback"
 	"plume/internal/ui/form"
@@ -197,7 +196,6 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 				}
 				commitKey := func() {
 					nextKey := strings.TrimSpace(st.draftAPIKey)
-					st.keyDirty = false
 					if nextKey != "" {
 						a.updateProvider(prov.ID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
 						st.draftAPIKey = ""
@@ -223,15 +221,11 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 					keyIn.OnTextKey(func(k ui.TextKey) bool {
 						if k.Mods == 0 && k.Key == ui.KeyEscape {
 							st.draftAPIKey = ""
-							st.keyDirty = false
 							st.showAPIKey = false
 							return true
 						}
 						return false
 					})
-					if keyIn.Changed() {
-						st.keyDirty = true
-					}
 					if keyIn.Submitted() {
 						commitKey()
 					}
@@ -274,7 +268,11 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 					})
 				}
 
-				a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m)
+				a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
+					if strings.TrimSpace(st.draftAPIKey) != "" {
+						commitKey()
+					}
+				})
 			})
 		})
 	})
@@ -304,13 +302,20 @@ func (a *app) buildProviderTestButton(
 	res llm.ProviderTestResult,
 	p palette,
 	m locales.Messages,
+	beforeTest func(),
 ) {
+	triggerTest := func() {
+		if beforeTest != nil {
+			beforeTest()
+		}
+		a.runProviderTest(providerID, "")
+	}
 	key := "provider-test-btn-" + providerID
 	switch {
 	case testing:
 		action.Button(c, p.core, action.ButtonSpec{Key: key, Label: m.ProviderTesting(), Icon: iconRefreshCw, Tone: action.ToneOutline, Size: action.SizeLG, Disabled: true})
 	case hasRes && !res.OK:
-		action.Button(c, p.core, action.ButtonSpec{Key: key, Label: m.ProviderTestFailed(), Icon: iconCircleAlert, Tone: action.ToneDangerOutline, Size: action.SizeLG, OnClick: func() { a.runProviderTest(providerID, "") }})
+		action.Button(c, p.core, action.ButtonSpec{Key: key, Label: m.ProviderTestFailed(), Icon: iconCircleAlert, Tone: action.ToneDangerOutline, Size: action.SizeLG, OnClick: triggerTest})
 	case hasRes && res.OK:
 		lbl, tip := m.ProviderTestPassed(), res.Message
 		if res.LatencyMs > 0 {
@@ -330,49 +335,8 @@ func (a *app) buildProviderTestButton(
 			ui.Text(c, lbl).Font("monospace").FontFeatures("tnum").FontSize(theme.FontCaption).
 				FontWeight(theme.WeightMedium).TextColor(p.ok).SingleLine()
 		})
-		btn.OnClick(func() { a.runProviderTest(providerID, "") })
+		btn.OnClick(triggerTest)
 	default:
-		action.Button(c, p.core, action.ButtonSpec{Key: key, Label: m.ProviderTest(), Icon: iconZap, Tone: action.ToneOutline, Size: action.SizeLG, OnClick: func() { a.runProviderTest(providerID, "") }})
+		action.Button(c, p.core, action.ButtonSpec{Key: key, Label: m.ProviderTest(), Icon: iconZap, Tone: action.ToneOutline, Size: action.SizeLG, OnClick: triggerTest})
 	}
-}
-
-func (a *app) buildReadOnlyProviderConnectionCard(
-	c *ui.Context,
-	prov llm.ProviderConfig,
-	testing, hasTestRes bool,
-	testRes llm.ProviderTestResult,
-	p palette,
-	m locales.Messages,
-) {
-	a.settingsSectionBlock(c, m.ProviderConnectionSection(), p, func() {
-		buildProviderFieldRow(c, "Base URL", m.ProviderReadOnlyHint(), p, func() {
-			ui.Text(c, prov.BaseURL).Font("monospace").FontSize(theme.FontControl).TextColor(p.inkMuted).SingleLine()
-		})
-		buildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
-			ui.Text(c, llm.APIFormatLabel(prov.API)).FontSize(theme.FontControl).TextColor(p.inkMuted).SingleLine()
-		})
-		ui.Row(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m)
-			if prov.Route == llm.ProviderRouteChatGPTPlan {
-				action.Button(c, p.core, action.ButtonSpec{
-					Key:     "provider-usage-link-" + prov.ID,
-					Label:   m.ProviderUsageLink(),
-					Icon:    iconExternalLink,
-					Tone:    action.ToneGhost,
-					Size:    action.SizeLG,
-					OnClick: func() { c.Services().OpenURL(providers.ChatGPTUsageURL) },
-				})
-			}
-		})
-		if hasTestRes && !testRes.OK && !testing {
-			ui.Box(c).FillWidth().Padding(0, theme.Space16, theme.Space12, theme.Space16).Children(func() {
-				feedback.Banner(c, p.core, feedback.BannerSpec{
-					Key:    "provider-ro-test-err-" + prov.ID,
-					Tone:   feedback.BannerDanger,
-					Icon:   iconCircleAlert,
-					Detail: testRes.Message,
-				})
-			})
-		}
-	})
 }

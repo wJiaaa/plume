@@ -112,6 +112,13 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 			Summary: locales.AgentUnknownToolSummary(call.Name),
 		}
 	}
+	if call.InputMalformed {
+		return ToolOutput{
+			Content: fmt.Sprintf("工具 %s 的参数 JSON 不完整或格式无效，已跳过执行，请重新输出合法的 JSON 对象参数。", call.Name),
+			IsError: true,
+			Summary: fmt.Sprintf("%s: 参数 JSON 无效", call.Name),
+		}
+	}
 	in := call.Input
 	if len(in) == 0 || !json.Valid(in) {
 		in = json.RawMessage(`{}`)

@@ -81,6 +81,7 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 		a.restoreDraft("")
 		a.restoreSessionPanelState("")
 		a.onWorkspaceChanged()
+		a.syncSessionModelAndEffortOnSwitch()
 	}
 	a.syncKeepAwake()
 	if a.refreshTray != nil {
@@ -104,6 +105,7 @@ func (a *app) purgeSessionsOlderThan(days int) {
 				return
 			}
 			a.cleanupDeletedSessions(ids)
+			a.forgetSessionScratchAsync(ids...)
 			a.garbageCollectMediaAsync()
 			a.reloadSessions()
 			a.refreshStorageInfo()
@@ -138,6 +140,7 @@ func (a *app) deleteAllArchivedSessions() {
 				return
 			}
 			a.cleanupDeletedSessions(ids)
+			a.forgetSessionScratchAsync(ids...)
 			a.garbageCollectMediaAsync()
 			a.archivedSelectMode = false
 			clear(a.archivedSelected)
@@ -233,6 +236,7 @@ func (a *app) purgeSessionsInDateRange() {
 				return
 			}
 			a.cleanupDeletedSessions(ids)
+			a.forgetSessionScratchAsync(ids...)
 			a.garbageCollectMediaAsync()
 			a.reloadSessions()
 			a.refreshStorageInfo()

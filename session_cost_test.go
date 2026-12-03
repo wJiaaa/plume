@@ -109,6 +109,30 @@ func TestSessionCostPricingAndTiers(t *testing.T) {
 	if priced || txt != "–" {
 		t.Fatalf("无用量显示错误：got=(%q, %v) want=(\"–\", false)", txt, priced)
 	}
+
+	// 6. ZeroPricing 订阅模型记为 "$0.00" 且 priced=true，不跌落为未定价；即使退出登录移除了 chatgpt 也不回落到付费目录价。
+	statsChatGPT := session.Stats{
+		Input:  50_000,
+		Output: 10_000,
+		ByModel: map[string]session.Usage{
+			"chatgpt/gpt-5.4": {Input: 50_000, Output: 10_000},
+		},
+	}
+	providersWithoutChatGPT := append([]llm.ProviderConfig{
+		{
+			ID:      "openai",
+			Name:    "OpenAI",
+			BaseURL: "https://api.openai.com",
+			Enabled: true,
+			Models: []llm.ProviderModel{
+				{ModelID: "gpt-5.4", Pricing: &llm.ModelPricing{Input: 2.5, Output: 15.0}},
+			},
+		},
+	}, providers...)
+	txt, priced = formatSessionCost(statsChatGPT, providersWithoutChatGPT, m)
+	if !priced || txt != "$0.00" {
+		t.Fatalf("ChatGPT 订阅模型登出后仍应记 $0.00 且已定价：got=(%q, %v)", txt, priced)
+	}
 }
 
 func TestFormatCardCacheRateAndTokens(t *testing.T) {

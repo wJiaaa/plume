@@ -661,10 +661,10 @@ func TestTypedToolRejectsWrongInputBeforeHandler(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			p.dispatchBusiness(pluginapi.Envelope{
+			p.dispatchBusiness(reqCtx, pluginapi.Envelope{
 				V: 1, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 5000,
 				Body: json.RawMessage(`{"callId":"h:2","tool":"echo","input":{"text":true}}`),
-			}, reqCtx, reqCancel)
+			}, reqCancel)
 		}()
 		resp, err := pluginapi.ReadFrame(bufio.NewReader(outR))
 		if err != nil {

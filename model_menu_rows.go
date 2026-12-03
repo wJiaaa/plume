@@ -72,14 +72,18 @@ func (a *app) buildModelMenuRow(
 		row.Margin(topGap, 0, 0, 0)
 	}
 	hovered := row.Hovered()
-	if searchable && pointerMoved && hovered {
-		a.modelMenuActive = flatIdx
+	if pointerMoved && hovered {
+		if a.modelMenuActive != flatIdx {
+			a.modelMenuActive = flatIdx
+			c.Invalidate()
+		}
+		a.modelMenuKeyed = false
 		activeIdx = flatIdx
 	}
-	isActive := searchable && flatIdx == activeIdx
+	isActive := (searchable || a.modelMenuKeyed) && flatIdx == activeIdx
 
 	background := ui.Transparent
-	if searchable {
+	if searchable || a.modelMenuKeyed {
 		switch {
 		case selected && isActive:
 			background = p.accent.Alpha(0.20)

@@ -281,13 +281,13 @@ func (a *app) buildCodeAppearancePreviewRow(c *ui.Context, p palette, m locales.
 
 		// 浅色与深色双卡代码语法 + 增删底色预览。
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
-			buildCodePreviewCard(c, "preview-light", m.SettingsCodePreviewLight(), codeThemeLabel(m, lightSpec), lightSpec, codeFont, codeSize, lineHeight, p)
-			buildCodePreviewCard(c, "preview-dark", m.SettingsCodePreviewDark(), codeThemeLabel(m, darkSpec), darkSpec, codeFont, codeSize, lineHeight, p)
+			buildCodePreviewCard(c, "preview-light", m.SettingsCodePreviewLight(), codeThemeLabel(m, lightSpec), m.SettingsCodePreviewComment(), lightSpec, codeFont, codeSize, lineHeight, p)
+			buildCodePreviewCard(c, "preview-dark", m.SettingsCodePreviewDark(), codeThemeLabel(m, darkSpec), m.SettingsCodePreviewComment(), darkSpec, codeFont, codeSize, lineHeight, p)
 		})
 	})
 }
 
-func buildCodePreviewCard(c *ui.Context, key, modeLabel, themeName string, spec codeThemeSpec, codeFont string, codeSize, lineHeight float32, p palette) {
+func buildCodePreviewCard(c *ui.Context, key, modeLabel, themeName, commentLine string, spec codeThemeSpec, codeFont string, codeSize, lineHeight float32, p palette) {
 	edTheme := singleModeCodeTheme(spec)
 	bg := edTheme.Background
 	fg := edTheme.Text
@@ -303,6 +303,9 @@ func buildCodePreviewCard(c *ui.Context, key, modeLabel, themeName string, spec 
 		ui.Column(c).FillWidth().Padding(8, 0).Gap(0).Children(func() {
 			var state uint64
 			for idx, line := range codePreviewSampleLines {
+				if idx == 0 && commentLine != "" {
+					line = commentLine
+				}
 				lineRow := ui.Box(c).FillWidth().Padding(0, 10)
 				switch idx {
 				case 1:

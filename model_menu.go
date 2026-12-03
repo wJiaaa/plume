@@ -72,6 +72,9 @@ type modelMenuSection struct {
 }
 
 func (a *app) currentComposerModel(idx int) composerModel {
+	if len(a.models) == 0 {
+		return composerModel{}
+	}
 	if idx < 0 || idx >= len(a.models) {
 		idx = 0
 	}

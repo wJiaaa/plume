@@ -42,6 +42,9 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 
 // buildThinkingTrigger 画输入框右侧与模型选择器成对的推理强度按钮。
 func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
+	if len(a.models) == 0 {
+		return
+	}
 	m := locales.In(c.Locale())
 	model := a.currentComposerModel(a.modelIdx)
 	options := thinkingOptionsForModel(model)
@@ -81,13 +84,17 @@ func (a *app) buildThinkingMenu(c *ui.Context, p palette) {
 	if !a.thinkingMenuOpen {
 		return
 	}
+	if len(a.models) == 0 {
+		a.thinkingMenuOpen = false
+		return
+	}
 	m := locales.In(c.Locale())
 	model := a.currentComposerModel(a.modelIdx)
 	options := thinkingOptionsForModel(model)
 	curIdx := thinkingOptionIndex(a.activeThinkingEffort(), options)
 	curOpt := options[curIdx]
 	maxIdx := len(options) - 1
-	atMax := len(options) > 0 && curIdx == maxIdx
+	atMax := len(options) > 1 && curIdx == maxIdx
 
 	// 滑杆绑定持久化字段 a.thinkingSliderVal；若档位从外部（如设置页）改动则先对齐。
 	if int(math.Round(a.thinkingSliderVal)) != curIdx {

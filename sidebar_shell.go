@@ -37,7 +37,7 @@ func (a *app) buildSidebarToggleButton(c *ui.Context, p palette) {
 		tip = m.ToolbarExpandSidebar(shortcutLabel("B"))
 	}
 	splitPaneToggleButton(c, "sidebar-toggle", tip, tip, a.sidebarOpen, false, a.reduceMotion(c), p, func() {
-		a.sidebarOpen = !a.sidebarOpen
+		a.toggleSidebarClean()
 	})
 }
 

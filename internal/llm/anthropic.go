@@ -25,6 +25,8 @@ type AnthropicConfig struct {
 	BaseURL string
 	APIKey  string
 	Model   string
+	// Provider 记录写入消息与费用账本的供应商 ID；为空时默认 `"anthropic"`。
+	Provider string
 	// MaxTokens 为 0 时用 defaultMaxTokens。
 	MaxTokens int
 	// Client 为空时用带连接与响应头超时的 defaultStreamHTTPClient。
@@ -88,10 +90,14 @@ func (a *Anthropic) streamOnce(
 	cb StreamCallbacks,
 	startedAt time.Time,
 ) (Message, bool, error) {
+	provider := strings.TrimSpace(a.config.Provider)
+	if provider == "" {
+		provider = "anthropic"
+	}
 	reply := Message{
 		Role:      RoleAssistant,
 		API:       anthropicAPI,
-		Provider:  "anthropic",
+		Provider:  provider,
 		Model:     a.config.Model,
 		Usage:     &Usage{},
 		StartedAt: startedAt.UnixMilli(),

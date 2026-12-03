@@ -174,6 +174,7 @@ func (a *app) sessionTitleByID(id string) string {
 func (a *app) stopCurrent() {
 	if view := a.currentView(); view != nil && view.cancel != nil {
 		view.pendingSendNow = nil
+		view.pendingResend = nil
 		view.cancel()
 	}
 }

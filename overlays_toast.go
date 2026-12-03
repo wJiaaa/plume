@@ -44,9 +44,13 @@ func (a *app) enqueueToast(t ui.Toast) {
 }
 
 func (a *app) buildToastViewport(c *ui.Context, p palette) {
+	a.buildToastViewportAt(c, p, mainToolbarHeight+10)
+}
+
+func (a *app) buildToastViewportAt(c *ui.Context, p palette, topPad float32) {
 	m := locales.In(c.Locale())
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(mainToolbarHeight+10, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
+		viewport.Padding(topPad, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
 		for _, t := range toasts {
 			toast := ui.ToastBase(c, t)
 			p.motion(toast.Root, motion.Toast())

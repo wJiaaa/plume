@@ -206,7 +206,7 @@ func (p *peer) handleInboundRequest(env pluginapi.Envelope) error {
 		p.businessWG.Add(1)
 		go func() {
 			defer p.businessWG.Done()
-			p.dispatchBusiness(env, reqCtx, reqCancel)
+			p.dispatchBusiness(reqCtx, env, reqCancel)
 		}()
 		return nil
 	default:

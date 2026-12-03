@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -22,6 +23,7 @@ type skinStudioState struct {
 	actionErr error
 
 	overrideKey string
+	overrideRev int
 	overrideVal *theme.SkinOverride
 
 	scroll            ui.ScrollState
@@ -46,6 +48,7 @@ func (a *app) initSkinStudio() {
 			a.skinStudio.loadErr = nil
 			a.skinStudio.actionErr = nil
 			a.skinStudio.overrideKey = ""
+			a.skinStudio.overrideRev++
 			a.skinStudio.overrideVal = nil
 			a.notifyPopoutWindows()
 		}
@@ -81,6 +84,7 @@ func (a *app) reloadSkinStudio() {
 	}
 	_ = a.skinStudio.store.Reload()
 	a.skinStudio.actionErr = nil
+	a.skinStudio.overrideRev++
 	a.syncSkinStudioSnapshot()
 	a.notifyPopoutWindows()
 }
@@ -97,11 +101,13 @@ func (a *app) activeSkinOverride() *theme.SkinOverride {
 	if !ok {
 		return nil
 	}
-	if a.skinStudio.overrideVal != nil && a.skinStudio.overrideKey == skin.ID {
+	cacheKey := skin.ID + "#" + strconv.Itoa(a.skinStudio.overrideRev)
+	if a.skinStudio.overrideVal != nil && a.skinStudio.overrideKey == cacheKey {
 		return a.skinStudio.overrideVal
 	}
 	ov := buildThemeSkinOverride(skin)
-	a.skinStudio.overrideKey = skin.ID
+	ov.Key = cacheKey
+	a.skinStudio.overrideKey = cacheKey
 	a.skinStudio.overrideVal = &ov
 	return a.skinStudio.overrideVal
 }

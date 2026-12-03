@@ -6,6 +6,7 @@ import (
 
 	"plume/internal/agent"
 	"plume/internal/llm"
+	"plume/internal/locales"
 	"plume/internal/providers"
 )
 
@@ -27,11 +28,10 @@ func (a *app) loadProviders() error {
 }
 
 func (a *app) persistProviders(list []llm.ProviderConfig) error {
-	store := a.ensureProviderStore()
-	if store == nil {
-		return nil
+	if store := a.ensureProviderStore(); store != nil {
+		return store.Save(list)
 	}
-	return store.Save(list)
+	return nil
 }
 
 // allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + ChatGPT 订阅通道 + 已连接/报错的 Magpie 托管供应商。
@@ -185,7 +185,8 @@ func (a *app) createTurnModel(model composerModel) agent.Model {
 		Route:   model.route,
 		Enabled: true,
 	}
-	if model.providerID == providers.ChatGPTProviderID || model.route == llm.ProviderRouteChatGPTPlan {
+	if model.providerID == providers.ChatGPTProviderID && model.managedBy == providers.ChatGPTPluginID &&
+		model.route == llm.ProviderRouteChatGPTPlan && strings.TrimRight(strings.TrimSpace(model.baseURL), "/") == providers.ChatGPTBaseURL {
 		if src := a.ensureChatGPTSource(); src != nil {
 			cfg.TokenSource = src.OAuth().EnsureAccessToken
 		}
@@ -217,14 +218,10 @@ func (a *app) selectSettingsProvider(id string) {
 	if a.settingsModels.selectedID == id {
 		return
 	}
-	a.settingsModels.selectedID = id
-	a.settingsModels.renaming = false
-	a.settingsModels.saveError = ""
-	a.settingsModels.fetchError = ""
-	a.settingsModels.selectingModels = false
-	a.settingsModels.selectedModels = nil
-	a.settingsModels.rowMenuModelID = ""
-	a.settingsModels.syncEditorDraft(a.findDisplayProvider(id))
+	st := &a.settingsModels
+	st.selectedID, st.renaming, st.saveError, st.fetchError = id, false, "", ""
+	st.selectingModels, st.selectedModels, st.rowMenuModelID = false, nil, ""
+	st.syncEditorDraft(a.findDisplayProvider(id))
 }
 
 func (a *app) addProvider(name, baseURL string, api llm.APIFormat, apiKey string, autoFetch bool) error {
@@ -316,7 +313,7 @@ func (a *app) saveProviderModel(providerID string, next llm.ProviderModel, origM
 	}
 	idx := a.findUserProviderIndex(providerID)
 	if idx < 0 {
-		return "provider not found"
+		return locales.ProviderNotFound()
 	}
 	cand := a.providers[idx]
 	models := append([]llm.ProviderModel(nil), cand.Models...)
@@ -344,9 +341,17 @@ func (a *app) saveProviderModel(providerID string, next llm.ProviderModel, origM
 		return err.Error()
 	}
 	a.providers = providers
-	if origModelID != "" && origModelID != next.ModelID && a.prefs.Model == providerID+"/"+origModelID {
-		a.prefs.Model = providerID + "/" + next.ModelID
-		a.savePreferences()
+	if origModelID != "" && origModelID != next.ModelID {
+		oldFull, newFull := providerID+"/"+origModelID, providerID+"/"+next.ModelID
+		if a.prefs.Model == oldFull || a.prefs.ImageModel == oldFull {
+			if a.prefs.Model == oldFull {
+				a.prefs.Model = newFull
+			}
+			if a.prefs.ImageModel == oldFull {
+				a.prefs.ImageModel = newFull
+			}
+			a.savePreferences()
+		}
 	}
 	a.rebuildModels()
 	if a.prefs.Model == "" && len(a.models) > 0 {

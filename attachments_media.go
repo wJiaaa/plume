@@ -17,6 +17,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"plume/internal/llm"
+	"plume/internal/scratch"
 )
 
 const (
@@ -218,6 +219,66 @@ func (a *app) garbageCollectMediaAsync() {
 
 			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, curKeep); err != nil {
 				log.Printf("plume: media gc failed: %v", err)
+			}
+		}
+	}()
+}
+
+// pruneOrphanScratchAsync 先快照当前磁盘上已有的 scratch 会话目录，再查数据库全量存活会话（含已归档），
+// 仅清理「先于查询就存在且已不在数据库内」的孤儿目录，避免先查后扫的 TOCTOU 误删刚新建的会话目录。
+func (a *app) pruneOrphanScratchAsync() {
+	if a.store == nil || a.dataDir == "" {
+		return
+	}
+	store, dataDir := a.store, a.dataDir
+	go func() {
+		mgr := scratch.NewManager(dataDir)
+		entries, err := os.ReadDir(mgr.Root())
+		if err != nil {
+			if !os.IsNotExist(err) {
+				log.Printf("plume: scratch dir scan failed: %v", err)
+			}
+			return
+		}
+		if len(entries) == 0 {
+			return
+		}
+		list, err := store.List(context.Background())
+		if err != nil {
+			log.Printf("plume: scratch orphan scan failed: %v", err)
+			return
+		}
+		alive := make(map[string]bool, len(list))
+		for _, s := range list {
+			alive[s.ID] = true
+		}
+		for _, ent := range entries {
+			id := ent.Name()
+			if alive[id] {
+				continue
+			}
+			if err := mgr.ForgetSession(id); err != nil {
+				log.Printf("plume: scratch orphan prune %s failed: %v", id, err)
+			}
+		}
+	}()
+}
+
+// forgetSessionScratchAsync 在永久删除会话后异步移除其 scratch 目录与大输出 artifacts。
+func (a *app) forgetSessionScratchAsync(ids ...string) {
+	if a.dataDir == "" || len(ids) == 0 {
+		return
+	}
+	dataDir := a.dataDir
+	copied := append([]string(nil), ids...)
+	go func() {
+		mgr := scratch.NewManager(dataDir)
+		for _, id := range copied {
+			if strings.TrimSpace(id) == "" {
+				continue
+			}
+			if err := mgr.ForgetSession(id); err != nil {
+				log.Printf("plume: forget scratch %s failed: %v", id, err)
 			}
 		}
 	}()

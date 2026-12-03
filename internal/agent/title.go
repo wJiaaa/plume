@@ -39,10 +39,12 @@ func (a *Agent) GenerateTitle(ctx context.Context, model Model, sessionID, first
 			Thinking:  llm.ThinkingOff,
 			MaxTokens: 256,
 			Retry:     &noRetry,
+			SessionID: sessionID,
 		}, llm.StreamCallbacks{})
 	} else {
 		reply, err = model.Stream(reqCtx, history, func(string) {})
 	}
+	a.recordStepSpend(ctx, sessionID, reply.Provider, reply.Model, nil, reply, 0, 0, 0, 0)
 	if err != nil || reply.StopReason == llm.StopLength || reply.StopReason == llm.StopError || reply.StopReason == llm.StopAborted {
 		return session.Summary{}, false, err
 	}

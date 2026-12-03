@@ -49,6 +49,7 @@ func NewProviderClient(p ProviderConfig, modelID string, maxTokens int, client *
 			BaseURL:   p.BaseURL,
 			APIKey:    p.APIKey,
 			Model:     modelID,
+			Provider:  p.ID,
 			MaxTokens: maxTokens,
 			Client:    client,
 		})

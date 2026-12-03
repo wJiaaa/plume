@@ -118,7 +118,9 @@ func (a *app) openSessionWindow(sessionID string) {
 	a.sessionWindows[sessionID] = sw
 	win.OnClosed(func() {
 		a.update(func() {
-			a.syncSessionWindowDraft(sw)
+			if sw.inputDirty {
+				a.syncSessionWindowDraft(sw)
+			}
 			if cur := a.sessionWindows[sessionID]; cur == sw {
 				delete(a.sessionWindows, sessionID)
 			}
@@ -130,10 +132,19 @@ func (a *app) syncSessionWindowDraft(sw *sessionPopoutWindow) {
 	if sw == nil || sw.sessionID == "" {
 		return
 	}
+	sw.inputDirty = false
 	if a.drafts == nil {
 		a.drafts = map[string]sessionDraft{}
 	}
 	cur := a.drafts[sw.sessionID]
+	if a.currentID == sw.sessionID {
+		atts := make([]pendingAttachment, len(a.attachments))
+		copy(atts, a.attachments)
+		qs := make([]draftQuote, len(a.quotes))
+		copy(qs, a.quotes)
+		cur.attachments = atts
+		cur.quotes = qs
+	}
 	cur.text = sw.input
 	if cur.text == "" && len(cur.attachments) == 0 && len(cur.quotes) == 0 {
 		delete(a.drafts, sw.sessionID)
@@ -148,6 +159,9 @@ func (a *app) syncSessionWindowDraft(sw *sessionPopoutWindow) {
 		a.input = sw.input
 		a.pendingDraft = sw.input
 		a.pendingDraftSet = true
+		if a.update != nil {
+			a.update(func() {})
+		}
 	}
 }
 
@@ -156,7 +170,9 @@ func (a *app) closeSessionWindow(sessionID string) {
 	if sw == nil || sw.closing {
 		return
 	}
-	a.syncSessionWindowDraft(sw)
+	if sw.inputDirty {
+		a.syncSessionWindowDraft(sw)
+	}
 	sw.closing = true
 	delete(a.sessionWindows, sessionID)
 	if sw.win != nil {
@@ -258,6 +274,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.inputHandle).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 				if sw.input != prevInput {
+					sw.inputDirty = true
 					a.syncSessionWindowDraft(sw)
 				}
 				if sw.pendingDraftSet {
@@ -275,6 +292,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						return
 					}
 					sw.input = ""
+					sw.inputDirty = true
 					a.syncSessionWindowDraft(sw)
 					a.sendToSession(sw.sessionID, text)
 				}
@@ -299,6 +317,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						btn.Background(p.elevated).Label(stopLabel).Tooltip(stopLabel).OnClick(func() {
 							if v := a.views[sw.sessionID]; v != nil && v.cancel != nil {
 								v.pendingSendNow = nil
+								v.pendingResend = nil
 								v.cancel()
 								if a.update != nil {
 									a.update(func() {})

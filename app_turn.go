@@ -57,15 +57,22 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 	a.syncRetryPolicySnapshot()
 	activeEffort := a.thinkingEffortForSession(view.id)
 	supportsThinking := model.supportsThinking
+	supportsImages := model.supportsImages
+	modelPricingSnap := a.resolveComposerModelPricing(model)
 	streamOpts := llm.StreamOptions{
 		Thinking:         llm.EffectiveThinking(activeEffort, supportsThinking, model.thinkingOptions),
 		SupportsThinking: &supportsThinking,
+		SupportsImages:   &supportsImages,
 		ThinkingOptions:  model.thinkingOptions,
 		RetrySource:      a.currentRetryPolicy,
 		Route:            model.route,
 		MediaDir:         a.mediaDir(),
 	}
 	wantAutoTitle := wasFirstTurn && a.prefs.autoTitleEnabled() && len([]rune(strings.TrimSpace(text))) > 12
+	var titleModel agent.Model
+	if wantAutoTitle {
+		titleModel = a.createTurnModel(model)
+	}
 	modelSnap := model
 	chosenFullModelID := model.id
 	chosenEffortSnap := string(activeEffort)
@@ -112,13 +119,18 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			updateAndNotify(func() { a.adoptDraft(view, summary) })
 		}
 
-		// 若本会话是新开的首轮且消息足够长，后台并行生成智能标题，绑定本轮 ctx 便于退出或取消时中止。
-		if wantAutoTitle {
-			titleModel := a.createTurnModel(modelSnap)
+		// 后台并行生成智能标题，派生自应用生命周期上下文，避免首轮结束调 view.cancel() 误杀，同时随 app.close 立即回收。
+		if wantAutoTitle && titleModel != nil {
+			parentCtx := a.lifeCtx
+			if parentCtx == nil {
+				parentCtx = context.Background()
+			}
 			a.turnWG.Add(1)
 			go func(sid, firstText string) {
 				defer a.turnWG.Done()
-				updated, ok, err := turnAgent.GenerateTitle(ctx, titleModel, sid, firstText)
+				titleCtx, titleCancel := context.WithTimeout(parentCtx, 20*time.Second)
+				defer titleCancel()
+				updated, ok, err := turnAgent.GenerateTitle(titleCtx, titleModel, sid, firstText)
 				if err == nil && ok {
 					updateAndNotify(func() { a.replaceSessionSummary(updated) })
 				}
@@ -167,6 +179,9 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			Scope:       scopeSnap,
 			Permission:  effPerm,
 			Approver:    approver,
+			ProviderID:  modelSnap.providerID,
+			ModelID:     modelSnap.modelID,
+			Pricing:     modelPricingSnap,
 		}, agent.TurnCallbacks{
 			OnStepStart: func(_ int, replySeq int) {
 				updateAndNotify(func() {
@@ -182,6 +197,23 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 					next.thinkingPinned = true
 					view.messages = append(view.messages, next)
 					curReply = next
+				})
+			},
+			OnStepSaved: func(_ int, replySeq int) {
+				updateAndNotify(func() {
+					if replySeq >= 0 {
+						curReply.seq = replySeq
+					}
+				})
+			},
+			OnReset: func() {
+				updateAndNotify(func() {
+					curReply.text = ""
+					curReply.thinking = ""
+					curReply.toolCalls = nil
+					curReply.firstWordAt = time.Time{}
+					curReply.thinkingStartedAt = time.Time{}
+					curReply.thinkingDurationMs = 0
 				})
 			},
 			OnText: func(delta string) {

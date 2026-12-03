@@ -2,6 +2,7 @@
 package providers
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -73,14 +74,21 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	filtered := list[:0]
 	ids := make([]string, 0, len(list))
-	for i := range list {
-		// 自有供应商绝不允许伪造 chatgpt-plan 订阅通道路由。
-		if list[i].Route == llm.ProviderRouteChatGPTPlan {
-			list[i].Route = ""
+	for _, p := range list {
+		// 跳过手工篡改写入 providers.json 的保留 ID，避免后续 Save 报错或冒充托管通道。
+		if isReservedOwnProviderID(p.ID) {
+			continue
 		}
-		ids = append(ids, list[i].ID)
+		// 自有供应商绝不允许伪造 chatgpt-plan 订阅通道路由。
+		if p.Route == llm.ProviderRouteChatGPTPlan {
+			p.Route = ""
+		}
+		filtered = append(filtered, p)
+		ids = append(ids, p.ID)
 	}
+	list = filtered
 	keys, hydrateErr := s.tracker.Hydrate(ids)
 
 	s.mu.Lock()
@@ -105,8 +113,17 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 	return list, hydrateErr
 }
 
+func isReservedOwnProviderID(id string) bool {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case ChatGPTProviderID, "magpie":
+		return true
+	default:
+		return false
+	}
+}
+
 // Save 将自有供应商元数据剥离明文后原子写入 providers.json，再经 ProviderKeyTracker 加密更新 Vault。
-// 托管源（ManagedBy != ""）会被自动过滤；重复 ID 按后写覆盖去重；绝不允许自有项携带 chatgpt-plan 路由。
+// 托管源（ManagedBy != ""）会被自动过滤；重复 ID 按后写覆盖去重；绝不允许自有项占用保留 ID 或携带 chatgpt-plan 路由。
 func (s *Store) Save(providers []llm.ProviderConfig) error {
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
@@ -124,6 +141,9 @@ func (s *Store) Save(providers []llm.ProviderConfig) error {
 		clean, err := llm.ValidateProvider(p)
 		if err != nil {
 			return err
+		}
+		if isReservedOwnProviderID(clean.ID) {
+			return fmt.Errorf("reserved provider id: %s", clean.ID)
 		}
 		providerKeys[clean.ID] = strings.TrimSpace(clean.APIKey)
 		clean.APIKey = ""

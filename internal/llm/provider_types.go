@@ -189,9 +189,9 @@ func UniqueProviderName(taken []string, wanted string) string {
 	}
 }
 
-// MakeProviderID 根据显示名称生成唯一、合法的供应商 slug ID（避开已有 ID 与保留 ID "magpie"）。
+// MakeProviderID 根据显示名称生成唯一、合法的供应商 slug ID（避开已有 ID 与保留 ID "magpie"/"chatgpt"）。
 func MakeProviderID(name string, existing []ProviderConfig) string {
-	taken := map[string]bool{"magpie": true}
+	taken := map[string]bool{"magpie": true, "chatgpt": true}
 	for _, p := range existing {
 		taken[p.ID] = true
 	}

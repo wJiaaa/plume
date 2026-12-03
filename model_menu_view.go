@@ -144,7 +144,7 @@ func (a *app) buildModelMenu(c *ui.Context, p palette) {
 				a.closeModelMenu(c)
 			}
 		}
-		if searchable && len(reachable) > 0 {
+		if len(reachable) > 0 {
 			if card.OverlayShortcut(0, ui.KeyDown) {
 				a.modelMenuActive = (at + 1) % len(reachable)
 				a.modelMenuKeyed = true
@@ -160,6 +160,16 @@ func (a *app) buildModelMenu(c *ui.Context, p palette) {
 				if cur >= 0 && cur < len(reachable) {
 					a.chooseModel(reachable[cur])
 					a.closeModelMenu(c)
+				}
+			}
+			if !searchable && a.modelMenuQuery == "" {
+				digitKeys := [...]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
+				for idx, dk := range digitKeys {
+					if idx < len(reachable) && card.OverlayShortcut(0, dk) {
+						a.chooseModel(reachable[idx])
+						a.closeModelMenu(c)
+						break
+					}
 				}
 			}
 		}

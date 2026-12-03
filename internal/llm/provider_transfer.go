@@ -3,9 +3,28 @@ package llm
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 )
+
+func isReservedProviderID(id string) bool {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "magpie", "chatgpt":
+		return true
+	default:
+		return false
+	}
+}
+
+func sameProviderOrigin(a, b string) bool {
+	ua, ea := url.Parse(strings.TrimSpace(a))
+	ub, eb := url.Parse(strings.TrimSpace(b))
+	if ea == nil && eb == nil && ua.Scheme != "" && ua.Host != "" && ub.Scheme != "" && ub.Host != "" {
+		return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+	}
+	return strings.EqualFold(strings.TrimRight(strings.TrimSpace(a), "/"), strings.TrimRight(strings.TrimSpace(b), "/"))
+}
 
 const (
 	providerBundleKind    = "plume.providers"
@@ -22,11 +41,13 @@ type providerBundle struct {
 
 // ProviderImportEntry 描述导入预览中的单个供应商动作（新增或覆盖已有 ID）。
 // KeepsLocalKey 表示文件里没有 key、但本机同 ID 的供应商有：导入后沿用本机的 key。
+// HostChanged 表示覆盖同 ID 时导入包的 BaseURL 与本机供应商不同源，提醒用户在弹窗复核端点变更。
 type ProviderImportEntry struct {
 	Provider      ProviderConfig
 	Action        string // "add" | "replace"
 	HasAPIKey     bool
 	KeepsLocalKey bool
+	HostChanged   bool
 	ModelCount    int
 }
 
@@ -100,7 +121,7 @@ func PreviewProviderImport(rawText string, existing []ProviderConfig) ProviderIm
 	dropped := 0
 	for _, rawItem := range envelope.Providers {
 		clean, ok := readBundleProvider(rawItem)
-		if !ok || seen[clean.ID] {
+		if !ok || seen[clean.ID] || isReservedProviderID(clean.ID) {
 			dropped++
 			continue
 		}
@@ -111,11 +132,13 @@ func PreviewProviderImport(rawText string, existing []ProviderConfig) ProviderIm
 			action = "replace"
 		}
 		hasKey := clean.APIKey != ""
+		keepsLocal := !hasKey && exists && strings.TrimSpace(current.APIKey) != ""
 		entries = append(entries, ProviderImportEntry{
 			Provider:      clean,
 			Action:        action,
 			HasAPIKey:     hasKey,
-			KeepsLocalKey: !hasKey && exists && strings.TrimSpace(current.APIKey) != "",
+			KeepsLocalKey: keepsLocal,
+			HostChanged:   exists && !sameProviderOrigin(current.BaseURL, clean.BaseURL),
 			ModelCount:    len(clean.Models),
 		})
 	}
@@ -136,9 +159,12 @@ func ApplyProviderImport(existing []ProviderConfig, chosen []ProviderConfig) []P
 	}
 	out := append([]ProviderConfig(nil), existing...)
 	for _, p := range chosen {
+		if isReservedProviderID(p.ID) {
+			continue
+		}
 		if i, ok := byID[p.ID]; ok {
 			current := out[i]
-			// 文件里 key 为空表示「没导出」，从不表示「清掉我已有的」。
+			// 文件里 key 为空表示「没导出」，从不表示「清掉我已有的」（与 Electron 迁移契约一致，由预览弹窗提示端点变化）。
 			if strings.TrimSpace(p.APIKey) == "" {
 				p.APIKey = current.APIKey
 			}

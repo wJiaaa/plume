@@ -11383,6 +11383,202 @@ func (msgs Messages) ProviderLegacyImportSkipped() string {
 	return Catalog.Format(msgs.locale, "providerLegacyImportSkipped", nil)
 }
 
+// ProviderTransferKeyKeptHostChanged says "端点域名已变更：导入将把本机 API Key 发往新地址，请确认可信后再覆盖"
+// in the language the app shows.
+func ProviderTransferKeyKeptHostChanged() string {
+	return In(i18n.Locale()).ProviderTransferKeyKeptHostChanged()
+}
+
+// ProviderTransferKeyKeptHostChanged says "端点域名已变更：导入将把本机 API Key 发往新地址，请确认可信后再覆盖"
+// in the language of msgs.
+func (msgs Messages) ProviderTransferKeyKeptHostChanged() string {
+	return Catalog.Format(msgs.locale, "providerTransferKeyKeptHostChanged", nil)
+}
+
+// ProviderNotFound says "未找到该供应商"
+// in the language the app shows.
+func ProviderNotFound() string { return In(i18n.Locale()).ProviderNotFound() }
+
+// ProviderNotFound says "未找到该供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderNotFound() string {
+	return Catalog.Format(msgs.locale, "providerNotFound", nil)
+}
+
+// ProviderChatGPTConnect says "连接 ChatGPT 订阅"
+// in the language the app shows.
+func ProviderChatGPTConnect() string { return In(i18n.Locale()).ProviderChatGPTConnect() }
+
+// ProviderChatGPTConnect says "连接 ChatGPT 订阅"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTConnect() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTConnect", nil)
+}
+
+// ProviderChatGPTConnecting says "正在浏览器授权…"
+// in the language the app shows.
+func ProviderChatGPTConnecting() string { return In(i18n.Locale()).ProviderChatGPTConnecting() }
+
+// ProviderChatGPTConnecting says "正在浏览器授权…"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTConnecting() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTConnecting", nil)
+}
+
+// ProviderChatGPTSwitchAccount says "切换账号"
+// in the language the app shows.
+func ProviderChatGPTSwitchAccount() string { return In(i18n.Locale()).ProviderChatGPTSwitchAccount() }
+
+// ProviderChatGPTSwitchAccount says "切换账号"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTSwitchAccount() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTSwitchAccount", nil)
+}
+
+// ProviderChatGPTAccountLabel says "当前账号"
+// in the language the app shows.
+func ProviderChatGPTAccountLabel() string { return In(i18n.Locale()).ProviderChatGPTAccountLabel() }
+
+// ProviderChatGPTAccountLabel says "当前账号"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTAccountLabel() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTAccountLabel", nil)
+}
+
+// ProviderChatGPTConnectedToast says "ChatGPT 订阅已连接"
+// in the language the app shows.
+func ProviderChatGPTConnectedToast() string { return In(i18n.Locale()).ProviderChatGPTConnectedToast() }
+
+// ProviderChatGPTConnectedToast says "ChatGPT 订阅已连接"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTConnectedToast() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTConnectedToast", nil)
+}
+
+// ProviderChatGPTPausedToast says "ChatGPT 订阅通道已自动暂停，请检查套餐额度或重新授权"
+// in the language the app shows.
+func ProviderChatGPTPausedToast() string { return In(i18n.Locale()).ProviderChatGPTPausedToast() }
+
+// ProviderChatGPTPausedToast says "ChatGPT 订阅通道已自动暂停，请检查套餐额度或重新授权"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTPausedToast() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTPausedToast", nil)
+}
+
+// ProviderChatGPTPricingLocked says "订阅套餐模型固定零费用计价，无需手动设置单价。"
+// in the language the app shows.
+func ProviderChatGPTPricingLocked() string { return In(i18n.Locale()).ProviderChatGPTPricingLocked() }
+
+// ProviderChatGPTPricingLocked says "订阅套餐模型固定零费用计价，无需手动设置单价。"
+// in the language of msgs.
+func (msgs Messages) ProviderChatGPTPricingLocked() string {
+	return Catalog.Format(msgs.locale, "providerChatGPTPricingLocked", nil)
+}
+
+// ProviderVaultUnreadableBanner says "密钥库无法读取，已暂停保存以防覆写现有密钥：{reason}"
+// in the language the app shows.
+//
+// Warning banner when vault/credentials file cannot be read.
+func ProviderVaultUnreadableBanner(reason string) string {
+	return In(i18n.Locale()).ProviderVaultUnreadableBanner(reason)
+}
+
+// ProviderVaultUnreadableBanner says "密钥库无法读取，已暂停保存以防覆写现有密钥：{reason}"
+// in the language of msgs.
+//
+// Warning banner when vault/credentials file cannot be read.
+func (msgs Messages) ProviderVaultUnreadableBanner(reason string) string {
+	return Catalog.Format(msgs.locale, "providerVaultUnreadableBanner", map[string]any{"reason": reason})
+}
+
+// ProviderLegacyImportTitle says "从旧版 Plume 导入"
+// in the language the app shows.
+func ProviderLegacyImportTitle() string { return In(i18n.Locale()).ProviderLegacyImportTitle() }
+
+// ProviderLegacyImportTitle says "从旧版 Plume 导入"
+// in the language of msgs.
+func (msgs Messages) ProviderLegacyImportTitle() string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportTitle", nil)
+}
+
+// ProviderLegacyImportSummary says "在 {dir} 发现 {providers} 个供应商，其中 {encrypted} 个加密密钥将重新加密导入。"
+// in the language the app shows.
+//
+// Summary shown in legacy import preview dialog.
+func ProviderLegacyImportSummary(dir string, providers int, encrypted int) string {
+	return In(i18n.Locale()).ProviderLegacyImportSummary(dir, providers, encrypted)
+}
+
+// ProviderLegacyImportSummary says "在 {dir} 发现 {providers} 个供应商，其中 {encrypted} 个加密密钥将重新加密导入。"
+// in the language of msgs.
+//
+// Summary shown in legacy import preview dialog.
+func (msgs Messages) ProviderLegacyImportSummary(dir string, providers int, encrypted int) string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportSummary", map[string]any{"dir": dir, "providers": providers, "encrypted": encrypted})
+}
+
+// ProviderLegacyImportPlainWarning says "检测到 {count} 个旧版明文 API Key，按安全策略不会导入，导入后可在对应供应商重新填写。"
+// in the language the app shows.
+//
+// Security notice when legacy home contains plaintext keys.
+func ProviderLegacyImportPlainWarning(count int) string {
+	return In(i18n.Locale()).ProviderLegacyImportPlainWarning(count)
+}
+
+// ProviderLegacyImportPlainWarning says "检测到 {count} 个旧版明文 API Key，按安全策略不会导入，导入后可在对应供应商重新填写。"
+// in the language of msgs.
+//
+// Security notice when legacy home contains plaintext keys.
+func (msgs Messages) ProviderLegacyImportPlainWarning(count int) string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportPlainWarning", map[string]any{"count": count})
+}
+
+// ProviderLegacyImportOverwrite says "覆盖当前已有同 ID 供应商"
+// in the language the app shows.
+func ProviderLegacyImportOverwrite() string { return In(i18n.Locale()).ProviderLegacyImportOverwrite() }
+
+// ProviderLegacyImportOverwrite says "覆盖当前已有同 ID 供应商"
+// in the language of msgs.
+func (msgs Messages) ProviderLegacyImportOverwrite() string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportOverwrite", nil)
+}
+
+// ProviderLegacyImportAction says "开始导入"
+// in the language the app shows.
+func ProviderLegacyImportAction() string { return In(i18n.Locale()).ProviderLegacyImportAction() }
+
+// ProviderLegacyImportAction says "开始导入"
+// in the language of msgs.
+func (msgs Messages) ProviderLegacyImportAction() string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportAction", nil)
+}
+
+// ProviderLegacyImportPlainToast says "（已按安全策略跳过 {count} 个明文密钥）"
+// in the language the app shows.
+//
+// Suffix appended to legacy import toast when plaintext keys were ignored.
+func ProviderLegacyImportPlainToast(count int) string {
+	return In(i18n.Locale()).ProviderLegacyImportPlainToast(count)
+}
+
+// ProviderLegacyImportPlainToast says "（已按安全策略跳过 {count} 个明文密钥）"
+// in the language of msgs.
+//
+// Suffix appended to legacy import toast when plaintext keys were ignored.
+func (msgs Messages) ProviderLegacyImportPlainToast(count int) string {
+	return Catalog.Format(msgs.locale, "providerLegacyImportPlainToast", map[string]any{"count": count})
+}
+
+// SettingsCodePreviewComment says "// 切换配色方案与排版后即时预览"
+// in the language the app shows.
+func SettingsCodePreviewComment() string { return In(i18n.Locale()).SettingsCodePreviewComment() }
+
+// SettingsCodePreviewComment says "// 切换配色方案与排版后即时预览"
+// in the language of msgs.
+func (msgs Messages) SettingsCodePreviewComment() string {
+	return Catalog.Format(msgs.locale, "settingsCodePreviewComment", nil)
+}
+
 // ProviderAddTitle says "添加模型供应商"
 // in the language the app shows.
 func ProviderAddTitle() string { return In(i18n.Locale()).ProviderAddTitle() }
