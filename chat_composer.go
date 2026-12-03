@@ -86,8 +86,15 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 
 	outer := ui.Row(c.Key("composer-dock")).FillWidth().Justify(ui.Center)
 	maxW := a.chatMaxWidth()
+	var cardW float32
 	if centered {
 		maxW = welcomeMaxWidth
+		if a.chatSplit.stageW > 0 {
+			cardW = min(maxW, max(0, a.chatSplit.stageW-48))
+		}
+		if cardW <= 0 {
+			cardW = a.composerHandle.Bounds(c).W
+		}
 	} else {
 		// 和消息流一样优先使用当前帧舞台宽度，保证开合动画与首帧挂起时输入框和正文严格对齐。
 		outerW := a.chatSplit.stageW
@@ -99,6 +106,9 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 		}
 		padLeft, padRight := chatColumnInsets(outerW, maxW)
 		outer.Padding(0, padRight, 19, padLeft)
+		if outerW > 0 {
+			cardW = min(maxW, max(0, outerW-padLeft-padRight))
+		}
 		if !a.composerArriveAt.IsZero() && !a.reduceMotion(c) {
 			from := ui.Pose{}
 			if c.Now().Sub(a.composerArriveAt) < freshWindow {
@@ -267,70 +277,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								a.sendFromComposer(text)
 							}
 
-							ui.Row(c).Padding(0, 16, 12, 12).AlignItems(ui.Center).Gap(4).Children(func() {
-								// 左侧工具栏：+ 添加附件按钮（对齐 useComposerAttachments Plus 16px）+ 权限签。
-								attBtn := ui.ButtonBase(c.Key("composer-attach")).Size(28, 28).Radius(p.rBtn).Center().
-									Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
-								p.hover(attBtn)
-								attFg := p.ink
-								if attBtn.Hovered() {
-									attBtn.Background(p.cardHover)
-								}
-								attBtn.Children(func() {
-									ui.Icon(c, iconPlus).Size(16, 16).TextColor(attFg)
-								})
-								attBtn.OnClick(a.addAttachmentsFromDialog)
-								studioBtn := ui.ButtonBase(c.Key("composer-skin-studio")).Size(28, 28).Radius(p.rBtn).Center().
-									Cursor(ui.CursorPointer).Label(m.SkinStudioTitle()).Tooltip(m.SkinStudioTitle())
-								p.hover(studioBtn)
-								if studioBtn.Hovered() {
-									studioBtn.Background(p.cardHover)
-								}
-								studioBtn.Children(func() {
-									ui.Icon(c, iconPalette).Size(16, 16).TextColor(p.ink)
-								})
-								studioBtn.OnClick(func() { a.openSkinStudioPanel(c) })
-								a.buildPermissionTrigger(c, p)
-
-								ui.Spacer(c)
-
-								// 右侧工具栏：上下文圆环 + 模型选择 + 推理强度 + 原地互换的发送/停止按钮。
-								if ctxInfo, ok := a.currentContextUsage(); ok {
-									a.buildContextRingTrigger(c, ctxInfo, p)
-								}
-								if hasModel {
-									a.buildModelTrigger(c, p)
-									a.buildThinkingTrigger(c, p)
-								} else {
-									a.buildConnectMagpieButton(c, p)
-								}
-
-								// 发送与停止始终是同一枚 28×28 按钮（对齐 ComposerSend，不在旁边另冒药丸按钮）。
-								action := ui.ButtonBase(c.Key("send-stop")).Size(28, 28).Radius(p.rBtn).Center()
-								icon, iconSize, iconColor := iconSend, float32(15), p.shell
-								switch {
-								case running:
-									bg := p.elevated
-									if action.Hovered() {
-										bg = p.cardHover
-									}
-									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
-									icon, iconSize, iconColor = iconStop, 18, p.ink
-									action.OnClick(a.stopCurrent)
-								case canSend:
-									bg := p.ink
-									if action.Hovered() {
-										bg = p.ink.Alpha(0.80)
-									}
-									action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
-									action.OnClick(submit)
-								default:
-									action.Background(p.ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
-								}
-								action.Children(func() {
-									ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)
-								})
-							})
+							a.buildComposerToolbar(c, p, cardW, hasModel, running, canSend, submit)
 						})
 						borderCol := p.ink.Alpha(0.10)
 						if cardFocused {

@@ -379,15 +379,15 @@ func (a *app) buildContextRingTrigger(c *ui.Context, info contextUsageInfo, p pa
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。
 func (a *app) buildConnectMagpieButton(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
-	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
+	button := ui.ButtonBase(c.Key("connect-magpie")).Height(28).Shrink(1).MinWidth(0).Padding(0, 8).Radius(p.rBtn).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatConnectMagpie())
 	p.hover(button)
 	if button.Hovered() {
 		button.Background(p.cardHover)
 	}
 	button.Children(func() {
-		ui.Icon(c, iconLayers).Size(13, 13).TextColor(p.inkMuted)
-		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.inkMuted).SingleLine()
+		ui.Icon(c, iconLayers).Size(13, 13).TextColor(p.inkMuted).Shrink(0)
+		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.inkMuted).SingleLine().Shrink(1).MinWidth(0)
 	})
 	button.OnClick(func() {
 		a.settingsModels.setupExpanded = true

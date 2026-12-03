@@ -52,7 +52,8 @@ func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
 
 // buildPermissionTrigger 对齐旧 Plume PermissionChip（PermissionPicker.tsx）：
 // 14px 字号 + 下拉箭头；项目收紧用 FolderLock，其余用 CircleAlert；完全访问用红色 danger。
-func (a *app) buildPermissionTrigger(c *ui.Context, p palette) {
+// iconOnly 为 true 时（窄栏退让 Level 1+）收起文字与下拉箭头，仅留 28×28 图标与完整悬停提示。
+func (a *app) buildPermissionTrigger(c *ui.Context, p palette, iconOnly bool) {
 	m := locales.In(c.Locale())
 	eff, tightened, _ := a.effectivePermission()
 	label := permissionModeLabelFor(m, eff)
@@ -62,10 +63,15 @@ func (a *app) buildPermissionTrigger(c *ui.Context, p palette) {
 		icon = iconFolderLock
 		tip = m.PermRestrictedTooltip(label)
 	}
-	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Height(28).Padding(0, 8).Radius(p.rBtn).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
+	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Radius(p.rBtn).
+		Cursor(ui.CursorPointer).
 		Label(m.PermTriggerLabel(label)).Tooltip(tip).
 		Bind(&a.permBtnHandle)
+	if iconOnly {
+		btn.Size(28, 28).Center()
+	} else {
+		btn.Height(28).Padding(0, 8).Gap(5).AlignItems(ui.Center)
+	}
 	p.hover(btn)
 	fg := p.inkMuted
 	if a.permMenuOpen || btn.Hovered() {
@@ -81,12 +87,14 @@ func (a *app) buildPermissionTrigger(c *ui.Context, p palette) {
 	}
 	btn.Children(func() {
 		ui.Icon(c, icon).Size(16, 16).TextColor(fg).Shrink(0)
-		ui.Text(c, label).FontSize(14).TextColor(fg).SingleLine()
-		chevronCol := p.inkMuted
-		if eff == agent.PermissionFull {
-			chevronCol = p.danger
+		if !iconOnly {
+			ui.Text(c, label).FontSize(14).TextColor(fg).SingleLine()
+			chevronCol := p.inkMuted
+			if eff == agent.PermissionFull {
+				chevronCol = p.danger
+			}
+			ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(chevronCol).Shrink(0)
 		}
-		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(chevronCol).Shrink(0)
 	})
 	btn.OnClick(func() {
 		open := !a.permMenuOpen

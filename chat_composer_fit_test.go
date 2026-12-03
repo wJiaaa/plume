@@ -1,0 +1,175 @@
+// chat_composer_fit_test.go 覆盖窄栏下输入框底部工具栏分级退让与发送按钮防溢出回归。
+package main
+
+import (
+	"testing"
+	"time"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+)
+
+func TestComposerFitSettleLevels(t *testing.T) {
+	base := composerFitMetrics{
+		permFullW:    112,
+		permIconW:    28,
+		hasMeter:     true,
+		hasModel:     true,
+		modelNameW:   160,
+		modelChromeW: composerModelChromeWidth,
+		thinkingW:    64,
+	}
+
+	// 1. 足够宽时保持全量展示（Level 0）。
+	wide := base
+	wide.innerW = 540
+	if got := composerFitSettle(wide); got != composerFitAll {
+		t.Fatalf("宽栏应保持 Level 0，实际 %d", got)
+	}
+
+	// 2. 模型名仅被截断几个像素且仍 >= 88px 时，不为几个像素藏权限文字（对齐 fit.ts）。
+	slightTrunc := base
+	slightTrunc.innerW = 480 // Level 0 固定占位 361，剩余 119px >= 88px
+	if got := composerFitSettle(slightTrunc); got != composerFitAll {
+		t.Fatalf("轻微截断且可读宽度 >= 88px 时应保持 Level 0，实际 %d", got)
+	}
+
+	// 3. 缺权限文字宽度时收起权限文字即停在 Level 1（保留换肤工坊与上下文圆环）。
+	needLevel1 := base
+	needLevel1.innerW = 390 // Level 0 剩 29 < 88；Level 1 固定 277，剩 113 >= 88
+	if got := composerFitSettle(needLevel1); got != composerFitNoPermLabel {
+		t.Fatalf("收起权限文字后已够用时应停在 Level 1，实际 %d", got)
+	}
+
+	// 4. Level 1 仍放不下可读模型名（如 364px 卡片 innerW=334），退到 Level 2 收起上下文圆环与换肤按钮。
+	needLevel2 := base
+	needLevel2.innerW = 334 // Level 1 剩 57 < 88；Level 2 固定 213，剩 121 >= 88
+	if got := composerFitSettle(needLevel2); got != composerFitNoMeter {
+		t.Fatalf("Level 1 仍紧时应退到 Level 2，实际 %d", got)
+	}
+
+	// 5. 短模型名（如 gpt-5 ≈ 40px）在 Level 1 不截断时不继续藏圆环与换肤按钮。
+	shortModel := base
+	shortModel.modelNameW = 40
+	shortModel.innerW = 334 // Level 0 固定 361 会溢出 -> 进 Level 1；Level 1 剩 57 >= 40 不截断 -> 停在 Level 1
+	if got := composerFitSettle(shortModel); got != composerFitNoPermLabel {
+		t.Fatalf("短模型名在 Level 1 未截断时应停在 Level 1，实际 %d", got)
+	}
+}
+
+func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.models = []composerModel{
+		{
+			id:               "deepseek/deepseek-reasoner",
+			name:             "deepseek-reasoner-long-v3",
+			provider:         "DeepSeek",
+			modelID:          "deepseek-reasoner",
+			window:           "128K",
+			contextTokens:    128000,
+			supportsThinking: true,
+		},
+	}
+	h.app.modelIdx = 0
+	h.app.prefs.ThinkingEffort = string(llm.ThinkingHigh)
+
+	// 造一条带 usage 的已完成会话，确保上下文圆环渲染出来（复现截图完整控件集合）。
+	s := seedTestSession(t, h, "窄栏工具栏回归", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli() - 2000},
+		{
+			Role:      llm.RoleAssistant,
+			Content:   []llm.Content{{Type: "text", Text: "hello"}},
+			Usage:     &llm.Usage{Input: 8000, Output: 1200, Total: 9200},
+			Timestamp: time.Now().UnixMilli() - 1000,
+		},
+	})
+	h.app.openSession(s.ID)
+	h.applyUntil("加载会话完成", func() bool { return !h.app.currentView().loading })
+
+	// 场景 1：打开侧栏 + 右侧面板，窗口 1020px（对话列约 420px，卡片宽约 364px，与截图场景一致）。
+	h.app.sidebarOpen = true
+	h.app.panelOpen = true
+	h.app.prefs.PanelWidth = 300
+	h.tester.SetSize(1020, 760)
+	h.settle()
+
+	inputRect, ok := h.tester.Find("消息")
+	if !ok || inputRect.W <= 0 {
+		t.Fatalf("未找到输入框文本域，画面上是 %q", h.tester.Texts())
+	}
+	sendRect, ok := h.tester.Find("发送")
+	if !ok || sendRect.W <= 0 {
+		t.Fatalf("未找到发送按钮，画面上是 %q", h.tester.Texts())
+	}
+	// 发送按钮右侧必须严格位于输入框卡片内（右侧留有内边距，禁止跨出卡片右边框）。
+	cardRight := inputRect.X + inputRect.W + 1
+	sendRight := sendRect.X + sendRect.W
+	if sendRight > cardRight-8 {
+		t.Fatalf("窄栏下发送按钮溢出卡片右边界：sendRect=%+v (right=%.1f) inputRect=%+v (cardRight=%.1f)",
+			sendRect, sendRight, inputRect, cardRight)
+	}
+
+	// 窄栏（约 364px 卡片）下应触发退让：
+	// 1) 权限签收起文字仅留 28×28 图标按钮（保留完整无障碍名）；
+	// 2) 换肤工坊与上下文圆环收起，模型按钮仍保有可读宽度。
+	permRect, ok := h.tester.Find("权限模式：完全访问")
+	if !ok {
+		t.Fatalf("权限签收起文字后仍应保留图标按钮与无障碍名，画面上是 %q", h.tester.Texts())
+	}
+	if permRect.W > 30 {
+		t.Fatalf("窄栏下权限签应切换为 28×28 纯图标，实际 rect=%+v", permRect)
+	}
+	if _, ok := h.tester.Find("上下文用量"); ok {
+		t.Fatalf("极窄触发 Level 2 退让时应收起上下文圆环")
+	}
+	if studioRect, ok := h.tester.Find("换肤工坊"); ok && studioRect.X >= inputRect.X && studioRect.X+studioRect.W <= cardRight {
+		t.Fatalf("极窄触发 Level 2 退让时输入框内应收起换肤工坊按钮，实际 rect=%+v", studioRect)
+	}
+	modelRect, ok := h.tester.Find("deepseek-reasoner-long-v3")
+	if !ok || modelRect.W < composerMinModelNameWidth {
+		t.Fatalf("退让后模型名应保有可读宽度 (>= %.0f)，实际 ok=%v rect=%+v", composerMinModelNameWidth, ok, modelRect)
+	}
+
+	// 场景 2：窗口进一步缩到紧凑 480px（单列极窄），发送按钮仍绝不越界。
+	h.app.panelOpen = false
+	h.tester.SetSize(480, 760)
+	h.settle()
+
+	inputRectNarrow, ok := h.tester.Find("消息")
+	if !ok {
+		t.Fatal("极窄窗口下未找到输入框文本域")
+	}
+	sendRectNarrow, ok := h.tester.Find("发送")
+	if !ok {
+		t.Fatal("极窄窗口下未找到发送按钮")
+	}
+	if got, limit := sendRectNarrow.X+sendRectNarrow.W, inputRectNarrow.X+inputRectNarrow.W+1-8; got > limit {
+		t.Fatalf("480px 紧凑窗口下发送按钮溢出卡片右边界：sendRight=%.1f > limit=%.1f (send=%+v input=%+v)",
+			got, limit, sendRectNarrow, inputRectNarrow)
+	}
+
+	// 场景 3：窗口拉宽到 1440px 并收起面板，退让级别自动恢复到全量展示。
+	h.app.panelOpen = false
+	h.tester.SetSize(1440, 760)
+	h.settle()
+
+	permRectWide, ok := h.tester.Find("权限模式：完全访问")
+	if !ok || permRectWide.W < 80 {
+		t.Fatalf("拉宽窗口后权限签应恢复带文字完整按钮，实际 ok=%v rect=%+v", ok, permRectWide)
+	}
+	inputRectWide, _ := h.tester.Find("消息")
+	cardRightWide := inputRectWide.X + inputRectWide.W + 1
+	studioRectWide, ok := h.tester.Find("换肤工坊")
+	if !ok || studioRectWide.X < inputRectWide.X || studioRectWide.X+studioRectWide.W > cardRightWide {
+		t.Fatalf("拉宽窗口后输入框内换肤工坊按钮应恢复显示，实际 ok=%v rect=%+v input=%+v", ok, studioRectWide, inputRectWide)
+	}
+	if _, ok := h.tester.Find("上下文用量"); !ok {
+		t.Fatalf("拉宽窗口后上下文圆环应恢复显示")
+	}
+	sendRectWide, _ := h.tester.Find("发送")
+	if got, limit := sendRectWide.X+sendRectWide.W, cardRightWide-8; got > limit {
+		t.Fatalf("宽窗口下发送按钮位置异常：sendRight=%.1f > limit=%.1f", got, limit)
+	}
+}

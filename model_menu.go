@@ -207,21 +207,27 @@ func (a *app) closeModelMenu(c *ui.Context) {
 	}
 }
 
-// buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
-// 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
-func (a *app) buildModelTrigger(c *ui.Context, p palette) {
-	m := locales.In(c.Locale())
+// composerModelTriggerLabel 返回当前输入框生效模型及其展示名称（重名时带供应商前缀）。
+func (a *app) composerModelTriggerLabel() (composerModel, string) {
 	cache := a.ensureModelMenuCache()
 	model := a.currentComposerModel(a.modelIdx)
 	label := model.name
 	if cache.clashes[modelLowerName(model)] {
 		label = model.provider + " · " + model.name
 	}
+	return model, label
+}
+
+// buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
+// 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
+func (a *app) buildModelTrigger(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
+	model, label := a.composerModelTriggerLabel()
 	brand := modelBrandOf(model)
 	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
 
-	// ButtonBase 默认 Shrink(0)；输入框变窄时要由模型名先截断让位，否则发送按钮会被挤出卡片。
-	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
+	// ButtonBase 默认 Shrink(0)；输入框变窄时由模型名先截断让位，并设 MinWidth(0) 防止极窄时挤出发送按钮。
+	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
 	background := ui.Transparent
 	if a.modelMenuOpen || btn.Hovered() {
@@ -232,9 +238,9 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
 	roll := verticalRollTransition()
 	btn.Children(func() {
-		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(4).AlignItems(ui.Center).MinWidth(0), roll).Children(func() {
+		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0), roll).Children(func() {
 			buildModelBrandIcon(c, brand, 13, p)
-			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().MinWidth(0)
+			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().Shrink(1).MinWidth(0)
 		})
 		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
 	})
