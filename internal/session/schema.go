@@ -1,11 +1,15 @@
-// schema.go 定义 sessions.db 版本常量、建表迁移与 PRAGMA user_version 安全校验（库版本高于当前代码时绝不改库）。
+// schema.go 定义 sessions.db 版本常量、建表迁移、升级前 VACUUM INTO 热备与 PRAGMA user_version 安全校验。
 package session
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 
@@ -14,15 +18,18 @@ import (
 )
 
 // CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本。
-const CurrentSchemaVersion = 2
+const CurrentSchemaVersion = 3
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = errors.New("session schema version is newer than supported")
 
 // mygo 的 sqlite 一次只执行一条语句，所以按条列。
 var setup = []string{
+	"PRAGMA auto_vacuum = INCREMENTAL",
 	"PRAGMA foreign_keys = ON",
 	"PRAGMA journal_mode = WAL",
+	"PRAGMA synchronous = NORMAL",
+	"PRAGMA journal_size_limit = 16777216",
 	"PRAGMA busy_timeout = 5000",
 	`CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
@@ -50,10 +57,65 @@ var setup = []string{
 		PRIMARY KEY (session_id, media_path)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_media_refs_path ON media_refs(media_path)`,
+	`CREATE TABLE IF NOT EXISTS drafts (
+		session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+		head TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS draft_chunks (
+		session_id TEXT NOT NULL REFERENCES drafts(session_id) ON DELETE CASCADE,
+		n INTEGER NOT NULL,
+		body TEXT NOT NULL,
+		PRIMARY KEY (session_id, n)
+	)`,
+	// spend 账本表故意不设外键约束：删除会话或撤回消息时保留完整历史费用与用量记录。
+	`CREATE TABLE IF NOT EXISTS spend (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		session_id TEXT,
+		ts INTEGER NOT NULL,
+		provider TEXT NOT NULL,
+		model TEXT NOT NULL,
+		input INTEGER NOT NULL,
+		output INTEGER NOT NULL,
+		cache_read INTEGER NOT NULL,
+		cache_write INTEGER NOT NULL,
+		cost REAL NOT NULL,
+		priced INTEGER NOT NULL,
+		attempt_output INTEGER NOT NULL,
+		stream_ms INTEGER,
+		first_token_ms INTEGER,
+		duration_ms INTEGER,
+		thinking_ms INTEGER,
+		prompt INTEGER,
+		part_system REAL,
+		part_instructions REAL,
+		part_skills REAL,
+		part_tool_defs REAL,
+		part_user REAL,
+		part_injected REAL,
+		part_assistant REAL,
+		part_tool_results REAL,
+		part_output_thinking REAL,
+		part_output_reply REAL,
+		turns INTEGER,
+		tools INTEGER,
+		tool_errors INTEGER,
+		tool_ms INTEGER,
+		miss_tokens INTEGER,
+		miss_cost REAL,
+		miss_cause TEXT
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_spend_session_id ON spend(session_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_spend_ts ON spend(ts)`,
 }
 
-// Open 打开 path 的会话库并执行 PRAGMA user_version 校验；若库版本高于当前代码支持上限，立即关闭且不写入任何变更。
+// Open 打开 path 的会话库并执行 PRAGMA user_version 校验、升级前热备份、建表迁移与崩溃草稿恢复；
+// 若库版本高于当前代码支持上限，立即关闭且不写入任何变更。
 func Open(ctx context.Context, path string) (*Store, error) {
+	return openStore(ctx, path, true)
+}
+
+func openStore(ctx context.Context, path string, runRecovery bool) (*Store, error) {
 	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
@@ -74,25 +136,61 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("%s: %w", locales.SessionSchemaTooNew(curVer, CurrentSchemaVersion), ErrSchemaTooNew)
 	}
 
+	// 仅对真实磁盘上已有旧版本库在变更结构前做 VACUUM INTO 热备份，防迁移中途断电或异常损库。
+	if curVer > 0 && curVer < CurrentSchemaVersion && !isInMemorySQLitePath(path) {
+		if _, serr := os.Stat(path); serr == nil {
+			if berr := backupBeforeUpgrade(ctx, db, path, curVer); berr != nil {
+				_ = db.Close()
+				return nil, locales.Wrap(locales.SessionErrInitDB(path, berr.Error()), berr)
+			}
+		}
+	}
+
 	for _, statement := range setup {
-		// PRAGMA journal_mode 会返回一行，Execute 不收返回行的语句，统一用 Query。
+		// PRAGMA journal_mode 等会返回一行，Execute 不收返回行的语句，统一用 Query。
 		if _, err := db.Query(ctx, statement); err != nil {
 			_ = db.Close()
 			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 		}
 	}
-	store := &Store{db: db, path: path}
+	store := &Store{
+		db:                db,
+		path:              path,
+		drafts:            newDraftManager(),
+		walThresholdBytes: WALCheckpointThresholdBytes,
+	}
 	if curVer < CurrentSchemaVersion {
-		if err := store.backfillMediaRefs(ctx); err != nil {
-			_ = db.Close()
-			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
+		if curVer < 2 {
+			if err := store.backfillMediaRefs(ctx); err != nil {
+				_ = db.Close()
+				return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
+			}
 		}
 		if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)); err != nil {
 			_ = db.Close()
 			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 		}
 	}
+	if runRecovery {
+		if err := store.recoverDrafts(ctx); err != nil {
+			_ = db.Close()
+			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
+		}
+	}
 	return store, nil
+}
+
+func isInMemorySQLitePath(path string) bool {
+	p := strings.TrimSpace(path)
+	return p == "" || p == ":memory:" || strings.HasPrefix(p, "file::memory:")
+}
+
+func backupBeforeUpgrade(ctx context.Context, db *sqlite.DB, dbPath string, fromVer int) error {
+	dst := fmt.Sprintf("%s.v%d.bak", dbPath, fromVer)
+	if _, err := os.Stat(dst); err == nil {
+		dst = fmt.Sprintf("%s.v%d-%d.bak", dbPath, fromVer, time.Now().UnixMilli())
+	}
+	return vacuumIntoAtomic(ctx, db, dbPath, dst)
 }
 
 // SchemaVersion 返回当前打开的数据库 PRAGMA user_version。
@@ -152,4 +250,68 @@ func (s *Store) backfillMediaRefs(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+func asInt(v any) int {
+	switch n := v.(type) {
+	case int64:
+		return int(n)
+	case int:
+		return n
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+func asInt64(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	default:
+		return 0
+	}
+}
+
+func asFloat64(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int64:
+		return float64(n)
+	case int:
+		return float64(n)
+	default:
+		return 0
+	}
+}
+
+// titleOf 取第一行的前 40 个字。
+func titleOf(text string) string {
+	const limit = 40
+	runes := []rune(strings.TrimSpace(text))
+	for i, r := range runes {
+		if r == '\n' {
+			runes = runes[:i]
+			break
+		}
+	}
+	if len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return string(runes)
+}
+
+// newID 生成一个 UUID v4，和旧实现的会话 id 同一种格式。
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

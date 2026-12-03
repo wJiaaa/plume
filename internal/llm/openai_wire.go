@@ -1,71 +1,12 @@
-// openai_wire.go 提供 OpenAI Chat Completions 与 Responses 协议共享的重试封装、消息编码与图片 Data URI 工具。
+// openai_wire.go 提供 OpenAI Chat Completions 与 Responses 协议共享的消息编码、tool_result 多模态图片适配与 Data URI 辅助。
 package llm
 
 import (
-	"context"
-	"encoding/base64"
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
+	"fmt"
 	"strings"
-	"time"
-
-	"plume/internal/locales"
 )
 
-func runWithStreamRetry(
-	ctx context.Context,
-	cfgPolicy, optPolicy *RetryPolicy,
-	sleepFn func(context.Context, time.Duration) error,
-	cb StreamCallbacks,
-	once func(startedAt time.Time) (Message, bool, error),
-) (Message, error) {
-	policy := DefaultRetryPolicy()
-	if cfgPolicy != nil {
-		policy = *cfgPolicy
-	}
-	if optPolicy != nil {
-		policy = *optPolicy
-	}
-	maxRetries := 0
-	if policy.Enabled && policy.MaxRetries > 0 {
-		maxRetries = policy.MaxRetries
-	}
-	if sleepFn == nil {
-		sleepFn = sleepContext
-	}
-	startedAt := time.Now()
-	for attempt := 0; ; attempt++ {
-		reply, emitted, err := once(startedAt)
-		if err == nil || ctx.Err() != nil {
-			return reply, err
-		}
-		failure, ok := asFailure(err)
-		if !ok || !failure.Retryable() || emitted || attempt >= maxRetries {
-			return reply, err
-		}
-		delay := backoffDelay(policy, attempt+1, failure.RetryAfter)
-		if cb.OnRetry != nil {
-			cb.OnRetry(RetryNotice{
-				Attempt:     attempt + 1,
-				MaxAttempts: maxRetries,
-				Delay:       delay,
-				Reason:      failure.Summary,
-				Detail:      failure.Detail,
-			})
-		}
-		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
-			reply.StopReason = StopAborted
-			reply.ErrorMessage = ""
-			reply.FinishedAt = time.Now().UnixMilli()
-			reply.Timestamp = reply.FinishedAt
-			return reply, nil
-		}
-	}
-}
-
-func encodeOpenAIChatMessages(system string, history []Message, mediaDir string) ([]map[string]any, error) {
+func encodeOpenAIChatMessages(system string, history []Message, mediaDir string, supportsImages bool) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(history)+1)
 	if strings.TrimSpace(system) != "" {
 		out = append(out, map[string]any{"role": "system", "content": system})
@@ -82,7 +23,11 @@ func encodeOpenAIChatMessages(system string, history []Message, mediaDir string)
 						parts = append(parts, map[string]any{"type": "text", "text": c.Text})
 					}
 				case "image":
-					dataURI, err := encodeImageDataURI(c, mediaDir)
+					if !supportsImages {
+						parts = append(parts, map[string]any{"type": "text", "text": visionOmittedPlaceholder})
+						continue
+					}
+					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir)
 					if err != nil {
 						return nil, err
 					}
@@ -95,14 +40,46 @@ func encodeOpenAIChatMessages(system string, history []Message, mediaDir string)
 					}
 				}
 			}
+			var hoistedToolImages []map[string]any
 			for _, tr := range toolResults {
+				contentText := tr.Result
+				if len(tr.Images) > 0 {
+					for _, img := range tr.Images {
+						if !supportsImages {
+							contentText = appendLineText(contentText, visionOmittedPlaceholder)
+							continue
+						}
+						dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir)
+						if err != nil {
+							return nil, err
+						}
+						if dataURI == "" {
+							continue
+						}
+						contentText = appendLineText(contentText, fmt.Sprintf("[image %s: attached in the next message]", mt))
+						hoistedToolImages = append(hoistedToolImages, map[string]any{
+							"type":      "image_url",
+							"image_url": map[string]any{"url": dataURI},
+						})
+					}
+				}
 				out = append(out, map[string]any{
 					"role":         "tool",
 					"tool_call_id": tr.ToolUseID,
-					"content":      tr.Result,
+					"content":      contentText,
 				})
 			}
-			if len(parts) == 1 && parts[0]["type"] == "text" {
+			if len(hoistedToolImages) > 0 {
+				imgMsgParts := make([]map[string]any, 0, 1+len(hoistedToolImages)+len(parts))
+				imgMsgParts = append(imgMsgParts, map[string]any{
+					"type": "text",
+					"text": "Image(s) returned by the tool results above:",
+				})
+				imgMsgParts = append(imgMsgParts, hoistedToolImages...)
+				// 若同一条 user 消息既含带图 tool_result 又含用户追问，合并为单条 user 消息避免连续双 user 触网关 400。
+				imgMsgParts = append(imgMsgParts, parts...)
+				out = append(out, map[string]any{"role": "user", "content": imgMsgParts})
+			} else if len(parts) == 1 && parts[0]["type"] == "text" {
 				out = append(out, map[string]any{"role": "user", "content": parts[0]["text"]})
 			} else if len(parts) > 0 {
 				out = append(out, map[string]any{"role": "user", "content": parts})
@@ -116,16 +93,12 @@ func encodeOpenAIChatMessages(system string, history []Message, mediaDir string)
 					text.WriteString(c.Text)
 				case "tool_use":
 					if c.ID != "" && c.Name != "" {
-						args := strings.TrimSpace(string(c.Input))
-						if args == "" || !json.Valid([]byte(args)) {
-							args = "{}"
-						}
 						toolCalls = append(toolCalls, map[string]any{
 							"id":   c.ID,
 							"type": "function",
 							"function": map[string]any{
 								"name":      c.Name,
-								"arguments": args,
+								"arguments": string(ReplayToolArguments(c)),
 							},
 						})
 					}
@@ -134,11 +107,9 @@ func encodeOpenAIChatMessages(system string, history []Message, mediaDir string)
 			if text.Len() == 0 && len(toolCalls) == 0 {
 				continue
 			}
-			item := map[string]any{"role": "assistant"}
-			if text.Len() > 0 {
-				item["content"] = text.String()
-			} else {
-				item["content"] = nil
+			item := map[string]any{
+				"role":    "assistant",
+				"content": text.String(),
 			}
 			if len(toolCalls) > 0 {
 				item["tool_calls"] = toolCalls
@@ -149,12 +120,14 @@ func encodeOpenAIChatMessages(system string, history []Message, mediaDir string)
 	return out, nil
 }
 
-func encodeOpenAIResponsesInput(history []Message, mediaDir string) ([]map[string]any, error) {
+func encodeOpenAIResponsesInput(history []Message, mediaDir string, supportsImages bool, imageMode string) ([]map[string]any, error) {
+	lifted := strings.EqualFold(strings.TrimSpace(imageMode), "lifted")
 	var out []map[string]any
 	for _, msg := range SanitizeHistory(history) {
 		switch msg.Role {
 		case RoleUser:
 			var parts []map[string]any
+			var liftedImages []map[string]any
 			for _, c := range msg.Content {
 				switch c.Type {
 				case "text":
@@ -162,7 +135,11 @@ func encodeOpenAIResponsesInput(history []Message, mediaDir string) ([]map[strin
 						parts = append(parts, map[string]any{"type": "input_text", "text": c.Text})
 					}
 				case "image":
-					dataURI, err := encodeImageDataURI(c, mediaDir)
+					if !supportsImages {
+						parts = append(parts, map[string]any{"type": "input_text", "text": responsesVisionOmittedPlaceholder})
+						continue
+					}
+					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir)
 					if err != nil {
 						return nil, err
 					}
@@ -170,20 +147,41 @@ func encodeOpenAIResponsesInput(history []Message, mediaDir string) ([]map[strin
 						parts = append(parts, map[string]any{"type": "input_image", "image_url": dataURI})
 					}
 				case "tool_result":
-					if c.ToolUseID != "" {
-						out = append(out, map[string]any{
-							"type":    "function_call_output",
-							"call_id": c.ToolUseID,
-							"output":  c.Result,
-						})
+					if c.ToolUseID == "" {
+						continue
 					}
+					outputVal, extraImgs, err := encodeResponsesToolResultOutput(c, mediaDir, supportsImages, lifted)
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, map[string]any{
+						"type":    "function_call_output",
+						"call_id": c.ToolUseID,
+						"output":  outputVal,
+					})
+					liftedImages = append(liftedImages, extraImgs...)
 				}
 			}
-			if len(parts) > 0 {
+			if len(liftedImages) > 0 {
+				msgParts := make([]map[string]any, 0, 1+len(liftedImages)+len(parts))
+				msgParts = append(msgParts, map[string]any{
+					"type": "input_text",
+					"text": "Image(s) returned by the tool results above:",
+				})
+				msgParts = append(msgParts, liftedImages...)
+				msgParts = append(msgParts, parts...)
+				out = append(out, map[string]any{"type": "message", "role": "user", "content": msgParts})
+			} else if len(parts) > 0 {
 				out = append(out, map[string]any{"type": "message", "role": "user", "content": parts})
 			}
 		case RoleAssistant:
 			var parts []map[string]any
+			flushAssistantText := func() {
+				if len(parts) > 0 {
+					out = append(out, map[string]any{"type": "message", "role": "assistant", "content": parts})
+					parts = nil
+				}
+			}
 			for _, c := range msg.Content {
 				switch c.Type {
 				case "text":
@@ -192,45 +190,84 @@ func encodeOpenAIResponsesInput(history []Message, mediaDir string) ([]map[strin
 					}
 				case "tool_use":
 					if c.ID != "" && c.Name != "" {
-						args := strings.TrimSpace(string(c.Input))
-						if args == "" || !json.Valid([]byte(args)) {
-							args = "{}"
-						}
+						// 保持原始块顺序：先输出之前的助手文本消息，再追加 function_call，避免块序倒置。
+						flushAssistantText()
 						out = append(out, map[string]any{
 							"type":      "function_call",
 							"call_id":   c.ID,
 							"name":      c.Name,
-							"arguments": args,
+							"arguments": string(ReplayToolArguments(c)),
 						})
 					}
 				}
 			}
-			if len(parts) > 0 {
-				out = append(out, map[string]any{"type": "message", "role": "assistant", "content": parts})
-			}
+			flushAssistantText()
 		}
 	}
 	return out, nil
 }
 
-func encodeImageDataURI(part Content, mediaDir string) (string, error) {
-	data := part.Data
-	if data == "" && part.Path != "" && mediaDir != "" {
-		raw, err := os.ReadFile(filepath.Join(mediaDir, filepath.Base(part.Path)))
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return "", nil
-			}
-			return "", locales.Wrap(locales.LlmReadImageFailed(err.Error()), err)
+func encodeResponsesToolResultOutput(tr Content, mediaDir string, supportsImages, lifted bool) (any, []map[string]any, error) {
+	if len(tr.Images) == 0 {
+		return tr.Result, nil, nil
+	}
+	if !supportsImages {
+		text := tr.Result
+		for range tr.Images {
+			text = appendLineText(text, responsesVisionOmittedPlaceholder)
 		}
-		data = base64.StdEncoding.EncodeToString(raw)
+		return text, nil, nil
 	}
-	if data == "" {
-		return "", nil
+	if lifted {
+		text := tr.Result
+		var hoisted []map[string]any
+		for _, img := range tr.Images {
+			dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir)
+			if err != nil {
+				return nil, nil, err
+			}
+			if dataURI == "" {
+				continue
+			}
+			text = appendLineText(text, fmt.Sprintf("[image %s: attached in the next message]", mt))
+			hoisted = append(hoisted, map[string]any{"type": "input_image", "image_url": dataURI})
+		}
+		return text, hoisted, nil
 	}
-	mt := part.MediaType
-	if mt == "" {
-		mt = "image/png"
+
+	var items []map[string]any
+	if tr.Result != "" {
+		items = append(items, map[string]any{"type": "input_text", "text": tr.Result})
 	}
-	return "data:" + mt + ";base64," + data, nil
+	hasImage := false
+	for _, img := range tr.Images {
+		dataURI, _, err := encodeImageDataURIWithMIME(img, mediaDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if dataURI == "" {
+			continue
+		}
+		hasImage = true
+		items = append(items, map[string]any{"type": "input_image", "image_url": dataURI})
+	}
+	if !hasImage {
+		return tr.Result, nil, nil
+	}
+	return items, nil, nil
+}
+
+func encodeImageDataURIWithMIME(part Content, mediaDir string) (string, string, error) {
+	mt, data, err := resolveWireImageBase64(part, mediaDir)
+	if err != nil || data == "" {
+		return "", "", err
+	}
+	return "data:" + mt + ";base64," + data, mt, nil
+}
+
+func appendLineText(base, extra string) string {
+	if base == "" {
+		return extra
+	}
+	return base + "\n" + extra
 }

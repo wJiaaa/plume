@@ -1,4 +1,4 @@
-// anthropic.go 实现 Anthropic Messages API 客户端配置、流式调用入口与单次 SSE 流解析主循环。
+// anthropic.go 实现 Anthropic Messages API 客户端配置、双轨流式调用入口与单次 SSE 流解析主循环。
 package llm
 
 import (
@@ -6,25 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"plume/internal/locales"
 )
-
-// defaultAnthropicClient 设置连接、TLS 与首字节响应头超时（不设总 Client.Timeout，避免打断正常长流式回复）。
-var defaultAnthropicClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 60 * time.Second,
-		IdleConnTimeout:       90 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	},
-}
 
 // Anthropic 的 Messages 协议，`api` 字段记的名字和旧实现一致。
 const anthropicAPI = "anthropic-messages"
@@ -40,10 +27,12 @@ type AnthropicConfig struct {
 	Model   string
 	// MaxTokens 为 0 时用 defaultMaxTokens。
 	MaxTokens int
-	// Client 为空时用 http.DefaultClient。
+	// Client 为空时用带连接与响应头超时的 defaultStreamHTTPClient。
 	Client *http.Client
-	// Retry 为空时使用默认重试策略（Enabled=true, MaxRetries=3）。
+	// Retry 为空时使用默认重试策略。
 	Retry *RetryPolicy
+	// RetryProvider 非空时在每次重试前动态获取策略，支持在途热生效。
+	RetryProvider func() RetryPolicy
 	// Sleep 可在测试中替换，避免真实等待。
 	Sleep func(context.Context, time.Duration) error
 }
@@ -62,63 +51,44 @@ func (a *Anthropic) Stream(ctx context.Context, history []Message, onText func(s
 	return a.StreamWithOptions(ctx, history, StreamOptions{}, StreamCallbacks{OnText: onText})
 }
 
-// StreamWithOptions 发一次带思考块、工具定义、图片与自动退避重试支持的流式请求。
+// StreamWithOptions 发一次带缓存断点、思考块、多模态工具结果与双轨重试支持的流式请求。
 func (a *Anthropic) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	policy := DefaultRetryPolicy()
-	if a.config.Retry != nil {
-		policy = *a.config.Retry
-	}
-	if opts.Retry != nil {
-		policy = *opts.Retry
-	}
-	maxRetries := 0
-	if policy.Enabled && policy.MaxRetries > 0 {
-		maxRetries = policy.MaxRetries
-	}
-	sleepFn := a.config.Sleep
-	if sleepFn == nil {
-		sleepFn = sleepContext
-	}
-
-	startedAt := time.Now()
-	for attempt := 0; ; attempt++ {
-		reply, emitted, err := a.streamOnce(ctx, history, opts, cb, startedAt)
-		if err == nil || ctx.Err() != nil {
-			return reply, err
-		}
-		failure, ok := asFailure(err)
-		if !ok || !failure.Retryable() || emitted || attempt >= maxRetries {
-			return reply, err
-		}
-		delay := backoffDelay(policy, attempt+1, failure.RetryAfter)
-		if cb.OnRetry != nil {
-			cb.OnRetry(RetryNotice{
-				Attempt:     attempt + 1,
-				MaxAttempts: maxRetries,
-				Delay:       delay,
-				Reason:      failure.Summary,
-				Detail:      failure.Detail,
-			})
-		}
-		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
-			reply.StopReason = StopAborted
-			reply.ErrorMessage = ""
-			reply.FinishedAt = time.Now().UnixMilli()
-			reply.Timestamp = reply.FinishedAt
-			return reply, nil
-		}
-	}
+	return runWithStreamRetry(
+		ctx,
+		a.config.Retry,
+		opts.Retry,
+		pickRetryProvider(a.config.RetryProvider, opts.RetryProvider),
+		a.config.Sleep,
+		cb,
+		func(startedAt time.Time) (Message, bool, error) {
+			return a.streamOnce(ctx, history, opts, cb, startedAt)
+		},
+	)
 }
 
 type streamBlock struct {
-	index     int
-	kind      string // "text" | "thinking" | "tool_use"
-	id        string
-	name      string
-	text      strings.Builder
-	thinking  strings.Builder
-	signature strings.Builder
-	inputJSON strings.Builder
+	index       int
+	kind        string // "text" | "thinking" | "tool_use"
+	id          string
+	name        string
+	text        strings.Builder
+	thinking    strings.Builder
+	signature   strings.Builder
+	inputJSON   strings.Builder
+	toolEmitted bool
+}
+
+func (b *streamBlock) toToolUseContent() Content {
+	raw := b.inputJSON.String()
+	normalized, malformed := ParseToolArguments(raw)
+	return Content{
+		Type:           "tool_use",
+		ID:             b.id,
+		Name:           b.name,
+		Input:          normalized,
+		RawInput:       strings.TrimSpace(raw),
+		InputMalformed: malformed,
+	}
 }
 
 func (a *Anthropic) streamOnce(
@@ -171,16 +141,7 @@ func (a *Anthropic) streamOnce(
 				}
 			case "tool_use":
 				if b.id != "" && b.name != "" {
-					raw := strings.TrimSpace(b.inputJSON.String())
-					if !isJSONObject([]byte(raw)) {
-						raw = "{}"
-					}
-					content = append(content, Content{
-						Type:  "tool_use",
-						ID:    b.id,
-						Name:  b.name,
-						Input: json.RawMessage(raw),
-					})
+					content = append(content, b.toToolUseContent())
 				}
 			default:
 				if b.text.Len() > 0 {
@@ -219,7 +180,7 @@ func (a *Anthropic) streamOnce(
 	}
 	client := a.config.Client
 	if client == nil {
-		client = defaultAnthropicClient
+		client = defaultStreamHTTPClient
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -232,7 +193,7 @@ func (a *Anthropic) streamOnce(
 	}
 
 	stopReason := ""
-	err = readEvents(response.Body, func(event string, data []byte) error {
+	err = readEventsWithTimeout(ctx, response.Body, opts.IdleTimeout, func(event string, data []byte) error {
 		var payload anthropicEvent
 		if err := json.Unmarshal(data, &payload); err != nil {
 			return Failure{
@@ -309,17 +270,11 @@ func (a *Anthropic) streamOnce(
 				}
 			}
 		case "content_block_stop":
-			if b := findLatestByIndex(payload.Index); b != nil && b.kind == "tool_use" && b.id != "" && b.name != "" && cb.OnToolUse != nil {
-				raw := strings.TrimSpace(b.inputJSON.String())
-				if !isJSONObject([]byte(raw)) {
-					raw = "{}"
+			if b := findLatestByIndex(payload.Index); b != nil && b.kind == "tool_use" && b.id != "" && b.name != "" && !b.toolEmitted {
+				b.toolEmitted = true
+				if cb.OnToolUse != nil {
+					cb.OnToolUse(b.toToolUseContent())
 				}
-				cb.OnToolUse(Content{
-					Type:  "tool_use",
-					ID:    b.id,
-					Name:  b.name,
-					Input: json.RawMessage(raw),
-				})
 			}
 		case "message_delta":
 			if payload.Delta.StopReason != "" {
@@ -336,9 +291,19 @@ func (a *Anthropic) streamOnce(
 	if err != nil {
 		return failed(err)
 	}
-	switch stopReason {
-	case "":
+	if stopReason == "" {
 		return failed(Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
+	}
+	// 仅在确认流正常到达终态（stopReason 非空）后，为省略 content_block_stop 的代理补发 OnToolUse。
+	if cb.OnToolUse != nil {
+		for _, b := range blocks {
+			if b.kind == "tool_use" && b.id != "" && b.name != "" && !b.toolEmitted {
+				b.toolEmitted = true
+				cb.OnToolUse(b.toToolUseContent())
+			}
+		}
+	}
+	switch stopReason {
 	case "tool_use":
 		return finish(StopToolUse, nil)
 	case "max_tokens":

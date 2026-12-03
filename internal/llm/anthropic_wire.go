@@ -1,21 +1,15 @@
-// anthropic_wire.go 负责 Anthropic HTTP 请求构造、内容块编码、SSE 事件读取与协议数据结构。
+// anthropic_wire.go 负责 Anthropic HTTP 请求构造、cache_control 断点、多模态 tool_result 编码与协议数据结构。
 package llm
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
-
-	"plume/internal/locales"
 )
+
+var ephemeralCacheControl = &anthropicCacheControl{Type: "ephemeral"}
 
 func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts StreamOptions) (*http.Request, error) {
 	maxTokens := opts.MaxTokens
@@ -53,10 +47,11 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts Stre
 		thinkingCfg = &anthropicThinkingConfig{Type: "disabled"}
 	}
 
+	supportsImages := supportsImagesFlag(opts.SupportsImages)
 	sanitized := SanitizeHistory(history)
 	messages := make([]anthropicMessage, 0, len(sanitized))
 	for _, message := range sanitized {
-		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir)
+		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir, supportsImages)
 		if err != nil {
 			return nil, err
 		}
@@ -76,15 +71,45 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts Stre
 			Content: blocks,
 		})
 	}
+
+	// 按旧版契约：system、tools 末项与末尾至多 2 条对话消息各挂 1 处 ephemeral cache_control（上限 4 处）。
+	applyAnthropicMessageCacheBreakpoints(messages, 2)
+
+	var systemBlocks []anthropicSystemBlock
+	if strings.TrimSpace(opts.System) != "" {
+		systemBlocks = []anthropicSystemBlock{{
+			Type:         "text",
+			Text:         opts.System,
+			CacheControl: ephemeralCacheControl,
+		}}
+	}
+	var tools []anthropicTool
+	if len(opts.Tools) > 0 {
+		tools = make([]anthropicTool, len(opts.Tools))
+		for i, t := range opts.Tools {
+			tools[i] = anthropicTool{
+				Name:        t.Name,
+				Description: t.Description,
+				InputSchema: t.InputSchema,
+			}
+		}
+		tools[len(tools)-1].CacheControl = ephemeralCacheControl
+	}
+	var meta *anthropicMetadata
+	if strings.TrimSpace(opts.SessionID) != "" {
+		meta = &anthropicMetadata{UserID: strings.TrimSpace(opts.SessionID)}
+	}
+
 	body, err := json.Marshal(anthropicRequest{
 		Model:        a.config.Model,
 		MaxTokens:    maxTokens,
-		System:       opts.System,
+		System:       systemBlocks,
 		Stream:       true,
 		Thinking:     thinkingCfg,
 		OutputConfig: outputConfig,
-		Tools:        opts.Tools,
+		Tools:        tools,
 		Messages:     messages,
+		Metadata:     meta,
 	})
 	if err != nil {
 		return nil, err
@@ -101,8 +126,43 @@ func (a *Anthropic) newRequest(ctx context.Context, history []Message, opts Stre
 	return request, nil
 }
 
-func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContentBlock, error) {
+func applyAnthropicMessageCacheBreakpoints(messages []anthropicMessage, maxBreakpoints int) {
+	placed := 0
+	for i := len(messages) - 1; i >= 0 && placed < maxBreakpoints; i-- {
+		blocks := messages[i].Content
+		for j := len(blocks) - 1; j >= 0; j-- {
+			if blocks[j].Type == "thinking" || blocks[j].Type == "redacted_thinking" {
+				continue
+			}
+			// Anthropic 禁止对空内容块挂 cache_control（如空 tool_result 或空 text）。
+			if isEmptyAnthropicBlock(blocks[j]) {
+				continue
+			}
+			blocks[j].CacheControl = ephemeralCacheControl
+			placed++
+			break
+		}
+	}
+}
+
+func isEmptyAnthropicBlock(b anthropicContentBlock) bool {
+	switch b.Type {
+	case "text":
+		return strings.TrimSpace(b.Text) == ""
+	case "tool_result":
+		if s, ok := b.Content.(string); ok {
+			return s == ""
+		}
+		return b.Content == nil
+	default:
+		return false
+	}
+}
+
+func encodeAnthropicBlocks(message Message, mediaDir string, supportsImages bool) ([]anthropicContentBlock, error) {
 	blocks := make([]anthropicContentBlock, 0, len(message.Content))
+	var hoistedImages []anthropicContentBlock
+
 	for _, part := range message.Content {
 		switch part.Type {
 		case "thinking":
@@ -115,64 +175,43 @@ func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContent
 			}
 		case "tool_use":
 			if message.Role == RoleAssistant && part.ID != "" && part.Name != "" {
-				in := part.Input
-				if !isJSONObject(in) {
-					in = json.RawMessage(`{}`)
-				}
 				blocks = append(blocks, anthropicContentBlock{
 					Type:  "tool_use",
 					ID:    part.ID,
 					Name:  part.Name,
-					Input: in,
+					Input: ReplayToolArguments(part),
 				})
 			}
 		case "tool_result":
 			if message.Role == RoleUser && part.ToolUseID != "" {
-				blocks = append(blocks, anthropicContentBlock{
-					Type:      "tool_result",
-					ToolUseID: part.ToolUseID,
-					Content:   part.Result,
-					IsError:   part.IsError,
-				})
+				block, hoisted, err := encodeAnthropicToolResult(part, mediaDir, supportsImages)
+				if err != nil {
+					return nil, err
+				}
+				blocks = append(blocks, block)
+				hoistedImages = append(hoistedImages, hoisted...)
 			}
 		case "image":
 			if message.Role != RoleUser {
 				continue
 			}
-			data := part.Data
-			if data == "" && part.Path != "" && mediaDir != "" {
-				imgPath := filepath.Join(mediaDir, filepath.Base(part.Path))
-				info, statErr := os.Stat(imgPath)
-				if statErr != nil {
-					if errors.Is(statErr, os.ErrNotExist) {
-						continue
-					}
-					return nil, locales.Wrap(locales.LlmReadImageFailed(statErr.Error()), statErr)
-				}
-				if !info.Mode().IsRegular() || info.Size() > maxWireImageBytes {
-					continue
-				}
-				raw, err := os.ReadFile(imgPath)
-				if err != nil {
-					if errors.Is(err, os.ErrNotExist) {
-						continue
-					}
-					return nil, locales.Wrap(locales.LlmReadImageFailed(err.Error()), err)
-				}
-				data = base64.StdEncoding.EncodeToString(raw)
-			}
-			if data == "" {
+			if !supportsImages {
+				blocks = append(blocks, anthropicContentBlock{Type: "text", Text: visionOmittedPlaceholder})
 				continue
 			}
-			mediaType := part.MediaType
-			if mediaType == "" {
-				mediaType = "image/png"
+			mt, data, err := resolveWireImageBase64(part, mediaDir)
+			if err != nil {
+				return nil, err
+			}
+			normMT, ok := normalizeAnthropicImageMediaType(mt)
+			if !ok || data == "" {
+				continue
 			}
 			blocks = append(blocks, anthropicContentBlock{
 				Type: "image",
 				Source: &anthropicImageSource{
 					Type:      "base64",
-					MediaType: mediaType,
+					MediaType: normMT,
 					Data:      data,
 				},
 			})
@@ -182,7 +221,78 @@ func encodeAnthropicBlocks(message Message, mediaDir string) ([]anthropicContent
 			}
 		}
 	}
+	if len(hoistedImages) > 0 {
+		blocks = append(blocks, hoistedImages...)
+	}
 	return blocks, nil
+}
+
+func encodeAnthropicToolResult(part Content, mediaDir string, supportsImages bool) (anthropicContentBlock, []anthropicContentBlock, error) {
+	block := anthropicContentBlock{
+		Type:      "tool_result",
+		ToolUseID: part.ToolUseID,
+		IsError:   part.IsError,
+	}
+	if len(part.Images) == 0 {
+		text := part.Result
+		if part.IsError && strings.TrimSpace(text) == "" {
+			text = "Tool failed with no output."
+		}
+		block.Content = text
+		return block, nil, nil
+	}
+	if !supportsImages {
+		text := part.Result
+		for range part.Images {
+			if text != "" {
+				text += "\n"
+			}
+			text += visionOmittedPlaceholder
+		}
+		block.Content = text
+		return block, nil, nil
+	}
+
+	var imgBlocks []anthropicContentBlock
+	var imgParts []anthropicToolResultPart
+	for _, img := range part.Images {
+		mt, data, err := resolveWireImageBase64(img, mediaDir)
+		if err != nil {
+			return anthropicContentBlock{}, nil, err
+		}
+		normMT, ok := normalizeAnthropicImageMediaType(mt)
+		if !ok || data == "" {
+			continue
+		}
+		src := &anthropicImageSource{Type: "base64", MediaType: normMT, Data: data}
+		imgBlocks = append(imgBlocks, anthropicContentBlock{Type: "image", Source: src})
+		imgParts = append(imgParts, anthropicToolResultPart{Type: "image", Source: src})
+	}
+	if len(imgParts) == 0 {
+		text := part.Result
+		if part.IsError && strings.TrimSpace(text) == "" {
+			text = "Tool failed with no output."
+		}
+		block.Content = text
+		return block, nil, nil
+	}
+	// Anthropic API 不允许 is_error=true 的 tool_result 内嵌图片块，必须提升至该 user 消息的 tool_result 之后。
+	if part.IsError {
+		text := part.Result
+		if strings.TrimSpace(text) == "" {
+			text = "Tool failed with no output."
+		}
+		block.Content = text
+		return block, imgBlocks, nil
+	}
+
+	parts := make([]anthropicToolResultPart, 0, 1+len(imgParts))
+	if part.Result != "" {
+		parts = append(parts, anthropicToolResultPart{Type: "text", Text: part.Result})
+	}
+	parts = append(parts, imgParts...)
+	block.Content = parts
+	return block, nil, nil
 }
 
 // joinURL 拼地址，避开 `/v1/v1`：用户常把 base 填成 `https://host/v1`（旧实现 endpoint.ts 里同一条规则）。
@@ -193,11 +303,6 @@ func joinURL(base, path string) string {
 	}
 	return base + path
 }
-
-const (
-	maxSSEEventBytes  = 16 << 20 // 单个 SSE 事件累计载荷上限 16 MiB
-	maxWireImageBytes = 20 << 20 // 发送给模型的本地图片单文件上限 20 MiB
-)
 
 func orderWireAssistantBlocks(blocks []anthropicContentBlock) []anthropicContentBlock {
 	hasNonThinking := false
@@ -227,135 +332,4 @@ func orderWireAssistantBlocks(blocks []anthropicContentBlock) []anthropicContent
 		}
 	}
 	return out
-}
-
-// readEvents 按 SSE 的规则把流切成事件，每个事件调一次 handle。
-func readEvents(body io.Reader, handle func(event string, data []byte) error) error {
-	scanner := bufio.NewScanner(body)
-	// 一个事件可能很长（一段大的工具参数），默认 64KB 的行上限不够。
-	scanner.Buffer(make([]byte, 64*1024), maxSSEEventBytes)
-	event := ""
-	var data bytes.Buffer
-	dispatch := func() error {
-		defer func() {
-			event = ""
-			data.Reset()
-		}()
-		if data.Len() == 0 {
-			return nil
-		}
-		return handle(event, data.Bytes())
-	}
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			if err := dispatch(); err != nil {
-				return err
-			}
-			continue
-		}
-		field, value, _ := strings.Cut(line, ":")
-		value = strings.TrimPrefix(value, " ")
-		switch field {
-		case "event":
-			event = value
-		case "data":
-			if data.Len()+len(value)+1 > maxSSEEventBytes {
-				return Failure{
-					Kind:    FailureUpstream,
-					Summary: locales.LlmBadStreamEvent(event),
-					Detail:  "SSE event exceeds 16 MiB limit",
-				}
-			}
-			if data.Len() > 0 {
-				data.WriteByte('\n')
-			}
-			data.WriteString(value)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return classifyTransportError(locales.Wrap(locales.LlmReadStreamDisconnected(err.Error()), err))
-	}
-	return dispatch()
-}
-
-type anthropicThinkingConfig struct {
-	Type         string `json:"type"`
-	BudgetTokens int    `json:"budget_tokens,omitempty"`
-}
-
-type anthropicOutputConfig struct {
-	Effort string `json:"effort,omitempty"`
-}
-
-type anthropicRequest struct {
-	Model        string                   `json:"model"`
-	MaxTokens    int                      `json:"max_tokens"`
-	System       string                   `json:"system,omitempty"`
-	Stream       bool                     `json:"stream"`
-	Thinking     *anthropicThinkingConfig `json:"thinking,omitempty"`
-	OutputConfig *anthropicOutputConfig   `json:"output_config,omitempty"`
-	Tools        []ToolDefinition         `json:"tools,omitempty"`
-	Messages     []anthropicMessage       `json:"messages"`
-}
-
-type anthropicMessage struct {
-	Role    string                  `json:"role"`
-	Content []anthropicContentBlock `json:"content"`
-}
-
-type anthropicImageSource struct {
-	Type      string `json:"type"`
-	MediaType string `json:"media_type"`
-	Data      string `json:"data"`
-}
-
-type anthropicContentBlock struct {
-	Type      string                `json:"type"`
-	Text      string                `json:"text,omitempty"`
-	Thinking  string                `json:"thinking,omitempty"`
-	Signature string                `json:"signature,omitempty"`
-	Source    *anthropicImageSource `json:"source,omitempty"`
-	ID        string                `json:"id,omitempty"`
-	Name      string                `json:"name,omitempty"`
-	Input     json.RawMessage       `json:"input,omitempty"`
-	ToolUseID string                `json:"tool_use_id,omitempty"`
-	Content   string                `json:"content,omitempty"`
-	IsError   bool                  `json:"is_error,omitempty"`
-}
-
-type anthropicUsage struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-}
-
-type anthropicContentBlockStart struct {
-	Type  string          `json:"type"`
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Input json.RawMessage `json:"input"`
-}
-
-type anthropicEvent struct {
-	Type         string                      `json:"type"`
-	Index        int                         `json:"index"`
-	ContentBlock *anthropicContentBlockStart `json:"content_block"`
-	Message      struct {
-		Usage *anthropicUsage `json:"usage"`
-	} `json:"message"`
-	Delta struct {
-		Type        string `json:"type"`
-		Text        string `json:"text"`
-		Thinking    string `json:"thinking"`
-		Signature   string `json:"signature"`
-		PartialJSON string `json:"partial_json"`
-		StopReason  string `json:"stop_reason"`
-	} `json:"delta"`
-	Usage *anthropicUsage `json:"usage"`
-	Error struct {
-		Type    string `json:"type"`
-		Message string `json:"message"`
-	} `json:"error"`
 }

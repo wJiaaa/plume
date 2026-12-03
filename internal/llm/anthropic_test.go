@@ -288,8 +288,8 @@ func TestAnthropicToolUseAndSanitizeHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.System != "你是代码助手" || len(got.Tools) != 1 || got.Tools[0].Name != "read" {
-		t.Fatalf("请求未携带 system/tools：%+v", got)
+	if len(got.System) != 1 || got.System[0].Text != "你是代码助手" || got.System[0].CacheControl == nil || len(got.Tools) != 1 || got.Tools[0].Name != "read" || got.Tools[0].CacheControl == nil {
+		t.Fatalf("请求未携带带缓存断点的 system/tools：%+v", got)
 	}
 	if reply.StopReason != StopToolUse || len(reply.ToolUses()) != 1 {
 		t.Fatalf("应返回 StopToolUse 和 1 个工具调用：%+v", reply)

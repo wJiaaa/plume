@@ -3,10 +3,8 @@ package session
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -86,9 +84,12 @@ type Stats struct {
 
 // Store 是一个会话库，可以在任意 goroutine 里并发使用；写操作由 mu 串行化以防丢更新与序号冲突。
 type Store struct {
-	mu   sync.Mutex
-	db   *sqlite.DB
-	path string
+	mu                sync.Mutex
+	db                *sqlite.DB
+	path              string
+	closed            bool
+	drafts            *draftManager
+	walThresholdBytes int64
 }
 
 func (s *Store) Path() string {
@@ -98,7 +99,20 @@ func (s *Store) Path() string {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.db.Close()
+	if s.closed {
+		return nil
+	}
+	// 先阻止新增 UpdateDraft 并停止定时器，再在同锁内一次性刷盘并关库，彻底消除丢草稿窗口。
+	if s.drafts != nil {
+		s.drafts.markClosing()
+	}
+	flushErr := s.flushAllDraftsLocked(context.Background())
+	s.closed = true
+	if s.drafts != nil {
+		s.drafts.stopAll()
+	}
+	closeErr := s.db.Close()
+	return errors.Join(flushErr, closeErr)
 }
 
 // Create 新建一个空会话。
@@ -235,13 +249,17 @@ func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effor
 	})
 }
 
-// Delete 永久删除会话及其全部消息与队列记录（由外键 ON DELETE CASCADE 级联清理）。
+// Delete 永久删除会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.drafts != nil {
+		s.drafts.dropMem(sessionID)
+	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
 		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
 	}
+	s.reclaimAfterDeleteLocked(ctx)
 	return nil
 }
 
@@ -336,55 +354,4 @@ func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func
 		return Summary{}, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return summary, nil
-}
-
-func asInt(v any) int {
-	switch n := v.(type) {
-	case int64:
-		return int(n)
-	case int:
-		return n
-	case float64:
-		return int(n)
-	default:
-		return 0
-	}
-}
-
-func asInt64(v any) int64 {
-	switch n := v.(type) {
-	case int64:
-		return n
-	case int:
-		return int64(n)
-	case float64:
-		return int64(n)
-	default:
-		return 0
-	}
-}
-
-// titleOf 取第一行的前 40 个字。
-func titleOf(text string) string {
-	const limit = 40
-	runes := []rune(strings.TrimSpace(text))
-	for i, r := range runes {
-		if r == '\n' {
-			runes = runes[:i]
-			break
-		}
-	}
-	if len(runes) > limit {
-		return string(runes[:limit]) + "…"
-	}
-	return string(runes)
-}
-
-// newID 生成一个 UUID v4，和旧实现的会话 id 同一种格式。
-func newID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

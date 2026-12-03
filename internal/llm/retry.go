@@ -1,144 +1,141 @@
+// retry.go 实现双轨独立计数（网络中断 vs 上游故障）、固定 ±20% 抖动/线性/指数退避、无限重试、5 分钟 Retry-After 与在途热生效重试循环。
 package llm
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"strconv"
-	"strings"
+	"math/rand/v2"
 	"time"
-
-	"plume/internal/locales"
 )
 
-// FailureKind 把请求错误分为网络故障、上游临时故障和不可重试的终局错误。
-// 原则同旧版 failure.ts：只有明确重发也不会改变结果的才是 Fatal，其余默认可重试。
-type FailureKind string
-
-const (
-	FailureNetwork  FailureKind = "network"
-	FailureUpstream FailureKind = "upstream"
-	FailureFatal    FailureKind = "fatal"
-)
-
-// Failure 描述一次模型调用失败的分类结果。
-type Failure struct {
-	Kind       FailureKind
-	Summary    string
-	Detail     string
-	RetryAfter time.Duration
-	StatusCode int
+// jitterFactorFn 生成 [0.8, 1.2] 区间的固定间隔 ±20% 抖动系数；测试可替换以实现确定性断言。
+var jitterFactorFn = func() float64 {
+	return 0.8 + rand.Float64()*0.4
 }
 
-func (f Failure) Retryable() bool {
-	return f.Kind == FailureNetwork || f.Kind == FailureUpstream
-}
-
-func (f Failure) Error() string {
-	if f.Detail != "" && f.Detail != f.Summary {
-		return locales.LlmFailureWithDetail(f.Summary, f.Detail)
+func runWithStreamRetry(
+	ctx context.Context,
+	cfgPolicy, optPolicy *RetryPolicy,
+	provider func() RetryPolicy,
+	sleepFn func(context.Context, time.Duration) error,
+	cb StreamCallbacks,
+	once func(startedAt time.Time) (Message, bool, error),
+) (Message, error) {
+	if sleepFn == nil {
+		sleepFn = sleepContext
 	}
-	return f.Summary
-}
+	startedAt := time.Now()
+	networkAttempts := 0
+	upstreamAttempts := 0
 
-func classifyHTTPFailure(statusCode int, statusText string, header http.Header, body string) Failure {
-	detail := extractAPIErrorMessage(body)
-	if detail == "" {
-		detail = strings.TrimSpace(body)
-	}
-	detail = truncateRuneString(detail, 600)
-	retryAfter := parseRetryAfter(header.Get("Retry-After"), time.Now())
-
-	switch statusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return Failure{Kind: FailureFatal, Summary: locales.LlmAuthFailed(statusCode), Detail: detail, StatusCode: statusCode}
-	case http.StatusPaymentRequired:
-		return Failure{Kind: FailureFatal, Summary: locales.LlmQuotaExceeded(), Detail: detail, StatusCode: statusCode}
-	case http.StatusNotFound:
-		return Failure{Kind: FailureFatal, Summary: locales.LlmNotFound(), Detail: detail, StatusCode: statusCode}
-	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusRequestEntityTooLarge:
-		lower := strings.ToLower(detail)
-		if strings.Contains(lower, "overloaded") || strings.Contains(lower, "rate_limit") || strings.Contains(lower, "too many requests") {
-			return Failure{Kind: FailureUpstream, Summary: locales.LlmUpstreamBusy(statusCode), Detail: detail, RetryAfter: retryAfter, StatusCode: statusCode}
+	resolvePolicy := func() RetryPolicy {
+		if provider != nil {
+			return provider()
 		}
-		return Failure{Kind: FailureFatal, Summary: locales.LlmBadRequest(statusCode), Detail: detail, StatusCode: statusCode}
-	case http.StatusTooManyRequests:
-		return Failure{Kind: FailureUpstream, Summary: locales.LlmRateLimited(), Detail: detail, RetryAfter: retryAfter, StatusCode: statusCode}
-	case http.StatusRequestTimeout, 499, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 529:
-		return Failure{Kind: FailureUpstream, Summary: locales.LlmUnavailable(statusCode), Detail: detail, RetryAfter: retryAfter, StatusCode: statusCode}
-	default:
-		if statusCode >= 500 {
-			return Failure{Kind: FailureUpstream, Summary: locales.LlmStatusReturned(statusText), Detail: detail, RetryAfter: retryAfter, StatusCode: statusCode}
+		if optPolicy != nil {
+			return *optPolicy
 		}
-		return Failure{Kind: FailureFatal, Summary: locales.LlmStatusReturned(statusText), Detail: detail, StatusCode: statusCode}
+		if cfgPolicy != nil {
+			return *cfgPolicy
+		}
+		return DefaultRetryPolicy()
 	}
-}
 
-func classifyStreamEventError(errType, message string) Failure {
-	detail := strings.TrimSpace(message)
-	if detail == "" {
-		detail = strings.TrimSpace(errType)
-	}
-	switch errType {
-	case "authentication_error", "permission_error", "invalid_request_error", "not_found_error", "request_too_large":
-		return Failure{Kind: FailureFatal, Summary: locales.LlmServiceError(), Detail: detail}
-	case "rate_limit_error", "overloaded_error", "api_error", "":
-		return Failure{Kind: FailureUpstream, Summary: locales.LlmStreamInterrupted(), Detail: detail}
-	default:
-		return Failure{Kind: FailureUpstream, Summary: locales.LlmServiceError(), Detail: detail}
-	}
-}
+	for {
+		reply, emitted, err := once(startedAt)
+		if err == nil || ctx.Err() != nil {
+			return reply, err
+		}
+		failure, ok := asFailure(err)
+		if !ok || !failure.Retryable() {
+			return reply, err
+		}
+		// 若已向调用方吐出部分增量，仅在调用方支持 OnReset 清屏重建时才重试，防止重复输出半截脏文本。
+		if emitted && cb.OnReset == nil {
+			return reply, err
+		}
 
-func classifyTransportError(err error) Failure {
-	return Failure{
-		Kind:    FailureNetwork,
-		Summary: locales.LlmConnectFailed(),
-		Detail:  truncateRuneString(err.Error(), 600),
-	}
-}
+		// 每次重试前动态读取策略，确保用户在运行中调整开关、策略或次数立刻在途热生效。
+		policy := resolvePolicy()
+		if !policy.Enabled {
+			return reply, err
+		}
 
-func extractAPIErrorMessage(body string) string {
-	trimmed := strings.TrimSpace(body)
-	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
-		return trimmed
-	}
-	var payload struct {
-		Message string `json:"message"`
-		Error   struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
-		return trimmed
-	}
-	if payload.Error.Message != "" {
-		return payload.Error.Message
-	}
-	if payload.Message != "" {
-		return payload.Message
-	}
-	return trimmed
-}
+		track := failure.Kind
+		if track == FailureNetwork {
+			networkAttempts++
+		} else {
+			upstreamAttempts++
+		}
+		rule, dualTrack := selectTrackRule(policy, track)
+		var nextAttempt int
+		if dualTrack {
+			if track == FailureNetwork {
+				nextAttempt = networkAttempts
+			} else {
+				nextAttempt = upstreamAttempts
+			}
+		} else {
+			// 单双轨热切换时保持总计数连续递增，绝不因策略切换归零造成超额重试。
+			nextAttempt = networkAttempts + upstreamAttempts
+		}
 
-func parseRetryAfter(raw string, now time.Time) time.Duration {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0
-	}
-	if sec, err := strconv.ParseFloat(raw, 64); err == nil && sec > 0 {
-		return time.Duration(sec * float64(time.Second))
-	}
-	if ts, err := http.ParseTime(raw); err == nil {
-		if d := ts.Sub(now); d > 0 {
-			return d
+		infinite := rule.Retries == nil || *rule.Retries < 0
+		maxAttempts := 0
+		if !infinite {
+			maxAttempts = *rule.Retries
+			if nextAttempt > maxAttempts {
+				return reply, err
+			}
+		}
+
+		maxServerWait := policy.MaxServerWait
+		if maxServerWait <= 0 {
+			maxServerWait = MaxRetryAfterWait
+		}
+		delay := computeRetryDelay(rule, nextAttempt, failure.RetryAfter, maxServerWait)
+		if cb.OnRetry != nil {
+			cb.OnRetry(RetryNotice{
+				Track:       track,
+				Attempt:     nextAttempt,
+				MaxAttempts: maxAttempts,
+				Infinite:    infinite,
+				Delay:       delay,
+				Reason:      failure.Summary,
+				Detail:      failure.Detail,
+			})
+		}
+		if sleepErr := sleepFn(ctx, delay); sleepErr != nil {
+			reply.StopReason = StopAborted
+			reply.ErrorMessage = ""
+			reply.FinishedAt = time.Now().UnixMilli()
+			reply.Timestamp = reply.FinishedAt
+			return reply, nil
+		}
+		if emitted && cb.OnReset != nil {
+			cb.OnReset()
 		}
 	}
-	return 0
 }
 
-func backoffDelay(policy RetryPolicy, attempt int, retryAfter time.Duration) time.Duration {
+func selectTrackRule(policy RetryPolicy, track FailureKind) (RetryRule, bool) {
+	if policy.Network != nil || policy.Upstream != nil {
+		var r *RetryRule
+		if track == FailureNetwork {
+			r = policy.Network
+		} else {
+			r = policy.Upstream
+		}
+		if r == nil {
+			zero := 0
+			return RetryRule{Retries: &zero}, true
+		}
+		return normalizeRule(*r, track), true
+	}
+	maxR := policy.MaxRetries
+	if maxR < 0 {
+		maxR = 0
+	}
 	base := policy.BaseDelay
 	if base <= 0 {
 		base = time.Second
@@ -147,21 +144,80 @@ func backoffDelay(policy RetryPolicy, attempt int, retryAfter time.Duration) tim
 	if limit <= 0 {
 		limit = 20 * time.Second
 	}
-	delay := base
-	for i := 1; i < attempt; i++ {
-		if delay >= limit/2 {
-			delay = limit
-			break
+	return RetryRule{
+		Retries:     &maxR,
+		Strategy:    RetryStrategyExponential,
+		Interval:    base,
+		MaxInterval: limit,
+	}, false
+}
+
+func normalizeRule(r RetryRule, track FailureKind) RetryRule {
+	if r.Strategy == "" {
+		if track == FailureNetwork {
+			r.Strategy = RetryStrategyLinear
+		} else {
+			r.Strategy = RetryStrategyFixed
 		}
-		delay *= 2
 	}
-	if retryAfter > delay {
-		delay = retryAfter
+	if r.Interval <= 0 {
+		r.Interval = 5 * time.Second
 	}
-	if delay > limit {
-		delay = limit
+	if r.MaxInterval <= 0 {
+		r.MaxInterval = 30 * time.Second
 	}
-	return delay
+	if r.MaxInterval < r.Interval {
+		r.MaxInterval = r.Interval
+	}
+	return r
+}
+
+func computeRetryDelay(rule RetryRule, attempt int, retryAfter, maxServerWait time.Duration) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	var policyDelay time.Duration
+	switch rule.Strategy {
+	case RetryStrategyFixed:
+		factor := jitterFactorFn()
+		if factor < 0.8 {
+			factor = 0.8
+		} else if factor > 1.2 {
+			factor = 1.2
+		}
+		policyDelay = time.Duration(float64(rule.Interval) * factor)
+	case RetryStrategyLinear:
+		var d time.Duration
+		if rule.Interval > 0 && time.Duration(attempt) > rule.MaxInterval/rule.Interval {
+			d = rule.MaxInterval
+		} else {
+			d = rule.Interval * time.Duration(attempt)
+			if d > rule.MaxInterval || d < 0 {
+				d = rule.MaxInterval
+			}
+		}
+		policyDelay = d
+	default:
+		// RetryStrategyExponential（兼容旧版默认退避）。
+		d := rule.Interval
+		for i := 1; i < attempt; i++ {
+			if d >= rule.MaxInterval/2 {
+				d = rule.MaxInterval
+				break
+			}
+			d *= 2
+		}
+		policyDelay = d
+	}
+
+	serverDelay := retryAfter
+	if serverDelay > maxServerWait {
+		serverDelay = maxServerWait
+	}
+	if serverDelay > policyDelay {
+		return serverDelay
+	}
+	return policyDelay
 }
 
 func truncateRuneString(s string, maxRunes int) string {

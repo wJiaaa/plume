@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -17,17 +16,18 @@ import (
 
 // OpenAIChatConfig 描述一个 OpenAI Chat Completions 协议端点。
 type OpenAIChatConfig struct {
-	BaseURL   string
-	APIKey    string
-	Model     string
-	Provider  string
-	MaxTokens int
-	Client    *http.Client
-	Retry     *RetryPolicy
-	Sleep     func(context.Context, time.Duration) error
+	BaseURL       string
+	APIKey        string
+	Model         string
+	Provider      string
+	MaxTokens     int
+	Client        *http.Client
+	Retry         *RetryPolicy
+	RetryProvider func() RetryPolicy
+	Sleep         func(context.Context, time.Duration) error
 }
 
-// OpenAIChat 使用 `/v1/chat/completions` 流式调用模型，支持文本、思考增量、工具调用与图片输入。
+// OpenAIChat 使用 `/v1/chat/completions` 流式调用模型，支持文本、思考增量、多模态工具结果与双轨重试。
 type OpenAIChat struct {
 	config OpenAIChatConfig
 }
@@ -42,19 +42,19 @@ func (o *OpenAIChat) Stream(ctx context.Context, history []Message, onText func(
 	return o.StreamWithOptions(ctx, history, StreamOptions{}, StreamCallbacks{OnText: onText})
 }
 
-// StreamWithOptions 发起带思考档位、工具声明与退避重试的 Chat Completions 流式请求。
+// StreamWithOptions 发起带思考档位、工具声明与双轨热生效重试的 Chat Completions 流式请求。
 func (o *OpenAIChat) StreamWithOptions(ctx context.Context, history []Message, opts StreamOptions, cb StreamCallbacks) (Message, error) {
-	return runWithStreamRetry(ctx, o.config.Retry, opts.Retry, o.config.Sleep, cb, func(startedAt time.Time) (Message, bool, error) {
-		return o.streamOnce(ctx, history, opts, cb, startedAt)
-	})
-}
-
-type chatToolAccum struct {
-	id        string
-	name      string
-	args      strings.Builder
-	started   bool
-	emittedID string
+	return runWithStreamRetry(
+		ctx,
+		o.config.Retry,
+		opts.Retry,
+		pickRetryProvider(o.config.RetryProvider, opts.RetryProvider),
+		o.config.Sleep,
+		cb,
+		func(startedAt time.Time) (Message, bool, error) {
+			return o.streamOnce(ctx, history, opts, cb, startedAt)
+		},
+	)
 }
 
 func (o *OpenAIChat) streamOnce(
@@ -77,31 +77,74 @@ func (o *OpenAIChat) streamOnce(
 		StartedAt: startedAt.UnixMilli(),
 	}
 
-	var textBuf, thinkBuf strings.Builder
-	toolsByIdx := map[int]*chatToolAccum{}
+	var textBuf, thinkBuf, refusalBuf strings.Builder
+	var toolSlots []*chatToolAccum
+	slotByIndex := map[int]*chatToolAccum{}
+	slotByID := map[string]*chatToolAccum{}
 	emitted := false
 
-	collectTools := func() []Content {
-		indices := make([]int, 0, len(toolsByIdx))
-		for idx := range toolsByIdx {
-			indices = append(indices, idx)
+	findToolSlot := func(indexPtr *int, id string) *chatToolAccum {
+		if id != "" {
+			if existing, ok := slotByID[id]; ok {
+				return existing
+			}
 		}
-		sort.Ints(indices)
+		if indexPtr != nil {
+			idx := *indexPtr
+			if existing, ok := slotByIndex[idx]; ok {
+				// 若同一 index 携带不同非空 id，强制新开槽位防止多工具串台覆盖。
+				if id == "" || existing.id == "" || existing.id == id {
+					if id != "" && existing.id == "" {
+						existing.id = id
+						slotByID[id] = existing
+					}
+					return existing
+				}
+			}
+			acc := &chatToolAccum{slotIdx: len(toolSlots), id: id}
+			toolSlots = append(toolSlots, acc)
+			slotByIndex[idx] = acc
+			if id != "" {
+				slotByID[id] = acc
+			}
+			return acc
+		}
+		// 缺省 index 时：有新 id 开新槽位，无 id 续写最后一个槽位。
+		if id == "" && len(toolSlots) > 0 {
+			return toolSlots[len(toolSlots)-1]
+		}
+		acc := &chatToolAccum{slotIdx: len(toolSlots), id: id}
+		toolSlots = append(toolSlots, acc)
+		if id != "" {
+			slotByID[id] = acc
+		}
+		return acc
+	}
+
+	collectTools := func() []Content {
 		var out []Content
-		for _, idx := range indices {
-			tc := toolsByIdx[idx]
+		for i, tc := range toolSlots {
 			if tc.name == "" {
 				continue
 			}
-			id := tc.id
+			// 保持与 OnToolUseStart/OnToolUseDelta 已派发的 emittedID 严格一致。
+			id := tc.emittedID
 			if id == "" {
-				id = fmt.Sprintf("call_%d", idx)
+				id = tc.id
 			}
-			raw := strings.TrimSpace(tc.args.String())
-			if raw == "" || !json.Valid([]byte(raw)) {
-				raw = "{}"
+			if id == "" {
+				id = fmt.Sprintf("call_%d", i)
 			}
-			out = append(out, Content{Type: "tool_use", ID: id, Name: tc.name, Input: json.RawMessage(raw)})
+			raw := tc.args.String()
+			normalized, malformed := ParseToolArguments(raw)
+			out = append(out, Content{
+				Type:           "tool_use",
+				ID:             id,
+				Name:           tc.name,
+				Input:          normalized,
+				RawInput:       strings.TrimSpace(raw),
+				InputMalformed: malformed,
+			})
 		}
 		return out
 	}
@@ -142,7 +185,7 @@ func (o *OpenAIChat) streamOnce(
 	}
 	client := o.config.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultStreamHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -155,9 +198,14 @@ func (o *OpenAIChat) streamOnce(
 	}
 
 	finishReason := ""
-	err = readEvents(resp.Body, func(_ string, data []byte) error {
+	sawDone := false
+	err = readEventsWithTimeout(ctx, resp.Body, opts.IdleTimeout, func(_ string, data []byte) error {
 		trimmed := strings.TrimSpace(string(data))
-		if trimmed == "" || trimmed == "[DONE]" {
+		if trimmed == "" {
+			return nil
+		}
+		if trimmed == "[DONE]" {
+			sawDone = true
 			return nil
 		}
 		var chunk openAIChatChunk
@@ -168,17 +216,17 @@ func (o *OpenAIChat) streamOnce(
 			return classifyStreamEventError(chunk.Error.Type, chunk.Error.Message)
 		}
 		if chunk.Usage != nil {
-			reply.Usage.Input = chunk.Usage.PromptTokens
-			reply.Usage.Output = chunk.Usage.CompletionTokens
-			if chunk.Usage.PromptTokensDetails != nil {
-				reply.Usage.CacheRead = chunk.Usage.PromptTokensDetails.CachedTokens
-			}
+			applyOpenAIChatUsage(reply.Usage, chunk.Usage)
 		}
 		for _, choice := range chunk.Choices {
 			if choice.FinishReason != "" {
 				finishReason = choice.FinishReason
 			}
 			d := choice.Delta
+			if d.Refusal != "" {
+				emitted = true
+				refusalBuf.WriteString(d.Refusal)
+			}
 			reasoning := d.ReasoningContent
 			if reasoning == "" {
 				reasoning = d.Reasoning
@@ -201,14 +249,7 @@ func (o *OpenAIChat) streamOnce(
 				}
 			}
 			for _, tc := range d.ToolCalls {
-				acc := toolsByIdx[tc.Index]
-				if acc == nil {
-					acc = &chatToolAccum{}
-					toolsByIdx[tc.Index] = acc
-				}
-				if tc.ID != "" {
-					acc.id = tc.ID
-				}
+				acc := findToolSlot(tc.Index, tc.ID)
 				if tc.Function.Name != "" {
 					acc.name += tc.Function.Name
 				}
@@ -216,7 +257,7 @@ func (o *OpenAIChat) streamOnce(
 					acc.started = true
 					acc.emittedID = acc.id
 					if acc.emittedID == "" {
-						acc.emittedID = fmt.Sprintf("call_%d", tc.Index)
+						acc.emittedID = fmt.Sprintf("call_%d", acc.slotIdx)
 					}
 					emitted = true
 					if cb.OnToolUseStart != nil {
@@ -237,20 +278,33 @@ func (o *OpenAIChat) streamOnce(
 	if err != nil {
 		return failed(err)
 	}
+	if refusalBuf.Len() > 0 && textBuf.Len() == 0 && len(toolSlots) == 0 {
+		return failed(Failure{Kind: FailureFatal, Summary: locales.LlmServiceError(), Detail: strings.TrimSpace(refusalBuf.String())})
+	}
 
-	if cb.OnToolUse != nil {
-		for _, tool := range collectTools() {
-			cb.OnToolUse(tool)
+	dispatchTools := func() {
+		if cb.OnToolUse != nil {
+			for _, tool := range collectTools() {
+				cb.OnToolUse(tool)
+			}
 		}
 	}
 
 	switch finishReason {
 	case "tool_calls", "function_call":
+		dispatchTools()
 		return finish(StopToolUse, nil)
 	case "length":
+		dispatchTools()
 		return finish(StopLength, nil)
+	case "content_filter":
+		return failed(Failure{Kind: FailureFatal, Summary: locales.LlmServiceError(), Detail: "content_filter"})
 	case "":
-		if len(toolsByIdx) > 0 {
+		if !sawDone {
+			return failed(Failure{Kind: FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
+		}
+		if len(toolSlots) > 0 {
+			dispatchTools()
 			return finish(StopToolUse, nil)
 		}
 		if !emitted {
@@ -258,6 +312,7 @@ func (o *OpenAIChat) streamOnce(
 		}
 		return finish(StopDone, nil)
 	default:
+		dispatchTools()
 		return finish(StopDone, nil)
 	}
 }
@@ -271,7 +326,7 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []Message, opts Str
 		maxTokens = defaultMaxTokens
 	}
 
-	msgs, err := encodeOpenAIChatMessages(opts.System, history, opts.MediaDir)
+	msgs, err := encodeOpenAIChatMessages(opts.System, history, opts.MediaDir, supportsImagesFlag(opts.SupportsImages))
 	if err != nil {
 		return nil, err
 	}
@@ -282,12 +337,14 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []Message, opts Str
 		"stream_options": map[string]any{"include_usage": true},
 		"max_tokens":     maxTokens,
 	}
+	if strings.TrimSpace(opts.SessionID) != "" {
+		payload["prompt_cache_key"] = strings.TrimSpace(opts.SessionID)
+	}
 	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
 	effort := EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
 	if supportsThinking && effort != ThinkingOff {
 		payload["reasoning_effort"] = string(effort)
 	} else if supportsThinking && !thinkingAlwaysOn(o.config.Model) && !chatRefusesThinkingNone(o.config.Model) {
-		// 显式关闭，避免兼容端点默认开启思考；旧调用方没有能力字段时仍保持旧请求形状。
 		if opts.SupportsThinking != nil {
 			payload["reasoning_effort"] = "none"
 		}
@@ -322,34 +379,4 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []Message, opts Str
 		req.Header.Set("authorization", "Bearer "+o.config.APIKey)
 	}
 	return req, nil
-}
-
-type openAIChatChunk struct {
-	Choices []struct {
-		FinishReason string `json:"finish_reason"`
-		Delta        struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
-			Reasoning        string `json:"reasoning"`
-			ToolCalls        []struct {
-				Index    int    `json:"index"`
-				ID       string `json:"id"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"delta"`
-	} `json:"choices"`
-	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
-		PromptTokensDetails *struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-	} `json:"usage"`
-	Error *struct {
-		Type    string `json:"type"`
-		Message string `json:"message"`
-	} `json:"error"`
 }

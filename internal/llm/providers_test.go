@@ -73,7 +73,8 @@ func TestOpenAIChatStreamTextThinkingToolsAndUsage(t *testing.T) {
 	if reply.StopReason != StopToolUse || len(gotTools) != 1 || gotTools[0].Name != "read" {
 		t.Fatalf("unexpected stop=%q tools=%+v", reply.StopReason, gotTools)
 	}
-	if reply.Usage.Input != 100 || reply.Usage.Output != 20 || reply.Usage.CacheRead != 10 {
+	// OpenAI prompt_tokens(100) 已包含 cached_tokens(10)，归一化后真实未缓存 Input 为 90，防止与 CacheRead 重复计费。
+	if reply.Usage.Input != 90 || reply.Usage.Output != 20 || reply.Usage.CacheRead != 10 || reply.Usage.Total != 120 {
 		t.Fatalf("unexpected usage: %+v", reply.Usage)
 	}
 }
