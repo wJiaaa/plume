@@ -4389,5 +4389,102 @@
         "type": "String"
       }
     }
-  }
+  },
+  "envToggleLabel": "环境",
+  "envSectionsTitle": "显示哪些内容",
+  "envChooseSections": "选择显示的内容",
+  "envSectionOpenIn": "打开方式",
+  "envSectionBranch": "分支",
+  "envSectionGitActions": "Git 操作",
+  "envSectionReferences": "引用",
+  "envOpenInApp": "在 {app} 中打开",
+  "@envOpenInApp": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "envMoreItems": "还有 {count} 项",
+  "@envMoreItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "envGitInit": "初始化 Git",
+  "envGitInitializing": "正在初始化 Git…",
+  "envGitWorktreeTip": "会话工作树分支：{branch}",
+  "@envGitWorktreeTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitBranchLabel": "当前分支：{branch}",
+  "@envGitBranchLabel": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitCreateBranch": "创建并切换到「{name}」",
+  "@envGitCreateBranch": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitActionsLabel": "Git 快捷操作",
+  "envGitMoreActions": "更多 Git 操作",
+  "envGitCommitAndPush": "提交并推送",
+  "envGitSyncBranch": "同步分支",
+  "envGitActionInProgress": "操作正在进行中",
+  "envGitCleanReason": "工作区没有未提交的改动",
+  "envGitUpToDateReason": "已与远端同步",
+  "envGitNoLocalCommits": "没有未推送的本地提交",
+  "envGitDivergedReason": "当前分支与上游已分叉，请先拉取或变基后再同步",
+  "envGitDetachedNotice": "当前处于游离 HEAD，请先切换到分支",
+  "envGitBehindNotice": "当前分支落后于上游，请先拉取",
+  "envGitBehindBanner": "当前分支落后上游 {count} 个提交，请先拉取",
+  "@envGitBehindBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "envGitPulling": "正在拉取…",
+  "envGitPulled": "已拉取",
+  "envGitPushing": "正在推送…",
+  "envGitPushed": "已推送",
+  "envGitPublishing": "正在发布分支…",
+  "envGitPublished": "已发布",
+  "envGitGeneratingMsg": "正在生成提交说明…",
+  "envGitGenerateFailed": "无法自动生成提交说明，请手动填写",
+  "envGitCommitting": "正在提交…",
+  "envGitCommitted": "已提交",
+  "envGitCommittedAndPushed": "已提交并推送",
+  "envGitDefaultBranchTitle": "推送到默认分支？",
+  "envGitDefaultBranchPushBody": "当前位于默认分支「{branch}」，确认直接推送吗？",
+  "@envGitDefaultBranchPushBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitDefaultBranchCommitPushBody": "当前位于默认分支「{branch}」，确认提交并直接推送吗？",
+  "@envGitDefaultBranchCommitPushBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitDefaultBranchConfirm": "确认推送"
 }

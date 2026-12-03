@@ -327,8 +327,11 @@ func panelTabHasGitDialog(tab *panelTab) bool {
 	return st.commitDialogOpen || st.discardConfirm != nil || st.deleteBranchConfirm != ""
 }
 
-// hasMainGitDialog 仅检查主窗口面板内的 Git 模态弹窗，避免独立面板窗中的 Git 弹窗误锁主窗口。
+// hasMainGitDialog 仅检查主窗口面板及环境卡片独立提交弹窗，避免独立面板窗中的 Git 弹窗误锁主窗口。
 func (a *app) hasMainGitDialog() bool {
+	if a.envCommitState != nil && a.envCommitState.commitDialogOpen {
+		return true
+	}
 	for _, tab := range a.panelTabs {
 		if panelTabHasGitDialog(tab) {
 			return true

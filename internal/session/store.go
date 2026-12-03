@@ -53,10 +53,11 @@ type Record struct {
 
 // QueueItem 是某个会话待发送队列里的一条消息。
 type QueueItem struct {
-	ID          string        `json:"id"`
-	Text        string        `json:"text"`
-	Attachments []llm.Content `json:"attachments,omitempty"`
-	CreatedAt   int64         `json:"createdAt"`
+	ID          string               `json:"id"`
+	Text        string               `json:"text"`
+	Attachments []llm.Content        `json:"attachments,omitempty"`
+	FileRefs    []llm.FileAttachment `json:"fileRefs,omitempty"`
+	CreatedAt   int64                `json:"createdAt"`
 }
 
 // Usage 汇总一组 token 用量。

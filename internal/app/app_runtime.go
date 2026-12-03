@@ -81,7 +81,7 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return a.hasModalBackdropOpen() || a.hasSessionOverlay() || a.projectMenu != nil ||
 		a.sessionList.projectSortMenuOpen || a.projectPickerOpen || a.branchMenuOpen || a.permMenuOpen || a.modelMenuOpen ||
 		a.notifyMenuOpen || a.contextMenuOpen || a.thinkingMenuOpen || a.panelAddMenuOpen ||
-		a.quotePreviewID != "" || a.ac.open
+		a.quotePreviewID != "" || a.ac.open || a.envCard.HasOpenMenu()
 }
 
 func (a *app) closeTransientPopovers() {
@@ -102,6 +102,7 @@ func (a *app) closeTransientPopovers() {
 	a.quotePreviewID = ""
 	a.fileCandidatesMenu = nil
 	a.ac.open = false
+	a.envCard.CloseMenus()
 	if v := a.currentView(); v != nil {
 		v.selQuote.dismiss()
 	}

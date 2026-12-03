@@ -6,12 +6,17 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/agent"
 	"plume/internal/gitutil"
+	"plume/internal/llm"
 	"plume/internal/locales"
+	envview "plume/internal/view/environment"
 )
 
 func (a *app) toggleGitChangeFile(st *gitPanelState, ch gitutil.FileChange, staged bool) {
@@ -153,8 +158,7 @@ func (a *app) runGitMutation(st *gitPanelState, opName string, fn func(ctx conte
 			if afterOK != nil {
 				afterOK()
 			}
-			a.refreshGitPanel(st)
-			a.notifyPopoutWindows()
+			a.syncGitPanelAndWorkspace(st)
 		})
 	}()
 }
@@ -182,8 +186,7 @@ func (a *app) runGitRemoteSync(st *gitPanelState, kind, opName string, fn func(c
 			if err != nil && !errors.Is(err, context.Canceled) {
 				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
 			}
-			a.refreshGitPanel(st)
-			a.notifyPopoutWindows()
+			a.syncGitPanelAndWorkspace(st)
 		})
 	}()
 }
@@ -230,4 +233,157 @@ func (a *app) draftGitPrompt(c *ui.Context, prompt string) {
 	if c != nil {
 		c.Invalidate()
 	}
+}
+
+func (a *app) setEnvGitInlineSuccess(cwd, label string) {
+	if a.envCard.ActiveCWD == cwd {
+		a.envCard.GitWork.InlineSuccess = label
+		a.envCard.GitWork.SuccessUntil = time.Time{}
+	}
+}
+
+func (a *app) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || a.envCard.GitWork.Busy() {
+		return
+	}
+	a.envCard.GitWork.InlineSuccess = ""
+	a.envCard.GitWork.SuccessUntil = time.Time{}
+	if action == envview.GitActionCommit || action == envview.GitActionCommitPush {
+		a.runEnvGitCommitFlow(cwd, action == envview.GitActionCommitPush)
+		return
+	}
+	progress, doneLabel, opLabel := locales.EnvGitPushing(), locales.EnvGitPushed(), locales.GitPush()
+	op := gitutil.Push
+	switch action {
+	case envview.GitActionPull:
+		progress, doneLabel, opLabel, op = locales.EnvGitPulling(), locales.EnvGitPulled(), locales.GitPull(), gitutil.Pull
+	case envview.GitActionPublish:
+		progress, doneLabel, opLabel = locales.EnvGitPublishing(), locales.EnvGitPublished(), locales.GitPublishBranch()
+	}
+	a.envCard.GitWork.ProgressLabel = progress
+	update := a.update
+	go func() {
+		ctx := context.Background()
+		st, err := gitutil.Inspect(ctx, cwd)
+		if err == nil && (!st.IsRepo || st.Root == "") {
+			err = errors.New(locales.GitNoRepoTitle())
+		}
+		if err == nil {
+			err = op(ctx, st.Root)
+		}
+		update(func() {
+			a.envCard.GitWork.ProgressLabel = ""
+			if err != nil {
+				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.syncAfterEnvOrPanelGitMutation(cwd)
+				return
+			}
+			a.syncAfterEnvOrPanelGitMutation(cwd)
+			a.setEnvGitInlineSuccess(cwd, doneLabel)
+		})
+	}()
+}
+
+func (a *app) runEnvGitCommitFlow(cwd string, pushAfter bool) {
+	var turnModel agent.Model
+	var pricing *llm.ModelPricing
+	var providerID, modelID string
+	if modelCfg, ok := a.activeModel(); ok && a.agent != nil {
+		turnModel = a.createTurnModel(modelCfg)
+		pricing = a.resolveComposerModelPricing(modelCfg)
+		providerID, modelID = modelCfg.providerID, modelCfg.modelID
+	}
+	sessionID := a.currentID
+	locale := i18n.Locale()
+	ag := a.agent
+	update := a.update
+	a.envCard.GitWork.ProgressLabel = locales.EnvGitCommitting()
+
+	go func() {
+		ctx := context.Background()
+		fallbackDialog := func() {
+			fresh, freshErr := gitutil.Inspect(ctx, cwd)
+			update(func() {
+				a.envCard.GitWork.ProgressLabel = ""
+				if freshErr == nil && fresh.IsRepo {
+					if a.gitStatusCache == nil {
+						a.gitStatusCache = map[string]gitutil.Status{}
+					}
+					a.gitStatusCache[cwd] = fresh
+					if a.gitStatusPath == cwd {
+						cp := fresh
+						a.gitStatus = &cp
+					}
+				}
+				a.syncAfterEnvOrPanelGitMutation(cwd)
+				a.pushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Type: "error"})
+				a.openEnvCommitDialog(cwd)
+			})
+		}
+		failToast := func(opLabel string, err error) {
+			update(func() {
+				a.envCard.GitWork.ProgressLabel = ""
+				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.syncAfterEnvOrPanelGitMutation(cwd)
+			})
+		}
+
+		st, err := gitutil.Inspect(ctx, cwd)
+		if err != nil || !st.IsRepo || st.Root == "" {
+			if err == nil {
+				err = errors.New(locales.GitNoRepoTitle())
+			}
+			failToast(locales.GitCommit(), err)
+			return
+		}
+		for _, ch := range st.Changes {
+			if ch.Unstaged {
+				if err := gitutil.Stage(ctx, st.Root, ""); err != nil {
+					failToast(locales.GitCommit(), err)
+					return
+				}
+				break
+			}
+		}
+		patch, ok, err := gitutil.CollectCommitPatch(ctx, st.Root)
+		if err != nil || !ok {
+			if err == nil {
+				err = errors.New(locales.EnvGitCleanReason())
+			}
+			failToast(locales.GitCommit(), err)
+			return
+		}
+		if turnModel == nil || ag == nil {
+			fallbackDialog()
+			return
+		}
+		update(func() { a.envCard.GitWork.ProgressLabel = locales.EnvGitGeneratingMsg() })
+		msg, err := ag.GenerateCommitMessage(ctx, turnModel, sessionID, patch.Patch, string(patch.Source), locale, providerID, modelID, pricing)
+		if err != nil || strings.TrimSpace(msg) == "" {
+			fallbackDialog()
+			return
+		}
+		update(func() { a.envCard.GitWork.ProgressLabel = locales.EnvGitCommitting() })
+		if err := gitutil.Commit(ctx, st.Root, msg); err != nil {
+			failToast(locales.GitCommit(), err)
+			return
+		}
+		if pushAfter {
+			update(func() { a.envCard.GitWork.ProgressLabel = locales.EnvGitPushing() })
+			if err := gitutil.Push(ctx, st.Root); err != nil {
+				failToast(locales.GitPush(), err)
+				return
+			}
+		}
+		doneLabel := locales.EnvGitCommitted()
+		if pushAfter {
+			doneLabel = locales.EnvGitCommittedAndPushed()
+		}
+		update(func() {
+			a.envCard.GitWork.ProgressLabel = ""
+			a.syncAfterEnvOrPanelGitMutation(cwd)
+			a.setEnvGitInlineSuccess(cwd, doneLabel)
+		})
+	}()
 }

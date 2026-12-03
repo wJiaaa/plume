@@ -29,7 +29,6 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/app": {
         "plume/internal/agent",
-    "plume/internal/commands",
         "plume/internal/assets",
         "plume/internal/commands",
         "plume/internal/gitutil",
@@ -58,6 +57,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/theme",
         "plume/internal/ui/thinking",
         "plume/internal/view/commands",
+        "plume/internal/view/environment",
         "plume/internal/workspace",
     },
     "plume/internal/pluginruntime": {
@@ -92,7 +92,10 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/icons",
         "plume/internal/ui/theme",
     },
-    "plume/internal/ui/data": {"plume/internal/ui/theme"},
+    "plume/internal/ui/data": {
+        "plume/internal/ui/icons",
+        "plume/internal/ui/theme",
+    },
     "plume/internal/ui/overlay": {
         "plume/internal/ui/action",
         "plume/internal/ui/icons",
@@ -108,6 +111,17 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/feedback",
         "plume/internal/ui/form",
         "plume/internal/ui/icons",
+        "plume/internal/ui/overlay",
+        "plume/internal/ui/theme",
+    },
+    "plume/internal/view/environment": {
+        "plume/internal/gitutil",
+        "plume/internal/locales",
+        "plume/internal/ui/action",
+        "plume/internal/ui/data",
+        "plume/internal/ui/form",
+        "plume/internal/ui/icons",
+        "plume/internal/ui/layout",
         "plume/internal/ui/overlay",
         "plume/internal/ui/theme",
     },
@@ -171,6 +185,7 @@ ALLOWED_MATRIX = {
 
 DOMAIN_OR_BASE = {
     "plume/internal/agent",
+    "plume/internal/commands",
     "plume/internal/tools",
     "plume/internal/workspace",
     "plume/internal/sandbox",

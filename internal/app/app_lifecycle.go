@@ -192,7 +192,7 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 		next := view.pendingSendNow
 		view.pendingSendNow = nil
 		if model, ok := a.modelForSession(view.id); ok {
-			a.startTurn(view, next.Text, next.Attachments, false, model)
+			a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 			return
 		}
 		a.prependToQueue(view, *next)
@@ -204,7 +204,7 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 			next := view.queue[0]
 			view.queue = view.queue[1:]
 			a.removeQueueItemDB(view.id, next.ID)
-			a.startTurn(view, next.Text, next.Attachments, false, model)
+			a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 			return
 		}
 	}

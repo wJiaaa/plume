@@ -45,6 +45,7 @@ func (a *Agent) executeToolBatch(
 			ToolUseID:  call.ID,
 			Name:       call.Name,
 			Result:     out.Content,
+			Images:     out.Images,
 			IsError:    out.IsError,
 			Status:     out.Status,
 			Summary:    out.Summary,

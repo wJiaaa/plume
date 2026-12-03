@@ -12,6 +12,7 @@ import (
 	"plume/internal/llm"
 	"plume/internal/locales"
 	"plume/internal/prefs"
+	envview "plume/internal/view/environment"
 )
 
 // preferences 是界面上人选过的东西，存在数据目录的 preferences.json。
@@ -116,6 +117,8 @@ type preferences struct {
 	PreferredEditor string `json:"preferredEditor,omitempty"`
 	// CollapseProjectOnArchive 控制归档项目全部聊天后是否自动收起该项目分组。
 	CollapseProjectOnArchive bool `json:"collapseProjectOnArchive,omitempty"`
+	// EnvironmentCard 记住会话右上角环境卡片的开合、隐藏分区与收起分组。
+	EnvironmentCard *envview.Prefs `json:"environmentCard,omitempty"`
 }
 
 // savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。
@@ -232,6 +235,13 @@ func (p preferences) updateCheckHours() int {
 		return 0
 	}
 	return v
+}
+
+func (p preferences) environmentCardPrefs() envview.Prefs {
+	if p.EnvironmentCard == nil {
+		return envview.Prefs{}
+	}
+	return p.EnvironmentCard.Normalized()
 }
 
 func defaultPreferences() preferences {

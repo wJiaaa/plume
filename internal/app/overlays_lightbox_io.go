@@ -2,6 +2,9 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/llm"
 	"plume/internal/locales"
 	"plume/internal/markdown"
 )
@@ -62,6 +66,9 @@ func (a *app) saveLightboxImageWithBytes(cur lightboxImage, raw []byte) {
 }
 
 func (a *app) readLightboxImageBytes(image lightboxImage) ([]byte, error) {
+	if image.path == "" && image.data != "" {
+		return base64.StdEncoding.DecodeString(image.data)
+	}
 	if image.root == "" {
 		return a.readMediaImageBytes(image.path)
 	}
@@ -82,6 +89,31 @@ func (a *app) openSingleMarkdownImageLightbox(root, path, title string) {
 		return
 	}
 	a.openImageLightbox([]lightboxImage{{title: title, path: path, root: root}}, 0)
+}
+
+// openContentImagesLightbox 从一组去重后的会话/工具图片块构造灯箱列表并定位到 index。
+func (a *app) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, index int) {
+	if len(imgs) == 0 {
+		return
+	}
+	fallback := locales.ChatImageAttachmentFallback()
+	if c != nil {
+		fallback = locales.In(c.Locale()).ChatImageAttachmentFallback()
+	}
+	lbImages := make([]lightboxImage, 0, len(imgs))
+	for _, img := range imgs {
+		p, d := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
+		title := strings.TrimSpace(img.Name)
+		if title == "" {
+			if p != "" {
+				title = filepath.Base(p)
+			} else {
+				title = fallback
+			}
+		}
+		lbImages = append(lbImages, lightboxImage{title: title, path: p, data: d})
+	}
+	a.openImageLightbox(lbImages, index)
 }
 
 // markdownImageSourceState 通过 workspace 路径键的异步缓存读取 Markdown 图片，
@@ -150,5 +182,45 @@ func (a *app) markdownImageSourceState(root, path string) (source ui.ImageSource
 			entry.failed = source == nil || err != nil
 		})
 	}()
+	return nil, true
+}
+
+// inlineImageBitmapState 以内容键查询或异步解码 base64 内联图片，复用 mediaBitmaps LRU 缓存且不阻塞渲染线程。
+func (a *app) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
+	if data == "" {
+		return nil, false
+	}
+	key := "inline:" + data
+	if len(data) > 256 {
+		sum := sha256.Sum256([]byte(data))
+		key = "inline:" + hex.EncodeToString(sum[:16])
+	}
+	if cached, ok := a.mediaBitmaps.get(key); ok {
+		return cached, false
+	}
+	if a.mediaBitmaps.failed[key] {
+		return nil, false
+	}
+	decode := func(rawB64 string) (*ui.Bitmap, error) {
+		raw, err := base64.StdEncoding.DecodeString(rawB64)
+		if err != nil {
+			return nil, err
+		}
+		return ui.DecodeBitmap(raw)
+	}
+	if a.update == nil {
+		bmp, err := decode(data)
+		a.finishMediaBitmapLoad(key, bmp, err)
+		return bmp, false
+	}
+	a.mediaBitmaps.init()
+	if !a.mediaBitmaps.loading[key] {
+		a.mediaBitmaps.loading[key] = true
+		update, payload := a.update, data
+		go func() {
+			bmp, err := decode(payload)
+			update(func() { a.finishMediaBitmapLoad(key, bmp, err) })
+		}()
+	}
 	return nil, true
 }

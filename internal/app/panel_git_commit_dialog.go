@@ -80,9 +80,10 @@ func (a *app) submitGitCommitDialog(st *gitPanelState, pushAfter bool) {
 			st.commitDialogOpen = false
 			a.pushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
 			if pushAfter {
+				a.syncAfterEnvOrPanelGitMutation(st.cwd)
 				a.runGitRemoteSync(st, "push", locales.GitPush(), gitutil.Push)
 			} else {
-				a.refreshGitPanel(st)
+				a.syncAfterEnvOrPanelGitMutation(st.cwd)
 			}
 			a.notifyPopoutWindows()
 		})
@@ -320,4 +321,73 @@ func (a *app) buildGitCommitDialog(c *ui.Context, tabID int, st *gitPanelState, 
 			},
 		})
 	}
+}
+
+func splitGitChanges(changes []gitutil.FileChange) (staged, unstaged []gitutil.FileChange) {
+	for _, ch := range changes {
+		if ch.Staged {
+			staged = append(staged, ch)
+		}
+		if ch.Unstaged {
+			unstaged = append(unstaged, ch)
+		}
+	}
+	return staged, unstaged
+}
+
+// openEnvCommitDialog 从环境卡片唤起提交弹窗：若右侧已展示同仓库 Git 面板则直接复用，否则启用独立 envCommitState。
+func (a *app) openEnvCommitDialog(cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return
+	}
+	if panelSt := a.findVisibleGitPanelForCWD(cwd); panelSt != nil {
+		if !panelSt.status.IsRepo {
+			if cached, ok := a.cachedGitStatusFor(cwd); ok && cached != nil && cached.IsRepo {
+				panelSt.status = *cached
+				panelSt.statusRev++
+			}
+		}
+		staged, unstaged := splitGitChanges(panelSt.status.Changes)
+		a.openGitCommitDialog(panelSt, len(staged), len(unstaged))
+		return
+	}
+
+	if a.envCommitState == nil {
+		a.envCommitState = &gitPanelState{}
+	}
+	st := a.envCommitState
+	if st.cwd != cwd {
+		st.cwd = cwd
+		st.branchesLoaded = false
+		st.branches = gitutil.BranchList{}
+		st.commitMsg = ""
+		st.commitTargetNew = false
+		st.commitNewBranch = ""
+	}
+	if cached, ok := a.cachedGitStatusFor(cwd); ok && cached != nil {
+		st.status = *cached
+		st.statusRev++
+	}
+	if list, ok := a.branchCache[cwd]; ok {
+		st.branches = list
+		st.branchesLoaded = true
+	}
+	staged, unstaged := splitGitChanges(st.status.Changes)
+	a.openGitCommitDialog(st, len(staged), len(unstaged))
+}
+
+// buildEnvCommitDialogOverlay 在未打开右侧 Git 面板时，经主窗口全局浮层独立挂载提交与推送弹窗。
+func (a *app) buildEnvCommitDialogOverlay(c *ui.Context, p palette) {
+	st := a.envCommitState
+	if st == nil || !st.commitDialogOpen {
+		return
+	}
+	if cached, ok := a.cachedGitStatusFor(st.cwd); ok && cached != nil && cached.IsRepo {
+		st.status = *cached
+	}
+	m := locales.In(c.Locale())
+	staged, unstaged := splitGitChanges(st.status.Changes)
+	plan := computeGitSyncPlan(st.status, m)
+	a.buildGitCommitDialog(c, -1, st, staged, unstaged, plan, p)
 }

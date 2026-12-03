@@ -1,0 +1,278 @@
+// section_git.go 实现环境卡片 vcs 区块的「分支」（git/branch）与「Git 操作」（git/actions）两个内建分节。
+package environment
+
+import (
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/gitutil"
+	"plume/internal/locales"
+	"plume/internal/ui/data"
+	"plume/internal/ui/icons"
+	"plume/internal/ui/theme"
+)
+
+// inlineSuccessDuration 对齐 Electron INLINE_SUCCESS_MS，行内成功反馈保持 6 秒后自动回落为常规操作行。
+const inlineSuccessDuration = 6 * time.Second
+
+// BuildGitBranchSection 构建环境卡片「分支」分区快照（PlaceVCS, Order 10）：
+// 非 Git 目录或仓库损坏时隐藏内容但保留菜单元数据；会话工作树分支显示只读 GitFork 行，常规分支支持搜索、切换与新建。
+func BuildGitBranchSection(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
+	snap := SectionSnapshot{
+		ID:    SectionGitBranch,
+		Place: PlaceVCS,
+		Order: 10,
+		Label: m.EnvSectionBranch(),
+	}
+	cwd := strings.TrimSpace(host.CWD)
+	if st == nil || cwd == "" || !host.GitIsRepo || strings.TrimSpace(host.GitRepoProblem) != "" {
+		return snap
+	}
+
+	var status gitutil.Status
+	if host.GitStatus != nil {
+		status = *host.GitStatus
+	}
+	branch := strings.TrimSpace(status.Branch)
+	prefix := strings.TrimSpace(host.WorktreeBranchPrefix)
+	if prefix == "" {
+		prefix = DefaultWorktreeBranchPrefix
+	}
+	if branch != "" && strings.HasPrefix(branch, prefix) {
+		snap.HasContent = true
+		snap.Render = func(c *ui.Context, p theme.Palette) {
+			data.EnvironmentRow(c, p, data.EnvironmentRowSpec{
+				Key:   "env-git-branch",
+				Icon:  icons.GitFork,
+				Title: branch,
+				Tip:   m.EnvGitWorktreeTip(branch),
+			})
+		}
+		return snap
+	}
+
+	displayLabel := formatBranchDisplayLabel(status, branch, m)
+	busy := st.GitWork.Switching || host.GitSwitching
+	tip := formatBranchTooltip(status, branch, displayLabel, busy, m)
+
+	snap.HasContent = true
+	snap.Render = func(c *ui.Context, p theme.Palette) {
+		data.EnvironmentSplitRow(c, p, data.EnvironmentSplitRowSpec{
+			Key:       "env-git-branch",
+			Icon:      icons.GitBranch,
+			Title:     displayLabel,
+			Tip:       tip,
+			AriaLabel: m.EnvGitBranchLabel(displayLabel),
+			Busy:      busy,
+			Disabled:  busy,
+			Open:      st.BranchMenu,
+			Anchor:    &st.BranchAnchor,
+			OnMenuClick: func() {
+				wasOpen := st.BranchMenu
+				st.CloseMenus()
+				if !wasOpen {
+					st.BranchMenu = true
+					st.BranchQuery = ""
+					st.BranchScroll.Y = 0
+					st.BranchFocus = true
+					if host.OnLoadBranches != nil {
+						host.OnLoadBranches(cwd)
+					}
+				}
+			},
+		})
+	}
+	return snap
+}
+
+// BuildGitActionsSection 构建环境卡片「Git 操作」分区快照（PlaceVCS, Order 20）：
+// 非 Git 仓库项目目录显示一键「初始化 Git」；Git 仓库显示分体操作行（左半推荐动作，右半下拉菜单）。
+func BuildGitActionsSection(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
+	snap := SectionSnapshot{
+		ID:    SectionGitActions,
+		Place: PlaceVCS,
+		Order: 20,
+		Label: m.EnvSectionGitActions(),
+	}
+	cwd := strings.TrimSpace(host.CWD)
+	if st == nil || cwd == "" || strings.TrimSpace(host.GitRepoProblem) != "" {
+		return snap
+	}
+
+	if host.GitRepoChecked && !host.GitIsRepo {
+		if !host.HasProject {
+			return snap
+		}
+		initializing := st.GitWork.Initializing
+		title := m.EnvGitInit()
+		var onClick func()
+		if initializing {
+			title = m.EnvGitInitializing()
+		} else if host.OnInitGit != nil {
+			onClick = func() { host.OnInitGit(cwd) }
+		}
+		snap.HasContent = true
+		snap.Render = func(c *ui.Context, p theme.Palette) {
+			data.EnvironmentRow(c, p, data.EnvironmentRowSpec{
+				Key:     "env-git-init",
+				Icon:    icons.GitBranchPlus,
+				Title:   title,
+				Tip:     title,
+				OnClick: onClick,
+			})
+		}
+		return snap
+	}
+
+	if !host.GitIsRepo || host.GitStatus == nil {
+		return snap
+	}
+
+	syncInlineSuccessExpiry(c, &st.GitWork)
+
+	status := *host.GitStatus
+	busy := st.GitWork.Busy()
+	quick := ResolveGitQuickAction(status, m)
+	menuItems := BuildGitMenuItems(status, busy, m)
+	hasMenu := HasGitMenuContent(status, menuItems)
+
+	working := st.GitWork.ProgressLabel != ""
+	feedback := !working && st.GitWork.InlineSuccess != ""
+
+	icon := gitActionSVG(quick.Icon)
+	title := quick.Label
+	tip := quick.Tip
+	if working {
+		title = st.GitWork.ProgressLabel
+		tip = ""
+	} else if feedback {
+		icon = icons.Check
+		title = st.GitWork.InlineSuccess
+		tip = ""
+	}
+
+	var onHover func()
+	if !hasMenu && host.OnRefreshGit != nil {
+		onHover = func() { host.OnRefreshGit(cwd) }
+	}
+
+	snap.HasContent = true
+	snap.Render = func(c *ui.Context, p theme.Palette) {
+		data.EnvironmentSplitRow(c, p, data.EnvironmentSplitRowSpec{
+			Key:          "env-git-actions",
+			Icon:         icon,
+			Title:        title,
+			Tip:          tip,
+			AriaLabel:    m.EnvGitActionsLabel(),
+			Disabled:     !working && !feedback && (busy || quick.Disabled),
+			Working:      working,
+			Feedback:     feedback,
+			Open:         st.GitActionsMenu,
+			HideMenu:     working,
+			MenuDisabled: busy || !hasMenu,
+			MenuLabel:    m.EnvGitMoreActions(),
+			Anchor:       &st.GitActionsAnchor,
+			OnHover:      onHover,
+			// 始终传入非空 OnClick，确保禁用态仍保持分体按钮布局而不退化为整行下拉态。
+			OnClick: func() {
+				if working || feedback || busy || quick.Disabled || quick.Action == "" {
+					return
+				}
+				triggerEnvGitAction(st, host, cwd, quick.Action)
+			},
+			OnMenuClick: func() {
+				wasOpen := st.GitActionsMenu
+				st.CloseMenus()
+				if !wasOpen {
+					if host.OnRefreshGit != nil {
+						host.OnRefreshGit(cwd)
+					}
+					st.GitActionsMenu = true
+				}
+			},
+		})
+	}
+	return snap
+}
+
+func syncInlineSuccessExpiry(c *ui.Context, work *GitWorkState) {
+	if work == nil || work.InlineSuccess == "" {
+		return
+	}
+	now := c.Now()
+	if work.SuccessUntil.IsZero() {
+		work.SuccessUntil = now.Add(inlineSuccessDuration)
+		c.After(inlineSuccessDuration)
+		return
+	}
+	if !now.Before(work.SuccessUntil) {
+		work.InlineSuccess = ""
+		work.SuccessUntil = time.Time{}
+		return
+	}
+	c.After(work.SuccessUntil.Sub(now))
+}
+
+func triggerEnvGitAction(st *State, host Host, cwd string, action GitActionKind) {
+	branch := ""
+	isDefault := false
+	if host.GitStatus != nil {
+		branch = strings.TrimSpace(host.GitStatus.Branch)
+		isDefault = host.GitStatus.IsDefaultBranch
+	}
+	if !isDefault && branch != "" && strings.TrimSpace(host.GitDefaultBranch) != "" {
+		isDefault = branch == strings.TrimSpace(host.GitDefaultBranch)
+	}
+	if RequiresDefaultBranchConfirm(action, isDefault) && branch != "" {
+		st.GitWork.ConfirmDefault = &PendingDefaultBranchConfirm{
+			Action:         action,
+			Branch:         branch,
+			IncludesCommit: action == GitActionCommitPush,
+		}
+		return
+	}
+	if host.OnGitAction != nil {
+		host.OnGitAction(cwd, action, "")
+	}
+}
+
+func gitActionSVG(kind GitActionIconKind) *ui.SVG {
+	switch kind {
+	case GitIconUpload:
+		return icons.CloudUpload
+	case GitIconDownload:
+		return icons.CloudDownload
+	case GitIconInfo:
+		return icons.Info
+	default:
+		return icons.GitCommit
+	}
+}
+
+func formatBranchDisplayLabel(st gitutil.Status, branch string, m locales.Messages) string {
+	if st.RemoteState == gitutil.RemoteDetached || branch == "" {
+		if sha := strings.TrimSpace(st.Head); sha != "" {
+			return "HEAD (" + sha + ")"
+		}
+		if branch != "" && st.RemoteState != gitutil.RemoteDetached {
+			return branch
+		}
+		return m.GitSyncDetached()
+	}
+	return branch
+}
+
+func formatBranchTooltip(st gitutil.Status, branch, displayLabel string, busy bool, m locales.Messages) string {
+	if busy {
+		return m.WorkspaceSwitchingBranch()
+	}
+	if branch != "" && st.Upstream != "" {
+		if st.Ahead > 0 || st.Behind > 0 {
+			return m.WorkspaceBranchAheadBehind(branch, st.Upstream, st.Ahead, st.Behind)
+		}
+		return m.WorkspaceBranchUpToDate(branch, st.Upstream)
+	}
+	return displayLabel
+}

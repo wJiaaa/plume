@@ -4,6 +4,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +15,7 @@ import (
 	"plume/internal/magpie"
 	"plume/internal/markdown"
 	"plume/internal/session"
+	envview "plume/internal/view/environment"
 )
 
 // chatMessage 是对话里画出来的一条消息。
@@ -39,10 +42,12 @@ type chatMessage struct {
 	inlineEditDraft  string
 	inlineEditHandle ui.Handle
 	inlineEditFocus  bool
-	// images 存用户消息附带的图片块。
-	images []llm.Content
-	// toolCalls 存这一步助手调用的工具和配对结果；toolsExpanded 保留向后兼容。
+	// images 存用户消息附带的图片块；fileRefs 存本地文件附件来源路径。
+	images   []llm.Content
+	fileRefs []llm.FileAttachment
+	// toolCalls 存这一步助手调用的工具和配对结果；toolImages 存配对工具结果返回的图片块；toolsExpanded 保留向后兼容。
 	toolCalls     []*toolCallEntry
+	toolImages    []llm.Content
 	toolsExpanded bool
 	// done 为假时回复还在流，用 markdown.Stream 画。
 	done bool
@@ -127,6 +132,8 @@ type lightboxImage struct {
 	path  string
 	// Markdown 图片非空时保存 workspace 根目录，每次读取前重新校验。
 	root string
+	// data 为可选的 base64 内联图片数据（如仅携带 Data 的工具结果图片）。
+	data string
 }
 
 type imageLightboxState struct {
@@ -263,4 +270,112 @@ func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
 	}
 	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，默认走 Messages 协议。
 	return llm.NewAnthropic(llm.AnthropicConfig{BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Model: modelID, Provider: "magpie"})
+}
+
+func closeThinkingTimer(msg *chatMessage) {
+	if msg != nil && !msg.thinkingStartedAt.IsZero() && msg.thinkingDurationMs == 0 {
+		msg.thinkingDurationMs = max(int64(1), time.Since(msg.thinkingStartedAt).Milliseconds())
+	}
+}
+
+// extractFileAttachmentRefs 从待发送附件列表中提取去重后的本地文件来源路径，用于随用户消息落盘与环境卡片引用展示。
+func extractFileAttachmentRefs(atts []pendingAttachment) []llm.FileAttachment {
+	if len(atts) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(atts))
+	var refs []llm.FileAttachment
+	for _, att := range atts {
+		if att.isImage {
+			continue
+		}
+		p := strings.TrimSpace(att.sourcePath)
+		if p == "" {
+			continue
+		}
+		p = filepath.Clean(p)
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		name := strings.TrimSpace(att.name)
+		if name == "" {
+			name = filepath.Base(p)
+		}
+		refs = append(refs, llm.FileAttachment{Name: name, Path: p})
+	}
+	return refs
+}
+
+// populateEnvironmentRefHost 从当前会话消息流按序去重采集文件引用与图片缩略图（零同步磁盘 I/O）并挂接预览/灯箱回调。
+func (a *app) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, view *sessionView) {
+	if host == nil || view == nil || len(view.messages) == 0 {
+		return
+	}
+	seenFiles := make(map[string]struct{})
+	seenImages := make(map[string]struct{})
+	var refFiles []envview.ReferenceFile
+	var refImages []envview.ReferenceImage
+	var dedupedImages []llm.Content
+
+	addImage := func(img llm.Content) {
+		path, data := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
+		key := path
+		if key == "" {
+			key = data
+		}
+		if key == "" {
+			return
+		}
+		if _, dup := seenImages[key]; dup {
+			return
+		}
+		seenImages[key] = struct{}{}
+		var bmp *ui.Bitmap
+		if path != "" {
+			bmp, _ = a.mediaThumbBitmapState(path, mediaThumbSmallMax)
+		} else {
+			bmp, _ = a.inlineImageBitmapState(data)
+		}
+		refImages = append(refImages, envview.ReferenceImage{Key: key, Bitmap: bmp})
+		dedupedImages = append(dedupedImages, img)
+	}
+
+	for _, msg := range view.messages {
+		if msg == nil {
+			continue
+		}
+		if msg.mine {
+			for _, f := range msg.fileRefs {
+				p := strings.TrimSpace(f.Path)
+				if p == "" {
+					continue
+				}
+				if _, dup := seenFiles[p]; dup {
+					continue
+				}
+				seenFiles[p] = struct{}{}
+				name := strings.TrimSpace(f.Name)
+				if name == "" {
+					name = filepath.Base(p)
+				}
+				refFiles = append(refFiles, envview.ReferenceFile{Name: name, Path: p})
+			}
+			for _, img := range msg.images {
+				addImage(img)
+			}
+		}
+		for _, img := range msg.toolImages {
+			addImage(img)
+		}
+	}
+
+	host.RefFiles = refFiles
+	host.RefImages = refImages
+	if len(refFiles) > 0 {
+		host.OnOpenFile = func(path string) { a.openFilePreview(c, path) }
+	}
+	if len(dedupedImages) > 0 {
+		host.OnOpenImage = func(index int) { a.openContentImagesLightbox(c, dedupedImages, index) }
+	}
 }

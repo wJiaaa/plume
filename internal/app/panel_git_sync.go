@@ -271,3 +271,65 @@ func gitFileLookFor(name string, isDir bool, p palette) (*ui.SVG, ui.Color) {
 		return iconFileText, mix("#8a8d90", "#7e8184")
 	}
 }
+
+func (a *app) syncGitPanelAndWorkspace(st *gitPanelState) {
+	if st == nil {
+		return
+	}
+	if strings.TrimSpace(st.cwd) != "" {
+		a.syncAfterEnvOrPanelGitMutation(st.cwd)
+		if !a.isTrackedGitPanelState(st) {
+			a.refreshGitPanel(st)
+		}
+		return
+	}
+	a.refreshGitPanel(st)
+	a.notifyPopoutWindows()
+}
+
+func (a *app) isTrackedGitPanelState(target *gitPanelState) bool {
+	if target == a.envCommitState {
+		return true
+	}
+	for _, tab := range a.panelTabs {
+		if tab != nil && tab.git == target {
+			return true
+		}
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && pw.tab != nil && pw.tab.git == target {
+			return true
+		}
+	}
+	return false
+}
+
+// syncAfterEnvOrPanelGitMutation 在环境卡片或 Git 面板发生仓库写操作后统一刷新单一数据源与同仓库面板。
+func (a *app) syncAfterEnvOrPanelGitMutation(cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return
+	}
+	root := ""
+	if st, ok := a.cachedGitStatusFor(cwd); ok && st != nil {
+		root = st.Root
+	}
+	a.refreshGitStatusFor(cwd, true)
+	a.loadBranchesFor(cwd)
+	for _, tab := range a.panelTabs {
+		if tab != nil && tab.kind == panelGit && tab.git != nil && sameGitScope(tab.git.cwd, tab.git.status.Root, cwd, root) {
+			a.refreshGitPanel(tab.git)
+		}
+	}
+	for _, pw := range a.panelWindows {
+		if pw != nil && pw.tab != nil && pw.tab.kind == panelGit && pw.tab.git != nil &&
+			sameGitScope(pw.tab.git.cwd, pw.tab.git.status.Root, cwd, root) {
+			a.refreshGitPanel(pw.tab.git)
+		}
+	}
+	if a.envCommitState != nil && a.envCommitState.commitDialogOpen &&
+		sameGitScope(a.envCommitState.cwd, a.envCommitState.status.Root, cwd, root) {
+		a.refreshGitPanel(a.envCommitState)
+	}
+	a.notifyPopoutWindows()
+}

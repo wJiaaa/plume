@@ -3,12 +3,15 @@ package app
 
 import (
 	"math"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/locales"
+	envview "plume/internal/view/environment"
 )
 
 // freshWindow 内发生的变化才播入场：消息流是 List，行滚出再滚回来会重新构建，不能每次都重播。
@@ -225,4 +228,142 @@ func (a *app) syncReturnToBottom(view *sessionView, now time.Time) {
 		Duration: remaining,
 		Ease:     easeOutCubic,
 	})
+}
+
+// environmentOpenTargets 读取已预热的本机编辑器缓存组装「打开方式」目标列表，
+// 渲染热路径绝不同步调 os.Stat/LookPath；仅在首次展开下拉菜单且尚未预热时补读。
+func (a *app) environmentOpenTargets(m locales.Messages) ([]envview.OpenTarget, string) {
+	editorsCacheMu.RLock()
+	done := editorsCacheDone
+	eds := editorsCacheList
+	editorsCacheMu.RUnlock()
+	if !done && a.envCard.OpenInMenu {
+		eds = detectInstalledEditors()
+	}
+
+	targets := make([]envview.OpenTarget, 0, len(eds)+1)
+	for _, ed := range eds {
+		targets = append(targets, envview.OpenTarget{
+			ID:    ed.ID,
+			Label: ed.Name,
+			Icon:  ed.Bitmap,
+		})
+	}
+	targets = append(targets, envview.OpenTarget{
+		ID:    preferredEditorReveal,
+		Label: preferredEditorRevealLabel(m),
+	})
+
+	selectedID := strings.TrimSpace(a.prefs.PreferredEditor)
+	if selectedID == "" {
+		if ed, ok := a.preferredEditorCached(); ok {
+			selectedID = ed.ID
+		} else if len(eds) > 0 {
+			selectedID = eds[0].ID
+		} else {
+			selectedID = preferredEditorReveal
+		}
+	}
+	return targets, selectedID
+}
+
+func (a *app) openCWDWithTarget(targetID, cwd string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return
+	}
+	if targetID == preferredEditorReveal {
+		mygo.Shell.ShowItemInFolder(cwd)
+		return
+	}
+	for _, ed := range detectInstalledEditors() {
+		if ed.ID == targetID {
+			if err := openPathInEditor(ed, cwd, 0); err != nil {
+				a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
+		}
+	}
+	if ed, ok := a.preferredEditor(); ok {
+		if err := openPathInEditor(ed, cwd, 0); err != nil {
+			a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		return
+	}
+	if err := mygo.Shell.OpenPath(cwd); err != nil {
+		a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	}
+}
+
+func (a *app) saveEnvironmentCardPrefs(next envview.Prefs) {
+	norm := next.Normalized()
+	a.prefs.EnvironmentCard = &norm
+	a.savePreferences()
+}
+
+func (a *app) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
+	sessionID := a.currentID
+	cwd := a.sessionCWD(sessionID)
+	host := envview.Host{
+		SessionID:   sessionID,
+		CWD:         cwd,
+		Running:     a.isRunning(sessionID),
+		Reduced:     a.reduceMotion(c),
+		Prefs:       a.prefs.environmentCardPrefs(),
+		OnSavePrefs: a.saveEnvironmentCardPrefs,
+	}
+	if !includeDetails {
+		return host
+	}
+	targets, selectedID := a.environmentOpenTargets(m)
+	host.OpenTargets = targets
+	host.SelectedOpenID = selectedID
+	host.OnOpenProject = a.openCWDWithTarget
+	host.OnSelectOpenTarget = func(targetID string) {
+		a.prefs.PreferredEditor = strings.TrimSpace(targetID)
+		a.savePreferences()
+		a.notifyPopoutWindows()
+	}
+	a.populateEnvironmentGitHost(&host, cwd)
+	a.populateEnvironmentRefHost(c, &host, a.currentView())
+	return host
+}
+
+func (a *app) buildEnvironmentToggle(c *ui.Context, p palette) {
+	if a.currentID == "" {
+		return
+	}
+	m := locales.In(c.Locale())
+	host := a.environmentHost(c, m, false)
+	sections := envview.BuildSections(c, p.core, m, &a.envCard, host)
+	envview.BuildToggle(c, p.core, m, &a.envCard, host, sections)
+}
+
+func (a *app) buildEnvironmentCard(c *ui.Context, view *sessionView, width float32, p palette) {
+	if a.currentID == "" || view == nil {
+		return
+	}
+	prefs := a.prefs.environmentCardPrefs()
+	if !prefs.Open {
+		progress, moving, _ := a.envCard.Motion.Sample(c.Now())
+		if !moving && progress <= 0.001 {
+			a.envCard.ResetForSession(a.currentID, a.sessionCWD(a.currentID))
+			return
+		}
+	}
+	m := locales.In(c.Locale())
+	host := a.environmentHost(c, m, true)
+	sections := envview.BuildSections(c, p.core, m, &a.envCard, host)
+	envview.BuildCard(c, p.core, m, &a.envCard, host, width, sections)
+}
+
+func (a *app) buildEnvironmentOverlays(c *ui.Context, p palette) {
+	if a.currentID == "" {
+		a.envCard.CloseMenus()
+		return
+	}
+	m := locales.In(c.Locale())
+	host := a.environmentHost(c, m, true)
+	sections := envview.BuildSections(c, p.core, m, &a.envCard, host)
+	envview.BuildOverlays(c, p.core, m, &a.envCard, host, sections)
 }

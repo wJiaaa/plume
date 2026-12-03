@@ -19,16 +19,26 @@ const defaultMediaGCGrace = 60 * time.Second
 func extractMediaPaths(msg llm.Message) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, part := range msg.Content {
-		if part.Type != "image" || strings.TrimSpace(part.Path) == "" {
-			continue
-		}
-		base := filepath.Base(strings.TrimSpace(part.Path))
+	add := func(raw string) {
+		base := filepath.Base(strings.TrimSpace(raw))
 		if base == "" || base == "." || base == string(filepath.Separator) || seen[base] {
-			continue
+			return
 		}
 		seen[base] = true
 		out = append(out, base)
+	}
+	for _, part := range msg.Content {
+		if part.Type == "image" && strings.TrimSpace(part.Path) != "" {
+			add(part.Path)
+			continue
+		}
+		if part.Type == "tool_result" {
+			for _, img := range part.Images {
+				if strings.TrimSpace(img.Path) != "" {
+					add(img.Path)
+				}
+			}
+		}
 	}
 	return out
 }

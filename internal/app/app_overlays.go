@@ -47,6 +47,12 @@ func (a *app) buildGlobalOverlays(c *ui.Context, p palette, drawerTop float32) {
 	if a.modelMenuOpen {
 		a.buildModelMenu(c, p)
 	}
+	if a.envCard.HasOpenOverlay() {
+		a.buildEnvironmentOverlays(c, p)
+	}
+	if a.envCommitState != nil && a.envCommitState.commitDialogOpen {
+		a.buildEnvCommitDialogOverlay(c, p)
+	}
 	a.buildCmdKOverlay(c, p)
 	a.buildSettingsOverlay(c, p)
 	if a.settingsOpen {

@@ -320,6 +320,9 @@ func (a *app) buildTranscript(c *ui.Context, view *sessionView, p palette) {
 				a.returnToBottom(view, now, reduced)
 			})
 		})
+
+		// 右上角实底环境卡片浮层（空处点击穿透至下方消息流，不占用正文列宽）。
+		a.buildEnvironmentCard(c, view, width, p)
 	})
 }
 

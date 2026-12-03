@@ -226,6 +226,13 @@ func (a *app) showSession(sessionID string) {
 				rec := records[i]
 				// 纯 tool_result 的用户记录已经配对到前一条助手消息的 toolCalls 中，不在对话流里画成用户气泡。
 				if rec.Message.IsToolResultOnly() {
+					if n := len(view.messages); n > 0 {
+						for _, rb := range rec.Message.ToolResults() {
+							if len(rb.Images) > 0 {
+								view.messages[n-1].toolImages = append(view.messages[n-1].toolImages, rb.Images...)
+							}
+						}
+					}
 					continue
 				}
 				m := a.storedMessage(rec)
@@ -233,6 +240,9 @@ func (a *app) showSession(sessionID string) {
 					resByID := map[string]llm.Content{}
 					for _, rb := range records[i+1].Message.ToolResults() {
 						resByID[rb.ToolUseID] = rb
+						if len(rb.Images) > 0 {
+							m.toolImages = append(m.toolImages, rb.Images...)
+						}
 					}
 					for _, tc := range m.toolCalls {
 						if rb, ok := resByID[tc.id]; ok {
@@ -303,6 +313,9 @@ func (a *app) storedMessage(rec session.Record) *chatMessage {
 	m.seq = rec.Seq
 	m.thinking = msg.ThinkingText()
 	m.images = msg.Images()
+	if len(msg.Attachments) > 0 {
+		m.fileRefs = append([]llm.FileAttachment(nil), msg.Attachments...)
+	}
 	for _, tu := range msg.ToolUses() {
 		m.toolCalls = append(m.toolCalls, &toolCallEntry{
 			id:    tu.ID,

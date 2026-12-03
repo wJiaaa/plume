@@ -16086,3 +16086,417 @@ func CmdTemplate(name string) string { return In(i18n.Locale()).CmdTemplate(name
 func (msgs Messages) CmdTemplate(name string) string {
 	return Catalog.Format(msgs.locale, "cmdTemplate", map[string]any{"name": name})
 }
+
+// EnvToggleLabel says "环境"
+// in the language the app shows.
+func EnvToggleLabel() string { return In(i18n.Locale()).EnvToggleLabel() }
+
+// EnvToggleLabel says "环境"
+// in the language of msgs.
+func (msgs Messages) EnvToggleLabel() string {
+	return Catalog.Format(msgs.locale, "envToggleLabel", nil)
+}
+
+// EnvSectionsTitle says "显示哪些内容"
+// in the language the app shows.
+func EnvSectionsTitle() string { return In(i18n.Locale()).EnvSectionsTitle() }
+
+// EnvSectionsTitle says "显示哪些内容"
+// in the language of msgs.
+func (msgs Messages) EnvSectionsTitle() string {
+	return Catalog.Format(msgs.locale, "envSectionsTitle", nil)
+}
+
+// EnvChooseSections says "选择显示的内容"
+// in the language the app shows.
+func EnvChooseSections() string { return In(i18n.Locale()).EnvChooseSections() }
+
+// EnvChooseSections says "选择显示的内容"
+// in the language of msgs.
+func (msgs Messages) EnvChooseSections() string {
+	return Catalog.Format(msgs.locale, "envChooseSections", nil)
+}
+
+// EnvSectionOpenIn says "打开方式"
+// in the language the app shows.
+func EnvSectionOpenIn() string { return In(i18n.Locale()).EnvSectionOpenIn() }
+
+// EnvSectionOpenIn says "打开方式"
+// in the language of msgs.
+func (msgs Messages) EnvSectionOpenIn() string {
+	return Catalog.Format(msgs.locale, "envSectionOpenIn", nil)
+}
+
+// EnvSectionBranch says "分支"
+// in the language the app shows.
+func EnvSectionBranch() string { return In(i18n.Locale()).EnvSectionBranch() }
+
+// EnvSectionBranch says "分支"
+// in the language of msgs.
+func (msgs Messages) EnvSectionBranch() string {
+	return Catalog.Format(msgs.locale, "envSectionBranch", nil)
+}
+
+// EnvSectionGitActions says "Git 操作"
+// in the language the app shows.
+func EnvSectionGitActions() string { return In(i18n.Locale()).EnvSectionGitActions() }
+
+// EnvSectionGitActions says "Git 操作"
+// in the language of msgs.
+func (msgs Messages) EnvSectionGitActions() string {
+	return Catalog.Format(msgs.locale, "envSectionGitActions", nil)
+}
+
+// EnvSectionReferences says "引用"
+// in the language the app shows.
+func EnvSectionReferences() string { return In(i18n.Locale()).EnvSectionReferences() }
+
+// EnvSectionReferences says "引用"
+// in the language of msgs.
+func (msgs Messages) EnvSectionReferences() string {
+	return Catalog.Format(msgs.locale, "envSectionReferences", nil)
+}
+
+// EnvOpenInApp says "在 {app} 中打开"
+// in the language the app shows.
+func EnvOpenInApp(app string) string { return In(i18n.Locale()).EnvOpenInApp(app) }
+
+// EnvOpenInApp says "在 {app} 中打开"
+// in the language of msgs.
+func (msgs Messages) EnvOpenInApp(app string) string {
+	return Catalog.Format(msgs.locale, "envOpenInApp", map[string]any{"app": app})
+}
+
+// EnvMoreItems says "还有 {count} 项"
+// in the language the app shows.
+func EnvMoreItems(count int) string { return In(i18n.Locale()).EnvMoreItems(count) }
+
+// EnvMoreItems says "还有 {count} 项"
+// in the language of msgs.
+func (msgs Messages) EnvMoreItems(count int) string {
+	return Catalog.Format(msgs.locale, "envMoreItems", map[string]any{"count": count})
+}
+
+// EnvGitInit says "初始化 Git"
+// in the language the app shows.
+func EnvGitInit() string { return In(i18n.Locale()).EnvGitInit() }
+
+// EnvGitInit says "初始化 Git"
+// in the language of msgs.
+func (msgs Messages) EnvGitInit() string {
+	return Catalog.Format(msgs.locale, "envGitInit", nil)
+}
+
+// EnvGitInitializing says "正在初始化 Git…"
+// in the language the app shows.
+func EnvGitInitializing() string { return In(i18n.Locale()).EnvGitInitializing() }
+
+// EnvGitInitializing says "正在初始化 Git…"
+// in the language of msgs.
+func (msgs Messages) EnvGitInitializing() string {
+	return Catalog.Format(msgs.locale, "envGitInitializing", nil)
+}
+
+// EnvGitWorktreeTip says "会话工作树分支：{branch}"
+// in the language the app shows.
+func EnvGitWorktreeTip(branch string) string { return In(i18n.Locale()).EnvGitWorktreeTip(branch) }
+
+// EnvGitWorktreeTip says "会话工作树分支：{branch}"
+// in the language of msgs.
+func (msgs Messages) EnvGitWorktreeTip(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitWorktreeTip", map[string]any{"branch": branch})
+}
+
+// EnvGitBranchLabel says "当前分支：{branch}"
+// in the language the app shows.
+func EnvGitBranchLabel(branch string) string { return In(i18n.Locale()).EnvGitBranchLabel(branch) }
+
+// EnvGitBranchLabel says "当前分支：{branch}"
+// in the language of msgs.
+func (msgs Messages) EnvGitBranchLabel(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitBranchLabel", map[string]any{"branch": branch})
+}
+
+// EnvGitCreateBranch says "创建并切换到「{name}」"
+// in the language the app shows.
+func EnvGitCreateBranch(name string) string { return In(i18n.Locale()).EnvGitCreateBranch(name) }
+
+// EnvGitCreateBranch says "创建并切换到「{name}」"
+// in the language of msgs.
+func (msgs Messages) EnvGitCreateBranch(name string) string {
+	return Catalog.Format(msgs.locale, "envGitCreateBranch", map[string]any{"name": name})
+}
+
+// EnvGitActionsLabel says "Git 快捷操作"
+// in the language the app shows.
+func EnvGitActionsLabel() string { return In(i18n.Locale()).EnvGitActionsLabel() }
+
+// EnvGitActionsLabel says "Git 快捷操作"
+// in the language of msgs.
+func (msgs Messages) EnvGitActionsLabel() string {
+	return Catalog.Format(msgs.locale, "envGitActionsLabel", nil)
+}
+
+// EnvGitMoreActions says "更多 Git 操作"
+// in the language the app shows.
+func EnvGitMoreActions() string { return In(i18n.Locale()).EnvGitMoreActions() }
+
+// EnvGitMoreActions says "更多 Git 操作"
+// in the language of msgs.
+func (msgs Messages) EnvGitMoreActions() string {
+	return Catalog.Format(msgs.locale, "envGitMoreActions", nil)
+}
+
+// EnvGitCommitAndPush says "提交并推送"
+// in the language the app shows.
+func EnvGitCommitAndPush() string { return In(i18n.Locale()).EnvGitCommitAndPush() }
+
+// EnvGitCommitAndPush says "提交并推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommitAndPush() string {
+	return Catalog.Format(msgs.locale, "envGitCommitAndPush", nil)
+}
+
+// EnvGitSyncBranch says "同步分支"
+// in the language the app shows.
+func EnvGitSyncBranch() string { return In(i18n.Locale()).EnvGitSyncBranch() }
+
+// EnvGitSyncBranch says "同步分支"
+// in the language of msgs.
+func (msgs Messages) EnvGitSyncBranch() string {
+	return Catalog.Format(msgs.locale, "envGitSyncBranch", nil)
+}
+
+// EnvGitActionInProgress says "操作正在进行中"
+// in the language the app shows.
+func EnvGitActionInProgress() string { return In(i18n.Locale()).EnvGitActionInProgress() }
+
+// EnvGitActionInProgress says "操作正在进行中"
+// in the language of msgs.
+func (msgs Messages) EnvGitActionInProgress() string {
+	return Catalog.Format(msgs.locale, "envGitActionInProgress", nil)
+}
+
+// EnvGitCleanReason says "工作区没有未提交的改动"
+// in the language the app shows.
+func EnvGitCleanReason() string { return In(i18n.Locale()).EnvGitCleanReason() }
+
+// EnvGitCleanReason says "工作区没有未提交的改动"
+// in the language of msgs.
+func (msgs Messages) EnvGitCleanReason() string {
+	return Catalog.Format(msgs.locale, "envGitCleanReason", nil)
+}
+
+// EnvGitUpToDateReason says "已与远端同步"
+// in the language the app shows.
+func EnvGitUpToDateReason() string { return In(i18n.Locale()).EnvGitUpToDateReason() }
+
+// EnvGitUpToDateReason says "已与远端同步"
+// in the language of msgs.
+func (msgs Messages) EnvGitUpToDateReason() string {
+	return Catalog.Format(msgs.locale, "envGitUpToDateReason", nil)
+}
+
+// EnvGitNoLocalCommits says "没有未推送的本地提交"
+// in the language the app shows.
+func EnvGitNoLocalCommits() string { return In(i18n.Locale()).EnvGitNoLocalCommits() }
+
+// EnvGitNoLocalCommits says "没有未推送的本地提交"
+// in the language of msgs.
+func (msgs Messages) EnvGitNoLocalCommits() string {
+	return Catalog.Format(msgs.locale, "envGitNoLocalCommits", nil)
+}
+
+// EnvGitDivergedReason says "当前分支与上游已分叉，请先拉取或变基后再同步"
+// in the language the app shows.
+func EnvGitDivergedReason() string { return In(i18n.Locale()).EnvGitDivergedReason() }
+
+// EnvGitDivergedReason says "当前分支与上游已分叉，请先拉取或变基后再同步"
+// in the language of msgs.
+func (msgs Messages) EnvGitDivergedReason() string {
+	return Catalog.Format(msgs.locale, "envGitDivergedReason", nil)
+}
+
+// EnvGitDetachedNotice says "当前处于游离 HEAD，请先切换到分支"
+// in the language the app shows.
+func EnvGitDetachedNotice() string { return In(i18n.Locale()).EnvGitDetachedNotice() }
+
+// EnvGitDetachedNotice says "当前处于游离 HEAD，请先切换到分支"
+// in the language of msgs.
+func (msgs Messages) EnvGitDetachedNotice() string {
+	return Catalog.Format(msgs.locale, "envGitDetachedNotice", nil)
+}
+
+// EnvGitBehindNotice says "当前分支落后于上游，请先拉取"
+// in the language the app shows.
+func EnvGitBehindNotice() string { return In(i18n.Locale()).EnvGitBehindNotice() }
+
+// EnvGitBehindNotice says "当前分支落后于上游，请先拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitBehindNotice() string {
+	return Catalog.Format(msgs.locale, "envGitBehindNotice", nil)
+}
+
+// EnvGitBehindBanner says "当前分支落后上游 {count} 个提交，请先拉取"
+// in the language the app shows.
+func EnvGitBehindBanner(count int) string { return In(i18n.Locale()).EnvGitBehindBanner(count) }
+
+// EnvGitBehindBanner says "当前分支落后上游 {count} 个提交，请先拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitBehindBanner(count int) string {
+	return Catalog.Format(msgs.locale, "envGitBehindBanner", map[string]any{"count": count})
+}
+
+// EnvGitPulling says "正在拉取…"
+// in the language the app shows.
+func EnvGitPulling() string { return In(i18n.Locale()).EnvGitPulling() }
+
+// EnvGitPulling says "正在拉取…"
+// in the language of msgs.
+func (msgs Messages) EnvGitPulling() string {
+	return Catalog.Format(msgs.locale, "envGitPulling", nil)
+}
+
+// EnvGitPulled says "已拉取"
+// in the language the app shows.
+func EnvGitPulled() string { return In(i18n.Locale()).EnvGitPulled() }
+
+// EnvGitPulled says "已拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitPulled() string {
+	return Catalog.Format(msgs.locale, "envGitPulled", nil)
+}
+
+// EnvGitPushing says "正在推送…"
+// in the language the app shows.
+func EnvGitPushing() string { return In(i18n.Locale()).EnvGitPushing() }
+
+// EnvGitPushing says "正在推送…"
+// in the language of msgs.
+func (msgs Messages) EnvGitPushing() string {
+	return Catalog.Format(msgs.locale, "envGitPushing", nil)
+}
+
+// EnvGitPushed says "已推送"
+// in the language the app shows.
+func EnvGitPushed() string { return In(i18n.Locale()).EnvGitPushed() }
+
+// EnvGitPushed says "已推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitPushed() string {
+	return Catalog.Format(msgs.locale, "envGitPushed", nil)
+}
+
+// EnvGitPublishing says "正在发布分支…"
+// in the language the app shows.
+func EnvGitPublishing() string { return In(i18n.Locale()).EnvGitPublishing() }
+
+// EnvGitPublishing says "正在发布分支…"
+// in the language of msgs.
+func (msgs Messages) EnvGitPublishing() string {
+	return Catalog.Format(msgs.locale, "envGitPublishing", nil)
+}
+
+// EnvGitPublished says "已发布"
+// in the language the app shows.
+func EnvGitPublished() string { return In(i18n.Locale()).EnvGitPublished() }
+
+// EnvGitPublished says "已发布"
+// in the language of msgs.
+func (msgs Messages) EnvGitPublished() string {
+	return Catalog.Format(msgs.locale, "envGitPublished", nil)
+}
+
+// EnvGitGeneratingMsg says "正在生成提交说明…"
+// in the language the app shows.
+func EnvGitGeneratingMsg() string { return In(i18n.Locale()).EnvGitGeneratingMsg() }
+
+// EnvGitGeneratingMsg says "正在生成提交说明…"
+// in the language of msgs.
+func (msgs Messages) EnvGitGeneratingMsg() string {
+	return Catalog.Format(msgs.locale, "envGitGeneratingMsg", nil)
+}
+
+// EnvGitGenerateFailed says "无法自动生成提交说明，请手动填写"
+// in the language the app shows.
+func EnvGitGenerateFailed() string { return In(i18n.Locale()).EnvGitGenerateFailed() }
+
+// EnvGitGenerateFailed says "无法自动生成提交说明，请手动填写"
+// in the language of msgs.
+func (msgs Messages) EnvGitGenerateFailed() string {
+	return Catalog.Format(msgs.locale, "envGitGenerateFailed", nil)
+}
+
+// EnvGitCommitting says "正在提交…"
+// in the language the app shows.
+func EnvGitCommitting() string { return In(i18n.Locale()).EnvGitCommitting() }
+
+// EnvGitCommitting says "正在提交…"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommitting() string {
+	return Catalog.Format(msgs.locale, "envGitCommitting", nil)
+}
+
+// EnvGitCommitted says "已提交"
+// in the language the app shows.
+func EnvGitCommitted() string { return In(i18n.Locale()).EnvGitCommitted() }
+
+// EnvGitCommitted says "已提交"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommitted() string {
+	return Catalog.Format(msgs.locale, "envGitCommitted", nil)
+}
+
+// EnvGitCommittedAndPushed says "已提交并推送"
+// in the language the app shows.
+func EnvGitCommittedAndPushed() string { return In(i18n.Locale()).EnvGitCommittedAndPushed() }
+
+// EnvGitCommittedAndPushed says "已提交并推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitCommittedAndPushed() string {
+	return Catalog.Format(msgs.locale, "envGitCommittedAndPushed", nil)
+}
+
+// EnvGitDefaultBranchTitle says "推送到默认分支？"
+// in the language the app shows.
+func EnvGitDefaultBranchTitle() string { return In(i18n.Locale()).EnvGitDefaultBranchTitle() }
+
+// EnvGitDefaultBranchTitle says "推送到默认分支？"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchTitle() string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchTitle", nil)
+}
+
+// EnvGitDefaultBranchPushBody says "当前位于默认分支「{branch}」，确认直接推送吗？"
+// in the language the app shows.
+func EnvGitDefaultBranchPushBody(branch string) string {
+	return In(i18n.Locale()).EnvGitDefaultBranchPushBody(branch)
+}
+
+// EnvGitDefaultBranchPushBody says "当前位于默认分支「{branch}」，确认直接推送吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchPushBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitDefaultBranchCommitPushBody says "当前位于默认分支「{branch}」，确认提交并直接推送吗？"
+// in the language the app shows.
+func EnvGitDefaultBranchCommitPushBody(branch string) string {
+	return In(i18n.Locale()).EnvGitDefaultBranchCommitPushBody(branch)
+}
+
+// EnvGitDefaultBranchCommitPushBody says "当前位于默认分支「{branch}」，确认提交并直接推送吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchCommitPushBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchCommitPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitDefaultBranchConfirm says "确认推送"
+// in the language the app shows.
+func EnvGitDefaultBranchConfirm() string { return In(i18n.Locale()).EnvGitDefaultBranchConfirm() }
+
+// EnvGitDefaultBranchConfirm says "确认推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitDefaultBranchConfirm() string {
+	return Catalog.Format(msgs.locale, "envGitDefaultBranchConfirm", nil)
+}

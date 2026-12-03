@@ -15,6 +15,7 @@ import (
 	"plume/internal/project"
 	"plume/internal/session"
 	commandsview "plume/internal/view/commands"
+	envview "plume/internal/view/environment"
 )
 
 // sessionUIEntry 汇总单个会话在多窗口与双会话分屏间共享的 UI 单一事实源（草稿、面板态、滚动位等）。
@@ -113,6 +114,7 @@ type workspaceUIState struct {
 	gitStatusCache          map[string]gitutil.Status
 	gitStatusBusy           bool
 	gitStatusGen            int
+	envCommitState          *gitPanelState
 	projectCfgCWD           string
 	projectCfgLoaded        bool
 	projectCfg              project.ProjectConfig
@@ -295,6 +297,7 @@ type overlayUIState struct {
 	permMenuOpen        bool
 	permBtnHandle       ui.Handle
 	fullAccessConfirm   bool
+	envCard             envview.State
 }
 
 func (a *app) workspaceCacheEntryFor(cwd string) *workspaceCacheEntry {

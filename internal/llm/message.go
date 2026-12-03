@@ -101,10 +101,18 @@ type Usage struct {
 	Total      int `json:"total"`
 }
 
+// FileAttachment 记录用户消息附带的本地文件来源元数据（仅用于本地会话持久化与 UI 引用展示，不发送给上游模型 API）。
+type FileAttachment struct {
+	Name string `json:"name,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
 // Message 是会话里的一条消息。助手消息才有 API 到 FinishedAt 这些字段。
 type Message struct {
 	Role    string    `json:"role"`
 	Content []Content `json:"content"`
+	// Attachments 记录用户消息附带的本地文件来源路径（仅用于本地会话持久化与 UI 引用展示，不发送给上游模型 API）。
+	Attachments []FileAttachment `json:"attachments,omitempty"`
 	// Timestamp 是 Unix 毫秒。
 	Timestamp int64 `json:"timestamp"`
 

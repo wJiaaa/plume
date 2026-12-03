@@ -213,6 +213,7 @@ func (a *app) onWorkspaceChanged() {
 		a.branchMenuOpen = false
 		a.branchSwitching = false
 	}
+	a.envCard.ResetForSession(a.currentID, cwd)
 	a.invalidateAutocompleteCaches()
 	a.md.ClearImages()
 	a.bubbleMD.ClearImages()
@@ -257,6 +258,15 @@ func (a *app) refreshGitStatusFor(cwd string, force bool) {
 			a.gitStatusBusy = false
 			if err != nil {
 				delete(a.gitStatusCache, cwd)
+				if st.ErrReason != "" {
+					cp := st
+					a.gitStatus = &cp
+					if e := a.workspaceCacheEntryFor(cwd); e != nil {
+						e.gitStatus = st
+						e.hasGit = true
+					}
+					return
+				}
 				if e := a.workspaceCacheEntryFor(cwd); e != nil {
 					e.hasGit = false
 				}

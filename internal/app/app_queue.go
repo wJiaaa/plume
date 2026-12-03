@@ -120,6 +120,7 @@ func (a *app) sendMessageToViewWithDelivery(view *sessionView, allowCreateDraft 
 	if outText == "" && len(images) == 0 {
 		return
 	}
+	fileRefs := extractFileAttachmentRefs(atts)
 	targetSessionID := a.currentID
 	if view != nil {
 		targetSessionID = view.id
@@ -147,7 +148,7 @@ func (a *app) sendMessageToViewWithDelivery(view *sessionView, allowCreateDraft 
 	// 若已有 pendingSendNow 在等旧轮收尾，新 steer 插到队首（所有 followUp 之前）。
 	if view.cancel != nil {
 		if deliver == commands.DeliverySteer && !later {
-			item := newQueueItem(outText, images)
+			item := newQueueItem(outText, images, fileRefs...)
 			if view.pendingSendNow == nil {
 				view.pendingSendNow = &item
 				view.cancel()
@@ -156,21 +157,21 @@ func (a *app) sendMessageToViewWithDelivery(view *sessionView, allowCreateDraft 
 			a.prependToQueue(view, item)
 			return
 		}
-		a.enqueueToView(view, outText, images)
+		a.enqueueToView(view, outText, images, fileRefs...)
 		return
 	}
 
 	// 停机状态且队列非空时：非 steer（或 ⌘+Enter）必须先排到队尾并弹出队首启动，绝不越队抢发。
 	if len(view.queue) > 0 && (deliver != commands.DeliverySteer || later) {
-		a.enqueueToView(view, outText, images)
+		a.enqueueToView(view, outText, images, fileRefs...)
 		next := view.queue[0]
 		view.queue = view.queue[1:]
 		a.removeQueueItemDB(view.id, next.ID)
-		a.startTurn(view, next.Text, next.Attachments, false, model)
+		a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 		return
 	}
 
-	a.startTurn(view, outText, images, false, model)
+	a.startTurn(view, outText, images, false, model, fileRefs...)
 }
 
 // submitQueueDB 按 FIFO 顺序串行执行队列写库任务，杜绝并发 Enqueue/Remove/Move 乱序导致已发消息复活。
@@ -226,12 +227,13 @@ func (a *app) closeQueueDBWriter() {
 
 var nextQueueSeq atomic.Uint64
 
-func newQueueItem(text string, images []llm.Content) session.QueueItem {
+func newQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachment) session.QueueItem {
 	seq := nextQueueSeq.Add(1)
 	return session.QueueItem{
 		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
 		Text:        text,
 		Attachments: images,
+		FileRefs:    append([]llm.FileAttachment(nil), fileRefs...),
 		CreatedAt:   time.Now().UnixMilli(),
 	}
 }
@@ -276,8 +278,8 @@ func (a *app) persistQueueItem(view *sessionView, item session.QueueItem, prepen
 	})
 }
 
-func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content) {
-	item := newQueueItem(text, images)
+func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
+	item := newQueueItem(text, images, fileRefs...)
 	view.queue = append(view.queue, item)
 	a.persistQueueItem(view, item, 0)
 }
@@ -287,7 +289,7 @@ func (a *app) prependToQueue(view *sessionView, item session.QueueItem) {
 		return
 	}
 	if item.ID == "" {
-		item = newQueueItem(item.Text, item.Attachments)
+		item = newQueueItem(item.Text, item.Attachments, item.FileRefs...)
 	}
 	view.queue = append([]session.QueueItem{item}, view.queue...)
 	a.persistQueueItem(view, item, len(view.queue))
@@ -387,5 +389,5 @@ func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
 		view.cancel()
 		return
 	}
-	a.startTurn(view, picked.Text, picked.Attachments, false, model)
+	a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
 }
