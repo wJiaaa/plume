@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/commands"
 	"plume/internal/llm"
 	"plume/internal/locales"
 )
@@ -74,6 +75,46 @@ func (a *app) currentContextUsage() (contextUsageInfo, bool) {
 		cacheRead:   lastUsage.CacheRead,
 		cacheWrite:  lastUsage.CacheWrite,
 	}, true
+}
+
+func resolveCommandArgHint(m locales.Messages, raw string, cmds []commands.DiskCommand) (invName, cmdName, argHint string, hasHint bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", "", false
+	}
+	inv, ok := commands.ParseInvocation(trimmed)
+	if !ok || inv.Trigger != '/' || inv.Rest != "" {
+		return "", "", "", false
+	}
+	entries := slashCommandEntries(m, cmds)
+	entry, found := commands.ResolveEntry(entries, inv.Name)
+	if !found {
+		return inv.Name, "", "", false
+	}
+	return inv.Name, entry.Name, entry.ArgumentHint, entry.ArgumentHint != ""
+}
+
+// activeCommandArgHint 在输入行首已构成无参数 /命令且该命令声明了 argument-hint 时返回提示内容。
+func (a *app) activeCommandArgHint(m locales.Messages) (string, string, bool) {
+	invName, cmdName, argHint, hasHint := resolveCommandArgHint(m, a.input, a.ac.commands)
+	if invName == "" {
+		return "", "", false
+	}
+	wantKey := a.currentSessionCWD() + "\x00" + a.dataDir
+	if invName != "clear" && invName != "commands" && (a.ac.extCacheKey != wantKey || a.ac.extCacheAt.IsZero()) {
+		a.ensureLocalExtensionsLoaded()
+	}
+	if !hasHint {
+		return "", "", false
+	}
+	return cmdName, argHint, true
+}
+
+func buildCommandArgHintRow(c *ui.Context, p palette, key string, padX float32, name, hint string) {
+	ui.Row(c.Key(key)).FillWidth().Padding(0, padX, 6, padX).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, iconSquareTerminal).Size(12, 12).TextColor(p.inkFaint).Shrink(0)
+		ui.Text(c, "/"+name+" "+hint).Font("monospace").FontSize(12).TextColor(p.inkFaint).SingleLine().Grow(1).MinWidth(0)
+	})
 }
 
 // buildComposer 对齐旧 Plume Composer.tsx + ComposerShell.tsx + QueuedMessages.tsx + QuoteChip.tsx + AttachmentStrip.tsx。
@@ -279,30 +320,22 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 									return true
 								}
 								if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
-									text := strings.TrimSpace(key.Text())
-									if text == "/clear" && len(a.attachments) == 0 && len(a.quotes) == 0 {
-										key.SetText("")
-										a.openSession("")
-										return true
-									}
-									if loading || !hasModel || a.agent == nil || (text == "" && len(a.attachments) == 0 && len(a.quotes) == 0) {
-										return true
-									}
-									key.SetText("")
-									a.sendFromComposer(text)
+									a.submitComposer(key.Text(), key.Mods == ui.Cmd, key.SetText)
 									return true
 								}
 								return false
 							})
 
-							hasPayload := strings.TrimSpace(a.input) != "" || len(a.attachments) > 0 || len(a.quotes) > 0
-							canSend := !loading && hasModel && a.agent != nil && hasPayload
+							if hintName, argHint, ok := a.activeCommandArgHint(m); ok {
+								buildCommandArgHintRow(c, p, "composer-arg-hint", 16, hintName, argHint)
+							}
+
+							trimmedInput := strings.TrimSpace(a.input)
+							isBuiltinCmd := isLocalBuiltinSlashCommand(trimmedInput)
+							hasPayload := trimmedInput != "" || len(a.attachments) > 0 || len(a.quotes) > 0
+							canSend := isBuiltinCmd || (!loading && hasModel && a.agent != nil && hasPayload)
 							submit := func() {
-								text := strings.TrimSpace(a.input)
-								if loading || !hasModel || a.agent == nil || (text == "" && len(a.attachments) == 0 && len(a.quotes) == 0) {
-									return
-								}
-								a.sendFromComposer(text)
+								a.submitComposer(a.input, false, nil)
 							}
 
 							a.buildComposerToolbar(c, p, cardW, hasModel, running, canSend, submit)

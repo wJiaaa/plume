@@ -14,6 +14,7 @@ import (
 	"plume/internal/prefs"
 	"plume/internal/project"
 	"plume/internal/session"
+	commandsview "plume/internal/view/commands"
 )
 
 // sessionUIEntry 汇总单个会话在多窗口与双会话分屏间共享的 UI 单一事实源（草稿、面板态、滚动位等）。
@@ -65,6 +66,9 @@ type hostBridgeState struct {
 	readClipboardImage       func() []byte
 	writeClipboardText       func(string)
 	writeClipboardImage      func([]byte) error
+	openPathFn               func(path string) error
+	openCommandFileFn        func(path string) error
+	trashPathFn              func(path string) error
 	prefsWriter              *prefs.Writer
 	projectWritesMu          sync.Mutex
 	projectWritesCond        *sync.Cond
@@ -144,19 +148,21 @@ type panelHostState struct {
 
 // settingsUIState 封装设置浮层、已归档列表检索选择与存储统计状态。
 type settingsUIState struct {
-	settingsOpen          bool
-	settingsSection       settingsSectionID
-	settingsScroll        ui.ScrollState
-	settingsGeneralActive bool
-	settingsOverlay       settingsOverlayState
-	settingsModels        settingsModelsState
-	openAtLoginState      bool
-	openAtLoginLoaded     bool
-	retryOpenKind         llm.FailureKind
-	projectLayers         projectLayersState
-	colorPickerKey        string
-	colorPickerAnchors    map[string]*ui.Handle
-	appearanceFonts       appearanceFontsState
+	settingsOpen           bool
+	settingsSection        settingsSectionID
+	settingsScroll         ui.ScrollState
+	settingsGeneralActive  bool
+	settingsCommands       commandsview.State
+	settingsCommandsActive bool
+	settingsOverlay        settingsOverlayState
+	settingsModels         settingsModelsState
+	openAtLoginState       bool
+	openAtLoginLoaded      bool
+	retryOpenKind          llm.FailureKind
+	projectLayers          projectLayersState
+	colorPickerKey         string
+	colorPickerAnchors     map[string]*ui.Handle
+	appearanceFonts        appearanceFontsState
 
 	archivedQuery          string
 	archivedProjectFilter  string

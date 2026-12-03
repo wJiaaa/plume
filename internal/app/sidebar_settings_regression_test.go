@@ -180,15 +180,15 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 
 func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 	h := newHarness(t)
-	if len(settingsNavGroups) != 3 {
-		t.Fatalf("设置导航应对齐 Electron 为 3 组，got=%d", len(settingsNavGroups))
+	if len(settingsNavGroups) != 4 {
+		t.Fatalf("设置导航应对齐 Electron 为 4 组（basic/agent/data/about），got=%d", len(settingsNavGroups))
 	}
 	totalSections := 0
 	for _, g := range settingsNavGroups {
 		totalSections += len(g.items)
 	}
-	if totalSections != 6 {
-		t.Fatalf("设置导航应完整包含 6 个章节，got=%d", totalSections)
+	if totalSections != 7 {
+		t.Fatalf("设置导航应完整包含 7 个章节，got=%d", totalSections)
 	}
 
 	ctx := context.Background()

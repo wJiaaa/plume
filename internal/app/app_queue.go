@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/commands"
 	"plume/internal/llm"
 	"plume/internal/locales"
 	"plume/internal/session"
@@ -20,87 +21,82 @@ func (a *app) send(text string) {
 	a.sendMessage(text, nil, "")
 }
 
+// submitComposer 统一处理回车与发送按钮：内置 /clear 与 /commands 免模型校验，普通/自定义消息按当前可用态放行。
+func (a *app) submitComposer(raw string, later bool, setText func(string)) {
+	trimmed := strings.TrimSpace(raw)
+	if isLocalBuiltinSlashCommand(trimmed) {
+		a.sendFromComposerCore(raw, later, setText)
+		return
+	}
+	view := a.currentView()
+	loading := view != nil && view.loading
+	_, hasModel := a.activeModel()
+	if loading || !hasModel || a.agent == nil || (trimmed == "" && len(a.attachments) == 0 && len(a.quotes) == 0) {
+		return
+	}
+	a.sendFromComposerCore(raw, later, setText)
+}
+
 // sendFromComposer 提交输入框里的文字、引文与附件；若会话正在跑则排进队列。
 func (a *app) sendFromComposer(text string) {
+	a.sendFromComposerWithMode(text, false)
+}
+
+// sendFromComposerWithMode 提交输入框内容；later=true（⌘+Enter）表示忙时强制排队而不插断。
+func (a *app) sendFromComposerWithMode(text string, later bool) {
+	a.sendFromComposerCore(text, later, nil)
+}
+
+func (a *app) sendFromComposerCore(text string, later bool, setText func(string)) {
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(text)); ok && inv.Trigger == '/' {
+		switch inv.Name {
+		case "clear":
+			a.executeBuiltinClear(inv.Rest, setText)
+			return
+		case "commands":
+			a.executeBuiltinManage(inv.Rest, setText)
+			return
+		}
+	}
+	if a.ac.expanding {
+		return
+	}
 	atts := make([]pendingAttachment, len(a.attachments))
 	copy(atts, a.attachments)
 	qs := make([]draftQuote, len(a.quotes))
 	copy(qs, a.quotes)
-	a.input = ""
-	a.attachments = nil
-	a.quotes = nil
-	a.quotePreviewID = ""
-	a.ac.open = false
-	a.ac.items = nil
-	a.inputHistoryCursor = -1
-	a.inputHistoryBackup = ""
-	delete(a.drafts, a.currentID)
-	if entry := a.sessionUIStore[a.currentID]; entry != nil {
-		entry.draft = sessionDraft{}
-	}
-	if a.currentID != "" {
-		a.pushDraftToSessionWindow(a.currentID, "")
-	}
-	if trimmed := strings.TrimSpace(text); trimmed == "/clear" {
-		a.disposeSessionView(a.draft)
-		a.draft = nil
-		a.syncKeepAwake()
-		if a.currentID == "" {
-			a.showSession("")
-		} else {
-			a.openSession("")
-		}
-		return
-	}
+
 	if text != "" {
 		snap, needsIO := a.captureComposerExpandSnapshot(text)
 		if needsIO && a.update != nil {
+			a.ac.expanding = true
 			update := a.update
-			rawText := text
 			targetID := a.currentID
 			targetView := a.currentView()
+			initialInput := a.input
+			savedRaw := text
 			go func() {
-				expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(rawText, snap)
+				res := expandComposerTextWithSnapshot(savedRaw, snap)
 				update(func() {
-					if scanned {
-						a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
-					}
-					if a.currentID == targetID {
-						a.sendMessageWithQuotes(expanded, atts, qs)
-						return
-					}
-					// 若发送时还在草稿态但期间刚完成 adoptDraft 拿到正式会话 ID，仍投递给原视图避免被吞进空草稿。
-					if targetID == "" && targetView != nil && targetView.id != "" {
-						if v := a.views[targetView.id]; v != nil {
-							a.sendMessageToView(v, false, expanded, atts, qs)
-							return
-						}
-					}
-					// 异步展开期间若用户已切换会话，定向投递到原会话，绝不误发到新切入的会话。
-					if targetID != "" {
-						if view := a.views[targetID]; view != nil {
-							a.sendMessageToView(view, false, expanded, atts, qs)
-						}
-						return
-					}
-					// 原先在未保存草稿页且用户已切走：保留展开后内容到新对话草稿。
-					if a.drafts == nil {
-						a.drafts = map[string]sessionDraft{}
-					}
-					if _, occupied := a.drafts[""]; !occupied {
-						a.drafts[""] = sessionDraft{text: expanded, attachments: atts, quotes: qs}
-					}
+					a.finishAsyncComposerSend(snap.extKey, targetID, targetView, initialInput, atts, qs, later, res)
 				})
 			}()
 			return
 		}
-		expanded, scanned, cmds, skills := expandComposerTextWithSnapshot(text, snap)
-		if scanned {
-			a.applyScannedLocalExtensions(snap.extKey, cmds, skills)
+		res := expandComposerTextWithSnapshot(text, snap)
+		if res.scanned {
+			a.applyScannedLocalExtensions(snap.extKey, res.cmds, res.skills)
 		}
-		text = expanded
+		if res.errMsg != "" {
+			a.pushToast(ui.Toast{Title: res.errMsg, Type: "error"})
+			return
+		}
+		a.clearComposerDraft(setText)
+		a.sendMessageToViewWithDelivery(a.currentView(), true, res.text, atts, qs, res.deliver, later)
+		return
 	}
-	a.sendMessageWithQuotes(text, atts, qs)
+	a.clearComposerDraft(setText)
+	a.sendMessageToViewWithDelivery(a.currentView(), true, "", atts, qs, commands.DeliveryDefault, later)
 }
 
 func (a *app) sendMessage(rawText string, atts []pendingAttachment, quote string) {
@@ -116,6 +112,10 @@ func (a *app) sendMessageWithQuotes(rawText string, atts []pendingAttachment, qu
 }
 
 func (a *app) sendMessageToView(view *sessionView, allowCreateDraft bool, rawText string, atts []pendingAttachment, quotes []draftQuote) {
+	a.sendMessageToViewWithDelivery(view, allowCreateDraft, rawText, atts, quotes, commands.DeliveryDefault, false)
+}
+
+func (a *app) sendMessageToViewWithDelivery(view *sessionView, allowCreateDraft bool, rawText string, atts []pendingAttachment, quotes []draftQuote, deliver commands.Delivery, later bool) {
 	outText, images := composeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
 		return
@@ -143,9 +143,30 @@ func (a *app) sendMessageToView(view *sessionView, allowCreateDraft bool, rawTex
 		return
 	}
 
-	// 会话正在跑时：按队列排到本轮之后（有已存会话时持久化到 SQLite）。
+	// 会话正在跑时：声明 deliver: steer 且非 ⌘+Enter 时立即打断当前轮纠偏；
+	// 若已有 pendingSendNow 在等旧轮收尾，新 steer 插到队首（所有 followUp 之前）。
 	if view.cancel != nil {
+		if deliver == commands.DeliverySteer && !later {
+			item := newQueueItem(outText, images)
+			if view.pendingSendNow == nil {
+				view.pendingSendNow = &item
+				view.cancel()
+				return
+			}
+			a.prependToQueue(view, item)
+			return
+		}
 		a.enqueueToView(view, outText, images)
+		return
+	}
+
+	// 停机状态且队列非空时：非 steer（或 ⌘+Enter）必须先排到队尾并弹出队首启动，绝不越队抢发。
+	if len(view.queue) > 0 && (deliver != commands.DeliverySteer || later) {
+		a.enqueueToView(view, outText, images)
+		next := view.queue[0]
+		view.queue = view.queue[1:]
+		a.removeQueueItemDB(view.id, next.ID)
+		a.startTurn(view, next.Text, next.Attachments, false, model)
 		return
 	}
 
@@ -205,21 +226,41 @@ func (a *app) closeQueueDBWriter() {
 
 var nextQueueSeq atomic.Uint64
 
-func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content) {
+func newQueueItem(text string, images []llm.Content) session.QueueItem {
 	seq := nextQueueSeq.Add(1)
-	item := session.QueueItem{
+	return session.QueueItem{
 		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
 		Text:        text,
 		Attachments: images,
 		CreatedAt:   time.Now().UnixMilli(),
 	}
-	view.queue = append(view.queue, item)
+}
+
+func (a *app) removeQueueItemDB(sid, itemID string) {
+	if sid == "" || a.store == nil {
+		return
+	}
+	store, update := a.store, a.update
+	a.submitQueueDB(func() {
+		if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
+			update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+		}
+	})
+}
+
+func (a *app) persistQueueItem(view *sessionView, item session.QueueItem, prependSteps int) {
 	if view.id == "" || a.store == nil {
 		return
 	}
 	store, update, sid := a.store, a.update, view.id
 	a.submitQueueDB(func() {
 		saved, err := store.Enqueue(context.Background(), sid, item)
+		if err == nil && prependSteps > 0 {
+			err = store.MoveQueueItem(context.Background(), sid, saved.ID, -prependSteps)
+		}
+		if update == nil {
+			return
+		}
 		update(func() {
 			if err != nil {
 				a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"})
@@ -235,43 +276,43 @@ func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content
 	})
 }
 
-func (a *app) removeQueueItem(view *sessionView, itemID string) {
+func (a *app) enqueueToView(view *sessionView, text string, images []llm.Content) {
+	item := newQueueItem(text, images)
+	view.queue = append(view.queue, item)
+	a.persistQueueItem(view, item, 0)
+}
+
+func (a *app) prependToQueue(view *sessionView, item session.QueueItem) {
+	if view == nil {
+		return
+	}
+	if item.ID == "" {
+		item = newQueueItem(item.Text, item.Attachments)
+	}
+	view.queue = append([]session.QueueItem{item}, view.queue...)
+	a.persistQueueItem(view, item, len(view.queue))
+}
+
+func (a *app) takeQueueItem(view *sessionView, itemID string) (session.QueueItem, bool) {
 	for i := range view.queue {
 		if view.queue[i].ID == itemID {
+			picked := view.queue[i]
 			view.queue = append(view.queue[:i], view.queue[i+1:]...)
-			break
+			a.removeQueueItemDB(view.id, itemID)
+			return picked, true
 		}
 	}
-	if view.id != "" && a.store != nil {
-		store, update, sid := a.store, a.update, view.id
-		a.submitQueueDB(func() {
-			if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
-				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
-			}
-		})
-	}
+	return session.QueueItem{}, false
+}
+
+func (a *app) removeQueueItem(view *sessionView, itemID string) {
+	a.takeQueueItem(view, itemID)
 }
 
 func (a *app) editQueueItem(c *ui.Context, view *sessionView, itemID string) {
-	var picked *session.QueueItem
-	for i := range view.queue {
-		if view.queue[i].ID == itemID {
-			cp := view.queue[i]
-			picked = &cp
-			view.queue = append(view.queue[:i], view.queue[i+1:]...)
-			break
-		}
-	}
-	if picked == nil {
+	picked, ok := a.takeQueueItem(view, itemID)
+	if !ok {
 		return
-	}
-	if view.id != "" && a.store != nil {
-		store, update, sid := a.store, a.update, view.id
-		a.submitQueueDB(func() {
-			if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
-				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
-			}
-		})
 	}
 	a.pendingDraft = picked.Text
 	a.pendingDraftSet = true
@@ -337,28 +378,12 @@ func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
 	if !ok || a.agent == nil {
 		return
 	}
-	var picked *session.QueueItem
-	for i := range view.queue {
-		if view.queue[i].ID == itemID {
-			cp := view.queue[i]
-			picked = &cp
-			view.queue = append(view.queue[:i], view.queue[i+1:]...)
-			break
-		}
-	}
-	if picked == nil {
+	picked, ok := a.takeQueueItem(view, itemID)
+	if !ok {
 		return
 	}
-	if view.id != "" && a.store != nil {
-		store, update, sid := a.store, a.update, view.id
-		a.submitQueueDB(func() {
-			if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil && update != nil {
-				update(func() { a.pushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
-			}
-		})
-	}
 	if view.cancel != nil {
-		view.pendingSendNow = picked
+		view.pendingSendNow = &picked
 		view.cancel()
 		return
 	}

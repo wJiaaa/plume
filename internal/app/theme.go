@@ -335,4 +335,5 @@ var (
 	iconClock               = icons.Clock
 	iconCalendarPlus        = icons.CalendarPlus
 	iconFileDown            = icons.FileDown
+	iconEraser              = icons.Eraser
 )

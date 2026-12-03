@@ -13,7 +13,7 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		"Plus": Plus, "Minus": Minus, "Close": Close, "Check": Check, "Search": Search,
 		"Copy": Copy, "Send": Send, "Stop": Stop, "Play": Play, "Settings": Settings,
 		"Sun": Sun, "Moon": Moon, "Globe": Globe, "Folder": Folder, "File": File,
-		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck,
+		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck, "Eraser": Eraser,
 	}
 	for name, svg := range all {
 		if svg == nil {

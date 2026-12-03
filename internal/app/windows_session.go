@@ -138,7 +138,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 	view := a.views[sw.sessionID]
 	running := view != nil && view.cancel != nil
 	ready := view != nil && !view.disposed && !view.loading && !view.truncating
-	_, hasModel := a.activeModel()
+	_, hasModel := a.modelForSession(sw.sessionID)
 
 	headerH := float32(32)
 	leftPad := float32(12)
@@ -254,28 +254,16 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 					sw.inputHandle.Focus(c)
 					sw.pendingFocus = false
 				}
-				sendNow := func(raw string) {
-					text := strings.TrimSpace(raw)
-					if !hasModel || a.agent == nil || !ready || text == "" {
-						return
-					}
-					sw.input = ""
-					sw.inputDirty = true
-					a.syncSessionWindowDraft(sw)
-					a.sendToSession(sw.sessionID, text)
-				}
 				input.OnTextKey(func(key ui.TextKey) bool {
 					if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
-						text := strings.TrimSpace(key.Text())
-						if !hasModel || a.agent == nil || !ready || text == "" {
-							return true
-						}
-						key.SetText("")
-						sendNow(text)
+						a.submitSessionWindowComposer(sw, key.Text(), key.Mods == ui.Cmd, key.SetText)
 						return true
 					}
 					return false
 				})
+				if hintName, argHint, ok := a.sessionWindowCommandArgHint(sw, m); ok {
+					buildCommandArgHintRow(c, p, "sw-arg-hint", 12, hintName, argHint)
+				}
 				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, m.WindowCharCount(utf8.RuneCountInString(sw.input))).FontSize(11).TextColor(p.inkFaint).SingleLine()
 					ui.Spacer(c)
@@ -294,17 +282,15 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						})
 						btn.Children(func() { ui.Icon(c, iconStop).Size(16, 16).TextColor(p.ink) })
 					} else {
-						can := hasModel && a.agent != nil && ready && strings.TrimSpace(sw.input) != ""
+						trimmedInput := strings.TrimSpace(sw.input)
+						can := isLocalBuiltinSlashCommand(trimmedInput) || (hasModel && a.agent != nil && ready && trimmedInput != "")
 						bg := p.ink
 						if !can {
 							bg = p.ink.Alpha(0.4)
 						}
 						sendLabel := m.CommonSend()
 						btn.Background(bg).Disabled(!can).Label(sendLabel).Tooltip(sendLabel).OnClick(func() {
-							txt := sw.input
-							sw.pendingDraft = ""
-							sw.pendingDraftSet = true
-							sendNow(txt)
+							a.submitSessionWindowComposer(sw, sw.input, false, nil)
 						})
 						btn.Children(func() { ui.Icon(c, iconSend).Size(14, 14).TextColor(p.shell) })
 					}

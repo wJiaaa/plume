@@ -67,6 +67,8 @@ type sessionPopoutWindow struct {
 	pendingDraftSet      bool
 	pendingDraftFromMain bool
 	inputDirty           bool
+	expanding            bool
+	argHint              sessionWindowArgHintCache
 	closing              bool
 	pendingToasts        []ui.Toast
 }

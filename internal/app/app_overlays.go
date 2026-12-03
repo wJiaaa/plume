@@ -51,6 +51,7 @@ func (a *app) buildGlobalOverlays(c *ui.Context, p palette, drawerTop float32) {
 	a.buildSettingsOverlay(c, p)
 	if a.settingsOpen {
 		a.buildSettingsModelsOverlays(c, p)
+		a.buildCommandsSettingsOverlays(c, p)
 	}
 	if a.sessionList.rename != nil {
 		a.buildSessionRenameDialog(c, p)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/commands"
 	"plume/internal/locales"
 )
 
@@ -20,6 +21,7 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 		// 点击弹层与输入框外部时由 Popover 自身的 PressedOutside 关闭。
 		if !a.ac.open {
 			a.ac.items = nil
+			a.ac.slashWasActive = false
 		}
 		return
 	}
@@ -28,6 +30,7 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	if selStart != selEnd {
 		a.ac.open = false
 		a.ac.items = nil
+		a.ac.slashWasActive = false
 		return
 	}
 	totalRunes := utf8.RuneCountInString(a.input)
@@ -47,6 +50,7 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	if trig.kind == triggerNone {
 		a.ac.open = false
 		a.ac.items = nil
+		a.ac.slashWasActive = false
 		a.ac.dismissed = composerTrigger{}
 		a.ac.lastTriggerKey = ""
 		a.ac.cachedItemsValid = false
@@ -54,16 +58,24 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	}
 	if a.ac.dismissed == trig {
 		a.ac.open = false
+		a.ac.slashWasActive = false
 		return
 	}
 	a.ac.dismissed = composerTrigger{}
 
 	switch trig.kind {
 	case triggerSlash:
-		a.ensureLocalExtensionsLoaded()
+		if !a.ac.slashWasActive {
+			a.ac.slashWasActive = true
+			a.refreshLocalExtensions(true)
+		} else {
+			a.ensureLocalExtensionsLoaded()
+		}
 	case triggerAt:
+		a.ac.slashWasActive = false
 		a.ensureWorkspaceFilesLoaded()
 	case triggerDollar:
+		a.ac.slashWasActive = false
 		a.ensureLocalExtensionsLoaded()
 	}
 
@@ -115,6 +127,11 @@ func (a *app) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 	}
 	a.ac.trigger = trig
 	a.ac.items = items
+	if trig.kind == triggerSlash && len(items) == 0 {
+		a.ac.open = false
+		a.ac.active = 0
+		return
+	}
 	if len(items) == 0 {
 		a.ac.active = 0
 	} else if a.ac.active >= len(items) {
@@ -136,44 +153,66 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 	q := trig.query
 	switch trig.kind {
 	case triggerSlash:
-		var out []acItem
-		lq := strings.ToLower(q)
-		if _, ok := acMatchScore(q, "clear"); ok || strings.Contains("新对话new chat", lq) || strings.Contains(strings.ToLower(m.MenuNewChat()), lq) {
-			out = append(out, acItem{
-				id:       "cmd-clear",
-				groupKey: "commands",
-				group:    m.AcGroupCommands(),
-				kind:     acKindClear,
-				title:    "/clear",
-				subtitle: m.AcClearSubtitle(),
-				badge:    m.AcBadgeBuiltin(),
-				insert:   "",
-				icon:     iconSquarePen,
-			})
-		}
-		for _, cmd := range a.ac.commands {
-			sourceLabel := acSourceLabel(m, cmd.sourceKind)
-			desc := cmd.description
-			if desc == "" {
-				desc = m.AcCommandDesc(sourceLabel)
-			}
-			if _, ok := acMatchScore(q, cmd.name); !ok {
-				if _, ok2 := acMatchScore(q, desc); !ok2 {
-					continue
+		all := slashCommandEntries(m, a.ac.commands)
+		ranked := commands.RankEntries(all, q)
+		out := make([]acItem, 0, len(ranked))
+		for _, entry := range ranked {
+			switch entry.Action {
+			case commands.ActionClear:
+				out = append(out, acItem{
+					id:          "cmd-clear",
+					groupKey:    "builtin",
+					group:       m.AcGroupCommands(),
+					kind:        acKindClear,
+					title:       "/clear",
+					subtitle:    entry.Description,
+					badge:       m.AcBadgeBuiltin(),
+					insert:      "/clear",
+					commandName: entry.Name,
+					icon:        iconEraser,
+				})
+			case commands.ActionManage:
+				out = append(out, acItem{
+					id:          "cmd-commands",
+					groupKey:    "builtin",
+					group:       m.AcGroupCommands(),
+					kind:        acKindManage,
+					title:       "/commands",
+					subtitle:    entry.Description,
+					badge:       m.AcBadgeBuiltin(),
+					insert:      "/commands",
+					commandName: entry.Name,
+					icon:        iconSquareTerminal,
+				})
+			default:
+				subtitle := entry.Description
+				if entry.ArgumentHint != "" {
+					if subtitle != "" {
+						subtitle = entry.ArgumentHint + " · " + subtitle
+					} else {
+						subtitle = entry.ArgumentHint
+					}
+				} else if subtitle == "" {
+					subtitle = m.AcCommandDesc(entry.Source)
 				}
+				cmdPath := ""
+				if entry.Disk != nil {
+					cmdPath = entry.Disk.Path
+				}
+				out = append(out, acItem{
+					id:          "cmd-" + entry.Name,
+					groupKey:    "custom",
+					group:       m.CmdGroupCustom(),
+					kind:        acKindCommand,
+					title:       "/" + entry.Name,
+					subtitle:    subtitle,
+					badge:       entry.Source,
+					insert:      "/" + entry.Name,
+					commandName: entry.Name,
+					commandPath: cmdPath,
+					icon:        iconSquareTerminal,
+				})
 			}
-			out = append(out, acItem{
-				id:          "cmd-" + cmd.name,
-				groupKey:    "commands",
-				group:       m.AcGroupCommands(),
-				kind:        acKindCommand,
-				title:       "/" + cmd.name,
-				subtitle:    desc,
-				badge:       sourceLabel,
-				insert:      "/" + cmd.name + " ",
-				commandPath: cmd.path,
-				icon:        iconTerminal,
-			})
 		}
 		return out
 
@@ -198,7 +237,7 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 				title:     "$" + sk.name,
 				subtitle:  desc,
 				badge:     sourceLabel,
-				insert:    "$" + sk.name + " ",
+				insert:    "$" + sk.name,
 				skillPath: sk.path,
 				icon:      iconSparkles,
 			})
@@ -239,11 +278,11 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 			kind := acKindFile
 			base := filepath.Base(f.rel)
 			icon := fileIconForName(base)
-			insert := "@" + f.rel + " "
+			insert := "@" + f.rel
 			if f.isDir {
 				kind = acKindDir
 				icon = iconFolder
-				insert = "@" + f.rel + "/ "
+				insert = "@" + f.rel + "/"
 			}
 			dirPart := filepath.Dir(f.rel)
 			if dirPart == "." {
@@ -286,7 +325,7 @@ func (a *app) buildAutocompleteItems(m locales.Messages, trig composerTrigger, n
 				title:     title,
 				subtitle:  sessionAgeIfValid(m, s.UpdatedAt, now),
 				badge:     m.CmdKGroupSession(),
-				insert:    "@session:" + s.ID + " ",
+				insert:    "@session:" + s.ID,
 				sessionID: s.ID,
 				icon:      iconMessagesSquare,
 			})

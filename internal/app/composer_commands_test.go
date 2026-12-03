@@ -1,0 +1,1110 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/agent"
+	"plume/internal/commands"
+	"plume/internal/llm"
+	"plume/internal/locales"
+	"plume/internal/magpie"
+	"plume/internal/session"
+)
+
+func writeTestCommandFile(t *testing.T, dir, rel, content string) string {
+	t.Helper()
+	full := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return full
+}
+
+func TestComposerCommandTriggerBoundariesAndMenuRanking(t *testing.T) {
+	// 1. 触发词与边界校验。
+	if got := parseComposerTrigger("`/cl", -1); got.kind != triggerNone {
+		t.Fatalf("反引号内的 / 不应触发补全：got=%+v", got)
+	}
+	if got := parseComposerTrigger("看看 `foo $my", -1); got.kind != triggerNone {
+		t.Fatalf("未闭合反引号内的 $ 不应触发补全：got=%+v", got)
+	}
+	if got := parseComposerTrigger("看看 `foo` $my", -1); got.kind != triggerDollar || got.query != "my" {
+		t.Fatalf("闭合反引号后的 $ 应正常触发：got=%+v", got)
+	}
+	if got := parseComposerTrigger("/clear", 3); got.kind != triggerNone {
+		t.Fatalf("光标紧贴后续非空白字符时不应触发补全：got=%+v", got)
+	}
+	if got := parseComposerTrigger("/cl foo", 3); got.kind != triggerSlash || got.query != "cl" {
+		t.Fatalf("光标后为空白时应正常触发 / 补全：got=%+v", got)
+	}
+	if got := parseComposerTrigger("/a/b", -1); got.kind != triggerNone {
+		t.Fatalf("含路径斜杠时不应触发命令补全：got=%+v", got)
+	}
+	if got := parseComposerTrigger("/中文", -1); got.kind != triggerNone {
+		t.Fatalf("含中文字符时不应触发命令补全：got=%+v", got)
+	}
+	if got := parseComposerTrigger("/git:commit-v2_a", -1); got.kind != triggerSlash || got.query != "git:commit-v2_a" {
+		t.Fatalf("合法命名空间命令词应触发 / 补全：got=%+v", got)
+	}
+
+	// 条件空格插入校验。
+	if next, cur := applyCompletionInsert("/rev", 0, 4, "/review"); next != "/review " || cur != len([]rune("/review ")) {
+		t.Fatalf("末尾插入应补空格：next=%q cur=%d", next, cur)
+	}
+	if next, cur := applyCompletionInsert("/rev foo", 0, 4, "/review"); next != "/review foo" || cur != len([]rune("/review")) {
+		t.Fatalf("后方已有空格时不应重复加空格：next=%q cur=%d", next, cur)
+	}
+
+	// 2. 四种来源标签 + 5 档相关性排序 + 空匹配不弹框 + 打开 / 强制现读磁盘。
+	claudeHome := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	workDir := t.TempDir()
+	h.app.addProjectPath(workDir)
+
+	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "rev.md", "---\ndescription: 精确匹配\n---\nExact\n")
+	writeTestCommandFile(t, filepath.Join(h.app.dataDir, "commands"), "review.md", "---\ndescription: 前缀匹配\nargument-hint: <file>\n---\nPrefix\n")
+	writeTestCommandFile(t, filepath.Join(workDir, ".claude", "commands"), "git/revise.md", "---\ndescription: 分段前缀\n---\nSegPrefix\n")
+	writeTestCommandFile(t, filepath.Join(claudeHome, "commands"), "myrev.md", "---\ndescription: 名称包含\n---\nContains\n")
+	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "audit.md", "---\ndescription: 执行 rev 复核\n---\nDescMatch\n")
+
+	h.tester.Frame()
+	if err := h.tester.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Type("/")
+	h.tester.Frame()
+	h.applyUntil("加载四来源命令", func() bool { return !h.app.ac.extCacheLoading && len(h.app.ac.commands) == 5 })
+	h.tester.Frame()
+
+	m := locales.In("zh")
+	if !h.app.ac.open {
+		t.Fatalf("输入 / 应弹出命令菜单")
+	}
+	for _, want := range []string{"/clear", "/commands", m.CmdSourceProject(), m.CmdSourcePersonal(), m.CmdSourceClaudeProject(), m.CmdSourceClaudePersonal(), m.CmdGroupCustom()} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("命令菜单应展示 %q，画面上是 %q", want, h.tester.Texts())
+		}
+	}
+
+	// 验证 5 档相关性排序：rev (0) > review (1) > git:revise (2) > myrev (3) > audit (4)。
+	h.tester.Type("rev")
+	h.tester.Frame()
+	gotTitles := make([]string, len(h.app.ac.items))
+	for i, it := range h.app.ac.items {
+		gotTitles[i] = it.title
+	}
+	wantTitles := []string{"/rev", "/review", "/git:revise", "/myrev", "/audit"}
+	if strings.Join(gotTitles, ",") != strings.Join(wantTitles, ",") {
+		t.Fatalf("5 档排序顺序错误：got=%v want=%v", gotTitles, wantTitles)
+	}
+	if h.tester.HasText(m.CmdGroupCustom()) {
+		t.Fatalf("有筛选词时不应渲染分组标题 %q", m.CmdGroupCustom())
+	}
+
+	// 无匹配时不弹空菜单。
+	h.tester.Type("zzzznotfound")
+	h.tester.Frame()
+	if h.app.ac.open {
+		t.Fatalf("无匹配命令时不应弹出空菜单：items=%+v", h.app.ac.items)
+	}
+
+	// 8s TTL 内在磁盘新建命令，清空并重新敲 / 应立即强制刷新。
+	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "fresh-now.md", "---\ndescription: 新建命令\n---\nFresh\n")
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.tester.Frame()
+	h.tester.Type("/")
+	h.tester.Frame()
+	h.applyUntil("重开 / 立即现读新命令", func() bool {
+		if h.app.ac.extCacheLoading {
+			return false
+		}
+		for _, c := range h.app.ac.commands {
+			if c.Name == "fresh-now" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	workDir := t.TempDir()
+	h.app.addProjectPath(workDir)
+
+	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "review.md", "---\ndescription: 审查文件\nargument-hint: <file>\n---\n审查目标：$1\n")
+	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "git/commit.md", "---\ndescription: 生成提交\n---\n生成提交信息\n")
+
+	h.app.ensureLocalExtensionsLoaded()
+	h.applyUntil("预加载命令", func() bool { return !h.app.ac.extCacheLoading && len(h.app.ac.commands) == 2 })
+
+	// 1. Tab 仅补全填词（含条件空格），Escape 关闭菜单。
+	h.tester.Frame()
+	if err := h.tester.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Type("/rev")
+	h.tester.Frame()
+	if !h.app.ac.open {
+		t.Fatal("输入 /rev 应打开补全菜单")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.tester.Frame()
+	if h.app.ac.open {
+		t.Fatal("按 Escape 应关闭补全菜单")
+	}
+
+	// 重新输入 /rev 按 Tab 补全成 "/review "，并展示参数提示 "<file>"。
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.tester.Frame()
+	h.tester.Type("/rev")
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyTab)
+	h.tester.Frame()
+	if h.app.input != "/review " {
+		t.Fatalf("Tab 应补全为 \"/review \"，实际 %q", h.app.input)
+	}
+	if !h.tester.HasText("/review <file>") {
+		t.Fatalf("输入无参数 /review 应显示参数提示 /review <file>，画面上是 %q", h.tester.Texts())
+	}
+
+	// 输入参数后，参数提示立即消失。
+	h.tester.Type("main.go")
+	h.tester.Frame()
+	if h.tester.HasText("/review <file>") {
+		t.Fatalf("输入参数后参数提示应消失，画面上是 %q", h.tester.Texts())
+	}
+
+	// 2. 未打全（/rev）按 Enter 仅补全为 "/review " 不发送。
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.tester.Frame()
+	h.tester.Type("/rev")
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Frame()
+	if h.app.input != "/review " || h.app.currentView() != nil {
+		t.Fatalf("未打全按 Enter 应仅补全不发送：input=%q view=%v", h.app.input, h.app.currentView())
+	}
+
+	// 3. 打全唯一末段 /commit（命中 git:commit）按 Enter 直接提交展开。
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.tester.Frame()
+	h.tester.Type("/commit")
+	h.tester.Frame()
+	if !h.app.ac.open || len(h.app.ac.items) == 0 || h.app.ac.items[0].title != "/git:commit" {
+		t.Fatalf("输入 /commit 应高亮 /git:commit：open=%v items=%+v", h.app.ac.open, h.app.ac.items)
+	}
+	h.tester.Key(0, ui.KeyEnter)
+	go func() {
+		h.model.next <- "完成"
+		close(h.model.next)
+	}()
+	h.applyUntil("唯一末段 /commit 直接提交并展开", func() bool {
+		v := h.app.currentView()
+		return v != nil && len(v.messages) >= 2 && v.messages[0].text == "生成提交信息" && v.messages[1].done
+	})
+}
+
+func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	// 故意不连 Magpie（无模型），验证内置命令不受模型缺失阻塞。
+	s1 := seedTestSession(t, h, "已有会话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}, Timestamp: time.Now().UnixMilli() - 2000},
+	})
+	h.app.openSession(s1.ID)
+	h.applyUntil("加载会话", func() bool { return !h.app.currentView().loading })
+	h.settle()
+
+	m := locales.In("zh")
+
+	// 1. /clear 带参数：弹 warning Toast，保留输入且不切换会话。
+	if err := h.tester.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Type("/clear extra")
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	if h.app.currentID != s1.ID || h.app.input != "/clear extra" {
+		t.Fatalf("/clear 带参数应保留输入与当前会话：id=%q input=%q", h.app.currentID, h.app.input)
+	}
+	if !h.tester.HasText(m.CmdNoArgs()) {
+		t.Fatalf("/clear 带参数应渲染警告 Toast %q，画面上是 %q", m.CmdNoArgs(), h.tester.Texts())
+	}
+	// 同时直接核对 Toast 语义类型为 warning。
+	h.app.pendingToasts = nil
+	h.app.sendFromComposer("/clear extra")
+	if len(h.app.pendingToasts) == 0 || h.app.pendingToasts[0].Type != "warning" || h.app.pendingToasts[0].Title != m.CmdNoArgs() {
+		t.Fatalf("/clear 带参数应产生 warning Toast：toasts=%+v", h.app.pendingToasts)
+	}
+	h.app.pendingToasts = nil
+
+	// 2. /clear 带附件：未打全 /cl 按 Enter 先补全为 "/clear "，再按 Enter 执行校验弹 warning Toast 并保留输入与附件。
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.app.attachments = []pendingAttachment{{id: "att-1", name: "a.txt", textBody: "abc"}}
+	h.tester.Frame()
+	h.tester.Type("/cl")
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Frame()
+	if h.app.currentID != s1.ID || h.app.input != "/clear " || len(h.app.attachments) != 1 {
+		t.Fatalf("未打全 /cl 按 Enter 应仅补全为 \"/clear \"：id=%q input=%q atts=%d", h.app.currentID, h.app.input, len(h.app.attachments))
+	}
+	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Frame()
+	if h.app.currentID != s1.ID || h.app.input != "/clear " || len(h.app.attachments) != 1 {
+		t.Fatalf("/clear 带附件应保留输入与附件且不切会话：id=%q input=%q atts=%d", h.app.currentID, h.app.input, len(h.app.attachments))
+	}
+	if !h.tester.HasText(m.CmdNoFiles()) {
+		t.Fatalf("/clear 带附件应渲染警告 Toast %q，画面上是 %q", m.CmdNoFiles(), h.tester.Texts())
+	}
+	h.app.pendingToasts = nil
+	h.app.sendFromComposer("/clear")
+	if len(h.app.pendingToasts) == 0 || h.app.pendingToasts[0].Type != "warning" || h.app.pendingToasts[0].Title != m.CmdNoFiles() {
+		t.Fatalf("/clear 带附件应产生 warning Toast：toasts=%+v", h.app.pendingToasts)
+	}
+	h.app.pendingToasts = nil
+	h.app.attachments = nil
+
+	// 3. /commands 带参数：弹 error Toast，保留输入且不打开设置页。
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.tester.Frame()
+	h.tester.Type("/commands extra")
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	if h.app.settingsOpen || h.app.input != "/commands extra" {
+		t.Fatalf("/commands 带参数不应打开设置页并应保留输入：open=%v input=%q", h.app.settingsOpen, h.app.input)
+	}
+	h.app.pendingToasts = nil
+	h.app.sendFromComposer("/commands extra")
+	if len(h.app.pendingToasts) == 0 || h.app.pendingToasts[0].Type != "error" || h.app.pendingToasts[0].Title != m.CmdNoArgs() {
+		t.Fatalf("/commands 带参数应产生 error Toast：toasts=%+v", h.app.pendingToasts)
+	}
+	h.app.pendingToasts = nil
+
+	// 4. /commands 无参数（无模型也可执行）：清空输入框并打开设置页 commands 章节。
+	h.app.pendingDraft = ""
+	h.app.pendingDraftSet = true
+	h.app.input = ""
+	h.tester.Frame()
+	h.tester.Type("/commands")
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	if !h.app.settingsOpen || h.app.settingsSection != settingsSectionID("commands") || h.app.input != "" {
+		t.Fatalf("/commands 应清空输入并打开 commands 设置页：open=%v sec=%q input=%q", h.app.settingsOpen, h.app.settingsSection, h.app.input)
+	}
+}
+
+func TestComposerFreshExpandPlaceholdersConflictAndUnreadable(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	workDir := t.TempDir()
+	h.app.addProjectPath(workDir)
+
+	// 1. 先预热空缓存，随后在磁盘新建多个命令，验证发送时现读生效。
+	h.app.ensureLocalExtensionsLoaded()
+	h.applyUntil("预热空命令缓存", func() bool { return !h.app.ac.extCacheLoading && !h.app.ac.extCacheAt.IsZero() })
+
+	cmdDir := filepath.Join(workDir, ".plume", "commands")
+	writeTestCommandFile(t, cmdDir, "tpl.md", "---\ndescription: 占位符测试\n---\nA=$1 B=$2 ALL=$ARGUMENTS AT=$@\n")
+	writeTestCommandFile(t, cmdDir, "append.md", "请分析下面的内容")
+	writeTestCommandFile(t, cmdDir, "git/commit.md", "git 提交模板：$ARGUMENTS")
+
+	// 单遍防重替换：$1 包含 "$2" 字面量不被二次替换。
+	gotTpl, handled := h.app.expandComposerText(`/tpl "$2" second`)
+	if handled || gotTpl != "A=$2 B=second ALL=\"$2\" second AT=\"$2\" second" {
+		t.Fatalf("单遍占位符替换结果不符：handled=%v got=%q", handled, gotTpl)
+	}
+
+	// 无占位符模板末尾追加参数。
+	gotAppend, handled := h.app.expandComposerText("/append 这段改动")
+	if handled || gotAppend != "请分析下面的内容\n\n这段改动" {
+		t.Fatalf("无占位符模板应末尾追加参数：handled=%v got=%q", handled, gotAppend)
+	}
+
+	// 唯一末段 /commit 命中 git:commit。
+	gotUnique, handled := h.app.expandComposerText("/commit 修复竞态")
+	if handled || gotUnique != "git 提交模板：修复竞态" {
+		t.Fatalf("唯一末段 /commit 应展开 git:commit：handled=%v got=%q", handled, gotUnique)
+	}
+
+	// 双末段冲突（新增 svn/commit.md）原文照发。
+	writeTestCommandFile(t, cmdDir, "svn/commit.md", "svn 提交模板：$ARGUMENTS")
+	gotConflict, handled := h.app.expandComposerText("/commit 修复竞态")
+	if handled || gotConflict != "/commit 修复竞态" {
+		t.Fatalf("双末段冲突应原文照发：handled=%v got=%q", handled, gotConflict)
+	}
+
+	// 2. 不可读命令文件：通过 sendFromComposer 异步现读报错并恢复保留用户输入、附件与引文。
+	if os.Geteuid() != 0 {
+		brokenPath := writeTestCommandFile(t, cmdDir, "broken.md", "secret")
+		if err := os.Chmod(brokenPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(brokenPath, 0o600) })
+
+		h.app.input = "/broken arg"
+		h.app.attachments = []pendingAttachment{{id: "att-1", name: "x.txt", textBody: "hi"}}
+		h.app.quotes = []draftQuote{{id: "q-1", text: "引文"}}
+		h.app.pendingToasts = nil
+		h.app.sendFromComposer("/broken arg")
+		var gotToast ui.Toast
+		h.applyUntil("等待不可读命令报错并恢复草稿", func() bool {
+			if !h.app.ac.expanding && len(h.app.pendingToasts) > 0 {
+				gotToast = h.app.pendingToasts[0]
+				return true
+			}
+			return false
+		})
+		if gotToast.Type != "error" || gotToast.Title == "" {
+			t.Fatalf("不可读命令应弹 error Toast：got=%+v", gotToast)
+		}
+		if h.app.input != "/broken arg" || len(h.app.attachments) != 1 || len(h.app.quotes) != 1 {
+			t.Fatalf("不可读命令失败后应完整恢复用户输入/附件/引文：input=%q atts=%d quotes=%d", h.app.input, len(h.app.attachments), len(h.app.quotes))
+		}
+	}
+}
+
+type blockingMultiTurnModel struct {
+	mu      sync.Mutex
+	turns   int
+	started chan int
+	release chan struct{}
+}
+
+func (m *blockingMultiTurnModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	m.mu.Lock()
+	m.turns++
+	turn := m.turns
+	m.mu.Unlock()
+	m.started <- turn
+
+	select {
+	case <-ctx.Done():
+		return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopAborted, Timestamp: time.Now().UnixMilli()}, nil
+	case <-m.release:
+		onText("ok")
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli()}, nil
+	}
+}
+
+func TestComposerBusyDeliverySteerVsFollowUpAndCmdEnter(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	bm := &blockingMultiTurnModel{
+		started: make(chan int, 8),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(bm.release) })
+	h.app.newModel = func(gateway magpie.Gateway, modelID string) agent.Model {
+		return bm
+	}
+	h.app.setGateway(testGateway)
+
+	workDir := t.TempDir()
+	h.app.addProjectPath(workDir)
+	cmdDir := filepath.Join(workDir, ".plume", "commands")
+	writeTestCommandFile(t, cmdDir, "nudge.md", "---\ndeliver: steer\n---\n立即纠偏：$ARGUMENTS\n")
+	writeTestCommandFile(t, cmdDir, "later.md", "---\ndeliver: followUp\n---\n延后跟进：$ARGUMENTS\n")
+	writeTestCommandFile(t, cmdDir, "plain.md", "默认投递：$ARGUMENTS\n")
+
+	// 开启第 1 轮并停在运行中。
+	h.app.sendFromComposer("第 1 轮普通消息")
+	select {
+	case <-bm.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("第 1 轮未启动")
+	}
+	view := h.app.currentView()
+	if view == nil || view.cancel == nil {
+		t.Fatal("第 1 轮应处于运行态")
+	}
+
+	// 1. deliver: followUp 排进队列，不打断当前轮。
+	h.app.sendFromComposerWithMode("/later 任务A", false)
+	h.applyUntil("followUp 入队", func() bool { return !h.app.ac.expanding && len(view.queue) == 1 })
+	if view.queue[0].Text != "延后跟进：任务A" || view.pendingSendNow != nil {
+		t.Fatalf("followUp 应入队不打断：queue=%+v pendingSendNow=%+v", view.queue, view.pendingSendNow)
+	}
+
+	// 2. 默认无 deliver 排进队列，不打断当前轮。
+	h.app.sendFromComposerWithMode("/plain 任务B", false)
+	h.applyUntil("默认命令入队", func() bool { return !h.app.ac.expanding && len(view.queue) == 2 })
+	if view.queue[1].Text != "默认投递：任务B" || view.pendingSendNow != nil {
+		t.Fatalf("默认命令应入队不打断：queue=%+v pendingSendNow=%+v", view.queue, view.pendingSendNow)
+	}
+
+	// 3. deliver: steer 但按 ⌘+Enter（later=true）：仍排进队列，不打断当前轮。
+	h.app.sendFromComposerWithMode("/nudge 稍后处理", true)
+	h.applyUntil("⌘+Enter steer 强制入队", func() bool { return !h.app.ac.expanding && len(view.queue) == 3 })
+	if view.queue[2].Text != "立即纠偏：稍后处理" || view.pendingSendNow != nil {
+		t.Fatalf("⌘+Enter 下 steer 应强制排队：queue=%+v pendingSendNow=%+v", view.queue, view.pendingSendNow)
+	}
+
+	// 4. deliver: steer 且普通提交（later=false）：立刻设置 pendingSendNow、取消第 1 轮并启动第 2 轮。
+	h.app.sendFromComposerWithMode("/nudge 立刻改方向", false)
+	h.applyUntil("steer 触发打断并切发第 2 轮", func() bool {
+		if len(view.messages) < 3 {
+			return false
+		}
+		for _, msg := range view.messages {
+			if msg.mine && msg.text == "立即纠偏：立刻改方向" {
+				return true
+			}
+		}
+		return false
+	})
+	select {
+	case turn := <-bm.started:
+		if turn != 2 {
+			t.Fatalf("steer 应启动第 2 轮，实际 turn=%d", turn)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("steer 打断后未启动第 2 轮")
+	}
+	if len(view.queue) != 3 {
+		t.Fatalf("steer 插发不应消耗原先排队的 3 条消息：queue=%d", len(view.queue))
+	}
+}
+
+func TestComposerBuiltinPopupPreservesTrailingArgs(t *testing.T) {
+	h := newHarness(t)
+	h.app.input = "/commands 多余的话"
+	h.app.ac.open = true
+	h.app.ac.trigger = composerTrigger{kind: triggerSlash, startRune: 0, endRune: len([]rune("/commands")), query: "commands"}
+	h.app.applyAutocompleteFromClick(nil, acItem{id: "cmd-commands", kind: acKindManage, title: "/commands"})
+	if h.app.settingsOpen || h.app.input != "/commands 多余的话" {
+		t.Fatalf("点击 /commands 应仅填词而不打开设置并保留输入：open=%v input=%q", h.app.settingsOpen, h.app.input)
+	}
+	h.app.submitComposer(h.app.input, false, nil)
+	if h.app.settingsOpen || h.app.input != "/commands 多余的话" {
+		t.Fatalf("带尾部参数提交 /commands 应拒绝打开设置并保留输入：open=%v input=%q", h.app.settingsOpen, h.app.input)
+	}
+}
+
+func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	workDir := t.TempDir()
+	proj := h.app.addProjectPath(workDir)
+	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "review.md", "---\ndescription: 代码审查\nargument-hint: <file>\n---\nReview: $ARGUMENTS\n")
+
+	s1, err := h.store.CreateInProject(context.Background(), proj.ID, proj.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.store.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.sessions = list
+	h.app.openSession(s1.ID)
+	h.applyUntil("加载会话", func() bool { return !h.app.currentView().loading })
+	h.app.ensureLocalExtensionsLoaded()
+	h.applyUntil("加载命令", func() bool { return !h.app.ac.extCacheLoading && len(h.app.ac.commands) == 1 })
+	h.settle()
+
+	// 1. Finding #4：光标后已有空白时按 Tab 填词，下一帧菜单不得复弹。
+	h.app.pendingDraft = "/rev foo"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/rev"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	if !h.app.ac.open || h.app.ac.trigger.query != "rev" {
+		t.Fatalf("光标在 /rev| foo 时应打开补全菜单：open=%v trig=%+v", h.app.ac.open, h.app.ac.trigger)
+	}
+	h.tester.Key(0, ui.KeyTab)
+	h.tester.Frame()
+	if h.app.input != "/review foo" || h.app.ac.open {
+		t.Fatalf("Tab 补全后不应复弹菜单：input=%q open=%v", h.app.input, h.app.ac.open)
+	}
+	h.tester.Frame()
+	if h.app.ac.open {
+		t.Fatalf("Tab 补全后的再下一帧也不应复弹菜单：open=%v trig=%+v", h.app.ac.open, h.app.ac.trigger)
+	}
+
+	// 2. Finding #4：光标后已有空白时鼠标点击补全，下一帧菜单同样不得复弹，且输入框保持聚焦。
+	h.app.pendingDraft = "/rev bar"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/rev"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	if !h.app.ac.open || !h.tester.HasText("/review") {
+		t.Fatalf("光标在 /rev| bar 时应列出 /review：open=%v texts=%q", h.app.ac.open, h.tester.Texts())
+	}
+	if err := h.tester.Click("/review"); err != nil {
+		t.Fatalf("点击 /review 失败：%v", err)
+	}
+	h.tester.Frame()
+	if h.app.input != "/review bar" || h.app.ac.open || !h.tester.Focused("消息") {
+		t.Fatalf("点击 /review 后应填词、关闭菜单且保持聚焦：input=%q open=%v focused=%v", h.app.input, h.app.ac.open, h.tester.Focused("消息"))
+	}
+	h.tester.Frame()
+	if h.app.ac.open {
+		t.Fatalf("点击补全后的再下一帧不应复弹菜单")
+	}
+
+	// 3. Finding #5 & #17：点击 /clear 与 /commands 仅填词不立即执行，且输入框不丢焦点；打全再按 Enter 才执行。
+	h.app.pendingDraft = "/cl"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/cl"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	if err := h.tester.Click("/clear"); err != nil {
+		t.Fatalf("点击 /clear 失败：%v", err)
+	}
+	h.tester.Frame()
+	if h.app.input != "/clear " || h.app.currentID != s1.ID || !h.tester.Focused("消息") {
+		t.Fatalf("点击 /clear 应仅填词不切会话且保持聚焦：input=%q id=%q focused=%v", h.app.input, h.app.currentID, h.tester.Focused("消息"))
+	}
+
+	h.app.pendingDraft = "/co"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/co"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	if err := h.tester.Click("/commands"); err != nil {
+		t.Fatalf("点击 /commands 失败：%v", err)
+	}
+	h.tester.Frame()
+	if h.app.input != "/commands " || h.app.settingsOpen || !h.tester.Focused("消息") {
+		t.Fatalf("点击 /commands 应仅填词不打开设置且保持聚焦：input=%q settingsOpen=%v focused=%v", h.app.input, h.app.settingsOpen, h.tester.Focused("消息"))
+	}
+
+	// 未打全 /co 按 Enter 仅填词为 "/commands "，再次按 Enter 才打开命令设置。
+	h.app.pendingDraft = "/co"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/co"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Frame()
+	if h.app.input != "/commands " || h.app.settingsOpen {
+		t.Fatalf("未打全 /co 按 Enter 应仅填词：input=%q open=%v", h.app.input, h.app.settingsOpen)
+	}
+	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Frame()
+	if !h.app.settingsOpen || h.app.settingsSection != secCommands {
+		t.Fatalf("补全为 /commands 后再按 Enter 应打开命令设置：open=%v sec=%q", h.app.settingsOpen, h.app.settingsSection)
+	}
+	h.app.settingsOpen = false
+	h.settle()
+
+	// 打全 /clear（浮层打开、无尾随空格）按 Enter 直接执行。
+	h.app.pendingDraft = "/clear"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/clear"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	if !h.app.ac.open {
+		t.Fatal("输入打全的 /clear 仍应打开菜单")
+	}
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
+	if h.app.currentID != "" {
+		t.Fatalf("打全 /clear 按 Enter 应直接开启新对话：currentID=%q", h.app.currentID)
+	}
+
+	// 4. Finding #8：弹层打开时点击弹层标题使输入框失焦后，按 Escape 仍可关闭弹层。
+	h.app.pendingDraft = "/rev"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/rev"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	h.applyUntil("等待 /clear 后重新扫描命令", func() bool { return !h.app.ac.extCacheLoading && len(h.app.ac.commands) == 1 })
+	h.tester.Frame()
+	if !h.app.ac.open {
+		t.Fatal("应打开 /rev 补全弹层")
+	}
+	m := locales.In("zh")
+	if err := h.tester.Click(m.AcGroupCommands()); err != nil {
+		t.Fatalf("点击补全弹层标题失焦失败：%v", err)
+	}
+	h.tester.Frame()
+	if h.tester.Focused("消息") || !h.app.ac.open {
+		t.Fatalf("点击弹层标题后输入框应失焦且弹层仍保持打开：focused=%v open=%v", h.tester.Focused("消息"), h.app.ac.open)
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.tester.Frame()
+	if h.app.ac.open {
+		t.Fatal("输入框失焦状态下按 Escape 应关闭补全弹层")
+	}
+}
+
+func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	writeTestCommandFile(t, filepath.Join(dirA, ".plume", "commands"), "only-a.md", "Cmd A\n")
+	writeTestCommandFile(t, filepath.Join(dirB, ".plume", "commands"), "review.md", "---\ndescription: 审查\nargument-hint: <file>\n---\nReview $ARGUMENTS\n")
+	if err := os.WriteFile(filepath.Join(dirA, "file_a.go"), []byte("package a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projA := h.app.addProjectPath(dirA)
+	projB := h.app.addProjectPath(dirB)
+	h.app.selectWorkspaceProject(projA.ID)
+
+	h.app.ensureLocalExtensionsLoaded()
+	h.app.ensureWorkspaceFilesLoaded()
+	h.applyUntil("加载项目 A 缓存", func() bool {
+		return !h.app.ac.extCacheLoading && !h.app.ac.fileCacheLoading &&
+			len(h.app.ac.commands) == 1 && len(h.app.ac.files) >= 1
+	})
+	keyA := dirA + "\x00" + h.app.dataDir
+	cmdsA := append([]commands.DiskCommand(nil), h.app.ac.commands...)
+
+	// 1. Finding #6：切到项目 B 立即清空 A 的 commands/skills/files 并递增代数，迟到的 A 扫描结果绝不污染 B。
+	h.app.selectWorkspaceProject(projB.ID)
+	if len(h.app.ac.commands) != 0 || len(h.app.ac.skills) != 0 || len(h.app.ac.files) != 0 ||
+		h.app.ac.extCacheLoading || h.app.ac.fileCacheLoading || !h.app.ac.extCacheAt.IsZero() {
+		t.Fatalf("切项目后应彻底清空旧项目补全缓存与加载态：cmds=%d files=%d extLoading=%v", len(h.app.ac.commands), len(h.app.ac.files), h.app.ac.extCacheLoading)
+	}
+	h.app.applyScannedLocalExtensions(keyA, cmdsA, nil)
+	if len(h.app.ac.commands) != 0 || h.app.ac.extCacheKey != "" {
+		t.Fatalf("旧项目迟到扩展结果不应写入当前项目缓存：cmds=%+v key=%q", h.app.ac.commands, h.app.ac.extCacheKey)
+	}
+
+	// 2. Finding #12：扫盘中（extCacheLoading=true）无匹配命令时不得闪现空弹层。
+	h.app.ac.extCacheLoading = true
+	h.app.ac.extCacheKey = dirB + "\x00" + h.app.dataDir
+	h.app.pendingDraft = "/zzzznotfound"
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/zzzznotfound"))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	if h.app.ac.open {
+		t.Fatalf("扫盘中无匹配命令时不应闪现空弹层：items=%+v", h.app.ac.items)
+	}
+	h.app.ac.extCacheLoading = false
+
+	// 3. Finding #13：未触发 / 菜单时直接粘贴/回溯 "/review "，自动拉取命令清单并在拉完后展示 argument-hint。
+	h.app.invalidateAutocompleteCaches()
+	h.app.pendingDraft = "/review "
+	h.app.pendingDraftSet = true
+	h.app.ac.pendingCursor = len([]rune("/review "))
+	h.app.pendingFocus = true
+	h.tester.Frame()
+	h.applyUntil("粘贴 /review 后自动加载扩展清单", func() bool {
+		return !h.app.ac.extCacheLoading && !h.app.ac.extCacheAt.IsZero()
+	})
+	h.tester.Frame()
+	if !h.tester.HasText("/review <file>") {
+		t.Fatalf("直接粘贴 /review 后应显示参数提示 /review <file>，画面上是 %q", h.tester.Texts())
+	}
+}
+
+func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	projA := h.app.addProjectPath(dirA)
+	projB := h.app.addProjectPath(dirB)
+	writeTestCommandFile(t, filepath.Join(dirB, ".plume", "commands"), "review.md", "Review $ARGUMENTS\n")
+
+	ctx := context.Background()
+	sB, err := h.store.CreateInProject(ctx, projB.ID, projB.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sLoose, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.sessions = list
+
+	// 1. Finding #10：/commands 仅清空文本，保留附件与引文，并清理残留设置子弹窗。
+	h.app.openSession(sB.ID)
+	h.applyUntil("加载 sB", func() bool { return !h.app.currentView().loading })
+	h.app.input = "/commands"
+	h.app.attachments = []pendingAttachment{{id: "att-1", name: "note.txt", textBody: "hello"}}
+	h.app.quotes = []draftQuote{{id: "q-1", text: "引文片段"}}
+	h.app.settingsCommands.Creating = true
+	h.app.settingsCommands.CreateBusy = true
+	h.app.settingsCommands.CreateName = "dirty"
+	h.app.settingsCommands.CreateError = "dirty err"
+	h.app.settingsCommands.ScopeMenuOpen = true
+	h.app.settingsCommands.DeleteTarget = &commands.DiskCommand{Name: "x"}
+
+	h.app.submitComposer("/commands", false, nil)
+	if !h.app.settingsOpen || h.app.settingsSection != secCommands || h.app.input != "" {
+		t.Fatalf("/commands 应清空文本并打开命令设置：open=%v sec=%q input=%q", h.app.settingsOpen, h.app.settingsSection, h.app.input)
+	}
+	if len(h.app.attachments) != 1 || len(h.app.quotes) != 1 {
+		t.Fatalf("/commands 不应丢弃附件或引文：atts=%d quotes=%d", len(h.app.attachments), len(h.app.quotes))
+	}
+	if d, ok := h.app.drafts[sB.ID]; !ok || d.text != "" || len(d.attachments) != 1 || len(d.quotes) != 1 {
+		t.Fatalf("/commands 后草稿应置空文本并保留附件引文：ok=%v draft=%+v", ok, d)
+	}
+	if h.app.settingsCommands.HasChildOverlay() || h.app.settingsCommands.CreateBusy || h.app.settingsCommands.CreateName != "" || h.app.settingsCommands.CreateError != "" {
+		t.Fatalf("openCommandsSettings 应清零命令设置页子弹窗状态：%+v", h.app.settingsCommands)
+	}
+	h.app.settingsOpen = false
+	h.app.attachments = nil
+	h.app.quotes = nil
+
+	// 2. Finding #9：在非默认项目会话 sB 执行 /clear，新对话继承 projB；在无项目会话 sLoose 执行 /clear，新对话无项目归属。
+	h.app.prefs.SelectedProjectID = projA.ID
+	h.app.submitComposer("/clear", false, nil)
+	if h.app.currentID != "" || h.app.prefs.SelectedProjectID != projB.ID || h.app.currentSessionCWD() != projB.Path {
+		t.Fatalf("sB 执行 /clear 应继承 projB：cur=%q selected=%q cwd=%q", h.app.currentID, h.app.prefs.SelectedProjectID, h.app.currentSessionCWD())
+	}
+
+	h.app.openSession(sLoose.ID)
+	h.applyUntil("加载 sLoose", func() bool { return !h.app.currentView().loading })
+	h.app.prefs.SelectedProjectID = projB.ID
+	h.app.submitComposer("/clear", false, nil)
+	if h.app.currentID != "" || h.app.prefs.SelectedProjectID != "" || h.app.currentSessionCWD() != "" {
+		t.Fatalf("无项目会话执行 /clear 应回到无项目态：cur=%q selected=%q cwd=%q", h.app.currentID, h.app.prefs.SelectedProjectID, h.app.currentSessionCWD())
+	}
+
+	// 3. Finding #11：异步展开期间不提前清空草稿；若期间切会话或修改草稿则作废不误发。
+	h.app.openSession(sB.ID)
+	h.applyUntil("重开 sB", func() bool { return !h.app.currentView().loading })
+	h.app.input = "/review orig"
+	h.app.attachments = []pendingAttachment{{id: "att-2", name: "keep.txt", textBody: "keep"}}
+	h.app.sendFromComposer("/review orig")
+	if !h.app.ac.expanding || h.app.input != "/review orig" || len(h.app.attachments) != 1 {
+		t.Fatalf("异步展开启动时不得提前清空草稿：expanding=%v input=%q atts=%d", h.app.ac.expanding, h.app.input, len(h.app.attachments))
+	}
+	// 异步完成前用户修改了草稿 -> 作废本次发送，保留新草稿。
+	h.app.input = "/review edited"
+	h.applyUntil("等待异步展开收敛（改草稿作废）", func() bool { return !h.app.ac.expanding })
+	if h.app.input != "/review edited" || len(h.app.views[sB.ID].messages) != 0 {
+		t.Fatalf("异步期间修改草稿应作废发送并保留新草稿：input=%q msgs=%d", h.app.input, len(h.app.views[sB.ID].messages))
+	}
+
+	// 异步完成前用户切换了会话 -> 作废本次发送，不向旧会话发消息也不污染新会话草稿。
+	h.app.input = "/review orig2"
+	h.app.sendFromComposer("/review orig2")
+	h.app.openSession(sLoose.ID)
+	h.applyUntil("加载 sLoose 并等待异步展开作废", func() bool {
+		return !h.app.ac.expanding && !h.app.views[sLoose.ID].loading
+	})
+	if len(h.app.views[sB.ID].messages) != 0 || len(h.app.views[sLoose.ID].messages) != 0 || h.app.input != "" {
+		t.Fatalf("切会话后异步展开应作废：sBMsgs=%d sLMsgs=%d input=%q",
+			len(h.app.views[sB.ID].messages), len(h.app.views[sLoose.ID].messages), h.app.input)
+	}
+}
+
+type orderedTurnModel struct {
+	mu      sync.Mutex
+	prompts []string
+	release chan struct{}
+	notify  func()
+}
+
+func (m *orderedTurnModel) promptsCopy() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, len(m.prompts))
+	copy(out, m.prompts)
+	return out
+}
+
+func (m *orderedTurnModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	prompt := ""
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == llm.RoleUser {
+			prompt = history[i].Text()
+			break
+		}
+	}
+	m.mu.Lock()
+	m.prompts = append(m.prompts, prompt)
+	m.mu.Unlock()
+	if m.notify != nil {
+		m.notify()
+	}
+	select {
+	case <-ctx.Done():
+		return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopAborted, Timestamp: time.Now().UnixMilli()}, nil
+	case <-m.release:
+		onText("ok")
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli()}, nil
+	}
+}
+
+func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	om := &orderedTurnModel{
+		release: make(chan struct{}),
+		notify:  func() { h.app.update(func() {}) },
+	}
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(om.release) }) }
+	t.Cleanup(releaseAll)
+	h.app.newModel = func(gateway magpie.Gateway, modelID string) agent.Model { return om }
+	h.app.setGateway(testGateway)
+
+	s1 := seedTestSession(t, h, "队列顺序会话", nil)
+	h.app.openSession(s1.ID)
+	h.applyUntil("加载 s1", func() bool { return !h.app.currentView().loading })
+	view := h.app.currentView()
+	ctx := context.Background()
+
+	// 1. Finding #18：停机状态队列非空时，新消息必须排到队尾并从队首启动，保持内存与 SQLite 顺序一致。
+	q1, err := h.store.Enqueue(ctx, s1.ID, session.QueueItem{ID: "q-1", Text: "停机队列一", CreatedAt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q2, err := h.store.Enqueue(ctx, s1.ID, session.QueueItem{ID: "q-2", Text: "停机队列二", CreatedAt: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.queue = []session.QueueItem{q1, q2}
+
+	h.app.sendFromComposerWithMode("后来普通消息", false)
+	h.applyUntil("停机队列首项启动", func() bool { return len(om.promptsCopy()) >= 1 })
+	if got := om.promptsCopy()[0]; got != "停机队列一" {
+		t.Fatalf("停机队列非空时应先推起队首 \"停机队列一\"，实际=%q", got)
+	}
+	if len(view.queue) != 2 || view.queue[0].Text != "停机队列二" || view.queue[1].Text != "后来普通消息" {
+		t.Fatalf("停机队列出队后顺序错误：%+v", view.queue)
+	}
+	h.applyUntil("等待停机队列 SQLite 同步", func() bool {
+		rows, lerr := h.store.ListQueue(ctx, s1.ID)
+		return lerr == nil && len(rows) == 2 && rows[0].Text == "停机队列二" && rows[1].Text == "后来普通消息"
+	})
+
+	// 2. Finding #18：运行中已有 pendingSendNow 与 followUp 时，连续第二条 steer 必须插在 followUp 之前。
+	h.app.sendMessageToViewWithDelivery(view, false, "插队纠偏一", nil, nil, commands.DeliverySteer, false)
+	h.app.sendMessageToViewWithDelivery(view, false, "插队纠偏二", nil, nil, commands.DeliverySteer, false)
+	if view.pendingSendNow == nil || view.pendingSendNow.Text != "插队纠偏一" {
+		t.Fatalf("首条 steer 应占据 pendingSendNow：%+v", view.pendingSendNow)
+	}
+	if len(view.queue) != 3 || view.queue[0].Text != "插队纠偏二" || view.queue[1].Text != "停机队列二" || view.queue[2].Text != "后来普通消息" {
+		t.Fatalf("第二条 steer 应插到所有 followUp 之前：%+v", view.queue)
+	}
+	h.applyUntil("等待 steer2 写库移至队首", func() bool {
+		rows, lerr := h.store.ListQueue(ctx, s1.ID)
+		return lerr == nil && len(rows) == 3 && rows[0].Text == "插队纠偏二"
+	})
+
+	// 放行执行全部队列并确认执行先后顺序。
+	releaseAll()
+	h.applyUntil("等待全部队列跑完", func() bool { return view.cancel == nil && len(view.queue) == 0 && len(om.promptsCopy()) == 5 })
+	gotPrompts := strings.Join(om.promptsCopy(), " -> ")
+	wantPrompts := "停机队列一 -> 插队纠偏一 -> 插队纠偏二 -> 停机队列二 -> 后来普通消息"
+	if gotPrompts != wantPrompts {
+		t.Fatalf("队列执行顺序错误：\ngot:  %s\nwant: %s", gotPrompts, wantPrompts)
+	}
+
+	// 3. Finding #18：pendingResend 活跃期间挂着 pendingSendNow，finishReply 必须清空 pendingSendNow 并移至队首防锁死。
+	om2 := &orderedTurnModel{
+		release: make(chan struct{}),
+		notify:  func() { h.app.update(func() {}) },
+	}
+	var release2Once sync.Once
+	release2 := func() { release2Once.Do(func() { close(om2.release) }) }
+	t.Cleanup(release2)
+	h.app.newModel = func(gateway magpie.Gateway, modelID string) agent.Model { return om2 }
+
+	h.app.sendFromComposer("待重发原始消息")
+	h.applyUntil("原始轮次启动", func() bool { return len(om2.promptsCopy()) == 1 })
+	view.pendingResend = &pendingModelResend{modelID: h.app.models[0].id, text: "重发替换消息"}
+	view.pendingSendNow = &session.QueueItem{ID: "steer-during-resend", Text: "重发期纠偏"}
+	view.cancel()
+
+	h.applyUntil("等待模型重发启动", func() bool { return len(om2.promptsCopy()) == 2 })
+	if got := om2.promptsCopy()[1]; got != "重发替换消息" {
+		t.Fatalf("应先执行模型重发，实际=%q", got)
+	}
+	if view.pendingSendNow != nil || len(view.queue) != 1 || view.queue[0].Text != "重发期纠偏" {
+		t.Fatalf("pendingResend 期间应清零 pendingSendNow 并把待发 steer 挪至队首：pending=%+v queue=%+v", view.pendingSendNow, view.queue)
+	}
+	release2()
+	h.applyUntil("等待重发及纠偏收敛", func() bool { return view.cancel == nil && len(view.queue) == 0 && len(om2.promptsCopy()) == 3 })
+	if got := om2.promptsCopy()[2]; got != "重发期纠偏" {
+		t.Fatalf("重发完成后应接着执行队首 steer：got=%q", got)
+	}
+}
+
+func TestPopoutSessionWindowSlashCommands(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	om := &orderedTurnModel{
+		release: make(chan struct{}),
+		notify:  func() { h.app.update(func() {}) },
+	}
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(om.release) }) }
+	t.Cleanup(releaseAll)
+	h.app.newModel = func(gateway magpie.Gateway, modelID string) agent.Model { return om }
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	projA := h.app.addProjectPath(dirA)
+	projB := h.app.addProjectPath(dirB)
+	cmdDirB := filepath.Join(dirB, ".plume", "commands")
+	writeTestCommandFile(t, cmdDirB, "review.md", "---\ndescription: 独立窗审查\nargument-hint: <file>\n---\n审查目标：$ARGUMENTS\n")
+	writeTestCommandFile(t, cmdDirB, "nudge.md", "---\ndeliver: steer\n---\n独立窗纠偏：$ARGUMENTS\n")
+
+	ctx := context.Background()
+	sA, err := h.store.CreateInProject(ctx, projA.ID, projA.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sB, err := h.store.CreateInProject(ctx, projB.ID, projB.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.sessions = list
+
+	mainFocused := 0
+	h.app.focusMainWindow = func() { mainFocused++ }
+	h.app.newPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+
+	// 主窗停留在 projA 的 sA；独立窗打开 projB 的 sB。
+	h.app.openSession(sA.ID)
+	h.applyUntil("加载 sA", func() bool { return !h.app.views[sA.ID].loading })
+	h.app.openSessionWindow(sB.ID)
+	h.applyUntil("加载 sB", func() bool { return h.app.views[sB.ID] != nil && !h.app.views[sB.ID].loading })
+	sw := h.app.sessionWindows[sB.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	swTester.Frame()
+
+	// 1. 无模型时 /commands 与 /clear 均免模型校验放行，带参拒收并弹 Toast 保留输入。
+	m := locales.In("zh")
+	sw.input = "/commands extra"
+	h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+	if h.app.settingsOpen || sw.input != "/commands extra" || len(sw.pendingToasts) == 0 || sw.pendingToasts[0].Type != "error" || sw.pendingToasts[0].Title != m.CmdNoArgs() {
+		t.Fatalf("独立窗 /commands 带参应弹 error Toast 并保留输入：settings=%v input=%q toasts=%+v", h.app.settingsOpen, sw.input, sw.pendingToasts)
+	}
+	sw.pendingToasts = nil
+
+	sw.input = "/commands"
+	h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+	if !h.app.settingsOpen || h.app.settingsSection != secCommands || sw.input != "" || mainFocused == 0 {
+		t.Fatalf("独立窗 /commands 无参（无模型）应清输入、打开命令设置并聚焦主窗：open=%v sec=%q input=%q focused=%d", h.app.settingsOpen, h.app.settingsSection, sw.input, mainFocused)
+	}
+	h.app.settingsOpen = false
+
+	sw.input = "/clear extra"
+	h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+	if h.app.currentID != sA.ID || sw.input != "/clear extra" || len(sw.pendingToasts) == 0 || sw.pendingToasts[0].Type != "warning" || sw.pendingToasts[0].Title != m.CmdNoArgs() {
+		t.Fatalf("独立窗 /clear 带参应弹 warning Toast 并保留输入：cur=%q input=%q toasts=%+v", h.app.currentID, sw.input, sw.pendingToasts)
+	}
+	sw.pendingToasts = nil
+
+	prevFocus := mainFocused
+	sw.input = "/clear"
+	h.app.prefs.SelectedProjectID = projA.ID
+	h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+	if h.app.currentID != "" || h.app.prefs.SelectedProjectID != projB.ID || h.app.currentSessionCWD() != projB.Path || sw.input != "" || mainFocused <= prevFocus {
+		t.Fatalf("独立窗 /clear 应清输入、继承 sB 项目归属并聚焦主窗开新对话：cur=%q selected=%q cwd=%q input=%q", h.app.currentID, h.app.prefs.SelectedProjectID, h.app.currentSessionCWD(), sw.input)
+	}
+
+	// 2. sw-arg-hint 按 sB 工作区加载并展示 /review <file>。
+	sw.pendingDraft = "/review "
+	sw.pendingDraftSet = true
+	swTester.Frame()
+	h.applyUntil("独立窗加载 sB 命令参数提示", func() bool {
+		return !sw.argHint.loading && !sw.argHint.at.IsZero()
+	})
+	swTester.Frame()
+	if !swTester.HasText("/review <file>") {
+		t.Fatalf("独立窗输入 /review 应显示参数提示 /review <file>，画面上是 %q", swTester.Texts())
+	}
+
+	// 3. 接上网关后：不可读命令失败保原稿；自定义命令展开发送；忙时支持 steer 与 ⌘+Enter 排队。
+	h.app.setGateway(testGateway)
+	if os.Geteuid() != 0 {
+		brokenPath := writeTestCommandFile(t, cmdDirB, "broken.md", "secret")
+		if err := os.Chmod(brokenPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(brokenPath, 0o600) })
+		sw.input = "/broken arg"
+		sw.pendingToasts = nil
+		h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+		h.applyUntil("等待独立窗不可读命令报错", func() bool { return !sw.expanding && len(sw.pendingToasts) > 0 })
+		if sw.pendingToasts[0].Type != "error" || sw.input != "/broken arg" {
+			t.Fatalf("独立窗不可读命令应弹 error Toast 并保留输入：input=%q toasts=%+v", sw.input, sw.pendingToasts)
+		}
+		sw.pendingToasts = nil
+	}
+
+	sw.input = "/review main.go"
+	h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+	h.applyUntil("独立窗自定义命令展开并启动", func() bool { return !sw.expanding && len(om.promptsCopy()) == 1 })
+	if got := om.promptsCopy()[0]; got != "审查目标：main.go" {
+		t.Fatalf("独立窗自定义命令展开错误：got=%q", got)
+	}
+	if sw.input != "" {
+		t.Fatalf("独立窗成功发送后应清空输入：input=%q", sw.input)
+	}
+
+	// 忙时 ⌘+Enter（later=true）排队，普通 Enter（later=false）执行 steer 纠偏。
+	sw.input = "/nudge 稍后再说"
+	h.app.submitSessionWindowComposer(sw, sw.input, true, nil)
+	h.applyUntil("独立窗 ⌘+Enter steer 排队", func() bool { return !sw.expanding && len(h.app.views[sB.ID].queue) == 1 })
+
+	sw.input = "/nudge 立刻纠偏"
+	h.app.submitSessionWindowComposer(sw, sw.input, false, nil)
+	h.applyUntil("独立窗 steer 打断当前轮并启动纠偏", func() bool { return !sw.expanding && len(om.promptsCopy()) == 2 })
+	if got := om.promptsCopy()[1]; got != "独立窗纠偏：立刻纠偏" {
+		t.Fatalf("独立窗 steer 应打断当前轮并立刻启动纠偏：got=%q", got)
+	}
+	releaseAll()
+	h.applyUntil("等待独立窗全部轮次收敛", func() bool {
+		return h.app.views[sB.ID].cancel == nil && len(h.app.views[sB.ID].queue) == 0 && len(om.promptsCopy()) == 3
+	})
+	if got := om.promptsCopy()[2]; got != "独立窗纠偏：稍后再说" {
+		t.Fatalf("排队命令应在纠偏后继续执行：got=%q", got)
+	}
+}

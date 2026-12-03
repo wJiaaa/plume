@@ -71,7 +71,7 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	h.applyUntil("加载会话", func() bool { return !h.app.currentView().loading })
 	h.settle()
 
-	// 2. 在已有会话输入框键入 /cl -> 弹出 /clear 菜单 -> Enter 回到新对话。
+	// 2. 在已有会话输入框键入 /cl -> 弹出 /clear 菜单 -> 首次 Enter 仅补全，再按 Enter 执行回到新对话。
 	if err := h.tester.Click("消息"); err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +82,15 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
+	if h.app.input != "/clear " || h.app.currentID != s1.ID {
+		t.Fatalf("未打全 /cl 按 Enter 应仅补全为 \"/clear \" 且留在原会话：input=%q currentID=%q", h.app.input, h.app.currentID)
+	}
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
 	if h.app.currentID != "" {
 		t.Fatalf("确认 /clear 后应回到新对话，实际 currentID=%q", h.app.currentID)
 	}
+	h.app.selectWorkspaceProject(proj.ID)
 
 	// 3. 输入 @al 扫描工作区文件并点击补全。
 	if err := h.tester.Click("消息"); err != nil {

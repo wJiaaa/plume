@@ -21,6 +21,7 @@ const (
 	secAppearance settingsSectionID = "appearance"
 	secGeneral    settingsSectionID = "general"
 	secModels     settingsSectionID = "models"
+	secCommands   settingsSectionID = "commands"
 	secStorage    settingsSectionID = "storage"
 	secArchived   settingsSectionID = "archived"
 	secAbout      settingsSectionID = "about"
@@ -43,6 +44,9 @@ var settingsNavGroups = []settingsNavGroup{
 		{id: secGeneral, label: func(m locales.Messages) string { return m.SettingsNavGeneral() }, icon: iconSettings2},
 		{id: secAppearance, label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, icon: iconPalette},
 		{id: secModels, label: func(m locales.Messages) string { return m.SettingsNavModels() }, icon: iconLayers},
+	}},
+	{id: "agent", title: func(m locales.Messages) string { return m.SettingsNavGroupAgent() }, items: []settingsNavItem{
+		{id: secCommands, label: func(m locales.Messages) string { return m.SettingsNavCommands() }, icon: iconSquareTerminal},
 	}},
 	{id: "data", title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, items: []settingsNavItem{
 		{id: secStorage, label: func(m locales.Messages) string { return m.SettingsNavStorage() }, icon: iconHardDrive},
@@ -115,6 +119,7 @@ func (a *app) buildSettingsOverlay(c *ui.Context, p palette) {
 
 	if !a.settingsOpen && !moving && progress <= settingsOverlayEpsilon {
 		a.settingsGeneralActive = false
+		a.deactivateCommandsSettings()
 		a.colorPickerKey = ""
 		return
 	}
@@ -132,6 +137,10 @@ func (a *app) buildSettingsOverlayBody(c *ui.Context, p palette, track *theme.Di
 		}
 	} else {
 		a.settingsGeneralActive = false
+	}
+	if leaving || a.settingsSection != secCommands {
+		// 退场或切离命令页时立即清理激活态与子浮层；buildCommandsSettingsPage 在 !settingsOpen 时仅静态渲染不再重扫。
+		a.deactivateCommandsSettings()
 	}
 	if a.settingsOpen && a.settingsSection == secStorage && !a.storageLoaded && !a.storageLoading {
 		a.refreshStorageInfo()
@@ -273,6 +282,8 @@ func (a *app) buildSettingsOverlayBody(c *ui.Context, p palette, track *theme.Di
 									a.buildAppearancePage(c, p, m)
 								case secGeneral:
 									a.buildGeneralPage(c, p, m)
+								case secCommands:
+									a.buildCommandsSettingsPage(c, p, m)
 								case secStorage:
 									a.buildStoragePage(c, p, m)
 								case secAbout:
@@ -339,12 +350,7 @@ func (a *app) buildSettingsNav(c *ui.Context, p palette, m locales.Messages, com
 									return
 								}
 								if a.settingsSection != id {
-									a.settingsSection = id
-									a.settingsScroll = ui.ScrollState{}
-									a.colorPickerKey = ""
-									if id == secStorage {
-										a.refreshStorageInfo()
-									}
+									a.switchSettingsSection(id)
 								}
 							})
 						}

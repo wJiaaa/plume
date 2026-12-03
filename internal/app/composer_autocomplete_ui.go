@@ -2,8 +2,12 @@
 package app
 
 import (
+	"strings"
+
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/commands"
 	"plume/internal/locales"
 )
 
@@ -16,6 +20,7 @@ func (a *app) handleAutocompleteTextKey(key ui.TextKey) bool {
 		if key.Mods == 0 {
 			a.ac.dismissed = a.ac.trigger
 			a.ac.open = false
+			a.ac.slashWasActive = false
 			return true
 		}
 	case ui.KeyUp:
@@ -43,33 +48,77 @@ func (a *app) handleAutocompleteTextKey(key ui.TextKey) bool {
 	return false
 }
 
+func completionInsertText(item acItem) string {
+	if item.insert != "" {
+		return item.insert
+	}
+	switch item.kind {
+	case acKindClear:
+		return "/clear"
+	case acKindManage:
+		return "/commands"
+	}
+	return ""
+}
+
+func itemCommandName(item acItem) string {
+	if item.commandName != "" {
+		return item.commandName
+	}
+	switch item.kind {
+	case acKindClear:
+		return "clear"
+	case acKindManage:
+		return "commands"
+	}
+	return ""
+}
+
+func (a *app) applyAutocompleteKeyInsert(key ui.TextKey, trig composerTrigger, item acItem) {
+	next, cur := applyCompletionInsert(key.Text(), trig.startRune, trig.endRune, completionInsertText(item))
+	key.SetText(next)
+	a.ac.pendingCursor = cur
+	if nextTrig := parseComposerTrigger(next, cur); nextTrig.kind != triggerNone {
+		a.ac.dismissed = nextTrig
+	}
+}
+
 func (a *app) applyAutocompleteFromKey(key ui.TextKey, item acItem) {
 	trig := a.ac.trigger
 	a.ac.open = false
 	a.ac.items = nil
+	a.ac.slashWasActive = false
+
+	// Tab 始终仅补全填词（除本机文件选择动作外），不直接触发发送或内置命令动作。
+	if key.Key == ui.KeyTab {
+		if item.kind == acKindPickFile {
+			next, cur := replaceRuneRange(key.Text(), trig.startRune, trig.endRune, "")
+			key.SetText(next)
+			a.ac.pendingCursor = cur
+			a.addAttachmentsFromDialog()
+			return
+		}
+		a.applyAutocompleteKeyInsert(key, trig, item)
+		return
+	}
+
 	switch item.kind {
-	case acKindClear:
-		wasNew := a.currentID == ""
-		key.SetText("")
-		a.input = ""
-		delete(a.drafts, a.currentID)
-		if entry := a.sessionUIStore[a.currentID]; entry != nil {
-			entry.draft = sessionDraft{}
+	case acKindClear, acKindManage, acKindCommand:
+		entries := slashCommandEntries(locales.In(i18n.Locale()), a.ac.commands)
+		if resolved, ok := commands.ResolveEntry(entries, trig.query); ok &&
+			strings.EqualFold(resolved.Name, itemCommandName(item)) {
+			a.ac.dismissed = trig
+			a.submitComposer(key.Text(), false, key.SetText)
+			return
 		}
-		a.openSession("")
-		if wasNew {
-			a.pendingDraft = ""
-			a.pendingDraftSet = true
-		}
+		a.applyAutocompleteKeyInsert(key, trig, item)
 	case acKindPickFile:
 		next, cur := replaceRuneRange(key.Text(), trig.startRune, trig.endRune, "")
 		key.SetText(next)
 		a.ac.pendingCursor = cur
 		a.addAttachmentsFromDialog()
 	default:
-		next, cur := replaceRuneRange(key.Text(), trig.startRune, trig.endRune, item.insert)
-		key.SetText(next)
-		a.ac.pendingCursor = cur
+		a.applyAutocompleteKeyInsert(key, trig, item)
 	}
 }
 
@@ -77,19 +126,8 @@ func (a *app) applyAutocompleteFromClick(c *ui.Context, item acItem) {
 	trig := a.ac.trigger
 	a.ac.open = false
 	a.ac.items = nil
+	a.ac.slashWasActive = false
 	switch item.kind {
-	case acKindClear:
-		wasNew := a.currentID == ""
-		a.input = ""
-		delete(a.drafts, a.currentID)
-		if entry := a.sessionUIStore[a.currentID]; entry != nil {
-			entry.draft = sessionDraft{}
-		}
-		a.openSession("")
-		if wasNew {
-			a.pendingDraft = ""
-			a.pendingDraftSet = true
-		}
 	case acKindPickFile:
 		next, cur := replaceRuneRange(a.input, trig.startRune, trig.endRune, "")
 		a.input = next
@@ -99,12 +137,15 @@ func (a *app) applyAutocompleteFromClick(c *ui.Context, item acItem) {
 		a.pendingFocus = true
 		a.addAttachmentsFromDialog()
 	default:
-		next, cur := replaceRuneRange(a.input, trig.startRune, trig.endRune, item.insert)
+		next, cur := applyCompletionInsert(a.input, trig.startRune, trig.endRune, completionInsertText(item))
 		a.input = next
 		a.pendingDraft = next
 		a.pendingDraftSet = true
 		a.ac.pendingCursor = cur
 		a.pendingFocus = true
+		if nextTrig := parseComposerTrigger(next, cur); nextTrig.kind != triggerNone {
+			a.ac.dismissed = nextTrig
+		}
 	}
 	if c != nil {
 		a.inputHandle.Focus(c)
@@ -118,18 +159,29 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 	m := locales.In(c.Locale())
 	headerTitle := m.AcHeaderRefs()
 	emptyText := m.AcEmptyRefs()
+	popWidth := float32(340)
+	maxH := float32(280)
 	switch a.ac.trigger.kind {
 	case triggerSlash:
 		headerTitle = m.AcGroupCommands()
 		emptyText = m.AcEmptyCommands()
+		maxH = 340
+		if bw := a.composerHandle.Bounds(c).W; bw > 0 {
+			popWidth = bw
+		}
 	case triggerDollar:
 		headerTitle = m.AcGroupSkills()
 		emptyText = m.AcEmptySkills()
+		maxH = 340
+		if bw := a.composerHandle.Bounds(c).W; bw > 0 {
+			popWidth = bw
+		}
 	case triggerAt:
 		if a.ac.fileCacheLoading && len(a.ac.items) == 0 {
 			emptyText = m.AcScanningWorkspace()
 		}
 	}
+	showGroups := a.ac.trigger.kind != triggerSlash || a.ac.trigger.query == ""
 
 	a.buildPopover(c, p, popoverSpec{
 		key:          "composer-autocomplete",
@@ -137,15 +189,16 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 		columnHandle: a.chatPaneHandle,
 		placement:    popoverTop,
 		align:        popoverAlignStart,
-		width:        340,
-		maxHeight:    280,
+		width:        popWidth,
+		maxHeight:    maxH,
 		role:         ui.RoleMenu,
 		label:        headerTitle,
 		scrollState:  &a.ac.scroll,
-		handleEscape: true,
+		handleEscape: a.inputHandle.Focused(c),
 		onClose: func() {
 			a.ac.dismissed = a.ac.trigger
 			a.ac.open = false
+			a.ac.slashWasActive = false
 		},
 		header: func() {
 			ui.Row(c.Key("ac-header")).FillWidth().Padding(8, 10, 6, 10).AlignItems(ui.Center).
@@ -184,7 +237,7 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 			for i, item := range a.ac.items {
 				idx := i
 				it := item
-				if it.group != "" && it.groupKey != lastGroupKey {
+				if showGroups && it.group != "" && it.groupKey != lastGroupKey {
 					lastGroupKey = it.groupKey
 					topPad := float32(4)
 					if i > 0 {
@@ -220,7 +273,10 @@ func (a *app) buildComposerAutocompletePopover(c *ui.Context, p palette) {
 
 func (a *app) scrollAutocompleteActiveIntoView() {
 	const estRowH float32 = 34
-	const viewH float32 = 224
+	viewH := float32(224)
+	if a.ac.trigger.kind == triggerSlash || a.ac.trigger.kind == triggerDollar {
+		viewH = 270
+	}
 	top := float32(a.ac.active) * estRowH
 	bot := top + estRowH
 	if top < a.ac.scroll.Y {
