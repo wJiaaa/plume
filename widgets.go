@@ -16,6 +16,8 @@ const (
 	iconToneMuted        = action.IconToneMuted
 	iconToneActiveAccent = action.IconToneActiveAccent
 	iconToneDangerHover  = action.IconToneDangerHover
+	iconToneAccent       = action.IconToneAccent
+	iconToneSubtle       = action.IconToneSubtle
 )
 
 type iconButtonSpec struct {

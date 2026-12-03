@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -216,5 +217,73 @@ func TestSkinStudioAgentToolLiveSyncAndFormatting(t *testing.T) {
 	saved := h.app.panelStateForSave(h.app.panelOpen, h.app.prefs.PanelWidth, h.app.panelTabs, h.app.activePanelTabID)
 	if len(saved.Tabs) != 1 || saved.Tabs[0].Kind != string(panelSkinStudio) {
 		t.Fatalf("expected skin-studio tab persisted, got %+v", saved)
+	}
+}
+
+func TestSkinStudioElectronLayoutParity(t *testing.T) {
+	// 1. 自适应多列网格列数（对齐 CSS repeat(auto-fill, minmax(120px, 1fr)), gap: 12px, padding: 16px）。
+	for _, tc := range []struct {
+		width float32
+		want  int
+	}{
+		{240, 1},
+		{300, 2},
+		{420, 3},
+		{600, 4},
+	} {
+		if got := skinStudioGridCols(tc.width); got != tc.want {
+			t.Fatalf("skinStudioGridCols(%.0f) = %d, want %d", tc.width, got, tc.want)
+		}
+	}
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.prefs.Theme = string(mygo.ThemeDark)
+	h.tester.SetDark(true)
+	h.tester.SetSize(1280, 900)
+	h.app.prefs.PanelWidth = 600
+	h.app.openSkinStudioPanel(nil)
+	h.settle()
+
+	// 2. 面板主体不渲染副标题说明，只保留「换肤工坊」标题。
+	if h.tester.HasText("挑选配色与细粒度 token 皮肤") {
+		t.Fatalf("Electron 版换肤工坊面板内不应渲染副标题描述")
+	}
+
+	// 3. 系统外观三态为紧邻标签的连通分段器，按钮无缝相邻且紧跟在「系统外观」右侧。
+	lblRect, okLbl := h.tester.Find("系统外观")
+	sysRect, okSys := h.tester.Find("跟随系统")
+	lightRect, okLight := h.tester.Find("浅色")
+	darkRect, okDark := h.tester.Find("深色")
+	if !okLbl || !okSys || !okLight || !okDark {
+		t.Fatalf("未找到系统外观分段器元素：lbl=%v sys=%v light=%v dark=%v", okLbl, okSys, okLight, okDark)
+	}
+	if gap := sysRect.X - (lblRect.X + lblRect.W); gap < 6 || gap > 28 {
+		t.Fatalf("系统外观分段器应紧邻标签右侧，而非右对齐推到边缘：gap=%.1f lbl=%+v sys=%+v", gap, lblRect, sysRect)
+	}
+	if math.Abs(float64(lightRect.X-(sysRect.X+sysRect.W))) > 2 || math.Abs(float64(darkRect.X-(lightRect.X+lightRect.W))) > 2 {
+		t.Fatalf("系统外观三态应为无缝连通分段器：sys=%+v light=%+v dark=%+v", sysRect, lightRect, darkRect)
+	}
+
+	// 4. 宽面板（600px）下 4 套皮肤排在同一行，且卡片高度约 122px（84px 缩略图 + 36px 名称栏 + 2px 描边）。
+	c1, ok1 := h.tester.Find("应用「T3 Code 浅色」")
+	c4, ok4 := h.tester.Find("应用「Clawd 深色」")
+	if !ok1 || !ok4 {
+		t.Fatalf("未找到皮肤卡片：c1=%v c4=%v", ok1, ok4)
+	}
+	if math.Abs(float64(c1.Y-c4.Y)) > 2 {
+		t.Fatalf("600px 宽面板应为 4 列同行排布：c1=%+v c4=%+v", c1, c4)
+	}
+	if c1.H < 116 || c1.H > 128 {
+		t.Fatalf("卡片高度应对齐 Electron ~120-122px：got=%.1f", c1.H)
+	}
+
+	// 5. 卡片名称左对齐（起始 X 距卡片左缘约 10px，不应居中）。
+	nameRect, okName := h.tester.Find("T3 Code 浅色")
+	if !okName {
+		t.Fatal("未找到 T3 Code 浅色名称文本")
+	}
+	if leftInset := nameRect.X - c1.X; leftInset < 6 || leftInset > 18 {
+		t.Fatalf("卡片名称应左对齐贴近 10px 左内距，而非居中：leftInset=%.1f card=%+v name=%+v", leftInset, c1, nameRect)
 	}
 }

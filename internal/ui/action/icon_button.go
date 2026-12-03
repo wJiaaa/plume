@@ -17,6 +17,8 @@ const (
 	IconToneMuted                        // 透明底，InkMuted → Ink（活动栏、弹窗关闭、表格换行）
 	IconToneActiveAccent                 // 激活时使用 AccentDim 底 + Accent 图标（置顶/开启态）
 	IconToneDangerHover                  // 悬停使用 Danger 10% 底 + Danger 图标（删除、移除动作）
+	IconToneAccent                       // 透明底，Accent 图标，悬停/按下 AccentDim（换肤工坊圆形工具按钮）
+	IconToneSubtle                       // 常态 CardHover 底 + InkMuted 图标，悬停/按下 Elevated + Ink（卡片内迷你圆按钮）
 )
 
 // IconSpec 描述纯图标按钮的尺寸、状态与交互回调。
@@ -104,14 +106,33 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 
 	bg := ui.Transparent
 	fg := p.InkFaint
-	if spec.Tone == IconToneMuted {
+	switch {
+	case spec.Tone == IconToneMuted:
 		fg = p.InkMuted
-	} else if spec.Emphasis {
+	case spec.Tone == IconToneAccent:
+		fg = p.Accent
+	case spec.Tone == IconToneSubtle:
+		bg = p.CardHover
+		fg = p.InkMuted
+	case spec.Emphasis:
 		fg = p.Ink
 	}
 	switch {
 	case spec.Disabled:
-		fg = p.InkFaint.Alpha(0.45)
+		if spec.Tone == IconToneAccent {
+			fg = p.Accent.Alpha(0.40)
+		} else {
+			fg = p.InkFaint.Alpha(0.45)
+			if spec.Tone == IconToneSubtle {
+				bg = p.CardHover.Alpha(0.45)
+			}
+		}
+	case spec.Tone == IconToneAccent && (spec.Active || btn.Pressed() || btn.Hovered()):
+		bg = p.AccentDim
+		fg = p.Accent
+	case spec.Tone == IconToneSubtle && (spec.Active || btn.Pressed() || btn.Hovered()):
+		bg = p.Elevated
+		fg = p.Ink
 	case spec.Tone == IconToneActiveAccent && spec.Active:
 		bg = p.AccentDim
 		fg = p.Accent

@@ -114,9 +114,9 @@ func (a *app) buildSkinStudioImportDialog(c *ui.Context, p palette) {
 		backdropKey: "skin-import-backdrop",
 		dialogKey:   "skin-import-dialog",
 		label:       m.SkinStudioImportTitle(),
-		width:       500,
+		width:       520,
 		minWidth:    340,
-		estHeight:   440,
+		estHeight:   460,
 		onClose:     closeDialog,
 		body: func() {
 			ui.Column(c).FillWidth().Padding(20).Gap(12).Children(func() {
@@ -149,13 +149,13 @@ func (a *app) buildSkinStudioImportDialog(c *ui.Context, p palette) {
 					if parsedSkin.Base == "dark" {
 						modeLabel = m.SettingsThemeDark()
 					}
-					ui.Column(c.Key("skin-import-preview")).Width(210).Padding(8).Gap(6).
-						Radius(p.rBtn).Border(1, p.line).Background(p.card).Children(func() {
-						buildSkinThumb(c, "skin-import-thumb", *parsedSkin, 52, p.rSM)
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-							ui.Text(c, parsedSkin.Name).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
+					ui.Column(c.Key("skin-import-preview")).Width(200).
+						Radius(p.rCard).Border(1, p.line).Background(p.card).Clip().Children(func() {
+						buildSkinThumb(c, "skin-import-thumb", *parsedSkin, skinStudioThumbHeight)
+						ui.Row(c).FillWidth().MinHeight(skinStudioNameHeight).Padding(6, 10).AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Text(c, parsedSkin.Name).FontSize(theme.FontControl).
 								TextColor(p.ink).SingleLine().Grow(1).MinWidth(0)
-							ui.Text(c, modeLabel).FontSize(theme.FontLabel).TextColor(p.inkFaint).SingleLine()
+							ui.Text(c, modeLabel).FontSize(theme.FontCaption).TextColor(p.inkFaint).SingleLine().Shrink(0)
 						})
 					})
 				}

@@ -33,6 +33,25 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					OnClick:  func() { iconClicks++ },
 				})
 				IconButton(c, p, IconSpec{
+					Key:     "ic-accent",
+					Icon:    icons.Paintbrush,
+					Label:   "强调圆钮",
+					Tone:    IconToneAccent,
+					Size:    theme.HeightMD,
+					Radius:  p.RCard,
+					OnClick: func() { iconClicks++ },
+				})
+				IconButton(c, p, IconSpec{
+					Key:      "ic-subtle",
+					Icon:     icons.Copy,
+					Label:    "浅底迷你钮",
+					Tone:     IconToneSubtle,
+					Size:     20,
+					IconSize: 11,
+					Radius:   10,
+					OnClick:  func() { iconClicks++ },
+				})
+				IconButton(c, p, IconSpec{
 					Key:      "ic-dis",
 					Icon:     icons.Trash2,
 					Label:    "禁用图标",
@@ -68,6 +87,12 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 		if err := tester.Click("设置图标"); err != nil {
 			t.Fatalf("dark=%v 点击 IconButton 失败：%v", dark, err)
 		}
+		if err := tester.Click("强调圆钮"); err != nil {
+			t.Fatalf("dark=%v 点击 IconToneAccent 失败：%v", dark, err)
+		}
+		if err := tester.Click("浅底迷你钮"); err != nil {
+			t.Fatalf("dark=%v 点击 IconToneSubtle 失败：%v", dark, err)
+		}
 		_ = tester.Click("禁用图标")
 		if err := tester.Click("保存改动"); err != nil {
 			t.Fatalf("dark=%v 点击 ActionButton 失败：%v", dark, err)
@@ -80,7 +105,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 		}
 		tester.Frame()
 
-		if iconClicks != 1 || primaryClicks != 1 || disabledClicks != 0 {
+		if iconClicks != 3 || primaryClicks != 1 || disabledClicks != 0 {
 			t.Fatalf("dark=%v 按钮计数异常：icon=%d primary=%d disabled=%d", dark, iconClicks, primaryClicks, disabledClicks)
 		}
 		if written != "hello plume" || !copiedNow {
