@@ -57,9 +57,10 @@ func (e scaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bit
 	paintScaleFade(p, box, content, inset, e.scale, e.opacity)
 }
 
-// paintScaleFade 直接以轴对齐目标矩形围绕 box 几何中心缩放绘制离屏位图，
-// 与 p.Transform(ui.Scaling(scale, scale), cx, cy, ...) 数学等价，
-// 但在 CPU 光栅后端绕开逐像素逆仿射 transformed()，在 GPU 后端省去矩阵栈推弹开销。
+// paintScaleFade 围绕 box 几何中心缩放并淡变绘制离屏位图：
+//   - GPU 后端通过 p.Transform(ui.Scaling) 保持浮点亚像素采样，避免 ImageRegion 无 Transform 时
+//     走 p.snap(dst) 整数像素取整导致 0.98→1.00 尾段阶梯顿挫；
+//   - 软件光栅后端改用轴对齐目标矩形，绕开逐像素逆仿射 transformed() 开销。
 func paintScaleFade(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity float32) {
 	if content == nil || opacity <= dialogEffectEpsilon || scale <= 0 {
 		return
@@ -80,16 +81,22 @@ func paintScaleFade(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Poi
 	}
 	cx := box.X + box.W/2
 	cy := box.Y + box.H/2
+	var opts ui.ImageOptions
+	if opacity < 1-dialogEffectEpsilon {
+		alpha := min(float32(1), max(float32(0), opacity))
+		opts.Tint = ui.RGBA(255, 255, 255, alpha)
+	}
+	if p.Accelerated() {
+		p.Transform(ui.Scaling(scale, scale), cx, cy, func() {
+			p.ImageRegion(content, ui.Rect{}, from, opts)
+		})
+		return
+	}
 	dst := ui.Rect{
 		X: cx + (from.X-cx)*scale,
 		Y: cy + (from.Y-cy)*scale,
 		W: from.W * scale,
 		H: from.H * scale,
-	}
-	var opts ui.ImageOptions
-	if opacity < 1-dialogEffectEpsilon {
-		alpha := min(float32(1), max(float32(0), opacity))
-		opts.Tint = ui.RGBA(255, 255, 255, alpha)
 	}
 	p.ImageRegion(content, ui.Rect{}, dst, opts)
 }

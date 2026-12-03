@@ -16,6 +16,11 @@ func drawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fall
 	theme.DrawFrostedSurface(painter, r, blur, tint, fallback, radius)
 }
 
+// drawFrostedSurfaceOpacity 以固定模糊半径配合整层不透明度绘制毛玻璃遮罩。
+func drawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius, opacity float32) {
+	theme.DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, opacity)
+}
+
 // shortcutLabel 按平台生成快捷键文案：macOS 用 ⌘，Windows/Linux 用 Ctrl+。
 func shortcutLabel(key string) string {
 	if runtime.GOOS == "darwin" {

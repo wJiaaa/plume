@@ -275,27 +275,40 @@ func (p Palette) WindowOuterColor(vibrancy bool) ui.Color {
 var frostedBackdropShader = shader.MustCompile(`package main
 
 var Tint vec4
+var Opacity float
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	b := backdropSample(pos)
 	srcRGB := b.rgb / max(b.a, 0.001)
 	blurLayer := vec4(mix(srcRGB, Tint.rgb, Tint.a), 1.0)
 	holeLayer := vec4(Tint.rgb*Tint.a, Tint.a)
-	return mix(holeLayer, blurLayer, b.a)
+	return mix(holeLayer, blurLayer, b.a) * Opacity
 }
 `)
 
 var (
-	frostedTintVar   = frostedBackdropShader.Uniform("Tint")
-	frostedValuesMu  sync.Mutex
-	frostedValuesBuf = frostedBackdropShader.NewValues()
+	frostedTintVar    = frostedBackdropShader.Uniform("Tint")
+	frostedOpacityVar = frostedBackdropShader.Uniform("Opacity")
+	frostedValuesMu   sync.Mutex
+	frostedValuesBuf  = frostedBackdropShader.NewValues()
 )
 
 // DrawFrostedSurface 在支持 GPU 时画实时毛玻璃背景，headless/软件渲染时自动回退到纯色填充。
 func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius float32) {
+	DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, 1)
+}
+
+// DrawFrostedSurfaceOpacity 按固定模糊半径与整层不透明度 opacity（0..1）绘制实时毛玻璃，
+// 用于纯重绘遮罩动画期间还原固定 backdrop-filter 配合整层 opacity 淡入淡出的视觉手感。
+func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius, opacity float32) {
+	opacity = min(float32(1), max(float32(0), opacity))
+	if opacity <= dialogEffectEpsilon {
+		return
+	}
 	if painter.Accelerated() {
 		frostedValuesMu.Lock()
 		frostedValuesBuf.Color(frostedTintVar, tint)
+		frostedValuesBuf.Float(frostedOpacityVar, opacity)
 		frostedBackdropShader.Draw(painter, r, shader.Options{
 			BackdropBlur: blur,
 			Values:       frostedValuesBuf,
@@ -305,6 +318,9 @@ func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fall
 	}
 	if fallback.A == 0 {
 		fallback = tint
+	}
+	if opacity < 1-dialogEffectEpsilon {
+		fallback.A = uint8(math.Round(float64(fallback.A) * float64(opacity)))
 	}
 	painter.Fill(r, fallback, radius)
 }

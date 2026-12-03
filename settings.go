@@ -171,8 +171,8 @@ func (a *app) buildSettingsOverlayBody(c *ui.Context, p palette, track *theme.Di
 			if cur <= settingsOverlayEpsilon {
 				return
 			}
-			tint := p.shell.Alpha(tintAlpha * cur)
-			drawFrostedSurface(painter, r, 4*cur, tint, tint, 0)
+			tint := p.shell.Alpha(tintAlpha)
+			drawFrostedSurfaceOpacity(painter, r, 4, tint, tint, 0, cur)
 		})
 
 		left := float32(math.Round(float64((windowWidth - dialogWidth) / 2)))

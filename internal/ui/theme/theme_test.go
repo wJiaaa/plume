@@ -350,3 +350,31 @@ func TestDialogMotionTrackEnterInterruptAndReduced(t *testing.T) {
 		t.Fatalf("ReduceMotion 打开应瞬切为 1: p=%v moving=%v rem=%v", p, moving, rem)
 	}
 }
+
+func TestDrawFrostedSurfaceOpacity(t *testing.T) {
+	renderAt := func(opacity float32) uint8 {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Size(32, 32).Background(ui.RGB(0, 0, 0)).Children(func() {
+				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+					tint := ui.RGBA(255, 255, 255, 0.60)
+					DrawFrostedSurfaceOpacity(p, r, 4, tint, tint, 0, opacity)
+				})
+			})
+		}, 32, 32)
+		tt.Frame()
+		return tt.Image().RGBAAt(16, 16).R
+	}
+
+	r0 := renderAt(0)
+	rMid := renderAt(0.5)
+	rFull := renderAt(1)
+	if r0 != 0 {
+		t.Fatalf("opacity=0 不应绘制遮罩，got R=%d", r0)
+	}
+	if rMid == 0 || rMid >= rFull {
+		t.Fatalf("opacity=0.5 应位于 0 与 1 之间：r0=%d rMid=%d rFull=%d", r0, rMid, rFull)
+	}
+	if rFull < 140 || rFull > 165 {
+		t.Fatalf("opacity=1 时 0.60 白色覆盖黑底应接近 153，got R=%d", rFull)
+	}
+}
