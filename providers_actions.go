@@ -17,6 +17,9 @@ import (
 )
 
 func (a *app) runProviderTest(providerID, targetModelID string) {
+	if providerID == providers.ChatGPTProviderID && a.settingsModels.chatgptDeleting {
+		return
+	}
 	p := a.findDisplayProvider(providerID)
 	if p == nil {
 		return

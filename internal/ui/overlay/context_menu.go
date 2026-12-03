@@ -27,17 +27,16 @@ func ContextMenu(c *ui.Context, p theme.Palette, spec ContextMenuSpec) {
 		w = PopoverWidthCompact
 	}
 	Popover(c, p, PopoverSpec{
-		Key:          spec.Key,
-		FromPoint:    true,
-		Point:        spec.Point,
-		Placement:    PlacementBottom,
-		Align:        AlignStart,
-		Width:        w,
-		MaxHeight:    PopoverMaxHeight,
-		Role:         ui.RoleMenu,
-		Label:        spec.Label,
-		HandleEscape: true,
-		OnClose:      spec.OnClose,
+		Key:       spec.Key,
+		FromPoint: true,
+		Point:     spec.Point,
+		Placement: PlacementBottom,
+		Align:     AlignStart,
+		Width:     w,
+		MaxHeight: PopoverMaxHeight,
+		Role:      ui.RoleMenu,
+		Label:     spec.Label,
+		OnClose:   spec.OnClose,
 		Body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(spec.Body)
 		},

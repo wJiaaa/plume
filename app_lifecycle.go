@@ -16,8 +16,81 @@ import (
 	"plume/internal/session"
 )
 
+// disposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。
+func (a *app) disposeSessionView(view *sessionView) {
+	if view == nil {
+		return
+	}
+	view.disposed = true
+	view.pendingSendNow = nil
+	view.pendingResend = nil
+	view.queue = nil
+	if view.cancel != nil {
+		view.cancel()
+		view.cancel = nil
+	}
+	if view.titleCancel != nil {
+		view.titleCancel()
+		view.titleCancel = nil
+	}
+}
+
+// startAutoTitleAsync 启动首轮后台智能标题生成：正常首轮结束不取消它，但删除/弃置会话或退出应用时立即取消。
+func (a *app) startAutoTitleAsync(
+	view *sessionView,
+	turnAgent *agent.Agent,
+	titleModel agent.Model,
+	sid, firstText, providerID, modelID string,
+	pricing *llm.ModelPricing,
+	updateAndNotify func(func()),
+) {
+	parentCtx := a.lifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	titleCtx, titleCancel := context.WithTimeout(parentCtx, 20*time.Second)
+	updateAndNotify(func() {
+		if view.disposed || (view.id != "" && a.views[view.id] != view) {
+			titleCancel()
+			return
+		}
+		view.titleCancel = titleCancel
+	})
+	a.turnWG.Add(1)
+	go func() {
+		defer a.turnWG.Done()
+		defer titleCancel()
+		if titleCtx.Err() != nil {
+			return
+		}
+		updated, ok, err := turnAgent.GenerateTitleWithMeta(titleCtx, titleModel, sid, firstText, providerID, modelID, pricing)
+		updateAndNotify(func() {
+			if view.titleCancel != nil {
+				view.titleCancel = nil
+			}
+			if err == nil && ok && !view.disposed && a.views[sid] == view {
+				a.replaceSessionSummary(updated)
+			}
+		})
+	}()
+}
+
 // adoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它。
 func (a *app) adoptDraft(view *sessionView, summary session.Summary) {
+	if view == nil || view.disposed {
+		if a.store != nil && summary.ID != "" {
+			store, update, sid := a.store, a.update, summary.ID
+			a.turnWG.Add(1)
+			go func() {
+				defer a.turnWG.Done()
+				_ = store.Delete(context.Background(), sid)
+				if update != nil {
+					update(func() { a.reloadSessions() })
+				}
+			}()
+		}
+		return
+	}
 	view.id = summary.ID
 	a.views[summary.ID] = view
 	a.sessions = append([]session.Summary{summary}, a.sessions...)
@@ -84,6 +157,21 @@ func (a *app) finishReply(view *sessionView, reply *chatMessage, res agent.TurnR
 		view.cancel = nil
 	}
 	a.syncKeepAwake()
+
+	// 若会话在运行期间已被删除或草稿已被切项目弃置，仅完成清理即止步，绝不在孤儿视图上续发或弹完成通知。
+	orphaned := view.disposed ||
+		(view.id != "" && a.views[view.id] != view) ||
+		(view.id == "" && a.draft != view)
+	if orphaned {
+		view.pendingResend = nil
+		view.pendingSendNow = nil
+		view.queue = nil
+		a.notifyPopoutWindows()
+		if a.refreshTray != nil {
+			a.refreshTray()
+		}
+		return
+	}
 
 	// 若用户在连接/等重试期间确认了切换模型并重发，等待旧轮收尾后在此原位截断重发。
 	if view.pendingResend != nil {

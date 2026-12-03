@@ -209,6 +209,7 @@ func (a *app) buildTerminalRenameDialog(c *ui.Context, p palette) {
 					FontSize:    13,
 					OnTextKey: func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter {
+							st.draft = k.Text()
 							a.commitTerminalRename()
 							return true
 						}

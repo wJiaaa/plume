@@ -120,11 +120,16 @@ func (c *ChatGPTSource) Save(p llm.ProviderConfig) error {
 
 // Remove 吊销服务端令牌并清空本地加密凭据。
 func (c *ChatGPTSource) Remove(providerID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return c.RemoveContext(ctx, providerID)
+}
+
+// RemoveContext 在给定上下文内吊销服务端令牌并清空本地加密凭据，支持应用关闭时及时取消。
+func (c *ChatGPTSource) RemoveContext(ctx context.Context, providerID string) error {
 	if strings.TrimSpace(providerID) != ChatGPTProviderID {
 		return fmt.Errorf("chatgpt source cannot remove provider %q", providerID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	return c.oauth.RevokeAndClear(ctx)
 }
 

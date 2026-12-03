@@ -129,17 +129,13 @@ func (a *app) selectWorkspaceProject(projectID string) {
 		a.savePreferences()
 	}
 	if a.currentID != "" {
-		if a.draft != nil && a.draft.cancel != nil {
-			a.draft.cancel()
-		}
+		a.disposeSessionView(a.draft)
 		a.draft = nil
 		a.openSession("")
 		return
 	}
 	if a.draft != nil {
-		if a.draft.cancel != nil {
-			a.draft.cancel()
-		}
+		a.disposeSessionView(a.draft)
 		a.draft = nil
 		a.showSession("")
 	}

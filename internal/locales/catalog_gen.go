@@ -15504,3 +15504,105 @@ func SettingsCodeFontCustomStackDetail() string {
 func (msgs Messages) SettingsCodeFontCustomStackDetail() string {
 	return Catalog.Format(msgs.locale, "settingsCodeFontCustomStackDetail", nil)
 }
+
+// SettingsThinkingMinimal says "极简"
+// in the language the app shows.
+func SettingsThinkingMinimal() string { return In(i18n.Locale()).SettingsThinkingMinimal() }
+
+// SettingsThinkingMinimal says "极简"
+// in the language of msgs.
+func (msgs Messages) SettingsThinkingMinimal() string {
+	return Catalog.Format(msgs.locale, "settingsThinkingMinimal", nil)
+}
+
+// SettingsThinkingXHigh says "超高"
+// in the language the app shows.
+func SettingsThinkingXHigh() string { return In(i18n.Locale()).SettingsThinkingXHigh() }
+
+// SettingsThinkingXHigh says "超高"
+// in the language of msgs.
+func (msgs Messages) SettingsThinkingXHigh() string {
+	return Catalog.Format(msgs.locale, "settingsThinkingXHigh", nil)
+}
+
+// SettingsThinkingMax says "最高"
+// in the language the app shows.
+func SettingsThinkingMax() string { return In(i18n.Locale()).SettingsThinkingMax() }
+
+// SettingsThinkingMax says "最高"
+// in the language of msgs.
+func (msgs Messages) SettingsThinkingMax() string {
+	return Catalog.Format(msgs.locale, "settingsThinkingMax", nil)
+}
+
+// SettingsThinkingUltra says "极致"
+// in the language the app shows.
+func SettingsThinkingUltra() string { return In(i18n.Locale()).SettingsThinkingUltra() }
+
+// SettingsThinkingUltra says "极致"
+// in the language of msgs.
+func (msgs Messages) SettingsThinkingUltra() string {
+	return Catalog.Format(msgs.locale, "settingsThinkingUltra", nil)
+}
+
+// EffortMinimalDetail says "只做最低限度的思考。"
+// in the language the app shows.
+func EffortMinimalDetail() string { return In(i18n.Locale()).EffortMinimalDetail() }
+
+// EffortMinimalDetail says "只做最低限度的思考。"
+// in the language of msgs.
+func (msgs Messages) EffortMinimalDetail() string {
+	return Catalog.Format(msgs.locale, "effortMinimalDetail", nil)
+}
+
+// EffortXHighDetail says "更深层次的逻辑推演。"
+// in the language the app shows.
+func EffortXHighDetail() string { return In(i18n.Locale()).EffortXHighDetail() }
+
+// EffortXHighDetail says "更深层次的逻辑推演。"
+// in the language of msgs.
+func (msgs Messages) EffortXHighDetail() string {
+	return Catalog.Format(msgs.locale, "effortXHighDetail", nil)
+}
+
+// EffortMaxDetail says "把预算拉满，最慢也最稳。"
+// in the language the app shows.
+func EffortMaxDetail() string { return In(i18n.Locale()).EffortMaxDetail() }
+
+// EffortMaxDetail says "把预算拉满，最慢也最稳。"
+// in the language of msgs.
+func (msgs Messages) EffortMaxDetail() string {
+	return Catalog.Format(msgs.locale, "effortMaxDetail", nil)
+}
+
+// EffortUltraDetail says "极致推理模式，算力全开。"
+// in the language the app shows.
+func EffortUltraDetail() string { return In(i18n.Locale()).EffortUltraDetail() }
+
+// EffortUltraDetail says "极致推理模式，算力全开。"
+// in the language of msgs.
+func (msgs Messages) EffortUltraDetail() string {
+	return Catalog.Format(msgs.locale, "effortUltraDetail", nil)
+}
+
+// ModelEditorThinkingLevels says "思考档位"
+// in the language the app shows.
+func ModelEditorThinkingLevels() string { return In(i18n.Locale()).ModelEditorThinkingLevels() }
+
+// ModelEditorThinkingLevels says "思考档位"
+// in the language of msgs.
+func (msgs Messages) ModelEditorThinkingLevels() string {
+	return Catalog.Format(msgs.locale, "modelEditorThinkingLevels", nil)
+}
+
+// ModelEditorThinkingLevelsDetail says "选择这个模型可用的档位；导入的自定义档位会继续保留。"
+// in the language the app shows.
+func ModelEditorThinkingLevelsDetail() string {
+	return In(i18n.Locale()).ModelEditorThinkingLevelsDetail()
+}
+
+// ModelEditorThinkingLevelsDetail says "选择这个模型可用的档位；导入的自定义档位会继续保留。"
+// in the language of msgs.
+func (msgs Messages) ModelEditorThinkingLevelsDetail() string {
+	return Catalog.Format(msgs.locale, "modelEditorThinkingLevelsDetail", nil)
+}

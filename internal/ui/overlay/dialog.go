@@ -89,6 +89,13 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 		)
 		// 整屏暗幕主动消费指针按下，阻止点击/悬停/顶部标题栏拖动穿透底层窗口，并按 mousedown 立即关闭。
 		backdropPressed := backdrop.Pressed()
+		suppressPress := ui.Local(backdrop, "modal-suppress-backdrop-press", func() bool { return false })
+		if !backdropPressed {
+			*suppressPress = false
+		} else if spec.BlockClose {
+			// 当次按下瞬间若存在子浮层/禁用态（BlockClose==true），锁存至松手，避免子浮层在 Pass 0 关闭后 Pass 1 穿透关闭主弹窗。
+			*suppressPress = true
+		}
 
 		host := p.Motion(
 			ui.Box(c.Key(spec.DialogKey+"-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -111,7 +118,7 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 
 		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 时误关弹窗。
 		if !spec.BlockClose && spec.OnClose != nil &&
-			(backdropPressed || card.OverlayShortcut(0, ui.KeyEscape)) {
+			((backdropPressed && !*suppressPress) || card.OverlayShortcut(0, ui.KeyEscape)) {
 			spec.OnClose()
 		}
 	})

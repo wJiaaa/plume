@@ -132,7 +132,7 @@ func PreviewProviderImport(rawText string, existing []ProviderConfig) ProviderIm
 			action = "replace"
 		}
 		hasKey := clean.APIKey != ""
-		keepsLocal := !hasKey && exists && strings.TrimSpace(current.APIKey) != ""
+		keepsLocal := !hasKey && exists && (current.HasKey || strings.TrimSpace(current.APIKey) != "")
 		entries = append(entries, ProviderImportEntry{
 			Provider:      clean,
 			Action:        action,
@@ -167,6 +167,7 @@ func ApplyProviderImport(existing []ProviderConfig, chosen []ProviderConfig) []P
 			// 文件里 key 为空表示「没导出」，从不表示「清掉我已有的」（与 Electron 迁移契约一致，由预览弹窗提示端点变化）。
 			if strings.TrimSpace(p.APIKey) == "" {
 				p.APIKey = current.APIKey
+				p.HasKey = current.HasKey
 			}
 			p.Name = current.Name
 			out[i] = p

@@ -164,8 +164,12 @@ type sessionView struct {
 	queue      []session.QueueItem
 	loading    bool
 	truncating bool
+	// disposed 为真表示该会话视图已被删除或被切项目弃置，禁止在途回调再次重启新轮或复活会话。
+	disposed bool
 	// cancel 不为 nil 时有一轮在跑，调用它停下这一轮。
 	cancel context.CancelFunc
+	// titleCancel 在删除或弃置会话时取消后台自动标题请求，正常首轮收尾时不取消它。
+	titleCancel context.CancelFunc
 	// pendingSendNow 在用户点「现在就发」打断当前轮后立刻接着发出。
 	pendingSendNow *session.QueueItem
 	// pendingResend 在连接/等重试期间确认切换模型后，等待旧轮收尾并原位截断重发。
@@ -193,6 +197,7 @@ type sessionView struct {
 	qnavCenter    int
 	qnavEngaged   bool
 	qnavDismissed bool
+	qnavKeyboard  bool
 	qnavLastCount int
 	// 排队条拖拽换位状态。
 	queueDragID     string

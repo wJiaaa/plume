@@ -54,7 +54,7 @@ func (a *app) refreshChatGPTAccountLabel() {
 }
 
 func (a *app) startChatGPTOAuth() {
-	if a.settingsModels.chatgptAuthorizing {
+	if a.chatGPTBusy() {
 		return
 	}
 	src := a.ensureChatGPTSource()
@@ -124,7 +124,7 @@ func (a *app) buildReadOnlyProviderConnectionCard(
 					Icon:     iconRefreshCw,
 					Tone:     action.ToneOutline,
 					Size:     action.SizeLG,
-					Disabled: a.settingsModels.chatgptAuthorizing,
+					Disabled: a.chatGPTBusy(),
 					OnClick:  a.startChatGPTOAuth,
 				})
 				action.Button(c, p.core, action.ButtonSpec{
@@ -148,4 +148,154 @@ func (a *app) buildReadOnlyProviderConnectionCard(
 			})
 		}
 	})
+}
+
+func (a *app) chatGPTBusy() bool {
+	return a.settingsModels.chatgptAuthorizing || a.settingsModels.chatgptDeleting
+}
+
+func (a *app) updateChatGPTProvider(mutate func(*llm.ProviderConfig)) {
+	if a.settingsModels.chatgptDeleting {
+		return
+	}
+	src := a.ensureChatGPTSource()
+	if src == nil {
+		return
+	}
+	list, err := src.List()
+	if err != nil || len(list) == 0 {
+		return
+	}
+	cand := list[0]
+	mutate(&cand)
+	if err := src.Save(cand); err != nil {
+		a.settingsModels.saveError = err.Error()
+		return
+	}
+	a.settingsModels.saveError = ""
+	a.refreshChatGPTProviders()
+	a.rebuildModels()
+}
+
+func (a *app) saveChatGPTModel(next llm.ProviderModel, origModelID string) string {
+	if a.settingsModels.chatgptDeleting {
+		return locales.ProviderNotFound()
+	}
+	src := a.ensureChatGPTSource()
+	if src == nil {
+		return locales.ProviderNotFound()
+	}
+	list, err := src.List()
+	if err != nil || len(list) == 0 {
+		return locales.ProviderNotFound()
+	}
+	cand := list[0]
+	next.Pricing = llm.ZeroPricing()
+	models := append([]llm.ProviderModel(nil), cand.Models...)
+	replaced := false
+	if origModelID != "" {
+		for i := range models {
+			if models[i].ModelID == origModelID {
+				models[i] = next
+				replaced = true
+				break
+			}
+		}
+	}
+	if !replaced {
+		models = append(models, next)
+	}
+	cand.Models = models
+	if err := src.Save(cand); err != nil {
+		return err.Error()
+	}
+	if origModelID != "" && origModelID != next.ModelID && a.prefs.Model == providers.ChatGPTProviderID+"/"+origModelID {
+		a.prefs.Model = providers.ChatGPTProviderID + "/" + next.ModelID
+		a.savePreferences()
+	}
+	a.refreshChatGPTProviders()
+	a.rebuildModels()
+	return ""
+}
+
+func (a *app) deleteChatGPTModels(modelIDs []string) {
+	if a.settingsModels.chatgptDeleting {
+		return
+	}
+	src := a.ensureChatGPTSource()
+	if src == nil || len(modelIDs) == 0 {
+		return
+	}
+	list, err := src.List()
+	if err != nil || len(list) == 0 {
+		return
+	}
+	drop := make(map[string]bool, len(modelIDs))
+	for _, id := range modelIDs {
+		drop[id] = true
+	}
+	cand := list[0]
+	kept := make([]llm.ProviderModel, 0, len(cand.Models))
+	for _, m := range cand.Models {
+		if !drop[m.ModelID] {
+			kept = append(kept, m)
+		}
+	}
+	cand.Models = kept
+	if err := src.Save(cand); err != nil {
+		a.settingsModels.saveError = err.Error()
+		return
+	}
+	a.settingsModels.saveError = ""
+	a.refreshChatGPTProviders()
+	a.rebuildModels()
+}
+
+func (a *app) deleteChatGPTProvider() {
+	if a.chatGPTBusy() {
+		return
+	}
+	src := a.ensureChatGPTSource()
+	if src == nil {
+		return
+	}
+	a.settingsModels.chatgptDeleting = true
+	a.settingsModels.saveError = ""
+	parentCtx := a.lifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	applyResult := func(err error) {
+		a.settingsModels.chatgptDeleting = false
+		if err != nil {
+			a.settingsModels.saveError = err.Error()
+			return
+		}
+		delete(a.settingsModels.providerTestResults, providers.ChatGPTProviderID)
+		a.chatgptAccountLabel = ""
+		a.refreshChatGPTProviders()
+		a.rebuildModels()
+		// 仅当用户当前仍停留在 ChatGPT 供应商时才切选下一项，绝不强抢已切走编辑的其它供应商草稿。
+		if a.settingsModels.selectedID == providers.ChatGPTProviderID {
+			next := ""
+			if all := a.allDisplayProviders(); len(all) > 0 {
+				next = all[0].ID
+			}
+			a.selectSettingsProvider(next)
+		}
+		a.notifyPopoutWindows()
+	}
+	update := a.update
+	if update == nil {
+		ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
+		defer cancel()
+		applyResult(src.RemoveContext(ctx, providers.ChatGPTProviderID))
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
+		defer cancel()
+		err := src.RemoveContext(ctx, providers.ChatGPTProviderID)
+		update(func() { applyResult(err) })
+	}()
 }

@@ -1430,7 +1430,7 @@
   "settingsRetryUpstreamDetail": "Rate limits (429), overload, and 5xx outages",
   "settingsRetryForever": "Retry forever",
   "settingsRetryNever": "Don't retry",
-  "settingsRetryCount": "Retry {count} times",
+  "settingsRetryCount": "Retry {count, plural, one {# time} other {# times}}",
   "settingsRetryEveryN": "every {n}s",
   "settingsRetryBackoff": "{from}s growing to {max}s",
   "settingsRetryTimes": "Retries",
@@ -1475,5 +1475,15 @@
   "settingsCodeFontCustom": "Custom…",
   "settingsCodeFontNotInstalled": "{name} (not installed)",
   "settingsCodeFontCustomStackTitle": "Custom font stack",
-  "settingsCodeFontCustomStackDetail": "Comma-separated font families in priority order"
+  "settingsCodeFontCustomStackDetail": "Comma-separated font families in priority order",
+  "settingsThinkingMinimal": "Minimal",
+  "settingsThinkingXHigh": "X-high",
+  "settingsThinkingMax": "Max",
+  "settingsThinkingUltra": "Ultra",
+  "effortMinimalDetail": "Minimum deliberate thinking.",
+  "effortXHighDetail": "Deeper logical reasoning.",
+  "effortMaxDetail": "Full budget; slowest and most thorough.",
+  "effortUltraDetail": "Maximum reasoning mode with all compute enabled.",
+  "modelEditorThinkingLevels": "Thinking levels",
+  "modelEditorThinkingLevelsDetail": "Choose which levels this model exposes; custom imported levels remain preserved."
 }

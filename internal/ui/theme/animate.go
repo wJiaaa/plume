@@ -253,16 +253,21 @@ var (
 )
 
 type appliedThemeCache struct {
-	valid  bool
-	base   ui.Theme
-	uiFont string
-	custom bool
-	qMix   float32
-	shell  ui.Color
-	card   ui.Color
-	ink    ui.Color
-	accent ui.Color
-	theme  ui.Theme
+	valid     bool
+	base      ui.Theme
+	uiFont    string
+	custom    bool
+	qMix      float32
+	shell     ui.Color
+	card      ui.Color
+	cardHover ui.Color
+	elevated  ui.Color
+	line      ui.Color
+	ink       ui.Color
+	inkMuted  ui.Color
+	accent    ui.Color
+	onAccent  ui.Color
+	theme     ui.Theme
 }
 
 // ApplyContext 同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。
@@ -280,7 +285,15 @@ func ApplyContextWithFont(c *ui.Context, p Palette, uiFont string) {
 		cache.uiFont == uiFont &&
 		cache.custom == custom &&
 		cache.qMix == qMix &&
-		(!custom || (cache.shell == p.Shell && cache.card == p.Card && cache.ink == p.Ink && cache.accent == p.Accent))
+		(!custom || (cache.shell == p.Shell &&
+			cache.card == p.Card &&
+			cache.cardHover == p.CardHover &&
+			cache.elevated == p.Elevated &&
+			cache.line == p.Line &&
+			cache.ink == p.Ink &&
+			cache.inkMuted == p.InkMuted &&
+			cache.accent == p.Accent &&
+			cache.onAccent == p.OnAccent))
 	if sameInputs && cur == cache.theme {
 		return
 	}
@@ -325,8 +338,13 @@ func ApplyContextWithFont(c *ui.Context, p Palette, uiFont string) {
 	cache.qMix = qMix
 	cache.shell = p.Shell
 	cache.card = p.Card
+	cache.cardHover = p.CardHover
+	cache.elevated = p.Elevated
+	cache.line = p.Line
 	cache.ink = p.Ink
+	cache.inkMuted = p.InkMuted
 	cache.accent = p.Accent
+	cache.onAccent = p.OnAccent
 	cache.theme = th
 	c.SetTheme(&cache.theme)
 }

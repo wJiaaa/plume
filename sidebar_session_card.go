@@ -31,6 +31,8 @@ const (
 type cachedSessionStats struct {
 	updatedAt int64
 	stats     session.Stats
+	spend     session.SpendSummary
+	hasSpend  bool
 	loaded    bool
 }
 
@@ -120,75 +122,6 @@ func (a *app) trackSidebarHoverCard(c *ui.Context, kind sidebarHoverCardKind, id
 	hc.hoverRect = rect
 }
 
-func (a *app) ensureSessionCardStats(summary session.Summary) (session.Stats, bool) {
-	hc := &a.sessionList.hoverCard
-	if hc.statsCache == nil {
-		hc.statsCache = map[string]cachedSessionStats{}
-	}
-	if cached, ok := hc.statsCache[summary.ID]; ok && cached.loaded && cached.updatedAt == summary.UpdatedAt {
-		return cached.stats, true
-	}
-	if a.store == nil {
-		if v := a.views[summary.ID]; v != nil {
-			var st session.Stats
-			for _, msg := range v.messages {
-				st.MessageCount++
-				if msg.mine {
-					st.Turns++
-				} else {
-					st.Steps++
-				}
-			}
-			hc.statsCache[summary.ID] = cachedSessionStats{updatedAt: summary.UpdatedAt, stats: st, loaded: true}
-			return st, true
-		}
-		return session.Stats{}, false
-	}
-	if hc.statsLoading == nil {
-		hc.statsLoading = map[string]int64{}
-	}
-	if loadingAt, busy := hc.statsLoading[summary.ID]; busy && loadingAt == summary.UpdatedAt {
-		if cached, ok := hc.statsCache[summary.ID]; ok && cached.loaded {
-			return cached.stats, true
-		}
-		return session.Stats{}, false
-	}
-	hc.cancelLoad()
-	ctx, cancel := context.WithCancel(context.Background())
-	hc.loadCancel = cancel
-	hc.statsLoading[summary.ID] = summary.UpdatedAt
-
-	sid := summary.ID
-	updatedAt := summary.UpdatedAt
-	store, update := a.store, a.update
-	go func() {
-		st, err := store.Stats(ctx, sid)
-		if ctx.Err() != nil {
-			return
-		}
-		update(func() {
-			if a.sessionList.hoverCard.statsLoading[sid] == updatedAt {
-				delete(a.sessionList.hoverCard.statsLoading, sid)
-			}
-			if err != nil {
-				return
-			}
-			if a.sessionList.hoverCard.statsCache == nil {
-				a.sessionList.hoverCard.statsCache = map[string]cachedSessionStats{}
-			}
-			a.sessionList.hoverCard.statsCache[sid] = cachedSessionStats{
-				updatedAt: updatedAt,
-				stats:     st,
-				loaded:    true,
-			}
-		})
-	}()
-	if cached, ok := hc.statsCache[summary.ID]; ok && cached.loaded {
-		return cached.stats, true
-	}
-	return session.Stats{}, false
-}
-
 // buildSidebarHoverCard 结算悬停计时并在 Overlay 中渲染会话悬停卡或项目悬停卡。
 func (a *app) buildSidebarHoverCard(c *ui.Context, p palette, topInset float32) {
 	hc := &a.sessionList.hoverCard
@@ -273,7 +206,7 @@ func (a *app) buildSessionHoverCard(
 ) {
 	m := locales.In(c.Locale())
 	now := c.Now()
-	stats, loaded := a.ensureSessionCardStats(summary)
+	stats, spend, hasSpend, loaded := a.ensureSessionCardStats(summary)
 	title := summary.Title
 	if title == "" {
 		title = m.TrayNewSessionFallback()
@@ -290,7 +223,7 @@ func (a *app) buildSessionHoverCard(
 		}
 	}
 
-	costStr, priced := formatSessionCost(stats, a.allDisplayProviders(), m)
+	costStr, priced := formatSessionSpendOrEstimate(stats, spend, hasSpend, a.allDisplayProviders(), m)
 	fresh := sessionFreshTokens(stats)
 	cacheRate := formatCardCacheRate(stats.Reply)
 	turnsStr := "–"

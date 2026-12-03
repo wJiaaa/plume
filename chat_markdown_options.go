@@ -190,7 +190,7 @@ func (a *app) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p 
 		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 			switch d.Block(i).Kind {
 			case parser.Table:
-				a.buildMarkdownTable(c, d, i, b.p, b.msgID)
+				a.buildMarkdownTable(c, d, i, b.p, b.msgID, b.cwd, b.opts.ImageRevision())
 				return true
 			case parser.HTMLBlock:
 				if a.buildMarkdownDetails(c, d, i, b.opts, b.p, b.msgID) {
@@ -360,7 +360,7 @@ func (a *app) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Opt
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
 		case parser.Table:
-			a.buildMarkdownTable(c, d, i, p, 0)
+			a.buildMarkdownTable(c, d, i, p, 0, docDir, opts.ImageRevision())
 			return true
 		case parser.HTMLBlock:
 			if a.buildMarkdownDetails(c, d, i, opts, p, 0) {

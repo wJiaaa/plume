@@ -131,6 +131,12 @@ func buildProviderImportRow(c *ui.Context, entry llm.ProviderImportEntry, d *pro
 				data.Badge(c, p.core, data.BadgeSpec{Text: badgeTxt, Tone: badgeTone, FontSize: theme.FontMicro})
 			})
 			ui.Text(c, entry.Provider.BaseURL).Font("monospace").FontSize(theme.FontLabel).TextColor(p.inkFaint).SingleLine().MinWidth(0)
+			if entry.KeepsLocalKey && entry.HostChanged {
+				ui.Row(c).FillWidth().Gap(theme.Space4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconTriangleAlert).Size(12, 12).TextColor(p.warning).Shrink(0)
+					ui.Text(c, m.ProviderTransferKeyKeptHostChanged()).FontSize(theme.FontCaption).TextColor(p.warning).MaxLines(2).Grow(1).MinWidth(0)
+				})
+			}
 		})
 		ui.Box(c).Padding(theme.Space2, theme.Space6).Radius(p.rXS).Background(p.shell).Shrink(0).Children(func() {
 			ui.Text(c, m.ProviderTransferModelCount(entry.ModelCount)).Font("monospace").FontSize(theme.FontCaption).

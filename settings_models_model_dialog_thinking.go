@@ -16,7 +16,7 @@ func buildModelThinkingLevels(c *ui.Context, d *modelEditorModalState, p palette
 		selected[option.ID] = true
 	}
 	ui.Column(c.Key("medit-thinking-levels")).FillWidth().Gap(theme.Space6).Padding(theme.Space4, theme.Space12).Children(func() {
-		ui.Text(c, thinkingLevelsTitle()).FontSize(theme.FontLabel).TextColor(p.ink)
+		ui.Text(c, m.ModelEditorThinkingLevels()).FontSize(theme.FontLabel).TextColor(p.ink)
 		ui.Row(c).FillWidth().Gap(theme.Space4).Children(func() {
 			for _, level := range llm.StandardThinkingLevels {
 				checked := selected[level]
@@ -41,6 +41,6 @@ func buildModelThinkingLevels(c *ui.Context, d *modelEditorModalState, p palette
 				})
 			}
 		})
-		ui.Text(c, thinkingLevelsDetail()).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.inkFaint)
+		ui.Text(c, m.ModelEditorThinkingLevelsDetail()).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.inkFaint)
 	})
 }

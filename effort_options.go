@@ -2,8 +2,6 @@
 package main
 
 import (
-	"github.com/egoist/mygo/i18n"
-
 	"plume/internal/llm"
 	"plume/internal/locales"
 )
@@ -31,69 +29,31 @@ var standardThinkingOptions = []thinkingOption{
 	{value: llm.ThinkingUltra, label: func(m locales.Messages) string { return thinkingStandardLabel(llm.ThinkingUltra, m) }, detail: func(m locales.Messages) string { return thinkingStandardDetail(llm.ThinkingUltra, m) }},
 }
 
-func thinkingStandardLabel(level llm.ThinkingEffort, _ locales.Messages) string {
-	if i18n.Locale() == "en" {
-		switch level {
-		case llm.ThinkingMinimal:
-			return "Minimal"
-		case llm.ThinkingXHigh:
-			return "X-high"
-		case llm.ThinkingMax:
-			return "Max"
-		case llm.ThinkingUltra:
-			return "Ultra"
-		}
-	}
+func thinkingStandardLabel(level llm.ThinkingEffort, m locales.Messages) string {
 	switch level {
 	case llm.ThinkingMinimal:
-		return "极简"
+		return m.SettingsThinkingMinimal()
 	case llm.ThinkingXHigh:
-		return "超高"
+		return m.SettingsThinkingXHigh()
 	case llm.ThinkingMax:
-		return "最高"
+		return m.SettingsThinkingMax()
 	case llm.ThinkingUltra:
-		return "极致"
+		return m.SettingsThinkingUltra()
 	default:
 		return string(level)
 	}
 }
 
-func thinkingLevelsTitle() string {
-	if i18n.Locale() == "en" {
-		return "Thinking levels"
-	}
-	return "思考档位"
-}
-
-func thinkingLevelsDetail() string {
-	if i18n.Locale() == "en" {
-		return "Choose which levels this model exposes; custom imported levels remain preserved."
-	}
-	return "选择这个模型可用的档位；导入的自定义档位会继续保留。"
-}
-
-func thinkingStandardDetail(level llm.ThinkingEffort, _ locales.Messages) string {
-	if i18n.Locale() == "en" {
-		switch level {
-		case llm.ThinkingMinimal:
-			return "Minimum deliberate thinking."
-		case llm.ThinkingXHigh:
-			return "Deeper logical reasoning."
-		case llm.ThinkingMax:
-			return "Full budget; slowest and most thorough."
-		case llm.ThinkingUltra:
-			return "Maximum reasoning mode with all compute enabled."
-		}
-	}
+func thinkingStandardDetail(level llm.ThinkingEffort, m locales.Messages) string {
 	switch level {
 	case llm.ThinkingMinimal:
-		return "只做最低限度的思考。"
+		return m.EffortMinimalDetail()
 	case llm.ThinkingXHigh:
-		return "更深层次的逻辑推演。"
+		return m.EffortXHighDetail()
 	case llm.ThinkingMax:
-		return "把预算拉满，最慢也最稳。"
+		return m.EffortMaxDetail()
 	case llm.ThinkingUltra:
-		return "极致推理模式，算力全开。"
+		return m.EffortUltraDetail()
 	default:
 		return string(level)
 	}
@@ -149,15 +109,14 @@ func thinkingOptionsForModel(model composerModel) []thinkingOption {
 	if len(model.thinkingOptions) == 0 {
 		return standardThinkingOptions
 	}
-	m := locales.In(i18n.Locale())
 	options := make([]thinkingOption, 0, len(model.thinkingOptions))
 	for _, configured := range model.thinkingOptions {
+		if standard := thinkingOptionByValue(configured.ID); standard != nil {
+			options = append(options, *standard)
+			continue
+		}
 		label := configured.Label
 		detail := configured.Detail
-		if standard := thinkingOptionByValue(configured.ID); standard != nil {
-			label = standard.label(m)
-			detail = standard.detail(m)
-		}
 		if label == "" {
 			label = string(configured.ID)
 		}

@@ -192,6 +192,7 @@ func (a *app) openModelMenu(c *ui.Context) {
 	a.modelMenuActive = 0
 	a.modelMenuKeyed = false
 	a.modelMenuScroll = ui.ScrollState{}
+	a.modelMenuPtrInit = false
 	a.modelMenuLastPtr = ui.Point{X: -1, Y: -1}
 	if len(a.models) >= modelMenuSearchFrom {
 		a.modelSearchHandle.Focus(c)
@@ -223,15 +224,20 @@ func (a *app) composerModelTriggerLabel() (composerModel, string) {
 
 // buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
 // 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
-func (a *app) buildModelTrigger(c *ui.Context, p palette) {
+func (a *app) buildModelTrigger(c *ui.Context, p palette, compact bool) {
 	m := locales.In(c.Locale())
 	model, label := a.composerModelTriggerLabel()
 	brand := modelBrandOf(model)
 	tip := m.ModelTooltipWithWindow(model.provider, model.name, model.window)
 
-	// ButtonBase 默认 Shrink(0)；输入框变窄时由模型名先截断让位，并设 MinWidth(0) 防止极窄时挤出发送按钮。
-	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Padding(0, 6, 0, 8).Radius(p.rBtn).Gap(4).
+	// ButtonBase 默认 Shrink(0)；输入框变窄时由模型名先截断让位，并设 MinWidth(0)+Clip() 防止极窄时挤出发送按钮或图标叠绘。
+	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Clip().Radius(p.rBtn).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.modelBtnHandle)
+	if compact {
+		btn.Padding(0, 4, 0, 4).Gap(3)
+	} else {
+		btn.Padding(0, 6, 0, 8).Gap(4)
+	}
 	background := ui.Transparent
 	if a.modelMenuOpen || btn.Hovered() {
 		background = p.cardHover
@@ -240,8 +246,12 @@ func (a *app) buildModelTrigger(c *ui.Context, p palette) {
 
 	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
 	roll := verticalRollTransition()
+	innerGap := float32(4)
+	if compact {
+		innerGap = 3
+	}
 	btn.Children(func() {
-		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0), roll).Children(func() {
+		p.motion(ui.Row(c.Key("composer-model-"+model.id)).Gap(innerGap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip(), roll).Children(func() {
 			buildModelBrandIcon(c, brand, 13, p)
 			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine().Shrink(1).MinWidth(0)
 		})

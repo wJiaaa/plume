@@ -11,6 +11,22 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	if a.hasModalBackdropOpen() {
 		if a.cmdKOpen && c.Shortcut(ui.Cmd, ui.KeyK) {
 			a.toggleCmdK(c)
+			return
+		}
+		// 与原生菜单栏对齐：仅在设置页开启且无子模态阻塞时，允许 Cmd/Ctrl+K 与 Cmd/Ctrl+N 切出设置页。
+		if a.settingsOpen && !a.hasBlockingNavModal(true, true) {
+			if c.Shortcut(ui.Cmd, ui.KeyK) {
+				a.settingsOpen = false
+				a.toggleCmdK(c)
+				return
+			}
+			if c.Shortcut(ui.Cmd, ui.KeyN) {
+				a.settingsOpen = false
+				a.cmdKOpen = false
+				a.closeTransientPopovers()
+				a.openSession("")
+				return
+			}
 		}
 		return
 	}

@@ -41,7 +41,7 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 }
 
 // buildThinkingTrigger 画输入框右侧与模型选择器成对的推理强度按钮。
-func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
+func (a *app) buildThinkingTrigger(c *ui.Context, p palette, iconOnly bool) {
 	if len(a.models) == 0 {
 		return
 	}
@@ -51,23 +51,36 @@ func (a *app) buildThinkingTrigger(c *ui.Context, p palette) {
 	opt := options[thinkingOptionIndex(a.activeThinkingEffort(), options)]
 	optLabel := opt.label(m)
 	tip := m.EffortTriggerTooltip(optLabel)
-	btn := ui.ButtonBase(c.Key("thinking-btn")).Height(28).Padding(0, 6).Radius(p.rBtn).Gap(4).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).
-		Bind(&a.thinkingBtnHandle)
+	var btn ui.Element
+	if iconOnly {
+		btn = ui.ButtonBase(c.Key("thinking-btn")).Size(28, 28).Shrink(0).Radius(p.rBtn).Center().
+			Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).
+			Bind(&a.thinkingBtnHandle)
+	} else {
+		btn = ui.ButtonBase(c.Key("thinking-btn")).Height(28).Shrink(0).Padding(0, 6).Radius(p.rBtn).Gap(4).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).
+			Bind(&a.thinkingBtnHandle)
+	}
 	bg := ui.Transparent
 	if a.thinkingMenuOpen || btn.Hovered() {
 		bg = p.cardHover
 	}
 	p.hover(btn.Background(bg))
 
-	roll := verticalRollTransition()
-	btn.Children(func() {
-		ui.Icon(c, iconBrain).Size(16, 16).TextColor(p.ink).Shrink(0)
-		p.motion(ui.Box(c.Key("effort-trigger-label-"+string(opt.value))), roll).Children(func() {
-			ui.Text(c, optLabel).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
+	if iconOnly {
+		btn.Children(func() {
+			ui.Icon(c, iconBrain).Size(16, 16).TextColor(p.ink)
 		})
-		ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
-	})
+	} else {
+		roll := verticalRollTransition()
+		btn.Children(func() {
+			ui.Icon(c, iconBrain).Size(16, 16).TextColor(p.ink).Shrink(0)
+			p.motion(ui.Box(c.Key("effort-trigger-label-"+string(opt.value))), roll).Children(func() {
+				ui.Text(c, optLabel).FontSize(14).FontWeight(400).TextColor(p.ink).SingleLine()
+			})
+			ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(p.inkMuted).Shrink(0)
+		})
+	}
 	btn.OnClick(func() {
 		open := !a.thinkingMenuOpen
 		a.closeTransientPopovers()

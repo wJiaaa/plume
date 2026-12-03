@@ -216,6 +216,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		result.Reply = reply
 		if ctx.Err() != nil && modelErr == nil && !hasReplyContent(reply) {
 			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息。
+			result.Reply.StopReason = llm.StopAborted
 			_ = a.store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 			return result, nil
@@ -232,6 +233,9 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			cb.OnStepSaved(step, replySeq)
 		}
 		if modelErr != nil || ctx.Err() != nil {
+			if ctx.Err() != nil && modelErr == nil {
+				result.Reply.StopReason = llm.StopAborted
+			}
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 			return result, modelErr
 		}
@@ -262,6 +266,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			return result, err
 		}
 		if ctx.Err() != nil {
+			result.Reply.StopReason = llm.StopAborted
 			return result, nil
 		}
 	}

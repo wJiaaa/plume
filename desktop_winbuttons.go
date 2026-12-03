@@ -12,7 +12,7 @@ import (
 func (a *app) hasModalBackdropOpen() bool {
 	return a.settingsOpen || a.lightbox != nil || a.cmdKOpen ||
 		a.hasSessionDialog() || a.hasProjectDialog() ||
-		a.hasSkinStudioDialog() || a.hasGitDialog() || (a.settingsOpen && a.settingsSection == secModels && a.hasSettingsModelsOverlay()) ||
+		a.hasSkinStudioDialog() || a.hasMainGitDialog() || (a.settingsOpen && a.settingsSection == secModels && a.hasSettingsModelsOverlay()) ||
 		a.fullAccessConfirm || a.revertConfirm != nil || a.retryConfirm ||
 		a.archivedClearConfirm || a.storagePurgeConfirm != nil || len(a.archivedBatchDeleteIDs) > 0 ||
 		a.terminalCloseConfirm != nil || a.terminalRename != nil ||
@@ -27,7 +27,7 @@ func (a *app) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 		return true
 	}
 	if a.lightbox != nil || a.hasSessionDialog() || a.hasProjectDialog() ||
-		a.hasSkinStudioDialog() || a.hasGitDialog() ||
+		a.hasSkinStudioDialog() || a.hasMainGitDialog() ||
 		a.fullAccessConfirm || a.revertConfirm != nil || a.retryConfirm ||
 		a.archivedClearConfirm || a.storagePurgeConfirm != nil || len(a.archivedBatchDeleteIDs) > 0 ||
 		a.terminalCloseConfirm != nil || a.terminalRename != nil ||

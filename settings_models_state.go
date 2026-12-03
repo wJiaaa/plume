@@ -142,6 +142,7 @@ type settingsModelsState struct {
 	transferMenuOpen   bool
 	transferBtnH       ui.Handle
 	chatgptAuthorizing bool
+	chatgptDeleting    bool
 	rowMenuModelID     string
 	rowMenuProviderID  string
 	rowMenuHandles     map[string]*ui.Handle

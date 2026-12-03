@@ -165,6 +165,7 @@ func (a *app) rebuildModels() {
 		a.prefs.Model = a.models[a.modelIdx].id
 	}
 	a.modelsGen++
+	a.notifyPopoutWindows()
 }
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。

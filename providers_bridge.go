@@ -65,113 +65,6 @@ func (a *app) chatgptDisplayProviders() []llm.ProviderConfig {
 	return a.chatgptProviders
 }
 
-func (a *app) updateChatGPTProvider(mutate func(*llm.ProviderConfig)) {
-	src := a.ensureChatGPTSource()
-	if src == nil {
-		return
-	}
-	list, err := src.List()
-	if err != nil || len(list) == 0 {
-		return
-	}
-	cand := list[0]
-	mutate(&cand)
-	if err := src.Save(cand); err != nil {
-		a.settingsModels.saveError = err.Error()
-		return
-	}
-	a.settingsModels.saveError = ""
-	a.refreshChatGPTProviders()
-	a.rebuildModels()
-}
-
-func (a *app) saveChatGPTModel(next llm.ProviderModel, origModelID string) string {
-	src := a.ensureChatGPTSource()
-	if src == nil {
-		return locales.ProviderNotFound()
-	}
-	list, err := src.List()
-	if err != nil || len(list) == 0 {
-		return locales.ProviderNotFound()
-	}
-	cand := list[0]
-	next.Pricing = llm.ZeroPricing()
-	models := append([]llm.ProviderModel(nil), cand.Models...)
-	replaced := false
-	if origModelID != "" {
-		for i := range models {
-			if models[i].ModelID == origModelID {
-				models[i] = next
-				replaced = true
-				break
-			}
-		}
-	}
-	if !replaced {
-		models = append(models, next)
-	}
-	cand.Models = models
-	if err := src.Save(cand); err != nil {
-		return err.Error()
-	}
-	if origModelID != "" && origModelID != next.ModelID && a.prefs.Model == providers.ChatGPTProviderID+"/"+origModelID {
-		a.prefs.Model = providers.ChatGPTProviderID + "/" + next.ModelID
-		a.savePreferences()
-	}
-	a.refreshChatGPTProviders()
-	a.rebuildModels()
-	return ""
-}
-
-func (a *app) deleteChatGPTModels(modelIDs []string) {
-	src := a.ensureChatGPTSource()
-	if src == nil || len(modelIDs) == 0 {
-		return
-	}
-	list, err := src.List()
-	if err != nil || len(list) == 0 {
-		return
-	}
-	drop := make(map[string]bool, len(modelIDs))
-	for _, id := range modelIDs {
-		drop[id] = true
-	}
-	cand := list[0]
-	kept := make([]llm.ProviderModel, 0, len(cand.Models))
-	for _, m := range cand.Models {
-		if !drop[m.ModelID] {
-			kept = append(kept, m)
-		}
-	}
-	cand.Models = kept
-	if err := src.Save(cand); err != nil {
-		a.settingsModels.saveError = err.Error()
-		return
-	}
-	a.settingsModels.saveError = ""
-	a.refreshChatGPTProviders()
-	a.rebuildModels()
-}
-
-func (a *app) deleteChatGPTProvider() {
-	src := a.ensureChatGPTSource()
-	if src == nil {
-		return
-	}
-	if err := src.Remove(providers.ChatGPTProviderID); err != nil {
-		a.settingsModels.saveError = err.Error()
-		return
-	}
-	delete(a.settingsModels.providerTestResults, providers.ChatGPTProviderID)
-	a.refreshChatGPTProviders()
-	a.rebuildModels()
-	next := ""
-	if all := a.allDisplayProviders(); len(all) > 0 {
-		next = all[0].ID
-	}
-	a.selectSettingsProvider(next)
-}
-
 func (a *app) clearProviderAPIKey(providerID string) {
 	idx := a.findUserProviderIndex(providerID)
 	if idx < 0 {
@@ -346,8 +239,11 @@ func (a *app) disconnectMagpie() {
 			return
 		}
 	}
+	a.settingsModels.setupExpanded = false
+	delete(a.settingsModels.providerTestResults, magpieVirtualProviderID)
 	a.gatewayError = ""
 	a.setGateway(magpie.Gateway{})
+	a.notifyPopoutWindows()
 }
 
 func parseModelRefString(fullID string) providers.ModelRef {

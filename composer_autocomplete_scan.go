@@ -24,8 +24,13 @@ func (a *app) ensureWorkspaceFilesLoaded() {
 	}
 	key := strings.Join(roots, "\x00")
 	if key == "" {
-		a.ac.fileCacheKey = ""
-		a.ac.files = nil
+		if a.ac.fileCacheKey != "" || a.ac.fileCacheLoading || len(a.ac.files) > 0 {
+			a.ac.fileCacheKey = ""
+			a.ac.fileCacheLoading = false
+			a.ac.fileCacheGen++
+			a.ac.files = nil
+			a.ac.cachedItemsValid = false
+		}
 		return
 	}
 	if a.ac.fileCacheKey == key && time.Since(a.ac.fileCacheAt) < acCacheTTL {
@@ -48,6 +53,8 @@ func (a *app) ensureWorkspaceFilesLoaded() {
 			a.ac.fileCacheLoading = false
 			a.ac.fileCacheAt = time.Now()
 			a.ac.files = entries
+			a.ac.fileCacheGen++
+			a.ac.cachedItemsValid = false
 		})
 	}()
 }
@@ -130,6 +137,8 @@ func (a *app) ensureLocalExtensionsLoaded() {
 			a.ac.extCacheAt = time.Now()
 			a.ac.commands = cmds
 			a.ac.skills = skills
+			a.ac.extCacheGen++
+			a.ac.cachedItemsValid = false
 		})
 	}()
 }

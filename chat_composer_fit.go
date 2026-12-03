@@ -14,8 +14,11 @@ const (
 	composerFitNoPermLabel = 1
 	// composerFitNoMeter 在 Level 1 基础上进一步收起上下文圆环与换肤工坊快捷图标。
 	composerFitNoMeter = 2
+	// composerFitNoThinkLabel 在极窄三栏（如 760px 最小窗口同时展开侧栏与面板）下进一步收起推理强度文字，
+	// 仅保留 28×28 大脑图标并收紧模型按钮内边距，确保发送按钮始终完整留在卡片内且不叠绘。
+	composerFitNoThinkLabel = 3
 	// composerFitMax 最高退让级别。
-	composerFitMax = composerFitNoMeter
+	composerFitMax = composerFitNoThinkLabel
 
 	// composerMinModelNameWidth 模型名仍一眼可辨的最小宽度（对齐旧 Plume fit.ts MIN_NAME_WIDTH = 88）。
 	composerMinModelNameWidth float32 = 88
@@ -25,18 +28,22 @@ const (
 	composerBarGap float32 = 4
 	// composerModelChromeWidth 模型按钮除模型名文字外的固定占位：padL(8)+图标(13)+gap(4)+gap(4)+箭头(14)+padR(6)。
 	composerModelChromeWidth float32 = 49
+	// composerModelCompactChromeWidth 极窄退让态模型按钮除模型名文字外的固定占位：padL(4)+图标(13)+gap(3)+gap(3)+箭头(14)+padR(4)。
+	composerModelCompactChromeWidth float32 = 41
 )
 
 type composerFitMetrics struct {
-	innerW         float32
-	permFullW      float32
-	permIconW      float32
-	hasMeter       bool
-	hasModel       bool
-	modelNameW     float32
-	modelChromeW   float32
-	thinkingW      float32
-	connectMagpieW float32
+	innerW              float32
+	permFullW           float32
+	permIconW           float32
+	hasMeter            bool
+	hasModel            bool
+	modelNameW          float32
+	modelChromeW        float32
+	modelCompactChromeW float32
+	thinkingW           float32
+	thinkingIconW       float32
+	connectMagpieW      float32
 }
 
 // composerFitSettle 从全量展示开始逐级试探，停在第一个不再紧迫或不再溢出的级别（纯函数，对齐 fit.ts settle）。
@@ -92,8 +99,20 @@ func composerFitFixedWidthAt(m composerFitMetrics, level int) float32 {
 		addRight(composerBarButtonSize)
 	}
 	if m.hasModel {
-		addRight(m.modelChromeW)
-		addRight(m.thinkingW)
+		chromeW := m.modelChromeW
+		thinkW := m.thinkingW
+		if level >= composerFitNoThinkLabel {
+			if m.modelCompactChromeW > 0 {
+				chromeW = m.modelCompactChromeW
+			}
+			if m.thinkingIconW > 0 {
+				thinkW = m.thinkingIconW
+			} else {
+				thinkW = composerBarButtonSize
+			}
+		}
+		addRight(chromeW)
+		addRight(thinkW)
 	} else {
 		addRight(m.connectMagpieW)
 	}
@@ -113,12 +132,14 @@ func (a *app) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, hasM
 
 	metrics := composerFitMetrics{
 		// 卡片左右各 1px 边框 + 工具栏 Padding(0, 16, 12, 12) 左右共 28px。
-		innerW:       cardW - 2 - 28,
-		permFullW:    56 + permTextW, // padX(16) + icon(16) + 2*gap(10) + chevron(14)
-		permIconW:    composerBarButtonSize,
-		hasMeter:     hasCtx,
-		hasModel:     hasModel,
-		modelChromeW: composerModelChromeWidth,
+		innerW:              cardW - 2 - 28,
+		permFullW:           56 + permTextW, // padX(16) + icon(16) + 2*gap(10) + chevron(14)
+		permIconW:           composerBarButtonSize,
+		hasMeter:            hasCtx,
+		hasModel:            hasModel,
+		modelChromeW:        composerModelChromeWidth,
+		modelCompactChromeW: composerModelCompactChromeWidth,
+		thinkingIconW:       composerBarButtonSize,
 	}
 	if hasModel {
 		model, modelLabel := a.composerModelTriggerLabel()
@@ -141,6 +162,7 @@ func (a *app) buildComposerToolbar(c *ui.Context, p palette, cardW float32, hasM
 	fitLevel := a.measureComposerFitLevel(c, cardW, hasCtx, hasModel)
 	permIconOnly := fitLevel >= composerFitNoPermLabel
 	showMeterAndStudio := fitLevel < composerFitNoMeter
+	thinkIconOnly := fitLevel >= composerFitNoThinkLabel
 	if !showMeterAndStudio && a.contextMenuOpen {
 		a.contextMenuOpen = false
 	}
@@ -177,19 +199,19 @@ func (a *app) buildComposerToolbar(c *ui.Context, p palette, cardW float32, hasM
 		})
 
 		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
-		ui.Row(c.Key("composer-bar-right")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
+		ui.Row(c.Key("composer-bar-right")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
 			if hasCtx && showMeterAndStudio {
 				a.buildContextRingTrigger(c, ctxInfo, p)
 			}
 			if hasModel {
-				a.buildModelTrigger(c, p)
-				a.buildThinkingTrigger(c, p)
+				a.buildModelTrigger(c, p, thinkIconOnly)
+				a.buildThinkingTrigger(c, p, thinkIconOnly)
 			} else {
 				a.buildConnectMagpieButton(c, p)
 			}
 
 			// 发送与停止始终是同一枚 28×28 按钮（对齐 ComposerSend，不在旁边另冒药丸按钮）。
-			action := ui.ButtonBase(c.Key("send-stop")).Size(28, 28).Radius(p.rBtn).Center()
+			action := ui.ButtonBase(c.Key("send-stop")).Size(28, 28).Shrink(0).Radius(p.rBtn).Center()
 			icon, iconSize, iconColor := iconSend, float32(15), p.shell
 			switch {
 			case running:

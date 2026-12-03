@@ -259,6 +259,7 @@ func paintEdgeFadeTextSoftware(
 
 type textGlyphRunCache struct {
 	text     string
+	font     string
 	fontSize float32
 	weight   int
 	width    float32
@@ -271,11 +272,15 @@ type textGlyphRunCache struct {
 }
 
 func (gc *textGlyphRunCache) ensure(c *ui.Context, text string, fontSize float32, weight int) {
-	if gc.valid && gc.text == text && gc.fontSize == fontSize && gc.weight == weight {
+	font := ""
+	if th := c.Theme(); th != nil {
+		font = th.Font
+	}
+	if gc.valid && gc.text == text && gc.font == font && gc.fontSize == fontSize && gc.weight == weight {
 		return
 	}
 	gc.width, gc.height = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
-	gc.text, gc.fontSize, gc.weight, gc.valid = text, fontSize, weight, true
+	gc.text, gc.font, gc.fontSize, gc.weight, gc.valid = text, font, fontSize, weight, true
 	gc.byteOffs = gc.byteOffs[:0]
 	gc.midX = gc.midX[:0]
 }

@@ -319,21 +319,30 @@ func (a *app) reconcileGitOpenDiffs(st *gitPanelState) {
 	}
 }
 
-func (a *app) hasGitDialog() bool {
-	check := func(tab *panelTab) bool {
-		if tab == nil || tab.git == nil {
-			return false
-		}
-		st := tab.git
-		return st.commitDialogOpen || st.discardConfirm != nil || st.deleteBranchConfirm != ""
+func panelTabHasGitDialog(tab *panelTab) bool {
+	if tab == nil || tab.git == nil {
+		return false
 	}
+	st := tab.git
+	return st.commitDialogOpen || st.discardConfirm != nil || st.deleteBranchConfirm != ""
+}
+
+// hasMainGitDialog 仅检查主窗口面板内的 Git 模态弹窗，避免独立面板窗中的 Git 弹窗误锁主窗口。
+func (a *app) hasMainGitDialog() bool {
 	for _, tab := range a.panelTabs {
-		if check(tab) {
+		if panelTabHasGitDialog(tab) {
 			return true
 		}
 	}
+	return false
+}
+
+func (a *app) hasGitDialog() bool {
+	if a.hasMainGitDialog() {
+		return true
+	}
 	for _, pw := range a.panelWindows {
-		if pw != nil && check(pw.tab) {
+		if pw != nil && panelTabHasGitDialog(pw.tab) {
 			return true
 		}
 	}

@@ -276,7 +276,6 @@ func (a *app) renderColorPickerPopover(c *ui.Context, p palette, anchor ui.Handl
 		Surface:      overlay.SurfacePanel,
 		Role:         ui.RoleDialog,
 		Label:        spec.label,
-		HandleEscape: true,
 		OnClose: func() {
 			a.colorPickerKey = ""
 		},

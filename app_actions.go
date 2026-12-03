@@ -125,11 +125,14 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	}
 	a.revertConfirm = nil
 	view := a.views[st.sessionID]
-	if view == nil || view.cancel != nil || view.truncating || a.store == nil {
+	if view == nil || view.disposed || view.cancel != nil || view.truncating || a.store == nil {
 		return
 	}
 	view.truncating = true
-	kept := view.messages[:0]
+	prevMessages := append([]*chatMessage(nil), view.messages...)
+	prevInput := a.input
+	prevAtts := append([]pendingAttachment(nil), a.attachments...)
+	kept := make([]*chatMessage, 0, len(view.messages))
 	var restoredImgs []llm.Content
 	for _, m := range view.messages {
 		if m.seq == st.seq {
@@ -160,16 +163,68 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		a.inputHandle.Focus(c)
 	}
 
-	store, update, sid, seq := a.store, a.update, st.sessionID, st.seq
+	store, update, sid, seq, restoredText := a.store, a.update, st.sessionID, st.seq, st.restore
 	go func() {
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
 		update(func() {
 			view.truncating = false
+			if view.disposed || a.views[sid] != view {
+				return
+			}
 			if err != nil {
+				view.messages = prevMessages
+				unchanged := (a.pendingDraftSet && a.pendingDraft == restoredText) || (!a.pendingDraftSet && a.input == restoredText)
+				if a.currentID == sid && unchanged {
+					a.input = prevInput
+					a.pendingDraft = prevInput
+					a.pendingDraftSet = true
+					a.pendingDraftFromPopout = false
+					a.attachments = prevAtts
+					a.pushDraftToSessionWindow(sid, prevInput)
+				}
+				a.notifyPopoutWindows()
 				a.pushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.replaceSessionSummary(updated)
+			a.notifyPopoutWindows()
+		})
+	}()
+}
+
+func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, images []llm.Content, model composerModel) {
+	if a.store == nil || view == nil || view.disposed || view.truncating || view.cancel != nil {
+		return
+	}
+	view.truncating = true
+	// 保存旧消息快照并用新切片截断，写库失败时完整回滚避免内存与落盘分裂。
+	prevMessages := append([]*chatMessage(nil), view.messages...)
+	kept := make([]*chatMessage, 0, len(view.messages))
+	for _, m := range view.messages {
+		if m.seq >= 0 && m.seq < fromSeq {
+			kept = append(kept, m)
+		}
+	}
+	view.messages = kept
+	store, update, sid := a.store, a.update, view.id
+	go func() {
+		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
+		update(func() {
+			view.truncating = false
+			if view.disposed || a.views[sid] != view {
+				return
+			}
+			if err != nil {
+				view.messages = prevMessages
+				a.notifyPopoutWindows()
+				a.pushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
+				return
+			}
+			a.replaceSessionSummary(updated)
+			if view.cancel != nil {
+				return
+			}
+			a.startTurn(view, text, images, false, model)
 		})
 	}()
 }

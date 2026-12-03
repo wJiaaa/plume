@@ -180,9 +180,14 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 	nav.Children(func() {
 		rail := ui.Column(c.Key("qnav-rail")).FillWidth().AlignItems(ui.Start)
 		railHovered := rail.Hovered()
+		railFocus := rail.FocusWithin()
+		if !railFocus {
+			view.qnavKeyboard = false
+		}
+		keyboardActive := view.qnavKeyboard && railFocus
 		prevHovered := view.qnavHovered
 		prevDismissed := view.qnavDismissed
-		if !railHovered {
+		if !railHovered && !keyboardActive {
 			view.qnavEngaged = false
 			view.qnavHovered = -1
 			view.qnavDismissed = false
@@ -191,6 +196,8 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		// 键盘导航与窗口上下翻动。
 		if rail.Shortcut(0, ui.KeyUp) {
 			next := max(0, max(view.qnavHovered, view.qnavCenter)-1)
+			view.qnavKeyboard = true
+			keyboardActive = true
 			view.qnavEngaged = true
 			view.qnavHovered = next
 			view.qnavCenter = next
@@ -201,6 +208,8 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 		}
 		if rail.Shortcut(0, ui.KeyDown) {
 			next := min(len(questions)-1, max(0, view.qnavHovered)+1)
+			view.qnavKeyboard = true
+			keyboardActive = true
 			view.qnavEngaged = true
 			view.qnavHovered = next
 			view.qnavCenter = next
@@ -212,7 +221,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 
 		hoveredThisFrame := -1
 		rail.Children(func() {
-			if start > 0 && railHovered {
+			if start > 0 && (railHovered || keyboardActive) {
 				upBtn := ui.ButtonBase(c.Key("qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavEarlier())
 				upBtn.Children(func() {
@@ -262,6 +271,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 				})
 				targetItemIdx := q.itemIdx
 				btn.OnClick(func() {
+					view.qnavKeyboard = false
 					view.qnavEngaged = true
 					view.qnavDismissed = true
 					view.returning = false
@@ -270,7 +280,7 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 				})
 			}
 
-			if end < len(questions) && railHovered {
+			if end < len(questions) && (railHovered || keyboardActive) {
 				dnBtn := ui.ButtonBase(c.Key("qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavLater())
 				dnBtn.Children(func() {
@@ -283,12 +293,13 @@ func (a *app) buildQuestionNav(c *ui.Context, view *sessionView, items []transcr
 			}
 
 			if hoveredThisFrame >= 0 {
+				view.qnavKeyboard = false
 				if hoveredThisFrame != view.qnavHovered {
 					view.qnavDismissed = false
 				}
 				view.qnavEngaged = true
 				view.qnavHovered = hoveredThisFrame
-			} else if !railHovered {
+			} else if !railHovered && !keyboardActive {
 				view.qnavHovered = -1
 			}
 			if view.qnavHovered != prevHovered || view.qnavDismissed != prevDismissed {

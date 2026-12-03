@@ -43,7 +43,11 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 	reply.thinkingOpen = false
 	view.messages = append(view.messages, reply)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	parentCtx := a.lifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
 	view.cancel = cancel
 	a.syncKeepAwake()
 
@@ -112,6 +116,15 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 				updateAndNotify(func() { a.finishReply(view, curReply, agent.TurnResult{}, err) })
 				return
 			}
+			if ctx.Err() != nil {
+				// 建库刚完成草稿即被取消/弃置：同步删库后再结束，避免留下幽灵会话或发起孤儿自动标题请求。
+				_ = store.Delete(context.WithoutCancel(ctx), summary.ID)
+				updateAndNotify(func() {
+					a.finishReply(view, curReply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
+					a.reloadSessions()
+				})
+				return
+			}
 			if updated, mErr := store.SetModelAndThinking(ctx, summary.ID, chosenFullModelID, chosenEffortSnap); mErr == nil {
 				summary = updated
 			}
@@ -119,22 +132,9 @@ func (a *app) startTurn(view *sessionView, text string, images []llm.Content, is
 			updateAndNotify(func() { a.adoptDraft(view, summary) })
 		}
 
-		// 后台并行生成智能标题，派生自应用生命周期上下文，避免首轮结束调 view.cancel() 误杀，同时随 app.close 立即回收。
-		if wantAutoTitle && titleModel != nil {
-			parentCtx := a.lifeCtx
-			if parentCtx == nil {
-				parentCtx = context.Background()
-			}
-			a.turnWG.Add(1)
-			go func(sid, firstText string) {
-				defer a.turnWG.Done()
-				titleCtx, titleCancel := context.WithTimeout(parentCtx, 20*time.Second)
-				defer titleCancel()
-				updated, ok, err := turnAgent.GenerateTitle(titleCtx, titleModel, sid, firstText)
-				if err == nil && ok {
-					updateAndNotify(func() { a.replaceSessionSummary(updated) })
-				}
-			}(sessionID, text)
+		// 仅在请求未被取消时启动后台自动标题，避免已弃置草稿仍发远端请求并写入孤儿 spend 记录。
+		if ctx.Err() == nil && wantAutoTitle && titleModel != nil {
+			a.startAutoTitleAsync(view, turnAgent, titleModel, sessionID, text, modelSnap.providerID, modelSnap.modelID, modelPricingSnap, updateAndNotify)
 		}
 
 		// 发送前实时按当前目录的 `.plume/config.json` 计算收紧后的生效权限。

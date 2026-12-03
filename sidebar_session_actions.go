@@ -268,9 +268,7 @@ func (a *app) submitSessionRename() {
 
 func (a *app) deleteSession(id string) {
 	if view := a.views[id]; view != nil {
-		if view.cancel != nil {
-			view.cancel()
-		}
+		a.disposeSessionView(view)
 		delete(a.views, id)
 	}
 	delete(a.drafts, id)

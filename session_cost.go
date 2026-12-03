@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -153,18 +154,114 @@ func estimateSessionCost(stats session.Stats, providers []llm.ProviderConfig) (c
 func formatSessionCost(stats session.Stats, providers []llm.ProviderConfig, m locales.Messages) (text string, priced bool) {
 	cost, hasPrice := estimateSessionCost(stats, providers)
 	if hasPrice {
-		if cost <= 0 {
-			return "$0.00", true
-		}
-		if cost < 0.005 {
-			return "<$0.01", true
-		}
-		return formatUSD(cost), true
+		return formatPricedCost(cost), true
 	}
 	if sessionFreshTokens(stats) > 0 {
 		return m.SessionCardUnpriced(), false
 	}
 	return "–", false
+}
+
+func formatPricedCost(cost float64) string {
+	if cost <= 0 {
+		return "$0.00"
+	}
+	if cost < 0.005 {
+		return "<$0.01"
+	}
+	return formatUSD(cost)
+}
+
+// formatSessionSpendOrEstimate 优先使用逐请求落盘的 spend 账本真实累计费用（避免多轮聚合误触单次长上下文阶梯价），
+// 当会话尚无已计价账本记录时回落到按消息用量估算。
+func formatSessionSpendOrEstimate(
+	stats session.Stats,
+	spend session.SpendSummary,
+	hasSpend bool,
+	providers []llm.ProviderConfig,
+	m locales.Messages,
+) (text string, priced bool) {
+	if hasSpend && spend.Entries > 0 && spend.UnpricedCount < spend.Entries {
+		return formatPricedCost(spend.TotalCost), true
+	}
+	return formatSessionCost(stats, providers, m)
+}
+
+func (a *app) ensureSessionCardStats(summary session.Summary) (session.Stats, session.SpendSummary, bool, bool) {
+	hc := &a.sessionList.hoverCard
+	if hc.statsCache == nil {
+		hc.statsCache = map[string]cachedSessionStats{}
+	}
+	if cached, ok := hc.statsCache[summary.ID]; ok && cached.loaded && cached.updatedAt == summary.UpdatedAt {
+		return cached.stats, cached.spend, cached.hasSpend, true
+	}
+	if a.store == nil {
+		if v := a.views[summary.ID]; v != nil {
+			var st session.Stats
+			for _, msg := range v.messages {
+				st.MessageCount++
+				if msg.mine {
+					st.Turns++
+				} else {
+					st.Steps++
+				}
+			}
+			hc.statsCache[summary.ID] = cachedSessionStats{updatedAt: summary.UpdatedAt, stats: st, loaded: true}
+			return st, session.SpendSummary{}, false, true
+		}
+		return session.Stats{}, session.SpendSummary{}, false, false
+	}
+	if hc.statsLoading == nil {
+		hc.statsLoading = map[string]int64{}
+	}
+	if loadingAt, busy := hc.statsLoading[summary.ID]; busy && loadingAt == summary.UpdatedAt {
+		if cached, ok := hc.statsCache[summary.ID]; ok && cached.loaded {
+			return cached.stats, cached.spend, cached.hasSpend, true
+		}
+		return session.Stats{}, session.SpendSummary{}, false, false
+	}
+	hc.cancelLoad()
+	ctx, cancel := context.WithCancel(context.Background())
+	hc.loadCancel = cancel
+	hc.statsLoading[summary.ID] = summary.UpdatedAt
+
+	sid := summary.ID
+	updatedAt := summary.UpdatedAt
+	store, update := a.store, a.update
+	go func() {
+		st, err := store.Stats(ctx, sid)
+		var spend session.SpendSummary
+		hasSpend := false
+		if err == nil && ctx.Err() == nil {
+			if sp, spErr := store.SessionSpend(ctx, sid); spErr == nil && sp.Entries > 0 {
+				spend = sp
+				hasSpend = true
+			}
+		}
+		canceled := ctx.Err() != nil
+		update(func() {
+			if a.sessionList.hoverCard.statsLoading[sid] == updatedAt {
+				delete(a.sessionList.hoverCard.statsLoading, sid)
+			}
+			if canceled || err != nil {
+				return
+			}
+			if a.sessionList.hoverCard.statsCache == nil {
+				a.sessionList.hoverCard.statsCache = map[string]cachedSessionStats{}
+			}
+			a.sessionList.hoverCard.statsCache[sid] = cachedSessionStats{
+				updatedAt: updatedAt,
+				stats:     st,
+				spend:     spend,
+				hasSpend:  hasSpend,
+				loaded:    true,
+			}
+		})
+	}()
+	if cached, ok := hc.statsCache[summary.ID]; ok && cached.loaded {
+		return cached.stats, cached.spend, cached.hasSpend, true
+	}
+	return session.Stats{}, session.SpendSummary{}, false, false
 }
 
 func formatUSD(amount float64) string {

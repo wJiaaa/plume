@@ -169,6 +169,7 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 							if running {
 								placeholder = m.ChatComposerPlaceholderBusy()
 							}
+							prevMainInput := a.input
 							input := ui.TextAreaBase(c.Key("composer-input"), &a.input).
 								Label(m.ChatComposerLabel()).Placeholder(placeholder).
 								PlaceholderColor(p.inkFaint).
@@ -185,10 +186,28 @@ func (a *app) buildComposer(c *ui.Context, p palette, centered bool) {
 								// 这里同步计入聚焦态，避免首帧画暗灰边框、下帧再闪成强调色。
 								cardFocused = true
 							}
+							userTypedThisFrame := a.input != prevMainInput
 							if a.pendingDraft != "" || a.pendingDraftSet {
-								input.ReplaceText(0, math.MaxInt, a.pendingDraft)
+								appliedDraft := a.pendingDraft
+								fromPopout := a.pendingDraftFromPopout
 								a.pendingDraft = ""
 								a.pendingDraftSet = false
+								a.pendingDraftFromPopout = false
+								if fromPopout && userTypedThisFrame {
+									// 若独立窗推送的同一帧本窗用户恰好键入新字，保留本窗新输入并同步回独立窗，避免吞字与双窗分裂。
+									if a.currentID != "" {
+										a.pushDraftToSessionWindow(a.currentID, a.input)
+									}
+								} else {
+									input.ReplaceText(0, math.MaxInt, appliedDraft)
+									a.input = appliedDraft
+									// 主窗命令（撤回/自动补全/编辑排队/Git 填词）写入的草稿必须同步到独立会话窗。
+									if !fromPopout && a.currentID != "" {
+										a.pushDraftToSessionWindow(a.currentID, appliedDraft)
+									}
+								}
+							} else if userTypedThisFrame && a.currentID != "" {
+								a.pushDraftToSessionWindow(a.currentID, a.input)
 							}
 							if a.ac.pendingCursor >= 0 {
 								pos := a.ac.pendingCursor

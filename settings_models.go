@@ -27,7 +27,7 @@ func (a *app) buildModelsPage(c *ui.Context, p palette, m locales.Messages) {
 	if selected == nil && len(providers) > 0 {
 		cand := providers[0]
 		selected = &cand
-		st.selectedID = cand.ID
+		a.selectSettingsProvider(cand.ID)
 	}
 	if selected != nil && st.draftForID != selected.ID {
 		st.syncEditorDraft(selected)
@@ -185,7 +185,7 @@ func (a *app) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConfi
 							Icon:     iconSparkles,
 							Tone:     action.ToneOutline,
 							Size:     action.SizeLG,
-							Disabled: a.settingsModels.chatgptAuthorizing,
+							Disabled: a.chatGPTBusy(),
 							OnClick:  a.startChatGPTOAuth,
 						})
 					})
@@ -212,7 +212,6 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 			width:        popoverWidthCompact,
 			role:         ui.RoleMenu,
 			label:        m.CommonMore(),
-			handleEscape: true,
 			onClose:      func() { st.transferMenuOpen = false },
 			body: func(_ ui.Element) {
 				chatGPTTitle := m.ProviderChatGPTConnect()
@@ -226,7 +225,7 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 					key:      "models-connect-chatgpt",
 					icon:     iconSparkles,
 					title:    chatGPTTitle,
-					disabled: st.chatgptAuthorizing,
+					disabled: a.chatGPTBusy(),
 					onClick: func() {
 						st.transferMenuOpen = false
 						a.startChatGPTOAuth()
@@ -297,7 +296,6 @@ func (a *app) buildSettingsModelsPopovers(c *ui.Context, p palette, m locales.Me
 			width:        popoverWidthCompact,
 			role:         ui.RoleMenu,
 			label:        mod.ModelID,
-			handleEscape: true,
 			onClose:      closeMenu,
 			body: func(_ ui.Element) {
 				popoverMenuItem(c, p, popoverMenuItemSpec{

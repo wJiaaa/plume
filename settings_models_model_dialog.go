@@ -196,7 +196,7 @@ func (a *app) buildModelEditorLimits(c *ui.Context, d *modelEditorModalState, ct
 	ui.Row(c).FillWidth().Gap(theme.Space12).Children(func() {
 		limitField := func(key, label string, value *string, ok bool, handle *ui.Handle) {
 			errText := ""
-			if !ok && *value != "" {
+			if !ok {
 				errText = m.ModelEditorInvalidNumber()
 			}
 			ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {

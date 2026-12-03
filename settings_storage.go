@@ -47,9 +47,7 @@ func (a *app) cleanupDeletedSessions(ids []string) {
 	for _, id := range ids {
 		idSet[id] = true
 		if view := a.views[id]; view != nil {
-			if view.cancel != nil {
-				view.cancel()
-			}
+			a.disposeSessionView(view)
 			delete(a.views, id)
 		}
 		delete(a.drafts, id)

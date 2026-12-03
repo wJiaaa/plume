@@ -67,7 +67,7 @@ func fetchOIDCDiscovery(ctx context.Context, client *http.Client, issuer string)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return oidcDiscovery{}, fmt.Errorf("oidc discovery HTTP %d", resp.StatusCode)
+		return oidcDiscovery{}, &oauthHTTPStatusError{status: resp.StatusCode, label: "oidc discovery"}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

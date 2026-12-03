@@ -102,7 +102,9 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 			list[i].HasKey = true
 		} else {
 			list[i].APIKey = ""
-			list[i].HasKey = false
+			// Vault 不可读时磁盘上极可能仍保留该供应商密文，保守标记 HasKey=true，
+			// 使导入预览准确触发 KeepsLocalKey && HostChanged 跨源告警，防止静默密钥劫持。
+			list[i].HasKey = hydrateErr != nil
 		}
 	}
 

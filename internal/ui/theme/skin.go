@@ -205,19 +205,26 @@ func ResolveWithSkinAndColors(c *ui.Context, targetDark bool, targetAccent ui.Co
 
 	st.hasActive = true
 	var targetKey skinThemeKey
+	var skinBaseAccent ui.Color
 	if skin != nil {
-		targetKey = skinThemeKey{isSkin: true, skinKey: skin.Key}
+		skinBaseAccent = skin.Accent
+		if skinBaseAccent.A == 0 {
+			skinBaseAccent = targetAccent
+		}
+		targetKey = skinThemeKey{
+			isSkin:   true,
+			skinKey:  skin.Key,
+			dark:     skin.Dark,
+			accent:   skinBaseAccent,
+			contrast: int32(math.Round(targetContrast * 1000)),
+		}
 	} else {
 		targetKey = defaultThemeKey(targetDark, targetAccent, targetContrast, base)
 	}
 	targetPalette := st.to
 	if !st.initialized || targetKey != st.lastKey {
 		if skin != nil {
-			baseAccent := skin.Accent
-			if baseAccent.A == 0 {
-				baseAccent = targetAccent
-			}
-			targetPalette = ApplySkin(Compute(skin.Dark, baseAccent, targetContrast), *skin)
+			targetPalette = ApplySkin(Compute(skin.Dark, skinBaseAccent, targetContrast), *skin)
 		} else {
 			targetPalette = ComputeWithColors(targetDark, targetAccent, targetContrast, base)
 		}

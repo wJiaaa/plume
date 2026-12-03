@@ -127,9 +127,12 @@ func (a *app) buildModelMenu(c *ui.Context, p palette) {
 
 	pointerMoved := false
 	spec.onCard = func(card ui.Element) {
-		// 追踪卡片坐标系内的指针位移：只有指针真的动了才把高亮交给悬停行，避免方向键滚动把高亮拽回静止鼠标底下。
+		// 追踪卡片坐标系内的指针位移：首帧只建立基准坐标，后续指针真正移动才交回悬停高亮，避免刚打开就被静止鼠标抢走键盘焦点。
 		if px, py, over := card.PointerPosition(); over {
-			if px != a.modelMenuLastPtr.X || py != a.modelMenuLastPtr.Y {
+			if !a.modelMenuPtrInit {
+				a.modelMenuLastPtr = ui.Point{X: px, Y: py}
+				a.modelMenuPtrInit = true
+			} else if px != a.modelMenuLastPtr.X || py != a.modelMenuLastPtr.Y {
 				a.modelMenuLastPtr = ui.Point{X: px, Y: py}
 				pointerMoved = true
 			}

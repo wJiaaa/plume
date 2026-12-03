@@ -121,63 +121,12 @@ func (a *app) openSessionWindow(sessionID string) {
 			if sw.inputDirty {
 				a.syncSessionWindowDraft(sw)
 			}
+			a.drainPopoutToasts(&sw.pendingToasts)
 			if cur := a.sessionWindows[sessionID]; cur == sw {
 				delete(a.sessionWindows, sessionID)
 			}
 		})
 	})
-}
-
-func (a *app) syncSessionWindowDraft(sw *sessionPopoutWindow) {
-	if sw == nil || sw.sessionID == "" {
-		return
-	}
-	sw.inputDirty = false
-	if a.drafts == nil {
-		a.drafts = map[string]sessionDraft{}
-	}
-	cur := a.drafts[sw.sessionID]
-	if a.currentID == sw.sessionID {
-		atts := make([]pendingAttachment, len(a.attachments))
-		copy(atts, a.attachments)
-		qs := make([]draftQuote, len(a.quotes))
-		copy(qs, a.quotes)
-		cur.attachments = atts
-		cur.quotes = qs
-	}
-	cur.text = sw.input
-	if cur.text == "" && len(cur.attachments) == 0 && len(cur.quotes) == 0 {
-		delete(a.drafts, sw.sessionID)
-		if entry := a.sessionUIStore[sw.sessionID]; entry != nil {
-			entry.draft = sessionDraft{}
-		}
-	} else {
-		a.drafts[sw.sessionID] = cur
-		a.sessionUIEntryFor(sw.sessionID).draft = cur
-	}
-	if a.currentID == sw.sessionID && a.input != sw.input {
-		a.input = sw.input
-		a.pendingDraft = sw.input
-		a.pendingDraftSet = true
-		if a.update != nil {
-			a.update(func() {})
-		}
-	}
-}
-
-func (a *app) closeSessionWindow(sessionID string) {
-	sw := a.sessionWindows[sessionID]
-	if sw == nil || sw.closing {
-		return
-	}
-	if sw.inputDirty {
-		a.syncSessionWindowDraft(sw)
-	}
-	sw.closing = true
-	delete(a.sessionWindows, sessionID)
-	if sw.win != nil {
-		sw.win.Close()
-	}
 }
 
 func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
@@ -188,6 +137,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 	title := a.sessionTitleByID(sw.sessionID)
 	view := a.views[sw.sessionID]
 	running := view != nil && view.cancel != nil
+	ready := view != nil && !view.disposed && !view.loading && !view.truncating
 	_, hasModel := a.activeModel()
 
 	headerH := float32(32)
@@ -223,7 +173,16 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 			})
 
 			a.popoutHeaderButton(c, "sw-dock-"+sw.sessionID, m.WindowOpenInMain(), iconArrowUpRight, false, p, func() {
+				if a.hasBlockingNavModal(true, true) {
+					if a.focusMainWindow != nil {
+						a.focusMainWindow()
+					}
+					return
+				}
 				sid := sw.sessionID
+				a.settingsOpen = false
+				a.cmdKOpen = false
+				a.closeTransientPopovers()
 				a.closeSessionWindow(sid)
 				a.openSession(sid)
 				if a.focusMainWindow != nil {
@@ -273,14 +232,23 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 					FontSize(a.prefs.fontSizeValue()).LineHeight(1.45).TextColor(p.ink).CaretColor(p.ink).
 					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.inputHandle).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				if sw.input != prevInput {
-					sw.inputDirty = true
-					a.syncSessionWindowDraft(sw)
-				}
+				userTyped := sw.input != prevInput
 				if sw.pendingDraftSet {
-					input.ReplaceText(0, math.MaxInt, sw.pendingDraft)
+					appliedDraft := sw.pendingDraft
+					fromMain := sw.pendingDraftFromMain
 					sw.pendingDraft = ""
 					sw.pendingDraftSet = false
+					sw.pendingDraftFromMain = false
+					if fromMain && userTyped {
+						sw.inputDirty = true
+						a.syncSessionWindowDraft(sw)
+					} else {
+						input.ReplaceText(0, math.MaxInt, appliedDraft)
+						sw.input = appliedDraft
+					}
+				} else if userTyped {
+					sw.inputDirty = true
+					a.syncSessionWindowDraft(sw)
 				}
 				if sw.pendingFocus {
 					sw.inputHandle.Focus(c)
@@ -288,7 +256,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 				}
 				sendNow := func(raw string) {
 					text := strings.TrimSpace(raw)
-					if !hasModel || a.agent == nil || text == "" {
+					if !hasModel || a.agent == nil || !ready || text == "" {
 						return
 					}
 					sw.input = ""
@@ -299,7 +267,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 				input.OnTextKey(func(key ui.TextKey) bool {
 					if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
 						text := strings.TrimSpace(key.Text())
-						if !hasModel || a.agent == nil || text == "" {
+						if !hasModel || a.agent == nil || !ready || text == "" {
 							return true
 						}
 						key.SetText("")
@@ -326,7 +294,7 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 						})
 						btn.Children(func() { ui.Icon(c, iconStop).Size(16, 16).TextColor(p.ink) })
 					} else {
-						can := hasModel && a.agent != nil && strings.TrimSpace(sw.input) != ""
+						can := hasModel && a.agent != nil && ready && strings.TrimSpace(sw.input) != ""
 						bg := p.ink
 						if !can {
 							bg = p.ink.Alpha(0.4)
@@ -344,51 +312,11 @@ func (a *app) buildSessionWindowView(c *ui.Context, sw *sessionPopoutWindow) {
 			})
 		})
 	})
-}
-
-func (a *app) sendToSession(sessionID, text string) {
-	model, ok := a.modelForSession(sessionID)
-	if !ok || a.agent == nil || sessionID == "" {
-		return
+	if len(sw.pendingToasts) > 0 {
+		for _, t := range sw.pendingToasts {
+			c.AddToast(t)
+		}
+		sw.pendingToasts = sw.pendingToasts[:0]
 	}
-	view := a.views[sessionID]
-	if view == nil || view.loading || view.truncating {
-		return
-	}
-	if view.cancel != nil {
-		a.enqueueToView(view, text, nil)
-		return
-	}
-	a.startTurn(view, text, nil, false, model)
-}
-
-// --- 会话可见性与侧栏高亮 ---
-
-func (a *app) isSessionVisible(sessionID string) bool {
-	if sessionID == "" {
-		return false
-	}
-	if a.currentID == sessionID {
-		return true
-	}
-	if a.sessionWindows != nil && a.sessionWindows[sessionID] != nil {
-		return true
-	}
-	return false
-}
-
-func (a *app) isSessionHighlightedInSidebar(sessionID string) bool {
-	return a.isSessionVisible(sessionID)
-}
-
-func (a *app) onSessionArchivedOrDeleted(sessionID string, deleted bool, wasArchived bool) {
-	if sessionID == "" {
-		return
-	}
-	if sw := a.sessionWindows[sessionID]; sw != nil && (deleted || !wasArchived) {
-		a.closeSessionWindow(sessionID)
-	}
-	if deleted {
-		a.cleanupSessionPanels(sessionID)
-	}
+	a.buildToastViewportAt(c, p, headerH+8)
 }

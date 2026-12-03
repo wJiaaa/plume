@@ -97,12 +97,19 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 
 	openDeepLink := func(raw string) {
 		if sid, ok := parseDeepLinkSessionID(raw); ok {
-			showMain()
 			window.Update(func() {
 				if _, exists := a.findSession(sid); !exists {
 					return
 				}
+				if a.hasBlockingNavModal(true, true) {
+					showMain()
+					return
+				}
+				a.settingsOpen = false
+				a.cmdKOpen = false
+				a.closeTransientPopovers()
 				a.openSession(sid)
+				showMain()
 			})
 		}
 	}
@@ -129,8 +136,17 @@ func setupDesktopBridge(window *mygo.Window, a *app, pluginRT *pluginruntime.Run
 			Group: "plume-sessions",
 		})
 		n.OnClick(func() {
-			showMain()
-			window.Update(func() { a.openSession(sessionID) })
+			window.Update(func() {
+				if a.hasBlockingNavModal(true, true) {
+					showMain()
+					return
+				}
+				a.settingsOpen = false
+				a.cmdKOpen = false
+				a.closeTransientPopovers()
+				a.openSession(sessionID)
+				showMain()
+			})
 		})
 		go func() { _ = n.Show() }()
 	}

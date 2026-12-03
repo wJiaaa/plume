@@ -240,10 +240,12 @@ func orbFrameWave(size, t float64, o orbOpts, pre *orbPrecomputed, scratch *orbR
 	rs := orbRadiusScale(size, o.rsPow)
 	ringCount := pre.ringCount
 	var rrBuf, crestMulBuf, crestWBuf [32]float64
-	rrTab := rrBuf[:ringCount]
-	crestMulTab := crestMulBuf[:ringCount]
-	crestWTab := crestWBuf[:ringCount]
-	if ringCount > len(rrBuf) {
+	var rrTab, crestMulTab, crestWTab []float64
+	if ringCount <= len(rrBuf) {
+		rrTab = rrBuf[:ringCount]
+		crestMulTab = crestMulBuf[:ringCount]
+		crestWTab = crestWBuf[:ringCount]
+	} else {
 		rrTab = make([]float64, ringCount)
 		crestMulTab = make([]float64, ringCount)
 		crestWTab = make([]float64, ringCount)

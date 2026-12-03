@@ -115,6 +115,7 @@ func (a *app) popoutPanelTab(c *ui.Context, tabID int) {
 	})
 	win.OnClosed(func() {
 		a.update(func() {
+			a.drainPopoutToasts(&pw.pendingToasts)
 			a.removePanelWindow(pw)
 			if !pw.docking {
 				a.cleanupPanelTab(pw.tab)
@@ -140,6 +141,7 @@ func (a *app) closePanelWindow(pw *panelPopoutWindow, cleanup bool) {
 	if pw == nil || pw.closing {
 		return
 	}
+	a.drainPopoutToasts(&pw.pendingToasts)
 	pw.closing = true
 	if !cleanup {
 		pw.docking = true
@@ -157,6 +159,15 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 	if pw == nil || pw.tab == nil || pw.docking {
 		return
 	}
+	if a.hasBlockingNavModal(true, true) {
+		if a.focusMainWindow != nil {
+			a.focusMainWindow()
+		}
+		return
+	}
+	a.settingsOpen = false
+	a.cmdKOpen = false
+	a.closeTransientPopovers()
 	pw.docking = true
 	ownerID := pw.ownerSessionID
 	tab := pw.tab
@@ -171,6 +182,64 @@ func (a *app) dockPanelWindow(pw *panelPopoutWindow) {
 		tab.preview.newWebView = nil
 	}
 	a.closePanelWindow(pw, false)
+
+	// 无归属草稿面板在主窗已切至正式会话时放回草稿会话槽位，避免强并进其它会话的面板列表。
+	if ownerID == "" && a.currentID != "" {
+		// 面板即将进入隐藏草稿槽位，先暂停其中的音视频播放防止后台持续解码发声。
+		if tab.preview != nil {
+			if tab.preview.videoPlayer != nil {
+				tab.preview.videoPlayer.Pause()
+			}
+			if tab.preview.audioPlayer != nil {
+				tab.preview.audioPlayer.Pause()
+			}
+		}
+		if a.sessionPanels == nil {
+			a.sessionPanels = map[string]*sessionPanelState{}
+		}
+		st := a.sessionPanels[""]
+		if st == nil {
+			st = &sessionPanelState{width: a.prefs.PanelWidth}
+			a.sessionPanels[""] = st
+		}
+		st.open = true
+		if tab.kind == panelFiles || tab.kind == panelGit || tab.kind == panelSkinStudio {
+			kept := st.tabs[:0]
+			for _, existing := range st.tabs {
+				if existing != nil && existing.kind == tab.kind && existing.id != tab.id {
+					a.cleanupPanelTab(existing)
+					continue
+				}
+				kept = append(kept, existing)
+			}
+			st.tabs = kept
+		}
+		replacedStart := false
+		for i, existing := range st.tabs {
+			if existing != nil && existing.kind == panelStart {
+				st.tabs[i] = tab
+				replacedStart = true
+				break
+			}
+		}
+		if !replacedStart {
+			st.tabs = append(st.tabs, tab)
+		}
+		st.activeTabID = tab.id
+		a.sessionUIEntryFor("").panel = st
+		if a.prefs.PanelSessions == nil {
+			a.prefs.PanelSessions = map[string]savedPanelState{}
+		}
+		a.prefs.PanelSessions[""] = a.panelStateForSave(st.open, st.width, st.tabs, st.activeTabID)
+		a.savePreferences()
+		if a.update != nil {
+			a.update(func() {})
+		}
+		if a.focusMainWindow != nil {
+			a.focusMainWindow()
+		}
+		return
+	}
 
 	if ownerID != "" && ownerID != a.currentID {
 		if _, ok := a.findSession(ownerID); ok {
@@ -245,7 +314,7 @@ func (a *app) buildPanelWindowView(c *ui.Context, pw *panelPopoutWindow) {
 			})
 			if runtime.GOOS == "windows" {
 				onMin, onMax, onClose := bindPopoutWindowCaptionActions(pw.win)
-				a.buildWindowsCaptionButtonsFor(c, p, headerH, fmt.Sprintf("pw-%d", pw.id), false, onMin, onMax, onClose)
+				a.buildWindowsCaptionButtonsFor(c, p, headerH, fmt.Sprintf("pw-%d", pw.id), panelTabHasGitDialog(pw.tab), onMin, onMax, onClose)
 			}
 		})
 

@@ -12,6 +12,11 @@ import (
 
 // GenerateTitle 在后台把较长的首条消息概括成 6–18 字的会话标题；短于 12 字或已手动改名时跳过。
 func (a *Agent) GenerateTitle(ctx context.Context, model Model, sessionID, firstUserText string) (session.Summary, bool, error) {
+	return a.GenerateTitleWithMeta(ctx, model, sessionID, firstUserText, "", "", nil)
+}
+
+// GenerateTitleWithMeta 在自动生成会话标题时透传供应商/模型标识与定价信息，确保标题请求的费用准确计入账本。
+func (a *Agent) GenerateTitleWithMeta(ctx context.Context, model Model, sessionID, firstUserText, providerID, modelID string, pricing *llm.ModelPricing) (session.Summary, bool, error) {
 	trimmed := strings.TrimSpace(firstUserText)
 	runes := []rune(trimmed)
 	if len(runes) <= 12 {
@@ -44,7 +49,15 @@ func (a *Agent) GenerateTitle(ctx context.Context, model Model, sessionID, first
 	} else {
 		reply, err = model.Stream(reqCtx, history, func(string) {})
 	}
-	a.recordStepSpend(ctx, sessionID, reply.Provider, reply.Model, nil, reply, 0, 0, 0, 0)
+	spendProvider := strings.TrimSpace(providerID)
+	if spendProvider == "" {
+		spendProvider = reply.Provider
+	}
+	spendModel := strings.TrimSpace(modelID)
+	if spendModel == "" {
+		spendModel = reply.Model
+	}
+	a.recordStepSpend(ctx, sessionID, spendProvider, spendModel, pricing, reply, 0, 0, 0, 0)
 	if err != nil || reply.StopReason == llm.StopLength || reply.StopReason == llm.StopError || reply.StopReason == llm.StopAborted {
 		return session.Summary{}, false, err
 	}

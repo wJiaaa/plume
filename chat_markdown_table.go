@@ -24,28 +24,6 @@ type mdTableElemKey struct {
 	start int
 }
 
-type tableRowData struct {
-	header     bool
-	cellsStart int
-}
-
-type tableMeasureCache struct {
-	valid       bool
-	tableIdx    int
-	nextIdx     int
-	cols        int
-	fontSize    float32
-	padX        float32
-	font        string
-	codeFont    string
-	resolveRev  uint64
-	linkIconRev uint64
-	src         string
-	colWidths   []float32
-	rows        []tableRowData
-	cellsFlat   []int
-}
-
 type tableGrowState struct {
 	wasStreaming  bool
 	peakCols      []float32
@@ -60,7 +38,7 @@ type tableGrowState struct {
 // - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动并绘制底边悬停细横滚滑块；
 // - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留完整行内格式、可点击链接、文件芯片、悬停预览、右键菜单与流式逐字淡入，数值用 tabular-nums；
 // - 流式阶段列宽只增不缩并按 200ms easePlumeOut 平滑过渡，外栏 resize 直接落位，静态历史表格直接按计算宽排版不播动画。
-func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int, p palette, msgID int) {
+func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int, p palette, msgID int, cwd string, imageRev uint64) {
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
 	if cols == 0 {
@@ -82,61 +60,7 @@ func (a *app) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int
 
 	wrapBox := ui.Box(c.Key(mdTableElemKey{kind: 1, msgID: msgID, start: b.Start})).FillWidth().Margin(2, 0).
 		Radius(p.rSM).Border(1, p.line).Clip()
-	mc := ui.Local(wrapBox, "mdtbl-measure", func() tableMeasureCache { return tableMeasureCache{} })
-	src := d.Source()[b.Start:b.End]
-	resolveRev := a.workspaceResolveRevision()
-	linkIconRev := markdownWorkspaceIndexes.revision.Load()
-	if !mc.valid ||
-		mc.tableIdx != tableIdx ||
-		mc.nextIdx != b.Next ||
-		mc.cols != cols ||
-		mc.fontSize != th.FontSize ||
-		mc.padX != padX ||
-		mc.font != th.Font ||
-		mc.codeFont != th.CodeFont ||
-		mc.resolveRev != resolveRev ||
-		mc.linkIconRev != linkIconRev ||
-		mc.src != src {
-		if cap(mc.colWidths) < cols {
-			mc.colWidths = make([]float32, cols)
-		} else {
-			mc.colWidths = mc.colWidths[:cols]
-			clear(mc.colWidths)
-		}
-		mc.rows = mc.rows[:0]
-		mc.cellsFlat = mc.cellsFlat[:0]
-		for r := tableIdx + 1; r < b.Next; r = d.Block(r).Next {
-			rb := d.Block(r)
-			base := len(mc.cellsFlat)
-			for range cols {
-				mc.cellsFlat = append(mc.cellsFlat, -1)
-			}
-			k := 0
-			for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-				w := markdown.MeasureCell(c, cell, rb.Header)
-				mc.cellsFlat[base+k] = cell
-				mc.colWidths[k] = max(mc.colWidths[k], w+2*padX+2)
-				k++
-			}
-			mc.rows = append(mc.rows, tableRowData{header: rb.Header, cellsStart: base})
-		}
-		for k := range mc.colWidths {
-			if mc.colWidths[k] < minCellW {
-				mc.colWidths[k] = minCellW
-			}
-		}
-		mc.valid = true
-		mc.tableIdx = tableIdx
-		mc.nextIdx = b.Next
-		mc.cols = cols
-		mc.fontSize = th.FontSize
-		mc.padX = padX
-		mc.font = th.Font
-		mc.codeFont = th.CodeFont
-		mc.resolveRev = resolveRev
-		mc.linkIconRev = linkIconRev
-		mc.src = src
-	}
+	mc := a.measureMarkdownTable(c, wrapBox, d, tableIdx, th, padX, minCellW, cwd, imageRev)
 	colWidths := mc.colWidths
 	rows := mc.rows
 	if len(rows) == 0 {

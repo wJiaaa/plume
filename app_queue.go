@@ -38,8 +38,18 @@ func (a *app) sendFromComposer(text string) {
 	if entry := a.sessionUIStore[a.currentID]; entry != nil {
 		entry.draft = sessionDraft{}
 	}
+	if a.currentID != "" {
+		a.pushDraftToSessionWindow(a.currentID, "")
+	}
 	if trimmed := strings.TrimSpace(text); trimmed == "/clear" {
-		a.openSession("")
+		a.disposeSessionView(a.draft)
+		a.draft = nil
+		a.syncKeepAwake()
+		if a.currentID == "" {
+			a.showSession("")
+		} else {
+			a.openSession("")
+		}
 		return
 	}
 	if text != "" {
@@ -353,35 +363,4 @@ func (a *app) sendQueueItemNow(view *sessionView, itemID string) {
 		return
 	}
 	a.startTurn(view, picked.Text, picked.Attachments, false, model)
-}
-
-func (a *app) truncateAndRunTurn(view *sessionView, fromSeq int, text string, images []llm.Content, model composerModel) {
-	if a.store == nil || view == nil || view.truncating || view.cancel != nil {
-		return
-	}
-	view.truncating = true
-	// 立即更新界面显示，后台截断后发新一轮。
-	kept := view.messages[:0]
-	for _, m := range view.messages {
-		if m.seq >= 0 && m.seq < fromSeq {
-			kept = append(kept, m)
-		}
-	}
-	view.messages = kept
-	store, update, sid := a.store, a.update, view.id
-	go func() {
-		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
-		update(func() {
-			view.truncating = false
-			if err != nil {
-				a.pushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
-				return
-			}
-			a.replaceSessionSummary(updated)
-			if view.cancel != nil {
-				return
-			}
-			a.startTurn(view, text, images, false, model)
-		})
-	}()
 }

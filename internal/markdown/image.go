@@ -53,6 +53,14 @@ const maxMarkdownImageBytes = 20 << 20
 // maxCachedMarkdownImages 限制单个 Options 缓存的本地图片条目数，防止长会话内存无限增长。
 const maxCachedMarkdownImages = 64
 
+// ImageRevision 返回当前 Options 的图片就绪缓存版本号，供外部表格测量缓存感知图片异步解码完成。
+func (o *Options) ImageRevision() uint64 {
+	if o == nil {
+		return 0
+	}
+	return o.imageRevision.Load()
+}
+
 // FileImagePath resolves a Markdown image URL inside dir and returns its
 // real path. It applies the same traversal, symlink, regular-file and size checks
 // as FileImages, so a lightbox can reuse the already-validated path instead of
@@ -280,9 +288,8 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				linkBtn := ui.ButtonBase(c.Key("md-remote-img-"+itoa(i)+"-"+itoa(k))).Padding(th.em(0.35), th.em(0.65)).Radius(th.em(0.3)).
 					Background(th.CodeBackground).Cursor(ui.CursorPointer).Label(label).Tooltip(dest)
 				linkBtn.Children(func() { ui.Text(c, label).TextColor(th.Link).FontSize(th.em(0.875)) })
-				if st.o.OnLink != nil {
-					target := dest
-					linkBtn.OnClick(func() { st.o.OnLink(target) })
+				if st.o.OnLink != nil && linkBtn.Clicked() {
+					st.o.OnLink(dest)
 				}
 				continue
 			}
@@ -294,7 +301,6 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 			w, h := ui.ImageSize(info.Source)
 			if st.o.OpenImage != nil {
 				button := ui.ButtonBase(c.Key("md-image-" + itoa(i) + "-" + itoa(k))).Padding(0).Cursor(ui.CursorPointer).Role(ui.RoleImage).Label(alt).MaxWidthPercent(100)
-				button.OnClick(func() { st.o.OpenImage(info) })
 				button.Children(func() {
 					image := ui.Image(c, info.Source).Radius(th.em(0.3)).MaxWidthPercent(100)
 					if w > 0 && h > 0 {
@@ -304,6 +310,9 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 						image.Tooltip(n.Title)
 					}
 				})
+				if button.Clicked() {
+					st.o.OpenImage(info)
+				}
 				continue
 			}
 			img := ui.Image(c, info.Source).Radius(th.em(0.3)).MaxWidthPercent(100).Label(alt)
@@ -314,10 +323,10 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				img.Tooltip(n.Title)
 			}
 			if st.o.OnImageClick != nil {
-				targetDest, targetAlt := dest, alt
-				img.Cursor(ui.CursorPointer).OnClick(func() {
-					st.o.OnImageClick(targetDest, targetAlt)
-				})
+				img.Cursor(ui.CursorPointer)
+				if img.Clicked() {
+					st.o.OnImageClick(dest, alt)
+				}
 			}
 		}
 	})

@@ -4240,5 +4240,15 @@
     }
   },
   "settingsCodeFontCustomStackTitle": "自定义字体栈",
-  "settingsCodeFontCustomStackDetail": "按 CSS 写法逗号分隔，带空格的名字可加引号"
+  "settingsCodeFontCustomStackDetail": "按 CSS 写法逗号分隔，带空格的名字可加引号",
+  "settingsThinkingMinimal": "极简",
+  "settingsThinkingXHigh": "超高",
+  "settingsThinkingMax": "最高",
+  "settingsThinkingUltra": "极致",
+  "effortMinimalDetail": "只做最低限度的思考。",
+  "effortXHighDetail": "更深层次的逻辑推演。",
+  "effortMaxDetail": "把预算拉满，最慢也最稳。",
+  "effortUltraDetail": "极致推理模式，算力全开。",
+  "modelEditorThinkingLevels": "思考档位",
+  "modelEditorThinkingLevelsDetail": "选择这个模型可用的档位；导入的自定义档位会继续保留。"
 }

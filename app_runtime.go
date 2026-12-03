@@ -19,6 +19,13 @@ func (a *app) buildPluginSurfaces(c *ui.Context, p palette) {
 }
 
 func (a *app) pushToast(t ui.Toast) {
+	for _, sw := range a.sessionWindows {
+		if sw != nil && !sw.closing && sw.win != nil && sw.win.IsFocused() {
+			sw.pendingToasts = append(sw.pendingToasts, t)
+			sw.win.Update(func() {})
+			return
+		}
+	}
 	for _, pw := range a.panelWindows {
 		if pw != nil && !pw.closing && pw.win != nil && pw.win.IsFocused() {
 			pw.pendingToasts = append(pw.pendingToasts, t)

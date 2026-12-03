@@ -167,11 +167,25 @@ func (a *app) handleTerminalOnKey(tab *panelTab, mods ui.Modifiers, key ui.Key) 
 		(key == ui.KeyS || key == ui.KeyP || key == ui.KeyU) {
 		switch key {
 		case ui.KeyS:
-			runUI(func() { a.sidebarOpen = !a.sidebarOpen })
+			runUI(func() {
+				if a.hasBlockingNavModal(false, false) {
+					return
+				}
+				a.toggleSidebarClean()
+			})
 		case ui.KeyP:
-			runUI(func() { a.focusPreviewPanel(nil) })
+			runUI(func() {
+				if a.hasBlockingNavModal(false, false) {
+					return
+				}
+				a.closeTransientPopovers()
+				a.focusPreviewPanel(nil)
+			})
 		case ui.KeyU:
 			runUI(func() {
+				if a.hasBlockingNavModal(true, true) {
+					return
+				}
 				a.closeTransientPopovers()
 				a.cmdKOpen = false
 				a.settingsOpen = true

@@ -54,19 +54,21 @@ type sessionPanelState struct {
 
 // sessionPopoutWindow 表示通过「在新窗口中打开」弹出的独立会话窗口。
 type sessionPopoutWindow struct {
-	sessionID       string
-	win             popoutWindow
-	alwaysOnTop     bool
-	listState       ui.ListState
-	scrollState     ui.ScrollState
-	input           string
-	inputHandle     ui.Handle
-	composerHandle  ui.Handle
-	pendingFocus    bool
-	pendingDraft    string
-	pendingDraftSet bool
-	inputDirty      bool
-	closing         bool
+	sessionID            string
+	win                  popoutWindow
+	alwaysOnTop          bool
+	listState            ui.ListState
+	scrollState          ui.ScrollState
+	input                string
+	inputHandle          ui.Handle
+	composerHandle       ui.Handle
+	pendingFocus         bool
+	pendingDraft         string
+	pendingDraftSet      bool
+	pendingDraftFromMain bool
+	inputDirty           bool
+	closing              bool
+	pendingToasts        []ui.Toast
 }
 
 // panelPopoutWindow 表示从主窗口面板区弹出的独立面板窗口（如终端、文件预览、Git）。

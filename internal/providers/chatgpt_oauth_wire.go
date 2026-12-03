@@ -14,6 +14,33 @@ import (
 	"time"
 )
 
+type oauthHTTPStatusError struct {
+	status int
+	label  string
+}
+
+func (e *oauthHTTPStatusError) Error() string {
+	label := e.label
+	if label == "" {
+		label = "token"
+	}
+	if e.status == http.StatusTooManyRequests || e.status >= 500 {
+		return fmt.Sprintf("oauth %s HTTP %d", label, e.status)
+	}
+	return fmt.Sprintf("%v: %s HTTP %d", ErrOAuthInvalidToken, label, e.status)
+}
+
+func (e *oauthHTTPStatusError) Unwrap() error {
+	if e.status == http.StatusTooManyRequests || e.status >= 500 {
+		return nil
+	}
+	return ErrOAuthInvalidToken
+}
+
+func (e *oauthHTTPStatusError) HTTPStatusCode() int {
+	return e.status
+}
+
 type oauthTokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
@@ -245,7 +272,7 @@ func (m *ChatGPTOAuthManager) postTokenForm(ctx context.Context, tokenEndpoint s
 		return oauthTokenResponse{}, resp.StatusCode, "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return oauthTokenResponse{}, resp.StatusCode, string(raw), fmt.Errorf("%w: token HTTP %d", ErrOAuthInvalidToken, resp.StatusCode)
+		return oauthTokenResponse{}, resp.StatusCode, string(raw), &oauthHTTPStatusError{status: resp.StatusCode, label: "token"}
 	}
 	var out oauthTokenResponse
 	if err := json.Unmarshal(raw, &out); err != nil || strings.TrimSpace(out.AccessToken) == "" {

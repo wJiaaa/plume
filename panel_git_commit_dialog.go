@@ -126,7 +126,7 @@ func (a *app) buildGitCommitDialog(c *ui.Context, tabID int, st *gitPanelState, 
 		DialogKey:  fmt.Sprintf("git-commit-dlg-%d", tabID),
 		Label:      fmt.Sprintf("%s (%s)", title, branch),
 		Width:      480,
-		BlockClose: disabled,
+		BlockClose: disabled || st.commitBranchMenuOpen,
 		OnClose: func() {
 			st.commitBranchMenuOpen = false
 			st.commitDialogOpen = false
@@ -201,9 +201,13 @@ func (a *app) buildGitCommitDialog(c *ui.Context, tabID int, st *gitPanelState, 
 						PlaceholderColor(p.inkFaint).FontSize(13).LineHeight(1.5).TextColor(p.ink).
 						Disabled(disabled).Bind(&st.commitInput)
 					in.OnTextKey(func(k ui.TextKey) bool {
-						if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl) && hasChanges && !disabled && strings.TrimSpace(st.commitMsg) != "" {
-							a.submitGitCommitDialog(st, false)
-							return true
+						if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl) && hasChanges && !disabled {
+							msg := k.Text()
+							if strings.TrimSpace(msg) != "" {
+								st.commitMsg = msg
+								a.submitGitCommitDialog(st, false)
+								return true
+							}
 						}
 						return false
 					})

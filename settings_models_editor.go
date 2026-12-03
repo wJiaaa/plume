@@ -120,6 +120,7 @@ func (a *app) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p pal
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneDangerHover,
+				Disabled: prov.Route == llm.ProviderRouteChatGPTPlan && a.chatGPTBusy(),
 				OnClick: func() {
 					st.deleteProviderConf = &providerDeleteConfirmState{
 						providerID:   prov.ID,
@@ -159,9 +160,16 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 				Handle:      &st.urlH,
 			})
 			in.Font("monospace")
-			if in.Changed() && strings.TrimSpace(st.draftBaseURL) != prov.BaseURL {
+			if in.Changed() {
+				// 必须在 form.TextField 写回本帧输入后重新读取并校验，避免使用构建前的过期局部变量丢字或丢改动。
 				next := strings.TrimSpace(st.draftBaseURL)
-				a.updateProvider(prov.ID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
+				if next != "" && llm.IsValidHTTPURL(next) {
+					if next != prov.BaseURL {
+						a.updateProvider(prov.ID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
+					} else {
+						st.saveError = ""
+					}
+				}
 			}
 		})
 
@@ -222,6 +230,7 @@ func (a *app) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig
 						if k.Mods == 0 && k.Key == ui.KeyEscape {
 							st.draftAPIKey = ""
 							st.showAPIKey = false
+							k.SetText("")
 							return true
 						}
 						return false

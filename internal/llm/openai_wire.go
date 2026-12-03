@@ -293,6 +293,10 @@ func combineSSEErrorMessage(errCode, errType, message string) string {
 	return errType + ": " + msg
 }
 
+type httpStatusCoder interface {
+	HTTPStatusCode() int
+}
+
 func resolveResponsesBearer(ctx context.Context, staticKey string, source func(context.Context) (string, error)) (string, error) {
 	if source == nil {
 		return staticKey, nil
@@ -305,6 +309,13 @@ func resolveResponsesBearer(ctx context.Context, staticKey string, source func(c
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			return "", classifyTransportError(err)
+		}
+		var statusErr httpStatusCoder
+		if errors.As(err, &statusErr) {
+			code := statusErr.HTTPStatusCode()
+			if code == http.StatusTooManyRequests || code >= 500 {
+				return "", classifyHTTPFailure(code, http.StatusText(code), nil, err.Error())
+			}
 		}
 		return "", Failure{Kind: FailureFatal, Summary: locales.LlmAuthFailed(http.StatusUnauthorized), Detail: err.Error(), StatusCode: http.StatusUnauthorized}
 	}

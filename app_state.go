@@ -199,6 +199,7 @@ type composerUIState struct {
 	// pendingDraft、pendingDraftSet、pendingFocusEnd、pendingFocus 在下一次构建输入框时写入草稿并调整光标和焦点。
 	pendingDraft           string
 	pendingDraftSet        bool
+	pendingDraftFromPopout bool
 	pendingFocusEnd        bool
 	pendingFocus           bool
 	ac                     composerAutocompleteState
@@ -246,6 +247,7 @@ type overlayUIState struct {
 	modelMenuPick      modelRailPick
 	modelMenuActive    int
 	modelMenuKeyed     bool
+	modelMenuPtrInit   bool
 	modelMenuLastPtr   ui.Point
 	modelMenuScroll    ui.ScrollState
 	modelSearchHandle  ui.Handle

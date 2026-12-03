@@ -10,13 +10,19 @@ import (
 )
 
 func (p *peer) dispatchBusiness(reqCtx context.Context, env pluginapi.Envelope, reqCancel context.CancelFunc) {
-	defer func() {
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
 		reqCancel()
 		p.mu.Lock()
 		delete(p.activeInbound, env.ID)
 		p.busy = false
 		p.mu.Unlock()
-	}()
+	}
+	defer release()
 
 	var (
 		respBody json.RawMessage
@@ -119,15 +125,22 @@ func (p *peer) dispatchBusiness(reqCtx context.Context, env pluginapi.Envelope, 
 		}
 	}()
 
+	// 在 p.mu 临界区内先将终态响应入 FIFO 写队列再释放单并发占位：
+	// - 既保证响应入队前并发/管线化请求仍被 CodeBusy 拒绝、不产生帧乱序；
+	// - 又保证宿主收到回包后紧邻发出的下一笔串行请求看到 p.busy == false、绝不误撞 CodeBusy。
+	reqCancel()
+	p.mu.Lock()
 	if callErr != nil {
 		if err := p.sendError(env.ID, callErr, false); err != nil {
 			_ = p.sendError(env.ID, callErr, true)
 		}
-		return
-	}
-	if err := p.sendOK(env.ID, respBody, false, nil); err != nil {
+	} else if err := p.sendOK(env.ID, respBody, false, nil); err != nil {
 		_ = p.sendError(env.ID, toPluginError(err, pluginapi.CodeBusy), true)
 	}
+	delete(p.activeInbound, env.ID)
+	p.busy = false
+	released = true
+	p.mu.Unlock()
 }
 
 func (p *peer) handleInboundResponse(env pluginapi.Envelope) error {

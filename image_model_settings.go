@@ -4,7 +4,6 @@ package main
 import (
 	"strings"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/llm"
@@ -12,10 +11,6 @@ import (
 	"plume/internal/ui/data"
 	"plume/internal/ui/theme"
 )
-
-func imageModelSettingText(key string) string {
-	return locales.Catalog.Format(i18n.Locale(), key, nil)
-}
 
 func (a *app) imageModels() []composerModel {
 	var out []composerModel
@@ -68,6 +63,7 @@ func (a *app) setImageModelID(id string) {
 }
 
 func (a *app) buildImageModelPreference(c *ui.Context, p palette) {
+	m := locales.In(c.Locale())
 	models := a.imageModels()
 	explicit := strings.TrimSpace(a.prefs.ImageModel)
 	explicitMatched := false
@@ -77,10 +73,10 @@ func (a *app) buildImageModelPreference(c *ui.Context, p palette) {
 			break
 		}
 	}
-	a.settingsRow(c, imageModelSettingText("settingsImageModelTitle"), imageModelSettingText("settingsImageModelDetail"), p, func() {
+	a.settingsRow(c, m.SettingsImageModelTitle(), m.SettingsImageModelDetail(), p, func() {
 		ui.Row(c).Gap(theme.Space6).Wrap().AlignItems(ui.Center).Children(func() {
 			if len(models) == 0 {
-				data.Badge(c, p.core, data.BadgeSpec{Text: imageModelSettingText("settingsImageModelNone"), Tone: data.BadgeNeutral, FontSize: theme.FontMicro})
+				data.Badge(c, p.core, data.BadgeSpec{Text: m.SettingsImageModelNone(), Tone: data.BadgeNeutral, FontSize: theme.FontMicro})
 				return
 			}
 			for _, model := range models {
@@ -91,7 +87,7 @@ func (a *app) buildImageModelPreference(c *ui.Context, p palette) {
 				candidate := model.id
 				a.settingsButton(c, "image-model-"+candidate, label, p, func() { a.setImageModelID(candidate) })
 			}
-			autoLabel := imageModelSettingText("settingsImageModelAuto")
+			autoLabel := m.SettingsImageModelAuto()
 			if !explicitMatched {
 				autoLabel += " ✓"
 			}
