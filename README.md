@@ -21,51 +21,57 @@ Plume 是一款基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的原
 
 ```text
 plume/
-├── main.go / desktop.go / windows.go / updater.go   应用入口、原生菜单/托盘、多窗口与自动更新
-├── app*.go / preferences.go                         主壳状态、偏好设置与主视图调度
-├── chat*.go / welcome.go / stream_pace.go           欢迎页、消息流、Markdown、工具组审批与输入框
-├── composer_*.go / attachments.go / effort.go       输入自动补全、附件处理与思考档位
-├── sidebar*.go / projects_ui.go                     活动栏、会话侧栏分组拖拽与多源项目管理 UI
-├── panel*.go                                        右侧多标签面板（终端、项目文件、预览、Git）
-├── model_*.go / settings.go                         模型选择器、厂商标映射与设置弹窗
-├── popover.go / overlays.go / dialog.go / widgets.go 浮层、命令面板、看图器、通用弹窗与控件原语
-├── theme.go / motion*.go / thinking_orb*.go         根包主题薄适配、Plume 动效与 9 Mood 思考球引擎
+├── main.go                          极薄进程入口（≤ 30 行，仅调用 internal/app.Run）
+├── automation_e2e.go                唯一 -tags=e2e 自动化构建桩（干净发布版零引入）
+├── resources/icon.png               应用安装包图标源（运行期 UI 资产一律在 internal/assets）
 │
 ├── internal/
-│   ├── ui/                 按品类分录的独立原生 UI 组件体系（零业务依赖，详见 internal/ui/README.md）
+│   ├── app/                L3 桌面端主壳与交互编排（按前缀分簇：app_* / chat_* / composer_* / sidebar_* / panel_* / settings_* / overlays_* / desktop_* / windows* / skin_studio_*）
+│   ├── pluginruntime/      L3 桌面端插件运行时装配与主窗口桥接（固定生产拒绝型沙箱）
+│   │
+│   ├── ui/                 L2 按品类分录的独立原生 UI 组件与渲染引擎（零 *app、零业务依赖，详见 internal/ui/README.md）
 │   │   ├── theme/          基础：色板、Oklab 插值、设计 Token（字阶/间距/高度）与安全过渡门面
 │   │   ├── icons/          基础：95+ 统一 24×24 线形 SVG 图标库
+│   │   ├── thinking/       引擎：9 Mood 单色点阵思考球几何、路径与光栅渲染引擎
+│   │   ├── codetheme/      引擎：19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎
 │   │   ├── layout/         布局：分栏拖拽条、分栏开关、统一滚动条、自绘竖滑块与边缘渐隐遮罩
 │   │   ├── action/         按钮：扁平动作按钮、纯图标按钮、复制反馈按钮与切换芯片（Chip）
-│   │   ├── form/           表单：字段容器（Field）、单行输入框（TextField）、搜索框、开关与液态分段器
-│   │   ├── overlay/        浮层：锚点弹出面板（Popover）、通用菜单套件、模态弹窗与确认框
-│   │   ├── feedback/       反馈：空状态占位、状态圆点与内联语义横幅（Banner）
+│   │   ├── form/           表单：字段容器（Field）、单行输入框（TextField）、搜索框、开关、滑杆、下拉与液态分段器
+│   │   ├── overlay/        浮层：锚点弹出面板（Popover）、通用菜单套件、右键菜单、模态弹窗与确认框
+│   │   ├── feedback/       反馈：空状态占位、状态圆点、内联横幅（Banner）与标准 Toast 卡片
 │   │   ├── data/           数据展示：实面卡片、设置列表、克制徽标、改动统计、折叠行露出与零竖线表格
 │   │   └── pluginsurface/  插件：编译期隔离的声明式插件 UI 表面投影（复用上列分类组件）
-│   ├── markdown/           本地 Markdown 渲染引擎（流式尾部补全、行内对象、跨块复制、单元格测量）
-│   ├── locales/            中/英双语词表（zh-Hans.json / en.json）与 mygo 自动生成强类型访问器
-│   ├── agent/              多步 Agent 主循环、Tool/Hook/Registry 接口与权限风险评估
-│   ├── tools/              内置 7 大编程工具实现（按工具职责拆文件）
-│   ├── llm/                中立消息模型、历史清洗与 Anthropic Messages 流式客户端
-│   ├── session/            SQLite 会话/记录/队列持久化与导出
-│   ├── workspace/          多源目录边界校验、符号链接防逃逸与密钥/数据目录保护
-│   ├── sandbox/            命令沙箱策略与 macOS Seatbelt fail-closed 封装
-│   ├── project/            项目注册表与 .plume/config.json 只收紧不放宽配置
-│   ├── gitutil/            本地 Git 状态、双侧 Diff、暂存/放弃/提交封装
-│   ├── magpie/             Magpie 网关与模型凭据热同步
-│   ├── prefs/              preferences.json 0600 原子落盘
-│   ├── assets/             //go:embed 内嵌厂商 SVG 与品牌标志
-│   ├── pluginhost/         原生插件统一宿主（发现、Ed25519 验签、生命周期、线协议、60Hz UI 合批）
-│   └── pluginruntime/      桌面端插件运行时装配与主窗口桥接
+│   ├── markdown/           L2 本地 Markdown 渲染引擎（流式尾部补全、路径解析、行内对象、跨块复制、单元格测量）
+│   │
+│   ├── agent/              L1 多步 Agent 主循环、Tool/Hook/Registry 接口、只读 Shell 判定与权限风险评估
+│   ├── tools/              L1 内置 7 大编程工具实现（按工具职责拆文件）
+│   ├── llm/                L1 中立消息模型、多协议流式客户端、模型目录/定价与历史清洗
+│   ├── providers/          L1 服务商注册管理、内置预设与 OAuth 授权流
+│   ├── session/            L1 SQLite 会话/记录/队列持久化与导出
+│   ├── workspace/          L1 多源目录边界校验、符号链接防逃逸、安全文件操作与密钥/数据目录保护
+│   ├── sandbox/            L1 命令沙箱策略与 macOS Seatbelt fail-closed 封装
+│   ├── project/            L1 项目注册表与 .plume/config.json 只收紧不放宽配置
+│   ├── gitutil/            L1 本地 Git 状态、双侧 Diff、提交操作、紧凑目录树与提交图谱泳道算法
+│   ├── magpie/             L1 Magpie 网关与模型凭据热同步
+│   ├── skinstudio/         L1 AI 皮肤工作室领域引擎与方案持久化
+│   ├── pluginhost/         L1 原生插件统一宿主（发现、Ed25519 验签、生命周期、线协议、60Hz UI 合批）
+│   │
+│   ├── platform/           L0 跨平台系统原语（macOS 字体平滑、Windows/POSIX 终端环境）
+│   ├── locales/            L0 中/英双语词表（zh-Hans.json / en.json）与 mygo 自动生成强类型访问器
+│   ├── assets/             L0 //go:embed 运行期视觉资产（11 厂商 SVG、M3 品牌标、托盘与欢迎页图标）
+│   ├── prefs/              L0 preferences.json 0600 原子落盘
+│   ├── vault/              L0 本机密钥库与加密凭据持久化
+│   ├── scratch/            L0 会话草稿与大文本临时暂存管理
+│   └── resources/          L0 会话附件/图片媒体归档与孤儿垃圾回收
 │
-├── pkg/                    独立纯标准库契约子模块（github.com/wJiaaa/plume/pkg，零第三方依赖/零 cgo）
+├── pkg/                    L0 独立纯标准库契约子模块（github.com/wJiaaa/plume/pkg，零第三方依赖/零 cgo）
 │   ├── pluginapi/          插件清单、错误码、线协议帧与 Schema
 │   ├── uischema/           声明式 UI 四种表面模型与严格校验
 │   └── pluginsdk/          外部原生插件 Go 服务端 SDK
 │
-├── scripts/ci/             双模块 CI 门禁（依赖白名单、主题同步、单文件 400 行红线、离线 SDK 冷构建）
-├── docs/                   架构决策记录（ADR）与原生插件协议规范
-├── ARCHITECTURE.md         完整架构说明与依赖矩阵
+├── scripts/ci/             10 步双模块 CI 门禁（依赖白名单、主题同步、MyGo 防坑、400 行红线、目录布局双棘轮、离线 SDK 冷构建）
+├── docs/                   架构决策记录（ADR-0001~0004）与原生插件协议规范
+├── ARCHITECTURE.md         完整四层架构说明与依赖矩阵
 └── AGENTS.md               工程规范、代码红线与开发/AI 协作手册
 ```
 
@@ -112,10 +118,11 @@ make check-gates
 
 所有贡献与迭代均需遵守 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 定义的硬性工程规范，并由 [scripts/ci/check.sh](scripts/ci/check.sh) 自动校验：
 
-1. **单文件规模红线（100% 达标）**：全仓库所有手写生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，仅按 Go 官方约定豁免 `// Code generated ... DO NOT EDIT.` 机器生成文件，历史基线已清零）。
-2. **严格单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验 28 个双模块生产包白名单、领域包零 GUI 依赖、`internal/ui/*` 零业务与零 `pluginhost` 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
-3. **主题过渡零撕裂约束**：UI 生产代码（含根包、`internal/ui/*` 与 `internal/markdown/`）禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，必须统一经 `internal/ui/theme` 门面调用（由 `scripts/ci/check-theme-transitions.sh` 强制校验）。
-4. **多语言与离线 SDK 契约校验**：`mygo i18n check` 校验中英双语词表参数/复数完备性；`scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 7 项违禁反例。
+1. **薄根入口与目录双棘轮红线（ADR-0004）**：仓库根目录仅允许 `main.go`（≤ 30 行）与 `automation_e2e.go`、`resources/` 仅留安装包图标源、`internal/app/` 受 `scripts/ci/app-file-baseline.txt` 只减不增棘轮保护、其余任意单包生产文件上限 ≤ 30 个（由 `scripts/ci/check-package-layout.sh` 强制守护）。
+2. **单文件规模红线（100% 达标）**：全仓库所有手写生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，仅按 Go 官方约定豁免 `// Code generated ... DO NOT EDIT.` 机器生成文件，历史基线已清零）。
+3. **严格四层单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验全部双模块生产包白名单、领域/平台包零 GUI 依赖、`internal/ui/*` 零 `*app`/零业务/零 `pluginhost` 依赖、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
+4. **主题过渡零撕裂与 MyGo 防坑门禁**：UI 生产代码（含 `internal/app/*`、`internal/view/*`、`internal/ui/*` 与 `internal/markdown/`）禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.dark` 布尔硬切，且严禁 7 类已实证 MyGo API 陷阱（由 `check-theme-transitions.sh` 与 `check-mygo-pitfalls.sh` 强制校验）。
+5. **多语言与离线 SDK 契约校验**：`mygo i18n check` 校验中英双语词表参数/复数完备性；`scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并验证 9 项违禁反例。
 
 ---
 
@@ -126,5 +133,6 @@ make check-gates
 - [AGENTS.md](AGENTS.md)：面向开发者与 AI 代理的代码规范、封装约束与工作流红线
 - [CONTRIBUTING.md](CONTRIBUTING.md)：贡献指南、提交规范与 PR 自检清单
 - [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)：原生插件微内核与双模块安全边界决策
-- [docs/adr/0003-engineering-standards-and-modularization.md](docs/adr/0003-engineering-standards-and-modularization.md)：工程规范、单文件 400 行红线与模块化演进决策
+- [docs/adr/0003-engineering-standards-and-modularization.md](docs/adr/0003-engineering-standards-and-modularization.md)：单文件 400 行红线与工程门面决策（历史演进基础）
+- [docs/adr/0004-thin-root-and-layered-governance.md](docs/adr/0004-thin-root-and-layered-governance.md)：薄根入口、四层依赖边界与目录结构治理双棘轮决策（现行权威）
 - [docs/plugins/v1.md](docs/plugins/v1.md)：原生插件 v1 协议与声明式 UI 规范

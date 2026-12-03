@@ -24,7 +24,17 @@ func TestEmbeddedBrandAssets(t *testing.T) {
 	}
 
 	pngSig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
-	if !bytes.HasPrefix(BrandLogoPNG(), pngSig) {
-		t.Fatal("内嵌 logo.png 不是有效的 PNG")
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"logo.png", BrandLogoPNG()},
+		{"tray.png", TrayPNG()},
+		{"tray-template.png", TrayTemplatePNG()},
+		{"welcome-mark.png", WelcomeMarkPNG()},
+	} {
+		if len(tc.raw) == 0 || !bytes.HasPrefix(tc.raw, pngSig) {
+			t.Fatalf("内嵌 %s 为空或不是有效的 PNG", tc.name)
+		}
 	}
 }

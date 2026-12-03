@@ -1,7 +1,7 @@
 # ADR-0001：Plume（mygo）分层目录结构与依赖边界
 
-- 状态：已被取代（Superseded by [ADR-0002](0002-native-plugin-boundary.md) 与 [ADR-0003](0003-engineering-standards-and-modularization.md)）
-- 历史说明：本文记录早期将桌面 UI 拆分为 `internal/desktop` 与 `internal/ui/{design,modelpicker,sidebar,chat,settings,shell}` 的尝试方案。合并上游 `origin/mygo` 后，桌面主壳按上游演进保留于根 `package main`，同时演进出 `internal/pluginruntime`、`internal/ui/theme`、`internal/ui/pluginsurface`、`internal/pluginhost` 与独立契约子模块 `pkg/`。现行有效的目录结构、依赖白名单与单文件 ≤ 400 行工程规范请直接以 [ADR-0003](0003-engineering-standards-and-modularization.md)、[AGENTS.md](../../AGENTS.md) 与 [scripts/ci/check-imports.sh](../../scripts/ci/check-imports.sh) 为准；下文正文仅作历史决策归档。
+- 状态：已被取代（Superseded by [ADR-0002](0002-native-plugin-boundary.md)、[ADR-0003](0003-engineering-standards-and-modularization.md) 与 [ADR-0004](0004-thin-root-and-layered-governance.md)）
+- 历史说明：本文记录早期将桌面 UI 拆分为 `internal/desktop` 与 `internal/ui/{design,modelpicker,sidebar,chat,settings,shell}` 的尝试方案。现行有效的薄根入口、四层依赖白名单、目录双棘轮与单文件 ≤ 400 行工程规范请直接以 [ADR-0004](0004-thin-root-and-layered-governance.md)、[AGENTS.md](../../AGENTS.md) 与 [scripts/ci/check-imports.sh](../../scripts/ci/check-imports.sh) 为准；下文正文仅作历史决策归档。
 
 ## 背景
 

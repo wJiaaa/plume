@@ -19,14 +19,15 @@ if [ -n "$unformatted" ]; then
 fi
 echo "OK  gofmt 通过"
 
-echo "==> [2/4] 四项核心静态门禁（依赖白名单 / 主题 4 红线 / MyGo 防坑 / 400 行）"
+echo "==> [2/4] 五项核心静态门禁（依赖白名单 / 主题 4 红线 / MyGo 防坑 / 400 行 / 目录布局）"
 bash scripts/ci/check-imports.sh
 bash scripts/ci/check-theme-transitions.sh
 bash scripts/ci/check-mygo-pitfalls.sh
 bash scripts/ci/check-file-size.sh
+bash scripts/ci/check-package-layout.sh
 
 echo "==> [3/4] 常驻真渲染冒烟套件 (TestRegressionSmoke)"
-CGO_ENABLED=0 go test -count=1 -run '^TestRegressionSmoke' .
+CGO_ENABLED=0 go test -count=1 -run '^TestRegressionSmoke' ./internal/app
 
 echo "==> [4/4] 定向运行本次改动涉及的子包单测"
 changed_files=""
@@ -44,9 +45,18 @@ pkg_subpkgs=()
 while IFS= read -r f; do
 	[ -z "$f" ] && continue
 	case "$f" in
-		internal/*.go|internal/*/*.go|internal/*/*/*.go)
-			dir="./$(dirname "$f")"
+		internal/app/*.go)
+			# internal/app 已由步骤 3 的 TestRegressionSmoke 覆盖，完整套件留在 make check 执行以保证 <15s 极速反馈。
+			;;
+		internal/assets/*)
+			dir="./internal/assets"
 			if [[ ! " ${internal_pkgs[*]-} " == *" $dir "* ]]; then
+				internal_pkgs+=("$dir")
+			fi
+			;;
+		internal/*.go|internal/*/*.go|internal/*/*/*.go|internal/*/*/*/*.go)
+			dir="./$(dirname "$f")"
+			if [ -d "${dir#./}" ] && [[ ! " ${internal_pkgs[*]-} " == *" $dir "* ]]; then
 				internal_pkgs+=("$dir")
 			fi
 			;;

@@ -12,6 +12,8 @@
 | :--- | :--- | :--- | :--- |
 | `theme/` | **基础 · 令牌与主题** | 唯一色彩/圆角/字阶/间距/高度令牌源、Oklab 明暗插值、安全过渡与离屏缓存门面 | `palette.go`（`Palette`/`Compute`/`Mix`/`QuantizedDarkMix`）、`tokens.go`（`Font*`/`Space*`/`Height*`/`Weight*`/`AnimateToOrJump`/`AnimatePoseOrInstant`）、`animate.go`（`Resolve`/`ApplyContext`）、`transition.go`（`Hover`/`HoverWith`/`Motion`/`CacheLayer`/`AnimateColor`/`ApplyDialogShadow`/`ApplyPopoverShadow`） |
 | `icons/` | **基础 · 图标库** | 统一 24×24 线形 SVG 图标资产，按 8 个语义域分区管理，严禁用 emoji 充当图标 | `icons.go`（`ArrowLeft`/`Search`/`Settings`/`Sun`/`Moon`/`Folder`/`GitBranch`/`ShieldCheck` 等 95+ 图标） |
+| `thinking/` | **视觉引擎 · 思考球** | 9 种 Mood 单色点阵思考球几何、路径生成、像素光栅化与离屏缓存绘制引擎（零业务依赖） | `api.go`（`ResolvePreset`/`BuildFrameInto`/`PaintFrameWithScratch`）、`thinking_orb*.go` |
+| `codetheme/` | **视觉引擎 · 代码主题** | 9 浅 + 10 深代码高亮主题目录、Oklab 明暗逐词元插值与行内代码 WCAG AA 对比度计算 | `themes.go`（`LightThemes`/`DarkThemes`/`SyntaxColors`/`SingleModeTheme`）、`inline_color.go`（`ReadableInk`/`ResolveInlineColors`） |
 | `layout/` | **布局** | 分栏边界调宽、分栏开关按钮、统一滚动条样式、自绘悬停加宽竖滑块、边缘羽化遮罩 | `resizer.go`（`EdgeResizer`）、`split_toggle.go`（`SplitPaneToggle`）、`scroll.go`（`ScrollbarStyle`/`SubtleScrollbarStyle`/`VerticalScrollThumb`/`EdgeFadeGradient`/`VerticalFadeMask`） |
 | `action/` | **按钮与动作** | 扁平克制动作按钮、纯图标按钮、带对勾反馈的复制按钮、可切换标签芯片 | `button.go`（`Button` 8 语义 × 5 尺寸）、`icon_button.go`（`IconButton` 4 语义）、`copy_button.go`（`CopyButton`）、`chip.go`（`Chip`） |
 | `form/` | **表单** | 表单字段包装（标签+必填+内联错误）、标准单行输入框、搜索框、拨动开关、液态分段器、连续滑杆、下拉选择框、日期区间选择器 | `field.go`（`Field`）、`textfield.go`（`TextField`）、`search.go`（`SearchBox`/`PopoverSearchBar`）、`switch.go`（`Switch`/`DrawWhiteKnob`）、`segmented.go`（`Segmented`）、`slider.go`（`Slider`）、`select.go`（`Select`）、`date_range.go`（`DateRangePicker`/`ParseDateRange`） |
@@ -25,21 +27,22 @@
 ## 二、严格单向无环依赖（`scripts/ci/check-imports.sh` 强制校验）
 
 ```text
-theme (0 内部依赖)      icons (0 内部依赖)
+theme (0 内部依赖)      icons (0 内部依赖)      thinking (0 内部依赖)
    ▲                       ▲
    ├── layout  (-> theme)
    ├── feedback(-> theme)
    ├── data    (-> theme)
    ├── action  (-> theme, icons)
    ├── form    (-> theme, icons, action)
+   ├── codetheme (-> theme, form, locales)
    ├── overlay (-> theme, icons, action, layout)
    └── pluginsurface (-> theme, action, form, data, pkg/uischema)
 ```
 
 **三条架构红线**：
-1. 全部 `internal/ui/*` 组件包 **零 `*app` 耦合、零业务领域包（`agent`/`session`/`llm`/`tools`/`locales`）依赖**，文案均通过 `Spec` 参数传入或提供中性兜底。
+1. 全部 `internal/ui/*` 组件包 **零 `*app` 耦合、零业务领域包（`agent`/`session`/`llm`/`tools`）依赖**，文案均通过 `Spec` 参数传入或提供中性兜底（仅 `codetheme` 允许 `internal/locales` 提供「Plume（默认）」本地化标签）。
 2. 全部 `internal/ui/*` 包 **严禁引用 `internal/pluginhost` 或 `pkg/pluginsdk`**。
-3. 全部 `internal/ui/*` 包均纳入 Windows 交叉编译校验（`make check` 步骤 8）与 `-race` 竞态校验（`make race`）。
+3. 全部 `internal/ui/*` 包均纳入 Windows 交叉编译校验（`make check` 步骤 10）与 `-race` 竞态校验（`make race`）。
 
 ---
 

@@ -69,11 +69,11 @@ def collect_ui_go_files(base: str):
             full = os.path.join(base, name)
             if os.path.isfile(full):
                 files.append((name, full))
-    for sub_dir in ("internal/ui", "internal/markdown"):
+    for sub_dir in ("internal/app", "internal/view", "internal/ui", "internal/markdown"):
         ui_root = os.path.join(base, *sub_dir.split("/"))
         if os.path.isdir(ui_root):
             for dirpath, dirnames, filenames in os.walk(ui_root):
-                dirnames.sort()
+                dirnames[:] = sorted(d for d in dirnames if d not in {"testdata", ".git", "build", ".mygo", "vendor", "node_modules"})
                 rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
                 if rel_dir == "internal/ui/theme" or rel_dir.startswith("internal/ui/theme/"):
                     continue
@@ -114,7 +114,7 @@ def main() -> int:
                     f"{rel}:{lineno}: 禁止裸调 Element.Cache()，请改用 p.cacheLayer(el) 或 p.CacheLayer(el) | {raw_line}"
                 )
             if re_animate_color_dot.search(line) or re_animate_color_line.search(line):
-                if not (rel == "theme.go" and "p.core.AnimateColor(" in line):
+                if not (rel == "internal/app/theme.go" and "p.core.AnimateColor(" in line):
                     violations.append(
                         f"{rel}:{lineno}: 禁止裸调 Element.AnimateColor(...)，请改用 p.animateColor / p.AnimateColor | {raw_line}"
                     )

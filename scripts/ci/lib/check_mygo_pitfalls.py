@@ -73,7 +73,7 @@ def collect_prod_go_files(base: str):
     internal_root = os.path.join(base, "internal")
     if os.path.isdir(internal_root):
         for dirpath, dirnames, filenames in os.walk(internal_root):
-            dirnames.sort()
+            dirnames[:] = sorted(d for d in dirnames if d not in {"testdata", ".git", "build", ".mygo", "vendor", "node_modules"})
             for name in sorted(filenames):
                 if name.endswith(".go") and not name.endswith("_test.go"):
                     full = os.path.join(dirpath, name)
@@ -83,7 +83,13 @@ def collect_prod_go_files(base: str):
 
 
 def is_ui_file(rel: str) -> bool:
-    return ("/" not in rel) or rel.startswith("internal/ui/") or rel.startswith("internal/markdown/")
+    return (
+        ("/" not in rel)
+        or rel.startswith("internal/app/")
+        or rel.startswith("internal/view/")
+        or rel.startswith("internal/ui/")
+        or rel.startswith("internal/markdown/")
+    )
 
 
 def main() -> int:
@@ -107,7 +113,7 @@ def main() -> int:
     re_drag_ended = re.compile(r"\.DragEnded\(")
     re_press_canceled = re.compile(r"\.PressCanceled\(")
 
-    toast_files = {"overlays_toast.go", "internal/ui/feedback/toast_card.go"}
+    toast_files = {"internal/app/overlays_toast.go", "internal/ui/feedback/toast_card.go"}
 
     for rel, full in checked_files:
         with open(full, "r", encoding="utf-8") as f:

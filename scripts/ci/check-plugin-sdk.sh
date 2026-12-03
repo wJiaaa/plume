@@ -3,7 +3,7 @@
 # 1. 按 Go module proxy 协议（含规范大写转义 github.com/w!jiaaa/plume/pkg/@v/）打包当前 pkg/ 为临时 file:// 代理；
 # 2. 在全新独立消费者模块、空 GOMODCACHE、无 replace、无 go.work 下执行 go get github.com/wJiaaa/plume/pkg/pluginsdk@v1.0.0 并构建，
 #    校验其传递依赖仅含 github.com/wJiaaa/plume/pkg/* 与标准库；
-# 3. 在仓库外临时副本上构造 5 项违禁反例（含 go list 部分输出后失败），确认 check-imports.sh 全部非零退出且绝不印“全部符合”。
+# 3. 在仓库外临时副本上构造 9 项违禁反例（含 go list 部分输出后失败与 ADR-0004 四层边界），确认 check-imports.sh 全部非零退出且绝不印“全部符合”。
 
 set -euo pipefail
 
@@ -243,4 +243,22 @@ import _ "github.com/wJiaaa/plume/pkg/uischema"
 EOF
 assert_gate_fails "pluginapi_imports_uischema" "$NEG_G"
 
-echo "check-plugin-sdk: 离线代理冷构建与 7 项仓库外反例门禁全部通过。"
+# 反例 H：桌面主壳 internal/app 越界直引 internal/pluginhost（ADR-0002 & ADR-0004 必须经 pluginruntime）。
+NEG_H="$TMP_BASE/neg-app-imports-pluginhost"
+make_repo_copy "$NEG_H"
+cat >"$NEG_H/internal/app/bad_host_import.go" <<'EOF'
+package app
+import _ "plume/internal/pluginhost"
+EOF
+assert_gate_fails "app_imports_pluginhost" "$NEG_H"
+
+# 反例 I：底层领域包 internal/workspace 反向依赖 internal/app（ADR-0004 严格单向分层）。
+NEG_I="$TMP_BASE/neg-domain-imports-app"
+make_repo_copy "$NEG_I"
+cat >"$NEG_I/internal/workspace/bad_app_import.go" <<'EOF'
+package workspace
+import _ "plume/internal/app"
+EOF
+assert_gate_fails "domain_imports_app" "$NEG_I"
+
+echo "check-plugin-sdk: 离线代理冷构建与 9 项仓库外反例门禁全部通过。"

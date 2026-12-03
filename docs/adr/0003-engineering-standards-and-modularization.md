@@ -1,6 +1,6 @@
 # ADR-0003：工程规范、单文件 400 行红线与渐进模块化架构
 
-- 状态：已采纳（取代 [ADR-0001](0001-directory-layout.md)，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效）
+- 状态：部分被取代（单文件 ≤ 400 行红线由 [ADR-0004](0004-thin-root-and-layered-governance.md) 继承保留，根包平铺策略已被 ADR-0004 的薄根入口与目录双棘轮门禁正式取代）
 - 适用范围：Plume 双模块仓库（`module plume` 与 `module github.com/wJiaaa/plume/pkg`）
 
 ## 背景

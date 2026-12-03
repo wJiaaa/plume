@@ -1,5 +1,5 @@
 // icons.go 提供 Plume 全应用共享的 24×24 线形 SVG 图标库（stroke-width=1.85，圆角端点）。
-// 本包零业务依赖，供根包、internal/ui/* 全部组件包及 pluginsurface 统一复用，严禁使用 emoji 充当界面图标。
+// 本包零业务依赖，供 internal/app、internal/ui/* 全部组件包及 pluginsurface 统一复用，严禁使用 emoji 充当界面图标。
 package icons
 
 import "github.com/egoist/mygo/ui"

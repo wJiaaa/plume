@@ -16,9 +16,9 @@ from collections import defaultdict
 
 
 DEFAULT_SENTINEL_FILES = {
-    "preferences.go",
+    "internal/app/preferences.go",
     "internal/ui/theme/palette.go",
-    "app_runtime.go",
+    "internal/app/app_runtime.go",
 }
 
 DEFAULT_SENTINEL_PATTERNS = re.compile(
@@ -63,14 +63,24 @@ def collect_diff(repo: str, base_ref: str) -> tuple[str, list[tuple[str, str]], 
 
 
 def parse_removed_lines_by_file(diff_text: str) -> dict[str, list[str]]:
-    """提取每个被修改文件中真实删除/改写的非空非注释代码行。"""
+    """提取每个被修改或整文件删除的文件中真实删除/改写的非空非注释代码行。"""
     removed: dict[str, list[str]] = defaultdict(list)
     cur_file = ""
+    prev_old_file = ""
     for line in diff_text.splitlines():
+        if line.startswith("--- a/"):
+            prev_old_file = line[len("--- a/") :].strip()
+            continue
+        if line.startswith("--- "):
+            prev_old_file = ""
+            continue
         if line.startswith("+++ b/"):
             cur_file = line[len("+++ b/") :].strip()
             continue
-        if line.startswith("--- ") or line.startswith("@@ "):
+        if line.startswith("+++ /dev/null"):
+            cur_file = prev_old_file
+            continue
+        if line.startswith("@@ "):
             continue
         if cur_file and line.startswith("-") and not line.startswith("---"):
             body = line[1:].strip()

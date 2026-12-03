@@ -1,0 +1,281 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
+
+	"plume/internal/agent"
+	"plume/internal/llm"
+	"plume/internal/locales"
+	"plume/internal/sandbox"
+	"plume/internal/session"
+	"plume/internal/workspace"
+)
+
+func TestI18nCatalogDefaultChineseAndEnglish(t *testing.T) {
+	langs := locales.Catalog.Languages()
+	if len(langs) < 2 || langs[0] != "zh-Hans" || !slices.Contains(langs, "en") {
+		t.Fatalf("默认源语言应为 zh-Hans 且包含 en，实际：%v", langs)
+	}
+
+	// 空标签、地区中文与未知语言都应回退到默认中文。
+	for _, tag := range []string{"", "zh-Hans", "zh-CN", "fr"} {
+		m := locales.In(tag)
+		if got := m.SettingsLanguageTitle(); got != "界面语言" {
+			t.Fatalf("tag=%q SettingsLanguageTitle() = %q, want 界面语言", tag, got)
+		}
+		if got := m.SettingsRetryAttemptCount(3); got != "3 次" {
+			t.Fatalf("tag=%q SettingsRetryAttemptCount(3) = %q, want 3 次", tag, got)
+		}
+	}
+
+	// 英文及地区变体应匹配英文并遵守 ICU 单复数规则。
+	for _, tag := range []string{"en", "en-US"} {
+		m := locales.In(tag)
+		if got := m.SettingsLanguageTitle(); got != "Interface language" {
+			t.Fatalf("tag=%q SettingsLanguageTitle() = %q, want Interface language", tag, got)
+		}
+		if got := m.SettingsRetryAttemptCount(1); got != "1 time" {
+			t.Fatalf("tag=%q SettingsRetryAttemptCount(1) = %q, want 1 time", tag, got)
+		}
+		if got := m.SettingsRetryAttemptCount(3); got != "3 times" {
+			t.Fatalf("tag=%q SettingsRetryAttemptCount(3) = %q, want 3 times", tag, got)
+		}
+		if got := m.SettingsModelsConnected(1); got != "Connected · 1 model" {
+			t.Fatalf("tag=%q SettingsModelsConnected(1) = %q", tag, got)
+		}
+		if got := m.SettingsModelsConnected(2); got != "Connected · 2 models" {
+			t.Fatalf("tag=%q SettingsModelsConnected(2) = %q", tag, got)
+		}
+		if got := m.SettingsStoragePurgeDone(1); got != "Cleaned up 1 chat" {
+			t.Fatalf("tag=%q SettingsStoragePurgeDone(1) = %q", tag, got)
+		}
+		if got := m.SettingsStoragePurgeDone(5); got != "Cleaned up 5 chats" {
+			t.Fatalf("tag=%q SettingsStoragePurgeDone(5) = %q", tag, got)
+		}
+	}
+}
+
+func TestDesktopMenusLocalized(t *testing.T) {
+	a := &app{}
+	b := &desktopBridge{app: a}
+	noop := func() {}
+
+	menuLabels := func(menu *mygo.Menu) []string {
+		items := menu.Items()
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			if it.Label != "" {
+				out = append(out, it.Label)
+			}
+		}
+		return out
+	}
+
+	zhApp := menuLabels(buildApplicationMenuFor(locales.In("zh-Hans"), nil, a, noop))
+	for _, want := range []string{"文件", "编辑", "视图", "窗口"} {
+		if !slices.Contains(zhApp, want) {
+			t.Fatalf("中文应用菜单缺少 %q，实际：%v", want, zhApp)
+		}
+	}
+
+	enApp := menuLabels(buildApplicationMenuFor(locales.In("en"), nil, a, noop))
+	for _, want := range []string{"File", "Edit", "View", "Window"} {
+		if !slices.Contains(enApp, want) {
+			t.Fatalf("英文应用菜单缺少 %q，实际：%v", want, enApp)
+		}
+	}
+
+	zhTray := menuLabels(b.buildTrayMenuFor(locales.In("zh-Hans"), noop))
+	for _, want := range []string{"新对话", "最近会话", "设置…", "检查更新…", "退出 Plume"} {
+		if !slices.Contains(zhTray, want) {
+			t.Fatalf("中文托盘菜单缺少 %q，实际：%v", want, zhTray)
+		}
+	}
+
+	enTray := menuLabels(b.buildTrayMenuFor(locales.In("en"), noop))
+	for _, want := range []string{"New chat", "Recent chats", "Settings…", "Check for updates…", "Quit Plume"} {
+		if !slices.Contains(enTray, want) {
+			t.Fatalf("英文托盘菜单缺少 %q，实际：%v", want, enTray)
+		}
+	}
+}
+
+func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
+	h := newHarness(t)
+	chosen := ""
+	var switched []string
+	h.app.chosenLocale = func() string { return chosen }
+	h.app.setLocale = func(tag string) {
+		chosen = tag
+		switched = append(switched, tag)
+		h.tester.SetLocale(tag)
+	}
+
+	h.app.settingsOpen = true
+	h.app.settingsSection = secGeneral
+	h.settle()
+
+	// 默认中文渲染，并显示语言母语选项。
+	for _, want := range []string{"界面语言", "跟随系统", i18n.Autonym("zh-Hans"), i18n.Autonym("en"), "对话与模型行为"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("默认常规设置页缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+
+	// 切换到 English，整个设置面板即时切为英文。
+	if err := h.tester.Click("English"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if len(switched) != 1 || switched[0] != "en" {
+		t.Fatalf("点击 English 应调用 setLocale(\"en\")，实际：%v", switched)
+	}
+	for _, want := range []string{"Settings", "Appearance", "General", "Interface language", "System", "Conversation & model", "Default permission mode"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("切到英文后常规设置页缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+
+	// 切到外观页确认所有静态切片重构项也实时为英文。
+	h.app.settingsSection = secAppearance
+	h.settle()
+	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("切到英文后外观设置页缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+
+	// 切回常规页点击 System，回到默认中文。
+	h.app.settingsSection = secGeneral
+	h.settle()
+	if err := h.tester.Click("System"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if len(switched) != 2 || switched[1] != "" {
+		t.Fatalf("点击 System 应调用 setLocale(\"\")，实际：%v", switched)
+	}
+	for _, want := range []string{"界面语言", "跟随系统", "对话与模型行为"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("切回跟随系统后应恢复默认中文 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+}
+
+func TestMainUIEnglishRender(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetLocale("en")
+	h.settle()
+
+	// 1. 欢迎页与侧栏在英文模式下应完整渲染英文。
+	for _, want := range []string{"New chat", "No chats yet.", "Understand code", "Build a feature", "Review changes", "Fix an error", "Connect Magpie"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("英文欢迎页/侧栏缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+
+	// 2. Cmd+K 命令面板应渲染英文项与分组。
+	h.app.cmdKOpen = true
+	h.settle()
+	for _, want := range []string{"Actions", "Open project files", "Open Git panel", "Add project…"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("英文命令面板缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+	h.app.cmdKOpen = false
+
+	// 3. 右侧面板（项目文件 / Git）空态应渲染英文。
+	h.app.togglePanelKindShortcut(nil, panelFiles)
+	h.settle()
+	if !h.tester.HasText("Select a project folder first") {
+		t.Fatalf("英文文件面板缺少空态文案，当前文本：%q", h.tester.Texts())
+	}
+	h.app.togglePanelKindShortcut(nil, panelGit)
+	h.settle()
+	if !h.tester.HasText("Open a project to see it") {
+		t.Fatalf("英文 Git 面板缺少空态文案，当前文本：%q", h.tester.Texts())
+	}
+
+	// 4. 工具组汇总、相对时间与对话时间格式化。
+	en := locales.In("en")
+	calls := []*toolCallEntry{
+		{id: "1", name: "read", input: json.RawMessage(`{"path":"a.go"}`), done: true},
+		{id: "2", name: "read", input: json.RawMessage(`{"path":"b.go"}`), done: true},
+		{id: "3", name: "bash", input: json.RawMessage(`{"command":"go test"}`), done: true, isError: true},
+	}
+	if got := toolGroupHeadlineWithThoughtsFor(en, calls, 1, false); got != "Read 2 files, Ran 1 command (1 failed), Thought 1 time" {
+		t.Fatalf("英文工具组汇总不符：%q", got)
+	}
+	now := time.Date(2026, 6, 15, 14, 30, 0, 0, time.Local)
+	if got := sessionAgeFor(en, now.Add(-5*time.Minute), now); got != "5m" {
+		t.Fatalf("英文相对时间不符：%q", got)
+	}
+	if got := formatConversationTimeFor(en, now.Add(-24*time.Hour), now); got != "Yesterday 14:30" {
+		t.Fatalf("英文对话时间不符：%q", got)
+	}
+}
+
+func TestInternalPackagesLocalized(t *testing.T) {
+	t.Setenv("MYGO_LOCALE", "en")
+
+	// 1. 命令风险与工作区边界理由。
+	risk := agent.AssessCommand("sudo rm -rf /tmp/foo", workspace.Scope{})
+	if !risk.Risky || risk.Reason != "Command requests elevated privileges (sudo/su)" {
+		t.Fatalf("英文命令风险描述不符：%+v", risk)
+	}
+	dec := workspace.CheckRead(workspace.Scope{CWD: "/tmp/proj"}, "/tmp/home/.ssh/id_rsa")
+	if dec.Reason != "Reading a local secret or credential file" {
+		t.Fatalf("英文工作区边界原因不符：%+v", dec)
+	}
+
+	// 2. 沙箱错误既动态本地化又保持 errors.Is 兼容。
+	if !errors.Is(sandbox.ErrUnavailable, sandbox.ErrUnavailable) {
+		t.Fatal("sandbox.ErrUnavailable 必须支持 errors.Is")
+	}
+	if !strings.Contains(sandbox.ErrUnavailable.Error(), "sandbox") {
+		t.Fatalf("英文沙箱错误文案不符：%q", sandbox.ErrUnavailable.Error())
+	}
+
+	// 3. 会话导出 Markdown 与分叉后缀在英文下均为英文。
+	store, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	created, err := store.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), created.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "hello"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	md, err := store.ExportMarkdown(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- Created:", "- Chat ID:", "## User"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("英文导出 Markdown 缺少 %q：\n%s", want, md)
+		}
+	}
+	forked, err := store.Fork(context.Background(), created.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(forked.Title, " (fork)") {
+		t.Fatalf("英文分叉标题后缀不符：%q", forked.Title)
+	}
+}

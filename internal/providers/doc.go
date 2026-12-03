@@ -1,7 +1,7 @@
 // Package providers 管理 Plume 模型供应商的加密持久化、托管源合并/写回、
 // ChatGPT 订阅 OAuth 通道（plume.chatgpt）以及旧版 Electron (~/.plume) 只读单向重加密导入。
 //
-// 本包属于纯领域层（零 UI 依赖），由根包经依赖白名单装配。
+// 本包属于纯领域层（零 UI 依赖），由 internal/app 经依赖白名单装配。
 package providers
 
 import "errors"

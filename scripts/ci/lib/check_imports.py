@@ -13,7 +13,8 @@ import sys
     fixture_deps_path,
     clean_deps_path,
     e2e_deps_path,
-) = sys.argv[1:9]
+    e2e_root_json_path,
+) = sys.argv[1:10]
 
 P = "github.com/wJiaaa/plume/pkg"
 SDK_PKGS = {
@@ -24,6 +25,9 @@ SDK_PKGS = {
 
 ALLOWED_MATRIX = {
     "plume": {
+        "plume/internal/app",
+    },
+    "plume/internal/app": {
         "plume/internal/agent",
         "plume/internal/assets",
         "plume/internal/gitutil",
@@ -31,6 +35,7 @@ ALLOWED_MATRIX = {
         "plume/internal/locales",
         "plume/internal/magpie",
         "plume/internal/markdown",
+        "plume/internal/platform",
         "plume/internal/pluginruntime",
         "plume/internal/prefs",
         "plume/internal/project",
@@ -40,6 +45,7 @@ ALLOWED_MATRIX = {
         "plume/internal/skinstudio",
         "plume/internal/tools",
         "plume/internal/ui/action",
+        "plume/internal/ui/codetheme",
         "plume/internal/ui/data",
         "plume/internal/ui/feedback",
         "plume/internal/ui/form",
@@ -48,6 +54,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/overlay",
         "plume/internal/ui/pluginsurface",
         "plume/internal/ui/theme",
+        "plume/internal/ui/thinking",
         "plume/internal/workspace",
     },
     "plume/internal/pluginruntime": {
@@ -65,6 +72,12 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/ui/theme": set(),
     "plume/internal/ui/icons": set(),
+    "plume/internal/ui/thinking": set(),
+    "plume/internal/ui/codetheme": {
+        "plume/internal/locales",
+        "plume/internal/ui/form",
+        "plume/internal/ui/theme",
+    },
     "plume/internal/ui/layout": {"plume/internal/ui/theme"},
     "plume/internal/ui/action": {
         "plume/internal/ui/icons",
@@ -86,6 +99,7 @@ ALLOWED_MATRIX = {
     "plume/internal/markdown": set(),
     "plume/internal/locales": set(),
     "plume/internal/assets": set(),
+    "plume/internal/platform": set(),
     "plume/internal/prefs": set(),
     "plume/internal/vault": set(),
     "plume/internal/scratch": {"plume/internal/workspace"},
@@ -157,6 +171,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/scratch",
     "plume/internal/resources",
     "plume/internal/assets",
+    "plume/internal/platform",
     "plume/internal/locales",
     "plume/internal/pluginhost",
 }
@@ -238,6 +253,9 @@ def main() -> int:
             for dep in imports:
                 if dep == "plume":
                     errors.append(f"{imp_path} 禁止反向依赖根包 plume")
+                    continue
+                if dep == "plume/internal/app" and imp_path != "plume":
+                    errors.append(f"{imp_path} 禁止反向依赖桌面主壳包 plume/internal/app")
                     continue
                 if dep == P:
                     errors.append(f"{imp_path} 禁止直接引用无子包根路径 {P}")
@@ -345,6 +363,22 @@ def main() -> int:
     auto_count = sum(1 for d in e2e_deps if d == "github.com/egoist/mygo/plugins/automation")
     if auto_count != 1:
         errors.append(f"-tags=e2e 下 github.com/egoist/mygo/plugins/automation 期望计数为 1，实际为 {auto_count}")
+
+    for forbidden in ("example.invalid/plume-fixture", f"{P}/pluginsdk"):
+        if forbidden in e2e_deps:
+            errors.append(f"-tags=e2e 构建的根包传递依赖中同样禁止包含 {forbidden}")
+
+    e2e_root_pkgs = parse_json_stream(e2e_root_json_path)
+    if len(e2e_root_pkgs) != 1 or e2e_root_pkgs[0].get("ImportPath") != "plume":
+        errors.append(f"-tags=e2e 下根包元信息异常: {e2e_root_pkgs!r}")
+    else:
+        allowed_e2e_direct = {
+            "plume/internal/app",
+            "github.com/egoist/mygo/plugins/automation",
+        }
+        for dep in e2e_root_pkgs[0].get("Imports") or []:
+            if dep not in allowed_e2e_direct:
+                errors.append(f"-tags=e2e 下根包 plume 禁止新增直接依赖 {dep}（仅允许 {sorted(allowed_e2e_direct)}）")
 
     if errors:
         for e in errors:

@@ -1,0 +1,85 @@
+// settings_always_allow.go 渲染常规页权限分组中的「以后不再问」本机永久授权清单与单条/全部撤销控件。
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/agent"
+	"plume/internal/locales"
+	"plume/internal/ui/action"
+)
+
+func formatAlwaysAllowSubject(m locales.Messages, grant agent.AlwaysAllowGrant) string {
+	if grant.Plugin == "" {
+		if rest, ok := strings.CutPrefix(grant.Subject, "read:"); ok {
+			return m.SettingsAlwaysAllowRead(rest)
+		}
+		if rest, ok := strings.CutPrefix(grant.Subject, "write:"); ok {
+			return m.SettingsAlwaysAllowWrite(rest)
+		}
+	}
+	return grant.Subject
+}
+
+func (a *app) buildAlwaysAllowRow(c *ui.Context, p palette, m locales.Messages) {
+	grants := a.alwaysAllow.List()
+	detail := m.SettingsAlwaysAllowEmpty()
+	if len(grants) > 0 {
+		detail = m.SettingsAlwaysAllowDetail()
+	}
+
+	ui.Column(c.Key("set-always-allow")).FillWidth().Padding(14, 16).Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, m.SettingsAlwaysAllowTitle()).FontSize(13.5).FontWeight(500).TextColor(p.ink)
+				ui.Text(c, detail).FontSize(11.5).TextColor(p.inkFaint).Selectable()
+			})
+			if len(grants) > 0 {
+				action.Button(c, p.core, action.ButtonSpec{
+					Key:   "set-always-allow-clear",
+					Label: m.SettingsAlwaysAllowClear(),
+					Tone:  action.ToneGhost,
+					Size:  action.SizeSM,
+					OnClick: func() {
+						if err := a.alwaysAllow.Clear(); err != nil {
+							a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+						}
+					},
+				})
+			}
+		})
+
+		if len(grants) > 0 {
+			ui.Column(c).FillWidth().Dividers(1, p.lineSoft).Children(func() {
+				for idx, item := range grants {
+					grant := item
+					owner := m.SettingsAlwaysAllowCore()
+					if grant.Plugin != "" {
+						owner = grant.Plugin
+					}
+					what := formatAlwaysAllowSubject(m, grant)
+					ui.Row(c.Key(fmt.Sprintf("set-aa-item-%d", idx))).FillWidth().Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, what).Font("monospace").FontSize(12).TextColor(p.ink).Selectable()
+							ui.Text(c, owner).FontSize(11).TextColor(p.inkFaint)
+						})
+						action.Button(c, p.core, action.ButtonSpec{
+							Key:   fmt.Sprintf("set-aa-revoke-%d", idx),
+							Label: m.SettingsAlwaysAllowRevoke(),
+							Tone:  action.ToneGhost,
+							Size:  action.SizeSM,
+							OnClick: func() {
+								if err := a.alwaysAllow.Revoke(grant); err != nil {
+									a.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
+								}
+							},
+						})
+					})
+				}
+			})
+		}
+	})
+}
