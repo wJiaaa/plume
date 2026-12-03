@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-gates check-size test race build dev clean
+.PHONY: help fmt vet lint check check-fast check-gates check-size merge-parity snapshots install-hooks test race build dev clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -36,6 +36,18 @@ check-gates: ## 仅执行格式、vet、依赖白名单、主题同步、MyGo �
 	bash scripts/ci/check-mygo-pitfalls.sh
 	bash scripts/ci/check-file-size.sh
 	bash scripts/ci/check-plugin-sdk.sh
+
+check-fast: ## 开发期 <15s 极速门禁（格式 + 4 静态红线 + 真渲染冒烟 + 改动子包单测）
+	bash scripts/ci/check-fast.sh
+
+merge-parity: ## 协作合并与推送前体检（检测既有测试删改、默认偏好变更、PR 规模与远端热区重叠）
+	bash scripts/ci/check-merge-parity.sh
+
+snapshots: ## 5 秒无头渲染 8 张核心界面状态并合成 build/visual-snapshots/overview.png 总览拼图
+	PLUME_WRITE_SNAPSHOTS=build/visual-snapshots CGO_ENABLED=0 go test -count=1 -run '^TestGenerateVisualSnapshots$$' .
+
+install-hooks: ## 安装可选本地轻量 pre-push 钩子（推送前自动跑 check-fast 与 merge-parity）
+	bash scripts/ci/install-hooks.sh
 
 check: ## 运行与 CI 完全一致的 9 步全量门禁与无头单测
 	bash scripts/ci/check.sh
