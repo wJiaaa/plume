@@ -1,0 +1,244 @@
+package bgjobs
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"plume/internal/core/workspace/sandbox"
+	"plume/internal/core/workspace/scratch"
+)
+
+func TestBashRerouteDirectShortcutAndAdvice(t *testing.T) {
+	allTools := func(name string) bool { return true }
+
+	// 1. 无歧义当场改道。
+	if sc := TranslateDirectShortcut("cat README.md", false, false, allTools); sc == nil || sc.Tool != "read" || sc.Args["path"] != "README.md" {
+		t.Fatalf("cat README.md 应当场改道 read，got=%+v", sc)
+	}
+	if sc := TranslateDirectShortcut("ls -la src", false, false, allTools); sc == nil || sc.Tool != "ls" || sc.Args["path"] != "src" || sc.Args["all"] != true {
+		t.Fatalf("ls -la src 应当场改道 ls，got=%+v", sc)
+	}
+	if sc := TranslateDirectShortcut("rg -n foo_bar internal", false, false, allTools); sc == nil || sc.Tool != "grep" || sc.Args["pattern"] != "foo_bar" {
+		t.Fatalf("rg -n foo_bar internal 应当场改道 grep，got=%+v", sc)
+	}
+	if sc := TranslateDirectShortcut("cat README.md", true, false, allTools); sc != nil {
+		t.Fatalf("带提权 escalate 时不得改道：%v", sc)
+	}
+	if sc := TranslateDirectShortcut("cat a.txt | head -n 5", false, false, allTools); sc != nil {
+		t.Fatalf("含管道元字符不得当场改道：%v", sc)
+	}
+
+	// 2. 7 类拦截建议与 cd && 前缀提示。
+	adviceCases := []struct {
+		cmd    string
+		want   string
+		wantCD bool
+	}{
+		{"cat -n main.go", "read", false},
+		{"head -n 20 main.go", "read", false},
+		{"sed -n '10,40p' main.go", "read", false},
+		{"grep -rn foo src", "grep", false},
+		{"rg -n -g '*.go' foo src", "grep", false},
+		{"find src -name '*.go' -type f", "glob", false},
+		{"fd -e go main src", "glob", false},
+		{"cd sub && ls -la", "ls", true},
+	}
+	for _, tc := range adviceCases {
+		adv := CheckRerouteAdvice(tc.cmd, false, false, allTools)
+		if adv == nil || adv.Tool != tc.want {
+			t.Errorf("cmd=%q 期望改道 %q，got=%+v", tc.cmd, tc.want, adv)
+			continue
+		}
+		if tc.wantCD && !strings.Contains(adv.Message, "`cd`") {
+			t.Errorf("cmd=%q 应包含 cd 提示，got=%q", tc.cmd, adv.Message)
+		}
+	}
+
+	// 3. 明确放行的命令（绝不误拦）。
+	allowCases := []string{
+		"tail -n 50 server.log",
+		"grep -c foo main.go",
+		"grep -v foo main.go",
+		"rg -c foo src",
+		"ls -R src",
+		"ls -t src",
+		"cat -A main.go",
+		"fgrep foo main.go",
+		"find . -name '*.tmp' -delete",
+		"cat a.txt && echo done",
+	}
+	for _, cmd := range allowCases {
+		if adv := CheckRerouteAdvice(cmd, false, false, allTools); adv != nil {
+			t.Errorf("应放行命令 %q，却误拦：%v", cmd, adv)
+		}
+	}
+}
+
+func TestExitStatusOutputBufferAndTerminalSentinel(t *testing.T) {
+	if interp := InterpretExitStatus("rg pattern src", 1, false); interp.Failed {
+		t.Fatalf("rg 退码 1 不应判为失败：%+v", interp)
+	}
+	if interp := InterpretExitStatus("git diff --quiet", 1, false); interp.Failed {
+		t.Fatalf("git diff --quiet 退码 1 不应判为失败：%+v", interp)
+	}
+	if interp := InterpretExitStatus("echo hi", 137, false); !interp.Failed || !strings.Contains(interp.Meaning, "SIGKILL") {
+		t.Fatalf("exit 137 应识别为 SIGKILL：%+v", interp)
+	}
+
+	// OutputBuffer 超长单行 + 错误摘录 + 0600 预览边界。
+	buf := NewOutputBuffer(1)
+	_, _ = buf.Write([]byte("line1\n" + strings.Repeat("x", MaxSingleLineChars+200) + "\n"))
+	formatted, trunc := buf.Format(ModelOutputChars)
+	if !trunc || !strings.Contains(formatted, "line 2 char_offset=") {
+		t.Fatalf("超长单行应截断并带行号/列偏移：%q", formatted)
+	}
+
+	// terminal.exec cmd.exe waitForExit 报错与 POSIX 哨兵解析。
+	if _, err := BuildTerminalCommand(TerminalShellCmd, "/tmp", "echo hi", nil, true, "tok"); err != ErrCmdExeWaitUnsupported {
+		t.Fatalf("cmd.exe waitForExit 必须返回 ErrCmdExeWaitUnsupported，got=%v", err)
+	}
+	tok := NewExitSentinelToken()
+	stmt, err := BuildTerminalCommand(TerminalShellPOSIX, "/tmp", "echo ok", map[string]string{"PLUME_PROJECT_ROOT": "/repo"}, true, tok)
+	if err != nil || !strings.HasPrefix(stmt, " ") || !strings.Contains(stmt, "export PLUME_PROJECT_ROOT='/repo'") {
+		t.Fatalf("POSIX 终端命令拼装异常：stmt=%q err=%v", stmt, err)
+	}
+	if code, ok := ParseExitSentinel("hello\x1b[32m\n__PLUME_EXIT_"+tok+"__:42\n", tok); !ok || code != 42 {
+		t.Fatalf("退出码哨兵解析失败：code=%d ok=%v", code, ok)
+	}
+}
+
+func TestManagerBackgroundLifecycleMonitorAndDevServerStanding(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	sm := scratch.NewManager(dataDir)
+
+	var deliveredMu sync.Mutex
+	var delivered []string
+	mgr := NewManager(sm, func(sessionID, jobID, payload string) {
+		deliveredMu.Lock()
+		delivered = append(delivered, payload)
+		deliveredMu.Unlock()
+	}, nil)
+	mgr.SetPollWaitInterval(30 * time.Millisecond)
+	defer mgr.CloseAll()
+
+	// 1. 后台命令运行、落 0600 日志、含密钥脱敏自动送达。
+	snap, err := mgr.Launch(LaunchRequest{
+		SessionID:       "sess-1",
+		ToolCallID:      "tc-1",
+		Kind:            KindCommand,
+		Command:         "echo 'hello token=sk-proj-secret12345678901234567890'",
+		Description:     "echo secret",
+		CWD:             wsDir,
+		Policy:          sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir},
+		TopLevelDeliver: true,
+	})
+	if err != nil {
+		t.Fatalf("启动后台任务失败：%v", err)
+	}
+	if snap.LogPath == "" {
+		t.Fatal("后台任务应落盘 scratch/tool-output 日志")
+	}
+	if info, err := os.Stat(snap.LogPath); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("tool-output 日志权限应为 0600，got=%v err=%v", info, err)
+	}
+
+	// 等待自动送达完成。
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		deliveredMu.Lock()
+		n := len(delivered)
+		deliveredMu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	deliveredMu.Lock()
+	if len(delivered) == 0 {
+		deliveredMu.Unlock()
+		t.Fatal("顶层会话后台任务结束后应自动送达")
+	}
+	gotPayload := delivered[0]
+	deliveredMu.Unlock()
+	if strings.Contains(gotPayload, "sk-proj-secret12345678901234567890") || !strings.Contains(gotPayload, "[secret]") {
+		t.Fatalf("后台送达正文必须脱敏密钥：%q", gotPayload)
+	}
+
+	// 2. monitor 流式清洗 \r + ANSI 并达到 max_events 后自停。
+	if clean := CleanMonitorLine("loading 10%\rloading 100%\x1b[32m done\x1b[0m  "); clean != "loading 100% done" {
+		t.Fatalf("monitor 行清洗异常：%q", clean)
+	}
+	monDone := make(chan string, 2)
+	monMgr := NewManager(sm, func(_, _, payload string) {
+		monDone <- payload
+	}, nil)
+	defer monMgr.CloseAll()
+	_, err = monMgr.Launch(LaunchRequest{
+		SessionID:       "sess-mon",
+		ToolCallID:      "tc-mon",
+		Kind:            KindMonitor,
+		Command:         "printf 'ev1\\nev2\\nev3\\n'; sleep 30",
+		Description:     "watch events",
+		CWD:             wsDir,
+		Policy:          sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir},
+		TopLevelDeliver: true,
+		MaxEvents:       2,
+		IdleTimeout:     5 * time.Second,
+		GatherDelay:     20 * time.Millisecond,
+		MinInterval:     40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("启动 monitor 失败：%v", err)
+	}
+	select {
+	case p := <-monDone:
+		if !strings.Contains(p, "[Monitor stopped:") {
+			t.Fatalf("monitor 触及 max_events 应自停并带停止说明：%q", p)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待 monitor 触及 max_events 自停超时")
+	}
+
+	// 3. Dev Server 输出本机 URL 自动标记 standing（PendingCount == 0 不挡闲置）。
+	var d ServingDetector
+	if !d.Feed("  Local:   \x1b[36mhttp://localhost:5173/app\x1b[0m\n") {
+		t.Fatal("应识别带 ANSI 颜色的 localhost URL")
+	}
+	if urls := d.URLs(); len(urls) != 1 || urls[0].Port != 5173 {
+		t.Fatalf("识别 URL 异常：%+v", urls)
+	}
+
+	// 4. 按需零 cgo 端口发现：起一个真实本机监听，确认 DiscoverEndpoints 对自身进程发现成功。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+	listenPort := ln.Addr().(*net.TCPAddr).Port
+
+	eps := DiscoverEndpoints(context.Background(), []JobSnapshot{
+		{ID: "self-job", PID: os.Getpid()},
+	})
+	foundSelfPort := false
+	for _, ep := range eps["self-job"] {
+		if ep.Port == listenPort && ep.IsHTTP {
+			foundSelfPort = true
+			break
+		}
+	}
+	if !foundSelfPort {
+		t.Fatalf("零 cgo 端口发现应检测到当前进程监听的端口 %d，got=%+v", listenPort, eps)
+	}
+	_ = filepath.Clean(dataDir)
+}

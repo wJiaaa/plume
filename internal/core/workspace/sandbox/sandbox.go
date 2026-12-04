@@ -53,13 +53,85 @@ func (p *PreparedCmd) Cleanup() {
 	}
 }
 
+// RunningProc 表示已启动的受控子进程（Unix 独立进程组 / Windows Job Object），支持长跑后台任务与强制终止。
+type RunningProc struct {
+	cmd      *exec.Cmd
+	handle   *procHandle
+	cleanup  func()
+	waitOnce sync.Once
+	waitErr  error
+}
+
+// PID 返回子进程 ID（未启动或句柄失效时返回 0）。
+func (r *RunningProc) PID() int {
+	if r == nil || r.cmd == nil || r.cmd.Process == nil {
+		return 0
+	}
+	return r.cmd.Process.Pid
+}
+
+// Wait 等待子进程退出并自动释放沙箱句柄与临时脚本（幂等可重入）。
+func (r *RunningProc) Wait() error {
+	if r == nil {
+		return nil
+	}
+	r.waitOnce.Do(func() {
+		if r.cmd != nil {
+			r.waitErr = r.cmd.Wait()
+		}
+		if r.handle != nil {
+			r.handle.Close()
+		}
+		if r.cleanup != nil {
+			r.cleanup()
+		}
+	})
+	return r.waitErr
+}
+
+// Kill 终止子进程树；force=false 尝试温和终止（Unix SIGTERM），force=true 强杀整个进程树。
+func (r *RunningProc) Kill(force bool) error {
+	if r == nil || r.cmd == nil {
+		return nil
+	}
+	if r.handle != nil {
+		return r.handle.Kill(r.cmd, force)
+	}
+	if r.cmd.Process != nil {
+		return r.cmd.Process.Kill()
+	}
+	return nil
+}
+
+// Start 非阻塞启动受管子进程，返回可随时查 PID、软/硬终止及 Wait 回收的 RunningProc。
+func (p *PreparedCmd) Start() (*RunningProc, error) {
+	if p == nil || p.Cmd == nil {
+		return nil, nil
+	}
+	h, err := startWithProcessTree(p.Cmd)
+	if err != nil {
+		p.Cleanup()
+		return nil, err
+	}
+	cleanup := p.cleanup
+	p.cleanup = nil
+	return &RunningProc{
+		cmd:     p.Cmd,
+		handle:  h,
+		cleanup: cleanup,
+	}, nil
+}
+
 // Run 执行受管子进程（在 Windows 上自动绑定 Job Object 确保子孙进程树完整回收），结束后自动清理资源。
 func (p *PreparedCmd) Run() error {
 	if p == nil || p.Cmd == nil {
 		return nil
 	}
-	defer p.Cleanup()
-	return runWithProcessTree(p.Cmd)
+	rp, err := p.Start()
+	if err != nil {
+		return err
+	}
+	return rp.Wait()
 }
 
 type unavailableError struct{}

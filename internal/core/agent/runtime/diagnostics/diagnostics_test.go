@@ -1,0 +1,115 @@
+package diagnostics
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDiagnosticsStoreDedupRedactPruneAndExport(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "diagnostics.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("打开 diagnostics.db 失败：%v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if info, err := os.Stat(dbPath); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("diagnostics.db 权限应为 0600，got=%v err=%v", info, err)
+	}
+
+	// 1. 写入含密钥命令与重复 systemPrompt/tools/messages 的两次 request，验证内容哈希去重与零密钥进库。
+	sysPrompt := "System prompt with secret sk-proj-1234567890abcdef1234567890"
+	tools := []any{map[string]any{"name": "bash"}}
+	msg1 := map[string]any{"role": "user", "content": "Bearer ghp_secret1234567890abcdefghij"}
+	msg2 := map[string]any{"role": "assistant", "type": "thinking", "thinking": "thought", "signature": "sig-hidden"}
+
+	st.RecordObservation(Observation{
+		SessionID: "s1", At: 1000, Source: SourceUser, Status: StatusDone,
+		Summary: "user prompt", Input: "curl -H 'Authorization: Bearer mySecretToken12345' https://api.test",
+	})
+	st.RecordRequest(Observation{
+		SessionID: "s1", At: 2000, RequestID: "req-1", Provider: "openai", Model: "gpt-5", Status: StatusDone, Summary: "request 1",
+	}, sysPrompt, tools, []any{msg1})
+	st.RecordRequest(Observation{
+		SessionID: "s1", At: 3000, RequestID: "req-2", Provider: "openai", Model: "gpt-5", Status: StatusDone, Summary: "request 2",
+	}, sysPrompt, tools, []any{msg1, msg2})
+	st.RecordObservation(Observation{
+		SessionID: "s1", At: 3500, Source: SourceToolCall, CallID: "call-1", ToolName: "bash", Status: StatusDone,
+		Summary: "run bash", Input: "OPENAI_API_KEY=sk-ant-api03-secretvalue1234567890 echo hi",
+	})
+	st.RecordHookTrace("s1", "call-1", "", HookTraceEntry{
+		Hook:   "tool.approve",
+		Layers: []HookPass{{Plugin: "plume.approval", Order: 1, Outcome: "next"}},
+		Inner:  "ran",
+	})
+	st.RecordHookTrace("s1", "call-1", "", HookTraceEntry{
+		Hook:   "tool.execute",
+		Layers: []HookPass{{Plugin: "plume.guard", Order: 1, Outcome: "next", ChangedInput: true}},
+		Inner:  "ran",
+	})
+
+	// 校验 parts 表内容去重：两次请求共用 sysPrompt/tools/msg1，加上 msg2 恰为 4 行。
+	if partCount := st.CountParts("s1"); partCount != 4 {
+		t.Fatalf("内容哈希去重后 parts 应恰有 4 行，实际=%d", partCount)
+	}
+
+	// 校验按需回读已脱敏（无原始密钥、无 thinking.signature）。
+	req2, err := st.ReadRequest("s1", "req-2")
+	if err != nil || req2 == nil {
+		t.Fatalf("按需回读 req-2 失败：%v", err)
+	}
+	if strings.Contains(string(req2.SystemPrompt), "sk-proj-1234567890abcdef1234567890") {
+		t.Fatalf("parts 中 systemPrompt 未脱敏：%s", string(req2.SystemPrompt))
+	}
+	if len(req2.Messages) != 2 || strings.Contains(string(req2.Messages[0]), "ghp_secret1234567890abcdefghij") || strings.Contains(string(req2.Messages[1]), "sig-hidden") {
+		t.Fatalf("parts 中 messages 未按规则脱敏/清签名：%s", string(req2.Messages[1]))
+	}
+
+	// 2. 校验轨迹聚合（tool.execute 排在 tool.approve 前）及 JSON/MD 导出不含原始请求体与密钥。
+	obsList, err := st.List("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := BuildEntries(obsList)
+	var toolEnt *Entry
+	for i := range entries {
+		if entries[i].CallID == "call-1" {
+			toolEnt = &entries[i]
+			break
+		}
+	}
+	if toolEnt == nil || len(toolEnt.Hooks) != 2 || toolEnt.Hooks[0].Hook != "tool.execute" || toolEnt.Hooks[1].Hook != "tool.approve" {
+		t.Fatalf("工具条目挂接钩子顺序异常：%+v", toolEnt)
+	}
+
+	jsonOut, err := ExportJSON(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mdOut := ExportMarkdown("诊断测试", entries)
+	for _, secret := range []string{"mySecretToken12345", "sk-ant-api03-secretvalue1234567890", "sk-proj-1234567890abcdef1234567890", "System prompt with secret"} {
+		if strings.Contains(string(jsonOut), secret) || strings.Contains(mdOut, secret) {
+			t.Fatalf("导出产物泄漏敏感信息或原始请求体：%q", secret)
+		}
+	}
+
+	// 3. 撤回截断后孤儿 parts（msg2）必须被清理。
+	if err := st.TruncateAfter("s1", 2500); err != nil {
+		t.Fatalf("TruncateAfter 失败：%v", err)
+	}
+	if partCount := st.CountParts("s1"); partCount != 3 {
+		t.Fatalf("撤回截断 req-2 后应清理孤儿 part，期望 3 行，实际=%d", partCount)
+	}
+
+	// 4. 启动 KeepOnly 清理孤儿会话。
+	st.RecordObservation(Observation{SessionID: "dead-sess", At: 5000, Source: SourceNotice, Summary: "stale"})
+	if err := st.KeepOnly(map[string]bool{"s1": true}); err != nil {
+		t.Fatal(err)
+	}
+	deadList, _ := st.List("dead-sess")
+	if len(deadList) != 0 {
+		t.Fatalf("KeepOnly 应清空孤儿会话数据，got=%d", len(deadList))
+	}
+}

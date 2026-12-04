@@ -18,7 +18,7 @@
    - **全仓原子单包上限 ≤ 12**：全仓任意单个 Go 包（含 `internal/app/shell`）手写生产 `.go` 文件数不得超过 **12 个**（历史豁免基线已彻底清零移除）。
 3. **严格自底向上单向依赖白名单（`scripts/ci/check-imports.sh`）**
    - 任何包不得反向引用根包 `plume`；除根 `main.go` 外，任何包不得反向引用 `plume/internal/app/shell`。
-   - **L0/L1 与 `plugin/host` 零 GUI 依赖**：`internal/infra/**`、`internal/core/**` 与 `internal/plugin/host/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅 `core/session` 允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
+   - **L0/L1 与 `plugin/host` 零 GUI 依赖**：`internal/infra/**`、`internal/core/**` 与 `internal/plugin/host/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅受控纯 Go SQLite 白名单 `{core/session, core/agent/runtime/diagnostics, core/documents, core/commands/memory, core/imagegen}` 允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
    - **L2 UI 四级单向递增**：`internal/ui/tokens` → `atoms` → `molecules` → `engines` 严禁逆向依赖，且全系零 `*app`、零业务领域包、零 `plugin/host` 与 `pkg/pluginsdk` 依赖（仅 `tokens/codetheme` 允许 `infra/locales`，`engines/pluginsurface` 允许 `pkg/uischema`）。
    - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 五个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经共享内核 `internal/app/state` 的 `state.Bus` 由 `internal/app/shell/bus_wire.go` 装配。
    - `internal/app/**` 与根包 `plume` 严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`，必须经 `internal/plugin/runtime` 装配。

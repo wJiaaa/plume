@@ -37,32 +37,67 @@ func configureProcessGroup(cmd *exec.Cmd) {
 	}
 }
 
-// runWithProcessTree 启动进程后立即将其纳入带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 的 Job Object，
-// 保证超时、取消或宿主退出时整个子孙进程树立即回收无孤儿进程残留（经互斥锁保护杜绝并发 Use-After-Close 句柄竞态）。
-func runWithProcessTree(cmd *exec.Cmd) error {
-	job, jobErr := createKillOnCloseJob()
-	var jobMu sync.Mutex
-	jobClosed := jobErr != nil || job == 0
-	closeJob := func() {
-		jobMu.Lock()
-		if !jobClosed {
-			jobClosed = true
-			_ = windows.CloseHandle(job)
-		}
-		jobMu.Unlock()
+type procHandle struct {
+	mu     sync.Mutex
+	job    windows.Handle
+	closed bool
+}
+
+func (h *procHandle) Close() {
+	if h == nil {
+		return
 	}
-	if !jobClosed {
-		defer closeJob()
+	h.mu.Lock()
+	if !h.closed && h.job != 0 {
+		h.closed = true
+		_ = windows.CloseHandle(h.job)
+	}
+	h.mu.Unlock()
+}
+
+func (h *procHandle) Kill(cmd *exec.Cmd, force bool) error {
+	if h != nil {
+		h.mu.Lock()
+		if !h.closed && h.job != 0 {
+			_ = windows.TerminateJobObject(h.job, 1)
+			h.closed = true
+			_ = windows.CloseHandle(h.job)
+		}
+		h.mu.Unlock()
+	}
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	if force {
+		killCmd := exec.Command("taskkill", "/PID", strconv.Itoa(cmd.Process.Pid), "/T", "/F")
+		killCmd.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: windows.CREATE_NO_WINDOW,
+		}
+		_ = killCmd.Run()
+	}
+	return cmd.Process.Kill()
+}
+
+// startWithProcessTree 启动进程后立即将其纳入带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 的 Job Object，
+// 保证超时、取消或宿主退出时整个子孙进程树立即回收无孤儿进程残留（经互斥锁保护杜绝并发 Use-After-Close 句柄竞态）。
+func startWithProcessTree(cmd *exec.Cmd) (*procHandle, error) {
+	job, jobErr := createKillOnCloseJob()
+	h := &procHandle{
+		job:    job,
+		closed: jobErr != nil || job == 0,
+	}
+	if !h.closed {
 		origCancel := cmd.Cancel
 		cmd.Cancel = func() error {
-			// 在同一互斥锁内先终止作业树再标记并关闭句柄，彻底消除与 AssignProcessToJobObject / defer closeJob 的并发 UAF。
-			jobMu.Lock()
-			if !jobClosed {
-				_ = windows.TerminateJobObject(job, 1)
-				jobClosed = true
-				_ = windows.CloseHandle(job)
+			// 在同一互斥锁内先终止作业树再标记并关闭句柄，彻底消除与 AssignProcessToJobObject / Close 的并发 UAF。
+			h.mu.Lock()
+			if !h.closed && h.job != 0 {
+				_ = windows.TerminateJobObject(h.job, 1)
+				h.closed = true
+				_ = windows.CloseHandle(h.job)
 			}
-			jobMu.Unlock()
+			h.mu.Unlock()
 			if origCancel != nil {
 				return origCancel()
 			}
@@ -70,19 +105,20 @@ func runWithProcessTree(cmd *exec.Cmd) error {
 		}
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		h.Close()
+		return nil, err
 	}
-	if cmd.Process != nil {
+	if cmd.Process != nil && !h.closed {
 		if ph, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); err == nil {
-			jobMu.Lock()
-			if !jobClosed {
-				_ = windows.AssignProcessToJobObject(job, ph)
+			h.mu.Lock()
+			if !h.closed && h.job != 0 {
+				_ = windows.AssignProcessToJobObject(h.job, ph)
 			}
-			jobMu.Unlock()
+			h.mu.Unlock()
 			_ = windows.CloseHandle(ph)
 		}
 	}
-	return cmd.Wait()
+	return h, nil
 }
 
 func createKillOnCloseJob() (windows.Handle, error) {

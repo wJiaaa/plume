@@ -43,6 +43,28 @@ func buildPlatformCommand(ctx context.Context, policy Policy, spec ShellSpec, sh
 	return exec.CommandContext(ctx, bin, args...), nil, nil, nil
 }
 
-func runWithProcessTree(cmd *exec.Cmd) error {
-	return cmd.Run()
+type procHandle struct{}
+
+func startWithProcessTree(cmd *exec.Cmd) (*procHandle, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &procHandle{}, nil
 }
+
+func (h *procHandle) Kill(cmd *exec.Cmd, force bool) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	sig := syscall.SIGTERM
+	if force {
+		sig = syscall.SIGKILL
+	}
+	err := syscall.Kill(-cmd.Process.Pid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func (h *procHandle) Close() {}

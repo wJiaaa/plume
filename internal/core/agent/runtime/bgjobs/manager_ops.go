@@ -1,0 +1,373 @@
+// manager_ops.go 实现后台任务增量输出读取（30s 退避）、软硬终止、查询统计与会话生命周期清理。
+package bgjobs
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+)
+
+func (m *Manager) onOutputChunk(entry *jobEntry, chunk []byte) {
+	entry.mu.Lock()
+	if entry.logFile != nil {
+		_, _ = entry.logFile.Write(chunk)
+	}
+	_, _ = entry.allBuf.Write(chunk)
+	_, _ = entry.unreadBuf.Write(chunk)
+	becameStanding := false
+	if entry.serving.Feed(string(chunk)) && !entry.standing {
+		entry.standing = true
+		becameStanding = true
+	}
+	mon := entry.monitor
+	entry.mu.Unlock()
+
+	if mon != nil {
+		mon.Feed(string(chunk))
+	}
+	select {
+	case entry.wakeCh <- struct{}{}:
+	default:
+	}
+	if becameStanding {
+		m.notifyChanged(entry.sessionID)
+	}
+}
+
+// ReadOutput 实现 bash_output 增量读取：支持 kill、30s 轮询退避与未读游标推进。
+func (m *Manager) ReadOutput(ctx context.Context, sessionID, jobID string, kill bool) (ReadResult, error) {
+	m.mu.Lock()
+	entry := m.jobs[jobID]
+	pollWait := m.pollWaitInterval
+	m.mu.Unlock()
+	if entry == nil || (sessionID != "" && entry.sessionID != sessionID) {
+		return ReadResult{}, fmt.Errorf("background job not found: %s", jobID)
+	}
+	if kill {
+		entry.mu.Lock()
+		entry.quiet = true
+		entry.status = StatusStopped
+		proc := entry.proc
+		cancel := entry.cancel
+		entry.mu.Unlock()
+		if proc != nil {
+			_ = proc.Kill(true)
+		}
+		if cancel != nil {
+			cancel()
+		}
+		if entry.toolCallID != "" {
+			m.markCallStopped(entry.sessionID, entry.toolCallID)
+		}
+		select {
+		case <-entry.doneCh:
+		case <-time.After(2 * time.Second):
+		}
+		m.notifyChanged(entry.sessionID)
+		return ReadResult{Snapshot: entry.snapshot(), Killed: true}, nil
+	}
+
+	entry.mu.Lock()
+	running := entry.finishedAt == nil
+	lastRead := entry.lastReadAt
+	unreadEmpty := entry.unreadBuf.TotalChars() == 0
+	entry.mu.Unlock()
+
+	if running && !lastRead.IsZero() && pollWait > 0 {
+		remain := pollWait - time.Since(lastRead)
+		if remain > 0 {
+			timer := time.NewTimer(remain)
+			select {
+			case <-entry.doneCh:
+				timer.Stop()
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return ReadResult{}, ctx.Err()
+			}
+		}
+	} else if running && unreadEmpty && pollWait > 0 {
+		wait := min(pollWait, 250*time.Millisecond)
+		timer := time.NewTimer(wait)
+		select {
+		case <-entry.doneCh:
+			timer.Stop()
+		case <-entry.wakeCh:
+			timer.Stop()
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ReadResult{}, ctx.Err()
+		}
+	}
+
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	entry.lastReadAt = time.Now()
+	text, trunc := entry.unreadBuf.Format(ModelOutputChars)
+	nextOrigin := entry.unreadBuf.EndLine()
+	entry.unreadBuf = NewOutputBuffer(nextOrigin)
+	if entry.finishedAt != nil {
+		entry.readFinal = true
+	}
+	if trunc && entry.logPath != "" {
+		text += FullLogHint(entry.logPath)
+	}
+	return ReadResult{
+		Snapshot:  entry.snapshotLocked(),
+		Output:    text,
+		Truncated: trunc,
+	}, nil
+}
+
+// Kill 终止指定后台任务：首次 force=false 温和停机并进入 StatusStopping，二次或 force=true 强杀进程树。
+func (m *Manager) Kill(jobID string, force bool) error {
+	m.mu.Lock()
+	entry := m.jobs[jobID]
+	m.mu.Unlock()
+	if entry == nil {
+		return fmt.Errorf("background job not found: %s", jobID)
+	}
+	entry.mu.Lock()
+	if entry.finishedAt != nil {
+		entry.mu.Unlock()
+		return nil
+	}
+	entry.quiet = true
+	if force || entry.status == StatusStopping {
+		force = true
+		entry.status = StatusStopped
+	} else {
+		entry.status = StatusStopping
+	}
+	proc := entry.proc
+	cancel := entry.cancel
+	sessID := entry.sessionID
+	callID := entry.toolCallID
+	entry.mu.Unlock()
+
+	if callID != "" {
+		m.markCallStopped(sessID, callID)
+	}
+	if proc != nil {
+		_ = proc.Kill(force)
+	}
+	if force && cancel != nil {
+		cancel()
+	}
+	m.notifyChanged(sessID)
+	return nil
+}
+
+// List 返回指定会话（为空则全量）的任务快照列表，按 StartedAt 降序排列。
+func (m *Manager) List(sessionID string) []JobSnapshot {
+	m.mu.Lock()
+	var list []*jobEntry
+	for _, e := range m.jobs {
+		if sessionID == "" || e.sessionID == sessionID {
+			list = append(list, e)
+		}
+	}
+	m.mu.Unlock()
+
+	out := make([]JobSnapshot, 0, len(list))
+	for _, e := range list {
+		out = append(out, e.snapshot())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].StartedAt.After(out[j].StartedAt)
+	})
+	return out
+}
+
+// PendingCount 返回会阻塞会话进入 idle 的非 standing 运行中后台任务数（dev server 与 monitor 不计数）。
+func (m *Manager) PendingCount(sessionID string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, e := range m.jobs {
+		if e.sessionID != sessionID {
+			continue
+		}
+		e.mu.Lock()
+		if e.finishedAt == nil && !e.standing && e.channelAlive && !e.quiet {
+			n++
+		}
+		e.mu.Unlock()
+	}
+	return n
+}
+
+// RunningMonitorsCount 返回指定会话仍在运行的 monitor 数（供环境卡片 attention 点亮，普通服务不计）。
+func (m *Manager) RunningMonitorsCount(sessionID string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, e := range m.jobs {
+		if e.sessionID != sessionID || e.kind != KindMonitor {
+			continue
+		}
+		e.mu.Lock()
+		if e.finishedAt == nil {
+			n++
+		}
+		e.mu.Unlock()
+	}
+	return n
+}
+
+// JobByToolCall 查找与指定 toolCallID 关联的后台任务状态（供工具组行叠加运行/已停态）。
+func (m *Manager) JobByToolCall(sessionID, toolCallID string) (JobSnapshot, bool) {
+	if toolCallID == "" {
+		return JobSnapshot{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.jobs {
+		if e.sessionID == sessionID && e.toolCallID == toolCallID {
+			return e.snapshot(), true
+		}
+	}
+	return JobSnapshot{}, false
+}
+
+// StopSession 在用户按停时调用：强停该会话所有 monitor，普通后台命令仅断开送达通道继续运行。
+func (m *Manager) StopSession(sessionID string) {
+	var monitors []string
+	m.mu.Lock()
+	for id, e := range m.jobs {
+		if e.sessionID != sessionID {
+			continue
+		}
+		e.mu.Lock()
+		e.channelAlive = false
+		if e.kind == KindMonitor && e.finishedAt == nil {
+			monitors = append(monitors, id)
+		}
+		e.mu.Unlock()
+	}
+	m.mu.Unlock()
+	for _, id := range monitors {
+		_ = m.Kill(id, true)
+	}
+	m.notifyChanged(sessionID)
+}
+
+// CancelCalls 在撤回/编辑重发截断消息时，仅断开并清理被截断 toolCallIDs 对应的后台通道与 monitor。
+func (m *Manager) CancelCalls(sessionID string, callIDs map[string]bool) {
+	if len(callIDs) == 0 {
+		return
+	}
+	var monitors []string
+	m.mu.Lock()
+	for id, e := range m.jobs {
+		if e.sessionID != sessionID || !callIDs[e.toolCallID] {
+			continue
+		}
+		e.mu.Lock()
+		e.channelAlive = false
+		if e.kind == KindMonitor && e.finishedAt == nil {
+			monitors = append(monitors, id)
+		}
+		e.mu.Unlock()
+	}
+	if dropped := m.stopped[sessionID]; dropped != nil {
+		for cid := range callIDs {
+			delete(dropped, cid)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range monitors {
+		_ = m.Kill(id, true)
+	}
+	m.notifyChanged(sessionID)
+}
+
+// TerminateSession 在归档或删除会话时强杀该会话全部运行中后台任务并移除记录。
+func (m *Manager) TerminateSession(sessionID string) {
+	var ids []string
+	m.mu.Lock()
+	for id, e := range m.jobs {
+		if e.sessionID == sessionID {
+			ids = append(ids, id)
+		}
+	}
+	delete(m.stopped, sessionID)
+	m.mu.Unlock()
+	for _, id := range ids {
+		_ = m.Kill(id, true)
+	}
+	m.mu.Lock()
+	for _, id := range ids {
+		delete(m.jobs, id)
+	}
+	m.mu.Unlock()
+	m.notifyChanged(sessionID)
+}
+
+// CloseAll 在应用退出时强杀所有会话的全部运行中后台任务。
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.jobs))
+	for id := range m.jobs {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		_ = m.Kill(id, true)
+	}
+}
+
+func (m *Manager) markCallStopped(sessionID, callID string) {
+	m.mu.Lock()
+	if m.stopped[sessionID] == nil {
+		m.stopped[sessionID] = map[string]bool{}
+	}
+	m.stopped[sessionID][callID] = true
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyChanged(sessionID string) {
+	if m.onChanged != nil {
+		m.onChanged(sessionID)
+	}
+}
+
+func (e *jobEntry) snapshot() JobSnapshot {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.snapshotLocked()
+}
+
+func (e *jobEntry) snapshotLocked() JobSnapshot {
+	var exitCopy *int
+	if e.exitCode != nil {
+		v := *e.exitCode
+		exitCopy = &v
+	}
+	var finCopy *time.Time
+	if e.finishedAt != nil {
+		t := *e.finishedAt
+		finCopy = &t
+	}
+	return JobSnapshot{
+		ID:          e.id,
+		SessionID:   e.sessionID,
+		ToolCallID:  e.toolCallID,
+		Kind:        e.kind,
+		Command:     e.command,
+		Description: e.description,
+		CWD:         e.cwd,
+		Status:      e.status,
+		PID:         e.pid,
+		ExitCode:    exitCopy,
+		ErrText:     e.errText,
+		LogPath:     e.logPath,
+		LogAddress:  e.logAddress,
+		Standing:    e.standing,
+		StartedAt:   e.startedAt,
+		FinishedAt:  finCopy,
+		Advertised:  e.serving.URLs(),
+	}
+}

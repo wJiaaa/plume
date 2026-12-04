@@ -1,0 +1,114 @@
+// Package redact 提供全仓统一的密钥脱敏与诊断内容净化能力（纯 Go 标准库，零外部依赖）。
+// 覆盖 diagnostics.db、日志、命令文本、工具出参、导出文本与未来 MCP/记忆链路，防止凭据外泄。
+package redact
+
+import (
+	"regexp"
+	"strings"
+)
+
+const Placeholder = "[secret]"
+
+var (
+	// 1. PEM 私钥整块脱敏（多行）。
+	pemBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	// 2. HTTP Authorization / Bearer / Basic 凭据头。
+	authHeaderRe = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{8,})`)
+	// 3. 常见认证请求头（x-api-key / api-key / x-auth-token 等）。
+	apiKeyHeaderRe = regexp.MustCompile(`(?i)\b(x-api-key|api-key|x-auth-token|x-access-token|private-token)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{8,})["']?`)
+	// 4. URL 内嵌用户密码（https://user:pass@host）。
+	urlCredRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'` + "`" + `]+:)([^/\s@"'` + "`" + `]+)(@)`)
+	// 5. 知名云与模型供应商密钥前缀（OpenAI/Anthropic/GitHub/GitLab/Slack/AWS/Google/Stripe/HuggingFace/npm）。
+	knownPrefixRe = regexp.MustCompile(`\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{14,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|(?:rk|pk|sk)_(?:live|test)_[0-9A-Za-z]{16,})\b`)
+	// 6. JWT 三段式令牌（header.payload.signature，header 以 eyJ 开头）。
+	jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
+	// 7. 命令行/环境变量/JSON 键值中的敏感字段（KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL）。
+	kvSecretRe = regexp.MustCompile(`(?i)("?(?:[A-Z0-9_.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|session[_-]?token|bearer[_-]?token|cookie|credential))"?\s*[:=]\s*["']?)([^\s"',;}{` + "`" + `]{6,})(["']?)`)
+	// 8. curl -u user:pass / --user user:pass / -H 'Authorization: ...' 简写密码。
+	curlUserRe = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)\s+["']?[^:\s"']+:?)([^\s"']{3,})(["']?)`)
+)
+
+// Text 对任意原始文本执行全套密钥与凭据脱敏，替换为统一占位符 [secret]。
+func Text(s string) string {
+	if s == "" {
+		return s
+	}
+	out := pemBlockRe.ReplaceAllString(s, Placeholder)
+	out = authHeaderRe.ReplaceAllString(out, "${1}"+Placeholder)
+	out = apiKeyHeaderRe.ReplaceAllString(out, "${1}: "+Placeholder)
+	out = urlCredRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
+	out = knownPrefixRe.ReplaceAllString(out, Placeholder)
+	out = jwtRe.ReplaceAllString(out, Placeholder)
+	out = curlUserRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
+	out = kvSecretRe.ReplaceAllStringFunc(out, func(m string) string {
+		sub := kvSecretRe.FindStringSubmatch(m)
+		if len(sub) < 4 {
+			return m
+		}
+		val := strings.TrimSpace(sub[2])
+		// 跳过明显非密钥的占位词或布尔值。
+		low := strings.ToLower(val)
+		if low == Placeholder || low == "true" || low == "false" || low == "null" || low == "none" || strings.HasPrefix(val, "$") {
+			return m
+		}
+		return sub[1] + Placeholder + sub[3]
+	})
+	return out
+}
+
+// SanitizeDiagnosticMap 递归净化诊断落盘前的任意 JSON 树：
+// 1. 按 Electron 基线规则清除 image 块的 data（保留 media 标识，不误伤工具参数中名为 data 的普通字段）；
+// 2. 清除 thinking 块的 signature 与 encrypted 密文字段；
+// 3. 对全部字符串值做密钥脱敏，且拦截敏感键名（authorization/x-api-key/apiKey/token/secret/password）。
+func SanitizeDiagnosticMap(v any) any {
+	switch cur := v.(type) {
+	case string:
+		return Text(cur)
+	case []any:
+		out := make([]any, len(cur))
+		for i, item := range cur {
+			out[i] = SanitizeDiagnosticMap(item)
+		}
+		return out
+	case map[string]any:
+		typ, _ := cur["type"].(string)
+		_, hasMime := cur["mimeType"].(string)
+		_, hasMediaType := cur["media_type"].(string)
+		isImageBlock := typ == "image" && (hasMime || hasMediaType || cur["media"] != nil || cur["path"] != nil)
+		isThinkingBlock := typ == "thinking" && cur["thinking"] != nil
+
+		out := make(map[string]any, len(cur))
+		for k, val := range cur {
+			if isImageBlock && k == "data" {
+				out[k] = ""
+				continue
+			}
+			if isThinkingBlock && (k == "signature" || k == "encrypted") {
+				continue
+			}
+			if isSensitiveHeaderOrKey(k) {
+				if sv, ok := val.(string); ok && strings.TrimSpace(sv) != "" {
+					out[k] = Placeholder
+					continue
+				}
+			}
+			out[k] = SanitizeDiagnosticMap(val)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func isSensitiveHeaderOrKey(key string) bool {
+	low := strings.ToLower(strings.TrimSpace(key))
+	switch low {
+	case "authorization", "x-api-key", "api-key", "apikey", "api_key",
+		"access_token", "accesstoken", "refresh_token", "refreshtoken",
+		"client_secret", "clientsecret", "private_key", "privatekey",
+		"password", "passwd", "secret", "x-auth-token":
+		return true
+	default:
+		return false
+	}
+}

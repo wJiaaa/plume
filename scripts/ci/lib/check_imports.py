@@ -709,8 +709,21 @@ ALLOWED_MATRIX = {
     "plume/internal/core/workspace/gitutil": {
         "plume/internal/infra/locales",
     },
+    "plume/internal/core/agent/runtime/bgjobs": {
+        "plume/internal/core/workspace",
+        "plume/internal/core/workspace/sandbox",
+        "plume/internal/core/workspace/scratch",
+        "plume/internal/infra/redact",
+    },
+    "plume/internal/core/agent/runtime/wakeups": set(),
+    "plume/internal/core/agent/runtime/diagnostics": {
+        "plume/internal/infra/redact",
+    },
     "plume/internal/core/workspace/project": {
         "plume/internal/infra/locales",
+    },
+    "plume/internal/core/workspace/project/scripts": {
+        "plume/internal/core/agent/runtime/bgjobs",
     },
     "plume/internal/core/workspace/resources": {
         "plume/internal/core/workspace",
@@ -727,6 +740,7 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/doctext": set(),
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/platform": set(),
+    "plume/internal/infra/redact": set(),
     "plume/internal/infra/storage/prefs": set(),
     "plume/internal/infra/storage/vault": set(),
     "plume/internal/plugin/host": {
@@ -822,13 +836,18 @@ DOMAIN_OR_BASE = {
     "plume/internal/core/agent/delivery",
     "plume/internal/core/agent/guard",
     "plume/internal/core/agent/prompt",
+    "plume/internal/core/agent/runtime/bgjobs",
+    "plume/internal/core/agent/runtime/diagnostics",
+    "plume/internal/core/agent/runtime/wakeups",
     "plume/internal/core/agent/tools",
+    "plume/internal/core/agent/workflow",
     "plume/internal/core/commands",
     "plume/internal/core/workspace",
     "plume/internal/core/workspace/approval",
     "plume/internal/core/workspace/filechanges",
     "plume/internal/core/workspace/sandbox",
     "plume/internal/core/workspace/project",
+    "plume/internal/core/workspace/project/scripts",
     "plume/internal/core/workspace/gitutil",
     "plume/internal/core/llm",
     "plume/internal/core/llm/anthropic",
@@ -847,6 +866,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/infra/assets",
     "plume/internal/infra/doctext",
     "plume/internal/infra/platform",
+    "plume/internal/infra/redact",
     "plume/internal/infra/locales",
     "plume/internal/plugin/host",
     "plume/internal/plugin/host/transport",
