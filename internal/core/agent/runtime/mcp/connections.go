@@ -111,35 +111,6 @@ func (m *Manager) DeferredSessions() *store.DeferredSessions { return m.deferred
 // ExternalRegistry 返回外部应用（含 Magpie 资源库）接管注册表。
 func (m *Manager) ExternalRegistry() *store.ExternalRegistry { return m.external }
 
-// SetElicitHandler 动态设置或替换 Elicitation 表单交互处理器。
-func (m *Manager) SetElicitHandler(h ElicitHandler) {
-	m.elicitMu.Lock()
-	m.elicitHandler = h
-	m.elicitMu.Unlock()
-}
-
-// SetDocumentPreviewOpener 挂接 Phase 8 统一只读文档预览面板回调。
-func (m *Manager) SetDocumentPreviewOpener(opener DocumentPreviewOpener) {
-	m.openerMu.Lock()
-	m.opener = opener
-	m.openerMu.Unlock()
-}
-
-// OpenDocumentPreview 经安全校验与内容寻址只读句柄触发已挂接的 DocumentPreviewOpener。
-func (m *Manager) OpenDocumentPreview(ctx context.Context, sessionID string, doc DocumentRef) error {
-	m.openerMu.RLock()
-	opener := m.opener
-	m.openerMu.RUnlock()
-	if opener == nil {
-		return errors.New("mcp: document preview opener is not configured")
-	}
-	if !content.IsValidDocumentList([]DocumentRef{doc}) {
-		return errors.New("mcp: invalid document ref")
-	}
-	req := m.documents.BuildPreviewRequest(sessionID, doc)
-	return opener.OpenDocumentPreview(ctx, req)
-}
-
 // Sync 将当前连接池增量对齐到最新服务器配置列表（异步在后台建立连接，不阻塞调用方）。
 // retry=true 时对上次处于 failed/needs-login/missing 状态的服务重新发起连接尝试。
 func (m *Manager) Sync(servers []ServerConfig, retry bool) {
@@ -165,6 +136,7 @@ func (m *Manager) Sync(servers []ServerConfig, retry bool) {
 	for id, sl := range m.slots {
 		if _, ok := wanted[id]; !ok {
 			delete(m.slots, id)
+			sl.detach()
 			toStop = append(toStop, sl)
 		}
 	}
@@ -173,6 +145,7 @@ func (m *Manager) Sync(servers []ServerConfig, retry bool) {
 		for sid, sl := range sessMap {
 			if !ok || !srv.PerSession || sl.launchKey != store.LaunchKey(srv) {
 				delete(sessMap, sid)
+				sl.detach()
 				toStop = append(toStop, sl)
 			}
 		}
@@ -234,9 +207,11 @@ func (m *Manager) Reconnect(ctx context.Context, serverID string) error {
 		m.mu.Unlock()
 		return errors.New("mcp: manager is closed")
 	}
+	m.bgWG.Add(1)
 	sl := m.slots[serverID]
 	sessSlots := m.detachPerSessionLocked(serverID, "")
 	m.mu.Unlock()
+	defer m.bgWG.Done()
 
 	for _, s := range sessSlots {
 		m.stopSlot(s, StateDisabled)
@@ -334,10 +309,12 @@ func (m *Manager) CloseAll() error {
 	m.closed = true
 	var all []*slot
 	for _, sl := range m.slots {
+		sl.detach()
 		all = append(all, sl)
 	}
 	for _, sessMap := range m.perSession {
 		for _, sl := range sessMap {
+			sl.detach()
 			all = append(all, sl)
 		}
 	}
@@ -361,6 +338,7 @@ func (m *Manager) detachPerSessionLocked(serverID, sessionID string) []*slot {
 	var out []*slot
 	for sid, sl := range sessMap {
 		if sessionID == "" || sid == sessionID {
+			sl.detach()
 			out = append(out, sl)
 			delete(sessMap, sid)
 		}

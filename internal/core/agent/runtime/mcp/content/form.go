@@ -353,9 +353,30 @@ func floatProp(m map[string]any, key string) *float64 {
 }
 
 func intProp(m map[string]any, key string) *int {
-	if v, ok := asFloat64(m[key]); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
-		n := int(v)
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return nil
+	}
+	if iv, ok := exactInt64(raw); ok {
+		if iv < 0 || iv > math.MaxInt {
+			return nil
+		}
+		n := int(iv)
 		return &n
 	}
-	return nil
+	v, ok := asFloat64(raw)
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v < 0 {
+		return nil
+	}
+	// float64(math.MaxInt) 在 64 位平台上会舍入为 +2^63（0x1p63），强转 int 会静默溢出为负数，
+	// 按平台严格开区间上界过滤。
+	var maxIntExclusive float64 = 0x1p63
+	if math.MaxInt == math.MaxInt32 {
+		maxIntExclusive = 0x1p31
+	}
+	if v >= maxIntExclusive {
+		return nil
+	}
+	n := int(v)
+	return &n
 }

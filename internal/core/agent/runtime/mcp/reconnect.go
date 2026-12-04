@@ -4,8 +4,11 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"plume/internal/core/agent/runtime/mcp/oauth"
 	"plume/internal/core/agent/runtime/mcp/transport"
@@ -20,11 +23,12 @@ func (m *Manager) handleUnexpectedClose(sl *slot, gen uint64, isShared bool, clo
 	}
 
 	sl.mu.Lock()
-	if sl.generation != gen || sl.state != StateConnected {
+	if sl.detached || sl.generation != gen || sl.state != StateConnected {
 		sl.mu.Unlock()
 		return
 	}
 	sl.client = nil
+	sl.danglingCalls = make(map[*activeCall]struct{})
 	// 连接稳定运行达到 StableWindow（默认 30s）后，重试计数器清零。
 	if !sl.connectedAt.IsZero() && m.clock.Now().Sub(sl.connectedAt) >= m.policy.StableWindow {
 		sl.attempt = 0
@@ -52,7 +56,7 @@ func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err 
 	isUnauthorized := errors.As(err, &needsLogin) || errors.Is(err, transport.ErrUnauthorized)
 
 	sl.mu.Lock()
-	if sl.generation != gen {
+	if sl.detached || sl.generation != gen {
 		sl.mu.Unlock()
 		return
 	}
@@ -96,6 +100,9 @@ func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err 
 // scheduleRetryLocked 须在持有 sl.mu 时调用；返回值指示调用方在释放 sl.mu 后是否需要触发 rebuildTools，
 // 严禁在持有 sl.mu 期间调用 m.goBackground（避免 sl.mu -> m.mu 逆向锁序）。
 func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, startGrace bool) bool {
+	if sl.detached {
+		return false
+	}
 	sl.attempt++
 	sl.errMsg = sanitizeTextWithSecrets(sl.secrets, errMsg)
 	if sl.attempt > m.policy.MaxAttempts {
@@ -110,22 +117,24 @@ func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, st
 	sl.generation++
 	gen := sl.generation
 
-	// 首次断线进入重连时启动 15s 工具清单保留宽限期；到期仍未恢复则撤下旧工具表。
+	// 首次断线进入重连时启动 15s 工具清单保留宽限期；到期经 goBackground 纳入 bgWG 撤下旧工具表。
 	if startGrace && len(sl.tools) > 0 {
 		sl.toolsPreserved = true
 		if sl.graceTimer != nil {
 			sl.graceTimer.Stop()
 		}
 		sl.graceTimer = m.clock.AfterFunc(m.policy.ToolsGracePeriod, func() {
-			sl.mu.Lock()
-			expired := sl.state == StateReconnecting && sl.toolsPreserved
-			if expired {
-				sl.toolsPreserved = false
-			}
-			sl.mu.Unlock()
-			if expired && isShared {
-				m.rebuildTools()
-			}
+			m.goBackground(func() {
+				sl.mu.Lock()
+				expired := !sl.detached && sl.state == StateReconnecting && sl.toolsPreserved
+				if expired {
+					sl.toolsPreserved = false
+				}
+				sl.mu.Unlock()
+				if expired && isShared {
+					m.rebuildTools()
+				}
+			})
 		})
 	}
 
@@ -142,7 +151,7 @@ func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, st
 				return
 			}
 			sl.mu.Lock()
-			match := sl.generation == gen
+			match := !sl.detached && sl.generation == gen
 			sl.mu.Unlock()
 			if match {
 				m.startSlot(sl)
@@ -226,4 +235,45 @@ func sanitizeSlotText(sl *slot, msg string) string {
 
 func sanitizeTextWithSecrets(secrets []string, msg string) string {
 	return transport.SanitizeText(msg, secrets)
+}
+
+func explainSlotStderr(sl *slot) string {
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.state == StateConnected || len(sl.stderr) == 0 {
+		return ""
+	}
+	tail := sl.stderr
+	if len(tail) > 5 {
+		tail = tail[len(tail)-5:]
+	}
+	return "\n\nThe server's last stderr output:\n" + strings.Join(tail, "\n")
+}
+
+func formatApprovalArgs(args map[string]any) string {
+	raw, err := json.MarshalIndent(args, "", "  ")
+	if err != nil {
+		return "{}"
+	}
+	return truncateUTF8Bytes(string(raw), 2000)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	if cut == 0 {
+		// 单个多字节字符即超过 maxBytes 时退回空串，保持结果合法 UTF-8 且不越界。
+		if _, size := utf8.DecodeRuneInString(s); size > maxBytes {
+			return ""
+		}
+	}
+	return s[:cut]
 }

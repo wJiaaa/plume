@@ -3,13 +3,11 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -18,6 +16,10 @@ import (
 
 func (m *Manager) rebuildTools() {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
 	order := append([]string(nil), m.order...)
 	slotsCopy := make([]*slot, 0, len(order))
 	for _, id := range order {
@@ -32,7 +34,7 @@ func (m *Manager) rebuildTools() {
 
 	for _, sl := range slotsCopy {
 		sl.mu.Lock()
-		live := sl.state == StateConnected || (sl.state == StateReconnecting && sl.toolsPreserved)
+		live := !sl.detached && (sl.state == StateConnected || (sl.state == StateReconnecting && sl.toolsPreserved))
 		server := sl.server.Clone()
 		rawTools := append([]transport.RawTool(nil), sl.tools...)
 		sl.mu.Unlock()
@@ -62,6 +64,10 @@ func (m *Manager) rebuildTools() {
 	}
 
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
 	m.registered = registered
 	cb := m.opts.OnToolsChanged
 	m.mu.Unlock()
@@ -241,6 +247,16 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 		Timeout:              m.callTimeout,
 		ResetTimeoutOnUpdate: true,
 		OnProgress:           onProgress,
+		OnAbandoned: func() func() {
+			targetSlot.mu.Lock()
+			targetSlot.danglingCalls[callToken] = struct{}{}
+			targetSlot.mu.Unlock()
+			return func() {
+				targetSlot.mu.Lock()
+				delete(targetSlot.danglingCalls, callToken)
+				targetSlot.mu.Unlock()
+			}
+		},
 	})
 	if err != nil {
 		if errors.Is(err, transport.ErrRequestTimeout) && baseCtx.Err() == nil {
@@ -300,8 +316,13 @@ func (m *Manager) slotForCall(serverID, sessionID string) (*slot, bool) {
 		return nil, false
 	}
 	shared.mu.Lock()
+	sharedDetached := shared.detached
 	srv := shared.server.Clone()
 	shared.mu.Unlock()
+	if sharedDetached {
+		m.mu.Unlock()
+		return nil, false
+	}
 	if !srv.PerSession || sessionID == "" {
 		m.mu.Unlock()
 		return shared, true
@@ -318,14 +339,20 @@ func (m *Manager) slotForCall(serverID, sessionID string) (*slot, bool) {
 		sessMap[sessionID] = sl
 		m.mu.Unlock()
 		if !m.goBackground(func() { m.startSlot(sl) }) {
+			sl.detach()
+			m.stopSlot(sl, StateDisabled)
 			return nil, false
 		}
 		return sl, true
 	}
 	m.mu.Unlock()
 
-	// 在持锁内同步将 StateFailed 改置为 StateConnecting，防止并发双重重启及 waitSlotReady 穿透。
+	// 在持锁内同步校验 detached 并将 StateFailed 改置为 StateConnecting，防止并发复活或双重重启。
 	sl.mu.Lock()
+	if sl.detached {
+		sl.mu.Unlock()
+		return nil, false
+	}
 	needRestart := sl.state == StateFailed
 	if needRestart {
 		sl.server = srv
@@ -340,45 +367,4 @@ func (m *Manager) slotForCall(serverID, sessionID string) (*slot, bool) {
 		}
 	}
 	return sl, true
-}
-
-func explainSlotStderr(sl *slot) string {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	if sl.state == StateConnected || len(sl.stderr) == 0 {
-		return ""
-	}
-	tail := sl.stderr
-	if len(tail) > 5 {
-		tail = tail[len(tail)-5:]
-	}
-	return "\n\nThe server's last stderr output:\n" + strings.Join(tail, "\n")
-}
-
-func formatApprovalArgs(args map[string]any) string {
-	raw, err := json.MarshalIndent(args, "", "  ")
-	if err != nil {
-		return "{}"
-	}
-	return truncateUTF8Bytes(string(raw), 2000)
-}
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		return s
-	}
-	cut := 0
-	for i := range s {
-		if i > maxBytes {
-			break
-		}
-		cut = i
-	}
-	if cut == 0 {
-		// 单个多字节字符即超过 maxBytes 时退回空串，保持结果合法 UTF-8 且不越界。
-		if _, size := utf8.DecodeRuneInString(s); size > maxBytes {
-			return ""
-		}
-	}
-	return s[:cut]
 }

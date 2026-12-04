@@ -142,3 +142,60 @@ func TestFormIntegerOverflowRejected(t *testing.T) {
 		t.Fatalf("float64 MinInt64 (-2^63) should pass, got out=%+v probs=%+v", out, probs)
 	}
 }
+
+// TestFormMinMaxLengthOverflowRejected 回归测试 P2-4：
+// string 字段的 minLength / maxLength 为超大浮点（如 1e20、float64(math.MaxInt64)）或非整数时，
+// intProp 必须拒绝（返回 nil），绝不能溢出翻转为负数导致合法字符串校验失败。
+func TestFormMinMaxLengthOverflowRejected(t *testing.T) {
+	badValues := []any{
+		1e20,
+		-1e20,
+		float64(math.MaxInt64),
+		math.MaxFloat64,
+		-math.MaxFloat64,
+		math.NaN(),
+		math.Inf(1),
+		3.5,
+		-1.0,
+	}
+	for _, bad := range badValues {
+		fields, err := content.ParseFormSchema(map[string]any{
+			"type":     "object",
+			"required": []any{"name"},
+			"properties": map[string]any{
+				"name": map[string]any{
+					"type":      "string",
+					"minLength": bad,
+					"maxLength": bad,
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ParseFormSchema unexpected error for %v: %v", bad, err)
+		}
+		if len(fields) != 1 || fields[0].MinLength != nil || fields[0].MaxLength != nil {
+			t.Fatalf("expected overflowing/invalid length %v to be ignored (nil), got min=%v max=%v", bad, fields[0].MinLength, fields[0].MaxLength)
+		}
+		if out, probs := content.ValidateFormValues(fields, map[string]any{"name": "hello"}); len(probs) != 0 || out["name"] != "hello" {
+			t.Fatalf("valid string must not fail due to overflowed length bound %v: probs=%+v", bad, probs)
+		}
+	}
+
+	// 合法非负整数边界仍应正常生效。
+	fields, err := content.ParseFormSchema(map[string]any{
+		"type":     "object",
+		"required": []any{"name"},
+		"properties": map[string]any{
+			"name": map[string]any{"type": "string", "minLength": float64(2), "maxLength": float64(4)},
+		},
+	})
+	if err != nil || len(fields) != 1 || fields[0].MinLength == nil || *fields[0].MinLength != 2 || fields[0].MaxLength == nil || *fields[0].MaxLength != 4 {
+		t.Fatalf("valid minLength/maxLength failed to parse: err=%v fields=%+v", err, fields)
+	}
+	if _, probs := content.ValidateFormValues(fields, map[string]any{"name": "a"}); probs["name"] != "minLength" {
+		t.Fatalf("expected minLength problem, got %+v", probs)
+	}
+	if _, probs := content.ValidateFormValues(fields, map[string]any{"name": "abcde"}); probs["name"] != "maxLength" {
+		t.Fatalf("expected maxLength problem, got %+v", probs)
+	}
+}

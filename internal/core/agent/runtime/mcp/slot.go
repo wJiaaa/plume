@@ -47,18 +47,31 @@ type slot struct {
 	graceTimer     Timer
 	stateCh        chan struct{}
 	activeCalls    map[*activeCall]struct{}
+	danglingCalls  map[*activeCall]struct{}
+	detached       bool
 	connectCancel  context.CancelFunc
 }
 
 func newSlot(server ServerConfig, launchKey string, shared bool) *slot {
 	return &slot{
-		server:      server.Clone(),
-		launchKey:   launchKey,
-		shared:      shared,
-		state:       StateConnecting,
-		stateCh:     make(chan struct{}),
-		activeCalls: make(map[*activeCall]struct{}),
+		server:        server.Clone(),
+		launchKey:     launchKey,
+		shared:        shared,
+		state:         StateConnecting,
+		stateCh:       make(chan struct{}),
+		activeCalls:   make(map[*activeCall]struct{}),
+		danglingCalls: make(map[*activeCall]struct{}),
 	}
+}
+
+// detach 将槽位标记为不可逆终态，阻止并发 startSlot/restartSlot/slotForCall 复活僵尸子进程。
+// 可在持有 m.mu 时安全调用（严格遵守 m.mu -> sl.mu 单向锁序），仅执行纯内存状态标记不触发阻塞 IO。
+func (s *slot) detach() {
+	s.mu.Lock()
+	s.detached = true
+	s.generation++
+	s.cancelTimersLocked()
+	s.mu.Unlock()
 }
 
 func (s *slot) setStateLocked(next ServerState) {
@@ -82,6 +95,9 @@ func (s *slot) cancelTimersLocked() {
 
 func (m *Manager) stopSlot(sl *slot, next ServerState) {
 	sl.mu.Lock()
+	if sl.detached && next != StateDisabled {
+		next = StateDisabled
+	}
 	sl.generation++
 	sl.cancelTimersLocked()
 	cancel := sl.connectCancel
@@ -93,6 +109,7 @@ func (m *Manager) stopSlot(sl *slot, next ServerState) {
 	sl.prompts = nil
 	sl.toolsPreserved = false
 	sl.attempt = 0
+	sl.danglingCalls = make(map[*activeCall]struct{})
 	sl.setStateLocked(next)
 	isShared := sl.shared
 	sl.mu.Unlock()
@@ -109,11 +126,24 @@ func (m *Manager) stopSlot(sl *slot, next ServerState) {
 }
 
 func (m *Manager) restartSlot(sl *slot) {
+	sl.mu.Lock()
+	detached := sl.detached
+	sl.mu.Unlock()
+	if detached {
+		m.stopSlot(sl, StateDisabled)
+		return
+	}
 	m.stopSlot(sl, StateConnecting)
 	m.mu.RLock()
 	closed := m.closed
 	m.mu.RUnlock()
 	if closed {
+		return
+	}
+	sl.mu.Lock()
+	detached = sl.detached
+	sl.mu.Unlock()
+	if detached {
 		return
 	}
 	m.startSlot(sl)
@@ -127,6 +157,11 @@ func (m *Manager) startSlot(sl *slot) {
 		return
 	}
 	sl.mu.Lock()
+	if sl.detached {
+		sl.mu.Unlock()
+		m.mu.RUnlock()
+		return
+	}
 	sl.generation++
 	gen := sl.generation
 	declared := sl.server.Clone()
@@ -155,7 +190,7 @@ func (m *Manager) startSlot(sl *slot) {
 			return true
 		}
 		sl.mu.Lock()
-		stale := sl.generation != gen
+		stale := sl.detached || sl.generation != gen
 		sl.mu.Unlock()
 		return stale
 	}
@@ -169,7 +204,7 @@ func (m *Manager) startSlot(sl *slot) {
 	missing := store.MissingFor(declared, envMap)
 	if len(missing) > 0 {
 		sl.mu.Lock()
-		if sl.generation == gen {
+		if !sl.detached && sl.generation == gen {
 			sl.missing = missing
 			sl.attempt = 0
 			sl.tools = nil
@@ -187,7 +222,7 @@ func (m *Manager) startSlot(sl *slot) {
 	secrets := store.SecretValues(declared, envMap)
 
 	sl.mu.Lock()
-	if sl.generation == gen {
+	if !sl.detached && sl.generation == gen {
 		sl.secrets = append([]string(nil), secrets...)
 	}
 	sl.mu.Unlock()
@@ -201,7 +236,7 @@ func (m *Manager) startSlot(sl *slot) {
 
 	onStderr := func(line string) {
 		sl.mu.Lock()
-		if sl.generation == gen {
+		if !sl.detached && sl.generation == gen {
 			sl.stderr = append(sl.stderr, line)
 			if len(sl.stderr) > transport.MaxStderrLines {
 				sl.stderr = append([]string(nil), sl.stderr[len(sl.stderr)-transport.MaxStderrLines:]...)
@@ -282,7 +317,7 @@ func (m *Manager) startSlot(sl *slot) {
 					return
 				}
 				sl.mu.Lock()
-				if sl.generation != gen || sl.state != StateConnected {
+				if sl.detached || sl.generation != gen || sl.state != StateConnected {
 					sl.mu.Unlock()
 					return
 				}
@@ -301,7 +336,7 @@ func (m *Manager) startSlot(sl *slot) {
 				defer pcancel()
 				if updated, perr := m.fetchPrompts(pctx, client); perr == nil {
 					sl.mu.Lock()
-					if sl.generation == gen && sl.state == StateConnected {
+					if !sl.detached && sl.generation == gen && sl.state == StateConnected {
 						sl.prompts = updated
 					}
 					sl.mu.Unlock()
@@ -310,7 +345,7 @@ func (m *Manager) startSlot(sl *slot) {
 		})
 	}
 
-	// 严格遵循 m.mu -> sl.mu 锁序，并复检 connClosed 杜绝启动末期丢失断连而永久卡死在 StateConnected。
+	// 严格遵循 m.mu -> sl.mu 锁序，并复检 detached/connClosed 杜绝启动末期复活僵尸进程或丢失断连。
 	m.mu.RLock()
 	if m.closed {
 		m.mu.RUnlock()
@@ -318,10 +353,10 @@ func (m *Manager) startSlot(sl *slot) {
 		return
 	}
 	sl.mu.Lock()
-	if sl.generation != gen {
+	if sl.detached || sl.generation != gen {
 		sl.mu.Unlock()
 		m.mu.RUnlock()
-		_ = client.Close() // 世代已变更，关闭过期客户端
+		_ = client.Close() // 槽位已摘除或世代已变更，关闭过期客户端
 		return
 	}
 	if connClosed.Load() {
@@ -351,35 +386,4 @@ func (m *Manager) startSlot(sl *slot) {
 	if isShared {
 		m.rebuildTools()
 	}
-}
-
-func (m *Manager) fetchPrompts(ctx context.Context, client *transport.Client) ([]content.PromptTemplate, error) {
-	rawList, err := client.ListPrompts(ctx, m.connectTimeout)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]content.PromptTemplate, 0, len(rawList))
-	for _, p := range rawList {
-		desc := p.Description
-		if desc == "" {
-			desc = p.Title
-		}
-		if desc == "" {
-			desc = p.Name
-		}
-		args := make([]content.PromptArg, 0, len(p.Arguments))
-		for _, a := range p.Arguments {
-			args = append(args, content.PromptArg{
-				Name:        a.Name,
-				Description: a.Description,
-				Required:    a.Required,
-			})
-		}
-		out = append(out, content.PromptTemplate{
-			Prompt:      p.Name,
-			Description: desc,
-			Arguments:   args,
-		})
-	}
-	return out, nil
 }

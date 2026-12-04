@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -182,10 +183,9 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	allowLoopback := isLoopbackDebugURL(a.server.URL)
-	baseClient := noCrossOriginClient(&http.Client{Transport: a.base, Timeout: ChallengeTimeout}, allowLoopback)
-
 	if resp.StatusCode == http.StatusUnauthorized {
+		allowLoopback := isLoopbackDebugURL(a.server.URL)
+		baseClient := noCrossOriginClient(&http.Client{Transport: a.base, Timeout: ChallengeTimeout}, allowLoopback)
 		wwwAuth := resp.Header.Get("WWW-Authenticate")
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空小段错误体以复用底层连接
 		_ = resp.Body.Close()                                       // 即将重放或返回错误，释放响应体
@@ -208,7 +208,7 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 					a.warnf(fmt.Sprintf("清除 %s 已失效 OAuth 令牌失败：%v", a.server.Name, ierr))
 				}
 			} else if rerr != nil {
-				// 临时网络错误或上游 5xx：保留 refresh_token，向上返回刷新错误而不迫使用户重新登录。
+				// 临时网络错误、上游 5xx 或非 invalid_grant 的 400/401：保留 refresh_token，向上返回刷新错误而不迫使用户重新登录。
 				return nil, rerr
 			}
 		}
@@ -266,7 +266,8 @@ func isPermanentRefreshFailure(err error) bool {
 	if !errors.As(err, &te) {
 		return false
 	}
-	return te.StatusCode == http.StatusBadRequest || te.StatusCode == http.StatusUnauthorized
+	return (te.StatusCode == http.StatusBadRequest || te.StatusCode == http.StatusUnauthorized) &&
+		strings.EqualFold(strings.TrimSpace(te.OAuthError), "invalid_grant")
 }
 
 func (a *Authorizer) dueForRefresh(rec Record) bool {

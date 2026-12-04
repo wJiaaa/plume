@@ -188,7 +188,7 @@ func TestOAuthDiscoveryHTTPSAndSSRFProtection(t *testing.T) {
 	if _, err := oauth.Discover(ctx, redirSrv.Client(), redirSrv.URL+"/mcp", ""); err == nil {
 		t.Fatalf("expected Discover fetchJSON cross-origin redirect to fail")
 	}
-	if _, err := oauth.RegisterClient(ctx, redirSrv.Client(), redirSrv.URL+"/register", redirSrv.URL, "http://127.0.0.1:9999/callback", ""); err == nil {
+	if _, err := oauth.RegisterClient(ctx, redirSrv.Client(), redirSrv.URL+"/mcp", redirSrv.URL+"/register", redirSrv.URL, "http://127.0.0.1:9999/callback", ""); err == nil {
 		t.Fatalf("expected RegisterClient cross-origin redirect to fail")
 	}
 	if evilHit.Load() != 0 {

@@ -25,6 +25,13 @@ type elicitArrivalSnapshot struct {
 	ok   bool
 }
 
+// SetElicitHandler 动态设置或替换 Elicitation 表单交互处理器。
+func (m *Manager) SetElicitHandler(h ElicitHandler) {
+	m.elicitMu.Lock()
+	m.elicitHandler = h
+	m.elicitMu.Unlock()
+}
+
 // captureElicitArrivalOwner 在 JSON-RPC 读流顺序点同步捕获到达时刻的唯一活跃调用，消除异步协程调度导致的流序翻转。
 func captureElicitArrivalOwner(ctx context.Context, sl *slot) context.Context {
 	sl.mu.Lock()
@@ -115,9 +122,9 @@ func (m *Manager) handleElicitation(ctx context.Context, sl *slot, server Server
 	return finalizeElicitAnswer(fields, ans), nil
 }
 
-// soleUnambiguousCallLocked 须在持有 sl.mu 时调用；仅当存在唯一活跃调用、会话 ID 非空且未与其他会话重叠时返回该调用。
+// soleUnambiguousCallLocked 须在持有 sl.mu 时调用；仅当无未结悬空调用、存在唯一活跃调用、会话 ID 非空且未与其他会话重叠时返回该调用。
 func soleUnambiguousCallLocked(sl *slot) (*activeCall, bool) {
-	if len(sl.activeCalls) != 1 {
+	if len(sl.danglingCalls) > 0 || len(sl.activeCalls) != 1 {
 		return nil, false
 	}
 	for ac := range sl.activeCalls {

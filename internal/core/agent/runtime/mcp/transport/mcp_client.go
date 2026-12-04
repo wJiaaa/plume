@@ -5,6 +5,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -292,4 +293,84 @@ func injectProgressToken(params any, token string) any {
 	meta["progressToken"] = token
 	obj["_meta"] = meta
 	return obj
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
+}
+
+func (s *Session) sendRPCError(id json.RawMessage, code int, msg string) {
+	_ = s.tr.Send(s.sessionCtx, Message{ // 发送协议错误回执失败时通道已断开，交由 onClose 统一收尾
+		JSONRPC: "2.0",
+		ID:      id,
+		Error:   &RPCError{Code: code, Message: msg},
+	})
+}
+
+func (s *Session) handleProgressNotification(raw json.RawMessage) {
+	var p Progress
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return
+	}
+	tokKey := fmt.Sprint(p.Token)
+	s.mu.RLock()
+	call := s.progressByTok[tokKey]
+	s.mu.RUnlock()
+	if call == nil {
+		return
+	}
+	select {
+	case call.resetCh <- struct{}{}:
+	default:
+	}
+	if call.onProg != nil {
+		call.onProg(p)
+	}
+}
+
+func (s *Session) closedErr() error {
+	s.mu.RLock()
+	cerr := s.closeErr
+	s.mu.RUnlock()
+	if cerr != nil {
+		return fmt.Errorf("%w: %v", ErrClosed, cerr)
+	}
+	return ErrClosed
+}
+
+func (s *Session) dispatchServerRequest(reqCtx context.Context, req Message, h RequestHandler) {
+	if h == nil {
+		s.sendRPCError(req.ID, CodeMethodNotFound, fmt.Sprintf("method not supported: %s", req.Method))
+		return
+	}
+	res, err := h(reqCtx, req.Params)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) {
+			s.sendRPCError(req.ID, rpcErr.Code, rpcErr.Message)
+		} else {
+			s.sendRPCError(req.ID, CodeInternalError, err.Error())
+		}
+		return
+	}
+	raw, merr := json.Marshal(res)
+	if merr != nil {
+		s.sendRPCError(req.ID, CodeInternalError, merr.Error())
+		return
+	}
+	_ = s.tr.Send(s.sessionCtx, Message{JSONRPC: "2.0", ID: req.ID, Result: raw}) // 回执发送失败由底层断连回调接管
+}
+
+func (s *Session) sendCancelled(idRaw json.RawMessage, reason string) {
+	var idVal any
+	_ = json.Unmarshal(idRaw, &idVal) // 最佳努力解码请求 ID，失败时按 nil 跳过
+	cctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = s.Notify(cctx, "notifications/cancelled", map[string]any{"requestId": idVal, "reason": reason}) // 尽力通知服务端取消，不阻断调用方返回
 }

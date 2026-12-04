@@ -5,7 +5,6 @@ package transport
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -19,18 +18,24 @@ type RequestHandler func(ctx context.Context, params json.RawMessage) (any, erro
 // NotificationHandler 处理服务端推送的 JSON-RPC 通知（如 tools/list_changed）。
 type NotificationHandler func(params json.RawMessage)
 
-// CallOptions 控制单次 JSON-RPC 调用的超时与进度通知行为。
+// CallOptions 控制单次 JSON-RPC 调用的超时、进度通知与悬空调用追踪行为。
 type CallOptions struct {
 	Timeout              time.Duration
 	ResetTimeoutOnUpdate bool
 	OnProgress           func(Progress)
+	// OnAbandoned 在调用因 ctx 取消或请求超时提前返回、且服务端尚未回送终结响应时触发；
+	// 返回的清理回调（可为 nil）会在服务端迟到响应到达或底层会话关闭时至多调用一次。
+	OnAbandoned func() func()
 }
 
 type pendingCall struct {
-	respCh    chan Message
-	resetCh   chan struct{}
-	onProg    func(Progress)
-	progToken string
+	respCh     chan Message
+	resetCh    chan struct{}
+	onProg     func(Progress)
+	progToken  string
+	responded  bool
+	abandoned  bool
+	onResolved func()
 }
 
 // Session 管理运行在 Transport 之上的双向 JSON-RPC 2.0 会话状态。
@@ -125,6 +130,9 @@ func (s *Session) Call(ctx context.Context, method string, params any, opts Call
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = DefaultCallTimeout
@@ -162,9 +170,12 @@ func (s *Session) Call(ctx context.Context, method string, params any, opts Call
 	}
 	s.mu.Unlock()
 
+	keepPending := false
 	defer func() {
 		s.mu.Lock()
-		delete(s.pending, idKey)
+		if !keepPending {
+			delete(s.pending, idKey)
+		}
 		if progTok != "" {
 			delete(s.progressByTok, progTok)
 		}
@@ -221,34 +232,46 @@ func (s *Session) Call(ctx context.Context, method string, params any, opts Call
 			}
 
 		case <-timer.C:
+			keepPending = s.markCallAbandoned(call, progTok, opts.OnAbandoned)
 			s.sendCancelled(idRaw, "request timed out")
 			return fmt.Errorf("%w: %s after %v", ErrRequestTimeout, method, timeout)
 
 		case <-ctx.Done():
+			keepPending = s.markCallAbandoned(call, progTok, opts.OnAbandoned)
 			s.sendCancelled(idRaw, "cancelled by caller")
 			return ctx.Err()
 		}
 	}
 }
 
-func (s *Session) closedErr() error {
-	s.mu.RLock()
-	cerr := s.closeErr
-	s.mu.RUnlock()
-	if cerr != nil {
-		return fmt.Errorf("%w: %v", ErrClosed, cerr)
+func (s *Session) markCallAbandoned(call *pendingCall, progTok string, onAbandoned func() func()) bool {
+	s.mu.Lock()
+	if s.closed || call.responded {
+		s.mu.Unlock()
+		return false
 	}
-	return ErrClosed
-}
+	call.abandoned = true
+	if progTok != "" {
+		delete(s.progressByTok, progTok)
+	}
+	s.mu.Unlock()
 
-func resetTimer(t *time.Timer, d time.Duration) {
-	if !t.Stop() {
-		select {
-		case <-t.C:
-		default:
+	if onAbandoned != nil {
+		if onResolved := onAbandoned(); onResolved != nil {
+			callNow := false
+			s.mu.Lock()
+			if s.closed || call.responded {
+				callNow = true
+			} else {
+				call.onResolved = onResolved
+			}
+			s.mu.Unlock()
+			if callNow {
+				onResolved()
+			}
 		}
 	}
-	t.Reset(d)
+	return true
 }
 
 // Close 优雅关闭底层传输并唤醒全部挂起中的请求，等待反调处理协程退出。
@@ -264,12 +287,30 @@ func (s *Session) handleIncoming(msg Message) {
 	switch {
 	case msg.IsResponse():
 		idKey := canonicalIDKey(msg.ID)
-		s.mu.RLock()
+		var resolvedCb func()
+		var deliver *pendingCall
+		s.mu.Lock()
 		call := s.pending[idKey]
-		s.mu.RUnlock()
 		if call != nil {
+			call.responded = true
+			if call.abandoned {
+				delete(s.pending, idKey)
+				if call.progToken != "" {
+					delete(s.progressByTok, call.progToken)
+				}
+				resolvedCb = call.onResolved
+				call.onResolved = nil
+			} else {
+				deliver = call
+			}
+		}
+		s.mu.Unlock()
+		if resolvedCb != nil {
+			resolvedCb()
+		}
+		if deliver != nil {
 			select {
-			case call.respCh <- msg:
+			case deliver.respCh <- msg:
 			default:
 			}
 		}
@@ -316,58 +357,6 @@ func (s *Session) handleIncoming(msg Message) {
 	}
 }
 
-func (s *Session) sendRPCError(id json.RawMessage, code int, msg string) {
-	_ = s.tr.Send(s.sessionCtx, Message{ // 发送协议错误回执失败时通道已断开，交由 onClose 统一收尾
-		JSONRPC: "2.0",
-		ID:      id,
-		Error:   &RPCError{Code: code, Message: msg},
-	})
-}
-
-func (s *Session) dispatchServerRequest(reqCtx context.Context, req Message, h RequestHandler) {
-	if h == nil {
-		s.sendRPCError(req.ID, CodeMethodNotFound, fmt.Sprintf("method not supported: %s", req.Method))
-		return
-	}
-	res, err := h(reqCtx, req.Params)
-	if err != nil {
-		var rpcErr *RPCError
-		if errors.As(err, &rpcErr) {
-			s.sendRPCError(req.ID, rpcErr.Code, rpcErr.Message)
-		} else {
-			s.sendRPCError(req.ID, CodeInternalError, err.Error())
-		}
-		return
-	}
-	raw, merr := json.Marshal(res)
-	if merr != nil {
-		s.sendRPCError(req.ID, CodeInternalError, merr.Error())
-		return
-	}
-	_ = s.tr.Send(s.sessionCtx, Message{JSONRPC: "2.0", ID: req.ID, Result: raw}) // 回执发送失败由底层断连回调接管
-}
-
-func (s *Session) handleProgressNotification(raw json.RawMessage) {
-	var p Progress
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return
-	}
-	tokKey := fmt.Sprint(p.Token)
-	s.mu.RLock()
-	call := s.progressByTok[tokKey]
-	s.mu.RUnlock()
-	if call == nil {
-		return
-	}
-	select {
-	case call.resetCh <- struct{}{}:
-	default:
-	}
-	if call.onProg != nil {
-		call.onProg(p)
-	}
-}
-
 func (s *Session) handleTransportClose(err error) {
 	s.mu.Lock()
 	if s.closed {
@@ -376,23 +365,25 @@ func (s *Session) handleTransportClose(err error) {
 	}
 	s.closed = true
 	s.closeErr = err
+	var resolvedCbs []func()
+	for _, call := range s.pending {
+		if call.abandoned && call.onResolved != nil {
+			resolvedCbs = append(resolvedCbs, call.onResolved)
+			call.onResolved = nil
+		}
+	}
 	s.pending = make(map[string]*pendingCall)
 	s.progressByTok = make(map[string]*pendingCall)
 	cb := s.onClose
 	s.mu.Unlock()
 
+	for _, fn := range resolvedCbs {
+		fn()
+	}
 	s.sessionCancel()
 	// 仅关闭会话级单一 doneCh 唤醒全部等待方，绝不关闭单个 call.respCh 杜绝并发发送 panic。
 	close(s.doneCh)
 	if cb != nil {
 		cb(err)
 	}
-}
-
-func (s *Session) sendCancelled(idRaw json.RawMessage, reason string) {
-	var idVal any
-	_ = json.Unmarshal(idRaw, &idVal) // 最佳努力解码请求 ID，失败时按 nil 跳过
-	cctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_ = s.Notify(cctx, "notifications/cancelled", map[string]any{"requestId": idVal, "reason": reason}) // 尽力通知服务端取消，不阻断调用方返回
 }

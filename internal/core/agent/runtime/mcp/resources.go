@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -30,6 +31,28 @@ type ResourcePayload struct {
 	Text     string
 	IsBinary bool
 	Binary   []byte
+}
+
+// SetDocumentPreviewOpener 挂接 Phase 8 统一只读文档预览面板回调。
+func (m *Manager) SetDocumentPreviewOpener(opener DocumentPreviewOpener) {
+	m.openerMu.Lock()
+	m.opener = opener
+	m.openerMu.Unlock()
+}
+
+// OpenDocumentPreview 经安全校验与内容寻址只读句柄触发已挂接的 DocumentPreviewOpener。
+func (m *Manager) OpenDocumentPreview(ctx context.Context, sessionID string, doc DocumentRef) error {
+	m.openerMu.RLock()
+	opener := m.opener
+	m.openerMu.RUnlock()
+	if opener == nil {
+		return errors.New("mcp: document preview opener is not configured")
+	}
+	if !content.IsValidDocumentList([]DocumentRef{doc}) {
+		return errors.New("mcp: invalid document ref")
+	}
+	req := m.documents.BuildPreviewRequest(sessionID, doc)
+	return opener.OpenDocumentPreview(ctx, req)
 }
 
 // ListResources 并发汇总全部已连接 MCP 服务声明的资源列表；单台失败跳过不阻断其他服务。

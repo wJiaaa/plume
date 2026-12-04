@@ -417,3 +417,131 @@ func TestSSEParserEnforcesLineAndFrameLimits(t *testing.T) {
 		t.Fatalf("unexpected events: count=%d firstLen=%d", len(got), len(got[0].Data))
 	}
 }
+
+// TestJSONRPCSessionAbandonedCallResolvedOnLateResponseAndClose 回归测试 P1-1 传输层契约：
+// 1. Call 因 ctx 取消提前返回且未收到响应时，触发 OnAbandoned 并在服务端迟到 Response 到达时精准回调一次 onResolved；
+// 2. 若迟到 Response 永不到达而 Session 关闭，onResolved 同样精准触发一次；
+// 3. 高并发取消与 Response 到达竞态下，每次登记必配对且仅配对一次清理（无泄漏、无双删）。
+func TestJSONRPCSessionAbandonedCallResolvedOnLateResponseAndClose(t *testing.T) {
+	// 1) 迟到 Response 触发一次清理。
+	sentID := make(chan json.RawMessage, 2)
+	tr := &raceTransport{
+		onSend: func(_ context.Context, msg transport.Message) error {
+			if len(msg.ID) > 0 {
+				sentID <- msg.ID
+			}
+			return nil
+		},
+	}
+	sess := transport.NewSession(tr)
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	var abandonedCount, resolvedCount atomic.Int32
+	resolvedCh := make(chan struct{}, 2)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	callDone := make(chan error, 1)
+	go func() {
+		callDone <- sess.Call(ctx1, "slow", nil, transport.CallOptions{
+			Timeout: 2 * time.Second,
+			OnAbandoned: func() func() {
+				abandonedCount.Add(1)
+				return func() {
+					resolvedCount.Add(1)
+					resolvedCh <- struct{}{}
+				}
+			},
+		}, nil)
+	}()
+
+	id1 := <-sentID
+	cancel1()
+	if err := <-callDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if abandonedCount.Load() != 1 || resolvedCount.Load() != 0 {
+		t.Fatalf("expected abandoned=1 resolved=0 before late response, got %d/%d", abandonedCount.Load(), resolvedCount.Load())
+	}
+	tr.Emit(transport.Message{JSONRPC: "2.0", ID: id1, Result: json.RawMessage(`{}`)})
+	select {
+	case <-resolvedCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for onResolved on late response")
+	}
+	// 重复回包不得再次触发清理。
+	tr.Emit(transport.Message{JSONRPC: "2.0", ID: id1, Result: json.RawMessage(`{}`)})
+	if resolvedCount.Load() != 1 {
+		t.Fatalf("expected onResolved exactly once, got %d", resolvedCount.Load())
+	}
+
+	// 2) 未收到迟到 Response 但 Session 关闭时，onResolved 触发一次。
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	call2Done := make(chan error, 1)
+	go func() {
+		call2Done <- sess.Call(ctx2, "slow2", nil, transport.CallOptions{
+			Timeout: 2 * time.Second,
+			OnAbandoned: func() func() {
+				abandonedCount.Add(1)
+				return func() {
+					resolvedCount.Add(1)
+					resolvedCh <- struct{}{}
+				}
+			},
+		}, nil)
+	}()
+	<-sentID
+	cancel2()
+	if err := <-call2Done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on call2, got %v", err)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-resolvedCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for onResolved on session close")
+	}
+	if abandonedCount.Load() != 2 || resolvedCount.Load() != 2 {
+		t.Fatalf("expected abandoned=2 resolved=2 after close, got %d/%d", abandonedCount.Load(), resolvedCount.Load())
+	}
+
+	// 3) 50 轮并发取消 vs 迟到 Response 到达竞态压测：登记数必严格等于清理数。
+	for iter := 0; iter < 50; iter++ {
+		rtr := &raceTransport{}
+		rsess := transport.NewSession(rtr)
+		if err := rsess.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		idCh := make(chan json.RawMessage, 1)
+		rtr.onSend = func(_ context.Context, msg transport.Message) error {
+			if len(msg.ID) > 0 {
+				idCh <- msg.ID
+			}
+			return nil
+		}
+		var reg, rel atomic.Int32
+		rctx, rcancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = rsess.Call(rctx, "race", nil, transport.CallOptions{
+				Timeout: 2 * time.Second,
+				OnAbandoned: func() func() {
+					reg.Add(1)
+					return func() { rel.Add(1) }
+				},
+			}, nil)
+		}()
+		rid := <-idCh
+		go rcancel()
+		go rtr.Emit(transport.Message{JSONRPC: "2.0", ID: rid, Result: json.RawMessage(`{}`)})
+		<-done
+		_ = rsess.Close()
+		if reg.Load() != rel.Load() {
+			t.Fatalf("iter %d: dangling leak mismatch reg=%d rel=%d", iter, reg.Load(), rel.Load())
+		}
+	}
+}

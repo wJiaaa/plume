@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent/runtime/mcp/content"
+	"plume/internal/core/agent/runtime/mcp/transport"
 )
 
 // ExpandedPrompt 表示 /mcp:<srv>:<prompt> 展开后的最终发送文本与展示命令串。
@@ -110,7 +111,7 @@ func (m *Manager) GetPrompt(ctx context.Context, serverID, promptName string, ar
 	}
 	msgs, err := client.GetPrompt(ctx, promptName, args, m.callTimeout)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%s", sanitizeSlotText(sl, err.Error()))
 	}
 	raw := make([]map[string]any, len(msgs))
 	for i, msg := range msgs {
@@ -120,4 +121,35 @@ func (m *Manager) GetPrompt(ctx context.Context, serverID, promptName string, ar
 		}
 	}
 	return content.FormatPromptMessages(raw), nil
+}
+
+func (m *Manager) fetchPrompts(ctx context.Context, client *transport.Client) ([]content.PromptTemplate, error) {
+	rawList, err := client.ListPrompts(ctx, m.connectTimeout)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]content.PromptTemplate, 0, len(rawList))
+	for _, p := range rawList {
+		desc := p.Description
+		if desc == "" {
+			desc = p.Title
+		}
+		if desc == "" {
+			desc = p.Name
+		}
+		args := make([]content.PromptArg, 0, len(p.Arguments))
+		for _, a := range p.Arguments {
+			args = append(args, content.PromptArg{
+				Name:        a.Name,
+				Description: a.Description,
+				Required:    a.Required,
+			})
+		}
+		out = append(out, content.PromptTemplate{
+			Prompt:      p.Name,
+			Description: desc,
+			Arguments:   args,
+		})
+	}
+	return out, nil
 }

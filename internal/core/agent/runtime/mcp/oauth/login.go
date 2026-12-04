@@ -162,7 +162,7 @@ func (c *Coordinator) loginOnce(
 		if discovery.AuthServerMetadata == nil || strings.TrimSpace(discovery.AuthServerMetadata.RegistrationEndpoint) == "" {
 			return nil, &LoginError{Code: LoginErrNoMetadata, Detail: "authorization server has no registration_endpoint and no static client_id"}
 		}
-		clientInfo, err = RegisterClient(ctx, httpClient, discovery.AuthServerMetadata.RegistrationEndpoint, discovery.AuthorizationServerURL, cb.RedirectURI(), scope)
+		clientInfo, err = RegisterClient(ctx, httpClient, server.URL, discovery.AuthServerMetadata.RegistrationEndpoint, discovery.AuthorizationServerURL, cb.RedirectURI(), scope)
 		if err != nil {
 			return nil, err
 		}

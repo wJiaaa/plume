@@ -136,6 +136,11 @@ func Discover(ctx context.Context, client *http.Client, serverURL, resourceMetad
 }
 
 func validateAuthServerMetadata(asm *AuthServerMetadata, allowLoopback bool) error {
+	if strings.TrimSpace(asm.Issuer) != "" {
+		if _, err := ValidateEndpointURL(asm.Issuer, allowLoopback); err != nil {
+			return err
+		}
+	}
 	if _, err := ValidateEndpointURL(asm.AuthorizationEndpoint, allowLoopback); err != nil {
 		return err
 	}
@@ -151,10 +156,13 @@ func validateAuthServerMetadata(asm *AuthServerMetadata, allowLoopback bool) err
 }
 
 // RegisterClient 在服务端提供 registration_endpoint 时执行 RFC 7591 动态客户端注册（DCR）。
-func RegisterClient(ctx context.Context, client *http.Client, regEndpoint, issuer, redirectURI, scope string) (*ClientInfo, error) {
-	allowLoopback := isLoopbackDebugURL(issuer)
-	if strings.TrimSpace(issuer) == "" {
-		allowLoopback = isLoopbackDebugURL(regEndpoint)
+// 是否允许本机回环调试端点严格以配置的 serverURL 判定，防止恶意授权元数据通过伪造 issuer 提权放行回环。
+func RegisterClient(ctx context.Context, client *http.Client, serverURL, regEndpoint, issuer, redirectURI, scope string) (*ClientInfo, error) {
+	allowLoopback := isLoopbackDebugURL(serverURL)
+	if strings.TrimSpace(issuer) != "" {
+		if _, err := ValidateEndpointURL(issuer, allowLoopback); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := ValidateEndpointURL(regEndpoint, allowLoopback); err != nil {
 		return nil, err

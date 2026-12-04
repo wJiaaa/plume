@@ -16,9 +16,26 @@ import (
 const maxOAuthRedirects = 10
 
 var (
-	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
-	thisNetPrefix  = netip.MustParsePrefix("0.0.0.0/8")
-	reservedPrefix = netip.MustParsePrefix("240.0.0.0/4")
+	// blockedIPPrefixes 覆盖标准库 IsPrivate/IsLoopback 之外的全部 SSRF 高危网段：
+	// 0.0.0.0/8、CGNAT/阿里云元数据 100.64.0.0/10、保留/基准/文档段、NAT64 64:ff9b::/96 与 IPv4 兼容段。
+	blockedIPPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("64:ff9b::/96"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("100::/64"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("2001:10::/28"),
+		netip.MustParsePrefix("2001:20::/28"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("::/96"),
+	}
 
 	blockedMetadataHosts = map[string]bool{
 		"metadata.google.internal": true,
@@ -88,6 +105,13 @@ func isLoopbackDebugURL(raw string) bool {
 	return isLoopbackDebugHost(u.Hostname())
 }
 
+func isDisallowedLocalAlias(trimmed string) bool {
+	return trimmed == "localhost.localdomain" ||
+		strings.HasSuffix(trimmed, ".localhost.localdomain") ||
+		trimmed == "ip6-localhost" ||
+		trimmed == "ip6-loopback"
+}
+
 // ValidateEndpointURL 校验 OAuth 端点 URL 安全性：
 // 1. 仅允许 http/https 且拒绝 user:pass@ 内嵌凭据；
 // 2. 除允许本地调试时的 127.0.0.1 / [::1] / localhost 外，强制 https；
@@ -96,20 +120,20 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 	trimmed := strings.TrimSpace(raw)
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: raw}
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: redactText(raw)}
 	}
 	if u.User != nil {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "credentials in oauth endpoint URL are not allowed"}
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: fmt.Sprintf("unsupported scheme %q", u.Scheme)}
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: fmt.Sprintf("unsupported scheme %q", redactText(u.Scheme))}
 	}
 
 	rawHost := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	host := strings.TrimSuffix(rawHost, ".")
-	if host == "" {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: raw}
+	if host == "" || strings.HasSuffix(host, ".") {
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: redactText(raw)}
 	}
 
 	loopbackDebug := isLoopbackDebugHost(rawHost)
@@ -117,8 +141,8 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "oauth endpoint must use https"}
 	}
 
-	if blockedMetadataHosts[host] {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: "metadata host is not allowed"}
+	if blockedMetadataHosts[host] || isDisallowedLocalAlias(host) {
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: "metadata or local alias host is not allowed"}
 	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		if !allowLoopback || rawHost != "localhost" {
@@ -135,7 +159,7 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 		if addr.Zone() != "" {
 			return nil, &LoginError{Code: LoginErrBadURL, Detail: "IPv6 zone identifier is not allowed"}
 		}
-		unmapped := addr.Unmap()
+		unmapped := addr.Unmap().WithZone("")
 		if unmapped.IsLoopback() {
 			// 仅放行显式 127.0.0.1 或 ::1（拒绝 ::ffff:127.0.0.1 或 127.0.0.2 等变体）。
 			if allowLoopback && loopbackDebug {
@@ -152,6 +176,10 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 }
 
 func isBlockedIP(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() {
+		return true
+	}
 	if addr.IsUnspecified() ||
 		addr.IsPrivate() ||
 		addr.IsLinkLocalUnicast() ||
@@ -160,8 +188,8 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsInterfaceLocalMulticast() {
 		return true
 	}
-	if addr.Is4() {
-		if cgnatPrefix.Contains(addr) || thisNetPrefix.Contains(addr) || reservedPrefix.Contains(addr) {
+	for _, pfx := range blockedIPPrefixes {
+		if pfx.Contains(addr) {
 			return true
 		}
 	}
@@ -218,7 +246,7 @@ func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
 		return nil
 	}
 	if !SameOrigin(req.URL, via[0].URL) {
-		return fmt.Errorf("mcp oauth: cross-origin redirect to %s blocked", req.URL.Redacted())
+		return fmt.Errorf("mcp oauth: cross-origin redirect to %s blocked", redactText(req.URL.Redacted()))
 	}
 	return nil
 }
@@ -228,6 +256,7 @@ func noCrossOriginClient(base *http.Client, allowLoopback bool) *http.Client {
 	if base != nil {
 		cp = *base
 	}
+	cp.Transport = wrapSafeTransport(cp.Transport, allowLoopback)
 	origCheck := cp.CheckRedirect
 	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if err := checkSameOriginRedirect(req, via); err != nil {
