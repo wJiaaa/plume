@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
+
 	"plume/internal/app/state"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
@@ -309,4 +311,149 @@ gotNatural:
 	}
 	pendingAfterLife()
 	_ = tab2ID
+}
+
+// TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit 验证 UI P1-2（先红后绿）：
+// 真机路径（createTerm == nil）下复用用户手动打开、未挂原生 Executor OnExit 的普通空闲终端运行项目脚本时，
+// 必须仍经 watchTabDone 监听 PTY 退出并触发 onExit / SetOnTabExit 清理 RunningScripts[sid]；
+// 而 openManagedTab 新建的原生托管终端（nativeExitHooked == true）仅触发 1 次回调不重复触发。
+func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	defer lifeCancel()
+
+	dir := t.TempDir()
+	uiQueue := make(chan func(), 64)
+	app := &state.App{
+		LifeCtx:       lifeCtx,
+		CurrentID:     "s1",
+		SessionPanels: map[string]*state.SessionPanelState{},
+		Update:        func(fn func()) { uiQueue <- fn },
+		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+			opts.Command = []string{"/bin/sh"}
+			opts.Dir = dir
+			opts.ShellIntegration = false
+			return terminal.New(opts)
+		},
+	}
+	app.Bus.NotifyPopoutWindows = func() {}
+
+	// 1. 模拟用户手动打开一个普通空闲终端（走 startTerminal，没有挂 Executor 的原生 OnExit 钩子）。
+	plainTab := &state.PanelTab{
+		Id:     1,
+		Kind:   state.PanelTerminal,
+		Number: 1,
+		Dir:    dir,
+	}
+	(&view{App: app}).startTerminal(plainTab)
+	if plainTab.Term == nil {
+		t.Fatalf("启动测试普通终端失败: %s", plainTab.InitErr)
+	}
+	defer func() {
+		if plainTab.Term != nil {
+			_ = plainTab.Term.Close()
+		}
+	}()
+	app.NextPanelTabID = 1
+	app.NextTerminalNum = 1
+	app.PanelTabs = []*state.PanelTab{plainTab}
+
+	// 2. 使用生产默认 NewExecutor(app)（createTerm == nil）。
+	exec := NewExecutor(app)
+	type exitEvt struct {
+		sid, tabID string
+	}
+	globalCh := make(chan exitEvt, 4)
+	exec.SetOnTabExit(func(sessionID, tabID string, _ int) {
+		globalCh <- exitEvt{sid: sessionID, tabID: tabID}
+	})
+
+	onExitCh := make(chan string, 4)
+	res, err := exec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       dir,
+		Command:   "exit 0",
+		Title:     "Reusable Script",
+		ReuseIdle: true,
+		Reveal:    true,
+	}, func(tabID string, _ int) {
+		onExitCh <- tabID
+	})
+	if err != nil {
+		t.Fatalf("RunFromUIWithExit 复用普通空闲终端失败: %v", err)
+	}
+	if res.TabID != "term-1" || len(app.PanelTabs) != 1 {
+		t.Fatalf("应复用已有普通空闲终端 term-1，got tabID=%q tabs=%d", res.TabID, len(app.PanelTabs))
+	}
+
+	// 泵出 UI 队列，等待 shell 执行 exit 0 自然退出后自动触发 onExit 与 SetOnTabExit。
+	deadline := time.After(4 * time.Second)
+	gotLocal, gotGlobal := false, false
+	for !gotLocal || !gotGlobal {
+		select {
+		case tid := <-onExitCh:
+			if tid != res.TabID {
+				t.Fatalf("onExit tabID 不匹配: got=%q want=%q", tid, res.TabID)
+			}
+			gotLocal = true
+		case ev := <-globalCh:
+			if ev.sid != "s1" || ev.tabID != res.TabID {
+				t.Fatalf("SetOnTabExit 事件不匹配: got=%+v want s1/%s", ev, res.TabID)
+			}
+			gotGlobal = true
+		case fn := <-uiQueue:
+			fn()
+		case <-deadline:
+			t.Fatalf("createTerm==nil 复用无 OnExit 钩子的普通空闲终端退出后未触发清理回调: local=%v global=%v", gotLocal, gotGlobal)
+		}
+	}
+
+	// 3. 验证 openManagedTab 新开带 tag 终端（createTerm == nil）通过原生 OnExit 恰触发 1 次退出回调。
+	managedExitCount := 0
+	managedCh := make(chan string, 4)
+	res2, err := exec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       dir,
+		Command:   "exit 0",
+		Tag:       "stop-on-archive",
+		Reveal:    false,
+	}, func(tabID string, _ int) {
+		managedExitCount++
+		managedCh <- tabID
+	})
+	if err != nil {
+		t.Fatalf("RunFromUIWithExit 新建托管终端失败: %v", err)
+	}
+	defer func() {
+		for _, pt := range app.PanelTabs {
+			if pt != nil && pt.Term != nil {
+				_ = pt.Term.Close()
+			}
+		}
+	}()
+	deadline2 := time.After(4 * time.Second)
+	for managedExitCount == 0 {
+		select {
+		case tid := <-managedCh:
+			if tid != res2.TabID {
+				t.Fatalf("托管终端 onExit tabID 不匹配: got=%q want=%q", tid, res2.TabID)
+			}
+		case fn := <-uiQueue:
+			fn()
+		case <-deadline2:
+			t.Fatal("openManagedTab 原生托管终端退出后未触发 onExit")
+		}
+	}
+	// 消费可能残留的排队 UI 任务，确认不重复触发。
+	drainDone := false
+	for !drainDone {
+		select {
+		case fn := <-uiQueue:
+			fn()
+		default:
+			drainDone = true
+		}
+	}
+	if managedExitCount != 1 {
+		t.Fatalf("原生托管终端退出回调应恰触发 1 次，实际=%d", managedExitCount)
+	}
 }

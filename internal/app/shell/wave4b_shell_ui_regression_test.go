@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/hooks"
@@ -229,15 +231,26 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	if rem := h.app.AgentRuntime.Wakeups.List(sid); len(rem) != 0 {
 		t.Fatalf("归档会话必须取消挂起唤醒，剩余=%d", len(rem))
 	}
-	recs := h.app.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(sid)
-	foundArchived := false
-	for _, r := range recs {
-		if r.Event == hooks.EventSessionEnd {
-			foundArchived = true
+	hasArchivedHook := func() bool {
+		for _, r := range h.app.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(sid) {
+			if r.Event == hooks.EventSessionEnd {
+				return true
+			}
 		}
+		return false
 	}
-	if !foundArchived {
-		t.Fatalf("归档会话必须触发 SessionEnd(archived) 钩子，记录=%+v", recs)
+	if !hasArchivedHook() {
+		ticker := time.NewTicker(10 * time.Millisecond)
+		deadline := time.After(10 * time.Second)
+		for !hasArchivedHook() {
+			select {
+			case <-ticker.C:
+			case <-deadline:
+				ticker.Stop()
+				t.Fatalf("归档会话必须异步触发 SessionEnd(archived) 钩子，记录=%+v", h.app.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(sid))
+			}
+		}
+		ticker.Stop()
 	}
 
 	// 7. 验证 WorktreeInit 与 SetupBar 完整接线（结束后自动清零等待条）。
@@ -580,4 +593,130 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	if !strings.Contains(expandedEnabled, "blocked-skill") || !strings.Contains(expandedEnabled, "<referenced_skills>") {
 		t.Fatalf("启用技能后自定义 /命令展开应注入技能路径，实际=%q", expandedEnabled)
 	}
+}
+
+// TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElicit 验证 UI P1-3 与 UI P2-2（先红后绿）：
+// 1. 窄窗（< 820px）开启侧栏后切到活动栏「扩展」页时，侧栏抽屉不得渲染遮挡扩展页；
+// 2. 扩展页下后台终端开着时按 ⌘F（非 darwin 为 Ctrl+Shift+F）不得偷偷打开终端搜索栏，且保持在扩展页；
+// 3. 扩展页下按 ⌘P / ⌘⇧G / Ctrl+` / ⌘⌥P / ⌘B 均自动退出扩展页切回对话页并响应对应面板或侧栏切换；
+// 4. 欢迎页（CurrentID == ""）遇后台会话 s1 的 MCP Elicitation 时显示跳转轻提示而非串显敏感表单，点击「前往处理」切回 s1 后才展示表单。
+func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElicit(t *testing.T) {
+	h := newHarness(t)
+	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.setGateway(testGateway)
+	h.settle()
+
+	cwd := t.TempDir()
+	now := time.Now().UnixMilli()
+	s1 := seedEnvironmentSession(t, h, "后台敏感会话", cwd, []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.openSession(s1)
+	h.settle()
+
+	// 1. UI P1-3：窄窗（< 820px）下在对话页展开侧栏会显示侧栏抽屉；切到扩展页后绝不可再渲染侧栏抽屉遮挡正文。
+	m := locales.In("zh-Hans")
+	h.app.SidebarOpen = true
+	h.tester.SetSize(int(kit.CompactWindowWidth)-60, 760)
+	h.settle()
+	if _, ok := h.tester.Find(m.SidebarNavLabel()); !ok {
+		t.Fatalf("窄窗对话页开启侧栏时应渲染侧栏抽屉")
+	}
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.settle()
+	if _, ok := h.tester.Find(m.SidebarNavLabel()); ok {
+		t.Fatalf("窄窗切到「扩展」页时严禁渲染侧栏抽屉遮挡扩展正文，texts=%q", h.tester.Texts())
+	}
+
+	// 恢复宽窗验证扩展页快捷键协调。
+	h.tester.SetSize(1240, 760)
+	h.app.AgentRuntime.LeaveExtensions()
+	h.settle()
+
+	// 先打开一个真实终端面板标签。
+	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
+	h.settle()
+	termTab := h.app.ActivePanelTab()
+	if !h.app.PanelOpen || termTab == nil || termTab.Kind != state.PanelTerminal || termTab.Term == nil {
+		t.Fatalf("前置应打开活跃终端标签: open=%v tab=%+v", h.app.PanelOpen, termTab)
+	}
+	if termTab.SearchOpen {
+		t.Fatalf("前置终端搜索栏应为关闭态")
+	}
+
+	// 2. 切到扩展页后按终端搜索快捷键（macOS ⌘F / 其他 Ctrl+Shift+F）：应留在扩展页且不打开隐藏的终端搜索栏。
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.settle()
+	if runtime.GOOS == "darwin" {
+		h.tester.Key(ui.Cmd, ui.KeyF)
+	} else {
+		h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyF)
+	}
+	h.settle()
+	if !h.app.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatalf("扩展页下按终端搜索快捷键不应离开扩展页")
+	}
+	if termTab.SearchOpen {
+		t.Fatalf("扩展页下按终端搜索快捷键绝不得偷偷打开隐藏终端的搜索栏")
+	}
+
+	// 3. 扩展页下按 ⌘P / ⌘⇧G / Ctrl+` / ⌘⌥P / ⌘B 必须自动退出扩展页。
+	cases := []struct {
+		name string
+		mods ui.Modifiers
+		key  ui.Key
+	}{
+		{"Cmd+P", ui.Cmd, ui.KeyP},
+		{"Cmd+Shift+G", ui.Cmd | ui.Shift, ui.KeyG},
+		{"Ctrl+`", ui.Ctrl, ui.KeyBackquote},
+		{"Cmd+Alt+P", ui.Cmd | ui.Alt, ui.KeyP},
+		{"Cmd+B", ui.Cmd, ui.KeyB},
+	}
+	for _, tc := range cases {
+		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+		h.settle()
+		h.tester.Key(tc.mods, tc.key)
+		h.settle()
+		if h.app.AgentRuntime.SidebarNav.IsExtensions() {
+			t.Fatalf("扩展页按 %s 后应自动退出扩展页切回对话页", tc.name)
+		}
+	}
+
+	// 4. UI P2-2：回到欢迎页（CurrentID == ""），后台会话 s1 发起 MCP Elicitation 时绝不串显敏感表单，仅展示轻提示。
+	h.app.openSession("")
+	h.settle()
+	if h.app.CurrentID != "" {
+		t.Fatalf("前置应位于欢迎页，实际 CurrentID=%q", h.app.CurrentID)
+	}
+	h.app.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
+		ServerID:   "srv-welcome-iso",
+		ServerName: "WelcomeIsoMCP",
+		SessionID:  s1,
+		Request: content.FormRequest{
+			Message: "欢迎页绝不可直接展示的后台会话敏感表单",
+			Fields:  []content.FormField{{Name: "api_key", Label: "私密令牌", Type: "string", Required: true}},
+		},
+	}, func(mcp.ElicitAnswer) error { return nil })
+	h.settle()
+
+	welcomeTexts := h.tester.Texts()
+	if slices.Contains(welcomeTexts, "欢迎页绝不可直接展示的后台会话敏感表单") || slices.Contains(welcomeTexts, "提交") {
+		t.Fatalf("欢迎页（CurrentID==\"\"）遇后台会话 Elicitation 绝不得串显敏感表单卡，画面=%q", welcomeTexts)
+	}
+	if !slices.Contains(welcomeTexts, "前往处理") {
+		t.Fatalf("欢迎页遇后台会话 Elicitation 应展示「前往处理」跨会话轻提示，画面=%q", welcomeTexts)
+	}
+	if err := h.tester.Click("前往处理"); err != nil {
+		t.Fatalf("点击欢迎页「前往处理」失败: %v", err)
+	}
+	h.settle()
+	if h.app.CurrentID != s1 {
+		t.Fatalf("点击「前往处理」后应切回后台会话 %q，实际=%q", s1, h.app.CurrentID)
+	}
+	if !slices.Contains(h.tester.Texts(), "欢迎页绝不可直接展示的后台会话敏感表单") {
+		t.Fatalf("切回源会话 %q 后应渲染完整 Elicitation 表单卡，画面=%q", s1, h.tester.Texts())
+	}
+	h.app.AgentRuntime.Elicitation.Close()
 }

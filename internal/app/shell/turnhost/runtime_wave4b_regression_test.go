@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -427,4 +428,125 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 	var rawCheck map[string]any
 	bRaw, _ := os.ReadFile(userMCPConfigPath(s))
 	_ = json.Unmarshal(bRaw, &rawCheck)
+}
+
+// TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI 验证 UI P1-1（先红后绿）：
+// 1. 归档会话时主线程同步完成 cwd 快照、Wakeups/Elicitation 清理，并在 < 50ms 内即刻返回，绝不被慢 SessionEnd 钩子冻结；
+// 2. SessionEnd(archived) 钩子与 LSP/MCP 会话清理在受 LifeCtx 管理的后台协程中异步完成；
+// 3. LifeCtx 取消时正在执行的慢归档钩子可被及时中断回收。
+func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
+	dataDir := t.TempDir()
+	projDir := t.TempDir()
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+
+	s := &state.App{
+		DataDir:   dataDir,
+		LifeCtx:   lifeCtx,
+		CurrentID: "s-arch-slow",
+	}
+	InitPhase5Runtime(s, nil, nil)
+	InitPhase6Runtime(s, nil)
+	defer func() {
+		lifeCancel()
+		s.TurnWG.Wait()
+		ClosePhase6Runtime(s)
+		ClosePhase5Runtime(s)
+	}()
+
+	if err := s.AgentRuntime.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+		Events: map[hooks.Event][]hooks.MatcherGroup{
+			hooks.EventSessionEnd: {{
+				Hooks: []hooks.HookDefinition{{Type: "command", Command: "sleep 0.4"}},
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("save slow SessionEnd hook: %v", err)
+	}
+	s.AgentRuntime.ExtBundle.OnSessionWorkspaceChanged("s-arch-slow", projDir)
+	if s.AgentRuntime.ExtBundle.LSP.SessionCount(projDir) != 1 {
+		t.Fatalf("前置应绑定 LSP 工作区会话")
+	}
+	if _, _, err := s.AgentRuntime.Wakeups.ScheduleWakeup("s-arch-slow", "call-slow-1", 120, "归档前唤醒", "检查"); err != nil {
+		t.Fatalf("schedule wakeup: %v", err)
+	}
+	s.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
+		ServerID:   "srv-arch",
+		ServerName: "ArchMCP",
+		SessionID:  "s-arch-slow",
+		Request:    content.FormRequest{Message: "归档前请求"},
+	}, func(mcp.ElicitAnswer) error { return nil })
+
+	// 1. 主线程调用 OnSessionArchivedRuntime 必须在 < 50ms 返回（旧同步实现会被 400ms 钩子阻塞）。
+	start := time.Now()
+	OnSessionArchivedRuntime(s, "s-arch-slow")
+	elapsed := time.Since(start)
+	if elapsed >= 50*time.Millisecond {
+		t.Fatalf("归档会话触发慢 SessionEnd 钩子阻塞了 UI 主线程：elapsed=%v（要求 < 50ms）", elapsed)
+	}
+	if rem := s.AgentRuntime.Wakeups.List("s-arch-slow"); len(rem) != 0 {
+		t.Fatalf("归档返回瞬间应已同步取消 Wakeups，剩余=%d", len(rem))
+	}
+	if s.AgentRuntime.Elicitation.Active != nil {
+		t.Fatalf("归档返回瞬间应已同步取消待答 Elicitation")
+	}
+
+	// 2. 等待后台异步完成 SessionEnd(archived) 钩子与 LSP 会话解绑（无 time.Sleep，使用 Ticker 轮询）。
+	waitCond := func(what string, cond func() bool) {
+		t.Helper()
+		if cond() {
+			return
+		}
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case <-ticker.C:
+				if cond() {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("等待 %s 超时", what)
+			}
+		}
+	}
+	waitCond("后台异步完成 SessionEnd(archived) 钩子与 LSP 解绑", func() bool {
+		if s.AgentRuntime.ExtBundle.LSP.SessionCount(projDir) != 0 {
+			return false
+		}
+		for _, rec := range s.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession("s-arch-slow") {
+			if rec.Event == hooks.EventSessionEnd {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 3. 验证 LifeCtx 取消时能及时中断更慢的 5s 归档钩子并快速收敛 TurnWG。
+	if err := s.AgentRuntime.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+		Events: map[hooks.Event][]hooks.MatcherGroup{
+			hooks.EventSessionEnd: {{
+				Hooks: []hooks.HookDefinition{{Type: "command", Command: "sleep 5"}},
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("save 5s SessionEnd hook: %v", err)
+	}
+	s.AgentRuntime.ExtBundle.OnSessionWorkspaceChanged("s-arch-cancel", projDir)
+	startCancel := time.Now()
+	OnSessionArchivedRuntime(s, "s-arch-cancel")
+	if el := time.Since(startCancel); el >= 50*time.Millisecond {
+		t.Fatalf("5s 慢钩子归档阻塞了主线程：elapsed=%v", el)
+	}
+	lifeCancel()
+	wgDone := make(chan struct{})
+	go func() {
+		s.TurnWG.Wait()
+		close(wgDone)
+	}()
+	select {
+	case <-wgDone:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("LifeCtx 取消后归档后台协程未在预期时间内收敛")
+	}
 }

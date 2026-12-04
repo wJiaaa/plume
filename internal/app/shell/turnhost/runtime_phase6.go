@@ -142,33 +142,44 @@ func WrapPhase6Approver(
 	return hb.WrapApprover(tc, nil, base)
 }
 
-// onSessionArchivedPhase6 在会话归档时触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态。
-func onSessionArchivedPhase6(s *state.App, sessionID string) {
+// onSessionArchivedPhase6 在会话归档时受 s.LifeCtx 管理异步触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态，
+// 避免慢外部钩子或慢子进程关闭阻塞 UI 主线程。
+func onSessionArchivedPhase6(s *state.App, sessionID, cwd string) {
 	if s == nil || s.AgentRuntime.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	b := s.AgentRuntime.ExtBundle
-	cwd := s.SessionCWD(sessionID)
 	if cwd == "" {
 		cwd = b.SessionCWD(sessionID)
 	}
-	if hb := b.HooksBridge(); hb != nil {
-		parent := s.LifeCtx
-		if parent == nil {
-			parent = context.Background()
+	parent := s.LifeCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	if parent.Err() != nil {
+		return
+	}
+	hb := b.HooksBridge()
+	s.TurnWG.Add(1)
+	go func() {
+		defer s.TurnWG.Done()
+		if hb != nil && parent.Err() == nil {
+			ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+			if _, err := hb.DispatchSessionEnd(ctx, sessionID, cwd, hooks.SessionEndArchived); err != nil {
+				log.Printf("plume: dispatch SessionEnd(archived) hook for %q failed: %v", sessionID, err)
+			}
+			cancel()
 		}
-		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
-		if _, err := hb.DispatchSessionEnd(ctx, sessionID, cwd, hooks.SessionEndArchived); err != nil {
-			log.Printf("plume: dispatch SessionEnd(archived) hook for %q failed: %v", sessionID, err)
+		if parent.Err() != nil {
+			return
 		}
-		cancel()
-	}
-	if b.MCP != nil {
-		b.MCP.CloseSession(sessionID)
-	}
-	if b.LSP != nil {
-		b.LSP.DetachSession(sessionID)
-	}
+		if b.MCP != nil {
+			b.MCP.CloseSession(sessionID)
+		}
+		if b.LSP != nil {
+			b.LSP.DetachSession(sessionID)
+		}
+	}()
 }
 
 // OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 LSP/Memory/SkillTools、刷新待审核项目钩子并增量同步项目 MCP。

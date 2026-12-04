@@ -26,8 +26,12 @@ type ElicitationHost struct {
 	Labels  Labels
 	Icons   Icons
 
-	// CurrentSessionID 为空时不做会话过滤；非空时仅当 Active.SessionID == CurrentSessionID 才渲染表单卡，
-	// 避免在错误会话中串显其他会话的敏感表单；其他会话存在待答请求时仅展示轻量跳转提示。
+	// FilterBySession 为 true 时，即使 CurrentSessionID 为空（例如处于欢迎页）也启用会话隔离：
+	// 若活跃请求属于某个具体后台会话（req.SessionID != ""），仅展示跨会话跳转轻提示，避免欢迎页串显敏感表单。
+	FilterBySession bool
+
+	// CurrentSessionID 为空且 FilterBySession 为 false 时不做会话过滤；启用过滤时仅当 Active.SessionID == CurrentSessionID 才渲染表单卡，
+	// 避免在错误会话或欢迎页中串显其他会话的敏感表单；其他会话存在待答请求时仅展示轻量跳转提示。
 	CurrentSessionID string
 	OnSwitchSession  func(sessionID string)
 
@@ -55,7 +59,7 @@ func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.Elicitati
 		title = "MCP 连接器"
 	}
 
-	if host.CurrentSessionID != "" && req.SessionID != host.CurrentSessionID {
+	if (host.FilterBySession || host.CurrentSessionID != "") && req.SessionID != "" && req.SessionID != host.CurrentSessionID {
 		buildOtherSessionElicitNotice(c, p, title, req.SessionID, st.QueuedCount, host, ic)
 		return
 	}

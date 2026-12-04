@@ -228,7 +228,7 @@ func (e *Executor) armTabExitCallback(mt *managedTermTab, onExit func(tabID stri
 	e.mu.Lock()
 	mt.exitGen++
 	mt.onExit = onExit
-	needWatch := (onExit != nil || e.onTabExit != nil) && e.createTerm != nil && mt.term != nil && !mt.watchingDone && !mt.closed
+	needWatch := (onExit != nil || e.onTabExit != nil) && !mt.nativeExitHooked && mt.term != nil && !mt.watchingDone && !mt.closed
 	var stopCh chan struct{}
 	if needWatch {
 		mt.watchingDone = true

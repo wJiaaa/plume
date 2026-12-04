@@ -56,22 +56,23 @@ type Executor struct {
 }
 
 type managedTermTab struct {
-	tabID        string
-	panelTabID   int
-	sessionID    string
-	tag          string
-	cwd          string
-	title        string
-	dialect      bgjobs.TerminalShellDialect
-	panelTab     *state.PanelTab
-	term         ptyTerm
-	busyWaiting  bool
-	closed       bool
-	exitGen      uint64
-	exitFiredGen uint64
-	onExit       func(tabID string, exitCode int)
-	watchingDone bool
-	stopWatch    chan struct{}
+	tabID            string
+	panelTabID       int
+	sessionID        string
+	tag              string
+	cwd              string
+	title            string
+	dialect          bgjobs.TerminalShellDialect
+	panelTab         *state.PanelTab
+	term             ptyTerm
+	nativeExitHooked bool
+	busyWaiting      bool
+	closed           bool
+	exitGen          uint64
+	exitFiredGen     uint64
+	onExit           func(tabID string, exitCode int)
+	watchingDone     bool
+	stopWatch        chan struct{}
 }
 
 // NewExecutor 创建绑定到 state.App 的默认终端执行器。

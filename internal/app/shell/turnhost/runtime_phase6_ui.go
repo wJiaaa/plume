@@ -255,6 +255,7 @@ func BuildComposerExtWidgets(s *state.App, c *ui.Context, p theme.Palette) {
 	if s.AgentRuntime.Elicitation.Active != nil {
 		sidebarext.BuildElicitationCard(c, p, &s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
 			Reduced:          s.ReduceMotion(c),
+			FilterBySession:  true,
 			CurrentSessionID: s.CurrentID,
 			OnSwitchSession: func(sid string) {
 				if s.Bus.OpenSession != nil {

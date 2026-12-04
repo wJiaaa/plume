@@ -186,6 +186,60 @@ func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
 	}
 }
 
+func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
+	p := testPalette()
+	st := &stateext.ElicitationState{}
+	st.Enqueue(mcp.ElicitContext{
+		ServerID:   "srv-bg",
+		ServerName: "SecretMCP",
+		SessionID:  "s1",
+		Request: content.FormRequest{
+			Message: "请输入后台会话 s1 的生产凭证",
+			Fields:  []content.FormField{{Name: "token", Label: "生产令牌", Type: "string", Required: true}},
+		},
+	}, func(mcp.ElicitAnswer) error { return nil })
+
+	currentSID := ""
+	switchedTo := ""
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildElicitationCard(c, p, st, ElicitationHost{
+			Reduced:          true,
+			FilterBySession:  true,
+			CurrentSessionID: currentSID,
+			OnSwitchSession:  func(sid string) { switchedTo = sid },
+		})
+	}, 640, 680)
+
+	// 1. 欢迎页（CurrentSessionID == ""）且 FilterBySession == true：不得串显后台会话 s1 的敏感表单。
+	tester.Frame()
+	if _, ok := tester.Find("提交"); ok {
+		t.Fatalf("欢迎页遇后台会话 Elicitation 严禁渲染提交按钮，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("请输入后台会话 s1 的生产凭证"); ok {
+		t.Fatalf("欢迎页遇后台会话 Elicitation 严禁渲染敏感表单正文，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("其他会话有来自「SecretMCP」的待补充信息请求"); !ok {
+		t.Fatalf("欢迎页应展示跨会话跳转轻提示，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("前往处理"); err != nil {
+		t.Fatalf("点击欢迎页前往处理失败：%v", err)
+	}
+	if switchedTo != "s1" {
+		t.Fatalf("点击前往处理应跳转至后台会话 s1，got=%q", switchedTo)
+	}
+
+	// 2. 切回源会话 s1 后恢复渲染完整表单卡。
+	currentSID = "s1"
+	tester.Frame()
+	if _, ok := tester.Find("SecretMCP 请求补充信息"); !ok {
+		t.Fatalf("切回源会话 s1 后应渲染完整表单卡，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("提交"); !ok {
+		t.Fatalf("切回源会话 s1 后应显示提交按钮，texts=%v", tester.Texts())
+	}
+}
+
 func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.T) {
 	p := testPalette()
 	hub := &stateext.HubState{ActiveTab: stateext.TabConnectors}

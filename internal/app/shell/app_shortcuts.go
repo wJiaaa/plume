@@ -52,6 +52,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		a.SettingsOpen = true
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.CmdKOpen {
+		leaveExtensions()
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.CmdKOpen {
@@ -60,17 +61,21 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyBackquote) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
+		leaveExtensions()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelTerminal)
 	}
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyP) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
+		leaveExtensions()
 		panelpreview.FocusPreviewPanel(&a.App, c)
 	} else if c.Shortcut(ui.Cmd, ui.KeyP) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
+		leaveExtensions()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelFiles)
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
+		leaveExtensions()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelGit)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyJ) && !a.CmdKOpen {
@@ -83,7 +88,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		leaveExtensions()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelTrace)
 	}
-	if !a.CmdKOpen && a.PanelOpen {
+	if !a.CmdKOpen && !a.AgentRuntime.SidebarNav.IsExtensions() && a.PanelOpen {
 		if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
 			if (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyF)) ||
 				(runtime.GOOS != "darwin" && c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyF)) {

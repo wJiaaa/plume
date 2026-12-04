@@ -190,12 +190,13 @@ func StopSessionRuntime(s *state.App, sessionID string) int {
 	return 0
 }
 
-// OnSessionArchivedRuntime 在会话归档时无死锁关闭带 StopOnArchive 标记的脚本终端，并全量级联清理
-// 后台任务、唤醒调度、待答 Elicitation、SessionEnd(archived) 钩子、MCP 会话连接与 LSP 附着状态。
+// OnSessionArchivedRuntime 在会话归档时于 UI 主线程同步完成 cwd 快照、关闭带 StopOnArchive 标记的脚本终端、
+// 停止后台任务、取消唤醒调度与待答 Elicitation，并将可能阻塞的 SessionEnd(archived) 钩子、MCP/LSP 会话释放派发至后台异步执行。
 func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
+	cwd := s.SessionCWD(sessionID)
 	if s.AgentRuntime.TermExec != nil {
 		if imm, ok := s.AgentRuntime.TermExec.(interface{ CloseByTagImmediate(sessionID, tag string) }); ok {
 			imm.CloseByTagImmediate(sessionID, corescripts.StopOnArchiveTag)
@@ -210,7 +211,7 @@ func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 		s.AgentRuntime.Wakeups.CancelSession(sessionID)
 	}
 	s.AgentRuntime.Elicitation.CancelSession(sessionID)
-	onSessionArchivedPhase6(s, sessionID)
+	onSessionArchivedPhase6(s, sessionID, cwd)
 }
 
 type uiScriptRunner interface {

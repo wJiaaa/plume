@@ -194,9 +194,10 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 	}
 
 	var (
-		pt       *state.PanelTab
-		termInst ptyTerm
-		openErr  error
+		pt               *state.PanelTab
+		termInst         ptyTerm
+		nativeExitHooked bool
+		openErr          error
 	)
 	err := e.execUI(ctx, onUI, func() {
 		a := e.app
@@ -224,6 +225,7 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 				return
 			}
 			termInst = pt.Term
+			nativeExitHooked = true
 		}
 
 		// Background（Reveal=false）：挂到目标会话标签列但不打开已收起的面板、不切走当前活跃标签。
@@ -267,7 +269,8 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 	mt := &managedTermTab{
 		tabID: id, panelTabID: pt.Id, sessionID: opts.SessionID,
 		tag: strings.TrimSpace(opts.Tag), cwd: pt.Dir, title: pt.CustomTitle,
-		dialect: dialect, panelTab: pt, term: termInst, stopWatch: make(chan struct{}),
+		dialect: dialect, panelTab: pt, term: termInst, nativeExitHooked: nativeExitHooked,
+		stopWatch: make(chan struct{}),
 	}
 	e.mu.Lock()
 	e.tabs[id] = mt
