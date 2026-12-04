@@ -161,14 +161,44 @@ func (m *Manager) ExecuteTool(ctx context.Context, req ToolRequest, opts Execute
 	if strings.TrimSpace(req.Path) == "" {
 		return fail(fmt.Sprintf("操作 %s 缺少必需参数 path。", op), ResultDetails{Confidence: "degraded"})
 	}
-
-	absPath, err := authorizeToolTarget(ctx, op, req.Path, opts)
-	if err != nil {
-		return fail(err.Error(), ResultDetails{Confidence: "degraded", Symbol: req.Symbol})
-	}
-	lang, _, ok := DetectLanguage(absPath)
+	lang, _, ok := DetectLanguage(req.Path)
 	if !ok {
-		return fail(fmt.Sprintf("文件 %s 所属语言暂不支持 LSP。", filepath.Base(absPath)), ResultDetails{Confidence: "degraded"})
+		return fail(fmt.Sprintf("文件 %s 所属语言暂不支持 LSP。", filepath.Base(req.Path)), ResultDetails{Confidence: "degraded"})
+	}
+	allowLocal := m.opts.AllowProjectBinaries && !isReadOnlyAuthorizer(opts.Authorizer)
+	if op == OpRename {
+		if isReadOnlyAuthorizer(opts.Authorizer) {
+			return fail(fmt.Sprintf("%v: 计划模式（只读）下禁止执行 LSP rename 写操作。", ErrUnauthorized), ResultDetails{Language: lang, Confidence: "degraded", Symbol: req.Symbol})
+		}
+		if strings.TrimSpace(req.NewName) == "" {
+			return fail("rename 操作缺少必需参数 new_name。", ResultDetails{Language: lang, Confidence: "degraded"})
+		}
+		// 缺服或冷启动时先拒绝，避免无谓触发审批；写审批统一收口到 ApplyWorkspaceEdit，消除主文件双重审批。
+		cli, acqErr := m.acquireWithPolicy(ctx, opts.WorkspaceRoot, lang, allowLocal)
+		if acqErr != nil {
+			return m.handleAcquireDegrade(ctx, op, req, opts, lang, acqErr, summary)
+		}
+		absPath, err := authorizeReadTarget(ctx, req.Path, opts)
+		if err != nil {
+			return fail(err.Error(), ResultDetails{Language: lang, Confidence: "degraded", Symbol: req.Symbol})
+		}
+		rawBytes, err := os.ReadFile(absPath)
+		if err != nil {
+			return fail(fmt.Sprintf("读取文件失败：%v", err), ResultDetails{Language: lang, Confidence: "degraded"})
+		}
+		content := string(rawBytes)
+		pos, posErr := resolveRequestPosition(op, content, req)
+		if posErr != nil {
+			return fail(posErr.Error(), ResultDetails{Language: lang, Confidence: "degraded", Symbol: req.Symbol})
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, m.opts.RequestTimeout)
+		defer cancel()
+		return m.dispatchReadyOp(reqCtx, cli, op, req, opts, lang, absPath, content, pos, summary)
+	}
+
+	absPath, err := authorizeReadTarget(ctx, req.Path, opts)
+	if err != nil {
+		return fail(err.Error(), ResultDetails{Language: lang, Confidence: "degraded", Symbol: req.Symbol})
 	}
 	rawBytes, err := os.ReadFile(absPath)
 	if err != nil {
@@ -176,15 +206,12 @@ func (m *Manager) ExecuteTool(ctx context.Context, req ToolRequest, opts Execute
 	}
 	content := string(rawBytes)
 
-	if op == OpRename && strings.TrimSpace(req.NewName) == "" {
-		return fail("rename 操作缺少必需参数 new_name。", ResultDetails{Language: lang, Confidence: "degraded"})
-	}
 	pos, posErr := resolveRequestPosition(op, content, req)
 	if posErr != nil {
 		return fail(posErr.Error(), ResultDetails{Language: lang, Confidence: "degraded", Symbol: req.Symbol})
 	}
 
-	cli, acqErr := m.Acquire(ctx, opts.WorkspaceRoot, lang)
+	cli, acqErr := m.acquireWithPolicy(ctx, opts.WorkspaceRoot, lang, allowLocal)
 	if acqErr != nil {
 		return m.handleAcquireDegrade(ctx, op, req, opts, lang, acqErr, summary)
 	}
@@ -211,10 +238,7 @@ func (m *Manager) handleAcquireDegrade(
 
 	query := firstNonEmpty(req.Symbol, req.Query)
 	if (op == OpReferences || op == OpDefinition || op == OpWorkspaceSymbol) && (missing || starting) && query != "" {
-		var canRead func(string) bool
-		if opts.Authorizer != nil {
-			canRead = opts.Authorizer.CanReadQuiet
-		}
+		canRead := resolveQuietReadFilter(opts.WorkspaceRoot, opts.Authorizer)
 		matches, trunc, searchErr := FallbackTextSearch(ctx, opts.WorkspaceRoot, lang, query, defaultFallbackLimit, canRead)
 		if searchErr != nil {
 			return ToolResult{Output: fmt.Sprintf("降级文本搜索失败：%v", searchErr), IsError: true, Summary: summary, Permission: PermissionRead, Details: det}
@@ -245,6 +269,7 @@ func (m *Manager) dispatchReadyOp(
 	lang Language, absPath, content string, pos Position, summary string,
 ) ToolResult {
 	perm := OperationPermissionClass(op)
+	canRead := resolveQuietReadFilter(opts.WorkspaceRoot, opts.Authorizer)
 	det := ResultDetails{Operation: op, Language: lang, Server: cli.Spec().Name, Confidence: "exact", Symbol: req.Symbol}
 	fail := func(err error) ToolResult {
 		return ToolResult{Output: fmt.Sprintf("LSP %s 失败：%v", op, err), IsError: true, Summary: summary, Permission: perm, Details: det}
@@ -265,7 +290,7 @@ func (m *Manager) dispatchReadyOp(
 			return fail(err)
 		}
 		det.Count = len(locs)
-		return ToolResult{Output: formatLocations(opts.WorkspaceRoot, string(op), locs), Summary: summary, Permission: perm, Details: det}
+		return ToolResult{Output: formatLocations(opts.WorkspaceRoot, string(op), locs, canRead), Summary: summary, Permission: perm, Details: det}
 
 	case OpReferences:
 		incDecl := req.IncludeDeclaration == nil || *req.IncludeDeclaration
@@ -274,7 +299,7 @@ func (m *Manager) dispatchReadyOp(
 			return fail(err)
 		}
 		det.Count = len(locs)
-		return ToolResult{Output: formatLocations(opts.WorkspaceRoot, "references", locs), Summary: summary, Permission: perm, Details: det}
+		return ToolResult{Output: formatLocations(opts.WorkspaceRoot, "references", locs, canRead), Summary: summary, Permission: perm, Details: det}
 
 	case OpHover:
 		h, err := cli.Hover(ctx, absPath, content, pos)
@@ -334,7 +359,7 @@ func (m *Manager) dispatchReadyOp(
 			det.Count, det.ModifiedFiles = len(modified), modified
 			return ToolResult{Output: msg, Summary: summary, Permission: perm, Details: det}
 		}
-		preview, _, totalEdits, err := FormatWorkspaceEditPreview(opts.WorkspaceRoot, edit)
+		preview, _, totalEdits, err := FormatWorkspaceEditPreview(opts.WorkspaceRoot, edit, canRead)
 		if err != nil {
 			return fail(err)
 		}
@@ -355,7 +380,8 @@ func (m *Manager) execWorkspaceSymbol(ctx context.Context, req ToolRequest, opts
 	if !ok {
 		return ToolResult{Output: "无法推断工作区语言，请提供 path 或 language 参数。", IsError: true, Summary: summary, Permission: PermissionRead, Details: ResultDetails{Operation: OpWorkspaceSymbol, Confidence: "degraded"}}
 	}
-	cli, err := m.Acquire(ctx, opts.WorkspaceRoot, lang)
+	allowLocal := m.opts.AllowProjectBinaries && !isReadOnlyAuthorizer(opts.Authorizer)
+	cli, err := m.acquireWithPolicy(ctx, opts.WorkspaceRoot, lang, allowLocal)
 	if err != nil {
 		return m.handleAcquireDegrade(ctx, OpWorkspaceSymbol, req, opts, lang, err, summary)
 	}

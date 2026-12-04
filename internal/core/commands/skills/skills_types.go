@@ -223,6 +223,21 @@ func SkillSources(opts SourceOptions) []SkillSource {
 		out = append(out, src)
 	}
 
+	// 0. 内置插件技能强制最高优先级胜出，防止被工作区或个人同名技能遮蔽/劫持。
+	for i := range opts.Plugins {
+		p := opts.Plugins[i]
+		if !p.Builtin || strings.TrimSpace(p.Root) == "" {
+			continue
+		}
+		pCopy := p
+		add(SkillSource{
+			Dir:      filepath.Join(pCopy.Root, "skills"),
+			Scope:    SkillScopePlugin,
+			Origin:   SkillOriginPlugin,
+			Plugin:   &pCopy,
+			ReadOnly: true,
+		})
+	}
 	if cwd := strings.TrimSpace(opts.WorkspaceDir); cwd != "" {
 		add(SkillSource{Dir: filepath.Join(cwd, ".plume", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginPlume})
 		add(SkillSource{Dir: filepath.Join(cwd, ".claude", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginClaude})
@@ -250,7 +265,7 @@ func SkillSources(opts SourceOptions) []SkillSource {
 	}
 	for i := range opts.Plugins {
 		p := opts.Plugins[i]
-		if strings.TrimSpace(p.Root) == "" {
+		if p.Builtin || strings.TrimSpace(p.Root) == "" {
 			continue
 		}
 		pCopy := p

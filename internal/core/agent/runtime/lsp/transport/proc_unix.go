@@ -53,5 +53,10 @@ func (h *ProcHandle) Kill(cmd *exec.Cmd, force bool) error {
 	return err
 }
 
+// CleanupProcessGroup 在主进程退出后补发一次进程组 SIGKILL 清理孤儿子进程，并忽略 ESRCH。
+func (h *ProcHandle) CleanupProcessGroup(cmd *exec.Cmd) error {
+	return h.Kill(cmd, true)
+}
+
 // Close 释放句柄关联的平台资源（Unix 下为空操作）。
 func (h *ProcHandle) Close() {}

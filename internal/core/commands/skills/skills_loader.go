@@ -52,12 +52,22 @@ func LoadSkills(sources []SkillSource, opts LoadOptions) SkillLoadResult {
 		if len(list) == 0 {
 			continue
 		}
-		winnerIdx := 0
-		if pref := filepath.Clean(strings.TrimSpace(opts.Preferred[name])); pref != "" && pref != "." {
-			for i, cand := range list {
-				if filepath.Clean(cand.skill.Path) == pref {
-					winnerIdx = i
-					break
+		// Builtin 技能强制最高优先级胜出，且无视 Preferred 覆写配置。
+		winnerIdx := -1
+		for i, cand := range list {
+			if cand.skill.Builtin {
+				winnerIdx = i
+				break
+			}
+		}
+		if winnerIdx < 0 {
+			winnerIdx = 0
+			if pref := filepath.Clean(strings.TrimSpace(opts.Preferred[name])); pref != "" && pref != "." {
+				for i, cand := range list {
+					if filepath.Clean(cand.skill.Path) == pref {
+						winnerIdx = i
+						break
+					}
 				}
 			}
 		}
@@ -86,7 +96,10 @@ func LoadSkills(sources []SkillSource, opts LoadOptions) SkillLoadResult {
 					Detail:  winner.skill.Path,
 				})
 			}
-			conflicts = append(conflicts, group)
+			// Builtin 技能不进入面向 UI 的 Conflicts，避免暴露隐藏内置技能或被界面覆写。
+			if !winner.skill.Builtin {
+				conflicts = append(conflicts, group)
+			}
 		}
 	}
 
@@ -172,7 +185,7 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 			diags = append(diags, SkillDiagnostic{Path: skillFile, Problem: SkillProblemSymlink})
 			continue
 		}
-		rawBytes, rErr := os.ReadFile(skillFile)
+		rawBytes, rErr := readRegularFileBounded(skillFile, !allowSymlinks, maxSkillResourceBytes)
 		if rErr != nil {
 			diags = append(diags, SkillDiagnostic{Path: skillFile, Problem: SkillProblemUnreadable, Detail: rErr.Error()})
 			continue

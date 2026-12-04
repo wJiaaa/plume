@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // oneByteReader 每次 Read 仅吐出 1 字节，用于极端验证 Content-Length 分包读取正确性。
@@ -189,4 +190,89 @@ func TestConnBidirectionalCancelAndEOF(t *testing.T) {
 func jsonInt(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+func TestReadMessageHeaderLineAndCountLimits(t *testing.T) {
+	// 1. 单行 header 超过 16KiB 必须立即返回协议错误。
+	longLine := "X-Pad: " + strings.Repeat("a", maxRPCHeaderLineBytes+64) + "\r\nContent-Length: 2\r\n\r\n{}"
+	if _, err := ReadMessage(bufio.NewReader(strings.NewReader(longLine))); err == nil || !strings.Contains(err.Error(), "exceeds max") {
+		t.Fatalf("expected header line length limit error, got %v", err)
+	}
+
+	// 2. 超过 64 行 header 仍无空行分隔符，必须明确报错而非把后续内容当 body 读。
+	var many strings.Builder
+	many.WriteString("Content-Length: 2\r\n")
+	for i := 0; i < maxRPCHeaderLines; i++ {
+		many.WriteString("X-Header: v\r\n")
+	}
+	many.WriteString("\r\n{}")
+	if _, err := ReadMessage(bufio.NewReader(strings.NewReader(many.String()))); err == nil || !strings.Contains(err.Error(), "without empty terminator") {
+		t.Fatalf("expected header line count error, got %v", err)
+	}
+}
+
+type blockingWriter struct {
+	block chan struct{}
+	once  sync.Once
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	<-w.block
+	return 0, io.ErrClosedPipe
+}
+
+func (w *blockingWriter) Close() error {
+	w.once.Do(func() { close(w.block) })
+	return nil
+}
+
+func TestCallCancelAndNotifyContextDoNotBlockOnStuckWriter(t *testing.T) {
+	// 1. Call 发送后进入等待，随后写管道卡死，ctx 取消必须异步发送 $/cancelRequest 并立即返回，绝不卡死。
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	defer s2cR.Close()
+	defer s2cW.Close()
+
+	firstReqReceived := make(chan struct{})
+	go func() {
+		br := bufio.NewReader(c2sR)
+		_, _ = ReadMessage(br)
+		close(firstReqReceived)
+		// 故意停止继续读取 c2sR，令后续同步写 $/cancelRequest 会阻塞在无缓冲 io.Pipe 上！
+	}()
+
+	conn := NewConn(s2cR, c2sW, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	callDone := make(chan error, 1)
+	go func() {
+		callDone <- conn.Call(ctx, "slow", nil, nil)
+	}()
+
+	<-firstReqReceived
+	cancel()
+	select {
+	case err := <-callDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("Call blocked on $/cancelRequest when stdin pipe was stuck")
+	}
+	_ = c2sR.Close()
+	_ = conn.CloseWriter()
+	_ = s2cW.Close()
+	<-conn.Done()
+
+	// 2. NotifyContext 在彻底阻塞的 writer 上受 ctx 超时保护立即返回。
+	bw := &blockingWriter{block: make(chan struct{})}
+	r2, w2 := io.Pipe()
+	conn2 := NewConn(r2, bw, nil, nil)
+	nCtx, nCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer nCancel()
+	if err := conn2.NotifyContext(nCtx, "textDocument/didChange", map[string]any{"x": 1}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded on blocked writer, got %v", err)
+	}
+	_ = conn2.CloseWriter()
+	_ = w2.Close()
+	<-conn2.Done()
 }

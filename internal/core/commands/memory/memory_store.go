@@ -29,11 +29,12 @@ const (
 
 // Store 统一管理用户记忆、项目双源记忆（工作树自动归属主仓）、开关配置与会话级冻结快照。
 type Store struct {
-	mu      sync.Mutex
-	rootDir string
-	clock   Clock
-	frozen  map[string]SessionSnapshot
-	homeDir string
+	mu           sync.Mutex
+	rootDir      string
+	clock        Clock
+	frozen       map[string]SessionSnapshot
+	projectEpoch map[string]uint64
+	homeDir      string
 }
 
 // NewStore 在 dataDir/memory 下创建记忆存储实例；clock 为空时默认使用 time.Now。
@@ -43,11 +44,24 @@ func NewStore(dataDir string, clock Clock) *Store {
 	}
 	home, _ := os.UserHomeDir() // 读取家目录仅用于可选路径脱敏，失败时退化为空串。
 	return &Store{
-		rootDir: filepath.Join(filepath.Clean(dataDir), rootDirName),
-		clock:   clock,
-		frozen:  make(map[string]SessionSnapshot),
-		homeDir: home,
+		rootDir:      filepath.Join(filepath.Clean(dataDir), rootDirName),
+		clock:        clock,
+		frozen:       make(map[string]SessionSnapshot),
+		projectEpoch: make(map[string]uint64),
+		homeDir:      home,
 	}
+}
+
+func (s *Store) projectEpochLocked(canonicalProject string) uint64 {
+	return s.projectEpoch[ProjectStorageKey(canonicalProject)]
+}
+
+func (s *Store) bumpProjectEpochLocked(canonicalProject string) {
+	if s.projectEpoch == nil {
+		s.projectEpoch = make(map[string]uint64)
+	}
+	key := ProjectStorageKey(canonicalProject)
+	s.projectEpoch[key]++
 }
 
 // RootDir 返回记忆存储根目录（`<dataDir>/memory`）。
@@ -234,6 +248,7 @@ func (s *Store) DiscardProjectSummary(projectCWD string, confirmed bool) error {
 	if err := os.Remove(pm.SummaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	s.bumpProjectEpochLocked(pm.CanonicalPath)
 	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
 	return nil
 }
@@ -252,6 +267,7 @@ func (s *Store) ClearProjectMemory(projectCWD string, confirmed bool) error {
 	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	s.bumpProjectEpochLocked(canonical)
 	s.invalidateProjectFrozenLocked(canonical)
 	return nil
 }

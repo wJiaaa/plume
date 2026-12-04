@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"plume/internal/infra/redact"
 )
 
 // SummarizeRunOutcome 记录单次空闲自动总结检查的执行结论，便于日志观测与单测断言。
@@ -26,16 +24,19 @@ type SummarizeRunOutcome struct {
 
 // IdleAutoSummarizer 协调项目空闲监测、会话筛选、脱敏摘要生成与 MEMORY.md 安全写回。
 type IdleAutoSummarizer struct {
-	mu             sync.Mutex
-	store          *Store
-	sessions       SessionSource
-	summarizer     Summarizer
-	clock          Clock
-	onUpdated      func(UpdateNotice)
-	activeSessions map[string]string // sessionID -> canonicalProject
-	recentProject  string
-	lastActivityAt time.Time
-	runningSummary bool
+	mu              sync.Mutex
+	store           *Store
+	sessions        SessionSource
+	summarizer      Summarizer
+	clock           Clock
+	onUpdated       func(UpdateNotice)
+	activeSessions  map[string]string // sessionID -> canonicalProject
+	idleSessions    map[string]string // sessionID -> canonicalProject
+	pendingSessions map[string]string // sessionID -> canonicalProject
+	recentProject   string
+	recentSessionID string
+	lastActivityAt  time.Time
+	runningSummary  bool
 }
 
 // AutoSummarizerOptions 配置后台自动总结引擎的依赖项。
@@ -58,12 +59,14 @@ func NewIdleAutoSummarizer(opts AutoSummarizerOptions) *IdleAutoSummarizer {
 		}
 	}
 	return &IdleAutoSummarizer{
-		store:          opts.Store,
-		sessions:       opts.Sessions,
-		summarizer:     opts.Summarizer,
-		clock:          clk,
-		onUpdated:      opts.OnUpdated,
-		activeSessions: make(map[string]string),
+		store:           opts.Store,
+		sessions:        opts.Sessions,
+		summarizer:      opts.Summarizer,
+		clock:           clk,
+		onUpdated:       opts.OnUpdated,
+		activeSessions:  make(map[string]string),
+		idleSessions:    make(map[string]string),
+		pendingSessions: make(map[string]string),
 	}
 }
 
@@ -74,6 +77,9 @@ func (a *IdleAutoSummarizer) MarkSessionActive(sessionID, cwd string) {
 	defer a.mu.Unlock()
 	if sessionID != "" {
 		a.activeSessions[sessionID] = canonical
+		delete(a.idleSessions, sessionID)
+		delete(a.pendingSessions, sessionID)
+		a.recentSessionID = sessionID
 	}
 	if canonical != "" {
 		a.recentProject = canonical
@@ -91,11 +97,36 @@ func (a *IdleAutoSummarizer) MarkSessionIdle(sessionID, cwd string) {
 			canonical = prev
 		}
 		delete(a.activeSessions, sessionID)
+		a.idleSessions[sessionID] = canonical
+		if canonical != "" {
+			a.pendingSessions[sessionID] = canonical
+		}
+		a.recentSessionID = sessionID
 	}
 	if canonical != "" {
 		a.recentProject = canonical
 	}
 	a.lastActivityAt = a.clock()
+}
+
+// DeleteSession 在会话删除时将其从活跃、空闲与待总结映射中彻底移除（供 OnSessionDeleted 调用）。
+func (a *IdleAutoSummarizer) DeleteSession(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.activeSessions, sid)
+	delete(a.idleSessions, sid)
+	delete(a.pendingSessions, sid)
+	if a.recentSessionID == sid {
+		a.recentSessionID = ""
+		if len(a.activeSessions) == 0 && len(a.idleSessions) == 0 && len(a.pendingSessions) == 0 {
+			a.recentProject = ""
+			a.lastActivityAt = time.Time{}
+		}
+	}
 }
 
 // RunLoop 启动受 ctx 控制的后台轮询协程（使用 time.Ticker 避免裸 time.Sleep），退出时零泄漏。
@@ -177,6 +208,7 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 	learnedPath := filepath.Join(dir, learnedFileName)
 
 	a.store.mu.Lock()
+	startEpoch := a.store.projectEpochLocked(canonicalProject)
 	meta, metaErr := readProjectMetaFile(metaPath)
 	existingSummary, sumErr := readOptionalText(summaryPath)
 	existingLearned, learnErr := readOptionalText(learnedPath)
@@ -210,6 +242,10 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		return SummarizeRunOutcome{SkippedReason: "empty_transcripts", CanonicalProject: canonicalProject}, nil
 	}
 
+	// 在送入模型和合并写回前，对磁盘读出的既有 MEMORY.md 与 learned.md 统一执行密钥与本机路径脱敏。
+	sanitizedExistingSummary := sanitizeMemoryText(existingSummary, canonicalProject, "", a.store.homeDir)
+	sanitizedExistingLearned := sanitizeMemoryText(existingLearned, canonicalProject, "", a.store.homeDir)
+
 	sessionIDs := make([]string, len(eligible))
 	for i, sess := range eligible {
 		sessionIDs[i] = sess.ID
@@ -217,8 +253,8 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 	res, err := a.summarizer.Summarize(ctx, SummarizeRequest{
 		CanonicalProject: canonicalProject,
 		Model:            cfg.SummarizeModel,
-		ExistingMemory:   strings.TrimSpace(existingSummary),
-		LearnedMemory:    strings.TrimSpace(existingLearned),
+		ExistingMemory:   sanitizedExistingSummary,
+		LearnedMemory:    sanitizedExistingLearned,
 		Transcripts:      transcripts,
 		SessionIDs:       sessionIDs,
 	})
@@ -237,8 +273,8 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		}, nil
 	}
 
-	sanitizedIncoming := strings.TrimSpace(redact.Text(res.Content))
-	merged, trimmed := mergeBoundedMemory(strings.TrimSpace(existingSummary), sanitizedIncoming, MaxMemoryFileBytes)
+	sanitizedIncoming := sanitizeMemoryText(res.Content, canonicalProject, "", a.store.homeDir)
+	merged, trimmed := mergeBoundedMemory(sanitizedExistingSummary, sanitizedIncoming, MaxMemoryFileBytes)
 	if normalizeMemoryText(merged) == normalizeMemoryText(existingSummary) {
 		return SummarizeRunOutcome{
 			Triggered:        true,
@@ -249,15 +285,55 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		}, nil
 	}
 
-	// 写入新 MEMORY.md 并记录当日已总结状态（不解除进行中会话的冻结快照）。
+	// 持锁二次校验开关与 projectEpoch（防期间被关闭、清空或丢弃产生 TOCTOU 复活），并重读最新 meta 仅合并总结字段。
 	a.store.mu.Lock()
+	latestCfg, cfgErr := a.store.readSettingsLocked()
+	if cfgErr != nil {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{Triggered: true, CanonicalProject: canonicalProject, SessionCount: len(eligible)}, cfgErr
+	}
+	if !latestCfg.ProjectEnabled || !latestCfg.AutoSummarizeEnabled {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{
+			Triggered:        true,
+			Updated:          false,
+			SkippedReason:    "disabled_during_summarize",
+			CanonicalProject: canonicalProject,
+			SessionCount:     len(eligible),
+		}, nil
+	}
+	if a.store.projectEpochLocked(canonicalProject) != startEpoch {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{
+			Triggered:        true,
+			Updated:          false,
+			SkippedReason:    "project_modified_during_summarize",
+			CanonicalProject: canonicalProject,
+			SessionCount:     len(eligible),
+		}, nil
+	}
+	latestMeta, latestMetaErr := readProjectMetaFile(metaPath)
+	if latestMetaErr != nil {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{Triggered: true, CanonicalProject: canonicalProject, SessionCount: len(eligible)}, latestMetaErr
+	}
+	if latestMeta.LastSummarizedDay == today {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{
+			Triggered:        true,
+			Updated:          false,
+			SkippedReason:    "already_summarized_today",
+			CanonicalProject: canonicalProject,
+			SessionCount:     len(eligible),
+		}, nil
+	}
 	writeErr := atomicWriteFile(summaryPath, []byte(merged+"\n"), 0o600)
 	if writeErr == nil {
-		meta.CanonicalPath = canonicalProject
-		meta.LastSummarizedDay = today
-		meta.LastSummarizedAt = now.UnixMilli()
-		meta.SummarizedSessionIDs = appendUniqueStrings(meta.SummarizedSessionIDs, sessionIDs)
-		writeErr = writeProjectMetaFile(metaPath, meta)
+		latestMeta.CanonicalPath = canonicalProject
+		latestMeta.LastSummarizedDay = today
+		latestMeta.LastSummarizedAt = now.UnixMilli()
+		latestMeta.SummarizedSessionIDs = appendUniqueStrings(latestMeta.SummarizedSessionIDs, sessionIDs)
+		writeErr = writeProjectMetaFile(metaPath, latestMeta)
 	}
 	a.store.mu.Unlock()
 	if writeErr != nil {

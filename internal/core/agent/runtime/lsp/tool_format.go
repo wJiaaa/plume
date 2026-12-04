@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
+	"plume/internal/infra/redact"
 )
 
 // ApprovalPrompt 传递需宿主人工确认的读写审批信息（与 agent.ApprovalRequest 一一对应）。
@@ -93,12 +94,23 @@ func (a *ScopeAuthorizer) CanReadQuiet(absPath string) bool {
 	return !approval.EvaluateRead(a.Scope, absPath, a.Permission).NeedAsk
 }
 
-func authorizeToolTarget(ctx context.Context, op Operation, rawPath string, opts ExecuteOptions) (string, error) {
+func isReadOnlyAuthorizer(auth Authorizer) bool {
+	if sa, ok := auth.(*ScopeAuthorizer); ok && sa != nil {
+		return sa.EffectiveReadOnly
+	}
+	return false
+}
+
+func authorizerDataDir(auth Authorizer) string {
+	if sa, ok := auth.(*ScopeAuthorizer); ok && sa != nil {
+		return strings.TrimSpace(sa.Scope.DataDir)
+	}
+	return ""
+}
+
+func authorizeReadTarget(ctx context.Context, rawPath string, opts ExecuteOptions) (string, error) {
 	if opts.Authorizer == nil {
 		return workspace.ExpandAndAbs(opts.WorkspaceRoot, rawPath), nil
-	}
-	if op == OpRename {
-		return opts.Authorizer.AuthorizeWrite(ctx, rawPath, "LSP rename 操作需要写权限")
 	}
 	return opts.Authorizer.AuthorizeRead(ctx, rawPath)
 }
@@ -175,7 +187,7 @@ func formatTextFallbackOutput(workspaceRoot string, lang Language, query string,
 	b.WriteString("：")
 	for _, m := range matches {
 		shown := workspace.DisplayPath(workspaceRoot, m.FilePath)
-		fmt.Fprintf(&b, "\n  - %s:%d:%d  %s", shown, m.Line, m.Column, m.LineText)
+		fmt.Fprintf(&b, "\n  - %s:%d:%d  %s", shown, m.Line, m.Column, redact.Text(m.LineText))
 	}
 	if starting {
 		fmt.Fprintf(&b, "\n\n[注意] %s 语言服务器正在后台冷启动，本次先返回文本搜索结果（可能漏掉别名导入、重导出链与作用域遮蔽），稍后重试即可使用精确语义查询。", LanguageDisplayName(lang))
@@ -185,9 +197,12 @@ func formatTextFallbackOutput(workspaceRoot string, lang Language, query string,
 	return b.String()
 }
 
-func formatLocations(workspaceRoot, kind string, locs []Location) string {
+func formatLocations(workspaceRoot, kind string, locs []Location, canRead func(string) bool) string {
 	if len(locs) == 0 {
 		return fmt.Sprintf("未找到 %s 结果。", kind)
+	}
+	if canRead == nil {
+		canRead = defaultQuietReadFilter(workspaceRoot)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "找到 %d 处 %s：", len(locs), kind)
@@ -197,7 +212,7 @@ func formatLocations(workspaceRoot, kind string, locs []Location) string {
 		snippet := ""
 		if err == nil {
 			shown = workspace.DisplayPath(workspaceRoot, p)
-			snippet = readSourceLine(p, loc.Range.Start.Line)
+			snippet = readSourceLine(p, loc.Range.Start.Line, canRead)
 		}
 		if snippet != "" {
 			fmt.Fprintf(&b, "\n  - %s:%d:%d  %s", shown, loc.Range.Start.Line+1, loc.Range.Start.Character+1, snippet)
@@ -208,19 +223,19 @@ func formatLocations(workspaceRoot, kind string, locs []Location) string {
 	return b.String()
 }
 
-func readSourceLine(absPath string, lineZeroBased int) string {
+func readSourceLine(absPath string, lineZeroBased int, canRead func(string) bool) string {
 	if lineZeroBased < 0 {
 		return ""
 	}
-	raw, err := os.ReadFile(absPath)
-	if err != nil {
+	raw, ok := readFileBoundedSafe(absPath, canRead, maxPreviewReadBytes)
+	if !ok {
 		return ""
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	if lineZeroBased >= len(lines) {
 		return ""
 	}
-	return strings.TrimSpace(lines[lineZeroBased])
+	return redact.Text(strings.TrimSpace(lines[lineZeroBased]))
 }
 
 func formatDocSymbols(displayPath string, tree []DocumentSymbol, flat []SymbolInformation) (string, int) {

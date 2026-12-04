@@ -1,10 +1,11 @@
 // symbols_cache.go 实现工作区符号扫描、800KB/二进制/40000 上限守卫、
-// 10 分钟内存缓存（按工作区路径）与并发单飞强制重建。
+// 10 分钟内存缓存（按工作区路径）、隔离式单飞、代际防旧覆写、panic 安全收尾与深拷贝返回。
 package symbols
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,9 +15,12 @@ import (
 	"time"
 )
 
+const defaultScanTimeout = 2 * time.Minute
+
 type cacheEntry struct {
 	index     *WorkspaceIndex
 	expiresAt time.Time
+	gen       uint64
 }
 
 type inflightBuild struct {
@@ -27,19 +31,23 @@ type inflightBuild struct {
 
 // Indexer 管理多个工作区根目录的符号索引构建、10 分钟内存缓存与统计查询。
 type Indexer struct {
-	mu       sync.RWMutex
-	cache    map[string]cacheEntry
-	inflight map[string]*inflightBuild
-	ttl      time.Duration
-	clock    Clock
-	maxSyms  int
+	mu          sync.RWMutex
+	cache       map[string]cacheEntry
+	inflight    map[string]*inflightBuild
+	gen         map[string]uint64
+	ttl         time.Duration
+	scanTimeout time.Duration
+	clock       Clock
+	maxSyms     int
+	scanHook    func(ctx context.Context, root string) // 仅用于包内并发/panic 确定性测试，默认 nil。
 }
 
-// IndexerOptions 配置符号索引器的缓存周期、时钟源与测试上限。
+// IndexerOptions 配置符号索引器的缓存周期、扫描超时、时钟源与测试上限。
 type IndexerOptions struct {
-	CacheTTL   time.Duration
-	Clock      Clock
-	MaxSymbols int // 0 时默认使用 MaxSymbols (40000)
+	CacheTTL    time.Duration
+	ScanTimeout time.Duration
+	Clock       Clock
+	MaxSymbols  int // 0 时默认使用 MaxSymbols (40000)
 }
 
 // NewIndexer 创建一个带 10 分钟内存缓存的符号索引器。
@@ -47,6 +55,10 @@ func NewIndexer(opts IndexerOptions) *Indexer {
 	ttl := opts.CacheTTL
 	if ttl <= 0 {
 		ttl = DefaultCacheTTL
+	}
+	scanTimeout := opts.ScanTimeout
+	if scanTimeout <= 0 {
+		scanTimeout = defaultScanTimeout
 	}
 	clk := opts.Clock
 	if clk == nil {
@@ -57,15 +69,17 @@ func NewIndexer(opts IndexerOptions) *Indexer {
 		maxSyms = MaxSymbols
 	}
 	return &Indexer{
-		cache:    make(map[string]cacheEntry),
-		inflight: make(map[string]*inflightBuild),
-		ttl:      ttl,
-		clock:    clk,
-		maxSyms:  maxSyms,
+		cache:       make(map[string]cacheEntry),
+		inflight:    make(map[string]*inflightBuild),
+		gen:         make(map[string]uint64),
+		ttl:         ttl,
+		scanTimeout: scanTimeout,
+		clock:       clk,
+		maxSyms:     maxSyms,
 	}
 }
 
-// GetOrBuild 获取工作区符号索引：若存在未过期的 10 分钟缓存直接命中返回，否则自动触发扫描构建。
+// GetOrBuild 获取工作区符号索引：若存在未过期的 10 分钟缓存直接命中返回，否则自动触发单飞扫描构建。
 func (ix *Indexer) GetOrBuild(ctx context.Context, workspaceRoot string) (*WorkspaceIndex, error) {
 	key, err := normalizeWorkspaceRoot(workspaceRoot)
 	if err != nil {
@@ -77,10 +91,7 @@ func (ix *Indexer) GetOrBuild(ctx context.Context, workspaceRoot string) (*Works
 	entry, ok := ix.cache[key]
 	ix.mu.RUnlock()
 	if ok && now.Before(entry.expiresAt) {
-		hit := *entry.index
-		hit.Stats = entry.index.Stats.Clone()
-		hit.Stats.CacheHit = true
-		return &hit, nil
+		return cloneWorkspaceIndex(entry.index, true), nil
 	}
 	return ix.buildCoalesced(ctx, key, false)
 }
@@ -94,14 +105,16 @@ func (ix *Indexer) Rebuild(ctx context.Context, workspaceRoot string) (*Workspac
 	return ix.buildCoalesced(ctx, key, true)
 }
 
-// Invalidate 手动清除指定工作区的内存缓存。
+// Invalidate 手动清除指定工作区的内存缓存，并递增代际号防止在途旧扫描回写过期结果。
 func (ix *Indexer) Invalidate(workspaceRoot string) {
 	key, err := normalizeWorkspaceRoot(workspaceRoot)
 	if err != nil {
 		return
 	}
 	ix.mu.Lock()
+	ix.gen[key]++
 	delete(ix.cache, key)
+	delete(ix.inflight, key)
 	ix.mu.Unlock()
 }
 
@@ -128,60 +141,95 @@ func (ix *Indexer) buildCoalesced(ctx context.Context, key string, force bool) (
 	if !force {
 		if entry, ok := ix.cache[key]; ok && ix.clock().Before(entry.expiresAt) {
 			ix.mu.Unlock()
-			hit := *entry.index
-			hit.Stats = entry.index.Stats.Clone()
-			hit.Stats.CacheHit = true
-			return &hit, nil
+			return cloneWorkspaceIndex(entry.index, true), nil
 		}
 		if call, running := ix.inflight[key]; running {
 			ix.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-call.done:
-				if call.err != nil {
-					return nil, call.err
-				}
-				res := *call.index
-				res.Stats = call.index.Stats.Clone()
-				return &res, nil
-			}
+			return waitInflightBuild(ctx, call)
 		}
 	}
 
+	ix.gen[key]++
+	myGen := ix.gen[key]
 	call := &inflightBuild{done: make(chan struct{})}
-	if !force {
+	if force {
+		// 强制重建开启新代际并摘除旧单飞入口，避免后续请求附着到过时的旧扫描上。
+		delete(ix.inflight, key)
+	} else {
 		ix.inflight[key] = call
 	}
 	ix.mu.Unlock()
 
-	idx, err := ix.scanWorkspace(ctx, key)
+	if !force {
+		// 单飞共享扫描使用独立 context.Background() + 有界超时，绝不因首个调用者取消传染其他等待者。
+		go ix.runBuild(context.Background(), key, myGen, call)
+		return waitInflightBuild(ctx, call)
+	}
 
-	ix.mu.Lock()
-	if err == nil {
-		ix.cache[key] = cacheEntry{
-			index:     idx,
-			expiresAt: ix.clock().Add(ix.ttl),
+	ix.runBuild(ctx, key, myGen, call)
+	if call.err != nil {
+		return nil, call.err
+	}
+	return cloneWorkspaceIndex(call.index, false), nil
+}
+
+func (ix *Indexer) runBuild(baseCtx context.Context, key string, myGen uint64, call *inflightBuild) {
+	var (
+		idx *WorkspaceIndex
+		err error
+	)
+	scanCtx, cancel := context.WithTimeout(baseCtx, ix.scanTimeout)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("symbols scan panic: %v", r)
 		}
-	}
-	if !force && ix.inflight[key] == call {
-		delete(ix.inflight, key)
-	}
-	ix.mu.Unlock()
+		call.index = idx
+		call.err = err
+		ix.mu.Lock()
+		if err == nil && myGen == ix.gen[key] {
+			ix.cache[key] = cacheEntry{
+				index:     idx,
+				expiresAt: ix.clock().Add(ix.ttl),
+				gen:       myGen,
+			}
+		}
+		if ix.inflight[key] == call {
+			delete(ix.inflight, key)
+		}
+		ix.mu.Unlock()
+		close(call.done)
+	}()
 
-	call.index = idx
-	call.err = err
-	close(call.done)
+	idx, err = ix.scanWorkspace(scanCtx, key)
+}
 
-	if err != nil {
-		return nil, err
+func waitInflightBuild(ctx context.Context, call *inflightBuild) (*WorkspaceIndex, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-call.done:
+		if call.err != nil {
+			return nil, call.err
+		}
+		return cloneWorkspaceIndex(call.index, false), nil
 	}
-	out := *idx
-	out.Stats = idx.Stats.Clone()
-	return &out, nil
+}
+
+func cloneWorkspaceIndex(src *WorkspaceIndex, cacheHit bool) *WorkspaceIndex {
+	if src == nil {
+		return nil
+	}
+	syms := append([]Symbol(nil), src.Symbols...)
+	st := src.Stats.Clone()
+	st.CacheHit = cacheHit
+	return &WorkspaceIndex{Root: src.Root, Symbols: syms, Stats: st}
 }
 
 func (ix *Indexer) scanWorkspace(ctx context.Context, root string) (*WorkspaceIndex, error) {
+	if ix.scanHook != nil {
+		ix.scanHook(ctx, root)
+	}
 	startWall := time.Now()
 	builtAt := ix.clock()
 
@@ -259,12 +307,12 @@ func (ix *Indexer) scanWorkspace(ctx context.Context, root string) (*WorkspaceIn
 				continue
 			}
 
-			raw, rErr := os.ReadFile(absPath)
-			if rErr != nil {
+			raw, tooLarge, ok := readRegularFileBounded(absPath, MaxFileBytes)
+			if tooLarge {
+				stats.SkippedLarge++
 				continue
 			}
-			if int64(len(raw)) > MaxFileBytes {
-				stats.SkippedLarge++
+			if !ok {
 				continue
 			}
 			if IsBinaryContent(raw) {
@@ -299,6 +347,29 @@ func (ix *Indexer) scanWorkspace(ctx context.Context, root string) (*WorkspaceIn
 		Symbols: allSymbols,
 		Stats:   stats,
 	}, nil
+}
+
+func readRegularFileBounded(absPath string, maxBytes int64) (raw []byte, tooLarge bool, ok bool) {
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, false, false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, false, false
+	}
+	if st.Size() > maxBytes {
+		return nil, true, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, false, false
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, true, false
+	}
+	return data, false, true
 }
 
 func normalizeWorkspaceRoot(root string) (string, error) {

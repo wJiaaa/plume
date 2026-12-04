@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -14,6 +13,7 @@ import (
 
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/infra/redact"
 )
 
 const (
@@ -52,7 +52,8 @@ func ResolveSymbolPosition(content, symbol string) (Position, bool) {
 	if err != nil {
 		return Position{}, false
 	}
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	norm := strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
 	firstOffset, offset := -1, 0
 	for _, line := range lines {
 		if loc := re.FindStringIndex(line); loc != nil {
@@ -61,16 +62,16 @@ func ResolveSymbolPosition(content, symbol string) (Position, bool) {
 				firstOffset = absOff
 			}
 			if looksLikeDeclaration(line, loc[0]) {
-				return OffsetToPosition(content, absOff), true
+				return OffsetToPosition(norm, absOff), true
 			}
 		}
 		offset += len(line) + 1
 	}
 	if firstOffset >= 0 {
-		return OffsetToPosition(content, firstOffset), true
+		return OffsetToPosition(norm, firstOffset), true
 	}
-	if idx := strings.Index(content, sym); idx >= 0 {
-		return OffsetToPosition(content, idx), true
+	if idx := strings.Index(norm, sym); idx >= 0 {
+		return OffsetToPosition(norm, idx), true
 	}
 	return Position{}, false
 }
@@ -138,20 +139,16 @@ func FallbackTextSearch(
 	}
 	files := listLanguageFiles(ctx, workspaceRoot, extSet)
 
+	if canRead == nil {
+		canRead = defaultQuietReadFilter(workspaceRoot)
+	}
 	var matches []TextMatch
 	for _, abs := range files {
 		if ctx.Err() != nil {
 			return matches, false, ctx.Err()
 		}
-		if canRead != nil && !canRead(abs) {
-			continue
-		}
-		info, statErr := os.Stat(abs)
-		if statErr != nil || info.IsDir() || info.Size() > maxFallbackFileBytes {
-			continue
-		}
-		raw, rerr := os.ReadFile(abs)
-		if rerr != nil || bytes.IndexByte(raw, 0) >= 0 {
+		raw, ok := readFileBoundedSafe(abs, canRead, maxFallbackFileBytes)
+		if !ok || bytes.IndexByte(raw, 0) >= 0 {
 			continue
 		}
 		lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
@@ -161,7 +158,7 @@ func FallbackTextSearch(
 				continue
 			}
 			matches = append(matches, TextMatch{
-				FilePath: abs, Line: idx + 1, Column: loc[0] + 1, LineText: strings.TrimSpace(line),
+				FilePath: abs, Line: idx + 1, Column: loc[0] + 1, LineText: redact.Text(strings.TrimSpace(line)),
 			})
 			if len(matches) >= limit {
 				return matches, true, nil

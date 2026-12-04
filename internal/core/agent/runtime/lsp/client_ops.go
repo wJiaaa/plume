@@ -6,12 +6,31 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"plume/internal/core/agent/runtime/lsp/transport"
 	"plume/internal/core/workspace"
 )
 
-// SyncDocument 将磁盘或编辑器中的最新文本同步给语言服务器（按需 didOpen / didChange / didSave）。
+const defaultNotifyWriteTimeout = 5 * time.Second
+
+func (c *Client) notifyWithTimeout(ctx context.Context, method string, params any) error {
+	if ctx == nil {
+		nCtx, cancel := context.WithTimeout(context.Background(), defaultNotifyWriteTimeout)
+		defer cancel()
+		return c.conn.NotifyContext(nCtx, method, params)
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		nCtx, cancel := context.WithTimeout(ctx, defaultNotifyWriteTimeout)
+		defer cancel()
+		return c.conn.NotifyContext(nCtx, method, params)
+	}
+	return c.conn.NotifyContext(ctx, method, params)
+}
+
+// SyncDocument 将磁盘或编辑器中的最新文本同步给语言服务器（按需 didOpen / didChange / didSave，带写超时保护）。
 func (c *Client) SyncDocument(ctx context.Context, absPath, content string, sendSave bool) (string, error) {
 	if err := c.readyResult(); err != nil {
 		return "", err
@@ -31,14 +50,14 @@ func (c *Client) SyncDocument(ctx context.Context, absPath, content string, send
 		doc = &openDoc{uri: uri, languageID: langID, version: 1, hash: sum}
 		c.docs[uri] = doc
 		c.mu.Unlock()
-		err := c.conn.Notify("textDocument/didOpen", map[string]any{
+		err := c.notifyWithTimeout(ctx, "textDocument/didOpen", map[string]any{
 			"textDocument": TextDocumentItem{URI: uri, LanguageID: langID, Version: 1, Text: content},
 		})
 		if err != nil {
 			return uri, err
 		}
 		if sendSave {
-			return uri, c.notifyDidSave(uri, content)
+			return uri, c.notifyDidSave(ctx, uri, content)
 		}
 		return uri, nil
 	}
@@ -51,7 +70,7 @@ func (c *Client) SyncDocument(ctx context.Context, absPath, content string, send
 	c.mu.Unlock()
 
 	if changed {
-		err := c.conn.Notify("textDocument/didChange", map[string]any{
+		err := c.notifyWithTimeout(ctx, "textDocument/didChange", map[string]any{
 			"textDocument":   VersionedTextDocumentIdentifier{URI: uri, Version: ver},
 			"contentChanges": []map[string]any{{"text": content}},
 		})
@@ -60,13 +79,13 @@ func (c *Client) SyncDocument(ctx context.Context, absPath, content string, send
 		}
 	}
 	if sendSave {
-		return uri, c.notifyDidSave(uri, content)
+		return uri, c.notifyDidSave(ctx, uri, content)
 	}
 	return uri, nil
 }
 
-func (c *Client) notifyDidSave(uri, content string) error {
-	return c.conn.Notify("textDocument/didSave", map[string]any{
+func (c *Client) notifyDidSave(ctx context.Context, uri, content string) error {
+	return c.notifyWithTimeout(ctx, "textDocument/didSave", map[string]any{
 		"textDocument": TextDocumentIdentifier{URI: uri},
 		"text":         content,
 	})
@@ -83,7 +102,7 @@ func (c *Client) CloseDocument(absPath string) error {
 	if !exists || closed {
 		return nil
 	}
-	return c.conn.Notify("textDocument/didClose", map[string]any{
+	return c.notifyWithTimeout(context.Background(), "textDocument/didClose", map[string]any{
 		"textDocument": TextDocumentIdentifier{URI: uri},
 	})
 }
@@ -339,4 +358,27 @@ func decodeLocations(raw json.RawMessage) ([]Location, error) {
 		return nil, fmt.Errorf("decode location slice: %w", err)
 	}
 	return locs, nil
+}
+
+func (c *Client) handleServerRequest(method string, params json.RawMessage) (any, *transport.RPCError) {
+	switch method {
+	case "workspace/configuration":
+		var req struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		if json.Unmarshal(params, &req) == nil {
+			res := make([]any, len(req.Items))
+			for i := range res {
+				res[i] = map[string]any{}
+			}
+			return res, nil
+		}
+		return []any{}, nil
+	case "workspace/workspaceFolders":
+		return []map[string]any{{"uri": c.rootURI, "name": filepath.Base(c.workspaceRoot)}}, nil
+	case "window/workDoneProgress/create", "client/registerCapability", "client/unregisterCapability":
+		return nil, nil
+	default:
+		return nil, nil
+	}
 }

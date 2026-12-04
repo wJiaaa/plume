@@ -4,6 +4,7 @@ package memory
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -12,11 +13,23 @@ import (
 	"plume/internal/infra/redact"
 )
 
+// sanitizeMemoryText 对记忆或对话文本执行密钥脱敏与本机绝对路径脱敏。
+func sanitizeMemoryText(text, canonicalProject, rawCWD, homeDir string) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	out := redact.Text(text)
+	out = redactLocalPaths(out, canonicalProject, rawCWD, homeDir)
+	return strings.TrimSpace(out)
+}
+
 // ExtractSanitizedTranscript 从候选已结束会话中提取用户与助手的纯文本对话实质：
-// 严格剔除所有 tool_use / tool_result / thinking / image 块，并对所有正文经 redact.Text 全量脱敏。
+// 严格剔除所有 tool_use / tool_result / thinking / image 块，并对所有正文经 redact.Text 与本机路径脱敏。
 func ExtractSanitizedTranscript(sessions []EndedSession, maxChars int) string {
+	homeDir, _ := os.UserHomeDir() // 仅用于可选家目录路径脱敏，失败退化为空串。
 	var b strings.Builder
 	for _, sess := range sessions {
+		canonical := ResolveCanonicalProject(sess.CWD)
 		var sessBuf strings.Builder
 		for _, msg := range sess.Messages {
 			if msg.Synthetic {
@@ -31,7 +44,7 @@ func ExtractSanitizedTranscript(sessions []EndedSession, maxChars int) string {
 				if strings.ToLower(strings.TrimSpace(blk.Type)) != "text" {
 					continue
 				}
-				cleaned := strings.TrimSpace(redact.Text(blk.Text))
+				cleaned := sanitizeMemoryText(blk.Text, canonical, sess.CWD, homeDir)
 				if cleaned != "" {
 					parts = append(parts, cleaned)
 				}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,13 +23,16 @@ type Options struct {
 	IdleTimeout       time.Duration
 	IdleCheckInterval time.Duration
 	StartupTimeout    time.Duration
+	InitHardTimeout   time.Duration
 	RequestTimeout    time.Duration
 	ShutdownTimeout   time.Duration
 	PostWriteTimeout  time.Duration
-	ServerOverrides   map[Language]ServerSpec
-	EnvFunc           func() []string
-	LookPath          LookPathFunc
-	OnDiagnostics     DiagnosticsListener
+	// AllowProjectBinaries 显式允许扫描工作区本地二进制目录（如 node_modules/.bin、.venv/bin）；默认 false。
+	AllowProjectBinaries bool
+	ServerOverrides      map[Language]ServerSpec
+	EnvFunc              func() []string
+	LookPath             LookPathFunc
+	OnDiagnostics        DiagnosticsListener
 	// OnServerStopped 在服务器被空闲回收、末会话释放或意外退出时触发（便于宿主观测与测试确定性同步）。
 	OnServerStopped func(workspaceRoot string, lang Language, reason string)
 	// OnError 接收后台停机或回收过程中的异步清理错误，避免静默吞错。
@@ -79,6 +81,7 @@ func NewManager(opts Options) *Manager {
 	opts.IdleTimeout = defaultDur(opts.IdleTimeout, DefaultIdleTimeout)
 	opts.IdleCheckInterval = defaultDur(opts.IdleCheckInterval, DefaultIdleCheckInterval)
 	opts.StartupTimeout = defaultDur(opts.StartupTimeout, DefaultStartupTimeout)
+	opts.InitHardTimeout = defaultDur(opts.InitHardTimeout, max(opts.StartupTimeout*4, 60*time.Second))
 	opts.RequestTimeout = defaultDur(opts.RequestTimeout, DefaultRequestTimeout)
 	opts.ShutdownTimeout = defaultDur(opts.ShutdownTimeout, DefaultShutdownTimeout)
 	opts.PostWriteTimeout = defaultDur(opts.PostWriteTimeout, DefaultPostWriteTimeout)
@@ -118,85 +121,24 @@ func (m *Manager) idleLoop() {
 	}
 }
 
-func (m *Manager) detachSessionLocked(sid string) []*Client {
-	root, ok := m.sessionWorkspace[sid]
-	if !ok {
-		return nil
-	}
-	delete(m.sessionWorkspace, sid)
-	set := m.workspaceSessions[root]
-	if set == nil {
-		return nil
-	}
-	delete(set, sid)
-	if len(set) > 0 {
-		return nil
-	}
-	delete(m.workspaceSessions, root)
-	return m.detachWorkspaceClientsLocked(root)
-}
-
-// AttachSession 将会话绑定到指定工作区；若会话先前绑定了其他工作区，自动解绑并在旧工作区会话归零时立即停服。
-func (m *Manager) AttachSession(sessionID, workspaceRoot string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || strings.TrimSpace(workspaceRoot) == "" {
-		return
-	}
-	canon := workspace.Canonical(workspaceRoot)
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return
-	}
-	if prev, ok := m.sessionWorkspace[sid]; ok && workspace.SameFilePath(prev, canon) {
-		m.mu.Unlock()
-		return
-	}
-	toStop := m.detachSessionLocked(sid)
-	m.sessionWorkspace[sid] = canon
-	if m.workspaceSessions[canon] == nil {
-		m.workspaceSessions[canon] = make(map[string]struct{})
-	}
-	m.workspaceSessions[canon][sid] = struct{}{}
-	m.mu.Unlock()
-	m.reportErr(m.shutdownClients(toStop, "last_session_detached"))
-}
-
-// DetachSession 解除会话绑定；当对应工作区最后一个绑定会话结束时立即关闭并释放该工作区的全部 LSP 进程。
-func (m *Manager) DetachSession(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	m.mu.Lock()
-	toStop := m.detachSessionLocked(sid)
-	m.mu.Unlock()
-	m.reportErr(m.shutdownClients(toStop, "last_session_detached"))
-}
-
-// SessionCount 返回当前绑定到指定工作区的活跃会话数。
-func (m *Manager) SessionCount(workspaceRoot string) int {
-	canon := workspace.Canonical(workspaceRoot)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.workspaceSessions[canon])
-}
-
 // Acquire 按 (workspaceRoot, language) 懒启动或复用已有的语言服务器客户端。
 // 若首次冷启动在 StartupTimeout 内未就绪，不终止后台初始化而是返回 (client, ErrServerStarting)，供首问立即降级。
 func (m *Manager) Acquire(ctx context.Context, workspaceRoot string, lang Language) (*Client, error) {
+	return m.acquireWithPolicy(ctx, workspaceRoot, lang, m.opts.AllowProjectBinaries)
+}
+
+func (m *Manager) acquireWithPolicy(ctx context.Context, workspaceRoot string, lang Language, allowProjectBinaries bool) (*Client, error) {
 	if strings.TrimSpace(workspaceRoot) == "" {
 		return nil, errors.New("workspace root is empty")
 	}
 	canon := workspace.Canonical(workspaceRoot)
 	key := poolKey{workspaceRoot: canon, language: lang}
-
 	if cli, err := m.lookupOrClosed(key); err != nil {
 		return nil, err
 	} else if cli != nil {
 		return m.waitForClient(ctx, key, cli)
 	}
-	spec, err := ResolveServerSpec(canon, lang, m.opts.ServerOverrides, m.opts.EnvFunc, m.opts.LookPath)
+	spec, err := ResolveServerSpecWithOptions(canon, lang, m.opts.ServerOverrides, m.opts.EnvFunc, m.opts.LookPath, allowProjectBinaries)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +151,7 @@ func (m *Manager) Acquire(ctx context.Context, workspaceRoot string, lang Langua
 		m.mu.Unlock()
 		return m.waitForClient(ctx, key, existing)
 	}
-	cli, err := startClient(m.lifeCtx, canon, spec, m.opts.Clock, m.opts.ShutdownTimeout, m.dispatchDiagnostics, func(exited *Client) {
+	cli, err := startClient(m.lifeCtx, canon, spec, m.opts.Clock, m.opts.ShutdownTimeout, m.opts.InitHardTimeout, m.dispatchDiagnostics, func(exited *Client) {
 		m.removeExitedClient(key, exited)
 	})
 	if err != nil {
@@ -219,6 +161,18 @@ func (m *Manager) Acquire(ctx context.Context, workspaceRoot string, lang Langua
 	m.clients[key] = cli
 	m.mu.Unlock()
 	return m.waitForClient(ctx, key, cli)
+}
+
+func (m *Manager) startupTimeout() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.opts.StartupTimeout
+}
+
+func (m *Manager) setStartupTimeout(d time.Duration) {
+	m.mu.Lock()
+	m.opts.StartupTimeout = d
+	m.mu.Unlock()
 }
 
 func (m *Manager) lookupOrClosed(key poolKey) (*Client, error) {
@@ -231,7 +185,7 @@ func (m *Manager) lookupOrClosed(key poolKey) (*Client, error) {
 }
 
 func (m *Manager) waitForClient(ctx context.Context, key poolKey, cli *Client) (*Client, error) {
-	err := cli.WaitReady(ctx, m.opts.StartupTimeout)
+	err := cli.WaitReady(ctx, m.startupTimeout())
 	if err == nil {
 		cli.Touch()
 		return cli, nil
@@ -239,7 +193,7 @@ func (m *Manager) waitForClient(ctx context.Context, key poolKey, cli *Client) (
 	if errors.Is(err, ErrServerStarting) {
 		return cli, ErrServerStarting
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		return nil, err
 	}
 	m.evictClient(key, cli, "init_failed")
@@ -258,44 +212,32 @@ func (m *Manager) GetReadyClient(workspaceRoot string, lang Language) *Client {
 	return cli
 }
 
-// SweepIdle 扫描并回收所有空闲时长达到 IdleTimeout 的已就绪语言服务器，返回本次回收数量。
+// SweepIdle 扫描并回收空闲超时的已就绪服务器以及长期未就绪/初始化超时的卡死客户端，返回本次回收总数。
 func (m *Manager) SweepIdle() int {
 	now := m.opts.Clock()
-	var expired []*Client
+	var idleExpired, stuckExpired []*Client
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return 0
 	}
 	for k, cli := range m.clients {
-		if cli.IsReady() && now.Sub(cli.LastUsed()) >= m.opts.IdleTimeout {
+		if cli.IsReady() {
+			if now.Sub(cli.LastUsed()) >= m.opts.IdleTimeout {
+				delete(m.clients, k)
+				idleExpired = append(idleExpired, cli)
+			}
+			continue
+		}
+		if cli.InitFailed() || now.Sub(cli.StartedAt()) >= cli.InitHardTimeout() || now.Sub(cli.StartedAt()) >= m.opts.IdleTimeout {
 			delete(m.clients, k)
-			expired = append(expired, cli)
+			stuckExpired = append(stuckExpired, cli)
 		}
 	}
 	m.mu.Unlock()
-	m.reportErr(m.shutdownClients(expired, "idle_timeout"))
-	return len(expired)
-}
-
-// ActiveServers 返回当前池中所有存活或初始化中的语言服务器只读快照。
-func (m *Manager) ActiveServers() []ServerStatus {
-	m.mu.Lock()
-	out := make([]ServerStatus, 0, len(m.clients))
-	for k, cli := range m.clients {
-		out = append(out, ServerStatus{
-			WorkspaceRoot: k.workspaceRoot, Language: k.language,
-			ServerName: cli.Spec().Name, PID: cli.PID(), Ready: cli.IsReady(), LastUsed: cli.LastUsed(),
-		})
-	}
-	m.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].WorkspaceRoot != out[j].WorkspaceRoot {
-			return out[i].WorkspaceRoot < out[j].WorkspaceRoot
-		}
-		return out[i].Language < out[j].Language
-	})
-	return out
+	m.reportErr(m.shutdownClients(idleExpired, "idle_timeout"))
+	m.reportErr(m.shutdownClients(stuckExpired, "init_timeout"))
+	return len(idleExpired) + len(stuckExpired)
 }
 
 // CloseAll 停止空闲巡检协程并优雅关闭全部 LSP 子进程（超时强杀进程组），确保零协程泄漏。
@@ -319,17 +261,6 @@ func (m *Manager) CloseAll() error {
 	m.mu.Unlock()
 	<-m.doneCh
 	return m.shutdownClients(clients, "manager_closed")
-}
-
-func (m *Manager) detachWorkspaceClientsLocked(canonRoot string) []*Client {
-	var out []*Client
-	for k, cli := range m.clients {
-		if workspace.SameFilePath(k.workspaceRoot, canonRoot) {
-			delete(m.clients, k)
-			out = append(out, cli)
-		}
-	}
-	return out
 }
 
 func (m *Manager) evictClient(key poolKey, cli *Client, reason string) {

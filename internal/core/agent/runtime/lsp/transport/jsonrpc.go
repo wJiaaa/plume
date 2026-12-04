@@ -16,11 +16,6 @@ import (
 	"sync/atomic"
 )
 
-const (
-	maxRPCMessageBytes = 32 * 1024 * 1024
-	maxRPCHeaderLines  = 64
-)
-
 // ErrClosed 表示 JSON-RPC 写端已经关闭。
 var ErrClosed = errors.New("lsp transport closed")
 
@@ -52,69 +47,6 @@ type rpcResponse struct {
 	err    error
 }
 
-// ReadMessage 从缓冲流中读取一条完整的 LSP Content-Length 帧载荷（完整兼容分包、粘包与超大帧防护）。
-func ReadMessage(r *bufio.Reader) ([]byte, error) {
-	contentLength := -1
-	sawHeader := false
-	for i := 0; i < maxRPCHeaderLines; i++ {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			if errors.Is(err, io.EOF) && !sawHeader && len(line) == 0 {
-				return nil, io.EOF
-			}
-			if errors.Is(err, io.EOF) {
-				return nil, io.ErrUnexpectedEOF
-			}
-			return nil, fmt.Errorf("read lsp header: %w", err)
-		}
-		trimmed := strings.TrimRight(line, "\r\n")
-		if trimmed == "" {
-			if !sawHeader {
-				continue
-			}
-			break
-		}
-		sawHeader = true
-		colon := strings.IndexByte(trimmed, ':')
-		if colon <= 0 {
-			return nil, fmt.Errorf("malformed lsp header line %q", trimmed)
-		}
-		key := strings.ToLower(strings.TrimSpace(trimmed[:colon]))
-		val := strings.TrimSpace(trimmed[colon+1:])
-		if key == "content-length" {
-			n, convErr := strconv.Atoi(val)
-			if convErr != nil || n < 0 {
-				return nil, fmt.Errorf("invalid Content-Length %q", val)
-			}
-			contentLength = n
-		}
-	}
-	if !sawHeader {
-		return nil, io.EOF
-	}
-	if contentLength < 0 {
-		return nil, errors.New("missing Content-Length header")
-	}
-	if contentLength > maxRPCMessageBytes {
-		return nil, fmt.Errorf("lsp frame size %d exceeds max %d", contentLength, maxRPCMessageBytes)
-	}
-	payload := make([]byte, contentLength)
-	if _, err := io.ReadFull(r, payload); err != nil {
-		return nil, fmt.Errorf("read lsp body (%d bytes): %w", contentLength, err)
-	}
-	return payload, nil
-}
-
-// WriteMessage 将单个 JSON 载荷封装为标准 Content-Length 帧写入目标输出流。
-func WriteMessage(w io.Writer, payload []byte) error {
-	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(payload))
-	if _, err := io.WriteString(w, header); err != nil {
-		return err
-	}
-	_, err := w.Write(payload)
-	return err
-}
-
 // NotifyHandler 处理语言服务器推送的单向通知。
 type NotifyHandler func(method string, params json.RawMessage)
 
@@ -133,7 +65,8 @@ type Conn struct {
 	nextID atomic.Int64
 
 	writeMu sync.Mutex
-	closed  bool
+	closeMu sync.Mutex
+	closed  atomic.Bool
 
 	pendingMu sync.Mutex
 	pending   map[int64]chan rpcResponse
@@ -181,10 +114,16 @@ func (c *Conn) Call(ctx context.Context, method string, params any, out any) err
 	c.pending[id] = ch
 	c.pendingMu.Unlock()
 
-	if err := c.send(msg); err != nil {
+	if err := c.sendContext(ctx, msg); err != nil {
 		c.pendingMu.Lock()
 		delete(c.pending, id)
 		c.pendingMu.Unlock()
+		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			go func(reqID int64) {
+				_ = c.Notify("$/cancelRequest", map[string]any{"id": reqID}) // 请求可能已送达对端，异步取消防悬挂。
+			}(id)
+			return ctx.Err()
+		}
 		return fmt.Errorf("send %s: %w", method, err)
 	}
 
@@ -203,8 +142,10 @@ func (c *Conn) Call(ctx context.Context, method string, params any, out any) err
 		c.pendingMu.Lock()
 		delete(c.pending, id)
 		c.pendingMu.Unlock()
-		// 尽力通知对端取消在途请求；管道若已关闭无需覆写 ctx.Err()。
-		_ = c.Notify("$/cancelRequest", map[string]any{"id": id})
+		// 异步非阻塞通知对端取消在途请求，避免卡死的 stdin 管道阻塞 Call 超时返回。
+		go func(reqID int64) {
+			_ = c.Notify("$/cancelRequest", map[string]any{"id": reqID}) // 取消通知尽力送达，管道已闭时忽略错误。
+		}(id)
 		return ctx.Err()
 	}
 }
@@ -218,6 +159,34 @@ func (c *Conn) Notify(method string, params any) error {
 	return c.send(rpcEnvelope{JSONRPC: "2.0", Method: method, Params: rawParams})
 }
 
+// NotifyContext 发送带上下文超时/取消保护的单向通知，防止对端 stdin 管道堵塞拖死调用方。
+func (c *Conn) NotifyContext(ctx context.Context, method string, params any) error {
+	rawParams, err := marshalOptional(params)
+	if err != nil {
+		return fmt.Errorf("marshal notify %s: %w", method, err)
+	}
+	return c.sendContext(ctx, rpcEnvelope{JSONRPC: "2.0", Method: method, Params: rawParams})
+}
+
+func (c *Conn) sendContext(ctx context.Context, env rpcEnvelope) error {
+	if ctx == nil || ctx.Done() == nil {
+		return c.send(env)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- c.send(env)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (c *Conn) send(env rpcEnvelope) error {
 	payload, err := json.Marshal(env)
 	if err != nil {
@@ -225,22 +194,21 @@ func (c *Conn) send(env rpcEnvelope) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return ErrClosed
 	}
 	return WriteMessage(c.writer, payload)
 }
 
-// CloseWriter 标记写端已关闭并关闭底层输出管道。
+// CloseWriter 标记写端已关闭并立即关闭底层输出管道（不等待在途阻塞写，避免卡死管道引发停机遇死锁）。
 func (c *Conn) CloseWriter() error {
-	c.writeMu.Lock()
-	if c.closed {
-		c.writeMu.Unlock()
+	c.closeMu.Lock()
+	if c.closed.Swap(true) {
+		c.closeMu.Unlock()
 		return nil
 	}
-	c.closed = true
 	closer := c.closer
-	c.writeMu.Unlock()
+	c.closeMu.Unlock()
 	if closer != nil {
 		return closer.Close()
 	}

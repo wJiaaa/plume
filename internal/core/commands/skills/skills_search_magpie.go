@@ -4,6 +4,7 @@ package skills
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -205,15 +206,19 @@ func LoadMagpieGlobalInstruction(magpieRoot string, allowSymlinks bool) (*Magpie
 		if info.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return nil, fmt.Errorf("read magpie instruction %s: %w", p, err)
+		raw, hitCap, rErr := readMagpieInstructionBounded(p, MagpieInstructionByteLimit+4096)
+		if rErr != nil {
+			return nil, fmt.Errorf("read magpie instruction %s: %w", p, rErr)
 		}
 		text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\uFEFF"))
 		if text == "" {
 			continue
 		}
 		budgeted, truncated := truncateUTF8Instruction(text, p, MagpieInstructionByteLimit)
+		if hitCap && !truncated {
+			truncated = true
+			budgeted += fmt.Sprintf("\n\n[Magpie global instructions truncated at %d KiB. Read the complete file at %q before acting on rules outside this excerpt.]", MagpieInstructionByteLimit/1024, p)
+		}
 		return &MagpieGlobalInstruction{
 			Path:      p,
 			Content:   budgeted,
@@ -222,6 +227,29 @@ func LoadMagpieGlobalInstruction(magpieRoot string, allowSymlinks bool) (*Magpie
 		}, nil
 	}
 	return nil, nil
+}
+
+func readMagpieInstructionBounded(path string, maxRead int64) ([]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxRead+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) > maxRead {
+		return data[:maxRead], true, nil
+	}
+	return data, false, nil
 }
 
 func truncateUTF8Instruction(content, path string, maxBytes int) (string, bool) {

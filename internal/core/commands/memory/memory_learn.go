@@ -5,6 +5,7 @@ package memory
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -77,8 +78,12 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 	normNew := normalizeMemoryKey(sanitized)
 
 	replaceTarget := strings.TrimSpace(in.Replace)
+	normTarget := ""
 	if replaceTarget != "" {
-		normTarget := normalizeMemoryKey(sanitizeLearnEntry(replaceTarget, canonical, in.ProjectCWD, s.homeDir))
+		normTarget = normalizeMemoryKey(sanitizeLearnEntry(replaceTarget, canonical, in.ProjectCWD, s.homeDir))
+	}
+	// 清理后 Replace 为空串（例如仅含列表符 "- " 或空白）时按新增处理，绝不误匹配覆写 entries[0]。
+	if normTarget != "" {
 		matchIdx := -1
 		for i, item := range entries {
 			if normalizeMemoryKey(item) == normTarget || strings.Contains(normalizeMemoryKey(item), normTarget) {
@@ -183,11 +188,15 @@ func sanitizeLearnEntry(raw, canonicalProject, rawCWD, homeDir string) string {
 	}
 	s = strings.Join(kept, " ")
 	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "- "), "* "))
+	if s == "-" || s == "*" {
+		return ""
+	}
 	return s
 }
 
 func redactLocalPaths(text, canonicalProject, rawCWD, homeDir string) string {
 	out := text
+	foldCase := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	replacePrefix := func(base, repl string) {
 		base = strings.TrimSpace(base)
 		if base == "" {
@@ -198,17 +207,27 @@ func redactLocalPaths(text, canonicalProject, rawCWD, homeDir string) string {
 		if slash := filepath.ToSlash(clean); slash != clean {
 			candidates = append(candidates, slash)
 		}
+		// macOS 上 /var 与 /tmp 指向 /private/var 与 /private/tmp，脱敏时一并覆盖非 /private 别名。
+		if runtime.GOOS == "darwin" {
+			low := strings.ToLower(clean)
+			for _, priv := range []string{"/private/var/", "/private/tmp/", "/private/etc/"} {
+				if strings.HasPrefix(low, priv) {
+					candidates = append(candidates, clean[len("/private"):])
+					break
+				}
+			}
+		}
 		for _, c := range candidates {
 			if c == "/" || c == "." {
 				continue
 			}
-			out = strings.ReplaceAll(out, c+string(filepath.Separator), repl)
-			out = strings.ReplaceAll(out, c+"/", repl)
-			out = strings.ReplaceAll(out, c, strings.TrimSuffix(repl, "/"))
+			out = replaceAllCaseAware(out, c+string(filepath.Separator), repl, foldCase)
+			out = replaceAllCaseAware(out, c+"/", repl, foldCase)
+			out = replaceAllCaseAware(out, c, strings.TrimSuffix(repl, "/"), foldCase)
 		}
 	}
 	// 优先脱敏更具体的项目/工作树路径，再脱敏家目录。
-	if rawCWD != "" && filepath.Clean(rawCWD) != filepath.Clean(canonicalProject) {
+	if rawCWD != "" && !strings.EqualFold(filepath.Clean(rawCWD), filepath.Clean(canonicalProject)) {
 		replacePrefix(rawCWD, "./")
 	}
 	if canonicalProject != "" {
@@ -218,6 +237,34 @@ func redactLocalPaths(text, canonicalProject, rawCWD, homeDir string) string {
 		replacePrefix(homeDir, "~/")
 	}
 	return out
+}
+
+func replaceAllCaseAware(s, oldStr, newStr string, foldCase bool) string {
+	if oldStr == "" {
+		return s
+	}
+	if !foldCase {
+		return strings.ReplaceAll(s, oldStr, newStr)
+	}
+	lowS := strings.ToLower(s)
+	lowOld := strings.ToLower(oldStr)
+	if !strings.Contains(lowS, lowOld) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	start := 0
+	for {
+		idx := strings.Index(lowS[start:], lowOld)
+		if idx < 0 {
+			b.WriteString(s[start:])
+			break
+		}
+		b.WriteString(s[start : start+idx])
+		b.WriteString(newStr)
+		start += idx + len(lowOld)
+	}
+	return b.String()
 }
 
 func parseLearnedMarkdown(raw string) []string {

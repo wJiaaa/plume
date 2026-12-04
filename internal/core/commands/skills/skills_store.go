@@ -174,6 +174,11 @@ func (m *SkillManager) SetPreferred(workspaceDir, skillName, chosenPath string) 
 	if err != nil {
 		return err
 	}
+	for _, s := range loaded.Skills {
+		if s.Name == name && s.Builtin {
+			return fmt.Errorf("%w: builtin skill %s cannot be overridden", ErrInvalidPreference, name)
+		}
+	}
 	matched := false
 	for _, grp := range loaded.Conflicts {
 		if grp.Name != name {

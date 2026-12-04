@@ -1,20 +1,25 @@
 // skills_resource.go 实现符合 resources.Handler 契约的 `skill://` 只读资源处理器，
 // 支持 `skill://` 列举、`skill://<名>` 正文、`skill://<名>/` 目录列举与 `skill://<名>/<文件>` 读取，
-// 并对字面路径和软链解析后的真实路径施加双重目录边界防护。
+// 并对字面路径、反斜杠/..段、已存在祖先软链与文件大小/类型施加多层边界防护。
 package skills
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
 	"plume/internal/core/workspace/resources"
 )
 
-const skillResourceDescription = "`skill://<名字>` 是技能正文本身；`skill://<名字>/` 列出它的目录里有什么（子目录同样以 `/` 结尾，如 `skill://<名字>/references/`）；`skill://<名字>/<文件名>` 读目录里的某个文件"
+const (
+	skillResourceDescription = "`skill://<名字>` 是技能正文本身；`skill://<名字>/` 列出它的目录里有什么（子目录同样以 `/` 结尾，如 `skill://<名字>/references/`）；`skill://<名字>/<文件名>` 读目录里的某个文件"
+	maxSkillResourceBytes    = 2 * 1024 * 1024 // 2MiB
+)
 
 // ResourceHandler 实现 resources.Handler，向统一资源路由注册只读 `skill://` 协议。
 type ResourceHandler struct {
@@ -82,6 +87,10 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 	where := strings.Join(rest, "/")
 
 	if strings.HasSuffix(parsed.Path, "/") {
+		dInfo, dErr := os.Lstat(target)
+		if dErr != nil || dInfo.Mode()&os.ModeSymlink != 0 || !dInfo.IsDir() {
+			return resources.Resource{}, fmt.Errorf("技能“%s”里没有 %s/ 这个目录：%w", skill.Name, where, resources.ErrNotFound)
+		}
 		entries, rErr := os.ReadDir(target)
 		if rErr != nil {
 			return resources.Resource{}, fmt.Errorf("技能“%s”里没有 %s/ 这个目录：%w", skill.Name, where, resources.ErrNotFound)
@@ -128,9 +137,12 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 		}, nil
 	}
 
-	raw, rErr := os.ReadFile(target)
+	raw, rErr := readSkillResourceRegularBounded(target, maxSkillResourceBytes)
 	if rErr != nil {
-		return resources.Resource{}, fmt.Errorf("技能“%s”里没有 %s：%w", skill.Name, where, resources.ErrNotFound)
+		if os.IsNotExist(rErr) {
+			return resources.Resource{}, fmt.Errorf("技能“%s”里没有 %s：%w", skill.Name, where, resources.ErrNotFound)
+		}
+		return resources.Resource{}, fmt.Errorf("无法读取技能“%s”中的 %s：%w", skill.Name, where, rErr)
 	}
 	return resources.Resource{
 		URL:         parsed.Raw,
@@ -140,7 +152,7 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 	}, nil
 }
 
-// Locate 将 `skill://<名>[/<子路径>]` 映射为经过双层边界校验的磁盘绝对路径。
+// Locate 将 `skill://<名>[/<子路径>]` 映射为经过祖先软链解析与双层边界校验的磁盘绝对路径。
 func (h *ResourceHandler) Locate(_ context.Context, parsed resources.ParsedURL, scope resources.Scope) (string, error) {
 	if len(parsed.Segments) == 0 {
 		return "", nil
@@ -169,12 +181,20 @@ func (h *ResourceHandler) resolveTarget(parsed resources.ParsedURL, scope resour
 	if len(parsed.Segments) == 0 {
 		return Skill{}, nil, "", resources.ErrInvalidURL
 	}
+	if strings.Contains(parsed.Raw, `\`) || strings.Contains(parsed.Path, `\`) {
+		return Skill{}, nil, "", fmt.Errorf("`%s` 包含非法反斜杠路径段：%w", parsed.Raw, resources.ErrInvalidURL)
+	}
 	list, err := h.loadEnabled(scope)
 	if err != nil {
 		return Skill{}, nil, "", err
 	}
 	name := parsed.Segments[0]
 	rest := parsed.Segments[1:]
+	for _, seg := range rest {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`+"\x00") {
+			return Skill{}, nil, "", fmt.Errorf("`%s` 包含非法路径段 %q：%w", parsed.Raw, seg, resources.ErrInvalidURL)
+		}
+	}
 
 	var matched *Skill
 	var avail []string
@@ -204,21 +224,106 @@ func (h *ResourceHandler) resolveTarget(parsed resources.ParsedURL, scope resour
 		return Skill{}, nil, "", fmt.Errorf("`%s` 指到了技能目录外面：%w", parsed.Raw, resources.ErrInvalidURL)
 	}
 
-	// 二次真实路径检查：防止技能目录内藏有指向目录外的符号链接。
-	realRoot := rootAbs
-	if rr, rErr := filepath.EvalSymlinks(rootAbs); rErr == nil {
-		realRoot = filepath.Clean(rr)
+	// 解析已存在祖先软链与断裂软链（对齐 workspace.Canonical），拦截不存在子路径经软链目录的 Locate/Resolve 逃逸。
+	realRoot, okRoot := canonicalPathWithAncestors(rootAbs, 0)
+	realTarget, okTarget := canonicalPathWithAncestors(target, 0)
+	if !okRoot || !okTarget || !isPathInside(realRoot, realTarget) {
+		return Skill{}, nil, "", fmt.Errorf("`%s` 经过软链后指到了技能目录外面：%w", parsed.Raw, resources.ErrInvalidURL)
 	}
-	if realTarget, rErr := filepath.EvalSymlinks(target); rErr == nil {
-		if !isPathInside(realRoot, filepath.Clean(realTarget)) {
-			return Skill{}, nil, "", fmt.Errorf("`%s` 经过软链后指到了技能目录外面：%w", parsed.Raw, resources.ErrInvalidURL)
+	return *matched, rest, realTarget, nil
+}
+
+func readSkillResourceRegularBounded(target string, maxBytes int64) ([]byte, error) {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%w: symlink rejected", resources.ErrInvalidURL)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: non-regular file rejected", resources.ErrInvalidURL)
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("file size %d exceeds limit %d bytes", info.Size(), maxBytes)
+	}
+	f, err := os.Open(target)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: non-regular file rejected", resources.ErrInvalidURL)
+	}
+	if st.Size() > maxBytes {
+		return nil, fmt.Errorf("file size %d exceeds limit %d bytes", st.Size(), maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("file content exceeds limit %d bytes", maxBytes)
+	}
+	return raw, nil
+}
+
+// canonicalPathWithAncestors 递归展开路径中的已存在祖先软链与断裂软链（与 workspace.Canonical 等价）。
+func canonicalPathWithAncestors(p string, depth int) (string, bool) {
+	if depth >= 16 {
+		return filepath.Clean(p), false
+	}
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved), true
+	}
+	var tail []string
+	cur := clean
+	for {
+		if info, err := os.Lstat(cur); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			linkTarget, rerr := os.Readlink(cur)
+			if rerr != nil {
+				return clean, false
+			}
+			if !filepath.IsAbs(linkTarget) {
+				parentCanon, ok := canonicalPathWithAncestors(filepath.Dir(cur), depth+1)
+				if !ok {
+					return clean, false
+				}
+				linkTarget = filepath.Join(parentCanon, linkTarget)
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				linkTarget = filepath.Join(linkTarget, tail[i])
+			}
+			return canonicalPathWithAncestors(linkTarget, depth+1)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean, true
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved), true
 		}
 	}
-	return *matched, rest, target, nil
 }
 
 func isPathInside(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
+	r := filepath.Clean(root)
+	t := filepath.Clean(target)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		r = strings.ToLower(r)
+		t = strings.ToLower(t)
+	}
+	rel, err := filepath.Rel(r, t)
 	if err != nil {
 		return false
 	}

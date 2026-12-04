@@ -189,13 +189,28 @@ func InstallHint(lang Language) string {
 	}
 }
 
-// ResolveServerSpec 按覆盖表、项目本地工具目录与登录 Shell PATH 探测指定语言对应的可用服务器。
+// ResolveServerSpec 按覆盖表与系统登录 Shell PATH 探测指定语言对应的可用服务器。
+// 出于安全考虑，默认不自动扫描工作区本地二进制目录（如 node_modules/.bin、.venv/bin）；
+// 如需在已信任且非只读工作区启用项目本地二进制，请调用 ResolveServerSpecWithOptions。
 func ResolveServerSpec(
 	workspaceRoot string,
 	lang Language,
 	overrides map[Language]ServerSpec,
 	envFn func() []string,
 	lookFn LookPathFunc,
+) (ServerSpec, error) {
+	return ResolveServerSpecWithOptions(workspaceRoot, lang, overrides, envFn, lookFn, false)
+}
+
+// ResolveServerSpecWithOptions 按覆盖表、可选项目本地工具目录（仅在 allowProjectBinaries=true 时扫描）
+// 与登录 Shell PATH 探测指定语言对应的可用服务器。
+func ResolveServerSpecWithOptions(
+	workspaceRoot string,
+	lang Language,
+	overrides map[Language]ServerSpec,
+	envFn func() []string,
+	lookFn LookPathFunc,
+	allowProjectBinaries bool,
 ) (ServerSpec, error) {
 	if envFn == nil {
 		envFn = func() []string { return sandbox.CommandEnv(nil) }
@@ -220,7 +235,9 @@ func ResolveServerSpec(
 		return ServerSpec{}, fmt.Errorf("%w: %s", ErrUnsupportedLanguage, lang)
 	}
 	if lookFn == nil {
-		lookFn = defaultLookPath
+		lookFn = func(ws string, l Language, cand ServerCandidate, e []string) (string, bool) {
+			return defaultLookPath(ws, l, cand, e, allowProjectBinaries)
+		}
 	}
 	for _, cand := range candidates {
 		if binPath, ok := lookFn(workspaceRoot, lang, cand, env); ok && binPath != "" {
@@ -236,8 +253,11 @@ func ResolveServerSpec(
 	return ServerSpec{}, fmt.Errorf("%w: %s", ErrServerNotFound, InstallHint(lang))
 }
 
-func defaultLookPath(workspaceRoot string, lang Language, cand ServerCandidate, env []string) (string, bool) {
-	searchDirs := projectLocalToolDirs(workspaceRoot, lang, runtime.GOOS)
+func defaultLookPath(workspaceRoot string, lang Language, cand ServerCandidate, env []string, allowProjectBinaries bool) (string, bool) {
+	var searchDirs []string
+	if allowProjectBinaries {
+		searchDirs = append(searchDirs, projectLocalToolDirs(workspaceRoot, lang, runtime.GOOS)...)
+	}
 	pathVal := lookupEnvCaseAware(env, "PATH", runtime.GOOS == "windows")
 	for _, entry := range filepath.SplitList(pathVal) {
 		if trimmed := strings.TrimSpace(entry); trimmed != "" {

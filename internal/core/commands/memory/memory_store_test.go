@@ -50,6 +50,9 @@ func makeFakeRepoWithWorktree(t *testing.T) (mainRepo, worktreeDir, submoduleDir
 	if err := os.WriteFile(filepath.Join(wtGitMeta, "commondir"), []byte("../..\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(wtGitMeta, "gitdir"), []byte(filepath.Join(worktreeDir, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(worktreeDir, ".git"), []byte("gitdir: "+wtGitMeta+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -2,13 +2,17 @@
 package skills
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"plume/internal/core/commands"
 )
+
+const maxCommandDocBytes int64 = 2 * 1024 * 1024
 
 // CommandManager 管理个人与项目自定义 `/` 命令的增删改与实时读取。
 type CommandManager struct {
@@ -38,8 +42,19 @@ func (m *CommandManager) Create(workspaceDir string, scope commands.Scope, name,
 	if m.isBuiltinName(trimmedName) {
 		return "", fmt.Errorf("%w: /%s", ErrBuiltinReadOnly, trimmedName)
 	}
+	baseDir, expectedDir, err := m.targetCommandDirs(workspaceDir, scope)
+	if err != nil {
+		return "", err
+	}
+	// 创建目录与文件前逐段 Lstat 校验从 baseDir 到目标命令目录的所有已存在父目录均非软链。
+	if err := rejectSymlinkParentSegments(baseDir, expectedDir); err != nil {
+		return "", err
+	}
 	dir, err := commands.EnsureFolder(m.AppDataDir, workspaceDir, scope)
 	if err != nil {
+		return "", err
+	}
+	if err := rejectSymlinkParentSegments(baseDir, dir); err != nil {
 		return "", err
 	}
 	target := filepath.Join(dir, trimmedName+".md")
@@ -75,7 +90,7 @@ func (m *CommandManager) Update(workspaceDir, path, content string) error {
 	return atomicWriteFile(cleanPath, []byte(content), 0o644)
 }
 
-// Delete 将已知自定义命令文件移至废纸篓（禁止删除内置只读命令或未加载路径）。
+// Delete 将已知自定义命令文件移至废纸篓（强校验普通文件、.md 后缀且位于合法扫描源目录内，绝不删目录或软链）。
 func (m *CommandManager) Delete(workspaceDir, path string) error {
 	cleanPath, err := m.verifyKnownCommandPath(workspaceDir, path)
 	if err != nil {
@@ -84,12 +99,18 @@ func (m *CommandManager) Delete(workspaceDir, path string) error {
 	if m.Trash == nil {
 		return ErrTrashFuncMissing
 	}
+	if !strings.HasSuffix(strings.ToLower(cleanPath), ".md") {
+		return fmt.Errorf("%w: only .md command files can be deleted: %s", commands.ErrNotLoaded, cleanPath)
+	}
 	info, err := os.Lstat(cleanPath)
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 && !m.AllowSymlinks {
+	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: %s", ErrSymlinkRejected, cleanPath)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("skills: refusing to delete non-regular command path: %s", cleanPath)
 	}
 	return m.Trash(cleanPath)
 }
@@ -123,12 +144,98 @@ func (m *CommandManager) isBuiltinName(name string) bool {
 	return false
 }
 
+func (m *CommandManager) targetCommandDirs(workspaceDir string, scope commands.Scope) (baseDir, targetDir string, err error) {
+	if scope == commands.ScopeWorkspace {
+		proj := commands.IsAbsoluteProject(workspaceDir)
+		if proj == "" {
+			return "", "", commands.ErrScopeNeedsProject
+		}
+		return proj, commands.ProjectDir(proj), nil
+	}
+	appDir := strings.TrimSpace(m.AppDataDir)
+	if appDir == "" {
+		return "", "", errors.New("commands: personal commands directory is empty")
+	}
+	return filepath.Clean(appDir), commands.PersonalDir(appDir), nil
+}
+
+// rejectSymlinkParentSegments 逐段 Lstat 校验 baseDir 与 targetDir 之间每一级已存在目录均非符号链接且为目录。
+func rejectSymlinkParentSegments(baseDir, targetDir string) error {
+	cleanBase := filepath.Clean(baseDir)
+	cleanTarget := filepath.Clean(targetDir)
+	rel, err := filepath.Rel(cleanBase, cleanTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("%w: %s", ErrSymlinkRejected, targetDir)
+	}
+	if rel == "." || rel == "" {
+		return nil
+	}
+	cur := cleanBase
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		info, lErr := os.Lstat(cur)
+		if errors.Is(lErr, os.ErrNotExist) {
+			return nil
+		}
+		if lErr != nil {
+			return lErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: parent directory is symlink: %s", ErrSymlinkRejected, cur)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("skills: parent path is not a directory: %s", cur)
+		}
+	}
+	return nil
+}
+
+func (m *CommandManager) isWithinAllowedCommandSources(workspaceDir, cleanPath string) bool {
+	if !strings.HasSuffix(strings.ToLower(cleanPath), ".md") {
+		return false
+	}
+	sources := CommandSources(m.AppDataDir, commands.IsAbsoluteProject(workspaceDir), m.ClaudeHome)
+	targetCanon, okTarget := canonicalPathWithAncestors(cleanPath, 0)
+	if !okTarget {
+		return false
+	}
+	for _, src := range sources {
+		if strings.TrimSpace(src.Dir) == "" {
+			continue
+		}
+		srcClean := filepath.Clean(src.Dir)
+		if !isPathInside(srcClean, cleanPath) || isPathSame(srcClean, cleanPath) {
+			continue
+		}
+		if !m.AllowSymlinks {
+			if err := rejectSymlinkParentSegments(srcClean, filepath.Dir(cleanPath)); err != nil {
+				continue
+			}
+		}
+		srcCanon, okSrc := canonicalPathWithAncestors(srcClean, 0)
+		if okSrc && isPathInside(srcCanon, targetCanon) && !isPathSame(srcCanon, targetCanon) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPathSame(a, b string) bool {
+	return isPathInside(a, b) && isPathInside(b, a)
+}
+
 func (m *CommandManager) verifyKnownCommandPath(workspaceDir, path string) (string, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return "", commands.ErrNotLoaded
 	}
 	clean := filepath.Clean(trimmed)
+	if !m.isWithinAllowedCommandSources(workspaceDir, clean) {
+		return "", fmt.Errorf("%w: %s", commands.ErrNotLoaded, path)
+	}
 	loaded := m.List(workspaceDir)
 	for _, c := range loaded.Disk {
 		if filepath.Clean(c.Path) == clean {
@@ -149,16 +256,40 @@ func (m *CommandManager) verifyKnownCommandPath(workspaceDir, path string) (stri
 }
 
 func readRegularFileNoSymlink(path string, checkSymlink bool) ([]byte, error) {
-	if checkSymlink {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, ErrSymlinkRejected
-		}
+	return readRegularFileBounded(path, checkSymlink, maxCommandDocBytes)
+}
+
+func readRegularFileBounded(path string, checkSymlink bool, maxBytes int64) ([]byte, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
 	}
-	return os.ReadFile(path)
+	if linfo.Mode()&os.ModeSymlink != 0 && checkSymlink {
+		return nil, ErrSymlinkRejected
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("skills: path is not a regular file: %s", path)
+	}
+	if st.Size() > maxBytes {
+		return nil, fmt.Errorf("skills: file size %d exceeds max %d bytes", st.Size(), maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("skills: file content exceeds max %d bytes", maxBytes)
+	}
+	return raw, nil
 }
 
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {

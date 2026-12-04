@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -12,6 +13,8 @@ import (
 
 	"plume/internal/core/workspace"
 )
+
+const maxPostWriteFileBytes int64 = 1024 * 1024
 
 // PostWriteResult 描述一次写后实时诊断采集的结构化与格式化输出。
 type PostWriteResult struct {
@@ -200,9 +203,12 @@ func (m *Manager) CollectPostWriteDiagnostics(ctx context.Context, workspaceRoot
 	if cli == nil {
 		return PostWriteResult{}, nil
 	}
-	raw, err := os.ReadFile(absPath)
+	raw, skipped, err := readPostWriteFileBounded(absPath, maxPostWriteFileBytes)
 	if err != nil {
 		return PostWriteResult{}, fmt.Errorf("read file for post-write diagnostics: %w", err)
+	}
+	if skipped {
+		return PostWriteResult{}, nil
 	}
 
 	budget := m.opts.PostWriteTimeout
@@ -218,6 +224,15 @@ func (m *Manager) CollectPostWriteDiagnostics(ctx context.Context, workspaceRoot
 	}
 
 	diags, updated := cli.WaitDiagnostics(waitCtx, absPath, prevSeq, budget)
+	// 超时未收到新一轮诊断时返回空 Errors/Formatted（仅保留 TimedOut=true），绝不喂陈旧旧 Error。
+	if !updated {
+		return PostWriteResult{
+			Language:   lang,
+			ServerName: cli.Spec().Name,
+			FilePath:   absPath,
+			TimedOut:   true,
+		}, nil
+	}
 	shownPath := workspace.DisplayPath(workspaceRoot, absPath)
 	formatted, kept, total := FormatDiagnosticsForFile(shownPath, diags, true, MaxPostWriteErrors)
 	return PostWriteResult{
@@ -228,8 +243,38 @@ func (m *Manager) CollectPostWriteDiagnostics(ctx context.Context, workspaceRoot
 		TotalErrors: total,
 		Truncated:   max(total-len(kept), 0),
 		Formatted:   formatted,
-		TimedOut:    !updated,
+		TimedOut:    false,
 	}, nil
+}
+
+func readPostWriteFileBounded(absPath string, maxBytes int64) (raw []byte, skipped bool, err error) {
+	linfo, lerr := os.Lstat(absPath)
+	if lerr != nil {
+		return nil, false, lerr
+	}
+	if !linfo.Mode().IsRegular() || linfo.Size() > maxBytes {
+		return nil, true, nil
+	}
+	f, oerr := os.Open(absPath)
+	if oerr != nil {
+		return nil, false, oerr
+	}
+	defer f.Close()
+	st, serr := f.Stat()
+	if serr != nil {
+		return nil, false, serr
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxBytes {
+		return nil, true, nil
+	}
+	data, rerr := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if rerr != nil {
+		return nil, false, rerr
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, true, nil
+	}
+	return data, false, nil
 }
 
 // FormatDiagnosticsForFile 将单文件诊断按级别与行列排序并格式化为清晰行号提示。

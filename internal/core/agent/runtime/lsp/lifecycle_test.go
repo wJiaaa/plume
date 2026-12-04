@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -28,9 +27,9 @@ func TestServerDiscoveryPriorityAndWindowsPathExt(t *testing.T) {
 	}
 
 	// TS/JS：PATH 同时存在 vtsls 与 typescript-language-server，应优先 typescript-language-server；
-	// 且项目 node_modules/.bin 优先于全局 PATH。
+	// 默认禁用项目本地 node_modules/.bin（防未信任仓库自动执行），显式 allowProjectBinaries=true 时才优先本地。
 	mkExec(pathDir, "vtsls")
-	mkExec(pathDir, "typescript-language-server")
+	globalTS := mkExec(pathDir, "typescript-language-server")
 	localTS := mkExec(filepath.Join(ws, "node_modules", ".bin"), "typescript-language-server")
 
 	// Python：basedpyright-langserver > pyright-langserver > pylsp。
@@ -45,17 +44,24 @@ func TestServerDiscoveryPriorityAndWindowsPathExt(t *testing.T) {
 
 	envFn := func() []string { return []string{"PATH=" + pathDir} }
 
+	// 默认安全策略：忽略仓库内 node_modules/.bin，仅使用系统 PATH。
 	spec, err := ResolveServerSpec(ws, LangTypeScript, nil, envFn, nil)
 	if err != nil {
 		t.Fatalf("resolve ts: %v", err)
 	}
-	if spec.Name != "typescript-language-server" || spec.Command != localTS || len(spec.Args) != 1 || spec.Args[0] != "--stdio" {
-		t.Fatalf("unexpected ts spec: %+v", spec)
+	if spec.Name != "typescript-language-server" || spec.Command != globalTS || len(spec.Args) != 1 || spec.Args[0] != "--stdio" {
+		t.Fatalf("default ResolveServerSpec must ignore node_modules/.bin, got: %+v (want %s)", spec, globalTS)
+	}
+
+	// 显式允许项目本地二进制时，node_modules/.bin 优先于全局 PATH。
+	localSpec, err := ResolveServerSpecWithOptions(ws, LangTypeScript, nil, envFn, nil, true)
+	if err != nil || localSpec.Command != localTS {
+		t.Fatalf("explicit allowProjectBinaries should prefer localTS=%s, got spec=%+v err=%v", localTS, localSpec, err)
 	}
 
 	// 移除 typescript-language-server 后应平滑回落到 vtsls --stdio。
 	_ = os.Remove(localTS)
-	_ = os.Remove(filepath.Join(pathDir, "typescript-language-server"))
+	_ = os.Remove(globalTS)
 	spec, err = ResolveServerSpec(ws, LangTypeScript, nil, envFn, nil)
 	if err != nil || spec.Name != "vtsls" || len(spec.Args) != 1 || spec.Args[0] != "--stdio" {
 		t.Fatalf("expected vtsls fallback, got spec=%+v err=%v", spec, err)
@@ -160,10 +166,8 @@ func TestSlowStartupFirstQueryDegradesThenBecomesReady(t *testing.T) {
 	firstPID := serversBefore[0].PID
 	gate.Release()
 
-	// 复查：使用足够等待时间再次查询，应复用同一个子进程并拿到精确语义结果（含别名调用 aliased.ts:4）。
-	mgr.mu.Lock()
-	mgr.opts.StartupTimeout = 5 * time.Second
-	mgr.mu.Unlock()
+	// 复查：使用受锁 setter 调整等待时间再次查询，应复用同一个子进程并拿到精确语义结果（含别名调用 aliased.ts:4）。
+	mgr.setStartupTimeout(5 * time.Second)
 
 	second := mgr.ExecuteTool(context.Background(), ToolRequest{
 		Operation: OpReferences,
@@ -325,14 +329,8 @@ func TestShutdownForceKillsUnresponsiveServerGroup(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Fatalf("force-kill shutdown took too long: %v", elapsed)
 	}
-	if runtime.GOOS != "windows" {
-		// Unix 下进程已被 Wait 回收，再探活不应成功。
-		if proc, err := os.FindProcess(pid); err == nil {
-			if sigErr := proc.Signal(os.Signal(nil)); sigErr == nil {
-				// 某些平台上 Signal(nil) 仅检验句柄；真正防僵尸由 waitProcess() 中 cmd.Wait() 收敛保证。
-				_ = sigErr
-			}
-		}
+	if err := assertProcessGone(pid); err != nil {
+		t.Fatalf("expected child process pid=%d to be terminated (ESRCH), got err=%v", pid, err)
 	}
 }
 

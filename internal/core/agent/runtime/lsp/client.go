@@ -35,6 +35,8 @@ type fileDiagState struct {
 // DiagnosticsListener 在语言服务器推送新诊断时被回调（供编辑器侧实时刷新）。
 type DiagnosticsListener func(workspaceRoot string, lang Language, filePath string, diags []Diagnostic)
 
+const sigtermGracePeriod = 300 * time.Millisecond
+
 // Client 表示单个语言服务器子进程及其 JSON-RPC 2.0 会话状态。
 type Client struct {
 	spec            ServerSpec
@@ -42,6 +44,8 @@ type Client struct {
 	rootURI         string
 	nowFn           func() time.Time
 	shutdownTimeout time.Duration
+	initHardTimeout time.Duration
+	startedAt       time.Time
 	onDiagnostics   DiagnosticsListener
 	onExit          func(*Client)
 
@@ -75,6 +79,7 @@ func startClient(
 	spec ServerSpec,
 	nowFn func() time.Time,
 	shutdownTimeout time.Duration,
+	initHardTimeout time.Duration,
 	onDiag DiagnosticsListener,
 	onExit func(*Client),
 ) (*Client, error) {
@@ -84,7 +89,10 @@ func startClient(
 	if shutdownTimeout <= 0 {
 		shutdownTimeout = DefaultShutdownTimeout
 	}
-	initCtx, initCancel := context.WithCancel(parentCtx)
+	if initHardTimeout <= 0 {
+		initHardTimeout = max(DefaultStartupTimeout*4, 60*time.Second)
+	}
+	initCtx, initCancel := context.WithTimeout(parentCtx, initHardTimeout)
 	procCtx, procCancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(procCtx, spec.Command, spec.Args...)
 	cmd.Dir = workspaceRoot
@@ -93,43 +101,40 @@ func startClient(
 	}
 	transport.ConfigureProcessGroup(cmd)
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
+	failStart := func(stage string, err error, closers ...interface{ Close() error }) (*Client, error) {
+		for _, cl := range closers {
+			_ = cl.Close() // 启动失败回滚关闭管道，保留原始启动错误。
+		}
 		procCancel()
 		initCancel()
-		return nil, fmt.Errorf("lsp stdin pipe: %w", err)
+		return nil, fmt.Errorf("%s: %w", stage, err)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return failStart("lsp stdin pipe", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		_ = stdin.Close()
-		procCancel()
-		initCancel()
-		return nil, fmt.Errorf("lsp stdout pipe: %w", err)
+		return failStart("lsp stdout pipe", err, stdin)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		procCancel()
-		initCancel()
-		return nil, fmt.Errorf("lsp stderr pipe: %w", err)
+		return failStart("lsp stderr pipe", err, stdin, stdout)
 	}
 	proc, err := transport.StartWithProcessTree(cmd)
 	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
-		procCancel()
-		initCancel()
-		return nil, fmt.Errorf("start lsp server %s: %w", spec.Name, err)
+		return failStart("start lsp server "+spec.Name, err, stdin, stdout, stderr)
 	}
 
+	started := nowFn()
 	c := &Client{
 		spec:            spec,
 		workspaceRoot:   workspaceRoot,
 		rootURI:         FileURI(workspaceRoot),
 		nowFn:           nowFn,
 		shutdownTimeout: shutdownTimeout,
+		initHardTimeout: initHardTimeout,
+		startedAt:       started,
 		onDiagnostics:   onDiag,
 		onExit:          onExit,
 		cmd:             cmd,
@@ -141,7 +146,7 @@ func startClient(
 		waitDone:        make(chan struct{}),
 		stderrDone:      make(chan struct{}),
 		doneCh:          make(chan struct{}),
-		lastUsed:        nowFn(),
+		lastUsed:        started,
 		docs:            make(map[string]*openDoc),
 		diags:           make(map[string]*fileDiagState),
 	}
@@ -173,13 +178,16 @@ func (c *Client) drainStderr(r interface{ Read([]byte) (int, error) }) {
 }
 
 func (c *Client) waitProcess() {
+	// 严格遵守 os/exec StdoutPipe/StderrPipe 契约：先排空所有输出管道，再调用 cmd.Wait。
+	<-c.conn.Done()
+	<-c.stderrDone
 	// 子进程退码可能因主动强杀或异常退出而为非零，交由 readyCh/doneCh 与 stderrTail 统一呈现。
 	_ = c.cmd.Wait()
+	// 无论主进程何因退出，均补发一次进程组清理（忽略 ESRCH），防子孙进程残留。
+	_ = c.proc.CleanupProcessGroup(c.cmd)
 	c.procCancel()
 	c.proc.Close()
 	close(c.waitDone)
-	<-c.conn.Done()
-	<-c.stderrDone
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
@@ -296,6 +304,19 @@ func (c *Client) IsReady() bool {
 	return c.ready && !c.closed && c.initErr == nil
 }
 
+// InitFailed 报告客户端是否已在初始化握手阶段失败或超时。
+func (c *Client) InitFailed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.initErr != nil
+}
+
+// StartedAt 返回客户端进程启动时的逻辑时钟时间戳。
+func (c *Client) StartedAt() time.Time { return c.startedAt }
+
+// InitHardTimeout 返回该客户端初始化阶段的硬超时上限。
+func (c *Client) InitHardTimeout() time.Duration { return c.initHardTimeout }
+
 // Touch 更新该客户端的最近活跃时间。
 func (c *Client) Touch() {
 	c.mu.Lock()
@@ -339,10 +360,10 @@ func (c *Client) Shutdown(ctx context.Context) error {
 			}
 			if wasReady {
 				sdCtx, cancel := context.WithTimeout(ctx, grace)
-				// 对端若已提前断开连接，shutdown 错不阻断后续 exit 与强杀流程。
+				// 对端若已提前断开连接，shutdown/exit 错不阻断后续进程组清理流程。
 				_ = c.conn.Call(sdCtx, "shutdown", nil, nil)
+				_ = c.conn.NotifyContext(sdCtx, "exit", nil)
 				cancel()
-				_ = c.conn.Notify("exit", nil)
 			}
 			_ = c.conn.CloseWriter()
 
@@ -351,37 +372,24 @@ func (c *Client) Shutdown(ctx context.Context) error {
 			case <-c.waitDone:
 				timer.Stop()
 			case <-timer.C:
-				if err := c.proc.Kill(c.cmd, true); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				// 先发 SIGTERM 给予短宽限（300ms）让服务器落盘清理，仍未退出再发 SIGKILL 强杀进程组。
+				if err := c.proc.Kill(c.cmd, false); err != nil && !errors.Is(err, os.ErrProcessDone) {
 					finalErr = err
 				}
-				c.procCancel()
-				<-c.waitDone
+				termTimer := time.NewTimer(sigtermGracePeriod)
+				select {
+				case <-c.waitDone:
+					termTimer.Stop()
+				case <-termTimer.C:
+					if err := c.proc.Kill(c.cmd, true); err != nil && !errors.Is(err, os.ErrProcessDone) {
+						finalErr = err
+					}
+					c.procCancel()
+					<-c.waitDone
+				}
 			}
 		}
 		<-c.doneCh
 	})
 	return finalErr
-}
-
-func (c *Client) handleServerRequest(method string, params json.RawMessage) (any, *transport.RPCError) {
-	switch method {
-	case "workspace/configuration":
-		var req struct {
-			Items []json.RawMessage `json:"items"`
-		}
-		if json.Unmarshal(params, &req) == nil {
-			res := make([]any, len(req.Items))
-			for i := range res {
-				res[i] = map[string]any{}
-			}
-			return res, nil
-		}
-		return []any{}, nil
-	case "workspace/workspaceFolders":
-		return []map[string]any{{"uri": c.rootURI, "name": filepath.Base(c.workspaceRoot)}}, nil
-	case "window/workDoneProgress/create", "client/registerCapability", "client/unregisterCapability":
-		return nil, nil
-	default:
-		return nil, nil
-	}
 }
