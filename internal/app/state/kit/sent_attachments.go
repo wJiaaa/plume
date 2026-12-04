@@ -1,0 +1,351 @@
+// sent_attachments.go 提供已发用户消息正文剥离、附件元数据还原与【label】内联芯片切分纯函数。
+package kit
+
+import (
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/richinput"
+)
+
+// SentAttachment 描述一条消息或草稿中单个附件的展示标签、门类与磁盘/媒体来源（供气泡芯片与右键菜单复用）。
+type SentAttachment struct {
+	Key        string
+	Name       string
+	Label      string
+	Kind       AttachmentKind
+	Path       string
+	MediaPath  string
+	IsImage    bool
+	IsFolder   bool
+	Bodiless   bool
+	ImageIndex int
+}
+
+// SentTextSegment 表示切分后的用户正文片段：纯文本或命中的单枚附件引用。
+type SentTextSegment struct {
+	Text string
+	File *SentAttachment
+}
+
+// UserSpokenText 返回用户消息用于气泡展示、复制、历史翻阅与编辑的纯正文：
+// 优先采用落盘的 DisplayText；缺失或为空时兜底剥离拼装进原始载荷的附件块与路径提示头。
+func UserSpokenText(rawText, displayText string) string {
+	if displayText != "" {
+		return displayText
+	}
+	return StripInlineAttachmentBlocks(rawText)
+}
+
+// MessagePreviewFallback 返回问题导航与撤回确认摘要：优先用户正文，纯附件消息按文件名或图片占位回退。
+func MessagePreviewFallback(spoken string, images []llm.Content, fileRefs []llm.FileAttachment, m locales.Messages) string {
+	if t := strings.TrimSpace(spoken); t != "" {
+		return t
+	}
+	for _, ref := range fileRefs {
+		if label := strings.TrimSpace(ref.Label); label != "" {
+			return label
+		}
+		if name := strings.TrimSpace(ref.Name); name != "" {
+			return name
+		}
+	}
+	if len(images) > 0 {
+		return m.ChatImageMessageFallback()
+	}
+	return ""
+}
+
+// ResolveSentAttachments 将已发用户消息里的图片块与文件附件还原为有序展示清单，
+// 优先使用发送时持久化的 Label，缺失时按与输入框完全一致的同门类自动编号规则现算。
+func ResolveSentAttachments(images []llm.Content, fileRefs []llm.FileAttachment, rawText string, m locales.Messages) []SentAttachment {
+	if len(images) == 0 && len(fileRefs) == 0 {
+		return nil
+	}
+	files := make([]SentAttachment, 0, len(images)+len(fileRefs))
+	seen := make(map[AttachmentKind]int, 4)
+
+	for idx, img := range images {
+		seen[AttachmentKindImage]++
+		label := strings.TrimSpace(img.Label)
+		if label == "" {
+			label = AttachmentDisplayName(img.Name, AttachmentKindImage, seen[AttachmentKindImage], m)
+		}
+		name := strings.TrimSpace(img.Name)
+		if name == "" {
+			name = label
+		}
+		files = append(files, SentAttachment{
+			Key:        fmt.Sprintf("img-%d-%s", idx, img.Path),
+			Name:       name,
+			Label:      label,
+			Kind:       AttachmentKindImage,
+			Path:       strings.TrimSpace(img.SourcePath),
+			MediaPath:  strings.TrimSpace(img.Path),
+			IsImage:    true,
+			ImageIndex: idx,
+		})
+	}
+
+	for idx, ref := range fileRefs {
+		name := strings.TrimSpace(ref.Name)
+		srcPath := strings.TrimSpace(ref.Path)
+		if name == "" && srcPath != "" {
+			name = filepath.Base(srcPath)
+		}
+		kind := AttachmentKind(strings.TrimSpace(ref.Kind))
+		if kind == "" {
+			kind = DetectAttachmentKind(name, ref.MediaType)
+		}
+		seen[kind]++
+		label := strings.TrimSpace(ref.Label)
+		if label == "" {
+			label = AttachmentDisplayName(name, kind, seen[kind], m)
+		}
+		isFolder := kind == AttachmentKindFolder
+		bodiless := !isFolder && (ref.Bodiless || ref.ImageOnly || looksBodilessInRawText(rawText, name))
+		files = append(files, SentAttachment{
+			Key:        fmt.Sprintf("file-%d-%s", idx, name),
+			Name:       name,
+			Label:      label,
+			Kind:       kind,
+			Path:       srcPath,
+			IsFolder:   isFolder,
+			Bodiless:   bodiless,
+			ImageIndex: -1,
+		})
+	}
+	return files
+}
+
+func looksBodilessInRawText(rawText, name string) bool {
+	if rawText == "" || name == "" {
+		return false
+	}
+	if !strings.Contains(rawText, "contents not included]") && !strings.Contains(rawText, "needs OCR]") {
+		return false
+	}
+	for rest := rawText; rest != ""; {
+		var line string
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			line = rest[:nl]
+			rest = rest[nl+1:]
+		} else {
+			line = rest
+			rest = ""
+		}
+		trimmed := strings.TrimSpace(line)
+		if (strings.HasPrefix(trimmed, "[Attached ") || strings.HasPrefix(trimmed, "[Attachment ")) &&
+			(strings.HasSuffix(trimmed, "contents not included]") || strings.HasSuffix(trimmed, "needs OCR]")) &&
+			containsColonName(trimmed, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsColonName(line, name string) bool {
+	for start := 0; start < len(line); {
+		idx := strings.Index(line[start:], ": ")
+		if idx < 0 {
+			return false
+		}
+		after := start + idx + 2
+		if strings.HasPrefix(line[after:], name) {
+			return true
+		}
+		start = after
+	}
+	return false
+}
+
+// SplitUserBubbleText 按附件清单扫描用户正文中的【label】占位符：
+// 命中至少一枚时返回切分后的片段与 true；未命中（含普通中文【…】标点）返回 nil, false。
+func SplitUserBubbleText(spoken string, files []SentAttachment) ([]SentTextSegment, bool) {
+	if spoken == "" || len(files) == 0 || !strings.Contains(spoken, "【") {
+		return nil, false
+	}
+	chips := make([]richinput.InlineChip, len(files))
+	for i, f := range files {
+		chips[i] = richinput.InlineChip{
+			ID:    strconv.Itoa(i),
+			Label: f.Label,
+		}
+	}
+	hits := richinput.ScanChipPlaceholders(spoken, chips)
+	if len(hits) == 0 {
+		return nil, false
+	}
+	segs := make([]SentTextSegment, 0, len(hits)*2+1)
+	cursor := 0
+	for _, hit := range hits {
+		if hit.Start > cursor {
+			segs = append(segs, SentTextSegment{Text: spoken[cursor:hit.Start]})
+		}
+		idx, err := strconv.Atoi(hit.Chip.ID)
+		if err == nil && idx >= 0 && idx < len(files) {
+			f := files[idx]
+			segs = append(segs, SentTextSegment{File: &f})
+		}
+		cursor = hit.End
+	}
+	if cursor < len(spoken) {
+		segs = append(segs, SentTextSegment{Text: spoken[cursor:]})
+	}
+	return segs, true
+}
+
+// StripInlineAttachmentBlocks 剥离拼装进消息头部的附件围栏块与路径提示头（保留前置 > 引文块，
+// 并同时兼容 MyGo 版与旧版 Electron 历史记录格式），还原用户原始输入正文。
+func StripInlineAttachmentBlocks(msgText string) string {
+	rem := strings.TrimSpace(msgText)
+	var leadingQuotes []string
+	for {
+		rem = strings.TrimLeft(rem, "\n")
+		// 收集位于附件块前的 > 引文块，确保引文不阻断后续附件块剥离且还原时不丢引文。
+		if strings.HasPrefix(rem, "> ") || rem == ">" {
+			var qLines []string
+			for len(rem) > 0 {
+				nl := strings.IndexByte(rem, '\n')
+				line := rem
+				if nl >= 0 {
+					line = rem[:nl]
+				}
+				if strings.HasPrefix(line, "> ") || line == ">" {
+					qLines = append(qLines, line)
+					if nl < 0 {
+						rem = ""
+						break
+					}
+					rem = rem[nl+1:]
+					continue
+				}
+				break
+			}
+			leadingQuotes = append(leadingQuotes, strings.Join(qLines, "\n"))
+			continue
+		}
+		if tail, ok := stripLeadingMyGoAttachmentFence(rem); ok {
+			rem = stripLeadingTruncationNote(strings.TrimLeft(tail, "\n"))
+			continue
+		}
+		if tail, ok := stripLeadingElectronAttachmentBlock(rem); ok {
+			rem = tail
+			continue
+		}
+		if isSingleLineAttachmentStub(rem) {
+			rem = dropFirstLine(rem)
+			continue
+		}
+		break
+	}
+	tailText := strings.TrimSpace(rem)
+	if len(leadingQuotes) == 0 {
+		return tailText
+	}
+	if tailText == "" {
+		return strings.Join(leadingQuotes, "\n\n")
+	}
+	return strings.Join(leadingQuotes, "\n\n") + "\n\n" + tailText
+}
+
+func isSingleLineAttachmentStub(s string) bool {
+	if strings.HasPrefix(s, "[Attached folder: ") ||
+		strings.HasPrefix(s, "[Attached PDF: ") ||
+		strings.HasPrefix(s, "[Attached file: ") {
+		return true
+	}
+	return hasNumberedAttachmentPrefix(s, "[Attachment ")
+}
+
+func hasNumberedAttachmentPrefix(s, prefix string) bool {
+	if !strings.HasPrefix(s, prefix) {
+		return false
+	}
+	rest := s[len(prefix):]
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 || digits >= len(rest) {
+		return false
+	}
+	tail := rest[digits:]
+	return strings.HasPrefix(tail, " of ") || strings.HasPrefix(tail, ":") || strings.HasPrefix(tail, ",")
+}
+
+func dropFirstLine(s string) string {
+	if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+		return s[nl+1:]
+	}
+	return ""
+}
+
+func stripLeadingTruncationNote(s string) string {
+	if strings.HasPrefix(s, "[only the first ") {
+		return dropFirstLine(s)
+	}
+	return s
+}
+
+func stripLeadingMyGoAttachmentFence(s string) (tail string, ok bool) {
+	i := 0
+	for i < len(s) && s[i] == '`' {
+		i++
+	}
+	if i < 3 || !strings.HasPrefix(s[i:], "text\n// 附件：") {
+		return "", false
+	}
+	fence := s[:i]
+	afterOpen := s[i+len("text\n"):]
+	hdrEnd := strings.IndexByte(afterOpen, '\n')
+	if hdrEnd < 0 {
+		return "", false
+	}
+	bodyStart := afterOpen[hdrEnd+1:]
+	return findClosingFence(bodyStart, fence)
+}
+
+func stripLeadingElectronAttachmentBlock(s string) (tail string, ok bool) {
+	if !strings.HasPrefix(s, "### Attached file: ") &&
+		!strings.HasPrefix(s, "### Attached folder: ") &&
+		!hasNumberedAttachmentPrefix(s, "### Attachment ") {
+		return "", false
+	}
+	afterHdr := dropFirstLine(s)
+	// 紧跟代码围栏则是 Electron 文本附件块；否则为图片标签行（### Attachment 1 of 2, image ...）。
+	if strings.HasPrefix(afterHdr, "```") {
+		i := 0
+		for i < len(afterHdr) && afterHdr[i] == '`' {
+			i++
+		}
+		fence := afterHdr[:i]
+		bodyStart := dropFirstLine(afterHdr)
+		if rest, closed := findClosingFence(bodyStart, fence); closed {
+			return stripLeadingTruncationNote(strings.TrimLeft(rest, "\n")), true
+		}
+		return "", false
+	}
+	return afterHdr, true
+}
+
+func findClosingFence(bodyStart, fence string) (tail string, ok bool) {
+	closeMarker := "\n" + fence
+	searchPos := 0
+	for {
+		rel := strings.Index(bodyStart[searchPos:], closeMarker)
+		if rel < 0 {
+			return "", false
+		}
+		idx := searchPos + rel
+		afterClose := bodyStart[idx+len(closeMarker):]
+		if afterClose == "" || afterClose[0] == '\n' {
+			return afterClose, true
+		}
+		searchPos = idx + 1
+	}
+}

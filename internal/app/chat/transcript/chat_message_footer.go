@@ -298,11 +298,15 @@ func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (
 
 func (a *view) copyMiniButton(c *ui.Context, m *state.ChatMessage, p theme.Palette) {
 	msgs := locales.In(c.Locale())
+	copyText := workflow.RenderChoicesForCopy(m.Text)
+	if m.Mine {
+		copyText = m.SpokenText()
+	}
 	kit.CopyIconButton(c, p, kit.CopyButtonSpec{
 		Key:      fmt.Sprintf("copy-%d", m.Id),
 		Label:    msgs.CommonCopy(),
 		Tooltip:  msgs.ChatCopyMessageTooltip(),
-		Text:     workflow.RenderChoicesForCopy(m.Text),
+		Text:     copyText,
 		Until:    &m.CopiedUntil,
 		Size:     26,
 		IconSize: 12.5,

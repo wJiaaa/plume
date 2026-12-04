@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -123,4 +124,14 @@ func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert strin
 // AttachPendingAttachments 为新追加的一批附件编号并在主输入框光标处落下内联芯片。
 func AttachPendingAttachments(a *state.App, added []state.PendingAttachment, locale string) {
 	(&view{App: a}).attachPendingAttachments(added, locale)
+}
+
+// OpenSentAttachmentTarget 执行已发消息内联附件芯片的左键打开或预览动作。
+func OpenSentAttachmentTarget(a *state.App, c *ui.Context, target kit.SentAttachment, onPreviewImage func()) {
+	(&view{App: a}).openSentAttachmentTarget(c, target, onPreviewImage)
+}
+
+// BuildSentAttachmentContextMenu 构建已发消息附件芯片的只读右键菜单（与输入框同源，无剪切/移除项）。
+func BuildSentAttachmentContextMenu(a *state.App, c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
+	(&view{App: a}).buildSentAttachmentContextMenu(c, target, onPreviewImage, nil, menu)
 }

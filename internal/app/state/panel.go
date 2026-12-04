@@ -116,26 +116,28 @@ type FileSearchHit struct {
 }
 
 type FilesPanelState struct {
-	RootPath         string
-	ExtraRoots       []string
-	Roots            []*FileTreeNode
-	SelectedPath     string
-	SelectedPaths    map[string]bool
-	AnchorPath       string
-	PendingFocusPath string
-	FocusHandle      ui.Handle
-	Query            string
-	PrevQuery        string
-	SearchScope      string
-	SearchHits       []FileSearchHit
-	Searching        bool
-	SearchGen        int
-	SearchCancel     context.CancelFunc
-	SearchTimer      *time.Timer
-	TreeListState    ui.ListState
-	SearchListState  ui.ListState
-	TreeScroll       ui.ScrollState
-	SearchScroll     ui.ScrollState
+	RootPath          string
+	ExtraRoots        []string
+	Roots             []*FileTreeNode
+	SelectedPath      string
+	SelectedPaths     map[string]bool
+	AnchorPath        string
+	PendingFocusPath  string
+	FocusHandle       ui.Handle
+	Query             string
+	PrevQuery         string
+	SearchScope       string
+	SearchHits        []FileSearchHit
+	Searching         bool
+	SearchGen         int
+	SearchCancel      context.CancelFunc
+	SearchTimer       *time.Timer
+	SearchInputHandle ui.Handle
+	TreeGen           int
+	TreeListState     ui.ListState
+	SearchListState   ui.ListState
+	TreeScroll        ui.ScrollState
+	SearchScroll      ui.ScrollState
 
 	CreatingFile  bool
 	CreatingDir   bool
@@ -179,6 +181,7 @@ func (st *FilesPanelState) StopSearch() {
 		st.SearchCancel()
 		st.SearchCancel = nil
 	}
+	st.Searching = false
 }
 
 func (st *FilesPanelState) AllRoots() []string {
@@ -195,13 +198,20 @@ func (st *FilesPanelState) AllRoots() []string {
 	return out
 }
 
-// MaxPreviewFileBytes 限制内建文本/代码预览加载上限（4 MiB 超过走大文件提示卡）。
-const MaxPreviewFileBytes = 4 * 1024 * 1024
+const (
+	// MaxPreviewFileBytes 限制默认全量加载的文本/代码/Markdown 上限（4 MiB）；超出后走流式窗口预览。
+	MaxPreviewFileBytes = 4 * 1024 * 1024
+	// PreviewLargeTextSliceBytes 大文本流式预览单次读取的开头/末尾窗口上限（512 KiB）。
+	PreviewLargeTextSliceBytes = 512 * 1024
+	// MaxPreviewForceFullTextBytes 允许用户手动点击「加载完整文件」的文本体积硬上限（16 MiB）。
+	MaxPreviewForceFullTextBytes = 16 * 1024 * 1024
+)
 
-// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单。
+// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单以及预览顶栏下拉文件树浮层。
 func (a *App) ClosePanelAddMenu() {
 	a.PanelAddMenuOpen = false
 	a.PanelAddMenuIdx = -1
+	a.ClosePreviewTreePopovers()
 }
 
 // InsertPanelTab 插入新建面板标签：若当前停在开始页（或只剩开始页），原地替换它，不并排留空开始页。

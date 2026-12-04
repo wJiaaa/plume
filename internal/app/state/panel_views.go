@@ -4,6 +4,7 @@ package state
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
@@ -159,33 +160,97 @@ const (
 	PreviewError
 )
 
+// PreviewFallbackReason 细分 PreviewBinary 兜底卡的具体原因，避免图片超限或损坏误报文本提示。
+type PreviewFallbackReason int
+
+const (
+	PreviewFallbackBinary PreviewFallbackReason = iota
+	PreviewFallbackImageTooLarge
+	PreviewFallbackImageDecodeFailed
+)
+
+// PreviewTextSlice 表示大文本流式预览当前展示的文件片段位置。
+type PreviewTextSlice int
+
+const (
+	PreviewSliceFull PreviewTextSlice = iota
+	PreviewSliceHead
+	PreviewSliceTail
+)
+
+// PreviewImageViewState 保存图片预览视口的缩放、平移、拖拽交互态及矢量/像素模式缓存。
+type PreviewImageViewState struct {
+	HasCustomScale bool       // false 表示「适应面板」；true 表示用户显式设定倍数
+	Scale          float32    // 目标缩放倍数（相对原图逻辑尺寸 ImgW×ImgH，范围 0.05..32.0）
+	OffsetX        float32    // 相对视口中心的水平偏移（DIP）
+	OffsetY        float32    // 相对视口中心的垂直偏移（DIP）
+	FittedScale    float32    // 最近一帧按视口计算的适应倍数（只缩不放，≤ 1.0）
+	LastViewW      float32    // 最近一帧视口宽度，供输入回调读取不捕获 Element
+	LastViewH      float32    // 最近一帧视口高度，供输入回调读取不捕获 Element
+	Gliding        bool       // 滚轮/按钮/双击缩放时启用短过渡，首次加载与拖拽时瞬切
+	Dragging       bool       // 左键拖拽平移中
+	DragStartX     float32    // 拖拽起点局部 X
+	DragStartY     float32    // 拖拽起点局部 Y
+	DragOrigOffX   float32    // 拖拽开始时的 OffsetX
+	DragOrigOffY   float32    // 拖拽开始时的 OffsetY
+	SVG            *ui.SVG    // .svg 原生矢量源（与 Bitmap 二选一）
+	PixelatedBmp   *ui.Bitmap // 小图放大 ≥ 300% 时按需懒建的最近邻独立位图，避免污染主平滑 Bitmap
+	PixelatedTried bool       // 避免重复触发最近邻位图解码
+}
+
 type PreviewPanelState struct {
-	Path             string
-	RelPath          string
-	Mode             PreviewMode
-	ShowSource       bool // Markdown 预览模式下切换渲染/源码
-	Wrap             bool
-	SizeBytes        int64
-	Text             string
-	Ed               *editor.State
-	Bitmap           *ui.Bitmap
-	ImgW, ImgH       int
-	VideoPlayer      *ui.VideoPlayer
-	AudioPlayer      *audio.Player
-	AudioFile        *os.File
-	PdfWebView       *mygo.WebView
-	PdfWebViewFailed bool
-	PdfFallbackTried bool
-	NewWebView       func(mygo.WebViewOptions) (*mygo.WebView, error)
-	ErrText          string
-	LoadGen          int
-	LoadCtx          context.Context
-	LoadCancel       context.CancelFunc
-	TargetLine       int
-	PendingScrollY   float32
-	ScrollState      ui.ScrollState
+	Path              string
+	RelPath           string
+	Mode              PreviewMode
+	ShowSource        bool // Markdown 预览模式下切换渲染/源码
+	Wrap              bool
+	SizeBytes         int64
+	Text              string
+	Ed                *editor.State
+	Bitmap            *ui.Bitmap
+	ImgW, ImgH        int
+	ImgScaled         bool                  // 图片位图是否已按预览上限降采样
+	ImgView           PreviewImageViewState // 图片缩放/平移/矢量/最近邻交互状态
+	ImgViewportHandle ui.Handle
+	FallbackReason    PreviewFallbackReason // PreviewBinary 模式下的细分原因
+	TextTruncated     bool                  // 大文本是否仅加载部分窗口
+	TextSlice         PreviewTextSlice      // 大文本当前展示片段（开头/末尾/完整）
+	TextShownBytes    int64                 // 大文本当前窗口实际载入的字节数
+	TextForceFull     bool                  // 用户是否显式请求全量加载（仅 ≤ MaxPreviewForceFullTextBytes 生效）
+	VideoPlayer       *ui.VideoPlayer
+	AudioPlayer       *audio.Player
+	AudioFile         *os.File
+	PdfWebView        *mygo.WebView
+	PdfWebViewFailed  bool
+	PdfFallbackTried  bool
+	NewWebView        func(mygo.WebViewOptions) (*mygo.WebView, error)
+	ErrText           string
+	LoadGen           int
+	ContentGen        int // 已提交到视图的内容代号，仅在内容真正清空或替换时递增，避免无闪刷新途中误重建控件
+	Loading           bool
+	LoadCtx           context.Context
+	LoadCancel        context.CancelFunc
+	TargetLine        int
+	RevealLine        int       // 跳行后待强调高亮的 1-based 行号（0 表示无高亮）
+	RevealAt          time.Time // 跳行高亮开始计时点（零值在首次渲染时以 c.Now() 初始化，适配虚拟时钟）
+	ModTime           time.Time // 最近一次成功加载时磁盘文件的 ModTime，用于零 FD 外部改动检测
+	PendingScrollY    float32
+	ScrollState       ui.ScrollState
 	// md 按预览标签页持久保留 Markdown 选项与图片缓存，避免每帧新建触发重复读盘重绘死循环。
 	Md markdown.Options
+
+	// 顶栏文件名旁的快捷文件树下拉浮层（不启动文件系统 watcher，仅按需读取目录）。
+	TreePopoverOpen  bool
+	TreeAnchorHandle ui.Handle
+	TreeState        *FilesPanelState
+}
+
+// ResetImageView 重置图片预览的缩放、平移、拖拽与矢量/最近邻位图缓存。
+func (st *PreviewPanelState) ResetImageView() {
+	if st == nil {
+		return
+	}
+	st.ImgView = PreviewImageViewState{}
 }
 
 func (st *PreviewPanelState) StopLoad() {
@@ -193,16 +258,20 @@ func (st *PreviewPanelState) StopLoad() {
 		return
 	}
 	st.LoadGen++
+	st.Loading = false
 	if st.LoadCancel != nil {
 		st.LoadCancel()
 		st.LoadCancel = nil
 	}
 }
 
-func (st *PreviewPanelState) CleanupMedia() {
+// ClearMediaResources 仅释放当前预览占用的位图、音视频播放器与 PDF WebView，不触碰顶栏下拉文件树浮层。
+func (st *PreviewPanelState) ClearMediaResources() {
 	if st == nil {
 		return
 	}
+	st.Bitmap = nil
+	st.ResetImageView()
 	if st.VideoPlayer != nil {
 		st.VideoPlayer.Close()
 		st.VideoPlayer = nil
@@ -221,6 +290,51 @@ func (st *PreviewPanelState) CleanupMedia() {
 		}
 		st.PdfWebView = nil
 	}
+}
+
+func (st *PreviewPanelState) CleanupMedia() {
+	if st == nil {
+		return
+	}
+	st.TreePopoverOpen = false
+	if st.TreeState != nil {
+		st.TreeState.TreeGen++
+		st.TreeState.StopSearch()
+		st.TreeState = nil
+	}
+	st.ClearMediaResources()
+}
+
+// ClosePreviewTreePopovers 关闭主窗口与所有独立弹出面板窗内已打开的预览顶栏文件树浮层。
+func (a *App) ClosePreviewTreePopovers() {
+	closeTab := func(tab *PanelTab) {
+		if tab == nil || tab.Preview == nil {
+			return
+		}
+		tab.Preview.TreePopoverOpen = false
+		if tab.Preview.TreeState != nil {
+			tab.Preview.TreeState.TreeGen++
+			tab.Preview.TreeState.StopSearch()
+		}
+	}
+	for _, tab := range a.PanelTabs {
+		closeTab(tab)
+	}
+	for _, pw := range a.PanelWindows {
+		if pw != nil {
+			closeTab(pw.Tab)
+		}
+	}
+}
+
+// HasOpenPreviewTreePopover 仅报告主窗口当前展开且激活的预览标签是否存在下拉文件树浮层，
+// 避免独立弹出窗或后台标签的弹层状态误锁死主窗口快捷键与划词交互。
+func (a *App) HasOpenPreviewTreePopover() bool {
+	if !a.PanelOpen {
+		return false
+	}
+	active := a.ActivePanelTab()
+	return active != nil && active.Kind == PanelPreview && active.Preview != nil && active.Preview.TreePopoverOpen
 }
 
 // panelHeaderState 聚合右侧面板顶栏的瞬态交互状态：全屏开关、自动滚入视野、横滚渐隐同步、普通滚轮平滑与中键关闭。

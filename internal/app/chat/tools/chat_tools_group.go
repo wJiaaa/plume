@@ -124,7 +124,7 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 			hdr = ui.ButtonBase(c.Key("toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
 				Padding(2, 0).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
 			if expandable {
-				hdr.Cursor(ui.CursorPointer)
+				hdr.Cursor(ui.CursorPointer).Expanded(open)
 			}
 			baseFg := p.InkMuted
 			if (expandable && hdr.Hovered()) || open || singleBgLive {
@@ -324,7 +324,7 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, groupKey
 			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable).DimDisabled(false)
 		p.Hover(row)
 		if expandable {
-			row.Cursor(ui.CursorPointer)
+			row.Cursor(ui.CursorPointer).Expanded(tc.Expanded)
 		}
 		hovered := expandable && row.Hovered()
 		if hovered {

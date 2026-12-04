@@ -42,8 +42,8 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return deskbridge.HasModalBackdropOpen(&a.App) || a.HasSessionOverlay() || a.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.ProjectPickerOpen || a.BranchMenuOpen || a.PermMenuOpen || a.ModelMenuOpen ||
 		a.NotifyMenuOpen || a.ContextMenuOpen || a.ThinkingMenuOpen || a.PanelAddMenuOpen ||
-		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() ||
-		a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
+		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.AgentRuntime.Workflow.HasOpenPopover() ||
+		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
 		(a.Bus.HasDiagnosticsPopoverOpen != nil && a.Bus.HasDiagnosticsPopoverOpen()) ||
 		(a.Bus.HasDiagnosticsModalOpen != nil && a.Bus.HasDiagnosticsModalOpen())
 }
@@ -63,6 +63,18 @@ func (a *app) onMainWindowFocused() {
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecPersonalization {
 		setdialog.RefreshSettingsPersonalization(&a.App)
+	}
+	if a.Bus.RefreshPreviewIfChanged != nil {
+		for _, tab := range a.PanelTabs {
+			if tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil {
+				a.Bus.RefreshPreviewIfChanged(tab.Preview)
+			}
+		}
+		for _, pw := range a.PanelWindows {
+			if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil {
+				a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+			}
+		}
 	}
 }
 

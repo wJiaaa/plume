@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -52,14 +53,17 @@ type Bus struct {
 	ToggleSidebarClean  func()
 
 	// 右侧面板子模块联动（避免 terminal/files/preview/git/skinstudio 兄弟横向互引）
-	OpenFilePreview       func(c *ui.Context, filePath string)
-	OpenFilePreviewAtLine func(c *ui.Context, filePath string, line int)
-	FocusPreviewPanel     func(c *ui.Context)
-	PreviewRelPath        func(clean string) string
-	OpenFilesPanel        func(c *ui.Context)
-	StartTerminal         func(tab *PanelTab)
-	NewTerminalTab        func() *PanelTab
-	ForceClosePanelTab    func(c *ui.Context, id int)
+	OpenFilePreview         func(c *ui.Context, filePath string)
+	OpenFilePreviewAtLine   func(c *ui.Context, filePath string, line int)
+	FocusPreviewPanel       func(c *ui.Context)
+	PreviewRelPath          func(clean string) string
+	RefreshPreviewIfChanged func(st *PreviewPanelState)
+	OpenFilesPanel          func(c *ui.Context)
+	PreparePreviewFileTree  func(st *FilesPanelState, cwd string, extra []string, openPath string)
+	BuildPreviewFileTree    func(c *ui.Context, keyPrefix string, st *FilesPanelState, openPath string, onPick func(path string), p theme.Palette)
+	StartTerminal           func(tab *PanelTab)
+	NewTerminalTab          func() *PanelTab
+	ForceClosePanelTab      func(c *ui.Context, id int)
 
 	// 换肤工坊协同（供设置外观页与弹窗门控使用）
 	ActiveSkinOverride    func() *theme.SkinOverride
@@ -209,6 +213,8 @@ type Bus struct {
 	AddAttachmentsFromDialog        func()
 	TryPasteClipboardImage          func() bool
 	CopyImageToClipboard            func(svc ui.Services, relPath string) error
+	OpenSentAttachment              func(c *ui.Context, target kit.SentAttachment, onPreviewImage func())
+	BuildSentAttachmentMenu         func(c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu)
 	RemoveQueueItem                 func(view *SessionView, itemID string)
 	EditQueueItem                   func(c *ui.Context, view *SessionView, itemID string)
 	MoveQueueItem                   func(view *SessionView, itemID string, delta int)

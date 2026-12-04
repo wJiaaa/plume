@@ -76,7 +76,7 @@ func SplitShellWidth(fullW, progress float32) float32 {
 // IsPreviewImageExt 判断扩展名是否支持内建图片预览。
 func IsPreviewImageExt(ext string) bool {
 	switch strings.ToLower(ext) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif", ".ico":
 		return true
 	default:
 		return false

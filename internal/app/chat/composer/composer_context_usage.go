@@ -2,10 +2,17 @@
 package composer
 
 import (
+	"math"
+
+	"github.com/egoist/mygo/ui"
+
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
@@ -124,4 +131,62 @@ func mergePostUsageDelta(segments []state.ContextSegment, extra int) []state.Con
 		}
 	}
 	return append(segments, state.ContextSegment{Key: "messages", Tokens: extra})
+}
+
+// buildContextRingTrigger 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
+func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInfo, p theme.Palette) {
+	m := locales.In(c.Locale())
+	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
+	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
+	btn := ui.ButtonBase(c.Key("ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
+		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
+		Bind(&a.ContextBtnHandle)
+	p.Hover(btn)
+	if a.ContextMenuOpen || btn.Hovered() {
+		btn.Opacity(1.0)
+	} else {
+		btn.Opacity(0.80)
+	}
+
+	ratio := float32(min(max(info.Ratio, 0), 1))
+	trackCol, arcCol := p.Line, p.Accent
+	if info.Ratio >= 0.80 {
+		arcCol = p.Danger
+	}
+	segs := info.Segments
+	winTotal := float32(max(1, info.WindowTotal))
+	btn.Draw(func(painter *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		const radius, strokeW float32 = 5.25, 2.0 // 14px 视框内对应 24px 视框的 r=9
+		painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius), strokeW, trackCol)
+		if info.Ratio < 0.80 && len(segs) > 0 {
+			var cursor float32
+			for _, seg := range segs {
+				if seg.Tokens <= 0 {
+					continue
+				}
+				span := float32(seg.Tokens) / winTotal
+				if span < 0.015 {
+					span = 0.015
+				}
+				end := min(float32(1), cursor+span)
+				if end > cursor {
+					painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Trim(cursor, end), strokeW, kit.ContextSegmentColor(seg.Key, p))
+					cursor = end
+				}
+				if cursor >= 1 {
+					break
+				}
+			}
+			return
+		}
+		if ratio > 0 {
+			painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
+		}
+	})
+	btn.OnClick(func() {
+		open := !a.ContextMenuOpen
+		a.CloseTransientPopovers()
+		a.ContextMenuOpen = open
+	})
 }

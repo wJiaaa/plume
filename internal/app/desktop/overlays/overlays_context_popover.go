@@ -8,10 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -117,46 +117,48 @@ func (a *view) buildContextSegmentLegend(c *ui.Context, p theme.Palette, m local
 
 func (a *view) buildContextMemoryFiles(c *ui.Context, p theme.Palette, m locales.Messages, info state.ContextUsageInfo, curView *state.SessionView) {
 	countLabel := m.ContextMemoryFileCount(len(info.MemoryFiles))
-	toggle := ui.ButtonBase(c.Key("ctx-mem-toggle")).Padding(2, 0, 2, 13).Cursor(ui.CursorPointer).
-		Label(m.ContextSegMemoryFiles() + " " + countLabel)
-	toggle.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-			ic := icons.Chevron
-			if curView.ContextMemExpanded {
-				ic = icons.ChevronDown
-			}
-			ui.Icon(c, ic).Size(11, 11).TextColor(p.InkFaint)
-			ui.Text(c, countLabel).FontSize(theme.FontMicro).TextColor(p.InkFaint)
-		})
-	})
-	toggle.OnClick(func() { curView.ContextMemExpanded = !curView.ContextMemExpanded })
-	if !curView.ContextMemExpanded {
-		return
-	}
-	for idx, mf := range info.MemoryFiles {
-		file := mf
-		shortPath := kit.ShortenHomePath(file.Path)
-		btn := ui.ButtonBase(c.Key(fmt.Sprintf("ctx-mem-file-%d", idx))).FillWidth().Padding(2, 4, 2, 18).
-			Radius(p.RXS).Cursor(ui.CursorPointer).Label(shortPath).Tooltip(file.Path)
-		if btn.Hovered() {
-			btn.Background(p.CardHover)
-		}
-		p.Hover(btn)
-		btn.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, shortPath).Font("monospace").FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
-				ui.Text(c, kit.FormatTokens(file.Tokens)).FontSize(theme.FontMicro).TextColor(p.InkFaint).FontFeatures("tnum").Shrink(0)
+	reduced := a.ReduceMotion(c)
+	// 用无间距包装列隔离 Collapse 零高占位，避免收起态在外层 Gap(4) 中多出 4px 空缝。
+	ui.Column(c.Key("ctx-mem-wrap")).FillWidth().Children(func() {
+		toggle := ui.ButtonBase(c.Key("ctx-mem-toggle")).Padding(2, 0, 2, 13).Cursor(ui.CursorPointer).
+			Label(m.ContextSegMemoryFiles() + " " + countLabel).Expanded(curView.ContextMemExpanded)
+		arrowCol := anim.ChevronHoverColor(p, toggle, "ctx-mem-chev-col", toggle.Hovered(), p.InkFaint, p.InkMuted)
+		toggle.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
+				anim.RotatingChevron(c, curView.ContextMemExpanded, 11, arrowCol, 0, reduced)
+				ui.Text(c, countLabel).FontSize(theme.FontMicro).TextColor(p.InkFaint)
 			})
 		})
-		btn.OnClick(func() {
-			a.ContextMenuOpen = false
-			if a.Bus.OpenMemoryFilePreview != nil {
-				a.Bus.OpenMemoryFilePreview(file.Path, shortPath)
-				return
-			}
-			a.Bus.OpenFilePreview(c, file.Path)
+		toggle.OnClick(func() { curView.ContextMemExpanded = !curView.ContextMemExpanded })
+		anim.PlumeCollapse(c, "ctx-mem-body", curView.ContextMemExpanded, reduced, func() {
+			ui.Column(c).FillWidth().Padding(theme.Space4, 0, 0, 0).Gap(theme.Space4).Children(func() {
+				for idx, mf := range info.MemoryFiles {
+					file := mf
+					shortPath := kit.ShortenHomePath(file.Path)
+					btn := ui.ButtonBase(c.Key(fmt.Sprintf("ctx-mem-file-%d", idx))).FillWidth().Padding(2, 4, 2, 18).
+						Radius(p.RXS).Cursor(ui.CursorPointer).Label(shortPath).Tooltip(file.Path)
+					if btn.Hovered() {
+						btn.Background(p.CardHover)
+					}
+					p.Hover(btn)
+					btn.Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+							ui.Text(c, shortPath).Font("monospace").FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
+							ui.Text(c, kit.FormatTokens(file.Tokens)).FontSize(theme.FontMicro).TextColor(p.InkFaint).FontFeatures("tnum").Shrink(0)
+						})
+					})
+					btn.OnClick(func() {
+						a.ContextMenuOpen = false
+						if a.Bus.OpenMemoryFilePreview != nil {
+							a.Bus.OpenMemoryFilePreview(file.Path, shortPath)
+							return
+						}
+						a.Bus.OpenFilePreview(c, file.Path)
+					})
+				}
+			})
 		})
-	}
+	})
 }
 
 func (a *view) buildContextFallbackStats(c *ui.Context, p theme.Palette, m locales.Messages, info state.ContextUsageInfo, remaining int) {

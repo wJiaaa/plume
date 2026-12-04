@@ -24,6 +24,7 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
 			Card(c, p, CardSpec{Key: "demo-card"}, func() {
 				Badge(c, p, BadgeSpec{Key: "b-ok", Text: "已完成", Tone: BadgeSuccess, Dot: true})
+				MarkNumber(c, p, 7)
 				DiffStat(c, p, 1280, 42, 12, 4, true, false)
 			})
 			Collapse(c, "demo-collapse", true, true, func() {
@@ -36,7 +37,7 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 	}, 600, 360)
 	tester.Frame()
 
-	for _, want := range []string{"已完成", "+1,280", "−42", "折叠区内部文本", "渐显行内容"} {
+	for _, want := range []string{"已完成", "7", "+1,280", "−42", "折叠区内部文本", "渐显行内容"} {
 		if !tester.HasText(want) {
 			t.Fatalf("展示原子组件缺少预期文本 %q，实际=%q", want, tester.Texts())
 		}

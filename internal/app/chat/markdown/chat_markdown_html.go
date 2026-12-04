@@ -35,11 +35,8 @@ func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx 
 	open := ui.Local(card, "details-open", func() bool { return defaultOpen })
 	card.Children(func() {
 		hdr := ui.ButtonBase(c.Key("mddetails-hdr-"+detailsKey)).FillWidth().
-			Padding(8, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
-		arrowCol := p.InkFaint
-		if hdr.Hovered() {
-			arrowCol = p.InkMuted
-		}
+			Padding(8, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary).Expanded(*open)
+		arrowCol := anim.ChevronHoverColor(p, hdr, "mddetails-chev-col", hdr.Hovered(), p.InkFaint, p.InkMuted)
 		hdr.Children(func() {
 			anim.RotatingChevron(c, *open, 13, arrowCol, 0, reduced)
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {

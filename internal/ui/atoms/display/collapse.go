@@ -52,7 +52,9 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 		return 0
 	}
 	shown := clip.Bounds().H
-	clip.Opacity(fade)
+	if fade < 1 {
+		clip.Opacity(fade)
+	}
 	var body ui.Element
 	clip.Children(func() {
 		body = ui.Column(c.Key(key + "-body")).FillWidth().Shrink(0)

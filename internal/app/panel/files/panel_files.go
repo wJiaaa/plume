@@ -95,6 +95,7 @@ func (a *view) rebindFilesPanel(st *state.FilesPanelState, cwd string, extra []s
 	}
 	collectOpen(st.Roots)
 
+	st.TreeGen++
 	st.RootPath = cleanCWD
 	st.ExtraRoots = cleanExtra
 	st.Roots = nil
@@ -195,6 +196,7 @@ func (a *view) refreshFilesPanel(st *state.FilesPanelState) {
 	if st == nil {
 		return
 	}
+	st.TreeGen++
 	openPaths := map[string]bool{}
 	var collect func(nodes []*state.FileTreeNode)
 	collect = func(nodes []*state.FileTreeNode) {
@@ -217,13 +219,17 @@ func (a *view) refreshFilesPanel(st *state.FilesPanelState) {
 }
 
 func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNode, openPaths map[string]bool) {
-	if node == nil || !node.IsDir {
+	if st == nil || node == nil || !node.IsDir {
 		return
 	}
+	update := a.Update
+	if update == nil {
+		return
+	}
+	gen := st.TreeGen
 	node.Loading = true
 	node.LoadErr = ""
 	dirPath := node.Path
-	update := a.Update
 	go func() {
 		entries, err := os.ReadDir(dirPath)
 		var kids []*state.FileTreeNode
@@ -256,11 +262,28 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 			})
 		}
 		update(func() {
+			if st.TreeGen != gen {
+				return
+			}
 			node.Loading = false
 			node.Loaded = true
 			if err != nil {
 				node.LoadErr = err.Error()
 				return
+			}
+			// 合并当前已存在子目录的最新折叠态，防止用户在异步刷新期间手动折叠的目录回弹展开。
+			if len(node.Children) > 0 {
+				prevClosed := make(map[string]bool, len(node.Children))
+				for _, prev := range node.Children {
+					if prev != nil && prev.IsDir && !prev.Open {
+						prevClosed[prev.Path] = true
+					}
+				}
+				for _, child := range kids {
+					if child.IsDir && prevClosed[child.Path] {
+						child.Open = false
+					}
+				}
 			}
 			node.Children = kids
 			if openPaths != nil {
@@ -270,7 +293,9 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 					}
 				}
 			}
-			a.Bus.NotifyPopoutWindows()
+			if a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	}()
 }

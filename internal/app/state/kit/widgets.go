@@ -38,6 +38,7 @@ const (
 
 	ActionToneOutline       = action.ToneOutline
 	ActionToneCard          = action.ToneCard
+	ActionToneSoft          = action.ToneSoft
 	ActionToneSecondary     = action.ToneSecondary
 	ActionTonePrimary       = action.TonePrimary
 	ActionToneDanger        = action.ToneDanger
@@ -113,4 +114,9 @@ func DiffStat(c *ui.Context, p theme.Palette, added, removed int, fontSize, gap 
 // StatusDot 渲染实心或空心状态指示圆点。
 func StatusDot(c *ui.Context, size float32, col ui.Color, hollow bool) ui.Element {
 	return feedback.StatusDot(c, size, col, hollow)
+}
+
+// MarkNumber 渲染实心强调色圆形白字序号标（供计划审批卡与计划面板评论序号复用）。
+func MarkNumber(c *ui.Context, p theme.Palette, n int) ui.Element {
+	return display.MarkNumber(c, p, n)
 }

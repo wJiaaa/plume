@@ -1,13 +1,14 @@
-// chat_tools_plan.go 渲染 submit_plan 30 分钟计划审批卡（宽≤600px、评论汇聚、⌘↵ 接受、⇧⌘↵ 自动、新会话选模型、Esc 修订）。
+// chat_tools_plan.go 渲染消息流末尾的 submit_plan 30 分钟计划审批卡（左对齐 ≤600px、无毛玻璃/投影、窄窗 Markdown 正文、分体模型选择与键帽）。
 package tools
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -18,16 +19,32 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+const (
+	planCardMaxWidth       float32 = 600
+	planCardMaxHeight      float32 = 560
+	planCardHideKeysWidth  float32 = 520
+	planCardMainPadX       float32 = 14
+	planCardViewportMargin float32 = 224 // 对齐 Electron calc(100dvh - 14rem)
+)
+
+type planCardState struct {
+	pa                                *state.PendingApproval
+	rev                               *statewf.PlanReviewState
+	reqID, subject, expiryText        string
+	extraCount                        int
+	editing, showAutoAccept, showKeys bool
+	hasFeedback, fbComposing          bool
+	actionsW                          float32
+	m                                 locales.Messages
+}
+
 func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	m := locales.In(c.Locale())
 	pp := pa.PlanPayload
 	if pp == nil {
 		return
 	}
+	m := locales.In(c.Locale())
 	reqID := pa.Req.ID
-	collapsed := a.CollapsedApprovalID == reqID
-	reduced := a.ReduceMotion(c)
-
 	a.AgentRuntime.Workflow.EnsureInit()
 	rev := a.AgentRuntime.Workflow.PlanReviews[reqID]
 	if rev == nil {
@@ -35,260 +52,343 @@ func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, e
 		a.AgentRuntime.Workflow.PlanReviews[reqID] = rev
 	}
 
-	var expiryText string
-	if !pa.ExpiresAt.IsZero() {
-		rem := pa.ExpiresAt.Sub(c.Now())
-		if rem > 0 {
-			secs := int(rem.Seconds())
-			expiryText = m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
-			wait := rem % time.Second
-			if wait <= 0 {
-				wait = time.Second
-			}
-			c.After(wait)
-		}
-	}
-
 	effMode := a.Prefs.ResolvedPermissionMode()
 	tightened := false
 	if a.Bus.EffectivePermission != nil {
 		effMode, tightened, _ = a.Bus.EffectivePermission()
 	}
-	showAutoAccept := !tightened && effMode == agent.PermissionAsk
-	winW, _ := c.Size()
-	narrowBodyInCard := winW > 0 && winW < 920
-
-	combineNotes := func() string {
-		var parts []string
-		for idx, cm := range rev.Comments {
-			q := strings.TrimSpace(cm.Quote)
-			n := strings.TrimSpace(cm.Note)
-			if q != "" && n != "" {
-				parts = append(parts, fmt.Sprintf("%d. Re \"%s\": %s", idx+1, q, n))
-			} else if n != "" {
-				parts = append(parts, fmt.Sprintf("%d. %s", idx+1, n))
-			}
-		}
-		if fb := strings.TrimSpace(rev.Feedback); fb != "" {
-			parts = append(parts, fb)
-		}
-		return strings.TrimSpace(strings.Join(parts, "\n"))
+	winW, winH := c.Size()
+	compact := winW > 0 && winW < kit.CompactWindowWidth
+	maxCardH := planCardMaxHeight
+	if winH > 0 {
+		maxCardH = min(planCardMaxHeight, max(float32(240), winH-planCardViewportMargin))
 	}
 
-	acceptNow := func(enableAuto, handoff bool) {
-		if pa.Answering || a.Bus.ResolvePlanApproval == nil {
-			return
-		}
-		a.Bus.ResolvePlanApproval(reqID, statewf.PlanReply{
-			Accept:       true,
-			EnableAuto:   enableAuto,
-			Handoff:      handoff,
-			HandoffModel: rev.HandoffModel,
-			Note:         combineNotes(),
-		})
+	st := planCardState{
+		pa:             pa,
+		rev:            rev,
+		reqID:          reqID,
+		subject:        pp.DisplayTitle(),
+		expiryText:     approvalExpiryText(c, m, pa.ExpiresAt),
+		extraCount:     extraCount,
+		editing:        rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(rev.Feedback) != "",
+		showAutoAccept: !tightened && effMode == agent.PermissionAsk,
+		hasFeedback:    rev.CombineNotes() != "",
+		m:              m,
 	}
 
-	submitRevision := func() {
-		if pa.Answering || a.Bus.ResolvePlanApproval == nil {
-			return
-		}
-		fb := combineNotes()
-		if fb == "" {
-			rev.Revising = true
-			return
-		}
-		a.Bus.ResolvePlanApproval(reqID, statewf.PlanReply{
-			Accept:   false,
-			Feedback: fb,
-		})
-	}
-
-	// 快捷键：严格受焦点守卫保护，且触发后继续完整渲染当帧防闪空；
-	// 只要已进入修订态、聚焦修订框、存在评论或修订草稿，⌘↵ 一律提交修订且绝不触发接受计划（防误批准）。
-	fbFocused := ui.FocusedValue(c, &rev.FeedbackFocus) == "feedback" || rev.FeedbackInputHandle.Focused(c)
-	inRevision := rev.Revising || fbFocused || strings.TrimSpace(rev.Feedback) != "" || len(rev.Comments) > 0
-	if !collapsed && a.canConsumeHumanCardShortcut(c) {
-		if inRevision && c.Shortcut(ui.Cmd, ui.KeyEnter) {
-			submitRevision()
-		} else if !inRevision && showAutoAccept && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter) {
-			acceptNow(true, false)
-		} else if !inRevision && c.Shortcut(ui.Cmd, ui.KeyEnter) {
-			acceptNow(false, false)
-		} else if c.Shortcut(0, ui.KeyEscape) {
-			if fbFocused {
-				// 经 FocusBind 置零真正清空 rt.focused；有评论保持输入框挂载仅失焦，无评论时同步收起修订框。
-				rev.FeedbackFocus = ""
-				if len(rev.Comments) == 0 {
-					rev.Revising = false
-				}
-			} else {
-				rev.Revising = !rev.Revising
-			}
-		}
-	}
-
-	card := ui.Column(c.Key("plan-card-"+reqID)).FillWidth().MaxWidth(600).AlignSelf(ui.Center).
-		Radius(p.RCard).Border(1, p.Line).Clip().Role(ui.RoleDialog).Label(pp.Title)
+	// 对齐 Electron .plume-plan-card：非浮层内联卡（无毛玻璃、无投影），左对齐于消息正文列，最宽 600px；
+	// 外层设 Unselectable 防止标题与评论混入消息流跨行框选而被当成助手回复引用。
+	card := ui.Column(c.Key("plan-card-"+reqID)).FillWidth().MaxWidth(planCardMaxWidth).MaxHeight(maxCardH).
+		AlignSelf(ui.Start).Radius(p.RCard).Border(1, p.Line).Background(p.Card.Alpha(0.30)).Clip().
+		Unselectable().Role(ui.RoleDialog).Label(m.PlanApprovalHeading())
 	p.Motion(card, anim.PlumeCollapseTransition())
-	d := p.DarkMix
-	card.Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, kit.LerpFloat32(0.14, 0.50, d))).
-		Shadow(0, 1, 6, -2, ui.RGBA(0, 0, 0, kit.LerpFloat32(0.08, 0.38, d)))
-	card.Draw(func(painter *ui.Painter, r ui.Rect) {
-		kit.DrawFrostedSurface(painter, r, 12, p.Float.Alpha(0.92), p.Float.Alpha(0.96), p.RCard)
-	})
+
+	cardW := card.Bounds().W
+	if cardW <= 0 && a.ChatSplit.StageW > 0 {
+		pl, pr := kit.ChatColumnInsets(a.ChatSplit.StageW, a.ChatMaxWidth())
+		cardW = min(planCardMaxWidth, max(0, a.ChatSplit.StageW-pl-pr))
+	} else if cardW <= 0 && winW > 0 {
+		cardW = min(planCardMaxWidth, max(0, winW-96))
+	}
+	if cardW > 0 {
+		st.actionsW = max(0, cardW-2*planCardMainPadX)
+	}
+	st.showKeys = cardW <= 0 || st.actionsW > planCardHideKeysWidth
 
 	card.Children(func() {
-		// 顶栏外层为 Row：折叠按钮与右侧「展开计划」按钮平级并列，严禁 ButtonBase 嵌套。
-		ui.Row(c.Key("plan-head-row-"+reqID)).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-			hdr := ui.ButtonBase(c.Key("plan-head-"+reqID)).Grow(1).MinWidth(0).Padding(2, 0).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(pp.Title)
-			hdr.Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icons.FileText).Size(15, 15).TextColor(p.Accent).Shrink(0)
-					ui.Text(c, pp.Title).FontSize(14).FontWeight(500).TextColor(p.Ink).MaxLines(2).Grow(1).MinWidth(0)
-					if expiryText != "" {
-						ui.Text(c, expiryText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+		a.buildPlanCardHeader(c, &st, p)
+		ui.Column(c.Key("plan-main-"+reqID)).FillWidth().Shrink(1).MinHeight(0).
+			Padding(10, planCardMainPadX, 12, planCardMainPadX).Gap(10).Children(func() {
+			if compact {
+				ui.Scroll(c.Key("plan-body-" + reqID)).FillWidth().Shrink(1).MinHeight(0).MaxHeight(260).Children(func() {
+					docDir := ""
+					if pp.File != "" {
+						docDir = filepath.Dir(pp.File)
 					}
-					if extraCount > 0 {
-						ui.Text(c, fmt.Sprintf("+%d", extraCount)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-					}
-				})
-			})
-			hdr.OnClick(func() {
-				if a.CollapsedApprovalID == reqID {
-					a.CollapsedApprovalID = ""
-				} else {
-					a.CollapsedApprovalID = reqID
-				}
-			})
-			if a.Bus.OpenPlanPanel != nil {
-				kit.SmallPillButton(c, "plan-open-panel-"+reqID, m.PlanOpenPanelButton(), p, false, func() {
-					a.Bus.OpenPlanPanel(c, pa.Req.SessionID, reqID, pp.Title, pp.File, pp.Plan)
+					chatmd.BuildDocumentMarkdown(a.App, c, "plan-md-"+reqID, pp.Plan, docDir, p)
 				})
 			}
-			toggleBtn := ui.ButtonBase(c.Key("plan-toggle-"+reqID)).Size(24, 24).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(pp.Title)
-			toggleBg := ui.Transparent
-			if toggleBtn.Hovered() {
-				toggleBg = p.CardHover
+			if len(rev.Comments) > 0 {
+				a.buildPlanCommentsList(c, &st, p)
 			}
-			p.Hover(toggleBtn.Background(toggleBg)).Children(func() {
-				anim.RotatingChevron(c, !collapsed, 14, p.InkFaint, 0, reduced)
-			})
-			toggleBtn.OnClick(func() {
-				if a.CollapsedApprovalID == reqID {
-					a.CollapsedApprovalID = ""
-				} else {
-					a.CollapsedApprovalID = reqID
-				}
-			})
+			if st.editing {
+				a.buildPlanReviseInput(c, &st, p)
+			}
+			a.buildPlanActions(c, &st, p)
 		})
+	})
 
-		anim.PlumeCollapsibleBlock(c, "plan-collapse-"+reqID, !collapsed, reduced, func() {
-			ui.Column(c).FillWidth().Padding(2, 14, 10, 14).Gap(8).Children(func() {
-				// 窄窗正文入卡，宽窗默认显示摘要预览并引导右侧计划面板阅读与划线留评。
-				maxBodyH := float32(150)
-				if narrowBodyInCard {
-					maxBodyH = 260
+	fbFocused := ui.FocusedValue(c, &rev.FeedbackFocus) == "feedback" || rev.FeedbackInputHandle.Focused(c)
+	inRevision := st.editing || fbFocused
+	// 快捷键受焦点守卫与 IME 组合态保护，且先完成当帧渲染防闪空；存在评论或修订态时 ⌘↵ 一律提交修订，绝不误批准。
+	if !st.fbComposing && a.canConsumeHumanCardShortcut(c) {
+		if inRevision && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+			a.submitPlanRevision(&st)
+		} else if !inRevision && st.showAutoAccept && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter) {
+			a.acceptPlanApproval(&st, true, false)
+		} else if !inRevision && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+			a.acceptPlanApproval(&st, false, false)
+		} else if c.Shortcut(0, ui.KeyEscape) {
+			if fbFocused || (st.editing && len(rev.Comments) == 0) {
+				rev.CancelRevise()
+				c.Invalidate()
+			} else if !st.editing {
+				rev.StartRevise()
+				c.Invalidate()
+			}
+		}
+	}
+
+	if rev.ModelMenuOpen && !pa.Answering && len(a.Models) > 0 {
+		a.buildPlanHandoffModelMenu(c, &st, p)
+	}
+}
+
+func (a *view) resolvePlan(st *planCardState, reply statewf.PlanReply) {
+	if st.pa.Answering || a.Bus.ResolvePlanApproval == nil {
+		return
+	}
+	st.rev.ModelMenuOpen = false
+	a.Bus.ResolvePlanApproval(st.reqID, reply)
+}
+
+func (a *view) acceptPlanApproval(st *planCardState, enableAuto, handoff bool) {
+	a.resolvePlan(st, statewf.PlanReply{
+		Accept:       true,
+		EnableAuto:   enableAuto,
+		Handoff:      handoff,
+		HandoffModel: st.rev.HandoffModel,
+		Note:         st.rev.CommentNotes(),
+	})
+}
+
+func (a *view) submitPlanRevision(st *planCardState) {
+	fb := st.rev.CombineNotes()
+	if fb == "" {
+		st.rev.StartRevise()
+		return
+	}
+	a.resolvePlan(st, statewf.PlanReply{Accept: false, Feedback: fb})
+}
+
+func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Palette) {
+	pp := st.pa.PlanPayload
+	ui.Row(c.Key("plan-head-"+st.reqID)).FillWidth().Shrink(0).Padding(10, planCardMainPadX).Gap(10).AlignItems(ui.Center).
+		Background(p.Card).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Icon(c, icons.ListOrdered).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, st.m.PlanApprovalHeading()).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
+			if st.subject != "" {
+				ui.Text(c, st.subject).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().Tooltip(st.subject)
+			}
+		})
+		if st.expiryText != "" {
+			ui.Text(c, st.expiryText).FontSize(theme.FontCaption).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+		if st.extraCount > 0 {
+			ui.Text(c, fmt.Sprintf("+%d", st.extraCount)).FontSize(theme.FontCaption).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+		if a.Bus.OpenPlanPanel != nil {
+			openBtn := ui.ButtonBase(c.Key("plan-open-panel-"+st.reqID)).Shrink(0).Padding(2, 4).Radius(p.RSM).
+				Cursor(ui.CursorPointer).Label(st.m.PlanOpenPanelButton())
+			openBg := ui.Transparent
+			if openBtn.Hovered() {
+				openBg = p.AccentDim
+			}
+			p.Hover(openBtn.Background(openBg)).Children(func() {
+				ui.Text(c, st.m.PlanOpenPanelButton()).FontSize(theme.FontSmall).TextColor(p.Accent).SingleLine()
+			})
+			openBtn.OnClick(func() {
+				a.Bus.OpenPlanPanel(c, st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan)
+			})
+		}
+	})
+}
+
+func (a *view) buildPlanCommentsList(c *ui.Context, st *planCardState, p theme.Palette) {
+	ui.Scroll(c.Key("plan-comments-" + st.reqID)).FillWidth().Shrink(1).MinHeight(0).MaxHeight(240).Children(func() {
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			for idx, cm := range st.rev.Comments {
+				cIdx, cmID := idx, cm.ID
+				cmKey := cmID
+				if cmKey == "" {
+					cmKey = fmt.Sprintf("i%d", cIdx)
 				}
-				ui.Scroll(c.Key("plan-body-"+reqID)).FillWidth().MaxHeight(maxBodyH).
-					Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-					ui.Box(c).FillWidth().Padding(8, 10).Children(func() {
-						ui.Text(c, pp.Plan).FontSize(12.5).LineHeight(1.5).TextColor(p.InkMuted).Selectable()
-					})
-				})
-
-				if len(rev.Comments) > 0 {
-					ui.Column(c.Key("plan-comments-"+reqID)).FillWidth().Padding(6, 8).Gap(4).
-						Radius(p.RBtn).Background(p.AccentDim).Border(1, p.Accent.Alpha(0.30)).Children(func() {
-						ui.Text(c, m.PlanReviewCommentsCount(len(rev.Comments))).FontSize(11.5).FontWeight(500).TextColor(p.Accent)
-						for idx, cm := range rev.Comments {
-							cIdx := idx
+				ui.Row(c.Key("plan-cm-"+st.reqID+"-"+cmKey)).FillWidth().Padding(8, 6, 8, 10).Gap(10).
+					Radius(p.RBtn).Background(p.Card).AlignItems(ui.Start).Children(func() {
+					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() { kit.MarkNumber(c, p, cIdx+1) })
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						if q := strings.Join(strings.Fields(cm.Quote), " "); q != "" {
 							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, fmt.Sprintf("%d. %s", idx+1, cm.Note)).FontSize(12).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-								kit.IconButton(c, p, kit.IconButtonSpec{
-									Key:      fmt.Sprintf("plan-cm-rm-%s-%d", reqID, cIdx),
-									Icon:     icons.Close,
-									Label:    m.CommonCancel(),
-									Size:     18,
-									IconSize: 10,
-									Radius:   p.RSM,
-									OnClick: func() {
-										rev.Comments = append(rev.Comments[:cIdx], rev.Comments[cIdx+1:]...)
-									},
-								})
+								ui.Icon(c, icons.MessageSquare).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
+								ui.Text(c, q).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
 							})
 						}
+						ui.Text(c, cm.Note).FontSize(theme.FontControl).LineHeight(1.45).TextColor(p.Ink)
 					})
-				}
-
-				if rev.Revising || len(rev.Comments) > 0 {
-					ui.Box(c.Key("plan-fb-wrap-"+reqID)).FillWidth().Padding(6, 8).Radius(p.RBtn).
-						Background(p.Shell).Border(1, p.Line).Children(func() {
-						ui.TextInputBase(c.Key("plan-fb-in-"+reqID), &rev.Feedback).Bind(&rev.FeedbackInputHandle).
-							FocusBind(&rev.FeedbackFocus, "feedback").
-							FillWidth().FontSize(12.5).TextColor(p.Ink).
-							Placeholder(m.PlanRevisePlaceholder()).PlaceholderColor(p.InkFaint).
-							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					kit.IconButton(c, p, kit.IconButtonSpec{
+						Key: "plan-cm-rm-" + st.reqID + "-" + cmKey, Icon: icons.Close,
+						Label: st.m.PlanDeleteCommentTip(), Tooltip: st.m.PlanDeleteCommentTip(),
+						Size: 22, IconSize: 13, Radius: p.RBtn,
+						OnClick: func() { st.rev.RemoveComment(cmID, cIdx) },
 					})
-				}
-
-				// 新会话模型选择行（在已配置模型中快速切换）。
-				if len(a.Models) > 0 {
-					chosenLabel := m.PlanHandoffSameModel()
-					for _, mdl := range a.Models {
-						if mdl.Id == rev.HandoffModel {
-							chosenLabel = mdl.Name
-							break
-						}
-					}
-					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, m.PlanHandoffModelLabel()).FontSize(11.5).TextColor(p.InkFaint).Shrink(0)
-						kit.SmallPillButton(c, "plan-model-cycle-"+reqID, chosenLabel, p, rev.HandoffModel != "", func() {
-							nextIdx := -1
-							for i, mdl := range a.Models {
-								if mdl.Id == rev.HandoffModel {
-									nextIdx = i + 1
-									break
-								}
-							}
-							if nextIdx < 0 {
-								rev.HandoffModel = a.Models[0].Id
-							} else if nextIdx >= len(a.Models) {
-								rev.HandoffModel = ""
-							} else {
-								rev.HandoffModel = a.Models[nextIdx].Id
-							}
-						})
-					})
-				}
-			})
-
-			ui.Row(c).FillWidth().Wrap().Padding(4, 14, 12, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-				a.approvalButton(c, "plan-decline-"+reqID, icons.Close, m.PlanDeclineButton(), "", false, pa.Answering, p, func() {
-					if a.Bus.ResolvePlanApproval != nil {
-						a.Bus.ResolvePlanApproval(reqID, statewf.PlanReply{Declined: true})
-					}
 				})
-				a.approvalButton(c, "plan-revise-"+reqID, icons.Pencil, m.PlanReviseButton(), "Esc", false, pa.Answering, p, func() {
-					if !rev.Revising && len(rev.Comments) == 0 && strings.TrimSpace(rev.Feedback) == "" {
-						rev.Revising = true
-						return
-					}
-					submitRevision()
-				})
-				ui.Spacer(c).MinWidth(4)
-				a.approvalButton(c, "plan-handoff-"+reqID, icons.ExternalLink, m.PlanHandoffButton(), "", false, pa.Answering, p, func() {
-					acceptNow(false, true)
-				})
-				if showAutoAccept {
-					a.approvalButton(c, "plan-accept-auto-"+reqID, icons.ShieldCheck, m.PlanAcceptAutoButton(), "⇧⌘↵", false, pa.Answering, p, func() {
-						acceptNow(true, false)
-					})
-				}
-				a.approvalButton(c, "plan-accept-"+reqID, icons.Check, m.PlanAcceptButton(), "⌘↵", true, pa.Answering, p, func() {
-					acceptNow(false, false)
-				})
-			})
+			}
 		})
+	})
+}
+
+func (a *view) buildPlanReviseInput(c *ui.Context, st *planCardState, p theme.Palette) {
+	ph := st.m.PlanRevisePlaceholder()
+	if len(st.rev.Comments) > 0 {
+		ph = st.m.PlanAddMorePlaceholder()
+	}
+	ui.Box(c.Key("plan-fb-wrap-"+st.reqID)).FillWidth().Shrink(0).Padding(8, 12).Radius(p.RBtn).Background(p.Card).Children(func() {
+		ta := ui.TextAreaBase(c.Key("plan-fb-in-"+st.reqID), &st.rev.Feedback).Bind(&st.rev.FeedbackInputHandle).
+			FocusBind(&st.rev.FeedbackFocus, "feedback").FillWidth().Lines(2, 6).
+			FontSize(theme.FontBody).LineHeight(1.5).TextColor(p.Ink).CaretColor(p.Ink).
+			Placeholder(ph).PlaceholderColor(p.InkFaint).Label(st.m.PlanReviseButton()).Disabled(st.pa.Answering).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		st.fbComposing = ta.Composing()
+		ta.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Cmd) {
+				// 帧间直接同步 k.Text()，避免粘贴或输入法上屏后紧接着回车读到滞后一帧的绑定值。
+				st.rev.Feedback = k.Text()
+				a.submitPlanRevision(st)
+				return true
+			}
+			if k.Key == ui.KeyEscape && k.Mods == 0 {
+				st.rev.CancelRevise()
+				return true
+			}
+			return false
+		})
+	})
+}
+
+func (a *view) buildPlanActions(c *ui.Context, st *planCardState, p theme.Palette) {
+	planBtn := func(key, label, tip string, primary, disabled bool, keyKind string, maxW float32, onClick func()) {
+		tone, weight := kit.ActionToneSoft, theme.WeightRegular
+		if primary {
+			tone, weight = kit.ActionTonePrimary, theme.WeightMedium
+		}
+		kit.ActionButton(c, p, kit.ActionButtonSpec{
+			Key: key, Label: label, Tooltip: tip, Tone: tone, Size: kit.ActionSizeLG,
+			FontWeight: weight, MaxWidth: maxW, Keycaps: kit.ShortcutKeycaps(st.showKeys, keyKind), Disabled: disabled, OnClick: onClick,
+		})
+	}
+
+	// Justify(ui.End) 配合左组后的 Spacer：单行时左组靠左、交接与主动作靠右；换到第二行时主动作组自动靠右不落单。
+	ui.Row(c.Key("plan-actions-" + st.reqID)).FillWidth().Shrink(0).Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if st.editing && len(st.rev.Comments) == 0 {
+				planBtn("plan-cancel-revise-"+st.reqID, st.m.CommonCancel(), "", false, st.pa.Answering, "esc", 0, func() { st.rev.CancelRevise() })
+			} else {
+				planBtn("plan-decline-"+st.reqID, st.m.PlanDeclineButton(), "", false, st.pa.Answering, "", 0, func() {
+					a.resolvePlan(st, statewf.PlanReply{Declined: true})
+				})
+			}
+			if !st.editing {
+				planBtn("plan-revise-"+st.reqID, st.m.PlanReviseButton(), "", false, st.pa.Answering, "esc", 0, func() { st.rev.StartRevise() })
+			}
+		})
+		ui.Spacer(c).MinWidth(0)
+		a.buildPlanHandoffSplit(c, st, p, planBtn)
+		ui.Row(c.Key("plan-main-actions-" + st.reqID)).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if st.editing {
+				notesTip := ""
+				if len(st.rev.Comments) > 0 {
+					notesTip = st.m.PlanNotesOnAcceptTip(len(st.rev.Comments))
+				}
+				planBtn("plan-accept-"+st.reqID, st.m.PlanAcceptButton(), notesTip, false, st.pa.Answering, "", 0, func() { a.acceptPlanApproval(st, false, false) })
+				planBtn("plan-send-revision-"+st.reqID, st.m.PlanSendRevisionButton(), "", true, st.pa.Answering || !st.hasFeedback, "cmd-enter", 0, func() { a.submitPlanRevision(st) })
+			} else {
+				if st.showAutoAccept {
+					planBtn("plan-accept-auto-"+st.reqID, st.m.PlanAcceptAutoButton(), "", false, st.pa.Answering, "shift-cmd-enter", 0, func() { a.acceptPlanApproval(st, true, false) })
+				}
+				planBtn("plan-accept-"+st.reqID, st.m.PlanAcceptButton(), "", true, st.pa.Answering, "cmd-enter", 0, func() { a.acceptPlanApproval(st, false, false) })
+			}
+		})
+	})
+}
+
+func (a *view) buildPlanHandoffSplit(
+	c *ui.Context, st *planCardState, p theme.Palette,
+	planBtn func(key, label, tip string, primary, disabled bool, keyKind string, maxW float32, onClick func()),
+) {
+	handoffLabel := st.m.PlanHandoffButton()
+	var chosen *state.ComposerModel
+	if st.rev.HandoffModel != "" {
+		for i := range a.Models {
+			if a.Models[i].Id == st.rev.HandoffModel || a.Models[i].ModelID == st.rev.HandoffModel {
+				chosen = &a.Models[i]
+				handoffLabel = st.m.PlanHandoffWithModel(chosen.Name)
+				break
+			}
+		}
+	}
+	var labelMaxW float32
+	if st.actionsW > 0 {
+		labelMaxW = max(float32(140), st.actionsW-34)
+	}
+	ui.Row(c.Key("plan-handoff-wrap-" + st.reqID)).Shrink(0).MaxWidthPercent(100).Gap(2).AlignItems(ui.Center).Children(func() {
+		planBtn("plan-handoff-"+st.reqID, handoffLabel, st.m.PlanHandoffTip(), false, st.pa.Answering, "", labelMaxW, func() {
+			a.acceptPlanApproval(st, false, true)
+		})
+		if len(a.Models) == 0 {
+			return
+		}
+		tip := st.m.PlanHandoffModelDetail()
+		if chosen != nil {
+			tip = chosen.Provider + " · " + chosen.Name
+		} else if def, ok := a.ActiveModel(); ok {
+			tip = def.Provider + " · " + def.Name + " · " + st.m.PlanHandoffModelDetail()
+		}
+		mBtn := ui.ButtonBase(c.Key("plan-model-btn-"+st.reqID)).Bind(&st.rev.ModelBtnHandle).Shrink(0).
+			Height(theme.HeightDefault).Padding(0, 6).Radius(p.RBtn).Center().
+			Disabled(st.pa.Answering).Label(st.m.PlanHandoffModelAria()).Tooltip(tip)
+		mBg := p.Card
+		if st.pa.Answering {
+			mBtn.Opacity(0.42)
+		} else {
+			mBtn.Cursor(ui.CursorPointer)
+			if st.rev.ModelMenuOpen {
+				mBg = p.Elevated
+			} else if mBtn.Hovered() {
+				mBg = p.CardHover
+			}
+		}
+		p.Hover(mBtn.Background(mBg)).Children(func() { ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(p.InkFaint) })
+		mBtn.OnClick(func() {
+			next := !st.rev.ModelMenuOpen
+			a.CloseTransientPopovers()
+			st.rev.ModelMenuOpen = next
+		})
+	})
+}
+
+func (a *view) buildPlanHandoffModelMenu(c *ui.Context, st *planCardState, p theme.Palette) {
+	kit.Popover(c, p, kit.PopoverSpec{
+		Key: "plan-handoff-model-menu-" + st.reqID, AnchorHandle: st.rev.ModelBtnHandle, ColumnHandle: a.ChatPaneHandle,
+		Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, MaxHeight: 320,
+		Role: ui.RoleMenu, Label: st.m.PlanHandoffModelAria(),
+		OnClose: func() { st.rev.ModelMenuOpen = false },
+		Body: func(_ ui.Element) {
+			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+				Key: "plan-hm-default-" + st.reqID, Title: st.m.PlanHandoffSameModel(),
+				Subtitle: st.m.PlanHandoffModelDetail(), MultilineSubtitle: true, Selected: st.rev.HandoffModel == "",
+				OnClick: func() { st.rev.HandoffModel, st.rev.ModelMenuOpen = "", false },
+			})
+			kit.PopoverMenuSeparator(c, p)
+			for _, mdl := range a.Models {
+				modelID := mdl.Id
+				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+					Key: "plan-hm-" + st.reqID + "-" + modelID, Title: mdl.Name, Subtitle: mdl.Provider,
+					Selected: st.rev.HandoffModel == modelID,
+					OnClick:  func() { st.rev.HandoffModel, st.rev.ModelMenuOpen = modelID, false },
+				})
+			}
+		},
 	})
 }

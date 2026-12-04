@@ -100,11 +100,8 @@ func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *sta
 	reduced := a.ReduceMotion(c)
 	ui.Column(c.Key("think-wrap-" + stateKey)).FillWidth().Children(func() {
 		hdr := ui.ButtonBase(c.Key("think-hdr-" + stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
-			Padding(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(msgs.ChatThinkingLabel(summaryText))
-		fg := p.InkFaint
-		if hdr.Hovered() {
-			fg = p.InkMuted
-		}
+			Padding(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(msgs.ChatThinkingLabel(summaryText)).Expanded(open)
+		fg := anim.ChevronHoverColor(p, hdr, "think-hdr-fg", hdr.Hovered(), p.InkFaint, p.InkMuted)
 		p.Hover(hdr).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 				ui.Icon(c, icons.Brain).Size(13, 13).TextColor(fg).Shrink(0)
@@ -296,15 +293,12 @@ func (a *view) buildRetryRow(c *ui.Context, view *state.SessionView, m *state.Ch
 			var detailShown float32
 			if expandable {
 				btn := ui.ButtonBase(c.Key(rowKey+"-hdr")).AlignSelf(ui.Start).MaxWidthPercent(100).
-					Padding(2, 2).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
+					Padding(2, 2).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary).Expanded(entry.Expanded)
+				arrowCol := anim.ChevronHoverColor(p, btn, "retry-row-chev-col", btn.Hovered(), p.InkFaint, p.InkMuted)
 				btn.Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 						renderLead()
 						ui.Text(c, summary).FontSize(13).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
-						arrowCol := p.InkFaint
-						if btn.Hovered() {
-							arrowCol = p.InkMuted
-						}
 						anim.RotatingChevron(c, entry.Expanded, 10, arrowCol, 0.25, reduced)
 					})
 				})

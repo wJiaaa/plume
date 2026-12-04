@@ -172,3 +172,19 @@ func (a *view) thinkingMarkdownTheme(p theme.Palette) *markdown.Theme {
 	a.ThinkingMDTheme = &th
 	return a.ThinkingMDTheme
 }
+
+// buildDocumentMarkdown 以静态文档模式（无流式逐字揭示）渲染完整 Markdown 内容，供窄屏计划审批卡正文等处复用。
+func (a *view) buildDocumentMarkdown(c *ui.Context, key, text, docDir string, p theme.Palette) {
+	wrap := ui.Box(c.Key(key)).FillWidth().Selectable()
+	opts := ui.Local(wrap, "doc-md-opts", func() markdown.Options { return markdown.Options{} })
+	opts.Theme = a.replyMarkdownTheme(p)
+	opts.WrapCode = true
+	opts.ShareSelection = true
+	opts.Reveal = nil
+	if docDir != "" {
+		a.configureDocumentMarkdownOptions(c, opts, p, docDir)
+	}
+	wrap.Children(func() {
+		markdown.View(c.Key(key+"-md"), text, opts)
+	})
+}

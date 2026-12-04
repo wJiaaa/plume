@@ -299,15 +299,13 @@ func (a *view) buildFileTreeNodeRow(c *ui.Context, st *state.FilesPanelState, ro
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 			if n.IsDir {
-				anim.RotatingChevron(c, n.Open, 11, p.InkFaint, 0, reduced)
-				folderIc := icons.Folder
-				if n.Open {
-					folderIc = icons.FolderOpen
-				}
-				ui.Icon(c, folderIc).Size(13.5, 13.5).TextColor(p.InkMuted).Shrink(0)
+				anim.RotatingChevron(c, n.Open, 11, anim.ChevronHoverColor(p, row, "ftree-chev-col", hovered, p.InkFaint, p.InkMuted), 0, reduced)
+				look := icons.FileLookFor(n.Name, true, n.Open)
+				ui.Icon(c, look.Icon).Size(13.5, 13.5).TextColor(look.Color(p.DarkMix)).Shrink(0)
 			} else {
 				ui.Box(c).Width(11).Shrink(0)
-				ui.Icon(c, kit.FileIconForName(n.Name)).Size(13.5, 13.5).TextColor(p.InkMuted).Shrink(0)
+				look := icons.FileLookFor(n.Name, false, false)
+				ui.Icon(c, look.Icon).Size(13.5, 13.5).TextColor(look.Color(p.DarkMix)).Shrink(0)
 			}
 			nameCol := p.Ink
 			if strings.HasPrefix(n.Name, ".") {

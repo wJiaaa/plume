@@ -267,7 +267,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 					hdr.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 				}
 				if !forceExpanded {
-					hdr.Cursor(ui.CursorPointer)
+					hdr.Cursor(ui.CursorPointer).Expanded(r.expanded)
 					if hdr.Hovered() {
 						hdr.Background(p.CardHover.Alpha(0.6))
 					}
@@ -277,7 +277,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				hdr.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						if !forceExpanded {
-							anim.RotatingChevron(c, r.expanded, 12, p.InkFaint, 0, reduced)
+							anim.RotatingChevron(c, r.expanded, 12, anim.ChevronHoverColor(p, hdr, "arch-chev-col", hdr.Hovered(), p.InkFaint, p.InkMuted), 0, reduced)
 						}
 						ui.Icon(c, icons.Folder).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
 						ui.Text(c, r.label).FontSize(13).FontWeight(500).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)

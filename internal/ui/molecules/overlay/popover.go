@@ -65,6 +65,7 @@ type PopoverSpec struct {
 	MaxHeight    float32
 	ColumnHandle ui.Handle
 	Surface      PopoverSurface
+	NoScroll     bool
 	Role         ui.Role
 	Label        string
 	ScrollState  *ui.ScrollState
@@ -179,6 +180,7 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 
 	winW, winH := c.Size()
 	availW := max(float32(160), winW-PopoverEdgeMargin*2)
+	availH := max(float32(120), winH-PopoverEdgeMargin*2)
 	cardW := spec.Width
 	if cardW <= 0 && (spec.Role == 0 || spec.Role == ui.RoleMenu || spec.Role == ui.RoleList) {
 		cardW = PopoverWidthCompact
@@ -227,9 +229,9 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 			card.MaxWidth(availW)
 		}
 		if spec.Height > 0 {
-			card.Height(spec.Height)
+			card.Height(min(spec.Height, availH))
 		} else if spec.MaxHeight > 0 {
-			card.MaxHeight(spec.MaxHeight)
+			card.MaxHeight(min(spec.MaxHeight, availH))
 		}
 
 		if gap > 0 {
@@ -279,6 +281,14 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 		}
 
 		buildScrollBody := func() {
+			if spec.NoScroll {
+				ui.Column(c.Key(spec.Key + "-body")).FillWidth().Grow(1).Shrink(1).MinWidth(0).MinHeight(0).Children(func() {
+					if spec.Body != nil {
+						spec.Body(card)
+					}
+				})
+				return
+			}
 			scrollWrap := ui.Column(c.Key(spec.Key + "-scroll-wrap")).Grow(1).Shrink(1).MinWidth(0).MinHeight(0)
 			if spec.Surface == SurfaceMenu {
 				scrollWrap.Margin(PopoverMenuInset)

@@ -114,6 +114,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			cur.FinishedAt = now
 
 			user := d.NewMessage(true, copied.Text, now)
+			user.DisplayText = copied.DisplayText
 			user.Seq = seq
 			user.Images = append([]llm.Content(nil), copied.Attachments...)
 			user.FileRefs = append([]llm.FileAttachment(nil), copied.FileRefs...)

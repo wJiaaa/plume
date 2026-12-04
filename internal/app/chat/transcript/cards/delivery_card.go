@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
@@ -121,13 +122,8 @@ func BuildDeliveryCard(a *state.App, c *ui.Context, view *state.SessionView, tur
 			})
 		}
 
-		visible := sum.Files
-		hiddenCount := 0
-		if !entry.Expanded && len(visible) > deliveryDefaultRows {
-			hiddenCount = len(visible) - deliveryDefaultRows
-			visible = visible[:deliveryDefaultRows]
-		}
-		for idx, item := range visible {
+		baseCount := min(len(sum.Files), deliveryDefaultRows)
+		for idx, item := range sum.Files[:baseCount] {
 			f := item
 			h, foc := buildDeliveryFileRow(a, c, entry, cacheKey, idx, f, ctxMenu, p, m)
 			if h {
@@ -138,7 +134,20 @@ func BuildDeliveryCard(a *state.App, c *ui.Context, view *state.SessionView, tur
 			}
 		}
 		if len(sum.Files) > deliveryDefaultRows {
-			buildDeliveryExpandFooter(c, entry, cacheKey, hiddenCount, p, m)
+			reduced := a.ReduceMotion(c)
+			extraShown := anim.PlumeCollapse(c, "delivery-extra-"+cacheKey, entry.Expanded, reduced, func() {
+				for idx, item := range sum.Files[deliveryDefaultRows:] {
+					f := item
+					h, foc := buildDeliveryFileRow(a, c, entry, cacheKey, deliveryDefaultRows+idx, f, ctxMenu, p, m)
+					if h {
+						hoveredFile = f.Path
+					}
+					if foc {
+						focusedFile = f.Path
+					}
+				}
+			})
+			buildDeliveryExpandFooter(c, view, entry, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, reduced, p, m)
 		}
 	})
 
@@ -298,25 +307,34 @@ func buildDeliveryFileRow(a *state.App, c *ui.Context, entry *statewf.DeliveryEn
 	return hovered, focused
 }
 
-func buildDeliveryExpandFooter(c *ui.Context, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, p theme.Palette, m locales.Messages) {
+func buildDeliveryExpandFooter(c *ui.Context, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, extraShown float32, reduced bool, p theme.Palette, m locales.Messages) {
 	label := m.DeliveryCollapseFiles()
-	icon := icons.ChevronDown
 	if !entry.Expanded {
 		label = m.DeliveryShowMoreFiles(hiddenCount)
-		icon = icons.Chevron
 	}
 	btn := ui.ButtonBase(c.Key("delivery-expand-"+cacheKey)).FillWidth().Height(28).
 		Padding(0, 12).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Label(label).Expanded(entry.Expanded)
 	bg := ui.Transparent
 	if btn.Hovered() {
 		bg = p.CardHover
 	}
+	arrowCol := anim.ChevronHoverColor(p, btn, "delivery-chev-col", btn.Hovered(), p.InkFaint, p.InkMuted)
 	p.Hover(btn.Background(bg)).Children(func() {
-		ui.Icon(c, icon).Size(11.5, 11.5).TextColor(p.InkMuted).Shrink(0)
+		anim.RotatingChevron(c, entry.Expanded, 11.5, arrowCol, 0, reduced)
 		ui.Text(c, label).FontSize(12).TextColor(p.InkMuted).SingleLine()
 	})
-	btn.OnClick(func() { entry.Expanded = !entry.Expanded })
+	btn.OnClick(func() {
+		next := !entry.Expanded
+		shrinking := float32(0)
+		if !next {
+			shrinking = extraShown
+		}
+		if view != nil {
+			view.HoldTranscript(c.Now(), shrinking)
+		}
+		entry.Expanded = next
+	})
 }
 
 func collectTurnChangeRefs(turnMsgs []*state.ChatMessage, rev int) ([]*llm.FileChangeRef, string) {

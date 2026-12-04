@@ -386,13 +386,31 @@ func TestCardGroupCollapseRunningDotAndExitMotion(t *testing.T) {
 		t.Fatalf("ShowCount=true 的分组应显示计数 2，实际=%q", tester.Texts())
 	}
 
-	// 点击「后台任务」标题折叠：内容收起、强制露出计数 3，并渲染 6px p.Ok 绿点。
+	// 点击「后台任务」标题折叠：中段平滑收缩（兄弟分组逐步上移且内容尚未卸载），300ms 落定后卸载内容、强制露出计数 3 并渲染 6px p.Ok 绿点。
+	refBefore, ok := tester.Find("引用")
+	if !ok {
+		t.Fatalf("展开态找不到兄弟分组「引用」")
+	}
 	if err := tester.Click("后台任务"); err != nil {
 		t.Fatalf("点击分组标题折叠失败: %v", err)
 	}
-	for range 12 {
-		tester.Advance(16 * time.Millisecond)
-		tester.Frame()
+	tester.Advance(55 * time.Millisecond)
+	tester.Frame()
+	if !tester.HasText("任务项 A") {
+		t.Fatalf("收起 55ms 途中分组内容不应被瞬间裁没")
+	}
+	refMid, ok := tester.Find("引用")
+	if !ok {
+		t.Fatalf("收起途中找不到兄弟分组「引用」")
+	}
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	refClosed, ok := tester.Find("引用")
+	if !ok {
+		t.Fatalf("收起落定后找不到兄弟分组「引用」")
+	}
+	if !(refMid.Y < refBefore.Y-1 && refMid.Y > refClosed.Y+1) {
+		t.Fatalf("收起 55ms 时兄弟分组应位于平滑上移中段：before=%.1f mid=%.1f closed=%.1f", refBefore.Y, refMid.Y, refClosed.Y)
 	}
 	if !prefs.IsCollapsed("bg/tasks") {
 		t.Fatalf("点击标题应将 bg/tasks 加入 Prefs.Collapsed")

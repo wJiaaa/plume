@@ -76,7 +76,10 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	summary.UpdatedAt = time.Now().UnixMilli()
 	summary.MessageCount = count + 1
 	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser && !message.Synthetic && !message.IsToolResultOnly() {
-		title := titleOf(message.Text())
+		title := titleOf(message.SpokenText())
+		if title == "" && len(message.Attachments) > 0 {
+			title = titleOf(message.Attachments[0].Name)
+		}
 		if title == "" && len(message.Images()) > 0 {
 			title = locales.ChatImageMessageFallback()
 		}

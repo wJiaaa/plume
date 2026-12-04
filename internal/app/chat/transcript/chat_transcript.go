@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
@@ -15,6 +16,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -52,6 +54,9 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 		h = kit.FnvMixBool(h, m.Stopped)
 		h = kit.FnvMixBool(h, m.Failed != "")
 		h = kit.FnvMixUint64(h, uint64(len(m.Text)))
+		h = kit.FnvMixUint64(h, uint64(len(m.DisplayText)))
+		h = kit.FnvMixUint64(h, uint64(len(m.FileRefs)))
+		h = kit.FnvMixUint64(h, uint64(len(m.Images)))
 		h = kit.FnvMixBool(h, strings.TrimSpace(m.Text) != "")
 		h = kit.FnvMixBool(h, m.Thinking != "")
 		h = kit.FnvMixBool(h, hasVisibleRetryRows(m))
@@ -117,6 +122,8 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 	a.syncReturnToBottom(view, now)
 	running := view.Cancel != nil
 	items := SessionTranscriptItemsCached(view, running, a.Prefs.ShowThinking)
+	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, view.Id)
+	items = spliceTranscriptPlanItem(items, pendingPlan)
 
 	maxW := a.ChatMaxWidth()
 	sessionKey := view.UiKey()
@@ -187,6 +194,7 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 		sessionHost := ui.Box(c.Key("transcript-session-" + sessionKey)).Fill()
 		freshMount := anim.IsFreshMount(c, sessionHost)
 		var listEl ui.Element
+		chipCopyMap := map[uint64]map[int]string{}
 		sessionHost.Children(func() {
 			listEl = ui.List(c.Key("transcript-"+sessionKey), &view.ListState, len(items), func(i int) {
 				it := items[i]
@@ -216,7 +224,7 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 							if it.ShowTimeSep {
 								a.buildConversationTime(c, it.Msg.CreatedAt, now, p)
 							}
-							a.buildUserBubble(c, view, it.Msg, it.IsLastUser, running, freshMount, bubbleColMaxW, p)
+							a.buildUserBubble(c, view, it.Msg, it.IsLastUser, running, freshMount, bubbleColMaxW, p, chipCopyMap)
 						case state.ItemThinking:
 							a.buildThinkingBlock(c, view, it.Msg, it.ThinkingLive, p)
 						case state.ItemToolGroup:
@@ -244,6 +252,10 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 							})
 						case state.ItemDelivery:
 							cards.BuildDeliveryCard(a.App, c, view, it.Key, it.TurnMessages, p)
+						case state.ItemPlanApproval:
+							ui.Column(c).FillWidth().Padding(12, 0, 12, 0).Children(func() {
+								chattools.BuildPlanApprovalCard(a.App, c, pendingPlan, pendingPlanExtra, p)
+							})
 						case state.ItemTail:
 							a.buildTranscriptTail(c, view, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
 						}
@@ -265,9 +277,12 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 		// 内置滚动条悬停不加宽，换成自绘的 .plume-thumb（见 plumeScrollThumb）。
 		anim.PlumeScrollThumb(c, "transcript-thumb-"+sessionKey, &view.ScrollState, listRect.H, wrap.Hovered(), a.ReduceMotion(c), p)
 
-		// 划词右键菜单：有选中文字时首项提供「引用到输入框」，并保留原生复制与全选（对齐 QuoteMenu）。
+		// 划词复制与引用：还原用户气泡中的内联附件芯片占位符并清理链接图标残留占位字符。
+		listEl.CopyData(func(parts []ui.SelectedText) transfer.Data {
+			return display.CopyDataForSelection(parts, chipCopyMap)
+		})
 		selectedParts := listEl.SelectedTexts()
-		selectedQuote := joinSelectedTexts(selectedParts)
+		selectedQuote := display.FormatSelectedTexts(selectedParts, chipCopyMap)
 		listEl.ContextMenu(func(m *ui.Menu) {
 			if selectedQuote != "" {
 				if m.Item(msgs.ChatQuoteToComposer()).Chosen() {
@@ -360,19 +375,5 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 }
 
 func joinSelectedTexts(parts []ui.SelectedText) string {
-	if len(parts) == 0 {
-		return ""
-	}
-	var out []string
-	for _, part := range parts {
-		runes := []rune(part.Text)
-		start := min(max(part.Start, 0), len(runes))
-		end := min(max(part.End, start), len(runes))
-		if end > start {
-			if s := strings.TrimSpace(string(runes[start:end])); s != "" {
-				out = append(out, s)
-			}
-		}
-	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	return display.FormatSelectedTexts(parts, nil)
 }

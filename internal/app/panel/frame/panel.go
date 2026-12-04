@@ -169,15 +169,8 @@ func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 	case state.PanelFiles:
 		return icons.Folder
 	case state.PanelPreview:
-		if tab.Preview != nil {
-			switch tab.Preview.Mode {
-			case state.PreviewImage:
-				return icons.Image
-			case state.PreviewMarkdown:
-				return icons.FileText
-			case state.PreviewCode:
-				return icons.FileCode
-			}
+		if tab.Preview != nil && tab.Preview.Path != "" {
+			return icons.FileLookFor(filepath.Base(tab.Preview.Path), false, false).Icon
 		}
 		return icons.File
 	case state.PanelGit:
@@ -324,6 +317,10 @@ func (a *view) syncOpenPanelsWorkspace(force bool) {
 					tab.Git.Cwd = cwd
 					git.RefreshGitPanel(a.App, tab.Git)
 				}
+			}
+		case state.PanelPreview:
+			if tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
+				a.Bus.RefreshPreviewIfChanged(tab.Preview)
 			}
 		}
 	}

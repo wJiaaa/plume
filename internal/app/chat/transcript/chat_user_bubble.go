@@ -9,21 +9,24 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 // buildUserBubble 对齐旧 Plume UserBubble.tsx + BubbleText.tsx + MessageEditor.tsx：
-// - 上方 80×80 正方形缩略图（点击进看图器）；
-// - 气泡内支持 Markdown 渲染，超过 14 行自动折叠至 10 行并化开底部 3 行；
-// - 点击编辑直接在气泡原地切换内嵌编辑框；
+// - 上方 80×80 正方形缩略图（点击进看图器、右键弹出只读附件菜单）；
+// - 正文使用 SpokenText（绝不泄露发给模型的附件提示块）：命中【label】时走行内富文本交互芯片，未命中时走 Markdown；
+// - 超过 14 行自动折叠至 10 行并化开底部 3 行；点击编辑直接在气泡原地切换内嵌编辑框；
 // - 底部操作行按钮常驻不消失（顺序：时间、复制、撤回、编辑、分叉），不可用时置灰并悬停说明原因。
-func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.ChatMessage, isLastUser, sessionRunning, freshMount bool, colW float32, p theme.Palette) {
+func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.ChatMessage, isLastUser, sessionRunning, freshMount bool, colW float32, p theme.Palette, chipCopyMap map[uint64]map[int]string) {
 	msgs := locales.In(c.Locale())
 	row := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.Id))).FillWidth().AlignItems(ui.End)
 
@@ -46,24 +49,39 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 		bubbleMaxW = colW * 0.85
 	}
 
+	bubbleCache := ui.Local(row, "user-bubble-parsed", func() kit.SentBubbleCache { return kit.SentBubbleCache{} })
+	bubbleCache.Ensure(m.Text, m.DisplayText, m.Images, m.FileRefs, c.Locale(), msgs)
+	sentFiles := bubbleCache.Files
+	var lbImages []state.LightboxImage
+	if len(m.Images) > 0 {
+		lbImages = make([]state.LightboxImage, 0, len(m.Images))
+		for _, img := range m.Images {
+			name := img.Name
+			if name == "" {
+				name = msgs.ChatImageAttachmentFallback()
+			}
+			lbImages = append(lbImages, state.LightboxImage{Title: name, Path: img.Path})
+		}
+	}
+
 	row.Children(func() {
 		// 气泡上方图片缩略图（80×80 正方形，点击进全屏看图器，对齐 AttachmentStrip thumbnail={80}）。
 		if len(m.Images) > 0 {
-			var lbImages []state.LightboxImage
-			for _, img := range m.Images {
-				name := img.Name
-				if name == "" {
-					name = msgs.ChatImageAttachmentFallback()
-				}
-				lbImages = append(lbImages, state.LightboxImage{Title: name, Path: img.Path})
-			}
 			ui.Row(c).Wrap().GapX(8).GapY(12).Justify(ui.End).Padding(0, 0, 8, 0).MaxWidthPercent(85).Children(func() {
 				for idx, img := range m.Images {
 					imgIdx := idx
+					var sentImg kit.SentAttachment
+					if idx < len(sentFiles) {
+						sentImg = sentFiles[idx]
+					}
+					previewImg := func() { a.OpenImageLightbox(lbImages, imgIdx) }
 					if bmp, imgLoading := a.Bus.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax); bmp != nil || imgLoading {
 						tile := ui.ButtonBase(c.Key(fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Size(80, 80).Radius(p.RBtn).
 							Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
-							Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title)
+							Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title).
+							ContextMenu(func(menu *ui.Menu) {
+								composer.BuildSentAttachmentContextMenu(a.App, c, sentImg, previewImg, menu)
+							})
 						if tile.Hovered() {
 							tile.Border(1, p.LineFloat).Opacity(0.92)
 						}
@@ -74,7 +92,7 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 								ui.Icon(c, icons.Image).Size(18, 18).TextColor(p.InkFaint)
 							}
 						})
-						tile.OnClick(func() { a.OpenImageLightbox(lbImages, imgIdx) })
+						tile.OnClick(previewImg)
 					} else {
 						name := img.Name
 						if name == "" {
@@ -89,17 +107,19 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 			})
 		}
 
-		if m.Text != "" {
+		spoken := bubbleCache.Spoken
+		if strings.TrimSpace(spoken) != "" {
+			segs, hasChips := bubbleCache.Segments, bubbleCache.HasChips
 			// 计算是否超过 14 行需要自动折叠（对齐 BubbleText.tsx FOLD_AT=14, FOLD_TO=10）。
 			innerTextW := max(float32(140), bubbleMaxW-32)
-			if m.BubbleMeasureText != m.Text || math.Abs(float64(m.BubbleMeasureWidth-innerTextW)) > 0.5 || m.BubbleMeasureSize != bodySize {
-				_, m.BubbleMeasuredH = c.MeasureText(innerTextW, ui.Span{Text: m.Text, Size: bodySize})
-				m.BubbleMeasureText = m.Text
+			if m.BubbleMeasureText != spoken || math.Abs(float64(m.BubbleMeasureWidth-innerTextW)) > 0.5 || m.BubbleMeasureSize != bodySize {
+				_, m.BubbleMeasuredH = c.MeasureText(innerTextW, ui.Span{Text: spoken, Size: bodySize})
+				m.BubbleMeasureText = spoken
 				m.BubbleMeasureWidth = innerTextW
 				m.BubbleMeasureSize = bodySize
 			}
 			measuredH := m.BubbleMeasuredH
-			explicitLines := strings.Count(m.Text, "\n") + 1
+			explicitLines := strings.Count(spoken, "\n") + 1
 			estLines := max(float32(explicitLines), measuredH/max(float32(12), bodySize*1.25))
 			foldable := estLines > bubbleFoldAt
 			folded := foldable && !m.BubbleExpanded
@@ -111,11 +131,60 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 					bodyBox.MaxHeight(foldH).Clip()
 				}
 				bodyBox.Children(func() {
-					a.BubbleMD.Theme = chatmd.BubbleMarkdownTheme(a.App, p)
-					a.BubbleMD.WrapCode = true
-					a.BubbleMD.ShareSelection = true
-					chatmd.ConfigureMarkdownOptions(a.App, c, &a.BubbleMD, p, a.CurrentSessionCWD(), m.Id)
-					markdown.View(c.Key(fmt.Sprintf("ubmd-%d", m.Id)), m.Text, &a.BubbleMD)
+					if hasChips {
+						chipSegs := make([]display.InlineChipSegment, 0, len(segs))
+						for segIdx, seg := range segs {
+							if seg.File == nil {
+								chipSegs = append(chipSegs, display.InlineChipSegment{Text: seg.Text})
+								continue
+							}
+							file := *seg.File
+							ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, p)
+							tip := ""
+							if file.Bodiless {
+								tip = msgs.ChatAttachmentFilenameOnly()
+							}
+							var previewFn func()
+							if file.IsImage && file.ImageIndex >= 0 && file.ImageIndex < len(lbImages) {
+								targetIdx := file.ImageIndex
+								previewFn = func() { a.OpenImageLightbox(lbImages, targetIdx) }
+							}
+							chipSegs = append(chipSegs, display.InlineChipSegment{
+								Chip: &display.InlineChipItem{
+									Key:       fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx),
+									Label:     file.Label,
+									Tooltip:   tip,
+									Icon:      ic,
+									IconColor: icCol,
+									Muted:     file.Bodiless,
+									OnClick: func() {
+										composer.OpenSentAttachmentTarget(a.App, c, file, previewFn)
+									},
+									ContextMenu: func(menu *ui.Menu) {
+										composer.BuildSentAttachmentContextMenu(a.App, c, file, previewFn, menu)
+									},
+								},
+							})
+						}
+						paraEl, copyMap := display.InlineChipParagraph(c, p, display.InlineChipParagraphSpec{
+							Key:          fmt.Sprintf("ubchips-%d", m.Id),
+							FontSize:     bodySize,
+							LineHeight:   24.0 / 14.0,
+							MaxChipW:     min(float32(240), max(float32(96), innerTextW-8)),
+							TextColor:    p.Ink,
+							ReduceMotion: a.ReduceMotion(c),
+							Segments:     chipSegs,
+						})
+						if len(copyMap) > 0 && chipCopyMap != nil {
+							chipCopyMap[paraEl.ID()] = copyMap
+						}
+					} else {
+						a.BubbleMD.Theme = chatmd.BubbleMarkdownTheme(a.App, p)
+						a.BubbleMD.WrapCode = true
+						a.BubbleMD.ShareSelection = true
+						chatmd.ConfigureMarkdownOptions(a.App, c, &a.BubbleMD, p, a.CurrentSessionCWD(), m.Id)
+						markdown.View(c.Key(fmt.Sprintf("ubmd-%d", m.Id)), spoken, &a.BubbleMD)
+					}
 					// 合成实际气泡底色绘制纯 GPU 底部渐隐条，避免 MaskLinearGradient 触发 CPU ClipMask。
 					if folded {
 						fadeBg := p.BubbleUserBg.Over(p.Shell)

@@ -1257,7 +1257,7 @@
       }
     }
   },
-  "previewBinarySubtitle": "二进制或大文件（{size}），不支持文本内嵌预览。",
+  "previewBinarySubtitle": "二进制文件（{size}），不支持文本内嵌预览。",
   "@previewBinarySubtitle": {
     "placeholders": {
       "size": {
@@ -1265,6 +1265,59 @@
       }
     }
   },
+  "previewImageTooLargeSubtitle": "图片体积或分辨率过大（{meta}），超出内嵌预览上限。",
+  "@previewImageTooLargeSubtitle": {
+    "placeholders": {
+      "meta": {
+        "type": "String"
+      }
+    }
+  },
+  "previewImageDecodeFailedSubtitle": "无法解码此图片（{size}），请使用默认应用打开。",
+  "@previewImageDecodeFailedSubtitle": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "previewImageScaledMeta": "{width} × {height} · 已缩放预览",
+  "previewImageActualSize": "实际大小",
+  "@previewImageScaledMeta": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      },
+      "height": {
+        "type": "int"
+      }
+    }
+  },
+  "previewLargeTextHeadNote": "文件较大（{total}），当前仅预览前 {shown}",
+  "@previewLargeTextHeadNote": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      },
+      "shown": {
+        "type": "String"
+      }
+    }
+  },
+  "previewLargeTextTailNote": "文件较大（{total}），当前仅预览末尾 {shown}",
+  "@previewLargeTextTailNote": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      },
+      "shown": {
+        "type": "String"
+      }
+    }
+  },
+  "previewLargeTextShowTail": "查看末尾",
+  "previewLargeTextShowHead": "查看开头",
+  "previewLargeTextLoadFull": "加载完整文件",
   "gitMutationFailedToast": "{op}失败：{reason}",
   "@gitMutationFailedToast": {
     "placeholders": {
@@ -4905,7 +4958,8 @@
   "planModeSubsessionDenied": "子会话自动继承父会话状态，不能单独切换计划模式",
   "planPanelTab": "计划",
   "planPanelEmpty": "当前会话还没有可查看的计划",
-  "planOpenPanelButton": "展开计划",
+  "planApprovalHeading": "Plume 提出了一个计划",
+  "planOpenPanelButton": "打开计划",
   "planOpenExternalTip": "在外部编辑器中打开计划文件",
   "planViewSourceTip": "查看 Markdown 源码",
   "planViewDocumentTip": "切换回文档视图",
@@ -4920,14 +4974,36 @@
   "planUseSelectionButton": "引用选区",
   "planAddCommentPlaceholder": "添加修改建议或评审评论…",
   "planAddCommentButton": "添加评论",
-  "planRevisePlaceholder": "填写希望调整的地方…",
+  "planDeleteCommentTip": "删除评论",
+  "planNotesOnAcceptTip": "{count} 条评论会作为注意事项一起带上，计划不重写",
+  "@planNotesOnAcceptTip": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planAddMorePlaceholder": "还有什么要补充的吗？",
+  "planRevisePlaceholder": "说说要怎么改",
+  "planSendRevisionButton": "修订",
   "planHandoffModelLabel": "新会话模型：",
+  "planHandoffModelAria": "新会话用的模型",
+  "planHandoffModelDetail": "沿用当前会话的模型；只影响交出去的新会话，这个会话的模型不变",
   "planHandoffSameModel": "沿用当前模型",
+  "planHandoffWithModel": "用 {model} 在新会话里执行",
+  "@planHandoffWithModel": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "planHandoffTip": "计划存成文件，交给一个新会话去实施；这个会话停在这里，留着回答那边的提问",
   "planDeclineButton": "拒绝",
-  "planReviseButton": "修改计划",
-  "planHandoffButton": "新会话执行",
-  "planAcceptAutoButton": "接受并自动",
-  "planAcceptButton": "接受计划",
+  "planReviseButton": "修改…",
+  "planHandoffButton": "在新会话里执行",
+  "planAcceptAutoButton": "接受并开启自动模式",
+  "planAcceptButton": "接受",
   "envSectionPlans": "计划",
   "fileKindImage": "图片",
   "fileKindVideo": "视频",
@@ -4955,6 +5031,7 @@
     }
   },
   "chatAttachmentImageCopiedToast": "已复制图片",
+  "chatAttachmentFilenameOnly": "仅文件名",
   "chatAttachmentTooManyToast": "一次最多附加 {count} 个文件，已忽略其余 {dropped} 个",
   "@chatAttachmentTooManyToast": {
     "placeholders": {

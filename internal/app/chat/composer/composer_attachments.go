@@ -337,17 +337,21 @@ func (a *view) previewImageAttachment(att state.PendingAttachment) {
 	}
 }
 
-func (a *view) checkAttachmentPathExists(m locales.Messages, att state.PendingAttachment) bool {
-	if strings.TrimSpace(att.SourcePath) == "" {
+func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath string) bool {
+	if strings.TrimSpace(srcPath) == "" {
 		return false
 	}
-	if _, err := os.Stat(att.SourcePath); err != nil {
-		display := att.Label
+	if _, err := os.Stat(srcPath); err != nil {
+		display := label
 		if display == "" {
-			display = att.Name
+			display = name
 		}
 		a.PushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(display), Type: "warning"})
 		return false
 	}
 	return true
+}
+
+func (a *view) checkAttachmentPathExists(m locales.Messages, att state.PendingAttachment) bool {
+	return a.checkSentPathExists(m, att.Label, att.Name, att.SourcePath)
 }

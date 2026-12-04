@@ -206,64 +206,64 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 
 	card.Children(func() {
 		hdr := ui.ButtonBase(c.Key("todo-hd-"+sid)).FillWidth().Height(32).Padding(0, 10).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.TodoCardTitle(doneCount, len(todos)))
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.TodoCardTitle(doneCount, len(todos))).Expanded(open)
 		hdrBg := ui.Transparent
 		if hdr.Hovered() {
 			hdrBg = p.CardHover
 		}
+		arrowCol := anim.ChevronHoverColor(p, hdr, "todo-chev-col", hdr.Hovered(), p.InkFaint, p.InkMuted)
 		p.Hover(hdr.Background(hdrBg)).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.Check).Size(12.5, 12.5).TextColor(p.Accent).Shrink(0)
 				ui.Text(c, m.TodoCardTitle(doneCount, len(todos))).FontSize(12).FontWeight(500).
 					TextColor(p.Ink).FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
-				anim.RotatingChevron(c, open, 12, p.InkFaint, 0, reduced)
+				anim.RotatingChevron(c, open, 12, arrowCol, 0, reduced)
 			})
 		})
 		hdr.OnClick(func() { a.AgentRuntime.Workflow.TodoOpen[sid] = !open })
 
-		if !open {
-			return
-		}
 		var hoveredActive string
-		ui.Box(c).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-			ui.Scroll(c.Key("todo-list-scroll-" + sid)).FillWidth().MaxHeight(listMaxH).
-				ScrollbarStyle(layout.SubtleScrollbarStyle(p, 6)).Children(func() {
-				ui.Column(c).FillWidth().Padding(2, 6, 6, 6).Gap(2).Children(func() {
-					for idx, item := range todos {
-						it := item
-						isActive := it.Status == workflow.TodoInProgress
-						row := ui.Row(c.Key(fmt.Sprintf("todo-row-%s-%d", sid, idx))).FillWidth().
-							Padding(4, 6).Gap(7).Radius(p.RSM).AlignItems(ui.Start)
-						rowHovered := row.Hovered()
-						rowBg := ui.Transparent
-						if rowHovered && isActive {
-							hoveredActive = it.ID
-							rowBg = p.CardHover
+		anim.PlumeCollapse(c, "todo-body-"+sid, open, reduced, func() {
+			ui.Box(c).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+				ui.Scroll(c.Key("todo-list-scroll-" + sid)).FillWidth().MaxHeight(listMaxH).
+					ScrollbarStyle(layout.SubtleScrollbarStyle(p, 6)).Children(func() {
+					ui.Column(c).FillWidth().Padding(2, 6, 6, 6).Gap(2).Children(func() {
+						for idx, item := range todos {
+							it := item
+							isActive := it.Status == workflow.TodoInProgress
+							row := ui.Row(c.Key(fmt.Sprintf("todo-row-%s-%d", sid, idx))).FillWidth().
+								Padding(4, 6).Gap(7).Radius(p.RSM).AlignItems(ui.Start)
+							rowHovered := row.Hovered()
+							rowBg := ui.Transparent
+							if rowHovered && isActive {
+								hoveredActive = it.ID
+								rowBg = p.CardHover
+							}
+							p.Hover(row.Background(rowBg))
+							showAction := false
+							if rowHovered && isActive && hoverSt.ItemID == it.ID {
+								elapsed := now.Sub(hoverSt.Since)
+								if elapsed >= todoActionHoverDelay {
+									showAction = true
+								} else {
+									c.After(todoActionHoverDelay - elapsed)
+								}
+							}
+							row.Children(func() {
+								buildTodoLeadingMark(a, c, sid, idx, it, running, stopped, failed, showAction, reduced, p, m)
+								txtCol := p.Ink
+								if it.Status == workflow.TodoCompleted {
+									txtCol = p.InkFaint
+								} else if it.Status == workflow.TodoPending {
+									txtCol = p.InkMuted
+								}
+								tEl := ui.Text(c, it.Content).FontSize(12.5).LineHeight(1.35).TextColor(txtCol).Grow(1).MinWidth(0)
+								if it.Status == workflow.TodoCompleted {
+									tEl.Strikethrough()
+								}
+							})
 						}
-						p.Hover(row.Background(rowBg))
-						showAction := false
-						if rowHovered && isActive && hoverSt.ItemID == it.ID {
-							elapsed := now.Sub(hoverSt.Since)
-							if elapsed >= todoActionHoverDelay {
-								showAction = true
-							} else {
-								c.After(todoActionHoverDelay - elapsed)
-							}
-						}
-						row.Children(func() {
-							buildTodoLeadingMark(a, c, sid, idx, it, running, stopped, failed, showAction, reduced, p, m)
-							txtCol := p.Ink
-							if it.Status == workflow.TodoCompleted {
-								txtCol = p.InkFaint
-							} else if it.Status == workflow.TodoPending {
-								txtCol = p.InkMuted
-							}
-							tEl := ui.Text(c, it.Content).FontSize(12.5).LineHeight(1.35).TextColor(txtCol).Grow(1).MinWidth(0)
-							if it.Status == workflow.TodoCompleted {
-								tEl.Strikethrough()
-							}
-						})
-					}
+					})
 				})
 			})
 		})

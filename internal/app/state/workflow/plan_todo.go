@@ -2,6 +2,8 @@
 package workflow
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -70,6 +72,25 @@ type PlanPayload struct {
 	File  string `json:"file"`
 }
 
+// DisplayTitle 返回计划副标题：优先 Title，缺失时提取 Markdown 首个标题行（对齐 Electron planTitle）。
+func (pp *PlanPayload) DisplayTitle() string {
+	if pp == nil {
+		return ""
+	}
+	if t := strings.TrimSpace(pp.Title); t != "" {
+		return t
+	}
+	for _, line := range strings.Split(pp.Plan, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			if heading := strings.TrimSpace(strings.TrimLeft(trimmed, "#")); heading != "" {
+				return heading
+			}
+		}
+	}
+	return ""
+}
+
 // PlanReviewState 保存单次待批计划在计划卡与右侧计划面板之间实时同步的修订草稿、评论与新会话目标模型。
 type PlanReviewState struct {
 	SessionID           string
@@ -88,6 +109,79 @@ type PlanReviewState struct {
 	PendingQuote        string
 	CommentBoxOpen      bool
 	CommentAnchorPt     ui.Point
+}
+
+// CommentNotes 仅将用户已提交的带引文编号评论汇总为执行时注意事项（不含修订框未提交草稿）。
+func (rev *PlanReviewState) CommentNotes() string {
+	if rev == nil {
+		return ""
+	}
+	var parts []string
+	for idx, cm := range rev.Comments {
+		q := strings.TrimSpace(cm.Quote)
+		n := strings.TrimSpace(cm.Note)
+		if q != "" && n != "" {
+			parts = append(parts, fmt.Sprintf("%d. Re \"%s\": %s", idx+1, q, n))
+		} else if n != "" {
+			parts = append(parts, fmt.Sprintf("%d. %s", idx+1, n))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+// CombineNotes 将带引文的编号评论与补充修订文本合并为单段发回模型的修订反馈。
+func (rev *PlanReviewState) CombineNotes() string {
+	if rev == nil {
+		return ""
+	}
+	var parts []string
+	if notes := rev.CommentNotes(); notes != "" {
+		parts = append(parts, notes)
+	}
+	if fb := strings.TrimSpace(rev.Feedback); fb != "" {
+		parts = append(parts, fb)
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+// RemoveComment 按稳定评论 ID 删除对应评论（空 ID 时回退到下标），避免删除前项引发控件身份错位。
+func (rev *PlanReviewState) RemoveComment(id string, fallbackIdx int) {
+	if rev == nil {
+		return
+	}
+	if id != "" {
+		for i, cm := range rev.Comments {
+			if cm.ID == id {
+				rev.Comments = append(rev.Comments[:i], rev.Comments[i+1:]...)
+				return
+			}
+		}
+		return
+	}
+	if fallbackIdx >= 0 && fallbackIdx < len(rev.Comments) {
+		rev.Comments = append(rev.Comments[:fallbackIdx], rev.Comments[fallbackIdx+1:]...)
+	}
+}
+
+// StartRevise 进入修订态并将焦点绑定到修订输入框。
+func (rev *PlanReviewState) StartRevise() {
+	if rev == nil {
+		return
+	}
+	rev.Revising = true
+	rev.FeedbackFocus = "feedback"
+}
+
+// CancelRevise 经 FocusBind 置零清焦；有评论保持输入框挂载仅失焦，无评论时退出修订并清空草稿。
+func (rev *PlanReviewState) CancelRevise() {
+	if rev == nil {
+		return
+	}
+	rev.FeedbackFocus = ""
+	if len(rev.Comments) == 0 {
+		rev.Revising = false
+		rev.Feedback = ""
+	}
 }
 
 // ApprovedPlanEntry 表示会话历史上已批准落盘的一份计划（供右侧计划面板切换与环境卡片 output 分区展示）。

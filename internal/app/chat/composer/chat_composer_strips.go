@@ -2,7 +2,6 @@
 package composer
 
 import (
-	"math"
 	"path/filepath"
 	"plume/internal/app/state"
 	"strings"
@@ -191,67 +190,101 @@ func pathWithinDir(target, dir string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// openAttachmentTarget 复刻 Electron attachmentActions.openOrPreview：
-// 文件夹直接打开，图片进看图器，工作区内文件进文件预览面板（Cmd+Click 访达显示），其余有路径的在访达中显示。
+func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
+	return kit.SentAttachment{
+		Key:       att.Id,
+		Name:      att.Name,
+		Label:     att.Label,
+		Kind:      resolveAttachmentKind(att),
+		Path:      strings.TrimSpace(att.SourcePath),
+		MediaPath: strings.TrimSpace(att.MediaPath),
+		IsImage:   att.IsImage,
+		IsFolder:  att.IsFolder || att.Kind == kit.AttachmentKindFolder,
+		Bodiless:  att.Bodiless,
+	}
+}
+
+// openAttachmentTarget 复刻 Electron attachmentActions.openOrPreview（待发附件委托给统一实现）。
 func (a *view) openAttachmentTarget(c *ui.Context, att state.PendingAttachment) {
+	a.openSentAttachmentTarget(c, pendingAsSentAttachment(att), func() {
+		a.previewImageAttachment(att)
+	})
+}
+
+// openSentAttachmentTarget 复刻 Electron attachmentActions.openOrPreview：
+// 文件夹直接打开，图片进看图器，工作区内文件进文件预览面板（Cmd/Ctrl+单击访达显示），其余有路径的在访达中显示。
+func (a *view) openSentAttachmentTarget(c *ui.Context, target kit.SentAttachment, onPreviewImage func()) {
 	m := locales.In(c.Locale())
-	if att.IsFolder && att.SourcePath != "" {
-		if !a.checkAttachmentPathExists(m, att) {
+	if target.IsFolder && target.Path != "" {
+		if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 			return
 		}
-		if err := mygo.Shell.OpenPath(att.SourcePath); err != nil {
+		if err := mygo.Shell.OpenPath(target.Path); err != nil {
 			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
 		return
 	}
-	if att.IsImage {
-		a.previewImageAttachment(att)
+	if target.IsImage {
+		if onPreviewImage != nil {
+			onPreviewImage()
+		}
 		return
 	}
-	if att.SourcePath == "" || !a.checkAttachmentPathExists(m, att) {
+	if target.Path == "" || !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return
 	}
 	if c.Modifiers()&(ui.Cmd|ui.Ctrl) != 0 {
-		mygo.Shell.ShowItemInFolder(att.SourcePath)
+		mygo.Shell.ShowItemInFolder(target.Path)
 		return
 	}
-	if a.isPathInActiveWorkspace(att.SourcePath) && a.Bus.OpenFilePreview != nil {
-		a.Bus.OpenFilePreview(c, att.SourcePath)
+	if a.isPathInActiveWorkspace(target.Path) && a.Bus.OpenFilePreview != nil {
+		a.Bus.OpenFilePreview(c, target.Path)
 		return
 	}
-	mygo.Shell.ShowItemInFolder(att.SourcePath)
+	mygo.Shell.ShowItemInFolder(target.Path)
 }
 
-func (a *view) openAttachmentExternal(m locales.Messages, att state.PendingAttachment) {
-	if !a.checkAttachmentPathExists(m, att) {
+func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
+	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return
 	}
 	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-	if !att.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+	if !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
 		if ed, ok := kit.PreferredEditorFor(pref); ok {
-			if err := kit.OpenPathInEditor(ed, att.SourcePath, 0); err != nil {
+			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 			return
 		}
 	}
-	if err := mygo.Shell.OpenPath(att.SourcePath); err != nil {
+	if err := mygo.Shell.OpenPath(target.Path); err != nil {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 	}
 }
 
-// buildAttachmentContextMenu 构建对齐 Electron AttachmentMenu.tsx 的附件右键菜单（正文芯片与顶部缩略图共用）。
+// buildAttachmentContextMenu 构建输入框附件右键菜单（正文芯片与顶部缩略图共用）。
 func (a *view) buildAttachmentContextMenu(c *ui.Context, cardW float32, p theme.Palette, att state.PendingAttachment, menu *ui.Menu) {
+	a.buildSentAttachmentContextMenu(c, pendingAsSentAttachment(att), func() {
+		a.previewImageAttachment(att)
+	}, func() {
+		a.detachAttachment(c, cardW, p, att.Id)
+	}, menu)
+}
+
+// buildSentAttachmentContextMenu 构建对齐 Electron AttachmentMenu.tsx 的附件右键菜单：
+// 已发消息气泡传入 onRemove == nil，自动隐藏「剪切」与「移除」。
+func (a *view) buildSentAttachmentContextMenu(c *ui.Context, target kit.SentAttachment, onPreviewImage, onRemove func(), menu *ui.Menu) {
 	m := locales.In(c.Locale())
 	svc := c.Services()
-	onDisk := strings.TrimSpace(att.SourcePath) != ""
-	canCopyImg := att.IsImage && att.MediaPath != ""
+	onDisk := strings.TrimSpace(target.Path) != ""
+	canCopyImg := target.IsImage && strings.TrimSpace(target.MediaPath) != ""
+	canPreview := target.IsImage && onPreviewImage != nil
 	canCopy := canCopyImg || onDisk
 
 	copyPrimary := func() {
 		if canCopyImg {
 			if a.Bus.CopyImageToClipboard != nil {
-				if err := a.Bus.CopyImageToClipboard(svc, att.MediaPath); err != nil {
+				if err := a.Bus.CopyImageToClipboard(svc, target.MediaPath); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 					return
 				}
@@ -260,24 +293,31 @@ func (a *view) buildAttachmentContextMenu(c *ui.Context, cardW float32, p theme.
 			return
 		}
 		if onDisk {
-			svc.WriteClipboard(att.SourcePath)
+			svc.WriteClipboard(target.Path)
 			a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
 		}
 	}
 
-	if canCopyImg && menu.Item(m.ChatAttachmentMenuPreview()).Chosen() {
-		a.previewImageAttachment(att)
+	hasTop := false
+	if canPreview {
+		hasTop = true
+		if menu.Item(m.ChatAttachmentMenuPreview()).Chosen() {
+			onPreviewImage()
+		}
 	}
 	if onDisk {
+		hasTop = true
 		if menu.Item(m.ChatAttachmentMenuOpen()).Chosen() {
-			a.openAttachmentExternal(m, att)
+			a.openSentAttachmentExternal(m, target)
 		}
-		if menu.Item(kit.PreferredEditorRevealLabel(m)).Chosen() && a.checkAttachmentPathExists(m, att) {
-			mygo.Shell.ShowItemInFolder(att.SourcePath)
+		if menu.Item(kit.PreferredEditorRevealLabel(m)).Chosen() && a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
+			mygo.Shell.ShowItemInFolder(target.Path)
 		}
 	}
 	if canCopy {
-		menu.Separator()
+		if hasTop {
+			menu.Separator()
+		}
 		copyLabel := m.SettingsModelsCopyPath()
 		if canCopyImg {
 			copyLabel = m.ChatAttachmentMenuCopyImage()
@@ -286,76 +326,22 @@ func (a *view) buildAttachmentContextMenu(c *ui.Context, cardW float32, p theme.
 			copyPrimary()
 		}
 		if canCopyImg && onDisk && menu.Item(m.SettingsModelsCopyPath()).Chosen() {
-			svc.WriteClipboard(att.SourcePath)
+			svc.WriteClipboard(target.Path)
 			a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
 		}
 	}
-	menu.Separator()
-	if canCopy && menu.Item(m.ChatAttachmentMenuCut()).Chosen() {
-		copyPrimary()
-		a.detachAttachment(c, cardW, p, att.Id)
-	}
-	if menu.Item(m.CommonRemove()).Danger().Chosen() {
-		a.detachAttachment(c, cardW, p, att.Id)
-	}
-}
-
-// buildContextRingTrigger 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
-func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInfo, p theme.Palette) {
-	m := locales.In(c.Locale())
-	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
-	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
-	btn := ui.ButtonBase(c.Key("ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
-		Bind(&a.ContextBtnHandle)
-	p.Hover(btn)
-	if a.ContextMenuOpen || btn.Hovered() {
-		btn.Opacity(1.0)
-	} else {
-		btn.Opacity(0.80)
-	}
-
-	ratio := float32(min(max(info.Ratio, 0), 1))
-	trackCol, arcCol := p.Line, p.Accent
-	if info.Ratio >= 0.80 {
-		arcCol = p.Danger
-	}
-	segs := info.Segments
-	winTotal := float32(max(1, info.WindowTotal))
-	btn.Draw(func(painter *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		const radius, strokeW float32 = 5.25, 2.0 // 14px 视框内对应 24px 视框的 r=9
-		painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius), strokeW, trackCol)
-		if info.Ratio < 0.80 && len(segs) > 0 {
-			var cursor float32
-			for _, seg := range segs {
-				if seg.Tokens <= 0 {
-					continue
-				}
-				span := float32(seg.Tokens) / winTotal
-				if span < 0.015 {
-					span = 0.015
-				}
-				end := min(float32(1), cursor+span)
-				if end > cursor {
-					painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Trim(cursor, end), strokeW, kit.ContextSegmentColor(seg.Key, p))
-					cursor = end
-				}
-				if cursor >= 1 {
-					break
-				}
-			}
-			return
+	if onRemove != nil {
+		if hasTop || canCopy {
+			menu.Separator()
 		}
-		if ratio > 0 {
-			painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
+		if canCopy && menu.Item(m.ChatAttachmentMenuCut()).Chosen() {
+			copyPrimary()
+			onRemove()
 		}
-	})
-	btn.OnClick(func() {
-		open := !a.ContextMenuOpen
-		a.CloseTransientPopovers()
-		a.ContextMenuOpen = open
-	})
+		if menu.Item(m.CommonRemove()).Danger().Chosen() {
+			onRemove()
+		}
+	}
 }
 
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。

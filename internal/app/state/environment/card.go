@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -178,13 +179,8 @@ func buildCardBody(c *ui.Context, p theme.Palette, st *State, host Host, section
 func buildGroup(c *ui.Context, p theme.Palette, host Host, sec SectionSnapshot, withTopBorder, reduced bool) {
 	collapsed := host.Prefs.IsCollapsed(sec.ID)
 	open := !collapsed
-	bottomPad := theme.Space8
-	if collapsed {
-		bottomPad = theme.Space6
-	}
 
-	group := ui.Column(c.Key("env-group-"+string(sec.ID))).FillWidth().
-		Padding(theme.Space6, theme.Space6, bottomPad, theme.Space6)
+	group := ui.Column(c.Key("env-group-" + string(sec.ID))).FillWidth().Padding(theme.Space6)
 	if withTopBorder {
 		group.BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat)
 	}
@@ -195,9 +191,16 @@ func buildGroup(c *ui.Context, p theme.Palette, host Host, sec SectionSnapshot, 
 				Cursor(ui.CursorPointer).Label(sec.Label).Expanded(open)
 			hot := btn.Hovered() || btn.Focused()
 			fg := p.InkFaint
+			caretTarget := p.InkFaint
 			if hot {
 				fg = p.Ink
+				caretTarget = p.InkMuted
 			}
+			caretCol := p.AnimateColor(btn, "env-group-caret-col", caretTarget, ui.Animation{
+				Duration:  groupCaretAnimDur,
+				Ease:      theme.EasePlumeOut,
+				NonMotion: true,
+			})
 			secID := sec.ID
 			btn.OnClick(func() {
 				if host.OnSavePrefs != nil {
@@ -227,7 +230,7 @@ func buildGroup(c *ui.Context, p theme.Palette, host Host, sec SectionSnapshot, 
 						caretFade = 0
 					}
 					caret := ui.Icon(c.Key("env-group-caret-"+string(sec.ID)), icons.Chevron).
-						Size(groupCaretSize, groupCaretSize).TextColor(p.InkFaint).Shrink(0)
+						Size(groupCaretSize, groupCaretSize).TextColor(caretCol).Shrink(0)
 					theme.AnimatePoseOrInstant(
 						caret,
 						ui.Pose{Rotate: caretDeg, Fade: caretFade},
@@ -237,9 +240,11 @@ func buildGroup(c *ui.Context, p theme.Palette, host Host, sec SectionSnapshot, 
 				})
 			})
 		})
-		if open && sec.Render != nil {
-			ui.Column(c.Key("env-sec-" + string(sec.ID))).FillWidth().Children(func() {
-				sec.Render(c, p)
+		if sec.Render != nil {
+			display.Collapse(c, "env-sec-collapse-"+string(sec.ID), open, reduced, func() {
+				ui.Column(c.Key("env-sec-"+string(sec.ID))).FillWidth().Padding(0, 0, theme.Space2, 0).Children(func() {
+					sec.Render(c, p)
+				})
 			})
 		}
 	})

@@ -69,6 +69,9 @@ type Content struct {
 	Path      string `json:"path,omitempty"`
 	// Name 在 image 中表示原文件名，在 tool_use/tool_result 中表示工具名。
 	Name string `json:"name,omitempty"`
+	// Label 与 SourcePath 仅用于本地图片附件芯片展示、打开与撤回还原，不发送给上游模型 API。
+	Label      string `json:"label,omitempty"`
+	SourcePath string `json:"sourcePath,omitempty"`
 	// Type == "tool_use"
 	ID    string          `json:"id,omitempty"`
 	Input json.RawMessage `json:"input,omitempty"`
@@ -113,6 +116,7 @@ type Usage struct {
 // FileAttachment 记录用户消息附带的本地文件来源元数据（仅用于本地会话持久化、撤回还原与 UI 引用展示，不发送给上游模型 API）。
 type FileAttachment struct {
 	Name       string `json:"name,omitempty"`
+	Label      string `json:"label,omitempty"`
 	Path       string `json:"path,omitempty"`
 	Kind       string `json:"kind,omitempty"`
 	MediaType  string `json:"mediaType,omitempty"`

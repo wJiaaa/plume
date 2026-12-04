@@ -18,6 +18,10 @@ func BubbleMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
 	return (&view{App: a}).bubbleMarkdownTheme(p)
 }
 
+func BuildDocumentMarkdown(a *state.App, c *ui.Context, key, text, docDir string, p theme.Palette) {
+	(&view{App: a}).buildDocumentMarkdown(c, key, text, docDir, p)
+}
+
 func ConfigureDocumentMarkdownOptions(a *state.App, c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string) {
 	(&view{App: a}).configureDocumentMarkdownOptions(c, opts, p, docDir)
 }

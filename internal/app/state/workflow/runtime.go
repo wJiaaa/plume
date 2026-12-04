@@ -111,3 +111,28 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 		}
 	}
 }
+
+// ClosePopovers 关闭全部进行中的计划审批卡模型下拉菜单。
+func (r *Runtime) ClosePopovers() {
+	if r == nil {
+		return
+	}
+	for _, rev := range r.PlanReviews {
+		if rev != nil {
+			rev.ModelMenuOpen = false
+		}
+	}
+}
+
+// HasOpenPopover 报告是否有任意计划审批卡模型下拉菜单正处于展开状态。
+func (r *Runtime) HasOpenPopover() bool {
+	if r == nil {
+		return false
+	}
+	for _, rev := range r.PlanReviews {
+		if rev != nil && rev.ModelMenuOpen {
+			return true
+		}
+	}
+	return false
+}

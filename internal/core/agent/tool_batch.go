@@ -369,6 +369,7 @@ func (a *Agent) consumeSteeredBoundary(ctx context.Context, req TurnRequest, cb 
 	msg := llm.Message{
 		Role:        llm.RoleUser,
 		Content:     content,
+		DisplayText: item.DisplayText,
 		Attachments: append([]llm.FileAttachment(nil), item.FileRefs...),
 		Timestamp:   time.Now().UnixMilli(),
 		Steered:     true,

@@ -204,8 +204,10 @@ func collectLaterUserTexts(view *state.SessionView, msgID int) []string {
 			}
 			continue
 		}
-		if m.Mine && strings.TrimSpace(m.Text) != "" {
-			out = append(out, m.Text)
+		if m.Mine {
+			if spoken := strings.TrimSpace(m.SpokenText()); spoken != "" {
+				out = append(out, spoken)
+			}
 		}
 	}
 	return out

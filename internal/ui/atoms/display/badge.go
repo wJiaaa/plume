@@ -2,6 +2,8 @@
 package display
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -79,4 +81,13 @@ func badgeColors(p theme.Palette, tone BadgeTone) (dot, bg, fg ui.Color) {
 	default:
 		return p.InkFaint, p.Elevated, p.InkMuted
 	}
+}
+
+// MarkNumber 渲染圆形强调色序号标（对齐 Electron MarkNumber：16px 实心强调色圆底 + 白字等宽数字）。
+func MarkNumber(c *ui.Context, p theme.Palette, n int) ui.Element {
+	return ui.Box(c).Height(16).MinWidth(16).Padding(0, 4).Radius(8).
+		Background(p.Accent).Center().Shrink(0).Children(func() {
+		ui.Text(c, strconv.Itoa(n)).FontSize(theme.FontMicro).FontWeight(theme.WeightSemibold).
+			FontFeatures("tnum").TextColor(p.OnAccent).SingleLine()
+	})
 }

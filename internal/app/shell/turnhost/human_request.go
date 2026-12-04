@@ -81,8 +81,9 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 					SessionID: reqCopy.SessionID,
 					RequestID: reqCopy.ID,
 				}
-				// 提交计划等待审批时自动展开/刷新当前活跃会话对应的右侧「计划面板」方便阅读与划线留评。
-				if a.Bus.OpenPlanPanel != nil && (reqCopy.SessionID == "" || reqCopy.SessionID == a.CurrentID) {
+				// 宽窗口下提交计划等批时自动展开/刷新右侧「计划面板」方便阅读与划线留评；
+				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板。
+				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || reqCopy.SessionID == a.CurrentID) {
 					a.Bus.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
 			}

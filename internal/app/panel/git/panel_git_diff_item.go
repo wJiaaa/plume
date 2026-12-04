@@ -76,10 +76,7 @@ func (a *view) buildGitDiffFileItem(c *ui.Context, tabID int, st *state.GitPanel
 			showMeta := wide || !showActions
 
 			head.Children(func() {
-				chevronCol := p.InkFaint
-				if hovered || open {
-					chevronCol = p.InkMuted
-				}
+				chevronCol := anim.ChevronHoverColor(p, head, "git-df-chev-col", hovered || open, p.InkFaint, p.InkMuted)
 				toggle := ui.ButtonBase(c.Key(fmt.Sprintf("git-df-tg-%d-%s", tabID, item.Key))).Grow(1).MinWidth(0).
 					FillHeight().AlignItems(ui.Center).Cursor(ui.CursorPointer).
 					Expanded(open).Label(item.Path).Tooltip(item.Path)
@@ -294,7 +291,7 @@ func (a *view) buildGitDiffTreeNodes(c *ui.Context, tabID int, st *state.GitPane
 		}
 		row.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				anim.RotatingChevron(c, expanded, 11, p.InkFaint, 0, reduced)
+				anim.RotatingChevron(c, expanded, 11, anim.ChevronHoverColor(p, row, "git-dir-chev-col", hovered, p.InkFaint, p.InkMuted), 0, reduced)
 				ui.Icon(c, folderIcon).Size(13, 13).TextColor(folderCol).Shrink(0)
 				ui.Text(c, node.Name).FontSize(12.5).FontWeight(500).TextColor(nameCol).SingleLine().Grow(1).MinWidth(0)
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {

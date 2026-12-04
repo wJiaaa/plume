@@ -19,6 +19,14 @@ func BuildFilesPane(a *state.App, c *ui.Context, tab *state.PanelTab, p theme.Pa
 	(&view{App: a}).buildFilesPane(c, tab, p)
 }
 
+func PreparePreviewFileTree(a *state.App, st *state.FilesPanelState, cwd string, extra []string, openPath string) {
+	(&view{App: a}).preparePreviewFileTree(st, cwd, extra, openPath)
+}
+
+func BuildPreviewFileTree(a *state.App, c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
+	(&view{App: a}).buildPreviewFileTree(c, keyPrefix, st, openPath, onPick, p)
+}
+
 func ClosePreviewTabsUnder(a *state.App, c *ui.Context, removed []string) {
 	(&view{App: a}).closePreviewTabsUnder(c, removed)
 }

@@ -38,10 +38,12 @@ func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, at
 	for _, att := range atts {
 		if att.IsImage {
 			images = append(images, llm.Content{
-				Type:      "image",
-				MediaType: att.MediaType,
-				Path:      att.MediaPath,
-				Name:      att.Name,
+				Type:       "image",
+				MediaType:  att.MediaType,
+				Path:       att.MediaPath,
+				Name:       att.Name,
+				Label:      att.Label,
+				SourcePath: att.SourcePath,
 			})
 			continue
 		}
@@ -161,12 +163,14 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 	for _, img := range msg.Images {
 		a.NextAttachmentID++
 		atts = append(atts, state.PendingAttachment{
-			Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
-			Name:      img.Name,
-			Kind:      kit.AttachmentKindImage,
-			IsImage:   true,
-			MediaType: img.MediaType,
-			MediaPath: img.Path,
+			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Name:       img.Name,
+			Label:      img.Label,
+			Kind:       kit.AttachmentKindImage,
+			IsImage:    true,
+			MediaType:  img.MediaType,
+			MediaPath:  img.Path,
+			SourcePath: img.SourcePath,
 		})
 	}
 	for _, ref := range msg.FileRefs {
@@ -178,6 +182,7 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 		att := state.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
 			Name:       ref.Name,
+			Label:      ref.Label,
 			Kind:       kind,
 			IsFolder:   kind == kit.AttachmentKindFolder,
 			MediaType:  ref.MediaType,
@@ -269,62 +274,7 @@ func parseLeadingAttachmentFence(s string) (fenceLen int, headerLine, body, tail
 
 // StripInlineAttachmentBlocks 剥离拼装进消息头部的附件围栏块与路径 stub（兼容前置 > 引文块），还原用户原始输入正文。
 func StripInlineAttachmentBlocks(msgText string) string {
-	rem := strings.TrimSpace(msgText)
-	var leadingQuotes []string
-	for {
-		rem = strings.TrimLeft(rem, "\n")
-		// 先收集位于附件块前的 > 引文块，确保引文不阻断后续附件块剥离且撤回时不丢引文。
-		if strings.HasPrefix(rem, "> ") || rem == ">" {
-			var qLines []string
-			for len(rem) > 0 {
-				nl := strings.IndexByte(rem, '\n')
-				line := rem
-				if nl >= 0 {
-					line = rem[:nl]
-				}
-				if strings.HasPrefix(line, "> ") || line == ">" {
-					qLines = append(qLines, line)
-					if nl < 0 {
-						rem = ""
-						break
-					}
-					rem = rem[nl+1:]
-					continue
-				}
-				break
-			}
-			leadingQuotes = append(leadingQuotes, strings.Join(qLines, "\n"))
-			continue
-		}
-		if _, _, _, tail, ok := parseLeadingAttachmentFence(rem); ok {
-			rem = strings.TrimLeft(tail, "\n")
-			if strings.HasPrefix(rem, "[only the first ") {
-				if nl := strings.IndexByte(rem, '\n'); nl >= 0 {
-					rem = rem[nl+1:]
-				} else {
-					rem = ""
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(rem, "[Attached folder: ") || strings.HasPrefix(rem, "[Attached PDF: ") || strings.HasPrefix(rem, "[Attached file: ") {
-			if nl := strings.IndexByte(rem, '\n'); nl >= 0 {
-				rem = rem[nl+1:]
-			} else {
-				rem = ""
-			}
-			continue
-		}
-		break
-	}
-	tailText := strings.TrimSpace(rem)
-	if len(leadingQuotes) == 0 {
-		return tailText
-	}
-	if tailText == "" {
-		return strings.Join(leadingQuotes, "\n\n")
-	}
-	return strings.Join(leadingQuotes, "\n\n") + "\n\n" + tailText
+	return kit.StripInlineAttachmentBlocks(msgText)
 }
 
 // RecomposeInlineEditText 保留原消息中的非图片附件块，将用户行内编辑后的新正文重新拼装为待发送正文。
