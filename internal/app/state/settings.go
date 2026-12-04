@@ -68,6 +68,7 @@ const (
 	SecPersonalization SettingsSectionID = "personalization" // 个性化（全局指令、语气、身份预设）
 	SecModels          SettingsSectionID = "models"          // 模型与供应商
 	SecCommands        SettingsSectionID = "commands"        // 自定义斜杠命令
+	SecScripts         SettingsSectionID = "scripts"         // 项目脚本
 	SecStorage         SettingsSectionID = "storage"         // 本地存储与清理
 	SecArchived        SettingsSectionID = "archived"        // 已归档会话
 	SecAbout           SettingsSectionID = "about"           // 关于与更新
@@ -369,6 +370,9 @@ var SettingsNavGroups = []SettingsNavGroup{
 	}},
 	{ID: "agent", Title: func(m locales.Messages) string { return m.SettingsNavGroupAgent() }, Items: []SettingsNavItem{
 		{ID: SecCommands, Label: func(m locales.Messages) string { return m.SettingsNavCommands() }, Icon: icons.SquareTerminal},
+	}},
+	{ID: "vcs", Title: func(m locales.Messages) string { return m.SettingsNavGroupVCS() }, Items: []SettingsNavItem{
+		{ID: SecScripts, Label: func(m locales.Messages) string { return m.SettingsNavScripts() }, Icon: icons.Play},
 	}},
 	{ID: "data", Title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, Items: []SettingsNavItem{
 		{ID: SecStorage, Label: func(m locales.Messages) string { return m.SettingsNavStorage() }, Icon: icons.HardDrive},

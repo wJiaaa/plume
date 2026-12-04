@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -87,6 +88,24 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.Search
 	case "bash":
 		return icons.Terminal
+	case "bash_output":
+		return icons.ListTodo
+	case "monitor":
+		return icons.Eye
+	case "schedule_wakeup":
+		return icons.AlarmClock
+	case "cron_create", "cron_list", "cron_delete":
+		return icons.Repeat
+	case "skill":
+		return icons.BookOpen
+	case "web_search", "web_fetch":
+		return icons.Globe
+	case "mcp_search", "mcp_call":
+		return icons.Plug
+	case "learn":
+		return icons.Brain
+	case "lsp", "symbol":
+		return icons.Code2
 	case "skin_studio_theme":
 		return icons.Palette
 	case "todo_write":
@@ -107,8 +126,8 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 		return "explore"
 	case "write", "edit":
 		return "files"
-	case "bash":
-		if agent.IsReadOnlyShellCommand(ExtractToolJSONString(raw, "command")) {
+	case "bash", "bash_output", "monitor":
+		if name == "bash" && agent.IsReadOnlyShellCommand(ExtractToolJSONString(raw, "command")) {
 			return "explore"
 		}
 		return "terminal"
@@ -120,4 +139,63 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 // toolCategoryMerges 对齐旧 Plume turn-blocks.ts MERGES：连续的探索、改文件和终端调用合为同一工作流 Step。
 func ToolCategoryMerges(cat string) bool {
 	return cat == "explore" || cat == "files" || cat == "terminal"
+}
+
+func toolDisplayNameFor(m locales.Messages, name string) string {
+	switch name {
+	case "read":
+		return m.ToolVerbRead()
+	case "write":
+		return m.ToolVerbCreate()
+	case "edit":
+		return m.ToolVerbEdit()
+	case "ls":
+		return m.ToolVerbList()
+	case "glob":
+		return m.ToolFoundFiles()
+	case "grep":
+		return m.ToolVerbSearch()
+	case "recall":
+		return m.ToolVerbRecall()
+	case "bash":
+		return m.ToolVerbRun()
+	case "bash_output":
+		return m.ToolVerbBashOutput()
+	case "monitor":
+		return m.ToolVerbMonitor()
+	case "schedule_wakeup":
+		return m.ToolVerbScheduleWakeup()
+	case "cron_create":
+		return m.ToolVerbCronCreate()
+	case "cron_list":
+		return m.ToolVerbCronList()
+	case "cron_delete":
+		return m.ToolVerbCronDelete()
+	case "skill":
+		return m.ToolVerbSkill()
+	case "web_search":
+		return m.ToolVerbWebSearch()
+	case "web_fetch":
+		return m.ToolVerbWebFetch()
+	case "mcp_search":
+		return m.ToolVerbMCPSearch()
+	case "mcp_call":
+		return m.ToolVerbMCPCall()
+	case "learn":
+		return m.ToolVerbLearn()
+	case "lsp":
+		return m.ToolVerbLSP()
+	case "symbol":
+		return m.ToolVerbSymbol()
+	case "skin_studio_theme":
+		return m.SkinStudioToolVerb()
+	case "todo_write":
+		return m.ToolVerbTodoWrite()
+	case "ask_user":
+		return m.ToolVerbAskUser()
+	case "submit_plan":
+		return m.ToolVerbSubmitPlan()
+	default:
+		return name
+	}
 }

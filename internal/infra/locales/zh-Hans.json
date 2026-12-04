@@ -4965,5 +4965,52 @@
         "type": "int"
       }
     }
+  },
+  "panelTasksTitle": "后台任务",
+  "panelTasksDesc": "查看并管理运行中与已结束的后台命令、监视任务与端口",
+  "panelTraceTitle": "调用轨迹",
+  "panelTraceDesc": "按轮排查系统提示词、工具调用、模型请求与钩子记录",
+  "sessionMenuViewTrace": "查看调用轨迹",
+  "settingsNavGroupVCS": "代码与版本控制",
+  "settingsNavScripts": "项目脚本",
+  "settingsNavHooks": "钩子",
+  "settingsNavWebSearch": "网页搜索",
+  "settingsNavIndex": "索引库",
+  "settingsNavMemory": "记忆",
+  "sidebarPageChats": "对话",
+  "sidebarPageExtensions": "扩展",
+  "stopCanceledWakeupsToast": "已停止生成，并一并取消 {count} 个定时唤醒",
+  "@stopCanceledWakeupsToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "envSectionScripts": "项目脚本",
+  "envSectionJobs": "后台任务",
+  "envSectionWakeups": "定时任务",
+  "envSectionCompactions": "压缩记录",
+  "toolVerbBashOutput": "查看后台输出",
+  "toolVerbMonitor": "监视命令输出",
+  "toolVerbScheduleWakeup": "安排定时检查",
+  "toolVerbCronCreate": "创建定时轮询",
+  "toolVerbCronList": "列出定时任务",
+  "toolVerbCronDelete": "取消定时任务",
+  "toolVerbSkill": "加载技能",
+  "toolVerbWebSearch": "搜索网页",
+  "toolVerbWebFetch": "抓取网页",
+  "toolVerbMCPSearch": "搜索连接器工具",
+  "toolVerbMCPCall": "调用连接器工具",
+  "toolVerbLearn": "记录项目记忆",
+  "toolVerbLSP": "查询语言服务",
+  "toolVerbSymbol": "查找代码符号",
+  "toolGroupBashOutput": "查看后台输出 {count} 次",
+  "@toolGroupBashOutput": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

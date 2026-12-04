@@ -56,6 +56,8 @@ const (
 	PanelSkinStudio PanelTabKind = "skin-studio"
 	PanelReview     PanelTabKind = "review"
 	PanelPlan       PanelTabKind = "plan"
+	PanelTasks      PanelTabKind = "tasks"
+	PanelTrace      PanelTabKind = "trace"
 )
 
 // panelTab 是右侧边面板里的一个标签页。

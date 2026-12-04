@@ -46,8 +46,8 @@ func (ic Icons) Resolve() Icons {
 		return fallback
 	}
 	return Icons{
-		Tasks:       pick(ic.Tasks, icons.List),
-		Trace:       pick(ic.Trace, icons.Clock),
+		Tasks:       pick(ic.Tasks, icons.ListTodo),
+		Trace:       pick(ic.Trace, icons.History),
 		Filter:      pick(ic.Filter, icons.ListFilter),
 		Refresh:     pick(ic.Refresh, icons.RefreshCw),
 		CollapseAll: pick(ic.CollapseAll, icons.ChevronsDownUp),

@@ -50,8 +50,11 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.ModelMenuOpen {
 		a.Bus.BuildModelMenu(c, p)
 	}
-	if a.EnvCard.HasOpenOverlay() {
+	if a.EnvCard.HasOpenOverlay() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen {
 		a.buildEnvironmentOverlays(c, p)
+	}
+	if a.Bus.BuildDiagnosticsOverlays != nil {
+		a.Bus.BuildDiagnosticsOverlays(c, p)
 	}
 	if a.EnvCommitState != nil && a.EnvCommitState.CommitDialogOpen {
 		a.Bus.BuildEnvCommitDialogOverlay(c, p)
@@ -62,6 +65,9 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 		a.Bus.BuildSettingsModelsOverlays(c, p)
 		a.Bus.BuildCommandsSettingsOverlays(c, p)
 		a.Bus.BuildPersonalizationSettingsOverlays(c, p)
+		if a.Bus.BuildScriptsSettingsOverlays != nil {
+			a.Bus.BuildScriptsSettingsOverlays(c, p)
+		}
 	}
 	if a.SessionList.Rename != nil {
 		a.Bus.BuildSessionRenameDialog(c, p)

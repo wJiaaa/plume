@@ -26,6 +26,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		(a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
 		(a.SettingsSection == state.SecCommands && a.commandsState().HasChildOverlay()) ||
 		(a.SettingsSection == state.SecPersonalization && a.personalizationState().HasChildOverlay()) ||
+		(a.SettingsSection == state.SecScripts && a.AgentRuntime.ScriptsSettings.HasChildOverlay()) ||
 		a.HasSessionDialog() ||
 		a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() ||
 		a.ArchivedClearConfirm ||

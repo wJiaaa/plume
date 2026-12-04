@@ -256,6 +256,12 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 			a.CloseSessionMenu()
 			a.Bus.ExportSessionMarkdown(summary.ID)
 		})
+		a.sessionMenuItem(c, "smenu-view-trace", icons.History, m.SessionMenuViewTrace(), false, rowRadius, p, func() {
+			a.CloseSessionMenu()
+			if a.Bus.OpenTracePanel != nil {
+				a.Bus.OpenTracePanel(c, summary.ID)
+			}
+		})
 		a.sessionMenuItem(c, "smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, rowRadius, p, func() {
 			c.WriteClipboard(summary.ID)
 			a.CloseSessionMenu()

@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/tools"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/ops"
@@ -31,6 +32,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/turnhost"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -125,6 +127,15 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		a.Agent.SetPresetStore(a.AgentRuntime.PromptPresets)
 		a.Agent.SetScratchManager(a.AgentRuntime.ScratchMgr)
 		a.Agent.SetFileChangesManager(a.AgentRuntime.Workflow.FileChanges)
+		turnhost.InitPhase5Runtime(&a.App, reg, func(sid, payload string) {
+			if a.Update != nil && sid != "" && payload != "" {
+				a.Update(func() {
+					if v := a.Views[sid]; v != nil && !v.Disposed {
+						a.sendMessageToViewWithDelivery(v, false, payload, nil, nil, commands.DeliveryFollowUp, false)
+					}
+				})
+			}
+		})
 		fcStore := a.AgentRuntime.Workflow.FileChanges.Store
 		lifeCtx := a.LifeCtx
 		a.TurnWG.Add(1)
@@ -144,6 +155,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 				}
 			}
 			_ = fcStore.Prune(alive)
+			turnhost.PruneOrphanDiagnostics(&a.App, alive)
 		}()
 	}
 	go sidebarproj.WriteProjectsInOrder(&a.App)
@@ -183,6 +195,7 @@ func (a *app) close() {
 		case <-time.After(2 * time.Second):
 		}
 		deskwin.CloseAllSessionTerminals(&a.App)
+		turnhost.ClosePhase5Runtime(&a.App)
 		a.closeQueueDBWriter()
 		a.PrefsWriter.Close()
 		sidebarproj.CloseProjectWriter(&a.App)

@@ -110,3 +110,15 @@ func TogglePanel(a *state.App, c *ui.Context) {
 func TogglePanelKindShortcut(a *state.App, c *ui.Context, kind state.PanelTabKind) {
 	(&view{App: a}).togglePanelKindShortcut(c, kind)
 }
+
+func OpenTasksPanel(a *state.App, c *ui.Context, locateJobID string) {
+	(&view{App: a}).openTasksPanel(c, locateJobID)
+}
+
+func OpenTracePanel(a *state.App, c *ui.Context, sessionID string) {
+	(&view{App: a}).openTracePanel(c, sessionID)
+}
+
+func BuildDiagnosticsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
+	(&view{App: a}).buildDiagnosticsOverlays(c, p)
+}

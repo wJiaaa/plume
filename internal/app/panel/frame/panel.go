@@ -47,6 +47,10 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	filesHint := "Ctrl+P"
 	termKeys := []string{"Ctrl", "`"}
 	termHint := "Ctrl+`"
+	tasksKeys := []string{"Ctrl", "J"}
+	tasksHint := "Ctrl+J"
+	traceKeys := []string{"Ctrl", "L"}
+	traceHint := "Ctrl+L"
 	if mac {
 		gitKeys = []string{"⌘", "⇧", "G"}
 		gitHint = "⌘ ⇧ G"
@@ -54,6 +58,10 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 		filesHint = "⌘ P"
 		termKeys = []string{"⌃", "`"}
 		termHint = "⌃ `"
+		tasksKeys = []string{"⌘", "J"}
+		tasksHint = "⌘ J"
+		traceKeys = []string{"⌘", "L"}
+		traceHint = "⌘ L"
 	}
 	return []panelCatalogEntry{
 		{
@@ -85,6 +93,26 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: termHint,
 			tailKey:      ui.KeyBackquote,
 			multiple:     true,
+		},
+		{
+			kind:         state.PanelTasks,
+			title:        m.PanelTasksTitle(),
+			description:  m.PanelTasksDesc(),
+			icon:         icons.ListTodo,
+			shortcutKeys: tasksKeys,
+			shortcutHint: tasksHint,
+			tailKey:      ui.KeyJ,
+			multiple:     false,
+		},
+		{
+			kind:         state.PanelTrace,
+			title:        m.PanelTraceTitle(),
+			description:  m.PanelTraceDesc(),
+			icon:         icons.History,
+			shortcutKeys: traceKeys,
+			shortcutHint: traceHint,
+			tailKey:      ui.KeyL,
+			multiple:     false,
 		},
 		{
 			kind:        state.PanelSkinStudio,
@@ -125,6 +153,10 @@ func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 			return tab.Plan.Title
 		}
 		return m.PlanPanelTab()
+	case state.PanelTasks:
+		return m.PanelTasksTitle()
+	case state.PanelTrace:
+		return m.PanelTraceTitle()
 	default:
 		return terminal.TerminalTabDisplayLabel(tab, m)
 	}
@@ -156,6 +188,10 @@ func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 		return icons.FileCode
 	case state.PanelPlan:
 		return icons.FileText
+	case state.PanelTasks:
+		return icons.ListTodo
+	case state.PanelTrace:
+		return icons.History
 	default:
 		return icons.SquareTerminal
 	}

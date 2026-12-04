@@ -264,4 +264,15 @@ type Bus struct {
 	ResolvePlanApproval    func(id string, reply statewf.PlanReply)
 	RetryTurnFromTodo      func(c *ui.Context)
 	PanelFocusWithin       func(c *ui.Context) bool
+
+	// Phase 5：后台任务、调用轨迹、项目脚本与工作树等待条协同
+	OpenTasksPanel               func(c *ui.Context, locateJobID string)
+	OpenTracePanel               func(c *ui.Context, sessionID string)
+	OpenScriptsSettings          func(projectID string)
+	BuildDiagnosticsOverlays     func(c *ui.Context, p theme.Palette)
+	BuildScriptsSettingsOverlays func(c *ui.Context, p theme.Palette)
+	BuildSetupStatusBar          func(c *ui.Context, p theme.Palette)
+	RunProjectScript             func(c *ui.Context, sessionID, projectID, cwd, scriptID string)
+	StopProjectScript            func(sessionID, jobID string)
+	RefreshTraceForSession       func(sessionID string)
 }

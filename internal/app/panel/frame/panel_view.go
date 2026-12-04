@@ -105,6 +105,10 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 		preview.BuildReviewPane(a.App, c, tab, p)
 	case state.PanelPlan:
 		plan.BuildPlanPane(a.App, c, tab, p)
+	case state.PanelTasks:
+		a.buildTasksPane(c, p)
+	case state.PanelTrace:
+		a.buildTracePane(c, p)
 	default:
 		terminal.BuildTerminalPane(a.App, c, tab, p, frozenTermW)
 	}

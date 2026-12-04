@@ -18,7 +18,6 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // environmentOpenTargets 读取已预热的本机编辑器缓存组装「打开方式」目标列表，
@@ -236,9 +235,11 @@ func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.Appr
 func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
 	sessionID := a.CurrentID
 	cwd := a.SessionCWD(sessionID)
+	proj := a.ProjectForSession(sessionID)
 	host := envview.Host{
 		SessionID:   sessionID,
 		CWD:         cwd,
+		HasProject:  proj != nil,
 		Running:     a.IsRunning(sessionID),
 		Reduced:     a.ReduceMotion(c),
 		Prefs:       a.Prefs.EnvironmentCardPrefs(),
@@ -259,43 +260,4 @@ func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails
 	a.Bus.PopulateEnvironmentGitHost(&host, cwd)
 	a.populateEnvironmentRefHost(c, &host, a.CurrentView())
 	return host
-}
-
-func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
-	if a.CurrentID == "" {
-		return
-	}
-	m := locales.In(c.Locale())
-	host := a.environmentHost(c, m, false)
-	sections := envview.BuildSections(c, p, m, &a.EnvCard, host)
-	envview.BuildToggle(c, p, m, &a.EnvCard, host, sections)
-}
-
-func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
-	if a.CurrentID == "" || sv == nil {
-		return
-	}
-	prefs := a.Prefs.EnvironmentCardPrefs()
-	if !prefs.Open {
-		progress, moving, _ := a.EnvCard.Motion.Sample(c.Now())
-		if !moving && progress <= 0.001 {
-			a.EnvCard.ResetForSession(a.CurrentID, a.SessionCWD(a.CurrentID))
-			return
-		}
-	}
-	m := locales.In(c.Locale())
-	host := a.environmentHost(c, m, true)
-	sections := envview.BuildSections(c, p, m, &a.EnvCard, host)
-	envview.BuildCard(c, p, m, &a.EnvCard, host, width, sections)
-}
-
-func (a *view) buildEnvironmentOverlays(c *ui.Context, p theme.Palette) {
-	if a.CurrentID == "" {
-		a.EnvCard.CloseMenus()
-		return
-	}
-	m := locales.In(c.Locale())
-	host := a.environmentHost(c, m, true)
-	sections := envview.BuildSections(c, p, m, &a.EnvCard, host)
-	envview.BuildOverlays(c, p, m, &a.EnvCard, host, sections)
 }

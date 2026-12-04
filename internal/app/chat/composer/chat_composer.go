@@ -158,6 +158,9 @@ func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 				}
 				cards.BuildInlineTodoCard(a.App, c, view, colW, p)
 			}
+			if !centered && a.Bus.BuildSetupStatusBar != nil {
+				a.Bus.BuildSetupStatusBar(c, p)
+			}
 			chattools.BuildApprovalBanner(a.App, c, p)
 			if view != nil && len(view.Queue) > 0 {
 				a.buildQueueStrip(c, view, p)

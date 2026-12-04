@@ -2,11 +2,17 @@
 package state
 
 import (
+	statediag "plume/internal/app/state/diagnostics"
+	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/runtime/bgjobs"
+	corediag "plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
+	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/core/workspace/scratch"
 )
 
@@ -19,12 +25,27 @@ type ContextSegment struct {
 	Tokens int
 }
 
-// AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器、项目告警缓存与 Phase 4 工作流运行态。
+// AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器、项目告警缓存、Phase 4 工作流运行态与 Phase 5 诊断/脚本运行态。
 type AgentRuntimeState struct {
 	PromptPresets     *prompt.PresetStore
 	ScratchMgr        *scratch.Manager
 	ProjectNoticeSigs map[string]string
 	Workflow          statewf.Runtime
+
+	// Phase 5 运行时引擎与界面状态
+	BgJobs          *bgjobs.Manager
+	Wakeups         *wakeups.Manager
+	Diagnostics     *corediag.Store
+	Scripts         *corescripts.Store
+	WorktreeInit    corescripts.WorktreeInitRunner
+	TermExec        bgjobs.TerminalExecutor
+	JobsPanel       statediag.JobsPanelState
+	TracePanel      statediag.TracePanelState
+	ScriptsSettings statediag.ScriptsSettingsState
+	SetupBar        statediag.SetupStatusBar
+	EnvRegistry     *envreg.Registry
+	EnvRuntime      envreg.RuntimeState
+	RunningScripts  map[string]*envreg.RunningScriptInfo
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

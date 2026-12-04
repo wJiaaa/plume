@@ -131,7 +131,12 @@ func (a *app) wireBus() {
 	a.Bus.RequestPermissionModeChange = bind1(s, chattools.RequestPermissionModeChange)
 	a.Bus.SyncSessionModelAndEffortOnSwitch = bind0(s, chatmodelmenu.SyncSessionModelAndEffortOnSwitch)
 	a.Bus.OnWorkspaceChanged = bind0(s, sidebarproj.OnWorkspaceChanged)
-	a.Bus.OnSessionArchivedOrDeleted = bind3(s, deskwin.OnSessionArchivedOrDeleted)
+	a.Bus.OnSessionArchivedOrDeleted = func(sid string, archived, deleted bool) {
+		if archived || deleted {
+			turnhost.OnSessionArchivedRuntime(s, sid)
+		}
+		deskwin.OnSessionArchivedOrDeleted(s, sid, archived, deleted)
+	}
 	a.Bus.RestoreSessionPanelState = bind1(s, deskwin.RestoreSessionPanelState)
 	a.Bus.ExportAllSQLite = a.exportAllSQLite
 	a.Bus.GarbageCollectMediaAsync = bind0(s, deskmedia.GarbageCollectMediaAsync)
@@ -351,5 +356,17 @@ func (a *app) wireBus() {
 	}
 	a.Bus.PanelFocusWithin = func(c *ui.Context) bool {
 		return panelframe.PanelFocusWithin(s, c)
+	}
+	a.Bus.OpenTasksPanel = bind2(s, panelframe.OpenTasksPanel)
+	a.Bus.OpenTracePanel = bind2(s, panelframe.OpenTracePanel)
+	a.Bus.OpenScriptsSettings = bind1(s, setdialog.OpenScriptsSettings)
+	a.Bus.BuildDiagnosticsOverlays = bind2(s, panelframe.BuildDiagnosticsOverlays)
+	a.Bus.BuildScriptsSettingsOverlays = bind2(s, setdialog.BuildScriptsSettingsOverlays)
+	a.Bus.BuildSetupStatusBar = bind2(s, setdialog.BuildSetupStatusBar)
+	a.Bus.RunProjectScript = func(c *ui.Context, sid, projectID, cwd, scriptID string) {
+		turnhost.RunProjectScript(s, c, sid, projectID, cwd, scriptID)
+	}
+	a.Bus.StopProjectScript = func(sid, jobID string) {
+		turnhost.StopProjectScript(s, sid, jobID)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -268,8 +269,15 @@ func (a *view) buildInlineGroupThought(c *ui.Context, view *state.SessionView, g
 func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
 	itemKey := fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.Id)
 	live := !tc.Done
+	bgLiveJobID := ""
+	if tc.Done && a.AgentRuntime.BgJobs != nil && (tc.Name == "bash" || tc.Name == "monitor") {
+		if snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(view.Id, tc.Id); ok && (snap.Status == bgjobs.StatusRunning || snap.Status == bgjobs.StatusStopping) {
+			live = true
+			bgLiveJobID = snap.ID
+		}
+	}
 	// 开跑了、还没结果的才算在跑：参数还在写、排着、等批准的照它自己的图标画，不转圈、不计秒、不提亮（对齐 ToolGroup.tsx running）。
-	running := live && !tc.StartedAt.IsZero()
+	running := live && (!tc.StartedAt.IsZero() || bgLiveJobID != "")
 	expandable := !tc.Pending || tc.Done
 	m := locales.In(c.Locale())
 	lbl := FormatToolCallLabelFor(m, tc, live, cwd)
@@ -340,6 +348,10 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, groupKey
 		var detailShown float32
 		if expandable {
 			row.OnClick(func() {
+				if bgLiveJobID != "" && a.Bus.OpenTasksPanel != nil {
+					a.Bus.OpenTasksPanel(c, bgLiveJobID)
+					return
+				}
 				shrinking := float32(0)
 				if tc.Expanded {
 					shrinking = detailShown

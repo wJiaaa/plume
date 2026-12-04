@@ -43,6 +43,21 @@ func BuildPersonalizationSettingsOverlays(a *state.App, c *ui.Context, p theme.P
 	(&view{App: a}).buildPersonalizationSettingsOverlays(c, p)
 }
 
+// OpenScriptsSettings 打开设置弹窗并定位到「项目脚本」页（可选指定初始项目作用域）。
+func OpenScriptsSettings(a *state.App, projectID string) {
+	(&view{App: a}).openScriptsSettings(projectID)
+}
+
+// BuildScriptsSettingsOverlays 渲染项目脚本设置页的作用域菜单、480px 编辑弹窗与确认弹窗。
+func BuildScriptsSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
+	(&view{App: a}).buildScriptsSettingsOverlays(c, p)
+}
+
+// BuildSetupStatusBar 渲染工作树初始化同步屏障期间位于输入框上方的等待状态条。
+func BuildSetupStatusBar(a *state.App, c *ui.Context, p theme.Palette) {
+	(&view{App: a}).buildSetupStatusBar(c, p)
+}
+
 // RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
 func RefreshSettingsPersonalization(a *state.App) {
 	st := (&view{App: a}).personalizationState()

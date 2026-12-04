@@ -76,6 +76,10 @@ func (a *view) panelConsumesEscape(c *ui.Context) bool {
 		if tab.Plan != nil && (tab.Plan.PickerOpen || tab.Plan.CommentInputHandle.Focused(c)) {
 			return true
 		}
+	case state.PanelTrace:
+		if a.AgentRuntime.TracePanel.SearchHandle.Focused(c) || a.AgentRuntime.TracePanel.SelectedEntryID != "" {
+			return true
+		}
 	}
 	return false
 }
@@ -185,6 +189,10 @@ func (a *view) launchPanelKind(c *ui.Context, kind state.PanelTabKind) {
 		a.addTerminalTab(c)
 	case state.PanelSkinStudio:
 		skinstudio.OpenSkinStudioPanel(a.App, c)
+	case state.PanelTasks:
+		a.openTasksPanel(c, "")
+	case state.PanelTrace:
+		a.openTracePanel(c, a.CurrentID)
 	}
 }
 
@@ -211,6 +219,10 @@ func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 		git.OpenGitPanel(a.App, c)
 	case state.PanelSkinStudio:
 		skinstudio.OpenSkinStudioPanel(a.App, c)
+	case state.PanelTasks:
+		a.openTasksPanel(c, "")
+	case state.PanelTrace:
+		a.openTracePanel(c, a.CurrentID)
 	case state.PanelTerminal:
 		for i := len(a.PanelTabs) - 1; i >= 0; i-- {
 			if a.PanelTabs[i].Kind == state.PanelTerminal {

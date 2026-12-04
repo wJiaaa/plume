@@ -43,8 +43,8 @@ func (ic Icons) Resolve() Icons {
 	}
 	return Icons{
 		Play:      pick(ic.Play, icons.Play),
-		Test:      pick(ic.Test, icons.CheckCircle),
-		Lint:      pick(ic.Lint, icons.CheckSquare),
+		Test:      pick(ic.Test, icons.FlaskConical),
+		Lint:      pick(ic.Lint, icons.ListChecks),
 		Configure: pick(ic.Configure, icons.Wrench),
 		Build:     pick(ic.Build, icons.Hammer),
 		Debug:     pick(ic.Debug, icons.Bug),

@@ -18614,3 +18614,335 @@ func ChatAttachmentTooManyToast(count int, dropped int) string {
 func (msgs Messages) ChatAttachmentTooManyToast(count int, dropped int) string {
 	return Catalog.Format(msgs.locale, "chatAttachmentTooManyToast", map[string]any{"count": count, "dropped": dropped})
 }
+
+// PanelTasksTitle says "后台任务"
+// in the language the app shows.
+func PanelTasksTitle() string { return In(i18n.Locale()).PanelTasksTitle() }
+
+// PanelTasksTitle says "后台任务"
+// in the language of msgs.
+func (msgs Messages) PanelTasksTitle() string {
+	return Catalog.Format(msgs.locale, "panelTasksTitle", nil)
+}
+
+// PanelTasksDesc says "查看并管理运行中与已结束的后台命令、监视任务与端口"
+// in the language the app shows.
+func PanelTasksDesc() string { return In(i18n.Locale()).PanelTasksDesc() }
+
+// PanelTasksDesc says "查看并管理运行中与已结束的后台命令、监视任务与端口"
+// in the language of msgs.
+func (msgs Messages) PanelTasksDesc() string {
+	return Catalog.Format(msgs.locale, "panelTasksDesc", nil)
+}
+
+// PanelTraceTitle says "调用轨迹"
+// in the language the app shows.
+func PanelTraceTitle() string { return In(i18n.Locale()).PanelTraceTitle() }
+
+// PanelTraceTitle says "调用轨迹"
+// in the language of msgs.
+func (msgs Messages) PanelTraceTitle() string {
+	return Catalog.Format(msgs.locale, "panelTraceTitle", nil)
+}
+
+// PanelTraceDesc says "按轮排查系统提示词、工具调用、模型请求与钩子记录"
+// in the language the app shows.
+func PanelTraceDesc() string { return In(i18n.Locale()).PanelTraceDesc() }
+
+// PanelTraceDesc says "按轮排查系统提示词、工具调用、模型请求与钩子记录"
+// in the language of msgs.
+func (msgs Messages) PanelTraceDesc() string {
+	return Catalog.Format(msgs.locale, "panelTraceDesc", nil)
+}
+
+// SessionMenuViewTrace says "查看调用轨迹"
+// in the language the app shows.
+func SessionMenuViewTrace() string { return In(i18n.Locale()).SessionMenuViewTrace() }
+
+// SessionMenuViewTrace says "查看调用轨迹"
+// in the language of msgs.
+func (msgs Messages) SessionMenuViewTrace() string {
+	return Catalog.Format(msgs.locale, "sessionMenuViewTrace", nil)
+}
+
+// SettingsNavGroupVCS says "代码与版本控制"
+// in the language the app shows.
+func SettingsNavGroupVCS() string { return In(i18n.Locale()).SettingsNavGroupVCS() }
+
+// SettingsNavGroupVCS says "代码与版本控制"
+// in the language of msgs.
+func (msgs Messages) SettingsNavGroupVCS() string {
+	return Catalog.Format(msgs.locale, "settingsNavGroupVCS", nil)
+}
+
+// SettingsNavScripts says "项目脚本"
+// in the language the app shows.
+func SettingsNavScripts() string { return In(i18n.Locale()).SettingsNavScripts() }
+
+// SettingsNavScripts says "项目脚本"
+// in the language of msgs.
+func (msgs Messages) SettingsNavScripts() string {
+	return Catalog.Format(msgs.locale, "settingsNavScripts", nil)
+}
+
+// SettingsNavHooks says "钩子"
+// in the language the app shows.
+func SettingsNavHooks() string { return In(i18n.Locale()).SettingsNavHooks() }
+
+// SettingsNavHooks says "钩子"
+// in the language of msgs.
+func (msgs Messages) SettingsNavHooks() string {
+	return Catalog.Format(msgs.locale, "settingsNavHooks", nil)
+}
+
+// SettingsNavWebSearch says "网页搜索"
+// in the language the app shows.
+func SettingsNavWebSearch() string { return In(i18n.Locale()).SettingsNavWebSearch() }
+
+// SettingsNavWebSearch says "网页搜索"
+// in the language of msgs.
+func (msgs Messages) SettingsNavWebSearch() string {
+	return Catalog.Format(msgs.locale, "settingsNavWebSearch", nil)
+}
+
+// SettingsNavIndex says "索引库"
+// in the language the app shows.
+func SettingsNavIndex() string { return In(i18n.Locale()).SettingsNavIndex() }
+
+// SettingsNavIndex says "索引库"
+// in the language of msgs.
+func (msgs Messages) SettingsNavIndex() string {
+	return Catalog.Format(msgs.locale, "settingsNavIndex", nil)
+}
+
+// SettingsNavMemory says "记忆"
+// in the language the app shows.
+func SettingsNavMemory() string { return In(i18n.Locale()).SettingsNavMemory() }
+
+// SettingsNavMemory says "记忆"
+// in the language of msgs.
+func (msgs Messages) SettingsNavMemory() string {
+	return Catalog.Format(msgs.locale, "settingsNavMemory", nil)
+}
+
+// SidebarPageChats says "对话"
+// in the language the app shows.
+func SidebarPageChats() string { return In(i18n.Locale()).SidebarPageChats() }
+
+// SidebarPageChats says "对话"
+// in the language of msgs.
+func (msgs Messages) SidebarPageChats() string {
+	return Catalog.Format(msgs.locale, "sidebarPageChats", nil)
+}
+
+// SidebarPageExtensions says "扩展"
+// in the language the app shows.
+func SidebarPageExtensions() string { return In(i18n.Locale()).SidebarPageExtensions() }
+
+// SidebarPageExtensions says "扩展"
+// in the language of msgs.
+func (msgs Messages) SidebarPageExtensions() string {
+	return Catalog.Format(msgs.locale, "sidebarPageExtensions", nil)
+}
+
+// StopCanceledWakeupsToast says "已停止生成，并一并取消 {count} 个定时唤醒"
+// in the language the app shows.
+func StopCanceledWakeupsToast(count int) string {
+	return In(i18n.Locale()).StopCanceledWakeupsToast(count)
+}
+
+// StopCanceledWakeupsToast says "已停止生成，并一并取消 {count} 个定时唤醒"
+// in the language of msgs.
+func (msgs Messages) StopCanceledWakeupsToast(count int) string {
+	return Catalog.Format(msgs.locale, "stopCanceledWakeupsToast", map[string]any{"count": count})
+}
+
+// EnvSectionScripts says "项目脚本"
+// in the language the app shows.
+func EnvSectionScripts() string { return In(i18n.Locale()).EnvSectionScripts() }
+
+// EnvSectionScripts says "项目脚本"
+// in the language of msgs.
+func (msgs Messages) EnvSectionScripts() string {
+	return Catalog.Format(msgs.locale, "envSectionScripts", nil)
+}
+
+// EnvSectionJobs says "后台任务"
+// in the language the app shows.
+func EnvSectionJobs() string { return In(i18n.Locale()).EnvSectionJobs() }
+
+// EnvSectionJobs says "后台任务"
+// in the language of msgs.
+func (msgs Messages) EnvSectionJobs() string {
+	return Catalog.Format(msgs.locale, "envSectionJobs", nil)
+}
+
+// EnvSectionWakeups says "定时任务"
+// in the language the app shows.
+func EnvSectionWakeups() string { return In(i18n.Locale()).EnvSectionWakeups() }
+
+// EnvSectionWakeups says "定时任务"
+// in the language of msgs.
+func (msgs Messages) EnvSectionWakeups() string {
+	return Catalog.Format(msgs.locale, "envSectionWakeups", nil)
+}
+
+// EnvSectionCompactions says "压缩记录"
+// in the language the app shows.
+func EnvSectionCompactions() string { return In(i18n.Locale()).EnvSectionCompactions() }
+
+// EnvSectionCompactions says "压缩记录"
+// in the language of msgs.
+func (msgs Messages) EnvSectionCompactions() string {
+	return Catalog.Format(msgs.locale, "envSectionCompactions", nil)
+}
+
+// ToolVerbBashOutput says "查看后台输出"
+// in the language the app shows.
+func ToolVerbBashOutput() string { return In(i18n.Locale()).ToolVerbBashOutput() }
+
+// ToolVerbBashOutput says "查看后台输出"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBashOutput() string {
+	return Catalog.Format(msgs.locale, "toolVerbBashOutput", nil)
+}
+
+// ToolVerbMonitor says "监视命令输出"
+// in the language the app shows.
+func ToolVerbMonitor() string { return In(i18n.Locale()).ToolVerbMonitor() }
+
+// ToolVerbMonitor says "监视命令输出"
+// in the language of msgs.
+func (msgs Messages) ToolVerbMonitor() string {
+	return Catalog.Format(msgs.locale, "toolVerbMonitor", nil)
+}
+
+// ToolVerbScheduleWakeup says "安排定时检查"
+// in the language the app shows.
+func ToolVerbScheduleWakeup() string { return In(i18n.Locale()).ToolVerbScheduleWakeup() }
+
+// ToolVerbScheduleWakeup says "安排定时检查"
+// in the language of msgs.
+func (msgs Messages) ToolVerbScheduleWakeup() string {
+	return Catalog.Format(msgs.locale, "toolVerbScheduleWakeup", nil)
+}
+
+// ToolVerbCronCreate says "创建定时轮询"
+// in the language the app shows.
+func ToolVerbCronCreate() string { return In(i18n.Locale()).ToolVerbCronCreate() }
+
+// ToolVerbCronCreate says "创建定时轮询"
+// in the language of msgs.
+func (msgs Messages) ToolVerbCronCreate() string {
+	return Catalog.Format(msgs.locale, "toolVerbCronCreate", nil)
+}
+
+// ToolVerbCronList says "列出定时任务"
+// in the language the app shows.
+func ToolVerbCronList() string { return In(i18n.Locale()).ToolVerbCronList() }
+
+// ToolVerbCronList says "列出定时任务"
+// in the language of msgs.
+func (msgs Messages) ToolVerbCronList() string {
+	return Catalog.Format(msgs.locale, "toolVerbCronList", nil)
+}
+
+// ToolVerbCronDelete says "取消定时任务"
+// in the language the app shows.
+func ToolVerbCronDelete() string { return In(i18n.Locale()).ToolVerbCronDelete() }
+
+// ToolVerbCronDelete says "取消定时任务"
+// in the language of msgs.
+func (msgs Messages) ToolVerbCronDelete() string {
+	return Catalog.Format(msgs.locale, "toolVerbCronDelete", nil)
+}
+
+// ToolVerbSkill says "加载技能"
+// in the language the app shows.
+func ToolVerbSkill() string { return In(i18n.Locale()).ToolVerbSkill() }
+
+// ToolVerbSkill says "加载技能"
+// in the language of msgs.
+func (msgs Messages) ToolVerbSkill() string {
+	return Catalog.Format(msgs.locale, "toolVerbSkill", nil)
+}
+
+// ToolVerbWebSearch says "搜索网页"
+// in the language the app shows.
+func ToolVerbWebSearch() string { return In(i18n.Locale()).ToolVerbWebSearch() }
+
+// ToolVerbWebSearch says "搜索网页"
+// in the language of msgs.
+func (msgs Messages) ToolVerbWebSearch() string {
+	return Catalog.Format(msgs.locale, "toolVerbWebSearch", nil)
+}
+
+// ToolVerbWebFetch says "抓取网页"
+// in the language the app shows.
+func ToolVerbWebFetch() string { return In(i18n.Locale()).ToolVerbWebFetch() }
+
+// ToolVerbWebFetch says "抓取网页"
+// in the language of msgs.
+func (msgs Messages) ToolVerbWebFetch() string {
+	return Catalog.Format(msgs.locale, "toolVerbWebFetch", nil)
+}
+
+// ToolVerbMCPSearch says "搜索连接器工具"
+// in the language the app shows.
+func ToolVerbMCPSearch() string { return In(i18n.Locale()).ToolVerbMCPSearch() }
+
+// ToolVerbMCPSearch says "搜索连接器工具"
+// in the language of msgs.
+func (msgs Messages) ToolVerbMCPSearch() string {
+	return Catalog.Format(msgs.locale, "toolVerbMCPSearch", nil)
+}
+
+// ToolVerbMCPCall says "调用连接器工具"
+// in the language the app shows.
+func ToolVerbMCPCall() string { return In(i18n.Locale()).ToolVerbMCPCall() }
+
+// ToolVerbMCPCall says "调用连接器工具"
+// in the language of msgs.
+func (msgs Messages) ToolVerbMCPCall() string {
+	return Catalog.Format(msgs.locale, "toolVerbMCPCall", nil)
+}
+
+// ToolVerbLearn says "记录项目记忆"
+// in the language the app shows.
+func ToolVerbLearn() string { return In(i18n.Locale()).ToolVerbLearn() }
+
+// ToolVerbLearn says "记录项目记忆"
+// in the language of msgs.
+func (msgs Messages) ToolVerbLearn() string {
+	return Catalog.Format(msgs.locale, "toolVerbLearn", nil)
+}
+
+// ToolVerbLSP says "查询语言服务"
+// in the language the app shows.
+func ToolVerbLSP() string { return In(i18n.Locale()).ToolVerbLSP() }
+
+// ToolVerbLSP says "查询语言服务"
+// in the language of msgs.
+func (msgs Messages) ToolVerbLSP() string {
+	return Catalog.Format(msgs.locale, "toolVerbLSP", nil)
+}
+
+// ToolVerbSymbol says "查找代码符号"
+// in the language the app shows.
+func ToolVerbSymbol() string { return In(i18n.Locale()).ToolVerbSymbol() }
+
+// ToolVerbSymbol says "查找代码符号"
+// in the language of msgs.
+func (msgs Messages) ToolVerbSymbol() string {
+	return Catalog.Format(msgs.locale, "toolVerbSymbol", nil)
+}
+
+// ToolGroupBashOutput says "查看后台输出 {count} 次"
+// in the language the app shows.
+func ToolGroupBashOutput(count int) string { return In(i18n.Locale()).ToolGroupBashOutput(count) }
+
+// ToolGroupBashOutput says "查看后台输出 {count} 次"
+// in the language of msgs.
+func (msgs Messages) ToolGroupBashOutput(count int) string {
+	return Catalog.Format(msgs.locale, "toolGroupBashOutput", map[string]any{"count": count})
+}

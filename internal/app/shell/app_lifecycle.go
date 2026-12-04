@@ -16,6 +16,7 @@ import (
 	"plume/internal/infra/locales"
 
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 )
@@ -325,6 +326,9 @@ func (a *app) stopSession(sessionID string) {
 	view.PendingResend = nil
 	a.unsteerSessionQueue(view, false)
 	view.Cancel()
+	if canceled := turnhost.StopSessionRuntime(&a.App, view.Id); canceled > 0 {
+		turnhost.NotifyStoppedWithWakeups(&a.App, canceled)
+	}
 	deskwin.NotifyPopoutWindows(&a.App)
 	if a.Update != nil {
 		a.Update(func() {})

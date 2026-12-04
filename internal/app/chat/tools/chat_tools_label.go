@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 
 	"plume/internal/app/state"
+	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/infra/locales"
 )
 
@@ -160,6 +161,17 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 			verb = m.ToolVerbRunning()
 		}
 		return ToolCallLabel{Verb: verb, Subject: sub}
+	case "cron_create":
+		cronExpr := strings.TrimSpace(ExtractToolJSONString(args.Effective, "cron"))
+		desc := wakeups.DescribeCron(cronExpr, strings.HasPrefix(string(i18n.Locale()), "zh"))
+		subj := desc
+		if subj == "" {
+			subj = cronExpr
+		}
+		return ToolCallLabel{Verb: m.ToolVerbCronCreate(), Subject: subj}
+	case "schedule_wakeup":
+		reason := strings.TrimSpace(ExtractToolJSONString(args.Effective, "reason"))
+		return ToolCallLabel{Verb: m.ToolVerbScheduleWakeup(), Subject: reason}
 	case "skin_studio_theme":
 		verb := m.SkinStudioToolVerb()
 		if running {
@@ -195,37 +207,6 @@ func (l ToolCallLabel) plainText() string {
 
 func toolDisplayName(name string) string {
 	return toolDisplayNameFor(locales.In(i18n.Locale()), name)
-}
-
-func toolDisplayNameFor(m locales.Messages, name string) string {
-	switch name {
-	case "read":
-		return m.ToolVerbRead()
-	case "write":
-		return m.ToolVerbCreate()
-	case "edit":
-		return m.ToolVerbEdit()
-	case "ls":
-		return m.ToolVerbList()
-	case "glob":
-		return m.ToolFoundFiles()
-	case "grep":
-		return m.ToolVerbSearch()
-	case "recall":
-		return m.ToolVerbRecall()
-	case "bash":
-		return m.ToolVerbRun()
-	case "skin_studio_theme":
-		return m.SkinStudioToolVerb()
-	case "todo_write":
-		return m.ToolVerbTodoWrite()
-	case "ask_user":
-		return m.ToolVerbAskUser()
-	case "submit_plan":
-		return m.ToolVerbSubmitPlan()
-	default:
-		return name
-	}
 }
 
 func toolGroupHeadline(calls []*state.ToolCallEntry, running bool) string {
@@ -281,7 +262,7 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 				fp = tc.Id
 			}
 			add(tc.Name, fp, failed)
-		case "ls", "glob", "grep", "bash", "recall":
+		case "ls", "glob", "grep", "bash", "bash_output", "recall":
 			add(tc.Name, "", failed)
 		default:
 			add("other", "", failed)
@@ -307,6 +288,8 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			phrase = m.ToolGroupEditFiles(b.count)
 		case "bash":
 			phrase = m.ToolGroupRunCommands(b.count)
+		case "bash_output":
+			phrase = m.ToolGroupBashOutput(b.count)
 		case "recall":
 			phrase = m.ToolGroupRecall(b.count)
 		default:

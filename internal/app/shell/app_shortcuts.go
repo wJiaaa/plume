@@ -68,6 +68,14 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		a.CloseTransientPopovers()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelGit)
 	}
+	if c.Shortcut(ui.Cmd, ui.KeyJ) && !a.CmdKOpen {
+		a.CloseTransientPopovers()
+		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelTasks)
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyL) && !a.CmdKOpen {
+		a.CloseTransientPopovers()
+		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelTrace)
+	}
 	if !a.CmdKOpen && a.PanelOpen {
 		if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
 			if (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyF)) ||
