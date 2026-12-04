@@ -105,8 +105,12 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 	var titleProv, titleModID string
 	var titlePricing *llm.ModelPricing
 	wantAutoTitle := false
+	titleText := text
+	if displayText != "" {
+		titleText = displayText
+	}
 	if wasFirstTurn {
-		titleModel, titleProv, titleModID, titlePricing, wantAutoTitle = a.resolveAutoTitleTarget(sessionID, text, model)
+		titleModel, titleProv, titleModID, titlePricing, wantAutoTitle = a.resolveAutoTitleTarget(sessionID, titleText, model)
 	}
 	modelSnap := model
 	chosenFullModelID := model.Id
@@ -208,7 +212,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		}
 
 		if ctx.Err() == nil && wantAutoTitle && titleModel != nil {
-			a.startAutoTitleAsync(view, turnAgent, titleModel, sessionID, text, titleProv, titleModID, titlePricing, updateAndNotify)
+			a.startAutoTitleAsync(view, turnAgent, titleModel, sessionID, titleText, titleProv, titleModID, titlePricing, updateAndNotify)
 		}
 
 		// 发送前实时按当前目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。

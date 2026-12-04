@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -207,6 +208,8 @@ type Bus struct {
 	AddAttachmentsFromDialog        func()
 	TryPasteClipboardImage          func() bool
 	CopyImageToClipboard            func(svc ui.Services, relPath string) error
+	OpenSentAttachment              func(c *ui.Context, target kit.SentAttachment, onPreviewImage func())
+	BuildSentAttachmentMenu         func(c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu)
 	RemoveQueueItem                 func(view *SessionView, itemID string)
 	EditQueueItem                   func(c *ui.Context, view *SessionView, itemID string)
 	MoveQueueItem                   func(view *SessionView, itemID string, delta int)

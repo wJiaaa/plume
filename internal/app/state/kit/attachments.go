@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -220,7 +222,7 @@ func AttachmentDisplayName(name string, kind AttachmentKind, kindIndex int, m lo
 // 源代码/配置扩展名优先使用精确代码图标色，其余按 Electron 13 种门类约定色呈现。
 func AttachmentIconAndColor(name string, kind AttachmentKind, p theme.Palette) (*ui.SVG, ui.Color) {
 	if kind == AttachmentKindFolder {
-		return icons.Folder, theme.AttachmentKindColor(string(kind), p)
+		return icons.Folder, theme.FolderIconColor(p.DarkMix)
 	}
 	if kind == AttachmentKindText {
 		ext := strings.ToLower(filepath.Ext(name))
@@ -285,4 +287,53 @@ func FormatAttachmentBodilessStub(name, mimeType, path string) string {
 	}
 	b.WriteString(" — contents not included]")
 	return b.String()
+}
+
+// SentBubbleCache 按消息原始内容、附件元数据与语言缓存用户气泡的解析结果，
+// 避免流式输出或滚动期间每帧重复剥离大附件正文、扫描 bodiless 标记与切分内联芯片。
+type SentBubbleCache struct {
+	rawText     string
+	displayText string
+	locale      string
+	images      []llm.Content
+	fileRefs    []llm.FileAttachment
+	valid       bool
+
+	Spoken   string
+	Files    []SentAttachment
+	Segments []SentTextSegment
+	HasChips bool
+}
+
+// Ensure 在输入或语言未变时直接复用缓存，变化时重新计算正文、附件清单与内联芯片切分结果。
+func (c *SentBubbleCache) Ensure(rawText, displayText string, images []llm.Content, fileRefs []llm.FileAttachment, locale string, m locales.Messages) {
+	if c.valid &&
+		c.rawText == rawText &&
+		c.displayText == displayText &&
+		c.locale == locale &&
+		sameImageAttachments(c.images, images) &&
+		slices.Equal(c.fileRefs, fileRefs) {
+		return
+	}
+	c.rawText = rawText
+	c.displayText = displayText
+	c.locale = locale
+	c.images = append(c.images[:0], images...)
+	c.fileRefs = append(c.fileRefs[:0], fileRefs...)
+	c.Spoken = UserSpokenText(rawText, displayText)
+	c.Files = ResolveSentAttachments(images, fileRefs, rawText, m)
+	c.Segments, c.HasChips = SplitUserBubbleText(c.Spoken, c.Files)
+	c.valid = true
+}
+
+func sameImageAttachments(a, b []llm.Content) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Label != b[i].Label || a[i].Path != b[i].Path || a[i].SourcePath != b[i].SourcePath {
+			return false
+		}
+	}
+	return true
 }

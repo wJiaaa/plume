@@ -4,7 +4,6 @@ package action
 import (
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -75,7 +74,7 @@ func CopyButton(c *ui.Context, p theme.Palette, spec CopySpec) (ui.Element, bool
 		if spec.OnWrite != nil {
 			spec.OnWrite(spec.Text)
 		} else {
-			mygo.Clipboard.WriteText(spec.Text)
+			c.WriteClipboard(spec.Text)
 		}
 		*untilPtr = c.Now().Add(CopyFeedbackDuration)
 	}

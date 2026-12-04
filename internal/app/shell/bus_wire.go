@@ -31,6 +31,7 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/workspace/filechanges"
@@ -273,6 +274,10 @@ func (a *app) wireBus() {
 	a.Bus.AddAttachmentsFromDialog = a.addAttachmentsFromDialog
 	a.Bus.TryPasteClipboardImage = a.tryPasteClipboardImage
 	a.Bus.CopyImageToClipboard = bind2R(s, deskmedia.CopyMediaImageToClipboard)
+	a.Bus.OpenSentAttachment = bind3(s, chatcomposer.OpenSentAttachmentTarget)
+	a.Bus.BuildSentAttachmentMenu = func(c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
+		chatcomposer.BuildSentAttachmentContextMenu(s, c, target, onPreviewImage, menu)
+	}
 	a.Bus.RemoveQueueItem = a.removeQueueItem
 	a.Bus.EditQueueItem = a.editQueueItem
 	a.Bus.MoveQueueItem = a.moveQueueItem

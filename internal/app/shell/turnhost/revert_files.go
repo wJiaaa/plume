@@ -79,7 +79,7 @@ func RequestRevertWithFiles(
 		}
 		return
 	}
-	preview := strings.TrimSpace(msg.Text)
+	preview := strings.TrimSpace(msg.SpokenText())
 	if r := []rune(preview); len(r) > 60 {
 		preview = string(r[:60]) + "…"
 	}

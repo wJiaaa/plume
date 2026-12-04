@@ -2,7 +2,6 @@
 package windows
 
 import (
-	"fmt"
 	"runtime"
 	"strings"
 	"unicode/utf8"
@@ -18,49 +17,9 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
-
-func (a *view) buildRichPreviewMessage(c *ui.Context, keyPrefix string, m *state.ChatMessage, freshMount bool, p theme.Palette) {
-	text := strings.TrimSpace(m.Text)
-	if m.Mine {
-		if text == "" {
-			return
-		}
-		row := ui.Row(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.Id))).FillWidth().Justify(ui.End)
-		if m != nil {
-			anim.ApplyUserBubbleArrive(c, row, m.Id, m.SentAt, freshMount, a.ReduceMotion(c))
-		}
-		row.Children(func() {
-			ui.Box(c).MaxWidth(540).Padding(9, 13).Radius(p.RCard).Background(p.BubbleUserBg).Border(1, p.LineSoft).Children(func() {
-				var opts markdown.Options
-				opts.Theme = a.Bus.BubbleMarkdownTheme(p)
-				markdown.View(c.Key(fmt.Sprintf("%smd-%d", keyPrefix, m.Id)), text, &opts)
-			})
-		})
-		return
-	}
-	msg := locales.In(c.Locale())
-	ui.Column(c.Key(fmt.Sprintf("%sm-%d", keyPrefix, m.Id))).FillWidth().Gap(6).Children(func() {
-		if len(m.ToolCalls) > 0 {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 8).Radius(p.RSM).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-				ui.Icon(c, icons.Wrench).Size(12.5, 12.5).TextColor(p.InkFaint)
-				ui.Text(c, msg.WindowToolCallsSummary(len(m.ToolCalls))).FontSize(12).TextColor(p.InkMuted).SingleLine()
-			})
-		}
-		if text != "" {
-			var opts markdown.Options
-			opts.Theme = a.Bus.ReplyMarkdownTheme(p)
-			markdown.View(c.Key(fmt.Sprintf("%smd-%d", keyPrefix, m.Id)), text, &opts)
-		}
-		if !m.Done {
-			ui.Text(c, msg.WindowGenerating()).FontSize(12).TextColor(p.Accent)
-		}
-	})
-}
 
 // --- 独立会话窗口（在新窗口中打开）---
 

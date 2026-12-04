@@ -2,10 +2,15 @@
 package state
 
 import (
+	"path/filepath"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/ui/engines/markdown"
-	"time"
 )
 
 const (
@@ -42,6 +47,51 @@ const (
 	ReplyChunkMinBlocks    = 8
 	ReplyChunkTargetWeight = 4
 )
+
+// SpokenText 返回供用户气泡展示、复制、编辑与导航的正文；用户消息优先 DisplayText 并兜底剥离附件块。
+func (m *ChatMessage) SpokenText() string {
+	if m == nil {
+		return ""
+	}
+	if !m.Mine {
+		return m.Text
+	}
+	return kit.UserSpokenText(m.Text, m.DisplayText)
+}
+
+// ExtractFileAttachmentRefs 从待发送附件列表中提取非图片文件元数据，供落盘、气泡芯片与环境卡片展示。
+func ExtractFileAttachmentRefs(atts []PendingAttachment) []llm.FileAttachment {
+	if len(atts) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(atts))
+	var refs []llm.FileAttachment
+	for _, att := range atts {
+		if att.IsImage {
+			continue
+		}
+		p := strings.TrimSpace(att.SourcePath)
+		if p != "" {
+			p = filepath.Clean(p)
+			if _, dup := seen[p]; dup {
+				continue
+			}
+			seen[p] = struct{}{}
+		}
+		name := strings.TrimSpace(att.Name)
+		if name == "" && p != "" {
+			name = filepath.Base(p)
+		}
+		if name == "" && p == "" {
+			continue
+		}
+		refs = append(refs, llm.FileAttachment{
+			Name: name, Label: att.Label, Path: p, Kind: string(att.Kind), MediaType: att.MediaType,
+			Truncated: att.Truncated, TotalChars: att.TotalChars, Bodiless: att.Bodiless, ImageOnly: att.ImageOnly,
+		})
+	}
+	return refs
+}
 
 // replyChunkReady 判断一条回复是否可以安全走块级虚拟化：
 // 历史消息加载即完成（streamed=false）立刻可拆；本轮流式回复须等收尾淡入全部结束后才切换。

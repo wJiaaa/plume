@@ -5,14 +5,12 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"path/filepath"
 	"plume/internal/app/state/anim"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
-	"strings"
 	"time"
 )
 
@@ -364,36 +362,4 @@ func CloseThinkingTimer(msg *ChatMessage) {
 	if msg != nil && !msg.ThinkingStartedAt.IsZero() && msg.ThinkingDurationMs == 0 {
 		msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
 	}
-}
-
-// ExtractFileAttachmentRefs 从待发送附件列表中去重提取非图片本地文件元数据，供落盘与环境卡片展示。
-func ExtractFileAttachmentRefs(atts []PendingAttachment) []llm.FileAttachment {
-	if len(atts) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(atts))
-	var refs []llm.FileAttachment
-	for _, att := range atts {
-		if att.IsImage {
-			continue
-		}
-		p := strings.TrimSpace(att.SourcePath)
-		if p == "" {
-			continue
-		}
-		p = filepath.Clean(p)
-		if _, dup := seen[p]; dup {
-			continue
-		}
-		seen[p] = struct{}{}
-		name := strings.TrimSpace(att.Name)
-		if name == "" {
-			name = filepath.Base(p)
-		}
-		refs = append(refs, llm.FileAttachment{
-			Name: name, Path: p, Kind: string(att.Kind), MediaType: att.MediaType,
-			Truncated: att.Truncated, TotalChars: att.TotalChars, Bodiless: att.Bodiless, ImageOnly: att.ImageOnly,
-		})
-	}
-	return refs
 }

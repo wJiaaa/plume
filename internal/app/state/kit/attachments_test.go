@@ -86,8 +86,8 @@ func TestAttachmentIconAndPromptFormatters(t *testing.T) {
 	if ic, _ := AttachmentIconAndColor("pack.zip", AttachmentKindArchive, p); ic != icons.FileArchive {
 		t.Fatalf(".zip 应返回 FileArchive 图标")
 	}
-	if ic, _ := AttachmentIconAndColor("docs", AttachmentKindFolder, p); ic != icons.Folder {
-		t.Fatalf("目录应返回 Folder 图标")
+	if ic, col := AttachmentIconAndColor("docs", AttachmentKindFolder, p); ic != icons.Folder || col != theme.FolderIconColor(p.DarkMix) {
+		t.Fatalf("目录应返回 Folder 图标及语义文件夹蓝，got col=%+v", col)
 	}
 
 	folderPrompt := FormatAttachmentFolderPrompt("docs", "/tmp/work/docs")

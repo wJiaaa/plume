@@ -26,7 +26,7 @@ func (a *view) userInputHistory() []string {
 	var out []string
 	for i := len(view.Messages) - 1; i >= 0; i-- {
 		if view.Messages[i].Mine {
-			if t := strings.TrimSpace(view.Messages[i].Text); t != "" {
+			if t := strings.TrimSpace(view.Messages[i].SpokenText()); t != "" {
 				out = append(out, t)
 			}
 		}

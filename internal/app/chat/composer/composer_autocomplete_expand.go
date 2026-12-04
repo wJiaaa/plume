@@ -207,7 +207,7 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 						if m.IsToolResultOnly() {
 							continue
 						}
-						txt := strings.TrimSpace(m.Text())
+						txt := strings.TrimSpace(m.SpokenText())
 						if txt == "" {
 							continue
 						}

@@ -108,10 +108,7 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 		if it.Kind != state.ItemUser || it.Msg == nil || it.Msg.Steered {
 			continue
 		}
-		text := strings.TrimSpace(it.Msg.Text)
-		if text == "" && len(it.Msg.Images) > 0 {
-			text = msgs.ChatImageMessageFallback()
-		}
+		text := kit.MessagePreviewFallback(it.Msg.SpokenText(), it.Msg.Images, it.Msg.FileRefs, msgs)
 		ans := truncateUTF8Runes(answerByUserID[it.Msg.Id], 600)
 		out = append(out, navQuestion{
 			itemIdx: idx,

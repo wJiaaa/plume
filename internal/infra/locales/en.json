@@ -1797,5 +1797,6 @@
   "chatAttachmentMenuCut": "Cut",
   "chatAttachmentGoneToast": "{name} no longer exists",
   "chatAttachmentImageCopiedToast": "Image copied",
+  "chatAttachmentFilenameOnly": "Filename only",
   "chatAttachmentTooManyToast": "Up to {count} files at a time; {dropped} skipped"
 }

@@ -18783,6 +18783,16 @@ func (msgs Messages) ChatAttachmentImageCopiedToast() string {
 	return Catalog.Format(msgs.locale, "chatAttachmentImageCopiedToast", nil)
 }
 
+// ChatAttachmentFilenameOnly says "仅文件名"
+// in the language the app shows.
+func ChatAttachmentFilenameOnly() string { return In(i18n.Locale()).ChatAttachmentFilenameOnly() }
+
+// ChatAttachmentFilenameOnly says "仅文件名"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentFilenameOnly() string {
+	return Catalog.Format(msgs.locale, "chatAttachmentFilenameOnly", nil)
+}
+
 // ChatAttachmentTooManyToast says "一次最多附加 {count} 个文件，已忽略其余 {dropped} 个"
 // in the language the app shows.
 func ChatAttachmentTooManyToast(count int, dropped int) string {

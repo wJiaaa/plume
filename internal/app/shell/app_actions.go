@@ -69,13 +69,7 @@ func (a *app) beginInlineEdit(c *ui.Context, msg *state.ChatMessage) {
 		m.InlineEditing = false
 	}
 	msg.InlineEditing = true
-	if msg.DisplayText != "" {
-		msg.InlineEditDraft = msg.DisplayText
-	} else if len(msg.FileRefs) > 0 {
-		msg.InlineEditDraft = deskmedia.StripInlineAttachmentBlocks(msg.Text)
-	} else {
-		msg.InlineEditDraft = msg.Text
-	}
+	msg.InlineEditDraft = msg.SpokenText()
 	msg.InlineEditFocus = true
 	if c != nil {
 		msg.InlineEditHandle.Focus(c)
@@ -133,7 +127,7 @@ func (a *app) openRevertConfirm(msg *state.ChatMessage) {
 	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
-	preview := strings.TrimSpace(msg.Text)
+	preview := strings.TrimSpace(msg.SpokenText())
 	if r := []rune(preview); len(r) > 60 {
 		preview = string(r[:60]) + "…"
 	}
@@ -391,5 +385,5 @@ func (a *app) quoteMessage(c *ui.Context, msg *state.ChatMessage) {
 	if msg.Mine {
 		from = "user"
 	}
-	a.addQuote(c, msg.Text, from)
+	a.addQuote(c, msg.SpokenText(), from)
 }

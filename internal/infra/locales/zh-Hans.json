@@ -5030,6 +5030,7 @@
     }
   },
   "chatAttachmentImageCopiedToast": "已复制图片",
+  "chatAttachmentFilenameOnly": "仅文件名",
   "chatAttachmentTooManyToast": "一次最多附加 {count} 个文件，已忽略其余 {dropped} 个",
   "@chatAttachmentTooManyToast": {
     "placeholders": {
