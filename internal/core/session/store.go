@@ -47,6 +47,11 @@ func (s Summary) ParentID() string {
 	return s.ForkedFrom
 }
 
+// IsSubsession 报告会话是否为派生的子代理会话（与用户主动分叉的独立顶层会话 ForkedFrom 严格区分）。
+func (s Summary) IsSubsession() bool {
+	return strings.TrimSpace(s.SpawnedFrom) != "" || strings.EqualFold(strings.TrimSpace(s.Kind), "subagent")
+}
+
 // Record 是会话里带数据库序号的一条消息，用于流式更新、撤回、编辑和分叉定位。
 type Record struct {
 	Seq     int
@@ -312,6 +317,18 @@ func ComputeStats(messages []llm.Message) Stats {
 		}
 	}
 	return stats
+}
+
+// Get 读取单个会话的摘要元数据（包含 SpawnedFrom / ForkedFrom 派生关系）。
+func (s *Store) Get(ctx context.Context, sessionID string) (Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sum, count, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	sum.MessageCount = count
+	return sum, nil
 }
 
 // Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。

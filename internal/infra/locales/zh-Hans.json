@@ -4745,5 +4745,188 @@
   "contextSegMCPTools": "MCP 工具",
   "contextSegSkills": "技能目录",
   "contextSegMessages": "对话消息",
-  "contextSegFree": "剩余空间"
+  "contextSegFree": "剩余空间",
+  "riskUploadFile": "命令包含通过 curl/wget 上传本地文件",
+  "riskOpenLaunch": "命令尝试通过 open 启动应用、可执行程序或非常规协议",
+  "riskDangerousSubcommand": "命令包含高危子命令：{cmd}",
+  "@riskDangerousSubcommand": {
+    "placeholders": {
+      "cmd": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSymlinkWriteEscape": "目标路径通过工作区内符号链接指向工作区外（{path}）；如需写入请改用真实目标路径重新请求",
+  "@workspaceSymlinkWriteEscape": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "planModeReadOnlyWriteDenied": "当前处于计划模式（只读），禁止创建或修改文件。请先用 submit_plan 提交计划待用户批准。",
+  "planModeReadOnlyBashDenied": "当前处于计划模式（只读），仅允许执行只读探索命令。",
+  "planModeReadOnlyEscalateDenied": "当前处于计划模式（只读），禁止申请提权离开沙箱。",
+  "settingsAlwaysAllowBash": "命令 {cmd}",
+  "@settingsAlwaysAllowBash": {
+    "placeholders": {
+      "cmd": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowTools": "内置工具",
+  "fileUndoFailedToast": "文件撤销失败：{reason}",
+  "@fileUndoFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "fileUndoSuccessToast": "已还原 {count} 个文件",
+  "@fileUndoSuccessToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deliveryUndoAllTitle": "撤销本轮全部文件修改？",
+  "deliveryUndoAllDetail": "将按快照把本轮改动过的可撤销文件恢复至修改前状态。",
+  "deliveryUndoFileTitle": "撤销对「{name}」的修改？",
+  "@deliveryUndoFileTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deliveryUndoFileDetail": "将按快照把 {path} 恢复至修改前状态。",
+  "@deliveryUndoFileDetail": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "deliveryUndoButton": "撤销",
+  "deliveryUndoAllTip": "撤销本轮所有可还原的文件改动",
+  "deliveryUndoFileTip": "撤销对此文件的修改",
+  "deliveryUndoConfirmButton": "确认撤销",
+  "deliveryReviewTab": "审核变更",
+  "deliveryReviewEmpty": "暂无可审核的文件变更",
+  "deliveryReviewButton": "审核",
+  "deliveryCardTitle": "已修改 {count} 个文件",
+  "@deliveryCardTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deliveryShowMoreFiles": "展开其余 {count} 个文件",
+  "@deliveryShowMoreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deliveryCollapseFiles": "收起文件列表",
+  "revertFilesTitle": "撤回消息并处理文件改动？",
+  "revertFilesEditTitle": "编辑重发并处理文件改动？",
+  "revertFilesChecking": "正在核查受影响的文件快照状态…",
+  "revertFilesDetail": "此消息之后修改了 {count} 个文件，可选择连文件一起恢复，或仅撤回对话记录。",
+  "@revertFilesDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "revertFilesBlockedDetail": "部分文件已在外部被修改或无法自动还原，目前仅支持撤回对话记录（磁盘文件将保留）。",
+  "revertFilesUnrecordedHint": "本段内包含命令改动、二进制或超大文件，未能自动记录完整快照。",
+  "revertOnlyChatButton": "仅撤回消息",
+  "revertOnlyChatResendButton": "仅重发消息",
+  "revertWithFilesButton": "连文件一起撤回",
+  "revertWithFilesResendButton": "还原文件并重发",
+  "notifyDesktopQuestionTitle": "需要你回答一个问题",
+  "notifyDesktopPlanTitle": "计划已提交，等待你确认",
+  "chatWaitingAnswer": "等待你的回答",
+  "chatWaitingPlan": "等待你确认计划",
+  "toolStatusUnanswered": "未作答",
+  "toolVerbTodoWrite": "更新待办",
+  "toolVerbAskUser": "询问你",
+  "toolVerbSubmitPlan": "提交计划",
+  "askUserRecommendedBadge": "推荐",
+  "askUserCustomPlaceholder": "输入其他回答…",
+  "askUserDismissButton": "暂不回答",
+  "askUserSkipButton": "跳过",
+  "askUserSkipWithDefault": "跳过（默认：{label}）",
+  "@askUserSkipWithDefault": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserSubmitButton": "提交回答",
+  "choiceCardPickedLabel": "已选择：{label}",
+  "@choiceCardPickedLabel": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "choiceCardDefaultTitle": "选择下一步",
+  "choiceCardDismissTip": "隐藏选择卡片",
+  "choiceCardSendFailed": "发送失败，请重试或直接在输入框发送",
+  "choiceCardNoModel": "当前未配置可用模型，请先在设置中配置",
+  "todoCardTitle": "待办清单 {done}/{total}",
+  "@todoCardTitle": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "planSlashDesc": "切换只读计划模式，或带任务直接进入计划",
+  "planArgHint": "[要规划的任务]",
+  "planChipLabel": "计划",
+  "planChipTooltipOff": "开启计划模式（只读探索，批准后再改文件）",
+  "planChipTooltipOn": "计划模式已开启（点击关闭）",
+  "planModeEnabledToast": "已开启计划模式（只读规划）",
+  "planModeDisabledToast": "已关闭计划模式",
+  "planModeSubsessionDenied": "子会话自动继承父会话状态，不能单独切换计划模式",
+  "planPanelTab": "计划",
+  "planPanelEmpty": "当前会话还没有可查看的计划",
+  "planOpenPanelButton": "展开计划",
+  "planOpenExternalTip": "在外部编辑器中打开计划文件",
+  "planViewSourceTip": "查看 Markdown 源码",
+  "planViewDocumentTip": "切换回文档视图",
+  "planReviewCommentsCount": "已添加 {count} 条评审评论",
+  "@planReviewCommentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planUseSelectionButton": "引用选区",
+  "planAddCommentPlaceholder": "添加修改建议或评审评论…",
+  "planAddCommentButton": "添加评论",
+  "planRevisePlaceholder": "填写希望调整的地方…",
+  "planHandoffModelLabel": "新会话模型：",
+  "planHandoffSameModel": "沿用当前模型",
+  "planDeclineButton": "拒绝",
+  "planReviseButton": "修改计划",
+  "planHandoffButton": "新会话执行",
+  "planAcceptAutoButton": "接受并自动",
+  "planAcceptButton": "接受计划",
+  "envSectionPlans": "计划"
 }

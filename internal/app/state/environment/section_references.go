@@ -192,3 +192,50 @@ func renderReferenceMoreButton(c *ui.Context, p theme.Palette, label string, st 
 		p.Hover(ui.Text(c, label).FontSize(theme.FontCaption).TextColor(fg).SingleLine())
 	})
 }
+
+// BuildPlansSection 构建环境卡片输出区「计划」分节（PlaceOutput, Order 80），列出本会话已批准落盘的计划文件。
+func BuildPlansSection(c *ui.Context, p theme.Palette, m locales.Messages, _ *State, host Host) SectionSnapshot {
+	snap := SectionSnapshot{
+		ID:        SectionPlans,
+		Place:     PlaceOutput,
+		Order:     80,
+		Label:     m.EnvSectionPlans(),
+		ShowCount: true,
+	}
+	if len(host.ApprovedPlans) == 0 {
+		return snap
+	}
+	plans := host.ApprovedPlans
+	snap.HasContent = true
+	snap.ItemCount = len(plans)
+	snap.Render = func(c *ui.Context, p theme.Palette) {
+		ui.Column(c.Key("env-plans-list")).FillWidth().Gap(4).Children(func() {
+			for i, item := range plans {
+				pl := item
+				lbl := strings.TrimSpace(pl.Title)
+				if lbl == "" {
+					lbl = filepath.Base(pl.FilePath)
+				}
+				btn := ui.ButtonBase(c.Key("env-plan-"+strconv.Itoa(i))).FillWidth().Height(theme.HeightSM).
+					Padding(0, theme.Space6).Radius(p.RSM).AlignItems(ui.Center).
+					Cursor(ui.CursorPointer).Label(lbl).Tooltip(pl.FilePath)
+				bg := p.Card
+				if btn.Hovered() {
+					bg = p.CardHover
+				}
+				p.Hover(btn.Background(bg).Border(1, p.LineSoft)).Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, icons.FileText).Size(refChipIconSize, refChipIconSize).TextColor(p.Accent).Shrink(0)
+						ui.Text(c, lbl).FontSize(theme.FontCaption).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+					})
+				})
+				btn.OnClick(func() {
+					if host.OnOpenPlan != nil {
+						host.OnOpenPlan(pl)
+					}
+				})
+			}
+		})
+	}
+	return snap
+}

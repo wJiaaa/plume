@@ -1,0 +1,387 @@
+// tool_read.go 实现全能 read 工具：大纲模式、≤5MB 图片多模态回传与 BMP 提示、文档抽字、长行窗口、大文件流式读、已读持久化与 scheme://。
+package tools
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
+	"plume/internal/infra/doctext"
+	"plume/internal/infra/locales"
+)
+
+const (
+	readDefaultLines      = 2000
+	readOutputBudgetChars = 35_400
+	readLongLineThreshold = 2000
+	readDefaultCharLimit  = 2000
+	readMaxCharLimit      = 30_000
+	readMaxImageBytes     = 5 * 1024 * 1024
+	readStreamAboveBytes  = 8 * 1024 * 1024
+	readOutlineMinLines   = 300
+)
+
+var outlineCodeExts = map[string]bool{
+	".go": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true,
+	".py": true, ".rs": true, ".java": true, ".kt": true, ".swift": true, ".c": true, ".cc": true,
+	".cpp": true, ".h": true, ".hpp": true, ".cs": true, ".rb": true, ".php": true, ".scala": true,
+	".lua": true, ".sh": true, ".bash": true, ".zsh": true, ".vue": true, ".svelte": true,
+}
+
+type readTool struct{}
+
+func (readTool) ReadOnly() bool { return true }
+
+// Meta 返回 read 文件读取工具的元数据。
+func (readTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "read", Kind: prompt.ToolKindView, Plugin: "plume.tools", Builtin: true}
+}
+
+func (readTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "read",
+		Description: "读取文本、代码、文档（PDF/Office/表格/压缩包清单）或 ≤5MB 图片，支持大纲模式、行区间 offset/limit 与长行窗口 char_offset/char_limit，并支持 scratch:// / artifact:// 协议。",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":        map[string]any{"type": "string", "description": "相对工作目录、绝对路径或 scheme:// 资源地址"},
+				"offset":      map[string]any{"type": "integer", "description": "起始行号（从 1 开始，默认 1）"},
+				"limit":       map[string]any{"type": "integer", "description": "最多读取行数（默认 2000）"},
+				"char_offset": map[string]any{"type": "integer", "description": "单行超长时的起始字符下标（从 1 开始）"},
+				"char_limit":  map[string]any{"type": "integer", "description": "长行窗口字符上限（默认 2000，上限 30000）"},
+			},
+			"required": []string{"path"},
+		},
+	}
+}
+
+func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
+	rawInput := normalizeReadArgs(input)
+	var args struct {
+		Path       string `json:"path"`
+		Offset     int    `json:"offset"`
+		Limit      int    `json:"limit"`
+		CharOffset int    `json:"char_offset"`
+		CharLimit  int    `json:"char_limit"`
+	}
+	if err := json.Unmarshal(rawInput, &args); err != nil || strings.TrimSpace(args.Path) == "" {
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("read")}
+	}
+	// 1. 支持直接只读解析 artifact:// / scratch:// 等已注册资源协议。
+	if tc != nil && tc.Resources != nil && tc.Resources.CanResolve(args.Path) {
+		res, err := tc.Resources.Resolve(ctx, args.Path, resources.Scope{SessionID: tc.SessionID})
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
+		}
+		text, lineCount := formatResourceSlice(res.Content, res.URL, args.Offset, args.Limit)
+		if res.Origin != "" {
+			text = fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
+		}
+		return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(res.URL, lineCount)}
+	}
+
+	abs, denied := checkReadApproval(ctx, tc, "read", args.Path)
+	if denied != nil {
+		return *denied
+	}
+	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
+	info, err := os.Stat(abs)
+	if err != nil {
+		msg := err.Error()
+		if os.IsNotExist(err) {
+			if cands := findSameNamedCandidates(tc.Scope.CWD, args.Path); len(cands) > 0 {
+				msg += "\n工作区内同名候选文件：\n- " + strings.Join(cands, "\n- ")
+			}
+		}
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+	}
+	if info.IsDir() {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("%s 是一个目录，请改用 ls 或 glob 工具查看目录内容。", shown),
+			IsError: true,
+			Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+		}
+	}
+	// 拒绝 FIFO、设备文件、Socket 等非常规文件，避免 os.ReadFile 永久阻塞挂死。
+	if !info.Mode().IsRegular() {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("%s 不是常规文件（%s），无法读取。", shown, info.Mode().Type()),
+			IsError: true,
+			Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+		}
+	}
+
+	ext := strings.ToLower(filepath.Ext(abs))
+
+	// 2. BMP 图片显式提示不支持的图片格式（避免多模态模型报 400 或被误报未知二进制）。
+	if ext == ".bmp" {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("%s 为不支持的图片格式（BMP），请先转换为 PNG/JPEG/WebP 后再读取。", shown),
+			IsError: true,
+			Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+		}
+	}
+
+	// 3. ≤5MB 图片多模态回传（严格校验真实 magic bytes，拒绝损坏或伪造扩展名文件防模型 400）。
+	if mt := supportedVisionImageMIME(ext); mt != "" {
+		if info.Size() > readMaxImageBytes {
+			return agent.ToolOutput{
+				Content: fmt.Sprintf("图片 %s 大小 %.2f MB，超过 5 MB 读取上限。", shown, float64(info.Size())/(1024*1024)),
+				IsError: true,
+				Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+			}
+		}
+		raw, err := os.ReadFile(abs)
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+		}
+		detected := detectSupportedImageMagic(raw)
+		if detected == "" {
+			return agent.ToolOutput{
+				Content: fmt.Sprintf("图片 %s 文件头损坏或并非有效的 PNG/JPEG/GIF/WebP 图像。", shown),
+				IsError: true,
+				Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+			}
+		}
+		mt = detected
+		MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, false, false)
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("[%s] 图片文件（%s，%d 字节）已作为多模态图片返回。", shown, mt, len(raw)),
+			Images: []llm.Content{{
+				Type:      "image",
+				MediaType: mt,
+				Data:      base64.StdEncoding.EncodeToString(raw),
+				Name:      filepath.Base(abs),
+			}},
+			Summary: locales.ToolSummaryReadPathLines(shown, 1),
+		}
+	}
+
+	// 4. 文档文字层抽字（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP_LIKE）。
+	if doctext.IsExtractableExt(ext) {
+		res, err := doctext.Extract(abs)
+		if err != nil {
+			return agent.ToolOutput{Content: fmt.Sprintf("读取文档 %s 失败：%v", shown, err), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+		}
+		if res != nil {
+			MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, false, false)
+			if res.ImageOnly {
+				return agent.ToolOutput{
+					Content: fmt.Sprintf("[%s has no text layer — it is a scan or an image-only document. Reading it needs OCR.]", shown),
+					Summary: locales.ToolSummaryReadPathLines(shown, 0),
+				}
+			}
+			text, lineCount, _ := formatReadContent(res.Text, shown, args.Offset, args.Limit, args.CharOffset, args.CharLimit, false)
+			if res.Truncated {
+				text += fmt.Sprintf("\n\n[文档抽字已截断至 %d 字符，原文约 %d 字符]", doctext.MaxChars, res.FullLength)
+			}
+			return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(shown, lineCount)}
+		}
+	}
+
+	// 5. >8MiB 大文本流式按行读取，避免整文件进内存。
+	if info.Size() > readStreamAboveBytes {
+		return readLargeTextStreaming(tc, abs, shown, args.Offset, args.Limit, args.CharOffset, args.CharLimit)
+	}
+
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+	}
+	if doctext.LooksBinary(raw) || !utf8.Valid(raw) {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("二进制文件（%d 字节），无法按文本读取。", len(raw)),
+			IsError: true,
+			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
+		}
+	}
+	decoded, _ := decodeTextLayout(raw)
+	allowOutline := args.Offset == 0 && args.Limit == 0 && args.CharOffset == 0 && args.CharLimit == 0 && outlineCodeExts[ext]
+	text, lineCount, partial := formatReadContent(decoded, shown, args.Offset, args.Limit, args.CharOffset, args.CharLimit, allowOutline)
+	MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, partial, true)
+	return agent.ToolOutput{
+		Content: text,
+		Summary: locales.ToolSummaryReadPathLines(shown, lineCount),
+	}
+}
+
+func readLargeTextStreaming(tc *agent.ToolContext, abs, shown string, offset, limit, charOffset, charLimit int) agent.ToolOutput {
+	f, err := os.Open(abs)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+	}
+	defer f.Close()
+	var head [8192]byte
+	n, _ := f.Read(head[:])
+	if doctext.LooksBinary(head[:n]) {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("二进制文件，无法按文本读取。"),
+			IsError: true,
+			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
+		}
+	}
+	_, _ = f.Seek(0, 0)
+	start := max(1, offset)
+	if limit <= 0 {
+		limit = readDefaultLines
+	}
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	var b strings.Builder
+	fmt.Fprintf(&b, "[%s]\n", shown)
+	lineNo, shownLines := 0, 0
+	totalChars := 0
+	for scanner.Scan() {
+		lineNo++
+		if lineNo < start {
+			continue
+		}
+		if shownLines >= limit || totalChars >= readOutputBudgetChars {
+			break
+		}
+		line := strings.TrimRight(scanner.Text(), "\r")
+		rendered, _ := formatSingleLineWindow(lineNo, line, charOffset, charLimit)
+		b.WriteString(rendered)
+		b.WriteByte('\n')
+		shownLines++
+		totalChars += len(rendered)
+	}
+	if err := scanner.Err(); err != nil {
+		return agent.ToolOutput{Content: fmt.Sprintf("流式读取 %s 失败：%v", shown, err), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+	}
+	if shownLines == 0 {
+		fmt.Fprintf(&b, "共 %d 行，offset=%d 超出范围。", lineNo, start)
+		return agent.ToolOutput{Content: b.String(), Summary: locales.ToolSummaryReadPathLines(shown, 0)}
+	}
+	fmt.Fprintf(&b, "\n…（大文件流式读取：已显示第 %d–%d 行，可传 offset=%d 续读）", start, start+shownLines-1, start+shownLines)
+	MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, true, true)
+	return agent.ToolOutput{Content: b.String(), Summary: locales.ToolSummaryReadPathLines(shown, shownLines)}
+}
+
+func formatReadContent(raw, shown string, offset, limit, charOffset, charLimit int, allowOutline bool) (content string, lineCount int, partial bool) {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	if allowOutline && len(lines) >= readOutlineMinLines {
+		if outline, ok := buildCodeOutline(lines, shown); ok {
+			return outline, len(lines), true
+		}
+	}
+	start := max(1, offset)
+	if limit <= 0 {
+		limit = readDefaultLines
+	}
+	if start > len(lines) {
+		return fmt.Sprintf("[%s]\n共 %d 行，offset=%d 超出范围。", shown, len(lines), start), 0, true
+	}
+	end := min(len(lines), start-1+limit)
+	var b strings.Builder
+	fmt.Fprintf(&b, "[%s]\n", shown)
+	budgetUsed := 0
+	actualEnd := start - 1
+	budgetCut := false
+	anyLineClipped := false
+	for i := start - 1; i < end; i++ {
+		rendered, clipped := formatSingleLineWindow(i+1, lines[i], charOffset, charLimit)
+		if actualEnd > start-1 && budgetUsed+len(rendered) > readOutputBudgetChars {
+			budgetCut = true
+			break
+		}
+		if clipped {
+			anyLineClipped = true
+		}
+		b.WriteString(rendered)
+		b.WriteByte('\n')
+		budgetUsed += len(rendered)
+		actualEnd = i + 1
+	}
+	partial = start > 1 || actualEnd < len(lines) || budgetCut || anyLineClipped
+	if start > 1 || actualEnd < len(lines) || budgetCut {
+		fmt.Fprintf(&b, "\n…（已显示第 %d–%d 行，共 %d 行；如需续读请传 offset=%d）", start, actualEnd, len(lines), actualEnd+1)
+	}
+	return b.String(), actualEnd - (start - 1), partial
+}
+
+func formatSingleLineWindow(lineNo int, line string, charOffset, charLimit int) (string, bool) {
+	runes := []rune(line)
+	if len(runes) <= readLongLineThreshold && charOffset <= 1 && charLimit <= 0 {
+		return fmt.Sprintf("%4d→%s", lineNo, line), false
+	}
+	cStart := max(1, charOffset)
+	cLim := charLimit
+	if cLim <= 0 {
+		cLim = readDefaultCharLimit
+	}
+	if cLim > readMaxCharLimit {
+		cLim = readMaxCharLimit
+	}
+	if cStart-1 >= len(runes) {
+		return fmt.Sprintf("%4d→ [行长 %d 字符，char_offset=%d 超出范围]", lineNo, len(runes), cStart), true
+	}
+	cEnd := min(len(runes), cStart-1+cLim)
+	slice := string(runes[cStart-1 : cEnd])
+	if cStart > 1 || cEnd < len(runes) {
+		return fmt.Sprintf("%4d→%s … [字符 %d–%d / 共 %d，可传 char_offset=%d 续读]", lineNo, slice, cStart, cEnd, len(runes), cEnd+1), true
+	}
+	return fmt.Sprintf("%4d→%s", lineNo, slice), false
+}
+
+func formatResourceSlice(raw, shown string, offset, limit int) (string, int) {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	start := max(1, offset)
+	if limit <= 0 {
+		limit = readDefaultLines
+	}
+	if start > len(lines) {
+		return fmt.Sprintf("%s 共 %d 行，offset=%d 超出范围。", shown, len(lines), start), 0
+	}
+	end := min(len(lines), start-1+limit)
+	var b strings.Builder
+	for i := start - 1; i < end; i++ {
+		fmt.Fprintf(&b, "%d: %s\n", i+1, lines[i])
+	}
+	if end < len(lines) {
+		fmt.Fprintf(&b, "\n…（已显示第 %d–%d 行，共 %d 行）", start, end, len(lines))
+	}
+	return b.String(), end - (start - 1)
+}
+
+func supportedVisionImageMIME(ext string) string {
+	switch ext {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	default:
+		return ""
+	}
+}
+
+func detectSupportedImageMagic(raw []byte) string {
+	switch {
+	case len(raw) >= 8 && bytes.Equal(raw[:8], []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}):
+		return "image/png"
+	case len(raw) >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF:
+		return "image/jpeg"
+	case len(raw) >= 6 && (bytes.HasPrefix(raw, []byte("GIF87a")) || bytes.HasPrefix(raw, []byte("GIF89a"))):
+		return "image/gif"
+	case len(raw) >= 12 && bytes.Equal(raw[:4], []byte("RIFF")) && bytes.Equal(raw[8:12], []byte("WEBP")):
+		return "image/webp"
+	default:
+		return ""
+	}
+}

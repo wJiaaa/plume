@@ -25,8 +25,13 @@ type Decision struct {
 	Path    string
 	Reason  string
 	// MustAskHuman 为真时即使处于完全访问模式也必须由人点头，且不可「以后不再问」。
-	MustAskHuman bool
-	AllowAlways  bool
+	MustAskHuman     bool
+	AllowAlways      bool
+	IsSecret         bool
+	IsDataDir        bool
+	IsSensitiveWrite bool
+	IsOutside        bool
+	SymlinkEscape    bool
 }
 
 // Scope 描述一次会话的文件边界范围。
@@ -34,6 +39,10 @@ type Scope struct {
 	CWD        string
 	ExtraRoots []string
 	DataDir    string
+	// AllowedPaths 记录用户本会话/父会话主动附带的本地文件路径，允许只读读取而不放宽写入。
+	AllowedPaths []string
+	// ScratchDirs 记录当前会话及同脉临时目录，允许模型免审批读写且不触发 DataDir 拦截。
+	ScratchDirs []string
 }
 
 // ExpandAndAbs 将相对路径按 cwd 解析并展开开头的 ~。
@@ -42,8 +51,50 @@ func ExpandAndAbs(cwd, raw string) string {
 	return abs
 }
 
+// stripWindowsExtendedPrefix 剥离 Windows 扩展设备路径前缀（\\?\UNC\、\\.\UNC\、\\?\、\\.\），防止绕过路径边界检查。
+func stripWindowsExtendedPrefix(raw string) string {
+	p := raw
+	low := strings.ToLower(p)
+	if strings.HasPrefix(low, `\\?\unc\`) || strings.HasPrefix(low, `\\.\unc\`) {
+		return `\\` + p[8:]
+	}
+	if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) {
+		return p[4:]
+	}
+	return p
+}
+
+// NormalizeWindowsPath 将扩展设备前缀与 Git Bash / Cygwin 风格的 /c/... 或 /cygdrive/c/... 在指定 OS 下规范为盘符路径。
+func NormalizeWindowsPath(raw, goos string) string {
+	if goos != "windows" {
+		return raw
+	}
+	p := stripWindowsExtendedPrefix(strings.TrimSpace(raw))
+	if len(p) >= 11 && strings.HasPrefix(strings.ToLower(p), "/cygdrive/") {
+		drive := p[10]
+		if (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z') {
+			rest := p[11:]
+			if rest == "" || rest[0] == '/' {
+				return strings.ToUpper(string(drive)) + ":" + filepath.FromSlash(rest)
+			}
+		}
+	}
+	if len(p) >= 2 && p[0] == '/' {
+		drive := p[1]
+		if (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z') {
+			if len(p) == 2 {
+				return strings.ToUpper(string(drive)) + `:\`
+			}
+			if p[2] == '/' {
+				return strings.ToUpper(string(drive)) + ":" + filepath.FromSlash(p[2:])
+			}
+		}
+	}
+	return p
+}
+
 func expandAndAbsChecked(cwd, raw string) (string, bool) {
-	p := strings.TrimSpace(raw)
+	p := strings.TrimSpace(NormalizeWindowsPath(raw, runtime.GOOS))
 	if p == "" {
 		if cwd != "" {
 			return canonicalDepth(cwd, 0)
@@ -83,6 +134,7 @@ func canonicalDepth(p string, depth int) (string, bool) {
 	if depth >= 16 {
 		return filepath.Clean(p), false
 	}
+	p = stripWindowsExtendedPrefix(p)
 	// 含 ".." 时先逐段展开已存在前缀软链，避免 filepath.Clean 在软链目录名上提前词法消去 ".." 造成路径逃逸漏判。
 	if expanded, ok, changed := resolveSymlinkBeforeDotDot(p, depth); !ok {
 		return filepath.Clean(p), false
@@ -227,6 +279,27 @@ func WithinOrIs(root, target string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// isLexicallyWithin 纯词法判断 target 是否等于 root 或位于 root 目录内（绝不解符号链接，专供软链逃逸检测使用）。
+func isLexicallyWithin(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+	r := filepath.Clean(stripWindowsExtendedPrefix(root))
+	t := filepath.Clean(stripWindowsExtendedPrefix(target))
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		r = strings.ToLower(r)
+		t = strings.ToLower(t)
+	}
+	if r == t {
+		return true
+	}
+	rel, err := filepath.Rel(r, t)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // relWithinCaseAware 在大小写不敏感平台（macOS/Windows）先折叠大小写再求相对路径，防大小写变体绕过边界。

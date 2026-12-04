@@ -43,6 +43,11 @@ func runGitSafe(ctx context.Context, dir string, args ...string) (string, error)
 	return runGitSafeLimited(ctx, dir, 0, args...)
 }
 
+// RunSafeReadLimited 以强隔离配置运行只读 Git 命令并限制输出大小（供 filechanges 等同域包复用，防恶意仓库 config 注入）。
+func RunSafeReadLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
+	return runGitSafeLimited(ctx, dir, maxStdout, args...)
+}
+
 // runGitSafeLimited 以强隔离配置运行只读 Git 命令，并可选限制标准输出上限。
 func runGitSafeLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
 	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)

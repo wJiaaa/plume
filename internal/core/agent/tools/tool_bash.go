@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +14,8 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/approval"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 )
@@ -69,68 +70,32 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 	}
 
-	// 决定沙箱策略与是否需要审批。
-	risk := agent.AssessCommandFor(args.Command, tc.Scope, tc.Permission)
-	policy := sandbox.Policy{WorkspaceRoot: tc.Scope.CWD}
-	needAsk := false
+	// 经统一审批矩阵引擎决定沙箱策略、只读拦截与是否需要人工审批。
+	dec := approval.EvaluateBash(tc.Scope, args.Command, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly, args.Escalate, args.Reason)
+	if dec.Denied {
+		return agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: locales.ToolSummaryDeniedRun(label)}
+	}
+	policy := sandbox.Policy{
+		Mode:          sandbox.Mode(dec.Sandbox),
+		WorkspaceRoot: tc.Scope.CWD,
+		ScratchDirs:   tc.Scope.ScratchDirs,
+		DataDir:       tc.Scope.DataDir,
+	}
 	askTitle := locales.ToolAskBashTitle()
-	askReason := risk.Reason
-	allowAlways := risk.AllowAlways
-	subject := "bash:" + firstCommandWord(args.Command)
-
-	switch {
-	case args.Escalate:
-		// 提权离开沙箱：任何档位都必须人点头且不允许「以后不再问」。
-		policy.Mode = sandbox.ModeFullAccess
-		needAsk = true
+	if args.Escalate {
 		askTitle = locales.ToolAskBashEscalateTitle()
-		askReason = strings.TrimSpace(args.Reason)
-		if askReason == "" {
-			askReason = locales.ToolAskBashEscalateReason()
-		}
-		allowAlways = false
-		subject = ""
-	case risk.MustAskHuman:
-		policy.Mode = sandbox.ModeWorkspaceWrite
-		if tc.Permission == agent.PermissionFull {
-			policy.Mode = sandbox.ModeFullAccess
-		}
-		needAsk = true
-		allowAlways = false
-		subject = ""
-	case tc.Permission == agent.PermissionFull:
-		policy.Mode = sandbox.ModeFullAccess
-	case tc.Permission == agent.PermissionAsk:
-		policy.Mode = sandbox.ModeReadOnly
-		if !agent.IsReadOnlyCommand(args.Command) {
-			needAsk = true
-			policy.Mode = sandbox.ModeWorkspaceWrite
-			if askReason == "" {
-				askReason = locales.ToolAskBashReasonModeAsk()
-			}
-			allowAlways = !risk.Risky || risk.AllowAlways
-		}
-	default: // PermissionAuto
-		policy.Mode = sandbox.ModeWorkspaceWrite
-		if risk.Risky {
-			needAsk = true
-		}
 	}
 
-	if needAsk {
-		// 复合命令、高危命令及带环境变量赋值/命令包装器前缀（如 A=1 / env / command）禁止按首词「以后不再问」。
-		if risk.Risky || agent.IsCompoundCommand(args.Command) || !canAllowAlwaysCommand(args.Command) {
-			allowAlways = false
-			subject = ""
-		}
+	if dec.NeedAsk {
 		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 			ToolName:    "bash",
 			Title:       askTitle,
 			Summary:     label,
-			Reason:      askReason,
+			Reason:      dec.Reason,
 			Detail:      args.Command,
-			Subject:     subject,
-			AllowAlways: allowAlways,
+			Subject:     dec.Subject,
+			Plugin:      dec.Plugin,
+			AllowAlways: dec.AllowAlways,
 		})
 		if err != nil || !ok {
 			status := "denied"
@@ -148,7 +113,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd, err := sandbox.Command(runCtx, policy, args.Command, tc.Scope.CWD)
+	prep, err := sandbox.PrepareCommand(runCtx, policy, args.Command, tc.Scope.CWD)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrUnavailable) {
 			return agent.ToolOutput{
@@ -159,12 +124,26 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryStartCmdFailed()}
 	}
+	defer prep.Cleanup()
+
+	var cmdObs *filechanges.CommandObserver
+	if tc != nil && tc.FileChanges != nil && !approval.IsReadOnlyCommand(args.Command) {
+		var obsErr error
+		cmdObs, obsErr = tc.FileChanges.BeginCommandObservation(ctx, tc.SessionID, tc.Scope.CWD, tc.Scope.DataDir)
+		if obsErr != nil {
+			return agent.ToolOutput{Content: obsErr.Error(), IsError: true, Summary: locales.ToolSummaryDeniedRun(label)}
+		}
+	}
 
 	streamW := &liveToolWriter{emit: tc.EmitOutput}
-	cmd.Stdout = streamW
-	cmd.Stderr = streamW
-	runErr := cmd.Run()
+	prep.Cmd.Stdout = streamW
+	prep.Cmd.Stderr = streamW
+	runErr := prep.Run()
 	streamW.Flush()
+	var changeRef *llm.FileChangeRef
+	if cmdObs != nil {
+		changeRef = cmdObs.Finish(context.WithoutCancel(ctx))
+	}
 	rawOut := strings.TrimRight(streamW.String(), "\n")
 	output := rawOut
 	// 注入 ArtifactStore 时交由上层 compaction.FreshView（32 KiB 溢出落盘 artifact://），否则保留 24 KiB 硬截断。
@@ -182,6 +161,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 				IsError: true,
 				Status:  "stopped",
 				Summary: locales.ToolSummaryStoppedCmd(label),
+				Changes: changeRef,
 			}
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
@@ -189,6 +169,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 				Content: fmt.Sprintf("命令超时（%s）：\n%s", timeout, output),
 				IsError: true,
 				Summary: locales.ToolSummaryTimeoutCmd(label),
+				Changes: changeRef,
 			}
 		}
 		if policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
@@ -198,6 +179,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			Content: fmt.Sprintf("命令退出失败（%v）：\n%s", runErr, output),
 			IsError: true,
 			Summary: locales.ToolSummaryFailedCmd(label),
+			Changes: changeRef,
 		}
 	}
 	summary := locales.ToolSummaryRanCmd(label)
@@ -207,22 +189,35 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	return agent.ToolOutput{
 		Content: output,
 		Summary: summary,
+		Changes: changeRef,
 	}
 }
 
+const maxBashCaptureBytes = 256 * 1024
+
 type liveToolWriter struct {
-	mu      sync.Mutex
-	buf     bytes.Buffer
-	pending bytes.Buffer
-	last    time.Time
-	emit    func(string)
+	mu           sync.Mutex
+	buf          bytes.Buffer
+	pending      bytes.Buffer
+	last         time.Time
+	emit         func(string)
+	droppedBytes int
 }
 
 func (w *liveToolWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
-	w.buf.Write(p)
+	if remain := maxBashCaptureBytes - w.buf.Len(); remain > 0 {
+		if len(p) > remain {
+			w.buf.Write(p[:remain])
+			w.droppedBytes += len(p) - remain
+		} else {
+			w.buf.Write(p)
+		}
+	} else {
+		w.droppedBytes += len(p)
+	}
 	var flush string
-	if w.emit != nil {
+	if w.emit != nil && w.droppedBytes == 0 {
 		w.pending.Write(p)
 		now := time.Now()
 		if now.Sub(w.last) >= 80*time.Millisecond || w.pending.Len() >= 1024 {
@@ -254,34 +249,13 @@ func (w *liveToolWriter) Flush() {
 func (w *liveToolWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.buf.String()
-}
-
-func firstCommandWord(cmd string) string {
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 {
-		return ""
+	s := trimUTF8Prefix(w.buf.String(), w.buf.Len())
+	if w.droppedBytes > 0 {
+		return s + fmt.Sprintf("\n\n…（输出超过 256 KiB 上限，已丢弃后续 %d 字节）", w.droppedBytes)
 	}
-	return filepath.Base(fields[0])
-}
-
-// commandWrapperWords 列出可转发执行任意后续命令的包装器与 shell，禁止按首词授予「以后不再问」。
-var commandWrapperWords = map[string]bool{
-	"env": true, "command": true, "time": true, "nohup": true,
-	"exec": true, "xargs": true, "nice": true, "timeout": true,
-	"stdbuf": true, "builtin": true, "sh": true, "bash": true,
-	"zsh": true, "dash": true, "fish": true,
+	return s
 }
 
 func canAllowAlwaysCommand(cmd string) bool {
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 {
-		return false
-	}
-	first := fields[0]
-	if strings.Contains(first, "=") {
-		return false
-	}
-	word := strings.ToLower(filepath.Base(first))
-	return word != "" && !commandWrapperWords[word]
+	return approval.CanAllowAlwaysCommand(cmd)
 }

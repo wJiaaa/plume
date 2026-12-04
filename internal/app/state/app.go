@@ -237,6 +237,9 @@ func (a *App) CurrentRetryPolicy() llm.RetryPolicy {
 // savePreferences 在主线程上拍下当前的偏好，交给后台顺序写入器落盘。
 func (a *App) SavePreferences() {
 	a.SyncRetryPolicySnapshot()
+	if a.AlwaysAllow != nil {
+		a.Prefs.AlwaysAllow = a.AlwaysAllow.List()
+	}
 	body, err := json.MarshalIndent(a.Prefs, "", "  ")
 	if err != nil {
 		a.ErrorText = err.Error()

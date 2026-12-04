@@ -9,12 +9,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
-
-	chattools "plume/internal/app/chat/tools"
 )
 
 // userInputHistory 收集当前会话用户发过的历史文案（最新在前），供空输入框 ↑/↓ 翻阅。
@@ -41,7 +41,7 @@ func (a *view) activeCommandArgHint(m locales.Messages) (string, string, bool) {
 		return "", "", false
 	}
 	wantKey := a.CurrentSessionCWD() + "\x00" + a.DataDir
-	if invName != "clear" && invName != "commands" && invName != "compact" && (a.Ac.ExtCacheKey != wantKey || a.Ac.ExtCacheAt.IsZero()) {
+	if invName != "clear" && invName != "commands" && invName != "compact" && invName != "plan" && (a.Ac.ExtCacheKey != wantKey || a.Ac.ExtCacheAt.IsZero()) {
 		a.ensureLocalExtensionsLoaded()
 	}
 	if !hasHint {
@@ -94,6 +94,13 @@ func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 
 	outer.Children(func() {
 		ui.Column(c.Key("composer-stack")).Grow(1).MinWidth(0).MaxWidth(maxW).Gap(8).Children(func() {
+			if !centered && view != nil {
+				colW := a.ChatSplit.StageW
+				if colW <= 0 {
+					colW = outer.Bounds().W
+				}
+				cards.BuildInlineTodoCard(a.App, c, view, colW, p)
+			}
 			chattools.BuildApprovalBanner(a.App, c, p)
 			if view != nil && len(view.Queue) > 0 {
 				a.buildQueueStrip(c, view, p)

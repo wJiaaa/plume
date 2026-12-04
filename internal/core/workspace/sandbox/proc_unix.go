@@ -1,13 +1,18 @@
 //go:build !windows
 
-// proc_unix.go 为受控子进程设置独立进程组与强杀清理，避免超时或取消后孙子进程继续占用管道导致挂死。
+// proc_unix.go 为 Unix 受控子进程设置独立进程组与强杀清理，并承接 macOS Seatbelt 沙箱包装。
 package sandbox
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"time"
+
+	"plume/internal/infra/locales"
 )
 
 func configureProcessGroup(cmd *exec.Cmd) {
@@ -23,4 +28,21 @@ func configureProcessGroup(cmd *exec.Cmd) {
 		}
 		return err
 	}
+}
+
+func buildPlatformCommand(ctx context.Context, policy Policy, spec ShellSpec, shellArgs []string) (cmd *exec.Cmd, extraEnv map[string]string, cleanup func(), err error) {
+	if policy.Mode == ModeFullAccess {
+		return exec.CommandContext(ctx, spec.Path, shellArgs...), nil, nil, nil
+	}
+	bin, ok := ProbeSeatbelt()
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("%w%s", ErrUnavailable, locales.SandboxUnavailablePlatform(runtime.GOOS))
+	}
+	args := append(SeatbeltArgs(policy), spec.Path)
+	args = append(args, shellArgs...)
+	return exec.CommandContext(ctx, bin, args...), nil, nil, nil
+}
+
+func runWithProcessTree(cmd *exec.Cmd) error {
+	return cmd.Run()
 }

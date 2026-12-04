@@ -86,6 +86,9 @@ func codeBlockHasRunnableShell(b *markdown.CodeBlockView) bool {
 // 流式写入期间平滑缓动代码框宽度增长（不超过父栏宽），结束后放开为自然自适应宽；
 // 右上角提供复制按钮，可执行 shell 代码块在复制左侧增加「在终端运行」▶ 按钮。
 func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int) {
+	if a.tryBuildChoicesBlock(c, b, p, msgID) {
+		return
+	}
 	m := locales.In(c.Locale())
 	th := a.replyMarkdownTheme(p)
 	codeSize := a.Prefs.CodeFontSizeValue()
@@ -220,10 +223,11 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 				if runnable {
 					runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(24, 24).Radius(p.RSM).Center().
 						Cursor(ui.CursorPointer).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal())
-					p.Hover(runBtn)
+					runBg := ui.Transparent
 					if runBtn.Hovered() {
-						runBtn.Background(codeInk.Alpha(0.08))
+						runBg = codeInk.Alpha(0.08)
 					}
+					p.Hover(runBtn.Background(runBg))
 					runBtn.Children(func() {
 						ui.Icon(c, icons.Play).Size(12, 12).TextColor(codeInk.Alpha(0.70))
 					})
@@ -249,10 +253,12 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 					c.After(copiedUntil.Sub(c.Now()))
 				}
 				copyFg := codeInk.Alpha(0.65)
+				copyBg := ui.Transparent
 				if copyBtn.Hovered() {
-					copyBtn.Background(codeInk.Alpha(0.08))
+					copyBg = codeInk.Alpha(0.08)
 					copyFg = codeInk
 				}
+				copyBtn.Background(copyBg)
 				copyIcon := icons.Copy
 				if copied {
 					copyIcon = icons.Check

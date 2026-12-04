@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	envview "plume/internal/app/state/environment"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -16,6 +17,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -247,4 +249,18 @@ type Bus struct {
 	CreateAndSwitchGitBranch    func(cwd, target string)
 	CreateTurnModel             func(model ComposerModel) agent.Model
 	ResolveComposerModelPricing func(model ComposerModel) *llm.ModelPricing
+
+	// Phase 4：文件交付审核、连文件撤回、待办/ask_user/选择卡与计划模式协同
+	OpenReviewPanel        func(c *ui.Context, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
+	RequestDeliveryUndo    func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
+	ExecuteDeliveryUndo    func(c *ui.Context)
+	ExecuteRevertWithFiles func(c *ui.Context, undoFiles bool)
+	OpenPlanPanel          func(c *ui.Context, sessionID, reqID, title, filePath, md string)
+	TogglePlanMode         func(c *ui.Context)
+	SendChoiceCardMessage  func(c *ui.Context, cardKey, text string)
+	DismissChoiceCard      func(sessionID, cardKey string)
+	ResolveAskUser         func(id string, reply statewf.AskUserReply)
+	ResolvePlanApproval    func(id string, reply statewf.PlanReply)
+	RetryTurnFromTodo      func(c *ui.Context)
+	PanelFocusWithin       func(c *ui.Context) bool
 }

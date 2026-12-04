@@ -1,0 +1,464 @@
+// wave4_ui_regression_test.go 集中验证波次 4 修复的 UI 回归项：选择卡作用域/多卡持久化/错误反馈、问答卡焦点守卫与多窗隔离、计划自动开板/新会话模型交接/会话清理与审核面板刷新。
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+)
+
+func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	sess, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	h.app.Sessions = []session.Summary{sess}
+
+	userChoiceMD := "```choices\n{\"question\":\"用户气泡不应渲染\",\"choices\":[{\"label\":\"不应出现A\",\"send\":\"xa\"},{\"label\":\"不应出现B\",\"send\":\"xb\"}]}\n```"
+	asstChoicesMD := "卡一：\n```choices\n{\"question\":\"问题一\",\"choices\":[{\"label\":\"选项甲一\",\"send\":\"甲一\"},{\"label\":\"选项甲二\",\"send\":\"甲二\"}]}\n```\n\n卡二：\n```choices\n{\"question\":\"问题二\",\"choices\":[{\"label\":\"选项乙一\",\"send\":\"乙一\"},{\"label\":\"选项乙二\",\"send\":\"乙二\"}]}\n```"
+
+	view := &state.SessionView{
+		Id: sess.ID,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: userChoiceMD, Done: true},
+			{Id: 2, Seq: 1, Mine: false, Text: asstChoicesMD, Done: true},
+		},
+	}
+	h.app.Views[sess.ID] = view
+	h.app.CurrentID = sess.ID
+	h.settle()
+
+	texts := h.tester.Texts()
+	if slices.Contains(texts, "不应出现A") || !slices.Contains(texts, "复制代码") {
+		t.Fatalf("用户气泡中的 choices 围栏应回退为普通代码块而非渲染独立选择卡按钮，画面=%q", texts)
+	}
+	if !slices.Contains(texts, "选项甲一") || !slices.Contains(texts, "选项乙一") {
+		t.Fatalf("顶层助手消息中的两张 choices 卡片都应渲染，画面=%q", texts)
+	}
+
+	// 点击第一张卡上的关闭按钮，第二张卡必须保持可见，且稳定键（seq:1:idx:...）持久化到 sessions.context。
+	if err := h.tester.Click("隐藏选择卡片"); err != nil {
+		t.Fatalf("应可点击第一张选择卡的关闭按钮: %v", err)
+	}
+	h.settle()
+	if slices.Contains(h.tester.Texts(), "选项甲一") {
+		t.Fatalf("关闭第一张卡后选项甲一应隐藏，画面=%q", h.tester.Texts())
+	}
+	if !slices.Contains(h.tester.Texts(), "选项乙一") {
+		t.Fatalf("关闭第一张卡不得误藏第二张卡，画面=%q", h.tester.Texts())
+	}
+	h.app.TurnWG.Wait()
+	ctxRec, err := h.app.Store.Context(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatalf("load context: %v", err)
+	}
+	firstKey := ctxRec.DismissedChoiceCard
+	if firstKey == "" || firstKey[:6] != "seq:1:" {
+		t.Fatalf("关闭的选择卡稳定键应以 seq:1: 开头并落库，实际=%+v", ctxRec)
+	}
+
+	// 再点击第二张卡上的关闭按钮，验证逗号集合累积而非覆写。
+	if err := h.tester.Click("隐藏选择卡片"); err != nil {
+		t.Fatalf("应可点击第二张选择卡的关闭按钮: %v", err)
+	}
+	h.settle()
+	h.app.TurnWG.Wait()
+	ctxRec, err = h.app.Store.Context(context.Background(), sess.ID)
+	if err != nil || ctxRec.DismissedChoiceCard == firstKey || !slices.Contains(h.tester.Texts(), "卡二：") {
+		t.Fatalf("第二张卡关闭失败或未累积写入: ctxRec=%+v err=%v", ctxRec, err)
+	}
+	if slices.Contains(h.tester.Texts(), "选项乙一") {
+		t.Fatalf("关闭第二张卡后选项乙一应隐藏，画面=%q", h.tester.Texts())
+	}
+	if len(ctxRec.DismissedChoiceCard) <= len(firstKey)+1 || ctxRec.DismissedChoiceCard[:len(firstKey)+1] != firstKey+"," {
+		t.Fatalf("多张关闭卡应以逗号集合持久累积，first=%q actual=%q", firstKey, ctxRec.DismissedChoiceCard)
+	}
+
+	// 验证会话正运行时点击选择卡报错并记录 ChoiceError（不盲目发重）。
+	view.Cancel = func() {}
+	cardKey := sess.ID + ":seq:1:idx:9"
+	turnhost.SendChoiceCardMessage(&h.app.App, nil, cardKey, "重试发送")
+	if h.app.AgentRuntime.Workflow.ChoiceError[cardKey] == "" {
+		t.Fatalf("会话运行中发送选择卡应写入 ChoiceError 提示")
+	}
+	view.Cancel = nil
+}
+
+func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	s1, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create s1: %v", err)
+	}
+	s2, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create s2: %v", err)
+	}
+	h.app.Sessions = []session.Summary{s1, s2}
+	h.app.Views[s1.ID] = &state.SessionView{Id: s1.ID}
+	h.app.Views[s2.ID] = &state.SessionView{Id: s2.ID}
+	h.app.CurrentID = s1.ID
+
+	respCh := make(chan workflow.HumanResponse, 1)
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID:        "ask-focus-1",
+			SessionID: s1.ID,
+			Title:     "选择构建目标",
+			ToolName:  "ask_user",
+		},
+		HumanRespCh: respCh,
+		AskPayload: &statewf.AskUserPayload{
+			Question:      "选择构建目标",
+			SelectionMode: "single",
+			AllowSkip:     true,
+			Options: []statewf.AskUserOption{
+				{Label: "macOS", Recommended: true},
+				{Label: "Windows"},
+			},
+		},
+		ExpiresAt: time.Now().Add(30 * time.Minute),
+	})
+	h.settle()
+
+	// 会话隔离检查：s1 有问答卡，s2 无待响应请求。
+	if got := chattools.ActiveHumanRequestKindForSession(&h.app.App, s1.ID); got != statewf.RequestKindQuestion {
+		t.Fatalf("s1 应返回 RequestKindQuestion，实际=%q", got)
+	}
+	if got := chattools.ActiveHumanRequestKindForSession(&h.app.App, s2.ID); got != "" {
+		t.Fatalf("s2 不应串看到 s1 的问答请求，实际=%q", got)
+	}
+	if !chattools.HasActiveHumanCardForCurrent(&h.app.App) {
+		t.Fatalf("展开中的问答卡应报告 HasActiveHumanCardForCurrent=true")
+	}
+
+	// 聚焦主输入框后按 1 和 Esc，问答卡不得抢吞快捷键或意外跳过。
+	if err := h.tester.Click("消息"); err != nil {
+		t.Fatalf("聚焦主输入框失败: %v", err)
+	}
+	h.tester.Type("1")
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	select {
+	case resp := <-respCh:
+		t.Fatalf("主输入框聚焦时问答卡不得抢吞快捷键并提交响应：%+v", resp)
+	default:
+	}
+	if h.app.Input != "1" {
+		t.Fatalf("主输入框聚焦时按 1 应正常键入输入框，实际=%q", h.app.Input)
+	}
+
+	// 折叠问答卡后 HasActiveHumanCardForCurrent 应返回 false，不阻断全局 Esc。
+	h.app.CollapsedApprovalID = "ask-focus-1"
+	if chattools.HasActiveHumanCardForCurrent(&h.app.App) {
+		t.Fatalf("折叠后的问答卡不应阻止全局 Esc")
+	}
+}
+
+func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	sess, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	h.app.Sessions = []session.Summary{sess}
+	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
+	h.app.CurrentID = sess.ID
+	h.settle()
+
+	// 1. BuildHumanRequester 收到 HumanKindPlan 时应自动展开右侧计划面板，并在 ctx 取消后自动清理。
+	requester := turnhost.BuildHumanRequester(&h.app.App, sess.ID)
+	payload, _ := json.Marshal(statewf.PlanPayload{
+		Title: "自动开板测试计划",
+		Plan:  "## Goal\n验证自动展开右侧计划面板",
+		File:  "/tmp/auto-open-plan.md",
+	})
+	reqCtx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, rerr := requester(reqCtx, workflow.HumanRequest{
+			ID:        "plan-auto-1",
+			SessionID: sess.ID,
+			Kind:      workflow.HumanKindPlan,
+			Title:     "自动开板测试计划",
+			Payload:   payload,
+		})
+		errCh <- rerr
+	}()
+	h.applyUntil("计划自动开板", func() bool {
+		tab := h.app.FindPanelTabByKind(state.PanelPlan)
+		return h.app.PanelOpen && tab != nil && tab.Plan != nil && tab.Plan.RequestID == "plan-auto-1"
+	})
+	cancel()
+	if rerr := <-errCh; rerr == nil {
+		t.Fatalf("取消 ctx 后 BuildHumanRequester 应返回 ctx.Err()")
+	}
+	h.applyUntil("取消后清理待批计划", func() bool {
+		return len(h.app.Approvals) == 0 && h.app.AgentRuntime.Workflow.PlanReviews["plan-auto-1"] == nil
+	})
+
+	// 2. 新会话交接应精准命中指定的 HandoffModel（company/a，区别于默认 company/b）。
+	var launchedModelID string
+	var launchedSessionID string
+	launcher := turnhost.BuildPlanSessionLauncher(&h.app.App, func(v *state.SessionView, text string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) {
+		launchedSessionID = v.Id
+		launchedModelID = model.ModelID
+	})
+	handoffDone := make(chan string, 1)
+	handoffErr := make(chan error, 1)
+	go func() {
+		newID, herr := launcher(context.Background(), workflow.PlanHandoffRequest{
+			SourceSessionID: sess.ID,
+			Title:           "交接执行会话",
+			Prompt:          "<approved-plan>ok</approved-plan>",
+			ModelID:         "company/a",
+		})
+		handoffErr <- herr
+		handoffDone <- newID
+	}()
+	h.applyUntil("等待新会话交接启动", func() bool {
+		return launchedSessionID != ""
+	})
+	if herr := <-handoffErr; herr != nil {
+		t.Fatalf("新会话交接失败: %v", herr)
+	}
+	newID := <-handoffDone
+	if launchedSessionID != newID {
+		t.Fatalf("交接启动会话 ID 不一致: launched=%q returned=%q", launchedSessionID, newID)
+	}
+	if launchedModelID != "company/a" {
+		t.Fatalf("新会话交接应命中选定的 HandoffModel=company/a，实际=%q", launchedModelID)
+	}
+	if h.app.CurrentID != newID {
+		t.Fatalf("交接后主窗口应切换到新会话 %q，实际=%q", newID, h.app.CurrentID)
+	}
+
+	// 3. 验证 CleanupSession 彻底清理会话级工作流缓存。
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.TodoOpen[sess.ID] = true
+	h.app.AgentRuntime.Workflow.TodoCache[sess.ID] = statewf.TodoCacheEntry{Signature: "sig"}
+	h.app.AgentRuntime.Workflow.ApprovedPlansCache[sess.ID] = statewf.ApprovedPlansCacheEntry{Signature: "sig"}
+	h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] = true
+	h.app.AgentRuntime.Workflow.ChoiceDismissed[sess.ID] = "seq:1:idx:0"
+	h.app.AgentRuntime.Workflow.CleanupSession(sess.ID, sess.ID)
+	if len(h.app.AgentRuntime.Workflow.TodoCache) != 0 ||
+		len(h.app.AgentRuntime.Workflow.ApprovedPlansCache) != 0 ||
+		h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] ||
+		h.app.AgentRuntime.Workflow.ChoiceDismissed[sess.ID] != "" {
+		t.Fatalf("CleanupSession 应彻底清空会话缓存，实际=%+v", h.app.AgentRuntime.Workflow)
+	}
+}
+
+func TestWave4ReviewPanelRefreshAfterUndo(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	cwd := t.TempDir()
+
+	_, view, absPath, _ := seedSessionWithFileChange(t, h, cwd, "src/config.go", "package src\nconst V = 1\n", "package src\nconst V = 2\n")
+	h.settle()
+	h.applyUntil("等待异步交付卡摘要", func() bool {
+		for _, e := range h.app.AgentRuntime.Workflow.Delivery.Entries {
+			if e != nil && len(e.Summary.Files) > 0 && e.PendingSig == "" {
+				return true
+			}
+		}
+		return false
+	})
+	h.settle()
+	if err := h.tester.Click("审核"); err != nil {
+		t.Fatalf("点击审核失败: %v", err)
+	}
+	h.settle()
+
+	revTab := h.app.FindPanelTabByKind(state.PanelReview)
+	if revTab == nil || revTab.Review == nil || len(revTab.Review.Summary.Files) != 1 || !revTab.Review.Summary.Files[0].CanUndo {
+		t.Fatalf("打开审核面板后应包含 1 个可撤销文件，实际=%+v", revTab)
+	}
+	f := revTab.Review.Summary.Files[0]
+	turnhost.RequestDeliveryUndo(&h.app.App, view.Id, cwd, revTab.Review.TurnKey, f.DisplayPath, f.ChangeIDs)
+	turnhost.ExecuteDeliveryUndo(&h.app.App, nil)
+	h.applyUntil("撤销并异步刷新审核面板", func() bool {
+		raw, err := os.ReadFile(absPath)
+		if err != nil || string(raw) != "package src\nconst V = 1\n" {
+			return false
+		}
+		return !revTab.Review.Undoing && len(revTab.Review.Summary.Files) == 1 && !revTab.Review.Summary.Files[0].CanUndo
+	})
+}
+
+func TestWave4Round2AdversarialRegressions(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	sess, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	h.app.Sessions = []session.Summary{sess}
+
+	// 1. 思考过程块中的 ```choices 不得渲染成可交互选择卡。
+	thinkChoiceMD := "```choices\n{\"question\":\"思考草稿\",\"choices\":[{\"label\":\"思考选项A\",\"send\":\"a\"},{\"label\":\"思考选项B\",\"send\":\"b\"}]}\n```"
+	view := &state.SessionView{
+		Id: sess.ID,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "请分析", Done: true},
+			{Id: 2, Seq: 1, Mine: false, Thinking: thinkChoiceMD, ThinkingOpen: true, Text: "分析完成。", Done: true},
+		},
+	}
+	h.app.Prefs.ShowThinking = true
+	h.app.Views[sess.ID] = view
+	h.app.CurrentID = sess.ID
+	h.settle()
+	if slices.Contains(h.tester.Texts(), "思考选项A") {
+		t.Fatalf("思考过程块内的 choices 不应渲染成交互选择卡按钮，画面=%q", h.tester.Texts())
+	}
+
+	// 2. TruncateFrom(0) 清空所有消息后 sessions.context 仍保留 PlanMode=true。
+	if err := h.app.Store.Append(context.Background(), sess.ID, llm.Message{
+		Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.Store.UpdateContext(context.Background(), sess.ID, func(cur *session.ContextRecord) {
+		cur.PlanMode = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.app.Store.TruncateFrom(context.Background(), sess.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	ctxRec, err := h.app.Store.Context(context.Background(), sess.ID)
+	if err != nil || !ctxRec.PlanMode {
+		t.Fatalf("TruncateFrom(0) 清空全部消息后仍须保留 PlanMode=true，实际=%+v err=%v", ctxRec, err)
+	}
+
+	// 3. 计划审批卡存在评审评论但 Revising==false 时，按 ⌘↵ 必须提交修订而非误批准计划。
+	reqID := "plan-rev-guard-1"
+	planRespCh := make(chan workflow.HumanResponse, 1)
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.PlanReviews[reqID] = &statewf.PlanReviewState{
+		SessionID: sess.ID,
+		RequestID: reqID,
+		Revising:  false,
+		Comments:  []statewf.PlanComment{{ID: "c1", Quote: "步骤一", Note: "补充测试"}},
+	}
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindPlan,
+		Req: agent.ApprovalRequest{
+			ID: reqID, SessionID: sess.ID, Title: "防误批计划", ToolName: "submit_plan",
+		},
+		HumanRespCh: planRespCh,
+		PlanPayload: &statewf.PlanPayload{Title: "防误批计划", Plan: "## Goal\n测试"},
+		ExpiresAt:   time.Now().Add(30 * time.Minute),
+	})
+	h.settle()
+	h.tester.Key(ui.Cmd, ui.KeyEnter)
+	h.settle()
+	select {
+	case resp := <-planRespCh:
+		var pr statewf.PlanReply
+		_ = json.Unmarshal(resp.Payload, &pr)
+		if pr.Accept {
+			t.Fatalf("已有评审评论时按 ⌘↵ 严禁误批准计划，实际=%+v", pr)
+		}
+	default:
+		t.Fatalf("已有评审评论时按 ⌘↵ 应提交修订反馈")
+	}
+
+	// 4. 非模态 Popover（如 ModelMenuOpen）打开时 ask_user 卡片不得抢吞 1/Enter。
+	askCh := make(chan workflow.HumanResponse, 1)
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID: "ask-pop-1", SessionID: sess.ID, Title: "选环境", ToolName: "ask_user",
+		},
+		HumanRespCh: askCh,
+		AskPayload: &statewf.AskUserPayload{
+			Question: "选环境", SelectionMode: "single", AllowCustomInput: true, AllowSkip: true,
+			Options: []statewf.AskUserOption{{Label: "Dev"}, {Label: "Prod"}},
+		},
+		ExpiresAt: time.Now().Add(30 * time.Minute),
+	})
+	h.app.ModelMenuOpen = true
+	h.settle()
+	h.tester.Key(0, ui.Key1)
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
+	select {
+	case resp := <-askCh:
+		t.Fatalf("非模态菜单打开时问答卡不得抢吞 1/Enter，实际=%+v", resp)
+	default:
+	}
+	h.app.ModelMenuOpen = false
+
+	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。
+	h.settle()
+	h.tester.Key(0, ui.Key0) // 按 0 聚焦自定义输入框
+	h.settle()
+	h.tester.Type("abc")
+	h.settle()
+	h.tester.Key(0, ui.KeyEscape) // 第一次 Esc：仅失焦，不得跳过问答卡
+	h.settle()
+	select {
+	case resp := <-askCh:
+		t.Fatalf("自定义输入框聚焦时首次 Esc 应仅失焦而非直接跳过问答卡：%+v", resp)
+	default:
+	}
+	h.tester.Key(0, ui.KeyEscape) // 第二次 Esc：已失焦，此时应成功跳过问答卡
+	h.settle()
+	select {
+	case resp := <-askCh:
+		var ar statewf.AskUserReply
+		_ = json.Unmarshal(resp.Payload, &ar)
+		if !ar.Skipped {
+			t.Fatalf("首次 Esc 失焦后二次 Esc 应成功跳过问答卡，实际=%+v", ar)
+		}
+	default:
+		t.Fatalf("首次 Esc 失焦后二次 Esc 应提交跳过（不得因 CancelFocus 空操作卡死）")
+	}
+
+	// 4c. 独立计划窗属其他会话时，当前会话打开计划绝不得跨会话覆写独立窗。
+	otherPop := &state.PanelPopoutWindow{
+		Id:             99,
+		OwnerSessionID: "other-session-id",
+		Tab: &state.PanelTab{
+			Id:   99,
+			Kind: state.PanelPlan,
+			Plan: &statewf.PlanPanelState{SessionID: "other-session-id", Title: "会话A旧计划", Markdown: "old"},
+		},
+	}
+	h.app.PanelWindows = append(h.app.PanelWindows, otherPop)
+	h.app.Bus.OpenPlanPanel(nil, sess.ID, "", "会话B新计划", "", "## B")
+	if otherPop.Tab.Plan.Title != "会话A旧计划" {
+		t.Fatalf("打开当前会话计划不得跨会话覆写其他会话的独立计划窗：actual=%+v", otherPop.Tab.Plan)
+	}
+	h.app.PanelWindows = h.app.PanelWindows[:len(h.app.PanelWindows)-1]
+
+	// 5. 删除带待审批与 PlanReviews 的会话后同步清理 Approvals 与 PlanReviews，且重置 EnvCard。
+	h.app.AgentRuntime.Workflow.PlanReviews["plan-orphan"] = &statewf.PlanReviewState{SessionID: sess.ID, RequestID: "plan-orphan"}
+	h.app.EnvCard.ActiveSessionID = sess.ID
+	h.app.EnvCard.LastCardHeight = 260
+	h.app.DismissApprovalsForSession(sess.ID)
+	h.app.AgentRuntime.Workflow.CleanupSession(sess.ID, view.UiKey())
+	if len(h.app.Approvals) != 0 || h.app.AgentRuntime.Workflow.PlanReviews["plan-orphan"] != nil {
+		t.Fatalf("清理会话后 Approvals 与 PlanReviews 均应归零：approvals=%d reviews=%+v", len(h.app.Approvals), h.app.AgentRuntime.Workflow.PlanReviews)
+	}
+}

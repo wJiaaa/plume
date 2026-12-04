@@ -18,6 +18,7 @@ import (
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	panelgit "plume/internal/app/panel/git"
+	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	panelterminal "plume/internal/app/panel/terminal"
@@ -25,11 +26,14 @@ import (
 	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
+	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/ui/tokens/theme"
 	"time"
 )
@@ -135,11 +139,24 @@ func (a *app) wireBus() {
 		deskmedia.ForgetSessionScratchAsync(s, ids...)
 		if presets := a.AgentRuntime.PromptPresets; presets != nil && len(ids) > 0 {
 			copied := append([]string(nil), ids...)
+			fc := a.AgentRuntime.Workflow.FileChanges
 			a.TurnWG.Add(1)
 			go func() {
 				defer a.TurnWG.Done()
 				for _, id := range copied {
 					presets.Forget(id)
+					if fc != nil && fc.Store != nil {
+						fc.Store.Forget(id)
+					}
+				}
+			}()
+		} else if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Store != nil && len(ids) > 0 {
+			copied := append([]string(nil), ids...)
+			a.TurnWG.Add(1)
+			go func() {
+				defer a.TurnWG.Done()
+				for _, id := range copied {
+					fc.Store.Forget(id)
 				}
 			}()
 		}
@@ -298,4 +315,40 @@ func (a *app) wireBus() {
 	a.Bus.CreateAndSwitchGitBranch = bind2(s, sidebarproj.CreateAndSwitchGitBranch)
 	a.Bus.CreateTurnModel = bind1R(s, setproviders.CreateTurnModel)
 	a.Bus.ResolveComposerModelPricing = bind1R(s, sidebarsess.ResolveComposerModelPricing)
+	a.Bus.OpenReviewPanel = func(c *ui.Context, sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
+		panelpreview.OpenReviewPanel(s, c, sid, cwd, turnKey, title, singleFile, sum)
+	}
+	a.Bus.RequestDeliveryUndo = func(sid, cwd, turnKey, singlePath string, changeIDs []string) {
+		turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
+	}
+	a.Bus.ExecuteDeliveryUndo = func(c *ui.Context) {
+		turnhost.ExecuteDeliveryUndo(s, c)
+	}
+	a.Bus.ExecuteRevertWithFiles = func(c *ui.Context, undoFiles bool) {
+		turnhost.ExecuteRevertWithFiles(s, c, undoFiles, a.startTurn)
+	}
+	a.Bus.OpenPlanPanel = func(c *ui.Context, sid, reqID, title, filePath, md string) {
+		panelplan.OpenPlanPanel(s, c, sid, reqID, title, filePath, md)
+	}
+	a.Bus.TogglePlanMode = func(c *ui.Context) {
+		turnhost.TogglePlanMode(s, c)
+	}
+	a.Bus.SendChoiceCardMessage = func(c *ui.Context, cardKey, text string) {
+		turnhost.SendChoiceCardMessage(s, c, cardKey, text)
+	}
+	a.Bus.DismissChoiceCard = func(sid, cardKey string) {
+		turnhost.DismissChoiceCard(s, sid, cardKey)
+	}
+	a.Bus.ResolveAskUser = func(id string, reply statewf.AskUserReply) {
+		turnhost.ResolveAskUser(s, id, reply)
+	}
+	a.Bus.ResolvePlanApproval = func(id string, reply statewf.PlanReply) {
+		turnhost.ResolvePlanApproval(s, id, reply)
+	}
+	a.Bus.RetryTurnFromTodo = func(_ *ui.Context) {
+		a.RetryConfirm = true
+	}
+	a.Bus.PanelFocusWithin = func(c *ui.Context) bool {
+		return panelframe.PanelFocusWithin(s, c)
+	}
 }

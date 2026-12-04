@@ -27,12 +27,16 @@ const (
 
 // BuildSections 汇总当前帧环境卡片的全部内建分区快照，作为 BuildToggle、BuildCard 与 BuildOverlays 共享的单一事实源。
 func BuildSections(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) []SectionSnapshot {
-	return []SectionSnapshot{
+	sections := []SectionSnapshot{
 		BuildOpenInSection(c, p, m, st, host),
 		BuildGitBranchSection(c, p, m, st, host),
 		BuildGitActionsSection(c, p, m, st, host),
 		BuildReferencesSection(c, p, m, st, host),
 	}
+	if len(host.ApprovedPlans) > 0 {
+		sections = append(sections, BuildPlansSection(c, p, m, st, host))
+	}
+	return sections
 }
 
 // BuildCard 在转录区右上角渲染实底环境卡片（空处点击穿透至下方消息流）：
@@ -52,6 +56,7 @@ func BuildCard(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 		theme.CardExitDuration,
 	)
 	if !host.Prefs.Open && !moving && progress <= cardUnmountEpsilon {
+		st.LastCardHeight = 0
 		return
 	}
 	if moving && remaining > 0 {
@@ -124,6 +129,13 @@ func BuildCard(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 				buildCardBand(c, p, "env-card-foot", footSections, hasBefore)
 			}
 		})
+		if host.Prefs.Open {
+			if b := cardHandle.Bounds(c); b.H > 0 {
+				st.LastCardHeight = b.H
+			}
+		} else {
+			st.LastCardHeight = 0
+		}
 	})
 }
 

@@ -23,12 +23,9 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// send 发一句纯文本，兼容现有测试与快捷调用。
-func (a *app) send(text string) {
-	a.sendMessage(text, nil, "")
-}
+func (a *app) send(text string) { a.sendMessage(text, nil, "") }
 
-// submitComposer 统一处理回车与发送按钮：内置 /clear 与 /commands 免模型校验，普通/自定义消息按当前可用态放行。
+// submitComposer 统一处理回车与发送按钮：本地内置命令免模型校验，普通消息按可用态放行。
 func (a *app) submitComposer(raw string, later bool, setText func(string)) {
 	trimmed := strings.TrimSpace(raw)
 	if kit.IsLocalBuiltinSlashCommand(trimmed) || turnhost.IsCompactCommandInput(trimmed) {
@@ -44,12 +41,7 @@ func (a *app) submitComposer(raw string, later bool, setText func(string)) {
 	a.sendFromComposerCore(raw, later, setText)
 }
 
-// sendFromComposer 提交输入框里的文字、引文与附件；若会话正在跑则排进队列。
-func (a *app) sendFromComposer(text string) {
-	a.sendFromComposerWithMode(text, false)
-}
-
-// sendFromComposerWithMode 提交输入框内容；later=true（⌘+Enter）表示忙时强制排队而不插断。
+func (a *app) sendFromComposer(text string) { a.sendFromComposerWithMode(text, false) }
 func (a *app) sendFromComposerWithMode(text string, later bool) {
 	a.sendFromComposerCore(text, later, nil)
 }
@@ -65,6 +57,13 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 			return
 		case "compact":
 			a.executeBuiltinCompact(inv.Rest, setText)
+			return
+		case "plan":
+			turnhost.ExecuteSlashPlan(&a.App, inv.Rest, setText, func(fn func(string)) {
+				chatcomposer.ClearComposerDraft(&a.App, fn)
+			}, func(task string) {
+				a.sendFromComposerCore(task, later, setText)
+			})
 			return
 		}
 	}

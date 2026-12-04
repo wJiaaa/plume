@@ -210,7 +210,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 			a.SessionPanels[""] = st
 		}
 		st.Open = true
-		if tab.Kind == state.PanelFiles || tab.Kind == state.PanelGit || tab.Kind == state.PanelSkinStudio {
+		if isSingletonPanelKind(tab.Kind) {
 			kept := st.Tabs[:0]
 			for _, existing := range st.Tabs {
 				if existing != nil && existing.Kind == tab.Kind && existing.Id != tab.Id {
@@ -254,8 +254,8 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		}
 	}
 	a.PanelOpen = true
-	// 收回单实例面板（文件树/Git/换肤工坊）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
-	if tab.Kind == state.PanelFiles || tab.Kind == state.PanelGit || tab.Kind == state.PanelSkinStudio {
+	// 收回单实例面板（文件树/Git/换肤工坊/计划/审核）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
+	if isSingletonPanelKind(tab.Kind) {
 		kept := a.PanelTabs[:0]
 		for _, existing := range a.PanelTabs {
 			if existing != nil && existing.Kind == tab.Kind && existing.Id != tab.Id {
@@ -275,6 +275,11 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 	if a.FocusMainWindow != nil {
 		a.FocusMainWindow()
 	}
+}
+
+func isSingletonPanelKind(kind state.PanelTabKind) bool {
+	return kind == state.PanelFiles || kind == state.PanelGit || kind == state.PanelSkinStudio ||
+		kind == state.PanelPlan || kind == state.PanelReview
 }
 
 func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) {

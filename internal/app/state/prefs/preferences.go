@@ -104,6 +104,8 @@ type Preferences struct {
 
 	// PermissionMode 控制工具执行权限档位："ask"（请求批准）、"auto"（帮我批准，默认）、"full"（完全访问）。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// AlwaysAllow 保存本机「以后不再问」按提出方命名空间隔离的永久授权表（与 AlwaysAllowStore 双向同步）。
+	AlwaysAllow []agent.AlwaysAllowGrant `json:"alwaysAllow,omitempty"`
 	// SelectedProjectID 记住新对话欢迎页当前选中的项目，便于连续在项目内开新对话。
 	SelectedProjectID string `json:"selectedProjectId,omitempty"`
 	// DiffSplit 控制 Git Diff 面板采用分栏（true）或统一（false，默认）视图。

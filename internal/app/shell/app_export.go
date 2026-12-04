@@ -133,7 +133,7 @@ func (a *app) addAttachmentsFromDialog() {
 			Title:    locales.AppAttachDialogTitle(),
 			Multiple: true,
 			Filters: []mygo.FileFilter{
-				{Name: locales.AppFileFilterMediaAndText(), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
+				{Name: locales.AppFileFilterMediaAndText(), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "odt", "pptx", "odp", "xlsx", "xlsm", "xlsb", "ods", "zip", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
 				{Name: locales.AppFileFilterAllFiles(), Extensions: []string{"*"}},
 			},
 		})
@@ -144,8 +144,11 @@ func (a *app) addAttachmentsFromDialog() {
 	}()
 }
 
-// attachFilePaths 把拖拽或选中的本地路径加载为待发附件。
+// attachFilePaths 把拖拽或选中的本地路径加载为待发附件（单次上限 MaxAttachmentsPerBatch=8）。
 func (a *app) attachFilePaths(paths []string) {
+	if len(paths) > deskmedia.MaxAttachmentsPerBatch {
+		paths = paths[:deskmedia.MaxAttachmentsPerBatch]
+	}
 	added := 0
 	for _, p := range paths {
 		att, err := deskmedia.LoadFileAttachment(&a.App, p)

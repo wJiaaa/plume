@@ -10,7 +10,10 @@ import (
 	"sync"
 )
 
-const alwaysAllowFileName = "always_allow.json"
+const (
+	alwaysAllowFileName = "always_allow.json"
+	prefsFileName       = "preferences.json"
+)
 
 // AlwaysAllowGrant 表示一条由用户在审批卡确认保存的本机永久授权。
 // Plugin 为空表示 Plume 核心工具授权，非空表示对应插件授权。
@@ -67,19 +70,27 @@ func (s *AlwaysAllowStore) path() string {
 }
 
 func (s *AlwaysAllowStore) load() error {
+	var loaded []AlwaysAllowGrant
 	raw, err := os.ReadFile(s.path())
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+	if err == nil {
+		if uerr := json.Unmarshal(raw, &loaded); uerr != nil {
+			return uerr
 		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		// 仅在独立 always_allow.json 尚未建立时，从旧版 preferences.json 一次性兼容迁移（避免撤销后复活）。
+		if prefRaw, perr := os.ReadFile(filepath.Join(s.dataDir, prefsFileName)); perr == nil {
+			var wrapper struct {
+				AlwaysAllow []AlwaysAllowGrant `json:"alwaysAllow"`
+			}
+			if json.Unmarshal(prefRaw, &wrapper) == nil {
+				loaded = append(loaded, wrapper.AlwaysAllow...)
+			}
+		}
+	} else {
 		return err
 	}
-	var items []AlwaysAllowGrant
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return err
-	}
-	dedup := make([]AlwaysAllowGrant, 0, len(items))
-	for _, rawItem := range items {
+	dedup := make([]AlwaysAllowGrant, 0, len(loaded))
+	for _, rawItem := range loaded {
 		norm, ok := normalizeGrant(rawItem)
 		if !ok {
 			continue

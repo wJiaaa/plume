@@ -217,6 +217,12 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbRun()
 	case "skin_studio_theme":
 		return m.SkinStudioToolVerb()
+	case "todo_write":
+		return m.ToolVerbTodoWrite()
+	case "ask_user":
+		return m.ToolVerbAskUser()
+	case "submit_plan":
+		return m.ToolVerbSubmitPlan()
 	default:
 		return name
 	}

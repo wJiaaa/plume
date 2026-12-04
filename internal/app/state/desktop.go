@@ -256,18 +256,24 @@ func (c *MediaBitmapCache) Len() int {
 	return len(c.Entries)
 }
 
-// pendingAttachment 是输入框上挂着、尚未发出的附件（图片或文本文件）。
+// PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或二进制引用）。
 type PendingAttachment struct {
 	Id        string
 	Name      string
+	Kind      string // image / folder / pdf / document / spreadsheet / presentation / archive / text / binary
 	IsImage   bool
+	IsFolder  bool
 	MediaType string
 	// 图片已内容寻址落盘在 <dataDir>/session-media/<mediaPath>
 	MediaPath string
-	// 本地磁盘原路径（非图片文件点击芯片直达文件预览/访达）
+	// 本地磁盘原路径（非图片文件点击芯片直达文件预览/访达，且供模型工具免审读取）
 	SourcePath string
-	// 文本文件内容（发送时拼进用户消息正文）
-	TextBody string
+	// 文本或文档抽取后的正文（超长撤回后置空仅留路径）
+	TextBody   string
+	Truncated  bool
+	TotalChars int
+	Bodiless   bool
+	ImageOnly  bool
 }
 
 type MarkdownImageEntry struct {

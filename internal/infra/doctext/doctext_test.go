@@ -1,0 +1,228 @@
+package doctext
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/zlib"
+	"encoding/binary"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf16"
+)
+
+func buildZipFixture(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestFoldCJKRadicalsPreservesFullwidthPunctuation(t *testing.T) {
+	// U+2F00 ⼀ (Kangxi radical) -> 一，但全角括号（）与全角逗号，绝不能被整段 NFKC 改写。
+	in := "⼀个测试（保留全角，不改写）"
+	got := FoldCJKRadicals(in)
+	want := "一个测试（保留全角，不改写）"
+	if got != want {
+		t.Fatalf("FoldCJKRadicals(%q) = %q, want %q", in, got, want)
+	}
+}
+
+func TestPDFExtractionFlateCMapAndScanDetection(t *testing.T) {
+	// 1. FlateDecode + ToUnicode CMap（含康熙部首 U+2F00）逐页抽取。
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	_, _ = zw.Write([]byte("BT /F1 12 Tf <00010002> Tj T* (Hello Plume) Tj ET"))
+	_ = zw.Close()
+
+	cmap := "beginbfchar\n<0001> <2F00>\n<0002> <6D4B>\nendbfchar"
+	var pdf bytes.Buffer
+	pdf.WriteString("%PDF-1.4\n")
+	pdf.WriteString("1 0 obj << /Type /Pages /Kids [2 0 R] /Count 1 >> endobj\n")
+	pdf.WriteString("2 0 obj << /Type /Page /Parent 1 0 R /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >> endobj\n")
+	pdf.WriteString("3 0 obj << /Type /Font /ToUnicode 4 0 R >> endobj\n")
+	pdf.WriteString("4 0 obj << >> stream\n" + cmap + "\nendstream endobj\n")
+	pdf.WriteString("5 0 obj << /Filter /FlateDecode >> stream\n")
+	pdf.Write(compressed.Bytes())
+	pdf.WriteString("\nendstream endobj\n%%EOF\n")
+
+	res, err := ExtractBytes("report.pdf", pdf.Bytes())
+	if err != nil || res == nil {
+		t.Fatalf("PDF 抽字失败：res=%+v err=%v", res, err)
+	}
+	if res.ImageOnly || res.PageCount != 1 {
+		t.Fatalf("应识别为非扫描单页 PDF：%+v", res)
+	}
+	if !strings.Contains(res.Text, "## 第 1 页") || !strings.Contains(res.Text, "一测") || !strings.Contains(res.Text, "Hello Plume") {
+		t.Fatalf("PDF 抽取内容不匹配：%q", res.Text)
+	}
+
+	// 2. 无文字层扫描件 PDF 应返回 ImageOnly=true（区别于不支持格式的 nil）。
+	scanPDF := []byte("%PDF-1.4\n1 0 obj << /Type /Pages /Kids [2 0 R] /Count 1 >> endobj\n" +
+		"2 0 obj << /Type /Page /Parent 1 0 R /Contents 3 0 R >> endobj\n" +
+		"3 0 obj << >> stream\nq 100 0 0 100 0 0 cm /Im0 Do Q\nendstream endobj\n%%EOF\n")
+	scanRes, err := ExtractBytes("scan.pdf", scanPDF)
+	if err != nil || scanRes == nil || !scanRes.ImageOnly {
+		t.Fatalf("纯图扫描 PDF 应返回 ImageOnly=true：res=%+v err=%v", scanRes, err)
+	}
+
+	// 3. 旧式 OLE .doc 返回 (nil, nil) 表示不支持。
+	if unsup, err := ExtractBytes("legacy.doc", []byte("dummy")); err != nil || unsup != nil {
+		t.Fatalf("旧式 .doc 应返回 (nil, nil)：res=%+v err=%v", unsup, err)
+	}
+}
+
+func TestDOCXPPTXXLSXXLSBODTZIPExtraction(t *testing.T) {
+	// DOCX（含页眉页脚）
+	docx := buildZipFixture(t, map[string][]byte{
+		"word/header1.xml":  []byte(`<w:hdr><w:p><w:r><w:t>页眉标题</w:t></w:r></w:p></w:hdr>`),
+		"word/document.xml": []byte(`<w:document><w:body><w:p><w:r><w:t>正文内容 &amp; 验证</w:t></w:r></w:p></w:body></w:document>`),
+		"word/footer1.xml":  []byte(`<w:ftr><w:p><w:r><w:t>页脚落款</w:t></w:r></w:p></w:ftr>`),
+	})
+	dRes, err := ExtractBytes("spec.docx", docx)
+	if err != nil || dRes == nil || !strings.Contains(dRes.Text, "页眉标题") || !strings.Contains(dRes.Text, "正文内容 & 验证") || !strings.Contains(dRes.Text, "页脚落款") {
+		t.Fatalf("DOCX 抽取异常：res=%+v err=%v", dRes, err)
+	}
+
+	// PPTX（按页含备注）
+	pptx := buildZipFixture(t, map[string][]byte{
+		"ppt/slides/slide1.xml":           []byte(`<p:sld><a:p><a:r><a:t>第一页要点</a:t></a:r></a:p></p:sld>`),
+		"ppt/notesSlides/notesSlide1.xml": []byte(`<p:notes><a:p><a:r><a:t>演讲人备注</a:t></a:r></a:p></p:notes>`),
+	})
+	pRes, err := ExtractBytes("deck.pptx", pptx)
+	if err != nil || pRes == nil || !strings.Contains(pRes.Text, "## 第 1 页") || !strings.Contains(pRes.Text, "（备注）演讲人备注") {
+		t.Fatalf("PPTX 抽取异常：res=%+v err=%v", pRes, err)
+	}
+
+	// XLSX（共享字符串 + CSV）
+	xlsx := buildZipFixture(t, map[string][]byte{
+		"xl/sharedStrings.xml":       []byte(`<sst><si><t>名称</t></si><si><t>数值</t></si><si><t>Plume</t></si></sst>`),
+		"xl/workbook.xml":            []byte(`<workbook><sheets><sheet name="指标表" r:id="rId1"/></sheets></workbook>`),
+		"xl/_rels/workbook.xml.rels": []byte(`<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`),
+		"xl/worksheets/sheet1.xml":   []byte(`<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row><c r="A2" t="s"><v>2</v></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>`),
+	})
+	xRes, err := ExtractBytes("metrics.xlsx", xlsx)
+	if err != nil || xRes == nil || !strings.Contains(xRes.Text, "## 指标表\n名称,数值\nPlume,42") {
+		t.Fatalf("XLSX 抽取异常：res=%+v err=%v", xRes, err)
+	}
+
+	// XLSB（BIFF12 二进制工作簿）
+	encodeWide := func(s string) []byte {
+		u16 := utf16.Encode([]rune(s))
+		b := make([]byte, 4+len(u16)*2)
+		binary.LittleEndian.PutUint32(b[:4], uint32(len(u16)))
+		for i, v := range u16 {
+			binary.LittleEndian.PutUint16(b[4+2*i:], v)
+		}
+		return b
+	}
+	makeRec := func(id uint32, payload []byte) []byte {
+		var out []byte
+		if id < 0x80 {
+			out = append(out, byte(id))
+		} else {
+			out = append(out, byte((id&0x7F)|0x80), byte(id>>7))
+		}
+		l := uint32(len(payload))
+		for {
+			b := byte(l & 0x7F)
+			l >>= 7
+			if l > 0 {
+				b |= 0x80
+			}
+			out = append(out, b)
+			if l == 0 {
+				break
+			}
+		}
+		return append(out, payload...)
+	}
+	sst := makeRec(0x0013, append([]byte{0}, encodeWide("二进制表头")...))
+	var cellIsst [12]byte
+	binary.LittleEndian.PutUint32(cellIsst[0:4], 0)
+	binary.LittleEndian.PutUint32(cellIsst[8:12], 0)
+	sheetBin := append(makeRec(0x0000, make([]byte, 4)), makeRec(0x0007, cellIsst[:])...)
+	xlsb := buildZipFixture(t, map[string][]byte{
+		"xl/sharedStrings.bin":     sst,
+		"xl/worksheets/sheet1.bin": sheetBin,
+	})
+	bRes, err := ExtractBytes("bin.xlsb", xlsb)
+	if err != nil || bRes == nil || !strings.Contains(bRes.Text, "二进制表头") {
+		t.Fatalf("XLSB 抽取异常：res=%+v err=%v", bRes, err)
+	}
+
+	// ZIP 清单（不解压正文）
+	zRes, err := ExtractBytes("bundle.zip", buildZipFixture(t, map[string][]byte{
+		"a.txt": []byte("12345"),
+		"b.bin": make([]byte, 2048),
+	}))
+	if err != nil || zRes == nil || !strings.Contains(zRes.Text, "共 2 个文件") || !strings.Contains(zRes.Text, "a.txt") {
+		t.Fatalf("ZIP 清单异常：res=%+v err=%v", zRes, err)
+	}
+}
+
+func TestDoctextSecurityAndBudgetRegressions(t *testing.T) {
+	// 1. TidyText 清洗 Unicode Tags、Bidi 覆盖符与非法 C0 控制字符。
+	dirty := "hello\U000E0041\U000E0042\u202Eevil\u2066\x07world"
+	got := TidyText(dirty)
+	if got != "helloevilworld" {
+		t.Fatalf("TidyText 未清洗不可见控制/注入符：got=%q", got)
+	}
+
+	// 2. parseExcelColIndex 限制最大列数为 16384，阻断 ZZZZZZ1 OOM 炸弹。
+	if c := parseExcelColIndex("ZZZZZZ1"); c != -1 {
+		t.Fatalf("超限列引用应返回 -1，实际=%d", c)
+	}
+	if c := parseExcelColIndex("XFD1"); c != 16383 {
+		t.Fatalf("合法最大列 XFD1 应返回 16383，实际=%d", c)
+	}
+
+	// 3. XLSB wide string 长度溢出保护（0x80000001*2 不得溢出为小正数）。
+	badWide := []byte{0x01, 0x00, 0x00, 0x80, 'a', 0, 'b', 0}
+	if s, n := readXLWideString(badWide); s != "" || n != 0 {
+		t.Fatalf("畸形 XLSB 宽字符串长度应被安全拒绝：s=%q n=%d", s, n)
+	}
+
+	// 4. ExtractBytes 超过 MaxDocumentBytes 直接拒绝。
+	if _, err := ExtractBytes("huge.pdf", make([]byte, MaxDocumentBytes+1)); err == nil {
+		t.Fatal("超过 MaxDocumentBytes 的原始字节应返回错误")
+	}
+
+	// 5. PDF Flate 流末尾恰为 0x0a 时绝不被 TrimRight 误裁损坏解压。
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	_, _ = zw.Write([]byte("BT /F1 12 Tf (FlateTailOK) Tj ET"))
+	_ = zw.Close()
+	streamBytes := append(compressed.Bytes(), '\n')
+	pdfRaw := fmt.Sprintf("%%PDF-1.4\n1 0 obj << /Type /Pages /Kids [2 0 R] /Count 1 >> endobj\n"+
+		"2 0 obj << /Type /Page /Parent 1 0 R /Contents 3 0 R >> endobj\n"+
+		"3 0 obj << /Filter /FlateDecode >> stream\n%sendstream\nendobj\n", string(streamBytes))
+	res, err := ExtractBytes("tail.pdf", []byte(pdfRaw))
+	if err != nil || res == nil || !strings.Contains(res.Text, "FlateTailOK") {
+		t.Fatalf("PDF 含单 EOL 的 Flate 流应完整解压：res=%+v err=%v", res, err)
+	}
+
+	// 6. XLSX 稀疏矩阵（大量 XFD1 极端列号）不得触发百 GB 级切片内存放大，且正常提取内容。
+	var sheetXML strings.Builder
+	sheetXML.WriteString(`<?xml version="1.0"?><worksheet><sheetData>`)
+	for r := 1; r <= 2000; r++ {
+		fmt.Fprintf(&sheetXML, `<row r="%d"><c r="A%d" t="inlineStr"><is><t>r%d</t></is></c><c r="XFD%d"><v>1</v></c></row>`, r, r, r, r)
+	}
+	sheetXML.WriteString(`</sheetData></worksheet>`)
+	csvOut := parseXLSXSheetCSV([]byte(sheetXML.String()), nil)
+	if !strings.Contains(csvOut, "r1") || len(csvOut) > maxSheetOutputChars*2 {
+		t.Fatalf("XLSX 稀疏矩阵应紧凑有界抽字，len=%d", len(csvOut))
+	}
+}

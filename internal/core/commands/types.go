@@ -95,6 +95,8 @@ const (
 	ActionManage
 	// ActionCompact 表示 `/compact`，立即压缩当前会话较早的上下文并保留摘要。
 	ActionCompact
+	// ActionPlan 表示 `/plan`，切换当前会话的只读计划模式或直接以计划模式发送任务。
+	ActionPlan
 )
 
 // Entry 表示命令菜单或解析列表中统一呈现的一条候选命令。

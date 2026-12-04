@@ -85,11 +85,20 @@ type Content struct {
 	// Status 细化工具结果终态："stopped"（用户中止）、"denied"（用户拒批），空串表示正常成功或常规失败。
 	Status string `json:"status,omitempty"`
 	// 工具结果的展示元数据（仅持久化用于前端 Diff 卡片展示，不发给模型 API）。
-	Summary    string `json:"summary,omitempty"`
-	DiffPath   string `json:"diffPath,omitempty"`
-	DiffOld    string `json:"diffOld,omitempty"`
-	DiffNew    string `json:"diffNew,omitempty"`
-	DurationMs int64  `json:"durationMs,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	DiffPath   string          `json:"diffPath,omitempty"`
+	DiffOld    string          `json:"diffOld,omitempty"`
+	DiffNew    string          `json:"diffNew,omitempty"`
+	DurationMs int64           `json:"durationMs,omitempty"`
+	Details    json.RawMessage `json:"details,omitempty"`
+	Changes    *FileChangeRef  `json:"changes,omitempty"`
+}
+
+// FileChangeRef 记录单个工具结果关联的文件变更快照索引与降级警告（仅本地持久化，不发给上游模型）。
+type FileChangeRef struct {
+	IDs     []string `json:"ids,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Warning string   `json:"warning,omitempty"`
 }
 
 // Usage 是一次回复用掉的 token。
@@ -101,16 +110,24 @@ type Usage struct {
 	Total      int `json:"total"`
 }
 
-// FileAttachment 记录用户消息附带的本地文件来源元数据（仅用于本地会话持久化与 UI 引用展示，不发送给上游模型 API）。
+// FileAttachment 记录用户消息附带的本地文件来源元数据（仅用于本地会话持久化、撤回还原与 UI 引用展示，不发送给上游模型 API）。
 type FileAttachment struct {
-	Name string `json:"name,omitempty"`
-	Path string `json:"path,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	MediaType  string `json:"mediaType,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	TotalChars int    `json:"totalChars,omitempty"`
+	Bodiless   bool   `json:"bodiless,omitempty"`
+	ImageOnly  bool   `json:"imageOnly,omitempty"`
 }
 
 // Message 是会话里的一条消息。助手消息才有 API 到 FinishedAt 这些字段。
 type Message struct {
 	Role    string    `json:"role"`
 	Content []Content `json:"content"`
+	// DisplayText 单独保留用户手打正文（不含展开后的附件内容块），用于撤回/分叉与界面纯正文展示。
+	DisplayText string `json:"displayText,omitempty"`
 	// Attachments 记录用户消息附带的本地文件来源路径（仅用于本地会话持久化与 UI 引用展示，不发送给上游模型 API）。
 	Attachments []FileAttachment `json:"attachments,omitempty"`
 	// Synthetic 标记系统自动注入的续写、环境日期或增量更新消息，转录气泡与 Markdown 导出默认隐藏。
@@ -144,6 +161,14 @@ func (m Message) Text() string {
 		}
 	}
 	return text
+}
+
+// SpokenText 返回用户实际键入的正文（优先 DisplayText，兼容老消息回落 Text()）。
+func (m Message) SpokenText() string {
+	if m.DisplayText != "" {
+		return m.DisplayText
+	}
+	return m.Text()
 }
 
 // ThinkingText 把消息里的思考段连起来。

@@ -84,6 +84,12 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.RevertConfirm != nil {
 		a.buildRevertConfirmDialog(c, p)
 	}
+	if a.AgentRuntime.Workflow.RevertModal != nil {
+		a.buildRevertWithFilesDialog(c, p)
+	}
+	if a.AgentRuntime.Workflow.UndoConfirm != nil {
+		a.buildDeliveryUndoConfirmDialog(c, p)
+	}
 	if a.RetryConfirm {
 		a.buildRetryConfirmDialog(c, p)
 	}

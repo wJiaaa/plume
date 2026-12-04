@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/scratch"
@@ -67,15 +68,31 @@ func activeCompaction(raw []llm.Message, rec session.ContextRecord) (session.Com
 	return latest, true
 }
 
-// EffectiveMessages 根据历史已生效的压缩边界将原始消息切片投影为发往模型的有效窗口视图。
+// EffectiveMessages 根据历史已生效的压缩边界将原始消息切片投影为发往模型的有效窗口视图；
+// 若保留尾部已产生新的 todo_write 更新，自动剥离压缩头中过期的 <todo-list> 避免新旧冲突。
 func EffectiveMessages(raw []llm.Message, rec session.ContextRecord) []llm.Message {
 	latest, ok := activeCompaction(raw, rec)
 	if !ok {
 		return raw
 	}
-	out := make([]llm.Message, 0, len(latest.Head)+(len(raw)-latest.KeptFrom))
-	out = append(out, latest.Head...)
-	out = append(out, raw[latest.KeptFrom:]...)
+	tail := raw[latest.KeptFrom:]
+	stripOldTodo := workflow.HasTailTodoUpdate(tail)
+	out := make([]llm.Message, 0, len(latest.Head)+len(tail))
+	for i, hm := range latest.Head {
+		if i == 0 && stripOldTodo {
+			cp := hm
+			cp.Content = append([]llm.Content(nil), hm.Content...)
+			for j := range cp.Content {
+				if cp.Content[j].Type == "text" {
+					cp.Content[j].Text = workflow.StripTodoBlock(cp.Content[j].Text)
+				}
+			}
+			out = append(out, cp)
+			continue
+		}
+		out = append(out, hm)
+	}
+	out = append(out, tail...)
 	return out
 }
 
@@ -111,6 +128,16 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	files := ExtractTouchedFiles(retired)
 	if prevEntry != nil {
 		files = mergePriorTouchedFiles(files, prevEntry.ReadFiles, prevEntry.WrittenFiles)
+	}
+	if !workflow.HasTailTodoUpdate(req.Messages[keptFrom:]) {
+		if todos := workflow.LatestTodoList(retired); workflow.HasOpenTodos(todos) {
+			files.TodoBlock = workflow.FormatTodoBlock(todos)
+		}
+	}
+	if !workflow.HasTailApprovedPlan(req.Messages[keptFrom:]) {
+		if plan, ok := workflow.ExtractLastApprovedPlan(retired); ok {
+			files.ApprovedPlanBlock = workflow.FormatApprovedPlanBlock(plan)
+		}
 	}
 	beforeCount := len(effective)
 

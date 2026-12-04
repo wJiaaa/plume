@@ -1,0 +1,221 @@
+// workflow_test.go 全面验证待办三态与压缩头、ask_user 后端二次校验、choices 解析/状态机与计划模式落盘及继承。
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+)
+
+func TestValidateTodosAndBlocks(t *testing.T) {
+	items, stats, err := ValidateTodos([]TodoItem{
+		{ID: "1", Content: "读代码", Status: TodoCompleted},
+		{ID: "2", Content: "写实现", Status: TodoInProgress},
+		{ID: "3", Content: "跑测试", Status: TodoPending},
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if stats.Total != 3 || stats.Completed != 1 || stats.InProgress != 1 || stats.Pending != 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	if !HasOpenTodos(items) || !HasInProgressTodo(items) || AllCompleted(items) {
+		t.Fatalf("unexpected open/in_progress flags")
+	}
+
+	// 严禁超过 1 条 in_progress。
+	if _, _, err := ValidateTodos([]TodoItem{
+		{ID: "1", Content: "a", Status: TodoInProgress},
+		{ID: "2", Content: "b", Status: TodoInProgress},
+	}); err == nil {
+		t.Fatalf("expected error for >1 in_progress")
+	}
+	// 严禁非法状态或重复 ID。
+	if _, _, err := ValidateTodos([]TodoItem{{ID: "1", Content: "a", Status: "blocked"}}); err == nil {
+		t.Fatalf("expected error for invalid status")
+	}
+	if _, _, err := ValidateTodos([]TodoItem{{ID: "1", Content: "a", Status: TodoPending}, {ID: "1", Content: "b", Status: TodoPending}}); err == nil {
+		t.Fatalf("expected error for duplicate id")
+	}
+
+	block := FormatTodoBlock(items)
+	parsed, ok := ParseTodoBlock("prefix\n\n" + block + "\n\nsuffix")
+	if !ok || len(parsed) != 3 || parsed[1].Status != TodoInProgress {
+		t.Fatalf("ParseTodoBlock failed: ok=%v parsed=%+v", ok, parsed)
+	}
+	stripped := StripTodoBlock("prefix\n\n" + block + "\n\nsuffix")
+	if strings.Contains(stripped, "<todo-list>") || stripped != "prefix\n\nsuffix" {
+		t.Fatalf("StripTodoBlock unexpected: %q", stripped)
+	}
+
+	// 验证 LatestTodoList 优先取最近一次成功 tool_result.details。
+	detRaw, _ := json.Marshal(TodoDetails{Todos: items, Stats: stats})
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "todo_write", Details: detRaw}}},
+	}
+	got := LatestTodoList(msgs)
+	if len(got) != 3 || got[1].ID != "2" {
+		t.Fatalf("LatestTodoList unexpected: %+v", got)
+	}
+}
+
+func TestAskUserValidationAndReplyChecks(t *testing.T) {
+	defIdx := 0
+	in, err := ValidateAskUserInput(AskUserInput{
+		Question:           "选哪种缓存策略？",
+		Options:            []AskOption{{Label: "LRU", Recommended: true}, {Label: "LFU"}},
+		SelectionMode:      "single",
+		AllowCustomInput:   false,
+		AllowSkip:          true,
+		DefaultOptionIndex: &defIdx,
+	})
+	if err != nil {
+		t.Fatalf("valid input failed: %v", err)
+	}
+	// 越界/未开放自定义输入必须拒收。
+	if _, _, _, err := CheckAskReply(in, AskUserReply{Answer: "自定义值"}); err == nil {
+		t.Fatalf("expected custom input rejection")
+	}
+	// 合法单选通过。
+	sum, text, status, err := CheckAskReply(in, AskUserReply{Answer: "LFU"})
+	if err != nil || status != "" || !strings.Contains(text, "LFU") || !strings.Contains(sum, "LFU") {
+		t.Fatalf("single select failed: sum=%q text=%q status=%q err=%v", sum, text, status, err)
+	}
+	// 跳过采用默认项。
+	_, text, status, err = CheckAskReply(in, AskUserReply{Skipped: true})
+	if err != nil || status != "" || !strings.Contains(text, "LRU") {
+		t.Fatalf("skip default failed: text=%q status=%q err=%v", text, status, err)
+	}
+	// 取消与超时必须返回 unanswered 且无错误。
+	_, _, status, err = CheckAskReply(in, AskUserReply{Declined: true})
+	if err != nil || status != "unanswered" {
+		t.Fatalf("declined expected unanswered: status=%q err=%v", status, err)
+	}
+	_, _, status, err = CheckAskReply(in, AskUserReply{Expired: true})
+	if err != nil || status != "unanswered" {
+		t.Fatalf("expired expected unanswered: status=%q err=%v", status, err)
+	}
+
+	// 多选允许自定义输入。
+	multiIn, err := ValidateAskUserInput(AskUserInput{
+		Question:         "勾选目标平台",
+		Options:          []AskOption{{Label: "macOS"}, {Label: "Windows"}},
+		SelectionMode:    "multi",
+		AllowCustomInput: true,
+	})
+	if err != nil {
+		t.Fatalf("multi input failed: %v", err)
+	}
+	_, text, _, err = CheckAskReply(multiIn, AskUserReply{Answer: []any{"macOS", "Linux"}})
+	if err != nil || !strings.Contains(text, "macOS, Linux") {
+		t.Fatalf("multi reply failed: text=%q err=%v", text, err)
+	}
+}
+
+func TestChoicesParseOutcomeAndCopyText(t *testing.T) {
+	raw := `{"question":"下一步？","choices":[{"label":"执行重构","description":"按模块拆","send":"开始重构","recommended":true},{"label":"先补测试","send":"先补测试","recommended":true}]}`
+	block, ok := ParseChoicesBlock(raw)
+	if !ok || len(block.Items) != 2 {
+		t.Fatalf("ParseChoicesBlock failed: ok=%v block=%+v", ok, block)
+	}
+	// 至多首个推荐。
+	if !block.Items[0].Recommended || block.Items[1].Recommended {
+		t.Fatalf("only first item may be recommended: %+v", block.Items)
+	}
+	// send 重复必须拒收。
+	dupRaw := `{"choices":[{"label":"A","send":"same"},{"label":"B","send":"same"}]}`
+	if _, ok := ParseChoicesBlock(dupRaw); ok {
+		t.Fatalf("expected duplicate send to fail")
+	}
+	// 少于 2 项必须拒收。
+	if _, ok := ParseChoicesBlock(`{"choices":[{"label":"A","send":"a"}]}`); ok {
+		t.Fatalf("expected <2 items to fail")
+	}
+
+	if out, idx := OutcomeOf(block, nil); out != ChoicePending || idx != -1 {
+		t.Fatalf("expected pending, got %v %d", out, idx)
+	}
+	if out, idx := OutcomeOf(block, []string{"先补测试"}); out != ChoicePicked || idx != 1 {
+		t.Fatalf("expected picked idx=1, got %v %d", out, idx)
+	}
+	if out, _ := OutcomeOf(block, []string{"我改主意了"}); out != ChoiceSuperseded {
+		t.Fatalf("expected superseded, got %v", out)
+	}
+
+	copied := RenderChoicesForCopy("说明如下：\n```choices\n" + raw + "\n```")
+	if strings.Contains(copied, "```choices") || !strings.Contains(copied, "1. 执行重构") {
+		t.Fatalf("RenderChoicesForCopy unexpected: %q", copied)
+	}
+}
+
+func TestPlanWriteEffectiveReadOnlyAndCompactionExtract(t *testing.T) {
+	scratch := t.TempDir()
+	ts := time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC)
+	path, err := WritePlanFile(scratch, "", "架构升级计划", "## Goal\n完成迁移", "", ts)
+	if err != nil {
+		t.Fatalf("WritePlanFile: %v", err)
+	}
+	if !strings.HasSuffix(filepath.ToSlash(path), "/plans/plan-20261204-180000.md") {
+		t.Fatalf("unexpected plan path: %s", path)
+	}
+	// 带 notes 批准重写同文件。
+	path2, err := WritePlanFile(scratch, path, "架构升级计划", "## Goal\n完成迁移", "保留原有快捷键", ts)
+	if err != nil || path2 != path {
+		t.Fatalf("rewrite same file failed: path2=%q err=%v", path2, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(raw), "## Approval Notes") || !strings.Contains(string(raw), "保留原有快捷键") {
+		t.Fatalf("notes missing in rewritten plan: %q err=%v", string(raw), err)
+	}
+
+	// 验证祖先只读继承。
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+	parent, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	if err := store.UpdateContext(ctx, parent.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = true
+	}); err != nil {
+		t.Fatalf("set parent plan mode: %v", err)
+	}
+	if err := store.Append(ctx, parent.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "seed"}},
+	}); err != nil {
+		t.Fatalf("append parent msg: %v", err)
+	}
+	child, err := store.Fork(ctx, parent.ID, 0)
+	if err != nil {
+		t.Fatalf("fork child: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, child.ID, false) {
+		t.Fatalf("child session should inherit EffectiveReadOnly from plan-mode parent")
+	}
+
+	// 验证压缩摘要提取最后一份已批准计划。
+	detRaw, _ := json.Marshal(PlanDetails{Title: "架构升级计划", Plan: "## Goal\n完成迁移", File: path, Status: "approved", Notes: "ok"})
+	retired := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", Details: detRaw}}},
+	}
+	gotPlan, ok := ExtractLastApprovedPlan(retired)
+	if !ok || gotPlan.Title != "架构升级计划" {
+		t.Fatalf("ExtractLastApprovedPlan failed: ok=%v got=%+v", ok, gotPlan)
+	}
+	blk := FormatApprovedPlanBlock(gotPlan)
+	if !strings.Contains(blk, "<approved-plan>") || !strings.Contains(blk, "## Goal") {
+		t.Fatalf("FormatApprovedPlanBlock unexpected: %q", blk)
+	}
+}

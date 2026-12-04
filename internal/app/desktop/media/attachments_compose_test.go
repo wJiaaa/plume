@@ -1,0 +1,124 @@
+package media
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"plume/internal/app/state"
+	"plume/internal/core/llm"
+	"plume/internal/infra/doctext"
+)
+
+func TestSmartAttachmentPipelineLargeTextTruncateAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	// 1. 超过旧 512KB 上限的 600KB 文本文件不再粗暴拒收，而是成功加载并标记 Truncated。
+	bigPath := filepath.Join(dir, "huge.log")
+	line := strings.Repeat("a", 99) + "\n"
+	bigContent := strings.Repeat(line, 6200) // ~620 KB, 620,000 字符
+	if err := os.WriteFile(bigPath, []byte(bigContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := &state.App{DataDir: t.TempDir()}
+	att, err := LoadFileAttachment(app, bigPath)
+	if err != nil {
+		t.Fatalf("大文本文件不应再被 512KB 限制拒收：%v", err)
+	}
+	if !att.Truncated || att.TotalChars != 620000 || len([]rune(att.TextBody)) != doctext.MaxChars {
+		t.Fatalf("大文本抽取元数据异常：truncated=%v total=%d bodyLen=%d", att.Truncated, att.TotalChars, len([]rune(att.TextBody)))
+	}
+
+	// 2. 首次发送 >30,000 字有路径附件：带开头 4000 字预览 + 磁盘路径指引。
+	outText, _ := ComposeOutgoingPayloadWithQuotes("请分析日志", nil, []state.PendingAttachment{att})
+	if !strings.Contains(outText, "only the first ") || !strings.Contains(outText, bigPath) || !strings.Contains(outText, "请分析日志") {
+		t.Fatalf("超长有路径附件应智能截断并附带路径指引：%q", outText[:min(len(outText), 300)])
+	}
+
+	// 3. 撤回还原：剥离附件块还原纯正文「请分析日志」，附件区完整保留 huge.log 且不把 4k 预览回填为 TextBody。
+	refs := state.ExtractFileAttachmentRefs([]state.PendingAttachment{att})
+	msg := &state.ChatMessage{Mine: true, Text: outText, FileRefs: refs}
+	draft, restored := RestoreAttachmentsFromMessage(app, msg)
+	if draft != "请分析日志" {
+		t.Fatalf("撤回还原正文应剥离附件块，got=%q", draft)
+	}
+	if len(restored) != 1 || restored[0].SourcePath != bigPath || !restored[0].Truncated || restored[0].TextBody != "" {
+		t.Fatalf("超长附件撤回还原后应留路径并清空 TextBody，got=%+v", restored)
+	}
+
+	// 4. 撤回后再次发送：只带路径指引，不把旧预览当全文发送。
+	resent, _ := ComposeOutgoingPayloadWithQuotes(draft, nil, restored)
+	if !strings.Contains(resent, "[Attached file: huge.log") || strings.Contains(resent, "```text") {
+		t.Fatalf("撤回再发超长附件应只带路径提示，got=%q", resent)
+	}
+}
+
+func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
+	dir := t.TempDir()
+	app := &state.App{DataDir: t.TempDir()}
+
+	// 文件夹附件不再拒收。
+	subDir := filepath.Join(dir, "docs")
+	_ = os.MkdirAll(subDir, 0o755)
+	dirAtt, err := LoadFileAttachment(app, subDir)
+	if err != nil || !dirAtt.IsFolder || dirAtt.Kind != "folder" {
+		t.Fatalf("文件夹附件应正常加载：att=%+v err=%v", dirAtt, err)
+	}
+	outFolder, _ := ComposeOutgoingPayloadWithQuotes("看下目录", nil, []state.PendingAttachment{dirAtt})
+	if !strings.Contains(outFolder, "[Attached folder: docs") {
+		t.Fatalf("文件夹拼装输出异常：%q", outFolder)
+	}
+
+	// 不可抽字二进制文件保留为 Bodiless stub 不拒收。
+	binPath := filepath.Join(dir, "data.bin")
+	_ = os.WriteFile(binPath, []byte{0x00, 0x01, 0x02, 0xFF, 0xFE, 0x00}, 0o644)
+	binAtt, err := LoadFileAttachment(app, binPath)
+	if err != nil || !binAtt.Bodiless || binAtt.Kind != "binary" {
+		t.Fatalf("二进制文件应降级为 Bodiless 附件不拒收：att=%+v err=%v", binAtt, err)
+	}
+
+	// 无路径文本最多内联 12 万字。
+	pathless := state.PendingAttachment{
+		Id:       "att-p",
+		Name:     "pasted.txt",
+		Kind:     "text",
+		TextBody: strings.Repeat("x", doctext.MaxChars+500),
+	}
+	outPathless, _ := ComposeOutgoingPayloadWithQuotes("", nil, []state.PendingAttachment{pathless})
+	if !strings.Contains(outPathless, "remaining 500 characters omitted") {
+		t.Fatalf("无路径超 12 万字应截断至 12 万并附注省略字符数")
+	}
+
+	// 小文本附件撤回后完整还原 TextBody。
+	smallPath := filepath.Join(dir, "note.md")
+	_ = os.WriteFile(smallPath, []byte("hello world"), 0o644)
+	smallAtt, err := LoadFileAttachment(app, smallPath)
+	if err != nil || smallAtt.Truncated {
+		t.Fatalf("小文本不应被标记截断：%+v err=%v", smallAtt, err)
+	}
+	smallOut, _ := ComposeOutgoingPayloadWithQuotes("帮我改一下", nil, []state.PendingAttachment{smallAtt})
+	smallRefs := []llm.FileAttachment{{Name: smallAtt.Name, Path: smallAtt.SourcePath, Kind: smallAtt.Kind}}
+	gotDraft, gotAtts := RestoreAttachmentsFromMessage(app, &state.ChatMessage{Mine: true, Text: smallOut, FileRefs: smallRefs})
+	if gotDraft != "帮我改一下" || len(gotAtts) != 1 || gotAtts[0].TextBody != "hello world" {
+		t.Fatalf("小文本撤回还原应恢复完整正文：draft=%q atts=%+v", gotDraft, gotAtts)
+	}
+
+	// 动态围栏（正文含 ```）+ 同名不同路径防串内容 + 前置 > 引文块兼容剥离。
+	a1 := state.PendingAttachment{Id: "a1", Name: "doc.md", Kind: "text", SourcePath: "/dir1/doc.md", TextBody: "part1\n```go\nfmt.Println(1)\n```\nend1"}
+	a2 := state.PendingAttachment{Id: "a2", Name: "doc.md", Kind: "text", SourcePath: "/dir2/doc.md", TextBody: "part2"}
+	composed, _ := ComposeOutgoingPayloadWithQuotes("请对比两份", []state.DraftQuote{{Text: "引文第一行\n引文第二行"}}, []state.PendingAttachment{a1, a2})
+	if !strings.Contains(composed, "````text\n") {
+		t.Fatalf("含三反引号正文必须升级四反引号动态围栏：%s", composed)
+	}
+	refs := []llm.FileAttachment{
+		{Name: "doc.md", Path: "/dir1/doc.md", Kind: "text"},
+		{Name: "doc.md", Path: "/dir2/doc.md", Kind: "text"},
+	}
+	rDraft, rAtts := RestoreAttachmentsFromMessage(app, &state.ChatMessage{Mine: true, Text: composed, FileRefs: refs})
+	if !strings.Contains(rDraft, "请对比两份") || strings.Contains(rDraft, "// 附件：") || !strings.Contains(rDraft, "> 引文第一行") {
+		t.Fatalf("前置引文+附件块剥离还原异常：draft=%q", rDraft)
+	}
+	if len(rAtts) != 2 || rAtts[0].TextBody != a1.TextBody || rAtts[1].TextBody != a2.TextBody {
+		t.Fatalf("同名不同路径附件还原串内容或截断：got=%+v", rAtts)
+	}
+}

@@ -30,6 +30,10 @@ import (
 var approvalTimeout = 5 * time.Minute
 
 func (a *app) startTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+	if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Lock.IsUndoing() {
+		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast("正在退回文件变更，请稍候完成后再试"), Type: "error"})
+		return
+	}
 	if view != nil && view.Id != "" && a.Agent != nil {
 		// 主线程入口即刻抢占取消在途空闲压缩，封死创建后台协程前的竞态窗口。
 		a.Agent.DeliveryBus().CancelIdle(view.Id)
@@ -38,8 +42,13 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 	wasFirstTurn := len(view.Messages) == 0 && !isContinue
 	fromWelcome := view.Id == "" && wasFirstTurn
 	var user *state.ChatMessage
+	displayText := ""
 	if !isContinue {
+		if len(fileRefs) > 0 {
+			displayText = deskmedia.StripInlineAttachmentBlocks(text)
+		}
 		user = a.newMessage(true, text, now)
+		user.DisplayText = displayText
 		user.Images = images
 		user.FileRefs = append([]llm.FileAttachment(nil), fileRefs...)
 		user.Done = true
@@ -110,14 +119,46 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		}
 	}
 	scopeSnap := sidebarproj.ScopeForSession(&a.App, sessionID)
+	// 收集本会话已附带和本轮附带的本地文件路径，加入只读 AllowedPaths 白名单（不放宽写入）。
+	allowedSet := map[string]bool{}
+	addAllowed := func(p string) {
+		c := filepath.Clean(p)
+		if c != "" && c != "." && !allowedSet[c] {
+			allowedSet[c] = true
+			scopeSnap.AllowedPaths = append(scopeSnap.AllowedPaths, c)
+		}
+	}
+	for _, ref := range fileRefs {
+		if ref.Path != "" {
+			addAllowed(ref.Path)
+		}
+	}
+	if view != nil {
+		for _, m := range view.Messages {
+			for _, ref := range m.FileRefs {
+				if ref.Path != "" {
+					addAllowed(ref.Path)
+				}
+			}
+		}
+	}
+	if sessionID != "" && a.AgentRuntime.ScratchMgr != nil {
+		if dir, err := a.AgentRuntime.ScratchMgr.SessionDir(sessionID); err == nil && dir != "" {
+			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, dir)
+		}
+	}
 	globalPermSnap := a.Prefs.ResolvedPermissionMode()
+	_, permTightenedSnap, _ := a.Bus.EffectivePermission()
 	globalProjectSnap := a.GlobalProjectSnapshot()
 	parentIDSnap := ""
+	isSubsessionSnap := false
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok {
 			parentIDSnap = s.ParentID()
+			isSubsessionSnap = s.IsSubsession()
 		}
 	}
+	planModeSnap := turnhost.IsSessionPlanMode(&a.App, sessionID)
 	// curReply 只在 update 回调（主线程）里读写，多步工具调用时随 OnStepStart 切到新一步。
 	curReply := reply
 
@@ -151,7 +192,19 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				summary = updated
 			}
 			sessionID = summary.ID
-			updateAndNotify(func() { a.adoptDraft(view, summary) })
+			if planModeSnap {
+				_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+					cur.PlanMode = true
+				})
+			}
+			updateAndNotify(func() {
+				a.adoptDraft(view, summary)
+				if planModeSnap {
+					a.AgentRuntime.Workflow.EnsureInit()
+					a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = true
+					a.AgentRuntime.Workflow.PlanDraftMode = false
+				}
+			})
 		}
 
 		if ctx.Err() == nil && wantAutoTitle && titleModel != nil {
@@ -160,6 +213,11 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 
 		// 发送前实时按当前目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
 		effPerm, promptCfg, retrySrc := a.resolveTurnProjectConfig(sessionID, parentIDSnap, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, globalPermSnap)
+		promptCfg.ReadOnly = planModeSnap
+		promptCfg.IsSubsession = isSubsessionSnap
+		if promptCfg.ScratchDir != "" {
+			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, promptCfg.ScratchDir)
+		}
 		streamOpts.RetrySource = retrySrc
 		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 		var endOnce sync.Once
@@ -185,20 +243,35 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			},
 		}
 		res, err := turnAgent.SendTurn(ctx, turnModel, agent.TurnRequest{
-			SessionID:    sessionID,
-			Text:         text,
-			Attachments:  images,
-			FileRefs:     fileRefs,
-			Continue:     isContinue,
-			Options:      streamOpts,
-			Scope:        scopeSnap,
-			Permission:   effPerm,
-			Prompt:       promptCfg,
-			WindowTokens: modelSnap.ContextTokens,
-			Approver:     turnhost.BuildApprover(deps),
-			ProviderID:   modelSnap.ProviderID,
-			ModelID:      modelSnap.ModelID,
-			Pricing:      modelPricingSnap,
+			SessionID:           sessionID,
+			Text:                text,
+			DisplayText:         displayText,
+			Attachments:         images,
+			FileRefs:            fileRefs,
+			Continue:            isContinue,
+			Options:             streamOpts,
+			Scope:               scopeSnap,
+			Permission:          effPerm,
+			PermissionTightened: permTightenedSnap || effPerm != globalPermSnap,
+			Prompt:              promptCfg,
+			WindowTokens:        modelSnap.ContextTokens,
+			Approver:            turnhost.BuildApprover(deps),
+			HumanRequester:      turnhost.BuildHumanRequester(&a.App, sessionID),
+			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(&a.App, a.startTurn),
+			OnPlanApproved: func(enableAuto bool) {
+				updateAndNotify(func() {
+					a.AgentRuntime.Workflow.EnsureInit()
+					a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = false
+					effMode, tightened, _ := a.Bus.EffectivePermission()
+					if enableAuto && !tightened && effMode == agent.PermissionAsk {
+						a.Prefs.PermissionMode = string(agent.PermissionAuto)
+						a.SavePreferences()
+					}
+				})
+			},
+			ProviderID: modelSnap.ProviderID,
+			ModelID:    modelSnap.ModelID,
+			Pricing:    modelPricingSnap,
 			RemoveQueueItem: func(itemID string) {
 				a.removeQueueItemDB(sessionID, itemID)
 			},

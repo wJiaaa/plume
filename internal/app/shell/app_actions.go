@@ -9,7 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -67,7 +69,13 @@ func (a *app) beginInlineEdit(c *ui.Context, msg *state.ChatMessage) {
 		m.InlineEditing = false
 	}
 	msg.InlineEditing = true
-	msg.InlineEditDraft = msg.Text
+	if msg.DisplayText != "" {
+		msg.InlineEditDraft = msg.DisplayText
+	} else if len(msg.FileRefs) > 0 {
+		msg.InlineEditDraft = deskmedia.StripInlineAttachmentBlocks(msg.Text)
+	} else {
+		msg.InlineEditDraft = msg.Text
+	}
 	msg.InlineEditFocus = true
 	if c != nil {
 		msg.InlineEditHandle.Focus(c)
@@ -84,21 +92,26 @@ func (a *app) cancelInlineEdit(msg *state.ChatMessage) {
 
 func (a *app) submitInlineEdit(msg *state.ChatMessage) {
 	view := a.CurrentView()
-	model, ok := a.ActiveModel()
+	_, ok := a.ActiveModel()
 	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	edited := strings.TrimSpace(msg.InlineEditDraft)
 	msg.InlineEditing = false
 	msg.InlineEditDraft = ""
-	if edited == "" && len(msg.Images) == 0 {
+	if edited == "" && len(msg.Images) == 0 && len(msg.FileRefs) == 0 {
 		return
 	}
-	a.truncateAndRunTurn(view, msg.Seq, edited, msg.Images, model, msg.FileRefs...)
+	outText := deskmedia.RecomposeInlineEditText(&a.App, msg, edited)
+	turnhost.RequestEditResendWithFiles(&a.App, msg, outText, a.truncateAndRunTurn)
 }
 
-// requestRevertMessage 撤回指定用户消息：最后一条直接撤回并放回输入框，更早的弹确认框（对齐旧 Plume RevertAction）。
+// requestRevertMessage 撤回指定用户消息：含文件变更时弹出双按钮预演确认框，否则最后一条直撤、更早弹确认框。
 func (a *app) requestRevertMessage(c *ui.Context, msg *state.ChatMessage, isLastUser bool) {
+	turnhost.RequestRevertWithFiles(&a.App, c, msg, isLastUser, a.requestRevertMessageSimple)
+}
+
+func (a *app) requestRevertMessageSimple(c *ui.Context, msg *state.ChatMessage, isLastUser bool) {
 	view := a.CurrentView()
 	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
@@ -147,10 +160,10 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	prevInput := a.Input
 	prevAtts := append([]state.PendingAttachment(nil), a.Attachments...)
 	kept := make([]*state.ChatMessage, 0, len(view.Messages))
-	var restoredImgs []llm.Content
+	var targetMsg *state.ChatMessage
 	for _, m := range view.Messages {
 		if m.Seq == st.Seq {
-			restoredImgs = m.Images
+			targetMsg = m
 		}
 		if m.Seq >= 0 && m.Seq < st.Seq {
 			kept = append(kept, m)
@@ -159,20 +172,14 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	view.Messages = kept
 	a.InputHistoryCursor = -1
 	a.InputHistoryBackup = ""
-	a.PendingDraft = st.Restore
+	restoredDraft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(&a.App, targetMsg)
+	if targetMsg == nil {
+		restoredDraft = st.Restore
+	}
+	a.PendingDraft = restoredDraft
 	a.PendingDraftSet = true
 	a.PendingFocusEnd = true
-	a.Attachments = nil
-	for _, img := range restoredImgs {
-		a.NextAttachmentID++
-		a.Attachments = append(a.Attachments, state.PendingAttachment{
-			Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
-			Name:      img.Name,
-			IsImage:   true,
-			MediaType: img.MediaType,
-			MediaPath: img.Path,
-		})
-	}
+	a.Attachments = restoredAtts
 	if c != nil {
 		a.InputHandle.Focus(c)
 	}
@@ -181,7 +188,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		// 撤回前立刻抢占取消在途后台空闲压缩，防止过期压缩结果脏写覆盖。
 		a.Agent.DeliveryBus().CancelIdle(st.SessionID)
 	}
-	store, update, sid, seq, restoredText := a.Store, a.Update, st.SessionID, st.Seq, st.Restore
+	store, update, sid, seq, restoredText := a.Store, a.Update, st.SessionID, st.Seq, restoredDraft
 	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
 	a.TurnWG.Add(1)
 	go func() {
@@ -293,12 +300,13 @@ func (a *app) forkAtMessage(msg *state.ChatMessage) {
 	}
 	a.ForkingSession = true
 	throughSeq := msg.Seq
-	var restoreText string
-	var restoreImages []llm.Content
+	var restoreMsg *state.ChatMessage
 	if msg.Mine {
 		throughSeq = msg.Seq - 1
-		restoreText = msg.Text
-		restoreImages = append([]llm.Content(nil), msg.Images...)
+		cp := *msg
+		cp.Images = append([]llm.Content(nil), msg.Images...)
+		cp.FileRefs = append([]llm.FileAttachment(nil), msg.FileRefs...)
+		restoreMsg = &cp
 	}
 	store, update, sid := a.Store, a.Update, view.Id
 	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
@@ -321,21 +329,14 @@ func (a *app) forkAtMessage(msg *state.ChatMessage) {
 			}
 			a.Sessions = append([]session.Summary{forked}, a.Sessions...)
 			a.openSession(forked.ID)
-			if restoreText != "" || len(restoreImages) > 0 {
-				a.PendingDraft = restoreText
-				a.PendingDraftSet = true
-				a.PendingFocusEnd = true
-				a.PendingFocus = true
-				a.Attachments = nil
-				for _, img := range restoreImages {
-					a.NextAttachmentID++
-					a.Attachments = append(a.Attachments, state.PendingAttachment{
-						Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
-						Name:      img.Name,
-						IsImage:   true,
-						MediaType: img.MediaType,
-						MediaPath: img.Path,
-					})
+			if restoreMsg != nil {
+				draft, atts := deskmedia.RestoreAttachmentsFromMessage(&a.App, restoreMsg)
+				if draft != "" || len(atts) > 0 {
+					a.PendingDraft = draft
+					a.PendingDraftSet = true
+					a.PendingFocusEnd = true
+					a.PendingFocus = true
+					a.Attachments = atts
 				}
 			}
 		})

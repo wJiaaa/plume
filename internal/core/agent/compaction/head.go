@@ -35,10 +35,12 @@ Rules:
 - Do not fabricate details or invent completed work.
 - Keep it tight and directly actionable.`
 
-// FileTouchSummary 记录被压缩区段中读写过的文件路径（按最近顺序去重，各最多 20 份）。
+// FileTouchSummary 记录被压缩区段中读写过的文件路径（各最多 20 份）及需保留的待办/已批计划块。
 type FileTouchSummary struct {
-	ReadFiles    []string
-	WrittenFiles []string
+	ReadFiles         []string
+	WrittenFiles      []string
+	TodoBlock         string
+	ApprovedPlanBlock string
 }
 
 // ExtractTouchedFiles 扫描被压缩的消息段，分别提取最多 20 份已读和已写文件路径。
@@ -89,6 +91,13 @@ func BuildCompactedHeadForNext(summary, standingNote string, files FileTouchSumm
 	b.WriteString("<task-context>\n")
 	b.WriteString(strings.TrimSpace(summary))
 	b.WriteString("\n</task-context>\n")
+
+	if tb := strings.TrimSpace(files.TodoBlock); tb != "" {
+		b.WriteString("\n" + tb + "\n")
+	}
+	if pb := strings.TrimSpace(files.ApprovedPlanBlock); pb != "" {
+		b.WriteString("\n" + pb + "\n")
+	}
 
 	if note := strings.TrimSpace(standingNote); note != "" {
 		b.WriteString("\n<standing-request>\n")

@@ -89,6 +89,12 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.Terminal
 	case "skin_studio_theme":
 		return icons.Palette
+	case "todo_write":
+		return icons.List
+	case "ask_user":
+		return icons.Sparkles
+	case "submit_plan":
+		return icons.FileText
 	default:
 		return icons.Terminal
 	}

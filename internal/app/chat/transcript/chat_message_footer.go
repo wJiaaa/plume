@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -295,7 +296,7 @@ func (a *view) copyMiniButton(c *ui.Context, m *state.ChatMessage, p theme.Palet
 		Key:      fmt.Sprintf("copy-%d", m.Id),
 		Label:    msgs.CommonCopy(),
 		Tooltip:  msgs.ChatCopyMessageTooltip(),
-		Text:     m.Text,
+		Text:     workflow.RenderChoicesForCopy(m.Text),
 		Until:    &m.CopiedUntil,
 		Size:     26,
 		IconSize: 12.5,

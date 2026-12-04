@@ -131,6 +131,12 @@ func (a *app) openSession(sessionID string) {
 	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {
 		a.RevertConfirm = nil
 	}
+	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID {
+		a.AgentRuntime.Workflow.RevertModal = nil
+	}
+	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID {
+		a.AgentRuntime.Workflow.UndoConfirm = nil
+	}
 	if sessionID != "" {
 		sidebarsess.ExpandParentForSession(&a.App, sessionID)
 		sidebarsess.MarkSessionViewed(&a.App, sessionID)
@@ -169,6 +175,12 @@ func (a *app) stepHistory(delta int) {
 	a.CloseTransientPopovers()
 	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != a.History[next] {
 		a.RevertConfirm = nil
+	}
+	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != a.History[next] {
+		a.AgentRuntime.Workflow.RevertModal = nil
+	}
+	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != a.History[next] {
+		a.AgentRuntime.Workflow.UndoConfirm = nil
 	}
 	a.saveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(&a.App)
@@ -232,6 +244,11 @@ func (a *app) showSession(sessionID string) {
 			}
 			view.CompactionRuns = ctxRec.Runs
 			view.ContextEstimate = ctxRec.Estimate
+			a.AgentRuntime.Workflow.EnsureInit()
+			a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = ctxRec.PlanMode
+			if ctxRec.DismissedChoiceCard != "" {
+				a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = ctxRec.DismissedChoiceCard
+			}
 			if ctxRec.Stop != nil && ctxRec.Stop.Reason != "" && ctxRec.Stop.Reason != session.StopReasonDone {
 				cp := *ctxRec.Stop
 				view.LastStop = &cp
@@ -274,6 +291,8 @@ func (a *app) showSession(sessionID string) {
 							tc.DiffPath = rb.DiffPath
 							tc.DiffOld = rb.DiffOld
 							tc.DiffNew = rb.DiffNew
+							tc.Changes = rb.Changes
+							tc.Details = rb.Details
 							if rb.DiffPath != "" && (rb.DiffOld != "" || rb.DiffNew != "") {
 								tc.DiffAdded, tc.DiffRemoved = chattools.ComputeDiffCounts(rb.DiffOld, rb.DiffNew)
 							}
@@ -316,6 +335,7 @@ func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
 		createdAt = time.UnixMilli(msg.Timestamp)
 	}
 	m := a.newMessage(msg.Role == llm.RoleUser, msg.Text(), createdAt)
+	m.DisplayText = msg.DisplayText
 	m.Seq = rec.Seq
 	m.Steered = msg.Steered
 	m.ModelID = msg.Model

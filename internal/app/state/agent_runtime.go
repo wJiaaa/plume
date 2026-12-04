@@ -3,6 +3,7 @@ package state
 
 import (
 	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
@@ -18,11 +19,12 @@ type ContextSegment struct {
 	Tokens int
 }
 
-// AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器与项目告警签名缓存。
+// AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器、项目告警缓存与 Phase 4 工作流运行态。
 type AgentRuntimeState struct {
 	PromptPresets     *prompt.PresetStore
 	ScratchMgr        *scratch.Manager
 	ProjectNoticeSigs map[string]string
+	Workflow          statewf.Runtime
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

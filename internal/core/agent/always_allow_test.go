@@ -57,6 +57,28 @@ func TestAlwaysAllowStorePersistRevokeAndPermissions(t *testing.T) {
 	if len(reloaded.List()) != 0 {
 		t.Fatalf("清空后列表应为空：%v", reloaded.List())
 	}
+
+	// 验证不会绕过 PrefsWriter 覆写 preferences.json，且撤销后不会从旧 preferences.json 复活。
+	legacyDir := t.TempDir()
+	prefsBody := `{"theme":"dark","alwaysAllow":[{"subject":"read:/legacy"}]}`
+	if err := os.WriteFile(filepath.Join(legacyDir, prefsFileName), []byte(prefsBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrated := NewAlwaysAllowStore(legacyDir)
+	if !migrated.Has(AlwaysAllowGrant{Subject: "read:/legacy"}) {
+		t.Fatal("首次未建 always_allow.json 时应兼容迁移旧 preferences.json 授权")
+	}
+	if err := migrated.Revoke(AlwaysAllowGrant{Subject: "read:/legacy"}); err != nil {
+		t.Fatal(err)
+	}
+	afterRevoke := NewAlwaysAllowStore(legacyDir)
+	if afterRevoke.Has(AlwaysAllowGrant{Subject: "read:/legacy"}) {
+		t.Fatal("撤销后重新加载不得从旧 preferences.json 复活已撤销授权")
+	}
+	rawPrefs, err := os.ReadFile(filepath.Join(legacyDir, prefsFileName))
+	if err != nil || string(rawPrefs) != prefsBody {
+		t.Fatalf("AlwaysAllowStore 不得直接覆写 preferences.json：got=%q err=%v", string(rawPrefs), err)
+	}
 }
 
 func TestAlwaysAllowRespectsMustAskHumanAndConcurrentRace(t *testing.T) {

@@ -1,0 +1,281 @@
+// command.go 实现非只读 bash 命令执行前后工作区变更观测（复用 gitutil 强隔离只读 Git，严格遵守 200 文件 / 2MiB / 16MiB / 二进制 / 密钥降级上限）。
+package filechanges
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/gitutil"
+)
+
+const (
+	MaxObservedFiles      = 200
+	MaxObservedFileBytes  = 2 * 1024 * 1024  // 2 MiB
+	MaxObservedTotalBytes = 16 * 1024 * 1024 // 16 MiB
+)
+
+type snapshotEntry struct {
+	content *string
+	skipped string // 非空表示因超限/二进制/密钥跳过采样
+	warn    string // 仅在命令前后确认该路径确有改动时再上报，避免无关脏 .env/大文件污染整轮交付卡
+	stat    *FileIdentity
+}
+
+// CommandObserver 持有一次非只读命令启动前的隔离工作区快照与 ChangeLock 占位释放器。
+type CommandObserver struct {
+	store     *Store
+	sessionID string
+	cwd       string
+	repoRoot  string
+	dataDir   string
+	release   func()
+	before    map[string]snapshotEntry
+	warnings  []string
+	active    bool
+}
+
+// BeginCommandObservation 在非只读 bash 命令运行前占位并拍下当前 Git 脏区快照（非 Git 仓库安全跳过不阻塞）。
+func (m *Manager) BeginCommandObservation(ctx context.Context, sessionID, cwd, dataDir string) (*CommandObserver, error) {
+	if m == nil || strings.TrimSpace(cwd) == "" {
+		return nil, nil
+	}
+	release, err := m.Lock.BeginMutation()
+	if err != nil {
+		return nil, err
+	}
+	obs := &CommandObserver{
+		store:     m.Store,
+		sessionID: sessionID,
+		cwd:       workspace.Canonical(cwd),
+		dataDir:   dataDir,
+		release:   release,
+		before:    map[string]snapshotEntry{},
+	}
+	repoRoot, ok := gitRepoTopLevel(ctx, obs.cwd)
+	if !ok {
+		return obs, nil
+	}
+	obs.repoRoot = repoRoot
+	obs.active = true
+	paths, ok := listDirtyGitPaths(ctx, obs.repoRoot, obs.cwd)
+	if !ok {
+		obs.active = false
+		return obs, nil
+	}
+	if len(paths) > MaxObservedFiles {
+		obs.warnings = append(obs.warnings, fmt.Sprintf("命令执行前已有超过 %d 个未提交改动文件，本次命令变更未完整记录", MaxObservedFiles))
+		obs.active = false
+		return obs, nil
+	}
+	var total int64
+	for _, rel := range paths {
+		abs := filepath.Join(obs.repoRoot, filepath.FromSlash(rel))
+		entry, bytesRead, warn := sampleFileForObservation(abs, dataDir)
+		entry.warn = warn
+		total += bytesRead
+		if total > MaxObservedTotalBytes {
+			obs.warnings = append(obs.warnings, "命令执行前改动内容总量超过 16 MiB，本次命令变更未完整记录")
+			obs.active = false
+			return obs, nil
+		}
+		obs.before[rel] = entry
+	}
+	return obs, nil
+}
+
+// Finish 在命令彻底退出后对比前后快照、写入 SourceCommand 记录并释放全局 ChangeLock。
+func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
+	if o == nil {
+		return nil
+	}
+	defer func() {
+		if o.release != nil {
+			o.release()
+			o.release = nil
+		}
+	}()
+	if !o.active {
+		if len(o.warnings) > 0 {
+			return &llm.FileChangeRef{Warning: strings.Join(dedupStrings(o.warnings), "；")}
+		}
+		return nil
+	}
+
+	afterPaths, ok := listDirtyGitPaths(ctx, o.repoRoot, o.cwd)
+	if !ok {
+		return nil
+	}
+	if len(afterPaths) > MaxObservedFiles {
+		o.warnings = append(o.warnings, fmt.Sprintf("命令执行后涉及超过 %d 个改动文件，变更未完整记录", MaxObservedFiles))
+		return &llm.FileChangeRef{Warning: strings.Join(dedupStrings(o.warnings), "；")}
+	}
+
+	allRel := map[string]bool{}
+	for k := range o.before {
+		allRel[k] = true
+	}
+	for _, k := range afterPaths {
+		allRel[k] = true
+	}
+
+	var ref llm.FileChangeRef
+	var total int64
+	for rel := range allRel {
+		abs := filepath.Join(o.repoRoot, filepath.FromSlash(rel))
+		beforeEnt, hadBefore := o.before[rel]
+		afterEnt, afterBytes, afterWarn := sampleFileForObservation(abs, o.dataDir)
+		if hadBefore && beforeEnt.skipped != "" {
+			// 启动前即已脏的跳过文件（如 .env/大文件/二进制）：仅在磁盘身份发生变化时才报告未完整记录警告。
+			if beforeEnt.skipped != afterEnt.skipped || !sameIdentity(beforeEnt.stat, afterEnt.stat) {
+				if afterWarn != "" {
+					o.warnings = append(o.warnings, afterWarn)
+				} else if beforeEnt.warn != "" {
+					o.warnings = append(o.warnings, beforeEnt.warn)
+				}
+			}
+			continue
+		}
+		if !hadBefore {
+			// 启动前未修改的文件：从隔离 HEAD 取原文（若 HEAD 中不存在则视作新建 nil）。
+			headText, headBytes, headWarn := readGitHeadContent(ctx, o.repoRoot, rel, abs, o.dataDir)
+			if headWarn != "" {
+				o.warnings = append(o.warnings, headWarn)
+				continue
+			}
+			beforeEnt = snapshotEntry{content: headText}
+			total += headBytes
+		}
+		if afterWarn != "" {
+			o.warnings = append(o.warnings, afterWarn)
+			continue
+		}
+		if afterEnt.skipped != "" {
+			continue
+		}
+		total += afterBytes
+		if total > MaxObservedTotalBytes {
+			o.warnings = append(o.warnings, "命令变更总量超过 16 MiB，其余改动未完整记录")
+			break
+		}
+		if equalStrPtr(beforeEnt.content, afterEnt.content) {
+			continue
+		}
+		id, err := o.store.Record(o.sessionID, abs, beforeEnt.content, afterEnt.content, SourceCommand, nil, nil)
+		if err != nil {
+			o.warnings = append(o.warnings, "保存命令文件快照失败")
+			continue
+		}
+		if id != "" {
+			ref.IDs = append(ref.IDs, id)
+			ref.Paths = append(ref.Paths, filepath.ToSlash(workspace.DisplayPath(o.cwd, abs)))
+		}
+	}
+	if len(o.warnings) > 0 {
+		ref.Warning = strings.Join(dedupStrings(o.warnings), "；")
+	}
+	if len(ref.IDs) == 0 && ref.Warning == "" {
+		return nil
+	}
+	return &ref
+}
+
+func gitRepoTopLevel(ctx context.Context, dir string) (string, bool) {
+	out, err := gitutil.RunSafeReadLimited(ctx, dir, 4096, "rev-parse", "--show-toplevel")
+	top := strings.TrimSpace(out)
+	if err != nil || top == "" {
+		return "", false
+	}
+	return workspace.Canonical(top), true
+}
+
+// listDirtyGitPaths 统一在仓库根目录 repoRoot 执行 diff 与 ls-files，并过滤至 cwd 目录内，修复子目录仓库路径基准不一致。
+func listDirtyGitPaths(ctx context.Context, repoRoot, cwd string) ([]string, bool) {
+	seen := map[string]bool{}
+	var out []string
+	addNullList := func(raw string) {
+		for _, item := range strings.Split(raw, "\x00") {
+			if item == "" || seen[item] {
+				continue
+			}
+			abs := filepath.Join(repoRoot, filepath.FromSlash(item))
+			if cwd != "" && !workspace.WithinOrIs(cwd, abs) {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	tracked, err := gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024,
+		"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "HEAD", "--")
+	if err != nil {
+		// 尚无 HEAD（空仓库初始提交前）回落列出已暂存文件。
+		tracked, err = gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024, "ls-files", "--cached", "-z")
+		if err != nil {
+			return nil, false
+		}
+	}
+	addNullList(tracked)
+	untracked, err := gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024, "ls-files", "--others", "--exclude-standard", "-z")
+	if err == nil {
+		addNullList(untracked)
+	}
+	return out, true
+}
+
+func sampleFileForObservation(abs, dataDir string) (snapshotEntry, int64, string) {
+	id, _ := statFileIdentity(abs)
+	if workspace.IsSecretPath(abs) || (dataDir != "" && workspace.IsDataDirPath(dataDir, abs)) {
+		return snapshotEntry{skipped: "secret", stat: id}, 0, "涉及敏感凭据文件，未保存快照"
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return snapshotEntry{content: nil}, 0, ""
+		}
+		return snapshotEntry{skipped: "err", stat: id}, 0, ""
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return snapshotEntry{skipped: "nonregular", stat: id}, 0, "涉及符号链接或非普通文件，未保存快照"
+	}
+	if info.Size() > MaxObservedFileBytes {
+		return snapshotEntry{skipped: "large", stat: id}, 0, "涉及超过 2 MiB 的大文件，未保存快照"
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return snapshotEntry{skipped: "err", stat: id}, 0, ""
+	}
+	if bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
+		return snapshotEntry{skipped: "binary", stat: id}, 0, "涉及二进制文件，未保存快照"
+	}
+	s := string(raw)
+	return snapshotEntry{content: &s, stat: id}, int64(len(raw)), ""
+}
+
+func readGitHeadContent(ctx context.Context, dir, rel, abs, dataDir string) (*string, int64, string) {
+	if workspace.IsSecretPath(abs) || (dataDir != "" && workspace.IsDataDirPath(dataDir, abs)) {
+		return nil, 0, "涉及敏感凭据文件，未保存快照"
+	}
+	// 先确认该路径在 HEAD 中是否存在。
+	treeOut, err := gitutil.RunSafeReadLimited(ctx, dir, 64*1024, "ls-tree", "HEAD", "--", rel)
+	if err != nil || strings.TrimSpace(treeOut) == "" {
+		return nil, 0, ""
+	}
+	raw, err := gitutil.RunSafeReadLimited(ctx, dir, MaxObservedFileBytes+1, "show", "HEAD:"+rel)
+	if err != nil {
+		return nil, 0, "涉及超过 2 MiB 或不可读的历史文件，未保存快照"
+	}
+	if int64(len(raw)) > MaxObservedFileBytes {
+		return nil, 0, "涉及超过 2 MiB 的大文件，未保存快照"
+	}
+	if strings.IndexByte(raw, 0) >= 0 || !utf8.ValidString(raw) {
+		return nil, 0, "涉及二进制文件，未保存快照"
+	}
+	return &raw, int64(len(raw)), ""
+}

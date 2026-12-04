@@ -94,6 +94,10 @@ func TestWriteAtomicPreservesPermAndResistsTmpSymlink(t *testing.T) {
 		Scope:      workspace.Scope{CWD: ws},
 		Permission: agent.PermissionAuto,
 	}
+	// 先满足覆写前必读规则，再测试原子写入权限保留与防临时软链劫持。
+	if rOut := (readTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"run.sh"}`)); rOut.IsError {
+		t.Fatalf("前置 read 失败：%s", rOut.Content)
+	}
 	in, _ := json.Marshal(map[string]any{
 		"path":    "run.sh",
 		"content": "#!/bin/sh\necho new\n",
@@ -240,6 +244,8 @@ func TestEditDetectsExternalModificationDuringApproval(t *testing.T) {
 	reg := agent.NewRegistry()
 	RegisterBuiltins(reg)
 	ag := agent.NewWithRegistry(store, reg)
+	// 先记录已读状态，使 edit 进入人工审批阶段以验证审批期间外部并发修改（TOCTOU）检测。
+	MarkFileRead(dataDir, sess.ID, target, false, true)
 
 	in, _ := json.Marshal(map[string]any{
 		"path":       "note.txt",

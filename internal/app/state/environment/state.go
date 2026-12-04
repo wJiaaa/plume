@@ -86,6 +86,13 @@ type ReferenceImage struct {
 	Bitmap *ui.Bitmap
 }
 
+// ApprovedPlanRef 表示会话中已批准并落盘的计划文件引用（用于环境卡片 PlaceOutput 分区）。
+type ApprovedPlanRef struct {
+	Title    string
+	FilePath string
+	Markdown string
+}
+
 // State 维护环境卡片全部瞬态 UI 状态（开关动效轨迹、主体滚动、子浮层菜单、分支筛选与 Git 工作态）。
 type State struct {
 	Motion     theme.DialogMotionTrack
@@ -115,6 +122,7 @@ type State struct {
 	AllReferences   bool
 	ActiveSessionID string
 	ActiveCWD       string
+	LastCardHeight  float32
 }
 
 // HasOpenMenu 报告当前是否有任一环境卡片子浮层菜单处于打开状态。
@@ -160,6 +168,7 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		s.AllReferences = false
 		s.BranchQuery = ""
 		s.BranchScroll.Y = 0
+		s.LastCardHeight = 0
 	}
 	if s.ActiveCWD != cwd {
 		s.OpenInMenu = false
@@ -207,8 +216,10 @@ type Host struct {
 	OnGitAction          func(cwd string, action GitActionKind, message string)
 	OnGenerateCommitMsg  func(cwd string)
 
-	RefFiles    []ReferenceFile
-	RefImages   []ReferenceImage
-	OnOpenFile  func(path string)
-	OnOpenImage func(index int)
+	RefFiles      []ReferenceFile
+	RefImages     []ReferenceImage
+	ApprovedPlans []ApprovedPlanRef
+	OnOpenFile    func(path string)
+	OnOpenImage   func(index int)
+	OnOpenPlan    func(plan ApprovedPlanRef)
 }

@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -23,6 +25,7 @@ type PromptConfig struct {
 	ReadOnly           bool
 	Shell              *prompt.ShellInfo
 	ParentID           string
+	IsSubsession       bool
 }
 
 // BuildSystemPrompt 构造不带日期的 8 段基础系统提示词并拼入已注册钩子的附加段落（兼容既有直接调用）。
@@ -243,6 +246,17 @@ func (a *Agent) prepareStepContext(
 		Persona:             persona,
 	})
 	freshSections = appendHookPromptSections(freshSections, req.Scope.CWD, req.Scope.ExtraRoots, hooks)
+	isTopLevel := !req.Prompt.IsSubsession
+	if isTopLevel {
+		freshSections = append(freshSections, prompt.Section{ID: "choices", Text: workflow.ChoicesPrompt})
+	}
+	if req.Prompt.ReadOnly && isTopLevel {
+		plansDir := ""
+		if strings.TrimSpace(req.Prompt.ScratchDir) != "" {
+			plansDir = req.Prompt.ScratchDir + "/plans"
+		}
+		freshSections = append(freshSections, prompt.Section{ID: "planMode", Text: workflow.PlanSectionPrompt(plansDir)})
+	}
 
 	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel 钩子 -> 最后结算首冻或新轮增量。
 	prep, msgs := prompt.Prepare(stored, history)
@@ -276,4 +290,88 @@ func applyBeforeModelHooks(ctx context.Context, history []llm.Message, hooks []H
 		}
 	}
 	return msgs
+}
+
+func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *PermissionMode, effReadOnly bool) *ToolContext {
+	a.alwaysMu.Lock()
+	alwaysStore := a.alwaysStore
+	a.alwaysMu.Unlock()
+	tc := &ToolContext{
+		SessionID:         req.SessionID,
+		Scope:             req.Scope,
+		Permission:        *perm,
+		EffectiveReadOnly: effReadOnly,
+		Store:             a.store,
+		Artifacts:         a.artifactStore(),
+		Resources:         a.resourceRouter(),
+		FileChanges:       a.FileChangesManager(),
+		HumanRequester:    req.HumanRequester,
+		LaunchPlanSession: req.LaunchPlanSession,
+		approver:          req.Approver,
+		alwaysStore:       alwaysStore,
+		alwaysMu:          &a.alwaysMu,
+		alwaysAllow:       a.sessionAlwaysMap(req.SessionID),
+	}
+	tc.OnPlanApproved = func(enableAuto bool) {
+		tc.EffectiveReadOnly = false
+		req.Prompt.ReadOnly = false
+		if enableAuto && !req.PermissionTightened && tc.Permission == PermissionAsk {
+			tc.Permission = PermissionAuto
+			*perm = PermissionAuto
+		}
+		if a.store != nil && req.SessionID != "" {
+			_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
+				cur.PlanMode = false
+			})
+		}
+		if req.OnPlanApproved != nil {
+			req.OnPlanApproved(enableAuto)
+		}
+	}
+	return tc
+}
+
+// handleAbnormalReply 处理输出截断（纯文本续写/工具调用截断拆小）与完全空回复自愈。
+func (a *Agent) handleAbnormalReply(
+	ctx context.Context,
+	req TurnRequest,
+	reply llm.Message,
+	calls []llm.Content,
+	thinkingMS int64,
+	cb TurnCallbacks,
+	recovery *guard.RecoveryTracker,
+	nextNote *string,
+) (handled, cont bool, stopReason session.TurnStopReason, stopErr string, err error) {
+	if reply.StopReason == llm.StopLength {
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		if len(calls) > 0 {
+			note, exhausted, reason := recovery.OnTruncatedToolCalls()
+			errRes := rejectedBatchResults(calls, "Tool call arguments were truncated at max_tokens.")
+			emitRejectedToolBatch(calls, errRes, cb)
+			if aErr := a.appendToolResults(ctx, req.SessionID, errRes); aErr != nil {
+				return true, false, session.StopReasonError, aErr.Error(), aErr
+			}
+			if exhausted {
+				return true, false, session.StopReasonError, reason, nil
+			}
+			*nextNote = note
+			return true, true, "", "", nil
+		}
+		note, exhausted, reason := recovery.OnMaxTokens()
+		if exhausted {
+			return true, false, session.StopReasonMaxTurns, reason, nil
+		}
+		*nextNote = note
+		return true, true, "", "", nil
+	}
+	if !hasDeliverableContent(reply) {
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		note, exhausted, reason := recovery.OnEmptyReply(guard.EmptyReplyHint(req.SessionID, req.Waiters))
+		if exhausted {
+			return true, false, session.StopReasonError, reason, nil
+		}
+		*nextNote = note
+		return true, true, "", "", nil
+	}
+	return false, false, "", "", nil
 }

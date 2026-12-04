@@ -15,6 +15,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state/anim"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 
@@ -29,10 +30,20 @@ import (
 func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, turnMsgs []*state.ChatMessage, m *state.ChatMessage, p theme.Palette) {
 	msgs := locales.In(c.Locale())
 	reduced := a.ReduceMotion(c)
-	if chattools.HasPendingApprovalForCurrent(a.App) {
+	sid := a.CurrentID
+	if view != nil && view.Id != "" {
+		sid = view.Id
+	}
+	if reqKind := chattools.ActiveHumanRequestKindForSession(a.App, sid); reqKind != "" {
+		waitText := msgs.ChatWaitingApproval()
+		if reqKind == statewf.RequestKindQuestion {
+			waitText = msgs.ChatWaitingAnswer()
+		} else if reqKind == statewf.RequestKindPlan {
+			waitText = msgs.ChatWaitingPlan()
+		}
 		ui.Row(c.Key("run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 			anim.DrawStatusSpinner(c, 14, p.InkMuted, reduced)
-			ui.Text(c, msgs.ChatWaitingApproval()).FontSize(13).TextColor(p.InkMuted).SingleLine()
+			ui.Text(c, waitText).FontSize(13).TextColor(p.InkMuted).SingleLine()
 		})
 		return
 	}

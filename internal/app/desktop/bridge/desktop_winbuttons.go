@@ -20,6 +20,7 @@ func (a *view) hasModalBackdropOpen() bool {
 		(a.SettingsOpen && a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
 		a.Bus.HasSettingsCommandsOverlay() ||
 		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
+		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
 		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
 		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||
@@ -35,6 +36,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 	if a.Lightbox != nil || a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() ||
 		a.EnvCard.GitWork.ConfirmDefault != nil ||
 		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
+		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
 		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
 		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||

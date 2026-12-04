@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo/ui"
+	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
@@ -88,7 +89,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 			if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
 				a.stepHistory(1)
 			}
-			if !escapeHandled && a.InputHistoryCursor < 0 && c.Shortcut(0, ui.KeyEscape) {
+			if !escapeHandled && a.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App) && c.Shortcut(0, ui.KeyEscape) {
 				a.stopCurrent()
 			}
 		}

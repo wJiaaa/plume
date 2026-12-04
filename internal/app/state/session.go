@@ -43,10 +43,11 @@ func (v *SessionView) RecordUnreadIfAway() {
 }
 
 type ChatMessage struct {
-	Id   int
-	Seq  int
-	Mine bool
-	Text string
+	Id          int
+	Seq         int
+	Mine        bool
+	Text        string
+	DisplayText string
 	// thinking 存模型的思考过程；thinkingOpen 控制展开/折叠，默认收起（对齐旧 Plume ThinkingBlock）。
 	Thinking           string
 	ThinkingOpen       bool
@@ -305,16 +306,14 @@ const (
 	ItemToolGroup
 	ItemRetry
 	ItemReply
-	// itemFooter 是收尾那句的页脚单独成的一行（对齐旧 Plume grouping.ts 的 Run.trailer）：
-	// 收尾那句后面还跟着这一轮的活时，页脚接在这一轮最后一行后面，不留在话底下。
+	// ItemFooter 为收尾句后仍有本轮工作时单独成行的页脚。
 	ItemFooter
+	// ItemDelivery 为最末已完成回合的文件交付卡。
+	ItemDelivery
 	ItemTail
-	// ItemCompaction 为上下文自动/手动压缩分隔行。
 	ItemCompaction
-	// ItemModelSwitch 为相邻已完成回复模型切换分隔行。
 	ItemModelSwitch
-	// itemSlack 是贴底收起时垫在列表末尾的虚拟空白行：不塞进 List 的 Padding，
-	// 避免 border-box 最小高度（padTop+padBottom）把 List 本身撑破视口盖住输入框。
+	// ItemSlack 为贴底收起时的虚拟垫底行，避免把 List 最小高度撑破视口。
 	ItemSlack
 )
 
@@ -390,7 +389,10 @@ func ExtractFileAttachmentRefs(atts []PendingAttachment) []llm.FileAttachment {
 		if name == "" {
 			name = filepath.Base(p)
 		}
-		refs = append(refs, llm.FileAttachment{Name: name, Path: p})
+		refs = append(refs, llm.FileAttachment{
+			Name: name, Path: p, Kind: att.Kind, MediaType: att.MediaType,
+			Truncated: att.Truncated, TotalChars: att.TotalChars, Bodiless: att.Bodiless, ImageOnly: att.ImageOnly,
+		})
 	}
 	return refs
 }

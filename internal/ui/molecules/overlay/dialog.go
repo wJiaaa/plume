@@ -33,28 +33,36 @@ type ModalDialogSpec struct {
 
 // ConfirmDialogSpec 描述标准确认弹窗（标题、可选警示图标、说明/自定义体与取消/确认按钮）。
 type ConfirmDialogSpec struct {
-	BackdropKey  string
-	DialogKey    string
-	Label        string
-	Width        float32
-	MinWidth     float32
-	EstHeight    float32
-	Icon         *ui.SVG
-	IconSize     float32
-	IconColor    ui.Color
-	Title        string
-	TitleSize    float32
-	Detail       string
-	DetailSize   float32
-	DetailLH     float32
-	Body         func()
-	CancelKey    string
-	CancelLabel  string
-	ConfirmKey   string
-	ConfirmLabel string
-	ConfirmTone  DialogActionTone
-	OnCancel     func()
-	OnConfirm    func()
+	BackdropKey       string
+	DialogKey         string
+	Label             string
+	Width             float32
+	MinWidth          float32
+	EstHeight         float32
+	BlockClose        bool
+	Icon              *ui.SVG
+	IconSize          float32
+	IconColor         ui.Color
+	Title             string
+	TitleSize         float32
+	Detail            string
+	DetailSize        float32
+	DetailLH          float32
+	Body              func()
+	CancelKey         string
+	CancelLabel       string
+	CancelDisabled    bool
+	AlternateKey      string // 可选次确认按钮（如「只撤回对话」与「连文件一起撤回」并列）
+	AlternateLabel    string
+	AlternateTone     DialogActionTone
+	AlternateDisabled bool
+	ConfirmKey        string
+	ConfirmLabel      string
+	ConfirmTone       DialogActionTone
+	ConfirmDisabled   bool
+	OnCancel          func()
+	OnAlternate       func()
+	OnConfirm         func()
 }
 
 // ModalDialog 渲染带半透明暗幕的居中模态卡片，支持外侧按下与 Escape 关闭。
@@ -158,6 +166,7 @@ func ConfirmDialog(c *ui.Context, p theme.Palette, spec ConfirmDialogSpec) {
 		Width:       spec.Width,
 		MinWidth:    spec.MinWidth,
 		EstHeight:   spec.EstHeight,
+		BlockClose:  spec.BlockClose,
 		OnClose:     spec.OnCancel,
 		Body: func() {
 			ui.Column(c).FillWidth().Padding(theme.Space20, theme.Space20, 0, theme.Space20).Gap(gap).Children(func() {
@@ -188,10 +197,12 @@ func ConfirmDialog(c *ui.Context, p theme.Palette, spec ConfirmDialogSpec) {
 					spec.Body()
 				}
 			})
-			ui.Row(c).FillWidth().Padding(theme.Space20).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				DialogActionButton(c, p, spec.CancelKey, cancelLabel, DialogToneSecondary, false, spec.OnCancel)
-				DialogActionButton(c, p, spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, false, spec.OnConfirm)
+			ui.Row(c).FillWidth().Wrap().Justify(ui.End).Padding(theme.Space20).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+				DialogActionButton(c, p, spec.CancelKey, cancelLabel, DialogToneSecondary, spec.CancelDisabled, spec.OnCancel)
+				if spec.AlternateLabel != "" {
+					DialogActionButton(c, p, spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
+				}
+				DialogActionButton(c, p, spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)
 			})
 		},
 	})

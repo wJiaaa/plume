@@ -1,6 +1,7 @@
-// Package sandbox 为 agent 执行 shell 命令提供文件系统沙箱约束：
-// 纯规则部分按模式生成规范化的可写根目录和 macOS Seatbelt（SBPL）profile；
-// 执行层在 macOS 上通过 `sandbox-exec` 包装命令并探测可用性（fail-closed，不可用时不静默裸跑）。
+// Package sandbox 为 agent 执行 shell 命令提供跨平台文件系统沙箱与环境消毒约束：
+// - macOS：Seatbelt（SBPL）profile + `sandbox-exec`（fail-closed）与独立进程组强杀；
+// - Windows：纯 Go 零 cgo 受限令牌（WRITE_RESTRICTED + SE_GROUP_LOGON_ID + 能力 SID + 私有临时目录）与 Job Object 进程树回收；
+// - 全平台：登录 Shell 环境采集消毒、安静环境变量注入、PLUME_SHELL 覆盖与按档位切 PowerShell / Git Bash。
 package sandbox
 
 import (
@@ -29,8 +30,36 @@ const (
 
 // Policy 描述一次命令执行要套用的沙箱策略。
 type Policy struct {
-	Mode          Mode
-	WorkspaceRoot string
+	Mode           Mode
+	WorkspaceRoot  string
+	ScratchDirs    []string // 同脉会话临时目录（workspace-write 下允许写入）
+	DataDir        string   // Plume 数据目录（workspace-write 下强制只读，除 ScratchDirs 外禁写）
+	AnnouncedShell string   // 可选：会话声明的 Shell（提权时保持一致）
+}
+
+// PreparedCmd 封装已就绪的沙箱命令及其清理回调（释放临时 .ps1 脚本与 Windows 令牌句柄）。
+type PreparedCmd struct {
+	Cmd     *exec.Cmd
+	Shell   ShellSpec
+	cleanup func()
+}
+
+// Cleanup 释放本次命令准备阶段创建的临时脚本或系统句柄，可重复调用。
+func (p *PreparedCmd) Cleanup() {
+	if p != nil && p.cleanup != nil {
+		fn := p.cleanup
+		p.cleanup = nil
+		fn()
+	}
+}
+
+// Run 执行受管子进程（在 Windows 上自动绑定 Job Object 确保子孙进程树完整回收），结束后自动清理资源。
+func (p *PreparedCmd) Run() error {
+	if p == nil || p.Cmd == nil {
+		return nil
+	}
+	defer p.Cleanup()
+	return runWithProcessTree(p.Cmd)
 }
 
 type unavailableError struct{}
@@ -48,12 +77,14 @@ const handsOff = `(deny mach-lookup` +
 	` (global-name "com.apple.cfprefsd.daemon")` +
 	` (global-name "com.apple.cfprefsd.agent"))`
 
-// WritableRoots 返回 workspace-write 模式允许写入且规范化去重后的根目录列表。
+// WritableRoots 返回 workspace-write 模式允许写入且规范化去重后的根目录列表（含工作区、同脉 ScratchDirs 与临时目录）。
 func WritableRoots(policy Policy) []string {
 	if policy.Mode != ModeWorkspaceWrite {
 		return nil
 	}
-	candidates := []string{policy.WorkspaceRoot, "/tmp", os.TempDir()}
+	candidates := make([]string, 0, 3+len(policy.ScratchDirs))
+	candidates = append(candidates, policy.WorkspaceRoot, "/tmp", os.TempDir())
+	candidates = append(candidates, policy.ScratchDirs...)
 	seen := map[string]bool{}
 	var canonical []string
 	for _, raw := range candidates {
@@ -66,7 +97,6 @@ func WritableRoots(policy Policy) []string {
 			canonical = append(canonical, c)
 		}
 	}
-	// 被其他根包含的子目录去掉，避免重复规则。
 	var roots []string
 	for _, root := range canonical {
 		nested := false
@@ -103,6 +133,33 @@ func SeatbeltProfile(policy Policy) string {
 				parts[i] = fmt.Sprintf("(subpath %s)", sbplString(root))
 			}
 			forms = append(forms, fmt.Sprintf("(allow file-write* %s)", strings.Join(parts, " ")))
+			// 后置保护规则（SBPL 最后匹配原则）：即使工作区设为 $HOME 或包含数据目录，仍禁止覆写 DataDir 与主目录敏感凭据区。
+			var denyParts []string
+			if strings.TrimSpace(policy.DataDir) != "" {
+				denyParts = append(denyParts, fmt.Sprintf("(subpath %s)", sbplString(workspace.Canonical(policy.DataDir))))
+			}
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				hc := workspace.Canonical(home)
+				for _, sub := range []string{".ssh", ".aws", ".gnupg", filepath.Join(".config", "fish"), filepath.Join("Library", "LaunchAgents")} {
+					denyParts = append(denyParts, fmt.Sprintf("(subpath %s)", sbplString(filepath.Join(hc, sub))))
+				}
+				denyParts = append(denyParts, fmt.Sprintf("(literal %s)", sbplString(filepath.Join(hc, ".gitconfig"))))
+			}
+			if len(denyParts) > 0 {
+				forms = append(forms, fmt.Sprintf("(deny file-write* %s)", strings.Join(denyParts, " ")))
+			}
+			// DataDir 内的当前会话 ScratchDirs 在保护后重新放行。
+			if strings.TrimSpace(policy.DataDir) != "" && len(policy.ScratchDirs) > 0 {
+				var scratchParts []string
+				for _, sd := range policy.ScratchDirs {
+					if strings.TrimSpace(sd) != "" && workspace.WithinOrIs(policy.DataDir, sd) {
+						scratchParts = append(scratchParts, fmt.Sprintf("(subpath %s)", sbplString(workspace.Canonical(sd))))
+					}
+				}
+				if len(scratchParts) > 0 {
+					forms = append(forms, fmt.Sprintf("(allow file-write* %s)", strings.Join(scratchParts, " ")))
+				}
+			}
 		}
 		forms = append(forms, handsOff)
 	}
@@ -134,7 +191,7 @@ func ProbeSeatbelt() (execPath string, ok bool) {
 				return
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		args := append(SeatbeltArgs(Policy{Mode: ModeReadOnly}), "/usr/bin/true")
 		if err := exec.CommandContext(ctx, bin, args...).Run(); err == nil {
@@ -145,58 +202,63 @@ func ProbeSeatbelt() (execPath string, ok bool) {
 	return seatbeltPath, seatbeltUsable
 }
 
-// Command 按沙箱策略构造待执行的 *exec.Cmd。
-// ModeFullAccess 直接执行用户 shell；受限模式在 macOS 上经 sandbox-exec 包装，不可用时返回 ErrUnavailable（fail-closed）。
-func Command(ctx context.Context, policy Policy, command, cwd string) (*exec.Cmd, error) {
-	shellBin := defaultShell()
-	shellArgs := []string{"-lc", command}
-	if runtime.GOOS == "windows" {
-		shellArgs = []string{"/C", command}
+// PrepareCommand 按沙箱策略、消毒环境与跨平台 Shell 解析构造可执行对象，推荐调用方使用其 Run() 或 defer Cleanup()。
+func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*PreparedCmd, error) {
+	spec := ResolveShell(policy.Mode, policy.AnnouncedShell)
+	shellArgs, shellCleanup, err := BuildShellArgs(spec, command)
+	if err != nil {
+		return nil, err
 	}
-
-	var cmd *exec.Cmd
-	if policy.Mode == ModeFullAccess {
-		cmd = exec.CommandContext(ctx, shellBin, shellArgs...)
-	} else {
-		bin, ok := ProbeSeatbelt()
-		if !ok {
-			return nil, fmt.Errorf("%w%s", ErrUnavailable, locales.SandboxUnavailablePlatform(runtime.GOOS))
+	cmd, extraEnv, platCleanup, err := buildPlatformCommand(ctx, policy, spec, shellArgs)
+	if err != nil {
+		if shellCleanup != nil {
+			shellCleanup()
 		}
-		args := append(SeatbeltArgs(policy), shellBin)
-		args = append(args, shellArgs...)
-		cmd = exec.CommandContext(ctx, bin, args...)
+		return nil, err
 	}
-
 	if cwd != "" {
 		cmd.Dir = filepath.Clean(cwd)
 	}
+	cmd.Stdin = nil // 强制不继承父进程标准输入（os/exec 自动绑定 DevNull）
+	cmd.Env = CommandEnv(extraEnv)
 	configureProcessGroup(cmd)
-	return cmd, nil
+	return &PreparedCmd{
+		Cmd:   cmd,
+		Shell: spec,
+		cleanup: func() {
+			if platCleanup != nil {
+				platCleanup()
+			}
+			if shellCleanup != nil {
+				shellCleanup()
+			}
+		},
+	}, nil
 }
 
-func defaultShell() string {
-	if runtime.GOOS == "windows" {
-		if comspec := os.Getenv("COMSPEC"); comspec != "" {
-			return comspec
-		}
-		return "cmd.exe"
-	}
-	if sh := os.Getenv("SHELL"); sh != "" {
-		return sh
-	}
-	return "/bin/zsh"
-}
-
-// LooksDenied 粗判命令报错输出是否像是被沙箱拦截，方便工具提示模型可申请提权。
+// LooksDenied 精准判断命令报错输出是否像是被沙箱拦截（排除 SSH 公钥认证失败等误报）。
 func LooksDenied(output string) bool {
 	lower := strings.ToLower(output)
+	if strings.Contains(lower, "permission denied (publickey") ||
+		strings.Contains(lower, "permission denied (password") {
+		return false
+	}
 	for _, needle := range []string{
 		"operation not permitted",
 		"read-only file system",
-		"sandbox",
-		"permission denied",
 		"lsopenurlswithrole",
+		"_lsopenstuffcalllocal",
+		"klsexecutableincorrectformat",
 		"could not connect to cfprefsd",
+		"could not write domain",
+		"unauthorizedaccessexception",
+		"access is denied",
+		"access to the path",
+		"拒绝访问",
+		"win32 error 5",
+		"couldn't create signal pipe",
+		"erofs",
+		"eperm",
 	} {
 		if strings.Contains(lower, needle) {
 			return true

@@ -17572,3 +17572,839 @@ func ContextSegFree() string { return In(i18n.Locale()).ContextSegFree() }
 func (msgs Messages) ContextSegFree() string {
 	return Catalog.Format(msgs.locale, "contextSegFree", nil)
 }
+
+// RiskUploadFile says "命令包含通过 curl/wget 上传本地文件"
+// in the language the app shows.
+func RiskUploadFile() string { return In(i18n.Locale()).RiskUploadFile() }
+
+// RiskUploadFile says "命令包含通过 curl/wget 上传本地文件"
+// in the language of msgs.
+func (msgs Messages) RiskUploadFile() string {
+	return Catalog.Format(msgs.locale, "riskUploadFile", nil)
+}
+
+// RiskOpenLaunch says "命令尝试通过 open 启动应用、可执行程序或非常规协议"
+// in the language the app shows.
+func RiskOpenLaunch() string { return In(i18n.Locale()).RiskOpenLaunch() }
+
+// RiskOpenLaunch says "命令尝试通过 open 启动应用、可执行程序或非常规协议"
+// in the language of msgs.
+func (msgs Messages) RiskOpenLaunch() string {
+	return Catalog.Format(msgs.locale, "riskOpenLaunch", nil)
+}
+
+// RiskDangerousSubcommand says "命令包含高危子命令：{cmd}"
+// in the language the app shows.
+func RiskDangerousSubcommand(cmd string) string {
+	return In(i18n.Locale()).RiskDangerousSubcommand(cmd)
+}
+
+// RiskDangerousSubcommand says "命令包含高危子命令：{cmd}"
+// in the language of msgs.
+func (msgs Messages) RiskDangerousSubcommand(cmd string) string {
+	return Catalog.Format(msgs.locale, "riskDangerousSubcommand", map[string]any{"cmd": cmd})
+}
+
+// WorkspaceSymlinkWriteEscape says "目标路径通过工作区内符号链接指向工作区外（{path}…"
+// in the language the app shows.
+func WorkspaceSymlinkWriteEscape(path string) string {
+	return In(i18n.Locale()).WorkspaceSymlinkWriteEscape(path)
+}
+
+// WorkspaceSymlinkWriteEscape says "目标路径通过工作区内符号链接指向工作区外（{path}…"
+// in the language of msgs.
+func (msgs Messages) WorkspaceSymlinkWriteEscape(path string) string {
+	return Catalog.Format(msgs.locale, "workspaceSymlinkWriteEscape", map[string]any{"path": path})
+}
+
+// PlanModeReadOnlyWriteDenied says "当前处于计划模式（只读），禁止创建或修改文件。请先用 submit_plan …"
+// in the language the app shows.
+func PlanModeReadOnlyWriteDenied() string { return In(i18n.Locale()).PlanModeReadOnlyWriteDenied() }
+
+// PlanModeReadOnlyWriteDenied says "当前处于计划模式（只读），禁止创建或修改文件。请先用 submit_plan …"
+// in the language of msgs.
+func (msgs Messages) PlanModeReadOnlyWriteDenied() string {
+	return Catalog.Format(msgs.locale, "planModeReadOnlyWriteDenied", nil)
+}
+
+// PlanModeReadOnlyBashDenied says "当前处于计划模式（只读），仅允许执行只读探索命令。"
+// in the language the app shows.
+func PlanModeReadOnlyBashDenied() string { return In(i18n.Locale()).PlanModeReadOnlyBashDenied() }
+
+// PlanModeReadOnlyBashDenied says "当前处于计划模式（只读），仅允许执行只读探索命令。"
+// in the language of msgs.
+func (msgs Messages) PlanModeReadOnlyBashDenied() string {
+	return Catalog.Format(msgs.locale, "planModeReadOnlyBashDenied", nil)
+}
+
+// PlanModeReadOnlyEscalateDenied says "当前处于计划模式（只读），禁止申请提权离开沙箱。"
+// in the language the app shows.
+func PlanModeReadOnlyEscalateDenied() string {
+	return In(i18n.Locale()).PlanModeReadOnlyEscalateDenied()
+}
+
+// PlanModeReadOnlyEscalateDenied says "当前处于计划模式（只读），禁止申请提权离开沙箱。"
+// in the language of msgs.
+func (msgs Messages) PlanModeReadOnlyEscalateDenied() string {
+	return Catalog.Format(msgs.locale, "planModeReadOnlyEscalateDenied", nil)
+}
+
+// SettingsAlwaysAllowBash says "命令 {cmd}"
+// in the language the app shows.
+func SettingsAlwaysAllowBash(cmd string) string {
+	return In(i18n.Locale()).SettingsAlwaysAllowBash(cmd)
+}
+
+// SettingsAlwaysAllowBash says "命令 {cmd}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowBash(cmd string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowBash", map[string]any{"cmd": cmd})
+}
+
+// SettingsAlwaysAllowTools says "内置工具"
+// in the language the app shows.
+func SettingsAlwaysAllowTools() string { return In(i18n.Locale()).SettingsAlwaysAllowTools() }
+
+// SettingsAlwaysAllowTools says "内置工具"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowTools() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowTools", nil)
+}
+
+// FileUndoFailedToast says "文件撤销失败：{reason}"
+// in the language the app shows.
+func FileUndoFailedToast(reason string) string { return In(i18n.Locale()).FileUndoFailedToast(reason) }
+
+// FileUndoFailedToast says "文件撤销失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) FileUndoFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "fileUndoFailedToast", map[string]any{"reason": reason})
+}
+
+// FileUndoSuccessToast says "已还原 {count} 个文件"
+// in the language the app shows.
+func FileUndoSuccessToast(count int) string { return In(i18n.Locale()).FileUndoSuccessToast(count) }
+
+// FileUndoSuccessToast says "已还原 {count} 个文件"
+// in the language of msgs.
+func (msgs Messages) FileUndoSuccessToast(count int) string {
+	return Catalog.Format(msgs.locale, "fileUndoSuccessToast", map[string]any{"count": count})
+}
+
+// DeliveryUndoAllTitle says "撤销本轮全部文件修改？"
+// in the language the app shows.
+func DeliveryUndoAllTitle() string { return In(i18n.Locale()).DeliveryUndoAllTitle() }
+
+// DeliveryUndoAllTitle says "撤销本轮全部文件修改？"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoAllTitle() string {
+	return Catalog.Format(msgs.locale, "deliveryUndoAllTitle", nil)
+}
+
+// DeliveryUndoAllDetail says "将按快照把本轮改动过的可撤销文件恢复至修改前状态。"
+// in the language the app shows.
+func DeliveryUndoAllDetail() string { return In(i18n.Locale()).DeliveryUndoAllDetail() }
+
+// DeliveryUndoAllDetail says "将按快照把本轮改动过的可撤销文件恢复至修改前状态。"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoAllDetail() string {
+	return Catalog.Format(msgs.locale, "deliveryUndoAllDetail", nil)
+}
+
+// DeliveryUndoFileTitle says "撤销对「{name}」的修改？"
+// in the language the app shows.
+func DeliveryUndoFileTitle(name string) string { return In(i18n.Locale()).DeliveryUndoFileTitle(name) }
+
+// DeliveryUndoFileTitle says "撤销对「{name}」的修改？"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoFileTitle(name string) string {
+	return Catalog.Format(msgs.locale, "deliveryUndoFileTitle", map[string]any{"name": name})
+}
+
+// DeliveryUndoFileDetail says "将按快照把 {path} 恢复至修改前状态。"
+// in the language the app shows.
+func DeliveryUndoFileDetail(path string) string {
+	return In(i18n.Locale()).DeliveryUndoFileDetail(path)
+}
+
+// DeliveryUndoFileDetail says "将按快照把 {path} 恢复至修改前状态。"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoFileDetail(path string) string {
+	return Catalog.Format(msgs.locale, "deliveryUndoFileDetail", map[string]any{"path": path})
+}
+
+// DeliveryUndoButton says "撤销"
+// in the language the app shows.
+func DeliveryUndoButton() string { return In(i18n.Locale()).DeliveryUndoButton() }
+
+// DeliveryUndoButton says "撤销"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoButton() string {
+	return Catalog.Format(msgs.locale, "deliveryUndoButton", nil)
+}
+
+// DeliveryUndoAllTip says "撤销本轮所有可还原的文件改动"
+// in the language the app shows.
+func DeliveryUndoAllTip() string { return In(i18n.Locale()).DeliveryUndoAllTip() }
+
+// DeliveryUndoAllTip says "撤销本轮所有可还原的文件改动"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoAllTip() string {
+	return Catalog.Format(msgs.locale, "deliveryUndoAllTip", nil)
+}
+
+// DeliveryUndoFileTip says "撤销对此文件的修改"
+// in the language the app shows.
+func DeliveryUndoFileTip() string { return In(i18n.Locale()).DeliveryUndoFileTip() }
+
+// DeliveryUndoFileTip says "撤销对此文件的修改"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoFileTip() string {
+	return Catalog.Format(msgs.locale, "deliveryUndoFileTip", nil)
+}
+
+// DeliveryUndoConfirmButton says "确认撤销"
+// in the language the app shows.
+func DeliveryUndoConfirmButton() string { return In(i18n.Locale()).DeliveryUndoConfirmButton() }
+
+// DeliveryUndoConfirmButton says "确认撤销"
+// in the language of msgs.
+func (msgs Messages) DeliveryUndoConfirmButton() string {
+	return Catalog.Format(msgs.locale, "deliveryUndoConfirmButton", nil)
+}
+
+// DeliveryReviewTab says "审核变更"
+// in the language the app shows.
+func DeliveryReviewTab() string { return In(i18n.Locale()).DeliveryReviewTab() }
+
+// DeliveryReviewTab says "审核变更"
+// in the language of msgs.
+func (msgs Messages) DeliveryReviewTab() string {
+	return Catalog.Format(msgs.locale, "deliveryReviewTab", nil)
+}
+
+// DeliveryReviewEmpty says "暂无可审核的文件变更"
+// in the language the app shows.
+func DeliveryReviewEmpty() string { return In(i18n.Locale()).DeliveryReviewEmpty() }
+
+// DeliveryReviewEmpty says "暂无可审核的文件变更"
+// in the language of msgs.
+func (msgs Messages) DeliveryReviewEmpty() string {
+	return Catalog.Format(msgs.locale, "deliveryReviewEmpty", nil)
+}
+
+// DeliveryReviewButton says "审核"
+// in the language the app shows.
+func DeliveryReviewButton() string { return In(i18n.Locale()).DeliveryReviewButton() }
+
+// DeliveryReviewButton says "审核"
+// in the language of msgs.
+func (msgs Messages) DeliveryReviewButton() string {
+	return Catalog.Format(msgs.locale, "deliveryReviewButton", nil)
+}
+
+// DeliveryCardTitle says "已修改 {count} 个文件"
+// in the language the app shows.
+func DeliveryCardTitle(count int) string { return In(i18n.Locale()).DeliveryCardTitle(count) }
+
+// DeliveryCardTitle says "已修改 {count} 个文件"
+// in the language of msgs.
+func (msgs Messages) DeliveryCardTitle(count int) string {
+	return Catalog.Format(msgs.locale, "deliveryCardTitle", map[string]any{"count": count})
+}
+
+// DeliveryShowMoreFiles says "展开其余 {count} 个文件"
+// in the language the app shows.
+func DeliveryShowMoreFiles(count int) string { return In(i18n.Locale()).DeliveryShowMoreFiles(count) }
+
+// DeliveryShowMoreFiles says "展开其余 {count} 个文件"
+// in the language of msgs.
+func (msgs Messages) DeliveryShowMoreFiles(count int) string {
+	return Catalog.Format(msgs.locale, "deliveryShowMoreFiles", map[string]any{"count": count})
+}
+
+// DeliveryCollapseFiles says "收起文件列表"
+// in the language the app shows.
+func DeliveryCollapseFiles() string { return In(i18n.Locale()).DeliveryCollapseFiles() }
+
+// DeliveryCollapseFiles says "收起文件列表"
+// in the language of msgs.
+func (msgs Messages) DeliveryCollapseFiles() string {
+	return Catalog.Format(msgs.locale, "deliveryCollapseFiles", nil)
+}
+
+// RevertFilesTitle says "撤回消息并处理文件改动？"
+// in the language the app shows.
+func RevertFilesTitle() string { return In(i18n.Locale()).RevertFilesTitle() }
+
+// RevertFilesTitle says "撤回消息并处理文件改动？"
+// in the language of msgs.
+func (msgs Messages) RevertFilesTitle() string {
+	return Catalog.Format(msgs.locale, "revertFilesTitle", nil)
+}
+
+// RevertFilesEditTitle says "编辑重发并处理文件改动？"
+// in the language the app shows.
+func RevertFilesEditTitle() string { return In(i18n.Locale()).RevertFilesEditTitle() }
+
+// RevertFilesEditTitle says "编辑重发并处理文件改动？"
+// in the language of msgs.
+func (msgs Messages) RevertFilesEditTitle() string {
+	return Catalog.Format(msgs.locale, "revertFilesEditTitle", nil)
+}
+
+// RevertFilesChecking says "正在核查受影响的文件快照状态…"
+// in the language the app shows.
+func RevertFilesChecking() string { return In(i18n.Locale()).RevertFilesChecking() }
+
+// RevertFilesChecking says "正在核查受影响的文件快照状态…"
+// in the language of msgs.
+func (msgs Messages) RevertFilesChecking() string {
+	return Catalog.Format(msgs.locale, "revertFilesChecking", nil)
+}
+
+// RevertFilesDetail says "此消息之后修改了 {count} 个文件，可选择连文件一起恢复，或仅撤回对话记录。"
+// in the language the app shows.
+func RevertFilesDetail(count int) string { return In(i18n.Locale()).RevertFilesDetail(count) }
+
+// RevertFilesDetail says "此消息之后修改了 {count} 个文件，可选择连文件一起恢复，或仅撤回对话记录。"
+// in the language of msgs.
+func (msgs Messages) RevertFilesDetail(count int) string {
+	return Catalog.Format(msgs.locale, "revertFilesDetail", map[string]any{"count": count})
+}
+
+// RevertFilesBlockedDetail says "部分文件已在外部被修改或无法自动还原，目前仅支持撤回对话记录（磁盘文件将保留）。"
+// in the language the app shows.
+func RevertFilesBlockedDetail() string { return In(i18n.Locale()).RevertFilesBlockedDetail() }
+
+// RevertFilesBlockedDetail says "部分文件已在外部被修改或无法自动还原，目前仅支持撤回对话记录（磁盘文件将保留）。"
+// in the language of msgs.
+func (msgs Messages) RevertFilesBlockedDetail() string {
+	return Catalog.Format(msgs.locale, "revertFilesBlockedDetail", nil)
+}
+
+// RevertFilesUnrecordedHint says "本段内包含命令改动、二进制或超大文件，未能自动记录完整快照。"
+// in the language the app shows.
+func RevertFilesUnrecordedHint() string { return In(i18n.Locale()).RevertFilesUnrecordedHint() }
+
+// RevertFilesUnrecordedHint says "本段内包含命令改动、二进制或超大文件，未能自动记录完整快照。"
+// in the language of msgs.
+func (msgs Messages) RevertFilesUnrecordedHint() string {
+	return Catalog.Format(msgs.locale, "revertFilesUnrecordedHint", nil)
+}
+
+// RevertOnlyChatButton says "仅撤回消息"
+// in the language the app shows.
+func RevertOnlyChatButton() string { return In(i18n.Locale()).RevertOnlyChatButton() }
+
+// RevertOnlyChatButton says "仅撤回消息"
+// in the language of msgs.
+func (msgs Messages) RevertOnlyChatButton() string {
+	return Catalog.Format(msgs.locale, "revertOnlyChatButton", nil)
+}
+
+// RevertOnlyChatResendButton says "仅重发消息"
+// in the language the app shows.
+func RevertOnlyChatResendButton() string { return In(i18n.Locale()).RevertOnlyChatResendButton() }
+
+// RevertOnlyChatResendButton says "仅重发消息"
+// in the language of msgs.
+func (msgs Messages) RevertOnlyChatResendButton() string {
+	return Catalog.Format(msgs.locale, "revertOnlyChatResendButton", nil)
+}
+
+// RevertWithFilesButton says "连文件一起撤回"
+// in the language the app shows.
+func RevertWithFilesButton() string { return In(i18n.Locale()).RevertWithFilesButton() }
+
+// RevertWithFilesButton says "连文件一起撤回"
+// in the language of msgs.
+func (msgs Messages) RevertWithFilesButton() string {
+	return Catalog.Format(msgs.locale, "revertWithFilesButton", nil)
+}
+
+// RevertWithFilesResendButton says "还原文件并重发"
+// in the language the app shows.
+func RevertWithFilesResendButton() string { return In(i18n.Locale()).RevertWithFilesResendButton() }
+
+// RevertWithFilesResendButton says "还原文件并重发"
+// in the language of msgs.
+func (msgs Messages) RevertWithFilesResendButton() string {
+	return Catalog.Format(msgs.locale, "revertWithFilesResendButton", nil)
+}
+
+// NotifyDesktopQuestionTitle says "需要你回答一个问题"
+// in the language the app shows.
+func NotifyDesktopQuestionTitle() string { return In(i18n.Locale()).NotifyDesktopQuestionTitle() }
+
+// NotifyDesktopQuestionTitle says "需要你回答一个问题"
+// in the language of msgs.
+func (msgs Messages) NotifyDesktopQuestionTitle() string {
+	return Catalog.Format(msgs.locale, "notifyDesktopQuestionTitle", nil)
+}
+
+// NotifyDesktopPlanTitle says "计划已提交，等待你确认"
+// in the language the app shows.
+func NotifyDesktopPlanTitle() string { return In(i18n.Locale()).NotifyDesktopPlanTitle() }
+
+// NotifyDesktopPlanTitle says "计划已提交，等待你确认"
+// in the language of msgs.
+func (msgs Messages) NotifyDesktopPlanTitle() string {
+	return Catalog.Format(msgs.locale, "notifyDesktopPlanTitle", nil)
+}
+
+// ChatWaitingAnswer says "等待你的回答"
+// in the language the app shows.
+func ChatWaitingAnswer() string { return In(i18n.Locale()).ChatWaitingAnswer() }
+
+// ChatWaitingAnswer says "等待你的回答"
+// in the language of msgs.
+func (msgs Messages) ChatWaitingAnswer() string {
+	return Catalog.Format(msgs.locale, "chatWaitingAnswer", nil)
+}
+
+// ChatWaitingPlan says "等待你确认计划"
+// in the language the app shows.
+func ChatWaitingPlan() string { return In(i18n.Locale()).ChatWaitingPlan() }
+
+// ChatWaitingPlan says "等待你确认计划"
+// in the language of msgs.
+func (msgs Messages) ChatWaitingPlan() string {
+	return Catalog.Format(msgs.locale, "chatWaitingPlan", nil)
+}
+
+// ToolStatusUnanswered says "未作答"
+// in the language the app shows.
+func ToolStatusUnanswered() string { return In(i18n.Locale()).ToolStatusUnanswered() }
+
+// ToolStatusUnanswered says "未作答"
+// in the language of msgs.
+func (msgs Messages) ToolStatusUnanswered() string {
+	return Catalog.Format(msgs.locale, "toolStatusUnanswered", nil)
+}
+
+// ToolVerbTodoWrite says "更新待办"
+// in the language the app shows.
+func ToolVerbTodoWrite() string { return In(i18n.Locale()).ToolVerbTodoWrite() }
+
+// ToolVerbTodoWrite says "更新待办"
+// in the language of msgs.
+func (msgs Messages) ToolVerbTodoWrite() string {
+	return Catalog.Format(msgs.locale, "toolVerbTodoWrite", nil)
+}
+
+// ToolVerbAskUser says "询问你"
+// in the language the app shows.
+func ToolVerbAskUser() string { return In(i18n.Locale()).ToolVerbAskUser() }
+
+// ToolVerbAskUser says "询问你"
+// in the language of msgs.
+func (msgs Messages) ToolVerbAskUser() string {
+	return Catalog.Format(msgs.locale, "toolVerbAskUser", nil)
+}
+
+// ToolVerbSubmitPlan says "提交计划"
+// in the language the app shows.
+func ToolVerbSubmitPlan() string { return In(i18n.Locale()).ToolVerbSubmitPlan() }
+
+// ToolVerbSubmitPlan says "提交计划"
+// in the language of msgs.
+func (msgs Messages) ToolVerbSubmitPlan() string {
+	return Catalog.Format(msgs.locale, "toolVerbSubmitPlan", nil)
+}
+
+// AskUserRecommendedBadge says "推荐"
+// in the language the app shows.
+func AskUserRecommendedBadge() string { return In(i18n.Locale()).AskUserRecommendedBadge() }
+
+// AskUserRecommendedBadge says "推荐"
+// in the language of msgs.
+func (msgs Messages) AskUserRecommendedBadge() string {
+	return Catalog.Format(msgs.locale, "askUserRecommendedBadge", nil)
+}
+
+// AskUserCustomPlaceholder says "输入其他回答…"
+// in the language the app shows.
+func AskUserCustomPlaceholder() string { return In(i18n.Locale()).AskUserCustomPlaceholder() }
+
+// AskUserCustomPlaceholder says "输入其他回答…"
+// in the language of msgs.
+func (msgs Messages) AskUserCustomPlaceholder() string {
+	return Catalog.Format(msgs.locale, "askUserCustomPlaceholder", nil)
+}
+
+// AskUserDismissButton says "暂不回答"
+// in the language the app shows.
+func AskUserDismissButton() string { return In(i18n.Locale()).AskUserDismissButton() }
+
+// AskUserDismissButton says "暂不回答"
+// in the language of msgs.
+func (msgs Messages) AskUserDismissButton() string {
+	return Catalog.Format(msgs.locale, "askUserDismissButton", nil)
+}
+
+// AskUserSkipButton says "跳过"
+// in the language the app shows.
+func AskUserSkipButton() string { return In(i18n.Locale()).AskUserSkipButton() }
+
+// AskUserSkipButton says "跳过"
+// in the language of msgs.
+func (msgs Messages) AskUserSkipButton() string {
+	return Catalog.Format(msgs.locale, "askUserSkipButton", nil)
+}
+
+// AskUserSkipWithDefault says "跳过（默认：{label}）"
+// in the language the app shows.
+func AskUserSkipWithDefault(label string) string {
+	return In(i18n.Locale()).AskUserSkipWithDefault(label)
+}
+
+// AskUserSkipWithDefault says "跳过（默认：{label}）"
+// in the language of msgs.
+func (msgs Messages) AskUserSkipWithDefault(label string) string {
+	return Catalog.Format(msgs.locale, "askUserSkipWithDefault", map[string]any{"label": label})
+}
+
+// AskUserSubmitButton says "提交回答"
+// in the language the app shows.
+func AskUserSubmitButton() string { return In(i18n.Locale()).AskUserSubmitButton() }
+
+// AskUserSubmitButton says "提交回答"
+// in the language of msgs.
+func (msgs Messages) AskUserSubmitButton() string {
+	return Catalog.Format(msgs.locale, "askUserSubmitButton", nil)
+}
+
+// ChoiceCardPickedLabel says "已选择：{label}"
+// in the language the app shows.
+func ChoiceCardPickedLabel(label string) string {
+	return In(i18n.Locale()).ChoiceCardPickedLabel(label)
+}
+
+// ChoiceCardPickedLabel says "已选择：{label}"
+// in the language of msgs.
+func (msgs Messages) ChoiceCardPickedLabel(label string) string {
+	return Catalog.Format(msgs.locale, "choiceCardPickedLabel", map[string]any{"label": label})
+}
+
+// ChoiceCardDefaultTitle says "选择下一步"
+// in the language the app shows.
+func ChoiceCardDefaultTitle() string { return In(i18n.Locale()).ChoiceCardDefaultTitle() }
+
+// ChoiceCardDefaultTitle says "选择下一步"
+// in the language of msgs.
+func (msgs Messages) ChoiceCardDefaultTitle() string {
+	return Catalog.Format(msgs.locale, "choiceCardDefaultTitle", nil)
+}
+
+// ChoiceCardDismissTip says "隐藏选择卡片"
+// in the language the app shows.
+func ChoiceCardDismissTip() string { return In(i18n.Locale()).ChoiceCardDismissTip() }
+
+// ChoiceCardDismissTip says "隐藏选择卡片"
+// in the language of msgs.
+func (msgs Messages) ChoiceCardDismissTip() string {
+	return Catalog.Format(msgs.locale, "choiceCardDismissTip", nil)
+}
+
+// ChoiceCardSendFailed says "发送失败，请重试或直接在输入框发送"
+// in the language the app shows.
+func ChoiceCardSendFailed() string { return In(i18n.Locale()).ChoiceCardSendFailed() }
+
+// ChoiceCardSendFailed says "发送失败，请重试或直接在输入框发送"
+// in the language of msgs.
+func (msgs Messages) ChoiceCardSendFailed() string {
+	return Catalog.Format(msgs.locale, "choiceCardSendFailed", nil)
+}
+
+// ChoiceCardNoModel says "当前未配置可用模型，请先在设置中配置"
+// in the language the app shows.
+func ChoiceCardNoModel() string { return In(i18n.Locale()).ChoiceCardNoModel() }
+
+// ChoiceCardNoModel says "当前未配置可用模型，请先在设置中配置"
+// in the language of msgs.
+func (msgs Messages) ChoiceCardNoModel() string {
+	return Catalog.Format(msgs.locale, "choiceCardNoModel", nil)
+}
+
+// TodoCardTitle says "待办清单 {done}/{total}"
+// in the language the app shows.
+func TodoCardTitle(done int, total int) string { return In(i18n.Locale()).TodoCardTitle(done, total) }
+
+// TodoCardTitle says "待办清单 {done}/{total}"
+// in the language of msgs.
+func (msgs Messages) TodoCardTitle(done int, total int) string {
+	return Catalog.Format(msgs.locale, "todoCardTitle", map[string]any{"done": done, "total": total})
+}
+
+// PlanSlashDesc says "切换只读计划模式，或带任务直接进入计划"
+// in the language the app shows.
+func PlanSlashDesc() string { return In(i18n.Locale()).PlanSlashDesc() }
+
+// PlanSlashDesc says "切换只读计划模式，或带任务直接进入计划"
+// in the language of msgs.
+func (msgs Messages) PlanSlashDesc() string {
+	return Catalog.Format(msgs.locale, "planSlashDesc", nil)
+}
+
+// PlanArgHint says "[要规划的任务]"
+// in the language the app shows.
+func PlanArgHint() string { return In(i18n.Locale()).PlanArgHint() }
+
+// PlanArgHint says "[要规划的任务]"
+// in the language of msgs.
+func (msgs Messages) PlanArgHint() string {
+	return Catalog.Format(msgs.locale, "planArgHint", nil)
+}
+
+// PlanChipLabel says "计划"
+// in the language the app shows.
+func PlanChipLabel() string { return In(i18n.Locale()).PlanChipLabel() }
+
+// PlanChipLabel says "计划"
+// in the language of msgs.
+func (msgs Messages) PlanChipLabel() string {
+	return Catalog.Format(msgs.locale, "planChipLabel", nil)
+}
+
+// PlanChipTooltipOff says "开启计划模式（只读探索，批准后再改文件）"
+// in the language the app shows.
+func PlanChipTooltipOff() string { return In(i18n.Locale()).PlanChipTooltipOff() }
+
+// PlanChipTooltipOff says "开启计划模式（只读探索，批准后再改文件）"
+// in the language of msgs.
+func (msgs Messages) PlanChipTooltipOff() string {
+	return Catalog.Format(msgs.locale, "planChipTooltipOff", nil)
+}
+
+// PlanChipTooltipOn says "计划模式已开启（点击关闭）"
+// in the language the app shows.
+func PlanChipTooltipOn() string { return In(i18n.Locale()).PlanChipTooltipOn() }
+
+// PlanChipTooltipOn says "计划模式已开启（点击关闭）"
+// in the language of msgs.
+func (msgs Messages) PlanChipTooltipOn() string {
+	return Catalog.Format(msgs.locale, "planChipTooltipOn", nil)
+}
+
+// PlanModeEnabledToast says "已开启计划模式（只读规划）"
+// in the language the app shows.
+func PlanModeEnabledToast() string { return In(i18n.Locale()).PlanModeEnabledToast() }
+
+// PlanModeEnabledToast says "已开启计划模式（只读规划）"
+// in the language of msgs.
+func (msgs Messages) PlanModeEnabledToast() string {
+	return Catalog.Format(msgs.locale, "planModeEnabledToast", nil)
+}
+
+// PlanModeDisabledToast says "已关闭计划模式"
+// in the language the app shows.
+func PlanModeDisabledToast() string { return In(i18n.Locale()).PlanModeDisabledToast() }
+
+// PlanModeDisabledToast says "已关闭计划模式"
+// in the language of msgs.
+func (msgs Messages) PlanModeDisabledToast() string {
+	return Catalog.Format(msgs.locale, "planModeDisabledToast", nil)
+}
+
+// PlanModeSubsessionDenied says "子会话自动继承父会话状态，不能单独切换计划模式"
+// in the language the app shows.
+func PlanModeSubsessionDenied() string { return In(i18n.Locale()).PlanModeSubsessionDenied() }
+
+// PlanModeSubsessionDenied says "子会话自动继承父会话状态，不能单独切换计划模式"
+// in the language of msgs.
+func (msgs Messages) PlanModeSubsessionDenied() string {
+	return Catalog.Format(msgs.locale, "planModeSubsessionDenied", nil)
+}
+
+// PlanPanelTab says "计划"
+// in the language the app shows.
+func PlanPanelTab() string { return In(i18n.Locale()).PlanPanelTab() }
+
+// PlanPanelTab says "计划"
+// in the language of msgs.
+func (msgs Messages) PlanPanelTab() string {
+	return Catalog.Format(msgs.locale, "planPanelTab", nil)
+}
+
+// PlanPanelEmpty says "当前会话还没有可查看的计划"
+// in the language the app shows.
+func PlanPanelEmpty() string { return In(i18n.Locale()).PlanPanelEmpty() }
+
+// PlanPanelEmpty says "当前会话还没有可查看的计划"
+// in the language of msgs.
+func (msgs Messages) PlanPanelEmpty() string {
+	return Catalog.Format(msgs.locale, "planPanelEmpty", nil)
+}
+
+// PlanOpenPanelButton says "展开计划"
+// in the language the app shows.
+func PlanOpenPanelButton() string { return In(i18n.Locale()).PlanOpenPanelButton() }
+
+// PlanOpenPanelButton says "展开计划"
+// in the language of msgs.
+func (msgs Messages) PlanOpenPanelButton() string {
+	return Catalog.Format(msgs.locale, "planOpenPanelButton", nil)
+}
+
+// PlanOpenExternalTip says "在外部编辑器中打开计划文件"
+// in the language the app shows.
+func PlanOpenExternalTip() string { return In(i18n.Locale()).PlanOpenExternalTip() }
+
+// PlanOpenExternalTip says "在外部编辑器中打开计划文件"
+// in the language of msgs.
+func (msgs Messages) PlanOpenExternalTip() string {
+	return Catalog.Format(msgs.locale, "planOpenExternalTip", nil)
+}
+
+// PlanViewSourceTip says "查看 Markdown 源码"
+// in the language the app shows.
+func PlanViewSourceTip() string { return In(i18n.Locale()).PlanViewSourceTip() }
+
+// PlanViewSourceTip says "查看 Markdown 源码"
+// in the language of msgs.
+func (msgs Messages) PlanViewSourceTip() string {
+	return Catalog.Format(msgs.locale, "planViewSourceTip", nil)
+}
+
+// PlanViewDocumentTip says "切换回文档视图"
+// in the language the app shows.
+func PlanViewDocumentTip() string { return In(i18n.Locale()).PlanViewDocumentTip() }
+
+// PlanViewDocumentTip says "切换回文档视图"
+// in the language of msgs.
+func (msgs Messages) PlanViewDocumentTip() string {
+	return Catalog.Format(msgs.locale, "planViewDocumentTip", nil)
+}
+
+// PlanReviewCommentsCount says "已添加 {count} 条评审评论"
+// in the language the app shows.
+func PlanReviewCommentsCount(count int) string {
+	return In(i18n.Locale()).PlanReviewCommentsCount(count)
+}
+
+// PlanReviewCommentsCount says "已添加 {count} 条评审评论"
+// in the language of msgs.
+func (msgs Messages) PlanReviewCommentsCount(count int) string {
+	return Catalog.Format(msgs.locale, "planReviewCommentsCount", map[string]any{"count": count})
+}
+
+// PlanUseSelectionButton says "引用选区"
+// in the language the app shows.
+func PlanUseSelectionButton() string { return In(i18n.Locale()).PlanUseSelectionButton() }
+
+// PlanUseSelectionButton says "引用选区"
+// in the language of msgs.
+func (msgs Messages) PlanUseSelectionButton() string {
+	return Catalog.Format(msgs.locale, "planUseSelectionButton", nil)
+}
+
+// PlanAddCommentPlaceholder says "添加修改建议或评审评论…"
+// in the language the app shows.
+func PlanAddCommentPlaceholder() string { return In(i18n.Locale()).PlanAddCommentPlaceholder() }
+
+// PlanAddCommentPlaceholder says "添加修改建议或评审评论…"
+// in the language of msgs.
+func (msgs Messages) PlanAddCommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "planAddCommentPlaceholder", nil)
+}
+
+// PlanAddCommentButton says "添加评论"
+// in the language the app shows.
+func PlanAddCommentButton() string { return In(i18n.Locale()).PlanAddCommentButton() }
+
+// PlanAddCommentButton says "添加评论"
+// in the language of msgs.
+func (msgs Messages) PlanAddCommentButton() string {
+	return Catalog.Format(msgs.locale, "planAddCommentButton", nil)
+}
+
+// PlanRevisePlaceholder says "填写希望调整的地方…"
+// in the language the app shows.
+func PlanRevisePlaceholder() string { return In(i18n.Locale()).PlanRevisePlaceholder() }
+
+// PlanRevisePlaceholder says "填写希望调整的地方…"
+// in the language of msgs.
+func (msgs Messages) PlanRevisePlaceholder() string {
+	return Catalog.Format(msgs.locale, "planRevisePlaceholder", nil)
+}
+
+// PlanHandoffModelLabel says "新会话模型："
+// in the language the app shows.
+func PlanHandoffModelLabel() string { return In(i18n.Locale()).PlanHandoffModelLabel() }
+
+// PlanHandoffModelLabel says "新会话模型："
+// in the language of msgs.
+func (msgs Messages) PlanHandoffModelLabel() string {
+	return Catalog.Format(msgs.locale, "planHandoffModelLabel", nil)
+}
+
+// PlanHandoffSameModel says "沿用当前模型"
+// in the language the app shows.
+func PlanHandoffSameModel() string { return In(i18n.Locale()).PlanHandoffSameModel() }
+
+// PlanHandoffSameModel says "沿用当前模型"
+// in the language of msgs.
+func (msgs Messages) PlanHandoffSameModel() string {
+	return Catalog.Format(msgs.locale, "planHandoffSameModel", nil)
+}
+
+// PlanDeclineButton says "拒绝"
+// in the language the app shows.
+func PlanDeclineButton() string { return In(i18n.Locale()).PlanDeclineButton() }
+
+// PlanDeclineButton says "拒绝"
+// in the language of msgs.
+func (msgs Messages) PlanDeclineButton() string {
+	return Catalog.Format(msgs.locale, "planDeclineButton", nil)
+}
+
+// PlanReviseButton says "修改计划"
+// in the language the app shows.
+func PlanReviseButton() string { return In(i18n.Locale()).PlanReviseButton() }
+
+// PlanReviseButton says "修改计划"
+// in the language of msgs.
+func (msgs Messages) PlanReviseButton() string {
+	return Catalog.Format(msgs.locale, "planReviseButton", nil)
+}
+
+// PlanHandoffButton says "新会话执行"
+// in the language the app shows.
+func PlanHandoffButton() string { return In(i18n.Locale()).PlanHandoffButton() }
+
+// PlanHandoffButton says "新会话执行"
+// in the language of msgs.
+func (msgs Messages) PlanHandoffButton() string {
+	return Catalog.Format(msgs.locale, "planHandoffButton", nil)
+}
+
+// PlanAcceptAutoButton says "接受并自动"
+// in the language the app shows.
+func PlanAcceptAutoButton() string { return In(i18n.Locale()).PlanAcceptAutoButton() }
+
+// PlanAcceptAutoButton says "接受并自动"
+// in the language of msgs.
+func (msgs Messages) PlanAcceptAutoButton() string {
+	return Catalog.Format(msgs.locale, "planAcceptAutoButton", nil)
+}
+
+// PlanAcceptButton says "接受计划"
+// in the language the app shows.
+func PlanAcceptButton() string { return In(i18n.Locale()).PlanAcceptButton() }
+
+// PlanAcceptButton says "接受计划"
+// in the language of msgs.
+func (msgs Messages) PlanAcceptButton() string {
+	return Catalog.Format(msgs.locale, "planAcceptButton", nil)
+}
+
+// EnvSectionPlans says "计划"
+// in the language the app shows.
+func EnvSectionPlans() string { return In(i18n.Locale()).EnvSectionPlans() }
+
+// EnvSectionPlans says "计划"
+// in the language of msgs.
+func (msgs Messages) EnvSectionPlans() string {
+	return Catalog.Format(msgs.locale, "envSectionPlans", nil)
+}

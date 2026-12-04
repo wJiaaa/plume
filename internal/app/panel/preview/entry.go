@@ -4,6 +4,7 @@ package preview
 import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -13,6 +14,14 @@ type view struct {
 
 func BuildPreviewPane(a *state.App, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
 	(&view{App: a}).buildPreviewPane(c, tab, p)
+}
+
+func BuildReviewPane(a *state.App, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
+	(&view{App: a}).buildReviewPane(c, tab, p)
+}
+
+func OpenReviewPanel(a *state.App, c *ui.Context, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
+	(&view{App: a}).openReviewPanel(c, sessionID, cwd, turnKey, title, singleFile, sum)
 }
 
 func FocusPreviewPanel(a *state.App, c *ui.Context) {

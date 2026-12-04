@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/skinstudio"
 	"plume/internal/ui/tokens/theme"
 )
@@ -53,6 +54,8 @@ const (
 	PanelPreview    PanelTabKind = "preview"
 	PanelGit        PanelTabKind = "git"
 	PanelSkinStudio PanelTabKind = "skin-studio"
+	PanelReview     PanelTabKind = "review"
+	PanelPlan       PanelTabKind = "plan"
 )
 
 // panelTab 是右侧边面板里的一个标签页。
@@ -90,6 +93,8 @@ type PanelTab struct {
 	Files   *FilesPanelState
 	Preview *PreviewPanelState
 	Git     *GitPanelState
+	Review  *statewf.ReviewPanelState
+	Plan    *statewf.PlanPanelState
 }
 
 type FileTreeNode struct {

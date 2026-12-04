@@ -29,6 +29,7 @@ const (
 	SectionOpenIn     SectionID = "openIn"
 	SectionGitBranch  SectionID = "git/branch"
 	SectionGitActions SectionID = "git/actions"
+	SectionPlans      SectionID = "plans"
 	SectionReferences SectionID = "references"
 )
 

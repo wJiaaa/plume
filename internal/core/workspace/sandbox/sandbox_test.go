@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"plume/internal/core/workspace"
 )
 
 func TestSeatbeltProfileGeneration(t *testing.T) {
@@ -28,6 +30,30 @@ func TestSeatbeltProfileGeneration(t *testing.T) {
 	if strings.Contains(full, "(deny file-write*)") {
 		t.Fatalf("full access 不应包含 deny file-write*：%s", full)
 	}
+
+	dataDir := filepath.Join(t.TempDir(), ".plume-mygo")
+	scratch := filepath.Join(dataDir, "scratch", "s1")
+	wwProtected := SeatbeltProfile(Policy{
+		Mode:          ModeWorkspaceWrite,
+		WorkspaceRoot: ws,
+		DataDir:       dataDir,
+		ScratchDirs:   []string{scratch},
+	})
+	idxAllow := strings.Index(wwProtected, "(allow file-write* (subpath ")
+	idxDenyData := strings.Index(wwProtected, "(deny file-write* (subpath ")
+	idxAllowScratch := strings.LastIndex(wwProtected, workspace.Canonical(scratch))
+	if idxAllow < 0 || idxDenyData < idxAllow || idxAllowScratch < idxDenyData {
+		t.Fatalf("SBPL 规则顺序应为 allow roots -> deny DataDir/.ssh -> allow scratch：%s", wwProtected)
+	}
+}
+
+func TestWindowsEnvCaseInsensitiveDedup(t *testing.T) {
+	m := envSliceToMapCaseAware([]string{"Temp=C:\\Old", "Path=C:\\Sys"}, true)
+	setEnvKeyCaseAware(m, "TEMP", `C:\PrivateTemp`, true)
+	setEnvKeyCaseAware(m, "PATH", `C:\Sys;C:\Tools`, true)
+	if len(m) != 2 || m["TEMP"] != `C:\PrivateTemp` || m["PATH"] != `C:\Sys;C:\Tools` {
+		t.Fatalf("Windows 环境变量大小写去重合并失败：%#v", m)
+	}
 }
 
 func TestSeatbeltRealEnforcementOnDarwin(t *testing.T) {
@@ -40,11 +66,12 @@ func TestSeatbeltRealEnforcementOnDarwin(t *testing.T) {
 	ws := t.TempDir()
 
 	// workspace-write：能写工作区。
-	cmdOK, err := Command(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws}, "echo ok > inside.txt", ws)
+	prepOK, err := PrepareCommand(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws}, "echo ok > inside.txt", ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := cmdOK.CombinedOutput(); err != nil {
+	defer prepOK.Cleanup()
+	if out, err := prepOK.Cmd.CombinedOutput(); err != nil {
 		t.Fatalf("工作区内写入应成功：%v %s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(ws, "inside.txt")); err != nil {
@@ -52,21 +79,23 @@ func TestSeatbeltRealEnforcementOnDarwin(t *testing.T) {
 	}
 
 	// read-only：连工作区与临时目录也不允许写，只有 /dev/null 放行。
-	cmdDeny, err := Command(context.Background(), Policy{Mode: ModeReadOnly, WorkspaceRoot: ws}, "echo no > blocked.txt", ws)
+	prepDeny, err := PrepareCommand(context.Background(), Policy{Mode: ModeReadOnly, WorkspaceRoot: ws}, "echo no > blocked.txt", ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := cmdDeny.CombinedOutput(); err == nil {
+	defer prepDeny.Cleanup()
+	if out, err := prepDeny.Cmd.CombinedOutput(); err == nil {
 		t.Fatalf("read-only 模式下写入应被 Seatbelt 拦截，但成功了：%s", out)
 	} else if !LooksDenied(string(out)) {
 		t.Fatalf("read-only 拦截输出应被 LooksDenied 识别，实际：%s", out)
 	}
 
-	cmdDevNull, err := Command(context.Background(), Policy{Mode: ModeReadOnly, WorkspaceRoot: ws}, "echo ok >/dev/null", ws)
+	prepDevNull, err := PrepareCommand(context.Background(), Policy{Mode: ModeReadOnly, WorkspaceRoot: ws}, "echo ok >/dev/null", ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := cmdDevNull.CombinedOutput(); err != nil {
+	defer prepDevNull.Cleanup()
+	if out, err := prepDevNull.Cmd.CombinedOutput(); err != nil {
 		t.Fatalf("read-only 应允许重定向到 /dev/null：%v %s", err, out)
 	}
 }

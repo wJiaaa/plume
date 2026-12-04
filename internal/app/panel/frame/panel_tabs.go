@@ -72,6 +72,10 @@ func (a *view) panelConsumesEscape(c *ui.Context) bool {
 		if tab.Git != nil && tab.Git.CommitInput.Focused(c) {
 			return true
 		}
+	case state.PanelPlan:
+		if tab.Plan != nil && (tab.Plan.PickerOpen || tab.Plan.CommentInputHandle.Focused(c)) {
+			return true
+		}
 	}
 	return false
 }

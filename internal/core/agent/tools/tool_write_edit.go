@@ -1,0 +1,324 @@
+// tool_write_edit.go 实现全能 write 与 edit 工具：覆写前先读未改 3 类校验、8 级容错编辑、BOM/CRLF 保真、写前串行队列与 scratch://。
+package tools
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
+)
+
+// --- write ---
+
+type writeTool struct{}
+
+func (writeTool) ReadOnly() bool { return false }
+
+// Meta 返回 write 文件写入工具的元数据。
+func (writeTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "write", Kind: prompt.ToolKindCreate, Plugin: "plume.tools", Builtin: true}
+}
+
+func (writeTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "write",
+		Description: "创建新文件或整文件写入文本内容（支持 scratch://，自动保留原文件 BOM/CRLF）。覆写已有文件前必须先完整 read；修改已有大文件请优先用 edit。",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":    map[string]any{"type": "string", "description": "相对工作目录、绝对路径或 scratch:// 路径"},
+				"content": map[string]any{"type": "string", "description": "完整的文件文本内容"},
+			},
+			"required": []string{"path", "content"},
+		},
+	}
+}
+
+func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
+	rawInput := normalizePathAlias(input)
+	var args struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(rawInput, &args); err != nil || strings.TrimSpace(args.Path) == "" {
+		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("write")}
+	}
+	resolvedArg, err := resolveScratchURI(tc, args.Path)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
+	abs := workspace.ExpandAndAbs(tc.Scope.CWD, resolvedArg)
+	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
+
+	// 审批前仅对已有读权限的目标预读旧文本供审批 Diff 展示，避免未经审批 os.Stat 探测外部路径存在性；
+	// 写前先读（checkReadBeforeModify）与 TOCTOU 校验统一在审批通过并持写锁后强制执行。
+	existed := false
+	checkedBefore := false
+	var oldText string
+	var beforeHash [32]byte
+	hasBeforeHash := false
+	layout := textLayout{eol: "\n"}
+	if workspace.CheckRead(tc.Scope, resolvedArg).Verdict == workspace.VerdictAllow {
+		checkedBefore = true
+		if info, statErr := os.Stat(abs); statErr == nil && !info.IsDir() {
+			existed = true
+			if oldBytes, rerr := os.ReadFile(abs); rerr == nil {
+				beforeHash = sha256.Sum256(oldBytes)
+				hasBeforeHash = true
+				oldText, layout = decodeTextLayout(oldBytes)
+			}
+		}
+	}
+
+	// 审批前快照规范化路径，审批通过并持锁后实时比对防期间父目录/目标被软链替换（TOCTOU）。
+	canonBefore := workspace.Canonical(abs)
+	approvedPath, denied := checkWriteApproval(ctx, tc, "write", resolvedArg, oldText, args.Content)
+	if denied != nil {
+		return *denied
+	}
+	unlock := lockFileWritePath(approvedPath)
+	defer unlock()
+	if !verifyApprovedWriteTarget(tc.Scope, resolvedArg, approvedPath, canonBefore) {
+		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
+	if afterInfo, statErr := os.Stat(approvedPath); statErr == nil && !afterInfo.IsDir() {
+		if checkedBefore && !existed {
+			return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+		}
+		existed = true
+		if msg := checkReadBeforeModify(tc.Scope.DataDir, tc.SessionID, approvedPath, shown, true); msg != "" {
+			return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+		}
+		if hasBeforeHash {
+			if curBytes, rerr := os.ReadFile(approvedPath); rerr != nil || sha256.Sum256(curBytes) != beforeHash {
+				return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+			}
+		} else if curBytes, rerr := os.ReadFile(approvedPath); rerr == nil {
+			oldText, layout = decodeTextLayout(curBytes)
+		}
+	}
+	releaseFC, beforeSnap, beforeStat, preWarn, fcErr := tc.FileChanges.CaptureBeforeToolWrite(approvedPath, tc.Scope.DataDir)
+	if fcErr != nil {
+		return agent.ToolOutput{Content: fcErr.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
+	defer releaseFC()
+	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
+	}
+	encoded := encodeTextLayout(args.Content, layout)
+	if err := writeFileAtomic(approvedPath, encoded); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
+	changeRef := tc.FileChanges.RecordAfterToolWrite(tc.SessionID, tc.Scope.CWD, approvedPath, beforeSnap, beforeStat, string(encoded), preWarn)
+	MarkFileRead(tc.Scope.DataDir, tc.SessionID, approvedPath, false, true)
+	shown = workspace.DisplayPath(tc.Scope.CWD, approvedPath)
+	lineCount := strings.Count(args.Content, "\n") + 1
+	verb := "Created"
+	if existed {
+		verb = "Updated"
+	}
+	return agent.ToolOutput{
+		Content:  fmt.Sprintf("%s %s (%d lines, %d bytes).", verb, shown, lineCount, len(encoded)),
+		Summary:  locales.ToolSummaryWritePath(shown),
+		DiffPath: shown,
+		DiffOld:  oldText,
+		DiffNew:  args.Content,
+		Changes:  changeRef,
+	}
+}
+
+// --- edit ---
+
+type editTool struct{}
+
+func (editTool) ReadOnly() bool { return false }
+
+// Meta 返回 edit 文件编辑工具的元数据。
+func (editTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "edit", Kind: prompt.ToolKindModify, Plugin: "plume.tools", Builtin: true}
+}
+
+func (editTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "edit",
+		Description: "在已有文件中将 old_string 替换为 new_string（支持 8 级引号/行号/转义/缩进容错匹配与 scratch://，保留 BOM/CRLF）。编辑前必须先用 read 读取。",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":        map[string]any{"type": "string", "description": "文件路径或 scratch:// 路径"},
+				"old_string":  map[string]any{"type": "string", "description": "要替换的原文本片段"},
+				"new_string":  map[string]any{"type": "string", "description": "替换后的新文本"},
+				"replace_all": map[string]any{"type": "boolean", "description": "是否替换所有匹配项（默认 false）"},
+			},
+			"required": []string{"path", "old_string", "new_string"},
+		},
+	}
+}
+
+func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
+	rawInput := normalizePathAlias(input)
+	var args struct {
+		Path       string `json:"path"`
+		OldString  string `json:"old_string"`
+		NewString  string `json:"new_string"`
+		ReplaceAll bool   `json:"replace_all"`
+	}
+	if err := json.Unmarshal(rawInput, &args); err != nil || strings.TrimSpace(args.Path) == "" || args.OldString == "" {
+		return agent.ToolOutput{Content: "缺少有效的 path 或 old_string 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("edit")}
+	}
+	resolvedArg, err := resolveScratchURI(tc, args.Path)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
+	}
+	// 编辑前先校验读权限，防止审批前借匹配报错探测敏感文件内容；审批通过后再持写锁复核防跨审批阻塞。
+	abs, readDenied := checkReadApproval(ctx, tc, "edit", resolvedArg)
+	if readDenied != nil {
+		return *readDenied
+	}
+
+	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
+	if msg := checkReadBeforeModify(tc.Scope.DataDir, tc.SessionID, abs, shown, false); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryEditConflict()}
+	}
+
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
+	}
+	beforeHash := sha256.Sum256(raw)
+	oldText, layout := decodeTextLayout(raw)
+	normOld := strings.ReplaceAll(args.OldString, "\r\n", "\n")
+	normNew := strings.ReplaceAll(args.NewString, "\r\n", "\n")
+
+	newText, count, _, errMsg := applyFuzzyEdit(oldText, normOld, normNew, args.ReplaceAll)
+	if errMsg != "" {
+		summary := locales.ToolSummaryMatchNotFound()
+		if strings.Contains(errMsg, "次") || strings.Contains(errMsg, "歧义") {
+			summary = locales.ToolSummaryMatchNotUnique()
+		}
+		return agent.ToolOutput{Content: errMsg, IsError: true, Summary: summary}
+	}
+
+	canonBefore := workspace.Canonical(abs)
+	approvedPath, denied := checkWriteApproval(ctx, tc, "edit", resolvedArg, oldText, newText)
+	if denied != nil {
+		return *denied
+	}
+	unlock := lockFileWritePath(approvedPath)
+	defer unlock()
+	if !verifyApprovedWriteTarget(tc.Scope, resolvedArg, approvedPath, canonBefore) {
+		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummaryEditConflict()}
+	}
+	if afterRaw, rerr := os.ReadFile(approvedPath); rerr != nil || sha256.Sum256(afterRaw) != beforeHash {
+		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummaryEditConflict()}
+	}
+	releaseFC, beforeSnap, beforeStat, preWarn, fcErr := tc.FileChanges.CaptureBeforeToolWrite(approvedPath, tc.Scope.DataDir)
+	if fcErr != nil {
+		return agent.ToolOutput{Content: fcErr.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
+	}
+	defer releaseFC()
+
+	encoded := encodeTextLayout(newText, layout)
+	if err := writeFileAtomic(approvedPath, encoded); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
+	}
+	changeRef := tc.FileChanges.RecordAfterToolWrite(tc.SessionID, tc.Scope.CWD, approvedPath, beforeSnap, beforeStat, string(encoded), preWarn)
+	MarkFileRead(tc.Scope.DataDir, tc.SessionID, approvedPath, false, true)
+	shown = workspace.DisplayPath(tc.Scope.CWD, approvedPath)
+	echo := formatChangedEcho(oldText, newText)
+	msg := fmt.Sprintf("已更新 %s（替换 %d 处）。", shown, count)
+	if echo != "" {
+		msg += "\n" + echo
+	}
+	return agent.ToolOutput{
+		Content:  msg,
+		Summary:  locales.ToolSummaryEditPath(shown),
+		DiffPath: shown,
+		DiffOld:  oldText,
+		DiffNew:  newText,
+		Changes:  changeRef,
+	}
+}
+
+func stripCommonIndent(lines []string) []string {
+	minInd := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		ind := leadingSpacesLen(l)
+		if minInd < 0 || ind < minInd {
+			minInd = ind
+		}
+	}
+	if minInd <= 0 {
+		return append([]string(nil), lines...)
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if len(l) >= minInd {
+			out[i] = l[minInd:]
+		} else {
+			out[i] = strings.TrimLeft(l, " \t")
+		}
+	}
+	return out
+}
+
+func leadingSpacesLen(s string) int {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+func reindentReplacement(origMatched, oldStr, newStr string) string {
+	origLines := strings.Split(origMatched, "\n")
+	oldLines := strings.Split(oldStr, "\n")
+	origIndent := commonIndentPrefix(origLines)
+	oldIndent := commonIndentPrefix(oldLines)
+	if origIndent == oldIndent {
+		return newStr
+	}
+	newLines := strings.Split(newStr, "\n")
+	for i, l := range newLines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		newLines[i] = origIndent + strings.TrimPrefix(l, oldIndent)
+	}
+	return strings.Join(newLines, "\n")
+}
+
+func commonIndentPrefix(lines []string) string {
+	best := ""
+	first := true
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		pref := l[:leadingSpacesLen(l)]
+		if first {
+			best = pref
+			first = false
+			continue
+		}
+		n := min(len(best), len(pref))
+		k := 0
+		for k < n && best[k] == pref[k] {
+			k++
+		}
+		best = best[:k]
+	}
+	return best
+}

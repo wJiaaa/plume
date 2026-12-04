@@ -5,13 +5,16 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sync"
 
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/core/workspace/scratch"
 )
@@ -58,6 +61,7 @@ type ApprovalRequest struct {
 	DiffOld     string
 	DiffNew     string
 	Subject     string
+	Plugin      string // 提出方命名空间：空表示核心，非空表示对应插件/内置工具集
 	AllowAlways bool
 }
 
@@ -74,23 +78,49 @@ type ToolOutput struct {
 	DiffPath       string
 	DiffOld        string
 	DiffNew        string
-	SkipRepetition bool // 参数缺失或 JSON 畸形导致跳过执行时置真，不计入重复死循环统计。
+	Changes        *llm.FileChangeRef
+	Details        json.RawMessage
+	Terminate      string // "done" 表示工具要求立即静默结束本轮不再生成新正文
+	SkipRepetition bool   // 参数缺失或 JSON 畸形导致跳过执行时置真，不计入重复死循环统计。
 }
 
 // ToolContext 为一次工具调用提供工作区边界、权限档、审批、资源路由与只读会话库访问。
 type ToolContext struct {
-	SessionID   string
-	CallID      string
-	Scope       workspace.Scope
-	Permission  PermissionMode
-	OnOutput    func(chunk string)
-	Store       *session.Store
-	Artifacts   *scratch.ArtifactStore
-	Resources   *resources.Router
-	approver    Approver
-	alwaysStore *AlwaysAllowStore
-	alwaysMu    *sync.Mutex
-	alwaysAllow map[string]bool
+	SessionID         string
+	CallID            string
+	Scope             workspace.Scope
+	Permission        PermissionMode
+	EffectiveReadOnly bool // 计划模式开启或继承自父会话时为 true，本体强拒写工具并锁死只读沙箱
+	OnOutput          func(chunk string)
+	Store             *session.Store
+	Artifacts         *scratch.ArtifactStore
+	Resources         *resources.Router
+	FileChanges       *filechanges.Manager
+	HumanRequester    workflow.HumanRequester
+	LaunchPlanSession workflow.PlanSessionLauncher
+	OnPlanApproved    func(enableAuto bool)
+	SoloToolCall      bool
+	approver          Approver
+	alwaysStore       *AlwaysAllowStore
+	alwaysMu          *sync.Mutex
+	alwaysAllow       map[string]bool
+}
+
+// AskHuman 通过 30 分钟非审批通道向用户发问或提交计划，不经权限模式、alwaysAllow 与审批钩子。
+func (tc *ToolContext) AskHuman(ctx context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
+	if tc == nil || tc.HumanRequester == nil {
+		return workflow.HumanResponse{}, fmt.Errorf("human request channel unavailable")
+	}
+	if req.ID == "" {
+		req.ID = newApprovalID()
+	}
+	if req.SessionID == "" {
+		req.SessionID = tc.SessionID
+	}
+	if req.CallID == "" {
+		req.CallID = tc.CallID
+	}
+	return tc.HumanRequester(ctx, req)
 }
 
 // EmitOutput 向界面推送工具执行期间的增量输出。
@@ -112,13 +142,15 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 		req.CallID = tc.CallID
 	}
 	if req.AllowAlways && req.Subject != "" {
+		grant := AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}
+		memKey := req.Plugin + "\x00" + req.Subject
 		if tc.alwaysStore != nil {
-			if tc.alwaysStore.Has(AlwaysAllowGrant{Subject: req.Subject}) {
+			if tc.alwaysStore.Has(grant) {
 				return true, nil
 			}
 		} else if tc.alwaysMu != nil {
 			tc.alwaysMu.Lock()
-			ok := tc.alwaysAllow[req.Subject]
+			ok := tc.alwaysAllow[memKey]
 			tc.alwaysMu.Unlock()
 			if ok {
 				return true, nil
@@ -135,12 +167,14 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 	switch dec {
 	case DecisionAlwaysAllow:
 		if req.AllowAlways && req.Subject != "" {
+			grant := AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}
+			memKey := req.Plugin + "\x00" + req.Subject
 			if tc.alwaysStore != nil {
 				// 落盘失败不阻断本次已由人批准的执行；内存名单已更新。
-				_ = tc.alwaysStore.Grant(AlwaysAllowGrant{Subject: req.Subject})
+				_ = tc.alwaysStore.Grant(grant)
 			} else if tc.alwaysMu != nil {
 				tc.alwaysMu.Lock()
-				tc.alwaysAllow[req.Subject] = true
+				tc.alwaysAllow[memKey] = true
 				tc.alwaysMu.Unlock()
 			}
 		}
@@ -337,4 +371,19 @@ func (a *Agent) resourceRouter() *resources.Router {
 	r := a.resources
 	a.alwaysMu.Unlock()
 	return r
+}
+
+// SetFileChangesManager 注入全局文件变更锁与私有快照管理器。
+func (a *Agent) SetFileChangesManager(mgr *filechanges.Manager) {
+	a.alwaysMu.Lock()
+	a.fileChanges = mgr
+	a.alwaysMu.Unlock()
+}
+
+// FileChangesManager 返回当前挂载的文件变更管理器。
+func (a *Agent) FileChangesManager() *filechanges.Manager {
+	a.alwaysMu.Lock()
+	mgr := a.fileChanges
+	a.alwaysMu.Unlock()
+	return mgr
 }

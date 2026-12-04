@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/guard"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -103,7 +104,7 @@ func (a *Agent) executeToolBatch(
 	calls []llm.Content,
 	hooks []Hook,
 	cb TurnCallbacks,
-) ([]llm.Content, []bool, bool) {
+) ([]llm.Content, []bool, bool, string) {
 	results := make([]llm.Content, len(calls))
 	skipRep := make([]bool, len(calls))
 	allReadOnly := len(calls) > 0
@@ -115,6 +116,8 @@ func (a *Agent) executeToolBatch(
 		}
 	}
 	var cbMu sync.Mutex
+	var terminate string
+	soloCall := len(calls) == 1 && a.registry != nil && len(a.registry.Definitions()) > 1
 	runOne := func(i int) {
 		call := calls[i]
 		if cb.OnToolStart != nil {
@@ -125,6 +128,7 @@ func (a *Agent) executeToolBatch(
 		start := time.Now()
 		callTC := *tc
 		callTC.CallID = call.ID
+		callTC.SoloToolCall = soloCall
 		if cb.OnToolOutputDelta != nil {
 			callID := call.ID
 			callTC.OnOutput = func(chunk string) {
@@ -149,10 +153,17 @@ func (a *Agent) executeToolBatch(
 			DiffPath:   out.DiffPath,
 			DiffOld:    out.DiffOld,
 			DiffNew:    out.DiffNew,
+			Changes:    out.Changes,
+			Details:    out.Details,
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 		results[i] = res
 		skipRep[i] = out.SkipRepetition
+		if out.Terminate != "" {
+			cbMu.Lock()
+			terminate = out.Terminate
+			cbMu.Unlock()
+		}
 		if cb.OnToolDone != nil {
 			cbMu.Lock()
 			cb.OnToolDone(call, res)
@@ -189,7 +200,7 @@ func (a *Agent) executeToolBatch(
 		runOne(i)
 		i++
 	}
-	return results, skipRep, allReadOnly
+	return results, skipRep, allReadOnly, terminate
 }
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
@@ -232,6 +243,14 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 			SkipRepetition: true,
 		}
 	}
+	if tc != nil && tc.EffectiveReadOnly && !isAllowedInPlanReadOnly(call.Name, tool) {
+		return ToolOutput{
+			Content: locales.PlanModeReadOnlyWriteDenied(),
+			IsError: true,
+			Status:  "denied",
+			Summary: locales.PlanModeReadOnlyWriteDenied(),
+		}
+	}
 	out := tool.Execute(ctx, tc, in)
 	for _, h := range hooks {
 		if h.AfterTool != nil {
@@ -241,50 +260,17 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	return out
 }
 
-// handleAbnormalReply 处理输出截断（纯文本续写/工具调用截断拆小）与完全空回复自愈；
-// 仅在真正命中自愈分支时计一次 spend，且截断工具批会逐条回调 OnToolDone 并传播写库错误。
-func (a *Agent) handleAbnormalReply(
-	ctx context.Context,
-	req TurnRequest,
-	reply llm.Message,
-	calls []llm.Content,
-	thinkingMS int64,
-	cb TurnCallbacks,
-	recovery *guard.RecoveryTracker,
-	nextNote *string,
-) (handled, cont bool, stopReason session.TurnStopReason, stopErr string, err error) {
-	if reply.StopReason == llm.StopLength {
-		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
-		if len(calls) > 0 {
-			note, exhausted, reason := recovery.OnTruncatedToolCalls()
-			errRes := rejectedBatchResults(calls, "Tool call arguments were truncated at max_tokens.")
-			emitRejectedToolBatch(calls, errRes, cb)
-			if aErr := a.appendToolResults(ctx, req.SessionID, errRes); aErr != nil {
-				return true, false, session.StopReasonError, aErr.Error(), aErr
-			}
-			if exhausted {
-				return true, false, session.StopReasonError, reason, nil
-			}
-			*nextNote = note
-			return true, true, "", "", nil
-		}
-		note, exhausted, reason := recovery.OnMaxTokens()
-		if exhausted {
-			return true, false, session.StopReasonMaxTurns, reason, nil
-		}
-		*nextNote = note
-		return true, true, "", "", nil
+// isAllowedInPlanReadOnly 计划只读模式下采用严格显式白名单：仅允许只读工具、bash（内嵌只读沙箱）与工作流编排工具，封杀一切写工具及第三方变更工具。
+func isAllowedInPlanReadOnly(name string, tool Tool) bool {
+	if tool != nil && tool.ReadOnly() {
+		return true
 	}
-	if !hasDeliverableContent(reply) {
-		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
-		note, exhausted, reason := recovery.OnEmptyReply(guard.EmptyReplyHint(req.SessionID, req.Waiters))
-		if exhausted {
-			return true, false, session.StopReasonError, reason, nil
-		}
-		*nextNote = note
-		return true, true, "", "", nil
+	switch name {
+	case "bash", "todo_write", "ask_user", "submit_plan":
+		return true
+	default:
+		return false
 	}
-	return false, false, "", "", nil
 }
 
 // runAndRecordToolStep 执行整批工具、更新重复检测与防空转观察器，并持久化 tool_result 与 spend 账本。
@@ -300,9 +286,10 @@ func (a *Agent) runAndRecordToolStep(
 	repWatch *guard.RepetitionWatch,
 	awaitWatch *guard.AwaitWatch,
 	recovery *guard.RecoveryTracker,
-) (stalledReason string, nextNote string, err error) {
+	wfTrack *workflow.TurnTracker,
+) (stalledReason, nextNote, terminate string, err error) {
 	toolStart := time.Now()
-	results, skipRep, allReadOnly := a.executeToolBatch(ctx, tc, calls, hooks, cb)
+	results, skipRep, allReadOnly, term := a.executeToolBatch(ctx, tc, calls, hooks, cb)
 	toolMS := time.Since(toolStart).Milliseconds()
 	toolErrors := 0
 	var notes []string
@@ -321,15 +308,27 @@ func (a *Agent) runAndRecordToolStep(
 	}
 	a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, len(calls), toolErrors, toolMS)
 	if err := a.appendToolResults(ctx, req.SessionID, results); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if waitNote := awaitWatch.Observe(req.SessionID, allReadOnly, req.Waiters); waitNote != "" {
 		notes = append(notes, waitNote)
 	}
-	if progNote := recovery.TickStep(strings.TrimSpace(reply.Text()) != ""); progNote != "" {
-		notes = append(notes, progNote)
+	hasProse := strings.TrimSpace(reply.Text()) != ""
+	if wfTrack != nil {
+		silent, wfNote := wfTrack.ObserveToolStep(calls, results, hasProse)
+		if silent && term == "" {
+			term = "done"
+		}
+		if wfNote != "" {
+			notes = append(notes, wfNote)
+		}
 	}
-	return stalledReason, strings.Join(notes, "\n"), nil
+	if !wfTrack.ShouldSkipRecoveryProgressNote() {
+		if progNote := recovery.TickStep(hasProse); progNote != "" {
+			notes = append(notes, progNote)
+		}
+	}
+	return stalledReason, strings.Join(notes, "\n"), term, nil
 }
 
 // consumeSteeredBoundary 在步骤边界消费一条插话消息：严格按「先落库 → 再推转录回调 → 最后移除排队条」执行，杜绝闪烁真空。

@@ -85,14 +85,16 @@ type CompactionRun struct {
 
 // ContextRecord 对应 sessions.context 列内的统一 JSON 结构，同时承载 Prompt 冻结、停机原因与上下文压缩状态。
 type ContextRecord struct {
-	Prompt      json.RawMessage     `json:"prompt,omitempty"`
-	Stop        *TurnStop           `json:"stop,omitempty"`
-	Compactions []CompactionEntry   `json:"compactions,omitempty"`
-	Withheld    []string            `json:"withheld,omitempty"`
-	Views       map[string][]string `json:"views,omitempty"`
-	ViewsAt     int64               `json:"viewsAt,omitempty"`
-	Runs        []CompactionRun     `json:"runs,omitempty"`
-	Estimate    *ContextEstimate    `json:"estimate,omitempty"`
+	Prompt              json.RawMessage     `json:"prompt,omitempty"`
+	Stop                *TurnStop           `json:"stop,omitempty"`
+	Compactions         []CompactionEntry   `json:"compactions,omitempty"`
+	Withheld            []string            `json:"withheld,omitempty"`
+	Views               map[string][]string `json:"views,omitempty"`
+	ViewsAt             int64               `json:"viewsAt,omitempty"`
+	Runs                []CompactionRun     `json:"runs,omitempty"`
+	Estimate            *ContextEstimate    `json:"estimate,omitempty"`
+	PlanMode            bool                `json:"planMode,omitempty"`
+	DismissedChoiceCard string              `json:"dismissedChoiceCard,omitempty"`
 }
 
 // IsEmpty 报告上下文记录是否不含任何需要落盘的数据。
@@ -103,7 +105,9 @@ func (r ContextRecord) IsEmpty() bool {
 		len(r.Withheld) == 0 &&
 		len(r.Views) == 0 &&
 		len(r.Runs) == 0 &&
-		r.Estimate == nil
+		r.Estimate == nil &&
+		!r.PlanMode &&
+		r.DismissedChoiceCard == ""
 }
 
 // Context 读取会话的 sessions.context 记录；为空或损坏时安全回退空记录。
@@ -314,11 +318,17 @@ func KeptContextRecord(rec ContextRecord, remaining []llm.Message) ContextRecord
 // remapSeq=true（分叉重编号为 0..N-1）时将存活 CompactionRun.AfterSeq 精确重映射到新序号。
 func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq bool) ContextRecord {
 	if len(remaining) == 0 {
-		return ContextRecord{}
+		// 即使消息被全部截断，仍保留会话级的计划模式开关与已关闭选择卡记录。
+		return ContextRecord{
+			PlanMode:            rec.PlanMode,
+			DismissedChoiceCard: rec.DismissedChoiceCard,
+		}
 	}
 	out := ContextRecord{
-		Prompt:  rec.Prompt,
-		ViewsAt: rec.ViewsAt,
+		Prompt:              rec.Prompt,
+		ViewsAt:             rec.ViewsAt,
+		PlanMode:            rec.PlanMode,
+		DismissedChoiceCard: rec.DismissedChoiceCard,
 	}
 	aliveTools := map[string]bool{}
 	seqToIdx := make(map[int]int, len(remaining))

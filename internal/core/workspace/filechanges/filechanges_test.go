@@ -1,0 +1,195 @@
+package filechanges
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"plume/internal/core/llm"
+)
+
+func TestChangeLockConcurrencyAndOverlapRejection(t *testing.T) {
+	lock := NewChangeLock()
+	relUndo, err := lock.BeginUndo()
+	if err != nil {
+		t.Fatalf("空闲时 BeginUndo 应成功：%v", err)
+	}
+	if _, err := lock.BeginMutation(); err != ErrUndoBusy {
+		t.Fatalf("撤销期 BeginMutation 应返回 ErrUndoBusy，got=%v", err)
+	}
+	if _, err := lock.BeginPrompt(); err != ErrUndoBusy {
+		t.Fatalf("撤销期 BeginPrompt 应返回 ErrUndoBusy，got=%v", err)
+	}
+	relUndo()
+
+	relMut, err := lock.BeginMutation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lock.BeginUndo(); err != ErrUndoRunning {
+		t.Fatalf("有在途修改时 BeginUndo 应返回 ErrUndoRunning，got=%v", err)
+	}
+	relMut()
+
+	// 同目录及父子嵌套目录运行中会话拒撤。
+	parent := t.TempDir()
+	child := filepath.Join(parent, "sub")
+	_ = os.MkdirAll(child, 0o755)
+	other := t.TempDir()
+	if !HasOverlappingRunningSession(parent, []string{child}) {
+		t.Fatal("子目录运行中会话应阻断父目录撤销")
+	}
+	if !HasOverlappingRunningSession(child, []string{parent}) {
+		t.Fatal("父目录运行中会话应阻断子目录撤销")
+	}
+	if HasOverlappingRunningSession(parent, []string{other}) {
+		t.Fatal("无关目录运行中会话不应阻断撤销")
+	}
+
+	// 并发竞态压测（-race -count=3 验证零数据竞争）。
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for k := 0; k < 20; k++ {
+				if id%3 == 0 {
+					if rel, err := lock.BeginUndo(); err == nil {
+						rel()
+					}
+				} else if id%3 == 1 {
+					if rel, err := lock.BeginMutation(); err == nil {
+						rel()
+					}
+				} else {
+					if rel, err := lock.BeginPrompt(); err == nil {
+						rel()
+					}
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestToolRecordAggregateUndoForkIsolationAndExternalModifyBlock(t *testing.T) {
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	mgr := NewManager(dataDir)
+
+	// 1. 新建文件 f1 + 修改已有文件 f2，随后撤销整轮（f1 应删除，f2 恢复原样）。
+	f1 := filepath.Join(ws, "new.txt")
+	f2 := filepath.Join(ws, "exist.txt")
+	_ = os.WriteFile(f2, []byte("line1\nold\n"), 0o644)
+
+	rel1, b1, bs1, w1, err := mgr.CaptureBeforeToolWrite(f1, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(f1, []byte("hello new\n"), 0o644)
+	ref1 := mgr.RecordAfterToolWrite("sess-1", ws, f1, b1, bs1, "hello new\n", w1)
+	rel1()
+
+	rel2, b2, bs2, w2, err := mgr.CaptureBeforeToolWrite(f2, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(f2, []byte("line1\nnew\n"), 0o644)
+	ref2 := mgr.RecordAfterToolWrite("sess-1", ws, f2, b2, bs2, "line1\nnew\n", w2)
+	rel2()
+
+	sum := mgr.CollectTurnSummary("sess-1", ws, []*llm.FileChangeRef{ref1, ref2})
+	if len(sum.Files) != 2 || !sum.Files[0].CanUndo || !sum.Files[1].CanUndo {
+		t.Fatalf("交付汇总异常：%+v", sum)
+	}
+
+	// 分叉会话 ID 读不到源会话私有快照（天然隔离）。
+	forkSum := mgr.CollectTurnSummary("sess-fork", ws, []*llm.FileChangeRef{ref1, ref2})
+	if !forkSum.Unrecorded || len(forkSum.Files) != 0 {
+		t.Fatalf("分叉会话不应读到源会话私有快照：%+v", forkSum)
+	}
+
+	// 同项目有运行中会话时拒撤。
+	allIDs := append(append([]string(nil), ref1.IDs...), ref2.IDs...)
+	if _, err := mgr.UndoFiles("sess-1", ws, allIDs, []string{ws}); err != ErrUndoRunning {
+		t.Fatalf("同项目他会话运行时应拒撤，got=%v", err)
+	}
+
+	// 正常原子回滚：f1 删除、f2 还原。
+	restored, err := mgr.UndoFiles("sess-1", ws, allIDs, nil)
+	if err != nil || len(restored) != 2 {
+		t.Fatalf("原子撤销失败：restored=%v err=%v", restored, err)
+	}
+	if _, err := os.Stat(f1); !os.IsNotExist(err) {
+		t.Fatalf("撤销新建文件后 f1 应被删除")
+	}
+	got2, _ := os.ReadFile(f2)
+	if string(got2) != "line1\nold\n" {
+		t.Fatalf("f2 应恢复为原内容，实际=%q", string(got2))
+	}
+
+	// 外部修改后预演必须标 ProblemModified 且拒绝撤销。
+	rel3, b3, bs3, w3, _ := mgr.CaptureBeforeToolWrite(f2, dataDir)
+	_ = os.WriteFile(f2, []byte("line1\nv2\n"), 0o644)
+	ref3 := mgr.RecordAfterToolWrite("sess-1", ws, f2, b3, bs3, "line1\nv2\n", w3)
+	rel3()
+	time.Sleep(15 * time.Millisecond)
+	_ = os.WriteFile(f2, []byte("line1\nuser-edited\n"), 0o644)
+	plan := mgr.ComputeRevertPlan("sess-1", ws, []*llm.FileChangeRef{ref3})
+	if plan.AllSafe() || len(plan.Files) != 1 || plan.Files[0].Problem != ProblemModified {
+		t.Fatalf("外部修改后预演应标 ProblemModified：%+v", plan)
+	}
+	if _, err := mgr.UndoFiles("sess-1", ws, ref3.IDs, nil); err == nil {
+		t.Fatal("外部修改后执行撤销必须拒绝")
+	}
+
+	// Forget / Prune 清理验证。
+	if err := mgr.Store.Forget("sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Store.Prune(nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommandObserverRecordsGitChangesAndDegradesSecretsAndBinary(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("环境无 git")
+	}
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v %s", args, err, out)
+		}
+	}
+	runGit("init")
+	_ = os.WriteFile(filepath.Join(ws, "tracked.txt"), []byte("v1\n"), 0o644)
+	runGit("add", "tracked.txt")
+	runGit("commit", "-m", "init")
+
+	mgr := NewManager(dataDir)
+	obs, err := mgr.BeginCommandObservation(context.Background(), "s-cmd", ws, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(ws, "tracked.txt"), []byte("v2\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(ws, ".env"), []byte("API_KEY=secret\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(ws, "bin.dat"), []byte{0, 1, 2, 3}, 0o644)
+	ref := obs.Finish(context.Background())
+	if ref == nil || len(ref.IDs) != 1 || !strings.Contains(ref.Warning, "敏感") || !strings.Contains(ref.Warning, "二进制") {
+		t.Fatalf("命令观测应记录普通文件并降级告警密钥/二进制：%+v", ref)
+	}
+	plan := mgr.ComputeRevertPlan("s-cmd", ws, []*llm.FileChangeRef{ref})
+	if plan.AllSafe() || len(plan.Files) != 1 || plan.Files[0].Problem != ProblemCommand {
+		t.Fatalf("命令修改的文件应标 ProblemCommand 不可自动撤：%+v", plan)
+	}
+}

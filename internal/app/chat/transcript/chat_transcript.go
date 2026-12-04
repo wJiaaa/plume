@@ -11,6 +11,7 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
@@ -67,6 +68,10 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 			h = kit.FnvMixBool(h, tc.Done)
 			h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
 			h = kit.FnvMixString(h, tc.Category())
+			if tc.Changes != nil {
+				h = kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs)))
+				h = kit.FnvMixString(h, tc.Changes.Warning)
+			}
 		}
 	}
 	return h
@@ -237,6 +242,8 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 							footer.Children(func() {
 								a.buildReplyActions(c, it.Msg, footer, turnHovered, it.TurnStats, running, p)
 							})
+						case state.ItemDelivery:
+							cards.BuildDeliveryCard(a.App, c, view, it.Key, it.TurnMessages, p)
 						case state.ItemTail:
 							a.buildTranscriptTail(c, view, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
 						}
@@ -343,6 +350,12 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 
 		// 右上角实底环境卡片浮层（空处点击穿透至下方消息流，不占用正文列宽）。
 		a.Bus.BuildEnvironmentCard(c, view, width, p)
+		// 宽列 >=772px 时在右上角悬浮渲染待办清单卡（结合转录区实测高度避让环境卡且永不被底边裁切）。
+		stageH := wrap.Bounds().H
+		if stageH <= 0 {
+			stageH = a.ChatPaneHandle.Bounds(c).H
+		}
+		cards.BuildFloatingTodoCard(a.App, c, view, width, stageH, p)
 	})
 }
 

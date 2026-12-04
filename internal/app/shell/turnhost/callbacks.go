@@ -277,6 +277,12 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	target.Pending, target.Done, target.FinishedAt = false, true, time.Now()
 	target.Summary, target.Result, target.IsError, target.Status, target.DurationMs = tr.Summary, tr.Result, tr.IsError, tr.Status, tr.DurationMs
 	target.DiffPath, target.DiffOld, target.DiffNew = tr.DiffPath, tr.DiffOld, tr.DiffNew
+	target.Changes = tr.Changes
+	target.Details = tr.Details
+	if tr.Changes != nil {
+		d.App.AgentRuntime.Workflow.EnsureInit()
+		d.App.AgentRuntime.Workflow.Delivery.Bump()
+	}
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
 		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
 	}

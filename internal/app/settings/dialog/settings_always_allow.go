@@ -14,15 +14,27 @@ import (
 )
 
 func formatAlwaysAllowSubject(m locales.Messages, grant agent.AlwaysAllowGrant) string {
-	if grant.Plugin == "" {
-		if rest, ok := strings.CutPrefix(grant.Subject, "read:"); ok {
-			return m.SettingsAlwaysAllowRead(rest)
-		}
-		if rest, ok := strings.CutPrefix(grant.Subject, "write:"); ok {
-			return m.SettingsAlwaysAllowWrite(rest)
-		}
+	if rest, ok := strings.CutPrefix(grant.Subject, "read:"); ok {
+		return m.SettingsAlwaysAllowRead(rest)
+	}
+	if rest, ok := strings.CutPrefix(grant.Subject, "write:"); ok {
+		return m.SettingsAlwaysAllowWrite(rest)
+	}
+	if rest, ok := strings.CutPrefix(grant.Subject, "bash:"); ok {
+		return m.SettingsAlwaysAllowBash(rest)
 	}
 	return grant.Subject
+}
+
+func formatAlwaysAllowOwner(m locales.Messages, plugin string) string {
+	switch plugin {
+	case "":
+		return m.SettingsAlwaysAllowCore()
+	case "plume.tools":
+		return m.SettingsAlwaysAllowTools()
+	default:
+		return plugin
+	}
 }
 
 func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Messages) {
@@ -57,10 +69,7 @@ func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Mes
 			ui.Column(c).FillWidth().Dividers(1, p.LineSoft).Children(func() {
 				for idx, item := range grants {
 					grant := item
-					owner := m.SettingsAlwaysAllowCore()
-					if grant.Plugin != "" {
-						owner = grant.Plugin
-					}
+					owner := formatAlwaysAllowOwner(m, grant.Plugin)
 					what := formatAlwaysAllowSubject(m, grant)
 					ui.Row(c.Key(fmt.Sprintf("set-aa-item-%d", idx))).FillWidth().Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

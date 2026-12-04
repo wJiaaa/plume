@@ -2,6 +2,8 @@
 package overlays
 
 import (
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -12,6 +14,8 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -95,6 +99,7 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 	var refFiles []envview.ReferenceFile
 	var refImages []envview.ReferenceImage
 	var dedupedImages []llm.Content
+	var approvedPlans []envview.ApprovedPlanRef
 
 	addImage := func(img llm.Content) {
 		path, data := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
@@ -148,14 +153,84 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 		}
 	}
 
+	if cachedPlans := a.cachedApprovedPlansForEnv(view); len(cachedPlans) > 0 {
+		approvedPlans = make([]envview.ApprovedPlanRef, 0, len(cachedPlans))
+		for _, pl := range cachedPlans {
+			approvedPlans = append(approvedPlans, envview.ApprovedPlanRef{
+				Title:    pl.Title,
+				FilePath: pl.File,
+				Markdown: pl.Plan,
+			})
+		}
+	}
+
 	host.RefFiles = refFiles
 	host.RefImages = refImages
+	host.ApprovedPlans = approvedPlans
 	if len(refFiles) > 0 {
 		host.OnOpenFile = func(path string) { a.Bus.OpenFilePreview(c, path) }
 	}
 	if len(dedupedImages) > 0 {
 		host.OnOpenImage = func(index int) { a.openContentImagesLightbox(c, dedupedImages, index) }
 	}
+	if len(approvedPlans) > 0 && a.Bus.OpenPlanPanel != nil {
+		sid := view.Id
+		host.OnOpenPlan = func(pl envview.ApprovedPlanRef) {
+			a.Bus.OpenPlanPanel(c, sid, "", pl.Title, pl.FilePath, pl.Markdown)
+		}
+	}
+}
+
+func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.ApprovedPlanEntry {
+	if view == nil {
+		return nil
+	}
+	var sigBuf strings.Builder
+	fmt.Fprintf(&sigBuf, "m:%d", len(view.Messages))
+	for i, msg := range view.Messages {
+		if msg == nil || msg.Mine {
+			continue
+		}
+		for j, tc := range msg.ToolCalls {
+			if tc != nil && tc.Name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
+				fmt.Fprintf(&sigBuf, "|%d:%d:%s:%d", i, j, tc.Id, len(tc.Details))
+			}
+		}
+	}
+	sig := sigBuf.String()
+	sid := view.UiKey()
+	a.AgentRuntime.Workflow.EnsureInit()
+	if cached, ok := a.AgentRuntime.Workflow.ApprovedPlansCache[sid]; ok && cached.Signature == sig {
+		return cached.Items
+	}
+	var out []statewf.ApprovedPlanEntry
+	for _, msg := range view.Messages {
+		if msg == nil || msg.Mine {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc == nil || tc.Name != "submit_plan" || tc.IsError || len(tc.Details) == 0 {
+				continue
+			}
+			var det workflow.PlanDetails
+			if json.Unmarshal(tc.Details, &det) == nil && det.Status == "approved" {
+				out = append(out, statewf.ApprovedPlanEntry{
+					ToolCallID: tc.Id,
+					Title:      det.Title,
+					Plan:       det.Plan,
+					File:       det.File,
+					Notes:      det.Notes,
+					Handoff:    det.Handoff,
+					Model:      det.HandoffModel,
+				})
+			}
+		}
+	}
+	a.AgentRuntime.Workflow.ApprovedPlansCache[sid] = statewf.ApprovedPlansCacheEntry{
+		Signature: sig,
+		Items:     out,
+	}
+	return out
 }
 
 func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {

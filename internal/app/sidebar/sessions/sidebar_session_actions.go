@@ -268,6 +268,8 @@ func (a *view) deleteSession(id string) {
 		a.Bus.DisposeSessionView(view)
 		delete(a.Views, id)
 	}
+	a.DismissApprovalsForSession(id)
+	a.AgentRuntime.Workflow.CleanupSession(id, "")
 	delete(a.Drafts, id)
 	delete(a.SessionUIStore, id)
 	a.removeCollapsedThread(id)
@@ -292,6 +294,7 @@ func (a *view) deleteSession(id string) {
 	if a.CurrentID == id {
 		a.CurrentID = ""
 		a.WelcomeShown++
+		a.EnvCard.ResetForSession("", "")
 		if len(a.History) == 0 || a.History[a.HistoryIdx] != "" {
 			if a.HistoryIdx < len(a.History)-1 {
 				a.History = a.History[:a.HistoryIdx+1]

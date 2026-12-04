@@ -139,11 +139,18 @@ func TestGlobGrepWriteAndRiskApproval(t *testing.T) {
 		t.Fatalf("grep 异常：%+v", grepOut)
 	}
 
-	// 危险命令在 auto 模式下即使不传 escalate 也必须触发审批（这里 approver 为 nil 应拒绝）。
+	// 危险命令在 auto 模式下即使不传 escalate 也必须触发审批（这里 approver 为 nil 应拒绝）；
+	// 越界递归删除 ../pkg 必须被拦，而工作区内相对路径 rm -rf ./tmp 在 auto 档安全豁免。
 	bashT, _ := reg.Lookup("bash")
-	riskOut := bashT.Execute(context.Background(), tc, json.RawMessage(`{"command":"rm -rf ./pkg"}`))
+	riskOut := bashT.Execute(context.Background(), tc, json.RawMessage(`{"command":"rm -rf ../outside"}`))
 	if !riskOut.IsError || !strings.Contains(riskOut.Content, "拒绝") {
-		t.Fatalf("危险命令无批准应被拒绝：%+v", riskOut)
+		t.Fatalf("越界危险删除命令无批准应被拒绝：%+v", riskOut)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "tmp-clean"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if okOut := bashT.Execute(context.Background(), tc, json.RawMessage(`{"command":"rm -rf ./tmp-clean"}`)); okOut.IsError {
+		t.Fatalf("工作区内相对路径 rm -rf 应豁免放行：%+v", okOut)
 	}
 	if r := agent.AssessCommand("git push --force origin main", tc.Scope); !r.Risky {
 		t.Fatal("git push --force 应判为高风险")

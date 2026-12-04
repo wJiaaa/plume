@@ -13,6 +13,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 
 	"plume/internal/app/panel/git"
+	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/skinstudio"
 	"plume/internal/app/panel/terminal"
@@ -100,6 +101,10 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 		git.BuildGitPane(a.App, c, tab, p)
 	case state.PanelSkinStudio:
 		skinstudio.BuildSkinStudioPane(a.App, c, tab, p)
+	case state.PanelReview:
+		preview.BuildReviewPane(a.App, c, tab, p)
+	case state.PanelPlan:
+		plan.BuildPlanPane(a.App, c, tab, p)
 	default:
 		terminal.BuildTerminalPane(a.App, c, tab, p, frozenTermW)
 	}

@@ -5,12 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"plume/internal/infra/locales"
 )
 
-var secretDirOrCredPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)|\.ssh|\.aws[/\\](?:credentials|config)|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker[/\\]config\.json|\.config[/\\](?:gh[/\\]hosts\.yml|gcloud)|\.azure|\.kube[/\\]config|[^/\\]+\.(?:pem|key))(?:$|[/\\])`)
+var secretDirOrCredPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)|\.ssh|\.aws[/\\](?:credentials|config|sso[/\\]cache)|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker[/\\]config\.json|\.config[/\\](?:gh[/\\]hosts\.yml|gcloud)|\.azure|\.kube[/\\]config|id_(?:rsa|ed25519|ecdsa|dsa)|[^/\\]+\.(?:pem|key|p12|pfx|jks))(?:$|[/\\])`)
 
 var secretEnvPattern = regexp.MustCompile(`(?i)(?:^|[/\\])\.env(?:\.[^/\\]+)?$`)
 
@@ -69,7 +70,8 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 			filepath.Join(homeCanon, ".ssh"), filepath.Join(homeCanon, ".aws"),
 			filepath.Join(homeCanon, ".gnupg"), filepath.Join(homeCanon, ".kube"),
 			filepath.Join(homeCanon, ".config", "gh"), filepath.Join(homeCanon, ".config", "gcloud"),
-			filepath.Join(homeCanon, ".azure"),
+			filepath.Join(homeCanon, ".config", "fish"), filepath.Join(homeCanon, ".azure"),
+			filepath.Join(homeCanon, "Library", "LaunchAgents"),
 		}
 		for _, dir := range homeProtectedDirs {
 			if WithinOrIs(dir, t) {
@@ -77,7 +79,8 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 			}
 		}
 		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
-			if shellStartupFiles[strings.ToLower(rel)] {
+			low := strings.ToLower(rel)
+			if shellStartupFiles[low] || low == ".gitconfig" {
 				return true
 			}
 		}
@@ -89,7 +92,8 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 	}
 	sysWriteRoots := []string{
 		"/etc", "/private/etc", "/usr", "/bin", "/sbin", "/System", "/Library",
-		"/var", "/private/var", `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
+		"/var", "/private/var", `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`,
+		os.Getenv("SystemRoot"), os.Getenv("WINDIR"),
 	}
 	for _, root := range sysWriteRoots {
 		if root != "" && WithinOrIs(root, t) {
@@ -140,6 +144,66 @@ func isSystemReadRoot(target string) bool {
 	return false
 }
 
+// IsScratchPath 判断目标路径是否落在当前会话或同脉允许的 scratch 目录内。
+func IsScratchPath(scratchDirs []string, target string) bool {
+	if len(scratchDirs) == 0 || strings.TrimSpace(target) == "" {
+		return false
+	}
+	t := Canonical(target)
+	for _, dir := range scratchDirs {
+		if strings.TrimSpace(dir) != "" && WithinOrIs(dir, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAllowedReadPath 判断目标路径是否命中用户附带的白名单路径（仅放宽读，绝不放宽写）。
+func IsAllowedReadPath(allowed []string, target string) bool {
+	if len(allowed) == 0 || strings.TrimSpace(target) == "" {
+		return false
+	}
+	t := Canonical(target)
+	for _, item := range allowed {
+		if strings.TrimSpace(item) != "" && WithinOrIs(item, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckSymlinkWriteEscape 检查词法上位于工作区内的路径是否经符号链接逃逸到工作区外部。
+func CheckSymlinkWriteEscape(scope Scope, rawTarget string) (realPath string, escaped bool) {
+	if scope.CWD == "" || strings.TrimSpace(rawTarget) == "" {
+		return "", false
+	}
+	lexical := strings.TrimSpace(NormalizeWindowsPath(rawTarget, runtime.GOOS))
+	if lexical == "~" || strings.HasPrefix(lexical, "~/") || strings.HasPrefix(lexical, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			lexical = filepath.Join(home, lexical[1:])
+		}
+	}
+	if !filepath.IsAbs(lexical) {
+		lexical = filepath.Join(scope.CWD, lexical)
+	}
+	lexical = filepath.Clean(stripWindowsExtendedPrefix(lexical))
+	cwdClean := filepath.Clean(stripWindowsExtendedPrefix(scope.CWD))
+	cwdCanon := Canonical(scope.CWD)
+	// 必须使用纯词法判断（严禁对 lexical 解软链），确保工作区内软链指向外部时能准确命中逃逸拦截。
+	inLexical := isLexicallyWithin(cwdClean, lexical) || isLexicallyWithin(cwdCanon, lexical)
+	if !inLexical {
+		return "", false
+	}
+	realPath, ok := expandAndAbsChecked(scope.CWD, rawTarget)
+	if !ok {
+		return realPath, true
+	}
+	if WithinOrIs(cwdCanon, realPath) || IsScratchPath(scope.ScratchDirs, realPath) {
+		return realPath, false
+	}
+	return realPath, true
+}
+
 // CheckRead 判定读取 target 是否直接放行或需要人工确认。
 func CheckRead(scope Scope, target string) Decision {
 	abs, ok := expandAndAbsChecked(scope.CWD, target)
@@ -150,7 +214,22 @@ func CheckRead(scope Scope, target string) Decision {
 			Reason:       locales.WorkspaceReadOutside(),
 			MustAskHuman: true,
 			AllowAlways:  false,
+			IsOutside:    true,
 		}
+	}
+	// 密钥文件与 DataDir 硬保护优先于用户附带文件夹白名单，杜绝通过附带大目录绕过凭据/数据目录防护。
+	if IsSecretPath(abs) {
+		return Decision{
+			Verdict:      VerdictAsk,
+			Path:         abs,
+			Reason:       locales.WorkspaceReadSecret(),
+			MustAskHuman: true,
+			AllowAlways:  false,
+			IsSecret:     true,
+		}
+	}
+	if IsScratchPath(scope.ScratchDirs, abs) {
+		return Decision{Verdict: VerdictAllow, Path: abs}
 	}
 	if IsDataDirPath(scope.DataDir, abs) {
 		return Decision{
@@ -159,16 +238,12 @@ func CheckRead(scope Scope, target string) Decision {
 			Reason:       locales.WorkspaceReadSecret(),
 			MustAskHuman: true,
 			AllowAlways:  false,
+			IsDataDir:    true,
+			IsSecret:     IsDataDirSecretPath(scope.DataDir, abs),
 		}
 	}
-	if IsSecretPath(abs) {
-		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceReadSecret(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
+	if IsAllowedReadPath(scope.AllowedPaths, abs) {
+		return Decision{Verdict: VerdictAllow, Path: abs}
 	}
 	if scope.CWD != "" && WithinOrIs(scope.CWD, abs) {
 		return Decision{Verdict: VerdictAllow, Path: abs}
@@ -186,6 +261,7 @@ func CheckRead(scope Scope, target string) Decision {
 		Path:        abs,
 		Reason:      locales.WorkspaceReadOutside(),
 		AllowAlways: true,
+		IsOutside:   true,
 	}
 }
 
@@ -200,24 +276,34 @@ func CheckWrite(scope Scope, target string) Decision {
 			Reason:       locales.WorkspaceWriteOutside(),
 			MustAskHuman: true,
 			AllowAlways:  false,
+			IsOutside:    true,
 		}
 	}
+	if IsScratchPath(scope.ScratchDirs, abs) {
+		return Decision{Verdict: VerdictAllow, Path: abs, AllowAlways: true}
+	}
+	_, symlinkEscaped := CheckSymlinkWriteEscape(scope, target)
 	if IsDataDirPath(scope.DataDir, abs) {
 		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteDataDir(),
-			MustAskHuman: true,
-			AllowAlways:  false,
+			Verdict:       VerdictAsk,
+			Path:          abs,
+			Reason:        locales.WorkspaceWriteDataDir(),
+			MustAskHuman:  true,
+			AllowAlways:   false,
+			IsDataDir:     true,
+			IsSecret:      IsDataDirSecretPath(scope.DataDir, abs),
+			SymlinkEscape: symlinkEscaped,
 		}
 	}
 	if IsSecretPath(abs) {
 		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteSecret(),
-			MustAskHuman: true,
-			AllowAlways:  false,
+			Verdict:       VerdictAsk,
+			Path:          abs,
+			Reason:        locales.WorkspaceWriteSecret(),
+			MustAskHuman:  true,
+			AllowAlways:   false,
+			IsSecret:      true,
+			SymlinkEscape: symlinkEscaped,
 		}
 	}
 	allRoots := make([]string, 0, 1+len(scope.ExtraRoots))
@@ -227,20 +313,24 @@ func CheckWrite(scope Scope, target string) Decision {
 	allRoots = append(allRoots, scope.ExtraRoots...)
 	if IsSensitiveWritePathForRoots(allRoots, abs) {
 		return Decision{
-			Verdict:      VerdictAsk,
-			Path:         abs,
-			Reason:       locales.WorkspaceWriteSensitive(),
-			MustAskHuman: true,
-			AllowAlways:  false,
+			Verdict:          VerdictAsk,
+			Path:             abs,
+			Reason:           locales.WorkspaceWriteSensitive(),
+			MustAskHuman:     true,
+			AllowAlways:      false,
+			IsSensitiveWrite: true,
+			SymlinkEscape:    symlinkEscaped,
 		}
 	}
 	if scope.CWD != "" && WithinOrIs(scope.CWD, abs) {
 		return Decision{Verdict: VerdictAllow, Path: abs, AllowAlways: true}
 	}
 	return Decision{
-		Verdict:     VerdictAsk,
-		Path:        abs,
-		Reason:      locales.WorkspaceWriteOutside(),
-		AllowAlways: true,
+		Verdict:       VerdictAsk,
+		Path:          abs,
+		Reason:        locales.WorkspaceWriteOutside(),
+		AllowAlways:   true,
+		IsOutside:     true,
+		SymlinkEscape: symlinkEscaped,
 	}
 }

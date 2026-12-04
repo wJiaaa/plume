@@ -31,6 +31,12 @@ func BuiltinCommandEntries(m locales.Messages) []commands.Entry {
 			ArgumentHint: m.CompactArgHint(),
 			Action:       commands.ActionCompact,
 		},
+		{
+			Name:         "plan",
+			Description:  m.PlanSlashDesc(),
+			ArgumentHint: m.PlanArgHint(),
+			Action:       commands.ActionPlan,
+		},
 	}
 }
 
@@ -66,10 +72,13 @@ func SlashCommandEntries(m locales.Messages, disk []commands.DiskCommand) []comm
 	return commands.DedupeEntries(BuiltinCommandEntries(m), diskEntries)
 }
 
-// IsLocalBuiltinSlashCommand 判断原始输入是否为无需模型即可执行的内置斜杠命令（/clear 或 /commands）。
+// IsLocalBuiltinSlashCommand 判断原始输入是否为无需模型即可执行的内置斜杠命令（/clear、/commands 或无参 /plan）。
 func IsLocalBuiltinSlashCommand(text string) bool {
 	inv, ok := commands.ParseInvocation(strings.TrimSpace(text))
-	return ok && inv.Trigger == '/' && (inv.Name == "clear" || inv.Name == "commands")
+	if !ok || inv.Trigger != '/' {
+		return false
+	}
+	return inv.Name == "clear" || inv.Name == "commands" || (inv.Name == "plan" && strings.TrimSpace(inv.Rest) == "")
 }
 
 // IsOfflineExecutableCommand 判断原始输入是否为离线即可触发的本地命令（/clear、/commands、/compact 与 @compact）。

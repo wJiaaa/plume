@@ -10,9 +10,11 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
@@ -30,51 +32,40 @@ type RichModel interface {
 	StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error)
 }
 
-// TurnRequest 描述一轮对话的输入、工作区边界、权限档与审批入口。
+// TurnRequest 描述一轮对话的输入、工作区边界、权限档、审批与人工交互入口。
 type TurnRequest struct {
-	SessionID   string
-	Text        string
-	Attachments []llm.Content
-	// FileRefs 记录用户消息附带的本地文件来源路径，随用户消息落盘供环境卡片引用分节展示。
-	FileRefs []llm.FileAttachment
-	// Continue 为真时不追加新的用户消息，而是用内部续写提示接着上一条中断的回复继续生成。
-	Continue   bool
-	Options    llm.StreamOptions
-	Scope      workspace.Scope
-	Permission PermissionMode
-	Approver   Approver
-	// MaxSteps 控制单轮最多执行多少步模型调用（<=0 使用默认 200）。
-	MaxSteps int
-	// DisableTools 为真时不向模型暴露工具（如纯聊天或无工作区模式）。
-	DisableTools bool
-	// ProviderID 与 ModelID 为费用账本与流式草稿头的兜底标识（响应缺失时使用）。
-	ProviderID string
-	ModelID    string
-	// Pricing 为当前模型已解析定价（如 ZeroPricing 或目录/自定义单价），供 spend 账本入账。
-	Pricing *llm.ModelPricing
-	// Prompt 承载本轮个性化语气、全局指令、临时目录、预设来源等系统提示词配置。
-	Prompt PromptConfig
-	// WindowTokens 为当前模型的上下文窗口上限（<=0 默认 128k），用于 90% 自动压缩与预算分档。
-	WindowTokens int
-	// Waiters 可选查询当前会话挂起的后台任务，用于空回复与连续只读轮询守护。
-	Waiters guard.PendingWaiters
-	// ConsumeSteered 在步骤边界查看待消费插话消息而不立即移除；落库推转录后再调用 confirm 移除。
-	ConsumeSteered func() (session.QueueItem, func(), bool)
-	// RemoveQueueItem 可选由宿主注入的串行队列删库回调，确保与异步入库共用 FIFO 通道防止 SQLite 复活竞态。
-	RemoveQueueItem func(itemID string)
+	SessionID           string
+	Text                string
+	DisplayText         string
+	Attachments         []llm.Content
+	FileRefs            []llm.FileAttachment
+	Continue            bool
+	Options             llm.StreamOptions
+	Scope               workspace.Scope
+	Permission          PermissionMode
+	PermissionTightened bool // 项目配置已收紧权限时禁止在计划批准时自动提权至 auto
+	Approver            Approver
+	HumanRequester      workflow.HumanRequester
+	LaunchPlanSession   workflow.PlanSessionLauncher
+	OnPlanApproved      func(enableAuto bool)
+	MaxSteps            int
+	DisableTools        bool
+	ProviderID          string
+	ModelID             string
+	Pricing             *llm.ModelPricing
+	Prompt              PromptConfig
+	WindowTokens        int
+	Waiters             guard.PendingWaiters
+	ConsumeSteered      func() (session.QueueItem, func(), bool)
+	RemoveQueueItem     func(itemID string)
 }
 
 // TurnCallbacks 接收一轮多步对话中的流式增量、工具起止、插话与上下文压缩通知。
 type TurnCallbacks struct {
-	// OnStepStart 在第 2 步及之后的模型调用开始时触发（第 1 步由界面预先建好占位回复）。
-	OnStepStart func(step int, replySeq int)
-	// OnStepSaved 在某一步助手回复写入正式 records 后回调其真实 seq。
-	OnStepSaved func(step int, replySeq int)
-	// OnSteered 在步骤边界将一条插话消息正式落库后立即回调，早于移除排队条，避免界面出现真空闪烁。
-	OnSteered func(item session.QueueItem, seq int)
-	// OnCompaction 在自动或应急上下文压缩完成时回调最新压缩行供转录更新。
-	OnCompaction func(run session.CompactionRun)
-	// OnContextEstimate 在每步模型调用后回调最新 7 段上下文估算。
+	OnStepStart       func(step int, replySeq int)
+	OnStepSaved       func(step int, replySeq int)
+	OnSteered         func(item session.QueueItem, seq int)
+	OnCompaction      func(run session.CompactionRun)
 	OnContextEstimate func(est session.ContextEstimate)
 	OnText            func(string)
 	OnThinking        func(string)
@@ -105,6 +96,7 @@ type Agent struct {
 	presets     *prompt.PresetStore
 	scratchMgr  *scratch.Manager
 	resources   *resources.Router
+	fileChanges *filechanges.Manager
 	deliveryBus *delivery.Bus
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
@@ -139,6 +131,13 @@ func (a *Agent) Send(ctx context.Context, model Model, sessionID, text string, o
 // SendTurn 执行一轮完整对话（有注册工具且模型返回 tool_use 时自动多步循环）。
 func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb TurnCallbacks) (TurnResult, error) {
 	result := TurnResult{UserSeq: -1, ReplySeq: -1}
+	if fcMgr := a.FileChangesManager(); fcMgr != nil {
+		releasePrompt, lockErr := fcMgr.Lock.BeginPromptFor(req.Scope.CWD)
+		if lockErr != nil {
+			return result, lockErr
+		}
+		defer releasePrompt()
+	}
 	if !req.Continue {
 		var content []llm.Content
 		content = append(content, req.Attachments...)
@@ -146,9 +145,10 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			content = append(content, llm.Content{Type: "text", Text: req.Text})
 		}
 		user := llm.Message{
-			Role:      llm.RoleUser,
-			Content:   content,
-			Timestamp: time.Now().UnixMilli(),
+			Role:        llm.RoleUser,
+			Content:     content,
+			DisplayText: req.DisplayText,
+			Timestamp:   time.Now().UnixMilli(),
 		}
 		if len(req.FileRefs) > 0 {
 			user.Attachments = append([]llm.FileAttachment(nil), req.FileRefs...)
@@ -174,27 +174,15 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		hooks = a.registry.Hooks()
 	}
 
-	a.alwaysMu.Lock()
-	alwaysStore := a.alwaysStore
-	a.alwaysMu.Unlock()
+	effReadOnly := workflow.EffectiveReadOnly(ctx, a.store, req.SessionID, req.Prompt.ReadOnly)
+	req.Prompt.ReadOnly = effReadOnly
+	tc := a.newTurnToolContext(ctx, &req, &perm, effReadOnly)
 
-	tc := &ToolContext{
-		SessionID:   req.SessionID,
-		Scope:       req.Scope,
-		Permission:  perm,
-		Store:       a.store,
-		Artifacts:   a.artifactStore(),
-		Resources:   a.resourceRouter(),
-		approver:    req.Approver,
-		alwaysStore: alwaysStore,
-		alwaysMu:    &a.alwaysMu,
-		alwaysAllow: a.sessionAlwaysMap(req.SessionID),
-	}
-
-	// 新一轮启动先清旧停机标记；清除失败不阻断本轮继续执行，轮末会再次覆盖。
 	if a.store != nil && req.SessionID != "" {
 		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
 	}
+	initMsgs, _ := a.store.Messages(ctx, req.SessionID)
+	wfTrack := workflow.NewTurnTracker(initMsgs)
 	repWatch := a.sessionRepetitionWatch(req.SessionID, !req.Continue)
 	recovery := guard.NewRecoveryTracker()
 	awaitWatch := guard.NewAwaitWatch()
@@ -337,9 +325,17 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
 				recovery.ResetNormalProgress()
 				repWatch.ResetForNewUserTurn()
+				wfTrack.ResetForSteer()
 				steeredInTurn = true
 				nextSyntheticNote = ""
 				continue
+			}
+			if step+1 < maxSteps && a.registry != nil && !req.DisableTools {
+				latestRaw, _ := a.store.Messages(ctx, req.SessionID)
+				if nudge, need := wfTrack.OnNaturalFinish(tc.EffectiveReadOnly, !req.Prompt.IsSubsession, latestRaw); need {
+					nextSyntheticNote = nudge
+					continue
+				}
 			}
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
 			return result, nil
@@ -363,7 +359,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 
 		recovery.ResetNormalProgress()
-		stalledReason, stepNote, err := a.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, repWatch, awaitWatch, recovery)
+		stalledReason, stepNote, term, err := a.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, repWatch, awaitWatch, recovery, wfTrack)
 		if err != nil {
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
 			return result, err
@@ -373,12 +369,17 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
 			return result, nil
 		}
+		if workflow.IsSilentTerminate(term) {
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
+			return result, nil
+		}
 		if stalledReason != "" {
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonStalled, stalledReason)
 			return result, nil
 		}
 		if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
 			repWatch.ResetForNewUserTurn()
+			wfTrack.ResetForSteer()
 			steeredInTurn = true
 			nextSyntheticNote = ""
 		} else {

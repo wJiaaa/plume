@@ -13,15 +13,7 @@ import (
 	"plume/internal/core/session"
 )
 
-// BuildTranscriptItems 把原始消息流按旧版 Plume TurnWork / grouping.ts / turn-blocks.ts 规则组织为渲染行：
-//   - 会话第一条、间隔 ≥30 分钟或跨天的用户消息上方加时间分隔线；
-//   - 同一轮内连续的工作工具（explore/files/terminal）以及穿插其中的思考聚合为统一 Step（不再每换类就拆碎）；
-//   - 推理落在哪一段就算哪一段：前面有一段活就挂在那一段上，前面还没有活就等下一次调用开新的一段，
-//     一直没等到调用的才自己一行；showThinking 为假时推理整个不画（对齐 withoutThinking）；
-//   - 重试留痕（waiting/recovered/stopped）持久保留在对应步；
-//   - 页脚只挂在一轮收尾那句有话的回复上（对齐 Run.closes），这一轮还在跑时不挂；
-//     收尾那句后面还跟着这一轮的活时，页脚单独一行接在这一轮最后（对齐 Run.trailer）；
-//   - 列表末尾统一挂载运行行 / 暂停或失败续写行。
+// BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、交付卡与末尾状态槽）。
 func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
 	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false)
 }
@@ -356,12 +348,17 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	if len(lastTurn) > 0 {
 		lastReply = lastTurn[len(lastTurn)-1]
 	}
+	if !running && hasTurnFileChanges(lastTurn) {
+		items = append(items, state.TranscriptItem{
+			Kind:         state.ItemDelivery,
+			Key:          fmt.Sprintf("delivery-%d", lastReply.Id),
+			TopGap:       10,
+			Turn:         turn,
+			TurnMessages: lastTurn,
+		})
+	}
 	needTail := running || hasStopTail || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
 	if needTail {
-		// 当末尾行是本轮活跃内容块（回复/工具组/思考/重试）时，将运行行/续写槽嵌在该行底部，
-		// 保持 PaddingTop(6) + Height(24) = 30dp（与操作栏 Gap(4)+Height(26)=30dp 等高）。
-		// 这样流式折行、工具加行直接增大 items[n-1] 高度，ui.List.glideToEnd 的 FollowAnimation 才能全程平滑滑行，
-		// 避免独立 itemTail 占据 items[n-1] 导致上方长高被忽略而每行单帧硬顶。
 		embeddable := false
 		if len(items) > 0 {
 			switch items[len(items)-1].Kind {
@@ -387,4 +384,15 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 	}
 	return items
+}
+
+func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
+	for _, m := range turnMsgs {
+		for _, tc := range m.ToolCalls {
+			if tc != nil && tc.Changes != nil && (len(tc.Changes.IDs) > 0 || tc.Changes.Warning != "") {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -194,7 +194,7 @@ func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p t
 			return false
 		})
 
-		canSubmit := strings.TrimSpace(m.InlineEditDraft) != "" || len(m.Images) > 0
+		canSubmit := strings.TrimSpace(m.InlineEditDraft) != "" || len(m.Images) > 0 || len(m.FileRefs) > 0
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
 			action.Button(c, p, action.ButtonSpec{
 				Key:        fmt.Sprintf("msgedit-cancel-%d", m.Id),

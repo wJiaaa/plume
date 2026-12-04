@@ -216,21 +216,21 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 }
 
 func (s *Store) keptContextArgLocked(ctx context.Context, sessionID string, fromSeq, remain int) any {
-	if remain <= 0 {
-		return nil
-	}
 	rawCtx, err := s.readContextRawLocked(ctx, sessionID)
 	if err != nil || strings.TrimSpace(rawCtx) == "" {
 		return nil
 	}
-	recs, err := s.Records(ctx, sessionID)
-	if err != nil {
-		return nil
-	}
-	keptRecs := make([]Record, 0, remain)
-	for _, r := range recs {
-		if r.Seq < fromSeq {
-			keptRecs = append(keptRecs, r)
+	var keptRecs []Record
+	if remain > 0 {
+		recs, err := s.Records(ctx, sessionID)
+		if err != nil {
+			return nil
+		}
+		keptRecs = make([]Record, 0, remain)
+		for _, r := range recs {
+			if r.Seq < fromSeq {
+				keptRecs = append(keptRecs, r)
+			}
 		}
 	}
 	keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), keptRecs, false)

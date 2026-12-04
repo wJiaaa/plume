@@ -58,8 +58,14 @@ func (a *view) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p
 		opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
 			return b.P.AnimateColor(el, key, target, anim)
 		}
+		isReplyBody := opts == &a.Md
 		opts.CodeBlock = func(c *ui.Context, cb *markdown.CodeBlockView) {
-			a.buildCodeBlock(c, cb, b.P, b.MsgID)
+			// 仅顶层助手主正文允许渲染 ```choices 交互选择卡，思考过程块（&a.ThinkingMD）按普通代码块展示防幽灵卡与键碰撞。
+			blockMsgID := 0
+			if isReplyBody {
+				blockMsgID = b.MsgID
+			}
+			a.buildCodeBlock(c, cb, b.P, blockMsgID)
 		}
 		opts.CodeLink = func(code string) (string, bool) {
 			if !markdown.IsPlausibleFileCode(code) {

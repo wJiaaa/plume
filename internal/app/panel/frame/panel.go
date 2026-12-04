@@ -115,6 +115,16 @@ func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 		return "Git"
 	case state.PanelSkinStudio:
 		return m.SkinStudioTitle()
+	case state.PanelReview:
+		if tab.Review != nil && strings.TrimSpace(tab.Review.Title) != "" {
+			return tab.Review.Title
+		}
+		return m.DeliveryReviewTab()
+	case state.PanelPlan:
+		if tab.Plan != nil && strings.TrimSpace(tab.Plan.Title) != "" {
+			return tab.Plan.Title
+		}
+		return m.PlanPanelTab()
 	default:
 		return terminal.TerminalTabDisplayLabel(tab, m)
 	}
@@ -142,6 +152,10 @@ func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 		return icons.GitBranch
 	case state.PanelSkinStudio:
 		return icons.Palette
+	case state.PanelReview:
+		return icons.FileCode
+	case state.PanelPlan:
+		return icons.FileText
 	default:
 		return icons.SquareTerminal
 	}
@@ -168,6 +182,19 @@ func panelTabTooltip(tab *state.PanelTab, m locales.Messages) string {
 		return "Git"
 	case state.PanelSkinStudio:
 		return m.SkinStudioTitle()
+	case state.PanelReview:
+		if tab.Review != nil && strings.TrimSpace(tab.Review.Title) != "" {
+			return tab.Review.Title
+		}
+		return m.DeliveryReviewTab()
+	case state.PanelPlan:
+		if tab.Plan != nil && strings.TrimSpace(tab.Plan.FilePath) != "" {
+			return kit.ShortenHomePath(tab.Plan.FilePath)
+		}
+		if tab.Plan != nil && strings.TrimSpace(tab.Plan.Title) != "" {
+			return tab.Plan.Title
+		}
+		return m.PlanPanelTab()
 	default:
 		return strings.TrimSpace(tab.Title)
 	}

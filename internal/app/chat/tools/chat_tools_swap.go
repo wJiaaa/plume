@@ -28,6 +28,8 @@ func toolMarkSpans(m locales.Messages, marks toolMarks, fontSize float32, p them
 		spans = append(spans, ui.Span{Text: m.ToolStatusStopped(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
 	case "denied":
 		spans = append(spans, ui.Span{Text: m.ToolStatusCanceled(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
+	case "unanswered":
+		spans = append(spans, ui.Span{Text: m.ToolStatusUnanswered(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
 	}
 	if marks.added > 0 {
 		spans = append(spans, ui.Span{Text: "+" + strconv.Itoa(marks.added), Size: fontSize, Color: p.Ok, Features: "tnum", PaddingStart: 6})

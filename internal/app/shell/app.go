@@ -21,6 +21,8 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
+	"plume/internal/core/workspace/filechanges"
+	"plume/internal/core/workspace/sandbox"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/prefs"
@@ -110,6 +112,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a.SyncRetryPolicySnapshot()
 	a.AgentRuntime.PromptPresets = prompt.NewPresetStore(dataDir, mygo.Shell.TrashItem)
 	a.AgentRuntime.ScratchMgr = scratch.NewManager(dataDir)
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.FileChanges = filechanges.NewManager(dataDir)
 	a.wireBus()
 	panelskinstudio.InitSkinStudio(&a.App)
 	if store != nil {
@@ -120,9 +124,33 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		a.Agent.SetAlwaysAllowStore(a.AlwaysAllow)
 		a.Agent.SetPresetStore(a.AgentRuntime.PromptPresets)
 		a.Agent.SetScratchManager(a.AgentRuntime.ScratchMgr)
+		a.Agent.SetFileChangesManager(a.AgentRuntime.Workflow.FileChanges)
+		fcStore := a.AgentRuntime.Workflow.FileChanges.Store
+		lifeCtx := a.LifeCtx
+		a.TurnWG.Add(1)
+		go func() {
+			defer a.TurnWG.Done()
+			if lifeCtx != nil && lifeCtx.Err() != nil {
+				return
+			}
+			list, err := store.List(context.Background())
+			if err != nil {
+				return
+			}
+			alive := make([]string, 0, len(list))
+			for _, s := range list {
+				if s.ID != "" {
+					alive = append(alive, s.ID)
+				}
+			}
+			_ = fcStore.Prune(alive)
+		}()
 	}
 	go sidebarproj.WriteProjectsInOrder(&a.App)
 	go a.runQueueDBLoop()
+	if update != nil {
+		go sandbox.PrimeLoginEnv(false)
+	}
 	return a
 }
 

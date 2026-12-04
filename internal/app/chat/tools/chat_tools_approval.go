@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -193,8 +194,16 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 	}
 
 	pa := current[0]
-	req := pa.Req
 	extraCount := len(current) - 1
+	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
+		a.buildAskUserCard(c, pa, extraCount, p)
+		return
+	}
+	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
+		a.buildPlanApprovalCard(c, pa, extraCount, p)
+		return
+	}
+	req := pa.Req
 	collapsed := a.CollapsedApprovalID == req.ID
 	kindLabel := approvalKindLabelFor(m, req.ToolName)
 

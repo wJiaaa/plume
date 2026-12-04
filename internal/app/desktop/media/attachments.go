@@ -16,13 +16,14 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
+	"plume/internal/infra/doctext"
 	"plume/internal/infra/locales"
 )
 
 const (
 	MaxImageAttachmentBytes = 10 * 1024 * 1024 // 10 MiB
-	maxTextAttachmentBytes  = 512 * 1024       // 512 KiB
 	maxMediaBitmapCache     = 48
+	MaxAttachmentsPerBatch  = 8
 )
 
 func (a *view) mediaDir() string {
@@ -89,61 +90,130 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 	return state.PendingAttachment{
 		Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
 		Name:      name,
+		Kind:      "image",
 		IsImage:   true,
 		MediaType: mediaType,
 		MediaPath: filename,
 	}, nil
 }
 
-// loadFileAttachment 读取本地文件：图片落盘进 session-media/，UTF-8 文本文件作为文本片段附上。
+// loadFileAttachment 读取本地文件或目录：
+// - 目录保留为 folder 路径附件；
+// - 图片落盘进 session-media/；
+// - 可抽字文档（PDF/Office/ODS/ZIP_LIKE）经 doctext 抽取文字层（上限 12 万字，区分扫描件 ImageOnly）；
+// - 文本文件不设 512KB 粗暴拒收，抽取至 12 万字并记录总字数供智能截断；
+// - 不可抽字二进制保留为 Bodiless 路径引用，不再拒收报错。
 func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) {
-	info, err := os.Stat(path)
+	cleanPath := filepath.Clean(path)
+	info, err := os.Stat(cleanPath)
 	if err != nil {
 		return state.PendingAttachment{}, err
 	}
+	name := filepath.Base(cleanPath)
 	if info.IsDir() {
-		return state.PendingAttachment{}, errors.New(locales.AttachFolderUnsupported(filepath.Base(path)))
+		a.NextAttachmentID++
+		return state.PendingAttachment{
+			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Name:       name,
+			Kind:       "folder",
+			IsFolder:   true,
+			SourcePath: cleanPath,
+			Bodiless:   true,
+		}, nil
 	}
-	name := filepath.Base(path)
 	if !info.Mode().IsRegular() {
 		return state.PendingAttachment{}, errors.New(locales.AttachBinaryUnsupported(name))
 	}
-	// 先按磁盘体积拦截超大文件，避免在 UI 主线程把大归档/视频整文件读入内存导致卡死或 OOM。
-	if info.Size() > MaxImageAttachmentBytes {
-		return state.PendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
-	}
-	if info.Size() > maxTextAttachmentBytes {
-		f, err := os.Open(path)
+
+	ext := strings.ToLower(filepath.Ext(name))
+	kind := classifyAttachmentKind(ext)
+
+	// 1. 图片优先走 session-media 持久化管线（保留 10MiB 上限）。
+	if isImageExt(ext) {
+		if info.Size() > MaxImageAttachmentBytes {
+			return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+		}
+		raw, err := os.ReadFile(cleanPath)
 		if err != nil {
 			return state.PendingAttachment{}, err
 		}
-		var head [512]byte
-		n, _ := f.Read(head[:])
-		_ = f.Close()
-		if extForImageMediaType(detectImageMediaType(head[:n], name)) == "" {
-			return state.PendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
+		if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
+			att, err := a.saveImageAttachment(name, raw, mt)
+			if err != nil {
+				return state.PendingAttachment{}, err
+			}
+			att.SourcePath = cleanPath
+			return att, nil
 		}
 	}
-	raw, err := os.ReadFile(path)
+
+	// 2. 支持抽字的文档（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP_LIKE）。
+	if doctext.IsExtractableExt(ext) {
+		a.NextAttachmentID++
+		att := state.PendingAttachment{
+			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Name:       name,
+			Kind:       kind,
+			SourcePath: cleanPath,
+		}
+		res, err := doctext.Extract(cleanPath)
+		if err != nil || res == nil {
+			att.Bodiless = true
+			return att, nil
+		}
+		if res.ImageOnly {
+			att.ImageOnly = true
+			att.Bodiless = true
+			return att, nil
+		}
+		att.TextBody = res.Text
+		att.TotalChars = res.FullLength
+		att.Truncated = res.Truncated || res.FullLength > InlineTextChars
+		return att, nil
+	}
+
+	// 3. 普通文件超过 10 MiB 在读取前即拦截（零 OOM），避免把大体积二进制/日志整文件读入内存。
+	if info.Size() > MaxImageAttachmentBytes {
+		return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+	}
+
+	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return state.PendingAttachment{}, err
 	}
-	if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
-		return a.saveImageAttachment(name, raw, mt)
+	if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" && info.Size() <= MaxImageAttachmentBytes {
+		att, err := a.saveImageAttachment(name, raw, mt)
+		if err != nil {
+			return state.PendingAttachment{}, err
+		}
+		att.SourcePath = cleanPath
+		return att, nil
 	}
-	if len(raw) > maxTextAttachmentBytes {
-		return state.PendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
+
+	// 4. 二进制探测（前 8192 字节含 NUL 或 C0 控制字符 >5%）：保留路径引用，不拒收。
+	if doctext.LooksBinary(raw) || !utf8.Valid(raw) {
+		a.NextAttachmentID++
+		return state.PendingAttachment{
+			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Name:       name,
+			Kind:       "binary",
+			MediaType:  http.DetectContentType(raw),
+			SourcePath: cleanPath,
+			Bodiless:   true,
+		}, nil
 	}
-	if !utf8.Valid(raw) {
-		return state.PendingAttachment{}, errors.New(locales.AttachBinaryUnsupported(name))
-	}
+
+	// 5. 纯文本 / 代码 / CSV：抽取至 12 万字，超 3 万字在发送时智能截断为 4000 字 + 磁盘路径。
+	text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
 	a.NextAttachmentID++
 	return state.PendingAttachment{
 		Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
 		Name:       name,
-		IsImage:    false,
-		SourcePath: filepath.Clean(path),
-		TextBody:   string(raw),
+		Kind:       kind,
+		SourcePath: cleanPath,
+		TextBody:   text,
+		TotalChars: totalChars,
+		Truncated:  truncated || totalChars > InlineTextChars,
 	}, nil
 }
 
@@ -226,7 +296,7 @@ func (a *view) mediaBitmap(relPath string) *ui.Bitmap {
 	return bmp
 }
 
-// composeOutgoingPayload 把用户文字、单条引用文本和待发附件整理成最终发给 agent 的文本与图片块。
+// ComposeOutgoingPayload 把用户文字、单条引用文本和待发附件整理成最终发给 agent 的文本与图片块。
 func ComposeOutgoingPayload(text, quote string, atts []state.PendingAttachment) (outText string, images []llm.Content) {
 	var quotes []state.DraftQuote
 	if q := strings.TrimSpace(quote); q != "" {
@@ -235,31 +305,33 @@ func ComposeOutgoingPayload(text, quote string, atts []state.PendingAttachment) 
 	return ComposeOutgoingPayloadWithQuotes(text, quotes, atts)
 }
 
-// composeOutgoingPayloadWithQuotes 把用户文字、多条对话引用和待发附件整理成最终发给 agent 的文本与图片块。
-func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, atts []state.PendingAttachment) (outText string, images []llm.Content) {
-	var parts []string
-	for _, item := range quotes {
-		if q := strings.TrimSpace(item.Text); q != "" {
-			quoted := "> " + strings.ReplaceAll(q, "\n", "\n> ")
-			parts = append(parts, quoted)
+func isImageExt(ext string) bool {
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func classifyAttachmentKind(ext string) string {
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+		return "image"
+	case ".pdf":
+		return "pdf"
+	case ".docx", ".odt":
+		return "document"
+	case ".pptx", ".odp":
+		return "presentation"
+	case ".xlsx", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv":
+		return "spreadsheet"
+	default:
+		if doctext.IsZipLikeExt(ext) {
+			return "archive"
 		}
+		return "text"
 	}
-	for _, att := range atts {
-		if att.IsImage {
-			images = append(images, llm.Content{
-				Type:      "image",
-				MediaType: att.MediaType,
-				Path:      att.MediaPath,
-				Name:      att.Name,
-			})
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("```text\n// 附件：%s\n%s\n```", att.Name, strings.TrimRight(att.TextBody, "\n")))
-	}
-	if t := strings.TrimSpace(text); t != "" {
-		parts = append(parts, t)
-	}
-	return strings.Join(parts, "\n\n"), images
 }
 
 func detectImageMediaType(raw []byte, name string) string {

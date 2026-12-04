@@ -43,6 +43,9 @@ type ComposerFitMetrics struct {
 	InnerW              float32
 	PermFullW           float32
 	PermIconW           float32
+	ShowPlanChip        bool
+	PlanChipFullW       float32
+	PlanChipIconW       float32
 	HasMeter            bool
 	HasModel            bool
 	ModelNameW          float32
@@ -90,6 +93,16 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 		permW = m.PermIconW
 	}
 	leftW += composerBarGap + permW
+	if m.ShowPlanChip {
+		planW := m.PlanChipFullW
+		if level >= ComposerFitNoPermLabel {
+			planW = m.PlanChipIconW
+		}
+		if planW <= 0 {
+			planW = ComposerBarButtonSize
+		}
+		leftW += composerBarGap + planW
+	}
 
 	// 右侧组：上下文圆环（Level 2 收起）+ 模型非文字部分/连接按钮 + 推理强度 + 发送按钮。
 	var rightW float32
@@ -136,12 +149,20 @@ func (a *view) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, has
 	m := locales.In(c.Locale())
 	eff, _, _ := a.Bus.EffectivePermission()
 	permTextW, _ := c.MeasureText(0, ui.Span{Text: chattools.PermissionModeLabelFor(m, eff), Size: 14})
+	showPlan := a.isTopLevelSessionForPlan()
+	var planTextW float32
+	if showPlan {
+		planTextW, _ = c.MeasureText(0, ui.Span{Text: m.PlanChipLabel(), Size: 13})
+	}
 
 	metrics := ComposerFitMetrics{
 		// 卡片左右各 1px 边框 + 工具栏 Padding(0, 16, 12, 12) 左右共 28px。
 		InnerW:              cardW - 2 - 28,
 		PermFullW:           56 + permTextW, // padX(16) + icon(16) + 2*gap(10) + chevron(14)
 		PermIconW:           ComposerBarButtonSize,
+		ShowPlanChip:        showPlan,
+		PlanChipFullW:       34 + planTextW,
+		PlanChipIconW:       ComposerBarButtonSize,
 		HasMeter:            hasCtx,
 		HasModel:            hasModel,
 		ModelChromeW:        ComposerModelChromeWidth,
@@ -202,6 +223,9 @@ func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float3
 				studioBtn.OnClick(func() { a.Bus.OpenSkinStudioPanel(c) })
 			}
 			chattools.BuildPermissionTrigger(a.App, c, p, permIconOnly)
+			if a.isTopLevelSessionForPlan() {
+				a.buildPlanModeChip(c, p, permIconOnly, m)
+			}
 		})
 
 		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
@@ -242,5 +266,57 @@ func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float3
 				ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)
 			})
 		})
+	})
+}
+
+func (a *view) isTopLevelSessionForPlan() bool {
+	if a.CurrentID == "" {
+		return true
+	}
+	if sum, ok := a.FindSession(a.CurrentID); ok && sum.IsSubsession() {
+		return false
+	}
+	return true
+}
+
+func (a *view) buildPlanModeChip(c *ui.Context, p theme.Palette, iconOnly bool, m locales.Messages) {
+	a.AgentRuntime.Workflow.EnsureInit()
+	active := a.AgentRuntime.Workflow.PlanDraftMode
+	if a.CurrentID != "" {
+		active = a.AgentRuntime.Workflow.PlanModeBySess[a.CurrentID]
+	}
+	tip := m.PlanChipTooltipOff()
+	if active {
+		tip = m.PlanChipTooltipOn()
+	}
+	btn := ui.ButtonBase(c.Key("composer-plan-chip")).Height(28).Radius(p.RBtn).Center().
+		Cursor(ui.CursorPointer).Label(m.PlanChipLabel()).Tooltip(tip)
+	if iconOnly {
+		btn.Width(28)
+	} else {
+		btn.Padding(0, 8)
+	}
+	bg := ui.Transparent
+	fg := p.InkMuted
+	if active {
+		bg = p.AccentDim
+		fg = p.Accent
+		btn.Border(1, p.Accent.Alpha(0.45))
+	} else if btn.Hovered() {
+		bg = p.CardHover
+		fg = p.Ink
+	}
+	p.Hover(btn.Background(bg)).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Icon(c, icons.FileText).Size(13.5, 13.5).TextColor(fg).Shrink(0)
+			if !iconOnly {
+				ui.Text(c, m.PlanChipLabel()).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
+			}
+		})
+	})
+	btn.OnClick(func() {
+		if a.Bus.TogglePlanMode != nil {
+			a.Bus.TogglePlanMode(c)
+		}
 	})
 }

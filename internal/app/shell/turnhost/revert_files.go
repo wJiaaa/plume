@@ -1,0 +1,312 @@
+// revert_files.go 编排带文件快照预演的异步连文件撤回/编辑重发流程（交付卡撤销见 delivery_undo.go）。
+package turnhost
+
+import (
+	"context"
+	"log"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/filechanges"
+	"plume/internal/infra/locales"
+)
+
+// CollectChangeRefsFromSeq 收集指定消息序号起（含）截断区间内的全部文件快照引用与快照 ID。
+func CollectChangeRefsFromSeq(view *state.SessionView, fromSeq int) ([]*llm.FileChangeRef, []string) {
+	if view == nil {
+		return nil, nil
+	}
+	var refs []*llm.FileChangeRef
+	var ids []string
+	for _, m := range view.Messages {
+		if m == nil || (m.Seq >= 0 && m.Seq < fromSeq) {
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			if tc == nil || tc.Changes == nil {
+				continue
+			}
+			refs = append(refs, tc.Changes)
+			ids = append(ids, tc.Changes.IDs...)
+		}
+	}
+	return refs, ids
+}
+
+// RunningCWDs 返回除 excludeSessionID 外所有正在运行的会话工作目录列表，供同项目运行锁校验。
+func RunningCWDs(a *state.App, excludeSessionID string) []string {
+	if a == nil {
+		return nil
+	}
+	var out []string
+	for sid, v := range a.Views {
+		if sid == excludeSessionID || v == nil || v.Cancel == nil || v.Disposed {
+			continue
+		}
+		if cwd := a.SessionCWD(sid); cwd != "" {
+			out = append(out, cwd)
+		}
+	}
+	return out
+}
+
+// RequestRevertWithFiles 处理用户消息撤回：若截断区间包含文件变更则异步预演并弹出双按钮确认框，否则回落到原有快捷撤回。
+func RequestRevertWithFiles(
+	a *state.App,
+	c *ui.Context,
+	msg *state.ChatMessage,
+	isLastUser bool,
+	fallback func(c *ui.Context, msg *state.ChatMessage, isLastUser bool),
+) {
+	view := a.CurrentView()
+	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+		return
+	}
+	mgr := a.AgentRuntime.Workflow.FileChanges
+	refs, ids := CollectChangeRefsFromSeq(view, msg.Seq)
+	if mgr == nil || len(refs) == 0 {
+		if fallback != nil {
+			fallback(c, msg, isLastUser)
+		}
+		return
+	}
+	preview := strings.TrimSpace(msg.Text)
+	if r := []rune(preview); len(r) > 60 {
+		preview = string(r[:60]) + "…"
+	}
+	cwd := a.SessionCWD(view.Id)
+	st := &statewf.RevertWithFilesState{
+		SessionID:   view.Id,
+		CWD:         cwd,
+		Seq:         msg.Seq,
+		Preview:     preview,
+		RestoreText: msg.Text,
+		ChangeIDs:   ids,
+		Checking:    true,
+	}
+	a.AgentRuntime.Workflow.RevertModal = st
+	computeRevertPlanAsync(a, mgr, st, refs)
+}
+
+// RequestEditResendWithFiles 处理最后一条用户消息的行内编辑重发：若有文件变更则先弹双按钮确认框，否则直接截断重发。
+func RequestEditResendWithFiles(
+	a *state.App,
+	msg *state.ChatMessage,
+	editedText string,
+	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
+) {
+	view := a.CurrentView()
+	model, ok := a.ActiveModel()
+	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+		return
+	}
+	mgr := a.AgentRuntime.Workflow.FileChanges
+	refs, ids := CollectChangeRefsFromSeq(view, msg.Seq)
+	if mgr == nil || len(refs) == 0 {
+		if fallback != nil {
+			fallback(view, msg.Seq, editedText, msg.Images, model, msg.FileRefs...)
+		}
+		return
+	}
+	cwd := a.SessionCWD(view.Id)
+	st := &statewf.RevertWithFilesState{
+		SessionID:      view.Id,
+		CWD:            cwd,
+		Seq:            msg.Seq,
+		IsEditResend:   true,
+		EditedText:     editedText,
+		EditedImages:   append([]llm.Content(nil), msg.Images...),
+		EditedFileRefs: append([]llm.FileAttachment(nil), msg.FileRefs...),
+		ChangeIDs:      ids,
+		Checking:       true,
+	}
+	a.AgentRuntime.Workflow.RevertModal = st
+	computeRevertPlanAsync(a, mgr, st, refs)
+}
+
+func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.RevertWithFilesState, refs []*llm.FileChangeRef) {
+	if a.Update == nil {
+		st.Plan = mgr.ComputeRevertPlan(st.SessionID, st.CWD, refs)
+		st.Checking = false
+		return
+	}
+	update := a.Update
+	sid, cwd := st.SessionID, st.CWD
+	refsCopy := append([]*llm.FileChangeRef(nil), refs...)
+	a.TurnWG.Add(1)
+	go func() {
+		defer a.TurnWG.Done()
+		plan := mgr.ComputeRevertPlan(sid, cwd, refsCopy)
+		update(func() {
+			if a.AgentRuntime.Workflow.RevertModal != st {
+				return
+			}
+			st.Plan = plan
+			st.Checking = false
+		})
+	}()
+}
+
+// ExecuteRevertWithFiles 严格按「先实测并全有或全无退回文件 -> 再截断会话记录 -> 最后确认更新界面与刷新面板」顺序执行。
+func ExecuteRevertWithFiles(
+	a *state.App,
+	c *ui.Context,
+	undoFiles bool,
+	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
+) {
+	st := a.AgentRuntime.Workflow.RevertModal
+	if st == nil || st.Checking || st.Submitting {
+		return
+	}
+	view := a.Views[st.SessionID]
+	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.Store == nil {
+		a.AgentRuntime.Workflow.RevertModal = nil
+		return
+	}
+	st.Submitting = true
+	view.Truncating = true
+
+	if a.Agent != nil && st.SessionID != "" {
+		a.Agent.DeliveryBus().CancelIdle(st.SessionID)
+	}
+	// 重新从视图收集最新快照 ID，并在后台执行实时核验与原子退回，绝不盲信预演结果。
+	_, liveIDs := CollectChangeRefsFromSeq(view, st.Seq)
+	if len(liveIDs) == 0 {
+		liveIDs = append([]string(nil), st.ChangeIDs...)
+	}
+	runningCWDs := RunningCWDs(a, st.SessionID)
+	mgr := a.AgentRuntime.Workflow.FileChanges
+	store, update, presets, lifeCtx := a.Store, a.Update, a.AgentRuntime.PromptPresets, a.LifeCtx
+	sid, cwd, seq := st.SessionID, st.CWD, st.Seq
+	isEdit := st.IsEditResend
+	editedText := st.EditedText
+	editedImages := append([]llm.Content(nil), st.EditedImages...)
+	editedFileRefs := append([]llm.FileAttachment(nil), st.EditedFileRefs...)
+	restoreFallback := st.RestoreText
+
+	run := func() {
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
+		var undoErr, truncErr error
+		var updated session.Summary
+		var ctxRec session.ContextRecord
+		commitTrunc := func() error {
+			var cerr error
+			updated, cerr = store.TruncateFrom(context.Background(), sid, seq)
+			if cerr != nil {
+				truncErr = cerr
+				return cerr
+			}
+			ctxRec, _ = store.Context(context.Background(), sid)
+			if updated.MessageCount == 0 && presets != nil {
+				presets.Forget(sid)
+			}
+			return nil
+		}
+		if undoFiles && mgr != nil && len(liveIDs) > 0 {
+			// 在单次独占撤销锁保护内完成「磁盘回滚 -> 截断数据库 -> 失败则同锁逆序补偿」，彻底消除无锁窗口与静默吞错。
+			if _, err := mgr.UndoFilesWithCommit(sid, cwd, liveIDs, runningCWDs, commitTrunc); err != nil {
+				if truncErr != nil {
+					truncErr = err
+					log.Printf("plume: revert truncate+rollback error for session %q: %v", sid, err)
+				} else {
+					undoErr = err
+				}
+			}
+		} else {
+			if err := commitTrunc(); err != nil {
+				log.Printf("plume: revert truncate error for session %q: %v", sid, err)
+			}
+		}
+		apply := func() {
+			view.Truncating = false
+			st.Submitting = false
+			if view.Disposed || a.Views[sid] != view {
+				if a.AgentRuntime.Workflow.RevertModal == st {
+					a.AgentRuntime.Workflow.RevertModal = nil
+				}
+				return
+			}
+			if undoErr != nil {
+				a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(undoErr.Error()), Type: "error"})
+				// 异步重新预演更新弹窗中受阻原因，绝不在主线程同步读盘，也不关闭弹窗方便用户选择「仅撤回消息」。
+				refs, ids := CollectChangeRefsFromSeq(view, seq)
+				st.ChangeIDs = ids
+				if mgr != nil {
+					st.Checking = true
+					computeRevertPlanAsync(a, mgr, st, refs)
+				}
+				return
+			}
+			if truncErr != nil {
+				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(truncErr.Error()), Type: "error"})
+				return
+			}
+			if a.AgentRuntime.Workflow.RevertModal == st {
+				a.AgentRuntime.Workflow.RevertModal = nil
+			}
+			kept := make([]*state.ChatMessage, 0, len(view.Messages))
+			var targetMsg *state.ChatMessage
+			for _, m := range view.Messages {
+				if m.Seq == seq {
+					targetMsg = m
+				}
+				if m.Seq >= 0 && m.Seq < seq {
+					kept = append(kept, m)
+				}
+			}
+			view.Messages = kept
+			view.CompactionRuns = ctxRec.Runs
+			view.ContextEstimate = ctxRec.Estimate
+			view.LastStop = updated.Stop
+			sidebarsess.ReplaceSessionSummary(a, updated)
+			a.AgentRuntime.Workflow.EnsureInit()
+			a.AgentRuntime.Workflow.Delivery.Bump()
+			if undoFiles {
+				refreshAfterDiskChange(a, cwd)
+			}
+			if isEdit {
+				if model, ok := chatmodelmenu.ModelForSession(a, sid); ok && startTurn != nil && view.Cancel == nil {
+					startTurn(view, editedText, editedImages, false, model, editedFileRefs...)
+				}
+			} else if a.CurrentID == sid {
+				a.InputHistoryCursor = -1
+				a.InputHistoryBackup = ""
+				restoredDraft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, targetMsg)
+				if targetMsg == nil {
+					restoredDraft = restoreFallback
+				}
+				a.PendingDraft = restoredDraft
+				a.PendingDraftSet = true
+				a.PendingFocus = true
+				a.PendingFocusEnd = true
+				a.Attachments = restoredAtts
+			}
+			deskwin.NotifyPopoutWindows(a)
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}
+	if update == nil {
+		run()
+		return
+	}
+	a.TurnWG.Add(1)
+	go func() {
+		defer a.TurnWG.Done()
+		run()
+	}()
+}

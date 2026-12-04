@@ -32,6 +32,8 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 	if a.Agent != nil && view.Id != "" {
 		a.Agent.DeliveryBus().ForgetSession(view.Id)
 	}
+	a.DismissApprovalsForSession(view.Id)
+	a.AgentRuntime.Workflow.CleanupSession(view.Id, view.UiKey())
 	if view.Cancel != nil {
 		view.Cancel()
 		view.Cancel = nil

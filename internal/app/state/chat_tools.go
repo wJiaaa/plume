@@ -4,7 +4,10 @@ package state
 import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui/editor"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"strings"
 	"sync"
@@ -56,6 +59,8 @@ type ToolCallEntry struct {
 	DiffTruncated  int
 	DiffState      *editor.DiffState
 	DiffFits       bool
+	Changes        *llm.FileChangeRef
+	Details        json.RawMessage
 	ReadEdState    *editor.State
 	ReadEdFits     bool
 	ReadEdParsed   bool
@@ -73,8 +78,13 @@ type ToolGroupMember struct {
 }
 
 type PendingApproval struct {
+	Kind        statewf.HumanRequestKind
 	Req         agent.ApprovalRequest
 	RespCh      chan agent.ApprovalDecision
+	HumanReq    *workflow.HumanRequest
+	HumanRespCh chan workflow.HumanResponse
+	AskPayload  *statewf.AskUserPayload
+	PlanPayload *statewf.PlanPayload
 	DiffState   *editor.DiffState
 	DiffFits    bool
 	ExpiresAt   time.Time
@@ -84,7 +94,7 @@ type PendingApproval struct {
 }
 
 func (tc *ToolCallEntry) IsRealFailure() bool {
-	return tc.Done && tc.IsError && tc.Status != "stopped" && tc.Status != "denied"
+	return tc.Done && tc.IsError && tc.Status != "stopped" && tc.Status != "denied" && tc.Status != "unanswered"
 }
 
 func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
@@ -247,4 +257,36 @@ type ContextUsageInfo struct {
 	CacheWrite  int
 	Segments    []ContextSegment
 	MemoryFiles []session.MemoryFileToken
+}
+
+// DismissApprovalsForSession 同步清除指定会话在主窗队列中的全部待审批/问答/计划请求并唤醒阻塞通道，
+// 防止删除或弃置会话后底栏残留幽灵确认横幅或泄漏后台等待协程。
+func (a *App) DismissApprovalsForSession(sessionID string) {
+	if a == nil || sessionID == "" || len(a.Approvals) == 0 {
+		return
+	}
+	kept := a.Approvals[:0]
+	for _, pa := range a.Approvals {
+		if pa != nil && pa.Req.SessionID == sessionID {
+			pa.SettleOnce.Do(func() { pa.Answering = true })
+			if pa.RespCh != nil {
+				select {
+				case pa.RespCh <- agent.DecisionDeny:
+				default:
+				}
+			}
+			if pa.HumanRespCh != nil {
+				select {
+				case pa.HumanRespCh <- workflow.HumanResponse{Declined: true}:
+				default:
+				}
+			}
+			if a.CollapsedApprovalID == pa.Req.ID {
+				a.CollapsedApprovalID = ""
+			}
+			continue
+		}
+		kept = append(kept, pa)
+	}
+	a.Approvals = kept
 }

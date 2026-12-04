@@ -14,7 +14,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -140,72 +140,38 @@ func gitChangeDiffItems(changes []gitutil.FileChange, staged bool) (items []gitu
 	return items, added, removed
 }
 
-// buildGitDiffToolbar 渲染对齐 Electron .plume-diff-bar 的 34px 固定工具栏。
+// buildGitDiffToolbar 复用 diffstream.Toolbar 渲染 34px 固定工具栏，并附加树形/平铺切换按钮。
 func (a *view) buildGitDiffToolbar(c *ui.Context, tabID, files, added, removed int, expanded, canSplit, reduced bool, p theme.Palette, m locales.Messages, onToggleAll func()) {
-	ui.Row(c.Key(fmt.Sprintf("git-diff-bar-%d", tabID))).Shrink(0).FillWidth().Height(34).
-		Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).Background(p.Shell).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Text(c, m.GitDiffFileCount(files)).FontSize(12).FontFeatures("tnum").
-			TextColor(p.InkMuted).SingleLine().Shrink(0)
-		gitDiffStatRow(c, p, added, removed, false)
-
-		ui.Spacer(c).MinWidth(4)
-
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-			toggleTip := m.GitDiffExpandAll()
-			toggleIcon := icons.ChevronsUpDown
-			if expanded {
-				toggleTip = m.GitDiffCollapseAll()
-				toggleIcon = icons.ChevronsDownUp
-			}
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        fmt.Sprintf("git-toggle-all-%d", tabID),
-				Icon:       toggleIcon,
-				Label:      toggleTip,
-				Tooltip:    toggleTip,
-				Size:       22,
-				IconSize:   13,
-				Radius:     p.RBtn,
-				ShrinkZero: true,
-				OnClick:    onToggleAll,
-			})
-
-			if canSplit {
-				sel := 0
-				if a.Prefs.DiffSplit {
-					sel = 1
-				}
-				opts := []form.SegmentedOption{
-					{Label: m.GitDiffUnified(), Tooltip: m.GitDiffUnified(), Icon: icons.Rows3, IconSize: 12.5, IconOnly: true},
-					{Label: m.GitDiffSplit(), Tooltip: m.GitDiffSplit(), Icon: icons.Columns, IconSize: 12.5, IconOnly: true},
-				}
-				if form.SegmentedOptions(c, p, fmt.Sprintf("git-layout-seg-%d", tabID), &sel, opts, true, reduced) {
-					a.Prefs.DiffSplit = sel == 1
-					a.SavePreferences()
-				}
-			}
-
-			wrapEnabled := a.Prefs.DiffWrapEnabled()
-			wrapTip := m.GitDiffWrap()
-			if wrapEnabled {
-				wrapTip = m.GitDiffUnwrap()
-			}
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        fmt.Sprintf("git-diff-wrap-%d", tabID),
-				Icon:       icons.WrapText,
-				Label:      wrapTip,
-				Tooltip:    wrapTip,
-				Size:       22,
-				IconSize:   13,
-				Radius:     p.RBtn,
-				Active:     wrapEnabled,
-				ShrinkZero: true,
-				OnClick: func() {
-					a.Prefs.DiffWrap = state.BoolPtr(!wrapEnabled)
-					a.SavePreferences()
-				},
-			})
-
+	wrapEnabled := a.Prefs.DiffWrapEnabled()
+	wrapTip := m.GitDiffWrap()
+	if wrapEnabled {
+		wrapTip = m.GitDiffUnwrap()
+	}
+	diffstream.Toolbar(c, p, diffstream.ToolbarSpec{
+		Key:            fmt.Sprintf("git-diff-bar-%d", tabID),
+		FileCountText:  m.GitDiffFileCount(files),
+		TotalAdded:     added,
+		TotalRemoved:   removed,
+		AnyExpanded:    expanded,
+		CanSplit:       canSplit,
+		Split:          a.Prefs.DiffSplit,
+		Wrap:           wrapEnabled,
+		Reduced:        reduced,
+		ExpandAllTip:   m.GitDiffExpandAll(),
+		CollapseAllTip: m.GitDiffCollapseAll(),
+		UnifiedLabel:   m.GitDiffUnified(),
+		SplitLabel:     m.GitDiffSplit(),
+		WrapTip:        wrapTip,
+		OnToggleAll:    onToggleAll,
+		OnSplitChange: func(split bool) {
+			a.Prefs.DiffSplit = split
+			a.SavePreferences()
+		},
+		OnWrapToggle: func() {
+			a.Prefs.DiffWrap = state.BoolPtr(!wrapEnabled)
+			a.SavePreferences()
+		},
+		TailSlot: func() {
 			treeTip := m.GitDiffTreeView()
 			treeIcon := icons.FolderTree
 			if a.Prefs.DiffTreeView {
@@ -227,7 +193,7 @@ func (a *view) buildGitDiffToolbar(c *ui.Context, tabID, files, added, removed i
 					a.SavePreferences()
 				},
 			})
-		})
+		},
 	})
 }
 
