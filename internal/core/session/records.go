@@ -166,15 +166,22 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 }
 
 // TruncateFrom 删除会话里 seq >= fromSeq 的全部消息（用于撤回与编辑重发），与摘要计数在同一事务内提交。
+// 事务成功后在锁外触发 OnTruncated，传递被截断轮次中所有 tool_use 的 CallID 列表供上层精准清理后台任务与唤醒。
 func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int) (Summary, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	summary, _, err := s.readSummary(ctx, sessionID)
 	if err != nil {
+		s.mu.Unlock()
 		return Summary{}, err
+	}
+	removedCallIDs, err := s.collectRemovedToolCallIDsLocked(ctx, sessionID, fromSeq)
+	if err != nil {
+		s.mu.Unlock()
+		return Summary{}, locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 	}
 	remainRows, err := s.db.Query(ctx, "SELECT COUNT(*) FROM records WHERE session_id = ? AND seq < ?", sessionID, fromSeq)
 	if err != nil {
+		s.mu.Unlock()
 		return Summary{}, locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 	}
 	remain := 0
@@ -186,6 +193,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	summary.Stop = nil
 	body, err := json.Marshal(summary)
 	if err != nil {
+		s.mu.Unlock()
 		return Summary{}, err
 	}
 	ctxArg := s.keptContextArgLocked(ctx, sessionID, fromSeq, remain)
@@ -204,14 +212,18 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		},
 	})
 	if err != nil {
+		s.mu.Unlock()
 		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 	}
 	if s.drafts != nil {
 		s.drafts.dropMem(sessionID)
 	}
 	if err := s.rebuildSessionMediaRefsLocked(ctx, sessionID); err != nil {
+		s.mu.Unlock()
 		return Summary{}, locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 	}
+	s.mu.Unlock()
+	s.fireTruncated(sessionID, removedCallIDs)
 	return summary, nil
 }
 

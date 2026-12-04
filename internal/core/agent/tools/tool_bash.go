@@ -1,26 +1,29 @@
-// tool_bash.go 实现沙盒隔离的 Shell 命令执行工具与流式实时输出缓冲。
+// tool_bash.go 实现沙盒隔离的 Shell 命令执行工具：两层改道、随包 rg PATH、scratch 日志与 35.4k 缓冲、POSIX 退出码、后台启动与 120s 自动转后台。
 package tools
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/runtime/bgjobs"
+	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
-	"plume/internal/core/workspace/filechanges"
-	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 )
 
-// --- bash ---
+const maxBashCaptureBytes = 256 * 1024
+
+// bashAutoBackgroundDelay 为未传 timeout 时自动转后台的默认时长（单测可替换以瞬时触发）。
+var bashAutoBackgroundDelay = toolsruntime.DefaultAutoBackgroundDelay
 
 type bashTool struct{}
 
@@ -34,166 +37,119 @@ func (bashTool) Meta() prompt.ToolMeta {
 func (bashTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "bash",
-		Description: "在当前工作目录执行 shell 命令（受当前权限模式与沙箱约束）。如需离开沙箱执行，传 escalate=true 并说明 reason。",
+		Description: "在当前工作目录执行 shell 命令（受当前权限模式与沙箱约束）。优先使用专用工具 read/ls/grep/glob；未传 timeout 时满 120s 自动转后台，传 timeout 硬杀上限 600s；可传 run_in_background=true 立即后台运行；如需离开沙箱传 escalate=true 并说明 reason。",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"command":     map[string]any{"type": "string", "description": "要执行的 shell 命令"},
-				"description": map[string]any{"type": "string", "description": "一句话说明这条命令要做什么"},
-				"timeout_sec": map[string]any{"type": "integer", "description": "超时秒数（默认 30，上限 120）"},
-				"escalate":    map[string]any{"type": "boolean", "description": "是否申请离开沙箱运行（必须人工批准）"},
-				"reason":      map[string]any{"type": "string", "description": "申请提权的理由"},
+				"command":           map[string]any{"type": "string", "description": "要执行的 shell 命令"},
+				"description":       map[string]any{"type": "string", "description": "一句话说明这条命令要做什么"},
+				"timeout":           map[string]any{"type": "integer", "description": "硬杀超时毫秒数（上限 600000；不传则满 120000ms 自动转后台）"},
+				"timeout_sec":       map[string]any{"type": "integer", "description": "硬杀超时秒数（兼容别名，上限 600）"},
+				"run_in_background": map[string]any{"type": "boolean", "description": "立即放到后台执行并返回 job_id"},
+				"escalate":          map[string]any{"type": "boolean", "description": "是否申请离开沙箱运行（必须人工批准）"},
+				"reason":            map[string]any{"type": "string", "description": "申请提权的理由"},
 			},
 			"required": []string{"command"},
 		},
 	}
 }
 
+type bashArgs struct {
+	Command         string `json:"command"`
+	Description     string `json:"description"`
+	TimeoutMS       int    `json:"timeout"`
+	TimeoutSec      int    `json:"timeout_sec"`
+	RunInBackground bool   `json:"run_in_background"`
+	Escalate        bool   `json:"escalate"`
+	Reason          string `json:"reason"`
+	Justification   string `json:"justification"`
+}
+
 func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	var args struct {
-		Command     string `json:"command"`
-		Description string `json:"description"`
-		TimeoutSec  int    `json:"timeout_sec"`
-		Escalate    bool   `json:"escalate"`
-		Reason      string `json:"reason"`
-	}
+	var args bashArgs
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Command) == "" {
 		return agent.ToolOutput{Content: "缺少 command 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("bash")}
 	}
-
-	desc := strings.TrimSpace(args.Description)
-	label := desc
-	if label == "" {
-		label = args.Command
-		if r := []rune(label); len(r) > 42 {
-			label = string(r[:42]) + "…"
-		}
+	if strings.TrimSpace(args.Reason) == "" && strings.TrimSpace(args.Justification) != "" {
+		args.Reason = args.Justification
 	}
 
-	// 经统一审批矩阵引擎决定沙箱策略、只读拦截与是否需要人工审批。
-	dec := approval.EvaluateBash(tc.Scope, args.Command, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly, args.Escalate, args.Reason)
-	if dec.Denied {
-		return agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: locales.ToolSummaryDeniedRun(label)}
-	}
-	policy := sandbox.Policy{
-		Mode:          sandbox.Mode(dec.Sandbox),
-		WorkspaceRoot: tc.Scope.CWD,
-		ScratchDirs:   tc.Scope.ScratchDirs,
-		DataDir:       tc.Scope.DataDir,
-	}
-	askTitle := locales.ToolAskBashTitle()
-	if args.Escalate {
-		askTitle = locales.ToolAskBashEscalateTitle()
+	// 两层改道在审批之前执行，避免对本应改用专用工具的命令弹出审批。
+	if rerouted, ok := tryBashReroute(ctx, tc, args); ok {
+		return rerouted
 	}
 
-	if dec.NeedAsk {
-		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:    "bash",
-			Title:       askTitle,
-			Summary:     label,
-			Reason:      dec.Reason,
-			Detail:      args.Command,
-			Subject:     dec.Subject,
-			Plugin:      dec.Plugin,
-			AllowAlways: dec.AllowAlways,
-		})
-		if err != nil || !ok {
-			status := "denied"
-			if ctx.Err() != nil {
-				status = "stopped"
-			}
-			return agent.ToolOutput{Content: "用户拒绝了执行命令：" + args.Command, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRun(label)}
-		}
+	policy, denied := toolsruntime.AuthorizeCommand(ctx, tc, "bash", args.Command, args.Description, args.Escalate, args.Reason)
+	if denied != nil {
+		return *denied
 	}
 
-	timeout := defaultBashTimeout
-	if args.TimeoutSec > 0 {
-		timeout = min(time.Duration(args.TimeoutSec)*time.Second, maxBashTimeout)
+	rgDir := ""
+	if rgBin := findRipgrepBinary(); rgBin != "" {
+		rgDir = filepath.Dir(rgBin)
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	prep, err := sandbox.PrepareCommand(runCtx, policy, args.Command, tc.Scope.CWD)
-	if err != nil {
-		if errors.Is(err, sandbox.ErrUnavailable) {
-			return agent.ToolOutput{
-				Content: err.Error() + "。如确实需要运行，可带 escalate=true 并说明理由向用户申请提权。",
-				IsError: true,
-				Summary: locales.ToolSummarySandboxUnavailable(label),
-			}
-		}
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryStartCmdFailed()}
+	spec := toolsruntime.BashExecSpec{
+		Command:             args.Command,
+		Description:         args.Description,
+		TimeoutMS:           args.TimeoutMS,
+		TimeoutSec:          args.TimeoutSec,
+		AutoBackgroundDelay: bashAutoBackgroundDelay,
+		Policy:              policy,
+		RipgrepDir:          rgDir,
 	}
-	defer prep.Cleanup()
-
-	var cmdObs *filechanges.CommandObserver
-	if tc != nil && tc.FileChanges != nil && !approval.IsReadOnlyCommand(args.Command) {
-		var obsErr error
-		cmdObs, obsErr = tc.FileChanges.BeginCommandObservation(ctx, tc.SessionID, tc.Scope.CWD, tc.Scope.DataDir)
-		if obsErr != nil {
-			return agent.ToolOutput{Content: obsErr.Error(), IsError: true, Summary: locales.ToolSummaryDeniedRun(label)}
-		}
+	if args.RunInBackground {
+		return toolsruntime.RunBashBackground(tc, spec)
 	}
 
-	streamW := &liveToolWriter{emit: tc.EmitOutput}
-	prep.Cmd.Stdout = streamW
-	prep.Cmd.Stderr = streamW
-	runErr := prep.Run()
-	streamW.Flush()
-	var changeRef *llm.FileChangeRef
-	if cmdObs != nil {
-		changeRef = cmdObs.Finish(context.WithoutCancel(ctx))
-	}
-	rawOut := strings.TrimRight(streamW.String(), "\n")
-	output := rawOut
-	// 注入 ArtifactStore 时交由上层 compaction.FreshView（32 KiB 溢出落盘 artifact://），否则保留 24 KiB 硬截断。
-	if tc == nil || tc.Artifacts == nil {
-		output = truncateOutput(rawOut)
-	}
-	if output == "" {
-		output = "（没有输出）"
-	}
-
-	if runErr != nil {
-		if ctx.Err() != nil {
-			return agent.ToolOutput{
-				Content: output,
-				IsError: true,
-				Status:  "stopped",
-				Summary: locales.ToolSummaryStoppedCmd(label),
-				Changes: changeRef,
-			}
-		}
-		if runCtx.Err() == context.DeadlineExceeded {
-			return agent.ToolOutput{
-				Content: fmt.Sprintf("命令超时（%s）：\n%s", timeout, output),
-				IsError: true,
-				Summary: locales.ToolSummaryTimeoutCmd(label),
-				Changes: changeRef,
-			}
-		}
-		if policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
-			output += "\n\n[提示] 命令可能被沙箱拦截；如确需访问工作区外或受限系统服务，可向用户说明原因后带 escalate=true 重新申请。"
-		}
-		return agent.ToolOutput{
-			Content: fmt.Sprintf("命令退出失败（%v）：\n%s", runErr, output),
-			IsError: true,
-			Summary: locales.ToolSummaryFailedCmd(label),
-			Changes: changeRef,
-		}
-	}
-	summary := locales.ToolSummaryRanCmd(label)
-	if desc != "" {
-		summary = desc
-	}
-	return agent.ToolOutput{
-		Content: output,
-		Summary: summary,
-		Changes: changeRef,
-	}
+	liveW := &liveToolWriter{emit: tc.EmitOutput}
+	spec.LiveWriter = liveW
+	spec.FlushLive = liveW.Flush
+	return toolsruntime.RunBashForeground(ctx, tc, spec)
 }
 
-const maxBashCaptureBytes = 256 * 1024
+func tryBashReroute(ctx context.Context, tc *agent.ToolContext, args bashArgs) (agent.ToolOutput, bool) {
+	hasTool := func(name string) bool {
+		if tc != nil && tc.HasTool != nil {
+			return tc.HasTool(name)
+		}
+		switch name {
+		case "read", "ls", "grep", "glob":
+			return true
+		default:
+			return false
+		}
+	}
+	if sc := bgjobs.TranslateDirectShortcut(args.Command, args.Escalate, args.RunInBackground, hasTool); sc != nil {
+		if rawArgs, err := json.Marshal(sc.Args); err == nil {
+			var out agent.ToolOutput
+			switch sc.Tool {
+			case "read":
+				out = (readTool{}).Execute(ctx, tc, rawArgs)
+			case "ls":
+				out = (lsTool{}).Execute(ctx, tc, rawArgs)
+			case "grep":
+				out = (grepTool{}).Execute(ctx, tc, rawArgs)
+			}
+			if !out.IsError {
+				out.Content += bgjobs.ShortcutNoticeSuffix(sc.Tool)
+				if len(out.Details) == 0 {
+					out.Details, _ = json.Marshal(map[string]any{"kind": "reroute_shortcut", "tool": sc.Tool})
+				}
+			}
+			return out, true
+		}
+	}
+	if adv := bgjobs.CheckRerouteAdvice(args.Command, args.Escalate, args.RunInBackground, hasTool); adv != nil {
+		det, _ := json.Marshal(map[string]any{"kind": "reroute", "tool": adv.Tool})
+		return agent.ToolOutput{
+			Content: adv.Message,
+			IsError: true,
+			Summary: fmt.Sprintf("建议改用 %s 工具", adv.Tool),
+			Details: det,
+		}, true
+	}
+	return agent.ToolOutput{}, false
+}
 
 type liveToolWriter struct {
 	mu           sync.Mutex
@@ -219,8 +175,7 @@ func (w *liveToolWriter) Write(p []byte) (int, error) {
 	var flush string
 	if w.emit != nil && w.droppedBytes == 0 {
 		w.pending.Write(p)
-		now := time.Now()
-		if now.Sub(w.last) >= 80*time.Millisecond || w.pending.Len() >= 1024 {
+		if now := time.Now(); now.Sub(w.last) >= 80*time.Millisecond || w.pending.Len() >= 1024 {
 			flush = w.pending.String()
 			w.pending.Reset()
 			w.last = now

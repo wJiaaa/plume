@@ -26,6 +26,7 @@ type PromptConfig struct {
 	Shell              *prompt.ShellInfo
 	ParentID           string
 	IsSubsession       bool
+	IsSidechat         bool
 }
 
 // BuildSystemPrompt 构造不带日期的 8 段基础系统提示词并拼入已注册钩子的附加段落（兼容既有直接调用）。
@@ -246,7 +247,7 @@ func (a *Agent) prepareStepContext(
 		Persona:             persona,
 	})
 	freshSections = appendHookPromptSections(freshSections, req.Scope.CWD, req.Scope.ExtraRoots, hooks)
-	isTopLevel := !req.Prompt.IsSubsession
+	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
 	if isTopLevel {
 		freshSections = append(freshSections, prompt.Section{ID: "choices", Text: workflow.ChoicesPrompt})
 	}
@@ -292,7 +293,7 @@ func applyBeforeModelHooks(ctx context.Context, history []llm.Message, hooks []H
 	return msgs
 }
 
-func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *PermissionMode, effReadOnly bool) *ToolContext {
+func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
 	a.alwaysMu.Lock()
 	alwaysStore := a.alwaysStore
 	a.alwaysMu.Unlock()
@@ -312,6 +313,7 @@ func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *
 		alwaysMu:          &a.alwaysMu,
 		alwaysAllow:       a.sessionAlwaysMap(req.SessionID),
 	}
+	a.populateRuntimeToolContext(tc, req, isTopLevel)
 	tc.OnPlanApproved = func(enableAuto bool) {
 		tc.EffectiveReadOnly = false
 		req.Prompt.ReadOnly = false

@@ -62,3 +62,8 @@ func StartTerminal(a *state.App, tab *state.PanelTab) {
 func StopTerminal(a *state.App, tab *state.PanelTab) {
 	(&view{App: a}).stopTerminal(tab)
 }
+
+// NewTerminalExecutor 创建实现 bgjobs.TerminalExecutor 纯 Go 契约的会话终端执行器。
+func NewTerminalExecutor(a *state.App) *Executor {
+	return NewExecutor(a)
+}

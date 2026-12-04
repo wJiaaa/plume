@@ -104,6 +104,9 @@ type Store struct {
 	closed            bool
 	drafts            *draftManager
 	walThresholdBytes int64
+	hookMu            sync.RWMutex
+	onDeleted         []func(sessionID string)
+	onTruncated       []func(sessionID string, removedToolCallIDs []string)
 }
 
 func (s *Store) Path() string {
@@ -266,14 +269,16 @@ func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effor
 // Delete 永久删除会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.drafts != nil {
 		s.drafts.dropMem(sessionID)
 	}
 	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
+		s.mu.Unlock()
 		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
 	}
 	s.reclaimAfterDeleteLocked(ctx)
+	s.mu.Unlock()
+	s.fireDeleted(sessionID)
 	return nil
 }
 

@@ -35,6 +35,7 @@ type RichModel interface {
 // TurnRequest 描述一轮对话的输入、工作区边界、权限档、审批与人工交互入口。
 type TurnRequest struct {
 	SessionID           string
+	TurnID              string
 	Text                string
 	DisplayText         string
 	Attachments         []llm.Content
@@ -98,6 +99,7 @@ type Agent struct {
 	resources   *resources.Router
 	fileChanges *filechanges.Manager
 	deliveryBus *delivery.Bus
+	rt          runtimeHandles
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
 	repWatch    map[string]*guard.RepetitionWatch
@@ -160,6 +162,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		result.UserSeq = seq
 	}
 
+	turn := a.beginTurnObservation(ctx, &req)
 	maxSteps := req.MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = defaultMaxSteps
@@ -169,14 +172,14 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	var toolMetas []prompt.ToolMeta
 	var hooks []Hook
 	if a.registry != nil && !req.DisableTools {
-		toolDefs = a.registry.Definitions()
-		toolMetas = a.registry.ToolMetas()
+		toolDefs = a.registry.DefinitionsFor(turn.isTopLevel)
+		toolMetas = a.registry.ToolMetasFor(turn.isTopLevel)
 		hooks = a.registry.Hooks()
 	}
 
 	effReadOnly := workflow.EffectiveReadOnly(ctx, a.store, req.SessionID, req.Prompt.ReadOnly)
 	req.Prompt.ReadOnly = effReadOnly
-	tc := a.newTurnToolContext(ctx, &req, &perm, effReadOnly)
+	tc := a.newTurnToolContext(ctx, &req, &perm, effReadOnly, turn.isTopLevel)
 
 	if a.store != nil && req.SessionID != "" {
 		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
@@ -249,6 +252,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			Timestamp: startedAt,
 		}
 		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, cb)
+		a.observeModelStep(turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if a.tryRecoverContextOverflow(ctx, model, req, cb, history, &ctxRec, lastReqAt, modelErr, &overflowStage) {
 			// 原位重试当前步：不递增 step、不触发 OnStepStart、不丢失 pendingContinue/nextSyntheticNote/steeredInTurn。
 			retryingStep = true

@@ -58,6 +58,7 @@ func (a *Agent) finishTurnStop(ctx context.Context, sessionID string, reason ses
 		// 停机标记持久化失败时仍将结果通过 TurnResult 返回给内存视图。
 		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
 	}
+	a.observeTurnEnd(sessionID, reason, errMsg)
 	return st
 }
 

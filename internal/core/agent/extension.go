@@ -10,6 +10,9 @@ import (
 
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -87,15 +90,22 @@ type ToolOutput struct {
 // ToolContext 为一次工具调用提供工作区边界、权限档、审批、资源路由与只读会话库访问。
 type ToolContext struct {
 	SessionID         string
+	TurnID            string
 	CallID            string
+	IsTopLevel        bool
 	Scope             workspace.Scope
 	Permission        PermissionMode
 	EffectiveReadOnly bool // 计划模式开启或继承自父会话时为 true，本体强拒写工具并锁死只读沙箱
 	OnOutput          func(chunk string)
 	Store             *session.Store
+	Scratch           *scratch.Manager
 	Artifacts         *scratch.ArtifactStore
 	Resources         *resources.Router
 	FileChanges       *filechanges.Manager
+	BgJobs            *bgjobs.Manager
+	Wakeups           *wakeups.Manager
+	Diagnostics       *diagnostics.Store
+	HasTool           func(name string) bool
 	HumanRequester    workflow.HumanRequester
 	LaunchPlanSession workflow.PlanSessionLauncher
 	OnPlanApproved    func(enableAuto bool)
@@ -104,6 +114,7 @@ type ToolContext struct {
 	alwaysStore       *AlwaysAllowStore
 	alwaysMu          *sync.Mutex
 	alwaysAllow       map[string]bool
+	observer          diagnostics.Observer
 }
 
 // AskHuman 通过 30 分钟非审批通道向用户发问或提交计划，不经权限模式、alwaysAllow 与审批钩子。
@@ -158,10 +169,12 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 		}
 	}
 	if tc.approver == nil {
+		observeApproval(tc, req, false, nil)
 		return false, nil
 	}
 	dec, err := tc.approver(ctx, req)
 	if err != nil {
+		observeApproval(tc, req, false, err)
 		return false, err
 	}
 	switch dec {
@@ -178,10 +191,13 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 				tc.alwaysMu.Unlock()
 			}
 		}
+		observeApproval(tc, req, true, nil)
 		return true, nil
 	case DecisionAllowOnce:
+		observeApproval(tc, req, true, nil)
 		return true, nil
 	default:
+		observeApproval(tc, req, false, nil)
 		return false, nil
 	}
 }
@@ -189,6 +205,11 @@ func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, 
 // ToolMetadataProvider 由工具按需实现，声明所属插件、内置身份与行为类别，用于确定性工具排序与提示词点名。
 type ToolMetadataProvider interface {
 	Meta() prompt.ToolMeta
+}
+
+// TopLevelOnlyTool 由仅允许顶层会话（非子会话、非侧聊独立会话）暴露的工具实现。
+type TopLevelOnlyTool interface {
+	TopLevelOnly() bool
 }
 
 // Tool 是内置或未来扩展工具统一实现的 Go 接口。
@@ -240,54 +261,51 @@ func (r *Registry) RegisterHook(h Hook) {
 }
 
 // Definitions 返回经 4 组确定性规则排序后的工具定义列表，以保证多轮之间工具表顺序与前缀缓存稳定。
-func (r *Registry) Definitions() []llm.ToolDefinition {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	defs := make([]llm.ToolDefinition, 0, len(r.order))
-	metas := make(map[string]prompt.ToolMeta, len(r.order))
-	for _, name := range r.order {
-		t := r.tools[name]
-		def := t.Definition()
-		defs = append(defs, def)
-		if mp, ok := t.(ToolMetadataProvider); ok {
-			m := mp.Meta()
-			if m.Name == "" {
-				m.Name = def.Name
-			}
-			metas[def.Name] = m
-		} else {
-			metas[def.Name] = prompt.ToolMeta{Name: def.Name}
-		}
-	}
-	return prompt.SortTools(defs, metas)
+func (r *Registry) Definitions() []llm.ToolDefinition { return r.DefinitionsFor(true) }
+
+// DefinitionsFor 按顶层会话资格过滤并返回确定性排序后的工具定义列表（非顶层隐藏 TopLevelOnly 工具）。
+func (r *Registry) DefinitionsFor(isTopLevel bool) []llm.ToolDefinition {
+	sorted, _ := r.sortedFiltered(isTopLevel)
+	return sorted
 }
 
 // ToolMetas 返回按当前确定性顺序排列的全部工具元数据，供系统提示词动态点名写文件与命令工具。
-func (r *Registry) ToolMetas() []prompt.ToolMeta {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	defs := make([]llm.ToolDefinition, 0, len(r.order))
-	metas := make(map[string]prompt.ToolMeta, len(r.order))
-	for _, name := range r.order {
-		t := r.tools[name]
-		def := t.Definition()
-		defs = append(defs, def)
-		if mp, ok := t.(ToolMetadataProvider); ok {
-			m := mp.Meta()
-			if m.Name == "" {
-				m.Name = def.Name
-			}
-			metas[def.Name] = m
-		} else {
-			metas[def.Name] = prompt.ToolMeta{Name: def.Name}
-		}
-	}
-	sorted := prompt.SortTools(defs, metas)
+func (r *Registry) ToolMetas() []prompt.ToolMeta { return r.ToolMetasFor(true) }
+
+// ToolMetasFor 按顶层会话资格过滤并返回与 DefinitionsFor 顺序一致的工具元数据列表。
+func (r *Registry) ToolMetasFor(isTopLevel bool) []prompt.ToolMeta {
+	sorted, metas := r.sortedFiltered(isTopLevel)
 	out := make([]prompt.ToolMeta, 0, len(sorted))
 	for _, d := range sorted {
 		out = append(out, metas[d.Name])
 	}
 	return out
+}
+
+func (r *Registry) sortedFiltered(isTopLevel bool) ([]llm.ToolDefinition, map[string]prompt.ToolMeta) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	defs := make([]llm.ToolDefinition, 0, len(r.order))
+	metas := make(map[string]prompt.ToolMeta, len(r.order))
+	for _, name := range r.order {
+		t := r.tools[name]
+		if !isTopLevel {
+			if tl, ok := t.(TopLevelOnlyTool); ok && tl.TopLevelOnly() {
+				continue
+			}
+		}
+		def := t.Definition()
+		defs = append(defs, def)
+		m := prompt.ToolMeta{Name: def.Name}
+		if mp, ok := t.(ToolMetadataProvider); ok {
+			m = mp.Meta()
+			if m.Name == "" {
+				m.Name = def.Name
+			}
+		}
+		metas[def.Name] = m
+	}
+	return prompt.SortTools(defs, metas), metas
 }
 
 func (r *Registry) Lookup(name string) (Tool, bool) {
@@ -371,19 +389,4 @@ func (a *Agent) resourceRouter() *resources.Router {
 	r := a.resources
 	a.alwaysMu.Unlock()
 	return r
-}
-
-// SetFileChangesManager 注入全局文件变更锁与私有快照管理器。
-func (a *Agent) SetFileChangesManager(mgr *filechanges.Manager) {
-	a.alwaysMu.Lock()
-	a.fileChanges = mgr
-	a.alwaysMu.Unlock()
-}
-
-// FileChangesManager 返回当前挂载的文件变更管理器。
-func (a *Agent) FileChangesManager() *filechanges.Manager {
-	a.alwaysMu.Lock()
-	mgr := a.fileChanges
-	a.alwaysMu.Unlock()
-	return mgr
 }

@@ -129,6 +129,7 @@ func (a *Agent) executeToolBatch(
 		callTC := *tc
 		callTC.CallID = call.ID
 		callTC.SoloToolCall = soloCall
+		a.observeToolStart(&callTC, call, start)
 		if cb.OnToolOutputDelta != nil {
 			callID := call.ID
 			callTC.OnOutput = func(chunk string) {
@@ -158,6 +159,7 @@ func (a *Agent) executeToolBatch(
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 		results[i] = res
+		a.observeToolDone(&callTC, call, res, start)
 		skipRep[i] = out.SkipRepetition
 		if out.Terminate != "" {
 			cbMu.Lock()
@@ -266,7 +268,7 @@ func isAllowedInPlanReadOnly(name string, tool Tool) bool {
 		return true
 	}
 	switch name {
-	case "bash", "todo_write", "ask_user", "submit_plan":
+	case "bash", "bash_output", "todo_write", "ask_user", "submit_plan":
 		return true
 	default:
 		return false

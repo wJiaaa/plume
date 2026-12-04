@@ -1,4 +1,4 @@
-// media_refs.go 维护 media_refs 会话媒体引用索引并提供启动与删会话时的孤儿原图/缩略图垃圾回收。
+// media_refs.go 维护 media_refs 会话媒体引用索引、孤儿媒体回收以及删除/截断生命周期钩子分发。
 package session
 
 import (
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,4 +197,68 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 		}
 	}
 	return removed, nil
+}
+
+// OnDeleted 注册会话永久删除成功后的生命周期回调（在释放内部锁后触发，可安全重入读库）。
+func (s *Store) OnDeleted(fn func(sessionID string)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.hookMu.Lock()
+	s.onDeleted = append(s.onDeleted, fn)
+	s.hookMu.Unlock()
+}
+
+// OnTruncated 注册会话截断成功后的生命周期回调，接收被截断记录内全部 tool_use 的 CallID 列表。
+func (s *Store) OnTruncated(fn func(sessionID string, removedToolCallIDs []string)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.hookMu.Lock()
+	s.onTruncated = append(s.onTruncated, fn)
+	s.hookMu.Unlock()
+}
+
+func (s *Store) fireDeleted(sessionID string) {
+	s.hookMu.RLock()
+	hooks := slices.Clone(s.onDeleted)
+	s.hookMu.RUnlock()
+	for _, fn := range hooks {
+		fn(sessionID)
+	}
+}
+
+func (s *Store) fireTruncated(sessionID string, removedCallIDs []string) {
+	s.hookMu.RLock()
+	hooks := slices.Clone(s.onTruncated)
+	s.hookMu.RUnlock()
+	for _, fn := range hooks {
+		fn(sessionID, slices.Clone(removedCallIDs))
+	}
+}
+
+func (s *Store) collectRemovedToolCallIDsLocked(ctx context.Context, sessionID string, fromSeq int) ([]string, error) {
+	rows, err := s.db.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq >= ? ORDER BY seq", sessionID, fromSeq)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	seen := make(map[string]bool)
+	for _, row := range rows.Values {
+		raw, _ := row[0].(string)
+		if raw == "" {
+			continue
+		}
+		var msg llm.Message
+		if json.Unmarshal([]byte(raw), &msg) != nil {
+			continue
+		}
+		for _, part := range msg.Content {
+			if part.Type == "tool_use" && part.ID != "" && !seen[part.ID] {
+				seen[part.ID] = true
+				ids = append(ids, part.ID)
+			}
+		}
+	}
+	return ids, nil
 }

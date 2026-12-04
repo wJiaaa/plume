@@ -1,0 +1,148 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"plume/internal/core/llm"
+)
+
+func TestStoreLifecycleHooksOnTruncatedAndDeleted(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 第 1 轮（seq 0..2）：包含 call-keep-1，截断 seq >= 3 时绝不应被收集。
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "第一轮问题"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role: llm.RoleAssistant,
+		Content: []llm.Content{
+			{Type: "tool_use", ID: "call-keep-1", Name: "bash", Input: json.RawMessage(`{"command":"echo 1"}`)},
+		},
+		StopReason: llm.StopToolUse,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{
+			{Type: "tool_result", ToolUseID: "call-keep-1", Name: "bash", Result: "1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 第 2 轮（seq 3..6）：包含 call-drop-1、call-drop-2、重复 call-drop-1 与 call-drop-3。
+	fromSeq, err := store.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "第二轮问题"}},
+	})
+	if err != nil || fromSeq != 3 {
+		t.Fatalf("fromSeq=%d err=%v", fromSeq, err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role: llm.RoleAssistant,
+		Content: []llm.Content{
+			{Type: "text", Text: "准备运行后台任务"},
+			{Type: "tool_use", ID: "call-drop-1", Name: "bash", Input: json.RawMessage(`{"command":"sleep 9","run_in_background":true}`)},
+			{Type: "tool_use", ID: "call-drop-2", Name: "schedule_wakeup", Input: json.RawMessage(`{"delay_seconds":60}`)},
+		},
+		StopReason: llm.StopToolUse,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{
+			{Type: "tool_result", ToolUseID: "call-drop-1", Name: "bash", Result: "started"},
+			{Type: "tool_result", ToolUseID: "call-drop-2", Name: "schedule_wakeup", Result: "scheduled"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role: llm.RoleAssistant,
+		Content: []llm.Content{
+			{Type: "tool_use", ID: "call-drop-1", Name: "bash_output", Input: json.RawMessage(`{}`)},
+			{Type: "tool_use", ID: "call-drop-3", Name: "monitor", Input: json.RawMessage(`{"command":"tail -f a"}`)},
+		},
+		StopReason: llm.StopToolUse,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotTruncSession string
+	var gotTruncCalls []string
+	var reentrantCount int
+	store.OnTruncated(func(sid string, removed []string) {
+		gotTruncSession = sid
+		gotTruncCalls = append([]string(nil), removed...)
+		// 篡改入参切片以验证后续钩子拿到独立副本。
+		if len(removed) > 0 {
+			removed[0] = "mutated"
+		}
+		// 回调内重入读取 Store 绝不能死锁。
+		if msgs, rerr := store.Messages(ctx, sid); rerr == nil {
+			reentrantCount = len(msgs)
+		}
+	})
+	var secondHookCalls []string
+	store.OnTruncated(func(_ string, removed []string) {
+		secondHookCalls = append([]string(nil), removed...)
+	})
+
+	var deletedIDs []string
+	store.OnDeleted(func(sid string) {
+		deletedIDs = append(deletedIDs, sid)
+		// 回调内重入 List 绝不能死锁。
+		_, _ = store.List(ctx)
+	})
+
+	// 截断不存在的会话失败时，绝不触发 OnTruncated。
+	if _, err := store.TruncateFrom(ctx, "nonexistent", 0); err == nil {
+		t.Fatal("截断不存在的会话应当报错")
+	}
+	if gotTruncSession != "" {
+		t.Fatalf("截断失败不应触发 OnTruncated，实际收到 %q", gotTruncSession)
+	}
+
+	// 正常截断 seq >= 3。
+	sum, err := store.TruncateFrom(ctx, sess.ID, fromSeq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.MessageCount != 3 || reentrantCount != 3 {
+		t.Fatalf("截断后应剩 3 条消息，sum=%+v reentrantCount=%d", sum, reentrantCount)
+	}
+	want := []string{"call-drop-1", "call-drop-2", "call-drop-3"}
+	if gotTruncSession != sess.ID || !reflect.DeepEqual(gotTruncCalls, want) {
+		t.Fatalf("OnTruncated 参数不匹配：sid=%q calls=%v want=%v", gotTruncSession, gotTruncCalls, want)
+	}
+	if !reflect.DeepEqual(secondHookCalls, want) {
+		t.Fatalf("第二个 OnTruncated 回调应收到未被篡改的副本：got=%v want=%v", secondHookCalls, want)
+	}
+
+	// 删除会话应触发 OnDeleted。
+	if err := store.Delete(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(deletedIDs, []string{sess.ID}) {
+		t.Fatalf("OnDeleted 回调异常：got=%v want=[%s]", deletedIDs, sess.ID)
+	}
+}

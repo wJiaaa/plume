@@ -80,6 +80,10 @@ func (a *view) runCommandInTerminal(c *ui.Context, raw string) {
 }
 
 func (a *view) startTerminal(tab *state.PanelTab) {
+	a.startTerminalWithEnv(tab, nil)
+}
+
+func (a *view) startTerminalWithEnv(tab *state.PanelTab, extraEnv map[string]string) {
 	tab.Gen++
 	gen := tab.Gen
 	tab.Title = ""
@@ -104,9 +108,10 @@ func (a *view) startTerminal(tab *state.PanelTab) {
 	}
 	initFontFamily := a.ResolvedCodeFont()
 	initFontSize := a.Prefs.CodeFontSizeValue()
+	env := mergeTerminalEnv(platform.FreshTerminalEnv(), extraEnv)
 	term, err := factory(terminal.Options{
 		Dir:              dir,
-		Env:              platform.FreshTerminalEnv(),
+		Env:              env,
 		Font:             terminal.Font{Family: initFontFamily, Size: initFontSize, LineHeight: 1.2},
 		Theme:            initTheme,
 		DarkTheme:        plumeTerminalDarkTheme,
