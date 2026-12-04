@@ -11,7 +11,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -65,7 +64,7 @@ func (a *view) buildRetrySettingsSection(c *ui.Context, p theme.Palette, m local
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Text(c, m.SettingsGeneralRetryGroup()).FontSize(12).FontWeight(500).TextColor(p.InkMuted).Padding(0, 2)
 		ui.Text(c, m.SettingsRetryIntro()).FontSize(11.5).TextColor(p.InkFaint).Padding(0, 2)
-		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
+		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Clip().
 			Dividers(1, p.LineSoft).Gap(1).Children(func() {
 			for _, f := range faults {
 				fault := f
@@ -87,20 +86,20 @@ func (a *view) buildRetryFaultRow(
 ) {
 	keyPrefix := "set-retry-" + string(kind)
 	ui.Column(c.Key(keyPrefix)).FillWidth().Children(func() {
-		hdr := ui.ButtonBase(c.Key(keyPrefix+"-hdr")).FillWidth().Padding(14, 16).
-			Cursor(ui.CursorPointer).Label(title)
-		bg := ui.Transparent
+		hdr := ui.ButtonBase(c.Key(keyPrefix+"-hdr")).FillWidth().Padding(12, 16).
+			Cursor(ui.CursorPointer).Label(title).Expanded(open)
+		arrowTarget := p.InkFaint
 		if hdr.Hovered() {
-			bg = p.CardHover
+			arrowTarget = p.InkMuted
 		}
-		p.Hover(hdr.Background(bg))
+		arrowCol := p.AnimateColor(hdr, "retry-chevron-col", arrowTarget, ui.Animation{
+			Duration:  anim.PlumeDurationBase,
+			Ease:      theme.EasePlumeOut,
+			NonMotion: true,
+		})
 		hdr.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				chevron := icons.Chevron
-				if open {
-					chevron = icons.ChevronDown
-				}
-				ui.Icon(c, chevron).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				anim.RotatingChevron(c, open, 13, arrowCol, 0, reduced)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
 					ui.Text(c, detail).FontSize(11.5).TextColor(p.InkFaint)
@@ -116,7 +115,7 @@ func (a *view) buildRetryFaultRow(
 			}
 		})
 
-		anim.PlumeCollapsibleBlock(c, keyPrefix+"-body", open, reduced, func() {
+		anim.PlumeCollapse(c, keyPrefix+"-body", open, reduced, func() {
 			a.buildRetryFaultEditor(c, p, m, kind, keyPrefix, rule)
 		})
 	})
@@ -132,7 +131,7 @@ func (a *view) buildRetryFaultEditor(c *ui.Context, p theme.Palette, m locales.M
 	maxIntervalSec := max(intervalSec, int(math.Round(float64(rule.MaxIntervalMs)/1000.0)))
 	linear := rule.Strategy == llm.RetryStrategyLinear
 
-	ui.Column(c).FillWidth().Padding(4, 16, 14, 38).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().Padding(0, 16, 14, 37).Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(16).Children(func() {
 			retryLabeledField(c, p, m.SettingsRetryTimes(), func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -17,44 +16,38 @@ const (
 	revealRowsTauMs      = 70.0
 )
 
-var collapseEaseOut = ui.CubicBezier(0.22, 1, 0.36, 1)
-
 // CollapseTransition 返回柔和展开上浮过渡（不保留收起残影，避免下方兄弟行上移重叠）。
 func CollapseTransition() ui.ElementTransition {
 	return ui.ElementTransition{
 		Duration: 220 * time.Millisecond,
-		Ease:     collapseEaseOut,
+		Ease:     theme.EasePlumeOut,
 		Enter:    &ui.Motion{Y: -4, Opacity: 0},
 	}
 }
 
-// CollapsibleBlock 使用 satin 折叠过渡实现常规分组与说明块的高度平滑展开/收起。
+// CollapsibleBlock 使用参与布局流的平滑高度裁切与透明度缓动展开/收起分组与说明块。
 func CollapsibleBlock(c *ui.Context, key string, open, reduced bool, body func()) {
-	ui.Column(c.Key(key)).FillWidth().Clip().Children(func() {
-		if !open {
-			return
-		}
-		inner := ui.Column(c.Key(key + "-inner")).FillWidth()
-		if !reduced {
-			transition := motion.Collapse()
-			transition.Height = true
-			theme.ApplyMotion(inner, transition)
-		}
-		if body != nil {
-			inner.Children(body)
-		}
-	})
+	Collapse(c, key, open, reduced, body)
 }
 
-// Collapse 以 300ms 高度裁切 + 200ms 透明度缓动展开/收起内容，返回上一帧露出的高度供调用方补偿滚动锚点。
+// Collapse 以 300ms 高度裁切 + 200ms 透明度缓动（对齐旧 Plume .plume-reveal）展开/收起内容，
+// 收起途中阻断内部输入（对齐 inert），返回上一帧露出的高度供调用方补偿滚动锚点。
 func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 {
 	target := float32(0)
 	if open {
 		target = 1
 	}
 	clip := ui.Column(c.Key(key)).FillWidth().Shrink(0)
-	grow := theme.AnimateToOrJump(clip, "collapse-grow", target, ui.Animation{Duration: collapseDurationSlow, Ease: collapseEaseOut}, reduced)
-	fade := theme.AnimateToOrJump(clip, "collapse-fade", target, ui.Animation{Duration: collapseDurationBase, Ease: collapseEaseOut}, reduced)
+	grow := theme.AnimateToOrJump(clip, "collapse-grow", target, ui.Animation{
+		Duration:  collapseDurationSlow,
+		Ease:      theme.EasePlumeOut,
+		NonMotion: true,
+	}, reduced)
+	fade := theme.AnimateToOrJump(clip, "collapse-fade", target, ui.Animation{
+		Duration:  collapseDurationBase,
+		Ease:      theme.EasePlumeOut,
+		NonMotion: true,
+	}, reduced)
 	if !open && grow == 0 {
 		return 0
 	}
@@ -63,6 +56,9 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 	var body ui.Element
 	clip.Children(func() {
 		body = ui.Column(c.Key(key + "-body")).FillWidth().Shrink(0)
+		if !open {
+			body.IgnoreInput(true)
+		}
 		if fn != nil {
 			body.Children(fn)
 		}
