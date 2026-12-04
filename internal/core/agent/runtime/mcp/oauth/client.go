@@ -48,13 +48,19 @@ func (r *Refresher) Do(ctx context.Context, refreshToken string, fn func(context
 	r.mu.Unlock()
 
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				call.tokens = nil
+				call.err = fmt.Errorf("mcp oauth: refresh panic: %v", rec)
+			}
+			r.mu.Lock()
+			delete(r.inflight, refreshToken)
+			r.mu.Unlock()
+			close(call.done)
+		}()
 		tok, err := fn(context.Background())
 		call.tokens = tok
 		call.err = err
-		close(call.done)
-		r.mu.Lock()
-		delete(r.inflight, refreshToken)
-		r.mu.Unlock()
 	}()
 
 	select {
@@ -72,6 +78,9 @@ type Authorizer struct {
 	base      http.RoundTripper
 	refresher *Refresher
 	now       func() time.Time
+
+	warnMu sync.RWMutex
+	warn   func(string)
 }
 
 // NewAuthorizer 创建绑定到指定服务与凭据存储的后台鉴权器。
@@ -94,14 +103,40 @@ func NewAuthorizer(store *Store, server ServerTarget, base http.RoundTripper, re
 	}
 }
 
-// HTTPClient 返回挂载了当前 Authorizer 的标准 *http.Client。
-func (a *Authorizer) HTTPClient() *http.Client {
-	return &http.Client{Transport: a}
+// SetWarn 注册后台存储/诊断告警回调，避免静默忽略非致命凭据更新错误。
+func (a *Authorizer) SetWarn(fn func(string)) {
+	a.warnMu.Lock()
+	a.warn = fn
+	a.warnMu.Unlock()
 }
 
-// RoundTrip 在发往 MCP 服务的 HTTP 请求中注入 Bearer 令牌，按需单飞刷新并处理 401/403 鉴权边界。
+func (a *Authorizer) warnf(msg string) {
+	a.warnMu.RLock()
+	fn := a.warn
+	a.warnMu.RUnlock()
+	if fn != nil && msg != "" {
+		fn(redactText(msg))
+	}
+}
+
+// HTTPClient 返回挂载了当前 Authorizer 且禁止跨站重定向的标准 *http.Client。
+func (a *Authorizer) HTTPClient() *http.Client {
+	return &http.Client{
+		Transport:     a,
+		CheckRedirect: checkSameOriginRedirect,
+	}
+}
+
+// RoundTrip 在发往 MCP 服务的同源 HTTP 请求中注入 Bearer 令牌，按需单飞刷新并处理 401/403 鉴权边界。
 func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
+	// 严格校验请求目标与配置服务同源，非同源请求绝不注入或透传 Authorization 令牌。
+	if !sameOriginWithServer(req.URL, a.server.URL) {
+		cloned := req.Clone(ctx)
+		cloned.Header.Del("Authorization")
+		return a.base.RoundTrip(cloned)
+	}
+
 	rec, err := a.store.Read(a.server)
 	if err != nil {
 		return nil, err
@@ -117,7 +152,7 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 	var bodySnapshot []byte
 	if req.Body != nil {
 		bodySnapshot, err = io.ReadAll(req.Body)
-		_ = req.Body.Close()
+		_ = req.Body.Close() // 请求体已完整读入快照，关闭原 Body 释放资源
 		if err != nil {
 			return nil, err
 		}
@@ -129,8 +164,10 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 			cloned.Body = io.NopCloser(bytes.NewReader(bodySnapshot))
 			cloned.ContentLength = int64(len(bodySnapshot))
 		}
-		if token != "" {
+		if token != "" && sameOriginWithServer(cloned.URL, a.server.URL) {
 			cloned.Header.Set("Authorization", "Bearer "+token)
+		} else {
+			cloned.Header.Del("Authorization")
 		}
 		return a.base.RoundTrip(cloned)
 	}
@@ -145,10 +182,13 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
+	allowLoopback := isLoopbackDebugURL(a.server.URL)
+	baseClient := noCrossOriginClient(&http.Client{Transport: a.base, Timeout: ChallengeTimeout}, allowLoopback)
+
 	if resp.StatusCode == http.StatusUnauthorized {
 		wwwAuth := resp.Header.Get("WWW-Authenticate")
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空小段错误体以复用底层连接
+		_ = resp.Body.Close()                                       // 即将重放或返回错误，释放响应体
 
 		// 若存在可用 refresh_token 且未待提权，单飞刷新后重放一次。
 		if rec.Tokens != nil && rec.Tokens.RefreshToken != "" && rec.StepUpScope == "" {
@@ -161,26 +201,33 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 					return retryResp, nil
 				}
 				wwwAuth = retryResp.Header.Get("WWW-Authenticate")
-				_, _ = io.Copy(io.Discard, io.LimitReader(retryResp.Body, 4096))
-				_ = retryResp.Body.Close()
-			} else {
-				_ = a.invalidateTokens(rec.Tokens.RefreshToken)
+				_, _ = io.Copy(io.Discard, io.LimitReader(retryResp.Body, 4096)) // 排空重试 401 响应体以复用连接
+				_ = retryResp.Body.Close()                                       // 释放重试响应体
+			} else if isPermanentRefreshFailure(rerr) {
+				if ierr := a.invalidateTokens(rec.Tokens.RefreshToken); ierr != nil {
+					a.warnf(fmt.Sprintf("清除 %s 已失效 OAuth 令牌失败：%v", a.server.Name, ierr))
+				}
+			} else if rerr != nil {
+				// 临时网络错误或上游 5xx：保留 refresh_token，向上返回刷新错误而不迫使用户重新登录。
+				return nil, rerr
 			}
 		}
 
 		// 检查目标是否真有 OAuth 元数据；无元数据时提示填写静态 Authorization 请求头。
 		params := ParseWWWAuthenticate(wwwAuth)
-		discovery, derr := Discover(ctx, &http.Client{Transport: a.base, Timeout: ChallengeTimeout}, a.server.URL, params.ResourceMetadataURL)
+		discovery, derr := Discover(ctx, baseClient, a.server.URL, params.ResourceMetadataURL)
 		if derr != nil {
 			var le *LoginError
 			if errors.As(derr, &le) && le.Code == LoginErrNoMetadata {
 				return nil, fmt.Errorf("MCP server %q requires authentication (401) but offers no OAuth metadata; add an Authorization header if it uses an API key", a.server.Name)
 			}
 		} else {
-			_ = a.store.Update(a.server, func(cur Record) *Record {
+			if uerr := a.store.Update(a.server, func(cur Record) *Record {
 				cur.Discovery = discovery
 				return &cur
-			})
+			}); uerr != nil {
+				a.warnf(fmt.Sprintf("保存 %s 的 OAuth 发现元数据失败：%v", a.server.Name, uerr))
+			}
 			if rec.Client != nil && rec.Client.Issuer != "" && discovery.AuthorizationServerURL != "" && !SameURL(rec.Client.Issuer, discovery.AuthorizationServerURL) {
 				return nil, &NeedsLoginError{Server: a.server.Name, Reason: ReasonIssuer}
 			}
@@ -197,19 +244,29 @@ func (a *Authorizer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode == http.StatusForbidden {
 		params := ParseWWWAuthenticate(resp.Header.Get("WWW-Authenticate"))
 		if params.Error == "insufficient_scope" {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空 403 响应体以复用连接
+			_ = resp.Body.Close()                                       // 释放响应体
 			if params.Scope != "" {
-				_ = a.store.Update(a.server, func(cur Record) *Record {
+				if uerr := a.store.Update(a.server, func(cur Record) *Record {
 					cur.StepUpScope = MergeScopes(cur.StepUpScope, params.Scope)
 					return &cur
-				})
+				}); uerr != nil {
+					a.warnf(fmt.Sprintf("记录 %s 的 OAuth 提权 scope 失败：%v", a.server.Name, uerr))
+				}
 			}
 			return nil, &NeedsLoginError{Server: a.server.Name, Reason: ReasonScope}
 		}
 	}
 
 	return resp, nil
+}
+
+func isPermanentRefreshFailure(err error) bool {
+	var te *TokenEndpointError
+	if !errors.As(err, &te) {
+		return false
+	}
+	return te.StatusCode == http.StatusBadRequest || te.StatusCode == http.StatusUnauthorized
 }
 
 func (a *Authorizer) dueForRefresh(rec Record) bool {
@@ -234,13 +291,17 @@ func (a *Authorizer) refreshTokens(ctx context.Context, rec Record) (*Record, er
 	if rec.Discovery != nil && rec.Discovery.AuthServerMetadata != nil {
 		tokenEndpoint = rec.Discovery.AuthServerMetadata.TokenEndpoint
 	}
+	allowLoopback := isLoopbackDebugURL(a.server.URL)
 	if tokenEndpoint == "" {
-		disc, err := Discover(ctx, &http.Client{Transport: a.base, Timeout: ChallengeTimeout}, a.server.URL, "")
+		disc, err := Discover(ctx, noCrossOriginClient(&http.Client{Transport: a.base, Timeout: ChallengeTimeout}, allowLoopback), a.server.URL, "")
 		if err != nil {
 			return nil, err
 		}
 		rec.Discovery = disc
 		tokenEndpoint = disc.AuthServerMetadata.TokenEndpoint
+	}
+	if _, err := ValidateEndpointURL(tokenEndpoint, allowLoopback); err != nil {
+		return nil, err
 	}
 	usedRefresh := rec.Tokens.RefreshToken
 	newTok, err := a.refresher.Do(ctx, a.server.ID+"\x00"+usedRefresh, func(rctx context.Context) (*Tokens, error) {
@@ -257,7 +318,8 @@ func (a *Authorizer) refreshTokens(ctx context.Context, rec Record) (*Record, er
 				form.Set("client_secret", rec.Client.ClientSecret)
 			}
 		}
-		tok, perr := postTokenEndpoint(rctx, &http.Client{Transport: a.base, Timeout: 30 * time.Second}, tokenEndpoint, form)
+		tokClient := noCrossOriginClient(&http.Client{Transport: a.base, Timeout: 30 * time.Second}, allowLoopback)
+		tok, perr := postTokenEndpoint(rctx, tokClient, tokenEndpoint, form, allowLoopback)
 		if perr != nil {
 			return nil, perr
 		}

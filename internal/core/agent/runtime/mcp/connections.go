@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,7 +37,6 @@ type Manager struct {
 
 	elicitMu      sync.RWMutex
 	elicitHandler ElicitHandler
-	elicitQueues  map[string]*sync.Mutex
 
 	openerMu sync.RWMutex
 	opener   DocumentPreviewOpener
@@ -93,7 +93,6 @@ func NewManager(opts ManagerOptions) *Manager {
 		external:       store.NewExternalRegistry(),
 		scratchMgr:     opts.Scratch,
 		elicitHandler:  opts.ElicitHandler,
-		elicitQueues:   make(map[string]*sync.Mutex),
 		opener:         opts.DocumentOpener,
 		slots:          make(map[string]*slot),
 		perSession:     make(map[string]map[string]*slot),
@@ -316,8 +315,12 @@ func (m *Manager) CloseSession(sessionID string) {
 	for _, sl := range toStop {
 		m.stopSlot(sl, StateDisabled)
 	}
-	_ = m.deferred.Delete(sessionID)
-	_ = m.documents.Remove(sessionID)
+	if err := m.deferred.Delete(sessionID); err != nil {
+		m.warnf(fmt.Sprintf("清理会话 %s 按需工具状态失败：%s", sessionID, transport.RedactText(err.Error())))
+	}
+	if err := m.documents.Remove(sessionID); err != nil {
+		m.warnf(fmt.Sprintf("清理会话 %s 嵌入文档快照失败：%s", sessionID, transport.RedactText(err.Error())))
+	}
 }
 
 // CloseAll 优雅停止全部连接与后台重连协程并等待完全退出，确保零进程与协程泄漏。
@@ -368,12 +371,20 @@ func (m *Manager) detachPerSessionLocked(serverID, sessionID string) []*slot {
 	return out
 }
 
-func (m *Manager) goBackground(fn func()) {
+// goBackground 在 m.mu.RLock() 内原子校验 m.closed 后登记 bgWG，彻底避免与 CloseAll 的 bgWG.Wait 竞态 panic。
+func (m *Manager) goBackground(fn func()) bool {
+	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		return false
+	}
 	m.bgWG.Add(1)
+	m.mu.RUnlock()
 	go func() {
 		defer m.bgWG.Done()
 		fn()
 	}()
+	return true
 }
 
 func (m *Manager) warnf(msg string) {

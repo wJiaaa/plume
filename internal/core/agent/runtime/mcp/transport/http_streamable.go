@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"plume/internal/infra/redact"
 )
 
 const (
@@ -29,13 +31,13 @@ type HTTPStatusError struct {
 	WWWAuthenticate string
 }
 
-// Error 返回可读 HTTP 错误消息。
+// Error 返回可读且已脱敏的 HTTP 错误消息。
 func (e *HTTPStatusError) Error() string {
 	if e == nil {
 		return ""
 	}
-	if strings.TrimSpace(e.Body) != "" {
-		return fmt.Sprintf("mcp http status %d: %s", e.StatusCode, strings.TrimSpace(e.Body))
+	if body := strings.TrimSpace(redact.Text(e.Body)); body != "" {
+		return fmt.Sprintf("mcp http status %d: %s", e.StatusCode, body)
 	}
 	return fmt.Sprintf("mcp http status %d", e.StatusCode)
 }
@@ -69,16 +71,14 @@ type StreamableHTTPTransport struct {
 	onClose         func(error)
 	started         bool
 	closed          bool
+	streamCtx       context.Context
 	cancelCtx       context.CancelFunc
 	wg              sync.WaitGroup
 }
 
-// NewStreamableHTTPTransport 创建一条 Streamable HTTP 传输实例。
+// NewStreamableHTTPTransport 创建一条 Streamable HTTP 传输实例（自动拦截跨站重定向）。
 func NewStreamableHTTPTransport(opts StreamableHTTPOptions) *StreamableHTTPTransport {
-	client := opts.HTTPClient
-	if client == nil {
-		client = &http.Client{}
-	}
+	client := wrapSameOriginClient(opts.HTTPClient)
 	hdrs := make(map[string]string, len(opts.Headers))
 	for k, v := range opts.Headers {
 		hdrs[k] = v
@@ -108,7 +108,8 @@ func (t *StreamableHTTPTransport) Start(ctx context.Context, onMessage func(Mess
 	if t.endpoint == "" {
 		return errors.New("mcp streamable http: empty endpoint url")
 	}
-	_, cancel := context.WithCancel(context.Background())
+	streamCtx, cancel := context.WithCancel(context.Background())
+	t.streamCtx = streamCtx
 	t.cancelCtx = cancel
 	t.onMessage = onMessage
 	t.onClose = onClose
@@ -140,19 +141,29 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg Message) error {
 		t.mu.RUnlock()
 		return ErrClosed
 	}
+	t.wg.Add(1)
 	sessionID := t.sessionID
 	protoVer := t.protocolVersion
 	onMessage := t.onMessage
+	streamCtx := t.streamCtx
 	t.mu.RUnlock()
+	defer t.wg.Done()
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	reqCtx, reqCancel := context.WithCancel(ctx)
+	defer reqCancel()
+	if streamCtx != nil {
+		stop := context.AfterFunc(streamCtx, reqCancel)
+		defer stop()
+	}
+
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("mcp streamable http: marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, t.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("mcp streamable http: build request: %w", err)
 	}
@@ -173,8 +184,8 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg Message) error {
 		return err
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空响应尾部以便复用底层连接
+		_ = resp.Body.Close()                                       // 释放 HTTP 响应体
 	}()
 
 	if sid := strings.TrimSpace(resp.Header.Get(HeaderSessionID)); sid != "" {
@@ -215,11 +226,12 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg Message) error {
 	return dispatchJSONRPCBytes(rawBody, onMessage)
 }
 
-// Close 标记关闭并尽力向服务端发送 HTTP DELETE 结束当前 Mcp-Session-Id 会话。
+// Close 标记关闭、取消并等待全部在途 SSE/HTTP 请求退出，再尽力发送 HTTP DELETE 结束会话。
 func (t *StreamableHTTPTransport) Close() error {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
+		t.wg.Wait()
 		return nil
 	}
 	t.closed = true
@@ -242,7 +254,7 @@ func (t *StreamableHTTPTransport) Close() error {
 			}
 			req.Header.Set(HeaderSessionID, sessionID)
 			if resp, derr := t.client.Do(req); derr == nil {
-				_ = resp.Body.Close()
+				_ = resp.Body.Close() // 关闭 DELETE 会话终止响应体
 			}
 		}
 	}

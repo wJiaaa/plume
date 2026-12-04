@@ -20,7 +20,7 @@ const (
 
 // ImageBlock 表示内联交付模型或仅向界面展示的图片块。
 type ImageBlock struct {
-	Data     string `json:"data"`
+	Data     string `json:"data,omitempty"`
 	MimeType string `json:"mimeType"`
 	Path     string `json:"path,omitempty"`
 }

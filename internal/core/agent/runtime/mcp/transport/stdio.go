@@ -1,5 +1,5 @@
 // stdio.go 实现基于本地子进程标准输入输出的 MCP 传输层：
-// 融合登录 Shell 环境、Windows 大小写不敏感环境变量合并、stderr 实时密钥脱敏与跨平台进程树回收。
+// 融合登录 Shell 环境、Windows 大小写不敏感环境变量合并、stderr 实时密钥脱敏与跨平台进程树回收（防 setsid 孙进程管道挂起）。
 package transport
 
 import (
@@ -10,17 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"plume/internal/core/workspace/sandbox"
-	"plume/internal/infra/redact"
 )
+
+const stdioKillWaitCap = 3 * time.Second
 
 // StdioOptions 定义启动本地 stdio MCP 子进程的全部配置。
 type StdioOptions struct {
@@ -38,15 +39,18 @@ type StdioTransport struct {
 	opts    StdioOptions
 	secrets []string
 
-	mu       sync.Mutex
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	started  bool
-	closed   bool
-	doneCh   chan struct{}
-	stderrMu sync.Mutex
-	stderr   []string
-	writeMu  sync.Mutex
+	mu             sync.Mutex
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	stdoutR        *os.File
+	stderrR        *os.File
+	closePipesOnce sync.Once
+	started        bool
+	closed         bool
+	doneCh         chan struct{}
+	stderrMu       sync.Mutex
+	stderr         []string
+	writeMu        sync.Mutex
 }
 
 // NewStdioTransport 创建一条未启动的 stdio MCP 传输实例。
@@ -96,25 +100,40 @@ func (t *StdioTransport) Start(ctx context.Context, onMessage func(Message), onC
 		t.mu.Unlock()
 		return fmt.Errorf("mcp stdio: stdin pipe: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
+		_ = stdin.Close() // 启动失败回滚释放 stdin 管道
 		t.mu.Unlock()
 		return fmt.Errorf("mcp stdio: stdout pipe: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
+		_ = stdin.Close()   // 启动失败回滚释放 stdin 管道
+		_ = stdoutR.Close() // 启动失败回滚释放 stdout 读端
+		_ = stdoutW.Close() // 启动失败回滚释放 stdout 写端
 		t.mu.Unlock()
 		return fmt.Errorf("mcp stdio: stderr pipe: %w", err)
 	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
+		_ = stdin.Close()   // 启动失败回滚释放 stdin 管道
+		_ = stdoutR.Close() // 启动失败回滚释放 stdout 读端
+		_ = stdoutW.Close() // 启动失败回滚释放 stdout 写端
+		_ = stderrR.Close() // 启动失败回滚释放 stderr 读端
+		_ = stderrW.Close() // 启动失败回滚释放 stderr 写端
 		t.mu.Unlock()
 		return fmt.Errorf("mcp stdio: start %q: %w", cmdName, err)
 	}
+	// 子进程已继承写端，父进程立即关闭写端副本以确保子进程退出时读端能收到 EOF。
+	_ = stdoutW.Close() // 父进程不写 stdout，释放写端 FD
+	_ = stderrW.Close() // 父进程不写 stderr，释放写端 FD
+
 	t.cmd = cmd
 	t.stdin = stdin
+	t.stdoutR = stdoutR
+	t.stderrR = stderrR
 	t.started = true
 	t.mu.Unlock()
 
@@ -122,15 +141,16 @@ func (t *StdioTransport) Start(ctx context.Context, onMessage func(Message), onC
 	ioWG.Add(2)
 	go func() {
 		defer ioWG.Done()
-		t.readStderr(stderr)
+		t.readStderr(stderrR)
 	}()
 	go func() {
 		defer ioWG.Done()
-		t.readStdout(stdout, onMessage)
+		t.readStdout(stdoutR, onMessage)
 	}()
 
 	go func() {
 		ioWG.Wait()
+		t.closeReadPipes()
 		waitErr := cmd.Wait()
 		t.mu.Lock()
 		wasClosed := t.closed
@@ -175,7 +195,8 @@ func (t *StdioTransport) Send(ctx context.Context, msg Message) error {
 	return nil
 }
 
-// Close 优雅关闭子进程输入管道并在超时后强杀整棵进程树，等待读写协程完全退出。
+// Close 优雅关闭子进程输入管道并在超时后强杀整棵进程树；
+// 若 setsid 孙进程仍继承 stdout/stderr 写端，强杀后主动关闭读端并受有限时间上限保护，确保永不永久挂起。
 func (t *StdioTransport) Close() error {
 	t.mu.Lock()
 	if t.closed {
@@ -183,7 +204,7 @@ func (t *StdioTransport) Close() error {
 		doneCh := t.doneCh
 		t.mu.Unlock()
 		if started {
-			<-doneCh
+			waitDoneBounded(doneCh, stdioKillWaitCap)
 		}
 		return nil
 	}
@@ -201,10 +222,10 @@ func (t *StdioTransport) Close() error {
 
 	// Windows 上经 cmd.exe/npx 垫片拉起的子进程需先按树根 PID 回收，避免 stdin 关闭后孤儿滞留。
 	if runtime.GOOS == "windows" {
-		_ = terminateStdioProc(cmd, true)
+		_ = terminateStdioProc(cmd, true) // 最佳努力回收进程树，进程可能已自行退出
 	}
 	if stdin != nil {
-		_ = stdin.Close()
+		_ = stdin.Close() // 关闭子进程 stdin 触发优雅退出，忽略已关闭错误
 	}
 
 	timer := time.NewTimer(600 * time.Millisecond)
@@ -215,17 +236,43 @@ func (t *StdioTransport) Close() error {
 	case <-timer.C:
 	}
 
-	_ = terminateStdioProc(cmd, false)
+	_ = terminateStdioProc(cmd, false) // 发送 SIGTERM 尝试优雅退出
 	forceTimer := time.NewTimer(1200 * time.Millisecond)
 	defer forceTimer.Stop()
 	select {
 	case <-doneCh:
 		return nil
 	case <-forceTimer.C:
-		_ = terminateStdioProc(cmd, true)
-		<-doneCh
+		_ = terminateStdioProc(cmd, true) // 超时未退出，发送 SIGKILL 强杀进程组
+		// 主动关闭读端管道，解除因 setsid 孙进程继承写端 FD 导致的 readStdout/readStderr 永久阻塞。
+		t.closeReadPipes()
+		waitDoneBounded(doneCh, stdioKillWaitCap)
 	}
 	return nil
+}
+
+func (t *StdioTransport) closeReadPipes() {
+	t.closePipesOnce.Do(func() {
+		t.mu.Lock()
+		outR := t.stdoutR
+		errR := t.stderrR
+		t.mu.Unlock()
+		if outR != nil {
+			_ = outR.Close() // 释放或打断 stdout 读端阻塞，忽略重复关闭错误
+		}
+		if errR != nil {
+			_ = errR.Close() // 释放或打断 stderr 读端阻塞，忽略重复关闭错误
+		}
+	})
+}
+
+func waitDoneBounded(doneCh <-chan struct{}, limit time.Duration) {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-doneCh:
+	case <-timer.C:
+	}
 }
 
 // StderrLines 返回按时间顺序保留的最近已脱敏 stderr 行副本。
@@ -288,91 +335,4 @@ func (t *StdioTransport) readStderr(r io.Reader) {
 			return
 		}
 	}
-}
-
-// sanitizeStderrLine 对单行 stderr 执行显式秘密替换 + redact.Text 规则脱敏并截断超长行。
-func sanitizeStderrLine(raw string, explicitSecrets []string) string {
-	line := strings.TrimSpace(strings.TrimRight(raw, "\r\n"))
-	if line == "" {
-		return ""
-	}
-	for _, sec := range explicitSecrets {
-		if sec != "" {
-			line = strings.ReplaceAll(line, sec, redact.Placeholder)
-		}
-	}
-	line = redact.Text(line)
-	return truncateRunes(line, MaxStderrLineChars)
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	count := 0
-	for i := range s {
-		if count == maxRunes {
-			return s[:i]
-		}
-		count++
-	}
-	return s
-}
-
-func readLineCapped(r *bufio.Reader, maxBytes int) ([]byte, error) {
-	var out []byte
-	for {
-		frag, err := r.ReadSlice('\n')
-		if len(out) < maxBytes {
-			remain := maxBytes - len(out)
-			if len(frag) > remain {
-				out = append(out, frag[:remain]...)
-			} else {
-				out = append(out, frag...)
-			}
-		}
-		if err == nil {
-			return out, nil
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return out, err
-	}
-}
-
-// MergeStdioEnv 合并基础环境与服务器覆盖环境变量；Windows 下按键名大小写不敏感去重并统一保留后写者。
-func MergeStdioEnv(base []string, overrides map[string]string, caseInsensitive bool) []string {
-	envMap := make(map[string]string, len(base)+len(overrides))
-	spelled := make(map[string]string, len(base)+len(overrides))
-	put := func(k, v string) {
-		if !caseInsensitive {
-			envMap[k] = v
-			return
-		}
-		folded := strings.ToUpper(k)
-		if prev, ok := spelled[folded]; ok && prev != k {
-			delete(envMap, prev)
-		}
-		name := k
-		if folded == "PATH" || folded == "SYSTEMROOT" || folded == "COMSPEC" || folded == "PATHEXT" {
-			name = folded
-		}
-		spelled[folded] = name
-		envMap[name] = v
-	}
-	for _, entry := range base {
-		if idx := strings.IndexByte(entry, '='); idx > 0 {
-			put(entry[:idx], entry[idx+1:])
-		}
-	}
-	for k, v := range overrides {
-		put(k, v)
-	}
-	out := make([]string, 0, len(envMap))
-	for k, v := range envMap {
-		out = append(out, k+"="+v)
-	}
-	sort.Strings(out)
-	return out
 }

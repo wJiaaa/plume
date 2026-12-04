@@ -31,10 +31,13 @@ func (m *Manager) handleUnexpectedClose(sl *slot, gen uint64, isShared bool, clo
 	}
 	errMsg := "The server closed the connection."
 	if closeErr != nil {
-		errMsg = closeErr.Error()
+		errMsg = sanitizeTextWithSecrets(sl.secrets, closeErr.Error())
 	}
-	m.scheduleRetryLocked(sl, isShared, errMsg, true)
+	needRebuild := m.scheduleRetryLocked(sl, isShared, errMsg, true)
 	sl.mu.Unlock()
+	if needRebuild {
+		m.goBackground(m.rebuildTools)
+	}
 }
 
 func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err error) {
@@ -54,11 +57,12 @@ func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err 
 		return
 	}
 	sl.client = nil
+	sanitizedErr := sanitizeTextWithSecrets(sl.secrets, err.Error())
 	if isUnauthorized {
 		sl.cancelTimersLocked()
 		sl.attempt = 0
 		sl.toolsPreserved = false
-		sl.errMsg = err.Error()
+		sl.errMsg = sanitizedErr
 		if needsLogin != nil {
 			sl.loginReason = needsLogin.Reason
 		} else {
@@ -72,13 +76,16 @@ func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err 
 		return
 	}
 	if sl.attempt > 0 {
-		m.scheduleRetryLocked(sl, isShared, err.Error(), false)
+		needRebuild := m.scheduleRetryLocked(sl, isShared, sanitizedErr, false)
 		sl.mu.Unlock()
+		if needRebuild {
+			m.goBackground(m.rebuildTools)
+		}
 		return
 	}
 	sl.cancelTimersLocked()
 	sl.toolsPreserved = false
-	sl.errMsg = err.Error()
+	sl.errMsg = sanitizedErr
 	sl.setStateLocked(StateFailed)
 	sl.mu.Unlock()
 	if isShared {
@@ -86,19 +93,17 @@ func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err 
 	}
 }
 
-// scheduleRetryLocked 须在持有 sl.mu 时调用。
-func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, startGrace bool) {
+// scheduleRetryLocked 须在持有 sl.mu 时调用；返回值指示调用方在释放 sl.mu 后是否需要触发 rebuildTools，
+// 严禁在持有 sl.mu 期间调用 m.goBackground（避免 sl.mu -> m.mu 逆向锁序）。
+func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, startGrace bool) bool {
 	sl.attempt++
-	sl.errMsg = errMsg
+	sl.errMsg = sanitizeTextWithSecrets(sl.secrets, errMsg)
 	if sl.attempt > m.policy.MaxAttempts {
 		sl.cancelTimersLocked()
 		sl.attempt = 0
 		sl.toolsPreserved = false
 		sl.setStateLocked(StateFailed)
-		if isShared {
-			m.goBackground(m.rebuildTools)
-		}
-		return
+		return isShared
 	}
 
 	sl.setStateLocked(StateReconnecting)
@@ -144,6 +149,7 @@ func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, st
 			}
 		})
 	})
+	return false
 }
 
 func (m *Manager) backoffDelay(attempt int) time.Duration {
@@ -206,4 +212,18 @@ func (m *Manager) waitSlotReady(ctx context.Context, sl *slot, overrideTimeout t
 			return ctx.Err()
 		}
 	}
+}
+
+func sanitizeSlotText(sl *slot, msg string) string {
+	var secrets []string
+	if sl != nil {
+		sl.mu.Lock()
+		secrets = append([]string(nil), sl.secrets...)
+		sl.mu.Unlock()
+	}
+	return sanitizeTextWithSecrets(secrets, msg)
+}
+
+func sanitizeTextWithSecrets(secrets []string, msg string) string {
+	return transport.SanitizeText(msg, secrets)
 }

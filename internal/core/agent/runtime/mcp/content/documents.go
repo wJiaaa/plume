@@ -3,6 +3,7 @@ package content
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 var (
@@ -52,7 +54,8 @@ func IsValidDocumentList(docs []DocumentRef) bool {
 	}
 	total := 0
 	for _, d := range docs {
-		if !docIDPattern.MatchString(d.ID) || len(d.Name) == 0 || len(d.Name) > 240 || d.Bytes <= 0 || d.Bytes > MaxDocumentBytes {
+		nameRunes := utf8.RuneCountInString(d.Name)
+		if !docIDPattern.MatchString(d.ID) || nameRunes == 0 || nameRunes > 240 || d.Bytes <= 0 || d.Bytes > MaxDocumentBytes {
 			return false
 		}
 		total += d.Bytes
@@ -90,14 +93,13 @@ func (s *DocumentStore) sessionDir(sessionID string) (string, error) {
 	return filepath.Join(s.root, hex.EncodeToString(sum[:])), nil
 }
 
-// Save 验证扩展名/MIME 与 Base64 字节上限，将嵌入文档以 0600 独占方式落盘至当前会话隔离目录。
+// Save 验证扩展名/MIME 与 Base64 字节上限，解码后经 SaveBytes 原子落盘至当前会话隔离目录。
 // 非支持文档格式或超限时返回 (nil, nil) 表示跳过而非错误。
 func (s *DocumentStore) Save(sessionID, uri, mime, blob string) (*DocumentRef, error) {
-	if s == nil || s.root == "" {
+	if s == nil || s.root == "" || blob == "" {
 		return nil, nil
 	}
-	name := resolveDocumentName(uri, mime)
-	if name == "" || blob == "" {
+	if resolveDocumentName(uri, mime) == "" {
 		return nil, nil
 	}
 	maxB64Len := ((MaxDocumentBytes + 2) / 3) * 4
@@ -108,12 +110,24 @@ func (s *DocumentStore) Save(sessionID, uri, mime, blob string) (*DocumentRef, e
 	if err != nil || len(data) == 0 || len(data) > MaxDocumentBytes {
 		return nil, nil
 	}
+	return s.SaveBytes(sessionID, data, mime, uri)
+}
 
-	dot := strings.LastIndexByte(name, '.')
+// SaveBytes 直接将已解码的原始二进制文档以临时文件原子 rename 落盘至当前会话隔离目录（0600），
+// 避免二进制资源二次 Base64 编解码带来的内存峰值，同时杜绝并发读看到半截写入文件。
+func (s *DocumentStore) SaveBytes(sessionID string, data []byte, mime, name string) (*DocumentRef, error) {
+	if s == nil || s.root == "" || len(data) == 0 || len(data) > MaxDocumentBytes {
+		return nil, nil
+	}
+	resolved := resolveDocumentName(name, mime)
+	if resolved == "" {
+		return nil, nil
+	}
+	dot := strings.LastIndexByte(resolved, '.')
 	if dot < 0 {
 		return nil, nil
 	}
-	ext := strings.ToLower(name[dot+1:])
+	ext := strings.ToLower(resolved[dot+1:])
 	sum := sha256.Sum256(data)
 	id := hex.EncodeToString(sum[:]) + "." + ext
 	if !docIDPattern.MatchString(id) {
@@ -132,23 +146,53 @@ func (s *DocumentStore) Save(sessionID, uri, mime, blob string) (*DocumentRef, e
 		return nil, fmt.Errorf("mcp documents: mkdir: %w", err)
 	}
 	target := filepath.Join(dir, id)
-	f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("mcp documents: write: %w", err)
-		}
-		return &DocumentRef{ID: id, Name: name, Bytes: len(data)}, nil
+	if info, serr := os.Lstat(target); serr == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)) {
+		return &DocumentRef{ID: id, Name: resolved, Bytes: len(data)}, nil
 	}
+	if err := writeDocAtomic(dir, target, data); err != nil {
+		return nil, err
+	}
+	return &DocumentRef{ID: id, Name: resolved, Bytes: len(data)}, nil
+}
+
+func writeDocAtomic(dir, target string, data []byte) error {
+	var randBuf [6]byte
+	if _, err := rand.Read(randBuf[:]); err != nil {
+		return fmt.Errorf("mcp documents: rand tmp name: %w", err)
+	}
+	tmp := filepath.Join(dir, ".tmp-"+hex.EncodeToString(randBuf[:]))
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("mcp documents: create tmp: %w", err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close() // 异常提前退出时关闭临时文件描述符
+		}
+		_ = os.Remove(tmp) // 清理未成功 rename 的临时文件，成功 rename 后忽略 ErrNotExist
+	}()
 	if _, werr := f.Write(data); werr != nil {
-		_ = f.Close()
-		_ = os.Remove(target)
-		return nil, fmt.Errorf("mcp documents: write body: %w", werr)
+		return fmt.Errorf("mcp documents: write body: %w", werr)
+	}
+	if serr := f.Sync(); serr != nil {
+		return fmt.Errorf("mcp documents: sync: %w", serr)
 	}
 	if cerr := f.Close(); cerr != nil {
-		_ = os.Remove(target)
-		return nil, fmt.Errorf("mcp documents: close: %w", cerr)
+		return fmt.Errorf("mcp documents: close: %w", cerr)
 	}
-	return &DocumentRef{ID: id, Name: name, Bytes: len(data)}, nil
+	closed = true
+	if cherr := os.Chmod(tmp, 0o600); cherr != nil {
+		return fmt.Errorf("mcp documents: chmod: %w", cherr)
+	}
+	if rerr := os.Rename(tmp, target); rerr != nil {
+		// 内容寻址快照若已被并发写入就绪，直接复用目标文件。
+		if info, serr := os.Lstat(target); serr == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)) {
+			return nil
+		}
+		return fmt.Errorf("mcp documents: rename: %w", rerr)
+	}
+	return nil
 }
 
 // Read 安全读取指定会话与文档 ID 的快照字节：严格校验 ID 正则、拒绝符号链接、限制 64MiB 并重算 SHA-256 防篡改。
@@ -185,7 +229,7 @@ func (s *DocumentStore) Read(ctx context.Context, sessionID, docID string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = f.Close() }() // 只读快照文件关闭失败不影响已校验字节结果
 
 	hasher := sha256.New()
 	buf := make([]byte, 256*1024)
@@ -200,7 +244,7 @@ func (s *DocumentStore) Read(ctx context.Context, sessionID, docID string) ([]by
 				return nil, errors.New("mcp documents: snapshot exceeds 64 MiB")
 			}
 			chunk := buf[:n]
-			_, _ = hasher.Write(chunk)
+			_, _ = hasher.Write(chunk) // sha256.Hash.Write 按标准库契约永不返回非 nil 错误
 			out = append(out, chunk...)
 		}
 		if rerr == io.EOF {

@@ -57,16 +57,19 @@ func EqualState(expected, got string) bool {
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
 }
 
+const maxBufferedCallbacks = 32
+
 // CallbackServer 在 127.0.0.1 临时端口接收 OAuth 浏览器重定向回调。
 type CallbackServer struct {
 	port   int
 	server *http.Server
 	ln     net.Listener
 
-	mu      sync.Mutex
-	closed  bool
-	deliver func(url.Values)
-	arrived []url.Values
+	mu            sync.Mutex
+	closed        bool
+	expectedState string
+	deliver       func(url.Values)
+	arrived       []url.Values
 }
 
 // ListenCallback 启动环回监听；若 preferredPort 非零且被占用则自动退回系统分配临时端口 0。
@@ -80,7 +83,7 @@ func ListenCallback(preferredPort int) (*CallbackServer, error) {
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
-		_ = ln.Close()
+		_ = ln.Close() // 异常地址类型时关闭监听器释放端口
 		return nil, errors.New("mcp oauth: unexpected listener addr")
 	}
 
@@ -95,9 +98,16 @@ func ListenCallback(preferredPort int) (*CallbackServer, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
-		_ = cs.server.Serve(ln)
+		_ = cs.server.Serve(ln) // Close 触发 http.ErrServerClosed 属预期退出
 	}()
 	return cs, nil
+}
+
+// SetExpectedState 预设本次登录期望的 state 值，使回调在 WaitCode 前即可对错误 state 直接回复 400。
+func (c *CallbackServer) SetExpectedState(state string) {
+	c.mu.Lock()
+	c.expectedState = state
+	c.mu.Unlock()
 }
 
 // Port 返回实际绑定的本机环回端口号。
@@ -111,7 +121,49 @@ func (c *CallbackServer) RedirectURI() string {
 }
 
 func (c *CallbackServer) handleCallback(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	rawQ := r.URL.Query()
+	gotState := rawQ.Get("state")
+	if gotState == "" {
+		http.Error(w, "missing state", http.StatusBadRequest)
+		return
+	}
+
+	q := url.Values{}
+	q.Set("state", gotState)
+	if v := rawQ.Get("code"); v != "" {
+		q.Set("code", v)
+	}
+	if v := rawQ.Get("error"); v != "" {
+		q.Set("error", v)
+	}
+	if v := rawQ.Get("error_description"); v != "" {
+		q.Set("error_description", v)
+	}
+
+	c.mu.Lock()
+	expected := c.expectedState
+	if expected != "" && !EqualState(expected, gotState) {
+		c.mu.Unlock()
+		http.Error(w, "invalid state", http.StatusBadRequest)
+		return
+	}
+	fn := c.deliver
+	if fn == nil {
+		if len(c.arrived) >= maxBufferedCallbacks {
+			c.mu.Unlock()
+			http.Error(w, "too many callback requests", http.StatusTooManyRequests)
+			return
+		}
+		c.arrived = append(c.arrived, q)
+	}
+	c.mu.Unlock()
+
 	failed := q.Get("error") != ""
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -119,14 +171,8 @@ func (c *CallbackServer) handleCallback(w http.ResponseWriter, r *http.Request) 
 	if failed {
 		msg = "登录没有完成，回到 Plume 再试一次。<br>Sign-in did not finish. Go back to Plume and try again."
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Plume</title><body style="font:15px system-ui;margin:4rem;text-align:center">%s</body>`, msg)
+	_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Plume</title><body style="font:15px system-ui;margin:4rem;text-align:center">%s</body>`, msg) // 写浏览器提示页失败不影响已投递的授权码
 
-	c.mu.Lock()
-	fn := c.deliver
-	if fn == nil {
-		c.arrived = append(c.arrived, q)
-	}
-	c.mu.Unlock()
 	if fn != nil {
 		fn(q)
 	}
@@ -170,6 +216,7 @@ func (c *CallbackServer) WaitCode(ctx context.Context, expectedState string, tim
 	}
 
 	c.mu.Lock()
+	c.expectedState = expectedState
 	buffered := c.arrived
 	c.arrived = nil
 	c.deliver = checkQuery
@@ -215,7 +262,7 @@ func loopbackPortFromClient(info *ClientInfo) int {
 		return 0
 	}
 	u, err := url.Parse(info.RedirectURIs[0])
-	if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" {
+	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || u.Port() == "" {
 		return 0
 	}
 	p, err := strconv.Atoi(u.Port())

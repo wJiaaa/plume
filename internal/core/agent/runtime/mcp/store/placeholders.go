@@ -175,6 +175,16 @@ func SecretValues(server ServerConfig, env map[string]string) []string {
 				found[val] = true
 			}
 		}
+	} else {
+		for k, v := range server.Headers {
+			if LooksSecret(k) && !HasPlaceholder(v) && len(v) >= minSecretChars {
+				found[v] = true
+				// 若头值形如 "Bearer <token>" 或 "Basic <cred>"，同时提取凭据主体防止单独泄露。
+				if parts := strings.Fields(v); len(parts) == 2 && len(parts[1]) >= minSecretChars {
+					found[parts[1]] = true
+				}
+			}
+		}
 	}
 	out := make([]string, 0, len(found))
 	for v := range found {

@@ -82,7 +82,7 @@ func (c *Client) Connect(ctx context.Context, info ClientInfo, timeout time.Dura
 		Capabilities    ServerCapabilities `json:"capabilities"`
 	}
 	if err := c.session.Call(ctx, "initialize", initParams, CallOptions{Timeout: timeout}, &initResp); err != nil {
-		_ = c.Close()
+		_ = c.Close() // 握手失败时回收底层传输，向上返回主握手错误
 		return err
 	}
 
@@ -95,7 +95,7 @@ func (c *Client) Connect(ctx context.Context, info ClientInfo, timeout time.Dura
 		sh.SetProtocolVersion(initResp.ProtocolVersion)
 	}
 	if err := c.session.Notify(ctx, "notifications/initialized", map[string]any{}); err != nil {
-		_ = c.Close()
+		_ = c.Close() // 发送 initialized 失败时关闭传输释放资源
 		return err
 	}
 	return nil

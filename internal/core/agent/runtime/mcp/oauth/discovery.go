@@ -20,9 +20,11 @@ type ChallengeResult struct {
 
 // ProbeChallenge 不携带令牌轻探远程 MCP 端点，读取 401/403 WWW-Authenticate 挑战参数。
 func ProbeChallenge(ctx context.Context, client *http.Client, server ServerTarget) ChallengeResult {
-	if client == nil {
-		client = &http.Client{}
+	allowLoopback := isLoopbackDebugURL(server.URL)
+	if _, err := ValidateEndpointURL(server.URL, allowLoopback); err != nil {
+		return ChallengeResult{}
 	}
+	guarded := noCrossOriginClient(client, allowLoopback)
 	pctx, cancel := context.WithTimeout(ctx, ChallengeTimeout)
 	defer cancel()
 
@@ -47,13 +49,13 @@ func ProbeChallenge(ctx context.Context, client *http.Client, server ServerTarge
 	for k, v := range server.Headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := client.Do(req)
+	resp, err := guarded.Do(req)
 	if err != nil {
 		return ChallengeResult{}
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空探查响应体以便连接池复用
+		_ = resp.Body.Close()                                       // 关闭探查响应体释放连接
 	}()
 	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 		return ChallengeResult{}
@@ -67,19 +69,28 @@ func ProbeChallenge(ctx context.Context, client *http.Client, server ServerTarge
 
 // Discover 按 RFC 9728 -> RFC 8414 -> OIDC 顺序发现远程 MCP 服务的 OAuth 端点元数据。
 func Discover(ctx context.Context, client *http.Client, serverURL, resourceMetadataURL string) (*DiscoveryState, error) {
-	if client == nil {
-		client = &http.Client{}
+	allowLoopback := isLoopbackDebugURL(serverURL)
+	parsedServer, err := ValidateEndpointURL(serverURL, allowLoopback)
+	if err != nil {
+		return nil, err
 	}
-	parsedServer, err := url.Parse(strings.TrimSpace(serverURL))
-	if err != nil || parsedServer.Scheme == "" || parsedServer.Host == "" {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: serverURL}
+	guarded := noCrossOriginClient(client, allowLoopback)
+
+	validExplicitRM := ""
+	if trimmedRM := strings.TrimSpace(resourceMetadataURL); trimmedRM != "" {
+		if _, verr := ValidateEndpointURL(trimmedRM, allowLoopback); verr == nil {
+			validExplicitRM = trimmedRM
+		}
 	}
 
-	state := &DiscoveryState{ResourceMetadataURL: resourceMetadataURL}
-	rmCandidates := protectedResourceCandidates(parsedServer, resourceMetadataURL)
+	state := &DiscoveryState{ResourceMetadataURL: validExplicitRM}
+	rmCandidates := protectedResourceCandidates(parsedServer, validExplicitRM)
 	for _, cand := range rmCandidates {
+		if _, verr := ValidateEndpointURL(cand, allowLoopback); verr != nil {
+			continue
+		}
 		var rm ProtectedResourceMetadata
-		if ok, ferr := fetchJSON(ctx, client, cand, &rm); ferr == nil && ok {
+		if ok, ferr := fetchJSON(ctx, guarded, cand, &rm, allowLoopback); ferr == nil && ok {
 			state.ResourceMetadata = &rm
 			state.ResourceMetadataURL = cand
 			break
@@ -89,17 +100,23 @@ func Discover(ctx context.Context, client *http.Client, serverURL, resourceMetad
 	authServerURL := originOf(parsedServer)
 	if state.ResourceMetadata != nil && len(state.ResourceMetadata.AuthorizationServers) > 0 {
 		if first := strings.TrimSpace(state.ResourceMetadata.AuthorizationServers[0]); first != "" {
+			if _, verr := ValidateEndpointURL(first, allowLoopback); verr != nil {
+				return nil, verr
+			}
 			authServerURL = first
 		}
 	}
 	state.AuthorizationServerURL = authServerURL
 
-	parsedAuth, err := url.Parse(authServerURL)
-	if err == nil && parsedAuth.Scheme != "" && parsedAuth.Host != "" {
+	parsedAuth, err := ValidateEndpointURL(authServerURL, allowLoopback)
+	if err == nil {
 		for _, cand := range authServerCandidates(parsedAuth) {
 			var asm AuthServerMetadata
-			if ok, ferr := fetchJSON(ctx, client, cand, &asm); ferr == nil && ok &&
+			if ok, ferr := fetchJSON(ctx, guarded, cand, &asm, allowLoopback); ferr == nil && ok &&
 				asm.AuthorizationEndpoint != "" && asm.TokenEndpoint != "" {
+				if verr := validateAuthServerMetadata(&asm, allowLoopback); verr != nil {
+					return nil, verr
+				}
 				state.AuthServerMetadata = &asm
 				if asm.Issuer != "" {
 					state.AuthorizationServerURL = asm.Issuer
@@ -118,11 +135,32 @@ func Discover(ctx context.Context, client *http.Client, serverURL, resourceMetad
 	return state, nil
 }
 
+func validateAuthServerMetadata(asm *AuthServerMetadata, allowLoopback bool) error {
+	if _, err := ValidateEndpointURL(asm.AuthorizationEndpoint, allowLoopback); err != nil {
+		return err
+	}
+	if _, err := ValidateEndpointURL(asm.TokenEndpoint, allowLoopback); err != nil {
+		return err
+	}
+	if strings.TrimSpace(asm.RegistrationEndpoint) != "" {
+		if _, err := ValidateEndpointURL(asm.RegistrationEndpoint, allowLoopback); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RegisterClient 在服务端提供 registration_endpoint 时执行 RFC 7591 动态客户端注册（DCR）。
 func RegisterClient(ctx context.Context, client *http.Client, regEndpoint, issuer, redirectURI, scope string) (*ClientInfo, error) {
-	if client == nil {
-		client = &http.Client{}
+	allowLoopback := isLoopbackDebugURL(issuer)
+	if strings.TrimSpace(issuer) == "" {
+		allowLoopback = isLoopbackDebugURL(regEndpoint)
 	}
+	if _, err := ValidateEndpointURL(regEndpoint, allowLoopback); err != nil {
+		return nil, err
+	}
+	guarded := noCrossOriginClient(client, allowLoopback)
+
 	payload := map[string]any{
 		"client_name":                "Plume",
 		"redirect_uris":              []string{redirectURI},
@@ -144,20 +182,20 @@ func RegisterClient(ctx context.Context, client *http.Client, regEndpoint, issue
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := client.Do(req)
+	resp, err := guarded.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空剩余响应体以复用连接
+		_ = resp.Body.Close()                                       // 释放 DCR 响应体
 	}()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("mcp oauth dcr failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("mcp oauth dcr failed (%d): %s", resp.StatusCode, redactText(strings.TrimSpace(string(body))))
 	}
 	var out ClientInfo
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -224,19 +262,23 @@ func dedupStrings(in []string) []string {
 	return out
 }
 
-func fetchJSON(ctx context.Context, client *http.Client, targetURL string, dst any) (bool, error) {
+func fetchJSON(ctx context.Context, client *http.Client, targetURL string, dst any, allowLoopback bool) (bool, error) {
+	if _, err := ValidateEndpointURL(targetURL, allowLoopback); err != nil {
+		return false, err
+	}
+	guarded := noCrossOriginClient(client, allowLoopback)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return false, err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
+	resp, err := guarded.Do(req)
 	if err != nil {
 		return false, err
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空元数据响应体以复用连接
+		_ = resp.Body.Close()                                       // 关闭元数据响应体
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false, nil

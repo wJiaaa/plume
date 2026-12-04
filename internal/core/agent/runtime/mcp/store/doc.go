@@ -94,11 +94,13 @@ func (p PluginServerState) Clone() PluginServerState {
 	return out
 }
 
-// ConfigFile 表示用户级 servers.json 的完整内存模型，预留 plugins 段并无损保留一切未知顶层字段。
+// ConfigFile 表示用户级 servers.json 的完整内存模型，预留 plugins 段并无损保留一切未知顶层字段及无法识别的条目结构。
 type ConfigFile struct {
-	Servers []ServerConfig               `json:"servers"`
-	Plugins map[string]PluginServerState `json:"plugins,omitempty"`
-	Extra   map[string]json.RawMessage   `json:"-"`
+	Servers          []ServerConfig               `json:"servers"`
+	Plugins          map[string]PluginServerState `json:"plugins,omitempty"`
+	Extra            map[string]json.RawMessage   `json:"-"`
+	PreservedServers []json.RawMessage            `json:"-"`
+	PreservedPlugins map[string]json.RawMessage   `json:"-"`
 }
 
 // VarDraft 表示界面提交的单个环境变量或请求头草稿；Value 为 nil 时沿用旧值（用于密钥保护）。

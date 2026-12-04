@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"plume/internal/core/agent/runtime/mcp/transport"
 	"plume/internal/core/llm"
 )
 
@@ -61,7 +62,9 @@ func (m *Manager) ResolveExposedTools(sessionID string) ExposedToolSet {
 	alreadyDeferred := m.deferred.Has(sessionID)
 	if len(movable) > 0 && (alreadyDeferred || est > m.deferThreshold) {
 		if sessionID != "" && !alreadyDeferred {
-			_ = m.deferred.Add(sessionID)
+			if err := m.deferred.Add(sessionID); err != nil {
+				m.warnf(fmt.Sprintf("持久化会话 %s 按需工具模式失败：%s", sessionID, transport.RedactText(err.Error())))
+			}
 		}
 		return ExposedToolSet{
 			Deferred:         true,

@@ -47,6 +47,7 @@ type Session struct {
 	onClose        func(error)
 	closed         bool
 	closeErr       error
+	doneCh         chan struct{}
 
 	sessionCtx    context.Context
 	sessionCancel context.CancelFunc
@@ -62,6 +63,7 @@ func NewSession(tr Transport) *Session {
 		progressByTok:  make(map[string]*pendingCall),
 		reqHandlers:    make(map[string]RequestHandler),
 		notifyHandlers: make(map[string]NotificationHandler),
+		doneCh:         make(chan struct{}),
 		sessionCtx:     ctx,
 		sessionCancel:  cancel,
 	}
@@ -172,10 +174,14 @@ func (s *Session) Call(ctx context.Context, method string, params any, opts Call
 		Params:  rawParams,
 	}
 
+	// 派生单次调用上下文，保证 Call 超时、断连或收到响应返回时立即取消在途 Send（如挂起的 SSE POST）。
+	callCtx, callCancel := context.WithCancel(ctx)
+	defer callCancel()
+
 	// Streamable HTTP 的 POST 可能会阻塞到整条 SSE 响应流结束，故异步发送并监控其错误。
 	sendErrCh := make(chan error, 1)
 	go func() {
-		sendErrCh <- s.tr.Send(ctx, reqMsg)
+		sendErrCh <- s.tr.Send(callCtx, reqMsg)
 	}()
 
 	timer := time.NewTimer(timeout)
@@ -185,10 +191,7 @@ func (s *Session) Call(ctx context.Context, method string, params any, opts Call
 
 	for {
 		select {
-		case resp, ok := <-call.respCh:
-			if !ok {
-				return s.closedErr()
-			}
+		case resp := <-call.respCh:
 			if resp.Error != nil {
 				return resp.Error
 			}
@@ -198,6 +201,9 @@ func (s *Session) Call(ctx context.Context, method string, params any, opts Call
 				}
 			}
 			return nil
+
+		case <-s.doneCh:
+			return s.closedErr()
 
 		case sendErr = <-sendErrCh:
 			if sendErr != nil {
@@ -270,10 +276,16 @@ func (s *Session) handleIncoming(msg Message) {
 			return
 		}
 		s.mu.RLock()
+		if s.closed {
+			s.mu.RUnlock()
+			return
+		}
 		h := s.notifyHandlers[msg.Method]
-		s.mu.RUnlock()
 		if h != nil {
 			s.handlerWG.Add(1)
+		}
+		s.mu.RUnlock()
+		if h != nil {
 			go func() {
 				defer s.handlerWG.Done()
 				h(msg.Params)
@@ -282,9 +294,13 @@ func (s *Session) handleIncoming(msg Message) {
 
 	case msg.IsRequest():
 		s.mu.RLock()
+		if s.closed {
+			s.mu.RUnlock()
+			return
+		}
 		h := s.reqHandlers[msg.Method]
-		s.mu.RUnlock()
 		s.handlerWG.Add(1)
+		s.mu.RUnlock()
 		go func() {
 			defer s.handlerWG.Done()
 			s.dispatchServerRequest(msg, h)
@@ -293,7 +309,7 @@ func (s *Session) handleIncoming(msg Message) {
 }
 
 func (s *Session) sendRPCError(id json.RawMessage, code int, msg string) {
-	_ = s.tr.Send(s.sessionCtx, Message{
+	_ = s.tr.Send(s.sessionCtx, Message{ // 发送协议错误回执失败时通道已断开，交由 onClose 统一收尾
 		JSONRPC: "2.0",
 		ID:      id,
 		Error:   &RPCError{Code: code, Message: msg},
@@ -320,7 +336,7 @@ func (s *Session) dispatchServerRequest(req Message, h RequestHandler) {
 		s.sendRPCError(req.ID, CodeInternalError, merr.Error())
 		return
 	}
-	_ = s.tr.Send(s.sessionCtx, Message{JSONRPC: "2.0", ID: req.ID, Result: raw})
+	_ = s.tr.Send(s.sessionCtx, Message{JSONRPC: "2.0", ID: req.ID, Result: raw}) // 回执发送失败由底层断连回调接管
 }
 
 func (s *Session) handleProgressNotification(raw json.RawMessage) {
@@ -352,16 +368,14 @@ func (s *Session) handleTransportClose(err error) {
 	}
 	s.closed = true
 	s.closeErr = err
-	pending := s.pending
 	s.pending = make(map[string]*pendingCall)
 	s.progressByTok = make(map[string]*pendingCall)
 	cb := s.onClose
 	s.mu.Unlock()
 
 	s.sessionCancel()
-	for _, call := range pending {
-		close(call.respCh)
-	}
+	// 仅关闭会话级单一 doneCh 唤醒全部等待方，绝不关闭单个 call.respCh 杜绝并发发送 panic。
+	close(s.doneCh)
 	if cb != nil {
 		cb(err)
 	}
@@ -369,10 +383,10 @@ func (s *Session) handleTransportClose(err error) {
 
 func (s *Session) sendCancelled(idRaw json.RawMessage, reason string) {
 	var idVal any
-	_ = json.Unmarshal(idRaw, &idVal)
+	_ = json.Unmarshal(idRaw, &idVal) // 最佳努力解码请求 ID，失败时按 nil 跳过
 	cctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = s.Notify(cctx, "notifications/cancelled", map[string]any{
+	_ = s.Notify(cctx, "notifications/cancelled", map[string]any{ // 尽力通知服务端取消，不阻断调用方返回
 		"requestId": idVal,
 		"reason":    reason,
 	})

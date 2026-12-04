@@ -10,13 +10,14 @@ var (
 	envNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	headerNamePattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 	wordSplitPattern  = regexp.MustCompile(`[^A-Z0-9]+`)
-	secretSuffixRe    = regexp.MustCompile(`(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$`)
+	secretSuffixRe    = regexp.MustCompile(`(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|BEARER|JWT)$`)
 
 	secretWords = map[string]bool{
 		"KEY": true, "TOKEN": true, "SECRET": true, "PASSWORD": true,
-		"PASS": true, "PASSWD": true, "PAT": true, "AUTH": true,
-		"AUTHORIZATION": true, "CREDENTIAL": true, "CREDENTIALS": true,
-		"COOKIE": true, "DSN": true,
+		"PASS": true, "PASSWD": true, "PASSPHRASE": true, "PAT": true,
+		"AUTH": true, "AUTHORIZATION": true, "BEARER": true,
+		"CREDENTIAL": true, "CREDENTIALS": true, "COOKIE": true, "DSN": true,
+		"JWT": true, "SIGNING": true, "PRIVATE": true,
 	}
 
 	databaseWords = map[string]bool{

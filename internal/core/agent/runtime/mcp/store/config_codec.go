@@ -1,4 +1,4 @@
-// config_codec.go 负责 ServerConfig 与 PluginServerState 的 JSON 无损编解码，确保任意未知字段读写不丢失。
+// config_codec.go 负责 ServerConfig 与 PluginServerState 的 JSON 无损编解码，确保 managedBy/plugin 与任意未知字段读写不丢失。
 package store
 
 import (
@@ -12,12 +12,20 @@ import (
 	"time"
 )
 
-var knownServerFields = map[string]bool{
-	"id": true, "name": true, "transport": true, "enabled": true,
-	"command": true, "args": true, "url": true, "headers": true, "env": true,
-	"trustReadOnly": true, "pinned": true, "perSession": true,
-	"managedBy": true, "plugin": true,
-}
+var (
+	knownServerFields = map[string]bool{
+		"id": true, "name": true, "transport": true, "enabled": true,
+		"command": true, "args": true, "url": true, "headers": true, "env": true,
+		"trustReadOnly": true, "pinned": true, "perSession": true,
+		"managedBy": true, "plugin": true,
+	}
+
+	knownDeclaredServerFields = map[string]bool{
+		"type": true, "disabled": true, "command": true, "args": true,
+		"url": true, "headers": true, "env": true,
+		"trustReadOnly": true, "pinned": true, "perSession": true,
+	}
+)
 
 func parseServerRecord(raw json.RawMessage) (ServerConfig, bool) {
 	var fields map[string]json.RawMessage
@@ -37,6 +45,8 @@ func parseServerRecord(raw json.RawMessage) (ServerConfig, bool) {
 		TrustReadOnly bool              `json:"trustReadOnly"`
 		Pinned        bool              `json:"pinned"`
 		PerSession    bool              `json:"perSession"`
+		ManagedBy     ManagedByKind     `json:"managedBy"`
+		Plugin        string            `json:"plugin"`
 	}
 	if err := json.Unmarshal(raw, &base); err != nil {
 		return ServerConfig{}, false
@@ -84,12 +94,14 @@ func parseServerRecord(raw json.RawMessage) (ServerConfig, bool) {
 		TrustReadOnly: base.TrustReadOnly,
 		Pinned:        base.Pinned,
 		PerSession:    base.PerSession,
+		ManagedBy:     base.ManagedBy,
+		Plugin:        base.Plugin,
 		Extra:         extra,
 	}, true
 }
 
 func marshalServerRecord(s ServerConfig) (json.RawMessage, error) {
-	obj := make(map[string]any, len(s.Extra)+10)
+	obj := make(map[string]any, len(s.Extra)+12)
 	for k, v := range s.Extra {
 		if !knownServerFields[k] {
 			obj[k] = v
@@ -107,6 +119,12 @@ func marshalServerRecord(s ServerConfig) (json.RawMessage, error) {
 	}
 	if s.PerSession {
 		obj["perSession"] = true
+	}
+	if s.ManagedBy != "" {
+		obj["managedBy"] = s.ManagedBy
+	}
+	if s.Plugin != "" {
+		obj["plugin"] = s.Plugin
 	}
 	if s.Transport == TransportStdio {
 		obj["command"] = s.Command
@@ -210,6 +228,7 @@ func parseDeclaredServer(name string, cfg map[string]any, id string, managedBy M
 		return ServerConfig{}, false
 	}
 
+	extra := extractDeclaredExtra(cfg)
 	out := ServerConfig{
 		ID:            id,
 		Name:          name,
@@ -219,6 +238,7 @@ func parseDeclaredServer(name string, cfg map[string]any, id string, managedBy M
 		TrustReadOnly: cfg["trustReadOnly"] == true,
 		Pinned:        cfg["pinned"] == true,
 		PerSession:    cfg["perSession"] == true,
+		Extra:         extra,
 	}
 
 	_, hasCmd := cfg["command"]
@@ -249,6 +269,34 @@ func parseDeclaredServer(name string, cfg map[string]any, id string, managedBy M
 	out.Headers = headersMap
 	out.Env = envMap
 	return out, true
+}
+
+func extractDeclaredExtra(cfg map[string]any) map[string]json.RawMessage {
+	var extra map[string]json.RawMessage
+	for k, v := range cfg {
+		if knownDeclaredServerFields[k] {
+			continue
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			continue
+		}
+		if extra == nil {
+			extra = make(map[string]json.RawMessage)
+		}
+		extra[k] = raw
+	}
+	return extra
+}
+
+func rawServerID(raw json.RawMessage) string {
+	var probe struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &probe) == nil {
+		return probe.ID
+	}
+	return ""
 }
 
 func parseStringMapField(raw any) (map[string]string, bool) {
@@ -308,9 +356,9 @@ func writeFilePrivateAtomic(path string, data []byte) error {
 	closed := false
 	defer func() {
 		if !closed {
-			_ = f.Close()
+			_ = f.Close() // 异常提前退出时关闭临时文件描述符
 		}
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) // 清理残留临时文件，成功 rename 后忽略 ErrNotExist
 	}()
 	if _, err := f.Write(data); err != nil {
 		return err

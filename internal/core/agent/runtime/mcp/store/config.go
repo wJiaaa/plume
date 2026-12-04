@@ -1,25 +1,21 @@
-// config.go 实现用户级 servers.json 与项目级 .mcp.json/.plume/mcp.json 的无损持久化、草稿校验与启动键计算。
-// 严格保留 plugins 配置段与全部顶层/条目未知 JSON 字段，0600 原子写盘。
+// config.go 实现用户级 servers.json 与项目级 .mcp.json/.plume/mcp.json 的无损持久化。
+// 严格保留 plugins 配置段、无法识别的 transport/未知结构以及全部顶层/条目未知 JSON 字段，0600 原子写盘。
 package store
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strings"
 )
 
-var (
-	// ErrConfigBroken 表示磁盘 JSON 配置文件语法损坏，写操作必须拒绝以避免覆写丢失。
-	ErrConfigBroken = errors.New("mcp store: config json is corrupted")
-	httpURLRe       = regexp.MustCompile(`^https?://\S+$`)
-)
+// ErrConfigBroken 表示磁盘 JSON 配置文件语法损坏，写操作必须拒绝以避免覆写丢失。
+var ErrConfigBroken = errors.New("mcp store: config json is corrupted")
 
-// ReadConfigFile 读取用户级 servers.json，无损保留 plugins 段与全部未知字段。
+// ReadConfigFile 读取用户级 servers.json，无损保留 plugins 段、未知字段与无法识别的传输/条目结构。
 // 文件不存在时返回空配置且 error 为 nil；JSON 语法损坏返回 ErrConfigBroken。
 func ReadConfigFile(path string) (ConfigFile, error) {
 	raw, err := os.ReadFile(path)
@@ -39,9 +35,10 @@ func ReadConfigFile(path string) (ConfigFile, error) {
 	}
 
 	cfg := ConfigFile{
-		Servers: []ServerConfig{},
-		Plugins: map[string]PluginServerState{},
-		Extra:   make(map[string]json.RawMessage),
+		Servers:          []ServerConfig{},
+		Plugins:          map[string]PluginServerState{},
+		Extra:            make(map[string]json.RawMessage),
+		PreservedPlugins: make(map[string]json.RawMessage),
 	}
 	for k, v := range top {
 		switch k {
@@ -52,8 +49,13 @@ func ReadConfigFile(path string) (ConfigFile, error) {
 					if srv, ok := parseServerRecord(item); ok {
 						srv.Scope = ScopeUser
 						cfg.Servers = append(cfg.Servers, srv)
+					} else {
+						// 无法识别的 transport（如未来版本协议）或未知结构原样保留，写回时不丢弃。
+						cfg.PreservedServers = append(cfg.PreservedServers, append(json.RawMessage(nil), item...))
 					}
 				}
+			} else {
+				cfg.Extra[k] = append(json.RawMessage(nil), v...)
 			}
 		case "plugins":
 			var rawPlugins map[string]json.RawMessage
@@ -61,8 +63,12 @@ func ReadConfigFile(path string) (ConfigFile, error) {
 				for pid, rawState := range rawPlugins {
 					if st, ok := parsePluginState(rawState); ok {
 						cfg.Plugins[pid] = st
+					} else {
+						cfg.PreservedPlugins[pid] = append(json.RawMessage(nil), rawState...)
 					}
 				}
+			} else {
+				cfg.Extra[k] = append(json.RawMessage(nil), v...)
 			}
 		default:
 			cfg.Extra[k] = append(json.RawMessage(nil), v...)
@@ -71,10 +77,13 @@ func ReadConfigFile(path string) (ConfigFile, error) {
 	if len(cfg.Extra) == 0 {
 		cfg.Extra = nil
 	}
+	if len(cfg.PreservedPlugins) == 0 {
+		cfg.PreservedPlugins = nil
+	}
 	return cfg, nil
 }
 
-// WriteConfigFile 将用户级 ConfigFile 原子写入磁盘（0600），完整保留 plugins 配置段及所有未知字段。
+// WriteConfigFile 将用户级 ConfigFile 原子写入磁盘（0600），完整保留 plugins 配置段、未知字段及无法识别的原始条目。
 func WriteConfigFile(path string, cfg ConfigFile) error {
 	top := make(map[string]any, len(cfg.Extra)+2)
 	for k, v := range cfg.Extra {
@@ -82,26 +91,55 @@ func WriteConfigFile(path string, cfg ConfigFile) error {
 			top[k] = v
 		}
 	}
-	servers := make([]json.RawMessage, 0, len(cfg.Servers))
-	for _, s := range cfg.Servers {
-		raw, err := marshalServerRecord(s)
-		if err != nil {
-			return err
-		}
-		servers = append(servers, raw)
-	}
-	top["servers"] = servers
 
-	// 始终预留 plugins 段：若有条目或原先即存在 plugins，则无损序列化每个条目及其未知字段。
-	pluginsObj := make(map[string]json.RawMessage, len(cfg.Plugins))
-	for pid, st := range cfg.Plugins {
-		raw, err := marshalPluginState(st)
-		if err != nil {
-			return err
+	if len(cfg.Servers) == 0 && len(cfg.PreservedServers) == 0 {
+		if rawSrv, ok := cfg.Extra["servers"]; ok {
+			top["servers"] = rawSrv
+		} else {
+			top["servers"] = []json.RawMessage{}
 		}
-		pluginsObj[pid] = raw
+	} else {
+		servers := make([]json.RawMessage, 0, len(cfg.Servers)+len(cfg.PreservedServers))
+		writtenIDs := make(map[string]bool, len(cfg.Servers))
+		for _, s := range cfg.Servers {
+			raw, err := marshalServerRecord(s)
+			if err != nil {
+				return err
+			}
+			servers = append(servers, raw)
+			if s.ID != "" {
+				writtenIDs[s.ID] = true
+			}
+		}
+		for _, raw := range cfg.PreservedServers {
+			if id := rawServerID(raw); id != "" && writtenIDs[id] {
+				continue
+			}
+			servers = append(servers, append(json.RawMessage(nil), raw...))
+		}
+		top["servers"] = servers
 	}
-	top["plugins"] = pluginsObj
+
+	if len(cfg.Plugins) == 0 && len(cfg.PreservedPlugins) == 0 {
+		if rawPlug, ok := cfg.Extra["plugins"]; ok {
+			top["plugins"] = rawPlug
+		} else {
+			top["plugins"] = map[string]json.RawMessage{}
+		}
+	} else {
+		pluginsObj := make(map[string]json.RawMessage, len(cfg.Plugins)+len(cfg.PreservedPlugins))
+		for pid, raw := range cfg.PreservedPlugins {
+			pluginsObj[pid] = append(json.RawMessage(nil), raw...)
+		}
+		for pid, st := range cfg.Plugins {
+			raw, err := marshalPluginState(st)
+			if err != nil {
+				return err
+			}
+			pluginsObj[pid] = raw
+		}
+		top["plugins"] = pluginsObj
+	}
 
 	encoded, err := json.MarshalIndent(top, "", "\t")
 	if err != nil {
@@ -115,7 +153,7 @@ func WriteConfigFile(path string, cfg ConfigFile) error {
 }
 
 // ReadProjectServers 读取项目级 MCP 配置（优先 <project>/.plume/mcp.json，其次 <project>/.mcp.json）。
-// 兼容 Claude 格式 {"mcpServers": {...}} 与 Plume 格式 {"servers": [...]}，同名以后者不覆盖前者。
+// 兼容 Claude 格式 {"mcpServers": {...}} 与 Plume 格式 {"servers": [...]}，按键字典序读取确保结果确定性。
 func ReadProjectServers(projectRoot string) ([]ServerConfig, map[string]json.RawMessage, error) {
 	if strings.TrimSpace(projectRoot) == "" {
 		return nil, nil, nil
@@ -152,12 +190,17 @@ func ReadProjectServers(projectRoot string) ([]ServerConfig, map[string]json.Raw
 		if rawMap, ok := doc["mcpServers"]; ok {
 			var entries map[string]any
 			if json.Unmarshal(rawMap, &entries) == nil {
-				for name, cfgRaw := range entries {
+				names := make([]string, 0, len(entries))
+				for name := range entries {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				for _, name := range names {
 					low := strings.ToLower(strings.TrimSpace(name))
 					if low == "" || seen[low] {
 						continue
 					}
-					if m, ok := cfgRaw.(map[string]any); ok {
+					if m, ok := entries[name].(map[string]any); ok {
 						if srv, ok := parseDeclaredServer(name, m, "project__"+name, ManagedByNone, ""); ok {
 							srv.Scope = ScopeProject
 							seen[low] = true
@@ -190,13 +233,15 @@ func ReadProjectServers(projectRoot string) ([]ServerConfig, map[string]json.Raw
 	return out, primaryExtra, nil
 }
 
-// WriteProjectServers 将项目级服务器列表以 Claude 兼容格式写入 <project>/.mcp.json，同时保留原有未知顶层字段与 plugins 段。
+// WriteProjectServers 将项目级服务器列表以 Claude 兼容格式写入 <project>/.mcp.json，
+// 同时无损保留原有未知顶层字段、plugins 段及 mcpServers 中无法识别的传输/结构条目。
 func WriteProjectServers(projectRoot string, servers []ServerConfig) error {
 	if strings.TrimSpace(projectRoot) == "" {
 		return errors.New("mcp store: empty project root")
 	}
 	path := filepath.Join(projectRoot, ".mcp.json")
 	top := make(map[string]any)
+	preservedEntries := make(map[string]json.RawMessage)
 	if raw, err := os.ReadFile(path); err == nil {
 		var existing map[string]json.RawMessage
 		if jerr := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &existing); jerr != nil {
@@ -205,13 +250,30 @@ func WriteProjectServers(projectRoot string, servers []ServerConfig) error {
 		for k, v := range existing {
 			if k != "mcpServers" {
 				top[k] = v
+				continue
+			}
+			var existingServers map[string]json.RawMessage
+			if json.Unmarshal(v, &existingServers) == nil {
+				for name, rawEntry := range existingServers {
+					var obj map[string]any
+					if json.Unmarshal(rawEntry, &obj) != nil {
+						preservedEntries[name] = append(json.RawMessage(nil), rawEntry...)
+						continue
+					}
+					if _, ok := parseDeclaredServer(name, obj, "project__"+name, ManagedByNone, ""); !ok {
+						preservedEntries[name] = append(json.RawMessage(nil), rawEntry...)
+					}
+				}
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
-	mcpServers := make(map[string]any, len(servers))
+	mcpServers := make(map[string]any, len(servers)+len(preservedEntries))
+	for name, rawEntry := range preservedEntries {
+		mcpServers[name] = rawEntry
+	}
 	for _, s := range servers {
 		entry := make(map[string]any)
 		for k, v := range s.Extra {
@@ -257,102 +319,4 @@ func WriteProjectServers(projectRoot string, servers []ServerConfig) error {
 	}
 	encoded = append(encoded, '\n')
 	return writeFilePrivateAtomic(path, encoded)
-}
-
-// LaunchKey 计算影响连接生命周期的启动键：仅当传输协议、命令/参数/URL/头/变量变化时才改变。
-func LaunchKey(s ServerConfig) string {
-	var raw []byte
-	if s.Transport == TransportStdio {
-		raw, _ = json.Marshal([]any{s.Transport, s.Command, s.Args, s.Env})
-	} else {
-		raw, _ = json.Marshal([]any{s.Transport, s.URL, s.Headers, s.Env})
-	}
-	return string(raw)
-}
-
-// ValidateDraft 校验界面提交的 ServerDraft，返回错误原因码（空串表示合法）。
-func ValidateDraft(d ServerDraft) string {
-	if strings.TrimSpace(d.Name) == "" {
-		return "badName"
-	}
-	if d.Transport != TransportStdio && d.Transport != TransportHTTP && d.Transport != TransportSSE {
-		return "invalid"
-	}
-	for _, item := range d.Vars {
-		if d.Transport == TransportStdio {
-			if !IsValidEnvName(item.Name) {
-				return "badVar"
-			}
-		} else if !IsValidHeaderName(item.Name) {
-			return "badVar"
-		}
-	}
-	if d.Transport == TransportStdio {
-		if strings.TrimSpace(d.Command) == "" {
-			return "badCommand"
-		}
-		return ""
-	}
-	if !httpURLRe.MatchString(strings.TrimSpace(d.URL)) {
-		return "badUrl"
-	}
-	return ""
-}
-
-// ApplyDraft 根据草稿与已有配置生成新配置，未提供新值的机密项自动沿用旧值。
-func ApplyDraft(draft ServerDraft, id string, previous *ServerConfig) ServerConfig {
-	sameKind := previous != nil && (previous.Transport == TransportStdio) == (draft.Transport == TransportStdio)
-	oldVars := map[string]string{}
-	if sameKind {
-		if previous.Transport == TransportStdio {
-			oldVars = previous.Env
-		} else {
-			oldVars = previous.Headers
-		}
-	}
-	vars := make(map[string]string, len(draft.Vars))
-	for _, item := range draft.Vars {
-		if item.Value != nil {
-			vars[item.Name] = *item.Value
-		} else {
-			vars[item.Name] = oldVars[item.Name]
-		}
-	}
-	enabled := true
-	var extra map[string]json.RawMessage
-	if previous != nil {
-		enabled = previous.Enabled
-		extra = maps.Clone(previous.Extra)
-	}
-	out := ServerConfig{
-		ID:            id,
-		Name:          strings.TrimSpace(draft.Name),
-		Transport:     draft.Transport,
-		Enabled:       enabled,
-		TrustReadOnly: draft.TrustReadOnly,
-		Pinned:        draft.Pinned,
-		PerSession:    draft.PerSession,
-		Scope:         ScopeUser,
-		Extra:         extra,
-	}
-	if draft.Transport == TransportStdio {
-		out.Command = strings.TrimSpace(draft.Command)
-		for _, a := range draft.Args {
-			if a != "" {
-				out.Args = append(out.Args, a)
-			}
-		}
-		if len(vars) > 0 {
-			out.Env = vars
-		}
-		return out
-	}
-	out.URL = strings.TrimSpace(draft.URL)
-	if len(vars) > 0 {
-		out.Headers = vars
-	}
-	if sameKind && previous.Transport != TransportStdio && len(previous.Env) > 0 {
-		out.Env = maps.Clone(previous.Env)
-	}
-	return out
 }

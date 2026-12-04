@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -138,7 +139,9 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 				}
 			}
 			if dec == ApprovalAllowedAlways && run.GrantAlways != nil {
-				_ = run.GrantAlways(entry.Approval.Subject)
+				if gerr := run.GrantAlways(entry.Approval.Subject); gerr != nil {
+					m.warnf(fmt.Sprintf("保存工具 %s 永久批准状态失败：%s", entry.Approval.Subject, transport.RedactText(gerr.Error())))
+				}
 			}
 		}
 	}
@@ -155,7 +158,7 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 
 	if err := m.waitSlotReady(ctx, targetSlot, 0); err != nil {
 		return ToolCallResult{
-			ProcessedResult: ProcessedResult{Output: fmt.Sprintf("MCP call cancelled: %v", err)},
+			ProcessedResult: ProcessedResult{Output: fmt.Sprintf("MCP call cancelled: %s", sanitizeSlotText(targetSlot, err.Error()))},
 			IsError:         true,
 			ServerName:      entry.ServerName,
 			ToolName:        entry.RawName,
@@ -182,8 +185,25 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 		}
 	}
 
-	callToken := &activeCall{sessionID: run.SessionID, callID: run.CallID}
+	baseCtx := ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	callCtx, callCancel := context.WithCancel(baseCtx)
+	defer callCancel()
+
+	callToken := &activeCall{
+		sessionID: run.SessionID,
+		callID:    run.CallID,
+		ctx:       callCtx,
+	}
 	targetSlot.mu.Lock()
+	for other := range targetSlot.activeCalls {
+		if other.sessionID != callToken.sessionID {
+			other.overlapped = true
+			callToken.overlapped = true
+		}
+	}
 	targetSlot.activeCalls[callToken] = struct{}{}
 	targetSlot.mu.Unlock()
 	defer func() {
@@ -217,13 +237,13 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 		}
 	}
 
-	resp, err := client.CallTool(ctx, entry.RawName, args, transport.CallOptions{
+	resp, err := client.CallTool(callCtx, entry.RawName, args, transport.CallOptions{
 		Timeout:              m.callTimeout,
 		ResetTimeoutOnUpdate: true,
 		OnProgress:           onProgress,
 	})
 	if err != nil {
-		if errors.Is(err, transport.ErrRequestTimeout) && ctx.Err() == nil {
+		if errors.Is(err, transport.ErrRequestTimeout) && baseCtx.Err() == nil {
 			mins := int(m.callTimeout.Minutes())
 			if mins <= 0 {
 				mins = 5
@@ -238,7 +258,7 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 			}
 		}
 		return ToolCallResult{
-			ProcessedResult: ProcessedResult{Output: fmt.Sprintf("MCP call failed: %v%s", err, explainSlotStderr(targetSlot))},
+			ProcessedResult: ProcessedResult{Output: fmt.Sprintf("MCP call failed: %s%s", sanitizeSlotText(targetSlot, err.Error()), explainSlotStderr(targetSlot))},
 			IsError:         true,
 			ServerName:      entry.ServerName,
 			ToolName:        entry.RawName,
@@ -270,6 +290,10 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 
 func (m *Manager) slotForCall(serverID, sessionID string) (*slot, bool) {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, false
+	}
 	shared, ok := m.slots[serverID]
 	if !ok {
 		m.mu.Unlock()
@@ -293,19 +317,27 @@ func (m *Manager) slotForCall(serverID, sessionID string) (*slot, bool) {
 		sl = newSlot(srv, store.LaunchKey(srv), false)
 		sessMap[sessionID] = sl
 		m.mu.Unlock()
-		m.goBackground(func() { m.startSlot(sl) })
+		if !m.goBackground(func() { m.startSlot(sl) }) {
+			return nil, false
+		}
 		return sl, true
 	}
 	m.mu.Unlock()
 
+	// 在持锁内同步将 StateFailed 改置为 StateConnecting，防止并发双重重启及 waitSlotReady 穿透。
 	sl.mu.Lock()
 	needRestart := sl.state == StateFailed
 	if needRestart {
 		sl.server = srv
+		sl.errMsg = ""
+		sl.attempt = 0
+		sl.setStateLocked(StateConnecting)
 	}
 	sl.mu.Unlock()
 	if needRestart {
-		m.goBackground(func() { m.restartSlot(sl) })
+		if !m.goBackground(func() { m.restartSlot(sl) }) {
+			return nil, false
+		}
 	}
 	return sl, true
 }
@@ -328,9 +360,25 @@ func formatApprovalArgs(args map[string]any) string {
 	if err != nil {
 		return "{}"
 	}
-	s := string(raw)
-	if len(s) > 2000 {
-		return s[:2000]
+	return truncateUTF8Bytes(string(raw), 2000)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
 	}
-	return s
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	if cut == 0 {
+		// 单个多字节字符即超过 maxBytes 时退回空串，保持结果合法 UTF-8 且不越界。
+		if _, size := utf8.DecodeRuneInString(s); size > maxBytes {
+			return ""
+		}
+	}
+	return s[:cut]
 }

@@ -115,18 +115,24 @@ func ProcessToolResult(in ResultInput, deps ResultDeps) ProcessedResult {
 }
 
 func handleImageBlock(data, mime string, deps ResultDeps, res *ProcessedResult, parts *[]string) {
-	decoded, err := base64.StdEncoding.DecodeString(data)
-	byteLen := estimateB64Bytes(data)
-	if err == nil {
-		byteLen = len(decoded)
-	}
-	if byteLen > MaxImageBytes {
-		*parts = append(*parts, fmt.Sprintf("[image (%s, %s) omitted: over the 5 MB limit]", mime, FormatSize(byteLen)))
+	estBytes := EstimateB64Bytes(data)
+	if estBytes > MaxImageBytes {
+		*parts = append(*parts, fmt.Sprintf("[image (%s, %s) omitted: over the 5 MB limit]", mime, FormatSize(estBytes)))
 		return
 	}
 	ext, ok := allowedModelImageTypes[mime]
 	if !ok {
-		*parts = append(*parts, fmt.Sprintf("[image (%s, %s) omitted: Plume passes only PNG, JPEG, GIF and WebP images to the model]", mime, FormatSize(byteLen)))
+		*parts = append(*parts, fmt.Sprintf("[image (%s, %s) omitted: Plume passes only PNG, JPEG, GIF and WebP images to the model]", mime, FormatSize(estBytes)))
+		return
+	}
+	decoded, err := base64.StdEncoding.DecodeString(data)
+	if err != nil || len(decoded) == 0 {
+		*parts = append(*parts, fmt.Sprintf("[image (%s) omitted: invalid base64 image data]", mime))
+		return
+	}
+	byteLen := len(decoded)
+	if byteLen > MaxImageBytes {
+		*parts = append(*parts, fmt.Sprintf("[image (%s, %s) omitted: over the 5 MB limit]", mime, FormatSize(byteLen)))
 		return
 	}
 	if byteLen <= InlineImageBytes {
@@ -135,12 +141,17 @@ func handleImageBlock(data, mime string, deps ResultDeps, res *ProcessedResult, 
 	}
 
 	savedPath := ""
-	if deps.Scratch != nil && deps.SessionID != "" && err == nil {
+	if deps.Scratch != nil && deps.SessionID != "" {
 		if p, serr := deps.Scratch.SaveMCPImage(deps.SessionID, ext, decoded); serr == nil {
 			savedPath = p
 		}
 	}
-	res.ShownImages = append(res.ShownImages, ImageBlock{Data: data, MimeType: mime, Path: savedPath})
+	shownData := data
+	if savedPath != "" {
+		// 中图已落盘至 mcp-images/，清空内存与序列化载荷中的重复大段 Base64。
+		shownData = ""
+	}
+	res.ShownImages = append(res.ShownImages, ImageBlock{Data: shownData, MimeType: mime, Path: savedPath})
 	if savedPath != "" {
 		action := "open that file"
 		if deps.ReaderTool != "" {
@@ -172,7 +183,7 @@ func handleEmbeddedResource(resource map[string]any, deps ResultDeps, res *Proce
 			handleImageBlock(blob, mime, deps, res, parts)
 			return
 		}
-		byteLen := estimateB64Bytes(blob)
+		byteLen := EstimateB64Bytes(blob)
 		var saved *DocumentRef
 		if deps.Documents != nil && deps.SessionID != "" &&
 			len(res.Documents) < MaxDocuments &&
@@ -289,7 +300,8 @@ func stableJSON(v any) string {
 	}
 }
 
-func estimateB64Bytes(data string) int {
+// EstimateB64Bytes 在实际 Base64 解码前估算原始二进制字节上界，用于大载荷前置限流防 OOM。
+func EstimateB64Bytes(data string) int {
 	n := (len(data) * 3) / 4
 	if strings.HasSuffix(data, "==") {
 		n -= 2
@@ -307,7 +319,7 @@ func formatB64Size(raw any) string {
 	if !ok {
 		return "unknown size"
 	}
-	return FormatSize(estimateB64Bytes(s))
+	return FormatSize(EstimateB64Bytes(s))
 }
 
 // FormatSize 将字节数格式化为 KiB 或 MB 可读串。

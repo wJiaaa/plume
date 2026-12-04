@@ -117,7 +117,7 @@ func (m *Manager) ReadResourceRaw(ctx context.Context, serverSeg, uri, sessionID
 
 	rawContents, err := client.ReadResource(ctx, uri, m.callTimeout)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s", sanitizeSlotText(target, err.Error()))
 	}
 	out := make([]ResourcePayload, 0, len(rawContents))
 	for _, item := range rawContents {
@@ -130,9 +130,15 @@ func (m *Manager) ReadResourceRaw(ctx context.Context, serverSeg, uri, sessionID
 			continue
 		}
 		if item.Blob != "" {
+			if est := content.EstimateB64Bytes(item.Blob); est > content.MaxDocumentBytes {
+				return nil, fmt.Errorf("mcp resource %s exceeds %s binary size limit", uri, content.FormatSize(content.MaxDocumentBytes))
+			}
 			decoded, derr := base64.StdEncoding.DecodeString(item.Blob)
 			if derr != nil {
 				return nil, fmt.Errorf("mcp resource %s invalid base64 blob: %w", uri, derr)
+			}
+			if len(decoded) > content.MaxDocumentBytes {
+				return nil, fmt.Errorf("mcp resource %s exceeds %s binary size limit", uri, content.FormatSize(content.MaxDocumentBytes))
 			}
 			out = append(out, ResourcePayload{
 				URI:      item.URI,
@@ -256,8 +262,7 @@ func (h *mcpResourceHandler) formatBinaryPayload(p ResourcePayload, uri string, 
 		}
 	}
 	if h.mgr.documents != nil && scope.SessionID != "" && len(p.Binary) <= content.MaxDocumentBytes {
-		b64 := base64.StdEncoding.EncodeToString(p.Binary)
-		if ref, err := h.mgr.documents.Save(scope.SessionID, uri, mime, b64); err == nil && ref != nil {
+		if ref, err := h.mgr.documents.SaveBytes(scope.SessionID, p.Binary, mime, uri); err == nil && ref != nil {
 			return fmt.Sprintf("[binary document resource %s (%s, %s) saved for preview as %s]", uri, mime, sizeStr, ref.ID)
 		}
 	}

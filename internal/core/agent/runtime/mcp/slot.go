@@ -5,8 +5,10 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"plume/internal/core/agent/runtime/mcp/content"
@@ -16,12 +18,15 @@ import (
 )
 
 type activeCall struct {
-	sessionID string
-	callID    string
+	sessionID  string
+	callID     string
+	ctx        context.Context
+	overlapped bool
 }
 
 type slot struct {
 	mu             sync.Mutex
+	elicitMu       sync.Mutex
 	server         ServerConfig
 	launchKey      string
 	shared         bool
@@ -33,6 +38,7 @@ type slot struct {
 	toolsPreserved bool
 	errMsg         string
 	stderr         []string
+	secrets        []string
 	missing        []string
 	loginReason    LoginReason
 	attempt        int
@@ -95,7 +101,7 @@ func (m *Manager) stopSlot(sl *slot, next ServerState) {
 		cancel()
 	}
 	if client != nil {
-		_ = client.Close()
+		_ = client.Close() // 停止槽位时关闭旧客户端释放子进程或网络连接，忽略重复关闭错误
 	}
 	if isShared && hadTools {
 		m.rebuildTools()
@@ -114,14 +120,13 @@ func (m *Manager) restartSlot(sl *slot) {
 }
 
 func (m *Manager) startSlot(sl *slot) {
-	sl.mu.Lock()
+	// 严格遵循 m.mu -> sl.mu 单向锁序，杜绝与 Sync/slotForCall 的 AB-BA 死锁。
 	m.mu.RLock()
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed {
-		sl.mu.Unlock()
+	if m.closed {
+		m.mu.RUnlock()
 		return
 	}
+	sl.mu.Lock()
 	sl.generation++
 	gen := sl.generation
 	declared := sl.server.Clone()
@@ -138,6 +143,7 @@ func (m *Manager) startSlot(sl *slot) {
 	connectCtx, connectCancel := context.WithTimeout(context.Background(), m.connectTimeout)
 	sl.connectCancel = connectCancel
 	sl.mu.Unlock()
+	m.mu.RUnlock()
 
 	defer connectCancel()
 
@@ -180,10 +186,17 @@ func (m *Manager) startSlot(sl *slot) {
 	resolved := store.ResolveServer(declared, envMap)
 	secrets := store.SecretValues(declared, envMap)
 
+	sl.mu.Lock()
+	if sl.generation == gen {
+		sl.secrets = append([]string(nil), secrets...)
+	}
+	sl.mu.Unlock()
+
 	var auth *oauth.Authorizer
 	target := oauthTarget(resolved)
 	if oauth.UsesOAuth(target.Transport, target.Headers) {
 		auth = oauth.NewAuthorizer(m.oauthStore, target, nil, m.refresher, m.clock.Now)
+		auth.SetWarn(m.warnf)
 	}
 
 	onStderr := func(line string) {
@@ -207,37 +220,47 @@ func (m *Manager) startSlot(sl *slot) {
 		return
 	}
 	if isStale() {
-		_ = tr.Close()
+		_ = tr.Close() // 连接世代已过期，关闭未挂接的传输释放资源
 		return
 	}
+
+	var connClosed atomic.Bool
+	var closeErrMu sync.Mutex
+	var firstCloseErr error
 
 	client := transport.NewClient(tr)
 	client.Session().OnRequest("elicitation/create", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		return m.handleElicitation(ctx, sl, declared, raw)
 	})
 	client.Session().OnClose(func(closeErr error) {
+		closeErrMu.Lock()
+		if !connClosed.Load() {
+			firstCloseErr = closeErr
+			connClosed.Store(true)
+		}
+		closeErrMu.Unlock()
 		m.handleUnexpectedClose(sl, gen, isShared, closeErr)
 	})
 
 	if err := client.Connect(connectCtx, transport.ClientInfo{Name: "plume", Version: "0.1.0"}, m.connectTimeout); err != nil {
-		_ = client.Close()
+		_ = client.Close() // 握手失败时回收底层传输，主错误已交由 handleConnectFailure 处理
 		m.handleConnectFailure(sl, gen, isShared, err)
 		return
 	}
 	if isStale() {
-		_ = client.Close()
+		_ = client.Close() // 握手期间槽位已变更，关闭过期客户端
 		return
 	}
 
 	tools, err := client.ListTools(connectCtx, m.connectTimeout)
 	if err != nil {
-		_ = client.Close()
+		_ = client.Close() // 拉取工具清单失败时关闭客户端
 		m.handleConnectFailure(sl, gen, isShared, err)
 		return
 	}
-	prompts, _ := m.fetchPrompts(connectCtx, client)
+	prompts, _ := m.fetchPrompts(connectCtx, client) // 服务端未支持或拉取提示词失败时降级为空列表，不阻断工具连接
 	if isStale() {
-		_ = client.Close()
+		_ = client.Close() // 拉取清单期间槽位已过期，关闭客户端
 		return
 	}
 
@@ -249,7 +272,7 @@ func (m *Manager) startSlot(sl *slot) {
 				defer lcancel()
 				updated, lerr := client.ListTools(lctx, m.connectTimeout)
 				if lerr != nil {
-					m.warnf(fmt.Sprintf("%s 的工具表变了，重新列出时出错：%v", declared.Name, lerr))
+					m.warnf(fmt.Sprintf("%s 的工具表变了，重新列出时出错：%s", declared.Name, sanitizeSlotText(sl, lerr.Error())))
 					return
 				}
 				sl.mu.Lock()
@@ -281,10 +304,31 @@ func (m *Manager) startSlot(sl *slot) {
 		})
 	}
 
+	// 严格遵循 m.mu -> sl.mu 锁序，并复检 connClosed 杜绝启动末期丢失断连而永久卡死在 StateConnected。
+	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		_ = client.Close() // 管理器已关闭，回收刚就绪的客户端
+		return
+	}
 	sl.mu.Lock()
 	if sl.generation != gen {
 		sl.mu.Unlock()
-		_ = client.Close()
+		m.mu.RUnlock()
+		_ = client.Close() // 世代已变更，关闭过期客户端
+		return
+	}
+	if connClosed.Load() {
+		sl.mu.Unlock()
+		m.mu.RUnlock()
+		_ = client.Close() // 启动末期连接已断开，释放客户端并转入失败/重连流程
+		closeErrMu.Lock()
+		cerr := firstCloseErr
+		closeErrMu.Unlock()
+		if cerr == nil {
+			cerr = errors.New("connection closed during startup")
+		}
+		m.handleConnectFailure(sl, gen, isShared, cerr)
 		return
 	}
 	sl.cancelTimersLocked()
@@ -296,6 +340,7 @@ func (m *Manager) startSlot(sl *slot) {
 	sl.connectedAt = m.clock.Now()
 	sl.setStateLocked(StateConnected)
 	sl.mu.Unlock()
+	m.mu.RUnlock()
 
 	if isShared {
 		m.rebuildTools()

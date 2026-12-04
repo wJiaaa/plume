@@ -34,6 +34,9 @@ func TestMCPHelperProcess(t *testing.T) {
 	defer os.Exit(0)
 
 	fmt.Fprintln(os.Stderr, "startup token=sk-ant-secret1234567890abcdef and env-secret-token-value")
+	if os.Getenv("GO_WANT_PLUME_MCP_FAIL_AFTER_STDERR") == "1" {
+		os.Exit(2)
+	}
 
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -366,9 +369,36 @@ func TestStdioManagerPerSessionResourcesPromptsAndApproval(t *testing.T) {
 		t.Fatalf("closing sess-a should keep sess-b process alive: %q vs %q", extractField(resB2.Output, "pid="), pidB)
 	}
 
-	// 6. 验证 stderr 脱敏不会泄露密钥明文（检查 strconv 避免未使用）。
+	// 6. 真验 stderr 脱敏：拉起一个输出含两类密钥 stderr 后退出的服务，验证 Status().Stderr 捕获且完全脱敏。
 	if _, err := strconv.Atoi(pidB); err != nil {
 		t.Fatalf("invalid pidB %q", pidB)
+	}
+	failSrv := mcp.ServerConfig{
+		ID:        "helper-stderr-fail",
+		Name:      "stderrcheck",
+		Transport: mcp.TransportStdio,
+		Enabled:   true,
+		Command:   os.Args[0],
+		Args:      []string{"-test.run=TestMCPHelperProcess"},
+		Env: map[string]string{
+			"GO_WANT_PLUME_MCP_E2E_SERVER":        "1",
+			"GO_WANT_PLUME_MCP_FAIL_AFTER_STDERR": "1",
+			"SECRET_REF":                          "${EXPLICIT_SECRET}",
+		},
+	}
+	mgr.Sync([]mcp.ServerConfig{srv, failSrv}, false)
+	waitUntil(t, 8*time.Second, func() bool {
+		st := mgr.Status(failSrv)
+		return st.State == mcp.StateFailed && st.Stderr != ""
+	}, "failed stdio server captures redacted stderr")
+	failStatus := mgr.Status(failSrv)
+	if !strings.Contains(failStatus.Stderr, "[secret]") {
+		t.Fatalf("expected [secret] redaction marker in Status().Stderr, got %q", failStatus.Stderr)
+	}
+	for _, leaked := range []string{"sk-ant-secret1234567890abcdef", "env-secret-token-value"} {
+		if strings.Contains(failStatus.Stderr, leaked) {
+			t.Fatalf("Status().Stderr leaked plaintext secret %q: %q", leaked, failStatus.Stderr)
+		}
 	}
 }
 

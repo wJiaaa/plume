@@ -1,12 +1,12 @@
 // elicitation.go 实现 MCP Server 发起的 elicitation/create 三出口契约（accept/decline/cancel）：
-// 严格校验 schema 与归属会话唯一性；无活跃调用或多会话共享导致归属不明时自动回复 decline，绝不弹错会话。
+// 按连接槽互斥避免 PerSession 跨会话互阻，拿锁后二次校验调用唯一性与多会话重叠标记防串弹与 TOCTOU，
+// 并绑定单次调用 ctx 与会话 ctx 双取消。
 package mcp
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/mcp/transport"
@@ -35,18 +35,11 @@ func (m *Manager) handleElicitation(ctx context.Context, sl *slot, server Server
 		return nil, err
 	}
 
-	// 检查当前连接槽上的活跃调用：无活跃调用、多个并发调用或归属会话不明（如多会话共享同一连接）一律回复 decline。
+	// 快速预检：无唯一活跃调用或共享槽已发生多会话重叠，立即自动拒答，不排队阻塞。
 	sl.mu.Lock()
-	var sole *activeCall
-	ambiguous := len(sl.activeCalls) != 1
-	if !ambiguous {
-		for ac := range sl.activeCalls {
-			sole = ac
-		}
-	}
+	initialSole, ok := soleUnambiguousCallLocked(sl)
 	sl.mu.Unlock()
-
-	if ambiguous || sole == nil || sole.sessionID == "" {
+	if !ok {
 		return map[string]any{"action": string(ElicitDecline)}, nil
 	}
 
@@ -57,29 +50,62 @@ func (m *Manager) handleElicitation(ctx context.Context, sl *slot, server Server
 		return map[string]any{"action": string(ElicitDecline)}, nil
 	}
 
-	// 同一台服务器的表单按序一张张弹出，防止同时面对多张交互卡。
-	q := m.elicitQueueFor(server.ID)
-	q.Lock()
-	defer q.Unlock()
+	// 按 slot 粒度串行化表单弹出：同一连接上的连续表单按序展示，不同 PerSession 会话槽完全并发互不阻塞。
+	sl.elicitMu.Lock()
+	defer sl.elicitMu.Unlock()
 
-	if ctx != nil && ctx.Err() != nil {
+	// 拿锁后二次校验：确认 initialSole 仍在 activeCalls 中且唯一、且存活期间未与其它会话并发重叠（防 TOCTOU 与串弹）。
+	sl.mu.Lock()
+	curSole, stillOK := soleUnambiguousCallLocked(sl)
+	sameOwner := stillOK && curSole == initialSole
+	sl.mu.Unlock()
+	if !sameOwner {
+		return map[string]any{"action": string(ElicitDecline)}, nil
+	}
+
+	// 绑定会话级 ctx（s.sessionCtx）与单次工具调用 ctx（sole.ctx）双取消：任一取消立即中止表单等待。
+	baseCtx := ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	elicitCtx, cancelElicit := context.WithCancel(baseCtx)
+	defer cancelElicit()
+	if initialSole.ctx != nil {
+		stop := context.AfterFunc(initialSole.ctx, cancelElicit)
+		defer stop()
+	}
+	if elicitCtx.Err() != nil {
 		return map[string]any{"action": string(ElicitCancel)}, nil
 	}
 
-	ans, herr := handler(ctx, ElicitContext{
+	ans, herr := handler(elicitCtx, ElicitContext{
 		ServerID:   server.ID,
 		ServerName: server.Name,
-		SessionID:  sole.sessionID,
-		CallID:     sole.callID,
+		SessionID:  initialSole.sessionID,
+		CallID:     initialSole.callID,
 		Request: content.FormRequest{
 			Message: params.Message,
 			Fields:  fields,
 		},
 	})
-	if herr != nil {
+	if herr != nil || elicitCtx.Err() != nil {
 		return map[string]any{"action": string(ElicitCancel)}, nil
 	}
 	return finalizeElicitAnswer(fields, ans), nil
+}
+
+// soleUnambiguousCallLocked 须在持有 sl.mu 时调用；仅当存在唯一活跃调用、会话 ID 非空且未与其他会话重叠时返回该调用。
+func soleUnambiguousCallLocked(sl *slot) (*activeCall, bool) {
+	if len(sl.activeCalls) != 1 {
+		return nil, false
+	}
+	for ac := range sl.activeCalls {
+		if ac == nil || ac.sessionID == "" || ac.overlapped {
+			return nil, false
+		}
+		return ac, true
+	}
+	return nil, false
 }
 
 func finalizeElicitAnswer(fields []content.FormField, ans ElicitAnswer) map[string]any {
@@ -98,15 +124,4 @@ func finalizeElicitAnswer(fields []content.FormField, ans ElicitAnswer) map[stri
 	default:
 		return map[string]any{"action": string(ElicitCancel)}
 	}
-}
-
-func (m *Manager) elicitQueueFor(serverID string) *sync.Mutex {
-	m.elicitMu.Lock()
-	defer m.elicitMu.Unlock()
-	q, ok := m.elicitQueues[serverID]
-	if !ok {
-		q = &sync.Mutex{}
-		m.elicitQueues[serverID] = q
-	}
-	return q
 }

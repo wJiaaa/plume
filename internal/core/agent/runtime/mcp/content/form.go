@@ -220,12 +220,31 @@ func checkFieldValue(f FormField, raw any) (any, string) {
 		}
 		return b, ""
 	case "number", "integer":
+		if f.Type == "integer" {
+			if iv, ok := exactInt64(raw); ok {
+				num := float64(iv)
+				if f.Minimum != nil && num < *f.Minimum {
+					return nil, "minimum"
+				}
+				if f.Maximum != nil && num > *f.Maximum {
+					return nil, "maximum"
+				}
+				return iv, ""
+			}
+		}
 		num, ok := asFloat64(raw)
 		if !ok || math.IsNaN(num) || math.IsInf(num, 0) {
 			return nil, "type"
 		}
-		if f.Type == "integer" && math.Trunc(num) != num {
-			return nil, "type"
+		if f.Type == "integer" {
+			if math.Trunc(num) != num {
+				return nil, "type"
+			}
+			// float64(math.MaxInt64) 会舍入到 +2^63（0x1p63），直接强转 int64 会溢出翻转，
+			// 必须严格限定在 [-2^63, 2^63) 无溢出区间内。
+			if num < -0x1p63 || num >= 0x1p63 {
+				return nil, "type"
+			}
 		}
 		if f.Minimum != nil && num < *f.Minimum {
 			return nil, "minimum"
@@ -294,6 +313,19 @@ func checkStringFormat(format, val string) bool {
 
 func isAllowedFormat(s string) bool {
 	return s == "email" || s == "uri" || s == "date" || s == "date-time"
+}
+
+func exactInt64(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case int32:
+		return int64(v), true
+	default:
+		return 0, false
+	}
 }
 
 func asFloat64(raw any) (float64, bool) {

@@ -242,7 +242,7 @@ func SyncMagpieLibrary(reg *ExternalRegistry, path string) error {
 			reg.Revoke("plume.magpie")
 			return nil
 		}
-		_ = reg.Offer("plume.magpie", "Magpie", nil)
+		_ = reg.Offer("plume.magpie", "Magpie", nil) // owner 与 label 为非空字面量，仅标记暂时不可读不产生错误
 		return err
 	}
 	return reg.Offer("plume.magpie", "Magpie", servers)

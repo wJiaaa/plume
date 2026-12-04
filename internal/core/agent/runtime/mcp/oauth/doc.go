@@ -132,6 +132,24 @@ func (e *LoginError) Error() string {
 	return fmt.Sprintf("mcp oauth %s", e.Code)
 }
 
+// TokenEndpointError 表示 OAuth 令牌端点返回非 2xx HTTP 状态码（Detail 已脱敏）。
+type TokenEndpointError struct {
+	StatusCode int
+	OAuthError string
+	Detail     string
+}
+
+// Error 返回包含状态码与已脱敏上游说明的错误消息。
+func (e *TokenEndpointError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if strings.TrimSpace(e.Detail) != "" {
+		return fmt.Sprintf("mcp oauth token exchange failed (%d): %s", e.StatusCode, e.Detail)
+	}
+	return fmt.Sprintf("mcp oauth token exchange failed (%d)", e.StatusCode)
+}
+
 // UsesOAuth 判断指定配置是否应按 OAuth 处理（远程 HTTP/SSE 且请求头未显式指定 Authorization）。
 func UsesOAuth(transport string, headers map[string]string) bool {
 	if transport != "http" && transport != "sse" {

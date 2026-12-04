@@ -226,9 +226,9 @@ func writePrivateAtomic(path string, data []byte) error {
 	closed := false
 	defer func() {
 		if !closed {
-			_ = f.Close()
+			_ = f.Close() // 异常提前退出时关闭临时文件描述符
 		}
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) // 清理残留临时文件，成功 rename 后忽略 ErrNotExist
 	}()
 	if _, err := f.Write(data); err != nil {
 		return err

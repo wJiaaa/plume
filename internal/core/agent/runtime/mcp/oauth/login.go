@@ -139,17 +139,21 @@ func (c *Coordinator) loginOnce(
 	}
 	scope := MergeScopes(challenge.Scope, before.StepUpScope, prevTokScope)
 
-	preferredPort := loopbackPortFromClient(before.Client)
+	preferredPort := loopbackPortFromClient(opts.StaticClient)
+	if preferredPort == 0 {
+		preferredPort = loopbackPortFromClient(before.Client)
+	}
 	cb, err := ListenCallback(preferredPort)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = cb.Close() }()
+	defer func() { _ = cb.Close() }() // 登录收尾关闭临时环回监听，忽略已关闭错误
 
 	clientInfo := opts.StaticClient
 	if clientInfo == nil && before.Client != nil {
 		issuerOK := before.Client.Issuer == "" || discovery.AuthorizationServerURL == "" || SameURL(before.Client.Issuer, discovery.AuthorizationServerURL)
-		portOK := preferredPort == 0 || cb.Port() == preferredPort
+		beforePort := loopbackPortFromClient(before.Client)
+		portOK := beforePort == 0 || cb.Port() == beforePort
 		if issuerOK && portOK {
 			clientInfo = before.Client
 		}
@@ -178,6 +182,7 @@ func (c *Coordinator) loginOnce(
 	if err != nil {
 		return nil, err
 	}
+	cb.SetExpectedState(state)
 
 	authURL, err := buildAuthorizationURL(discovery, clientInfo.ClientID, cb.RedirectURI(), pkce, state, scope, server.URL)
 	if err != nil {
@@ -220,9 +225,10 @@ func buildAuthorizationURL(
 	if discovery == nil || discovery.AuthServerMetadata == nil || discovery.AuthServerMetadata.AuthorizationEndpoint == "" {
 		return "", &LoginError{Code: LoginErrNoMetadata}
 	}
-	u, err := url.Parse(discovery.AuthServerMetadata.AuthorizationEndpoint)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return "", &LoginError{Code: LoginErrBadURL, Detail: discovery.AuthServerMetadata.AuthorizationEndpoint}
+	allowLoopback := isLoopbackDebugURL(serverURL)
+	u, err := ValidateEndpointURL(discovery.AuthServerMetadata.AuthorizationEndpoint, allowLoopback)
+	if err != nil {
+		return "", err
 	}
 	q := u.Query()
 	q.Set("response_type", "code")
@@ -262,10 +268,15 @@ func exchangeCode(
 	if resource != "" {
 		form.Set("resource", resource)
 	}
-	return postTokenEndpoint(ctx, httpClient, tokenEndpoint, form)
+	allowLoopback := isLoopbackDebugURL(resource)
+	return postTokenEndpoint(ctx, httpClient, tokenEndpoint, form, allowLoopback)
 }
 
-func postTokenEndpoint(ctx context.Context, httpClient *http.Client, tokenEndpoint string, form url.Values) (*Tokens, error) {
+func postTokenEndpoint(ctx context.Context, httpClient *http.Client, tokenEndpoint string, form url.Values, allowLoopback bool) (*Tokens, error) {
+	if _, err := ValidateEndpointURL(tokenEndpoint, allowLoopback); err != nil {
+		return nil, err
+	}
+	guarded := noCrossOriginClient(httpClient, allowLoopback)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
@@ -273,20 +284,28 @@ func postTokenEndpoint(ctx context.Context, httpClient *http.Client, tokenEndpoi
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := httpClient.Do(req)
+	resp, err := guarded.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // 排空令牌响应剩余字节以复用连接
+		_ = resp.Body.Close()                                       // 释放令牌响应体
 	}()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("mcp oauth token exchange failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		var errPayload struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(body, &errPayload) // 非 JSON 错误体忽略解析失败，降级使用已脱敏原文
+		return nil, &TokenEndpointError{
+			StatusCode: resp.StatusCode,
+			OAuthError: strings.TrimSpace(errPayload.Error),
+			Detail:     redactText(strings.TrimSpace(string(body))),
+		}
 	}
 	var tok Tokens
 	if err := json.Unmarshal(body, &tok); err != nil {
