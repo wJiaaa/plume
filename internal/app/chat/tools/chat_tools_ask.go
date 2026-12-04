@@ -50,10 +50,13 @@ func ActiveHumanRequestKindForCurrent(a *state.App) statewf.HumanRequestKind {
 	return ActiveHumanRequestKindForSession(a, a.CurrentID)
 }
 
-// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user 或 submit_plan 交互卡（阻止全局 Esc 抢跑停机）。
+// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan 或活跃的 MCP Elicitation 交互卡（阻止全局 Esc 抢跑停机）。
 func HasActiveHumanCardForCurrent(a *state.App) bool {
 	if a == nil {
 		return false
+	}
+	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
+		return true
 	}
 	for _, pa := range a.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {

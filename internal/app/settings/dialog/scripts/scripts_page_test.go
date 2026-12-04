@@ -196,4 +196,29 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	if !strings.Contains(saved[0].Command, "golangci-lint") {
 		t.Fatalf("脚本命令保存异常：%+v", saved[0])
 	}
+
+	// 3. 验证 BlockEscape 拆分：输入框聚焦时点击暗幕直接关闭，Saving=true 时点击暗幕仍被阻止。
+	st.Editor.OpenCreate()
+	tester.Frame()
+	if !st.Editor.Open || !nameFocused {
+		t.Fatal("再次打开新建脚本弹窗后名称输入框应聚焦")
+	}
+	st.Editor.Saving = true
+	tester.Frame()
+	tester.Press(8, 8)
+	tester.Frame()
+	tester.Release(8, 8)
+	tester.Frame()
+	if !st.Editor.Open {
+		t.Fatal("Saving=true 时点击暗幕不应关闭脚本编辑弹窗")
+	}
+	st.Editor.Saving = false
+	tester.Frame()
+	tester.Press(8, 8)
+	tester.Frame()
+	tester.Release(8, 8)
+	tester.Frame()
+	if st.Editor.Open {
+		t.Fatal("输入框聚焦但非保存中时，点击暗幕应立即关闭脚本编辑弹窗")
+	}
 }

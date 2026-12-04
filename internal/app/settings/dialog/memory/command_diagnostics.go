@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,7 +18,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+const defaultCommandDiagCacheTTL = 2 * time.Second
+
+type commandDiagCache struct {
+	key          string
+	scannedAt    time.Time
+	valid        bool
+	forceRefresh bool
+	result       skills.CommandLoadResult
+	sources      []commands.Source
+	dirExists    []bool
+}
+
 // BuildCommandDiagnosticsSection 渲染可嵌入「设置 › 命令」页的轻量只读诊断区块。
+// 按 (appDataDir, workspaceDir, claudeHome) 缓存扫描结果与 os.Stat 目录状态（默认 2s TTL + 手动刷新按钮），避免 60Hz 每帧扫盘。
 func BuildCommandDiagnosticsSection(c *ui.Context, p theme.Palette, host CommandDiagnosticsHost) {
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
@@ -32,21 +46,58 @@ func BuildCommandDiagnosticsSection(c *ui.Context, p theme.Palette, host Command
 			claudeHome = host.Manager.ClaudeHome
 		}
 	}
-
-	var res skills.CommandLoadResult
-	if host.Result != nil {
-		res = *host.Result
-	} else if host.Manager != nil {
-		res = host.Manager.List(host.WorkspaceDir)
-	} else {
-		res = skills.LoadCommands(skills.CommandLoadOptions{
-			AppDataDir:   appDataDir,
-			WorkspaceDir: commands.IsAbsoluteProject(host.WorkspaceDir),
-			ClaudeHome:   claudeHome,
-		})
+	wsClean := commands.IsAbsoluteProject(host.WorkspaceDir)
+	cacheKey := appDataDir + "\x00" + wsClean + "\x00" + claudeHome
+	ttl := host.CacheTTL
+	if ttl <= 0 {
+		ttl = defaultCommandDiagCacheTTL
 	}
 
-	sources := skills.CommandSources(appDataDir, commands.IsAbsoluteProject(host.WorkspaceDir), claudeHome)
+	sec := ui.Column(c.Key("cmd-diag-section")).FillWidth().Gap(theme.Space12)
+	cache := ui.Local(sec, "cmd-diag-cache", func() commandDiagCache { return commandDiagCache{} })
+	now := c.Now()
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	needScan := cache.forceRefresh || !cache.valid || cache.key != cacheKey || now.Sub(cache.scannedAt) >= ttl
+	if host.Result != nil {
+		cache.result = *host.Result
+		if needScan {
+			cache.sources = skills.CommandSources(appDataDir, wsClean, claudeHome)
+			cache.dirExists = probeCommandDirs(cache.sources)
+			cache.key = cacheKey
+			cache.scannedAt = now
+			cache.valid = true
+			cache.forceRefresh = false
+			if host.OnScan != nil {
+				host.OnScan()
+			}
+		}
+	} else if needScan {
+		if host.Manager != nil {
+			cache.result = host.Manager.List(host.WorkspaceDir)
+		} else {
+			cache.result = skills.LoadCommands(skills.CommandLoadOptions{
+				AppDataDir:   appDataDir,
+				WorkspaceDir: wsClean,
+				ClaudeHome:   claudeHome,
+			})
+		}
+		cache.sources = skills.CommandSources(appDataDir, wsClean, claudeHome)
+		cache.dirExists = probeCommandDirs(cache.sources)
+		cache.key = cacheKey
+		cache.scannedAt = now
+		cache.valid = true
+		cache.forceRefresh = false
+		if host.OnScan != nil {
+			host.OnScan()
+		}
+	}
+
+	res := cache.result
+	sources := cache.sources
+	existsFlags := cache.dirExists
 	builtins := make([]skills.CommandItem, 0, len(res.Items))
 	for _, item := range res.Items {
 		if item.Builtin {
@@ -54,14 +105,28 @@ func BuildCommandDiagnosticsSection(c *ui.Context, p theme.Palette, host Command
 		}
 	}
 
-	ui.Column(c.Key("cmd-diag-section")).FillWidth().Gap(theme.Space12).Children(func() {
-		ui.Column(c).FillWidth().Gap(theme.Space2).Children(func() {
-			ui.Text(c, lbl.CmdDiagTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			ui.Text(c, lbl.CmdDiagSubtitle).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+	sec.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(theme.Space8).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+				ui.Text(c, lbl.CmdDiagTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+				ui.Text(c, lbl.CmdDiagSubtitle).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+			})
+			action.IconButton(c, p, action.IconSpec{
+				Key:      "cmd-diag-refresh-btn",
+				Icon:     ic.Refresh,
+				Label:    lbl.Refresh + "命令诊断",
+				Tooltip:  lbl.Refresh,
+				Size:     theme.HeightMD,
+				IconSize: 13.5,
+				Tone:     action.IconToneMuted,
+				OnClick: func() {
+					cache.forceRefresh = true
+				},
+			})
 		})
 
 		// 1. 4 目录扫描优先级（兼读 .plume 与 .claude）
-		buildCommandSourcesCard(c, p, sources, host.OnOpenDir, lbl, ic)
+		buildCommandSourcesCard(c, p, sources, existsFlags, host.OnOpenDir, lbl, ic)
 
 		// 2. 遮蔽来源列表
 		buildCommandShadowsCard(c, p, res.Shadows, lbl)
@@ -74,10 +139,19 @@ func BuildCommandDiagnosticsSection(c *ui.Context, p theme.Palette, host Command
 	})
 }
 
+func probeCommandDirs(sources []commands.Source) []bool {
+	flags := make([]bool, len(sources))
+	for i, src := range sources {
+		flags[i] = dirExists(src.Dir)
+	}
+	return flags
+}
+
 func buildCommandSourcesCard(
 	c *ui.Context,
 	p theme.Palette,
 	sources []commands.Source,
+	existsFlags []bool,
 	onOpenDir func(string),
 	lbl Labels,
 	ic Icons,
@@ -90,7 +164,7 @@ func buildCommandSourcesCard(
 		})
 		for idx, src := range sources {
 			dir := src.Dir
-			exists := dirExists(dir)
+			exists := idx < len(existsFlags) && existsFlags[idx]
 			row := ui.Row(c.Key(fmt.Sprintf("cmd-diag-src-%d", idx))).FillWidth().
 				Padding(theme.Space8, theme.Space16).AlignItems(ui.Center).Gap(theme.Space8).
 				BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)

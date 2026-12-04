@@ -4,6 +4,7 @@ package memory
 import (
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -177,8 +178,16 @@ func Reload(st *State, host Host) {
 		if realRaw, rErr := filepath.EvalSymlinks(absRaw); rErr == nil {
 			absRaw = filepath.Clean(realRaw)
 		}
-		st.IsWorktree = pm.CanonicalPath != "" && filepath.Clean(absRaw) != filepath.Clean(pm.CanonicalPath)
+		st.IsWorktree = pm.CanonicalPath != "" && !sameCanonicalPath(absRaw, pm.CanonicalPath)
 	}
+}
+
+func sameCanonicalPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
 }
 
 // SaveSettings 持久化 3 个独立记忆开关并通知宿主。

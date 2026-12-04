@@ -47,7 +47,7 @@ func BuildHookRunsModal(c *ui.Context, p theme.Palette, st *stateext.HookRunsMod
 	ic := host.Icons.Resolve()
 
 	filtered := st.FilteredRecords(host.Records)
-	totalCapped := min(len(host.Records), stateext.MaxHookRunRecords)
+	totalCapped := st.ScopedCount(host.Records)
 	inputFocused := st.FocusField == "search" || st.SearchHandle.Focused(c)
 
 	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
@@ -55,7 +55,7 @@ func BuildHookRunsModal(c *ui.Context, p theme.Palette, st *stateext.HookRunsMod
 		DialogKey:   "ext-hook-runs-dialog",
 		Label:       lbl.HookRunsTitle,
 		Width:       stateext.HookRunsModalWidth,
-		BlockClose:  inputFocused,
+		BlockEscape: inputFocused,
 		OnClose:     st.Close,
 		Body: func() {
 			if inputFocused {

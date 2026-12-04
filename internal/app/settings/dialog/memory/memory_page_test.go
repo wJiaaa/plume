@@ -35,6 +35,9 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitAdmin+"\n"), 0o600); err != nil {
 		t.Fatalf("写入工作树 .git 指针失败：%v", err)
 	}
+	if err := os.WriteFile(filepath.Join(wtGitAdmin, "gitdir"), []byte(filepath.Join(wtDir, ".git")+"\n"), 0o600); err != nil {
+		t.Fatalf("写入主仓 worktrees 反向 gitdir 指针失败：%v", err)
+	}
 
 	// 准备用户记忆、项目 learned.md、项目 MEMORY.md 及最后进入提示词时间。
 	if _, err := store.AddUserEntry("回答始终使用简体中文"); err != nil {
@@ -272,5 +275,63 @@ func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T)
 		if _, ok := tester.Find(expect); !ok {
 			t.Fatalf("命令诊断片段缺少预期项 %q，texts=%v", expect, tester.Texts())
 		}
+	}
+}
+
+func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T) {
+	appData := t.TempDir()
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+	claudeHome := t.TempDir()
+	mgr := &skills.CommandManager{
+		AppDataDir: appData,
+		ClaudeHome: claudeHome,
+	}
+
+	curWS := wsA
+	scanCount := 0
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildCommandDiagnosticsSection(c, p, CommandDiagnosticsHost{
+			Manager:      mgr,
+			WorkspaceDir: curWS,
+			CacheTTL:     2 * time.Second,
+			OnScan:       func() { scanCount++ },
+		})
+	}, 900, 1080)
+
+	// 1. 连续多帧（模拟 60Hz 重绘）在同一工作区与 2s TTL 内，只能扫盘 1 次。
+	tester.Frame()
+	tester.Advance(16 * time.Millisecond)
+	tester.Frame()
+	tester.Advance(16 * time.Millisecond)
+	tester.Frame()
+	if scanCount != 1 {
+		t.Fatalf("60Hz 连续重绘在 TTL 内应命中缓存仅扫盘 1 次，got=%d", scanCount)
+	}
+
+	// 2. 超过 2s TTL 后自动重扫 1 次。
+	tester.Advance(3 * time.Second)
+	tester.Frame()
+	if scanCount != 2 {
+		t.Fatalf("超过 TTL 后应重扫 1 次，got=%d", scanCount)
+	}
+
+	// 3. 点击「刷新命令诊断」按钮立即强制重扫。
+	if err := tester.Click("刷新命令诊断"); err != nil {
+		t.Fatalf("点击刷新命令诊断按钮失败：%v", err)
+	}
+	tester.Frame()
+	if scanCount != 3 {
+		t.Fatalf("点击手动刷新后应立即重扫，got=%d", scanCount)
+	}
+
+	// 4. 切换工作区目录时缓存键变更，立即重扫。
+	curWS = wsB
+	tester.Frame()
+	if scanCount != 4 {
+		t.Fatalf("切换工作区目录后应立即重扫，got=%d", scanCount)
 	}
 }

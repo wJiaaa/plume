@@ -84,6 +84,10 @@ func (a *view) startTerminal(tab *state.PanelTab) {
 }
 
 func (a *view) startTerminalWithEnv(tab *state.PanelTab, extraEnv map[string]string) {
+	a.startTerminalWithEnvAndExit(tab, extraEnv, nil)
+}
+
+func (a *view) startTerminalWithEnvAndExit(tab *state.PanelTab, extraEnv map[string]string, onExit func(code int)) {
 	tab.Gen++
 	gen := tab.Gen
 	tab.Title = ""
@@ -151,6 +155,13 @@ func (a *view) startTerminalWithEnv(tab *state.PanelTab, extraEnv map[string]str
 		},
 		OnExit: func(code int) {
 			if update == nil {
+				if tab.Gen == gen {
+					tab.Exited = true
+					tab.ExitCode = code
+					if onExit != nil {
+						onExit(code)
+					}
+				}
 				return
 			}
 			update(func() {
@@ -160,6 +171,9 @@ func (a *view) startTerminalWithEnv(tab *state.PanelTab, extraEnv map[string]str
 				tab.Exited = true
 				tab.ExitCode = code
 				a.Bus.NotifyPopoutWindows()
+				if onExit != nil {
+					onExit(code)
+				}
 			})
 		},
 	})

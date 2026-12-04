@@ -27,6 +27,7 @@ type ModalDialogSpec struct {
 	MinWidth    float32
 	EstHeight   float32
 	BlockClose  bool
+	BlockEscape bool
 	OnClose     func()
 	Body        func()
 }
@@ -125,8 +126,10 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 		})
 
 		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 时误关弹窗。
-		if !spec.BlockClose && spec.OnClose != nil &&
-			((backdropPressed && !*suppressPress) || card.OverlayShortcut(0, ui.KeyEscape)) {
+		// BlockEscape 仅阻止 Escape 快捷键关闭（供输入框 FocusBind 先退焦），绝不阻止点击暗幕关闭。
+		backdropClose := backdropPressed && !*suppressPress
+		escapeClose := !spec.BlockEscape && card.OverlayShortcut(0, ui.KeyEscape)
+		if !spec.BlockClose && spec.OnClose != nil && (backdropClose || escapeClose) {
 			spec.OnClose()
 		}
 	})

@@ -35,7 +35,7 @@ func BuildPage(c *ui.Context, p theme.Palette, st *State, host Host) {
 	reduced := host.Reduced || p.Reduced
 
 	ui.Column(c.Key("hooks-settings-page")).FillWidth().Gap(theme.Space16).Children(func() {
-		buildHeader(c, p, st, host, lbl, ic)
+		buildHeader(c, p, host, lbl, ic)
 		buildScopeBar(c, p, st, host, proj, lbl, ic, reduced)
 
 		// 项目作用域待审核指纹数提示条
@@ -76,7 +76,7 @@ func BuildPage(c *ui.Context, p theme.Palette, st *State, host Host) {
 	})
 }
 
-func buildHeader(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildHeader(c *ui.Context, p theme.Palette, host Host, lbl Labels, ic Icons) {
 	ui.Row(c.Key("hooks-header")).FillWidth().AlignItems(ui.Start).Gap(theme.Space12).Wrap().Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Gap(theme.Space4).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
@@ -105,7 +105,6 @@ func buildHeader(c *ui.Context, p theme.Palette, st *State, host Host, lbl Label
 			})
 		})
 	})
-	_ = st
 }
 
 func buildScopeBar(

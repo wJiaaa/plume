@@ -8,6 +8,7 @@ package memory
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -299,14 +300,16 @@ type Host struct {
 	OnChanged         func()
 }
 
-// CommandDiagnosticsHost 注入命令增强只读诊断片段所需的数据源与可选目录打开回调。
+// CommandDiagnosticsHost 注入命令增强只读诊断片段所需的数据源、缓存 TTL 与可选目录打开回调。
 type CommandDiagnosticsHost struct {
 	Manager      *skills.CommandManager
 	Result       *skills.CommandLoadResult
 	AppDataDir   string
 	WorkspaceDir string
 	ClaudeHome   string
+	CacheTTL     time.Duration
 	Labels       Labels
 	Icons        Icons
 	OnOpenDir    func(dir string)
+	OnScan       func()
 }

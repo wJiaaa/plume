@@ -29,17 +29,18 @@ func buildScriptEditorDialog(c *ui.Context, p theme.Palette, st *statediag.Scrip
 	reduced := host.Reduced || p.Reduced
 	canSave := strings.TrimSpace(ed.Name) != "" && strings.TrimSpace(ed.Command) != "" && !ed.Saving
 
-	// 若某个输入框当前或即将获焦，Esc 先将焦点经 FocusBind 退回模态壳体 "dialog"（避免 Modal focus trap 拉回首输入框），再按 Esc 才关闭弹窗。
+	// 若某个输入框当前或即将获焦，Esc 先将焦点经 FocusBind 退回模态壳体 "dialog"（避免 Modal focus trap 拉回首输入框），再按 Esc 才关闭弹窗；
+	// 仅阻止 Escape，点击暗幕仍可直接关闭（仅保存中或删除确认子弹窗开启时锁止关闭）。
 	inputFocused := ed.FocusField == "name" || ed.FocusField == "command" || ed.FocusField == "preview" ||
 		ed.NameHandle.Focused(c) || ed.CommandHandle.Focused(c) || ed.PreviewHandle.Focused(c)
-	blockClose := ed.Saving || st.DeleteTarget != nil || inputFocused
 
 	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
 		BackdropKey: "scripts-editor-backdrop",
 		DialogKey:   "scripts-editor-dialog",
 		Label:       title,
 		Width:       statediag.ScriptEditorWidth,
-		BlockClose:  blockClose,
+		BlockClose:  ed.Saving || st.DeleteTarget != nil,
+		BlockEscape: inputFocused,
 		OnClose:     ed.Close,
 		Body: func() {
 			if inputFocused {

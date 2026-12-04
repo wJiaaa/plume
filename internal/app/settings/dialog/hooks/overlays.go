@@ -79,19 +79,20 @@ func buildHookEditorDialog(c *ui.Context, p theme.Palette, st *State, host Host,
 	reduced := host.Reduced || p.Reduced
 	canSave := strings.TrimSpace(ed.Command) != "" && !ed.Saving
 
-	// 若输入框当前或即将聚焦，Esc 先经 FocusBind 将焦点退至模态壳体 "dialog"，再按 Esc 才关闭弹窗。
+	// 若输入框当前或即将聚焦，Esc 先经 FocusBind 将焦点退至模态壳体 "dialog"，再按 Esc 才关闭弹窗；
+	// 仅阻止 Escape，点击暗幕仍可直接关闭（仅保存中或删除确认子弹窗开启时锁止关闭）。
 	inputFocused := ed.FocusField == "name" || ed.FocusField == "matcher" ||
 		ed.FocusField == "command" || ed.FocusField == "args" || ed.FocusField == "timeout" ||
 		ed.NameHandle.Focused(c) || ed.MatcherHandle.Focused(c) ||
 		ed.CommandHandle.Focused(c) || ed.ArgsHandle.Focused(c) || ed.TimeoutHandle.Focused(c)
-	blockClose := ed.Saving || st.DeleteTarget != nil || inputFocused
 
 	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
 		BackdropKey: "hooks-editor-backdrop",
 		DialogKey:   "hooks-editor-dialog",
 		Label:       title,
 		Width:       EditorWidth,
-		BlockClose:  blockClose,
+		BlockClose:  ed.Saving || st.DeleteTarget != nil,
+		BlockEscape: inputFocused,
 		OnClose:     ed.Close,
 		Body: func() {
 			if inputFocused {

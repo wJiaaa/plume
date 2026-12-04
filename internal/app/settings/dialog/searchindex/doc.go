@@ -269,7 +269,7 @@ type WebSearchHost struct {
 	OnChanged func(view websearch.SettingsView)
 }
 
-// IndexHost 注入符号索引器、工作区列表、试搜/重建覆盖回调与 LSP 探测配置。
+// IndexHost 注入符号索引器、工作区列表、试搜/重建覆盖回调、LSP 探测配置与可选异步主线程回调。
 type IndexHost struct {
 	Indexer          *symbols.Indexer
 	WorkspaceRoot    string
@@ -277,6 +277,9 @@ type IndexHost struct {
 	Reduced          bool
 	Labels           Labels
 	Icons            Icons
+	LifeCtx          context.Context
+	Update           func(fn func())
+	RunAsync         func(fn func())
 	QuerySymbols     func(ctx context.Context, workspaceRoot string, opts symbols.QueryOptions) (symbols.SearchResult, error)
 	OnRebuildIndex   func(ctx context.Context, workspaceRoot string) (symbols.IndexStats, error)
 	OnOpenFileAtLine func(filePath string, line int)

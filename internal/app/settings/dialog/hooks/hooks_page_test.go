@@ -229,6 +229,31 @@ func TestHooksEditorProjectAutoTrustFocusBindAndDeleteConfirm(t *testing.T) {
 	if inspAfterDel := store.InspectWorkspace(projRoot); len(inspAfterDel.Trusted) != 0 || len(inspAfterDel.Pending) != 0 {
 		t.Fatalf("确认删除后项目钩子应为空：trusted=%d pending=%d", len(inspAfterDel.Trusted), len(inspAfterDel.Pending))
 	}
+
+	// 4. 验证 BlockEscape 拆分：输入框聚焦时点击暗幕可直接关闭，Saving=true 时仍阻止。
+	st.Editor.OpenCreate(corehooks.EventPreToolUse)
+	tester.Frame()
+	if !st.Editor.Open || !cmdFocused {
+		t.Fatal("打开钩子编辑弹窗后命令输入框应获焦")
+	}
+	st.Editor.Saving = true
+	tester.Frame()
+	tester.Press(8, 8)
+	tester.Frame()
+	tester.Release(8, 8)
+	tester.Frame()
+	if !st.Editor.Open {
+		t.Fatal("Saving=true 时点击暗幕不应关闭钩子编辑弹窗")
+	}
+	st.Editor.Saving = false
+	tester.Frame()
+	tester.Press(8, 8)
+	tester.Frame()
+	tester.Release(8, 8)
+	tester.Frame()
+	if st.Editor.Open {
+		t.Fatal("输入框聚焦但非保存中时，点击暗幕应立即关闭钩子编辑弹窗")
+	}
 }
 
 func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {

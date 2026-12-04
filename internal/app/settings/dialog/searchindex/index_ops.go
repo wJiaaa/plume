@@ -60,53 +60,122 @@ func ensureIndexLoaded(st *IndexState, host IndexHost, wsRoot string) {
 	}
 }
 
+func shouldRunAsync(host IndexHost) bool {
+	return host.Update != nil || host.RunAsync != nil
+}
+
+func dispatchAsync(host IndexHost, fn func()) {
+	if host.RunAsync != nil {
+		host.RunAsync(fn)
+		return
+	}
+	go fn()
+}
+
+func applyOnHostUI(host IndexHost, fn func()) {
+	if host.Update != nil {
+		host.Update(fn)
+		return
+	}
+	fn()
+}
+
+func hostBaseCtx(host IndexHost) context.Context {
+	if host.LifeCtx != nil {
+		return host.LifeCtx
+	}
+	return context.Background()
+}
+
 // RebuildIndex 手动强制重建当前工作区的符号索引并刷新统计快照。
+// 当 Host 提供 Update/RunAsync 时以带代际取消的异步后台任务运行，绝不阻塞 UI 主线程；为 nil 时同步退化兼容无头单测。
 func RebuildIndex(st *IndexState, host IndexHost, wsRoot string) error {
 	if st == nil || strings.TrimSpace(wsRoot) == "" {
 		return nil
 	}
 	lbl := host.Labels.Resolve()
+	if st.rebuildCancel != nil {
+		st.rebuildCancel()
+		st.rebuildCancel = nil
+	}
+	st.rebuildGen++
+	gen := st.rebuildGen
 	st.StatsError = ""
 	st.Rebuilding = true
-	defer func() { st.Rebuilding = false }()
 
-	var stats symbols.IndexStats
-	var err error
-	if host.OnRebuildIndex != nil {
-		stats, err = host.OnRebuildIndex(context.Background(), wsRoot)
-	} else if host.Indexer != nil {
-		idx, rErr := host.Indexer.Rebuild(context.Background(), wsRoot)
-		if rErr != nil {
-			err = rErr
-		} else if idx != nil {
-			stats = idx.Stats
+	runRebuild := func(ctx context.Context) (symbols.IndexStats, error) {
+		if host.OnRebuildIndex != nil {
+			return host.OnRebuildIndex(ctx, wsRoot)
 		}
-	} else {
-		err = errors.New(lbl.IndexerUnavailable)
+		if host.Indexer != nil {
+			idx, rErr := host.Indexer.Rebuild(ctx, wsRoot)
+			if rErr != nil {
+				return symbols.IndexStats{}, rErr
+			}
+			if idx != nil {
+				return idx.Stats, nil
+			}
+			return symbols.IndexStats{}, nil
+		}
+		return symbols.IndexStats{}, errors.New(lbl.IndexerUnavailable)
 	}
-	if err != nil {
-		st.StatsError = err.Error()
+
+	applyResult := func(stats symbols.IndexStats, err error) {
+		st.Rebuilding = false
+		st.rebuildCancel = nil
+		if err != nil {
+			st.StatsError = err.Error()
+			return
+		}
+		st.Stats = stats
+		st.HasStats = true
+		st.LoadedWorkspace = wsRoot
+		// 若试搜框已有 ≥ 2 字符查询，重建后自动用新索引刷新结果。
+		if utf8.RuneCountInString(strings.TrimSpace(st.Query)) >= symbols.MinInteractiveQueryRunes {
+			_ = RunInteractiveSearch(st, host, wsRoot) // 错误写入 st.SearchError 横幅。
+		}
+	}
+
+	if !shouldRunAsync(host) {
+		stats, err := runRebuild(hostBaseCtx(host))
+		applyResult(stats, err)
 		return err
 	}
-	st.Stats = stats
-	st.HasStats = true
-	st.LoadedWorkspace = wsRoot
 
-	// 若试搜框已有 ≥ 2 字符查询，重建后自动用新索引刷新结果。
-	if utf8.RuneCountInString(strings.TrimSpace(st.Query)) >= symbols.MinInteractiveQueryRunes {
-		_ = RunInteractiveSearch(st, host, wsRoot) // 错误写入 st.SearchError 横幅。
-	}
+	ctx, cancel := context.WithCancel(hostBaseCtx(host))
+	st.rebuildCancel = cancel
+	dispatchAsync(host, func() {
+		defer cancel()
+		stats, err := runRebuild(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		applyOnHostUI(host, func() {
+			if st.rebuildGen != gen {
+				return
+			}
+			applyResult(stats, err)
+		})
+	})
 	return nil
 }
 
 // RunInteractiveSearch 执行试搜查询：严格要求 Query ≥ 2 个字符（rune），不足 2 字符直接拦截并提示。
+// 当 Host 提供 Update/RunAsync 时采用带代际取消的异步后台查询，防止慢查询乱序覆写新结果；为 nil 时同步退化兼容无头单测。
 func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 	if st == nil {
 		return nil
 	}
 	lbl := host.Labels.Resolve()
 	trimmed := strings.TrimSpace(st.Query)
+	if st.searchCancel != nil {
+		st.searchCancel()
+		st.searchCancel = nil
+	}
+	st.searchGen++
+	gen := st.searchGen
 	st.SearchError = ""
+	st.Searching = false
 
 	if trimmed == "" {
 		st.QueryHint = ""
@@ -134,31 +203,58 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		Interactive: true,
 		Limit:       symbols.DefaultSearchLimit,
 	}
-	var res symbols.SearchResult
-	var err error
-	if host.QuerySymbols != nil {
-		res, err = host.QuerySymbols(context.Background(), wsRoot, opts)
-	} else if host.Indexer != nil {
-		res, err = symbols.QueryWorkspace(context.Background(), host.Indexer, wsRoot, opts)
-	} else {
-		err = errors.New(lbl.IndexerUnavailable)
-	}
-	if err != nil {
-		if errors.Is(err, symbols.ErrQueryTooShort) {
-			st.QueryHint = lbl.QueryTooShort
-		} else {
-			st.SearchError = err.Error()
+	runQuery := func(ctx context.Context) (symbols.SearchResult, error) {
+		if host.QuerySymbols != nil {
+			return host.QuerySymbols(ctx, wsRoot, opts)
 		}
-		st.HasResult = false
+		if host.Indexer != nil {
+			return symbols.QueryWorkspace(ctx, host.Indexer, wsRoot, opts)
+		}
+		return symbols.SearchResult{}, errors.New(lbl.IndexerUnavailable)
+	}
+	applyResult := func(res symbols.SearchResult, err error) {
+		st.Searching = false
+		st.searchCancel = nil
+		if err != nil {
+			if errors.Is(err, symbols.ErrQueryTooShort) {
+				st.QueryHint = lbl.QueryTooShort
+			} else {
+				st.SearchError = err.Error()
+			}
+			st.HasResult = false
+			return
+		}
+		st.Result = res
+		st.HasResult = true
+		st.LastQuery = trimmed
+		if res.Stats.WorkspaceRoot != "" || res.Stats.FileCount > 0 || res.Stats.SymbolCount > 0 {
+			st.Stats = res.Stats
+			st.HasStats = true
+		}
+	}
+
+	if !shouldRunAsync(host) {
+		res, err := runQuery(hostBaseCtx(host))
+		applyResult(res, err)
 		return err
 	}
-	st.Result = res
-	st.HasResult = true
-	st.LastQuery = trimmed
-	if res.Stats.WorkspaceRoot != "" || res.Stats.FileCount > 0 || res.Stats.SymbolCount > 0 {
-		st.Stats = res.Stats
-		st.HasStats = true
-	}
+
+	st.Searching = true
+	ctx, cancel := context.WithCancel(hostBaseCtx(host))
+	st.searchCancel = cancel
+	dispatchAsync(host, func() {
+		defer cancel()
+		res, err := runQuery(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		applyOnHostUI(host, func() {
+			if st.searchGen != gen {
+				return
+			}
+			applyResult(res, err)
+		})
+	})
 	return nil
 }
 

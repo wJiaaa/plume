@@ -2,6 +2,7 @@
 package searchindex
 
 import (
+	"context"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -103,11 +104,20 @@ type IndexState struct {
 	LastQuery    string
 	QueryHint    string
 	SearchError  string
+	Searching    bool
 	Result       symbols.SearchResult
 	HasResult    bool
 
 	LSPLoaded   bool
+	LSPProbing  bool
 	LSPStatuses []LSPProbeStatus
+
+	rebuildGen    uint64
+	rebuildCancel context.CancelFunc
+	searchGen     uint64
+	searchCancel  context.CancelFunc
+	lspGen        uint64
+	lspCancel     context.CancelFunc
 }
 
 // IndexStateFor 从 *any 槽位惰性初始化并取回 *IndexState。
@@ -134,6 +144,7 @@ func (s *IndexState) SelectWorkspace(rootPath string) {
 		return
 	}
 	s.SelectedWorkspace = clean
+	s.cancelAsyncOps()
 	s.LoadedWorkspace = ""
 	s.HasStats = false
 	s.Stats = symbols.IndexStats{}
@@ -147,13 +158,42 @@ func (s *IndexState) SelectWorkspace(rootPath string) {
 	s.LSPStatuses = nil
 }
 
-// Invalidate 失效统计与 LSP 探测缓存。
+// Invalidate 失效统计与 LSP 探测缓存，并取消在途旧探测。
 func (s *IndexState) Invalidate() {
 	if s == nil {
 		return
 	}
 	s.LoadedWorkspace = ""
 	s.LSPLoaded = false
+	s.LSPProbing = false
+	s.lspGen++
+	if s.lspCancel != nil {
+		s.lspCancel()
+		s.lspCancel = nil
+	}
+}
+
+func (s *IndexState) cancelAsyncOps() {
+	s.rebuildGen++
+	if s.rebuildCancel != nil {
+		s.rebuildCancel()
+		s.rebuildCancel = nil
+	}
+	s.Rebuilding = false
+
+	s.searchGen++
+	if s.searchCancel != nil {
+		s.searchCancel()
+		s.searchCancel = nil
+	}
+	s.Searching = false
+
+	s.lspGen++
+	if s.lspCancel != nil {
+		s.lspCancel()
+		s.lspCancel = nil
+	}
+	s.LSPProbing = false
 }
 
 // HasChildOverlay 报告当前是否打开了工作区下拉菜单。

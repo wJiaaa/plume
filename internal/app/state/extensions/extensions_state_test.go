@@ -220,33 +220,42 @@ func TestPendingHooksWorktreeIsolationAnd500RunsCap(t *testing.T) {
 		t.Fatalf("切换工作树必须独立重置弹窗与勾选态：open=%v sel=%v", ph.DialogOpen, ph.SelectedFingerprints())
 	}
 
-	// 500 条运行记录裁剪与倒序筛选
+	// 500 条运行记录按会话精确过滤、裁剪与倒序筛选
 	var runs HookRunsModalState
 	runs.Show("s1")
-	all := make([]hooks.RunRecord, 550)
-	for i := range all {
+	all := make([]hooks.RunRecord, 0, 560)
+	for i := range 550 {
 		st := hooks.RunStatusOK
 		if i == 549 {
 			st = hooks.RunStatusBlocked
 		}
-		all[i] = hooks.RunRecord{
-			ID:      fmt.Sprintf("hk-%03d", i),
-			Event:   hooks.EventPreToolUse,
-			Command: fmt.Sprintf("cmd-%03d", i),
-			Status:  st,
-		}
+		all = append(all, hooks.RunRecord{
+			ID:        fmt.Sprintf("hk-%03d", i),
+			SessionID: "s1",
+			Event:     hooks.EventPreToolUse,
+			Command:   fmt.Sprintf("cmd-%03d", i),
+			Status:    st,
+		})
+	}
+	// 混入其他会话与空会话记录，绝不可串显到 s1 列表或计数。
+	all = append(all,
+		hooks.RunRecord{ID: "hk-other", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "other-cmd", Status: hooks.RunStatusBlocked},
+		hooks.RunRecord{ID: "hk-empty", SessionID: "", Event: hooks.EventPreToolUse, Command: "empty-cmd", Status: hooks.RunStatusBlocked},
+	)
+	if gotScoped := runs.ScopedCount(all); gotScoped != MaxHookRunRecords {
+		t.Fatalf("按会话过滤并裁剪后的总数应为 500，got=%d", gotScoped)
 	}
 	filtered := runs.FilteredRecords(all)
 	if len(filtered) != MaxHookRunRecords {
 		t.Fatalf("运行记录最多保留 500 条，got=%d", len(filtered))
 	}
 	if filtered[0].ID != "hk-549" || filtered[len(filtered)-1].ID != "hk-050" {
-		t.Fatalf("应保留最新 500 条并倒序展示，first=%q last=%q", filtered[0].ID, filtered[len(filtered)-1].ID)
+		t.Fatalf("应保留 s1 最新 500 条并倒序展示，first=%q last=%q", filtered[0].ID, filtered[len(filtered)-1].ID)
 	}
 	runs.FilterStatus = hooks.RunStatusBlocked
 	blocked := runs.FilteredRecords(all)
 	if len(blocked) != 1 || blocked[0].ID != "hk-549" {
-		t.Fatalf("按状态筛选失败：%+v", blocked)
+		t.Fatalf("按状态筛选应仅命中 s1 记录，got=%+v", blocked)
 	}
 
 	// 记忆文件时间戳兼容秒与毫秒
@@ -254,5 +263,80 @@ func TestPendingHooksWorktreeIsolationAnd500RunsCap(t *testing.T) {
 	mem.Show(memory.MemoryFileRef{Kind: "learned", Path: "/tmp/learned.md", LastPromptedAt: 1700000000000}, "", "hello")
 	if mem.LastPromptedTime().Unix() != 1700000000 {
 		t.Fatalf("毫秒时间戳解析错误：%v", mem.LastPromptedTime())
+	}
+}
+
+func TestElicitationFIFOQueueCancelByTokenAndSessionCleanup(t *testing.T) {
+	var st ElicitationState
+	resolved := map[string]mcp.ElicitAction{}
+
+	mkReq := func(srv, sid, msg string) mcp.ElicitContext {
+		return mcp.ElicitContext{
+			ServerID:   srv,
+			ServerName: srv,
+			SessionID:  sid,
+			Request: content.FormRequest{
+				Message: msg,
+				Fields:  []content.FormField{{Name: "note", Label: "备注", Type: "string"}},
+			},
+		}
+	}
+
+	tok1 := st.Enqueue(mkReq("srv-1", "s1", "req-1"), func(ans mcp.ElicitAnswer) error {
+		resolved["req-1"] = ans.Action
+		return nil
+	})
+	tok2 := st.Enqueue(mkReq("srv-2", "s1", "req-2"), func(ans mcp.ElicitAnswer) error {
+		resolved["req-2"] = ans.Action
+		return nil
+	})
+	tok3 := st.Enqueue(mkReq("srv-3", "s2", "req-3"), func(ans mcp.ElicitAnswer) error {
+		resolved["req-3"] = ans.Action
+		return nil
+	})
+	tok4 := st.Enqueue(mkReq("srv-4", "s1", "req-4"), func(ans mcp.ElicitAnswer) error {
+		resolved["req-4"] = ans.Action
+		return nil
+	})
+
+	if st.Active == nil || st.Active.ServerID != "srv-1" || st.ActiveToken() != tok1 {
+		t.Fatalf("首个 Enqueue 应立即激活且绝不被后续请求覆写：active=%+v tok=%d want=%d", st.Active, st.ActiveToken(), tok1)
+	}
+	if st.QueuedCount != 3 || st.QueueLen() != 3 {
+		t.Fatalf("后续 3 条应压入 FIFO 队列并准确反映 QueuedCount：queued=%d len=%d", st.QueuedCount, st.QueueLen())
+	}
+
+	// 1. 取消队列中项 tok2：不影响正在填写的 srv-1，仅队列长度减 1。
+	if !st.CancelByToken(tok2) {
+		t.Fatal("CancelByToken(tok2) 应成功移除排队项")
+	}
+	if st.Active == nil || st.Active.ServerID != "srv-1" || st.QueuedCount != 2 {
+		t.Fatalf("取消排队项不应干扰当前活跃项：active=%+v queued=%d", st.Active, st.QueuedCount)
+	}
+
+	// 2. 取消当前活跃项 srv-1（按 serverID+sessionID）：自动出队激活下一条 srv-3。
+	if !st.CancelRequest("srv-1", "s1") {
+		t.Fatal("CancelRequest(srv-1, s1) 应取消当前活跃项")
+	}
+	if st.Active == nil || st.Active.ServerID != "srv-3" || st.ActiveToken() != tok3 || st.QueuedCount != 1 {
+		t.Fatalf("取消活跃项后应按 FIFO 自动激活 srv-3：active=%+v tok=%d queued=%d", st.Active, st.ActiveToken(), st.QueuedCount)
+	}
+
+	// 3. CancelSession("s1") 取消队中属于 s1 的 srv-4 并回调 cancel 唤醒，同时不影响活跃的 s2。
+	if n := st.CancelSession("s1"); n != 1 {
+		t.Fatalf("CancelSession(s1) 应取消 1 条排队项，got=%d", n)
+	}
+	if resolved["req-4"] != mcp.ElicitCancel {
+		t.Fatalf("CancelSession 应以 ElicitCancel 回调防协程挂死，got=%+v", resolved)
+	}
+	if st.Active == nil || st.Active.ServerID != "srv-3" || st.QueuedCount != 0 {
+		t.Fatalf("CancelSession(s1) 不应影响 s2 的活跃请求：active=%+v queued=%d", st.Active, st.QueuedCount)
+	}
+	_ = tok4
+
+	// 4. 关闭最后一条 srv-3 后应清空状态。
+	st.Close()
+	if st.Active != nil || st.ActiveToken() != 0 || st.QueuedCount != 0 {
+		t.Fatalf("队列清空后应完全重置状态：active=%+v tok=%d queued=%d", st.Active, st.ActiveToken(), st.QueuedCount)
 	}
 }

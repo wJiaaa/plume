@@ -2,6 +2,8 @@
 package searchindex
 
 import (
+	"context"
+
 	"github.com/egoist/mygo/ui"
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
@@ -53,12 +55,48 @@ func ProbeLSPServers(workspaceRoot string, host IndexHost) []LSPProbeStatus {
 	return out
 }
 
+// RefreshLSPProbe 刷新工作区 5 大语言 LSP 探测结果；当 Host 提供 Update/RunAsync 时异步探测防卡顿，为 nil 时同步执行兼容无头单测。
+func RefreshLSPProbe(st *IndexState, host IndexHost, wsRoot string) {
+	if st == nil {
+		return
+	}
+	if st.lspCancel != nil {
+		st.lspCancel()
+		st.lspCancel = nil
+	}
+	st.lspGen++
+	gen := st.lspGen
+	st.LSPLoaded = true
+	if !shouldRunAsync(host) {
+		st.LSPProbing = false
+		st.LSPStatuses = ProbeLSPServers(wsRoot, host)
+		return
+	}
+	st.LSPProbing = true
+	ctx, cancel := context.WithCancel(hostBaseCtx(host))
+	st.lspCancel = cancel
+	dispatchAsync(host, func() {
+		defer cancel()
+		statuses := ProbeLSPServers(wsRoot, host)
+		if ctx.Err() != nil {
+			return
+		}
+		applyOnHostUI(host, func() {
+			if st.lspGen != gen {
+				return
+			}
+			st.LSPStatuses = statuses
+			st.LSPProbing = false
+			st.lspCancel = nil
+		})
+	})
+}
+
 func ensureLSPProbed(st *IndexState, host IndexHost, wsRoot string) {
 	if st == nil || st.LSPLoaded {
 		return
 	}
-	st.LSPStatuses = ProbeLSPServers(wsRoot, host)
-	st.LSPLoaded = true
+	RefreshLSPProbe(st, host, wsRoot)
 }
 
 func buildLSPSection(c *ui.Context, p theme.Palette, st *IndexState, host IndexHost, wsRoot string, lbl Labels, ic Icons) {
@@ -71,14 +109,14 @@ func buildLSPSection(c *ui.Context, p theme.Palette, st *IndexState, host IndexH
 				ui.Text(c, lbl.LSPSubtitle).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
 			})
 			action.Button(c, p, action.ButtonSpec{
-				Key:   "index-lsp-refresh",
-				Label: lbl.LSPRefresh,
-				Icon:  ic.Refresh,
-				Tone:  action.ToneOutline,
-				Size:  action.SizeSM,
+				Key:      "index-lsp-refresh",
+				Label:    lbl.LSPRefresh,
+				Icon:     ic.Refresh,
+				Tone:     action.ToneOutline,
+				Size:     action.SizeSM,
+				Disabled: st.LSPProbing,
 				OnClick: func() {
-					st.LSPStatuses = ProbeLSPServers(wsRoot, host)
-					st.LSPLoaded = true
+					RefreshLSPProbe(st, host, wsRoot)
 				},
 			})
 		})

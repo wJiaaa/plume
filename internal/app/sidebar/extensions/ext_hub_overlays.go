@@ -72,14 +72,14 @@ func buildSkillEditorDialog(c *ui.Context, p theme.Palette, st *stateext.HubStat
 		return
 	}
 	inputFocused := ed.FocusField == "content" || ed.ContentHandle.Focused(c)
-	blockClose := ed.Saving || inputFocused
 
 	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
 		BackdropKey: "ext-skill-ed-backdrop",
 		DialogKey:   "ext-skill-ed-dialog",
 		Label:       lbl.SkillEditTitle,
 		Width:       stateext.SkillEditorWidth,
-		BlockClose:  blockClose,
+		BlockClose:  ed.Saving,
+		BlockEscape: inputFocused,
 		OnClose:     ed.Close,
 		Body: func() {
 			if inputFocused {

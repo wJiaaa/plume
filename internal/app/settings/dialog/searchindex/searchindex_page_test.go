@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -117,13 +118,32 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 		t.Fatalf("取消选源回到自动模式后应重新显示歧义提醒 Banner，texts=%v", tester.Texts())
 	}
 
-	// 5. 点击显式清除按钮清除 Brave 密钥 -> 仅剩 1 把 Key，歧义 Banner 消失。
+	// 5. 点击显式清除按钮 -> 弹出二次确认弹窗（先取消不删，再次点击并确认清除）-> 仅剩 1 把 Key，歧义 Banner 消失。
 	if err := tester.Click("清除 Brave Search 密钥"); err != nil {
 		t.Fatalf("点击清除 Brave Search 密钥失败：%v", err)
 	}
 	tester.Frame()
+	if st.ConfirmClearKey != websearch.KeyBrave || !st.View.Keys[websearch.KeyBrave] {
+		t.Fatalf("点击清除密钥应先弹出二次确认而非直接删除：confirm=%q hasKey=%v", st.ConfirmClearKey, st.View.Keys[websearch.KeyBrave])
+	}
+	if err := tester.Click("取消"); err != nil {
+		t.Fatalf("点击取消清除弹窗失败：%v", err)
+	}
+	tester.Frame()
+	if st.ConfirmClearKey != "" || !st.View.Keys[websearch.KeyBrave] {
+		t.Fatalf("取消后应保留 Brave Search 密钥：confirm=%q hasKey=%v", st.ConfirmClearKey, st.View.Keys[websearch.KeyBrave])
+	}
+
+	if err := tester.Click("清除 Brave Search 密钥"); err != nil {
+		t.Fatalf("再次点击清除 Brave Search 密钥失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("清除"); err != nil {
+		t.Fatalf("点击确认清除弹窗按钮失败：%v", err)
+	}
+	tester.Frame()
 	if st.View.Keys[websearch.KeyBrave] {
-		t.Fatal("清除后 Brave Search Key 状态应为 false")
+		t.Fatal("二次确认清除后 Brave Search Key 状态应为 false")
 	}
 	if _, ok := tester.Find("自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）"); ok {
 		t.Fatal("清除后仅剩 1 把 Key 时不应再显示歧义提醒")
@@ -248,5 +268,130 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	tester.Frame()
 	if _, ok := tester.Find("已达 40,000 符号索引上限（已截断）"); !ok {
 		t.Fatalf("Truncated=true 时应展示 40,000 符号截断告警，texts=%v", tester.Texts())
+	}
+}
+
+func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
+	ws := t.TempDir()
+	uiQueue := make(chan func(), 32)
+	drainOne := func() {
+		select {
+		case fn := <-uiQueue:
+			fn()
+		case <-time.After(3 * time.Second):
+			t.Fatal("等待异步 UI 回调超时")
+		}
+	}
+
+	rebuildStarted := make(chan struct{}, 1)
+	rebuildRelease := make(chan struct{})
+	lspRelease := make(chan struct{})
+
+	firstQueryStarted := make(chan struct{}, 1)
+	firstQueryCanceled := make(chan struct{}, 1)
+	secondQueryDone := make(chan struct{}, 1)
+
+	st := IndexStateFor(nil)
+	host := IndexHost{
+		WorkspaceRoot: ws,
+		Reduced:       true,
+		Update: func(fn func()) {
+			uiQueue <- fn
+		},
+		OnRebuildIndex: func(ctx context.Context, root string) (symbols.IndexStats, error) {
+			rebuildStarted <- struct{}{}
+			select {
+			case <-rebuildRelease:
+			case <-ctx.Done():
+				return symbols.IndexStats{}, ctx.Err()
+			}
+			return symbols.IndexStats{
+				WorkspaceRoot: root,
+				FileCount:     4,
+				SymbolCount:   19,
+				ByLanguage:    map[string]int{"go": 19},
+			}, nil
+		},
+		QuerySymbols: func(ctx context.Context, root string, opts symbols.QueryOptions) (symbols.SearchResult, error) {
+			if opts.Query == "OldSlow" {
+				firstQueryStarted <- struct{}{}
+				<-ctx.Done()
+				firstQueryCanceled <- struct{}{}
+				return symbols.SearchResult{}, ctx.Err()
+			}
+			defer func() { secondQueryDone <- struct{}{} }()
+			return symbols.SearchResult{
+				TotalMatches: 1,
+				Hits: []symbols.SearchHit{
+					{Symbol: symbols.Symbol{Name: "FreshSymbol", Kind: symbols.KindFunc, Language: "go", File: "fresh.go", Line: 12}},
+				},
+			}, nil
+		},
+		ProbeLSP: func(workspaceRoot string) []LSPProbeStatus {
+			<-lspRelease
+			return []LSPProbeStatus{
+				{Language: corelsp.LangGo, DisplayName: "Go", Found: true, ServerName: "gopls", BinaryPath: "/opt/bin/gopls"},
+			}
+		},
+	}
+
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildIndexPage(c, p, st, host)
+	}, 920, 1080)
+
+	// 1. 首帧异步触发 LSP 探测，绝不阻塞 UI 主线程。
+	tester.Frame()
+	if !st.LSPProbing {
+		t.Fatal("配置 Host.Update 后 LSP 探测应以异步后台任务执行")
+	}
+	close(lspRelease)
+	drainOne()
+	tester.Frame()
+	if st.LSPProbing || len(st.LSPStatuses) != 1 || st.LSPStatuses[0].BinaryPath != "/opt/bin/gopls" {
+		t.Fatalf("异步 LSP 探测完成后应更新状态：probing=%v statuses=%+v", st.LSPProbing, st.LSPStatuses)
+	}
+
+	// 2. 点击「重建索引」立即进入 Rebuilding=true 且按钮显示「正在重建…」，不卡主线程。
+	if err := tester.Click("重建索引"); err != nil {
+		t.Fatalf("点击重建索引失败：%v", err)
+	}
+	<-rebuildStarted
+	tester.Frame()
+	if !st.Rebuilding {
+		t.Fatal("异步重建期间 st.Rebuilding 应保持 true")
+	}
+	if _, ok := tester.Find("正在重建…"); !ok {
+		t.Fatalf("异步重建期间按钮应显示「正在重建…」，texts=%v", tester.Texts())
+	}
+	close(rebuildRelease)
+	drainOne()
+	tester.Frame()
+	if st.Rebuilding || !st.HasStats || st.Stats.SymbolCount != 19 {
+		t.Fatalf("异步重建回主线程后应更新统计并结束 Rebuilding：rebuilding=%v stats=%+v", st.Rebuilding, st.Stats)
+	}
+
+	// 3. 试搜代际取消：发起慢搜索 OldSlow，再发起 FreshSymbol，旧查询 ctx 必须立即取消且结果以 FreshSymbol 为准。
+	st.Query = "OldSlow"
+	if err := RunInteractiveSearch(st, host, ws); err != nil {
+		t.Fatalf("发起第 1 次异步试搜失败：%v", err)
+	}
+	<-firstQueryStarted
+	st.Query = "FreshSymbol"
+	if err := RunInteractiveSearch(st, host, ws); err != nil {
+		t.Fatalf("发起第 2 次异步试搜失败：%v", err)
+	}
+	select {
+	case <-firstQueryCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("新一代搜索发起后，上一代在途搜索 ctx 必须被取消")
+	}
+	<-secondQueryDone
+	drainOne()
+	tester.Frame()
+	if st.Searching || !st.HasResult || st.LastQuery != "FreshSymbol" || len(st.Result.Hits) != 1 || st.Result.Hits[0].Symbol.Name != "FreshSymbol" {
+		t.Fatalf("异步试搜结果异常：searching=%v last=%q res=%+v", st.Searching, st.LastQuery, st.Result)
 	}
 }

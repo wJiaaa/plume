@@ -20,18 +20,23 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// ElicitationHost 向 MCP Elicitation 三出口表单卡注入动效偏好与统一决议回调（零 *state.App 耦合）。
+// ElicitationHost 向 MCP Elicitation 三出口表单卡注入动效偏好、当前会话隔离标识与统一决议回调（零 *state.App 耦合）。
 type ElicitationHost struct {
 	Reduced bool
 	Labels  Labels
 	Icons   Icons
+
+	// CurrentSessionID 为空时不做会话过滤；非空时仅当 Active.SessionID == CurrentSessionID 才渲染表单卡，
+	// 避免在错误会话中串显其他会话的敏感表单；其他会话存在待答请求时仅展示轻量跳转提示。
+	CurrentSessionID string
+	OnSwitchSession  func(sessionID string)
 
 	// OnAnswer 在用户点击「提交(accept)」「拒绝提供(decline)」或「取消(cancel)」时触发。
 	// 若为空则回退调用 st.OnResolve。
 	OnAnswer func(req mcp.ElicitContext, ans mcp.ElicitAnswer) error
 }
 
-// BuildElicitationCard 渲染当前活跃的 MCP Elicitation 三出口表单卡；无活跃请求时零渲染。
+// BuildElicitationCard 渲染当前活跃的 MCP Elicitation 三出口表单卡；无活跃请求时零渲染，跨会话时仅显示轻提示防止串显。
 func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.ElicitationState, host ElicitationHost) {
 	if st == nil || st.Active == nil {
 		return
@@ -50,8 +55,14 @@ func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.Elicitati
 		title = "MCP 连接器"
 	}
 
+	if host.CurrentSessionID != "" && req.SessionID != host.CurrentSessionID {
+		buildOtherSessionElicitNotice(c, p, title, req.SessionID, st.QueuedCount, host, ic)
+		return
+	}
+
+	activeToken := st.ActiveToken()
 	resolve := func(ans mcp.ElicitAnswer) {
-		if st.Submitting {
+		if st.Submitting || st.ActiveToken() != activeToken {
 			return
 		}
 		st.Submitting = true
@@ -270,6 +281,30 @@ func buildElicitationTextInput(c *ui.Context, p theme.Palette, st *stateext.Elic
 		})
 		if in.Changed() {
 			st.SetTextDraft(f.Name, draft)
+		}
+	})
+}
+
+func buildOtherSessionElicitNotice(c *ui.Context, p theme.Palette, title, targetSessionID string, queued int, host ElicitationHost, ic Icons) {
+	msg := fmt.Sprintf("其他会话有来自「%s」的待补充信息请求", title)
+	if queued > 0 {
+		msg = fmt.Sprintf("%s（另有 %d 条排队）", msg, queued)
+	}
+	ui.Row(c.Key("ext-elicit-other-session")).FillWidth().
+		Padding(theme.Space8, theme.Space12).Gap(theme.Space8).AlignItems(ui.Center).
+		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
+		ui.Icon(c, ic.Connectors).Size(14, 14).TextColor(p.Accent).Shrink(0)
+		ui.Text(c, msg).FontSize(theme.FontSmall).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+		if host.OnSwitchSession != nil && strings.TrimSpace(targetSessionID) != "" {
+			action.Button(c, p, action.ButtonSpec{
+				Key:   "ext-elicit-goto-session",
+				Label: "前往处理",
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
+				OnClick: func() {
+					host.OnSwitchSession(targetSessionID)
+				},
+			})
 		}
 	})
 }

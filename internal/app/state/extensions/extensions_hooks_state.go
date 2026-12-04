@@ -231,17 +231,40 @@ func (s *HookRunsModalState) ToggleExpanded(recordID string) {
 	s.ExpandedIDs[recordID] = true
 }
 
-// FilteredRecords 对传入运行记录执行最多 500 条裁剪、时间倒序排列以及事件/状态/关键词筛选。
-func (s *HookRunsModalState) FilteredRecords(records []hooks.RunRecord) []hooks.RunRecord {
+// ScopedCount 返回按当前弹窗 SessionID 精确过滤并裁剪至最多 500 条后的运行记录总数。
+func (s *HookRunsModalState) ScopedCount(records []hooks.RunRecord) int {
+	return len(s.scopedRecords(records))
+}
+
+func (s *HookRunsModalState) scopedRecords(records []hooks.RunRecord) []hooks.RunRecord {
 	if len(records) == 0 {
 		return nil
 	}
-	// 最多保留最新 MaxHookRunRecords（500）条。
-	start := 0
-	if len(records) > MaxHookRunRecords {
-		start = len(records) - MaxHookRunRecords
+	sid := ""
+	if s != nil {
+		sid = strings.TrimSpace(s.SessionID)
 	}
-	window := records[start:]
+	scoped := records
+	if sid != "" {
+		scoped = make([]hooks.RunRecord, 0, min(len(records), MaxHookRunRecords))
+		for _, rec := range records {
+			if rec.SessionID == sid {
+				scoped = append(scoped, rec)
+			}
+		}
+	}
+	if len(scoped) > MaxHookRunRecords {
+		scoped = scoped[len(scoped)-MaxHookRunRecords:]
+	}
+	return scoped
+}
+
+// FilteredRecords 对传入运行记录先按 SessionID 精确隔离、再执行最多 500 条裁剪、时间倒序排列以及事件/状态/关键词筛选。
+func (s *HookRunsModalState) FilteredRecords(records []hooks.RunRecord) []hooks.RunRecord {
+	window := s.scopedRecords(records)
+	if len(window) == 0 {
+		return nil
+	}
 
 	var eventFilter hooks.Event
 	var statusFilter hooks.RunStatus

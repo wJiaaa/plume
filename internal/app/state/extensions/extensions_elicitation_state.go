@@ -14,7 +14,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp/content"
 )
 
-// ElicitationState 维护对话区输入框上方 MCP Elicitation 表单卡的完整交互状态。
+// ElicitationState 维护对话区输入框上方 MCP Elicitation 表单卡的完整交互状态与 FIFO 排队队列。
 type ElicitationState struct {
 	Active       *mcp.ElicitContext
 	QueuedCount  int
@@ -28,6 +28,10 @@ type ElicitationState struct {
 	SubmitError  string
 	OnResolve    func(ans mcp.ElicitAnswer) error
 	Scroll       ui.ScrollState
+
+	activeToken uint64
+	nextToken   uint64
+	queue       []queuedElicitation
 }
 
 // EnsureInit 惰性初始化内部字段映射表。
@@ -49,15 +53,43 @@ func (s *ElicitationState) EnsureInit() {
 	}
 }
 
-// Open 激活一张新的 MCP Elicitation 表单卡，按字段 schema 预填默认值并重置校验错误。
+// Open 激活一张新的 MCP Elicitation 表单卡，按字段 schema 预填默认值并重置校验错误（向后兼容旧签名）。
 func (s *ElicitationState) Open(req mcp.ElicitContext, queued int, onResolve func(mcp.ElicitAnswer) error) {
 	if s == nil {
 		return
 	}
-	cp := req
-	cp.Request.Fields = append([]content.FormField(nil), req.Request.Fields...)
+	s.nextToken++
+	s.activateEntry(queuedElicitation{
+		token:     s.nextToken,
+		req:       cloneElicitContext(req),
+		onResolve: onResolve,
+	})
+	if len(s.queue) > queued {
+		s.QueuedCount = len(s.queue)
+	} else {
+		s.QueuedCount = max(0, queued)
+	}
+}
+
+// Close 关闭当前表单卡；若 FIFO 队列中仍有排队请求，自动出队激活下一条，否则清空全部交互状态。
+func (s *ElicitationState) Close() {
+	if s == nil {
+		return
+	}
+	if len(s.queue) > 0 {
+		next := s.queue[0]
+		s.queue = s.queue[1:]
+		s.activateEntry(next)
+		return
+	}
+	s.clearActive()
+}
+
+func (s *ElicitationState) activateEntry(entry queuedElicitation) {
+	cp := cloneElicitContext(entry.req)
 	s.Active = &cp
-	s.QueuedCount = max(0, queued)
+	s.activeToken = entry.token
+	s.QueuedCount = len(s.queue)
 	s.Values = make(map[string]any, len(cp.Request.Fields))
 	s.TextDrafts = make(map[string]string, len(cp.Request.Fields))
 	s.FieldHandles = make(map[string]*ui.Handle, len(cp.Request.Fields))
@@ -65,7 +97,7 @@ func (s *ElicitationState) Open(req mcp.ElicitContext, queued int, onResolve fun
 	s.TriedSubmit = false
 	s.Submitting = false
 	s.SubmitError = ""
-	s.OnResolve = onResolve
+	s.OnResolve = entry.onResolve
 	s.FocusField = ""
 	s.Scroll.Y = 0
 
@@ -99,12 +131,9 @@ func (s *ElicitationState) Open(req mcp.ElicitContext, queued int, onResolve fun
 	}
 }
 
-// Close 关闭当前表单卡并清空输入、焦点与校验错误。
-func (s *ElicitationState) Close() {
-	if s == nil {
-		return
-	}
+func (s *ElicitationState) clearActive() {
 	s.Active = nil
+	s.activeToken = 0
 	s.QueuedCount = 0
 	s.Values = map[string]any{}
 	s.TextDrafts = map[string]string{}

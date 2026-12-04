@@ -29,14 +29,14 @@ func buildServerEditorDialog(c *ui.Context, p theme.Palette, st *stateext.HubSta
 	}
 
 	inputFocused := serverEditorHasInputFocus(c, ed)
-	blockClose := ed.Saving || inputFocused
 
 	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
 		BackdropKey: "ext-srv-ed-backdrop",
 		DialogKey:   "ext-srv-ed-dialog",
 		Label:       title,
 		Width:       stateext.ServerEditorWidth,
-		BlockClose:  blockClose,
+		BlockClose:  ed.Saving,
+		BlockEscape: inputFocused,
 		OnClose:     ed.Close,
 		Body: func() {
 			if inputFocused {

@@ -109,15 +109,31 @@ func (a *view) tasksHost(c *ui.Context, shown bool) diagpanel.TasksHost {
 	}
 }
 
+func (a *view) lifeCtx() context.Context {
+	if a != nil && a.LifeCtx != nil {
+		return a.LifeCtx
+	}
+	return context.Background()
+}
+
 func (a *view) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.JobSnapshot) {
 	if len(jobs) == 0 {
 		a.AgentRuntime.JobsPanel.SetEndpoints(sessionID, map[string][]bgjobs.ServiceEndpoint{}, "", a.nowOrTime())
 		return
 	}
+	baseCtx := a.lifeCtx()
+	if baseCtx.Err() != nil {
+		return
+	}
 	copied := append([]bgjobs.JobSnapshot(nil), jobs...)
 	update := a.Update
 	go func() {
-		found := bgjobs.DiscoverEndpoints(context.Background(), copied)
+		ctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+		defer cancel()
+		found := bgjobs.DiscoverEndpoints(ctx, copied)
+		if baseCtx.Err() != nil {
+			return
+		}
 		apply := func() {
 			a.AgentRuntime.JobsPanel.SetEndpoints(sessionID, found, "", a.nowOrTime())
 		}
@@ -141,6 +157,10 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 	if store == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
+	baseCtx := a.lifeCtx()
+	if baseCtx.Err() != nil {
+		return
+	}
 	cache := a.AgentRuntime.TracePanel.SessionCache(sessionID)
 	ver := store.Version()
 	if cache.Version == ver && !cache.Loading && len(cache.Entries) > 0 {
@@ -149,7 +169,13 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 	cache.Loading = true
 	update := a.Update
 	go func() {
+		if baseCtx.Err() != nil {
+			return
+		}
 		obs, err := store.List(sessionID)
+		if baseCtx.Err() != nil {
+			return
+		}
 		errText := ""
 		var entries []corediag.Entry
 		if err != nil {
@@ -251,14 +277,30 @@ func (a *view) buildTracePane(c *ui.Context, p theme.Palette) {
 	diagpanel.BuildTracePanel(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true))
 }
 
-func (a *view) buildDiagnosticsOverlays(c *ui.Context, p theme.Palette) {
-	jp := &a.AgentRuntime.JobsPanel
-	if jp.ConfirmForceKill != nil || jp.FullLogDrawerOpen {
-		diagpanel.BuildTasksOverlays(c, p, jp, a.tasksHost(c, true))
+// HasDiagnosticsModalOpen 报告右侧诊断面板（后台任务强杀二次确认弹窗或完整日志抽屉）当前是否打开全屏模态暗幕。
+func HasDiagnosticsModalOpen(s *state.App) bool {
+	if s == nil {
+		return false
 	}
-	tp := &a.AgentRuntime.TracePanel
-	if tp.FilterMenuOpen || tp.Export.MenuOpen {
-		diagpanel.BuildTraceOverlays(c, p, tp, a.traceHost(c, true))
+	jp := &s.AgentRuntime.JobsPanel
+	return jp.ConfirmForceKill != nil || jp.FullLogDrawerOpen
+}
+
+// HasDiagnosticsPopoverOpen 报告右侧诊断面板（调用轨迹筛选或导出下拉浮层）当前是否处于打开态。
+func HasDiagnosticsPopoverOpen(s *state.App) bool {
+	if s == nil {
+		return false
+	}
+	tp := &s.AgentRuntime.TracePanel
+	return tp.FilterMenuOpen || tp.Export.MenuOpen
+}
+
+func (a *view) buildDiagnosticsOverlays(c *ui.Context, p theme.Palette) {
+	if HasDiagnosticsModalOpen(a.App) {
+		diagpanel.BuildTasksOverlays(c, p, &a.AgentRuntime.JobsPanel, a.tasksHost(c, true))
+	}
+	if HasDiagnosticsPopoverOpen(a.App) {
+		diagpanel.BuildTraceOverlays(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true))
 	}
 }
 

@@ -1,8 +1,9 @@
-// panel_terminal_exec.go 实现纯 Go 的 bgjobs.TerminalExecutor 接口：方言环境变量注入、空闲标签复用、后台带 tag 打开、12B hex 退出码哨兵轮询与 CloseByTag 无确认关闭。
+// panel_terminal_exec.go 实现纯 Go 的 bgjobs.TerminalExecutor 接口：方言环境变量注入、空闲标签复用、后台带 tag 打开、12B hex 退出码哨兵轮询与零死锁 UI 调度。
 package terminal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,9 @@ import (
 )
 
 const defaultExitPollInterval = 80 * time.Millisecond
+
+// ErrTabNotFound 表示指定的托管终端标签不存在或不属于目标会话。
+var ErrTabNotFound = errors.New("managed terminal tab not found")
 
 var _ bgjobs.TerminalExecutor = (*Executor)(nil)
 
@@ -48,20 +52,26 @@ type Executor struct {
 	seq       atomic.Uint64
 	tabs      map[string]*managedTermTab
 	byPanelID map[int]*managedTermTab
+	onTabExit func(sessionID, tabID string, exitCode int)
 }
 
 type managedTermTab struct {
-	tabID       string
-	panelTabID  int
-	sessionID   string
-	tag         string
-	cwd         string
-	title       string
-	dialect     bgjobs.TerminalShellDialect
-	panelTab    *state.PanelTab
-	term        ptyTerm
-	busyWaiting bool
-	closed      bool
+	tabID        string
+	panelTabID   int
+	sessionID    string
+	tag          string
+	cwd          string
+	title        string
+	dialect      bgjobs.TerminalShellDialect
+	panelTab     *state.PanelTab
+	term         ptyTerm
+	busyWaiting  bool
+	closed       bool
+	exitGen      uint64
+	exitFiredGen uint64
+	onExit       func(tabID string, exitCode int)
+	watchingDone bool
+	stopWatch    chan struct{}
 }
 
 // NewExecutor 创建绑定到 state.App 的默认终端执行器。
@@ -89,19 +99,58 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 	}
 }
 
-// Run 向指定会话的空闲或新建终端派发命令，支持方言环境变量注入、后台带 tag 打开与 12B hex 退出码哨兵观测。
+// SetOnTabExit 注册托管终端退出或被停止时的全局回调（始终经安全路径回到 UI 线程，用于自动清理 RunningScripts）。
+func (e *Executor) SetOnTabExit(fn func(sessionID, tabID string, exitCode int)) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.onTabExit = fn
+	e.mu.Unlock()
+}
+
+// Run 向指定会话的空闲或新建终端派发命令（后台线程安全，内部 runOnUI 支持 ctx/LifeCtx 取消防护）。
 func (e *Executor) Run(ctx context.Context, opts bgjobs.TerminalRunOptions) (bgjobs.TerminalRunResult, error) {
+	return e.runInternal(ctx, opts, false, nil)
+}
+
+// RunWithExit 同 Run，额外绑定本次命令/终端退出时的清理回调（onExit 在 UI 安全路径触发）。
+func (e *Executor) RunWithExit(ctx context.Context, opts bgjobs.TerminalRunOptions, onExit func(tabID string, exitCode int)) (bgjobs.TerminalRunResult, error) {
+	return e.runInternal(ctx, opts, false, onExit)
+}
+
+// Reveal 将指定托管终端标签切至前台显示（采用非阻塞投递，即使在 UI 主线程误调也绝不死锁）。
+func (e *Executor) Reveal(sessionID, tabID string) {
+	e.revealInternal(sessionID, tabID, false)
+}
+
+// CloseByTag 无确认强制关闭指定会话下带有 tag 标记的全部托管终端标签。
+// 底层 PTY 与元数据立即同步清理，UI 标签摘除采用非阻塞投递，确保在 UI 主线程（如归档/删除会话）调用绝不死锁。
+func (e *Executor) CloseByTag(sessionID, tag string) {
+	e.closeByTagInternal(sessionID, tag, false)
+}
+
+func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptions, onUI bool, onExit func(tabID string, exitCode int)) (bgjobs.TerminalRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return bgjobs.TerminalRunResult{}, err
 	}
+	if err := e.lifeErr(); err != nil {
+		return bgjobs.TerminalRunResult{}, err
+	}
 
-	var target *managedTermTab
-	reused := false
+	var (
+		target *managedTermTab
+		reused bool
+		err    error
+	)
 	if opts.ReuseIdle && strings.TrimSpace(opts.Tag) == "" {
-		target = e.findIdleTab(opts.SessionID)
+		target, err = e.findIdleTab(ctx, opts.SessionID, onUI)
+		if err != nil {
+			return bgjobs.TerminalRunResult{}, err
+		}
 		reused = target != nil
 	}
 
@@ -125,9 +174,11 @@ func (e *Executor) Run(ctx context.Context, opts bgjobs.TerminalRunOptions) (bgj
 	}
 
 	if reused {
-		e.prepareReusedTab(target, opts)
+		if err := e.prepareReusedTab(ctx, target, opts, onUI); err != nil {
+			return bgjobs.TerminalRunResult{}, err
+		}
 	} else {
-		target, err = e.openManagedTab(opts, dialect)
+		target, err = e.openManagedTab(ctx, opts, dialect, onUI)
 		if err != nil {
 			return bgjobs.TerminalRunResult{}, err
 		}
@@ -139,7 +190,9 @@ func (e *Executor) Run(ctx context.Context, opts bgjobs.TerminalRunOptions) (bgj
 		target.busyWaiting = true
 		e.mu.Unlock()
 		completionCh = make(chan bgjobs.TerminalExitResult, 1)
-		go e.watchExitSentinel(ctx, target, token, completionCh)
+		go e.watchExitSentinel(ctx, target, token, onExit, completionCh)
+	} else {
+		e.armTabExitCallback(target, onExit)
 	}
 
 	sendTerminalCommand(target.term, cmdline)
@@ -150,88 +203,13 @@ func (e *Executor) Run(ctx context.Context, opts bgjobs.TerminalRunOptions) (bgj
 	}, nil
 }
 
-// Reveal 将指定托管终端标签切至前台显示（若面板区收起则自动展开）。
-func (e *Executor) Reveal(sessionID, tabID string) {
-	e.mu.Lock()
-	mt := e.tabs[tabID]
-	e.mu.Unlock()
-	if mt == nil || mt.closed || e.app == nil {
-		return
-	}
-	sid := sessionID
-	if sid == "" {
-		sid = mt.sessionID
-	}
-	e.runOnUI(func() {
-		a := e.app
-		if sid == "" || sid == a.CurrentID {
-			a.DropActiveStartTab()
-			a.PanelOpen = true
-			a.ActivePanelTabID = mt.panelTabID
-			if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-				a.Bus.SyncCurrentSessionPanelPersistence()
-			}
-			return
-		}
-		if a.SessionPanels == nil {
-			return
-		}
-		if sp := a.SessionPanels[sid]; sp != nil {
-			sp.Open = true
-			sp.ActiveTabID = mt.panelTabID
-		}
-	})
-}
-
-// CloseByTag 无确认强制关闭指定会话下带有 tag 标记的全部托管终端标签（供归档或删除会话时调用）。
-func (e *Executor) CloseByTag(sessionID, tag string) {
-	cleanTag := strings.TrimSpace(tag)
-	if cleanTag == "" {
-		return
-	}
-	var matched []*managedTermTab
-	e.mu.Lock()
-	for id, mt := range e.tabs {
-		if mt.tag != cleanTag {
-			continue
-		}
-		if sessionID != "" && mt.sessionID != sessionID {
-			continue
-		}
-		mt.closed = true
-		delete(e.tabs, id)
-		if mt.panelTabID != 0 {
-			delete(e.byPanelID, mt.panelTabID)
-		}
-		matched = append(matched, mt)
-	}
-	e.mu.Unlock()
-	if len(matched) == 0 {
-		return
-	}
-
-	panelIDs := make(map[int]bool, len(matched))
-	for _, mt := range matched {
-		if mt.panelTabID != 0 {
-			panelIDs[mt.panelTabID] = true
-		}
-		if mt.term != nil {
-			_ = mt.term.Close()
-		}
-	}
-	if e.app == nil {
-		return
-	}
-	e.runOnUI(func() {
-		e.detachClosedTabsLocked(sessionID, panelIDs)
-	})
-}
-
-func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, token string, out chan<- bgjobs.TerminalExitResult) {
+func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, token string, onExit func(tabID string, exitCode int), out chan<- bgjobs.TerminalExitResult) {
+	exitCode := -1
 	defer func() {
 		e.mu.Lock()
 		mt.busyWaiting = false
 		e.mu.Unlock()
+		e.dispatchExitCallback(mt.sessionID, mt.tabID, exitCode, onExit, false)
 		close(out)
 	}()
 
@@ -244,6 +222,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 	}
 
 	if code, ok := check(); ok {
+		exitCode = code
 		out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 		return
 	}
@@ -254,14 +233,19 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 	if mt.term != nil {
 		doneCh = mt.term.Done()
 	}
+	lifeDone := e.lifeDone()
 
 	for {
 		select {
 		case <-ctx.Done():
 			out <- bgjobs.TerminalExitResult{HasCode: false, Err: ctx.Err()}
 			return
+		case <-lifeDone:
+			out <- bgjobs.TerminalExitResult{HasCode: false, Err: e.lifeErr()}
+			return
 		case <-doneCh:
 			if code, ok := check(); ok {
+				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 			} else {
 				out <- bgjobs.TerminalExitResult{HasCode: false}
@@ -269,6 +253,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 			return
 		case <-ticker.C:
 			if code, ok := check(); ok {
+				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 				return
 			}
@@ -314,4 +299,80 @@ func detectDialectFor(goos, plumeShell, envShell, comspec string) bgjobs.Termina
 		return bgjobs.TerminalShellPowerShell
 	}
 	return bgjobs.TerminalShellPOSIX
+}
+
+func (e *Executor) execUI(ctx context.Context, onUI bool, fn func()) error {
+	if onUI {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		if err := e.lifeErr(); err != nil {
+			return err
+		}
+		fn()
+		return nil
+	}
+	return e.runOnUI(ctx, fn)
+}
+
+func (e *Executor) runOnUI(ctx context.Context, fn func()) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := e.lifeErr(); err != nil {
+		return err
+	}
+	if e.app != nil && e.app.Update != nil {
+		done := make(chan struct{})
+		var canceled atomic.Bool
+		e.app.Update(func() {
+			defer close(done)
+			if canceled.Load() {
+				return
+			}
+			fn()
+		})
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			canceled.Store(true)
+			return ctx.Err()
+		case <-e.lifeDone():
+			canceled.Store(true)
+			return e.lifeErr()
+		}
+	}
+	fn()
+	return nil
+}
+
+func (e *Executor) postOnUI(fn func()) {
+	if fn == nil || e.lifeErr() != nil {
+		return
+	}
+	if e.app != nil && e.app.Update != nil {
+		e.app.Update(fn)
+		return
+	}
+	fn()
+}
+
+func (e *Executor) lifeDone() <-chan struct{} {
+	if e.app != nil && e.app.LifeCtx != nil {
+		return e.app.LifeCtx.Done()
+	}
+	return nil
+}
+
+func (e *Executor) lifeErr() error {
+	if e.app != nil && e.app.LifeCtx != nil {
+		return e.app.LifeCtx.Err()
+	}
+	return nil
 }

@@ -2,6 +2,7 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"sort"
@@ -78,10 +79,10 @@ func filterPanelTabs(tabs []*state.PanelTab, activeID int, remove map[int]bool) 
 	return kept, activeID
 }
 
-func (e *Executor) findIdleTab(sessionID string) *managedTermTab {
+func (e *Executor) findIdleTab(ctx context.Context, sessionID string, onUI bool) (*managedTermTab, error) {
 	if e.app != nil {
 		var found *managedTermTab
-		e.runOnUI(func() {
+		err := e.execUI(ctx, onUI, func() {
 			var candidates []*state.PanelTab
 			if sessionID == "" || sessionID == e.app.CurrentID {
 				candidates = e.app.PanelTabs
@@ -108,7 +109,7 @@ func (e *Executor) findIdleTab(sessionID string) *managedTermTab {
 				mt := &managedTermTab{
 					tabID: id, panelTabID: pt.Id, sessionID: sessionID,
 					cwd: pt.Dir, title: pt.CustomTitle, dialect: e.detectDialect(),
-					panelTab: pt, term: pt.Term,
+					panelTab: pt, term: pt.Term, stopWatch: make(chan struct{}),
 				}
 				e.tabs[id] = mt
 				e.byPanelID[pt.Id] = mt
@@ -116,7 +117,10 @@ func (e *Executor) findIdleTab(sessionID string) *managedTermTab {
 				return
 			}
 		})
-		return found
+		if err != nil {
+			return nil, err
+		}
+		return found, nil
 	}
 
 	e.mu.Lock()
@@ -129,23 +133,25 @@ func (e *Executor) findIdleTab(sessionID string) *managedTermTab {
 			continue
 		}
 		if isTermIdle(mt.term, "", mt.cwd) {
-			return mt
+			return mt, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func (e *Executor) prepareReusedTab(mt *managedTermTab, opts bgjobs.TerminalRunOptions) {
+func (e *Executor) prepareReusedTab(ctx context.Context, mt *managedTermTab, opts bgjobs.TerminalRunOptions, onUI bool) error {
+	e.mu.Lock()
 	if opts.Title != "" {
 		mt.title = opts.Title
 	}
 	if opts.CWD != "" {
 		mt.cwd = opts.CWD
 	}
+	e.mu.Unlock()
 	if e.app == nil {
-		return
+		return nil
 	}
-	e.runOnUI(func() {
+	return e.execUI(ctx, onUI, func() {
 		if mt.panelTab != nil && opts.Title != "" {
 			mt.panelTab.CustomTitle = opts.Title
 		}
@@ -166,7 +172,7 @@ func (e *Executor) prepareReusedTab(mt *managedTermTab, opts bgjobs.TerminalRunO
 	})
 }
 
-func (e *Executor) openManagedTab(opts bgjobs.TerminalRunOptions, dialect bgjobs.TerminalShellDialect) (*managedTermTab, error) {
+func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOptions, dialect bgjobs.TerminalShellDialect, onUI bool) (*managedTermTab, error) {
 	if e.app == nil {
 		if e.createTerm == nil {
 			return nil, fmt.Errorf("terminal factory unavailable")
@@ -179,6 +185,7 @@ func (e *Executor) openManagedTab(opts bgjobs.TerminalRunOptions, dialect bgjobs
 		mt := &managedTermTab{
 			tabID: id, sessionID: opts.SessionID, tag: strings.TrimSpace(opts.Tag),
 			cwd: opts.CWD, title: opts.Title, dialect: dialect, term: termInst,
+			stopWatch: make(chan struct{}),
 		}
 		e.mu.Lock()
 		e.tabs[id] = mt
@@ -191,7 +198,7 @@ func (e *Executor) openManagedTab(opts bgjobs.TerminalRunOptions, dialect bgjobs
 		termInst ptyTerm
 		openErr  error
 	)
-	e.runOnUI(func() {
+	err := e.execUI(ctx, onUI, func() {
 		a := e.app
 		a.NextPanelTabID++
 		a.NextTerminalNum++
@@ -202,13 +209,16 @@ func (e *Executor) openManagedTab(opts bgjobs.TerminalRunOptions, dialect bgjobs
 			Dir:         opts.CWD,
 			CustomTitle: strings.TrimSpace(opts.Title),
 		}
+		tabID := fmt.Sprintf("term-%d", pt.Id)
 		if e.createTerm != nil {
 			termInst, openErr = e.createTerm(pt.Dir, opts.Env)
 			if openErr != nil {
 				return
 			}
 		} else {
-			(&view{App: a}).startTerminalWithEnv(pt, opts.Env)
+			(&view{App: a}).startTerminalWithEnvAndExit(pt, opts.Env, func(code int) {
+				e.handleNaturalTabExit(tabID, code, true)
+			})
 			if pt.InitErr != "" || pt.Term == nil {
 				openErr = fmt.Errorf("start terminal failed: %s", pt.InitErr)
 				return
@@ -243,34 +253,27 @@ func (e *Executor) openManagedTab(opts bgjobs.TerminalRunOptions, dialect bgjobs
 			sp.ActiveTabID = pt.Id
 		}
 	})
+	if err != nil {
+		return nil, err
+	}
 	if openErr != nil {
 		return nil, openErr
+	}
+	if pt == nil {
+		return nil, context.Canceled
 	}
 
 	id := fmt.Sprintf("term-%d", pt.Id)
 	mt := &managedTermTab{
 		tabID: id, panelTabID: pt.Id, sessionID: opts.SessionID,
 		tag: strings.TrimSpace(opts.Tag), cwd: pt.Dir, title: pt.CustomTitle,
-		dialect: dialect, panelTab: pt, term: termInst,
+		dialect: dialect, panelTab: pt, term: termInst, stopWatch: make(chan struct{}),
 	}
 	e.mu.Lock()
 	e.tabs[id] = mt
 	e.byPanelID[pt.Id] = mt
 	e.mu.Unlock()
 	return mt, nil
-}
-
-func (e *Executor) runOnUI(fn func()) {
-	if e.app != nil && e.app.Update != nil {
-		done := make(chan struct{})
-		e.app.Update(func() {
-			defer close(done)
-			fn()
-		})
-		<-done
-		return
-	}
-	fn()
 }
 
 func isTermIdle(term ptyTerm, panelTitle, dir string) bool {

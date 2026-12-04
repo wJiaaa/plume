@@ -103,11 +103,15 @@ func buildConnectorCardHeader(c *ui.Context, p theme.Palette, st *stateext.HubSt
 		display.Badge(c, p, display.BadgeSpec{Text: serverStateLabel(status), Tone: serverStateBadgeTone(status.State), Dot: true})
 		display.Badge(c, p, display.BadgeSpec{Text: fmt.Sprintf("%d 工具", item.ToolCount()), Tone: display.BadgeInfo})
 		ui.Spacer(c)
-		form.Switch(c, p, "ext-conn-enable-"+cfg.ID, "启用连接器 "+cfg.Name, cfg.Enabled, reduced, func(next bool) {
-			if host.OnToggleServer != nil {
-				applyHubErr(st, host.OnToggleServer(cfg.ID, next))
-			}
-		})
+		if item.ReadOnlyManaged() {
+			display.Badge(c, p, display.BadgeSpec{Text: "只读托管", Tone: display.BadgeNeutral, Outlined: true})
+		} else {
+			form.Switch(c, p, "ext-conn-enable-"+cfg.ID, "启用连接器 "+cfg.Name, cfg.Enabled, reduced, func(next bool) {
+				if host.OnToggleServer != nil {
+					applyHubErr(st, host.OnToggleServer(cfg.ID, next))
+				}
+			})
+		}
 	})
 }
 
@@ -116,25 +120,35 @@ func buildConnectorControls(
 	item stateext.ConnectorItem, oauthBusy bool, lbl Labels, ic Icons,
 ) {
 	cfg, status := item.Config, item.Status
+	readOnly := item.ReadOnlyManaged()
 	ui.Row(c.Key("ext-conn-controls-" + cfg.ID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-		action.Chip(c, p, action.ChipSpec{
-			Key: "ext-conn-pinned-" + cfg.ID, Label: lbl.ConnectorPinned, Icon: ic.Pin,
-			Selected: cfg.Pinned, Accent: true, Tooltip: "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
-			OnClick: func() {
-				if host.OnTogglePinned != nil {
-					applyHubErr(st, host.OnTogglePinned(cfg.ID, !cfg.Pinned))
-				}
-			},
-		})
-		action.Chip(c, p, action.ChipSpec{
-			Key: "ext-conn-persession-" + cfg.ID, Label: lbl.ConnectorPerSession, Icon: ic.Layers,
-			Selected: cfg.PerSession, Accent: true, Tooltip: "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
-			OnClick: func() {
-				if host.OnTogglePerSession != nil {
-					applyHubErr(st, host.OnTogglePerSession(cfg.ID, !cfg.PerSession))
-				}
-			},
-		})
+		if !readOnly {
+			action.Chip(c, p, action.ChipSpec{
+				Key: "ext-conn-pinned-" + cfg.ID, Label: lbl.ConnectorPinned, Icon: ic.Pin,
+				Selected: cfg.Pinned, Accent: true, Tooltip: "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
+				OnClick: func() {
+					if host.OnTogglePinned != nil {
+						applyHubErr(st, host.OnTogglePinned(cfg.ID, !cfg.Pinned))
+					}
+				},
+			})
+			action.Chip(c, p, action.ChipSpec{
+				Key: "ext-conn-persession-" + cfg.ID, Label: lbl.ConnectorPerSession, Icon: ic.Layers,
+				Selected: cfg.PerSession, Accent: true, Tooltip: "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
+				OnClick: func() {
+					if host.OnTogglePerSession != nil {
+						applyHubErr(st, host.OnTogglePerSession(cfg.ID, !cfg.PerSession))
+					}
+				},
+			})
+		} else {
+			if cfg.Pinned {
+				display.Badge(c, p, display.BadgeSpec{Text: lbl.ConnectorPinned, Tone: display.BadgeInfo})
+			}
+			if cfg.PerSession {
+				display.Badge(c, p, display.BadgeSpec{Text: lbl.ConnectorPerSession, Tone: display.BadgeNeutral})
+			}
+		}
 
 		if item.UsesOAuth || status.State == mcp.StateNeedsLogin {
 			loginLabel := lbl.ConnectorOAuthLogin
@@ -222,18 +236,26 @@ func buildConnectorToolsPanel(
 	ui.Column(c.Key("ext-conn-tools-panel-"+cfg.ID)).FillWidth().
 		Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
 		Background(p.Input).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-			ui.Icon(c, ic.ShieldCheck).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, lbl.ConnectorTrustRO).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				ui.Text(c, "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。").FontSize(theme.FontLabel).TextColor(p.InkFaint)
+		if item.ReadOnlyManaged() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+				ui.Icon(c, ic.ShieldCheck).Size(14, 14).TextColor(p.InkFaint).Shrink(0)
+				ui.Text(c, "该连接器由外部资源库或插件只读托管，仅支持管理下方单工具「始终允许」权限。").
+					FontSize(theme.FontLabel).TextColor(p.InkFaint)
 			})
-			form.Switch(c, p, "ext-conn-trust-ro-"+cfg.ID, lbl.ConnectorTrustRO+" "+cfg.Name, cfg.TrustReadOnly, reduced, func(next bool) {
-				if host.OnToggleTrustReadOnly != nil {
-					applyHubErr(st, host.OnToggleTrustReadOnly(cfg.ID, next))
-				}
+		} else {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
+				ui.Icon(c, ic.ShieldCheck).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, lbl.ConnectorTrustRO).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+					ui.Text(c, "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。").FontSize(theme.FontLabel).TextColor(p.InkFaint)
+				})
+				form.Switch(c, p, "ext-conn-trust-ro-"+cfg.ID, lbl.ConnectorTrustRO+" "+cfg.Name, cfg.TrustReadOnly, reduced, func(next bool) {
+					if host.OnToggleTrustReadOnly != nil {
+						applyHubErr(st, host.OnToggleTrustReadOnly(cfg.ID, next))
+					}
+				})
 			})
-		})
+		}
 
 		if len(item.Tools) == 0 && len(item.Status.Tools) == 0 {
 			ui.Text(c, "当前未暴露任何工具（请先连接服务器）。").FontSize(theme.FontCaption).TextColor(p.InkFaint)

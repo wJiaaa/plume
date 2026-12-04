@@ -5,6 +5,7 @@ package extensions
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,6 +16,11 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	maxMemoryPreviewLines = 800
+	maxMemoryPreviewBytes = 128 * 1024
 )
 
 // MemoryModalHost 向记忆文件只读预览弹窗注入外部打开与复制回调（零 *state.App 耦合）。
@@ -90,7 +96,7 @@ func BuildMemoryFileModal(c *ui.Context, p theme.Palette, st *stateext.MemoryPre
 					})
 				}
 
-				// 只读内容区
+				// 只读内容区（大文件按最大行数与字节数有界截断，避免每帧创建成千上万个文本节点）
 				ui.Scroll(c.Key("ext-mem-scroll")).FillWidth().Grow(1).MinHeight(180).MaxHeight(380).
 					Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
 					TrackScroll(&st.Scroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
@@ -99,8 +105,17 @@ func BuildMemoryFileModal(c *ui.Context, p theme.Palette, st *stateext.MemoryPre
 							ui.Text(c, "该记忆文件当前为空。").FontSize(theme.FontSmall).TextColor(p.InkFaint)
 							return
 						}
-						for i, line := range strings.Split(strings.ReplaceAll(st.Content, "\r\n", "\n"), "\n") {
+						lines, truncated := sliceMemoryPreviewLines(st.Content, maxMemoryPreviewLines, maxMemoryPreviewBytes)
+						for i, line := range lines {
 							buildMemoryReadOnlyLine(c, p, i, line)
+						}
+						if truncated {
+							feedback.Banner(c, p, feedback.BannerSpec{
+								Key:    "ext-mem-truncated",
+								Tone:   feedback.BannerInfo,
+								Icon:   ic.Alert,
+								Detail: fmt.Sprintf("内容较长，仅预览前 %d 行（上限 %d KiB）；请点击下方「%s」查看完整文件。", len(lines), maxMemoryPreviewBytes/1024, lbl.OpenExternal),
+							})
 						}
 					})
 				})
@@ -139,6 +154,42 @@ func BuildMemoryFileModal(c *ui.Context, p theme.Palette, st *stateext.MemoryPre
 			})
 		},
 	})
+}
+
+// sliceMemoryPreviewLines 按最大行数与最大字节数安全截断记忆正文（不撕裂 UTF-8，且零全量扫描大文件）。
+func sliceMemoryPreviewLines(content string, maxLines, maxBytes int) ([]string, bool) {
+	if maxLines <= 0 {
+		maxLines = maxMemoryPreviewLines
+	}
+	if maxBytes <= 0 {
+		maxBytes = maxMemoryPreviewBytes
+	}
+	truncated := false
+	src := content
+	if len(src) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(src[cut]) {
+			cut--
+		}
+		src = src[:cut]
+		truncated = true
+	}
+	lines := make([]string, 0, min(maxLines, 64))
+	rest := src
+	for {
+		if len(lines) >= maxLines {
+			truncated = true
+			break
+		}
+		idx := strings.IndexByte(rest, '\n')
+		if idx < 0 {
+			lines = append(lines, strings.TrimSuffix(rest, "\r"))
+			break
+		}
+		lines = append(lines, strings.TrimSuffix(rest[:idx], "\r"))
+		rest = rest[idx+1:]
+	}
+	return lines, truncated
 }
 
 func buildMemoryReadOnlyLine(c *ui.Context, p theme.Palette, idx int, line string) {

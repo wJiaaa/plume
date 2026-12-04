@@ -265,7 +265,7 @@ func buildProviderKeyBar(
 			if hasKey {
 				buildCompactActionBtn(c, p, "websearch-clear-"+spec.ID, lbl.ClearKeyAction, lbl.ClearKeyNamed(spec.Name),
 					action.ToneDangerOutline, false, func() {
-						_ = ClearProviderKey(st, host, keyID) // 错误写入 st.ActionError 横幅。
+						st.ConfirmClearKey = keyID
 					})
 			}
 		})
