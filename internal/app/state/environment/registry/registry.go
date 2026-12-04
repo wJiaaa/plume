@@ -1,0 +1,290 @@
+// registry.go 实现注册制「环境卡片」引擎：SectionProvider 接口、ProviderContext 状态聚合与卡片/开关/浮层统一编排。
+package registry
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/environment"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/core/workspace/project/scripts"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+// SectionProvider 定义环境卡片单个分节的注册契约（ID、区域、排序、标题、条目构建与收起态 attention 探测）。
+type SectionProvider interface {
+	ID() environment.SectionID
+	Place() environment.Place
+	Order() int
+	Title(ctx ProviderContext) string
+	Build(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot
+	Attention(ctx ProviderContext) string
+}
+
+// RunningScriptInfo 描述环境卡片中某个正在运行的项目脚本及其已发现端口（用于 scripts 三态入口）。
+type RunningScriptInfo struct {
+	ScriptID string
+	Name     string
+	JobID    string
+	Port     int
+	URL      string
+}
+
+// RuntimeState 维护注册制新增分节的瞬态 UI 句柄与防抖态（如脚本下拉菜单锚点与停止/取消中标识）。
+type RuntimeState struct {
+	ScriptsMenuOpen bool
+	ScriptsAnchor   ui.Handle
+	BusyJobID       string
+	BusyWakeupID    string
+	BusyScriptID    string
+}
+
+// CloseMenus 关闭新增分节打开的全部下拉菜单。
+func (r *RuntimeState) CloseMenus() {
+	if r == nil {
+		return
+	}
+	r.ScriptsMenuOpen = false
+}
+
+// ProviderContext 汇聚当前会话环境卡片渲染与 attention 计算所需的全部只读快照与宿主回调。
+type ProviderContext struct {
+	Messages locales.Messages
+	Labels   Labels
+	Icons    Icons
+	EnvState *environment.State
+	Runtime  *RuntimeState
+	Host     environment.Host
+	Now      time.Time
+	Opener   URLOpener
+
+	// 项目脚本（scripts 分节）
+	ProjectID         string
+	Scripts           []scripts.ProjectScript
+	PrimaryScript     *scripts.ProjectScript
+	ImportableScripts []scripts.ProjectScript
+	RunningScript     *RunningScriptInfo
+	OnRunScript       func(script scripts.ProjectScript)
+	OnStopScript      func(info RunningScriptInfo)
+	OnEditScript      func(script scripts.ProjectScript)
+	OnAddScript       func()
+	OnImportScript    func(candidate scripts.ProjectScript)
+
+	// 后台任务与监视（jobs 分节）
+	Jobs      []bgjobs.JobSnapshot
+	Endpoints map[string][]bgjobs.ServiceEndpoint
+	JobsError string
+	OnOpenJob func(sessionID, jobID string)
+	OnStopJob func(sessionID, jobID string)
+
+	// 定时/检查/轮询唤醒（wakeups 分节）
+	Wakeups        []wakeups.Entry
+	OnCancelWakeup func(sessionID, wakeupID string)
+
+	// 压缩记录（compactions 页脚分节）
+	CompactionCount int
+	OnOpenTrace     func(sessionID string)
+}
+
+func (ctx ProviderContext) now(c *ui.Context) time.Time {
+	if !ctx.Now.IsZero() {
+		return ctx.Now
+	}
+	if c != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+func (ctx ProviderContext) labels() Labels {
+	return ctx.Labels.Resolve()
+}
+
+func (ctx ProviderContext) icons() Icons {
+	return ctx.Icons.Resolve()
+}
+
+func (ctx ProviderContext) openURL(rawURL string) {
+	u := strings.TrimSpace(rawURL)
+	if u == "" || ctx.Opener == nil {
+		return
+	}
+	_ = ctx.Opener.OpenURL(u, ctx.Host.SessionID) // 错误交由 Opener 实现自行通过 Toast/日志反馈。
+}
+
+// Registry 管理已注册的环境卡片分节提供器，负责排序、构建快照、汇总 attention 与委托渲染。
+type Registry struct {
+	providers []SectionProvider
+}
+
+// NewRegistry 创建空的环境卡片分节注册表。
+func NewRegistry() *Registry {
+	return &Registry{}
+}
+
+// NewDefaultRegistry 创建已注册全部内置分节（既有 5 节 + Phase 5 新增 4 节）的默认引擎。
+func NewDefaultRegistry() *Registry {
+	r := NewRegistry()
+	RegisterLegacyProviders(r)
+	r.Register(NewScriptsProvider())
+	r.Register(NewJobsProvider())
+	r.Register(NewWakeupsProvider())
+	r.Register(NewCompactionsProvider())
+	return r
+}
+
+// Register 注册或替换同 ID 的分节提供器。
+func (r *Registry) Register(provider SectionProvider) {
+	if r == nil || provider == nil || provider.ID() == "" {
+		return
+	}
+	for i, existing := range r.providers {
+		if existing.ID() == provider.ID() {
+			r.providers[i] = provider
+			return
+		}
+	}
+	r.providers = append(r.providers, provider)
+}
+
+// Unregister 移除指定 ID 的分节提供器。
+func (r *Registry) Unregister(id environment.SectionID) {
+	if r == nil || id == "" {
+		return
+	}
+	for i, existing := range r.providers {
+		if existing.ID() == id {
+			r.providers = append(r.providers[:i], r.providers[i+1:]...)
+			return
+		}
+	}
+}
+
+// Providers 返回按 Place 固定顺序与 Order 升序稳定排列的分节提供器切片副本。
+func (r *Registry) Providers() []SectionProvider {
+	if r == nil || len(r.providers) == 0 {
+		return nil
+	}
+	out := append([]SectionProvider(nil), r.providers...)
+	slices.SortStableFunc(out, func(a, b SectionProvider) int {
+		if c := cmp.Compare(placeOrder(a.Place()), placeOrder(b.Place())); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Order(), b.Order())
+	})
+	return out
+}
+
+// BuildSections 遍历全部已注册提供器构建本帧环境卡片分区快照，自动对齐 Attention 与元数据。
+func (r *Registry) BuildSections(c *ui.Context, p theme.Palette, ctx ProviderContext) []environment.SectionSnapshot {
+	ordered := r.Providers()
+	if len(ordered) == 0 {
+		return nil
+	}
+	out := make([]environment.SectionSnapshot, 0, len(ordered))
+	for _, prov := range ordered {
+		snap := prov.Build(c, p, ctx)
+		if snap.ID == "" {
+			snap.ID = prov.ID()
+		}
+		if snap.Place == "" {
+			snap.Place = prov.Place()
+		}
+		if snap.Order == 0 {
+			snap.Order = prov.Order()
+		}
+		if snap.Label == "" {
+			snap.Label = prov.Title(ctx)
+		}
+		if snap.Attention == "" {
+			snap.Attention = strings.TrimSpace(prov.Attention(ctx))
+		}
+		out = append(out, snap)
+	}
+	return out
+}
+
+// CollectAttention 无需构建完整卡片 UI，直接按排序顺序汇总未隐藏分节的 attention 提醒短语。
+func (r *Registry) CollectAttention(ctx ProviderContext) []string {
+	ordered := r.Providers()
+	if len(ordered) == 0 {
+		return nil
+	}
+	var out []string
+	for _, prov := range ordered {
+		if ctx.Host.Prefs.IsHidden(prov.ID()) {
+			continue
+		}
+		if note := strings.TrimSpace(prov.Attention(ctx)); note != "" {
+			out = append(out, note)
+		}
+	}
+	return out
+}
+
+// BuildToggle 渲染顶栏环境卡片开关按钮，并在收起态以注册表全部未隐藏分节的 attention 点亮圆点。
+func (r *Registry) BuildToggle(c *ui.Context, p theme.Palette, ctx ProviderContext) {
+	if ctx.EnvState == nil {
+		return
+	}
+	// 仅构建轻量快照用于 BuildToggle 汇总 attention（收起时不必渲染主体）。
+	ordered := r.Providers()
+	snaps := make([]environment.SectionSnapshot, 0, len(ordered))
+	for _, prov := range ordered {
+		snaps = append(snaps, environment.SectionSnapshot{
+			ID:        prov.ID(),
+			Place:     prov.Place(),
+			Order:     prov.Order(),
+			Label:     prov.Title(ctx),
+			Attention: strings.TrimSpace(prov.Attention(ctx)),
+		})
+	}
+	environment.BuildToggle(c, p, ctx.Messages, ctx.EnvState, ctx.Host, snaps)
+}
+
+// BuildCard 渲染完整注册制环境卡片主体（含右键显隐菜单与全隐藏管理入口）。
+func (r *Registry) BuildCard(c *ui.Context, p theme.Palette, ctx ProviderContext, stageWidth float32) []environment.SectionSnapshot {
+	if ctx.EnvState == nil {
+		return nil
+	}
+	sections := r.BuildSections(c, p, ctx)
+	environment.BuildCard(c, p, ctx.Messages, ctx.EnvState, ctx.Host, stageWidth, sections)
+	return sections
+}
+
+// BuildOverlays 挂载环境卡片全部子浮层（既有子菜单/右键显隐菜单/默认分支确认 + scripts 下拉菜单）。
+func (r *Registry) BuildOverlays(c *ui.Context, p theme.Palette, ctx ProviderContext, sections []environment.SectionSnapshot) {
+	if ctx.EnvState == nil {
+		return
+	}
+	if len(sections) == 0 {
+		sections = r.BuildSections(c, p, ctx)
+	}
+	environment.BuildOverlays(c, p, ctx.Messages, ctx.EnvState, ctx.Host, sections)
+	if ctx.Runtime != nil && ctx.Runtime.ScriptsMenuOpen {
+		buildScriptsMenuPopover(c, p, ctx)
+	}
+}
+
+func placeOrder(place environment.Place) int {
+	switch place {
+	case environment.PlaceHead:
+		return 0
+	case environment.PlaceVCS:
+		return 1
+	case environment.PlaceBackground:
+		return 2
+	case environment.PlaceOutput:
+		return 3
+	case environment.PlaceFoot:
+		return 4
+	default:
+		return 5
+	}
+}

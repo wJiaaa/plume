@@ -1,0 +1,184 @@
+// provider_wakeups.go 实现环境卡片后台区「定时任务」（wakeups）分节提供器：
+// 展示检查/定时任务/轮询的倒计时双行说明、行底 2px 进度细线（Progress）、最后 60s Urgent 强调色与单项悬停取消。
+package registry
+
+import (
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/environment"
+	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/ui/molecules/table"
+	"plume/internal/ui/tokens/theme"
+)
+
+const wakeupUrgentThreshold = 60 * time.Second
+
+type wakeupsProvider struct{}
+
+// NewWakeupsProvider 返回环境卡片「定时任务」分节提供器（PlaceBackground, Order 20）。
+func NewWakeupsProvider() SectionProvider { return wakeupsProvider{} }
+
+func (wakeupsProvider) ID() environment.SectionID { return SectionWakeups }
+func (wakeupsProvider) Place() environment.Place  { return environment.PlaceBackground }
+func (wakeupsProvider) Order() int                { return 20 }
+func (wakeupsProvider) Title(ctx ProviderContext) string {
+	return ctx.labels().SectionWakeups
+}
+
+// Attention 汇总全部待触发的检查、定时任务与轮询数量，供收起态点亮环境开关圆点。
+func (wakeupsProvider) Attention(ctx ProviderContext) string {
+	if len(ctx.Wakeups) == 0 {
+		return ""
+	}
+	var checkIns, prompts, loops int
+	for _, w := range ctx.Wakeups {
+		switch w.Kind {
+		case wakeups.KindWakeup:
+			checkIns++
+		case wakeups.KindCronRecur:
+			loops++
+		default:
+			if w.Recurring {
+				loops++
+			} else {
+				prompts++
+			}
+		}
+	}
+	return ctx.labels().WakeupsAttention(checkIns, prompts, loops)
+}
+
+func (wakeupsProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+	lbl := ctx.labels()
+	snap := environment.SectionSnapshot{
+		ID:        SectionWakeups,
+		Place:     environment.PlaceBackground,
+		Order:     20,
+		Label:     lbl.SectionWakeups,
+		ShowCount: true,
+		ItemCount: len(ctx.Wakeups),
+		Attention: (wakeupsProvider{}).Attention(ctx),
+	}
+	if len(ctx.Wakeups) == 0 {
+		return snap
+	}
+	snap.HasContent = true
+	snap.Render = func(c *ui.Context, p theme.Palette) {
+		renderWakeupsSection(c, p, ctx)
+	}
+	return snap
+}
+
+// WakeupProgressAndUrgent 计算一条唤醒项的 2px 行底进度细线比例（仅 KindWakeup 返回非 nil）与最后 60s 紧迫标记。
+func WakeupProgressAndUrgent(w wakeups.Entry, now time.Time) (progress *float32, urgent bool) {
+	left := w.NextAt.Sub(now)
+	urgent = left <= wakeupUrgentThreshold
+	if w.Kind != wakeups.KindWakeup {
+		return nil, urgent
+	}
+	total := w.NextAt.Sub(w.CreatedAt)
+	if total <= 0 {
+		zero := float32(0)
+		return &zero, urgent
+	}
+	ratio := float32(left) / float32(total)
+	if ratio < 0 {
+		ratio = 0
+	} else if ratio > 1 {
+		ratio = 1
+	}
+	return &ratio, urgent
+}
+
+func renderWakeupsSection(c *ui.Context, p theme.Palette, ctx ProviderContext) {
+	lbl := ctx.labels()
+	ic := ctx.icons()
+	now := ctx.now(c)
+	// 有活跃倒计时项时按整秒请求下次刷新，驱动进度线与最后 60s 紧迫色跃迁。
+	if len(ctx.Wakeups) > 0 && c != nil {
+		c.After(time.Second)
+	}
+
+	ui.Column(c.Key("env-wakeups-list")).FillWidth().Gap(theme.Space2).Children(func() {
+		for _, raw := range ctx.Wakeups {
+			w := raw
+			progress, urgent := WakeupProgressAndUrgent(w, now)
+			rowIcon := ic.Wakeup
+			if w.Kind == wakeups.KindCronRecur || w.Recurring {
+				rowIcon = ic.Loop
+			}
+			var onCancel func()
+			if ctx.OnCancelWakeup != nil {
+				sid := ctx.Host.SessionID
+				wid := w.ID
+				onCancel = func() { ctx.OnCancelWakeup(sid, wid) }
+			}
+			busy := ctx.Runtime != nil && ctx.Runtime.BusyWakeupID == w.ID
+			table.EnvironmentRow(c, p, table.EnvironmentRowSpec{
+				Key:            "env-wakeup-" + w.ID,
+				Icon:           rowIcon,
+				Title:          wakeupTitle(w),
+				Detail:         wakeupDetail(w, now, lbl),
+				Progress:       progress,
+				Urgent:         urgent,
+				Tip:            wakeupTooltip(w, now, lbl),
+				ActionLabel:    lbl.CancelAction,
+				ActionDisabled: busy,
+				OnAction:       onCancel,
+			})
+		}
+	})
+}
+
+func wakeupTitle(w wakeups.Entry) string {
+	if r := strings.TrimSpace(w.Reason); r != "" {
+		return r
+	}
+	for _, line := range strings.Split(w.Prompt, "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			return s
+		}
+	}
+	return w.ID
+}
+
+func wakeupDetail(w wakeups.Entry, now time.Time, lbl Labels) string {
+	when := formatWhen(w.NextAt, now)
+	switch {
+	case w.Kind == wakeups.KindWakeup:
+		return lbl.PlanCheckIn + " · " + when
+	case w.Kind == wakeups.KindCronRecur || w.Recurring:
+		return lbl.PlanLoop + " · " + lbl.NextAt(when)
+	default:
+		return lbl.PlanPrompt + " · " + when
+	}
+}
+
+func wakeupTooltip(w wakeups.Entry, now time.Time, lbl Labels) string {
+	var parts []string
+	if c := strings.TrimSpace(w.CronExpr); c != "" {
+		parts = append(parts, c)
+	}
+	if pr := strings.TrimSpace(w.Prompt); pr != "" {
+		parts = append(parts, pr)
+	}
+	if !w.ExpiresAt.IsZero() {
+		parts = append(parts, lbl.ExpiresAt(formatWhen(w.ExpiresAt, now)))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func formatWhen(at, now time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	lt := at.Local()
+	ln := now.Local()
+	if lt.Year() == ln.Year() && lt.YearDay() == ln.YearDay() {
+		return lt.Format("15:04")
+	}
+	return lt.Format("01-02 15:04")
+}

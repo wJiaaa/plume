@@ -1,0 +1,386 @@
+// jobs_state.go 定义右侧「后台任务」面板的共享状态、筛选视图、输出尾窗/完整日志抽屉缓存、强停二次确认与外部定位高亮。
+package diagnostics
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/agent/runtime/bgjobs"
+)
+
+// JobFilter 控制后台任务面板的任务筛选范围。
+type JobFilter int
+
+const (
+	// JobFilterAll 同时展示运行中与已结束分组。
+	JobFilterAll JobFilter = iota
+	// JobFilterRunning 仅展示运行中任务。
+	JobFilterRunning
+	// JobFilterEnded 仅展示已结束任务。
+	JobFilterEnded
+)
+
+// SubagentTaskState 表示子 Agent 在后台任务面板中的运行状态。
+type SubagentTaskState string
+
+const (
+	SubagentQueued  SubagentTaskState = "queued"
+	SubagentRunning SubagentTaskState = "running"
+	SubagentDone    SubagentTaskState = "done"
+	SubagentFailed  SubagentTaskState = "failed"
+	SubagentStopped SubagentTaskState = "stopped"
+)
+
+// SubagentItem 描述可选挂载到后台任务面板中的子 Agent 摘要卡片数据。
+type SubagentItem struct {
+	ID         string
+	Title      string
+	State      SubagentTaskState
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+}
+
+// Active 报告该子 Agent 是否处于排队中或运行中。
+func (s SubagentItem) Active() bool {
+	return s.State == SubagentQueued || s.State == SubagentRunning
+}
+
+// JobOutputCache 缓存单条后台任务的 256KiB 尾窗预览读取结果。
+type JobOutputCache struct {
+	Text      string
+	Truncated bool
+	Error     string
+	Loading   bool
+	Loaded    bool
+	Done      bool
+	UpdatedAt time.Time
+	Scroll    ui.ScrollState
+}
+
+// ForceKillConfirm 保存停止中后台任务再次触发强停前的二次确认上下文。
+type ForceKillConfirm struct {
+	JobID       string
+	Command     string
+	Description string
+}
+
+// JobsPanelState 维护右侧「后台任务」面板的完整瞬态 UI 状态与缓存。
+type JobsPanelState struct {
+	SessionID string
+	Filter    JobFilter
+	EndedOpen bool
+	endedInit bool
+
+	SelectedJobID string
+	ExpandedJobs  map[string]bool
+	Outputs       map[string]*JobOutputCache
+
+	FullLogDrawerOpen bool
+	FullLogJobID      string
+	FullLogCommand    string
+	FullLogPath       string
+	FullLogText       string
+	FullLogTruncated  bool
+	FullLogError      string
+	FullLogLoading    bool
+	FullLogScroll     ui.ScrollState
+
+	Endpoints          map[string][]bgjobs.ServiceEndpoint
+	EndpointsSessionID string
+	EndpointsLoaded    bool
+	DiscoveryError     string
+	LastDiscoveredAt   time.Time
+
+	BusyJobID        string
+	ConfirmForceKill *ForceKillConfirm
+	ActionError      string
+
+	LocateJobID    string
+	HighlightJobID string
+	HighlightUntil time.Time
+	LocateMissing  string
+
+	Scroll ui.ScrollState
+}
+
+// EnsureInit 惰性初始化内部字典与默认折叠开关（已结束分组默认展开）。
+func (s *JobsPanelState) EnsureInit() {
+	if s == nil {
+		return
+	}
+	if !s.endedInit {
+		s.EndedOpen = true
+		s.endedInit = true
+	}
+	if s.ExpandedJobs == nil {
+		s.ExpandedJobs = map[string]bool{}
+	}
+	if s.Outputs == nil {
+		s.Outputs = map[string]*JobOutputCache{}
+	}
+	if s.Endpoints == nil {
+		s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
+	}
+}
+
+// ResetForSession 在切换会话时幂等清理失效的展开态、端口发现缓存、完整日志抽屉与强停确认框。
+func (s *JobsPanelState) ResetForSession(sessionID string) {
+	if s == nil {
+		return
+	}
+	s.EnsureInit()
+	if s.SessionID == sessionID {
+		return
+	}
+	s.SessionID = sessionID
+	s.SelectedJobID = ""
+	s.ExpandedJobs = map[string]bool{}
+	s.Outputs = map[string]*JobOutputCache{}
+	s.CloseFullLog()
+	s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
+	s.EndpointsSessionID = ""
+	s.EndpointsLoaded = false
+	s.DiscoveryError = ""
+	s.LastDiscoveredAt = time.Time{}
+	s.BusyJobID = ""
+	s.ConfirmForceKill = nil
+	s.ActionError = ""
+	s.LocateJobID = ""
+	s.HighlightJobID = ""
+	s.HighlightUntil = time.Time{}
+	s.LocateMissing = ""
+	s.Scroll.Y = 0
+}
+
+// ToggleExpanded 切换指定任务卡片的展开状态，展开时同步设为选中任务。
+func (s *JobsPanelState) ToggleExpanded(jobID string) bool {
+	if s == nil || jobID == "" {
+		return false
+	}
+	s.EnsureInit()
+	if s.ExpandedJobs[jobID] {
+		delete(s.ExpandedJobs, jobID)
+		return false
+	}
+	s.ExpandedJobs[jobID] = true
+	s.SelectedJobID = jobID
+	return true
+}
+
+// IsExpanded 报告指定任务卡片当前是否展开显示输出区。
+func (s *JobsPanelState) IsExpanded(jobID string) bool {
+	if s == nil || s.ExpandedJobs == nil {
+		return false
+	}
+	return s.ExpandedJobs[jobID]
+}
+
+// OutputCacheFor 返回指定任务的输出缓存槽位，不存在时自动创建。
+func (s *JobsPanelState) OutputCacheFor(jobID string) *JobOutputCache {
+	if s == nil || jobID == "" {
+		return &JobOutputCache{}
+	}
+	s.EnsureInit()
+	c, ok := s.Outputs[jobID]
+	if !ok {
+		c = &JobOutputCache{}
+		s.Outputs[jobID] = c
+	}
+	return c
+}
+
+// RequestLocate 记录外部请求定位到某条后台任务（例如点击对话中的后台送达行）。
+func (s *JobsPanelState) RequestLocate(jobID string) {
+	if s == nil {
+		return
+	}
+	s.EnsureInit()
+	s.LocateJobID = strings.TrimSpace(jobID)
+	s.LocateMissing = ""
+}
+
+// ConsumeLocate 消费待定位任务：若命中则自动展开该卡片与对应分组、点亮高亮并返回 true；未命中返回 false。
+func (s *JobsPanelState) ConsumeLocate(jobs []bgjobs.JobSnapshot, now time.Time) (found bool, targetID string) {
+	if s == nil || s.LocateJobID == "" {
+		return false, ""
+	}
+	s.EnsureInit()
+	want := s.LocateJobID
+	s.LocateJobID = ""
+	for _, job := range jobs {
+		if job.ID != want {
+			continue
+		}
+		s.SelectedJobID = job.ID
+		s.ExpandedJobs[job.ID] = true
+		if job.FinishedAt != nil {
+			s.EndedOpen = true
+			if s.Filter == JobFilterRunning {
+				s.Filter = JobFilterAll
+			}
+		} else if s.Filter == JobFilterEnded {
+			s.Filter = JobFilterAll
+		}
+		s.HighlightJobID = job.ID
+		if !now.IsZero() {
+			s.HighlightUntil = now.Add(HighlightDuration)
+		}
+		s.LocateMissing = ""
+		return true, job.ID
+	}
+	s.LocateMissing = want
+	return false, ""
+}
+
+// IsHighlighted 报告指定任务是否处于外部定位高亮窗口内，并返回剩余时长供调度刷新。
+func (s *JobsPanelState) IsHighlighted(jobID string, now time.Time) (bool, time.Duration) {
+	if s == nil || jobID == "" || s.HighlightJobID != jobID {
+		return false, 0
+	}
+	if s.HighlightUntil.IsZero() {
+		return true, 0
+	}
+	rem := s.HighlightUntil.Sub(now)
+	if rem <= 0 {
+		s.HighlightJobID = ""
+		s.HighlightUntil = time.Time{}
+		return false, 0
+	}
+	return true, rem
+}
+
+// OpenFullLog 打开完整日志抽屉并复位滚动与错误状态。
+func (s *JobsPanelState) OpenFullLog(job bgjobs.JobSnapshot) {
+	if s == nil {
+		return
+	}
+	s.FullLogDrawerOpen = true
+	s.FullLogJobID = job.ID
+	s.FullLogCommand = job.Command
+	s.FullLogPath = job.LogPath
+	s.FullLogText = ""
+	s.FullLogTruncated = false
+	s.FullLogError = ""
+	s.FullLogLoading = true
+	s.FullLogScroll.Y = 0
+}
+
+// SetFullLogResult 写入 ≤2MiB 完整日志读取结果。
+func (s *JobsPanelState) SetFullLogResult(jobID, text string, truncated bool, errText string) {
+	if s == nil || s.FullLogJobID != jobID {
+		return
+	}
+	s.FullLogLoading = false
+	s.FullLogText = text
+	s.FullLogTruncated = truncated
+	s.FullLogError = errText
+}
+
+// CloseFullLog 关闭完整日志抽屉。
+func (s *JobsPanelState) CloseFullLog() {
+	if s == nil {
+		return
+	}
+	s.FullLogDrawerOpen = false
+	s.FullLogJobID = ""
+	s.FullLogCommand = ""
+	s.FullLogPath = ""
+	s.FullLogText = ""
+	s.FullLogTruncated = false
+	s.FullLogError = ""
+	s.FullLogLoading = false
+	s.FullLogScroll.Y = 0
+}
+
+// RequestForceKill 在任务处于 StatusStopping 时进入强停二次确认态；非停止中任务拒绝直接弹窗。
+func (s *JobsPanelState) RequestForceKill(job bgjobs.JobSnapshot) bool {
+	if s == nil || job.ID == "" || job.FinishedAt != nil || job.Status != bgjobs.StatusStopping {
+		return false
+	}
+	s.ConfirmForceKill = &ForceKillConfirm{
+		JobID:       job.ID,
+		Command:     job.Command,
+		Description: job.Description,
+	}
+	return true
+}
+
+// CancelForceKill 取消强停二次确认弹窗。
+func (s *JobsPanelState) CancelForceKill() {
+	if s == nil {
+		return
+	}
+	s.ConfirmForceKill = nil
+}
+
+// SetEndpoints 更新按需发现的端口列表快照。
+func (s *JobsPanelState) SetEndpoints(sessionID string, eps map[string][]bgjobs.ServiceEndpoint, errText string, now time.Time) {
+	if s == nil {
+		return
+	}
+	s.EnsureInit()
+	copied := make(map[string][]bgjobs.ServiceEndpoint, len(eps))
+	for id, list := range eps {
+		if len(list) > 0 {
+			copied[id] = append([]bgjobs.ServiceEndpoint(nil), list...)
+		}
+	}
+	s.Endpoints = copied
+	s.EndpointsSessionID = sessionID
+	s.EndpointsLoaded = true
+	s.DiscoveryError = strings.TrimSpace(errText)
+	s.LastDiscoveredAt = now
+}
+
+// EndpointsFor 返回某条任务已发现的监听端口列表（优先取按需发现结果，回落任务自身声明的 Advertised URL）。
+func (s *JobsPanelState) EndpointsFor(job bgjobs.JobSnapshot) []bgjobs.ServiceEndpoint {
+	if s != nil && s.Endpoints != nil {
+		if eps := s.Endpoints[job.ID]; len(eps) > 0 {
+			return eps
+		}
+	}
+	if len(job.Advertised) == 0 {
+		return nil
+	}
+	out := make([]bgjobs.ServiceEndpoint, 0, len(job.Advertised))
+	for _, adv := range job.Advertised {
+		out = append(out, bgjobs.ServiceEndpoint{
+			Host:   adv.Host,
+			Port:   adv.Port,
+			URL:    adv.URL,
+			IsHTTP: true,
+		})
+	}
+	return out
+}
+
+// PartitionJobs 按启动时间降序将任务分为运行中与已结束两组，并结合当前 Filter 裁剪展示切片。
+func (s *JobsPanelState) PartitionJobs(jobs []bgjobs.JobSnapshot) (running, ended []bgjobs.JobSnapshot) {
+	for _, job := range jobs {
+		if job.FinishedAt == nil {
+			running = append(running, job)
+		} else {
+			ended = append(ended, job)
+		}
+	}
+	sort.SliceStable(running, func(i, j int) bool {
+		return running[i].StartedAt.After(running[j].StartedAt)
+	})
+	sort.SliceStable(ended, func(i, j int) bool {
+		return ended[i].StartedAt.After(ended[j].StartedAt)
+	})
+	if s == nil {
+		return running, ended
+	}
+	switch s.Filter {
+	case JobFilterRunning:
+		return running, nil
+	case JobFilterEnded:
+		return nil, ended
+	default:
+		return running, ended
+	}
+}

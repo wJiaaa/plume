@@ -1,0 +1,229 @@
+// registry_test.go 无头验证注册制环境卡片引擎的排序、attention 规则（dev server 不点亮/监视点亮）、60s 紧迫进度线、scripts 三态与全隐藏恢复入口。
+package registry
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/environment"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/core/workspace/project/scripts"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestRegistryJobsAttentionExcludesDevServerAndIncludesMonitor(t *testing.T) {
+	reg := NewDefaultRegistry()
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+
+	// 场景 1：仅有运行中的普通 dev server（含 Standing=true 与监听端口）——绝不能点亮 attention。
+	ctxDevOnly := ProviderContext{
+		Messages: locales.In("zh-Hans"),
+		Now:      now,
+		Host:     environment.Host{SessionID: "s1", Prefs: environment.Prefs{Open: false}},
+		Jobs: []bgjobs.JobSnapshot{
+			{
+				ID:          "job-dev",
+				Kind:        bgjobs.KindCommand,
+				Command:     "pnpm dev",
+				Description: "开发服务器",
+				Status:      bgjobs.StatusRunning,
+				Standing:    true,
+				StartedAt:   now.Add(-time.Minute),
+				Advertised:  []bgjobs.AdvertisedURL{{Host: "127.0.0.1", Port: 5173, URL: "http://127.0.0.1:5173/"}},
+			},
+		},
+	}
+	if att := reg.CollectAttention(ctxDevOnly); len(att) != 0 {
+		t.Fatalf("普通 dev server 过程服务绝不应点亮 attention，got=%v", att)
+	}
+
+	// 场景 2：加入 1 个运行中监视器与 1 条待触发检查——两者均应按顺序点亮 attention。
+	ctxWithMon := ctxDevOnly
+	ctxWithMon.Jobs = append(ctxWithMon.Jobs, bgjobs.JobSnapshot{
+		ID:        "mon-1",
+		Kind:      bgjobs.KindMonitor,
+		Command:   "tail -f app.log",
+		Status:    bgjobs.StatusRunning,
+		Standing:  true,
+		StartedAt: now.Add(-30 * time.Second),
+	})
+	ctxWithMon.Wakeups = []wakeups.Entry{
+		{
+			ID:        "wake-1",
+			Kind:      wakeups.KindWakeup,
+			Reason:    "检查构建状态",
+			CreatedAt: now.Add(-2 * time.Minute),
+			NextAt:    now.Add(45 * time.Second),
+		},
+	}
+	att := reg.CollectAttention(ctxWithMon)
+	if len(att) != 2 || !strings.Contains(att[0], "1 个监视在跑") || !strings.Contains(att[1], "1 个检查待触发") {
+		t.Fatalf("监视与检查应按序点亮 attention，got=%v", att)
+	}
+
+	// 场景 3：隐藏 jobs 分节后，仅保留 wakeups 的 attention。
+	ctxWithMon.Host.Prefs = ctxWithMon.Host.Prefs.ToggleHidden(SectionJobs)
+	attHidden := reg.CollectAttention(ctxWithMon)
+	if len(attHidden) != 1 || !strings.Contains(attHidden[0], "1 个检查待触发") {
+		t.Fatalf("隐藏 jobs 分节后应剔除其 attention，got=%v", attHidden)
+	}
+}
+
+func TestWakeupProgressLineAndUrgentThreshold(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	entry := wakeups.Entry{
+		ID:        "wake-1",
+		Kind:      wakeups.KindWakeup,
+		Reason:    "等待部署完成",
+		CreatedAt: t0,
+		NextAt:    t0.Add(100 * time.Second),
+	}
+
+	// 剩余 75s：进度 0.75，非紧迫。
+	prog, urgent := WakeupProgressAndUrgent(entry, t0.Add(25*time.Second))
+	if prog == nil || *prog < 0.74 || *prog > 0.76 || urgent {
+		t.Fatalf("剩余 75s 应返回 progress≈0.75 且 urgent=false，got prog=%v urgent=%v", prog, urgent)
+	}
+
+	// 剩余 60s（边界）：进度 0.60，必须点亮 Urgent 强调色。
+	prog60, urgent60 := WakeupProgressAndUrgent(entry, t0.Add(40*time.Second))
+	if prog60 == nil || *prog60 < 0.59 || *prog60 > 0.61 || !urgent60 {
+		t.Fatalf("剩余 60s 应返回 progress≈0.60 且 urgent=true，got prog=%v urgent=%v", prog60, urgent60)
+	}
+
+	// 循环 cron 项不绘制一次性进度细线，但 <=60s 仍触发 Urgent。
+	cronEntry := wakeups.Entry{
+		ID:        "cron-1",
+		Kind:      wakeups.KindCronRecur,
+		Recurring: true,
+		CreatedAt: t0,
+		NextAt:    t0.Add(30 * time.Second),
+	}
+	cronProg, cronUrgent := WakeupProgressAndUrgent(cronEntry, t0)
+	if cronProg != nil || !cronUrgent {
+		t.Fatalf("cron 不应有 Progress 细线且 <=60s 应 urgent=true，got prog=%v urgent=%v", cronProg, cronUrgent)
+	}
+}
+
+func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T) {
+	reg := NewDefaultRegistry()
+	m := locales.In("zh-Hans")
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	now := time.Date(2026, 12, 4, 16, 0, 0, 0, time.UTC)
+
+	envSt := &environment.State{}
+	rt := &RuntimeState{}
+	prefs := environment.Prefs{Open: true}
+	var openedURL, ranScriptID string
+	var traceOpened bool
+
+	ctx := ProviderContext{
+		Messages: m,
+		EnvState: envSt,
+		Runtime:  rt,
+		Now:      now,
+		Host: environment.Host{
+			SessionID:  "s-reg",
+			CWD:        "/repo/plume",
+			HasProject: true,
+			Reduced:    true,
+			Prefs:      prefs,
+			OnSavePrefs: func(next environment.Prefs) {
+				prefs = next
+			},
+		},
+		ProjectID: "proj-1",
+		Opener: URLOpenerFunc{
+			Open: func(rawURL, _ string) error {
+				openedURL = rawURL
+				return nil
+			},
+		},
+		OnRunScript: func(sc scripts.ProjectScript) { ranScriptID = sc.ID },
+		OnOpenTrace: func(string) { traceOpened = true },
+		Jobs: []bgjobs.JobSnapshot{
+			{
+				ID:          "job-1",
+				Kind:        bgjobs.KindCommand,
+				Command:     "vite",
+				Description: "前端开发服务",
+				Status:      bgjobs.StatusRunning,
+				StartedAt:   now.Add(-time.Minute),
+			},
+		},
+		Endpoints: map[string][]bgjobs.ServiceEndpoint{
+			"job-1": {{Host: "127.0.0.1", Port: 5173, URL: "http://127.0.0.1:5173/", IsHTTP: true}},
+		},
+		Wakeups: []wakeups.Entry{
+			{ID: "wake-1", Kind: wakeups.KindWakeup, Reason: "检查 CI", CreatedAt: now.Add(-time.Minute), NextAt: now.Add(30 * time.Second)},
+		},
+		CompactionCount: 2,
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		ctx.Host.Prefs = prefs
+		c.Root().Background(p.Shell)
+		secs := reg.BuildCard(c, p, ctx, 420)
+		reg.BuildOverlays(c, p, ctx, secs)
+	}, 460, 640)
+
+	// 1. scripts 未配置态：展示「添加项目脚本」；jobs/wakeups/compactions 均可见且无「全部停止」按钮。
+	tester.Frame()
+	if _, ok := tester.Find("添加项目脚本"); !ok {
+		t.Fatalf("未配置脚本时应显示「添加项目脚本」，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("全部停止"); ok {
+		t.Fatal("环境卡片严禁出现「全部停止」危险按钮")
+	}
+	if err := tester.Click("压缩过 2 次"); err != nil {
+		t.Fatalf("点击页脚压缩记录行失败：%v", err)
+	}
+	if !traceOpened {
+		t.Fatal("点击压缩记录行应触发 OnOpenTrace")
+	}
+
+	// 2. scripts 停止态（已配置）：左半点击直接运行主脚本。
+	ctx.Scripts = []scripts.ProjectScript{
+		{ID: "dev", Name: "启动开发", Command: "pnpm dev", Icon: scripts.IconPlay},
+	}
+	tester.Frame()
+	if err := tester.Click("启动开发"); err != nil {
+		t.Fatalf("点击已配置主脚本失败：%v", err)
+	}
+	if ranScriptID != "dev" {
+		t.Fatalf("点击主脚本应运行 dev，got=%q", ranScriptID)
+	}
+
+	// 3. scripts 运行中 + 端口态：点击经 URLOpener 打开预览地址。
+	ctx.RunningScript = &RunningScriptInfo{
+		ScriptID: "dev",
+		Name:     "启动开发",
+		Port:     5173,
+		URL:      "http://127.0.0.1:5173/",
+	}
+	tester.Frame()
+	if _, ok := tester.Find(":5173"); !ok {
+		t.Fatalf("运行中脚本应显示端口签 :5173，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("启动开发"); err != nil {
+		t.Fatalf("点击运行中脚本行失败：%v", err)
+	}
+	if openedURL != "http://127.0.0.1:5173/" {
+		t.Fatalf("点击带端口的运行中脚本应经 URLOpener 打开 URL，got=%q", openedURL)
+	}
+
+	// 4. 全部注册分节均隐藏时，必须仍保留「选择显示的内容」恢复管理入口。
+	for _, prov := range reg.Providers() {
+		prefs = prefs.ToggleHidden(prov.ID())
+	}
+	tester.Frame()
+	if _, ok := tester.Find(m.EnvChooseSections()); !ok {
+		t.Fatalf("全部分节隐藏后必须保留管理入口 %q，texts=%v", m.EnvChooseSections(), tester.Texts())
+	}
+}

@@ -1,0 +1,162 @@
+// provider_jobs.go 实现环境卡片后台区「后台任务」（jobs）分节提供器：
+// 列出运行中的后台命令、过程服务与监视，支持单项悬停停止（无全部停止）；
+// 仅运行中监视器（KindMonitor）点亮顶栏 attention，普通 dev server 过程服务绝不点亮 attention。
+package registry
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/environment"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/ui/molecules/table"
+	"plume/internal/ui/tokens/theme"
+)
+
+type jobsProvider struct{}
+
+// NewJobsProvider 返回环境卡片「后台任务」分节提供器（PlaceBackground, Order 10）。
+func NewJobsProvider() SectionProvider { return jobsProvider{} }
+
+func (jobsProvider) ID() environment.SectionID { return SectionJobs }
+func (jobsProvider) Place() environment.Place  { return environment.PlaceBackground }
+func (jobsProvider) Order() int                { return 10 }
+func (jobsProvider) Title(ctx ProviderContext) string {
+	return ctx.labels().SectionJobs
+}
+
+// Attention 严格只统计仍在运行的监视器（KindMonitor）；普通后台命令与 dev server（含 Standing/端口）绝不点亮 attention。
+func (jobsProvider) Attention(ctx ProviderContext) string {
+	monitors := 0
+	for _, job := range ctx.Jobs {
+		if job.FinishedAt == nil && job.Kind == bgjobs.KindMonitor {
+			monitors++
+		}
+	}
+	return ctx.labels().JobsAttention(monitors)
+}
+
+func (jobsProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+	lbl := ctx.labels()
+	running := activeJobs(ctx.Jobs)
+	snap := environment.SectionSnapshot{
+		ID:        SectionJobs,
+		Place:     environment.PlaceBackground,
+		Order:     10,
+		Label:     lbl.SectionJobs,
+		ShowCount: true,
+		ItemCount: len(running),
+		Running:   len(running) > 0,
+		Attention: (jobsProvider{}).Attention(ctx),
+	}
+	if len(running) == 0 && strings.TrimSpace(ctx.JobsError) == "" {
+		return snap
+	}
+	snap.HasContent = true
+	snap.Render = func(c *ui.Context, p theme.Palette) {
+		renderJobsSection(c, p, ctx, running)
+	}
+	return snap
+}
+
+func activeJobs(jobs []bgjobs.JobSnapshot) []bgjobs.JobSnapshot {
+	var out []bgjobs.JobSnapshot
+	for _, job := range jobs {
+		if job.FinishedAt == nil {
+			out = append(out, job)
+		}
+	}
+	return out
+}
+
+func firstJobEndpoint(job bgjobs.JobSnapshot, epMap map[string][]bgjobs.ServiceEndpoint) (bgjobs.ServiceEndpoint, bool) {
+	if epMap != nil {
+		if list := epMap[job.ID]; len(list) > 0 {
+			return list[0], true
+		}
+	}
+	if len(job.Advertised) > 0 {
+		adv := job.Advertised[0]
+		return bgjobs.ServiceEndpoint{
+			Host:   adv.Host,
+			Port:   adv.Port,
+			URL:    adv.URL,
+			IsHTTP: true,
+		}, true
+	}
+	return bgjobs.ServiceEndpoint{}, false
+}
+
+func renderJobsSection(c *ui.Context, p theme.Palette, ctx ProviderContext, running []bgjobs.JobSnapshot) {
+	lbl := ctx.labels()
+	ic := ctx.icons()
+	ringCol := environment.CardSurfaceColor(p)
+
+	ui.Column(c.Key("env-jobs-list")).FillWidth().Gap(theme.Space2).Children(func() {
+		if errMsg := strings.TrimSpace(ctx.JobsError); errMsg != "" {
+			ui.Box(c.Key("env-jobs-err")).FillWidth().Padding(theme.Space4, theme.Space10).Children(func() {
+				ui.Text(c, errMsg).FontSize(theme.FontCaption).TextColor(p.Danger)
+			})
+		}
+		for _, raw := range running {
+			job := raw
+			isMonitor := job.Kind == bgjobs.KindMonitor
+			rowIcon := ic.Terminal
+			if isMonitor {
+				rowIcon = ic.Monitor
+			}
+			title := strings.TrimSpace(job.Description)
+			if title == "" {
+				title = strings.TrimSpace(job.Command)
+			}
+			ep, hasPort := firstJobEndpoint(job, ctx.Endpoints)
+			fact := buildJobFact(isMonitor, hasPort, ep.Port, lbl.MonitorBadge)
+			tip := job.Command
+			if isMonitor {
+				tip = lbl.MonitorTip + "\n" + job.Command
+			}
+			var onClick func()
+			if ctx.OnOpenJob != nil {
+				sid := ctx.Host.SessionID
+				jid := job.ID
+				onClick = func() { ctx.OnOpenJob(sid, jid) }
+			} else if hasPort && ep.URL != "" {
+				u := ep.URL
+				onClick = func() { ctx.openURL(u) }
+			}
+			var onStop func()
+			if ctx.OnStopJob != nil {
+				sid := ctx.Host.SessionID
+				jid := job.ID
+				onStop = func() { ctx.OnStopJob(sid, jid) }
+			}
+			busy := job.Status == bgjobs.StatusStopping || (ctx.Runtime != nil && ctx.Runtime.BusyJobID == job.ID)
+			table.EnvironmentRow(c, p, table.EnvironmentRowSpec{
+				Key:            "env-job-" + job.ID,
+				Icon:           rowIcon,
+				Title:          title,
+				Fact:           fact,
+				Running:        true,
+				RingColor:      ringCol,
+				Tip:            tip,
+				OnClick:        onClick,
+				ActionLabel:    lbl.StopAction,
+				ActionDisabled: busy,
+				OnAction:       onStop,
+			})
+		}
+	})
+}
+
+func buildJobFact(isMonitor, hasPort bool, port int, monitorLabel string) string {
+	var parts []string
+	if isMonitor {
+		parts = append(parts, monitorLabel)
+	}
+	if hasPort && port > 0 {
+		parts = append(parts, fmt.Sprintf(":%d", port))
+	}
+	return strings.Join(parts, " ")
+}
