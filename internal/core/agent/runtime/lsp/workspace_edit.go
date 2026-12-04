@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,17 +22,61 @@ const (
 	maxWorkspaceEditFileBytes int64 = 16 * 1024 * 1024
 )
 
-func collectWorkspaceFileEdits(edit *WorkspaceEdit) (map[string][]TextEdit, error) {
-	byFile := make(map[string][]TextEdit)
+type workspaceFileEditGroup struct {
+	canonPath string
+	rawPaths  []string
+	edits     []TextEdit
+	lstat     os.FileInfo
+	isSymlink bool
+}
+
+func collectWorkspaceFileEdits(edit *WorkspaceEdit) ([]workspaceFileEditGroup, error) {
 	if edit == nil {
-		return byFile, nil
+		return nil, nil
 	}
-	for uri, edits := range edit.Changes {
-		p, err := URIToPath(uri)
+	var groups []workspaceFileEditGroup
+	add := func(rawURI string, edits []TextEdit) error {
+		rawPath, err := URIToPath(rawURI)
 		if err != nil {
+			return err
+		}
+		linfo, lerr := os.Lstat(rawPath)
+		isSym := lerr == nil && linfo.Mode()&os.ModeSymlink != 0
+		canon := rawPath
+		if !isSym {
+			canon = workspace.Canonical(rawPath)
+		}
+		if !isSym {
+			for i := range groups {
+				if groups[i].isSymlink {
+					continue
+				}
+				same := false
+				if lerr == nil && groups[i].lstat != nil {
+					same = os.SameFile(linfo, groups[i].lstat)
+				} else {
+					same = workspace.SameFilePath(canon, groups[i].canonPath)
+				}
+				if same {
+					groups[i].rawPaths = appendUniquePath(groups[i].rawPaths, rawPath)
+					groups[i].edits = append(groups[i].edits, edits...)
+					return nil
+				}
+			}
+		}
+		groups = append(groups, workspaceFileEditGroup{
+			canonPath: canon,
+			rawPaths:  []string{rawPath},
+			edits:     append([]TextEdit(nil), edits...),
+			lstat:     linfo,
+			isSymlink: isSym,
+		})
+		return nil
+	}
+	for _, uri := range sortedKeys(edit.Changes) {
+		if err := add(uri, edit.Changes[uri]); err != nil {
 			return nil, err
 		}
-		byFile[p] = append(byFile[p], edits...)
 	}
 	for _, raw := range edit.DocumentChanges {
 		var kindProbe struct {
@@ -55,77 +98,42 @@ func collectWorkspaceFileEdits(edit *WorkspaceEdit) (map[string][]TextEdit, erro
 		if len(tde.Edits) == 0 {
 			continue
 		}
-		p, err := URIToPath(tde.TextDocument.URI)
-		if err != nil {
+		if err := add(tde.TextDocument.URI, tde.Edits); err != nil {
 			return nil, err
 		}
-		byFile[p] = append(byFile[p], tde.Edits...)
 	}
-	return byFile, nil
+	sort.SliceStable(groups, func(i, j int) bool {
+		return groups[i].canonPath < groups[j].canonPath
+	})
+	return groups, nil
 }
 
-func defaultQuietReadFilter(workspaceRoot string) func(string) bool {
-	canonRoot := workspace.Canonical(strings.TrimSpace(workspaceRoot))
-	return func(p string) bool {
-		if canonRoot == "" || strings.TrimSpace(p) == "" {
-			return false
+func appendUniquePath(dst []string, p string) []string {
+	for _, existing := range dst {
+		if existing == p {
+			return dst
 		}
-		canon := workspace.Canonical(p)
-		return workspace.WithinOrIs(canonRoot, canon) && !workspace.IsSecretPath(canon)
 	}
-}
-
-func resolveQuietReadFilter(workspaceRoot string, auth Authorizer) func(string) bool {
-	if auth != nil {
-		return auth.CanReadQuiet
-	}
-	return defaultQuietReadFilter(workspaceRoot)
-}
-
-func readFileBoundedSafe(absPath string, canRead func(string) bool, maxBytes int64) ([]byte, bool) {
-	if strings.TrimSpace(absPath) == "" {
-		return nil, false
-	}
-	if canRead != nil && !canRead(absPath) {
-		return nil, false
-	}
-	linfo, err := os.Lstat(absPath)
-	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() || linfo.Size() > maxBytes {
-		return nil, false
-	}
-	f, err := os.Open(absPath)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() > maxBytes {
-		return nil, false
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil || int64(len(raw)) > maxBytes {
-		return nil, false
-	}
-	return raw, true
+	return append(dst, p)
 }
 
 // FormatWorkspaceEditPreview 将重命名返回的 WorkspaceEdit 格式化为带读边界、大小上限与脱敏护栏的只读变更计划。
 func FormatWorkspaceEditPreview(workspaceRoot string, edit *WorkspaceEdit, canRead func(string) bool) (string, int, int, error) {
-	byFile, err := collectWorkspaceFileEdits(edit)
+	groups, err := collectWorkspaceFileEdits(edit)
 	if err != nil {
 		return "", 0, 0, err
 	}
-	if len(byFile) == 0 {
+	if len(groups) == 0 {
 		return "未产生任何重命名变更。", 0, 0, nil
 	}
 	if canRead == nil {
 		canRead = defaultQuietReadFilter(workspaceRoot)
 	}
-	paths := sortedKeys(byFile)
 	totalEdits := 0
 	var b strings.Builder
-	for _, p := range paths {
-		edits := append([]TextEdit(nil), byFile[p]...)
+	for _, grp := range groups {
+		p := grp.canonPath
+		edits := append([]TextEdit(nil), grp.edits...)
 		sort.SliceStable(edits, func(i, j int) bool {
 			if edits[i].Range.Start.Line != edits[j].Range.Start.Line {
 				return edits[i].Range.Start.Line < edits[j].Range.Start.Line
@@ -149,27 +157,31 @@ func FormatWorkspaceEditPreview(workspaceRoot string, edit *WorkspaceEdit, canRe
 			fmt.Fprintf(&b, "\n  - %s:%d:%d  %q → %q", shown, ed.Range.Start.Line+1, ed.Range.Start.Character+1, oldSeg, redact.Text(ed.NewText))
 		}
 	}
-	header := fmt.Sprintf("重命名预览（共涉及 %d 个文件、%d 处修改；可使用 edit 逐处应用，或传入 apply=true 自动应用）：", len(paths), totalEdits)
-	return redact.Text(header + b.String()), len(paths), totalEdits, nil
+	header := fmt.Sprintf("重命名预览（共涉及 %d 个文件、%d 处修改；可使用 edit 逐处应用，或传入 apply=true 自动应用）：", len(groups), totalEdits)
+	return redact.Text(header + b.String()), len(groups), totalEdits, nil
 }
 
-func validateWorkspaceEditTarget(canonRoot, dataDir, rawTarget string) (string, error) {
+func validateWorkspaceEditTarget(canonRoot string, protectedDataDirs []string, rawTarget string) (string, error) {
 	if canonRoot == "" {
 		return "", fmt.Errorf("%w: workspace root is empty", ErrUnauthorized)
 	}
 	if strings.TrimSpace(rawTarget) == "" {
 		return "", fmt.Errorf("%w: empty target path", ErrUnauthorized)
 	}
-	scope := workspace.Scope{CWD: canonRoot, DataDir: dataDir}
-	if realEsc, escaped := workspace.CheckSymlinkWriteEscape(scope, rawTarget); escaped {
+	if realEsc, escaped := workspace.CheckSymlinkWriteEscape(workspace.Scope{CWD: canonRoot}, rawTarget); escaped {
 		return "", fmt.Errorf("%w: symlink write escape rejected (%s -> %s)", ErrUnauthorized, rawTarget, realEsc)
 	}
 	canon := workspace.Canonical(rawTarget)
 	if !workspace.WithinOrIs(canonRoot, canon) {
 		return "", fmt.Errorf("%w: refusing to edit outside workspace root: %s", ErrUnauthorized, rawTarget)
 	}
-	if dataDir != "" && workspace.IsDataDirPath(dataDir, canon) {
-		return "", fmt.Errorf("%w: refusing to edit inside data directory: %s", ErrUnauthorized, rawTarget)
+	if workspace.IsSecretPath(canon) {
+		return "", fmt.Errorf("%w: refusing to edit secret file: %s", ErrUnauthorized, rawTarget)
+	}
+	for _, dataDir := range protectedDataDirs {
+		if dataDir != "" && workspace.IsDataDirPath(dataDir, canon) {
+			return "", fmt.Errorf("%w: refusing to edit inside data directory: %s", ErrUnauthorized, rawTarget)
+		}
 	}
 	linfo, err := os.Lstat(rawTarget)
 	if err != nil {
@@ -195,41 +207,44 @@ func validateWorkspaceEditTarget(canonRoot, dataDir, rawTarget string) (string, 
 
 // ApplyWorkspaceEdit 在强制工作区硬边界、写权限审批与全量内存预检均通过后，按文件原子应用 WorkspaceEdit 并保真 BOM/CRLF。
 func ApplyWorkspaceEdit(ctx context.Context, workspaceRoot string, edit *WorkspaceEdit, auth Authorizer) (string, []string, error) {
-	byFile, err := collectWorkspaceFileEdits(edit)
+	groups, err := collectWorkspaceFileEdits(edit)
 	if err != nil {
 		return "", nil, err
 	}
-	if len(byFile) == 0 {
+	if len(groups) == 0 {
 		return "未产生任何重命名变更。", nil, nil
 	}
 	canonRoot := workspace.Canonical(strings.TrimSpace(workspaceRoot))
 	if canonRoot == "" {
 		return "", nil, fmt.Errorf("%w: workspace root is required", ErrUnauthorized)
 	}
-	dataDir := authorizerDataDir(auth)
+	protectedDataDirs := resolveProtectedDataDirs(auth)
 
-	paths := sortedKeys(byFile)
-	targets := make(map[string]string, len(paths))
-	// 1. 无论 Authorizer 是否为空或权限档位如何，先对全部目标文件执行工作区硬边界与防软链校验。
-	for _, p := range paths {
-		canon, verr := validateWorkspaceEditTarget(canonRoot, dataDir, p)
-		if verr != nil {
-			return "", nil, verr
-		}
-		targets[p] = canon
-	}
-	// 2. 若配置了 Authorizer，逐一完成全部目标文件写审批并复核返回路径仍在硬边界内。
-	if auth != nil {
-		for _, p := range paths {
-			abs, aerr := auth.AuthorizeWrite(ctx, targets[p], "LSP rename 批量修改文件")
-			if aerr != nil {
-				return "", nil, aerr
-			}
-			canon, verr := validateWorkspaceEditTarget(canonRoot, dataDir, abs)
+	targets := make([]string, len(groups))
+	// 1. 无论 Authorizer 是否为空或权限档位如何，先对全部原始路径别名执行工作区、密钥与数据目录硬边界校验。
+	for i, grp := range groups {
+		var canon string
+		for _, rawPath := range grp.rawPaths {
+			c, verr := validateWorkspaceEditTarget(canonRoot, protectedDataDirs, rawPath)
 			if verr != nil {
 				return "", nil, verr
 			}
-			targets[p] = canon
+			canon = c
+		}
+		targets[i] = canon
+	}
+	// 2. 若配置了 Authorizer，逐物理文件完成写审批并复核返回路径仍在硬边界内。
+	if auth != nil {
+		for i := range groups {
+			abs, aerr := auth.AuthorizeWrite(ctx, targets[i], "LSP rename 批量修改文件")
+			if aerr != nil {
+				return "", nil, aerr
+			}
+			canon, verr := validateWorkspaceEditTarget(canonRoot, protectedDataDirs, abs)
+			if verr != nil {
+				return "", nil, verr
+			}
+			targets[i] = canon
 		}
 	}
 
@@ -239,15 +254,15 @@ func ApplyWorkspaceEdit(ctx context.Context, workspaceRoot string, edit *Workspa
 		data  []byte
 		count int
 	}
-	plans := make([]plannedWrite, 0, len(paths))
+	plans := make([]plannedWrite, 0, len(groups))
 	totalEdits := 0
-	for _, p := range paths {
-		target := targets[p]
+	for i, grp := range groups {
+		target := targets[i]
 		raw, ok := readFileBoundedSafe(target, nil, maxWorkspaceEditFileBytes)
 		if !ok {
 			return "", nil, fmt.Errorf("read %s: file unreadable, non-regular, symlink, or exceeds limit", target)
 		}
-		updated, count, aerr := applyTextEditsPreserveLayout(raw, byFile[p])
+		updated, count, aerr := applyTextEditsPreserveLayout(raw, grp.edits)
 		if aerr != nil {
 			return "", nil, fmt.Errorf("apply edits to %s: %w", target, aerr)
 		}

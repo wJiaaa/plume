@@ -220,7 +220,7 @@ func LoadCommands(opts CommandLoadOptions) CommandLoadResult {
 	seen := make(map[string]string)
 
 	for _, src := range sources {
-		files, walkDiags := walkCommandMarkdown(src.Dir, cmdMaxDepth, opts.AllowSymlinks)
+		files, walkDiags := walkCommandSource(opts.WorkspaceDir, src, cmdMaxDepth, opts.AllowSymlinks)
 		res.Diagnostics = append(res.Diagnostics, walkDiags...)
 		for _, file := range files {
 			cmd, diags, shadow, ok := parseCommandFile(src, file, seen, builtinMap, opts.AllowSymlinks)

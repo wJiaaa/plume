@@ -5,6 +5,7 @@ package memory
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"unicode/utf8"
@@ -227,7 +228,7 @@ func redactLocalPaths(text, canonicalProject, rawCWD, homeDir string) string {
 		}
 	}
 	// 优先脱敏更具体的项目/工作树路径，再脱敏家目录。
-	if rawCWD != "" && !strings.EqualFold(filepath.Clean(rawCWD), filepath.Clean(canonicalProject)) {
+	if rawCWD != "" && !sameCanonicalPath(rawCWD, canonicalProject) {
 		replacePrefix(rawCWD, "./")
 	}
 	if canonicalProject != "" {
@@ -246,25 +247,12 @@ func replaceAllCaseAware(s, oldStr, newStr string, foldCase bool) string {
 	if !foldCase {
 		return strings.ReplaceAll(s, oldStr, newStr)
 	}
-	lowS := strings.ToLower(s)
-	lowOld := strings.ToLower(oldStr)
-	if !strings.Contains(lowS, lowOld) {
-		return s
+	// 使用 RE2 大小写不敏感匹配与字面替换，避免 strings.ToLower 对 İ/Ⱥ/Ⱦ 等变长 Unicode 改变字节数触发越界 panic。
+	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(oldStr))
+	if err != nil {
+		return strings.ReplaceAll(s, oldStr, newStr)
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	start := 0
-	for {
-		idx := strings.Index(lowS[start:], lowOld)
-		if idx < 0 {
-			b.WriteString(s[start:])
-			break
-		}
-		b.WriteString(s[start : start+idx])
-		b.WriteString(newStr)
-		start += idx + len(lowOld)
-	}
-	return b.String()
+	return re.ReplaceAllLiteralString(s, newStr)
 }
 
 func parseLearnedMarkdown(raw string) []string {

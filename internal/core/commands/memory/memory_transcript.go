@@ -91,7 +91,7 @@ func selectEligibleSessions(all []EndedSession, canonicalProject string, already
 		if sess.IsSubsession || sess.IsRunning || strings.TrimSpace(sess.CWD) == "" {
 			continue
 		}
-		if ResolveCanonicalProject(sess.CWD) != canonicalProject {
+		if !sameCanonicalPath(ResolveCanonicalProject(sess.CWD), canonicalProject) {
 			continue
 		}
 		if sess.EndedAt.After(latestTime) {

@@ -108,6 +108,25 @@ func authorizerDataDir(auth Authorizer) string {
 	return ""
 }
 
+// resolveProtectedDataDirs 返回需禁止写入的 Plume 数据目录集合；当 Authorizer 未声明 DataDir 时，
+// 兜底保护 PLUME_MYGO_HOME、~/.plume-mygo 与 ~/.plume，防止直接调用导出 API 覆写数据目录。
+func resolveProtectedDataDirs(auth Authorizer) []string {
+	if d := authorizerDataDir(auth); d != "" {
+		return []string{d}
+	}
+	var dirs []string
+	if envHome := strings.TrimSpace(os.Getenv("PLUME_MYGO_HOME")); envHome != "" {
+		dirs = append(dirs, workspace.ExpandAndAbs("", envHome))
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		dirs = append(dirs,
+			filepath.Join(home, ".plume-mygo"),
+			filepath.Join(home, ".plume"),
+		)
+	}
+	return dirs
+}
+
 func authorizeReadTarget(ctx context.Context, rawPath string, opts ExecuteOptions) (string, error) {
 	if opts.Authorizer == nil {
 		return workspace.ExpandAndAbs(opts.WorkspaceRoot, rawPath), nil

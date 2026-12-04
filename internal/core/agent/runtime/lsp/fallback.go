@@ -4,7 +4,9 @@ package lsp
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -211,4 +213,49 @@ func listLanguageFiles(ctx context.Context, root string, extSet map[string]bool)
 	})
 	sort.Strings(out)
 	return out
+}
+
+func defaultQuietReadFilter(workspaceRoot string) func(string) bool {
+	canonRoot := workspace.Canonical(strings.TrimSpace(workspaceRoot))
+	return func(p string) bool {
+		if canonRoot == "" || strings.TrimSpace(p) == "" {
+			return false
+		}
+		canon := workspace.Canonical(p)
+		return workspace.WithinOrIs(canonRoot, canon) && !workspace.IsSecretPath(canon)
+	}
+}
+
+func resolveQuietReadFilter(workspaceRoot string, auth Authorizer) func(string) bool {
+	if auth != nil {
+		return auth.CanReadQuiet
+	}
+	return defaultQuietReadFilter(workspaceRoot)
+}
+
+func readFileBoundedSafe(absPath string, canRead func(string) bool, maxBytes int64) ([]byte, bool) {
+	if strings.TrimSpace(absPath) == "" {
+		return nil, false
+	}
+	if canRead != nil && !canRead(absPath) {
+		return nil, false
+	}
+	linfo, err := os.Lstat(absPath)
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() || linfo.Size() > maxBytes {
+		return nil, false
+	}
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxBytes {
+		return nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil || int64(len(raw)) > maxBytes {
+		return nil, false
+	}
+	return raw, true
 }

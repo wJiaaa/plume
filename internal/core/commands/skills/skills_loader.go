@@ -3,6 +3,7 @@
 package skills
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -127,6 +128,16 @@ func EnabledSkills(res SkillLoadResult) []Skill {
 func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []SkillDiagnostic) {
 	if strings.TrimSpace(src.Dir) == "" {
 		return nil, nil
+	}
+	if !allowSymlinks {
+		if baseDir := skillSourceAncestorBase(src); baseDir != "" {
+			if err := rejectSymlinkParentSegments(baseDir, src.Dir); err != nil {
+				if errors.Is(err, ErrSymlinkRejected) {
+					return nil, []SkillDiagnostic{{Path: src.Dir, Problem: SkillProblemSymlink}}
+				}
+				return nil, nil
+			}
+		}
 	}
 	dirInfo, err := os.Lstat(src.Dir)
 	if err != nil {

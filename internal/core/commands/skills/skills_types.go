@@ -90,6 +90,7 @@ func (p PluginBundle) CollectionID() string {
 // SkillSource 描述一个待扫描的技能根目录及其来源、优先级与所属插件信息。
 type SkillSource struct {
 	Dir      string
+	BaseDir  string // 可选：祖先软链校验起点（工作区源默认为 workspaceDir）
 	Scope    SkillScope
 	Origin   SkillOrigin
 	Plugin   *PluginBundle
@@ -239,9 +240,10 @@ func SkillSources(opts SourceOptions) []SkillSource {
 		})
 	}
 	if cwd := strings.TrimSpace(opts.WorkspaceDir); cwd != "" {
-		add(SkillSource{Dir: filepath.Join(cwd, ".plume", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginPlume})
-		add(SkillSource{Dir: filepath.Join(cwd, ".claude", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginClaude})
-		add(SkillSource{Dir: filepath.Join(cwd, ".agents", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginAgents})
+		cleanCWD := filepath.Clean(cwd)
+		add(SkillSource{Dir: filepath.Join(cleanCWD, ".plume", "skills"), BaseDir: cleanCWD, Scope: SkillScopeWorkspace, Origin: SkillOriginPlume})
+		add(SkillSource{Dir: filepath.Join(cleanCWD, ".claude", "skills"), BaseDir: cleanCWD, Scope: SkillScopeWorkspace, Origin: SkillOriginClaude})
+		add(SkillSource{Dir: filepath.Join(cleanCWD, ".agents", "skills"), BaseDir: cleanCWD, Scope: SkillScopeWorkspace, Origin: SkillOriginAgents})
 	}
 	if personal := PersonalSkillsDir(opts.AppDataDir); personal != "" {
 		add(SkillSource{Dir: personal, Scope: SkillScopeUser, Origin: SkillOriginPlume})
@@ -254,14 +256,16 @@ func SkillSources(opts SourceOptions) []SkillSource {
 		add(SkillSource{Dir: filepath.Join(ch, "skills"), Scope: SkillScopeUser, Origin: SkillOriginClaude})
 	}
 	magpieDir := strings.TrimSpace(opts.MagpieSkillDir)
+	magpieBase := ""
 	if magpieDir == "" && strings.TrimSpace(opts.AppDataDir) != "" {
 		candidate := filepath.Join(opts.AppDataDir, "magpie", "skills")
 		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
 			magpieDir = candidate
+			magpieBase = filepath.Clean(opts.AppDataDir)
 		}
 	}
 	if magpieDir != "" {
-		add(SkillSource{Dir: magpieDir, Scope: SkillScopeMagpie, Origin: SkillOriginMagpie, ReadOnly: true})
+		add(SkillSource{Dir: magpieDir, BaseDir: magpieBase, Scope: SkillScopeMagpie, Origin: SkillOriginMagpie, ReadOnly: true})
 	}
 	for i := range opts.Plugins {
 		p := opts.Plugins[i]

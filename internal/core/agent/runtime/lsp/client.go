@@ -238,7 +238,7 @@ func (c *Client) initializeLoop() {
 		c.mu.Unlock()
 		return
 	}
-	if err := c.conn.Notify("initialized", map[string]any{}); err != nil {
+	if err := c.conn.NotifyContext(c.initCtx, "initialized", map[string]any{}); err != nil {
 		c.mu.Lock()
 		c.initErr = c.annotateErr("initialized", err)
 		c.mu.Unlock()

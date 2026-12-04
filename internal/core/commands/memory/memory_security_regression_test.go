@@ -304,18 +304,19 @@ func TestDeleteSessionCaseFoldingDeepAncestorsAndEmptySanitizedReplace(t *testin
 		t.Fatalf("DeleteSession left stale entries: active=%d idle=%d pending=%d", activeCnt, idleCnt, pendingCnt)
 	}
 
-	// 2. darwin/windows 规范路径与哈希统一折叠大小写。
+	// 2. darwin/windows 存储键与路径相等比较折叠大小写，但规范路径必须保留真实磁盘大小写。
 	for _, goos := range []string{"darwin", "windows"} {
 		k1 := projectStorageKeyForOS("/Users/Alice/RepoName", goos)
 		k2 := projectStorageKeyForOS("/users/alice/reponame", goos)
 		if k1 != k2 {
 			t.Fatalf("%s storage key must fold case: %q != %q", goos, k1, k2)
 		}
-		p1 := canonicalPathForOS("/Users/Alice/RepoName", goos)
-		p2 := canonicalPathForOS("/users/alice/reponame", goos)
-		if p1 != p2 {
-			t.Fatalf("%s canonical path must fold case: %q != %q", goos, p1, p2)
+		if !sameCanonicalPathForOS("/Users/Alice/RepoName", "/users/alice/reponame", goos) {
+			t.Fatalf("%s path equality fallback must fold case", goos)
 		}
+	}
+	if sameCanonicalPathForOS("/Users/Alice/RepoName", "/users/alice/reponame", "linux") {
+		t.Fatalf("linux path equality must remain case-sensitive")
 	}
 
 	// 3. 祖先目录遍历深度放宽至 64（测试 20 层深子目录正确定位到仓库根）。
@@ -353,5 +354,241 @@ func TestDeleteSessionCaseFoldingDeepAncestorsAndEmptySanitizedReplace(t *testin
 	}
 	if pm.LearnedEntries[0].Content != "第一条宝贵教训绝不能被覆盖" {
 		t.Fatalf("entries[0] was unexpectedly clobbered: %+v", pm.LearnedEntries)
+	}
+}
+
+func TestResolveCanonicalProjectBlocksLocalSelfConsistentThreeFileAttackAndSupportsBareWorktree(t *testing.T) {
+	root := t.TempDir()
+	victimRepo := filepath.Join(root, "VictimRepo")
+	victimGit := filepath.Join(victimRepo, ".git")
+	victimWTAdmin := filepath.Join(victimGit, "worktrees", "legit-wt")
+	legitWT := filepath.Join(root, "legit-wt")
+
+	for _, d := range []string{victimGit, victimWTAdmin, legitWT} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(victimWTAdmin, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(victimWTAdmin, "gitdir"), []byte(filepath.Join(legitWT, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legitWT, ".git"), []byte("gitdir: "+victimWTAdmin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 合法标准 Git worktree 仍正确归并主仓。
+	victimCanon := ResolveCanonicalProject(victimRepo)
+	if got := ResolveCanonicalProject(legitWT); got != victimCanon {
+		t.Fatalf("legit git worktree should resolve to victimRepo: got=%q want=%q", got, victimCanon)
+	}
+
+	// 1. P0-2 核心对抗：攻击者在自有目录构造本地自洽 3 文件 + 伪造 commondir 指向受害者 .git，必须安全回退攻击者自身目录！
+	attackerRepo := filepath.Join(root, "attacker")
+	fakeWTDir := filepath.Join(attackerRepo, ".fake-wt")
+	if err := os.MkdirAll(fakeWTDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attackerRepo, ".git"), []byte("gitdir: "+fakeWTDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeWTDir, "gitdir"), []byte(filepath.Join(attackerRepo, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeWTDir, "commondir"), []byte(victimGit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCanonicalProject(attackerRepo); got == victimCanon || got != canonicalPath(attackerRepo) {
+		t.Fatalf("3-file local self-consistent attack must fall back to attackerRepo: got=%q victim=%q", got, victimCanon)
+	}
+
+	// 2. 变体对抗：攻击者将伪造管理目录命名为 worktrees/spoof，仍不在 victim/.git/worktrees 下，必须拦截！
+	attacker2 := filepath.Join(root, "attacker2")
+	fakeWTDir2 := filepath.Join(attacker2, "worktrees", "spoof")
+	if err := os.MkdirAll(fakeWTDir2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attacker2, ".git"), []byte("gitdir: "+fakeWTDir2+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeWTDir2, "gitdir"), []byte(filepath.Join(attacker2, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeWTDir2, "commondir"), []byte(victimGit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCanonicalProject(attacker2); got == victimCanon || got != canonicalPath(attacker2) {
+		t.Fatalf("worktrees-named spoof dir must fall back to attacker2: got=%q victim=%q", got, victimCanon)
+	}
+
+	// 3. 非 git 普通目录（无 HEAD/objects 且非 .git/*.git）即使内含 worktrees/x 也绝不能被认作主仓！
+	nonGitDir := filepath.Join(root, "plain-folder")
+	nonGitAdmin := filepath.Join(nonGitDir, "worktrees", "fake")
+	nonGitWT := filepath.Join(root, "non-git-wt")
+	for _, d := range []string{nonGitAdmin, nonGitWT} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(nonGitAdmin, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nonGitAdmin, "gitdir"), []byte(filepath.Join(nonGitWT, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nonGitWT, ".git"), []byte("gitdir: "+nonGitAdmin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCanonicalProject(nonGitWT); got != canonicalPath(nonGitWT) {
+		t.Fatalf("non-git directory must never be accepted as canonical main repo: got=%q want=%q", got, canonicalPath(nonGitWT))
+	}
+
+	// 4. 兼容 bare repo worktree（带 *.git 后缀与无后缀但含 HEAD + objects 两种形态）。
+	bareDotGit := filepath.Join(root, "Service.git")
+	bareAdmin1 := filepath.Join(bareDotGit, "worktrees", "wt-a")
+	bareWT1 := filepath.Join(root, "wt-a")
+	for _, d := range []string{filepath.Join(bareDotGit, "objects"), bareAdmin1, bareWT1} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bareDotGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bareAdmin1, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bareAdmin1, "gitdir"), []byte(filepath.Join(bareWT1, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bareWT1, ".git"), []byte("gitdir: "+bareAdmin1+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ResolveCanonicalProject(bareWT1), canonicalPath(bareDotGit); got != want {
+		t.Fatalf("bare *.git worktree should resolve to bare repo: got=%q want=%q", got, want)
+	}
+
+	bareNoExt := filepath.Join(root, "BarePlain")
+	bareAdmin2 := filepath.Join(bareNoExt, "worktrees", "wt-b")
+	bareWT2 := filepath.Join(root, "wt-b")
+	for _, d := range []string{filepath.Join(bareNoExt, "objects"), bareAdmin2, bareWT2} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bareNoExt, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bareAdmin2, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bareAdmin2, "gitdir"), []byte(filepath.Join(bareWT2, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bareWT2, ".git"), []byte("gitdir: "+bareAdmin2+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ResolveCanonicalProject(bareWT2), canonicalPath(bareNoExt); got != want {
+		t.Fatalf("bare repo with HEAD+objects should resolve to bare repo: got=%q want=%q", got, want)
+	}
+
+	// 5. 无 commondir 的合法精简 worktree 仍通过物理归属校验并归并主仓。
+	noCommonAdmin := filepath.Join(victimGit, "worktrees", "no-common-wt")
+	noCommonWT := filepath.Join(root, "no-common-wt")
+	for _, d := range []string{noCommonAdmin, noCommonWT} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(noCommonAdmin, "gitdir"), []byte(filepath.Join(noCommonWT, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noCommonWT, ".git"), []byte("gitdir: "+noCommonAdmin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCanonicalProject(noCommonWT); got != victimCanon {
+		t.Fatalf("legit worktree without commondir should resolve to victimRepo: got=%q want=%q", got, victimCanon)
+	}
+
+	// 6. 中间段软链与软链 commondir 必须拒绝（Unix）。
+	if runtime.GOOS != "windows" {
+		symParent := filepath.Join(root, "sym-parent-git")
+		if err := os.Symlink(victimGit, symParent); err != nil {
+			t.Fatal(err)
+		}
+		symMidWT := filepath.Join(root, "sym-mid-wt")
+		if err := os.MkdirAll(symMidWT, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(symMidWT, ".git"), []byte("gitdir: "+filepath.Join(symParent, "worktrees", "legit-wt")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveCanonicalProject(symMidWT); got != canonicalPath(symMidWT) {
+			t.Fatalf("symlink ancestor segment in gitdir must be rejected: got=%q", got)
+		}
+
+		// commondir 指向软链目录同样必须拒绝。
+		symCommonWT := filepath.Join(root, "sym-common-wt")
+		symCommonAdmin := filepath.Join(symCommonWT, ".fake-admin")
+		if err := os.MkdirAll(symCommonAdmin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(symCommonWT, ".git"), []byte("gitdir: "+symCommonAdmin+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(symCommonAdmin, "gitdir"), []byte(filepath.Join(symCommonWT, ".git")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(symCommonAdmin, "commondir"), []byte(symParent+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveCanonicalProject(symCommonWT); got != canonicalPath(symCommonWT) {
+			t.Fatalf("symlink commondir target must be rejected: got=%q", got)
+		}
+	}
+}
+
+func TestMixedCasePathPreservationAndUnicodeCaseFoldRedactionNoPanic(t *testing.T) {
+	// 1. P1-5：ResolveCanonicalProject 必须保留真实磁盘大小写（修好 macOS Case-Sensitive APFS）。
+	root := t.TempDir()
+	mixedRepo := filepath.Join(root, "MixedOrg", "PlumeCaseRepo")
+	if err := os.MkdirAll(filepath.Join(mixedRepo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gotCanon := ResolveCanonicalProject(mixedRepo)
+	if !strings.Contains(gotCanon, filepath.Join("MixedOrg", "PlumeCaseRepo")) {
+		t.Fatalf("ResolveCanonicalProject must preserve real disk case, got %q", gotCanon)
+	}
+
+	// 2. P2-1：replaceAllCaseAware 遇到大小写变长 Unicode（İ / Ⱥ / Ⱦ）绝不发生 slice bounds out of range panic。
+	sample := "前缀 İ Ⱥ Ⱦ /Users/Alice/MixedRepo/cmd/app.go 中间 İȺȾ /USERS/ALICE/MIXEDREPO/pkg/x.go 尾部 İ"
+	got := replaceAllCaseAware(sample, "/Users/Alice/MixedRepo/", "./", true)
+	want := "前缀 İ Ⱥ Ⱦ ./cmd/app.go 中间 İȺȾ ./pkg/x.go 尾部 İ"
+	if got != want {
+		t.Fatalf("replaceAllCaseAware mismatch:\n got=%q\nwant=%q", got, want)
+	}
+	// 替换串含 $1 必须按字面量插入，不能触发正则反向引用；待替换旧串含 İ/Ⱥ/Ⱦ 也不得 panic。
+	gotLit := replaceAllCaseAware("İ /Users/Alice/Repo/a.go Ⱥ", "/users/alice/repo/", "$1/", true)
+	if gotLit != "İ $1/a.go Ⱥ" {
+		t.Fatalf("replaceAllCaseAware must treat replacement literally, got %q", gotLit)
+	}
+	gotUniOld := replaceAllCaseAware("位于 /Users/ȺȾİ/Repo/main.go 的文件", "/users/ⱥⱦİ/repo/", "./", true)
+	if gotUniOld != "位于 ./main.go 的文件" {
+		t.Fatalf("replaceAllCaseAware with unicode oldStr mismatch: got %q", gotUniOld)
+	}
+
+	// 3. Store.Learn 端到端脱敏含 İ/Ⱥ/Ⱦ 与工作区绝对路径的教训，不 panic 且正确脱敏。
+	store := NewStore(t.TempDir(), newFakeClock(time.Now()).Now)
+	res, err := store.Learn(LearnInput{
+		ProjectCWD: mixedRepo,
+		Entry:      "处理土耳其字符 İ 和 Ⱥ Ⱦ 时参考 " + filepath.Join(mixedRepo, "docs", "i18n.md"),
+	})
+	if err != nil || !res.Changed {
+		t.Fatalf("Learn with İ/Ⱥ/Ⱦ failed: res=%+v err=%v", res, err)
+	}
+	if strings.Contains(res.Entry, mixedRepo) || !strings.Contains(res.Entry, "./docs/i18n.md") || !strings.Contains(res.Entry, "İ") || !strings.Contains(res.Entry, "Ⱥ") {
+		t.Fatalf("Learn unicode redaction unexpected: %q", res.Entry)
 	}
 }

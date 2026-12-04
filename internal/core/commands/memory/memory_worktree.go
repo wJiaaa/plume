@@ -4,6 +4,7 @@ package memory
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -97,53 +98,127 @@ func resolveWorktreeMainRoot(worktreeDir, dotGitFile string) (string, bool) {
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(worktreeDir, gitDir)
 	}
-	gitDir = filepath.Clean(gitDir)
-
-	// 强制校验 gitDir 实际存在且不是符号链接目录，防止伪造不存在或软链目录劫持他项目记忆。
-	gdInfo, gdErr := os.Lstat(gitDir)
-	if gdErr != nil || gdInfo.Mode()&os.ModeSymlink != 0 || !gdInfo.IsDir() {
+	// 对 gitDir 全路径段校验无软链并解析真实路径。
+	realGitDir, ok := resolveDirNoSymlinkSegments(gitDir)
+	if !ok {
 		return "", false
 	}
 
-	// 强制读取 <gitDir>/gitdir 反向指针，验证主仓确实双向指向当前 worktreeDir/.git。
-	if !verifyWorktreeBackPointer(gitDir, dotGitFile) {
+	// 强制读取 <realGitDir>/gitdir 反向指针，验证主仓确实双向指向当前 worktreeDir/.git。
+	if !verifyWorktreeBackPointer(realGitDir, dotGitFile) {
 		return "", false
 	}
 
-	// 1. 优先读 gitdir 下的 commondir（Git 官方 worktree 协议）。
-	commonFile := filepath.Join(gitDir, "commondir")
-	if info, err := os.Lstat(commonFile); err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() && info.Size() <= maxDotGitFileBytes {
-		if commonRaw, rErr := os.ReadFile(commonFile); rErr == nil {
-			common := strings.TrimSpace(string(commonRaw))
-			if common != "" {
-				if !filepath.IsAbs(common) {
-					common = filepath.Join(gitDir, common)
-				}
-				common = filepath.Clean(common)
-				if cInfo, cErr := os.Lstat(common); cErr == nil && cInfo.Mode()&os.ModeSymlink == 0 && cInfo.IsDir() && strings.EqualFold(filepath.Base(common), ".git") {
-					return filepath.Dir(common), true
-				}
-			}
-		}
+	// 1. 解析 common 目录（优先 commondir，缺失时兼容无 commondir 的 `<common>/worktrees/<name>`）。
+	realCommon, ok := resolveWorktreeCommonDir(realGitDir)
+	if !ok {
+		return "", false
 	}
 
-	// 2. 兼容无 commondir 文件的精简 worktree 结构：`<main>/.git/worktrees/<name>`。
-	// 严格区分 `modules/<name>`（submodule 不归属父仓库），并校验主仓 `.git` 目录存在且非软链。
-	slash := filepath.ToSlash(gitDir)
-	const marker = "/.git/worktrees/"
-	if idx := strings.LastIndex(slash, marker); idx > 0 {
-		mainRoot := filepath.FromSlash(slash[:idx])
-		mainDotGit := filepath.Join(mainRoot, ".git")
-		if mInfo, mErr := os.Lstat(mainDotGit); mErr == nil && mInfo.Mode()&os.ModeSymlink == 0 && mInfo.IsDir() {
-			return mainRoot, true
+	// 2. 物理归属关系硬校验：realGitDir 必须直接位于 `<realCommon>/worktrees/<single-name>` 下，
+	// 彻底封死本地自洽 3 文件 + 伪造 commondir 跨目录认领受害者主仓。
+	if !verifyWorktreePhysicalOwnership(realGitDir, realCommon) {
+		return "", false
+	}
+
+	// 3. 标准非 bare 主仓（`.git` 目录）返回其父目录；bare repo（含 HEAD+objects 或 *.git）返回自身。
+	if isDotGitDirName(filepath.Base(realCommon)) {
+		mainRoot := filepath.Dir(realCommon)
+		if mainRoot == realCommon || mainRoot == "" {
+			return "", false
 		}
+		return mainRoot, true
+	}
+	if isBareGitRepoDir(realCommon) {
+		return realCommon, true
 	}
 	return "", false
 }
 
-// verifyWorktreeBackPointer 校验 `<gitDir>/gitdir` 反向指针为普通文件且规范路径双向指向当前 worktree 的 `.git` 文件。
-func verifyWorktreeBackPointer(gitDir, dotGitFile string) bool {
-	backFile := filepath.Join(gitDir, "gitdir")
+func resolveWorktreeCommonDir(realGitDir string) (string, bool) {
+	commonFile := filepath.Join(realGitDir, "commondir")
+	cInfo, cErr := os.Lstat(commonFile)
+	if cErr == nil {
+		if cInfo.Mode()&os.ModeSymlink != 0 || !cInfo.Mode().IsRegular() || cInfo.Size() <= 0 || cInfo.Size() > maxDotGitFileBytes {
+			return "", false
+		}
+		commonRaw, rErr := os.ReadFile(commonFile)
+		if rErr != nil {
+			return "", false
+		}
+		common := firstNonEmptyLine(string(commonRaw))
+		if common == "" {
+			return "", false
+		}
+		if !filepath.IsAbs(common) {
+			common = filepath.Join(realGitDir, common)
+		}
+		return resolveDirNoSymlinkSegments(common)
+	}
+	if !errors.Is(cErr, os.ErrNotExist) {
+		return "", false
+	}
+	// 无 commondir 文件时兼容精简 `<common>/worktrees/<name>` 结构（排除 `modules/<name>` 子模块）。
+	parentDir := filepath.Dir(realGitDir)
+	if filepath.Base(parentDir) != "worktrees" {
+		return "", false
+	}
+	candCommon := filepath.Dir(parentDir)
+	if candCommon == parentDir || candCommon == "" {
+		return "", false
+	}
+	return resolveDirNoSymlinkSegments(candCommon)
+}
+
+// verifyWorktreePhysicalOwnership 强校验 realGitDir 物理上直接位于 `<realCommon>/worktrees/<single-name>` 下。
+func verifyWorktreePhysicalOwnership(realGitDir, realCommon string) bool {
+	wtName := filepath.Base(realGitDir)
+	if wtName == "" || wtName == "." || wtName == ".." || wtName == string(filepath.Separator) {
+		return false
+	}
+	parentDir := filepath.Dir(realGitDir)
+	if parentDir == realGitDir {
+		return false
+	}
+	worktreesDir := filepath.Join(realCommon, "worktrees")
+	wtInfo, err := os.Lstat(worktreesDir)
+	if err != nil || wtInfo.Mode()&os.ModeSymlink != 0 || !wtInfo.IsDir() {
+		return false
+	}
+	parentInfo, err := os.Lstat(parentDir)
+	if err != nil || parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return false
+	}
+	return os.SameFile(parentInfo, wtInfo)
+}
+
+func isDotGitDirName(base string) bool {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(base, ".git")
+	}
+	return base == ".git"
+}
+
+// isBareGitRepoDir 判断非 `.git` 目录是否为合法 bare Git 仓库（存在 HEAD+objects 或命名满足 *.git）。
+func isBareGitRepoDir(dir string) bool {
+	base := filepath.Base(dir)
+	if len(base) > len(".git") && strings.HasSuffix(strings.ToLower(base), ".git") {
+		return true
+	}
+	headInfo, hErr := os.Lstat(filepath.Join(dir, "HEAD"))
+	if hErr != nil || headInfo.Mode()&os.ModeSymlink != 0 || !headInfo.Mode().IsRegular() {
+		return false
+	}
+	objInfo, oErr := os.Lstat(filepath.Join(dir, "objects"))
+	if oErr != nil || objInfo.Mode()&os.ModeSymlink != 0 || !objInfo.IsDir() {
+		return false
+	}
+	return true
+}
+
+// verifyWorktreeBackPointer 校验 `<realGitDir>/gitdir` 反向指针为普通文件且物理指向当前 worktree 的 `.git` 文件。
+func verifyWorktreeBackPointer(realGitDir, dotGitFile string) bool {
+	backFile := filepath.Join(realGitDir, "gitdir")
 	bInfo, err := os.Lstat(backFile)
 	if err != nil || bInfo.Mode()&os.ModeSymlink != 0 || !bInfo.Mode().IsRegular() || bInfo.Size() <= 0 || bInfo.Size() > maxDotGitFileBytes {
 		return false
@@ -152,20 +227,97 @@ func verifyWorktreeBackPointer(gitDir, dotGitFile string) bool {
 	if err != nil {
 		return false
 	}
-	backTarget := ""
-	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
-		if t := strings.TrimSpace(line); t != "" {
-			backTarget = t
-			break
-		}
-	}
+	backTarget := firstNonEmptyLine(string(raw))
 	if backTarget == "" {
 		return false
 	}
 	if !filepath.IsAbs(backTarget) {
-		backTarget = filepath.Join(gitDir, backTarget)
+		backTarget = filepath.Join(realGitDir, backTarget)
 	}
-	return canonicalPath(backTarget) == canonicalPath(dotGitFile)
+	backTarget = filepath.Clean(backTarget)
+	if _, ok := resolveDirNoSymlinkSegments(filepath.Dir(backTarget)); !ok {
+		return false
+	}
+	tInfo, tErr := os.Lstat(backTarget)
+	if tErr != nil || tInfo.Mode()&os.ModeSymlink != 0 || !tInfo.Mode().IsRegular() {
+		return false
+	}
+	dInfo, dErr := os.Lstat(dotGitFile)
+	if dErr != nil || dInfo.Mode()&os.ModeSymlink != 0 || !dInfo.Mode().IsRegular() {
+		return false
+	}
+	return os.SameFile(tInfo, dInfo)
+}
+
+// resolveDirNoSymlinkSegments 逐段 Lstat 校验绝对目录路径无符号链接（放行 macOS 系统根别名 /var、/tmp、/etc）并解析真实路径。
+func resolveDirNoSymlinkSegments(rawPath string) (string, bool) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return "", false
+	}
+	clean := filepath.Clean(trimmed)
+	vol := filepath.VolumeName(clean)
+	rest := strings.TrimPrefix(clean, vol)
+	parts := strings.Split(filepath.ToSlash(rest), "/")
+
+	cur := vol + string(filepath.Separator)
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return "", false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if runtime.GOOS == "darwin" && isDarwinSystemRootSymlink(cur) {
+				st, sErr := os.Stat(cur)
+				if sErr != nil || !st.IsDir() {
+					return "", false
+				}
+				continue
+			}
+			return "", false
+		}
+		if !info.IsDir() {
+			return "", false
+		}
+	}
+	realPath, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return "", false
+	}
+	realPath = filepath.Clean(realPath)
+	info, err := os.Lstat(realPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", false
+	}
+	return realPath, true
+}
+
+func isDarwinSystemRootSymlink(p string) bool {
+	clean := filepath.Clean(p)
+	switch clean {
+	case "/var", "/tmp", "/etc":
+		target, err := os.Readlink(clean)
+		if err != nil {
+			return false
+		}
+		want := "private" + clean
+		return target == want || target == "/"+want
+	default:
+		return false
+	}
+}
+
+func firstNonEmptyLine(text string) string {
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func parseGitDirLine(text string) string {
@@ -178,19 +330,40 @@ func parseGitDirLine(text string) string {
 	return ""
 }
 
+// canonicalPath 仅做 Clean + EvalSymlinks，保留真实磁盘大小写（兼容 macOS Case-Sensitive APFS 卷）。
 func canonicalPath(p string) string {
-	return canonicalPathForOS(p, runtime.GOOS)
-}
-
-func canonicalPathForOS(p, goos string) string {
 	clean := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
 		clean = filepath.Clean(resolved)
 	}
-	if goos == "darwin" || goos == "windows" {
-		return strings.ToLower(clean)
-	}
 	return clean
+}
+
+// sameCanonicalPath 判断两个项目路径是否等价：优先使用 os.SameFile 物理比对，不可用时再按平台回落。
+func sameCanonicalPath(a, b string) bool {
+	return sameCanonicalPathForOS(a, b, runtime.GOOS)
+}
+
+func sameCanonicalPathForOS(a, b, goos string) bool {
+	na := strings.TrimSpace(a)
+	nb := strings.TrimSpace(b)
+	if na == "" || nb == "" {
+		return false
+	}
+	ca := canonicalPath(na)
+	cb := canonicalPath(nb)
+	if ca == cb {
+		return true
+	}
+	if ia, errA := os.Stat(ca); errA == nil {
+		if ib, errB := os.Stat(cb); errB == nil {
+			return os.SameFile(ia, ib)
+		}
+	}
+	if goos == "darwin" || goos == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return false
 }
 
 func sanitizeKeySegment(name string) string {

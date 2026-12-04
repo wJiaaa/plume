@@ -77,6 +77,11 @@ func (m *CommandManager) Update(workspaceDir, path, content string) error {
 	if err != nil {
 		return err
 	}
+	if !m.AllowSymlinks {
+		if err := m.rejectWorkspaceSourceSymlinkAncestors(workspaceDir, cleanPath); err != nil {
+			return err
+		}
+	}
 	info, err := os.Lstat(cleanPath)
 	if err != nil {
 		return err
@@ -95,6 +100,11 @@ func (m *CommandManager) Delete(workspaceDir, path string) error {
 	cleanPath, err := m.verifyKnownCommandPath(workspaceDir, path)
 	if err != nil {
 		return err
+	}
+	if !m.AllowSymlinks {
+		if err := m.rejectWorkspaceSourceSymlinkAncestors(workspaceDir, cleanPath); err != nil {
+			return err
+		}
 	}
 	if m.Trash == nil {
 		return ErrTrashFuncMissing
@@ -159,35 +169,25 @@ func (m *CommandManager) targetCommandDirs(workspaceDir string, scope commands.S
 	return filepath.Clean(appDir), commands.PersonalDir(appDir), nil
 }
 
-// rejectSymlinkParentSegments 逐段 Lstat 校验 baseDir 与 targetDir 之间每一级已存在目录均非符号链接且为目录。
-func rejectSymlinkParentSegments(baseDir, targetDir string) error {
-	cleanBase := filepath.Clean(baseDir)
-	cleanTarget := filepath.Clean(targetDir)
-	rel, err := filepath.Rel(cleanBase, cleanTarget)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return fmt.Errorf("%w: %s", ErrSymlinkRejected, targetDir)
-	}
-	if rel == "." || rel == "" {
-		return nil
-	}
-	cur := cleanBase
-	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
-		if seg == "" || seg == "." {
+func (m *CommandManager) rejectWorkspaceSourceSymlinkAncestors(workspaceDir, cleanPath string) error {
+	proj := commands.IsAbsoluteProject(workspaceDir)
+	sources := CommandSources(m.AppDataDir, proj, m.ClaudeHome)
+	targetDir := filepath.Dir(cleanPath)
+	for _, src := range sources {
+		if strings.TrimSpace(src.Dir) == "" {
 			continue
 		}
-		cur = filepath.Join(cur, seg)
-		info, lErr := os.Lstat(cur)
-		if errors.Is(lErr, os.ErrNotExist) {
-			return nil
+		srcClean := filepath.Clean(src.Dir)
+		if !isPathInside(srcClean, cleanPath) || isPathSame(srcClean, cleanPath) {
+			continue
 		}
-		if lErr != nil {
-			return lErr
+		if baseDir := commandSourceWorkspaceBase(proj, src); baseDir != "" {
+			if err := rejectSymlinkParentSegments(baseDir, srcClean); err != nil {
+				return err
+			}
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: parent directory is symlink: %s", ErrSymlinkRejected, cur)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("skills: parent path is not a directory: %s", cur)
+		if err := rejectSymlinkParentSegments(srcClean, targetDir); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -197,7 +197,8 @@ func (m *CommandManager) isWithinAllowedCommandSources(workspaceDir, cleanPath s
 	if !strings.HasSuffix(strings.ToLower(cleanPath), ".md") {
 		return false
 	}
-	sources := CommandSources(m.AppDataDir, commands.IsAbsoluteProject(workspaceDir), m.ClaudeHome)
+	proj := commands.IsAbsoluteProject(workspaceDir)
+	sources := CommandSources(m.AppDataDir, proj, m.ClaudeHome)
 	targetCanon, okTarget := canonicalPathWithAncestors(cleanPath, 0)
 	if !okTarget {
 		return false
@@ -211,6 +212,11 @@ func (m *CommandManager) isWithinAllowedCommandSources(workspaceDir, cleanPath s
 			continue
 		}
 		if !m.AllowSymlinks {
+			if baseDir := commandSourceWorkspaceBase(proj, src); baseDir != "" {
+				if err := rejectSymlinkParentSegments(baseDir, srcClean); err != nil {
+					continue
+				}
+			}
 			if err := rejectSymlinkParentSegments(srcClean, filepath.Dir(cleanPath)); err != nil {
 				continue
 			}
@@ -233,6 +239,11 @@ func (m *CommandManager) verifyKnownCommandPath(workspaceDir, path string) (stri
 		return "", commands.ErrNotLoaded
 	}
 	clean := filepath.Clean(trimmed)
+	if !m.AllowSymlinks {
+		if err := m.rejectWorkspaceSourceSymlinkAncestors(workspaceDir, clean); err != nil {
+			return "", err
+		}
+	}
 	if !m.isWithinAllowedCommandSources(workspaceDir, clean) {
 		return "", fmt.Errorf("%w: %s", commands.ErrNotLoaded, path)
 	}
@@ -337,55 +348,4 @@ func commandSourceLabel(scope commands.Scope, origin commands.Origin) string {
 		return "项目"
 	}
 	return "个人"
-}
-
-func firstPresent(m map[string]string, keys ...string) string {
-	for _, k := range keys {
-		if v, ok := m[k]; ok {
-			return v
-		}
-	}
-	return ""
-}
-
-func parseCommandDelivery(raw string) (commands.Delivery, bool) {
-	switch raw {
-	case "", "prompt":
-		return commands.DeliveryDefault, false
-	case "steer":
-		return commands.DeliverySteer, false
-	case "followUp":
-		return commands.DeliveryFollowUp, false
-	default:
-		return commands.DeliveryDefault, true
-	}
-}
-
-func commandNameFromPath(dir, file string) string {
-	rel, err := filepath.Rel(dir, file)
-	if err != nil {
-		rel = filepath.Base(file)
-	}
-	if len(rel) >= 3 && strings.EqualFold(rel[len(rel)-3:], ".md") {
-		rel = rel[:len(rel)-3]
-	}
-	return strings.ToLower(strings.Join(strings.Split(rel, string(filepath.Separator)), ":"))
-}
-
-func firstNonEmptyBodyLine(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		trimmed := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
-		if trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
-}
-
-func truncateByRunes(s string, limit int) string {
-	runes := []rune(s)
-	if len(runes) <= limit || limit <= 1 {
-		return s
-	}
-	return string(runes[:limit-1]) + "…"
 }

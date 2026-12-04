@@ -71,7 +71,7 @@ func (s *Store) writeUserEntriesLocked(entries []UserEntry) error {
 
 func (s *Store) invalidateProjectFrozenLocked(canonicalProject string) {
 	for id, snap := range s.frozen {
-		if snap.CanonicalProject == canonicalProject {
+		if sameCanonicalPath(snap.CanonicalProject, canonicalProject) {
 			delete(s.frozen, id)
 		}
 	}

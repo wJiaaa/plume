@@ -225,6 +225,13 @@ func (m *SkillManager) DeleteSkill(workspaceDir, skillMDPath string) error {
 		return fmt.Errorf("%w: %s", ErrSkillReadOnly, target.Name)
 	}
 	skillDir := filepath.Dir(clean)
+	if !m.AllowSymlinks {
+		if baseDir := skillSourceAncestorBase(SkillSource{Dir: target.Root, BaseDir: workspaceDir, Scope: target.Scope, Origin: target.Origin}); baseDir != "" {
+			if err := rejectSymlinkParentSegments(baseDir, skillDir); err != nil {
+				return err
+			}
+		}
+	}
 	info, err := os.Lstat(skillDir)
 	if err != nil {
 		return err
