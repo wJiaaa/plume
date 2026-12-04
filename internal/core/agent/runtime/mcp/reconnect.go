@@ -1,0 +1,209 @@
+// reconnect.go 实现 MCP 断线处理、指数退避重连（0.5s→30s 最多 8 次）、30s 稳定清零、
+// 15s 重连宽限保留工具清单以及调用侧就绪等待唤醒逻辑。
+package mcp
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"plume/internal/core/agent/runtime/mcp/oauth"
+	"plume/internal/core/agent/runtime/mcp/transport"
+)
+
+func (m *Manager) handleUnexpectedClose(sl *slot, gen uint64, isShared bool, closeErr error) {
+	m.mu.RLock()
+	closed := m.closed
+	m.mu.RUnlock()
+	if closed {
+		return
+	}
+
+	sl.mu.Lock()
+	if sl.generation != gen || sl.state != StateConnected {
+		sl.mu.Unlock()
+		return
+	}
+	sl.client = nil
+	// 连接稳定运行达到 StableWindow（默认 30s）后，重试计数器清零。
+	if !sl.connectedAt.IsZero() && m.clock.Now().Sub(sl.connectedAt) >= m.policy.StableWindow {
+		sl.attempt = 0
+	}
+	errMsg := "The server closed the connection."
+	if closeErr != nil {
+		errMsg = closeErr.Error()
+	}
+	m.scheduleRetryLocked(sl, isShared, errMsg, true)
+	sl.mu.Unlock()
+}
+
+func (m *Manager) handleConnectFailure(sl *slot, gen uint64, isShared bool, err error) {
+	m.mu.RLock()
+	closed := m.closed
+	m.mu.RUnlock()
+	if closed {
+		return
+	}
+
+	var needsLogin *oauth.NeedsLoginError
+	isUnauthorized := errors.As(err, &needsLogin) || errors.Is(err, transport.ErrUnauthorized)
+
+	sl.mu.Lock()
+	if sl.generation != gen {
+		sl.mu.Unlock()
+		return
+	}
+	sl.client = nil
+	if isUnauthorized {
+		sl.cancelTimersLocked()
+		sl.attempt = 0
+		sl.toolsPreserved = false
+		sl.errMsg = err.Error()
+		if needsLogin != nil {
+			sl.loginReason = needsLogin.Reason
+		} else {
+			sl.loginReason = oauth.ReasonExpired
+		}
+		sl.setStateLocked(StateNeedsLogin)
+		sl.mu.Unlock()
+		if isShared {
+			m.rebuildTools()
+		}
+		return
+	}
+	if sl.attempt > 0 {
+		m.scheduleRetryLocked(sl, isShared, err.Error(), false)
+		sl.mu.Unlock()
+		return
+	}
+	sl.cancelTimersLocked()
+	sl.toolsPreserved = false
+	sl.errMsg = err.Error()
+	sl.setStateLocked(StateFailed)
+	sl.mu.Unlock()
+	if isShared {
+		m.rebuildTools()
+	}
+}
+
+// scheduleRetryLocked 须在持有 sl.mu 时调用。
+func (m *Manager) scheduleRetryLocked(sl *slot, isShared bool, errMsg string, startGrace bool) {
+	sl.attempt++
+	sl.errMsg = errMsg
+	if sl.attempt > m.policy.MaxAttempts {
+		sl.cancelTimersLocked()
+		sl.attempt = 0
+		sl.toolsPreserved = false
+		sl.setStateLocked(StateFailed)
+		if isShared {
+			m.goBackground(m.rebuildTools)
+		}
+		return
+	}
+
+	sl.setStateLocked(StateReconnecting)
+	sl.generation++
+	gen := sl.generation
+
+	// 首次断线进入重连时启动 15s 工具清单保留宽限期；到期仍未恢复则撤下旧工具表。
+	if startGrace && len(sl.tools) > 0 {
+		sl.toolsPreserved = true
+		if sl.graceTimer != nil {
+			sl.graceTimer.Stop()
+		}
+		sl.graceTimer = m.clock.AfterFunc(m.policy.ToolsGracePeriod, func() {
+			sl.mu.Lock()
+			expired := sl.state == StateReconnecting && sl.toolsPreserved
+			if expired {
+				sl.toolsPreserved = false
+			}
+			sl.mu.Unlock()
+			if expired && isShared {
+				m.rebuildTools()
+			}
+		})
+	}
+
+	delay := m.backoffDelay(sl.attempt)
+	if sl.retryTimer != nil {
+		sl.retryTimer.Stop()
+	}
+	sl.retryTimer = m.clock.AfterFunc(delay, func() {
+		m.goBackground(func() {
+			m.mu.RLock()
+			c := m.closed
+			m.mu.RUnlock()
+			if c {
+				return
+			}
+			sl.mu.Lock()
+			match := sl.generation == gen
+			sl.mu.Unlock()
+			if match {
+				m.startSlot(sl)
+			}
+		})
+	})
+}
+
+func (m *Manager) backoffDelay(attempt int) time.Duration {
+	if attempt <= 1 {
+		return m.policy.Base
+	}
+	d := m.policy.Base
+	for i := 1; i < attempt; i++ {
+		if d >= m.policy.Max/2 {
+			return m.policy.Max
+		}
+		d *= 2
+	}
+	if d > m.policy.Max {
+		return m.policy.Max
+	}
+	return d
+}
+
+func (m *Manager) waitSlotReady(ctx context.Context, sl *slot, overrideTimeout time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sl.mu.Lock()
+	initialState := sl.state
+	sl.mu.Unlock()
+
+	if initialState != StateConnecting && initialState != StateReconnecting {
+		return nil
+	}
+	waitLimit := overrideTimeout
+	if waitLimit <= 0 {
+		if initialState == StateConnecting {
+			waitLimit = m.connectTimeout
+		} else {
+			waitLimit = m.policy.WaitTimeout
+		}
+	}
+	deadline := m.clock.Now().Add(waitLimit)
+	timeoutCh := make(chan struct{})
+	tm := m.clock.AfterFunc(waitLimit, func() { close(timeoutCh) })
+	defer tm.Stop()
+
+	for {
+		sl.mu.Lock()
+		st := sl.state
+		ch := sl.stateCh
+		sl.mu.Unlock()
+		if st != StateConnecting && st != StateReconnecting {
+			return nil
+		}
+		if !m.clock.Now().Before(deadline) {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-timeoutCh:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
