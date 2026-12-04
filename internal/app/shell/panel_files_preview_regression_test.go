@@ -2,14 +2,21 @@
 package shell
 
 import (
+	"bytes"
 	"encoding/binary"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
 )
 
 func TestFilesPanelExtraRootCreateAndScopeSearch(t *testing.T) {
@@ -350,5 +357,163 @@ func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(subDir, "a_top.txt")); err != nil {
 		t.Fatalf("向下拖拽松手后文件应已移入 z_sub：%v", err)
+	}
+}
+
+func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
+	h := newHarness(t)
+	dir := t.TempDir()
+
+	// 1. > 4 MiB 大日志默认以开头窗口打开，显示顶部横幅，支持点击「查看末尾」与「加载完整文件」。
+	bigLog := filepath.Join(dir, "runtime.log")
+	var sb strings.Builder
+	sb.WriteString("LOG-HEAD-START\n")
+	line := "2026-12-04 INFO 模拟高吞吐服务运行日志记录内容。\n"
+	for sb.Len() < state.MaxPreviewFileBytes+128*1024 {
+		sb.WriteString(line)
+	}
+	sb.WriteString("LOG-TAIL-FINAL\n")
+	if err := os.WriteFile(bigLog, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h.app.openFilePreview(nil, bigLog)
+	h.applyUntil("大日志首段预览加载完", func() bool {
+		tab := h.app.ActivePanelTab()
+		return tab != nil && tab.Preview != nil && tab.Preview.Mode == previewCode && tab.Preview.TextTruncated
+	})
+	h.settle()
+	tab := h.app.ActivePanelTab()
+	if tab.Preview.TextSlice != state.PreviewSliceHead || !strings.Contains(tab.Preview.Text, "LOG-HEAD-START") {
+		t.Fatalf("大日志默认应加载开头片段，slice=%v", tab.Preview.TextSlice)
+	}
+	if !h.tester.HasText(locales.PreviewLargeTextShowTail()) || !h.tester.HasText(locales.PreviewLargeTextLoadFull()) {
+		t.Fatalf("大日志横幅应显示「查看末尾」和「加载完整文件」，画面上是 %q", h.tester.Texts())
+	}
+
+	if err := h.tester.Click(locales.PreviewLargeTextShowTail()); err != nil {
+		t.Fatalf("点击「查看末尾」失败：%v", err)
+	}
+	h.applyUntil("大日志尾段预览加载完", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && cur.Preview.TextSlice == state.PreviewSliceTail
+	})
+	h.settle()
+	if !strings.Contains(h.app.ActivePanelTab().Preview.Text, "LOG-TAIL-FINAL") || !h.tester.HasText(locales.PreviewLargeTextShowHead()) {
+		t.Fatalf("切换末尾模式后应展示末尾内容和「查看开头」，画面上是 %q", h.tester.Texts())
+	}
+
+	// 追加新日志后点击顶栏「刷新文件预览」，应继续保持在末尾模式并立即可见新增尾部行。
+	fAppend, err := os.OpenFile(bigLog, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fAppend.WriteString("LOG-TAIL-REFRESHED\n"); err != nil {
+		_ = fAppend.Close()
+		t.Fatal(err)
+	}
+	_ = fAppend.Close()
+	if err := h.tester.Click(locales.PreviewReloadLabel()); err != nil {
+		t.Fatalf("点击顶栏刷新按钮失败：%v", err)
+	}
+	h.applyUntil("末尾模式刷新加载完", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode &&
+			cur.Preview.TextSlice == state.PreviewSliceTail && strings.Contains(cur.Preview.Text, "LOG-TAIL-REFRESHED")
+	})
+	h.settle()
+
+	if err := h.tester.Click(locales.PreviewLargeTextLoadFull()); err != nil {
+		t.Fatalf("点击「加载完整文件」失败：%v", err)
+	}
+	h.applyUntil("大日志完整加载完成", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && !cur.Preview.TextTruncated
+	})
+	h.settle()
+	if !strings.Contains(h.app.ActivePanelTab().Preview.Text, "LOG-HEAD-START") || !strings.Contains(h.app.ActivePanelTab().Preview.Text, "LOG-TAIL-REFRESHED") {
+		t.Fatal("完整加载后应同时包含文件开头与最新末尾")
+	}
+
+	// 2. > 4 MiB 大 Markdown 无论截断态还是点击「加载完整文件」都走源码模式，避免卡死 Markdown 全量富文本渲染。
+	bigMD := filepath.Join(dir, "huge.md")
+	if err := os.WriteFile(bigMD, []byte("# Huge\n"+sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.app.openFilePreview(nil, bigMD)
+	h.applyUntil("大 Markdown 源码窗口加载完", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && cur.Preview.TextTruncated
+	})
+	h.settle()
+	if err := h.tester.Click(locales.PreviewLargeTextLoadFull()); err != nil {
+		t.Fatalf("点击大 Markdown「加载完整文件」失败：%v", err)
+	}
+	h.applyUntil("大 Markdown 全量源码加载完", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && !cur.Preview.TextTruncated
+	})
+	h.settle()
+	if h.app.ActivePanelTab().Preview.Mode != previewCode {
+		t.Fatalf("超过 4 MiB 的 Markdown 完整加载后仍应保持 previewCode 源码模式，实际=%v", h.app.ActivePanelTab().Preview.Mode)
+	}
+
+	// 3. 高分辨率大图降采样渲染，保留原图尺寸并显示「已缩放预览」。
+	bigImg := filepath.Join(dir, "wallpaper.png")
+	rawImg := image.NewRGBA(image.Rect(0, 0, 3200, 1600))
+	rawImg.SetRGBA(0, 0, color.RGBA{R: 30, G: 144, B: 255, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, rawImg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bigImg, pngBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.app.openFilePreview(nil, bigImg)
+	h.applyUntil("高分大图降采样加载完", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewImage
+	})
+	h.settle()
+	imgSt := h.app.ActivePanelTab().Preview
+	bw, bh := imgSt.Bitmap.Size()
+	if !imgSt.ImgScaled || imgSt.ImgW != 3200 || imgSt.ImgH != 1600 || bw > 2400 || bh > 2400 {
+		t.Fatalf("高分大图应降采样到 ≤2400 并保留原图尺寸 3200x1600，got scaled=%v orig=%dx%d bmp=%dx%d", imgSt.ImgScaled, imgSt.ImgW, imgSt.ImgH, bw, bh)
+	}
+	if !h.tester.HasText(locales.PreviewImageScaledMeta(3200, 1600)) {
+		t.Fatalf("高分大图底部应显示原图尺寸与已缩放标注，画面上是 %q", h.tester.Texts())
+	}
+
+	// 4. 损坏 JPG 显示图片解码失败提示，不误报「不支持文本内嵌预览」。
+	brokenJPG := filepath.Join(dir, "broken.jpg")
+	if err := os.WriteFile(brokenJPG, []byte("not-a-jpeg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.app.openFilePreview(nil, brokenJPG)
+	h.applyUntil("损坏图片进入回退态", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewBinary
+	})
+	h.settle()
+	if h.app.ActivePanelTab().Preview.FallbackReason != state.PreviewFallbackImageDecodeFailed {
+		t.Fatalf("损坏图片应设置 FallbackReason=ImageDecodeFailed，实际=%v", h.app.ActivePanelTab().Preview.FallbackReason)
+	}
+	if !h.tester.HasText("无法解码此图片") || h.tester.HasText("不支持文本内嵌预览") {
+		t.Fatalf("损坏图片不应误报文本内嵌预览提示，画面上是 %q", h.tester.Texts())
+	}
+
+	// 5. 真二进制文件准确显示二进制提示。
+	binFile := filepath.Join(dir, "blob.bin")
+	if err := os.WriteFile(binFile, []byte{0x00, 0x01, 0x02, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.app.openFilePreview(nil, binFile)
+	h.applyUntil("二进制文件进入回退态", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewBinary
+	})
+	h.settle()
+	if h.app.ActivePanelTab().Preview.FallbackReason != state.PreviewFallbackBinary || !h.tester.HasText("二进制文件") {
+		t.Fatalf("二进制文件应准确归类并展示二进制提示，reason=%v texts=%q", h.app.ActivePanelTab().Preview.FallbackReason, h.tester.Texts())
 	}
 }

@@ -57,7 +57,7 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 				}
 			})
 			kit.PanelHeaderIconButton(c, fmt.Sprintf("prev-reload-%d", tab.Id), m.PreviewReloadLabel(), m.PreviewReloadTooltip(), icons.RefreshCw, p, func() {
-				a.loadFilePreview(st)
+				a.loadFilePreviewWithOptions(st, true)
 			})
 		})
 
@@ -80,6 +80,9 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 				},
 			})
 		case state.PreviewCode:
+			if st.TextTruncated {
+				a.buildLargeTextBanner(c, tab, st, p)
+			}
 			if st.Ed != nil {
 				st.Ed.Theme = a.Bus.PlumeEditorTheme(p, p.Shell)
 				st.Ed.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
@@ -117,7 +120,11 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 						ui.Image(c, st.Bitmap).MaxWidthPercent(100).MaxHeightPercent(100).Fit(ui.Contain)
 					})
 					if st.ImgW > 0 && st.ImgH > 0 {
-						ui.Text(c, fmt.Sprintf("%d × %d", st.ImgW, st.ImgH)).FontSize(11.5).TextColor(p.InkFaint).FontFeatures("tnum")
+						dimText := fmt.Sprintf("%d × %d", st.ImgW, st.ImgH)
+						if st.ImgScaled {
+							dimText = m.PreviewImageScaledMeta(st.ImgW, st.ImgH)
+						}
+						ui.Text(c, dimText).FontSize(11.5).TextColor(p.InkFaint).FontFeatures("tnum")
 					}
 				}
 			})
@@ -128,11 +135,12 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 		case state.PreviewPDF:
 			a.buildPDFPreviewPane(c, tab, st, p)
 		default: // previewBinary
+			fallbackIcon, fallbackSubtitle := previewFallbackPresentation(m, st)
 			kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
 				Key:      fmt.Sprintf("prev-bin-%d", tab.Id),
-				Icon:     icons.File,
+				Icon:     fallbackIcon,
 				Title:    filepath.Base(st.Path),
-				Subtitle: m.PreviewBinarySubtitle(kit.FormatByteSize(st.SizeBytes)),
+				Subtitle: fallbackSubtitle,
 				Actions: func() {
 					ui.Row(c).Gap(8).Children(func() {
 						kit.PanelActionButton(c, fmt.Sprintf("prev-bin-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
@@ -148,4 +156,66 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 			})
 		}
 	})
+}
+
+func (a *view) buildLargeTextBanner(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+	m := locales.In(c.Locale())
+	totalStr := kit.FormatByteSize(st.SizeBytes)
+	shownStr := kit.FormatByteSize(st.TextShownBytes)
+	note := m.PreviewLargeTextHeadNote(totalStr, shownStr)
+	toggleLabel := m.PreviewLargeTextShowTail()
+	nextSlice := state.PreviewSliceTail
+	if st.TextSlice == state.PreviewSliceTail {
+		note = m.PreviewLargeTextTailNote(totalStr, shownStr)
+		toggleLabel = m.PreviewLargeTextShowHead()
+		nextSlice = state.PreviewSliceHead
+	}
+	ui.Row(c.Key(fmt.Sprintf("prev-large-banner-%d", tab.Id))).Shrink(0).FillWidth().Padding(6, 10).Gap(8).
+		AlignItems(ui.Center).Background(p.Card).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Text(c, note).FontSize(11.5).TextColor(p.InkMuted).FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
+		kit.ActionButton(c, p, kit.ActionButtonSpec{
+			Key:   fmt.Sprintf("prev-large-slice-%d", tab.Id),
+			Label: toggleLabel,
+			Tone:  kit.ActionToneCard,
+			Size:  kit.ActionSizeXS,
+			OnClick: func() {
+				st.TextSlice = nextSlice
+				st.TextForceFull = false
+				st.PendingScrollY = 0
+				st.ScrollState.Y = 0
+				a.loadFilePreviewWithOptions(st, true)
+			},
+		})
+		if st.SizeBytes <= state.MaxPreviewForceFullTextBytes {
+			kit.ActionButton(c, p, kit.ActionButtonSpec{
+				Key:   fmt.Sprintf("prev-large-full-%d", tab.Id),
+				Label: m.PreviewLargeTextLoadFull(),
+				Tone:  kit.ActionToneCard,
+				Size:  kit.ActionSizeXS,
+				OnClick: func() {
+					st.TextSlice = state.PreviewSliceFull
+					st.TextForceFull = true
+					st.PendingScrollY = 0
+					st.ScrollState.Y = 0
+					a.loadFilePreviewWithOptions(st, true)
+				},
+			})
+		}
+	})
+}
+
+func previewFallbackPresentation(m locales.Messages, st *state.PreviewPanelState) (*ui.SVG, string) {
+	sizeStr := kit.FormatByteSize(st.SizeBytes)
+	switch st.FallbackReason {
+	case state.PreviewFallbackImageTooLarge:
+		meta := sizeStr
+		if st.ImgW > 0 && st.ImgH > 0 {
+			meta = fmt.Sprintf("%d × %d · %s", st.ImgW, st.ImgH, sizeStr)
+		}
+		return icons.Image, m.PreviewImageTooLargeSubtitle(meta)
+	case state.PreviewFallbackImageDecodeFailed:
+		return icons.Image, m.PreviewImageDecodeFailedSubtitle(sizeStr)
+	default:
+		return icons.File, m.PreviewBinarySubtitle(sizeStr)
+	}
 }

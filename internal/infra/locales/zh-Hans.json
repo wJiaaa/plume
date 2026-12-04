@@ -1257,7 +1257,7 @@
       }
     }
   },
-  "previewBinarySubtitle": "二进制或大文件（{size}），不支持文本内嵌预览。",
+  "previewBinarySubtitle": "二进制文件（{size}），不支持文本内嵌预览。",
   "@previewBinarySubtitle": {
     "placeholders": {
       "size": {
@@ -1265,6 +1265,58 @@
       }
     }
   },
+  "previewImageTooLargeSubtitle": "图片体积或分辨率过大（{meta}），超出内嵌预览上限。",
+  "@previewImageTooLargeSubtitle": {
+    "placeholders": {
+      "meta": {
+        "type": "String"
+      }
+    }
+  },
+  "previewImageDecodeFailedSubtitle": "无法解码此图片（{size}），请使用默认应用打开。",
+  "@previewImageDecodeFailedSubtitle": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "previewImageScaledMeta": "{width} × {height} · 已缩放预览",
+  "@previewImageScaledMeta": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      },
+      "height": {
+        "type": "int"
+      }
+    }
+  },
+  "previewLargeTextHeadNote": "文件较大（{total}），当前仅预览前 {shown}",
+  "@previewLargeTextHeadNote": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      },
+      "shown": {
+        "type": "String"
+      }
+    }
+  },
+  "previewLargeTextTailNote": "文件较大（{total}），当前仅预览末尾 {shown}",
+  "@previewLargeTextTailNote": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      },
+      "shown": {
+        "type": "String"
+      }
+    }
+  },
+  "previewLargeTextShowTail": "查看末尾",
+  "previewLargeTextShowHead": "查看开头",
+  "previewLargeTextLoadFull": "加载完整文件",
   "gitMutationFailedToast": "{op}失败：{reason}",
   "@gitMutationFailedToast": {
     "placeholders": {

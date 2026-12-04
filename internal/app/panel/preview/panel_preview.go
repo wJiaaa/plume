@@ -2,18 +2,12 @@
 package preview
 
 import (
-	"bytes"
 	"context"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"os"
 	"path/filepath"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -23,8 +17,7 @@ import (
 )
 
 const (
-	maxPreviewPDFBytes   = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
-	maxPreviewImagePixel = 64 * 1000 * 1000 // 图片解码像素上限 64M（防高压缩比解压炸弹 OOM）
+	maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 )
 
 func (a *view) previewRelPath(clean string) string {
@@ -68,7 +61,7 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 			if line > 0 && tab.Preview.Mode == state.PreviewMarkdown {
 				tab.Preview.ShowSource = true
 			}
-			if tab.Preview.Ed != nil && line > 0 {
+			if tab.Preview.Ed != nil && line > 0 && tab.Preview.TextSlice != state.PreviewSliceTail {
 				jumpEditorToLine(tab.Preview.Ed, tab.Preview.Text, line)
 				tab.Preview.TargetLine = 0
 			} else {
@@ -116,6 +109,9 @@ func jumpEditorToLine(ed *editor.State, text string, line int) {
 			start = i + 1
 		}
 	}
+	if cur < line {
+		return
+	}
 	end := start
 	for end < len(text) && text[end] != '\n' {
 		end++
@@ -142,6 +138,10 @@ func (a *view) focusPreviewPanel(c *ui.Context) {
 }
 
 func (a *view) loadFilePreview(st *state.PreviewPanelState) {
+	a.loadFilePreviewWithOptions(st, false)
+}
+
+func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextSlice bool) {
 	if st == nil || st.Path == "" {
 		return
 	}
@@ -151,8 +151,17 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 	st.LoadCtx, st.LoadCancel = ctx, cancel
 	st.LoadGen++
 	gen := st.LoadGen
+	if !keepTextSlice {
+		st.TextSlice = state.PreviewSliceFull
+		st.TextForceFull = false
+	}
+	reqSlice := st.TextSlice
+	reqForceFull := st.TextForceFull
 	st.Mode, st.ErrText, st.PdfWebViewFailed = state.PreviewLoading, "", false
-	st.Bitmap, st.ImgW, st.ImgH = nil, 0, 0
+	st.Ed = nil
+	st.Bitmap, st.ImgW, st.ImgH, st.ImgScaled = nil, 0, 0, false
+	st.FallbackReason = state.PreviewFallbackBinary
+	st.TextTruncated, st.TextShownBytes = false, 0
 	st.Md.ClearImages()
 	filePath := st.Path
 	wsRoots := a.currentWorkspaceRoots()
@@ -263,34 +272,26 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 			return
 		}
 
-		// 图片预览
+		// 图片预览：统一降采样控制驻留内存，macOS 超大图走 sips 避免 Go 堆峰值。
 		if kit.IsPreviewImageExt(ext) {
-			if size > 16*1024*1024 {
-				update(func() {
-					if st.LoadGen != gen {
-						return
-					}
-					st.SizeBytes = size
-					st.Mode = state.PreviewBinary
-				})
+			res := loadImagePreview(ctx, filePath, size)
+			if res.Canceled || ctx.Err() != nil {
 				return
-			}
-			raw, readErr := os.ReadFile(filePath)
-			var bmp *ui.Bitmap
-			if readErr == nil && IsImageDimensionsSafe(raw) {
-				bmp, readErr = ui.DecodeBitmap(raw)
 			}
 			update(func() {
 				if st.LoadGen != gen {
 					return
 				}
 				st.SizeBytes = size
-				if readErr != nil || bmp == nil {
+				st.ImgW, st.ImgH = res.ImgW, res.ImgH
+				st.ImgScaled = res.ImgScaled
+				if res.Bitmap == nil {
+					st.FallbackReason = res.FallbackReason
 					st.Mode = state.PreviewBinary
 					return
 				}
-				st.Bitmap = bmp
-				st.ImgW, st.ImgH = bmp.Size()
+				st.Bitmap = res.Bitmap
+				st.FallbackReason = state.PreviewFallbackBinary
 				st.Mode = state.PreviewImage
 			})
 			return
@@ -309,19 +310,11 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 			return
 		}
 
-		// 大文件直接给出二进制/摘要提示卡，避免撑爆内存。
-		if size > state.MaxPreviewFileBytes {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
-				st.SizeBytes = size
-				st.Mode = state.PreviewBinary
-			})
+		// 文本/代码/Markdown：≤ 4 MiB 全量加载；大文件走 512 KiB 流式首尾窗口（≤ 16 MiB 允许显式全量加载）。
+		res, readErr := readTextPreview(filePath, reqSlice, reqForceFull)
+		if ctx.Err() != nil {
 			return
 		}
-
-		raw, readErr := os.ReadFile(filePath)
 		if readErr != nil {
 			update(func() {
 				if st.LoadGen != gen {
@@ -333,31 +326,34 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 			})
 			return
 		}
-
-		if bytes.IndexByte(raw[:min(len(raw), 8192)], 0) >= 0 || !utf8.Valid(raw) {
+		if res.Binary {
 			update(func() {
 				if st.LoadGen != gen {
 					return
 				}
-				st.SizeBytes = size
+				st.SizeBytes = res.ActualSize
+				st.FallbackReason = state.PreviewFallbackBinary
 				st.Mode = state.PreviewBinary
 			})
 			return
 		}
 
-		text := string(raw)
-		buf := editor.NewBuffer(text)
-		if lang := editor.LanguageFor(filepath.Base(filePath)); lang != nil {
-			buf.SetLanguage(lang)
-		}
-		isMD := ext == ".md" || ext == ".markdown" || ext == ".mdx"
+		buf := buildPreviewEditorBuffer(filePath, res.Text)
+		// 超过 4 MiB 的 Markdown 即便点击了「加载完整文件」，仍保持源码模式，避免 UI 线程全量富文本排版卡死。
+		isMD := !res.Truncated && res.ActualSize <= state.MaxPreviewFileBytes && (ext == ".md" || ext == ".markdown" || ext == ".mdx")
 
 		update(func() {
 			if st.LoadGen != gen {
 				return
 			}
-			st.SizeBytes = size
-			st.Text = text
+			st.SizeBytes = res.ActualSize
+			st.Text = res.Text
+			st.TextTruncated = res.Truncated
+			st.TextSlice = res.Slice
+			st.TextShownBytes = res.ShownBytes
+			if res.Truncated {
+				st.TextForceFull = false
+			}
 			st.Ed = &editor.State{
 				Buffer:          buf,
 				ReadOnly:        true,
@@ -365,7 +361,7 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 				NoScrollPastEnd: true,
 			}
 			if st.TargetLine > 0 {
-				jumpEditorToLine(st.Ed, text, st.TargetLine)
+				jumpEditorToLine(st.Ed, res.Text, st.TargetLine)
 				st.TargetLine = 0
 				st.PendingScrollY = 0
 			} else if st.PendingScrollY > 0 {
@@ -380,13 +376,4 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 			}
 		})
 	}()
-}
-
-func IsImageDimensionsSafe(raw []byte) bool {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil {
-		// 仅拦截标准解码器可识别但尺寸超限的解压炸弹；WebP/BMP 等交由下游安全解码。
-		return true
-	}
-	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= maxPreviewImagePixel
 }

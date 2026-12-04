@@ -5267,14 +5267,104 @@ func (msgs Messages) PreviewPdfMeta(size string) string {
 	return Catalog.Format(msgs.locale, "previewPdfMeta", map[string]any{"size": size})
 }
 
-// PreviewBinarySubtitle says "二进制或大文件（{size}），不支持文本内嵌预览。"
+// PreviewBinarySubtitle says "二进制文件（{size}），不支持文本内嵌预览。"
 // in the language the app shows.
 func PreviewBinarySubtitle(size string) string { return In(i18n.Locale()).PreviewBinarySubtitle(size) }
 
-// PreviewBinarySubtitle says "二进制或大文件（{size}），不支持文本内嵌预览。"
+// PreviewBinarySubtitle says "二进制文件（{size}），不支持文本内嵌预览。"
 // in the language of msgs.
 func (msgs Messages) PreviewBinarySubtitle(size string) string {
 	return Catalog.Format(msgs.locale, "previewBinarySubtitle", map[string]any{"size": size})
+}
+
+// PreviewImageTooLargeSubtitle says "图片体积或分辨率过大（{meta}），超出内嵌预览上限。"
+// in the language the app shows.
+func PreviewImageTooLargeSubtitle(meta string) string {
+	return In(i18n.Locale()).PreviewImageTooLargeSubtitle(meta)
+}
+
+// PreviewImageTooLargeSubtitle says "图片体积或分辨率过大（{meta}），超出内嵌预览上限。"
+// in the language of msgs.
+func (msgs Messages) PreviewImageTooLargeSubtitle(meta string) string {
+	return Catalog.Format(msgs.locale, "previewImageTooLargeSubtitle", map[string]any{"meta": meta})
+}
+
+// PreviewImageDecodeFailedSubtitle says "无法解码此图片（{size}），请使用默认应用打开。"
+// in the language the app shows.
+func PreviewImageDecodeFailedSubtitle(size string) string {
+	return In(i18n.Locale()).PreviewImageDecodeFailedSubtitle(size)
+}
+
+// PreviewImageDecodeFailedSubtitle says "无法解码此图片（{size}），请使用默认应用打开。"
+// in the language of msgs.
+func (msgs Messages) PreviewImageDecodeFailedSubtitle(size string) string {
+	return Catalog.Format(msgs.locale, "previewImageDecodeFailedSubtitle", map[string]any{"size": size})
+}
+
+// PreviewImageScaledMeta says "{width} × {height} · 已缩放预览"
+// in the language the app shows.
+func PreviewImageScaledMeta(width int, height int) string {
+	return In(i18n.Locale()).PreviewImageScaledMeta(width, height)
+}
+
+// PreviewImageScaledMeta says "{width} × {height} · 已缩放预览"
+// in the language of msgs.
+func (msgs Messages) PreviewImageScaledMeta(width int, height int) string {
+	return Catalog.Format(msgs.locale, "previewImageScaledMeta", map[string]any{"width": width, "height": height})
+}
+
+// PreviewLargeTextHeadNote says "文件较大（{total}），当前仅预览前 {shown}"
+// in the language the app shows.
+func PreviewLargeTextHeadNote(total string, shown string) string {
+	return In(i18n.Locale()).PreviewLargeTextHeadNote(total, shown)
+}
+
+// PreviewLargeTextHeadNote says "文件较大（{total}），当前仅预览前 {shown}"
+// in the language of msgs.
+func (msgs Messages) PreviewLargeTextHeadNote(total string, shown string) string {
+	return Catalog.Format(msgs.locale, "previewLargeTextHeadNote", map[string]any{"total": total, "shown": shown})
+}
+
+// PreviewLargeTextTailNote says "文件较大（{total}），当前仅预览末尾 {shown}"
+// in the language the app shows.
+func PreviewLargeTextTailNote(total string, shown string) string {
+	return In(i18n.Locale()).PreviewLargeTextTailNote(total, shown)
+}
+
+// PreviewLargeTextTailNote says "文件较大（{total}），当前仅预览末尾 {shown}"
+// in the language of msgs.
+func (msgs Messages) PreviewLargeTextTailNote(total string, shown string) string {
+	return Catalog.Format(msgs.locale, "previewLargeTextTailNote", map[string]any{"total": total, "shown": shown})
+}
+
+// PreviewLargeTextShowTail says "查看末尾"
+// in the language the app shows.
+func PreviewLargeTextShowTail() string { return In(i18n.Locale()).PreviewLargeTextShowTail() }
+
+// PreviewLargeTextShowTail says "查看末尾"
+// in the language of msgs.
+func (msgs Messages) PreviewLargeTextShowTail() string {
+	return Catalog.Format(msgs.locale, "previewLargeTextShowTail", nil)
+}
+
+// PreviewLargeTextShowHead says "查看开头"
+// in the language the app shows.
+func PreviewLargeTextShowHead() string { return In(i18n.Locale()).PreviewLargeTextShowHead() }
+
+// PreviewLargeTextShowHead says "查看开头"
+// in the language of msgs.
+func (msgs Messages) PreviewLargeTextShowHead() string {
+	return Catalog.Format(msgs.locale, "previewLargeTextShowHead", nil)
+}
+
+// PreviewLargeTextLoadFull says "加载完整文件"
+// in the language the app shows.
+func PreviewLargeTextLoadFull() string { return In(i18n.Locale()).PreviewLargeTextLoadFull() }
+
+// PreviewLargeTextLoadFull says "加载完整文件"
+// in the language of msgs.
+func (msgs Messages) PreviewLargeTextLoadFull() string {
+	return Catalog.Format(msgs.locale, "previewLargeTextLoadFull", nil)
 }
 
 // GitMutationFailedToast says "{op}失败：{reason}"

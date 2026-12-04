@@ -193,8 +193,14 @@ func (st *FilesPanelState) AllRoots() []string {
 	return out
 }
 
-// MaxPreviewFileBytes 限制内建文本/代码预览加载上限（4 MiB 超过走大文件提示卡）。
-const MaxPreviewFileBytes = 4 * 1024 * 1024
+const (
+	// MaxPreviewFileBytes 限制默认全量加载的文本/代码/Markdown 上限（4 MiB）；超出后走流式窗口预览。
+	MaxPreviewFileBytes = 4 * 1024 * 1024
+	// PreviewLargeTextSliceBytes 大文本流式预览单次读取的开头/末尾窗口上限（512 KiB）。
+	PreviewLargeTextSliceBytes = 512 * 1024
+	// MaxPreviewForceFullTextBytes 允许用户手动点击「加载完整文件」的文本体积硬上限（16 MiB）。
+	MaxPreviewForceFullTextBytes = 16 * 1024 * 1024
+)
 
 // ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单。
 func (a *App) ClosePanelAddMenu() {

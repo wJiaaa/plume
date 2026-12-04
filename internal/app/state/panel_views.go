@@ -159,6 +159,24 @@ const (
 	PreviewError
 )
 
+// PreviewFallbackReason 细分 PreviewBinary 兜底卡的具体原因，避免图片超限或损坏误报文本提示。
+type PreviewFallbackReason int
+
+const (
+	PreviewFallbackBinary PreviewFallbackReason = iota
+	PreviewFallbackImageTooLarge
+	PreviewFallbackImageDecodeFailed
+)
+
+// PreviewTextSlice 表示大文本流式预览当前展示的文件片段位置。
+type PreviewTextSlice int
+
+const (
+	PreviewSliceFull PreviewTextSlice = iota
+	PreviewSliceHead
+	PreviewSliceTail
+)
+
 type PreviewPanelState struct {
 	Path             string
 	RelPath          string
@@ -170,6 +188,12 @@ type PreviewPanelState struct {
 	Ed               *editor.State
 	Bitmap           *ui.Bitmap
 	ImgW, ImgH       int
+	ImgScaled        bool                  // 图片位图是否已按预览上限降采样
+	FallbackReason   PreviewFallbackReason // PreviewBinary 模式下的细分原因
+	TextTruncated    bool                  // 大文本是否仅加载部分窗口
+	TextSlice        PreviewTextSlice      // 大文本当前展示片段（开头/末尾/完整）
+	TextShownBytes   int64                 // 大文本当前窗口实际载入的字节数
+	TextForceFull    bool                  // 用户是否显式请求全量加载（仅 ≤ MaxPreviewForceFullTextBytes 生效）
 	VideoPlayer      *ui.VideoPlayer
 	AudioPlayer      *audio.Player
 	AudioFile        *os.File
