@@ -316,3 +316,14 @@ func TestManagerCloseAllWaitsForDoneAndSoftStopEscalates(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerNoopSessionOpsSkipNotifyChanged(t *testing.T) {
+	notified := 0
+	mgr := NewManager(nil, nil, func(string) { notified++ })
+	mgr.StopSession("empty-sess")
+	mgr.CancelCalls("empty-sess", map[string]bool{"call-1": true})
+	mgr.TerminateSession("empty-sess")
+	if notified != 0 {
+		t.Fatalf("无匹配任务的会话清理不应触发多余 onChanged 回调，got=%d", notified)
+	}
+}

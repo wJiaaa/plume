@@ -108,10 +108,6 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 				}
 			}
 			termExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
-			postUI(s, func() {
-				clearRunningScriptForTab(s, sessionID, "")
-				s.AgentRuntime.Elicitation.CancelSession(sessionID)
-			})
 		})
 		s.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 			if len(removedToolCallIDs) > 0 {
@@ -211,7 +207,18 @@ func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 		s.AgentRuntime.Wakeups.CancelSession(sessionID)
 	}
 	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	clearRunningScriptForTab(s, sessionID, "")
 	onSessionArchivedPhase6(s, sessionID, cwd)
+}
+
+// OnSessionDeletedUI 在会话删除时于 UI 主线程同步清理项目脚本运行态与待答 MCP Elicitation，
+// 避免由 Store.OnDeleted 后台回调无条件投递多余 Update 干扰会话删除完成回调。
+func OnSessionDeletedUI(s *state.App, sessionID string) {
+	if s == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	clearRunningScriptForTab(s, sessionID, "")
+	s.AgentRuntime.Elicitation.CancelSession(sessionID)
 }
 
 type uiScriptRunner interface {

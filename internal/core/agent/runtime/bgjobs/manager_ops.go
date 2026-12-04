@@ -246,24 +246,7 @@ func (m *Manager) JobByToolCall(sessionID, toolCallID string) (JobSnapshot, bool
 
 // StopSession 在用户按停时调用：强停该会话所有 monitor，普通后台命令仅断开送达通道继续运行。
 func (m *Manager) StopSession(sessionID string) {
-	var monitors []string
-	m.mu.Lock()
-	for id, e := range m.jobs {
-		if e.sessionID != sessionID {
-			continue
-		}
-		e.mu.Lock()
-		e.channelAlive = false
-		if e.kind == KindMonitor && e.finishedAt == nil {
-			monitors = append(monitors, id)
-		}
-		e.mu.Unlock()
-	}
-	m.mu.Unlock()
-	for _, id := range monitors {
-		_ = m.Kill(id, true)
-	}
-	m.notifyChanged(sessionID)
+	m.stopMatchingJobs(sessionID, nil)
 }
 
 // CancelCalls 在撤回/编辑重发截断消息时，仅断开并清理被截断 toolCallIDs 对应的后台通道与 monitor。
@@ -271,29 +254,42 @@ func (m *Manager) CancelCalls(sessionID string, callIDs map[string]bool) {
 	if len(callIDs) == 0 {
 		return
 	}
+	m.stopMatchingJobs(sessionID, callIDs)
+}
+
+func (m *Manager) stopMatchingJobs(sessionID string, callIDs map[string]bool) {
 	var monitors []string
+	changed := false
 	m.mu.Lock()
 	for id, e := range m.jobs {
-		if e.sessionID != sessionID || !callIDs[e.toolCallID] {
+		if e.sessionID != sessionID || (callIDs != nil && !callIDs[e.toolCallID]) {
 			continue
 		}
 		e.mu.Lock()
-		e.channelAlive = false
+		if e.channelAlive {
+			e.channelAlive = false
+			changed = true
+		}
 		if e.kind == KindMonitor && e.finishedAt == nil {
 			monitors = append(monitors, id)
+			changed = true
 		}
 		e.mu.Unlock()
 	}
-	if dropped := m.stopped[sessionID]; dropped != nil {
-		for cid := range callIDs {
-			delete(dropped, cid)
+	if callIDs != nil {
+		if dropped := m.stopped[sessionID]; dropped != nil {
+			for cid := range callIDs {
+				delete(dropped, cid)
+			}
 		}
 	}
 	m.mu.Unlock()
 	for _, id := range monitors {
 		_ = m.Kill(id, true)
 	}
-	m.notifyChanged(sessionID)
+	if changed {
+		m.notifyChanged(sessionID)
+	}
 }
 
 // TerminateSession 在归档或删除会话时强杀该会话全部运行中后台任务并移除记录。
@@ -307,6 +303,9 @@ func (m *Manager) TerminateSession(sessionID string) {
 	}
 	delete(m.stopped, sessionID)
 	m.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
 	for _, id := range ids {
 		_ = m.Kill(id, true)
 	}

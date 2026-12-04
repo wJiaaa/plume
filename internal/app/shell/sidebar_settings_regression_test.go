@@ -181,21 +181,34 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 
 func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 	h := newHarness(t)
-	if len(settingsNavGroups) != 4 {
-		t.Fatalf("设置导航应对齐 Electron 为 4 组（basic/agent/data/about），got=%d", len(settingsNavGroups))
+	if len(settingsNavGroups) != 5 {
+		t.Fatalf("设置导航应对齐 Electron 为 5 组（basic/agent/vcs/data/about），got=%d", len(settingsNavGroups))
+	}
+	wantGroups := []string{"basic", "agent", "vcs", "data", "about"}
+	for i, wantID := range wantGroups {
+		if settingsNavGroups[i].ID != wantID {
+			t.Fatalf("设置导航第 %d 组应为 %q，got=%q", i, wantID, settingsNavGroups[i].ID)
+		}
 	}
 	totalSections := 0
-	hasPersonalization := false
+	found := map[state.SettingsSectionID]bool{}
 	for _, g := range settingsNavGroups {
 		totalSections += len(g.Items)
 		for _, item := range g.Items {
-			if item.ID == state.SecPersonalization {
-				hasPersonalization = true
-			}
+			found[item.ID] = true
 		}
 	}
-	if totalSections != 8 || !hasPersonalization {
-		t.Fatalf("设置导航应完整包含 8 个章节且含个性化页，got=%d hasPersonalization=%v", totalSections, hasPersonalization)
+	for _, wantSec := range []state.SettingsSectionID{
+		state.SecPersonalization, state.SecMemory,
+		state.SecCommands, state.SecHooks, state.SecWebSearch, state.SecIndex,
+		state.SecScripts,
+	} {
+		if !found[wantSec] {
+			t.Fatalf("设置导航缺少章节 %q", wantSec)
+		}
+	}
+	if totalSections != 13 {
+		t.Fatalf("设置导航应完整包含 13 个章节，got=%d", totalSections)
 	}
 
 	ctx := context.Background()

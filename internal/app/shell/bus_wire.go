@@ -138,7 +138,9 @@ func (a *app) wireBus() {
 	a.Bus.SyncSessionModelAndEffortOnSwitch = bind0(s, chatmodelmenu.SyncSessionModelAndEffortOnSwitch)
 	a.Bus.OnWorkspaceChanged = bind0(s, sidebarproj.OnWorkspaceChanged)
 	a.Bus.OnSessionArchivedOrDeleted = func(sid string, deleted, wasArchived bool) {
-		if !deleted && !wasArchived {
+		if deleted {
+			turnhost.OnSessionDeletedUI(s, sid)
+		} else if !wasArchived {
 			turnhost.OnSessionArchivedRuntime(s, sid)
 		}
 		deskwin.OnSessionArchivedOrDeleted(s, sid, deleted, wasArchived)
