@@ -44,6 +44,7 @@ type Session struct {
 	progressByTok  map[string]*pendingCall
 	reqHandlers    map[string]RequestHandler
 	notifyHandlers map[string]NotificationHandler
+	onReqArrive    func(method string, ctx context.Context) context.Context
 	onClose        func(error)
 	closed         bool
 	closeErr       error
@@ -91,6 +92,13 @@ func (s *Session) OnNotification(method string, h NotificationHandler) {
 	s.mu.Unlock()
 }
 
+// OnRequestArrive 注册服务端请求到达时的同步上下文准备钩子（在流序读协程内执行，严禁阻塞）。
+func (s *Session) OnRequestArrive(fn func(method string, ctx context.Context) context.Context) {
+	s.mu.Lock()
+	s.onReqArrive = fn
+	s.mu.Unlock()
+}
+
 // OnClose 注册底层连接关闭回调。
 func (s *Session) OnClose(fn func(error)) {
 	s.mu.Lock()
@@ -109,11 +117,7 @@ func (s *Session) Notify(ctx context.Context, method string, params any) error {
 	if err != nil {
 		return err
 	}
-	return s.tr.Send(ctx, Message{
-		JSONRPC: "2.0",
-		Method:  method,
-		Params:  rawParams,
-	})
+	return s.tr.Send(ctx, Message{JSONRPC: "2.0", Method: method, Params: rawParams})
 }
 
 // Call 向服务端发送 JSON-RPC 请求并等待响应，支持进度通知重置无动静超时与取消通知。
@@ -298,12 +302,16 @@ func (s *Session) handleIncoming(msg Message) {
 			s.mu.RUnlock()
 			return
 		}
-		h := s.reqHandlers[msg.Method]
+		h, arrive := s.reqHandlers[msg.Method], s.onReqArrive
 		s.handlerWG.Add(1)
 		s.mu.RUnlock()
+		reqCtx := s.sessionCtx
+		if arrive != nil {
+			reqCtx = arrive(msg.Method, reqCtx)
+		}
 		go func() {
 			defer s.handlerWG.Done()
-			s.dispatchServerRequest(msg, h)
+			s.dispatchServerRequest(reqCtx, msg, h)
 		}()
 	}
 }
@@ -316,12 +324,12 @@ func (s *Session) sendRPCError(id json.RawMessage, code int, msg string) {
 	})
 }
 
-func (s *Session) dispatchServerRequest(req Message, h RequestHandler) {
+func (s *Session) dispatchServerRequest(reqCtx context.Context, req Message, h RequestHandler) {
 	if h == nil {
 		s.sendRPCError(req.ID, CodeMethodNotFound, fmt.Sprintf("method not supported: %s", req.Method))
 		return
 	}
-	res, err := h(s.sessionCtx, req.Params)
+	res, err := h(reqCtx, req.Params)
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) {
@@ -386,8 +394,5 @@ func (s *Session) sendCancelled(idRaw json.RawMessage, reason string) {
 	_ = json.Unmarshal(idRaw, &idVal) // 最佳努力解码请求 ID，失败时按 nil 跳过
 	cctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = s.Notify(cctx, "notifications/cancelled", map[string]any{ // 尽力通知服务端取消，不阻断调用方返回
-		"requestId": idVal,
-		"reason":    reason,
-	})
+	_ = s.Notify(cctx, "notifications/cancelled", map[string]any{"requestId": idVal, "reason": reason}) // 尽力通知服务端取消，不阻断调用方返回
 }

@@ -229,6 +229,12 @@ func (m *Manager) startSlot(sl *slot) {
 	var firstCloseErr error
 
 	client := transport.NewClient(tr)
+	client.Session().OnRequestArrive(func(method string, ctx context.Context) context.Context {
+		if method != "elicitation/create" {
+			return ctx
+		}
+		return captureElicitArrivalOwner(ctx, sl)
+	})
 	client.Session().OnRequest("elicitation/create", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		return m.handleElicitation(ctx, sl, declared, raw)
 	})

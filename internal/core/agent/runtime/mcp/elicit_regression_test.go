@@ -329,6 +329,9 @@ func TestElicitationCallCtxCancelPerSessionParallelOverlapAndTOCTOU(t *testing.T
 				handlerSessions.Lock()
 				seenSessions = append(seenSessions, req.SessionID)
 				handlerSessions.Unlock()
+				if req.SessionID != "sess-first" {
+					return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, nil
+				}
 				select {
 				case elicit1Entered <- struct{}{}:
 				default:

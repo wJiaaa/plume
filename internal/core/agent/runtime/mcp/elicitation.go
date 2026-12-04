@@ -18,6 +18,21 @@ type elicitParams struct {
 	RequestedSchema any    `json:"requestedSchema"`
 }
 
+type elicitArrivalKey struct{}
+
+type elicitArrivalSnapshot struct {
+	sole *activeCall
+	ok   bool
+}
+
+// captureElicitArrivalOwner 在 JSON-RPC 读流顺序点同步捕获到达时刻的唯一活跃调用，消除异步协程调度导致的流序翻转。
+func captureElicitArrivalOwner(ctx context.Context, sl *slot) context.Context {
+	sl.mu.Lock()
+	sole, ok := soleUnambiguousCallLocked(sl)
+	sl.mu.Unlock()
+	return context.WithValue(ctx, elicitArrivalKey{}, elicitArrivalSnapshot{sole: sole, ok: ok})
+}
+
 func (m *Manager) handleElicitation(ctx context.Context, sl *slot, server ServerConfig, raw json.RawMessage) (any, error) {
 	var params elicitParams
 	if err := json.Unmarshal(raw, &params); err != nil {
@@ -35,10 +50,16 @@ func (m *Manager) handleElicitation(ctx context.Context, sl *slot, server Server
 		return nil, err
 	}
 
-	// 快速预检：无唯一活跃调用或共享槽已发生多会话重叠，立即自动拒答，不排队阻塞。
-	sl.mu.Lock()
-	initialSole, ok := soleUnambiguousCallLocked(sl)
-	sl.mu.Unlock()
+	// 快速预检：优先使用到达流序点同步捕获的唯一调用快照，避免异步调度慢于后续工具响应导致的跨调用串弹。
+	var initialSole *activeCall
+	var ok bool
+	if snap, hasSnap := ctx.Value(elicitArrivalKey{}).(elicitArrivalSnapshot); hasSnap {
+		initialSole, ok = snap.sole, snap.ok
+	} else {
+		sl.mu.Lock()
+		initialSole, ok = soleUnambiguousCallLocked(sl)
+		sl.mu.Unlock()
+	}
 	if !ok {
 		return map[string]any{"action": string(ElicitDecline)}, nil
 	}
