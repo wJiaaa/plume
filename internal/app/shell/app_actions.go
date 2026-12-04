@@ -179,6 +179,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	a.PendingDraft = restoredDraft
 	a.PendingDraftSet = true
 	a.PendingFocusEnd = true
+	a.AttachmentChips.Reset()
 	a.Attachments = restoredAtts
 	if c != nil {
 		a.InputHandle.Focus(c)
@@ -217,6 +218,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 					a.PendingDraft = prevInput
 					a.PendingDraftSet = true
 					a.PendingDraftFromPopout = false
+					a.AttachmentChips.Reset()
 					a.Attachments = prevAtts
 					deskwin.PushDraftToSessionWindow(&a.App, sid, prevInput)
 				}
@@ -336,6 +338,7 @@ func (a *app) forkAtMessage(msg *state.ChatMessage) {
 					a.PendingDraftSet = true
 					a.PendingFocusEnd = true
 					a.PendingFocus = true
+					a.AttachmentChips.Reset()
 					a.Attachments = atts
 				}
 			}

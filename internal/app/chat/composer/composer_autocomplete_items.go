@@ -18,7 +18,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
+func (a *view) syncComposerAutocomplete(c *ui.Context) {
 	if !a.InputHandle.Focused(c) {
 		// 点击补全弹层条目时指针按下会让输入框先失焦；保留已打开的弹层让本次 OnClick 完成，
 		// 点击弹层与输入框外部时由 Popover 自身的 PressedOutside 关闭。
@@ -28,27 +28,40 @@ func (a *view) syncComposerAutocomplete(c *ui.Context, input ui.Element) {
 		}
 		return
 	}
-	selStart, selEnd := input.TextSelection()
-	cursor := selEnd
-	if selStart != selEnd {
+	anchor, caret := a.ComposerField.Selection()
+	if anchor != caret {
 		a.Ac.Open = false
 		a.Ac.Items = nil
 		a.Ac.SlashWasActive = false
 		return
 	}
-	totalRunes := utf8.RuneCountInString(a.Input)
+	if a.ComposerField.CaretInCode() {
+		a.Ac.Open = false
+		a.Ac.Items = nil
+		a.Ac.SlashWasActive = false
+		a.Ac.Dismissed = state.ComposerTrigger{}
+		a.Ac.LastTriggerKey = ""
+		a.Ac.CachedItemsValid = false
+		return
+	}
+	plain := a.ComposerField.PlainText()
+	totalRunes := utf8.RuneCountInString(plain)
+	cursor := caret
 	if cursor < 0 || cursor > totalRunes {
 		cursor = totalRunes
 	}
 	var trig state.ComposerTrigger
-	if a.Ac.CachedTrigValid && a.Ac.CachedTrigInput == a.Input && a.Ac.CachedTrigCursor == cursor {
+	if a.Ac.CachedTrigValid && a.Ac.CachedTrigInput == plain && a.Ac.CachedTrigCursor == cursor {
 		trig = a.Ac.CachedTrig
 	} else {
-		trig = ParseComposerTrigger(a.Input, cursor)
+		trig = ParseComposerTrigger(plain, cursor)
 		a.Ac.CachedTrigValid = true
-		a.Ac.CachedTrigInput = a.Input
+		a.Ac.CachedTrigInput = plain
 		a.Ac.CachedTrigCursor = cursor
 		a.Ac.CachedTrig = trig
+	}
+	if trig.Kind == state.TriggerSlash && !a.ComposerField.CaretInPlainFirstPara() {
+		trig = state.ComposerTrigger{}
 	}
 	if trig.Kind == state.TriggerNone {
 		a.Ac.Open = false
@@ -199,6 +212,19 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 					Insert:      "/compact",
 					CommandName: entry.Name,
 					Icon:        icons.Minimize2,
+				})
+			case commands.ActionPlan:
+				out = append(out, state.AcItem{
+					Id:          "cmd-plan",
+					GroupKey:    "builtin",
+					Group:       m.AcGroupCommands(),
+					Kind:        state.AcKindCommand,
+					Title:       "/plan",
+					Subtitle:    entry.Description,
+					Badge:       m.AcBadgeBuiltin(),
+					Insert:      "/plan",
+					CommandName: entry.Name,
+					Icon:        icons.FileText,
 				})
 			default:
 				subtitle := entry.Description

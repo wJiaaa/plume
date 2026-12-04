@@ -50,3 +50,8 @@ func PruneOrphanScratchAsync(a *state.App) {
 func SaveImageAttachment(a *state.App, name string, raw []byte, mediaType string) (state.PendingAttachment, error) {
 	return (&view{App: a}).saveImageAttachment(name, raw, mediaType)
 }
+
+// CopyMediaImageToClipboard 读取 session-media 中的图片并写入系统剪贴板。
+func CopyMediaImageToClipboard(a *state.App, svc ui.Services, relPath string) error {
+	return (&view{App: a}).copyMediaImageToClipboard(svc, relPath)
+}

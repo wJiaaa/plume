@@ -8,8 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/commands"
+	"plume/internal/ui/engines/richinput"
 	"time"
 )
 
@@ -166,6 +168,7 @@ type SessionPopoutWindow struct {
 	ListState            ui.ListState
 	ScrollState          ui.ScrollState
 	Input                string
+	ComposerField        richinput.State
 	InputHandle          ui.Handle
 	ComposerHandle       ui.Handle
 	PendingFocus         bool
@@ -256,24 +259,42 @@ func (c *MediaBitmapCache) Len() int {
 	return len(c.Entries)
 }
 
-// PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或二进制引用）。
+// PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或仅传名/路径的 bodiless 文件）。
 type PendingAttachment struct {
 	Id        string
 	Name      string
-	Kind      string // image / folder / pdf / document / spreadsheet / presentation / archive / text / binary
+	Kind      kit.AttachmentKind
+	Label     string
 	IsImage   bool
 	IsFolder  bool
+	Bodiless  bool
 	MediaType string
 	// 图片已内容寻址落盘在 <dataDir>/session-media/<mediaPath>
 	MediaPath string
-	// 本地磁盘原路径（非图片文件点击芯片直达文件预览/访达，且供模型工具免审读取）
+	// 本地磁盘原路径（文件/目录/磁盘图片点击或右键直达预览、外部打开或访达，且供模型工具免审读取）
 	SourcePath string
 	// 文本或文档抽取后的正文（超长撤回后置空仅留路径）
 	TextBody   string
 	Truncated  bool
 	TotalChars int
-	Bodiless   bool
 	ImageOnly  bool
+}
+
+// AttachmentChipSessionState 维护当前草稿内联芯片的撤销暂存池、已落位集合与顶部图片条滚动状态。
+type AttachmentChipSessionState struct {
+	Detached    map[string]PendingAttachment
+	Inserted    map[string]bool
+	LastLocale  string
+	StripScroll ui.ScrollState
+	Version     int
+}
+
+// Reset 清空当前草稿内联芯片会话态（切会话或发送清空时调用）。
+func (s *AttachmentChipSessionState) Reset() {
+	s.Detached = nil
+	s.Inserted = nil
+	s.StripScroll = ui.ScrollState{}
+	s.Version++
 }
 
 type MarkdownImageEntry struct {

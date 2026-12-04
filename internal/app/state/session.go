@@ -390,7 +390,7 @@ func ExtractFileAttachmentRefs(atts []PendingAttachment) []llm.FileAttachment {
 			name = filepath.Base(p)
 		}
 		refs = append(refs, llm.FileAttachment{
-			Name: name, Path: p, Kind: att.Kind, MediaType: att.MediaType,
+			Name: name, Path: p, Kind: string(att.Kind), MediaType: att.MediaType,
 			Truncated: att.Truncated, TotalChars: att.TotalChars, Bodiless: att.Bodiless, ImageOnly: att.ImageOnly,
 		})
 	}

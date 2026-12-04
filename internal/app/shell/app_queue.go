@@ -198,9 +198,16 @@ var nextQueueSeq atomic.Uint64
 
 func newQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachment) session.QueueItem {
 	seq := nextQueueSeq.Add(1)
+	display := ""
+	if len(fileRefs) > 0 {
+		if stripped := deskmedia.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
+			display = stripped
+		}
+	}
 	return session.QueueItem{
 		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
 		Text:        text,
+		DisplayText: display,
 		Attachments: images,
 		FileRefs:    append([]llm.FileAttachment(nil), fileRefs...),
 		CreatedAt:   time.Now().UnixMilli(),
@@ -283,22 +290,17 @@ func (a *app) editQueueItem(c *ui.Context, view *state.SessionView, itemID strin
 	if !ok {
 		return
 	}
-	a.PendingDraft = picked.Text
-	a.PendingDraftSet = true
-	a.PendingFocusEnd = true
-	for _, img := range picked.Attachments {
-		if img.Type == "image" {
-			a.NextAttachmentID++
-			a.Attachments = append(a.Attachments, state.PendingAttachment{
-				Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
-				Name:      img.Name,
-				IsImage:   true,
-				MediaType: img.MediaType,
-				MediaPath: img.Path,
-			})
-		}
+	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(&a.App, &state.ChatMessage{
+		Mine: true, Text: picked.Text, DisplayText: picked.DisplayText, Images: picked.Attachments, FileRefs: picked.FileRefs,
+	})
+	a.PendingDraft, a.PendingDraftSet, a.PendingFocusEnd = draft, true, true
+	a.AttachmentChips.Reset()
+	a.Attachments = restoredAtts
+	if c != nil {
+		a.InputHandle.Focus(c)
+	} else {
+		a.PendingFocus = true
 	}
-	a.InputHandle.Focus(c)
 }
 
 func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {

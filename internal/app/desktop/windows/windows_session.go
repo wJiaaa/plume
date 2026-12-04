@@ -3,21 +3,23 @@ package windows
 
 import (
 	"fmt"
-	"math"
 	"runtime"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -236,14 +238,7 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 			card := ui.Column(c.Key("sw-composer-"+sw.SessionID)).FillWidth().Radius(p.RCard).
 				Background(p.Float).Border(1, p.LineFloat).Bind(&sw.ComposerHandle)
 			card.Children(func() {
-				prevInput := sw.Input
-				input := ui.TextAreaBase(c.Key("sw-input-"+sw.SessionID), &sw.Input).
-					Label(m.WindowInputLabel()).Placeholder(m.WindowInputPlaceholder()).
-					PlaceholderColor(p.InkFaint).
-					FontSize(a.Prefs.FontSizeValue()).LineHeight(1.45).TextColor(p.Ink).CaretColor(p.Ink).
-					Padding(10, 12, 8, 12).Lines(2, 6).Bind(&sw.InputHandle).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				userTyped := sw.Input != prevInput
+				userTyped := sw.ComposerField.SyncExternal(&sw.Input)
 				if sw.PendingDraftSet {
 					appliedDraft := sw.PendingDraft
 					fromMain := sw.PendingDraftFromMain
@@ -254,10 +249,40 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 						sw.InputDirty = true
 						a.syncSessionWindowDraft(sw)
 					} else {
-						input.ReplaceText(0, math.MaxInt, appliedDraft)
-						sw.Input = appliedDraft
+						sw.ComposerField.ReplaceMarkdown(appliedDraft, &sw.Input)
 					}
 				} else if userTyped {
+					sw.InputDirty = true
+					a.syncSessionWindowDraft(sw)
+				}
+				tokenCmds, tokensVer := a.sessionWindowCommandTokens(sw)
+				prevAfterSync := sw.Input
+				richinput.View(c, &sw.ComposerField, &sw.Input, p, richinput.Options{
+					Key:           "sw-input-" + sw.SessionID,
+					Label:         m.WindowInputLabel(),
+					Placeholder:   m.WindowInputPlaceholder(),
+					FontSize:      a.Prefs.FontSizeValue(),
+					LineHeight:    1.45,
+					CodeFont:      a.ResolvedCodeFont(),
+					CodeFontSize:  a.Prefs.CodeFontSizeValue(),
+					MinLines:      2,
+					MaxLines:      6,
+					PadTop:        10,
+					PadRight:      12,
+					PadBottom:     8,
+					PadLeft:       12,
+					Handle:        &sw.InputHandle,
+					TokensVersion: tokensVer,
+					TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
+						return kit.MatchComposerCommandTokens(m, tokenCmds, nil, paraIndex, style, text)
+					},
+					OnSubmit: func(later bool) {
+						a.submitSessionWindowComposer(sw, sw.Input, later, func(s string) {
+							sw.ComposerField.SetMarkdown(s, &sw.Input)
+						})
+					},
+				})
+				if sw.ComposerField.SyncExternal(&sw.Input) || sw.Input != prevAfterSync {
 					sw.InputDirty = true
 					a.syncSessionWindowDraft(sw)
 				}
@@ -265,13 +290,6 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 					sw.InputHandle.Focus(c)
 					sw.PendingFocus = false
 				}
-				input.OnTextKey(func(key ui.TextKey) bool {
-					if key.Key == ui.KeyEnter && (key.Mods == 0 || key.Mods == ui.Cmd) {
-						a.submitSessionWindowComposer(sw, key.Text(), key.Mods == ui.Cmd, key.SetText)
-						return true
-					}
-					return false
-				})
 				if hintName, argHint, ok := a.sessionWindowCommandArgHint(sw, m); ok {
 					kit.BuildCommandArgHintRow(c, p, "sw-arg-hint", 12, hintName, argHint)
 				}
@@ -297,7 +315,9 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 						}
 						sendLabel := m.CommonSend()
 						btn.Background(bg).Disabled(!can).Label(sendLabel).Tooltip(sendLabel).OnClick(func() {
-							a.submitSessionWindowComposer(sw, sw.Input, false, nil)
+							a.submitSessionWindowComposer(sw, sw.Input, false, func(s string) {
+								sw.ComposerField.SetMarkdown(s, &sw.Input)
+							})
 						})
 						btn.Children(func() { ui.Icon(c, icons.Send).Size(14, 14).TextColor(p.Shell) })
 					}
@@ -312,4 +332,19 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 		sw.PendingToasts = sw.PendingToasts[:0]
 	}
 	overlays.BuildToastViewportAt(a.App, c, p, headerH+8)
+}
+
+func (a *view) sessionWindowCommandTokens(sw *state.SessionPopoutWindow) ([]commands.DiskCommand, int) {
+	if sw == nil {
+		return nil, 0
+	}
+	wantKey := a.SessionCWD(sw.SessionID) + "\x00" + a.DataDir
+	if a.Ac.ExtCacheKey == wantKey && !a.Ac.ExtCacheAt.IsZero() {
+		return a.Ac.Commands, (a.Ac.ExtCacheGen << 12) ^ len(a.Ac.Commands)
+	}
+	if sw.ArgHint.Key == wantKey && !sw.ArgHint.At.IsZero() {
+		ver := (int(sw.ArgHint.At.UnixNano()&0x3ffff) << 10) ^ len(sw.ArgHint.Cmds)
+		return sw.ArgHint.Cmds, ver
+	}
+	return nil, 0
 }

@@ -290,6 +290,7 @@ func ExecuteRevertWithFiles(
 				a.PendingDraftSet = true
 				a.PendingFocus = true
 				a.PendingFocusEnd = true
+				a.AttachmentChips.Reset()
 				a.Attachments = restoredAtts
 			}
 			deskwin.NotifyPopoutWindows(a)

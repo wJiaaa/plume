@@ -119,3 +119,8 @@ func RefreshLocalExtensions(a *state.App, force bool) {
 func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
 	return applyCompletionInsert(text, startRune, endRune, baseInsert)
 }
+
+// AttachPendingAttachments 为新追加的一批附件编号并在主输入框光标处落下内联芯片。
+func AttachPendingAttachments(a *state.App, added []state.PendingAttachment, locale string) {
+	(&view{App: a}).attachPendingAttachments(added, locale)
+}

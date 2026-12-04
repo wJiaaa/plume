@@ -133,7 +133,7 @@ func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) {
 	h := newHarness(t)
 
-	// 1. 超过 10 MiB 的普通文件必须在读取前即被 loadFileAttachment 拦截（零 OOM）。
+	// 1. 超过 10 MiB 的普通文件不得整文件读入内存（零 OOM），仅嗅探头部并按 Bodiless 附件挂接。
 	hugePath := filepath.Join(t.TempDir(), "huge.bin")
 	f, err := os.Create(hugePath)
 	if err != nil {
@@ -144,8 +144,12 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	if _, err := h.app.loadFileAttachment(hugePath); err == nil {
-		t.Fatal("超过 10 MiB 的文件必须在读取前被拦截")
+	hugeAtt, err := h.app.loadFileAttachment(hugePath)
+	if err != nil {
+		t.Fatalf("超过 10 MiB 的普通文件应降级为 Bodiless 附件而非报错：%v", err)
+	}
+	if !hugeAtt.Bodiless || hugeAtt.IsImage || hugeAtt.TextBody != "" || hugeAtt.SourcePath != filepath.Clean(hugePath) {
+		t.Fatalf("超过 10 MiB 的普通文件应零正文挂接为 Bodiless：%+v", hugeAtt)
 	}
 
 	// 2. Markdown 链接解析拒绝工作区外 file:// 穿越，且识别 macOS .app 应用包。

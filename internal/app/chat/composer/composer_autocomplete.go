@@ -5,6 +5,8 @@ import (
 	"plume/internal/app/state"
 	"time"
 	"unicode"
+
+	"github.com/egoist/mygo/ui/richtext"
 )
 
 // composer_autocomplete.go 实现输入框的 @ 引用（工作区文件/目录、历史会话、本机文件选择）、
@@ -28,6 +30,10 @@ func isCommandTokenRune(r rune) bool {
 		r == ':' || r == '_' || r == '-'
 }
 
+func isAutocompleteBreakRune(r rune) bool {
+	return unicode.IsSpace(r) || r == richtext.ObjectReplacement
+}
+
 // ParseComposerTrigger 检查光标前的词元是否处于 / 命令、@ 引用或 $ 技能补全上下文中。
 // cursorRunes 为 rune 偏移；若 < 0 则默认位于文本末尾。
 func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
@@ -38,8 +44,8 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 	if cursorRunes == 0 {
 		return state.ComposerTrigger{}
 	}
-	// 光标紧贴后续非空白字符时不弹补全，避免在词中编辑时误弹。
-	if cursorRunes < len(runes) && !unicode.IsSpace(runes[cursorRunes]) {
+	// 光标紧贴后续非空白且非内联芯片字符时不弹补全，避免在词中编辑时误弹。
+	if cursorRunes < len(runes) && !isAutocompleteBreakRune(runes[cursorRunes]) {
 		return state.ComposerTrigger{}
 	}
 
@@ -74,9 +80,9 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 		}
 	}
 
-	// 2. 光标所在词元开头的 @ 或 $（其前必须是行首或空白，避免 email 等误触发；行内代码中不触发 $）。
+	// 2. 光标所在词元开头的 @ 或 $（其前必须是行首、空白或内联芯片，避免 email 等误触发；行内代码中不触发 $）。
 	wordStart := cursorRunes
-	for wordStart > 0 && !unicode.IsSpace(runes[wordStart-1]) {
+	for wordStart > 0 && !isAutocompleteBreakRune(runes[wordStart-1]) {
 		wordStart--
 	}
 	if wordStart < cursorRunes {
@@ -109,14 +115,19 @@ func replaceRuneRange(text string, startRune, endRune int, replacement string) (
 	return string(out), startRune + len(rep)
 }
 
-// applyCompletionInsert 替换补全区间：若被替换段之后紧跟空白字符则不重复追加空格，否则追加一个空格。
-func applyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
+// completionInsertReplacement 根据被替换段后是否紧跟空白决定是否追加尾随空格。
+func completionInsertReplacement(text string, endRune int, baseInsert string) string {
 	runes := []rune(text)
 	end := min(max(endRune, 0), len(runes))
-	rep := baseInsert
 	if end >= len(runes) || !unicode.IsSpace(runes[end]) {
-		rep += " "
+		return baseInsert + " "
 	}
+	return baseInsert
+}
+
+// applyCompletionInsert 替换补全区间：若被替换段之后紧跟空白字符则不重复追加空格，否则追加一个空格。
+func applyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
+	rep := completionInsertReplacement(text, endRune, baseInsert)
 	return replaceRuneRange(text, startRune, endRune, rep)
 }
 
@@ -178,6 +189,7 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 
 func (a *view) clearComposerDraft(setText func(string)) {
 	a.Attachments = nil
+	a.AttachmentChips.Reset()
 	a.Quotes = nil
 	a.QuotePreviewID = ""
 	a.clearComposerTextOnly(setText)

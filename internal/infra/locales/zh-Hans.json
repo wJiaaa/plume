@@ -4928,5 +4928,42 @@
   "planHandoffButton": "新会话执行",
   "planAcceptAutoButton": "接受并自动",
   "planAcceptButton": "接受计划",
-  "envSectionPlans": "计划"
+  "envSectionPlans": "计划",
+  "fileKindImage": "图片",
+  "fileKindVideo": "视频",
+  "fileKindAudio": "音频",
+  "fileKindPdf": "PDF",
+  "fileKindWord": "文档",
+  "fileKindSpreadsheet": "表格",
+  "fileKindSlides": "演示文稿",
+  "fileKindArchive": "压缩包",
+  "fileKindDesign": "设计稿",
+  "fileKindFont": "字体",
+  "fileKindBinary": "二进制文件",
+  "fileKindText": "文本",
+  "fileKindFolder": "文件夹",
+  "chatAttachmentMenuPreview": "预览",
+  "chatAttachmentMenuOpen": "打开",
+  "chatAttachmentMenuCopyImage": "复制图片",
+  "chatAttachmentMenuCut": "剪切",
+  "chatAttachmentGoneToast": "{name} 已不存在",
+  "@chatAttachmentGoneToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatAttachmentImageCopiedToast": "已复制图片",
+  "chatAttachmentTooManyToast": "一次最多附加 {count} 个文件，已忽略其余 {dropped} 个",
+  "@chatAttachmentTooManyToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "dropped": {
+        "type": "int"
+      }
+    }
+  }
 }

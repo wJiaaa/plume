@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/doctext"
 )
@@ -65,29 +66,22 @@ func formatNonImageAttachmentBlock(att state.PendingAttachment) string {
 	if name == "" && att.SourcePath != "" {
 		name = sanitizeAttachmentName(filepath.Base(att.SourcePath))
 	}
-	if att.IsFolder || att.Kind == "folder" {
-		return fmt.Sprintf("[Attached folder: %s (at %q) — inspect with ls/glob/read]", name, att.SourcePath)
+	if att.IsFolder || att.Kind == kit.AttachmentKindFolder {
+		return kit.FormatAttachmentFolderPrompt(name, att.SourcePath)
 	}
 	if att.ImageOnly {
 		return fmt.Sprintf("[Attached PDF: %s (at %q) — has no text layer (scan or image-only document); reading it needs OCR]", name, att.SourcePath)
 	}
-	if att.Bodiless && att.TextBody == "" {
-		if att.Truncated && att.SourcePath != "" {
-			return fmt.Sprintf("[Attached file: %s (at %q) — file is long; read it with your tools when you need more]", name, att.SourcePath)
-		}
+	// 撤回后再发的超长文件：已标记截断且未保留全文时只带磁盘路径提示。
+	if att.Truncated && strings.TrimSpace(att.TextBody) == "" && att.SourcePath != "" {
+		return fmt.Sprintf("[Attached file: %s (at %q) — file is long; read it with your tools when you need more]", name, att.SourcePath)
+	}
+	if att.Bodiless || (att.TextBody == "" && att.SourcePath != "") {
 		mt := att.MediaType
 		if mt == "" {
 			mt = "application/octet-stream"
 		}
-		if att.SourcePath != "" {
-			return fmt.Sprintf("[Attached file: %s (%s) (at %q) — contents not included]", name, mt, att.SourcePath)
-		}
-		return fmt.Sprintf("[Attached file: %s (%s) — contents not included]", name, mt)
-	}
-
-	// 撤回后再发的超长文件：已标记截断且未保留全文时只带磁盘路径提示。
-	if att.Truncated && strings.TrimSpace(att.TextBody) == "" && att.SourcePath != "" {
-		return fmt.Sprintf("[Attached file: %s (at %q) — file is long; read it with your tools when you need more]", name, att.SourcePath)
+		return kit.FormatAttachmentBodilessStub(name, mt, att.SourcePath)
 	}
 
 	body := strings.TrimRight(att.TextBody, "\n")
@@ -169,7 +163,7 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 		atts = append(atts, state.PendingAttachment{
 			Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
 			Name:      img.Name,
-			Kind:      "image",
+			Kind:      kit.AttachmentKindImage,
 			IsImage:   true,
 			MediaType: img.MediaType,
 			MediaPath: img.Path,
@@ -177,11 +171,15 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 	}
 	for _, ref := range msg.FileRefs {
 		a.NextAttachmentID++
+		kind := kit.AttachmentKind(ref.Kind)
+		if kind == "" {
+			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
+		}
 		att := state.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
 			Name:       ref.Name,
-			Kind:       ref.Kind,
-			IsFolder:   ref.Kind == "folder",
+			Kind:       kind,
+			IsFolder:   kind == kit.AttachmentKindFolder,
 			MediaType:  ref.MediaType,
 			SourcePath: ref.Path,
 			Truncated:  ref.Truncated,

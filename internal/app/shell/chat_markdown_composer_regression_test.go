@@ -196,8 +196,10 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 		t.Fatal("切到空白新对话应聚焦输入框")
 	}
 
-	// 加载文本附件保存 sourcePath，点击附件芯片打开文件预览。
-	txtPath := filepath.Join(t.TempDir(), "guide.txt")
+	// 加载工作区内文本附件保存 sourcePath，点击输入框正文内联芯片打开文件预览。
+	workDir := t.TempDir()
+	h.app.addProjectPath(workDir)
+	txtPath := filepath.Join(workDir, "guide.txt")
 	if err := os.WriteFile(txtPath, []byte("hello guide"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -205,12 +207,17 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 	if err != nil || att.SourcePath != filepath.Clean(txtPath) {
 		t.Fatalf("文本附件应记录磁盘原路径：att=%+v err=%v", att, err)
 	}
-	h.app.Attachments = []pendingAttachment{att}
+	h.app.attachFilePaths([]string{txtPath})
 	h.settle()
-	if err := h.tester.Click("guide.txt"); err != nil {
-		t.Fatal(err)
+	if len(h.app.Attachments) != 1 {
+		t.Fatalf("应挂载 1 份文本附件，实际 %d", len(h.app.Attachments))
 	}
-	h.applyUntil("点击文件附件打开预览", func() bool {
+	chipRect := h.app.ComposerField.ChipRect(h.app.Attachments[0].Id)
+	if chipRect.W <= 0 || chipRect.H <= 0 {
+		t.Fatalf("正文内联文件芯片未记录有效绘制矩形：%+v", chipRect)
+	}
+	h.tester.ClickAt(chipRect.X+chipRect.W/2, chipRect.Y+chipRect.H/2)
+	h.applyUntil("点击文件附件芯片打开预览", func() bool {
 		tab := h.app.ActivePanelTab()
 		return h.app.PanelOpen && tab != nil && tab.Kind == panelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == filepath.Clean(txtPath)
 	})

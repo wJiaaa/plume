@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
-	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -74,77 +73,77 @@ func (a *view) buildQuoteStrip(c *ui.Context, p theme.Palette) {
 	})
 }
 
-// buildAttachmentStrip 对齐旧 Plume AttachmentStrip.tsx + attachments.css：
-// - 图片为 56×56 正方形圆角缩略图（点击进看图器预览）；
-// - 文件为 32px 高横签（按扩展名显示图标 + 中间截断保留扩展名）；
-// - 移除按钮 × 仅在悬停附件时在右上角淡入显现，平时无遮挡。
-func (a *view) buildAttachmentStrip(c *ui.Context, p theme.Palette) {
+// buildAttachmentStrip 完全对齐旧 Plume AttachmentStrip.tsx（layout="row"）：
+// - 输入框上方仅渲染图片缩略图（普通文件、文件夹与 bodiless 文件仅在正文内联芯片中呈现）；
+// - 横向单行滚动，避免多张图片挤占输入区垂直空间；
+// - 点击缩略图进看图器，右键复用与正文芯片一致的附件菜单，点右上角 × 同步删除正文芯片并重编号。
+func (a *view) buildAttachmentStrip(c *ui.Context, cardW float32, p theme.Palette) {
 	m := locales.In(c.Locale())
 	var lbImages []state.LightboxImage
-	imgIndexByID := map[string]int{}
+	var imageAtts []state.PendingAttachment
 	for _, item := range a.Attachments {
-		if item.IsImage {
-			imgIndexByID[item.Id] = len(lbImages)
-			lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath})
+		if !item.IsImage {
+			continue
 		}
+		imageAtts = append(imageAtts, item)
+		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath})
+	}
+	if len(imageAtts) == 0 {
+		return
 	}
 
-	ui.Row(c.Key("composer-attachments")).FillWidth().Wrap().Padding(10, 16, 0, 16).GapX(8).GapY(12).AlignItems(ui.Center).Children(func() {
-		for _, item := range a.Attachments {
-			att := item
-			wrap := ui.Box(c.Key("att-wrap-" + att.Id)).Shrink(0)
-			p.Motion(wrap, motion.TagPop())
-			hovered := wrap.Hovered()
-			wrap.Children(func() {
-				if att.IsImage {
-					if bmp, imgLoading := a.Bus.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax); bmp != nil || imgLoading {
-						imgIdx := imgIndexByID[att.Id]
-						tile := ui.ButtonBase(c.Key("att-tile-"+att.Id)).Size(56, 56).Radius(p.RBtn).
-							Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
-							Label(m.ChatPreviewImageLabel(att.Name)).Tooltip(att.Name)
-						if tile.Hovered() {
-							tile.Border(1, p.LineFloat).Opacity(0.92)
-						}
-						tile.Children(func() {
-							if bmp != nil {
-								ui.Image(c, bmp).Fill().Fit(ui.Cover)
-							} else {
-								ui.Icon(c, icons.Image).Size(16, 16).TextColor(p.InkFaint)
-							}
+	ui.ScrollHorizontal(c.Key("composer-attachments-scroll")).FillWidth().Scrollbars(false).
+		TrackScroll(&a.AttachmentChips.StripScroll).Children(func() {
+		ui.Row(c.Key("composer-attachments")).Padding(10, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+			for idx, item := range imageAtts {
+				att := item
+				imgIdx := idx
+				wrap := ui.Box(c.Key("att-wrap-" + att.Id)).Shrink(0)
+				p.Motion(wrap, motion.TagPop())
+				hovered := wrap.Hovered()
+				wrap.Children(func() {
+					bmp, imgLoading := a.Bus.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
+					tip := att.Name + "\n" + kit.AttachmentKindLabel(m, kit.AttachmentKindImage)
+					tile := ui.ButtonBase(c.Key("att-tile-"+att.Id)).Size(56, 56).Radius(p.RBtn).
+						Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
+						Label(m.ChatPreviewImageLabel(att.Name)).Tooltip(tip).
+						ContextMenu(func(menu *ui.Menu) {
+							a.buildAttachmentContextMenu(c, cardW, p, att, menu)
 						})
-						tile.OnClick(func() { a.OpenImageLightbox(lbImages, imgIdx) })
-					} else {
-						a.buildFileAttachmentChip(c, att, p)
+					if tile.Hovered() {
+						tile.Border(1, p.LineFloat).Opacity(0.92)
 					}
-				} else {
-					a.buildFileAttachmentChip(c, att, p)
-				}
-
-				// 右上角悬浮移除按钮：平时透明，悬停该附件时淡入（对齐 .plume-attachment-control）。
-				rmReveal := anim.FadeRevealPose(hovered)
-				rm := ui.ButtonBase(c.Key("att-rm-"+att.Id)).Absolute().Top(-6).Right(-6).Size(18, 18).
-					Radius(9).Background(p.Float).Border(1, p.Line).Center().Cursor(ui.CursorPointer).
-					Label(m.ChatRemoveAttachmentLabel(att.Name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.Name))
-				anim.AnimatePoseOrInstant(rm, rmReveal, anim.HoverFadeAnimation(), a.ReduceMotion(c))
-				rmFg := p.InkMuted
-				if rm.Hovered() {
-					rm.Background(p.CardHover)
-					rmFg = p.Ink
-				}
-				rm.Children(func() {
-					ui.Icon(c, icons.Close).Size(10, 10).TextColor(rmFg)
-				})
-				rm.OnClick(func() {
-					next := a.Attachments[:0]
-					for _, x := range a.Attachments {
-						if x.Id != att.Id {
-							next = append(next, x)
+					tile.Children(func() {
+						if bmp != nil {
+							ui.Image(c, bmp).Fill().Fit(ui.Cover)
+						} else if imgLoading {
+							ui.Icon(c, icons.Image).Size(16, 16).TextColor(p.InkFaint)
+						} else {
+							ui.Icon(c, icons.Image).Size(16, 16).TextColor(p.InkMuted)
 						}
+					})
+					tile.OnClick(func() { a.OpenImageLightbox(lbImages, imgIdx) })
+
+					// 右上角悬浮移除按钮：平时透明，悬停该附件时淡入（对齐 .plume-attachment-control）。
+					rmReveal := anim.FadeRevealPose(hovered)
+					rm := ui.ButtonBase(c.Key("att-rm-"+att.Id)).Absolute().Top(-6).Right(-6).Size(18, 18).
+						Radius(9).Background(p.Float).Border(1, p.Line).Center().Cursor(ui.CursorPointer).
+						Label(m.ChatRemoveAttachmentLabel(att.Name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.Name))
+					anim.AnimatePoseOrInstant(rm, rmReveal, anim.HoverFadeAnimation(), a.ReduceMotion(c))
+					rmFg := p.InkMuted
+					if rm.Hovered() {
+						rm.Background(p.CardHover)
+						rmFg = p.Ink
 					}
-					a.Attachments = next
+					rm.Children(func() {
+						ui.Icon(c, icons.Close).Size(10, 10).TextColor(rmFg)
+					})
+					rm.OnClick(func() {
+						a.detachAttachment(c, cardW, p, att.Id)
+					})
 				})
-			})
-		}
+			}
+		})
 	})
 }
 
@@ -156,36 +155,149 @@ func quoteHoverExcerpt(text string) string {
 	return t
 }
 
-func (a *view) buildFileAttachmentChip(c *ui.Context, att state.PendingAttachment, p theme.Palette) {
-	ic, icCol := filelink.FileKindSVGAndColor(filepath.Ext(att.Name), p)
-	tip := att.Name
-	if att.SourcePath != "" {
-		tip = kit.ShortenHomePath(att.SourcePath)
+func (a *view) isPathInActiveWorkspace(target string) bool {
+	if target == "" {
+		return false
 	}
-	chip := ui.ButtonBase(c.Key("att-file-"+att.Id)).Height(32).MaxWidth(240).Padding(0, 12, 0, 8).Gap(6).
-		Radius(p.RBtn).Background(p.Card).Border(1, p.Line).AlignItems(ui.Center).
-		Label(att.Name).Tooltip(tip)
-	if att.SourcePath == "" {
-		chip.Disabled(true)
-	} else {
-		chip.Cursor(ui.CursorPointer)
-		if chip.Hovered() {
-			chip.Background(p.CardHover)
-		}
-		p.Hover(chip)
-		srcPath := att.SourcePath
-		chip.OnClick(func() {
-			if c.Modifiers()&(ui.Cmd|ui.Ctrl) != 0 {
-				mygo.Shell.ShowItemInFolder(srcPath)
-				return
+	if cwd := a.CurrentSessionCWD(); cwd != "" && pathWithinDir(target, cwd) {
+		return true
+	}
+	if proj := a.CurrentProject(); proj != nil {
+		for _, extra := range proj.ExtraFolders() {
+			if pathWithinDir(target, extra) {
+				return true
 			}
-			a.Bus.OpenFilePreview(c, srcPath)
-		})
+		}
 	}
-	chip.Children(func() {
-		ui.Icon(c, ic).Size(14, 14).TextColor(icCol).Shrink(0)
-		ui.Text(c, att.Name).FontSize(12).TextColor(p.Ink).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
-	})
+	return false
+}
+
+func pathWithinDir(target, dir string) bool {
+	absDir, err1 := filepath.Abs(dir)
+	absTarget, err2 := filepath.Abs(target)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if realDir, err := filepath.EvalSymlinks(absDir); err == nil && realDir != "" {
+		absDir = realDir
+	}
+	if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil && realTarget != "" {
+		absTarget = realTarget
+	}
+	rel, err := filepath.Rel(filepath.Clean(absDir), filepath.Clean(absTarget))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// openAttachmentTarget 复刻 Electron attachmentActions.openOrPreview：
+// 文件夹直接打开，图片进看图器，工作区内文件进文件预览面板（Cmd+Click 访达显示），其余有路径的在访达中显示。
+func (a *view) openAttachmentTarget(c *ui.Context, att state.PendingAttachment) {
+	m := locales.In(c.Locale())
+	if att.IsFolder && att.SourcePath != "" {
+		if !a.checkAttachmentPathExists(m, att) {
+			return
+		}
+		if err := mygo.Shell.OpenPath(att.SourcePath); err != nil {
+			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		return
+	}
+	if att.IsImage {
+		a.previewImageAttachment(att)
+		return
+	}
+	if att.SourcePath == "" || !a.checkAttachmentPathExists(m, att) {
+		return
+	}
+	if c.Modifiers()&(ui.Cmd|ui.Ctrl) != 0 {
+		mygo.Shell.ShowItemInFolder(att.SourcePath)
+		return
+	}
+	if a.isPathInActiveWorkspace(att.SourcePath) && a.Bus.OpenFilePreview != nil {
+		a.Bus.OpenFilePreview(c, att.SourcePath)
+		return
+	}
+	mygo.Shell.ShowItemInFolder(att.SourcePath)
+}
+
+func (a *view) openAttachmentExternal(m locales.Messages, att state.PendingAttachment) {
+	if !a.checkAttachmentPathExists(m, att) {
+		return
+	}
+	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+	if !att.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+		if ed, ok := kit.PreferredEditorFor(pref); ok {
+			if err := kit.OpenPathInEditor(ed, att.SourcePath, 0); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
+		}
+	}
+	if err := mygo.Shell.OpenPath(att.SourcePath); err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	}
+}
+
+// buildAttachmentContextMenu 构建对齐 Electron AttachmentMenu.tsx 的附件右键菜单（正文芯片与顶部缩略图共用）。
+func (a *view) buildAttachmentContextMenu(c *ui.Context, cardW float32, p theme.Palette, att state.PendingAttachment, menu *ui.Menu) {
+	m := locales.In(c.Locale())
+	svc := c.Services()
+	onDisk := strings.TrimSpace(att.SourcePath) != ""
+	canCopyImg := att.IsImage && att.MediaPath != ""
+	canCopy := canCopyImg || onDisk
+
+	copyPrimary := func() {
+		if canCopyImg {
+			if a.Bus.CopyImageToClipboard != nil {
+				if err := a.Bus.CopyImageToClipboard(svc, att.MediaPath); err != nil {
+					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+					return
+				}
+				a.PushToast(ui.Toast{Title: m.ChatAttachmentImageCopiedToast(), Type: "success"})
+			}
+			return
+		}
+		if onDisk {
+			svc.WriteClipboard(att.SourcePath)
+			a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
+		}
+	}
+
+	if canCopyImg && menu.Item(m.ChatAttachmentMenuPreview()).Chosen() {
+		a.previewImageAttachment(att)
+	}
+	if onDisk {
+		if menu.Item(m.ChatAttachmentMenuOpen()).Chosen() {
+			a.openAttachmentExternal(m, att)
+		}
+		if menu.Item(kit.PreferredEditorRevealLabel(m)).Chosen() && a.checkAttachmentPathExists(m, att) {
+			mygo.Shell.ShowItemInFolder(att.SourcePath)
+		}
+	}
+	if canCopy {
+		menu.Separator()
+		copyLabel := m.SettingsModelsCopyPath()
+		if canCopyImg {
+			copyLabel = m.ChatAttachmentMenuCopyImage()
+		}
+		if menu.Item(copyLabel).Chosen() {
+			copyPrimary()
+		}
+		if canCopyImg && onDisk && menu.Item(m.SettingsModelsCopyPath()).Chosen() {
+			svc.WriteClipboard(att.SourcePath)
+			a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
+		}
+	}
+	menu.Separator()
+	if canCopy && menu.Item(m.ChatAttachmentMenuCut()).Chosen() {
+		copyPrimary()
+		a.detachAttachment(c, cardW, p, att.Id)
+	}
+	if menu.Item(m.CommonRemove()).Danger().Chosen() {
+		a.detachAttachment(c, cardW, p, att.Id)
+	}
 }
 
 // buildContextRingTrigger 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。

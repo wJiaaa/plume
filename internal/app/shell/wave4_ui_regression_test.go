@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -460,5 +463,86 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	h.app.AgentRuntime.Workflow.CleanupSession(sess.ID, view.UiKey())
 	if len(h.app.Approvals) != 0 || h.app.AgentRuntime.Workflow.PlanReviews["plan-orphan"] != nil {
 		t.Fatalf("清理会话后 Approvals 与 PlanReviews 均应归零：approvals=%d reviews=%+v", len(h.app.Approvals), h.app.AgentRuntime.Workflow.PlanReviews)
+	}
+}
+
+func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	sess, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	h.app.Sessions = []session.Summary{sess}
+	h.app.openSession(sess.ID)
+	h.settle()
+
+	view := h.app.CurrentView()
+	if view == nil {
+		t.Fatal("当前会话视图应已就绪")
+	}
+
+	// 1. 构造主输入框原有旧图片草稿，随后构造一条带图片和文本文件的排队项。
+	dir := t.TempDir()
+	notePath := filepath.Join(dir, "notes.md")
+	if err := os.WriteFile(notePath, []byte("hello queue file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noteAtt, err := h.app.loadFileAttachment(notePath)
+	if err != nil {
+		t.Fatalf("加载文本附件失败: %v", err)
+	}
+	queuedImg := state.PendingAttachment{
+		Id: "att-queued-img", Name: "queued.png", Kind: kit.AttachmentKindImage,
+		IsImage: true, MediaType: "image/png", MediaPath: "queued.png",
+	}
+	outText, imgs := composeOutgoingPayloadWithQuotes("请处理 【notes.md】 【图片 1】", nil, []state.PendingAttachment{noteAtt, queuedImg})
+	fileRefs := state.ExtractFileAttachmentRefs([]state.PendingAttachment{noteAtt, queuedImg})
+	h.app.enqueueToView(view, outText, imgs, fileRefs...)
+	if len(view.Queue) != 1 {
+		t.Fatalf("应入队 1 条消息，实际 %d", len(view.Queue))
+	}
+	if view.Queue[0].DisplayText != "请处理 【notes.md】 【图片 1】" {
+		t.Fatalf("带附件队列项应剥离围栏块写入 DisplayText，got=%q", view.Queue[0].DisplayText)
+	}
+
+	// 预先在草稿放置一张旧图，验证编辑排队项时必须整批替换并重置芯片池，绝不把旧图混绑到【图片 1】。
+	h.app.Attachments = []state.PendingAttachment{{
+		Id: "att-stale-old", Name: "old.png", Kind: kit.AttachmentKindImage,
+		IsImage: true, MediaType: "image/png", MediaPath: "old.png",
+	}}
+	h.app.AttachmentChips.Inserted = map[string]bool{"att-stale-old": true}
+
+	h.app.editQueueItem(nil, view, view.Queue[0].ID)
+	h.settle()
+
+	if strings.Contains(h.app.Input, "// 附件：") || !strings.Contains(h.app.Input, "请处理") {
+		t.Fatalf("编辑排队项后正文应剥离附件围栏并保留用户正文，got=%q", h.app.Input)
+	}
+	if len(h.app.Attachments) != 2 {
+		t.Fatalf("编辑排队项应完整替换而非追加旧附件（期望 2 项），实际=%+v", h.app.Attachments)
+	}
+	var gotImg, gotNote *state.PendingAttachment
+	for i := range h.app.Attachments {
+		att := &h.app.Attachments[i]
+		if att.MediaPath == "old.png" {
+			t.Fatalf("原草稿旧图片不应残留或串台：%+v", h.app.Attachments)
+		}
+		if att.IsImage && att.MediaPath == "queued.png" {
+			gotImg = att
+		}
+		if !att.IsImage && att.SourcePath == filepath.Clean(notePath) {
+			gotNote = att
+		}
+	}
+	if gotImg == nil || gotImg.Kind != kit.AttachmentKindImage {
+		t.Fatalf("排队图片应恢复且保留 Kind=image，actual=%+v", h.app.Attachments)
+	}
+	if gotNote == nil || gotNote.TextBody != "hello queue file" {
+		t.Fatalf("排队文件附件应恢复 SourcePath 与完整 TextBody，actual=%+v", h.app.Attachments)
+	}
+	present := h.app.ComposerField.PresentChipIDs()
+	if len(present) != 2 {
+		t.Fatalf("编辑排队项恢复后正文内联芯片应完整重生（期望 2 枚），got=%v", present)
 	}
 }

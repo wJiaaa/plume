@@ -272,6 +272,7 @@ func (a *app) wireBus() {
 	a.Bus.ReplaceSessionSummary = bind1(s, sidebarsess.ReplaceSessionSummary)
 	a.Bus.AddAttachmentsFromDialog = a.addAttachmentsFromDialog
 	a.Bus.TryPasteClipboardImage = a.tryPasteClipboardImage
+	a.Bus.CopyImageToClipboard = bind2R(s, deskmedia.CopyMediaImageToClipboard)
 	a.Bus.RemoveQueueItem = a.removeQueueItem
 	a.Bus.EditQueueItem = a.editQueueItem
 	a.Bus.MoveQueueItem = a.moveQueueItem

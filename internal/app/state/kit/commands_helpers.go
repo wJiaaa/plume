@@ -3,11 +3,15 @@ package kit
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -121,6 +125,114 @@ func BuildCommandArgHintRow(c *ui.Context, p theme.Palette, key string, padX flo
 		ui.Icon(c, icons.SquareTerminal).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
 		ui.Text(c, "/"+name+" "+hint).Font("monospace").FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
 	})
+}
+
+func isComposerTokenNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == ':' || b == '_' || b == '-'
+}
+
+func hasSkillNameIgnoreCase(skillNames []string, name string) bool {
+	for _, s := range skillNames {
+		if strings.EqualFold(s, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSkillTokenRightBoundary(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune(",.!?;:，。！？；：、)）】」』", r)
+}
+
+// MatchComposerCommandTokens 扫描段落内的已注册行首 /命令与 $技能高亮区间（按 UTF-8 字节偏移）。
+// 代码块直接跳过；行内代码 span 的跳过由 richinput.ApplyTokenSpans 统一负责。
+func MatchComposerCommandTokens(m locales.Messages, cmds []commands.DiskCommand, skillNames []string, paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
+	if style.CodeBlock || text == "" {
+		return nil
+	}
+	var out []richinput.TokenSpan
+	headMatchedStart := -1
+
+	if paraIndex == 0 && style.Heading == 0 && style.List == richtext.NoList && !style.Quote && style.Indent == 0 {
+		leadStart := 0
+		for leadStart < len(text) {
+			r, size := utf8.DecodeRuneInString(text[leadStart:])
+			if !unicode.IsSpace(r) {
+				break
+			}
+			leadStart += size
+		}
+		if leadStart < len(text) {
+			if inv, ok := commands.ParseInvocation(text[leadStart:]); ok {
+				matched := false
+				switch inv.Trigger {
+				case '/':
+					entries := SlashCommandEntries(m, cmds)
+					_, matched = commands.ResolveEntry(entries, inv.Name)
+				case '$':
+					matched = hasSkillNameIgnoreCase(skillNames, inv.Name)
+				}
+				if matched {
+					headMatchedStart = leadStart
+					out = append(out, richinput.TokenSpan{
+						StartByte: leadStart,
+						EndByte:   leadStart + 1 + len(inv.Name),
+						Kind:      richinput.TokenCommand,
+					})
+				}
+			}
+		}
+	}
+
+	if len(skillNames) == 0 || !strings.ContainsRune(text, '$') {
+		return out
+	}
+
+	for i := 0; i < len(text); {
+		if text[i] != '$' {
+			_, size := utf8.DecodeRuneInString(text[i:])
+			i += size
+			continue
+		}
+		if i > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(text[:i])
+			if !unicode.IsSpace(prev) {
+				i++
+				continue
+			}
+		}
+		j := i + 1
+		for j < len(text) && isComposerTokenNameByte(text[j]) {
+			j++
+		}
+		if j == i+1 {
+			i = j
+			continue
+		}
+		if i == headMatchedStart {
+			i = j
+			continue
+		}
+		if j < len(text) {
+			nextR, _ := utf8.DecodeRuneInString(text[j:])
+			if !isSkillTokenRightBoundary(nextR) {
+				i = j
+				continue
+			}
+		}
+		if hasSkillNameIgnoreCase(skillNames, text[i+1:j]) {
+			out = append(out, richinput.TokenSpan{
+				StartByte: i,
+				EndByte:   j,
+				Kind:      richinput.TokenCommand,
+			})
+		}
+		i = j
+	}
+	return out
 }
 
 // ContextSegmentColor 返回上下文用量 7 色分段条与图例共享的主题语义色（唯一事实源）。

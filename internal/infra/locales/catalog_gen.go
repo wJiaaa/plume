@@ -18408,3 +18408,209 @@ func EnvSectionPlans() string { return In(i18n.Locale()).EnvSectionPlans() }
 func (msgs Messages) EnvSectionPlans() string {
 	return Catalog.Format(msgs.locale, "envSectionPlans", nil)
 }
+
+// FileKindImage says "图片"
+// in the language the app shows.
+func FileKindImage() string { return In(i18n.Locale()).FileKindImage() }
+
+// FileKindImage says "图片"
+// in the language of msgs.
+func (msgs Messages) FileKindImage() string {
+	return Catalog.Format(msgs.locale, "fileKindImage", nil)
+}
+
+// FileKindVideo says "视频"
+// in the language the app shows.
+func FileKindVideo() string { return In(i18n.Locale()).FileKindVideo() }
+
+// FileKindVideo says "视频"
+// in the language of msgs.
+func (msgs Messages) FileKindVideo() string {
+	return Catalog.Format(msgs.locale, "fileKindVideo", nil)
+}
+
+// FileKindAudio says "音频"
+// in the language the app shows.
+func FileKindAudio() string { return In(i18n.Locale()).FileKindAudio() }
+
+// FileKindAudio says "音频"
+// in the language of msgs.
+func (msgs Messages) FileKindAudio() string {
+	return Catalog.Format(msgs.locale, "fileKindAudio", nil)
+}
+
+// FileKindPdf says "PDF"
+// in the language the app shows.
+func FileKindPdf() string { return In(i18n.Locale()).FileKindPdf() }
+
+// FileKindPdf says "PDF"
+// in the language of msgs.
+func (msgs Messages) FileKindPdf() string {
+	return Catalog.Format(msgs.locale, "fileKindPdf", nil)
+}
+
+// FileKindWord says "文档"
+// in the language the app shows.
+func FileKindWord() string { return In(i18n.Locale()).FileKindWord() }
+
+// FileKindWord says "文档"
+// in the language of msgs.
+func (msgs Messages) FileKindWord() string {
+	return Catalog.Format(msgs.locale, "fileKindWord", nil)
+}
+
+// FileKindSpreadsheet says "表格"
+// in the language the app shows.
+func FileKindSpreadsheet() string { return In(i18n.Locale()).FileKindSpreadsheet() }
+
+// FileKindSpreadsheet says "表格"
+// in the language of msgs.
+func (msgs Messages) FileKindSpreadsheet() string {
+	return Catalog.Format(msgs.locale, "fileKindSpreadsheet", nil)
+}
+
+// FileKindSlides says "演示文稿"
+// in the language the app shows.
+func FileKindSlides() string { return In(i18n.Locale()).FileKindSlides() }
+
+// FileKindSlides says "演示文稿"
+// in the language of msgs.
+func (msgs Messages) FileKindSlides() string {
+	return Catalog.Format(msgs.locale, "fileKindSlides", nil)
+}
+
+// FileKindArchive says "压缩包"
+// in the language the app shows.
+func FileKindArchive() string { return In(i18n.Locale()).FileKindArchive() }
+
+// FileKindArchive says "压缩包"
+// in the language of msgs.
+func (msgs Messages) FileKindArchive() string {
+	return Catalog.Format(msgs.locale, "fileKindArchive", nil)
+}
+
+// FileKindDesign says "设计稿"
+// in the language the app shows.
+func FileKindDesign() string { return In(i18n.Locale()).FileKindDesign() }
+
+// FileKindDesign says "设计稿"
+// in the language of msgs.
+func (msgs Messages) FileKindDesign() string {
+	return Catalog.Format(msgs.locale, "fileKindDesign", nil)
+}
+
+// FileKindFont says "字体"
+// in the language the app shows.
+func FileKindFont() string { return In(i18n.Locale()).FileKindFont() }
+
+// FileKindFont says "字体"
+// in the language of msgs.
+func (msgs Messages) FileKindFont() string {
+	return Catalog.Format(msgs.locale, "fileKindFont", nil)
+}
+
+// FileKindBinary says "二进制文件"
+// in the language the app shows.
+func FileKindBinary() string { return In(i18n.Locale()).FileKindBinary() }
+
+// FileKindBinary says "二进制文件"
+// in the language of msgs.
+func (msgs Messages) FileKindBinary() string {
+	return Catalog.Format(msgs.locale, "fileKindBinary", nil)
+}
+
+// FileKindText says "文本"
+// in the language the app shows.
+func FileKindText() string { return In(i18n.Locale()).FileKindText() }
+
+// FileKindText says "文本"
+// in the language of msgs.
+func (msgs Messages) FileKindText() string {
+	return Catalog.Format(msgs.locale, "fileKindText", nil)
+}
+
+// FileKindFolder says "文件夹"
+// in the language the app shows.
+func FileKindFolder() string { return In(i18n.Locale()).FileKindFolder() }
+
+// FileKindFolder says "文件夹"
+// in the language of msgs.
+func (msgs Messages) FileKindFolder() string {
+	return Catalog.Format(msgs.locale, "fileKindFolder", nil)
+}
+
+// ChatAttachmentMenuPreview says "预览"
+// in the language the app shows.
+func ChatAttachmentMenuPreview() string { return In(i18n.Locale()).ChatAttachmentMenuPreview() }
+
+// ChatAttachmentMenuPreview says "预览"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentMenuPreview() string {
+	return Catalog.Format(msgs.locale, "chatAttachmentMenuPreview", nil)
+}
+
+// ChatAttachmentMenuOpen says "打开"
+// in the language the app shows.
+func ChatAttachmentMenuOpen() string { return In(i18n.Locale()).ChatAttachmentMenuOpen() }
+
+// ChatAttachmentMenuOpen says "打开"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentMenuOpen() string {
+	return Catalog.Format(msgs.locale, "chatAttachmentMenuOpen", nil)
+}
+
+// ChatAttachmentMenuCopyImage says "复制图片"
+// in the language the app shows.
+func ChatAttachmentMenuCopyImage() string { return In(i18n.Locale()).ChatAttachmentMenuCopyImage() }
+
+// ChatAttachmentMenuCopyImage says "复制图片"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentMenuCopyImage() string {
+	return Catalog.Format(msgs.locale, "chatAttachmentMenuCopyImage", nil)
+}
+
+// ChatAttachmentMenuCut says "剪切"
+// in the language the app shows.
+func ChatAttachmentMenuCut() string { return In(i18n.Locale()).ChatAttachmentMenuCut() }
+
+// ChatAttachmentMenuCut says "剪切"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentMenuCut() string {
+	return Catalog.Format(msgs.locale, "chatAttachmentMenuCut", nil)
+}
+
+// ChatAttachmentGoneToast says "{name} 已不存在"
+// in the language the app shows.
+func ChatAttachmentGoneToast(name string) string {
+	return In(i18n.Locale()).ChatAttachmentGoneToast(name)
+}
+
+// ChatAttachmentGoneToast says "{name} 已不存在"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentGoneToast(name string) string {
+	return Catalog.Format(msgs.locale, "chatAttachmentGoneToast", map[string]any{"name": name})
+}
+
+// ChatAttachmentImageCopiedToast says "已复制图片"
+// in the language the app shows.
+func ChatAttachmentImageCopiedToast() string {
+	return In(i18n.Locale()).ChatAttachmentImageCopiedToast()
+}
+
+// ChatAttachmentImageCopiedToast says "已复制图片"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentImageCopiedToast() string {
+	return Catalog.Format(msgs.locale, "chatAttachmentImageCopiedToast", nil)
+}
+
+// ChatAttachmentTooManyToast says "一次最多附加 {count} 个文件，已忽略其余 {dropped} 个"
+// in the language the app shows.
+func ChatAttachmentTooManyToast(count int, dropped int) string {
+	return In(i18n.Locale()).ChatAttachmentTooManyToast(count, dropped)
+}
+
+// ChatAttachmentTooManyToast says "一次最多附加 {count} 个文件，已忽略其余 {dropped} 个"
+// in the language of msgs.
+func (msgs Messages) ChatAttachmentTooManyToast(count int, dropped int) string {
+	return Catalog.Format(msgs.locale, "chatAttachmentTooManyToast", map[string]any{"count": count, "dropped": dropped})
+}

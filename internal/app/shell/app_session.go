@@ -103,6 +103,7 @@ func (a *app) restoreDraft(sessionID string) {
 	a.InputHistoryCursor = -1
 	a.InputHistoryBackup = ""
 	a.QuotePreviewID = ""
+	a.AttachmentChips.Reset()
 	d, ok := a.Drafts[sessionID]
 	if !ok && a.SessionUIStore != nil {
 		if entry := a.SessionUIStore[sessionID]; entry != nil &&

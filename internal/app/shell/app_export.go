@@ -8,7 +8,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatcomposer "plume/internal/app/chat/composer"
 	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -122,7 +125,7 @@ func sanitizeFilename(name string) string {
 	return clean
 }
 
-// addAttachmentsFromDialog 弹系统文件选择框添加图片或文本文件附件。
+// addAttachmentsFromDialog 弹系统文件选择框添加图片、文本或任意本地文件附件。
 func (a *app) addAttachmentsFromDialog() {
 	if a.OpenFileDialog == nil {
 		return
@@ -133,8 +136,8 @@ func (a *app) addAttachmentsFromDialog() {
 			Title:    locales.AppAttachDialogTitle(),
 			Multiple: true,
 			Filters: []mygo.FileFilter{
-				{Name: locales.AppFileFilterMediaAndText(), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "odt", "pptx", "odp", "xlsx", "xlsm", "xlsb", "ods", "zip", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
 				{Name: locales.AppFileFilterAllFiles(), Extensions: []string{"*"}},
+				{Name: locales.AppFileFilterMediaAndText(), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "odt", "pptx", "odp", "xlsx", "xlsm", "xlsb", "ods", "zip", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {
@@ -144,27 +147,32 @@ func (a *app) addAttachmentsFromDialog() {
 	}()
 }
 
-// attachFilePaths 把拖拽或选中的本地路径加载为待发附件（单次上限 MaxAttachmentsPerBatch=8）。
+// attachFilePaths 把拖拽或选中的本地路径加载为待发附件，并在输入框光标处同步插入内联芯片。
 func (a *app) attachFilePaths(paths []string) {
-	if len(paths) > deskmedia.MaxAttachmentsPerBatch {
-		paths = paths[:deskmedia.MaxAttachmentsPerBatch]
+	if len(paths) > kit.MaxAttachmentBatchCount {
+		a.PushToast(ui.Toast{
+			Title: locales.ChatAttachmentTooManyToast(kit.MaxAttachmentBatchCount, len(paths)-kit.MaxAttachmentBatchCount),
+			Type:  "warning",
+		})
+		paths = paths[:kit.MaxAttachmentBatchCount]
 	}
-	added := 0
+	var added []state.PendingAttachment
 	for _, p := range paths {
 		att, err := deskmedia.LoadFileAttachment(&a.App, p)
 		if err != nil {
 			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			continue
 		}
-		a.Attachments = append(a.Attachments, att)
-		added++
+		added = append(added, att)
 	}
-	if added > 0 {
+	if len(added) > 0 {
+		chatcomposer.AttachPendingAttachments(&a.App, added, "")
 		a.PendingFocus = true
 	}
 }
 
-// tryPasteClipboardImage 尝试从系统剪贴板读取图片并添加为附件；若剪贴板里没有图片返回 false，交还默认文本粘贴。
+// tryPasteClipboardImage 尝试从系统剪贴板读取图片并添加为附件（在光标处落下内联芯片）；
+// 若剪贴板里没有图片返回 false，交还默认文本粘贴。
 func (a *app) tryPasteClipboardImage() bool {
 	if a.ReadClipboardImage == nil {
 		return false
@@ -178,6 +186,6 @@ func (a *app) tryPasteClipboardImage() bool {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return true
 	}
-	a.Attachments = append(a.Attachments, att)
+	chatcomposer.AttachPendingAttachments(&a.App, []state.PendingAttachment{att}, "")
 	return true
 }
