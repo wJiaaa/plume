@@ -221,7 +221,14 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		streamOpts.RetrySource = retrySrc
 		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 		var endOnce sync.Once
-		finishBusTurn := func() { endOnce.Do(endTurn) }
+		finishBusTurn := func() {
+			endOnce.Do(func() {
+				endTurn()
+				if a.AgentRuntime.Wakeups != nil && sessionID != "" {
+					a.AgentRuntime.Wakeups.MarkTurnEnded(sessionID, "")
+				}
+			})
+		}
 		defer finishBusTurn()
 
 		deps := turnhost.CallbackDeps{
@@ -255,7 +262,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			PermissionTightened: permTightenedSnap || effPerm != globalPermSnap,
 			Prompt:              promptCfg,
 			WindowTokens:        modelSnap.ContextTokens,
-			Approver:            turnhost.WrapPhase6Approver(&a.App, sessionID, scopeSnap.CWD, turnhost.BuildApprover(deps)),
+			Approver:            turnhost.WrapPhase6Approver(&a.App, sessionID, scopeSnap, effPerm, planModeSnap, turnhost.BuildApprover(deps)),
 			HumanRequester:      turnhost.BuildHumanRequester(&a.App, sessionID),
 			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(&a.App, a.startTurn),
 			OnPlanApproved: func(enableAuto bool) {

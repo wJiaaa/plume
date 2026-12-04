@@ -65,10 +65,14 @@ func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
 		Reduced:  a.ReduceMotion(c),
 		OnViewRecords: func() {
 			if a.Bus.OpenHookRunsModal != nil {
-				a.Bus.OpenHookRunsModal(a.CurrentID)
+				// 设置页为全局运行记录入口，传空 sessionID 展示全部会话记录。
+				a.Bus.OpenHookRunsModal("")
 			}
 		},
 		OnChanged: func() {
+			if a.Bus.RefreshPendingHooks != nil {
+				a.Bus.RefreshPendingHooks(a.CurrentSessionCWD())
+			}
 			if a.Update != nil {
 				a.Update(func() {})
 			}
@@ -107,7 +111,11 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 		WorkspaceRoot: a.CurrentSessionCWD(),
 		Projects:      projects,
 		Reduced:       a.ReduceMotion(c),
+		LifeCtx:       a.LifeCtx,
+		Update:        a.Update,
 		OnOpenFileAtLine: func(filePath string, line int) {
+			a.SettingsOpen = false
+			a.AgentRuntime.LeaveExtensions()
 			if a.Bus.OpenFilePreviewAtLine != nil {
 				a.Bus.OpenFilePreviewAtLine(c, filePath, line)
 				return

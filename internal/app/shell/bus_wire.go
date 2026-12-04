@@ -131,11 +131,11 @@ func (a *app) wireBus() {
 	a.Bus.RequestPermissionModeChange = bind1(s, chattools.RequestPermissionModeChange)
 	a.Bus.SyncSessionModelAndEffortOnSwitch = bind0(s, chatmodelmenu.SyncSessionModelAndEffortOnSwitch)
 	a.Bus.OnWorkspaceChanged = bind0(s, sidebarproj.OnWorkspaceChanged)
-	a.Bus.OnSessionArchivedOrDeleted = func(sid string, archived, deleted bool) {
-		if archived || deleted {
+	a.Bus.OnSessionArchivedOrDeleted = func(sid string, deleted, wasArchived bool) {
+		if !deleted && !wasArchived {
 			turnhost.OnSessionArchivedRuntime(s, sid)
 		}
-		deskwin.OnSessionArchivedOrDeleted(s, sid, archived, deleted)
+		deskwin.OnSessionArchivedOrDeleted(s, sid, deleted, wasArchived)
 	}
 	a.Bus.RestoreSessionPanelState = bind1(s, deskwin.RestoreSessionPanelState)
 	a.Bus.ExportAllSQLite = a.exportAllSQLite
@@ -369,26 +369,17 @@ func (a *app) wireBus() {
 	a.Bus.RunProjectScript = func(c *ui.Context, sid, projectID, cwd, scriptID string) {
 		turnhost.RunProjectScript(s, c, sid, projectID, cwd, scriptID)
 	}
-	a.Bus.StopProjectScript = func(sid, jobID string) {
-		turnhost.StopProjectScript(s, sid, jobID)
-	}
-	a.Bus.BuildExtensionsHubPage = func(c *ui.Context, p theme.Palette) {
-		turnhost.BuildExtensionsHubPage(s, c, p)
-	}
-	a.Bus.BuildExtensionsOverlays = func(c *ui.Context, p theme.Palette) {
-		turnhost.BuildExtensionsOverlays(s, c, p)
-	}
-	a.Bus.BuildComposerExtWidgets = func(c *ui.Context, p theme.Palette) {
-		turnhost.BuildComposerExtWidgets(s, c, p)
-	}
+	a.Bus.StopProjectScript = bind2(s, turnhost.StopProjectScript)
+	a.Bus.RevealProjectScript = bind2(s, turnhost.RevealProjectScript)
+	a.Bus.RunWorktreeInit = bind2R2(s, turnhost.RunWorktreeInitForSession)
+	a.Bus.HasDiagnosticsModalOpen = bind0R(s, panelframe.HasDiagnosticsModalOpen)
+	a.Bus.HasDiagnosticsPopoverOpen = bind0R(s, panelframe.HasDiagnosticsPopoverOpen)
+	a.Bus.BuildExtensionsHubPage = bind2(s, turnhost.BuildExtensionsHubPage)
+	a.Bus.BuildExtensionsOverlays = bind2(s, turnhost.BuildExtensionsOverlays)
+	a.Bus.BuildComposerExtWidgets = bind2(s, turnhost.BuildComposerExtWidgets)
 	a.Bus.BuildSettingsExtOverlays = bind2(s, setdialog.BuildSettingsExtOverlays)
-	a.Bus.OpenHookRunsModal = func(sid string) {
-		turnhost.OpenHookRunsModal(s, sid)
-	}
-	a.Bus.OpenMemoryFilePreview = func(path, title string) {
-		turnhost.OpenMemoryFilePreview(s, path, title)
-	}
-	a.Bus.HasExtensionsModalOpen = func() bool {
-		return turnhost.HasExtensionsModalOpen(s)
-	}
+	a.Bus.OpenHookRunsModal = bind1(s, turnhost.OpenHookRunsModal)
+	a.Bus.OpenMemoryFilePreview = bind2(s, turnhost.OpenMemoryFilePreview)
+	a.Bus.HasExtensionsModalOpen = bind0R(s, turnhost.HasExtensionsModalOpen)
+	a.Bus.RefreshPendingHooks = bind1(s, turnhost.RefreshPendingHooksForWorkspace)
 }

@@ -3,6 +3,7 @@ package overlays
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -51,6 +52,14 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 			primary = &cp
 		}
 	}
+	var importable []corescripts.ProjectScript
+	if includeDetails {
+		projectRoot := host.CWD
+		if proj != nil && strings.TrimSpace(proj.Path) != "" {
+			projectRoot = proj.Path
+		}
+		importable = a.loadCachedImportableScripts(projectRoot, scList)
+	}
 	if a.AgentRuntime.RunningScripts != nil && sid != "" {
 		runInfo = a.AgentRuntime.RunningScripts[sid]
 	}
@@ -66,18 +75,19 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		return err
 	}
 	ctx := envreg.ProviderContext{
-		Messages:        m,
-		EnvState:        &a.EnvCard,
-		Runtime:         &a.AgentRuntime.EnvRuntime,
-		Host:            host,
-		ProjectID:       projectID,
-		Scripts:         scList,
-		PrimaryScript:   primary,
-		RunningScript:   runInfo,
-		Jobs:            jobs,
-		Endpoints:       a.AgentRuntime.JobsPanel.Endpoints,
-		Wakeups:         wakes,
-		CompactionCount: compCount,
+		Messages:          m,
+		EnvState:          &a.EnvCard,
+		Runtime:           &a.AgentRuntime.EnvRuntime,
+		Host:              host,
+		ProjectID:         projectID,
+		Scripts:           scList,
+		PrimaryScript:     primary,
+		ImportableScripts: importable,
+		RunningScript:     runInfo,
+		Jobs:              jobs,
+		Endpoints:         a.AgentRuntime.JobsPanel.Endpoints,
+		Wakeups:           wakes,
+		CompactionCount:   compCount,
 		Opener: envreg.URLOpenerFunc{
 			Open:           func(rawURL, _ string) error { return openExt(rawURL) },
 			OpenExternalFn: openExt,
@@ -118,7 +128,13 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 			}
 		}
 	}
-	ctx.OnOpenJob = func(_, jobID string) {
+	ctx.OnOpenJob = func(targetSID, jobID string) {
+		if runInfo != nil && runInfo.JobID != "" && runInfo.JobID == jobID {
+			if a.Bus.RevealProjectScript != nil {
+				a.Bus.RevealProjectScript(targetSID, jobID)
+				return
+			}
+		}
 		if a.Bus.OpenTasksPanel != nil {
 			a.Bus.OpenTasksPanel(c, jobID)
 		}
@@ -132,7 +148,9 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	}
 	ctx.OnCancelWakeup = func(targetSID, wakeID string) {
 		if a.AgentRuntime.Wakeups != nil {
-			_, _ = a.AgentRuntime.Wakeups.Delete(targetSID, wakeID)
+			if _, ok := a.AgentRuntime.Wakeups.Delete(targetSID, wakeID); !ok {
+				a.PushToast(ui.Toast{Title: "取消定时唤醒失败：任务不存在或已结束", Type: "error"})
+			}
 		}
 	}
 	ctx.OnOpenTrace = func(targetSID string) {
@@ -141,6 +159,52 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		}
 	}
 	return ctx
+}
+
+const repoScriptsCacheTTL = 10 * time.Second
+
+// loadCachedImportableScripts 异步只读缓存仓库根目录 .plume/scripts.json 中的可导入脚本，
+// 绝不每帧扫盘且绝不自动执行；已配置的脚本按名称去重过滤。
+func (a *view) loadCachedImportableScripts(projectRoot string, configured []corescripts.ProjectScript) []corescripts.ProjectScript {
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		return nil
+	}
+	cache := &a.AgentRuntime.RepoScriptsCache
+	fresh := cache.Root == root && !cache.At.IsZero() && time.Since(cache.At) < repoScriptsCacheTTL
+	if !fresh && (!cache.Loading || cache.Root != root) {
+		if cache.Root != root {
+			cache.Root = root
+			cache.Scripts = nil
+			cache.At = time.Time{}
+		}
+		cache.Gen++
+		gen := cache.Gen
+		if a.Update == nil {
+			res := corescripts.LoadRepoScripts(root)
+			cache.Scripts = res.Scripts
+			cache.At = time.Now()
+			cache.Loading = false
+		} else {
+			cache.Loading = true
+			update := a.Update
+			go func() {
+				res := corescripts.LoadRepoScripts(root)
+				update(func() {
+					if a.AgentRuntime.RepoScriptsCache.Gen != gen {
+						return
+					}
+					a.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
+					a.AgentRuntime.RepoScriptsCache.At = time.Now()
+					a.AgentRuntime.RepoScriptsCache.Loading = false
+				})
+			}()
+		}
+	}
+	if cache.Root != root || len(cache.Scripts) == 0 {
+		return nil
+	}
+	return corescripts.FilterImportableScripts(configured, cache.Scripts)
 }
 
 func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {

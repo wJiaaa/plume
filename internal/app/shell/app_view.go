@@ -164,6 +164,7 @@ func (a *app) view(c *ui.Context) {
 	}
 
 	reduced := a.ReduceMotion(c)
+	inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
 	if hasHeaderBar {
 		headerH := max(bar.Height, kit.NativeHeaderHeight)
@@ -177,7 +178,9 @@ func (a *app) view(c *ui.Context) {
 		root.Children(func() {
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
-				sidebarrail.BuildTopToolbarControls(&a.App, c, p)
+				if !inExtensions {
+					sidebarrail.BuildTopToolbarControls(&a.App, c, p)
+				}
 				if runtime.GOOS == "windows" {
 					ui.Spacer(c)
 					deskbridge.BuildWindowsCaptionButtons(&a.App, c, p, headerH)
@@ -185,13 +188,20 @@ func (a *app) view(c *ui.Context) {
 			})
 			ui.Row(c.Key("shell-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 				var resizeEdgeActive, panelEdgeActive bool
-				sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, 0)
 				targetSidebarW := float32(0)
 				if inlineSidebarOpen {
 					targetSidebarW = sidebarW
 				}
 				panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-				panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, 0)
+				if !inExtensions {
+					sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, 0)
+					targetSidebarW = 0
+					if inlineSidebarOpen {
+						targetSidebarW = sidebarW
+					}
+					panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
+					panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, 0)
+				}
 				sidebarrail.BuildRail(&a.App, c, p, 0)
 				ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
 					Padding(0, kit.CardInset, kit.CardInset, 0).Children(func() {
@@ -218,7 +228,9 @@ func (a *app) view(c *ui.Context) {
 					})
 				})
 			})
-			panelframe.BuildPanelToggle(&a.App, c, p, headerH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8)
+			if !inExtensions {
+				panelframe.BuildPanelToggle(&a.App, c, p, headerH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8)
+			}
 		})
 	} else {
 		topBarH := max(bar.Height, kit.MainToolbarHeight)
@@ -236,13 +248,20 @@ func (a *app) view(c *ui.Context) {
 
 		root.Children(func() {
 			var resizeEdgeActive, panelEdgeActive bool
-			sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topBarH)
 			targetSidebarW := float32(0)
 			if inlineSidebarOpen {
 				targetSidebarW = sidebarW
 			}
 			panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-			panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, topBarH)
+			if !inExtensions {
+				sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topBarH)
+				targetSidebarW = 0
+				if inlineSidebarOpen {
+					targetSidebarW = sidebarW
+				}
+				panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
+				panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, topBarH)
+			}
 			sidebarrail.BuildRail(&a.App, c, p, topBarH)
 
 			ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
@@ -250,6 +269,11 @@ func (a *app) view(c *ui.Context) {
 				titlePadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
 					Padding(0, kit.CardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
+					if inExtensions {
+						// 扩展页隐藏旧对话标题、环境卡片开关与面板顶栏，仅保留窗口拖拽区。
+						ui.Box(c.Key("ext-top-drag")).Grow(1).FillHeight().DragWindow()
+						return
+					}
 					showTitle := a.hasActiveChatTitle()
 					sidebarrail.BuildSidebarTopRow(&a.App, c, p, topBarH, sidebarW, openProgress, navStartX+sidebarrail.TopToolbarWidth, showTitle || panelFull)
 					if !panelFull {
@@ -275,8 +299,10 @@ func (a *app) view(c *ui.Context) {
 					})
 				})
 			})
-			sidebarrail.BuildTopToolbar(&a.App, c, p, navStartX, topBarH)
-			panelframe.BuildPanelToggle(&a.App, c, p, (topBarH-28)/2, panelToggleRight)
+			if !inExtensions {
+				sidebarrail.BuildTopToolbar(&a.App, c, p, navStartX, topBarH)
+				panelframe.BuildPanelToggle(&a.App, c, p, (topBarH-28)/2, panelToggleRight)
+			}
 		})
 	}
 

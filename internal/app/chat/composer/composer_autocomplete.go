@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands/skills"
 	"plume/internal/infra/locales"
@@ -207,6 +208,28 @@ func (a *view) mcpManager() *mcp.Manager {
 		return nil
 	}
 	return a.AgentRuntime.ExtBundle.MCP
+}
+
+// mcpPromptsSignature 计算当前已连接 MCP 服务器 prompt 列表的内容签名，用于斜杠补全缓存失效判定。
+func (a *view) mcpPromptsSignature(kind state.ComposerTriggerKind) uint64 {
+	if kind != state.TriggerSlash {
+		return 0
+	}
+	mgr := a.mcpManager()
+	if mgr == nil {
+		return 0
+	}
+	prompts := mgr.ListPromptCommands()
+	if len(prompts) == 0 {
+		return 0
+	}
+	var sig uint64 = 14695981039346656037
+	for _, pc := range prompts {
+		sig = kit.FnvMixString(sig, pc.CommandName)
+		sig = kit.FnvMixString(sig, pc.ServerName)
+		sig = kit.FnvMixString(sig, pc.Template.Description)
+	}
+	return sig
 }
 
 func (a *view) skillManager() *skills.SkillManager {

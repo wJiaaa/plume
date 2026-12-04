@@ -116,17 +116,18 @@ func (a *view) syncComposerAutocomplete(c *ui.Context) {
 		nowMin = c.Now().Unix() / 60
 	}
 	cacheKey := state.AcItemsCacheKey{
-		Trig:         trig,
-		FileCacheGen: a.Ac.FileCacheGen,
-		ExtCacheGen:  a.Ac.ExtCacheGen,
-		Locale:       c.Locale(),
-		CurrentID:    a.CurrentID,
-		SessionsSig:  sessionsSig,
-		TouchedSig:   touchedSig,
-		NowMin:       nowMin,
-		FilesLen:     len(a.Ac.Files),
-		CommandsLen:  len(a.Ac.Commands),
-		SkillsLen:    len(a.Ac.Skills),
+		Trig:          trig,
+		FileCacheGen:  a.Ac.FileCacheGen,
+		ExtCacheGen:   a.Ac.ExtCacheGen,
+		Locale:        c.Locale(),
+		CurrentID:     a.CurrentID,
+		SessionsSig:   sessionsSig,
+		TouchedSig:    touchedSig,
+		MCPPromptsSig: a.mcpPromptsSignature(trig.Kind),
+		NowMin:        nowMin,
+		FilesLen:      len(a.Ac.Files),
+		CommandsLen:   len(a.Ac.Commands),
+		SkillsLen:     len(a.Ac.Skills),
 	}
 	var items []state.AcItem
 	if a.Ac.CachedItemsValid && a.Ac.CachedItemsKey == cacheKey {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -14,11 +15,20 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 )
+
+func postUI(s *state.App, fn func()) {
+	if s != nil && s.Update != nil {
+		s.Update(fn)
+		return
+	}
+	fn()
+}
 
 // InitPhase6Runtime 初始化 Phase 6 扩展总成 Bundle，注册全部扩展工具、Agent 钩子、动态过滤、skill:// 与 mcp:// 资源及会话生命周期。
 func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
@@ -26,11 +36,14 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 		return
 	}
 	cfg := toolsext.BundleConfig{
-		DataDir:     s.DataDir,
-		Scratch:     s.AgentRuntime.ScratchMgr,
-		Diagnostics: s.AgentRuntime.Diagnostics,
-		TrashFunc:   mygo.Shell.TrashItem,
-		AlwaysAllow: s.AlwaysAllow,
+		DataDir:              s.DataDir,
+		Scratch:              s.AgentRuntime.ScratchMgr,
+		Diagnostics:          s.AgentRuntime.Diagnostics,
+		TrashFunc:            mygo.Shell.TrashItem,
+		AlwaysAllow:          s.AlwaysAllow,
+		WebFetchBlockPrivate: true,
+		SessionSource:        newStoreSessionSource(s),
+		Summarizer:           newAppMemorySummarizer(s),
 		ElicitHandler: func(ctx context.Context, req mcp.ElicitContext) (mcp.ElicitAnswer, error) {
 			return handleMCPElicitation(s, ctx, req)
 		},
@@ -46,8 +59,16 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 			if reg != nil && s.AgentRuntime.ExtBundle != nil {
 				toolsext.SyncMCPToolsToRegistry(reg, s.AgentRuntime.ExtBundle)
 			}
+			refresh := func() {
+				InvalidateExtensionsHubCache(s)
+				if s.Bus.InvalidateAutocompleteCaches != nil {
+					s.Bus.InvalidateAutocompleteCaches()
+				}
+			}
 			if s.Update != nil {
-				s.Update(func() {})
+				s.Update(refresh)
+			} else {
+				refresh()
 			}
 		},
 		OnError: func(err error) {
@@ -89,8 +110,16 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 	SyncMCPServersForApp(s, false)
 }
 
-// WrapPhase6Approver 将 PermissionRequest 钩子与不可绕过安全护栏无侵入挂载到单轮宿主审批器外层。
-func WrapPhase6Approver(s *state.App, sessionID, cwd string, base agent.Approver) agent.Approver {
+// WrapPhase6Approver 将 PermissionRequest 钩子与不可绕过安全护栏无侵入挂载到单轮宿主审批器外层，
+// 完整透传单轮工作区 Scope（含 CWD/ExtraRoots/DataDir/ScratchDirs）、收紧后的权限模式与计划只读态。
+func WrapPhase6Approver(
+	s *state.App,
+	sessionID string,
+	scope state.WorkspaceScope,
+	effPerm agent.PermissionMode,
+	effectiveReadOnly bool,
+	base agent.Approver,
+) agent.Approver {
 	if s == nil || s.AgentRuntime.ExtBundle == nil {
 		return base
 	}
@@ -98,13 +127,48 @@ func WrapPhase6Approver(s *state.App, sessionID, cwd string, base agent.Approver
 	if hb == nil {
 		return base
 	}
-	tc := &agent.ToolContext{
-		SessionID:  sessionID,
-		Permission: s.Prefs.ResolvedPermissionMode(),
+	if strings.TrimSpace(scope.DataDir) == "" {
+		scope.DataDir = s.DataDir
 	}
-	tc.Scope.CWD = cwd
-	tc.Scope.DataDir = s.DataDir
+	if effPerm == "" {
+		effPerm = s.Prefs.ResolvedPermissionMode()
+	}
+	tc := &agent.ToolContext{
+		SessionID:         sessionID,
+		Scope:             scope,
+		Permission:        agent.NormalizePermissionMode(effPerm),
+		EffectiveReadOnly: effectiveReadOnly,
+	}
 	return hb.WrapApprover(tc, nil, base)
+}
+
+// onSessionArchivedPhase6 在会话归档时触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态。
+func onSessionArchivedPhase6(s *state.App, sessionID string) {
+	if s == nil || s.AgentRuntime.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	b := s.AgentRuntime.ExtBundle
+	cwd := s.SessionCWD(sessionID)
+	if cwd == "" {
+		cwd = b.SessionCWD(sessionID)
+	}
+	if hb := b.HooksBridge(); hb != nil {
+		parent := s.LifeCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		if _, err := hb.DispatchSessionEnd(ctx, sessionID, cwd, hooks.SessionEndArchived); err != nil {
+			log.Printf("plume: dispatch SessionEnd(archived) hook for %q failed: %v", sessionID, err)
+		}
+		cancel()
+	}
+	if b.MCP != nil {
+		b.MCP.CloseSession(sessionID)
+	}
+	if b.LSP != nil {
+		b.LSP.DetachSession(sessionID)
+	}
 }
 
 // OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 LSP/Memory/SkillTools、刷新待审核项目钩子并增量同步项目 MCP。
@@ -115,6 +179,7 @@ func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
 	if strings.TrimSpace(sessionID) != "" {
 		s.AgentRuntime.ExtBundle.OnSessionWorkspaceChanged(sessionID, cwd)
 	}
+	InvalidateExtensionsHubCache(s)
 	RefreshPendingHooksForWorkspace(s, cwd)
 	SyncMCPServersForApp(s, false)
 }
@@ -150,24 +215,31 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		return mcp.ElicitAnswer{Action: mcp.ElicitDecline}, nil
 	}
 	ansCh := make(chan mcp.ElicitAnswer, 1)
+	var (
+		tokVal   atomic.Uint64
+		canceled atomic.Bool
+	)
 	s.Update(func() {
-		s.AgentRuntime.Elicitation.Open(req, 0, func(ans mcp.ElicitAnswer) error {
+		if canceled.Load() || ctx.Err() != nil {
+			return
+		}
+		tok := s.AgentRuntime.Elicitation.Enqueue(req, func(ans mcp.ElicitAnswer) error {
 			select {
 			case ansCh <- ans:
 			default:
 			}
 			return nil
 		})
+		tokVal.Store(tok)
 	})
 	select {
 	case ans := <-ansCh:
 		return ans, nil
 	case <-ctx.Done():
+		canceled.Store(true)
 		s.Update(func() {
-			if s.AgentRuntime.Elicitation.Active != nil &&
-				s.AgentRuntime.Elicitation.Active.ServerID == req.ServerID &&
-				s.AgentRuntime.Elicitation.Active.SessionID == req.SessionID {
-				s.AgentRuntime.Elicitation.Close()
+			if tok := tokVal.Load(); tok != 0 {
+				s.AgentRuntime.Elicitation.CancelByToken(tok)
 			}
 		})
 		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, ctx.Err()

@@ -17,6 +17,9 @@ import (
 
 // 与原生菜单栏对齐：仅在设置页开启且无子模态阻塞时，允许 Cmd/Ctrl+K 与 Cmd/Ctrl+N 切出设置页。
 func (a *app) handleGlobalShortcuts(c *ui.Context) {
+	leaveExtensions := func() {
+		a.AgentRuntime.LeaveExtensions()
+	}
 	if deskbridge.HasModalBackdropOpen(&a.App) {
 		if a.CmdKOpen && c.Shortcut(ui.Cmd, ui.KeyK) {
 			deskoverlays.ToggleCmdK(&a.App, c)
@@ -33,6 +36,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 				a.SettingsOpen = false
 				a.CmdKOpen = false
 				a.CloseTransientPopovers()
+				leaveExtensions()
 				a.openSession("")
 				return
 			}
@@ -51,6 +55,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.CmdKOpen {
+		leaveExtensions()
 		a.openSession("")
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyBackquote) && !a.CmdKOpen {
@@ -70,10 +75,12 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyJ) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
+		leaveExtensions()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelTasks)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyL) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
+		leaveExtensions()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelTrace)
 	}
 	if !a.CmdKOpen && a.PanelOpen {
@@ -85,8 +92,9 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		}
 	}
 	if !a.hasAnyOverlayOpen() {
+		inExt := a.AgentRuntime.SidebarNav.IsExtensions()
 		escapeHandled := false
-		if a.PanelOpen && a.PanelHeader.Maximized && !panelframe.PanelConsumesEscape(&a.App, c) && c.Shortcut(0, ui.KeyEscape) {
+		if !inExt && a.PanelOpen && a.PanelHeader.Maximized && !panelframe.PanelConsumesEscape(&a.App, c) && c.Shortcut(0, ui.KeyEscape) {
 			panelframe.SetPanelMaximized(&a.App, c, false)
 			escapeHandled = true
 		}
@@ -97,7 +105,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 			if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
 				a.stepHistory(1)
 			}
-			if !escapeHandled && a.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App) && c.Shortcut(0, ui.KeyEscape) {
+			if !escapeHandled && !inExt && a.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App) && c.Shortcut(0, ui.KeyEscape) {
 				a.stopCurrent()
 			}
 		}

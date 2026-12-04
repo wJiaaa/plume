@@ -42,7 +42,10 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return deskbridge.HasModalBackdropOpen(&a.App) || a.HasSessionOverlay() || a.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.ProjectPickerOpen || a.BranchMenuOpen || a.PermMenuOpen || a.ModelMenuOpen ||
 		a.NotifyMenuOpen || a.ContextMenuOpen || a.ThinkingMenuOpen || a.PanelAddMenuOpen ||
-		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu()
+		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() ||
+		a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
+		(a.Bus.HasDiagnosticsPopoverOpen != nil && a.Bus.HasDiagnosticsPopoverOpen()) ||
+		(a.Bus.HasDiagnosticsModalOpen != nil && a.Bus.HasDiagnosticsModalOpen())
 }
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。

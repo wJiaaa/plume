@@ -2,7 +2,6 @@
 package turnhost
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -11,9 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
-
-	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
@@ -30,11 +26,11 @@ func userMCPConfigPath(s *state.App) string {
 	return filepath.Join(s.DataDir, "mcp", "servers.json")
 }
 
-// loadMCPConfigs 读取用户级 servers.json（含预留 plugins 段）、项目级 .plume/mcp.json|.mcp.json 与 Magpie 外部托管服务。
+// loadMCPConfigs 读取用户级 servers.json（经 Vault 解密并保留 plugins 段）、项目级 .plume/mcp.json|.mcp.json 与 Magpie 外部托管服务。
 func loadMCPConfigs(s *state.App) (store.ConfigFile, []store.ServerConfig, []store.ServerConfig) {
 	var userCfg store.ConfigFile
 	if p := userMCPConfigPath(s); p != "" {
-		if cfg, err := store.ReadConfigFile(p); err == nil {
+		if cfg, err := readUserMCPConfig(s, p); err == nil {
 			userCfg = cfg
 		} else {
 			log.Printf("plume: read user mcp config %q: %v", p, err)
@@ -80,6 +76,7 @@ func SyncMCPServersForApp(s *state.App, retry bool) {
 	all = append(all, projSrvs...)
 	all = append(all, extSrvs...)
 	s.AgentRuntime.ExtBundle.MCP.Sync(all, retry)
+	InvalidateExtensionsHubCache(s)
 }
 
 func buildConnectorItems(s *state.App, b *toolsext.Bundle, userCfg store.ConfigFile, projSrvs, extSrvs []store.ServerConfig) []stateext.ConnectorItem {
@@ -127,7 +124,7 @@ func buildConnectorItems(s *state.App, b *toolsext.Bundle, userCfg store.ConfigF
 			extLabel = "Magpie"
 		}
 		out = append(out, stateext.ConnectorItem{
-			Config:        srv,
+			Config:        sanitizeServerConfigForUI(srv),
 			Status:        st,
 			Tools:         entries,
 			Vars:          buildServerVarViews(srv),
@@ -166,14 +163,14 @@ func mutateMCPServerConfig(s *state.App, serverID string, mutate func(cfg *mcp.S
 	}
 	userPath := userMCPConfigPath(s)
 	if userPath != "" {
-		cfg, err := store.ReadConfigFile(userPath)
+		cfg, err := readUserMCPConfig(s, userPath)
 		if err != nil {
 			return err
 		}
 		for i := range cfg.Servers {
 			if cfg.Servers[i].ID == serverID {
 				mutate(&cfg.Servers[i])
-				if err := store.WriteConfigFile(userPath, cfg); err != nil {
+				if err := writeUserMCPConfig(s, userPath, cfg); err != nil {
 					return err
 				}
 				SyncMCPServersForApp(s, false)
@@ -189,6 +186,9 @@ func mutateMCPServerConfig(s *state.App, serverID string, mutate func(cfg *mcp.S
 		for i := range srvs {
 			if srvs[i].ID == serverID {
 				mutate(&srvs[i])
+				if err := validateProjectServerNoPlaintextSecrets(srvs[i]); err != nil {
+					return err
+				}
 				if err := store.WriteProjectServers(cwd, srvs); err != nil {
 					return err
 				}
@@ -228,6 +228,9 @@ func saveMCPServerDraft(s *state.App, cwd string, scope store.ConfigScope, editi
 		}
 		next := store.ApplyDraft(draft, id, prev)
 		next.Scope = store.ScopeProject
+		if err := validateProjectServerNoPlaintextSecrets(next); err != nil {
+			return err
+		}
 		if idx >= 0 {
 			srvs[idx] = next
 		} else {
@@ -244,7 +247,7 @@ func saveMCPServerDraft(s *state.App, cwd string, scope store.ConfigScope, editi
 	if userPath == "" {
 		return errors.New("数据目录不可用，无法保存连接器")
 	}
-	cfg, err := store.ReadConfigFile(userPath)
+	cfg, err := readUserMCPConfig(s, userPath)
 	if err != nil {
 		return err
 	}
@@ -269,7 +272,7 @@ func saveMCPServerDraft(s *state.App, cwd string, scope store.ConfigScope, editi
 	} else {
 		cfg.Servers = append(cfg.Servers, next)
 	}
-	if err := store.WriteConfigFile(userPath, cfg); err != nil {
+	if err := writeUserMCPConfig(s, userPath, cfg); err != nil {
 		return err
 	}
 	SyncMCPServersForApp(s, true)
@@ -279,7 +282,7 @@ func saveMCPServerDraft(s *state.App, cwd string, scope store.ConfigScope, editi
 func deleteMCPServerByID(s *state.App, b *toolsext.Bundle, serverID string) error {
 	var removed *store.ServerConfig
 	if userPath := userMCPConfigPath(s); userPath != "" {
-		cfg, err := store.ReadConfigFile(userPath)
+		cfg, err := readUserMCPConfig(s, userPath)
 		if err != nil {
 			return err
 		}
@@ -288,7 +291,7 @@ func deleteMCPServerByID(s *state.App, b *toolsext.Bundle, serverID string) erro
 				cp := cfg.Servers[i].Clone()
 				removed = &cp
 				cfg.Servers = append(cfg.Servers[:i], cfg.Servers[i+1:]...)
-				if err := store.WriteConfigFile(userPath, cfg); err != nil {
+				if err := writeUserMCPConfig(s, userPath, cfg); err != nil {
 					return err
 				}
 				break
@@ -336,54 +339,6 @@ func findMCPServerConfig(s *state.App, serverID string) (mcp.ServerConfig, bool)
 		}
 	}
 	return mcp.ServerConfig{}, false
-}
-
-func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
-	if b == nil || b.MCP == nil {
-		return errors.New("MCP 运行时未初始化")
-	}
-	srv, ok := findMCPServerConfig(s, serverID)
-	if !ok {
-		return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
-	}
-	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
-	notify()
-	parentCtx := s.LifeCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-		defer cancel()
-		_, err := b.MCP.LoginDefault(ctx, srv, mygo.Shell.OpenExternal)
-		if s.Update != nil {
-			s.Update(func() {
-				s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
-				if err != nil {
-					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-				} else {
-					s.AgentRuntime.ExtensionsHub.ActionError = ""
-					s.AgentRuntime.ExtensionsHub.ActionNotice = "已完成 OAuth 授权并重新连接：" + srv.Name
-				}
-			})
-		}
-	}()
-	return nil
-}
-
-func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
-	if b == nil || b.MCP == nil {
-		return errors.New("MCP 运行时未初始化")
-	}
-	srv, ok := findMCPServerConfig(s, serverID)
-	if !ok {
-		return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	err := b.MCP.Logout(ctx, srv)
-	notify()
-	return err
 }
 
 func newMCPServerID() string {

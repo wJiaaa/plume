@@ -3,7 +3,6 @@ package turnhost
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -27,40 +26,36 @@ import (
 func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	b := s.AgentRuntime.ExtBundle
 	cwd := s.CurrentSessionCWD()
-	skillRes := loadSkillsForWorkspace(b, cwd)
-	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
-	plugins := stateext.PluginEntriesFromConfig(userCfg)
-	connectors := buildConnectorItems(s, b, userCfg, projSrvs, extSrvs)
-
-	magpieSum := stateext.MagpieSummary{
-		Connected:      s.Gateway.Connected || len(extSrvs) > 0,
-		RootDir:        filepath.Join(s.DataDir, "magpie"),
-		MCPServerCount: len(extSrvs),
-	}
-	if b != nil {
-		if gi, err := skills.LoadMagpieGlobalInstruction(b.MagpieRoot, false); err == nil && gi != nil && strings.TrimSpace(gi.Content) != "" {
-			magpieSum.GlobalInstructionPresent = true
-			magpieSum.GlobalInstructionPath = gi.Path
-			magpieSum.GlobalInstructionTrunc = gi.Truncated
-		}
-	}
+	snap := loadExtensionsHubSnapshot(s, cwd)
 
 	notify := func() {
 		if s.Update != nil {
 			s.Update(func() {})
 		}
 	}
+	invalidateHub := func() {
+		InvalidateExtensionsHubCache(s)
+		notify()
+	}
+	invalidateSkills := func() {
+		InvalidateExtensionsHubCache(s)
+		if s.Bus.InvalidateAutocompleteCaches != nil {
+			s.Bus.InvalidateAutocompleteCaches()
+		}
+		notify()
+	}
 
 	h := sidebarext.HubHost{
 		WorkspaceDir: cwd,
 		Reduced:      s.ReduceMotion(c),
-		SkillResult:  skillRes,
-		Connectors:   connectors,
-		Magpie:       magpieSum,
-		Plugins:      plugins,
+		SkillResult:  snap.skillRes,
+		Connectors:   snap.connectors,
+		Magpie:       snap.magpieSum,
+		Plugins:      snap.plugins,
 		OnRefresh: func() {
+			InvalidateExtensionsHubCache(s)
 			SyncMCPServersForApp(s, false)
-			notify()
+			invalidateSkills()
 		},
 		OnOpenPath: func(path string) error {
 			return mygo.Shell.OpenPath(path)
@@ -73,50 +68,56 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			}
 		},
 		OnReadSkillFile: readSkillFileSafe,
-		OnSaveSkillFile: saveSkillFileSafe,
-		OnDiffSkills:    skills.DiffSkillFiles,
+		OnSaveSkillFile: func(path, content string) error {
+			err := saveSkillFileSafe(path, content)
+			if err == nil {
+				invalidateSkills()
+			}
+			return err
+		},
+		OnDiffSkills: skills.DiffSkillFiles,
 	}
 	if b != nil && b.Skills != nil {
 		h.OnToggleSkill = func(skillPath string, enabled bool) error {
 			err := b.Skills.SetEnabled(cwd, []string{skillPath}, enabled)
-			notify()
+			invalidateSkills()
 			return err
 		}
 		h.OnToggleCollection = func(colID string, enabled bool) error {
 			err := b.Skills.SetCollectionEnabled(cwd, colID, enabled)
-			notify()
+			invalidateSkills()
 			return err
 		}
 		h.OnSetPreferred = func(skillName, chosenPath string) error {
 			err := b.Skills.SetPreferred(cwd, skillName, chosenPath)
-			notify()
+			invalidateSkills()
 			return err
 		}
 		h.OnTrashSkill = func(skillPath string) error {
 			err := b.Skills.DeleteSkill(cwd, skillPath)
-			notify()
+			invalidateSkills()
 			return err
 		}
 	}
 	if b != nil && b.MCP != nil {
 		h.OnToggleServer = func(serverID string, enabled bool) error {
 			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Enabled = enabled })
-			notify()
+			invalidateHub()
 			return err
 		}
 		h.OnTogglePinned = func(serverID string, pinned bool) error {
 			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Pinned = pinned })
-			notify()
+			invalidateHub()
 			return err
 		}
 		h.OnTogglePerSession = func(serverID string, perSession bool) error {
 			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.PerSession = perSession })
-			notify()
+			invalidateHub()
 			return err
 		}
 		h.OnToggleTrustReadOnly = func(serverID string, trust bool) error {
 			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.TrustReadOnly = trust })
-			notify()
+			invalidateHub()
 			return err
 		}
 		h.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
@@ -130,20 +131,30 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			} else {
 				err = s.AlwaysAllow.Revoke(grant)
 			}
-			notify()
+			invalidateHub()
 			return err
 		}
 		h.OnReconnectServer = func(serverID string) error {
+			parentCtx := s.LifeCtx
+			if parentCtx == nil {
+				parentCtx = context.Background()
+			}
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(parentCtx, 20*time.Second)
 				defer cancel()
 				err := b.MCP.Reconnect(ctx, serverID)
+				finish := func() {
+					InvalidateExtensionsHubCache(s)
+					if err != nil {
+						s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+					} else {
+						s.AgentRuntime.ExtensionsHub.ActionError = ""
+					}
+				}
 				if s.Update != nil {
-					s.Update(func() {
-						if err != nil {
-							s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-						}
-					})
+					s.Update(finish)
+				} else {
+					finish()
 				}
 			}()
 			notify()
@@ -153,14 +164,14 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			if err := saveMCPServerDraft(s, cwd, scope, editingID, draft); err != nil {
 				return err
 			}
-			notify()
+			invalidateHub()
 			return nil
 		}
 		h.OnDeleteServer = func(serverID string) error {
 			if err := deleteMCPServerByID(s, b, serverID); err != nil {
 				return err
 			}
-			notify()
+			invalidateHub()
 			return nil
 		}
 		h.OnOAuthLogin = func(serverID string) error {
@@ -202,7 +213,11 @@ func BuildExtensionsOverlays(s *state.App, c *ui.Context, p theme.Palette) {
 	if s.AgentRuntime.HookRunsModal.Open {
 		var records []hooks.RunRecord
 		if b := s.AgentRuntime.ExtBundle; b != nil && b.Hooks != nil && b.Hooks.Records() != nil {
-			records = b.Hooks.Records().RecentAll()
+			if sid := strings.TrimSpace(s.AgentRuntime.HookRunsModal.SessionID); sid != "" {
+				records = b.Hooks.Records().RecentBySession(sid)
+			} else {
+				records = b.Hooks.Records().RecentAll()
+			}
 		}
 		sidebarext.BuildHookRunsModal(c, p, &s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
 			Records: records,
@@ -239,7 +254,13 @@ func BuildComposerExtWidgets(s *state.App, c *ui.Context, p theme.Palette) {
 	}
 	if s.AgentRuntime.Elicitation.Active != nil {
 		sidebarext.BuildElicitationCard(c, p, &s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
-			Reduced: s.ReduceMotion(c),
+			Reduced:          s.ReduceMotion(c),
+			CurrentSessionID: s.CurrentID,
+			OnSwitchSession: func(sid string) {
+				if s.Bus.OpenSession != nil {
+					s.Bus.OpenSession(sid)
+				}
+			},
 		})
 	}
 }
@@ -294,11 +315,11 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 			}
 		}
 	}
-	raw, err := os.ReadFile(path)
+	content, _, err := readBoundedMemoryPreview(path, maxMemoryPreviewBytes)
 	if err != nil {
 		s.AgentRuntime.MemoryPreview.ShowError(ref, title, err.Error())
 	} else {
-		s.AgentRuntime.MemoryPreview.Show(ref, title, string(raw))
+		s.AgentRuntime.MemoryPreview.Show(ref, title, content)
 	}
 	if s.Update != nil {
 		s.Update(func() {})

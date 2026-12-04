@@ -2,6 +2,7 @@
 package state
 
 import (
+	"context"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,6 +20,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/project"
+	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -274,7 +276,10 @@ type Bus struct {
 	BuildSetupStatusBar          func(c *ui.Context, p theme.Palette)
 	RunProjectScript             func(c *ui.Context, sessionID, projectID, cwd, scriptID string)
 	StopProjectScript            func(sessionID, jobID string)
-	RefreshTraceForSession       func(sessionID string)
+	RevealProjectScript          func(sessionID, jobID string)
+	RunWorktreeInit              func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	HasDiagnosticsModalOpen      func() bool
+	HasDiagnosticsPopoverOpen    func() bool
 
 	// Phase 6：扩展中心页、MCP Elicitation、钩子审核与运行记录、记忆只读预览与扩展设置子浮层
 	BuildExtensionsHubPage   func(c *ui.Context, p theme.Palette)
@@ -284,4 +289,5 @@ type Bus struct {
 	OpenHookRunsModal        func(sessionID string)
 	OpenMemoryFilePreview    func(path, title string)
 	HasExtensionsModalOpen   func() bool
+	RefreshPendingHooks      func(cwd string)
 }

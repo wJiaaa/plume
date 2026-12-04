@@ -2,6 +2,8 @@
 package state
 
 import (
+	"time"
+
 	statediag "plume/internal/app/state/diagnostics"
 	envreg "plume/internal/app/state/environment/registry"
 	stateext "plume/internal/app/state/extensions"
@@ -13,10 +15,14 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/core/workspace/scratch"
 )
+
+// WorkspaceScope 转发自 core/workspace.Scope，便于 shell/turnhost 透传完整工作区边界而无需越层新增导入。
+type WorkspaceScope = workspace.Scope
 
 // PersonalizationPrefs 转发自 state/prefs，便于垂直业务域直接引用全局个性化偏好结构。
 type PersonalizationPrefs = prefs.PersonalizationPrefs
@@ -27,6 +33,15 @@ type ContextSegment struct {
 	Tokens int
 }
 
+// RepoScriptsCacheState 缓存仓库根目录 .plume/scripts.json 的只读扫描结果，避免环境卡片 60Hz 渲染每帧扫盘。
+type RepoScriptsCacheState struct {
+	Root    string
+	At      time.Time
+	Loading bool
+	Gen     uint64
+	Scripts []corescripts.ProjectScript
+}
+
 // AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器、项目告警缓存、Phase 4 工作流运行态与 Phase 5 诊断/脚本运行态。
 type AgentRuntimeState struct {
 	PromptPresets     *prompt.PresetStore
@@ -35,22 +50,24 @@ type AgentRuntimeState struct {
 	Workflow          statewf.Runtime
 
 	// Phase 5 运行时引擎与界面状态
-	BgJobs          *bgjobs.Manager
-	Wakeups         *wakeups.Manager
-	Diagnostics     *corediag.Store
-	Scripts         *corescripts.Store
-	WorktreeInit    corescripts.WorktreeInitRunner
-	TermExec        bgjobs.TerminalExecutor
-	JobsPanel       statediag.JobsPanelState
-	TracePanel      statediag.TracePanelState
-	ScriptsSettings statediag.ScriptsSettingsState
-	SetupBar        statediag.SetupStatusBar
-	EnvRegistry     *envreg.Registry
-	EnvRuntime      envreg.RuntimeState
-	RunningScripts  map[string]*envreg.RunningScriptInfo
+	BgJobs           *bgjobs.Manager
+	Wakeups          *wakeups.Manager
+	Diagnostics      *corediag.Store
+	Scripts          *corescripts.Store
+	WorktreeInit     corescripts.WorktreeInitRunner
+	TermExec         bgjobs.TerminalExecutor
+	JobsPanel        statediag.JobsPanelState
+	TracePanel       statediag.TracePanelState
+	ScriptsSettings  statediag.ScriptsSettingsState
+	SetupBar         statediag.SetupStatusBar
+	EnvRegistry      *envreg.Registry
+	EnvRuntime       envreg.RuntimeState
+	RunningScripts   map[string]*envreg.RunningScriptInfo
+	RepoScriptsCache RepoScriptsCacheState
 
 	// Phase 6 扩展生态运行时与界面状态
 	ExtBundle         *toolsext.Bundle
+	ExtHubCache       any
 	SidebarNav        stateext.SidebarNavState
 	ExtensionsHub     stateext.HubState
 	Elicitation       stateext.ElicitationState
@@ -61,6 +78,13 @@ type AgentRuntimeState struct {
 	SettingsWebSearch any
 	SettingsIndex     any
 	SettingsMemory    any
+}
+
+// LeaveExtensions 若当前处于活动栏「扩展」页则切回「对话」页。
+func (r *AgentRuntimeState) LeaveExtensions() {
+	if r != nil && r.SidebarNav.IsExtensions() {
+		r.SidebarNav.SwitchTo(stateext.PageChats)
+	}
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

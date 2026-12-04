@@ -162,7 +162,7 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 		cmds = loadRes.Commands
 		scanned = true
 		if !loaded {
-			skills = discoverLocalSkills(snap.cwd, snap.dataDir)
+			skills = discoverManagedSkills(snap.skillMgr, snap.cwd, snap.dataDir)
 			loaded = true
 		}
 		diskEntries := diskCommandsToEntries(cmds)

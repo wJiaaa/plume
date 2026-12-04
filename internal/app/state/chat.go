@@ -248,17 +248,18 @@ type LocalSkill struct {
 }
 
 type AcItemsCacheKey struct {
-	Trig         ComposerTrigger
-	FileCacheGen int
-	ExtCacheGen  int
-	Locale       string
-	CurrentID    string
-	SessionsSig  uint64
-	TouchedSig   uint64
-	NowMin       int64
-	FilesLen     int
-	CommandsLen  int
-	SkillsLen    int
+	Trig          ComposerTrigger
+	FileCacheGen  int
+	ExtCacheGen   int
+	Locale        string
+	CurrentID     string
+	SessionsSig   uint64
+	TouchedSig    uint64
+	MCPPromptsSig uint64
+	NowMin        int64
+	FilesLen      int
+	CommandsLen   int
+	SkillsLen     int
 }
 
 type ComposerAutocompleteState struct {

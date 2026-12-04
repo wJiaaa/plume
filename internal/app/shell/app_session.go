@@ -13,14 +13,13 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
-
-	"plume/internal/app/state"
 )
 
 func (a *app) currentTitle(m locales.Messages) string {
@@ -125,8 +124,8 @@ func (a *app) restoreDraft(sessionID string) {
 	a.Quotes = nil
 }
 
-// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进、各会话草稿与面板状态跟着走。
-func (a *app) openSession(sessionID string) {
+func (a *app) prepareSessionSwitch(sessionID string) {
+	a.AgentRuntime.LeaveExtensions()
 	a.CloseTransientPopovers()
 	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
 	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {
@@ -138,6 +137,11 @@ func (a *app) openSession(sessionID string) {
 	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID {
 		a.AgentRuntime.Workflow.UndoConfirm = nil
 	}
+}
+
+// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进、各会话草稿与面板状态跟着走。
+func (a *app) openSession(sessionID string) {
+	a.prepareSessionSwitch(sessionID)
 	if sessionID != "" {
 		sidebarsess.ExpandParentForSession(&a.App, sessionID)
 		sidebarsess.MarkSessionViewed(&a.App, sessionID)
@@ -173,16 +177,7 @@ func (a *app) stepHistory(delta int) {
 		return
 	}
 	keepFocus := a.History[next] == "" || a.ComposerFocusedLast
-	a.CloseTransientPopovers()
-	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != a.History[next] {
-		a.RevertConfirm = nil
-	}
-	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != a.History[next] {
-		a.AgentRuntime.Workflow.RevertModal = nil
-	}
-	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != a.History[next] {
-		a.AgentRuntime.Workflow.UndoConfirm = nil
-	}
+	a.prepareSessionSwitch(a.History[next])
 	a.saveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(&a.App)
 	a.HistoryIdx = next

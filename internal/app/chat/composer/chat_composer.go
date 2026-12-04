@@ -158,10 +158,10 @@ func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 				}
 				cards.BuildInlineTodoCard(a.App, c, view, colW, p)
 			}
-			if !centered && a.Bus.BuildSetupStatusBar != nil {
+			if a.Bus.BuildSetupStatusBar != nil {
 				a.Bus.BuildSetupStatusBar(c, p)
 			}
-			if !centered && a.Bus.BuildComposerExtWidgets != nil {
+			if a.Bus.BuildComposerExtWidgets != nil {
 				a.Bus.BuildComposerExtWidgets(c, p)
 			}
 			chattools.BuildApprovalBanner(a.App, c, p)

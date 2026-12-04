@@ -1,0 +1,430 @@
+package turnhost
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/content"
+	"plume/internal/core/agent/runtime/mcp/store"
+	"plume/internal/core/agent/runtime/websearch"
+	"plume/internal/core/commands/memory"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+)
+
+func strPtr(v string) *string { return &v }
+
+// TestWave4B_MCPConfigSealOpenSanitizeAndProjectReject 验证 Core P0-2：
+// 1. 用户级 servers.json 写盘前强制调用 Vault SealServers/SealPluginStates，磁盘绝不存明文密钥；
+// 2. 读出解密后仅用于连接池与脱敏 VarView，传给前端 ConnectorItem.Config 时剥离敏感明文；
+// 3. 项目级 .mcp.json 严禁写入明文机密字段，提示改用 ${VAR} 占位符或用户级加密连接器。
+func TestWave4B_MCPConfigSealOpenSanitizeAndProjectReject(t *testing.T) {
+	dataDir := t.TempDir()
+	projDir := t.TempDir()
+	s := &state.App{DataDir: dataDir}
+	InitPhase6Runtime(s, nil)
+	defer ClosePhase6Runtime(s)
+
+	secretToken := "sk-live-secret-token-9876543210"
+	draft := mcp.ServerDraft{
+		Name:      "secure-api",
+		Transport: mcp.TransportHTTP,
+		URL:       "https://api.example.com/mcp",
+		Vars: []mcp.VarDraft{
+			{Name: "Authorization", Value: strPtr("Bearer " + secretToken)},
+			{Name: "X-Client-Name", Value: strPtr("plume-desktop")},
+		},
+	}
+	if err := saveMCPServerDraft(s, projDir, store.ScopeUser, "", draft); err != nil {
+		t.Fatalf("保存用户级 MCP 连接器失败: %v", err)
+	}
+
+	rawDisk, err := os.ReadFile(userMCPConfigPath(s))
+	if err != nil {
+		t.Fatalf("读取用户 servers.json 失败: %v", err)
+	}
+	diskStr := string(rawDisk)
+	if strings.Contains(diskStr, secretToken) {
+		t.Fatalf("用户级 servers.json 绝不允许以明文落盘机密，磁盘内容=%s", diskStr)
+	}
+	if !strings.Contains(diskStr, "plume-sealed:v1:") {
+		t.Fatalf("用户级 servers.json 必须包含 Vault 密文前缀 plume-sealed:v1:，磁盘内容=%s", diskStr)
+	}
+
+	// 验证读出解密后：底层配置拿得到明文以供连接池与 BuildVarView，但前端 ConnectorItem.Config 已剥离敏感值。
+	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
+	if len(userCfg.Servers) != 1 || userCfg.Servers[0].Headers["Authorization"] != "Bearer "+secretToken {
+		t.Fatalf("readUserMCPConfig 应经 OpenServers 还原明文供运行时使用，实际=%+v", userCfg.Servers)
+	}
+	items := buildConnectorItems(s, s.AgentRuntime.ExtBundle, userCfg, projSrvs, extSrvs)
+	if len(items) != 1 {
+		t.Fatalf("期望 1 条连接器视图，实际=%d", len(items))
+	}
+	if got := items[0].Config.Headers["Authorization"]; got != "" {
+		t.Fatalf("传给前端的 ConnectorItem.Config 必须剥离敏感请求头明文，实际=%q", got)
+	}
+	if got := items[0].Config.Headers["X-Client-Name"]; got != "plume-desktop" {
+		t.Fatalf("非敏感请求头应原样保留，实际=%q", got)
+	}
+	var authView *mcp.VarView
+	for i := range items[0].Vars {
+		if items[0].Vars[i].Name == "Authorization" {
+			authView = &items[0].Vars[i]
+		}
+	}
+	if authView == nil || !authView.Secret || !authView.Filled || authView.Value != "" {
+		t.Fatalf("Authorization VarView 应为 Secret+Filled 且不回传明文，实际=%+v", authView)
+	}
+
+	// 验证项目级 .mcp.json 拒绝明文机密，允许 ${VAR} 占位符。
+	if err := saveMCPServerDraft(s, projDir, store.ScopeProject, "", draft); err == nil {
+		t.Fatalf("项目级 .mcp.json 写入明文 Authorization 必须报错拦截")
+	} else if !strings.Contains(err.Error(), "${VAR}") {
+		t.Fatalf("错误提示应引导用户改用 ${VAR} 占位符或用户级加密连接器，实际=%v", err)
+	}
+
+	safeProjDraft := mcp.ServerDraft{
+		Name:      "proj-safe",
+		Transport: mcp.TransportHTTP,
+		URL:       "https://api.example.com/mcp",
+		Vars: []mcp.VarDraft{
+			{Name: "Authorization", Value: strPtr("Bearer ${API_TOKEN}")},
+		},
+	}
+	if err := saveMCPServerDraft(s, projDir, store.ScopeProject, "", safeProjDraft); err != nil {
+		t.Fatalf("使用 ${API_TOKEN} 占位符保存项目级连接器应成功，实际=%v", err)
+	}
+}
+
+type fakeSummaryModel struct {
+	mu      sync.Mutex
+	calls   int
+	reply   string
+	stopped string
+}
+
+func (m *fakeSummaryModel) Stream(_ context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+	m.mu.Lock()
+	m.calls++
+	reply, reason := m.reply, m.stopped
+	m.mu.Unlock()
+	if reason == "" {
+		reason = llm.StopDone
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: reply}},
+		StopReason: reason,
+	}, nil
+}
+
+// TestWave4B_WebFetchBlockPrivateAndIdleSummarizerWired 验证 Core P0-3（SSRF 默认拦截）与 Core P1-2（IdleSummarizer 生产接线）。
+func TestWave4B_WebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
+	dataDir := t.TempDir()
+	projDir := t.TempDir()
+	st, err := session.Open(context.Background(), filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	fakeModel := &fakeSummaryModel{reply: "- 本项目使用 Go 1.27，CI 通过 make check 验证。"}
+	s := &state.App{
+		DataDir: dataDir,
+		Store:   st,
+		Models: []state.ComposerModel{
+			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
+		},
+	}
+	s.Prefs.Model = "test/mini"
+	s.Bus.CreateTurnModel = func(state.ComposerModel) agent.Model { return fakeModel }
+
+	InitPhase6Runtime(s, nil)
+	defer ClosePhase6Runtime(s)
+
+	b := s.AgentRuntime.ExtBundle
+	if b == nil || b.Fetcher == nil || b.IdleSummarizer == nil {
+		t.Fatalf("ExtBundle/Fetcher/IdleSummarizer 未初始化")
+	}
+
+	// 1. 验证 Core P0-3：web_fetch 生产默认拦截私网/回环地址（SSRF 防护）。
+	if _, err := b.Fetcher.Fetch(context.Background(), websearch.FetchRequest{URL: "http://127.0.0.1:9/admin"}); err == nil {
+		t.Fatalf("InitPhase6Runtime 必须默认开启 WebFetchBlockPrivate 拦截 127.0.0.1")
+	}
+
+	// 2. 验证 Core P1-2：IdleSummarizer 已接入真实 storeSessionSource 与 appMemorySummarizer。
+	if err := b.Memory.SaveSettings(memory.Settings{
+		UserEnabled:          true,
+		ProjectEnabled:       true,
+		AutoSummarizeEnabled: true,
+	}); err != nil {
+		t.Fatalf("开启自动总结开关失败: %v", err)
+	}
+	sess, err := st.CreateInProject(context.Background(), "p1", projDir)
+	if err != nil {
+		t.Fatalf("创建测试会话失败: %v", err)
+	}
+	// 写入已结束的对话记录，时间回拨到 15 小时前以落入 12h-30d 总结窗口。
+	endedAt := time.Now().Add(-15 * time.Hour)
+	if err := st.Append(context.Background(), sess.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "记住本项目使用 make check 做提交前门禁。"}},
+		Timestamp: endedAt.UnixMilli(),
+	}); err != nil {
+		t.Fatalf("写入用户消息失败: %v", err)
+	}
+	if err := st.Append(context.Background(), sess.ID, llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "好的，已了解本项目使用 make check。"}},
+		StopReason: llm.StopDone,
+		Timestamp:  endedAt.Add(time.Second).UnixMilli(),
+	}); err != nil {
+		t.Fatalf("写入助手消息失败: %v", err)
+	}
+
+	src := newStoreSessionSource(s)
+	ended, err := src.ListEndedSessions(context.Background())
+	if err != nil || len(ended) != 1 || ended[0].ID != sess.ID || len(ended[0].Messages) != 2 {
+		t.Fatalf("storeSessionSource 未正确列出已结束会话: err=%v ended=%+v", err, ended)
+	}
+
+	sum := newAppMemorySummarizer(s)
+	res, err := sum.Summarize(context.Background(), memory.SummarizeRequest{
+		CanonicalProject: projDir,
+		Transcripts:      "用户：记住使用 make check",
+	})
+	if err != nil || res.Incomplete || res.Truncated || !strings.Contains(res.Content, "make check") {
+		t.Fatalf("appMemorySummarizer 调用失败: err=%v res=%+v", err, res)
+	}
+
+	// 无可用模型时安全返回 Incomplete 且不报错。
+	noModelApp := &state.App{DataDir: dataDir}
+	resEmpty, errEmpty := newAppMemorySummarizer(noModelApp).Summarize(context.Background(), memory.SummarizeRequest{Transcripts: "hello"})
+	if errEmpty != nil || !resEmpty.Incomplete {
+		t.Fatalf("无可用模型时应安全返回 Incomplete 且 err==nil，实际 err=%v res=%+v", errEmpty, resEmpty)
+	}
+}
+
+// TestWave4B_MCPElicitationFIFOQueueAndCancelByToken 验证 Core P0-11：
+// 并发 Elicitation 请求严格 FIFO 排队绝不覆写，且 ctx.Done 经 CancelByToken 精准取消。
+func TestWave4B_MCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
+	uiCh := make(chan func(), 32)
+	doneLoop := make(chan struct{})
+	go func() {
+		defer close(doneLoop)
+		for fn := range uiCh {
+			fn()
+		}
+	}()
+	defer func() {
+		close(uiCh)
+		<-doneLoop
+	}()
+
+	s := &state.App{}
+	s.Update = func(fn func()) { uiCh <- fn }
+
+	req1 := mcp.ElicitContext{
+		ServerID:   "srv-1",
+		ServerName: "Server One",
+		SessionID:  "sess-1",
+		Request: content.FormRequest{
+			Message: "请输入第一条参数",
+			Fields:  []content.FormField{{Name: "k1", Label: "K1", Type: "string", Required: true}},
+		},
+	}
+	req2 := mcp.ElicitContext{
+		ServerID:   "srv-2",
+		ServerName: "Server Two",
+		SessionID:  "sess-2",
+		Request: content.FormRequest{
+			Message: "请输入第二条参数",
+			Fields:  []content.FormField{{Name: "k2", Label: "K2", Type: "string", Required: true}},
+		},
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+
+	res1Ch := make(chan mcp.ElicitAnswer, 1)
+	err2Ch := make(chan error, 1)
+	go func() {
+		ans, _ := handleMCPElicitation(s, ctx1, req1)
+		res1Ch <- ans
+	}()
+
+	// 等待 req1 成为 Active。
+	waitUI := func(cond func() bool) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			okCh := make(chan bool, 1)
+			s.Update(func() { okCh <- cond() })
+			if <-okCh {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("等待 Elicitation 状态条件超时")
+	}
+	waitUI(func() bool {
+		return s.AgentRuntime.Elicitation.Active != nil && s.AgentRuntime.Elicitation.Active.ServerID == "srv-1"
+	})
+
+	// 并发发起 req2：必须进入 FIFO 队列而非覆写 req1。
+	go func() {
+		_, err := handleMCPElicitation(s, ctx2, req2)
+		err2Ch <- err
+	}()
+	waitUI(func() bool { return s.AgentRuntime.Elicitation.QueueLen() == 1 })
+
+	// 取消 req2 的 ctx：仅精准取消队列中的 req2，不得影响活跃的 req1。
+	cancel2()
+	select {
+	case err := <-err2Ch:
+		if err == nil {
+			t.Fatalf("取消 ctx2 后 req2 应返回 context.Canceled")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("等待 req2 取消返回超时")
+	}
+	waitUI(func() bool {
+		return s.AgentRuntime.Elicitation.QueueLen() == 0 &&
+			s.AgentRuntime.Elicitation.Active != nil &&
+			s.AgentRuntime.Elicitation.Active.ServerID == "srv-1"
+	})
+
+	// 提交 req1：应正常唤醒第一个协程并返回 ElicitAccept。
+	s.Update(func() {
+		s.AgentRuntime.Elicitation.SetTextDraft("k1", "val1")
+		ans, ok := s.AgentRuntime.Elicitation.TryAccept()
+		if !ok {
+			t.Errorf("req1 TryAccept 失败")
+			return
+		}
+		_ = s.AgentRuntime.Elicitation.OnResolve(ans)
+		s.AgentRuntime.Elicitation.Close()
+	})
+	select {
+	case ans := <-res1Ch:
+		if ans.Action != mcp.ElicitAccept || ans.Content["k1"] != "val1" {
+			t.Fatalf("req1 应收到 accept 决议，实际=%+v", ans)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("等待 req1 决议超时")
+	}
+}
+
+// TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit 验证 UI P1-2（2s TTL 缓存）、UI P1-10（Magpie 技能统计与根目录）与 UI P1-11（512KiB 记忆截断）。
+func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
+	dataDir := t.TempDir()
+	projDir := t.TempDir()
+	magpieSkillDir := filepath.Join(dataDir, "magpie", "skills", "magpie-demo")
+	if err := os.MkdirAll(magpieSkillDir, 0o755); err != nil {
+		t.Fatalf("mkdir magpie skill: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(magpieSkillDir, "SKILL.md"), []byte("---\nname: magpie-demo\ndescription: Magpie 托管技能\n---\nbody\n"), 0o600); err != nil {
+		t.Fatalf("write magpie skill: %v", err)
+	}
+
+	s := &state.App{DataDir: dataDir}
+	InitPhase6Runtime(s, nil)
+	defer ClosePhase6Runtime(s)
+
+	// 1. 首次加载：应准确统计 SkillScopeMagpie 数量并取 b.MagpieRoot。
+	snap1 := loadExtensionsHubSnapshot(s, projDir)
+	if snap1.magpieSum.SkillCount != 1 {
+		t.Fatalf("期望 Magpie SkillCount=1，实际=%d", snap1.magpieSum.SkillCount)
+	}
+	if snap1.magpieSum.RootDir != s.AgentRuntime.ExtBundle.MagpieRoot {
+		t.Fatalf("期望 Magpie RootDir=%q，实际=%q", s.AgentRuntime.ExtBundle.MagpieRoot, snap1.magpieSum.RootDir)
+	}
+
+	// 2. 在 2s TTL 内往磁盘新增第二个 Magpie 技能：未标脏前必须命中缓存不重扫磁盘。
+	magpieSkill2 := filepath.Join(dataDir, "magpie", "skills", "magpie-demo-2")
+	_ = os.MkdirAll(magpieSkill2, 0o755)
+	_ = os.WriteFile(filepath.Join(magpieSkill2, "SKILL.md"), []byte("---\nname: magpie-demo-2\ndescription: 第二个\n---\nbody\n"), 0o600)
+	snapCached := loadExtensionsHubSnapshot(s, projDir)
+	if snapCached.magpieSum.SkillCount != 1 {
+		t.Fatalf("2s TTL 内应命中缓存避免每帧扫盘，实际 SkillCount=%d", snapCached.magpieSum.SkillCount)
+	}
+
+	// 标脏后立刻重新扫盘得到 2 个 Magpie 技能。
+	InvalidateExtensionsHubCache(s)
+	snapFresh := loadExtensionsHubSnapshot(s, projDir)
+	if snapFresh.magpieSum.SkillCount != 2 {
+		t.Fatalf("InvalidateExtensionsHubCache 后应刷新为 2，实际=%d", snapFresh.magpieSum.SkillCount)
+	}
+
+	// 3. 验证 OpenMemoryFilePreview 对超过 512KiB 的大文件进行有界截断并标明截断。
+	bigPath := filepath.Join(dataDir, "huge-memory.md")
+	bigContent := strings.Repeat("这是一条长记忆条目。\n", 30000) // > 600 KiB
+	if err := os.WriteFile(bigPath, []byte(bigContent), 0o600); err != nil {
+		t.Fatalf("写入大记忆文件失败: %v", err)
+	}
+	OpenMemoryFilePreview(s, bigPath, "超大记忆")
+	if !s.AgentRuntime.MemoryPreview.Open {
+		t.Fatalf("OpenMemoryFilePreview 应打开弹窗")
+	}
+	if !strings.Contains(s.AgentRuntime.MemoryPreview.Content, "已截断") {
+		t.Fatalf("超过 512KiB 的记忆预览必须包含截断提示")
+	}
+	if int64(len(s.AgentRuntime.MemoryPreview.Content)) > maxMemoryPreviewBytes+512 {
+		t.Fatalf("截断后预览长度超限: %d", len(s.AgentRuntime.MemoryPreview.Content))
+	}
+
+	// 4. 验证 OAuth 登出异步非阻塞与防重入。
+	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", true)
+	if err := triggerMCPOAuthLogin(s, s.AgentRuntime.ExtBundle, "srv-busy", func() {}); err != nil {
+		t.Fatalf("OAuth 登录进行中重入应静默跳过而非报错，实际=%v", err)
+	}
+	if err := triggerMCPOAuthLogout(s, s.AgentRuntime.ExtBundle, "srv-busy", func() {}); err != nil {
+		t.Fatalf("OAuth 登出进行中重入应静默跳过而非报错，实际=%v", err)
+	}
+	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", false)
+
+	// 验证 OAuth 登出确实异步执行并在收尾清零 OAuthInFlight（以一个已保存的远程连接器触发）。
+	remoteCfg := store.ConfigFile{
+		Servers: []store.ServerConfig{{
+			ID:        "srv-oauth-demo",
+			Name:      "OAuth Demo",
+			Transport: mcp.TransportHTTP,
+			URL:       "https://oauth.example.com/mcp",
+			Enabled:   true,
+		}},
+	}
+	if err := writeUserMCPConfig(s, userMCPConfigPath(s), remoteCfg); err != nil {
+		t.Fatalf("写入远程测试连接器失败: %v", err)
+	}
+	doneLogout := make(chan struct{})
+	s.Update = func(fn func()) {
+		fn()
+		if !s.AgentRuntime.ExtensionsHub.IsOAuthInFlight("srv-oauth-demo") {
+			select {
+			case <-doneLogout:
+			default:
+				close(doneLogout)
+			}
+		}
+	}
+	if err := triggerMCPOAuthLogout(s, s.AgentRuntime.ExtBundle, "srv-oauth-demo", func() {}); err != nil {
+		t.Fatalf("异步触发 OAuth 登出失败: %v", err)
+	}
+	select {
+	case <-doneLogout:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("等待异步 OAuth 登出结束超时")
+	}
+	var rawCheck map[string]any
+	bRaw, _ := os.ReadFile(userMCPConfigPath(s))
+	_ = json.Unmarshal(bRaw, &rawCheck)
+}

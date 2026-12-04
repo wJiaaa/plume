@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path/filepath"
 	"strings"
@@ -57,41 +58,37 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 		notifyUI(ev.Entry.SessionID)
 	}, notifyUI)
 
-	var diagStore *corediag.Store
+	var (
+		diagStore   *corediag.Store
+		scriptStore *corescripts.Store
+	)
 	if strings.TrimSpace(s.DataDir) != "" {
-		ds, err := corediag.Open(filepath.Join(s.DataDir, "diagnostics.db"))
-		if err != nil {
+		if ds, err := corediag.Open(filepath.Join(s.DataDir, "diagnostics.db")); err != nil {
 			log.Printf("plume: open diagnostics.db failed: %v", err)
 		} else {
 			diagStore = ds
 		}
-	}
-
-	var scriptStore *corescripts.Store
-	if strings.TrimSpace(s.DataDir) != "" {
 		scriptStore = corescripts.NewStore(s.DataDir)
 	}
 	termExec := panelterminal.NewTerminalExecutor(s)
+	termExec.SetOnTabExit(func(sessionID, tabID string, _ int) {
+		clearRunningScriptForTab(s, sessionID, tabID)
+	})
 
 	s.AgentRuntime.BgJobs = bgMgr
 	s.AgentRuntime.Wakeups = wakeMgr
 	s.AgentRuntime.Diagnostics = diagStore
 	s.AgentRuntime.Scripts = scriptStore
 	s.AgentRuntime.TermExec = termExec
-	s.AgentRuntime.WorktreeInit = &corescripts.DefaultWorktreeInitRunner{
-		Store:    scriptStore,
-		Executor: termExec,
-	}
+	s.AgentRuntime.WorktreeInit = &corescripts.DefaultWorktreeInitRunner{Store: scriptStore, Executor: termExec}
+	s.AgentRuntime.SetupBar.OnOpenTerminal = func(sessionID, tabID string) { RevealProjectScript(s, sessionID, tabID) }
 	s.AgentRuntime.EnvRegistry = envreg.NewDefaultRegistry()
 	if s.AgentRuntime.RunningScripts == nil {
 		s.AgentRuntime.RunningScripts = map[string]*envreg.RunningScriptInfo{}
 	}
 
 	if reg != nil {
-		toolsruntime.Register(reg, toolsruntime.Deps{
-			BgJobs:  bgMgr,
-			Wakeups: wakeMgr,
-		})
+		toolsruntime.Register(reg, toolsruntime.Deps{BgJobs: bgMgr, Wakeups: wakeMgr})
 	}
 	if s.Agent != nil {
 		s.Agent.SetBgJobs(bgMgr)
@@ -111,6 +108,10 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 				}
 			}
 			termExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
+			postUI(s, func() {
+				clearRunningScriptForTab(s, sessionID, "")
+				s.AgentRuntime.Elicitation.CancelSession(sessionID)
+			})
 		})
 		s.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 			if len(removedToolCallIDs) > 0 {
@@ -189,20 +190,48 @@ func StopSessionRuntime(s *state.App, sessionID string) int {
 	return 0
 }
 
-// OnSessionArchivedRuntime 在会话归档时无确认关闭带 StopOnArchive 标记的脚本终端并取消唤醒。
+// OnSessionArchivedRuntime 在会话归档时无死锁关闭带 StopOnArchive 标记的脚本终端，并全量级联清理
+// 后台任务、唤醒调度、待答 Elicitation、SessionEnd(archived) 钩子、MCP 会话连接与 LSP 附着状态。
 func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	if s.AgentRuntime.TermExec != nil {
-		s.AgentRuntime.TermExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
+		if imm, ok := s.AgentRuntime.TermExec.(interface{ CloseByTagImmediate(sessionID, tag string) }); ok {
+			imm.CloseByTagImmediate(sessionID, corescripts.StopOnArchiveTag)
+		} else {
+			s.AgentRuntime.TermExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
+		}
+	}
+	if s.AgentRuntime.BgJobs != nil {
+		s.AgentRuntime.BgJobs.StopSession(sessionID)
 	}
 	if s.AgentRuntime.Wakeups != nil {
 		s.AgentRuntime.Wakeups.CancelSession(sessionID)
 	}
+	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	onSessionArchivedPhase6(s, sessionID)
 }
 
-// RunProjectScript 在当前会话托管终端中运行指定项目脚本，记录上次运行并按配置自动打开预览地址。
+type uiScriptRunner interface {
+	RunFromUIWithExit(ctx context.Context, opts bgjobs.TerminalRunOptions, onExit func(tabID string, exitCode int)) (bgjobs.TerminalRunResult, error)
+}
+
+func clearRunningScriptForTab(s *state.App, sessionID, tabID string) {
+	if s == nil || sessionID == "" || s.AgentRuntime.RunningScripts == nil {
+		return
+	}
+	info := s.AgentRuntime.RunningScripts[sessionID]
+	if info == nil {
+		return
+	}
+	if tabID == "" || info.JobID == tabID {
+		delete(s.AgentRuntime.RunningScripts, sessionID)
+	}
+}
+
+// RunProjectScript 在当前会话托管终端中运行指定项目脚本（UI 主线程走 RunFromUIWithExit 零死锁，
+// 退出时经 onExit 回调自动清理 RunningScripts[sid]），记录上次运行并按配置自动打开预览地址。
 func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, scriptID string) {
 	if s == nil || s.AgentRuntime.Scripts == nil || s.AgentRuntime.TermExec == nil {
 		return
@@ -227,7 +256,30 @@ func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, sc
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	res, err := corescripts.RunScript(ctx, s.AgentRuntime.TermExec, sessionID, projectRoot, cwd, *target, true)
+	opts := bgjobs.TerminalRunOptions{
+		SessionID: sessionID,
+		CWD:       cwd,
+		Command:   target.Command,
+		Env:       corescripts.BuildScriptEnv(projectRoot, cwd),
+		Title:     target.Name,
+		ReuseIdle: !target.StopOnArchive,
+		Reveal:    true,
+	}
+	if target.StopOnArchive {
+		opts.Tag = corescripts.StopOnArchiveTag
+	}
+	onExit := func(tabID string, _ int) {
+		postUI(s, func() { clearRunningScriptForTab(s, sessionID, tabID) })
+	}
+	var (
+		res bgjobs.TerminalRunResult
+		err error
+	)
+	if runner, ok := s.AgentRuntime.TermExec.(uiScriptRunner); ok {
+		res, err = runner.RunFromUIWithExit(ctx, opts, onExit)
+	} else {
+		res, err = corescripts.RunScript(ctx, s.AgentRuntime.TermExec, sessionID, projectRoot, cwd, *target, true)
+	}
 	if err != nil {
 		s.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
@@ -251,20 +303,68 @@ func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, sc
 	}
 }
 
-// StopProjectScript 停止指定会话当前登记的项目脚本运行态。
+// StopProjectScript 停止指定会话当前运行的项目脚本托管终端进程并清理 RunningScripts 运行态。
 func StopProjectScript(s *state.App, sessionID, jobID string) {
 	if s == nil || sessionID == "" {
 		return
 	}
-	if s.AgentRuntime.RunningScripts != nil {
-		delete(s.AgentRuntime.RunningScripts, sessionID)
+	if jobID != "" && s.AgentRuntime.TermExec != nil {
+		var err error
+		if st, ok := s.AgentRuntime.TermExec.(interface {
+			StopTabImmediate(sessionID, tabID string) error
+		}); ok {
+			err = st.StopTabImmediate(sessionID, jobID)
+		} else if st, ok := s.AgentRuntime.TermExec.(interface {
+			StopTab(sessionID, tabID string) error
+		}); ok {
+			err = st.StopTab(sessionID, jobID)
+		}
+		if err != nil && !errors.Is(err, panelterminal.ErrTabNotFound) {
+			log.Printf("plume: stop project script tab %q failed: %v", jobID, err)
+			s.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
 	}
-	if jobID != "" && s.AgentRuntime.BgJobs != nil {
-		_ = s.AgentRuntime.BgJobs.Kill(jobID, false)
-	}
+	clearRunningScriptForTab(s, sessionID, jobID)
 	if s.Update != nil {
 		s.Update(func() {})
 	}
+}
+
+// RevealProjectScript 在 UI 主线程无死锁切换至指定会话项目脚本所在的托管终端标签。
+func RevealProjectScript(s *state.App, sessionID, jobID string) {
+	if s == nil || s.AgentRuntime.TermExec == nil || strings.TrimSpace(jobID) == "" {
+		return
+	}
+	if r, ok := s.AgentRuntime.TermExec.(interface{ RevealTab(sessionID, tabID string) }); ok {
+		r.RevealTab(sessionID, jobID)
+		return
+	}
+	s.AgentRuntime.TermExec.Reveal(sessionID, jobID)
+}
+
+// RunWorktreeInitForSession 为新创建的工作树会话执行初始化脚本，并将同步等待条状态实时同步到 SetupBar。
+func RunWorktreeInitForSession(s *state.App, ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
+	if s == nil || s.AgentRuntime.WorktreeInit == nil {
+		return corescripts.WorktreeInitOutcome{}, nil
+	}
+	if ctx == nil {
+		if ctx = s.LifeCtx; ctx == nil {
+			ctx = context.Background()
+		}
+	}
+	out, err := s.AgentRuntime.WorktreeInit.RunWorktreeInit(ctx, req, func(st corescripts.SetupBarState) {
+		postUI(s, func() { s.AgentRuntime.SetupBar.ApplyFromCore(st, time.Now()) })
+	})
+	if out.NoticeMsg != "" {
+		lvl := out.NoticeLvl
+		if lvl == "" {
+			lvl = "warning"
+		}
+		postUI(s, func() { s.PushToast(ui.Toast{Title: out.NoticeMsg, Type: lvl}) })
+	} else if err != nil && !errors.Is(err, context.Canceled) {
+		postUI(s, func() { s.PushToast(ui.Toast{Title: err.Error(), Type: "error"}) })
+	}
+	return out, err
 }
 
 // NotifyStoppedWithWakeups 若停止生成时连带取消了定时唤醒，弹出提示 Toast。
@@ -272,10 +372,7 @@ func NotifyStoppedWithWakeups(s *state.App, canceled int) {
 	if s == nil || canceled <= 0 {
 		return
 	}
-	s.PushToast(ui.Toast{
-		Title: locales.StopCanceledWakeupsToast(canceled),
-		Type:  "info",
-	})
+	s.PushToast(ui.Toast{Title: locales.StopCanceledWakeupsToast(canceled), Type: "info"})
 }
 
 // TruncateDiagnosticsAfter 同步截断指定时间点之后的诊断轨迹。
