@@ -87,23 +87,20 @@ func (a *view) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, 
 			// 折叠式 Agent 插件目录与说明
 			setupOpen := !a.Gateway.Connected || a.GatewayError != "" || st.SetupExpanded
 			kit.SettingsSectionBlock(c, m.SettingsModelsSetupDisclosure(), p, func() {
-				ui.Column(c).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Radius(p.RCard).Clip().Children(func() {
 					if a.Gateway.Connected && a.GatewayError == "" {
 						toggle := ui.ButtonBase(c.Key("magpie-setup-toggle")).FillWidth().Padding(theme.Space10, theme.Space16).
 							Gap(theme.Space8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 							Label(m.SettingsModelsSetupDisclosure()).Expanded(setupOpen)
-						bg := ui.Transparent
-						if toggle.Hovered() {
-							bg = p.CardHover
-						}
-						p.Hover(toggle.Background(bg)).Children(func() {
+						arrowCol := anim.ChevronHoverColor(p, toggle, "magpie-chev-col", toggle.Hovered(), p.InkFaint, p.InkMuted)
+						toggle.Children(func() {
 							ui.Icon(c, icons.Folder).Size(14, 14).TextColor(p.InkFaint).Shrink(0)
 							ui.Text(c, agentDir).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
-							anim.RotatingChevron(c, setupOpen, 12, p.InkFaint, 0, reduced)
+							anim.RotatingChevron(c, setupOpen, 12, arrowCol, 0, reduced)
 						})
 						toggle.OnClick(func() { st.SetupExpanded = !st.SetupExpanded })
 					}
-					display.CollapsibleBlock(c, "magpie-setup-body", setupOpen, reduced, func() {
+					anim.PlumeCollapse(c, "magpie-setup-body", setupOpen, reduced, func() {
 						kit.SettingsRow(c, m.SettingsModelsAgentDirTitle(), agentDir, p, func() {
 							ui.Row(c).Gap(theme.Space6).Children(func() {
 								kit.SettingsButton(c, "copy-agent-dir", m.SettingsModelsCopyPath(), p, func() {

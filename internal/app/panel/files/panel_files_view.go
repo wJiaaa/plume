@@ -299,7 +299,7 @@ func (a *view) buildFileTreeNodeRow(c *ui.Context, st *state.FilesPanelState, ro
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 			if n.IsDir {
-				anim.RotatingChevron(c, n.Open, 11, p.InkFaint, 0, reduced)
+				anim.RotatingChevron(c, n.Open, 11, anim.ChevronHoverColor(p, row, "ftree-chev-col", hovered, p.InkFaint, p.InkMuted), 0, reduced)
 				folderIc := icons.Folder
 				if n.Open {
 					folderIc = icons.FolderOpen

@@ -175,7 +175,8 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 	canSubmit := hasAskSelection(ap, st)
 	card.Children(func() {
 		hdr := ui.ButtonBase(c.Key("ask-head-"+reqID)).FillWidth().Padding(10, 16).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(ap.Question)
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(ap.Question).Expanded(!collapsed)
+		caretCol := anim.ChevronHoverColor(p, hdr, "ask-chev-col", hdr.Hovered(), p.InkFaint, p.Ink)
 		hdr.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.Sparkles).Size(15, 15).TextColor(p.Accent).Shrink(0)
@@ -187,7 +188,7 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 					ui.Text(c, fmt.Sprintf("+%d", extraCount)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				ui.Box(c).Size(24, 24).Center().Shrink(0).Children(func() {
-					anim.RotatingChevron(c, !collapsed, 14, p.InkFaint, 0, reduced)
+					anim.RotatingChevron(c, !collapsed, 14, caretCol, 0, reduced)
 				})
 			})
 		})

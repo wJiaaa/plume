@@ -562,6 +562,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/gitutil",
         "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",

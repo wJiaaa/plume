@@ -27,7 +27,7 @@ func (a *view) buildModelSectionHead(c *ui.Context, section modelMenuSection, fo
 	}
 
 	head := ui.ButtonBase(c.Key("model-section-"+section.key)).FillWidth().Height(modelMenuSectionHeadHeight).Padding(0, 8).Gap(6).Radius(rowRadius).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Expanded(!folded)
 	color := p.InkFaint
 	background := ui.Transparent
 	if head.Hovered() {

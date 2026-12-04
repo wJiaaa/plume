@@ -257,7 +257,8 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 			toggleLabel = m.ApprovalExpandCard()
 		}
 		hdr := ui.ButtonBase(c.Key("approval-head-"+req.ID)).FillWidth().Padding(10, 16).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Tooltip(req.Title)
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Tooltip(req.Title).Expanded(!collapsed)
+		caretCol := anim.ChevronHoverColor(p, hdr, "approval-chev-col", hdr.Hovered(), p.InkFaint, p.Ink)
 		hdr.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.TriangleAlert).Size(15, 15).TextColor(p.Accent).Shrink(0)
@@ -270,10 +271,6 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 				}
 				if extraCount > 0 {
 					ui.Text(c, fmt.Sprintf("+%d", extraCount)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				caretCol := p.InkFaint
-				if hdr.Hovered() {
-					caretCol = p.Ink
 				}
 				ui.Box(c).Size(24, 24).Center().Shrink(0).Children(func() {
 					anim.RotatingChevron(c, !collapsed, 14, caretCol, 0, reduced)
