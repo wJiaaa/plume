@@ -1,0 +1,391 @@
+// manager.go 实现按 (workspaceRoot, language) 懒启动的 LSP 进程池、10 分钟空闲自动回收、末会话结束即停与慢启动首问降级。
+package lsp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"plume/internal/core/workspace"
+)
+
+type poolKey struct {
+	workspaceRoot string
+	language      Language
+}
+
+// Options 配置 Manager 的超时、时钟、探测覆盖与诊断订阅行为。
+type Options struct {
+	Clock             func() time.Time
+	IdleTimeout       time.Duration
+	IdleCheckInterval time.Duration
+	StartupTimeout    time.Duration
+	RequestTimeout    time.Duration
+	ShutdownTimeout   time.Duration
+	PostWriteTimeout  time.Duration
+	ServerOverrides   map[Language]ServerSpec
+	EnvFunc           func() []string
+	LookPath          LookPathFunc
+	OnDiagnostics     DiagnosticsListener
+	// OnServerStopped 在服务器被空闲回收、末会话释放或意外退出时触发（便于宿主观测与测试确定性同步）。
+	OnServerStopped func(workspaceRoot string, lang Language, reason string)
+	// OnError 接收后台停机或回收过程中的异步清理错误，避免静默吞错。
+	OnError func(err error)
+}
+
+// ServerStatus 描述进程池中单个语言服务器的只读运行快照。
+type ServerStatus struct {
+	WorkspaceRoot string
+	Language      Language
+	ServerName    string
+	PID           int
+	Ready         bool
+	LastUsed      time.Time
+}
+
+// Manager 维护所有工作区与语言的懒启动 LSP 进程池，并发安全且支持零泄漏回收。
+type Manager struct {
+	opts       Options
+	lifeCtx    context.Context
+	lifeCancel context.CancelFunc
+	stopCh     chan struct{}
+	doneCh     chan struct{}
+
+	mu                sync.Mutex
+	closed            bool
+	clients           map[poolKey]*Client
+	sessionWorkspace  map[string]string              // sessionID -> canonical workspaceRoot
+	workspaceSessions map[string]map[string]struct{} // canonical workspaceRoot -> set of sessionIDs
+	diagListeners     map[int]DiagnosticsListener
+	nextListenerID    int
+}
+
+func defaultDur(v, fallback time.Duration) time.Duration {
+	if v > 0 {
+		return v
+	}
+	return fallback
+}
+
+// NewManager 创建语言服务进程池并启动受控后台空闲回收协程（需在应用退出时调用 CloseAll）。
+func NewManager(opts Options) *Manager {
+	if opts.Clock == nil {
+		opts.Clock = time.Now
+	}
+	opts.IdleTimeout = defaultDur(opts.IdleTimeout, DefaultIdleTimeout)
+	opts.IdleCheckInterval = defaultDur(opts.IdleCheckInterval, DefaultIdleCheckInterval)
+	opts.StartupTimeout = defaultDur(opts.StartupTimeout, DefaultStartupTimeout)
+	opts.RequestTimeout = defaultDur(opts.RequestTimeout, DefaultRequestTimeout)
+	opts.ShutdownTimeout = defaultDur(opts.ShutdownTimeout, DefaultShutdownTimeout)
+	opts.PostWriteTimeout = defaultDur(opts.PostWriteTimeout, DefaultPostWriteTimeout)
+	overrides := make(map[Language]ServerSpec, len(opts.ServerOverrides))
+	for k, v := range opts.ServerOverrides {
+		overrides[k] = v
+	}
+	opts.ServerOverrides = overrides
+
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	m := &Manager{
+		opts:              opts,
+		lifeCtx:           lifeCtx,
+		lifeCancel:        lifeCancel,
+		stopCh:            make(chan struct{}),
+		doneCh:            make(chan struct{}),
+		clients:           make(map[poolKey]*Client),
+		sessionWorkspace:  make(map[string]string),
+		workspaceSessions: make(map[string]map[string]struct{}),
+		diagListeners:     make(map[int]DiagnosticsListener),
+	}
+	go m.idleLoop()
+	return m
+}
+
+func (m *Manager) idleLoop() {
+	defer close(m.doneCh)
+	ticker := time.NewTicker(m.opts.IdleCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stopCh:
+			return
+		case <-ticker.C:
+			m.SweepIdle()
+		}
+	}
+}
+
+func (m *Manager) detachSessionLocked(sid string) []*Client {
+	root, ok := m.sessionWorkspace[sid]
+	if !ok {
+		return nil
+	}
+	delete(m.sessionWorkspace, sid)
+	set := m.workspaceSessions[root]
+	if set == nil {
+		return nil
+	}
+	delete(set, sid)
+	if len(set) > 0 {
+		return nil
+	}
+	delete(m.workspaceSessions, root)
+	return m.detachWorkspaceClientsLocked(root)
+}
+
+// AttachSession 将会话绑定到指定工作区；若会话先前绑定了其他工作区，自动解绑并在旧工作区会话归零时立即停服。
+func (m *Manager) AttachSession(sessionID, workspaceRoot string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || strings.TrimSpace(workspaceRoot) == "" {
+		return
+	}
+	canon := workspace.Canonical(workspaceRoot)
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	if prev, ok := m.sessionWorkspace[sid]; ok && workspace.SameFilePath(prev, canon) {
+		m.mu.Unlock()
+		return
+	}
+	toStop := m.detachSessionLocked(sid)
+	m.sessionWorkspace[sid] = canon
+	if m.workspaceSessions[canon] == nil {
+		m.workspaceSessions[canon] = make(map[string]struct{})
+	}
+	m.workspaceSessions[canon][sid] = struct{}{}
+	m.mu.Unlock()
+	m.reportErr(m.shutdownClients(toStop, "last_session_detached"))
+}
+
+// DetachSession 解除会话绑定；当对应工作区最后一个绑定会话结束时立即关闭并释放该工作区的全部 LSP 进程。
+func (m *Manager) DetachSession(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	m.mu.Lock()
+	toStop := m.detachSessionLocked(sid)
+	m.mu.Unlock()
+	m.reportErr(m.shutdownClients(toStop, "last_session_detached"))
+}
+
+// SessionCount 返回当前绑定到指定工作区的活跃会话数。
+func (m *Manager) SessionCount(workspaceRoot string) int {
+	canon := workspace.Canonical(workspaceRoot)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.workspaceSessions[canon])
+}
+
+// Acquire 按 (workspaceRoot, language) 懒启动或复用已有的语言服务器客户端。
+// 若首次冷启动在 StartupTimeout 内未就绪，不终止后台初始化而是返回 (client, ErrServerStarting)，供首问立即降级。
+func (m *Manager) Acquire(ctx context.Context, workspaceRoot string, lang Language) (*Client, error) {
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return nil, errors.New("workspace root is empty")
+	}
+	canon := workspace.Canonical(workspaceRoot)
+	key := poolKey{workspaceRoot: canon, language: lang}
+
+	if cli, err := m.lookupOrClosed(key); err != nil {
+		return nil, err
+	} else if cli != nil {
+		return m.waitForClient(ctx, key, cli)
+	}
+	spec, err := ResolveServerSpec(canon, lang, m.opts.ServerOverrides, m.opts.EnvFunc, m.opts.LookPath)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, ErrClosed
+	}
+	if existing, ok := m.clients[key]; ok {
+		m.mu.Unlock()
+		return m.waitForClient(ctx, key, existing)
+	}
+	cli, err := startClient(m.lifeCtx, canon, spec, m.opts.Clock, m.opts.ShutdownTimeout, m.dispatchDiagnostics, func(exited *Client) {
+		m.removeExitedClient(key, exited)
+	})
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	m.clients[key] = cli
+	m.mu.Unlock()
+	return m.waitForClient(ctx, key, cli)
+}
+
+func (m *Manager) lookupOrClosed(key poolKey) (*Client, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrClosed
+	}
+	return m.clients[key], nil
+}
+
+func (m *Manager) waitForClient(ctx context.Context, key poolKey, cli *Client) (*Client, error) {
+	err := cli.WaitReady(ctx, m.opts.StartupTimeout)
+	if err == nil {
+		cli.Touch()
+		return cli, nil
+	}
+	if errors.Is(err, ErrServerStarting) {
+		return cli, ErrServerStarting
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	m.evictClient(key, cli, "init_failed")
+	return nil, err
+}
+
+// GetReadyClient 零阻塞查找已启动且已就绪的语言服务器；若尚未启动或仍在冷启动中返回 nil。
+func (m *Manager) GetReadyClient(workspaceRoot string, lang Language) *Client {
+	key := poolKey{workspaceRoot: workspace.Canonical(workspaceRoot), language: lang}
+	m.mu.Lock()
+	cli := m.clients[key]
+	m.mu.Unlock()
+	if cli == nil || !cli.IsReady() {
+		return nil
+	}
+	return cli
+}
+
+// SweepIdle 扫描并回收所有空闲时长达到 IdleTimeout 的已就绪语言服务器，返回本次回收数量。
+func (m *Manager) SweepIdle() int {
+	now := m.opts.Clock()
+	var expired []*Client
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return 0
+	}
+	for k, cli := range m.clients {
+		if cli.IsReady() && now.Sub(cli.LastUsed()) >= m.opts.IdleTimeout {
+			delete(m.clients, k)
+			expired = append(expired, cli)
+		}
+	}
+	m.mu.Unlock()
+	m.reportErr(m.shutdownClients(expired, "idle_timeout"))
+	return len(expired)
+}
+
+// ActiveServers 返回当前池中所有存活或初始化中的语言服务器只读快照。
+func (m *Manager) ActiveServers() []ServerStatus {
+	m.mu.Lock()
+	out := make([]ServerStatus, 0, len(m.clients))
+	for k, cli := range m.clients {
+		out = append(out, ServerStatus{
+			WorkspaceRoot: k.workspaceRoot, Language: k.language,
+			ServerName: cli.Spec().Name, PID: cli.PID(), Ready: cli.IsReady(), LastUsed: cli.LastUsed(),
+		})
+	}
+	m.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].WorkspaceRoot != out[j].WorkspaceRoot {
+			return out[i].WorkspaceRoot < out[j].WorkspaceRoot
+		}
+		return out[i].Language < out[j].Language
+	})
+	return out
+}
+
+// CloseAll 停止空闲巡检协程并优雅关闭全部 LSP 子进程（超时强杀进程组），确保零协程泄漏。
+func (m *Manager) CloseAll() error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		<-m.doneCh
+		return nil
+	}
+	m.closed = true
+	m.lifeCancel()
+	close(m.stopCh)
+	clients := make([]*Client, 0, len(m.clients))
+	for k, cli := range m.clients {
+		delete(m.clients, k)
+		clients = append(clients, cli)
+	}
+	clear(m.sessionWorkspace)
+	clear(m.workspaceSessions)
+	m.mu.Unlock()
+	<-m.doneCh
+	return m.shutdownClients(clients, "manager_closed")
+}
+
+func (m *Manager) detachWorkspaceClientsLocked(canonRoot string) []*Client {
+	var out []*Client
+	for k, cli := range m.clients {
+		if workspace.SameFilePath(k.workspaceRoot, canonRoot) {
+			delete(m.clients, k)
+			out = append(out, cli)
+		}
+	}
+	return out
+}
+
+func (m *Manager) evictClient(key poolKey, cli *Client, reason string) {
+	m.mu.Lock()
+	if cur, ok := m.clients[key]; ok && cur == cli {
+		delete(m.clients, key)
+	}
+	m.mu.Unlock()
+	m.reportErr(m.shutdownClients([]*Client{cli}, reason))
+}
+
+func (m *Manager) reportErr(err error) {
+	if err != nil && m.opts.OnError != nil {
+		m.opts.OnError(err)
+	}
+}
+
+func (m *Manager) removeExitedClient(key poolKey, exited *Client) {
+	m.mu.Lock()
+	removed := false
+	if cur, ok := m.clients[key]; ok && cur == exited {
+		delete(m.clients, key)
+		removed = true
+	}
+	cb := m.opts.OnServerStopped
+	m.mu.Unlock()
+	if removed && cb != nil {
+		cb(key.workspaceRoot, key.language, "process_exited")
+	}
+}
+
+func (m *Manager) shutdownClients(clients []*Client, reason string) error {
+	if len(clients) == 0 {
+		return nil
+	}
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
+	var errs []error
+	for _, cli := range clients {
+		wg.Add(1)
+		target := cli
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), m.opts.ShutdownTimeout*2)
+			err := target.Shutdown(ctx)
+			cancel()
+			if err != nil {
+				errMu.Lock()
+				errs = append(errs, fmt.Errorf("shutdown %s: %w", target.Spec().Name, err))
+				errMu.Unlock()
+			}
+			if m.opts.OnServerStopped != nil {
+				m.opts.OnServerStopped(target.workspaceRoot, target.Spec().Language, reason)
+			}
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
