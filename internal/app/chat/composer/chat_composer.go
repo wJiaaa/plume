@@ -161,6 +161,9 @@ func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 			if !centered && a.Bus.BuildSetupStatusBar != nil {
 				a.Bus.BuildSetupStatusBar(c, p)
 			}
+			if !centered && a.Bus.BuildComposerExtWidgets != nil {
+				a.Bus.BuildComposerExtWidgets(c, p)
+			}
 			chattools.BuildApprovalBanner(a.App, c, p)
 			if view != nil && len(view.Queue) > 0 {
 				a.buildQueueStrip(c, view, p)

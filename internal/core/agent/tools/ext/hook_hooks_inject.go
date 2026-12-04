@@ -66,6 +66,9 @@ func (hb *HooksBridge) AgentHook() agent.Hook {
 					Summary: fmt.Sprintf("%s: 钩子拒绝", call.Name),
 				}
 			}
+			if len(res.UpdatedInput) > 0 && tc != nil {
+				tc.UpdatedToolInput = ApplyUpdatedInput(call.Input, res.UpdatedInput)
+			}
 			return nil
 		},
 		AfterTool: func(ctx context.Context, tc *agent.ToolContext, call llm.Content, out agent.ToolOutput) agent.ToolOutput {

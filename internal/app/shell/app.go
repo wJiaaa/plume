@@ -136,6 +136,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 				})
 			}
 		})
+		turnhost.InitPhase6Runtime(&a.App, reg)
 		fcStore := a.AgentRuntime.Workflow.FileChanges.Store
 		lifeCtx := a.LifeCtx
 		a.TurnWG.Add(1)
@@ -196,6 +197,7 @@ func (a *app) close() {
 		}
 		deskwin.CloseAllSessionTerminals(&a.App)
 		turnhost.ClosePhase5Runtime(&a.App)
+		turnhost.ClosePhase6Runtime(&a.App)
 		a.closeQueueDBWriter()
 		a.PrefsWriter.Close()
 		sidebarproj.CloseProjectWriter(&a.App)

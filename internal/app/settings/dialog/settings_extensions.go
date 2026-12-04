@@ -1,0 +1,210 @@
+// settings_extensions.go 承载 Phase 6 设置子页（钩子、网页搜索、索引库与 LSP、长期记忆与命令增强诊断）的宿主接线。
+package dialog
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	commandsview "plume/internal/app/settings/commands"
+	hooksset "plume/internal/app/settings/dialog/hooks"
+	memset "plume/internal/app/settings/dialog/memory"
+	searchset "plume/internal/app/settings/dialog/searchindex"
+	"plume/internal/app/state"
+	"plume/internal/core/commands"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *view) hooksSettingsState() *hooksset.State {
+	return hooksset.StateFor(&a.AgentRuntime.SettingsHooks)
+}
+
+func (a *view) webSearchSettingsState() *searchset.WebSearchState {
+	return searchset.WebSearchStateFor(&a.AgentRuntime.SettingsWebSearch)
+}
+
+func (a *view) indexSettingsState() *searchset.IndexState {
+	return searchset.IndexStateFor(&a.AgentRuntime.SettingsIndex)
+}
+
+func (a *view) memorySettingsState() *memset.State {
+	return memset.StateFor(&a.AgentRuntime.SettingsMemory)
+}
+
+func (a *view) deactivateExtSettings() {
+	a.hooksSettingsState().ResetOverlays()
+	a.webSearchSettingsState().ResetOverlays()
+	a.indexSettingsState().ResetOverlays()
+	a.memorySettingsState().ResetOverlays()
+}
+
+func (a *view) hasExtSettingsChildOverlay() bool {
+	switch a.SettingsSection {
+	case state.SecHooks:
+		return a.hooksSettingsState().HasChildOverlay()
+	case state.SecWebSearch:
+		return a.webSearchSettingsState().HasChildOverlay()
+	case state.SecIndex:
+		return a.indexSettingsState().HasChildOverlay()
+	case state.SecMemory:
+		return a.memorySettingsState().HasChildOverlay()
+	default:
+		return false
+	}
+}
+
+func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
+	b := a.AgentRuntime.ExtBundle
+	projects := make([]hooksset.ProjectChoice, 0, len(a.Projects))
+	for _, pr := range a.Projects {
+		projects = append(projects, hooksset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
+	}
+	h := hooksset.Host{
+		Projects: projects,
+		Reduced:  a.ReduceMotion(c),
+		OnViewRecords: func() {
+			if a.Bus.OpenHookRunsModal != nil {
+				a.Bus.OpenHookRunsModal(a.CurrentID)
+			}
+		},
+		OnChanged: func() {
+			if a.Update != nil {
+				a.Update(func() {})
+			}
+		},
+	}
+	if b != nil {
+		h.Store = b.HooksStore
+		if b.Hooks != nil && b.Hooks.Records() != nil {
+			h.RecentRecordsCount = len(b.Hooks.Records().RecentAll())
+		}
+	}
+	return h
+}
+
+func (a *view) webSearchSettingsHost(c *ui.Context) searchset.WebSearchHost {
+	h := searchset.WebSearchHost{
+		Reduced: a.ReduceMotion(c),
+		OnOpenURL: func(rawURL string) {
+			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+		},
+	}
+	if b := a.AgentRuntime.ExtBundle; b != nil {
+		h.Store = b.WebSearchStore
+	}
+	return h
+}
+
+func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
+	projects := make([]searchset.ProjectChoice, 0, len(a.Projects))
+	for _, pr := range a.Projects {
+		projects = append(projects, searchset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
+	}
+	h := searchset.IndexHost{
+		WorkspaceRoot: a.CurrentSessionCWD(),
+		Projects:      projects,
+		Reduced:       a.ReduceMotion(c),
+		OnOpenFileAtLine: func(filePath string, line int) {
+			if a.Bus.OpenFilePreviewAtLine != nil {
+				a.Bus.OpenFilePreviewAtLine(c, filePath, line)
+				return
+			}
+			if err := mygo.Shell.OpenPath(filePath); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+		},
+	}
+	if b := a.AgentRuntime.ExtBundle; b != nil {
+		h.Indexer = b.Symbols
+		if b.LSP != nil {
+			h.ActiveLSPServers = b.LSP.ActiveServers
+		}
+	}
+	return h
+}
+
+func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
+	projects := make([]memset.ProjectChoice, 0, len(a.Projects))
+	for _, pr := range a.Projects {
+		projects = append(projects, memset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
+	}
+	h := memset.Host{
+		WorkspaceDir: a.CurrentSessionCWD(),
+		Projects:     projects,
+		Reduced:      a.ReduceMotion(c),
+		OnOpenPath: func(path string) {
+			if err := mygo.Shell.OpenPath(path); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+		},
+		OnChanged: func() {
+			if a.Update != nil {
+				a.Update(func() {})
+			}
+		},
+	}
+	if b := a.AgentRuntime.ExtBundle; b != nil {
+		h.Store = b.Memory
+	}
+	return h
+}
+
+func (a *view) buildHooksSettingsPage(c *ui.Context, p theme.Palette) {
+	hooksset.BuildPage(c, p, a.hooksSettingsState(), a.hooksSettingsHost(c))
+}
+
+func (a *view) buildWebSearchSettingsPage(c *ui.Context, p theme.Palette) {
+	searchset.BuildWebSearchPage(c, p, a.webSearchSettingsState(), a.webSearchSettingsHost(c))
+}
+
+func (a *view) buildIndexSettingsPage(c *ui.Context, p theme.Palette) {
+	searchset.BuildIndexPage(c, p, a.indexSettingsState(), a.indexSettingsHost(c))
+}
+
+func (a *view) buildMemorySettingsPage(c *ui.Context, p theme.Palette) {
+	memset.BuildMemoryPage(c, p, a.memorySettingsState(), a.memorySettingsHost(c))
+}
+
+func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
+	if !a.SettingsOpen {
+		return
+	}
+	switch a.SettingsSection {
+	case state.SecHooks:
+		if st := a.hooksSettingsState(); st.HasChildOverlay() {
+			hooksset.BuildOverlays(c, p, st, a.hooksSettingsHost(c))
+		}
+	case state.SecWebSearch:
+		if st := a.webSearchSettingsState(); st.HasChildOverlay() {
+			searchset.BuildWebSearchOverlays(c, p, st, a.webSearchSettingsHost(c))
+		}
+	case state.SecIndex:
+		if st := a.indexSettingsState(); st.HasChildOverlay() {
+			searchset.BuildIndexOverlays(c, p, st, a.indexSettingsHost(c))
+		}
+	case state.SecMemory:
+		if st := a.memorySettingsState(); st.HasChildOverlay() {
+			memset.BuildMemoryOverlays(c, p, st, a.memorySettingsHost(c))
+		}
+	}
+}
+
+func (a *view) buildCommandDiagnosticsExtras(c *ui.Context, p theme.Palette, st *commandsview.State, host commandsview.Host) {
+	if a.AgentRuntime.ExtBundle == nil || a.AgentRuntime.ExtBundle.Commands == nil {
+		return
+	}
+	cwd := commands.IsAbsoluteProject(st.ActiveCWD(host.Projects))
+	memset.BuildCommandDiagnosticsSection(c, p, memset.CommandDiagnosticsHost{
+		Manager:      a.AgentRuntime.ExtBundle.Commands,
+		AppDataDir:   a.DataDir,
+		WorkspaceDir: strings.TrimSpace(cwd),
+		OnOpenDir: func(dir string) {
+			if err := mygo.Shell.OpenPath(dir); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+		},
+	})
+}

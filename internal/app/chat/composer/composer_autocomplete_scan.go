@@ -140,9 +140,10 @@ func (a *view) refreshLocalExtensions(force bool) {
 	a.Ac.ExtCacheGen++
 	gen := a.Ac.ExtCacheGen
 	dataDir := a.DataDir
+	skillMgr := a.skillManager()
 	go func() {
 		cmds := discoverLocalCommands(cwd, dataDir)
-		skills := discoverLocalSkills(cwd, dataDir)
+		skills := discoverManagedSkills(skillMgr, cwd, dataDir)
 		update(func() {
 			if a.Ac.ExtCacheGen != gen || a.CurrentSessionCWD()+"\x00"+a.DataDir != key {
 				return

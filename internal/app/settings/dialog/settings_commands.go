@@ -111,6 +111,7 @@ func (a *view) buildCommandsSettingsPage(c *ui.Context, p theme.Palette, m local
 		}
 	}
 	commandsview.BuildPage(c, p, m, st, host)
+	a.buildCommandDiagnosticsExtras(c, p, st, host)
 }
 
 func (a *view) buildCommandsSettingsOverlays(c *ui.Context, p theme.Palette) {

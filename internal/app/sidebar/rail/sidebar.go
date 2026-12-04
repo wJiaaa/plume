@@ -8,7 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -68,8 +70,13 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 			ui.Box(c.Key("rail-top")).FillWidth().Height(topSpacerH).Shrink(0).DragWindow()
 		}
 		ui.Column(c.Key("rail-primary")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(4, 0).Gap(6).Children(func() {
-			a.railIconButton(c, "rail-chat", m.RailChat(), m.RailChat(), icons.MessagesSquare, true, p, func() {
-				a.SettingsOpen = false
+			sidebarext.BuildRailNavItems(c, p, &a.AgentRuntime.SidebarNav, sidebarext.RailNavHost{
+				SettingsOpen: a.SettingsOpen,
+				OnSelectPage: func(_ stateext.SidebarPage) {
+					a.SettingsOpen = false
+					a.CmdKOpen = false
+					a.CloseTransientPopovers()
+				},
 			})
 		})
 		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {

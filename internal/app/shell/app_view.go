@@ -148,6 +148,10 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		mainFrame.Children(func() {
+			if a.AgentRuntime.SidebarNav.IsExtensions() && a.Bus.BuildExtensionsHubPage != nil {
+				a.Bus.BuildExtensionsHubPage(c, p)
+				return
+			}
 			sidebarrail.BuildSidebar(&a.App, c, p, innerSidebarW, inlineOpen)
 			if !panelFull {
 				a.ChatSplit.StageW = stageW

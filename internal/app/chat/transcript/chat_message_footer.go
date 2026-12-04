@@ -255,6 +255,12 @@ func (a *view) buildReplyActions(c *ui.Context, m *state.ChatMessage, hoverTarge
 			}
 		}
 		a.copyMiniButton(c, m, p)
+		if a.Bus.OpenHookRunsModal != nil && a.AgentRuntime.ExtBundle != nil && a.AgentRuntime.ExtBundle.Hooks != nil &&
+			a.AgentRuntime.ExtBundle.Hooks.Records() != nil && len(a.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(a.CurrentID)) > 0 {
+			kit.MiniActionButtonDisabled(c, fmt.Sprintf("hooks-%d", m.Id), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, p, func() {
+				a.Bus.OpenHookRunsModal(a.CurrentID)
+			})
+		}
 		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done {
 			kit.MiniActionButtonDisabled(c, fmt.Sprintf("fork-%d", m.Id), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
 				a.Bus.ForkAtMessage(m)

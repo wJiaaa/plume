@@ -1,0 +1,317 @@
+// runtime_phase6_ui.go 桥接「扩展 / 插件市场」中心页、对话区 Elicitation/待审核钩子/500 条运行记录与记忆文件只读弹窗。
+package turnhost
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	sidebarext "plume/internal/app/sidebar/extensions"
+	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/hooks"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/store"
+	toolsext "plume/internal/core/agent/tools/ext"
+	"plume/internal/core/commands/memory"
+	"plume/internal/core/commands/skills"
+	"plume/internal/ui/tokens/theme"
+)
+
+func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
+	b := s.AgentRuntime.ExtBundle
+	cwd := s.CurrentSessionCWD()
+	skillRes := loadSkillsForWorkspace(b, cwd)
+	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
+	plugins := stateext.PluginEntriesFromConfig(userCfg)
+	connectors := buildConnectorItems(s, b, userCfg, projSrvs, extSrvs)
+
+	magpieSum := stateext.MagpieSummary{
+		Connected:      s.Gateway.Connected || len(extSrvs) > 0,
+		RootDir:        filepath.Join(s.DataDir, "magpie"),
+		MCPServerCount: len(extSrvs),
+	}
+	if b != nil {
+		if gi, err := skills.LoadMagpieGlobalInstruction(b.MagpieRoot, false); err == nil && gi != nil && strings.TrimSpace(gi.Content) != "" {
+			magpieSum.GlobalInstructionPresent = true
+			magpieSum.GlobalInstructionPath = gi.Path
+			magpieSum.GlobalInstructionTrunc = gi.Truncated
+		}
+	}
+
+	notify := func() {
+		if s.Update != nil {
+			s.Update(func() {})
+		}
+	}
+
+	h := sidebarext.HubHost{
+		WorkspaceDir: cwd,
+		Reduced:      s.ReduceMotion(c),
+		SkillResult:  skillRes,
+		Connectors:   connectors,
+		Magpie:       magpieSum,
+		Plugins:      plugins,
+		OnRefresh: func() {
+			SyncMCPServersForApp(s, false)
+			notify()
+		},
+		OnOpenPath: func(path string) error {
+			return mygo.Shell.OpenPath(path)
+		},
+		OnCopyText: func(text string) {
+			if c != nil {
+				c.WriteClipboard(text)
+			} else if s.WriteClipboardText != nil {
+				s.WriteClipboardText(text)
+			}
+		},
+		OnReadSkillFile: readSkillFileSafe,
+		OnSaveSkillFile: saveSkillFileSafe,
+		OnDiffSkills:    skills.DiffSkillFiles,
+	}
+	if b != nil && b.Skills != nil {
+		h.OnToggleSkill = func(skillPath string, enabled bool) error {
+			err := b.Skills.SetEnabled(cwd, []string{skillPath}, enabled)
+			notify()
+			return err
+		}
+		h.OnToggleCollection = func(colID string, enabled bool) error {
+			err := b.Skills.SetCollectionEnabled(cwd, colID, enabled)
+			notify()
+			return err
+		}
+		h.OnSetPreferred = func(skillName, chosenPath string) error {
+			err := b.Skills.SetPreferred(cwd, skillName, chosenPath)
+			notify()
+			return err
+		}
+		h.OnTrashSkill = func(skillPath string) error {
+			err := b.Skills.DeleteSkill(cwd, skillPath)
+			notify()
+			return err
+		}
+	}
+	if b != nil && b.MCP != nil {
+		h.OnToggleServer = func(serverID string, enabled bool) error {
+			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Enabled = enabled })
+			notify()
+			return err
+		}
+		h.OnTogglePinned = func(serverID string, pinned bool) error {
+			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Pinned = pinned })
+			notify()
+			return err
+		}
+		h.OnTogglePerSession = func(serverID string, perSession bool) error {
+			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.PerSession = perSession })
+			notify()
+			return err
+		}
+		h.OnToggleTrustReadOnly = func(serverID string, trust bool) error {
+			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.TrustReadOnly = trust })
+			notify()
+			return err
+		}
+		h.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
+			if s.AlwaysAllow == nil {
+				return nil
+			}
+			grant := agent.AlwaysAllowGrant{Subject: subject, Plugin: toolsext.PluginMCP}
+			var err error
+			if allow {
+				err = s.AlwaysAllow.Grant(grant)
+			} else {
+				err = s.AlwaysAllow.Revoke(grant)
+			}
+			notify()
+			return err
+		}
+		h.OnReconnectServer = func(serverID string) error {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				err := b.MCP.Reconnect(ctx, serverID)
+				if s.Update != nil {
+					s.Update(func() {
+						if err != nil {
+							s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+						}
+					})
+				}
+			}()
+			notify()
+			return nil
+		}
+		h.OnSaveServer = func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error {
+			if err := saveMCPServerDraft(s, cwd, scope, editingID, draft); err != nil {
+				return err
+			}
+			notify()
+			return nil
+		}
+		h.OnDeleteServer = func(serverID string) error {
+			if err := deleteMCPServerByID(s, b, serverID); err != nil {
+				return err
+			}
+			notify()
+			return nil
+		}
+		h.OnOAuthLogin = func(serverID string) error {
+			return triggerMCPOAuthLogin(s, b, serverID, notify)
+		}
+		h.OnOAuthLogout = func(serverID string) error {
+			return triggerMCPOAuthLogout(s, b, serverID, notify)
+		}
+	}
+	return h
+}
+
+func hubHasModalOpen(st *stateext.HubState) bool {
+	if st == nil {
+		return false
+	}
+	return st.TrashTarget != nil || st.SkillEditor.Open || st.ServerEditor.Open || st.DeleteServerTarget != nil
+}
+
+// BuildExtensionsHubPage 渲染活动栏切换到「扩展」页后的主工作区内容。
+func BuildExtensionsHubPage(s *state.App, c *ui.Context, p theme.Palette) {
+	if s == nil {
+		return
+	}
+	sidebarext.BuildHubPage(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, c))
+}
+
+// BuildExtensionsOverlays 挂载扩展中心弹窗、待审核钩子逐条审查弹窗、500 条钩子运行记录与记忆文件只读弹窗。
+func BuildExtensionsOverlays(s *state.App, c *ui.Context, p theme.Palette) {
+	if s == nil {
+		return
+	}
+	if hubHasModalOpen(&s.AgentRuntime.ExtensionsHub) {
+		sidebarext.BuildHubOverlays(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, c))
+	}
+	if s.AgentRuntime.PendingHooks.DialogOpen {
+		sidebarext.BuildPendingHooksDialog(c, p, &s.AgentRuntime.PendingHooks, pendingHooksHost(s))
+	}
+	if s.AgentRuntime.HookRunsModal.Open {
+		var records []hooks.RunRecord
+		if b := s.AgentRuntime.ExtBundle; b != nil && b.Hooks != nil && b.Hooks.Records() != nil {
+			records = b.Hooks.Records().RecentAll()
+		}
+		sidebarext.BuildHookRunsModal(c, p, &s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
+			Records: records,
+			OnCopyText: func(text string) {
+				if c != nil {
+					c.WriteClipboard(text)
+				} else if s.WriteClipboardText != nil {
+					s.WriteClipboardText(text)
+				}
+			},
+		})
+	}
+	if s.AgentRuntime.MemoryPreview.Open {
+		sidebarext.BuildMemoryFileModal(c, p, &s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
+			OnOpenPath: mygo.Shell.OpenPath,
+			OnCopyText: func(text string) {
+				if c != nil {
+					c.WriteClipboard(text)
+				} else if s.WriteClipboardText != nil {
+					s.WriteClipboardText(text)
+				}
+			},
+		})
+	}
+}
+
+// BuildComposerExtWidgets 在对话输入框上方渲染待审核项目钩子横幅与 MCP Elicitation 三出口表单卡。
+func BuildComposerExtWidgets(s *state.App, c *ui.Context, p theme.Palette) {
+	if s == nil {
+		return
+	}
+	if s.AgentRuntime.PendingHooks.PendingCount() > 0 {
+		sidebarext.BuildPendingHooksBanner(c, p, &s.AgentRuntime.PendingHooks, pendingHooksHost(s))
+	}
+	if s.AgentRuntime.Elicitation.Active != nil {
+		sidebarext.BuildElicitationCard(c, p, &s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
+			Reduced: s.ReduceMotion(c),
+		})
+	}
+}
+
+func pendingHooksHost(s *state.App) sidebarext.PendingHooksHost {
+	return sidebarext.PendingHooksHost{
+		OnApprove: func(workspaceDir, fingerprint string) error {
+			if b := s.AgentRuntime.ExtBundle; b != nil && b.HooksStore != nil {
+				if err := b.HooksStore.Approve(workspaceDir, fingerprint); err != nil {
+					return err
+				}
+				RefreshPendingHooksForWorkspace(s, workspaceDir)
+			}
+			return nil
+		},
+		OnReject: func(workspaceDir, fingerprint string) error {
+			if b := s.AgentRuntime.ExtBundle; b != nil && b.HooksStore != nil {
+				if err := b.HooksStore.Reject(workspaceDir, fingerprint); err != nil {
+					return err
+				}
+				RefreshPendingHooksForWorkspace(s, workspaceDir)
+			}
+			return nil
+		},
+	}
+}
+
+// OpenHookRunsModal 打开最近 500 条钩子运行记录查看弹窗。
+func OpenHookRunsModal(s *state.App, sessionID string) {
+	if s == nil {
+		return
+	}
+	s.AgentRuntime.HookRunsModal.Show(sessionID)
+	if s.Update != nil {
+		s.Update(func() {})
+	}
+}
+
+// OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间）。
+func OpenMemoryFilePreview(s *state.App, path, title string) {
+	if s == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	ref := memory.MemoryFileRef{Path: path}
+	if b := s.AgentRuntime.ExtBundle; b != nil && b.Memory != nil {
+		if snap, err := b.Memory.SnapshotForSession(s.CurrentID, s.CurrentSessionCWD()); err == nil {
+			for _, f := range snap.Files {
+				if filepath.Clean(f.Path) == filepath.Clean(path) {
+					ref = f
+					break
+				}
+			}
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		s.AgentRuntime.MemoryPreview.ShowError(ref, title, err.Error())
+	} else {
+		s.AgentRuntime.MemoryPreview.Show(ref, title, string(raw))
+	}
+	if s.Update != nil {
+		s.Update(func() {})
+	}
+}
+
+// HasExtensionsModalOpen 报告 Phase 6 扩展中心或对话区扩展模态弹窗当前是否处于打开态。
+func HasExtensionsModalOpen(s *state.App) bool {
+	if s == nil {
+		return false
+	}
+	return hubHasModalOpen(&s.AgentRuntime.ExtensionsHub) ||
+		s.AgentRuntime.PendingHooks.DialogOpen ||
+		s.AgentRuntime.HookRunsModal.Open ||
+		s.AgentRuntime.MemoryPreview.Open
+}

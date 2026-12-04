@@ -110,6 +110,7 @@ type ToolContext struct {
 	LaunchPlanSession workflow.PlanSessionLauncher
 	OnPlanApproved    func(enableAuto bool)
 	SoloToolCall      bool
+	UpdatedToolInput  json.RawMessage // PreToolUse 钩子改写后的工具入参（可选）
 	approver          Approver
 	alwaysStore       *AlwaysAllowStore
 	alwaysMu          *sync.Mutex
@@ -389,4 +390,9 @@ func (a *Agent) resourceRouter() *resources.Router {
 	r := a.resources
 	a.alwaysMu.Unlock()
 	return r
+}
+
+// ResourceRouter 返回当前 Agent 持有的统一 scheme:// 资源路由器，供扩展包注册 skill:// 与 mcp:// 只读处理器。
+func (a *Agent) ResourceRouter() *resources.Router {
+	return a.resourceRouter()
 }

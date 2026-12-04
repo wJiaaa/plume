@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/wakeups"
@@ -21,11 +22,37 @@ import (
 
 const maxDiagSnippetRunes = 4096
 
+// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表与 9 事件生命周期钩子。
+type TurnLifecycle struct {
+	FilterTools      func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
+	PrepareModelCtx  func(ctx context.Context, sessionID string) context.Context
+	MemoryFiles      func(sessionID, cwd string) []session.MemoryFileToken
+	OnSessionStart   func(ctx context.Context, sessionID, cwd, permMode string, resumed bool)
+	BeforeUserPrompt func(ctx context.Context, sessionID, turnID, cwd, permMode, text string) (blocked bool, reason string)
+	OnStop           func(ctx context.Context, sessionID, turnID, cwd, permMode string) (shouldContinue bool, note string)
+	OnStopFailure    func(ctx context.Context, sessionID, turnID, cwd, permMode, reason string)
+	OnCompacted      func(sessionID string)
+}
+
 type runtimeHandles struct {
 	bgJobs      *bgjobs.Manager
 	wakeups     *wakeups.Manager
 	diagnostics *diagnostics.Store
 	observer    diagnostics.Observer
+	lifecycle   TurnLifecycle
+}
+
+// SetTurnLifecycle 注入扩展层每轮动态工具过滤与生命周期回调。
+func (a *Agent) SetTurnLifecycle(lc TurnLifecycle) {
+	a.alwaysMu.Lock()
+	a.rt.lifecycle = lc
+	a.alwaysMu.Unlock()
+}
+
+func (a *Agent) turnLifecycle() TurnLifecycle {
+	a.alwaysMu.Lock()
+	defer a.alwaysMu.Unlock()
+	return a.rt.lifecycle
 }
 
 // SetFileChangesManager 注入全局文件变更锁与私有快照管理器。

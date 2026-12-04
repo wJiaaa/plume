@@ -255,7 +255,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			PermissionTightened: permTightenedSnap || effPerm != globalPermSnap,
 			Prompt:              promptCfg,
 			WindowTokens:        modelSnap.ContextTokens,
-			Approver:            turnhost.BuildApprover(deps),
+			Approver:            turnhost.WrapPhase6Approver(&a.App, sessionID, scopeSnap.CWD, turnhost.BuildApprover(deps)),
 			HumanRequester:      turnhost.BuildHumanRequester(&a.App, sessionID),
 			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(&a.App, a.startTurn),
 			OnPlanApproved: func(enableAuto bool) {

@@ -179,10 +179,18 @@ func (a *Agent) prepareStepContext(
 	hooks []Hook,
 	now time.Time,
 ) preparedStepContext {
+	lc := a.turnLifecycle()
+	if lc.FilterTools != nil && !req.DisableTools {
+		toolDefs, toolMetas = lc.FilterTools(toolDefs, toolMetas, req.SessionID, req.Scope.CWD)
+	}
+	modelCtx := ctx
+	if lc.PrepareModelCtx != nil {
+		modelCtx = lc.PrepareModelCtx(ctx, req.SessionID)
+	}
 	// 仅面向支持 System/Tools 的 RichModel（全部生产模型）启用系统提示词冻结与 <env> 外置管线；
 	// 极简基础 Model 接口不接收 System/Tools，且调用方显式指定 System 时仅跑 BeforeModel。
 	if strings.TrimSpace(req.Options.System) != "" || !isRich {
-		msgs := applyBeforeModelHooks(ctx, history, hooks)
+		msgs := applyBeforeModelHooks(modelCtx, history, hooks)
 		return preparedStepContext{
 			System:   req.Options.System,
 			Messages: msgs,
@@ -230,6 +238,9 @@ func (a *Agent) prepareStepContext(
 			Tokens: compaction.EstimateTextTokens(pi.Content),
 		})
 	}
+	if lc.MemoryFiles != nil {
+		memFiles = append(memFiles, lc.MemoryFiles(req.SessionID, req.Scope.CWD)...)
+	}
 	freshSections := prompt.BuildSections(prompt.SystemPromptInput{
 		CWD:                 req.Scope.CWD,
 		ProjectRoots:        req.Scope.ExtraRoots,
@@ -262,7 +273,7 @@ func (a *Agent) prepareStepContext(
 	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel 钩子 -> 最后结算首冻或新轮增量。
 	prep, msgs := prompt.Prepare(stored, history)
 	msgs = prompt.WithEnvironmentDate(msgs, now)
-	msgs = applyBeforeModelHooks(ctx, msgs, hooks)
+	msgs = applyBeforeModelHooks(modelCtx, msgs, hooks)
 	settled := prep.Settle(freshSections, msgs, toolDefs)
 
 	if settled.Changed && settled.Next != nil && a.store != nil && req.SessionID != "" {

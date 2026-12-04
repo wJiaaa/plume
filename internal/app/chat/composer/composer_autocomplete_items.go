@@ -90,6 +90,7 @@ func (a *view) syncComposerAutocomplete(c *ui.Context) {
 	case state.TriggerAt:
 		a.Ac.SlashWasActive = false
 		a.ensureWorkspaceFilesLoaded()
+		a.ensureLocalExtensionsLoaded()
 	case state.TriggerDollar:
 		a.Ac.SlashWasActive = false
 		a.ensureLocalExtensionsLoaded()
@@ -256,7 +257,7 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 				})
 			}
 		}
-		return out
+		return a.appendMCPPromptAcItems(out, q)
 
 	case state.TriggerDollar:
 		var out []state.AcItem
@@ -389,6 +390,7 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 				Icon:     icons.Paperclip,
 			})
 		}
+		out = a.appendAtSkillAcItems(out, m, q)
 		return out
 	}
 	return nil

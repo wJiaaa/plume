@@ -12,6 +12,18 @@ import (
 	"plume/internal/core/workspace/sandbox"
 )
 
+// UsesOAuth 判断指定远程 MCP 服务器是否通过 OAuth 2.0 授权访问。
+func (m *Manager) UsesOAuth(server ServerConfig) bool {
+	resolved, _ := m.resolveWithEnv(server)
+	target := oauthTarget(resolved)
+	return oauth.UsesOAuth(target.Transport, target.Headers)
+}
+
+// LoginDefault 使用默认 OAuth 参数发起交互式登录并在成功后自动重连。
+func (m *Manager) LoginDefault(ctx context.Context, server ServerConfig, onAuthURL func(string) error) (*OAuthTokens, error) {
+	return m.Login(ctx, server, onAuthURL, oauth.LoginOptions{})
+}
+
 // SignedIn 查询远程 OAuth 服务是否持有有效未提权令牌。
 func (m *Manager) SignedIn(server ServerConfig) (bool, error) {
 	resolved, missing := m.resolveWithEnv(server)

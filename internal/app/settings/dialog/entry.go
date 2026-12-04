@@ -58,6 +58,11 @@ func BuildSetupStatusBar(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildSetupStatusBar(c, p)
 }
 
+// BuildSettingsExtOverlays 渲染 Phase 6 钩子、网页搜索、索引库与记忆设置页的子弹窗和下拉浮层。
+func BuildSettingsExtOverlays(a *state.App, c *ui.Context, p theme.Palette) {
+	(&view{App: a}).buildExtSettingsOverlays(c, p)
+}
+
 // RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
 func RefreshSettingsPersonalization(a *state.App) {
 	st := (&view{App: a}).personalizationState()

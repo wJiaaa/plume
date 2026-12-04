@@ -253,7 +253,10 @@ func (a *app) wireBus() {
 	a.Bus.SetGlobalProjectSortMode = bind1(s, sidebarproj.SetGlobalProjectSortMode)
 	a.Bus.OpenFilesPanelFor = bind3(s, panelfiles.OpenFilesPanelFor)
 	a.Bus.OpenGitPanelFor = bind2(s, panelgit.OpenGitPanelFor)
-	a.Bus.SyncOpenPanelsWorkspace = bind1(s, panelframe.SyncOpenPanelsWorkspace)
+	a.Bus.SyncOpenPanelsWorkspace = func(force bool) {
+		panelframe.SyncOpenPanelsWorkspace(s, force)
+		turnhost.OnWorkspaceOrSessionChanged(s, s.CurrentID, s.CurrentSessionCWD())
+	}
 	a.Bus.InvalidateAutocompleteCaches = bind0(s, chatcomposer.InvalidateAutocompleteCaches)
 	a.Bus.BuildSessionTreeNodes = func(p0 *ui.Context, p1 string, p2 string, p3 []state.SessionTreeNode, p4 []string, p5 bool, p6 time.Time, p7 theme.Palette) {
 		sidebarrail.BuildSessionTreeNodes(&a.App, p0, p1, p2, p3, p4, p5, p6, p7)
@@ -368,5 +371,24 @@ func (a *app) wireBus() {
 	}
 	a.Bus.StopProjectScript = func(sid, jobID string) {
 		turnhost.StopProjectScript(s, sid, jobID)
+	}
+	a.Bus.BuildExtensionsHubPage = func(c *ui.Context, p theme.Palette) {
+		turnhost.BuildExtensionsHubPage(s, c, p)
+	}
+	a.Bus.BuildExtensionsOverlays = func(c *ui.Context, p theme.Palette) {
+		turnhost.BuildExtensionsOverlays(s, c, p)
+	}
+	a.Bus.BuildComposerExtWidgets = func(c *ui.Context, p theme.Palette) {
+		turnhost.BuildComposerExtWidgets(s, c, p)
+	}
+	a.Bus.BuildSettingsExtOverlays = bind2(s, setdialog.BuildSettingsExtOverlays)
+	a.Bus.OpenHookRunsModal = func(sid string) {
+		turnhost.OpenHookRunsModal(s, sid)
+	}
+	a.Bus.OpenMemoryFilePreview = func(path, title string) {
+		turnhost.OpenMemoryFilePreview(s, path, title)
+	}
+	a.Bus.HasExtensionsModalOpen = func() bool {
+		return turnhost.HasExtensionsModalOpen(s)
 	}
 }

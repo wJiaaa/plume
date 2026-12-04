@@ -2,11 +2,18 @@
 package composer
 
 import (
-	"plume/internal/app/state"
+	"context"
+	"strings"
 	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui/richtext"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 )
 
 // composer_autocomplete.go 实现输入框的 @ 引用（工作区文件/目录、历史会话、本机文件选择）、
@@ -193,4 +200,132 @@ func (a *view) clearComposerDraft(setText func(string)) {
 	a.Quotes = nil
 	a.QuotePreviewID = ""
 	a.clearComposerTextOnly(setText)
+}
+
+func (a *view) mcpManager() *mcp.Manager {
+	if a.AgentRuntime.ExtBundle == nil {
+		return nil
+	}
+	return a.AgentRuntime.ExtBundle.MCP
+}
+
+func (a *view) skillManager() *skills.SkillManager {
+	if a.AgentRuntime.ExtBundle == nil {
+		return nil
+	}
+	return a.AgentRuntime.ExtBundle.Skills
+}
+
+// appendMCPPromptAcItems 将当前已连接 MCP 服务器暴露的 /mcp:<srv>:<prompt> 命令并入 / 补全菜单。
+func (a *view) appendMCPPromptAcItems(out []state.AcItem, q string) []state.AcItem {
+	mgr := a.mcpManager()
+	if mgr == nil {
+		return out
+	}
+	for _, pc := range mgr.ListPromptCommands() {
+		if q != "" {
+			if _, ok := acMatchScore(q, pc.CommandName); !ok {
+				if _, ok2 := acMatchScore(q, pc.Template.Description); !ok2 {
+					continue
+				}
+			}
+		}
+		out = append(out, state.AcItem{
+			Id:          "mcp-" + pc.CommandName,
+			GroupKey:    "mcp",
+			Group:       "MCP",
+			Kind:        state.AcKindCommand,
+			Title:       "/" + pc.CommandName,
+			Subtitle:    pc.Template.Description,
+			Badge:       pc.ServerName,
+			Insert:      "/" + pc.CommandName,
+			CommandName: pc.CommandName,
+			Icon:        icons.Plug,
+		})
+	}
+	return out
+}
+
+// appendAtSkillAcItems 在 @ 自动补全结果中附带匹配技能条目，选中后直接插入 $技能名（对齐 P6-01）。
+func (a *view) appendAtSkillAcItems(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+	if len(a.Ac.Skills) == 0 {
+		return out
+	}
+	added := 0
+	for _, sk := range a.Ac.Skills {
+		if q != "" {
+			if _, ok := acMatchScore(q, sk.Name); !ok {
+				if _, ok2 := acMatchScore(q, sk.Description); !ok2 {
+					continue
+				}
+			}
+		}
+		sourceLabel := acSourceLabel(m, sk.SourceKind)
+		desc := sk.Description
+		if desc == "" {
+			desc = m.AcSkillDesc(sourceLabel)
+		}
+		out = append(out, state.AcItem{
+			Id:        "at-skill-" + sk.Name,
+			GroupKey:  "skills",
+			Group:     m.AcGroupSkills(),
+			Kind:      state.AcKindSkill,
+			Title:     "$" + sk.Name,
+			Subtitle:  desc,
+			Badge:     sourceLabel,
+			Insert:    "$" + sk.Name,
+			SkillPath: sk.Path,
+			Icon:      icons.Sparkles,
+		})
+		added++
+		if added >= 6 {
+			break
+		}
+	}
+	return out
+}
+
+// expandMCPSlashPrompt 尝试通过 MCP Manager 展开 /mcp:<srv>:<prompt> 提示词命令。
+func expandMCPSlashPrompt(mgr *mcp.Manager, trimmed string) (string, bool, string) {
+	if mgr == nil || !strings.HasPrefix(strings.ToLower(trimmed), "/mcp:") {
+		return "", false, ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	exp, matched, err := mgr.ExpandSlashInput(ctx, trimmed)
+	if !matched {
+		return "", false, ""
+	}
+	if err != nil {
+		return "", true, err.Error()
+	}
+	return exp.Text, true, ""
+}
+
+// discoverManagedSkills 优先经 Phase 6 SkillManager（6 级目录、尊重启用开关、常驻隐藏内置）枚举可用技能。
+func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []state.LocalSkill {
+	if mgr == nil {
+		return discoverLocalSkills(cwd, dataDir)
+	}
+	enabled, err := mgr.EnabledFor(cwd)
+	if err != nil {
+		return discoverLocalSkills(cwd, dataDir)
+	}
+	out := make([]state.LocalSkill, 0, len(enabled))
+	for _, sk := range enabled {
+		if sk.Builtin || (sk.Plugin != nil && sk.Plugin.Builtin) {
+			continue
+		}
+		srcKind := acSourcePersonal
+		if sk.Scope == skills.SkillScopeWorkspace {
+			srcKind = acSourceProject
+		}
+		out = append(out, state.LocalSkill{
+			Name:        sk.Name,
+			Description: sk.Description,
+			Path:        sk.Path,
+			SourceKind:  srcKind,
+		})
+	}
+	return out
 }

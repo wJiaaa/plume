@@ -71,6 +71,7 @@ func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 		a.deactivateCommandsSettings()
 		a.deactivatePersonalizationSettings()
 		a.deactivateScriptsSettings()
+		a.deactivateExtSettings()
 		a.ColorPickerKey = ""
 		return
 	}
@@ -98,6 +99,9 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 	}
 	if leaving || a.SettingsSection != state.SecScripts {
 		a.deactivateScriptsSettings()
+	}
+	if leaving || (a.SettingsSection != state.SecHooks && a.SettingsSection != state.SecWebSearch && a.SettingsSection != state.SecIndex && a.SettingsSection != state.SecMemory) {
+		a.deactivateExtSettings()
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
 		storage.RefreshStorageInfo(a.App)
@@ -243,6 +247,14 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									a.buildPersonalizationSettingsPage(c, p, m)
 								case state.SecCommands:
 									a.buildCommandsSettingsPage(c, p, m)
+								case state.SecHooks:
+									a.buildHooksSettingsPage(c, p)
+								case state.SecWebSearch:
+									a.buildWebSearchSettingsPage(c, p)
+								case state.SecIndex:
+									a.buildIndexSettingsPage(c, p)
+								case state.SecMemory:
+									a.buildMemorySettingsPage(c, p)
 								case state.SecScripts:
 									a.buildScriptsSettingsPage(c, p)
 								case state.SecStorage:

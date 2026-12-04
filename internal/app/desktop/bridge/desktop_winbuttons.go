@@ -24,7 +24,8 @@ func (a *view) hasModalBackdropOpen() bool {
 		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
 		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
 		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||
-		a.FileCandidatesMenu != nil || a.ModelSwitchConfirm != nil
+		a.FileCandidatesMenu != nil || a.ModelSwitchConfirm != nil ||
+		(a.Bus.HasExtensionsModalOpen != nil && a.Bus.HasExtensionsModalOpen())
 }
 
 // hasBlockingNavModal 判定是否存在不可被菜单/托盘导航动作直接顶掉的阻塞模态弹窗；

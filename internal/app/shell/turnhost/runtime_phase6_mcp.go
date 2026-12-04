@@ -1,0 +1,393 @@
+// runtime_phase6_mcp.go 负责 MCP 用户/项目/Magpie 配置加载、无损持久化（保留 plugins 段）、视图模型构建与 OAuth/重连操作。
+package turnhost
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/store"
+	toolsext "plume/internal/core/agent/tools/ext"
+)
+
+func userMCPConfigPath(s *state.App) string {
+	if s == nil || strings.TrimSpace(s.DataDir) == "" {
+		return ""
+	}
+	return filepath.Join(s.DataDir, "mcp", "servers.json")
+}
+
+// loadMCPConfigs 读取用户级 servers.json（含预留 plugins 段）、项目级 .plume/mcp.json|.mcp.json 与 Magpie 外部托管服务。
+func loadMCPConfigs(s *state.App) (store.ConfigFile, []store.ServerConfig, []store.ServerConfig) {
+	var userCfg store.ConfigFile
+	if p := userMCPConfigPath(s); p != "" {
+		if cfg, err := store.ReadConfigFile(p); err == nil {
+			userCfg = cfg
+		} else {
+			log.Printf("plume: read user mcp config %q: %v", p, err)
+		}
+	}
+	var projSrvs []store.ServerConfig
+	if cwd := strings.TrimSpace(s.CurrentSessionCWD()); cwd != "" {
+		if srvs, _, err := store.ReadProjectServers(cwd); err == nil {
+			projSrvs = srvs
+		} else {
+			log.Printf("plume: read project mcp config %q: %v", cwd, err)
+		}
+	}
+	var extSrvs []store.ServerConfig
+	if s != nil && s.AgentRuntime.ExtBundle != nil && s.AgentRuntime.ExtBundle.MCP != nil {
+		b := s.AgentRuntime.ExtBundle
+		if reg := b.MCP.ExternalRegistry(); reg != nil {
+			if strings.TrimSpace(b.MagpieRoot) != "" {
+				magpiePath := filepath.Join(b.MagpieRoot, "mcp.json")
+				if err := store.SyncMagpieLibrary(reg, magpiePath); err != nil {
+					log.Printf("plume: sync magpie mcp %q: %v", magpiePath, err)
+				}
+			}
+			taken := make([]store.ServerConfig, 0, len(userCfg.Servers)+len(projSrvs))
+			taken = append(taken, userCfg.Servers...)
+			taken = append(taken, projSrvs...)
+			extSrvs = store.OfferedServers(reg.Offers(), taken, func(msg string) {
+				log.Printf("plume: mcp offer warning: %s", msg)
+			})
+		}
+	}
+	return userCfg, projSrvs, extSrvs
+}
+
+// SyncMCPServersForApp 将当前用户级、项目级与 Magpie 外部托管 MCP 配置全量增量同步至运行时连接池。
+func SyncMCPServersForApp(s *state.App, retry bool) {
+	if s == nil || s.AgentRuntime.ExtBundle == nil || s.AgentRuntime.ExtBundle.MCP == nil {
+		return
+	}
+	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
+	all := make([]mcp.ServerConfig, 0, len(userCfg.Servers)+len(projSrvs)+len(extSrvs))
+	all = append(all, userCfg.Servers...)
+	all = append(all, projSrvs...)
+	all = append(all, extSrvs...)
+	s.AgentRuntime.ExtBundle.MCP.Sync(all, retry)
+}
+
+func buildConnectorItems(s *state.App, b *toolsext.Bundle, userCfg store.ConfigFile, projSrvs, extSrvs []store.ServerConfig) []stateext.ConnectorItem {
+	all := make([]mcp.ServerConfig, 0, len(userCfg.Servers)+len(projSrvs)+len(extSrvs))
+	all = append(all, userCfg.Servers...)
+	all = append(all, projSrvs...)
+	all = append(all, extSrvs...)
+	if len(all) == 0 {
+		return nil
+	}
+
+	toolsByServer := map[string][]mcp.ToolEntry{}
+	if b != nil && b.MCP != nil {
+		for _, t := range b.MCP.Tools() {
+			toolsByServer[t.ServerID] = append(toolsByServer[t.ServerID], t)
+		}
+	}
+	out := make([]stateext.ConnectorItem, 0, len(all))
+	for _, srv := range all {
+		var st mcp.ServerStatus
+		usesOAuth := false
+		signedIn := false
+		if b != nil && b.MCP != nil {
+			st = b.MCP.Status(srv)
+			usesOAuth = b.MCP.UsesOAuth(srv)
+			if usesOAuth {
+				if ok, err := b.MCP.SignedIn(srv); err == nil {
+					signedIn = ok
+				}
+			}
+		} else if !srv.Enabled {
+			st.State = mcp.StateDisabled
+		}
+		entries := toolsByServer[srv.ID]
+		allowed := map[string]bool{}
+		if s != nil && s.AlwaysAllow != nil {
+			for _, t := range entries {
+				if s.AlwaysAllow.Has(agent.AlwaysAllowGrant{Subject: t.Name, Plugin: toolsext.PluginMCP}) {
+					allowed[t.Name] = true
+				}
+			}
+		}
+		extLabel := ""
+		if srv.ManagedBy == mcp.ManagedByExternal {
+			extLabel = "Magpie"
+		}
+		out = append(out, stateext.ConnectorItem{
+			Config:        srv,
+			Status:        st,
+			Tools:         entries,
+			Vars:          buildServerVarViews(srv),
+			AlwaysAllowed: allowed,
+			UsesOAuth:     usesOAuth,
+			OAuthSignedIn: signedIn,
+			ExternalLabel: extLabel,
+		})
+	}
+	return out
+}
+
+func buildServerVarViews(srv mcp.ServerConfig) []mcp.VarView {
+	src := srv.Env
+	if srv.Transport != mcp.TransportStdio {
+		src = srv.Headers
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(src))
+	for k := range src {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]mcp.VarView, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, store.BuildVarView(k, src[k], false))
+	}
+	return out
+}
+
+func mutateMCPServerConfig(s *state.App, serverID string, mutate func(cfg *mcp.ServerConfig)) error {
+	if s == nil {
+		return errors.New("app state unavailable")
+	}
+	userPath := userMCPConfigPath(s)
+	if userPath != "" {
+		cfg, err := store.ReadConfigFile(userPath)
+		if err != nil {
+			return err
+		}
+		for i := range cfg.Servers {
+			if cfg.Servers[i].ID == serverID {
+				mutate(&cfg.Servers[i])
+				if err := store.WriteConfigFile(userPath, cfg); err != nil {
+					return err
+				}
+				SyncMCPServersForApp(s, false)
+				return nil
+			}
+		}
+	}
+	if cwd := strings.TrimSpace(s.CurrentSessionCWD()); cwd != "" {
+		srvs, _, err := store.ReadProjectServers(cwd)
+		if err != nil {
+			return err
+		}
+		for i := range srvs {
+			if srvs[i].ID == serverID {
+				mutate(&srvs[i])
+				if err := store.WriteProjectServers(cwd, srvs); err != nil {
+					return err
+				}
+				SyncMCPServersForApp(s, false)
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
+}
+
+func saveMCPServerDraft(s *state.App, cwd string, scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error {
+	if code := store.ValidateDraft(draft); code != "" {
+		return fmt.Errorf("配置校验失败：%s", code)
+	}
+	if scope == store.ScopeProject {
+		if strings.TrimSpace(cwd) == "" {
+			return errors.New("当前无活动项目目录，无法保存项目级连接器")
+		}
+		srvs, _, err := store.ReadProjectServers(cwd)
+		if err != nil {
+			return err
+		}
+		id := editingID
+		if id == "" {
+			id = "project__" + strings.TrimSpace(draft.Name)
+		}
+		var prev *store.ServerConfig
+		idx := -1
+		for i := range srvs {
+			if srvs[i].ID == editingID {
+				cp := srvs[i].Clone()
+				prev = &cp
+				idx = i
+				break
+			}
+		}
+		next := store.ApplyDraft(draft, id, prev)
+		next.Scope = store.ScopeProject
+		if idx >= 0 {
+			srvs[idx] = next
+		} else {
+			srvs = append(srvs, next)
+		}
+		if err := store.WriteProjectServers(cwd, srvs); err != nil {
+			return err
+		}
+		SyncMCPServersForApp(s, true)
+		return nil
+	}
+
+	userPath := userMCPConfigPath(s)
+	if userPath == "" {
+		return errors.New("数据目录不可用，无法保存连接器")
+	}
+	cfg, err := store.ReadConfigFile(userPath)
+	if err != nil {
+		return err
+	}
+	id := editingID
+	if id == "" {
+		id = newMCPServerID()
+	}
+	var prev *store.ServerConfig
+	idx := -1
+	for i := range cfg.Servers {
+		if cfg.Servers[i].ID == editingID {
+			cp := cfg.Servers[i].Clone()
+			prev = &cp
+			idx = i
+			break
+		}
+	}
+	next := store.ApplyDraft(draft, id, prev)
+	next.Scope = store.ScopeUser
+	if idx >= 0 {
+		cfg.Servers[idx] = next
+	} else {
+		cfg.Servers = append(cfg.Servers, next)
+	}
+	if err := store.WriteConfigFile(userPath, cfg); err != nil {
+		return err
+	}
+	SyncMCPServersForApp(s, true)
+	return nil
+}
+
+func deleteMCPServerByID(s *state.App, b *toolsext.Bundle, serverID string) error {
+	var removed *store.ServerConfig
+	if userPath := userMCPConfigPath(s); userPath != "" {
+		cfg, err := store.ReadConfigFile(userPath)
+		if err != nil {
+			return err
+		}
+		for i := range cfg.Servers {
+			if cfg.Servers[i].ID == serverID {
+				cp := cfg.Servers[i].Clone()
+				removed = &cp
+				cfg.Servers = append(cfg.Servers[:i], cfg.Servers[i+1:]...)
+				if err := store.WriteConfigFile(userPath, cfg); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	if removed == nil {
+		if cwd := strings.TrimSpace(s.CurrentSessionCWD()); cwd != "" {
+			srvs, _, err := store.ReadProjectServers(cwd)
+			if err != nil {
+				return err
+			}
+			for i := range srvs {
+				if srvs[i].ID == serverID {
+					cp := srvs[i].Clone()
+					removed = &cp
+					srvs = append(srvs[:i], srvs[i+1:]...)
+					if err := store.WriteProjectServers(cwd, srvs); err != nil {
+						return err
+					}
+					break
+				}
+			}
+		}
+	}
+	if removed == nil {
+		return fmt.Errorf("未找到可删除的 MCP 服务器：%s", serverID)
+	}
+	if b != nil && b.MCP != nil {
+		if err := b.MCP.ForgetLogin(*removed); err != nil {
+			log.Printf("plume: forget mcp oauth login %q: %v", serverID, err)
+		}
+	}
+	SyncMCPServersForApp(s, false)
+	return nil
+}
+
+func findMCPServerConfig(s *state.App, serverID string) (mcp.ServerConfig, bool) {
+	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
+	for _, list := range [][]store.ServerConfig{userCfg.Servers, projSrvs, extSrvs} {
+		for _, srv := range list {
+			if srv.ID == serverID {
+				return srv, true
+			}
+		}
+	}
+	return mcp.ServerConfig{}, false
+}
+
+func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
+	if b == nil || b.MCP == nil {
+		return errors.New("MCP 运行时未初始化")
+	}
+	srv, ok := findMCPServerConfig(s, serverID)
+	if !ok {
+		return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
+	}
+	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
+	notify()
+	parentCtx := s.LifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
+		defer cancel()
+		_, err := b.MCP.LoginDefault(ctx, srv, mygo.Shell.OpenExternal)
+		if s.Update != nil {
+			s.Update(func() {
+				s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
+				if err != nil {
+					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				} else {
+					s.AgentRuntime.ExtensionsHub.ActionError = ""
+					s.AgentRuntime.ExtensionsHub.ActionNotice = "已完成 OAuth 授权并重新连接：" + srv.Name
+				}
+			})
+		}
+	}()
+	return nil
+}
+
+func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
+	if b == nil || b.MCP == nil {
+		return errors.New("MCP 运行时未初始化")
+	}
+	srv, ok := findMCPServerConfig(s, serverID)
+	if !ok {
+		return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := b.MCP.Logout(ctx, srv)
+	notify()
+	return err
+}
+
+func newMCPServerID() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return "mcp-" + hex.EncodeToString(b[:])
+}

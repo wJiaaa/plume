@@ -233,6 +233,9 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 		}
 	}
 	in := call.Input
+	if tc != nil && len(tc.UpdatedToolInput) > 0 {
+		in = tc.UpdatedToolInput
+	}
 	if len(in) == 0 || !json.Valid(in) {
 		in = json.RawMessage(`{}`)
 	}

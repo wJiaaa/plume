@@ -68,6 +68,10 @@ const (
 	SecPersonalization SettingsSectionID = "personalization" // 个性化（全局指令、语气、身份预设）
 	SecModels          SettingsSectionID = "models"          // 模型与供应商
 	SecCommands        SettingsSectionID = "commands"        // 自定义斜杠命令
+	SecHooks           SettingsSectionID = "hooks"           // Claude 兼容钩子
+	SecWebSearch       SettingsSectionID = "web-search"      // 网页搜索源与密钥
+	SecIndex           SettingsSectionID = "index"           // 符号索引库与 LSP 概览
+	SecMemory          SettingsSectionID = "memory"          // 长期记忆（用户与项目）
 	SecScripts         SettingsSectionID = "scripts"         // 项目脚本
 	SecStorage         SettingsSectionID = "storage"         // 本地存储与清理
 	SecArchived        SettingsSectionID = "archived"        // 已归档会话
@@ -367,9 +371,13 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecAppearance, Label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, Icon: icons.Palette},
 		{ID: SecModels, Label: func(m locales.Messages) string { return m.SettingsNavModels() }, Icon: icons.Layers},
 		{ID: SecPersonalization, Label: func(m locales.Messages) string { return m.SettingsNavPersonalization() }, Icon: icons.Sparkles},
+		{ID: SecMemory, Label: func(m locales.Messages) string { return m.SettingsNavMemory() }, Icon: icons.Brain},
 	}},
 	{ID: "agent", Title: func(m locales.Messages) string { return m.SettingsNavGroupAgent() }, Items: []SettingsNavItem{
 		{ID: SecCommands, Label: func(m locales.Messages) string { return m.SettingsNavCommands() }, Icon: icons.SquareTerminal},
+		{ID: SecHooks, Label: func(m locales.Messages) string { return m.SettingsNavHooks() }, Icon: icons.Webhook},
+		{ID: SecWebSearch, Label: func(m locales.Messages) string { return m.SettingsNavWebSearch() }, Icon: icons.Globe},
+		{ID: SecIndex, Label: func(m locales.Messages) string { return m.SettingsNavIndex() }, Icon: icons.Code2},
 	}},
 	{ID: "vcs", Title: func(m locales.Messages) string { return m.SettingsNavGroupVCS() }, Items: []SettingsNavItem{
 		{ID: SecScripts, Label: func(m locales.Messages) string { return m.SettingsNavScripts() }, Icon: icons.Play},

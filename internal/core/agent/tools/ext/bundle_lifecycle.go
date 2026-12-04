@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"strings"
 
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/hooks"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 )
 
@@ -308,4 +312,84 @@ func (b *Bundle) reportError(err error) {
 	if err != nil && b != nil && b.onError != nil {
 		b.onError(err)
 	}
+}
+
+// BindAgentLifecycle 将 Phase 6 动态工具过滤、会话上下文绑定、长期记忆文件令牌与 9 事件生命周期挂载到 Agent。
+func BindAgentLifecycle(ag *agent.Agent, b *Bundle) {
+	if ag == nil || b == nil {
+		return
+	}
+	hb := b.HooksBridge()
+	ag.SetTurnLifecycle(agent.TurnLifecycle{
+		FilterTools: func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta) {
+			filteredDefs, filteredMetas, _ := FilterTurnTools(defs, metas, b, sessionID, cwd)
+			return filteredDefs, filteredMetas
+		},
+		PrepareModelCtx: func(ctx context.Context, sessionID string) context.Context {
+			return WithSessionID(ctx, sessionID)
+		},
+		MemoryFiles: func(sessionID, cwd string) []session.MemoryFileToken {
+			if b.Memory == nil {
+				return nil
+			}
+			snap, err := b.Memory.SnapshotForSession(sessionID, cwd)
+			if err != nil || len(snap.Files) == 0 {
+				return nil
+			}
+			out := make([]session.MemoryFileToken, 0, len(snap.Files))
+			for _, f := range snap.Files {
+				kind, tokens := "project_memory", 0
+				if f.Kind == "user" {
+					kind = "user_memory"
+				}
+				if f.Chars > 0 {
+					tokens = max(1, (f.Chars+3)/4)
+				}
+				out = append(out, session.MemoryFileToken{Path: f.Path, Kind: kind, Chars: f.Chars, Tokens: tokens})
+			}
+			return out
+		},
+		OnSessionStart: func(ctx context.Context, sessionID, cwd, permMode string, resumed bool) {
+			if hb == nil {
+				return
+			}
+			src := hooks.SessionStartStartup
+			if resumed {
+				src = hooks.SessionStartResume
+			}
+			if _, err := hb.DispatchSessionStart(ctx, sessionID, cwd, permMode, src); err != nil {
+				b.reportError(fmt.Errorf("SessionStart hook (%s): %w", sessionID, err))
+			}
+		},
+		BeforeUserPrompt: func(ctx context.Context, sessionID, turnID, cwd, permMode, text string) (bool, string) {
+			if hb == nil {
+				return false, ""
+			}
+			res, err := hb.DispatchUserPromptSubmit(ctx, sessionID, turnID, cwd, permMode, text)
+			if err != nil {
+				b.reportError(fmt.Errorf("UserPromptSubmit hook (%s): %w", sessionID, err))
+				return false, ""
+			}
+			return res.Blocked, res.BlockReason
+		},
+		OnStop: func(ctx context.Context, sessionID, turnID, cwd, permMode string) (bool, string) {
+			if hb == nil {
+				return false, ""
+			}
+			res, err := hb.DispatchStop(ctx, sessionID, turnID, cwd, permMode)
+			if err != nil {
+				b.reportError(fmt.Errorf("Stop hook (%s): %w", sessionID, err))
+				return false, ""
+			}
+			return res.ShouldContinue, strings.TrimSpace(res.BlockReason)
+		},
+		OnStopFailure: func(ctx context.Context, sessionID, turnID, cwd, permMode, reason string) {
+			if hb != nil {
+				if _, err := hb.DispatchStopFailure(ctx, sessionID, turnID, cwd, permMode, reason); err != nil {
+					b.reportError(fmt.Errorf("StopFailure hook (%s): %w", sessionID, err))
+				}
+			}
+		},
+		OnCompacted: b.OnSessionCompacted,
+	})
 }

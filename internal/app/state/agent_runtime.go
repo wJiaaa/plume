@@ -4,12 +4,14 @@ package state
 import (
 	statediag "plume/internal/app/state/diagnostics"
 	envreg "plume/internal/app/state/environment/registry"
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/wakeups"
+	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -46,6 +48,19 @@ type AgentRuntimeState struct {
 	EnvRegistry     *envreg.Registry
 	EnvRuntime      envreg.RuntimeState
 	RunningScripts  map[string]*envreg.RunningScriptInfo
+
+	// Phase 6 扩展生态运行时与界面状态
+	ExtBundle         *toolsext.Bundle
+	SidebarNav        stateext.SidebarNavState
+	ExtensionsHub     stateext.HubState
+	Elicitation       stateext.ElicitationState
+	PendingHooks      stateext.PendingHooksState
+	HookRunsModal     stateext.HookRunsModalState
+	MemoryPreview     stateext.MemoryPreviewState
+	SettingsHooks     any
+	SettingsWebSearch any
+	SettingsIndex     any
+	SettingsMemory    any
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

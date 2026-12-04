@@ -14,7 +14,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands"
+	"plume/internal/core/commands/skills"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -29,6 +31,8 @@ type ComposerExpandSnapshot struct {
 	skills        []state.LocalSkill
 	sessionTitles map[string]string
 	store         *session.Store
+	mcpMgr        *mcp.Manager
+	skillMgr      *skills.SkillManager
 }
 
 // ComposerExpandResult 承载斜杠命令、技能与会话引用的现读展开结果。
@@ -82,6 +86,8 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 		commands:  cmds,
 		skills:    skills,
 		store:     a.Store,
+		mcpMgr:    a.mcpManager(),
+		skillMgr:  a.skillManager(),
 	}
 
 	trimmed := strings.TrimSpace(raw)
@@ -137,9 +143,17 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 			return
 		}
 		cmds = discoverLocalCommands(snap.cwd, snap.dataDir)
-		skills = discoverLocalSkills(snap.cwd, snap.dataDir)
+		skills = discoverManagedSkills(snap.skillMgr, snap.cwd, snap.dataDir)
 		loaded = true
 		scanned = true
+	}
+
+	// 0. /mcp:<srv>:<prompt> 提示词命令实时向对应已连接 MCP 服务器请求 prompts/get 展开。
+	if expText, matched, errMsg := expandMCPSlashPrompt(snap.mcpMgr, trimmed); matched {
+		if errMsg != "" {
+			return ComposerExpandResult{ErrMsg: errMsg}
+		}
+		return ComposerExpandResult{Text: expText}
 	}
 
 	// 1. 自定义 /命令 现读磁盘并展开（支持精确匹配与唯一末段匹配）。

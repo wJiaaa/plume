@@ -68,6 +68,12 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 		if a.Bus.BuildScriptsSettingsOverlays != nil {
 			a.Bus.BuildScriptsSettingsOverlays(c, p)
 		}
+		if a.Bus.BuildSettingsExtOverlays != nil {
+			a.Bus.BuildSettingsExtOverlays(c, p)
+		}
+	}
+	if a.Bus.BuildExtensionsOverlays != nil {
+		a.Bus.BuildExtensionsOverlays(c, p)
 	}
 	if a.SessionList.Rename != nil {
 		a.Bus.BuildSessionRenameDialog(c, p)

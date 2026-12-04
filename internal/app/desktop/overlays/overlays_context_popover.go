@@ -150,6 +150,10 @@ func (a *view) buildContextMemoryFiles(c *ui.Context, p theme.Palette, m locales
 		})
 		btn.OnClick(func() {
 			a.ContextMenuOpen = false
+			if a.Bus.OpenMemoryFilePreview != nil {
+				a.Bus.OpenMemoryFilePreview(file.Path, shortPath)
+				return
+			}
 			a.Bus.OpenFilePreview(c, file.Path)
 		})
 	}

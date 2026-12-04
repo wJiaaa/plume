@@ -230,6 +230,9 @@ func (a *Agent) CompactSession(
 	if err := a.persistCompactionResult(ctx, sessionID, history, baseCompactions, baseLastAt, &res); err != nil {
 		return compaction.CompactResult{}, err
 	}
+	if lc := a.turnLifecycle(); lc.OnCompacted != nil {
+		lc.OnCompacted(sessionID)
+	}
 	if onCompaction != nil {
 		onCompaction(res.Run)
 	}
