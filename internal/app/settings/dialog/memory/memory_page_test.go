@@ -1,0 +1,276 @@
+// memory_page_test.go 无头测试「设置 › 个性化 › 记忆」与命令增强只读诊断片段：
+// 3 独立开关与关闭项目记忆隐藏 learn 提示、Git 工作树归属主仓提示、生效记忆文件与最后进提示词时间、
+// 只读查看弹窗、清空/删除二次确认弹窗（取消保留、确认删除），以及 4 目录优先级/遮蔽来源/加载错/内置只读命令。
+package memory
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	corememory "plume/internal/core/commands/memory"
+	"plume/internal/core/commands/skills"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testing.T) {
+	dataDir := t.TempDir()
+	now := time.Date(2026, 12, 4, 22, 30, 0, 0, time.Local)
+	store := corememory.NewStore(dataDir, func() time.Time { return now })
+
+	// 构造真实主仓库 + Git 工作树结构，验证工作树自动归属主仓提示。
+	mainRepo := filepath.Join(t.TempDir(), "main-repo")
+	wtDir := filepath.Join(t.TempDir(), "wt-feature")
+	wtGitAdmin := filepath.Join(mainRepo, ".git", "worktrees", "wt-feature")
+	if err := os.MkdirAll(wtGitAdmin, 0o755); err != nil {
+		t.Fatalf("创建主仓 worktrees 目录失败：%v", err)
+	}
+	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+		t.Fatalf("创建工作树目录失败：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitAdmin+"\n"), 0o600); err != nil {
+		t.Fatalf("写入工作树 .git 指针失败：%v", err)
+	}
+
+	// 准备用户记忆、项目 learned.md、项目 MEMORY.md 及最后进入提示词时间。
+	if _, err := store.AddUserEntry("回答始终使用简体中文"); err != nil {
+		t.Fatalf("添加用户记忆失败：%v", err)
+	}
+	if _, err := store.Learn(corememory.LearnInput{
+		ProjectCWD: wtDir,
+		Entry:      "所有 Go 命令必须显式设置 GOWORK=off",
+	}); err != nil {
+		t.Fatalf("写入 learned.md 失败：%v", err)
+	}
+	_, projDir, err := store.ProjectDir(wtDir)
+	if err != nil {
+		t.Fatalf("定位项目记忆目录失败：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "MEMORY.md"), []byte("## 项目摘要\n\n- 架构分层严格单向。\n"), 0o600); err != nil {
+		t.Fatalf("写入 MEMORY.md 失败：%v", err)
+	}
+	// 触发首轮冻结并记录最后进入提示词时间。
+	if _, err := store.SnapshotForSession("sess-1", wtDir); err != nil {
+		t.Fatalf("冻结会话记忆失败：%v", err)
+	}
+
+	st := StateFor(nil)
+	host := Host{
+		Store:        store,
+		WorkspaceDir: wtDir,
+		Reduced:      true,
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	inputFocused := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildMemoryPage(c, p, st, host)
+		BuildMemoryOverlays(c, p, st, host)
+		inputFocused = st.NewUserHandle.Focused(c)
+	}, 920, 1080)
+
+	tester.Frame()
+
+	// 1. 验证工作树自动归属主仓提示与最后进入提示词时间。
+	if !st.IsWorktree {
+		t.Fatalf("应识别当前目录为 Git 工作树：raw=%q canonical=%q", st.RawCWD, st.Project.CanonicalPath)
+	}
+	if _, ok := tester.Find("Git 工作树记忆已自动归属主仓库"); !ok {
+		t.Fatalf("应渲染工作树归属主仓提示，texts=%v", tester.Texts())
+	}
+	wantTime := now.Local().Format("2006-01-02 15:04")
+	if _, ok := tester.Find("最后进入提示词：" + wantTime); !ok {
+		t.Fatalf("应展示最后进入提示词时间 %q，texts=%v", wantTime, tester.Texts())
+	}
+
+	// 2. 验证 3 个独立开关：切换用户记忆、关闭项目记忆（提示隐藏 learn）、开启空闲 5 分钟自动总结并全部持久化。
+	if err := tester.Click("开关：启用用户记忆"); err != nil {
+		t.Fatalf("点击用户记忆开关失败：%v", err)
+	}
+	tester.Frame()
+	if st.Settings.UserEnabled {
+		t.Fatal("关闭后 UserEnabled 应为 false")
+	}
+	if err := tester.Click("开关：启用用户记忆"); err != nil {
+		t.Fatalf("重新开启用户记忆开关失败：%v", err)
+	}
+	tester.Frame()
+
+	if err := tester.Click("开关：启用项目记忆"); err != nil {
+		t.Fatalf("点击项目记忆开关失败：%v", err)
+	}
+	tester.Frame()
+	if st.Settings.ProjectEnabled {
+		t.Fatal("关闭后 ProjectEnabled 应为 false")
+	}
+	if _, ok := tester.Find("项目记忆已关闭：将隐藏 learn 工具"); !ok {
+		t.Fatalf("关闭项目记忆时必须明确提示将隐藏 learn 工具，texts=%v", tester.Texts())
+	}
+	if expose, err := store.ShouldExposeLearnTool(wtDir); err != nil || expose {
+		t.Fatalf("关闭项目记忆后 ShouldExposeLearnTool 必须返回 false：expose=%v err=%v", expose, err)
+	}
+
+	if err := tester.Click("开关：启用空闲 5 分钟自动总结"); err != nil {
+		t.Fatalf("点击空闲自动总结开关失败：%v", err)
+	}
+	tester.Frame()
+	savedCfg, err := store.Settings()
+	if err != nil || !savedCfg.UserEnabled || savedCfg.ProjectEnabled || !savedCfg.AutoSummarizeEnabled {
+		t.Fatalf("3 开关持久化结果异常：err=%v cfg=%+v", err, savedCfg)
+	}
+
+	// 3. 验证新增用户记忆输入框 FocusBind 按 Esc 真失焦。
+	st.FocusField = "new-user-memory"
+	tester.Frame()
+	if !inputFocused {
+		t.Fatal("设置 FocusField 后用户记忆输入框应获焦")
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if st.FocusField != "" || inputFocused {
+		t.Fatalf("用户记忆输入框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, inputFocused)
+	}
+
+	// 4. 点击 learned.md 行打开只读查看弹窗，验证展示内容并关闭。
+	if err := tester.Click("查看 项目学习教训（learned.md）"); err != nil {
+		t.Fatalf("点击查看 learned.md 失败：%v", err)
+	}
+	tester.Frame()
+	if st.Preview == nil || !strings.Contains(st.Preview.Content, "GOWORK=off") {
+		t.Fatalf("只读查看弹窗内容异常：%+v", st.Preview)
+	}
+	foundPreviewBody := false
+	for _, txt := range tester.Texts() {
+		if strings.Contains(txt, "所有 Go 命令必须显式设置 GOWORK=off") {
+			foundPreviewBody = true
+			break
+		}
+	}
+	if !foundPreviewBody {
+		t.Fatalf("只读查看弹窗应展示 learned.md 正文，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("点击关闭查看弹窗失败：%v", err)
+	}
+	tester.Frame()
+	if st.Preview != nil {
+		t.Fatal("点击关闭后只读查看弹窗应关闭")
+	}
+
+	// 5. 清空 MEMORY.md 二次确认：先点取消不删除，再点确认删除并保留 learned.md。
+	if err := tester.Click("清空 项目自动总结（MEMORY.md）"); err != nil {
+		t.Fatalf("点击清空 MEMORY.md 图标失败：%v", err)
+	}
+	tester.Frame()
+	if st.ClearTarget == nil || st.ClearTarget.Kind != ClearKindSummary {
+		t.Fatalf("点击清空应进入 MEMORY.md 二次确认态：%+v", st.ClearTarget)
+	}
+	if err := tester.Click("取消"); err != nil {
+		t.Fatalf("点击取消清空失败：%v", err)
+	}
+	tester.Frame()
+	pmAfterCancel, err := store.LoadProjectMemory(wtDir)
+	if err != nil || pmAfterCancel.SummaryRaw == "" {
+		t.Fatalf("取消后不应删除 MEMORY.md：err=%v raw=%q", err, pmAfterCancel.SummaryRaw)
+	}
+
+	if err := tester.Click("清空 项目自动总结（MEMORY.md）"); err != nil {
+		t.Fatalf("再次点击清空 MEMORY.md 失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("确认删除"); err != nil {
+		t.Fatalf("点击确认删除 MEMORY.md 失败：%v", err)
+	}
+	tester.Frame()
+	pmAfterDel, err := store.LoadProjectMemory(wtDir)
+	if err != nil || pmAfterDel.SummaryRaw != "" || len(pmAfterDel.LearnedEntries) != 1 {
+		t.Fatalf("确认删除 MEMORY.md 后应清空总结且保留 learned.md：err=%v summary=%q learned=%d",
+			err, pmAfterDel.SummaryRaw, len(pmAfterDel.LearnedEntries))
+	}
+
+	// 6. 清空 learned.md 与清空用户记忆的二次确认。
+	if err := tester.Click("清空 项目学习教训（learned.md）"); err != nil {
+		t.Fatalf("点击清空 learned.md 失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("确认删除"); err != nil {
+		t.Fatalf("确认清空 learned.md 失败：%v", err)
+	}
+	tester.Frame()
+	if pmAfterLearned, err := store.LoadProjectMemory(wtDir); err != nil || len(pmAfterLearned.LearnedEntries) != 0 {
+		t.Fatalf("确认清空后 learned.md 应为空：err=%v len=%d", err, len(pmAfterLearned.LearnedEntries))
+	}
+
+	if err := tester.Click("清空 用户记忆（USER_MEMORY.md）"); err != nil {
+		t.Fatalf("点击清空用户记忆失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("确认删除"); err != nil {
+		t.Fatalf("确认清空用户记忆失败：%v", err)
+	}
+	tester.Frame()
+	if usersAfter, err := store.ListUserEntries(); err != nil || len(usersAfter) != 0 {
+		t.Fatalf("确认清空后用户记忆应为空：err=%v len=%d", err, len(usersAfter))
+	}
+}
+
+func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T) {
+	appData := t.TempDir()
+	ws := t.TempDir()
+	claudeHome := t.TempDir()
+
+	// 在 4 个扫描目录制造同名遮蔽 + 损坏 frontmatter 诊断。
+	projPlume := filepath.Join(ws, ".plume", "commands")
+	userPlume := filepath.Join(appData, "commands")
+	projClaude := filepath.Join(ws, ".claude", "commands")
+	userClaude := filepath.Join(claudeHome, "commands")
+	for _, dir := range []string{projPlume, userPlume, projClaude, userClaude} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("创建命令目录 %s 失败：%v", dir, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projPlume, "deploy.md"), []byte("---\ndescription: 项目发布\n---\n发布项目\n"), 0o600); err != nil {
+		t.Fatalf("写入项目 deploy.md 失败：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userClaude, "deploy.md"), []byte("---\ndescription: Claude 个人发布\n---\n被遮蔽\n"), 0o600); err != nil {
+		t.Fatalf("写入个人 .claude deploy.md 失败：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userPlume, "broken.md"), []byte("---\ndescription: 未闭合 frontmatter\n没有结束分隔符\n"), 0o600); err != nil {
+		t.Fatalf("写入损坏 broken.md 失败：%v", err)
+	}
+
+	mgr := &skills.CommandManager{
+		AppDataDir: appData,
+		ClaudeHome: claudeHome,
+	}
+
+	p := theme.Compute(true, theme.AccentEmerald, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildCommandDiagnosticsSection(c, p, CommandDiagnosticsHost{
+			Manager:      mgr,
+			WorkspaceDir: ws,
+		})
+	}, 900, 1080)
+
+	tester.Frame()
+
+	// 验证 4 目录优先级标签、遮蔽来源、加载错明细与内置只读命令均正确渲染。
+	for _, expect := range []string{
+		"#1", "#2", "#3", "#4",
+		"项目 (.plume)", "个人 (.plume)", "项目 (.claude)", "个人 (.claude)",
+		"/deploy", "frontmatter 未闭合",
+		"/commands", "/clear", "/compact", "/plan", "只读",
+	} {
+		if _, ok := tester.Find(expect); !ok {
+			t.Fatalf("命令诊断片段缺少预期项 %q，texts=%v", expect, tester.Texts())
+		}
+	}
+}

@@ -1,0 +1,288 @@
+// Package searchindex 实现 Plume Phase 6 的「设置 › 网页搜索」（P6-02）与「设置 › 索引库与语言服务」（P6-06）设置页。
+// 网页搜索页覆盖精确 6 大搜索源卡片、选源与再点取消回到自动模式、多 Key 自动模式歧义 Banner、
+// 4 个需 Key 源的脱敏掩码显示/Vault 加密保存/显式清除（全输入框 FocusBind 真失焦）。
+// 索引库页覆盖工作区符号索引统计与 40,000 截断告警、一键重建索引、试搜（严格校验 ≥ 2 字符）与点击行号跳转，
+// 以及 5 大语言（TS/JS、Python、Go、Rust、C/C++）LSP 探测状态与缺失安装指引卡片。
+// 本包位于 internal/app/settings/dialog/searchindex，严格遵守 ADR-0005，零横向依赖 panel/desktop/sidebar/chat。
+package searchindex
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	corelsp "plume/internal/core/agent/runtime/lsp"
+	"plume/internal/core/agent/runtime/websearch"
+	"plume/internal/core/commands/symbols"
+	"plume/internal/ui/tokens/icons"
+)
+
+// ProjectChoice 描述可供索引库页切换的工作区项目。
+type ProjectChoice struct {
+	ID       string
+	Name     string
+	RootPath string
+}
+
+// LSPProbeStatus 描述单个语言大类的 LSP 服务器本地探测结果与安装指引。
+type LSPProbeStatus struct {
+	Language    corelsp.Language
+	DisplayName string
+	Found       bool
+	ServerName  string
+	BinaryPath  string
+	RunningPID  int
+	InstallHint string
+}
+
+// Icons 允许总装层覆写网页搜索与索引库页面使用的图标；未指定时自动回退至 internal/ui/tokens/icons。
+type Icons struct {
+	Globe        *ui.SVG
+	Search       *ui.SVG
+	Code         *ui.SVG
+	Database     *ui.SVG
+	Refresh      *ui.SVG
+	Lock         *ui.SVG
+	Check        *ui.SVG
+	Alert        *ui.SVG
+	Trash        *ui.SVG
+	ExternalLink *ui.SVG
+	Folder       *ui.SVG
+	Eye          *ui.SVG
+	Close        *ui.SVG
+}
+
+// Resolve 补齐默认图标。
+func (ic Icons) Resolve() Icons {
+	pick := func(cur, fallback *ui.SVG) *ui.SVG {
+		if cur != nil {
+			return cur
+		}
+		return fallback
+	}
+	return Icons{
+		Globe:        pick(ic.Globe, icons.Globe),
+		Search:       pick(ic.Search, icons.Search),
+		Code:         pick(ic.Code, icons.Code2),
+		Database:     pick(ic.Database, icons.Database),
+		Refresh:      pick(ic.Refresh, icons.RefreshCw),
+		Lock:         pick(ic.Lock, icons.Lock),
+		Check:        pick(ic.Check, icons.CheckCircle),
+		Alert:        pick(ic.Alert, icons.CircleAlert),
+		Trash:        pick(ic.Trash, icons.Trash2),
+		ExternalLink: pick(ic.ExternalLink, icons.ExternalLink),
+		Folder:       pick(ic.Folder, icons.Folder),
+		Eye:          pick(ic.Eye, icons.Eye),
+		Close:        pick(ic.Close, icons.Close),
+	}
+}
+
+// Labels 定义网页搜索页、符号索引库页与 LSP 探测卡片的全部默认中文文案。
+type Labels struct {
+	// 网页搜索页文案
+	WebTitle               string
+	WebSubtitle            string
+	ModeAutoBadge          string
+	ModePinnedBadge        func(providerName string) string
+	ModeAutoDetail         string
+	ModePinnedDetail       func(providerName string) string
+	AmbiguousTitle         string
+	AmbiguousDetail        func(names []string) string
+	SelectedBadge          string
+	ClickToUnselectHint    string
+	ClickToSelectHint      string
+	KeyConfiguredBadge     string
+	KeyNotConfiguredBadge  string
+	KeylessDefaultBadge    string
+	KeylessOptionalBadge   string
+	MaskedKeyPlaceholder   string
+	EmptyKeyPlaceholder    string
+	MaskedKeyToken         string
+	SaveKeyAction          string
+	ClearKeyAction         string
+	GetKeyAction           string
+	SaveKeyNamed           func(providerName string) string
+	ClearKeyNamed          func(providerName string) string
+	KeyRequiredError       string
+	SearchStoreUnavailable string
+	ClearConfirmTitle      func(providerName string) string
+	ClearConfirmDetail     string
+	Cancel                 string
+
+	// 索引库与语言服务页文案
+	IndexTitle           string
+	IndexSubtitle        string
+	WorkspaceLabel       string
+	NoWorkspaceHint      string
+	RebuildAction        string
+	RebuildingAction     string
+	StatFilesLabel       string
+	StatSymbolsLabel     string
+	StatCacheLabel       string
+	CacheHitText         string
+	CacheReadyText       string
+	CacheColdText        string
+	SkippedSummary       func(large, binary int) string
+	TruncatedTitle       string
+	TruncatedDetail      string
+	LanguagesTitle       string
+	NoLanguagesHint      string
+	TrySearchTitle       string
+	TrySearchPlaceholder string
+	TrySearchAction      string
+	QueryTooShort        string
+	SearchNoResults      string
+	SearchMatchSummary   func(shown, total int) string
+	IndexerUnavailable   string
+
+	// LSP 探测状态卡片文案
+	LSPTitle        string
+	LSPSubtitle     string
+	LSPRefresh      string
+	LSPFoundBadge   string
+	LSPMissingBadge string
+	LSPRunningBadge func(pid int) string
+}
+
+// DefaultLabels 返回网页搜索页与索引库页默认中文文案。
+func DefaultLabels() Labels {
+	return Labels{
+		WebTitle:        "网页搜索",
+		WebSubtitle:     "选择默认搜索源并配置 API Key；再次点击已选中的搜索源可取消固定选择并回到自动选源模式。",
+		ModeAutoBadge:   "自动选源",
+		ModePinnedBadge: func(name string) string { return "默认：" + name },
+		ModeAutoDetail:  "当前为自动选源模式：仅配置 1 把 Key 时自动使用该源；未配置 Key 时默认使用 DuckDuckGo 速答。",
+		ModePinnedDetail: func(name string) string {
+			return fmt.Sprintf("当前固定使用 %s；再次点击该卡片可回到自动选源。", name)
+		},
+		AmbiguousTitle: "自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）",
+		AmbiguousDetail: func(names []string) string {
+			return fmt.Sprintf("已同时配置 %s 的密钥但尚未指定默认源；请点击下方任意一家搜索源设为默认，否则搜索工具将报错。", strings.Join(names, "、"))
+		},
+		SelectedBadge:          "默认搜索源",
+		ClickToUnselectHint:    "已选中 · 再次点击回自动",
+		ClickToSelectHint:      "点击设为默认",
+		KeyConfiguredBadge:     "已加密保存",
+		KeyNotConfiguredBadge:  "未配置 Key",
+		KeylessDefaultBadge:    "免 Key · 自动默认",
+		KeylessOptionalBadge:   "免 Key · 仅点名启用",
+		MaskedKeyPlaceholder:   "••••••••••••••••（已加密保存，输入新密钥可覆盖）",
+		EmptyKeyPlaceholder:    "粘贴 API Key，保存后经 Vault 加密落盘",
+		MaskedKeyToken:         "••••••••••••",
+		SaveKeyAction:          "保存",
+		ClearKeyAction:         "清除",
+		GetKeyAction:           "获取密钥",
+		SaveKeyNamed:           func(name string) string { return "保存 " + name + " 密钥" },
+		ClearKeyNamed:          func(name string) string { return "清除 " + name + " 密钥" },
+		KeyRequiredError:       "请先输入非空 API Key。",
+		SearchStoreUnavailable: "网页搜索配置存储尚未初始化。",
+		ClearConfirmTitle:      func(name string) string { return fmt.Sprintf("清除 %s 的 API Key？", name) },
+		ClearConfirmDetail:     "将从加密保险箱配置中移除该密钥，之后可随时重新填写。",
+		Cancel:                 "取消",
+
+		IndexTitle:       "索引库与语言服务",
+		IndexSubtitle:    "浏览工作区正则符号索引统计与实时试搜，并查看本机 LSP 语言服务器探测状态。",
+		WorkspaceLabel:   "当前工作区",
+		NoWorkspaceHint:  "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。",
+		RebuildAction:    "重建索引",
+		RebuildingAction: "正在重建…",
+		StatFilesLabel:   "已索引文件",
+		StatSymbolsLabel: "总符号数",
+		StatCacheLabel:   "缓存状态",
+		CacheHitText:     "命中内存缓存",
+		CacheReadyText:   "已构建（10 分钟有效）",
+		CacheColdText:    "尚未构建",
+		SkippedSummary: func(large, binary int) string {
+			return fmt.Sprintf("跳过大文件 %d · 二进制 %d", large, binary)
+		},
+		TruncatedTitle:       "已达 40,000 符号索引上限（已截断）",
+		TruncatedDetail:      "工作区定义数量超出单库上限 40,000，部分文件或符号未纳入索引；查找遗漏符号时请结合 grep 或缩小路径范围。",
+		LanguagesTitle:       "语言分布",
+		NoLanguagesHint:      "构建索引后将在此显示各语言符号分布。",
+		TrySearchTitle:       "符号试搜",
+		TrySearchPlaceholder: "输入至少 2 个字符试搜符号名（支持前缀、驼峰缩写与模糊匹配）",
+		TrySearchAction:      "试搜",
+		QueryTooShort:        "请输入至少 2 个字符",
+		SearchNoResults:      "未找到匹配的符号定义。",
+		SearchMatchSummary: func(shown, total int) string {
+			if total > shown {
+				return fmt.Sprintf("显示前 %d 条，共匹配 %d 个符号", shown, total)
+			}
+			return fmt.Sprintf("共匹配 %d 个符号", total)
+		},
+		IndexerUnavailable: "符号索引器尚未初始化。",
+
+		LSPTitle:        "语言服务（LSP）探测状态",
+		LSPSubtitle:     "按需懒启动各语言官方服务器；缺失服务器时工具将自动降级为符号索引与文本搜索，安装后立即可用。",
+		LSPRefresh:      "重新探测",
+		LSPFoundBadge:   "已检测到",
+		LSPMissingBadge: "未安装",
+		LSPRunningBadge: func(pid int) string { return fmt.Sprintf("运行中 PID %d", pid) },
+	}
+}
+
+// Resolve 补齐空文案与闭包字段。
+func (l Labels) Resolve() Labels {
+	d := DefaultLabels()
+	if l.WebTitle == "" {
+		return d
+	}
+	if l.ModePinnedBadge == nil {
+		l.ModePinnedBadge = d.ModePinnedBadge
+	}
+	if l.ModePinnedDetail == nil {
+		l.ModePinnedDetail = d.ModePinnedDetail
+	}
+	if l.AmbiguousDetail == nil {
+		l.AmbiguousDetail = d.AmbiguousDetail
+	}
+	if l.SaveKeyNamed == nil {
+		l.SaveKeyNamed = d.SaveKeyNamed
+	}
+	if l.ClearKeyNamed == nil {
+		l.ClearKeyNamed = d.ClearKeyNamed
+	}
+	if l.ClearConfirmTitle == nil {
+		l.ClearConfirmTitle = d.ClearConfirmTitle
+	}
+	if l.SkippedSummary == nil {
+		l.SkippedSummary = d.SkippedSummary
+	}
+	if l.SearchMatchSummary == nil {
+		l.SearchMatchSummary = d.SearchMatchSummary
+	}
+	if l.LSPRunningBadge == nil {
+		l.LSPRunningBadge = d.LSPRunningBadge
+	}
+	return l
+}
+
+// WebSearchHost 注入网页搜索设置页的加密存储、外部链接回调与变更通知。
+type WebSearchHost struct {
+	Store     *websearch.SettingsStore
+	Reduced   bool
+	Labels    Labels
+	Icons     Icons
+	OnOpenURL func(url string)
+	OnChanged func(view websearch.SettingsView)
+}
+
+// IndexHost 注入符号索引器、工作区列表、试搜/重建覆盖回调与 LSP 探测配置。
+type IndexHost struct {
+	Indexer          *symbols.Indexer
+	WorkspaceRoot    string
+	Projects         []ProjectChoice
+	Reduced          bool
+	Labels           Labels
+	Icons            Icons
+	QuerySymbols     func(ctx context.Context, workspaceRoot string, opts symbols.QueryOptions) (symbols.SearchResult, error)
+	OnRebuildIndex   func(ctx context.Context, workspaceRoot string) (symbols.IndexStats, error)
+	OnOpenFileAtLine func(filePath string, line int)
+	ProbeLSP         func(workspaceRoot string) []LSPProbeStatus
+	LSPOverrides     map[corelsp.Language]corelsp.ServerSpec
+	LSPEnvFunc       func() []string
+	LSPLookPath      corelsp.LookPathFunc
+	ActiveLSPServers func() []corelsp.ServerStatus
+}
