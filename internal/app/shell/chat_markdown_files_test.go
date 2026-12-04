@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/core/llm"
 )
 
 func encodeTestFileLinkDest(absPath string, line int) string {
@@ -243,4 +247,131 @@ func TestWorkspaceIndexRejectsUnsafeQueries(t *testing.T) {
 			t.Fatalf("查询 %q 应被拒绝：matches=%v ready=%v", query, matches, ready)
 		}
 	}
+}
+
+func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
+	dir := t.TempDir()
+	for _, rel := range []string{"main.go", "internal/app/shell/run.go", "internal/app/state/app.go"} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("package demo\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := newHarness(t)
+	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.setGateway(testGateway)
+
+	replyText := "进度小结：入口 `main.go` 与 `internal/app/shell/run.go`，核心状态目录 `internal/app/state`，稍后新增 `internal/app/shell/added.go`。\n\n后续锚点段落"
+	now := time.Now().UnixMilli()
+	s := seedTestSession(t, h, "文件签防闪烁", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "梳理架构"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: replyText}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	for i := range h.app.Sessions {
+		if h.app.Sessions[i].ID == s.ID {
+			h.app.Sessions[i].CWD = dir
+		}
+	}
+	h.app.openSession(s.ID)
+	h.applyUntil("加载会话", func() bool {
+		v := h.app.CurrentView()
+		return v != nil && !v.Loading && len(v.Messages) == 2
+	})
+	h.settle()
+
+	waitFrameUntil := func(what string, cond func() bool) {
+		t.Helper()
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.After(3 * time.Second)
+		for {
+			for len(h.updates) > 0 {
+				(<-h.updates)()
+			}
+			h.tester.Frame()
+			if cond() {
+				return
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline:
+				t.Fatalf("等待%s超时", what)
+			}
+		}
+	}
+
+	waitFrameUntil("初始文件短链就绪", func() bool {
+		return h.tester.HasText("run.go") && !h.tester.HasText("internal/app/shell/run.go")
+	})
+	if !h.tester.HasText("internal/app/shell/added.go") {
+		t.Fatal("新增文件创建前应显示原始路径")
+	}
+	anchorBefore, ok := h.tester.Find("后续锚点段落")
+	if !ok {
+		t.Fatal("未找到后续锚点段落")
+	}
+
+	addedPath := filepath.Join(dir, "internal", "app", "shell", "added.go")
+	if err := os.WriteFile(addedPath, []byte("package shell\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resumeScans := pauseWorkspaceScans(t, markdownWorkspaceIndexes)
+
+	view := h.app.CurrentView()
+	curReply := view.Messages[len(view.Messages)-1]
+	cbs := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
+		App:               &h.app.App,
+		View:              view,
+		CurReply:          &curReply,
+		ScopeCWD:          dir,
+		SessionID:         s.ID,
+		Update:            func(fn func()) { fn() },
+		UpdateAndNotify:   func(fn func()) { fn() },
+		RecordTouchedFile: h.app.recordTouchedFile,
+	})
+	cbs.OnToolDone(
+		llm.Content{ID: "call-1", Name: "bash", Input: json.RawMessage(`{"command":"echo ok"}`)},
+		llm.Content{ID: "call-1", Result: "ok"},
+	)
+
+	h.tester.Frame()
+	if h.tester.HasText("internal/app/shell/run.go") {
+		t.Fatal("OnToolDone 后首帧文件短链退回为原始路径 internal/app/shell/run.go（触发整窗闪烁）")
+	}
+	anchorDuring, ok := h.tester.Find("后续锚点段落")
+	if !ok {
+		t.Fatal("工具完成后未找到后续锚点段落")
+	}
+	if anchorDuring.Y != anchorBefore.Y {
+		t.Fatalf("OnToolDone 后首帧下方内容纵向跳动：beforeY=%v duringY=%v", anchorBefore.Y, anchorDuring.Y)
+	}
+
+	resumeScans()
+	waitFrameUntil("后台重扫完成后新增文件升格为短链", func() bool {
+		return h.tester.HasText("稍后新增 added.go。") && !h.tester.HasText("internal/app/shell/added.go")
+	})
+}
+
+func pauseWorkspaceScans(t *testing.T, index *workspaceIndexStore) func() {
+	t.Helper()
+	for range workspaceScanConcurrency {
+		index.AcquireScanSlot()
+	}
+	held := true
+	release := func() {
+		if !held {
+			return
+		}
+		held = false
+		for range workspaceScanConcurrency {
+			index.ReleaseScanSlot()
+		}
+	}
+	t.Cleanup(release)
+	return release
 }

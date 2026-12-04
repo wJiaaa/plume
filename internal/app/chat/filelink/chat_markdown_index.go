@@ -36,10 +36,12 @@ type WorkspacePathSnapshot struct {
 }
 
 type WorkspaceIndexEntry struct {
-	Snapshot *WorkspacePathSnapshot
-	At       time.Time
-	Indexing bool
-	Waiters  map[ui.Services]struct{}
+	Snapshot  *WorkspacePathSnapshot
+	At        time.Time
+	Indexing  bool
+	Dirty     bool
+	OnRefresh func()
+	Waiters   map[ui.Services]struct{}
 }
 
 type workspaceQueryEntry struct {
@@ -47,6 +49,7 @@ type workspaceQueryEntry struct {
 	at       time.Time
 	ready    bool
 	indexing bool
+	dirty    bool
 	waiters  map[ui.Services]struct{}
 }
 
@@ -65,17 +68,50 @@ var (
 	workspaceLocateLimitError = errors.New("workspace locate limit reached")
 )
 
-// invalidateFileExistCache 保留旧调用方的失效入口，同时让后台索引按工作区重新建立。
+// Invalidate 将已缓存的工作区根索引与单路径查询标记为过期并在后台刷新，
+// 期间保留旧快照与命中，避免工具调用后渲染帧回退闪烁。
+func (s *WorkspaceIndexStore) Invalidate(onRefresh func()) {
+	s.Mu.Lock()
+	for root, entry := range s.Roots {
+		entry.At = time.Time{}
+		if onRefresh != nil {
+			entry.OnRefresh = onRefresh
+		}
+		if entry.Indexing {
+			entry.Dirty = true
+		} else {
+			s.startRootIndexLocked(root, entry)
+		}
+	}
+	for _, q := range s.Queries {
+		q.at = time.Time{}
+		if q.indexing {
+			q.dirty = true
+		}
+	}
+	if len(s.Roots) == 0 && len(s.Queries) > 0 {
+		s.Revision.Add(1)
+	}
+	s.Mu.Unlock()
+}
+
 func (a *view) invalidateFileExistCache() {
 	a.FileExistCache = nil
 	a.FileExistCWD = ""
 	a.ExtFileExistCache = nil
 	a.FileRefCache.Reset()
-	MarkdownWorkspaceIndexes.Mu.Lock()
-	MarkdownWorkspaceIndexes.Roots = nil
-	MarkdownWorkspaceIndexes.Queries = nil
-	MarkdownWorkspaceIndexes.Revision.Add(1)
-	MarkdownWorkspaceIndexes.Mu.Unlock()
+	var onRefresh func()
+	if update := a.Update; update != nil {
+		app := a.App
+		onRefresh = func() {
+			update(func() {
+				if app.Bus.NotifyPopoutWindows != nil {
+					app.Bus.NotifyPopoutWindows()
+				}
+			})
+		}
+	}
+	MarkdownWorkspaceIndexes.Invalidate(onRefresh)
 }
 
 func (s *WorkspaceIndexStore) Locate(cwd, written string, services ui.Services) ([]state.WorkspacePathMatch, bool) {
@@ -110,7 +146,7 @@ func (s *WorkspaceIndexStore) Locate(cwd, written string, services ui.Services) 
 	}
 	if entry.Snapshot != nil {
 		matches, exact := entry.Snapshot.find(query)
-		fresh := now.Sub(entry.At) < workspaceIndexTTL
+		fresh := !entry.At.IsZero() && now.Sub(entry.At) < workspaceIndexTTL
 		if !fresh {
 			if entry.Waiters == nil {
 				entry.Waiters = map[ui.Services]struct{}{}
@@ -147,22 +183,39 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 	}
 	entry.Indexing = true
 	go func() {
-		s.AcquireScanSlot()
-		defer s.ReleaseScanSlot()
-		snapshot, err := BuildWorkspacePathIndex(root)
-		if err != nil {
-			// 权限错误会留下可用的部分索引；complete=false 让查询继续走有界后缀扫描。
-			snapshot.Complete = false
+		for {
+			snapshot, err := func() (*WorkspacePathSnapshot, error) {
+				s.AcquireScanSlot()
+				defer s.ReleaseScanSlot()
+				return BuildWorkspacePathIndex(root)
+			}()
+			if err != nil {
+				snapshot.Complete = false
+			}
+			s.Mu.Lock()
+			entry.Snapshot = snapshot
+			s.Revision.Add(1)
+			waiters := entry.Waiters
+			entry.Waiters = nil
+			onRefresh := entry.OnRefresh
+			rescan := entry.Dirty
+			if rescan {
+				entry.Dirty = false
+				entry.At = time.Time{}
+			} else {
+				entry.At = time.Now()
+				entry.OnRefresh = nil
+				entry.Indexing = false
+			}
+			s.Mu.Unlock()
+			invalidateWorkspaceWaiters(waiters)
+			if onRefresh != nil {
+				onRefresh()
+			}
+			if !rescan {
+				return
+			}
 		}
-		s.Mu.Lock()
-		entry.Snapshot = snapshot
-		s.Revision.Add(1)
-		entry.At = time.Now()
-		entry.Indexing = false
-		waiters := entry.Waiters
-		entry.Waiters = nil
-		s.Mu.Unlock()
-		invalidateWorkspaceWaiters(waiters)
 	}()
 }
 
@@ -178,7 +231,16 @@ func (s *WorkspaceIndexStore) locatePath(key string, services ui.Services, find 
 		s.Queries[key] = entry
 		s.pruneQueriesLocked(key)
 	}
-	if entry.ready && now.Sub(entry.at) < workspaceIndexTTL {
+	if entry.ready {
+		if entry.at.IsZero() || now.Sub(entry.at) >= workspaceIndexTTL {
+			if entry.waiters == nil {
+				entry.waiters = map[ui.Services]struct{}{}
+			}
+			entry.waiters[services] = struct{}{}
+			if !entry.indexing {
+				s.startQueryLocked(entry, find)
+			}
+		}
 		matches := append([]state.WorkspacePathMatch(nil), entry.matches...)
 		s.Mu.Unlock()
 		return matches, true
@@ -188,25 +250,45 @@ func (s *WorkspaceIndexStore) locatePath(key string, services ui.Services, find 
 	}
 	entry.waiters[services] = struct{}{}
 	if !entry.indexing {
-		entry.indexing = true
-		go func() {
-			s.AcquireScanSlot()
-			defer s.ReleaseScanSlot()
-			matches := find()
-			s.Mu.Lock()
-			entry.matches = matches
-			s.Revision.Add(1)
-			entry.at = time.Now()
-			entry.ready = true
-			entry.indexing = false
-			waiters := entry.waiters
-			entry.waiters = nil
-			s.Mu.Unlock()
-			invalidateWorkspaceWaiters(waiters)
-		}()
+		s.startQueryLocked(entry, find)
 	}
 	s.Mu.Unlock()
 	return nil, false
+}
+
+func (s *WorkspaceIndexStore) startQueryLocked(entry *workspaceQueryEntry, find func() []state.WorkspacePathMatch) {
+	if entry.indexing {
+		return
+	}
+	entry.indexing = true
+	go func() {
+		for {
+			matches := func() []state.WorkspacePathMatch {
+				s.AcquireScanSlot()
+				defer s.ReleaseScanSlot()
+				return find()
+			}()
+			s.Mu.Lock()
+			entry.matches = matches
+			s.Revision.Add(1)
+			entry.ready = true
+			waiters := entry.waiters
+			entry.waiters = nil
+			rescan := entry.dirty
+			if rescan {
+				entry.dirty = false
+				entry.at = time.Time{}
+			} else {
+				entry.at = time.Now()
+				entry.indexing = false
+			}
+			s.Mu.Unlock()
+			invalidateWorkspaceWaiters(waiters)
+			if !rescan {
+				return
+			}
+		}
+	}()
 }
 
 func (s *WorkspaceIndexStore) pruneRootsLocked(keep string) {
