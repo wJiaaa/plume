@@ -85,6 +85,9 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				a.SavePreferences()
 			})
 		})
+		if a.Prefs.AutoTitleEnabled() {
+			a.buildTitleModelRow(c, p, m)
+		}
 		kit.SettingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
 			selected := -1
 			cur := a.Prefs.ResolvedThinkingEffort()
@@ -228,6 +231,57 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 		}
 		kit.SettingsRow(c, m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), p, func() {
 			ui.Text(c, runtime.GOOS).Font("monospace").FontSize(12.5).TextColor(p.InkFaint)
+		})
+	})
+}
+
+func (a *view) buildTitleModelRow(c *ui.Context, p theme.Palette, m locales.Messages) {
+	chosen := strings.TrimSpace(a.Prefs.TitleModel)
+	curLabel := m.SettingsTitleModelFollow()
+	matched := chosen == ""
+	for _, mdl := range a.Models {
+		if mdl.Id == chosen {
+			curLabel = mdl.Name
+			matched = true
+			break
+		}
+	}
+	if !matched && chosen != "" {
+		curLabel = chosen
+	}
+	kit.SettingsRow(c, m.SettingsTitleModel(), m.SettingsTitleModelDesc(), p, func() {
+		sel := form.Select(c, p, form.SelectSpec{
+			Key:   "set-title-model",
+			Label: m.SettingsTitleModel(),
+			Value: curLabel,
+			Width: 220,
+		})
+		sel.Menu(func(menu *ui.Menu) {
+			if menu.Item(m.SettingsTitleModelFollow()).Checked(chosen == "").Chosen() {
+				a.Prefs.TitleModel = ""
+				a.SavePreferences()
+			}
+			if len(a.Models) > 0 {
+				menu.Separator()
+			}
+			for _, mdl := range a.Models {
+				candidate := mdl
+				label := candidate.Name
+				if candidate.Provider != "" {
+					label = candidate.Provider + " · " + candidate.Name
+				}
+				if menu.Item(label).Checked(chosen == candidate.Id).Chosen() {
+					a.Prefs.TitleModel = candidate.Id
+					a.SavePreferences()
+				}
+			}
+			if !matched && chosen != "" {
+				menu.Separator()
+				if menu.Item(chosen).Checked(true).Chosen() {
+					a.Prefs.TitleModel = chosen
+					a.SavePreferences()
+				}
+			}
 		})
 	})
 }

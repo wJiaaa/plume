@@ -3,20 +3,29 @@ package shell
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatcomposer "plume/internal/app/chat/composer"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskwin "plume/internal/app/desktop/windows"
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/turnhost"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -35,13 +44,130 @@ func (a *app) hasAnyOverlayOpen() bool {
 		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu()
 }
 
-// onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存，并在命令设置页打开时立即重扫磁盘。
+// onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。
 func (a *app) onMainWindowFocused() {
 	a.Ac.ExtCacheAt = time.Time{}
 	a.Ac.CachedItemsValid = false
+	if cwd := a.CurrentSessionCWD(); cwd != "" {
+		sidebarproj.RefreshProjectConfigFor(&a.App, cwd)
+	}
 	if a.SettingsOpen && a.SettingsSection == state.SecCommands {
 		setdialog.RefreshSettingsCommands(&a.App, true)
 	}
+	if a.SettingsOpen && a.SettingsSection == state.SecGeneral {
+		a.ProjectLayers.Loaded = false
+	}
+}
+
+// resolveTurnProjectConfig 根据会话工作区加载完整项目级覆写，返回收紧后的权限模式、Prompt 个性化配置与动态重试策略源。
+func (a *app) resolveTurnProjectConfig(
+	sessionID string,
+	parentID string,
+	cwd string,
+	modelName string,
+	globalSnap project.GlobalSnapshot,
+	globalPerm agent.PermissionMode,
+) (agent.PermissionMode, agent.PromptConfig, func() llm.RetryPolicy) {
+	effPerm := globalPerm
+	inst := globalSnap.CustomInstructions
+	tone := prompt.NormalizeTone(globalSnap.Tone)
+	var retryOverride *project.RetryPolicyConfig
+
+	if cwd != "" {
+		cfg := project.LoadProjectConfigWithGlobal(cwd, globalSnap)
+		eff, _ := project.EffectivePermission(string(globalPerm), cfg.PermissionMode)
+		effPerm = agent.NormalizePermissionMode(agent.PermissionMode(eff))
+		if p := cfg.Effective.Personalization; p != nil {
+			if p.CustomInstructions != nil {
+				inst = *p.CustomInstructions
+			}
+			if p.Tone != nil {
+				tone = prompt.NormalizeTone(*p.Tone)
+			}
+		}
+		retryOverride = cfg.Effective.RetryPolicy
+	}
+
+	scratchDir := ""
+	if a.AgentRuntime.ScratchMgr != nil && sessionID != "" {
+		if dir, err := a.AgentRuntime.ScratchMgr.SessionDir(sessionID); err == nil {
+			scratchDir = dir
+		}
+	}
+	promptCfg := agent.PromptConfig{
+		Tone:               tone,
+		CustomInstructions: inst,
+		ScratchDir:         scratchDir,
+		ModelName:          modelName,
+		ParentID:           parentID,
+	}
+	retrySource := a.CurrentRetryPolicy
+	if retryOverride != nil {
+		baseFn := a.CurrentRetryPolicy
+		ov := retryOverride
+		retrySource = func() llm.RetryPolicy {
+			return state.ApplyProjectRetryPolicy(baseFn(), ov)
+		}
+	}
+	return effPerm, promptCfg, retrySource
+}
+
+// resolveAutoTitleTarget 按独立 TitleModel 偏好解析标题生成目标模型；
+// 若用户显式配置了独立标题模型但该模型当前不可用，记录警告日志并跳过生成，绝不静默回退到昂贵主模型。
+func (a *app) resolveAutoTitleTarget(sessionID, text string, mainModel state.ComposerModel) (agent.Model, string, string, *llm.ModelPricing, bool) {
+	if !a.Prefs.AutoTitleEnabled() || !agent.ShouldGenerateTitle(text) {
+		return nil, "", "", nil, false
+	}
+	if sessionID != "" {
+		if s, ok := a.FindSession(sessionID); ok && (s.Kind == "subagent" || s.Kind == "sidechat") {
+			return nil, "", "", nil, false
+		}
+	}
+	target := mainModel
+	if prefID := strings.TrimSpace(a.Prefs.TitleModel); prefID != "" {
+		idx := a.ModelIndexByID(prefID)
+		if idx < 0 {
+			log.Printf("plume: configured titleModel %q is unavailable; skipping auto-title without fallback", prefID)
+			return nil, "", "", nil, false
+		}
+		target = a.Models[idx]
+	}
+	return setproviders.CreateTurnModel(&a.App, target), target.ProviderID, target.ModelID, sidebarsess.ResolveComposerModelPricing(&a.App, target), true
+}
+
+func (a *app) executeBuiltinCompact(note string, setText func(string)) {
+	a.executeCompactForSession(a.CurrentID, note, func() { chatcomposer.ClearComposerDraft(&a.App, setText) })
+}
+
+func (a *app) executeCompactForSession(sessionID, note string, clearDraft func()) {
+	var view *state.SessionView
+	if sessionID != "" {
+		view = a.Views[sessionID]
+	} else {
+		view = a.CurrentView()
+	}
+	var turnModel agent.Model
+	windowTokens := 128_000
+	if view != nil && view.Id != "" {
+		if mdl, ok := chatmodelmenu.ModelForSession(&a.App, view.Id); ok {
+			turnModel = setproviders.CreateTurnModel(&a.App, mdl)
+			if mdl.ContextTokens > 0 {
+				windowTokens = mdl.ContextTokens
+			}
+		}
+	}
+	hasAtt := view != nil && view.Id == a.CurrentID && (len(a.Attachments) > 0 || len(a.Quotes) > 0)
+	turnhost.RunManualCompaction(turnhost.ManualCompactDeps{
+		App:            &a.App,
+		View:           view,
+		Agent:          a.Agent,
+		Model:          turnModel,
+		WindowTokens:   windowTokens,
+		Note:           note,
+		HasAttachments: hasAtt,
+		ClearDraft:     clearDraft,
+		Update:         a.Update,
+	})
 }
 
 // setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：
@@ -191,9 +317,17 @@ func (a *app) persistQueueItem(view *state.SessionView, item session.QueueItem, 
 	}
 	store, update, sid := a.Store, a.Update, view.Id
 	a.submitQueueDB(func() {
-		saved, err := store.Enqueue(context.Background(), sid, item)
-		if err == nil && prependSteps > 0 {
-			err = store.MoveQueueItem(context.Background(), sid, saved.ID, -prependSteps)
+		var (
+			saved session.QueueItem
+			err   error
+		)
+		if item.Steered {
+			saved, err = store.PushSteered(context.Background(), sid, item)
+		} else {
+			saved, err = store.Enqueue(context.Background(), sid, item)
+			if err == nil && prependSteps > 0 {
+				err = store.MoveQueueItem(context.Background(), sid, saved.ID, -prependSteps)
+			}
 		}
 		if update == nil {
 			return
@@ -205,7 +339,13 @@ func (a *app) persistQueueItem(view *state.SessionView, item session.QueueItem, 
 			}
 			for i := range view.Queue {
 				if view.Queue[i].ID == item.ID {
-					view.Queue[i] = saved
+					// 仅回填元数据，不整结构体覆盖，避免覆盖期间用户提升的 Steered 标记。
+					if saved.ID != "" {
+						view.Queue[i].ID = saved.ID
+					}
+					if saved.CreatedAt != 0 {
+						view.Queue[i].CreatedAt = saved.CreatedAt
+					}
 					break
 				}
 			}

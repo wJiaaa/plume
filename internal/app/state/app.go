@@ -31,6 +31,7 @@ type App struct {
 	Store               *session.Store
 	Agent               *agent.Agent
 	AlwaysAllow         *agent.AlwaysAllowStore
+	AgentRuntime        AgentRuntimeState
 	NewModel            ModelFactory
 	ErrorText           string
 	PendingToasts       []ui.Toast

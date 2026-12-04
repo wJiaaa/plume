@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/core/session"
 )
 
 // BuildTranscriptItems 把原始消息流按旧版 Plume TurnWork / grouping.ts / turn-blocks.ts 规则组织为渲染行：
@@ -21,9 +22,22 @@ import (
 //     收尾那句后面还跟着这一轮的活时，页脚单独一行接在这一轮最后（对齐 Run.trailer）；
 //   - 列表末尾统一挂载运行行 / 暂停或失败续写行。
 func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
+	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false)
+}
+
+// BuildTranscriptItemsForView 在保留原分组规则的同时感知会话持久化的停机状态与压缩分隔行。
+func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+	if view == nil {
+		return nil
+	}
+	hasStop := view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
+	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop)
+}
+
+func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail bool) []state.TranscriptItem {
 	lastUserIdx := -1
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Mine {
+		if messages[i].Mine && !messages[i].Steered {
 			lastUserIdx = i
 			break
 		}
@@ -32,39 +46,15 @@ func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking b
 	var items []state.TranscriptItem
 	var prevMsgTime time.Time
 
-	emitTurn := func(turnMsgs []*state.ChatMessage, isLastTurn bool, turn int) {
-		if len(turnMsgs) == 0 {
+	emitAssistantSeg := func(seg []*state.ChatMessage, isTailSeg bool, turn int, stats *state.TurnFooterStats, footerTarget *state.ChatMessage, trailer bool) {
+		if len(seg) == 0 {
 			return
 		}
-		stats := computeTurnStats(turnMsgs)
 		gapBefore := func(gap float32) float32 {
 			if len(items) == 0 {
 				return 0
 			}
 			return gap
-		}
-
-		// 这一轮的收尾是最后一条落定的回复（交给工具的、还在写的都不是）；它有话、这一轮也不在跑，才挂页脚。
-		// 一条回答常常是好几条回复——说要做什么、调工具、再说下一件——每条都挂一行的话，一句回答底下盖了四次时间。
-		footerAt := -1
-		if !(running && isLastTurn) {
-			for i := len(turnMsgs) - 1; i >= 0; i-- {
-				if replySettled(turnMsgs[i]) {
-					if strings.TrimSpace(turnMsgs[i].Text) != "" {
-						footerAt = i
-					}
-					break
-				}
-			}
-		}
-		// 收尾那句后面这一轮还有活（被停下的回复末尾那几个调用）：页脚整个搬到这一轮最后，话底下不留。
-		trailer := false
-		if footerAt >= 0 {
-			for _, later := range turnMsgs[footerAt:] {
-				if len(later.ToolCalls) > 0 {
-					trailer = true
-				}
-			}
 		}
 
 		// 在本轮内收集连续工作流成员（工具调用 + 穿插思考），对齐 turn-blocks.ts joins()。
@@ -132,8 +122,8 @@ func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking b
 			}
 		}
 
-		for i, m := range turnMsgs {
-			isNewest := isLastTurn && i == len(turnMsgs)-1
+		for i, m := range seg {
+			isNewest := isTailSeg && i == len(seg)-1
 			hasText := strings.TrimSpace(m.Text) != ""
 
 			// 重试发生在这一步的回复流出来之前，排在它的推理前面；它把前后两段活隔开（对齐 HiccupRow 是一行）。
@@ -162,10 +152,11 @@ func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking b
 				settleThoughts()
 				flushTools()
 				var itemStats *state.TurnFooterStats
-				if i == footerAt {
+				isFooter := m == footerTarget
+				if isFooter {
 					itemStats = stats
 				}
-				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, i == footerAt && !trailer, isNewest, itemStats)
+				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, isFooter && !trailer, isNewest, itemStats)
 			}
 
 			if len(m.ToolCalls) > 0 {
@@ -174,64 +165,163 @@ func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking b
 		}
 		settleThoughts()
 		flushTools()
-		if trailer {
+	}
+
+	// 按非插话的用户消息切分完整回合；Steered 插话留在当前回合内不递增 turn、不切碎回合统计与唯一页脚。
+	// 同时在相邻已完成助手回复切换模型时插入 ModelSwitchRow，并按 AfterSeq 挂载 CompactionRow。
+	emittedRun := make([]bool, len(compactionRuns))
+	emitRunsUpTo := func(maxSeq int) {
+		for rIdx := range compactionRuns {
+			if emittedRun[rIdx] {
+				continue
+			}
+			run := compactionRuns[rIdx]
+			if run.AfterSeq >= 0 && run.AfterSeq <= maxSeq {
+				emittedRun[rIdx] = true
+				cp := run
+				items = append(items, state.TranscriptItem{
+					Kind:       state.ItemCompaction,
+					Key:        "cmp-" + cp.ID,
+					TopGap:     12,
+					Compaction: &cp,
+				})
+			}
+		}
+	}
+	lastCompletedModel := ""
+	turn := 0
+	for roundStart := 0; roundStart < len(messages); {
+		roundEnd := roundStart + 1
+		for roundEnd < len(messages) && !(messages[roundEnd].Mine && !messages[roundEnd].Steered) {
+			roundEnd++
+		}
+		if messages[roundStart].Mine && !messages[roundStart].Steered {
+			turn++
+		}
+		var roundAssts []*state.ChatMessage
+		for k := roundStart; k < roundEnd; k++ {
+			if !messages[k].Mine {
+				roundAssts = append(roundAssts, messages[k])
+			}
+		}
+		roundStats := computeTurnStats(roundAssts)
+		isLastRound := roundEnd == len(messages)
+		var footerTarget *state.ChatMessage
+		footerIdx := -1
+		if !(running && isLastRound) {
+			for k := len(roundAssts) - 1; k >= 0; k-- {
+				if replySettled(roundAssts[k]) {
+					if strings.TrimSpace(roundAssts[k].Text) != "" {
+						footerTarget = roundAssts[k]
+						footerIdx = k
+					}
+					break
+				}
+			}
+		}
+		roundTrailer := false
+		if footerIdx >= 0 {
+			for _, later := range roundAssts[footerIdx:] {
+				if len(later.ToolCalls) > 0 {
+					roundTrailer = true
+					break
+				}
+			}
+		}
+
+		for k := roundStart; k < roundEnd; {
+			m := messages[k]
+			if m.Mine {
+				showTime := !m.Steered && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
+					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
+					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
+				gap := float32(16)
+				if m.Steered {
+					gap = 10
+				}
+				if len(items) == 0 {
+					gap = 0
+				}
+				items = append(items, state.TranscriptItem{
+					Kind:        state.ItemUser,
+					Key:         fmt.Sprintf("user-%d", m.Id),
+					TopGap:      gap,
+					Turn:        turn,
+					Msg:         m,
+					IsLastUser:  k == lastUserIdx,
+					ShowTimeSep: showTime,
+				})
+				if !m.CreatedAt.IsZero() {
+					prevMsgTime = m.CreatedAt
+				}
+				if m.Seq >= 0 {
+					emitRunsUpTo(m.Seq)
+				}
+				k++
+				continue
+			}
+
+			segStart := k
+			for k < roundEnd && !messages[k].Mine {
+				if !messages[k].CreatedAt.IsZero() {
+					prevMsgTime = messages[k].CreatedAt
+				}
+				k++
+			}
+			seg := messages[segStart:k]
+			for _, tm := range seg {
+				if tm.Done && tm.ModelID != "" {
+					if lastCompletedModel != "" && lastCompletedModel != tm.ModelID {
+						items = append(items, state.TranscriptItem{
+							Kind:      state.ItemModelSwitch,
+							Key:       fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
+							TopGap:    10,
+							Turn:      turn,
+							FromModel: lastCompletedModel,
+							ToModel:   tm.ModelID,
+						})
+					}
+					lastCompletedModel = tm.ModelID
+					break
+				}
+			}
+			emitAssistantSeg(seg, isLastRound && k == roundEnd, turn, roundStats, footerTarget, roundTrailer)
+			if lastMsg := seg[len(seg)-1]; lastMsg.Seq >= 0 {
+				emitRunsUpTo(lastMsg.Seq)
+			}
+		}
+		if roundTrailer && footerTarget != nil {
 			items = append(items, state.TranscriptItem{
 				Kind:      state.ItemFooter,
-				Key:       fmt.Sprintf("footer-%d", turnMsgs[footerAt].Id),
+				Key:       fmt.Sprintf("footer-%d", footerTarget.Id),
 				TopGap:    4,
 				Turn:      turn,
-				Msg:       turnMsgs[footerAt],
-				TurnStats: stats,
+				Msg:       footerTarget,
+				TurnStats: roundStats,
 			})
 		}
+		roundStart = roundEnd
 	}
-
-	// 按用户消息切分回合；turn 是第几轮，收尾页脚单独成行时按它认整轮悬停。
-	turn := 0
-	i := 0
-	for i < len(messages) {
-		m := messages[i]
-		if m.Mine {
-			turn++
-			showTime := !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
-				m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
-				!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
-			gap := float32(16)
-			if len(items) == 0 {
-				gap = 0
-			}
+	for rIdx := range compactionRuns {
+		if !emittedRun[rIdx] {
+			cp := compactionRuns[rIdx]
 			items = append(items, state.TranscriptItem{
-				Kind:        state.ItemUser,
-				Key:         fmt.Sprintf("user-%d", m.Id),
-				TopGap:      gap,
-				Turn:        turn,
-				Msg:         m,
-				IsLastUser:  i == lastUserIdx,
-				ShowTimeSep: showTime,
+				Kind:       state.ItemCompaction,
+				Key:        "cmp-" + cp.ID,
+				TopGap:     12,
+				Compaction: &cp,
 			})
-			if !m.CreatedAt.IsZero() {
-				prevMsgTime = m.CreatedAt
-			}
-			i++
-			continue
 		}
-
-		start := i
-		for i < len(messages) && !messages[i].Mine {
-			if !messages[i].CreatedAt.IsZero() {
-				prevMsgTime = messages[i].CreatedAt
-			}
-			i++
-		}
-		turnMsgs := messages[start:i]
-		emitTurn(turnMsgs, i == len(messages), turn)
 	}
 
-	// 末尾状态槽：仅挂在转录最底，统一负责运行行（RunningRow）或停下/失败后的续写行（ResumeRow）。
+	// 末尾状态槽：仅挂在转录最底，统一负责运行行（RunningRow）或停下/失败后的续写行（ResumeRow）；跨越 Steered 插话保持连续计时。
 	var lastTurn []*state.ChatMessage
 	for j := len(messages) - 1; j >= 0; j-- {
 		if messages[j].Mine {
-			break
+			if !messages[j].Steered {
+				break
+			}
+			continue
 		}
 		lastTurn = append([]*state.ChatMessage{messages[j]}, lastTurn...)
 	}
@@ -239,7 +329,7 @@ func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking b
 	if len(lastTurn) > 0 {
 		lastReply = lastTurn[len(lastTurn)-1]
 	}
-	needTail := running || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
+	needTail := running || hasStopTail || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
 	if needTail {
 		// 当末尾行是本轮活跃内容块（回复/工具组/思考/重试）时，将运行行/续写槽嵌在该行底部，
 		// 保持 PaddingTop(6) + Height(24) = 30dp（与操作栏 Gap(4)+Height(26)=30dp 等高）。

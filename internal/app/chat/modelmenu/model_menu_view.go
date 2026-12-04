@@ -36,7 +36,15 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	total := len(a.Models)
 	searchable := total >= modelMenuSearchFrom
 	houses := cache.Houses
-	allFavs := favouriteIndicesFromMap(cache.IndexMap, a.Prefs.StarredModels)
+	starred := a.Prefs.StarredModels
+	if a.Bus.EffectiveProjectConfigFor != nil {
+		if cwd := a.CurrentSessionCWD(); cwd != "" {
+			if eff := a.Bus.EffectiveProjectConfigFor(cwd).Effective; eff.HasFavoriteModels {
+				starred = eff.FavoriteModels
+			}
+		}
+	}
+	allFavs := favouriteIndicesFromMap(cache.IndexMap, starred)
 	hasStarred := len(allFavs) > 0
 	railed := searchable && len(houses) >= 2
 
@@ -75,7 +83,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	if view == state.RailPickFavourites {
 		favs := allFavs
 		if a.ModelMenuQuery != "" {
-			favs = a.favouriteIndices(shown, a.Prefs.StarredModels)
+			favs = a.favouriteIndices(shown, starred)
 		}
 		if len(favs) > 0 {
 			sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})

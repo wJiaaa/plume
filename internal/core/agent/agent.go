@@ -3,16 +3,22 @@ package agent
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
+	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/guard"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
+	"plume/internal/core/workspace/scratch"
+	"plume/internal/infra/locales"
 )
 
-const defaultMaxSteps = 24
+const defaultMaxSteps = guard.DefaultMaxSteps
 
 // Model 是一轮用到的基础模型调用，`llm.Anthropic` 实现它，测试里换成假的。
 type Model interface {
@@ -37,7 +43,7 @@ type TurnRequest struct {
 	Scope      workspace.Scope
 	Permission PermissionMode
 	Approver   Approver
-	// MaxSteps 控制单轮最多执行多少步模型调用（<=0 使用默认 24）。
+	// MaxSteps 控制单轮最多执行多少步模型调用（<=0 使用默认 200）。
 	MaxSteps int
 	// DisableTools 为真时不向模型暴露工具（如纯聊天或无工作区模式）。
 	DisableTools bool
@@ -46,14 +52,28 @@ type TurnRequest struct {
 	ModelID    string
 	// Pricing 为当前模型已解析定价（如 ZeroPricing 或目录/自定义单价），供 spend 账本入账。
 	Pricing *llm.ModelPricing
+	// Prompt 承载本轮个性化语气、全局指令、临时目录、预设来源等系统提示词配置。
+	Prompt PromptConfig
+	// WindowTokens 为当前模型的上下文窗口上限（<=0 默认 128k），用于 90% 自动压缩与预算分档。
+	WindowTokens int
+	// Waiters 可选查询当前会话挂起的后台任务，用于空回复与连续只读轮询守护。
+	Waiters guard.PendingWaiters
+	// ConsumeSteered 在步骤边界查看待消费插话消息而不立即移除；落库推转录后再调用 confirm 移除。
+	ConsumeSteered func() (session.QueueItem, func(), bool)
 }
 
-// TurnCallbacks 接收一轮多步对话中的流式增量、工具起止与重试通知。
+// TurnCallbacks 接收一轮多步对话中的流式增量、工具起止、插话与上下文压缩通知。
 type TurnCallbacks struct {
 	// OnStepStart 在第 2 步及之后的模型调用开始时触发（第 1 步由界面预先建好占位回复）。
 	OnStepStart func(step int, replySeq int)
 	// OnStepSaved 在某一步助手回复写入正式 records 后回调其真实 seq。
-	OnStepSaved       func(step int, replySeq int)
+	OnStepSaved func(step int, replySeq int)
+	// OnSteered 在步骤边界将一条插话消息正式落库后立即回调，早于移除排队条，避免界面出现真空闪烁。
+	OnSteered func(item session.QueueItem, seq int)
+	// OnCompaction 在自动或应急上下文压缩完成时回调最新压缩行供转录更新。
+	OnCompaction func(run session.CompactionRun)
+	// OnContextEstimate 在每步模型调用后回调最新 7 段上下文估算。
+	OnContextEstimate func(est session.ContextEstimate)
 	OnText            func(string)
 	OnThinking        func(string)
 	OnReset           func()
@@ -66,11 +86,12 @@ type TurnCallbacks struct {
 	OnRetry           func(llm.RetryNotice)
 }
 
-// TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号与最终回复。
+// TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号、停下原因与最终回复。
 type TurnResult struct {
 	UserSeq  int
 	ReplySeq int
 	Steps    int
+	Stop     session.TurnStop
 	Reply    llm.Message
 }
 
@@ -79,8 +100,13 @@ type Agent struct {
 	registry *Registry
 	// alwaysStore 为本机持久化的「以后不再问」存储；为空时退回按会话内存 map（供无盘单测）。
 	alwaysStore *AlwaysAllowStore
+	presets     *prompt.PresetStore
+	scratchMgr  *scratch.Manager
+	resources   *resources.Router
+	deliveryBus *delivery.Bus
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
+	repWatch    map[string]*guard.RepetitionWatch
 }
 
 func New(store *session.Store) *Agent {
@@ -91,31 +117,13 @@ func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 	return &Agent{
 		store:       store,
 		registry:    registry,
+		deliveryBus: delivery.NewBus(),
 		alwaysAllow: map[string]map[string]bool{},
+		repWatch:    map[string]*guard.RepetitionWatch{},
 	}
 }
 
-// SetAlwaysAllowStore 注入本机持久化永久授权存储，供工具审批与设置页撤销实时共享。
-func (a *Agent) SetAlwaysAllowStore(s *AlwaysAllowStore) {
-	a.alwaysMu.Lock()
-	a.alwaysStore = s
-	a.alwaysMu.Unlock()
-}
-
-func (a *Agent) Registry() *Registry {
-	return a.registry
-}
-
-func (a *Agent) sessionAlwaysMap(sessionID string) map[string]bool {
-	a.alwaysMu.Lock()
-	defer a.alwaysMu.Unlock()
-	m := a.alwaysAllow[sessionID]
-	if m == nil {
-		m = map[string]bool{}
-		a.alwaysAllow[sessionID] = m
-	}
-	return m
-}
+// DeliveryBus、SetAlwaysAllowStore、SetPresetStore、SetScratchManager 与 Registry 访问器见 extension.go。
 
 // Send 用 model 跑一轮纯文本对话，保持简洁向后兼容。
 func (a *Agent) Send(ctx context.Context, model Model, sessionID, text string, onText func(string)) (llm.Message, error) {
@@ -156,9 +164,11 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	}
 	perm := NormalizePermissionMode(req.Permission)
 	var toolDefs []llm.ToolDefinition
+	var toolMetas []prompt.ToolMeta
 	var hooks []Hook
 	if a.registry != nil && !req.DisableTools {
 		toolDefs = a.registry.Definitions()
+		toolMetas = a.registry.ToolMetas()
 		hooks = a.registry.Hooks()
 	}
 
@@ -170,46 +180,74 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		SessionID:   req.SessionID,
 		Scope:       req.Scope,
 		Permission:  perm,
+		Store:       a.store,
+		Artifacts:   a.artifactStore(),
+		Resources:   a.resourceRouter(),
 		approver:    req.Approver,
 		alwaysStore: alwaysStore,
 		alwaysMu:    &a.alwaysMu,
 		alwaysAllow: a.sessionAlwaysMap(req.SessionID),
 	}
 
+	// 新一轮启动先清旧停机标记；仅非 Continue 的新用户消息重置重复检测（点「继续」保留计数）。
+	if a.store != nil && req.SessionID != "" {
+		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
+	}
+	repWatch := a.sessionRepetitionWatch(req.SessionID, !req.Continue)
+	recovery := guard.NewRecoveryTracker()
+	awaitWatch := guard.NewAwaitWatch()
+	var nextSyntheticNote string
+	pendingContinue := req.Continue
+	steeredInTurn := false
+	overflowStage := 0 // 0=未触发, 1=已临时收起老工具输出, 2=已回退并执行紧急压缩
+	retryingStep := false
+	var lastReqAt time.Time
+
 	for step := 0; step < maxSteps; step++ {
-		history, err := a.store.Messages(ctx, req.SessionID)
+		rawHistory, err := a.store.Messages(ctx, req.SessionID)
 		if err != nil {
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
 			return result, err
 		}
-		if req.Continue && step == 0 {
-			history = append(history, llm.Message{
-				Role:      llm.RoleUser,
-				Content:   []llm.Content{{Type: "text", Text: "请接着刚才中断的地方继续回答，不要重复已经写过的内容。"}},
-				Timestamp: time.Now().UnixMilli(),
-			})
-		}
-		for _, h := range hooks {
-			if h.BeforeModel != nil {
-				history = h.BeforeModel(ctx, history)
+		history, ctxRec := a.projectRequestMessages(ctx, req.SessionID, rawHistory)
+		budget := compaction.ComputeBudget(req.WindowTokens)
+		usageSnap := compaction.ComputeContextUsage(estimatedSystemTokens(ctxRec), compaction.EstimateToolsTokens(toolDefs), history)
+		if compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
+			if cRes, cErr := a.CompactSession(ctx, model, req.SessionID, req.WindowTokens, false, false, "", lastReqAt, cb.OnCompaction); cErr == nil && cRes.Compacted {
+				history, ctxRec = a.projectRequestMessages(ctx, req.SessionID, rawHistory)
 			}
 		}
+		if pendingContinue {
+			history = append(history, syntheticMidTurnMessage("请接着刚才中断的地方继续回答，不要重复已经写过的内容。"))
+		} else if nextSyntheticNote != "" {
+			history = append(history, syntheticMidTurnMessage(nextSyntheticNote))
+		}
 
-		startedAt := time.Now().UnixMilli()
+		now := time.Now()
+		startedAt := now.UnixMilli()
+		_, isRich := model.(RichModel)
+		prepared := a.prepareStepContext(ctx, req, perm, isRich, history, toolDefs, toolMetas, hooks, now)
+		prepared.Messages = repWatch.ReplaceRepeats(prepared.Messages, repeatExcludedOriginIDs(ctxRec))
+		if steeredInTurn {
+			prepared.Messages = delivery.WithSteeringNote(prepared.Messages, false)
+		}
+
 		result.ReplySeq = -1
 		result.Steps = step + 1
-		if step > 0 && cb.OnStepStart != nil {
+		if step > 0 && !retryingStep && cb.OnStepStart != nil {
 			cb.OnStepStart(step, -1)
 		}
+		retryingStep = false
 
 		opts := req.Options
 		if opts.SessionID == "" {
 			opts.SessionID = req.SessionID
 		}
-		if len(toolDefs) > 0 {
-			opts.Tools = toolDefs
+		if len(prepared.Tools) > 0 {
+			opts.Tools = prepared.Tools
 		}
-		if opts.System == "" && (len(toolDefs) > 0 || req.Scope.CWD != "") {
-			opts.System = BuildSystemPrompt(req.Scope.CWD, req.Scope.ExtraRoots, perm, len(toolDefs) > 0, hooks)
+		if prepared.System != "" {
+			opts.System = prepared.System
 		}
 
 		head := session.DraftHead{
@@ -217,13 +255,28 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			Model:     req.ModelID,
 			Timestamp: startedAt,
 		}
-		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, history, opts, cb)
+		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, cb)
+		lastReqAt = time.Now()
+		if a.tryRecoverContextOverflow(ctx, model, req, cb, history, &ctxRec, lastReqAt, modelErr, &overflowStage) {
+			// 原位重试当前步：不递增 step、不触发 OnStepStart、不丢失 pendingContinue/nextSyntheticNote/steeredInTurn。
+			retryingStep = true
+			step--
+			continue
+		}
+		pendingContinue = false
+		nextSyntheticNote = ""
+		steeredInTurn = false
+		a.coerceReplyToolCalls(&reply)
+		if modelErr == nil && ctx.Err() == nil {
+			a.saveStepContextEstimate(ctx, req.SessionID, prepared, toolDefs, reply, cb)
+		}
 		result.Reply = reply
 		if ctx.Err() != nil && modelErr == nil && !hasReplyContent(reply) {
 			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息。
 			result.Reply.StopReason = llm.StopAborted
 			_ = a.store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
 			return result, nil
 		}
 		if reply.Role == "" {
@@ -231,6 +284,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		replySeq, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, reply)
 		if err != nil {
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
 			return result, err
 		}
 		result.ReplySeq = replySeq
@@ -240,148 +294,83 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		if modelErr != nil || ctx.Err() != nil {
 			if ctx.Err() != nil && modelErr == nil {
 				result.Reply.StopReason = llm.StopAborted
+				result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
+			} else {
+				errText := ""
+				if modelErr != nil {
+					errText = modelErr.Error()
+				}
+				result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, errText)
 			}
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 			return result, modelErr
 		}
 
 		calls := reply.ToolUses()
-		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || a.registry == nil {
-			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		if handled, cont, stopReason, stopErr, hErr := a.handleAbnormalReply(ctx, req, reply, calls, thinkingMS, cb, recovery, &nextSyntheticNote); handled {
+			if hErr != nil {
+				result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, hErr.Error())
+				return result, hErr
+			}
+			if cont {
+				if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
+					steeredInTurn = true
+					nextSyntheticNote = ""
+				}
+				continue
+			}
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, stopReason, stopErr)
 			return result, nil
 		}
 
-		// 执行本步全部工具调用：相邻只读工具并发跑，写入/命令工具按序串行跑。
-		toolStart := time.Now()
-		results := a.executeToolBatch(ctx, tc, calls, hooks, cb)
-		toolMS := time.Since(toolStart).Milliseconds()
-		toolErrors := 0
-		for _, r := range results {
-			if r.IsError {
-				toolErrors++
+		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || a.registry == nil {
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
+				recovery.ResetNormalProgress()
+				steeredInTurn = true
+				continue
 			}
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
+			return result, nil
 		}
-		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, len(calls), toolErrors, toolMS)
-		toolMsg := llm.Message{
-			Role:      llm.RoleUser,
-			Content:   results,
-			Timestamp: time.Now().UnixMilli(),
+
+		// 自愈 4：批量 ≥2 个工具同时缺失 required 必填参数时整批拦截不执行，并回调 OnToolDone 避免界面卡死。
+		if guard.IsArgumentsLost(calls, a.toolSchemaOf) {
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			note, exhausted, reason := recovery.OnArgumentsLost()
+			errRes := rejectedBatchResults(calls, "Missing required tool arguments; batch skipped.")
+			emitRejectedToolBatch(calls, errRes, cb)
+			if err := a.appendToolResults(ctx, req.SessionID, errRes); err != nil {
+				return result, err
+			}
+			if exhausted {
+				result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, reason)
+				return result, nil
+			}
+			nextSyntheticNote = note
+			continue
 		}
-		if _, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, toolMsg); err != nil {
+
+		recovery.ResetNormalProgress()
+		stalledReason, stepNote, err := a.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, repWatch, awaitWatch, recovery)
+		if err != nil {
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
 			return result, err
 		}
 		if ctx.Err() != nil {
 			result.Reply.StopReason = llm.StopAborted
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
 			return result, nil
 		}
+		if stalledReason != "" {
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonStalled, stalledReason)
+			return result, nil
+		}
+		if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
+			steeredInTurn = true
+		}
+		nextSyntheticNote = stepNote
 	}
+	result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonMaxTurns, locales.LoopOutputLimit())
 	return result, nil
-}
-
-func (a *Agent) streamStep(
-	ctx context.Context,
-	model Model,
-	sessionID string,
-	head session.DraftHead,
-	startedAt int64,
-	history []llm.Message,
-	opts llm.StreamOptions,
-	cb TurnCallbacks,
-) (llm.Message, int64, error) {
-	var (
-		mu                sync.Mutex
-		partialText       strings.Builder
-		partialThink      strings.Builder
-		firstWordAt       int64
-		thinkingStartedAt time.Time
-		thinkingMS        int64
-	)
-	updateDraft := func() {
-		mu.Lock()
-		blocks := draftContentSnapshot(partialThink.String(), partialText.String())
-		mu.Unlock()
-		if len(blocks) == 0 {
-			return
-		}
-		// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
-		_ = a.store.UpdateDraft(context.WithoutCancel(ctx), sessionID, head, blocks)
-	}
-	closeThink := func() {
-		if !thinkingStartedAt.IsZero() && thinkingMS == 0 {
-			thinkingMS = max(int64(1), time.Since(thinkingStartedAt).Milliseconds())
-		}
-	}
-
-	onText := func(delta string) {
-		mu.Lock()
-		closeThink()
-		if firstWordAt == 0 && delta != "" {
-			firstWordAt = time.Now().UnixMilli()
-		}
-		partialText.WriteString(delta)
-		mu.Unlock()
-		if cb.OnText != nil {
-			cb.OnText(delta)
-		}
-		updateDraft()
-	}
-	onThinking := func(delta string) {
-		mu.Lock()
-		if thinkingStartedAt.IsZero() && delta != "" {
-			thinkingStartedAt = time.Now()
-		}
-		partialThink.WriteString(delta)
-		mu.Unlock()
-		if cb.OnThinking != nil {
-			cb.OnThinking(delta)
-		}
-		updateDraft()
-	}
-	onReset := func() {
-		mu.Lock()
-		partialText.Reset()
-		partialThink.Reset()
-		firstWordAt = 0
-		thinkingStartedAt = time.Time{}
-		thinkingMS = 0
-		mu.Unlock()
-		_ = a.store.DropDraft(context.WithoutCancel(ctx), sessionID)
-		if cb.OnReset != nil {
-			cb.OnReset()
-		}
-	}
-
-	var reply llm.Message
-	var modelErr error
-	if rich, ok := model.(RichModel); ok {
-		reply, modelErr = rich.StreamWithOptions(ctx, history, opts, llm.StreamCallbacks{
-			OnText:         onText,
-			OnThinking:     onThinking,
-			OnToolUseStart: cb.OnToolUseStart,
-			OnToolUseDelta: cb.OnToolUseDelta,
-			OnToolUse:      cb.OnToolUse,
-			OnRetry:        cb.OnRetry,
-			OnReset:        onReset,
-		})
-	} else {
-		reply, modelErr = model.Stream(ctx, history, onText)
-	}
-	mu.Lock()
-	closeThink()
-	finalThinkingMS := thinkingMS
-	finalFirstWord := firstWordAt
-	mu.Unlock()
-	if reply.StartedAt == 0 {
-		reply.StartedAt = startedAt
-	}
-	if reply.FirstWordAt == 0 && finalFirstWord != 0 {
-		reply.FirstWordAt = finalFirstWord
-	}
-	if reply.FinishedAt == 0 {
-		reply.FinishedAt = time.Now().UnixMilli()
-	}
-	if reply.Timestamp == 0 {
-		reply.Timestamp = reply.FinishedAt
-	}
-	return reply, finalThinkingMS, modelErr
 }

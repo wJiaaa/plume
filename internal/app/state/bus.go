@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -207,6 +208,7 @@ type Bus struct {
 	EditQueueItem                   func(c *ui.Context, view *SessionView, itemID string)
 	MoveQueueItem                   func(view *SessionView, itemID string, delta int)
 	SendQueueItemNow                func(view *SessionView, itemID string)
+	PromoteQueueItemToSteer         func(view *SessionView, itemID string)
 	StopCurrent                     func()
 	ContinueCurrent                 func()
 	BeginInlineEdit                 func(c *ui.Context, msg *ChatMessage)
@@ -220,15 +222,18 @@ type Bus struct {
 	BuildThinkingBlock              func(c *ui.Context, view *SessionView, m *ChatMessage, live bool, p theme.Palette)
 
 	// 斜杠命令、设置管理页与独立窗口协同
-	SubmitComposer                func(raw string, later bool, setText func(string))
-	SendMessageToViewWithDelivery func(view *SessionView, allowCreateDraft bool, rawText string, atts []PendingAttachment, quotes []DraftQuote, deliver commands.Delivery, later bool)
-	OpenCommandsSettings          func()
-	BuildCommandsSettingsOverlays func(c *ui.Context, p theme.Palette)
-	HasSettingsCommandsOverlay    func() bool
-	OnMainWindowFocused           func()
-	ClearComposerDraft            func(setText func(string))
-	ApplySessionProjectForClear   func(sessionID string)
-	ExpandComposerForSessionAsync func(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
+	SubmitComposer                       func(raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery        func(view *SessionView, allowCreateDraft bool, rawText string, atts []PendingAttachment, quotes []DraftQuote, deliver commands.Delivery, later bool)
+	OpenCommandsSettings                 func()
+	BuildCommandsSettingsOverlays        func(c *ui.Context, p theme.Palette)
+	HasSettingsCommandsOverlay           func() bool
+	BuildPersonalizationSettingsOverlays func(c *ui.Context, p theme.Palette)
+	ExecuteCompactForSession             func(sessionID, note string, clearDraft func())
+	EffectiveProjectConfigFor            func(cwd string) project.ProjectConfig
+	OnMainWindowFocused                  func()
+	ClearComposerDraft                   func(setText func(string))
+	ApplySessionProjectForClear          func(sessionID string)
+	ExpandComposerForSessionAsync        func(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
 
 	// 会话右上角环境卡片与 Git / AI 提交说明协同
 	BuildEnvironmentCard        func(c *ui.Context, view *SessionView, width float32, p theme.Palette)

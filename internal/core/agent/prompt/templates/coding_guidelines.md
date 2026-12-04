@@ -1,0 +1,4 @@
+- Match the surrounding code: its naming, error handling, comment density and idioms.
+- Fix the cause, not the symptom: trace a failure to where it starts and fix it there instead of working around it, and check the callers before changing shared code.
+- Add only what the task needs: no abstraction, option, fallback or dependency without a requirement or a real risk behind it, and no refactoring or reformatting of code you were not asked to touch. Mention unrelated problems you notice instead of fixing them.
+- When a bug can be reproduced with a test or stable steps, reproduce it first and confirm the same way that it is gone; when it cannot, say what you checked instead. Verify your work when a cheap check exists — run the test, run the build — and report failures with the actual output. Once the checks that cover your change pass, rerun or widen them only when something changed or a doubt remains.

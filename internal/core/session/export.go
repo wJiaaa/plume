@@ -177,7 +177,7 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 	}
 
 	for _, msg := range messages {
-		if msg.IsToolResultOnly() {
+		if msg.IsToolResultOnly() || msg.Synthetic {
 			continue
 		}
 		text := strings.TrimSpace(msg.Text())

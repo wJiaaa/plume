@@ -20,7 +20,7 @@ const (
 	maxBashTimeout     = 120 * time.Second
 )
 
-// RegisterBuiltins 向 agent.Registry 注册全部 7 个基础内置工具。
+// RegisterBuiltins 向 agent.Registry 注册全部 8 个基础内置工具（含 recall 历史检索）。
 func RegisterBuiltins(reg *agent.Registry) {
 	reg.RegisterTool(readTool{})
 	reg.RegisterTool(writeTool{})
@@ -29,6 +29,7 @@ func RegisterBuiltins(reg *agent.Registry) {
 	reg.RegisterTool(globTool{})
 	reg.RegisterTool(grepTool{})
 	reg.RegisterTool(bashTool{})
+	reg.RegisterTool(recallTool{})
 }
 
 func truncateOutput(s string) string {

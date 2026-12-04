@@ -37,6 +37,17 @@ func (a *view) imageModels() []state.ComposerModel {
 
 func (a *view) effectiveImageModelID() string {
 	models := a.imageModels()
+	if a.Bus.EffectiveProjectConfigFor != nil {
+		if cwd := a.CurrentSessionCWD(); cwd != "" {
+			if projImg := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.ImageModel); projImg != "" {
+				for _, model := range models {
+					if model.Id == projImg {
+						return model.Id
+					}
+				}
+			}
+		}
+	}
 	for _, model := range models {
 		if model.Id == a.Prefs.ImageModel {
 			return model.Id

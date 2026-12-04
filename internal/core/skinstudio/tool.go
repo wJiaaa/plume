@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 )
 
@@ -32,6 +33,11 @@ func RegisterTool(reg *agent.Registry, store *Store) {
 }
 
 func (t *ThemeTool) ReadOnly() bool { return false }
+
+// Meta 声明 skin_studio_theme 为无类别内置工具，在确定性工具排序中排在内置读写工具之后。
+func (t *ThemeTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: ToolName, Plugin: "plume.skin-studio", Builtin: true}
+}
 
 func (t *ThemeTool) Definition() llm.ToolDefinition {
 	colorProps := make(map[string]any, len(ColorKeys))

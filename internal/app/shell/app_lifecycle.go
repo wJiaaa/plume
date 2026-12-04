@@ -100,14 +100,25 @@ func (a *app) adoptDraft(view *state.SessionView, summary session.Summary) {
 	view.Id = summary.ID
 	a.Views[summary.ID] = view
 	a.Sessions = append([]session.Summary{summary}, a.Sessions...)
-	// 若在建库完成前已经入队过消息，走串行队列补写进数据库，确保不与后续 Remove/Move 乱序。
+	// 若在建库完成前已经入队过消息，走串行队列补写进数据库，并同步 Steered 项到 DeliveryBus。
 	if len(view.Queue) > 0 && a.Store != nil {
 		pending := make([]session.QueueItem, len(view.Queue))
 		copy(pending, view.Queue)
+		if a.Agent != nil {
+			for _, item := range pending {
+				if item.Steered {
+					a.Agent.DeliveryBus().PushSteered(summary.ID, item)
+				}
+			}
+		}
 		store, sid := a.Store, summary.ID
 		a.submitQueueDB(func() {
 			for _, item := range pending {
-				_, _ = store.Enqueue(context.Background(), sid, item)
+				if item.Steered {
+					_, _ = store.PushSteered(context.Background(), sid, item)
+				} else {
+					_, _ = store.Enqueue(context.Background(), sid, item)
+				}
 			}
 		})
 	}
@@ -140,7 +151,17 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 	} else {
 		reply.FinishedAt = time.Now()
 	}
-	reply.Stopped = stored.StopReason == llm.StopAborted
+	reply.Stopped = stored.StopReason == llm.StopAborted || res.Stop.Reason == session.StopReasonAborted
+	if res.Stop.Reason != "" && res.Stop.Reason != session.StopReasonDone {
+		cp := res.Stop
+		view.LastStop = &cp
+	} else if err != nil {
+		view.LastStop = &session.TurnStop{Reason: session.StopReasonError, Error: err.Error()}
+	} else if reply.Stopped {
+		view.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
+	} else {
+		view.LastStop = nil
+	}
 	if err != nil {
 		reply.Failed = err.Error()
 		reply.FailedHint = classifyFailureHint(reply.Failed)

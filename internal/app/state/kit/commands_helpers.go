@@ -25,6 +25,12 @@ func BuiltinCommandEntries(m locales.Messages) []commands.Entry {
 			Description: m.CmdManageDesc(),
 			Action:      commands.ActionManage,
 		},
+		{
+			Name:         "compact",
+			Description:  m.CompactSlashDesc(),
+			ArgumentHint: m.CompactArgHint(),
+			Action:       commands.ActionCompact,
+		},
 	}
 }
 

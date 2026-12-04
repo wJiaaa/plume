@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -83,6 +84,13 @@ func computeTurnStats(turnMsgs []*state.ChatMessage) *state.TurnFooterStats {
 // buildTranscriptTail 在转录最底部统一画运行行（RunningRow）或停下/失败续写行（去重，绝不双出继续按钮）。
 func (a *view) buildTranscriptTail(c *ui.Context, view *state.SessionView, turnMsgs []*state.ChatMessage, last *state.ChatMessage, running, revealed bool, p theme.Palette) {
 	if last == nil {
+		if running {
+			return
+		}
+		m := locales.In(c.Locale())
+		if note := resumeNoteForStoppedTurn(m, view, nil); note != "" {
+			a.buildResumeRow(c, note, 0, p)
+		}
 		return
 	}
 	if running || !last.Done || !revealed {
@@ -118,17 +126,50 @@ func (a *view) buildTranscriptTail(c *ui.Context, view *state.SessionView, turnM
 		return
 	}
 
-	if last.Stopped {
-		a.buildResumeRow(c, m.ChatPaused(), last.Id, p)
+	if note := resumeNoteForStoppedTurn(m, view, last); note != "" {
+		a.buildResumeRow(c, note, last.Id, p)
 	}
+}
+
+// resumeNoteForStoppedTurn 根据持久化的 TurnStop 与末尾消息状态映射安静的停机恢复文案（对齐 HowItStopped）。
+func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage) string {
+	if view != nil && view.LastStop != nil {
+		switch view.LastStop.Reason {
+		case session.StopReasonDone, "":
+			// 正常结束不画 ResumeRow
+		case session.StopReasonAborted:
+			return m.ResumeStoppedUser()
+		case session.StopReasonError:
+			if strings.TrimSpace(view.LastStop.Error) != "" {
+				return view.LastStop.Error
+			}
+			return m.ResumeStoppedError()
+		case session.StopReasonInterrupted:
+			return m.ResumeStoppedInterrupt()
+		case session.StopReasonMaxTurns:
+			if strings.TrimSpace(view.LastStop.Error) != "" {
+				return view.LastStop.Error
+			}
+			return m.LoopOutputLimit()
+		case session.StopReasonStalled:
+			if strings.TrimSpace(view.LastStop.Error) != "" {
+				return view.LastStop.Error
+			}
+			return m.LoopStalled()
+		}
+	}
+	if last != nil && last.Stopped {
+		return m.ResumeStoppedUser()
+	}
+	return ""
 }
 
 // buildResumeRow 对齐旧 Plume ResumeRow.tsx：页面上最安静的注脚（20px 轻量图标按钮，重试带确认弹窗）。
 func (a *view) buildResumeRow(c *ui.Context, note string, msgID int, p theme.Palette) {
 	m := locales.In(c.Locale())
-	ui.Row(c.Key(fmt.Sprintf("resume-%d", msgID))).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, note).FontSize(13).TextColor(p.InkFaint).SingleLine()
-		ui.Text(c, "·").FontSize(13).TextColor(p.Line).SingleLine()
+	ui.Row(c.Key(fmt.Sprintf("resume-%d", msgID))).FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, note).FontSize(13).TextColor(p.InkFaint).SingleLine().Shrink(1).MinWidth(0).Tooltip(note)
+		ui.Text(c, "·").FontSize(13).TextColor(p.Line).SingleLine().Shrink(0)
 		a.quietIconButton(c, fmt.Sprintf("resume-cont-%d", msgID), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, a.Bus.ContinueCurrent)
 		a.quietIconButton(c, fmt.Sprintf("resume-retry-%d", msgID), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, func() {
 			a.RetryConfirm = true

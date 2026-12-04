@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui/editor"
 	"plume/internal/core/agent"
+	"plume/internal/core/session"
 	"strings"
 	"sync"
 	"time"
@@ -234,13 +235,16 @@ func ExtractStreamedJSONString(partial, key string) string {
 	return ""
 }
 
-// ContextUsageInfo 描述当前会话最近一次回复的上下文窗口占比与各项 Token 读数。
+// ContextUsageInfo 描述当前会话最近一次回复的上下文窗口占比、各项 Token 读数与多色分段明细。
 type ContextUsageInfo struct {
 	UsedTokens  int
 	WindowTotal int
 	Ratio       float64
+	Measured    bool
 	Input       int
 	Output      int
 	CacheRead   int
 	CacheWrite  int
+	Segments    []ContextSegment
+	MemoryFiles []session.MemoryFileToken
 }

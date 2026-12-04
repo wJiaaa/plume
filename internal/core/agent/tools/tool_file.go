@@ -12,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 )
 
@@ -22,6 +24,9 @@ import (
 type readTool struct{}
 
 func (readTool) ReadOnly() bool { return true }
+func (readTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "read", Kind: prompt.ToolKindView, Plugin: "plume.tools", Builtin: true}
+}
 
 func (readTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
@@ -48,6 +53,18 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Path) == "" {
 		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("read")}
 	}
+	// 支持直接只读解析 artifact:// 与 scratch:// 等已注册资源协议，免文件审批且自带安全边界隔离。
+	if tc != nil && tc.Resources != nil && tc.Resources.CanResolve(args.Path) {
+		res, err := tc.Resources.Resolve(ctx, args.Path, resources.Scope{SessionID: tc.SessionID})
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
+		}
+		text, lineCount := formatLineNumberedSlice(res.Content, res.URL, args.Offset, args.Limit)
+		if res.Origin != "" {
+			text = fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
+		}
+		return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(res.URL, lineCount)}
+	}
 	abs, denied := checkReadApproval(ctx, tc, "read", args.Path)
 	if denied != nil {
 		return *denied
@@ -63,21 +80,28 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
 		}
 	}
-	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
-	start := max(1, args.Offset)
-	limit := args.Limit
+	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
+	text, lineCount := formatLineNumberedSlice(string(raw), shown, args.Offset, args.Limit)
+	if tc == nil || tc.Artifacts == nil {
+		text = truncateOutput(text)
+	}
+	return agent.ToolOutput{
+		Content: text,
+		Summary: locales.ToolSummaryReadPathLines(shown, lineCount),
+	}
+}
+
+func formatLineNumberedSlice(raw, shown string, offset, limit int) (string, int) {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	start := max(1, offset)
 	if limit <= 0 {
 		limit = defaultReadLines
 	}
 	if limit > maxReadLines {
 		limit = maxReadLines
 	}
-	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
 	if start > len(lines) {
-		return agent.ToolOutput{
-			Content: fmt.Sprintf("%s 共 %d 行，offset=%d 超出范围。", shown, len(lines), start),
-			Summary: locales.ToolSummaryReadPath(shown),
-		}
+		return fmt.Sprintf("%s 共 %d 行，offset=%d 超出范围。", shown, len(lines), start), 0
 	}
 	end := min(len(lines), start-1+limit)
 	var b strings.Builder
@@ -87,10 +111,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if end < len(lines) {
 		fmt.Fprintf(&b, "\n…（已显示第 %d–%d 行，共 %d 行）", start, end, len(lines))
 	}
-	return agent.ToolOutput{
-		Content: truncateOutput(b.String()),
-		Summary: locales.ToolSummaryReadPathLines(shown, end-(start-1)),
-	}
+	return b.String(), end - (start - 1)
 }
 
 // --- write ---
@@ -98,6 +119,9 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 type writeTool struct{}
 
 func (writeTool) ReadOnly() bool { return false }
+func (writeTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "write", Kind: prompt.ToolKindCreate, Plugin: "plume.tools", Builtin: true}
+}
 
 func (writeTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
@@ -156,6 +180,9 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 type editTool struct{}
 
 func (editTool) ReadOnly() bool { return false }
+func (editTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "edit", Kind: prompt.ToolKindModify, Plugin: "plume.tools", Builtin: true}
+}
 
 func (editTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{

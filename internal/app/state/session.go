@@ -87,6 +87,10 @@ type ChatMessage struct {
 	Failed         string
 	FailedHint     string
 	FailedExpanded bool
+	// Steered 标记用户消息为运行中步骤边界插话（不切新回合、不进问题导航）。
+	Steered bool
+	// ModelID 记录产生该助手回复的模型标识，供跨模型切换分隔线展示。
+	ModelID string
 
 	// retry 在请求重试等待期间非空，retries 保留本步完整重试留痕（对齐旧 Plume HiccupRow）。
 	Retry         *llm.RetryNotice
@@ -189,6 +193,15 @@ type SessionView struct {
 	PendingSendNow *session.QueueItem
 	// pendingResend 在连接/等重试期间确认切换模型后，等待旧轮收尾并原位截断重发。
 	PendingResend *PendingModelResend
+	// LastStop 记录本会话最近一轮非正常结束的原因，供转录尾部 ResumeRow 精确呈现。
+	LastStop *session.TurnStop
+	// CompactionRuns 记录展示在转录流中的压缩状态行；Compacting 防止并发重复压缩或压缩期间启动新轮。
+	CompactionRuns []session.CompactionRun
+	Compacting     bool
+	// ContextEstimate 保存最近一次主请求或压缩后的 7 段上下文 token 估算。
+	ContextEstimate *session.ContextEstimate
+	// ContextMemExpanded 控制上下文弹层内「记忆与项目指令」文件明细折叠态。
+	ContextMemExpanded bool
 
 	ListState   ui.ListState
 	ScrollState ui.ScrollState
@@ -296,6 +309,10 @@ const (
 	// 收尾那句后面还跟着这一轮的活时，页脚接在这一轮最后一行后面，不留在话底下。
 	ItemFooter
 	ItemTail
+	// ItemCompaction 为上下文自动/手动压缩分隔行。
+	ItemCompaction
+	// ItemModelSwitch 为相邻已完成回复模型切换分隔行。
+	ItemModelSwitch
 	// itemSlack 是贴底收起时垫在列表末尾的虚拟空白行：不塞进 List 的 Padding，
 	// 避免 border-box 最小高度（padTop+padBottom）把 List 本身撑破视口盖住输入框。
 	ItemSlack
@@ -330,6 +347,9 @@ type TranscriptItem struct {
 	TurnMessages  []*ChatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
 	LastReplyMsg  *ChatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
 	SessionActive bool
+	Compaction    *session.CompactionRun
+	FromModel     string
+	ToModel       string
 }
 
 type ModelSwitchConfirmState struct {

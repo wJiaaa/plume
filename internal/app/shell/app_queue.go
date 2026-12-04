@@ -13,8 +13,10 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -29,7 +31,7 @@ func (a *app) send(text string) {
 // submitComposer 统一处理回车与发送按钮：内置 /clear 与 /commands 免模型校验，普通/自定义消息按当前可用态放行。
 func (a *app) submitComposer(raw string, later bool, setText func(string)) {
 	trimmed := strings.TrimSpace(raw)
-	if kit.IsLocalBuiltinSlashCommand(trimmed) {
+	if kit.IsLocalBuiltinSlashCommand(trimmed) || turnhost.IsCompactCommandInput(trimmed) {
 		a.sendFromComposerCore(raw, later, setText)
 		return
 	}
@@ -61,7 +63,14 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 		case "commands":
 			chatcomposer.ExecuteBuiltinManage(&a.App, inv.Rest, setText)
 			return
+		case "compact":
+			a.executeBuiltinCompact(inv.Rest, setText)
+			return
 		}
+	}
+	if note, ok := turnhost.ParseAtCompactCommand(strings.TrimSpace(text)); ok {
+		a.executeBuiltinCompact(note, setText)
+		return
 	}
 	if a.Ac.Expanding {
 		return
@@ -148,6 +157,10 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 	if view.Loading || view.Truncating {
 		return
 	}
+	if view.Compacting {
+		a.PushToast(ui.Toast{Title: locales.CompactBusyError(), Type: "error"})
+		return
+	}
 
 	// 会话正在跑时：声明 deliver: steer 且非 ⌘+Enter 时立即打断当前轮纠偏；
 	// 若已有 PendingSendNow 在等旧轮收尾，新 steer 插到队首（所有 followUp 之前）。
@@ -203,10 +216,41 @@ func (a *app) prependToQueue(view *state.SessionView, item session.QueueItem) {
 		return
 	}
 	if item.ID == "" {
+		steered := item.Steered
 		item = newQueueItem(item.Text, item.Attachments, item.FileRefs...)
+		item.Steered = steered
 	}
-	view.Queue = append([]session.QueueItem{item}, view.Queue...)
-	a.persistQueueItem(view, item, len(view.Queue))
+	if item.Steered {
+		view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
+		if a.Agent != nil && view.Id != "" {
+			a.Agent.DeliveryBus().PushSteered(view.Id, item)
+		}
+		a.persistQueueItem(view, item, 0)
+		return
+	}
+	// 维护队首 [0, steeredCount) 全为 Steered 的不变量，普通插首项落在 Steered 段之后。
+	steeredCount := 0
+	for steeredCount < len(view.Queue) && view.Queue[steeredCount].Steered {
+		steeredCount++
+	}
+	next := make([]session.QueueItem, 0, len(view.Queue)+1)
+	next = append(next, view.Queue[:steeredCount]...)
+	next = append(next, item)
+	next = append(next, view.Queue[steeredCount:]...)
+	view.Queue = next
+	a.persistQueueItem(view, item, len(view.Queue)-1-steeredCount)
+}
+
+func (a *app) removeQueueItemMemory(view *state.SessionView, itemID string) {
+	if view == nil || itemID == "" {
+		return
+	}
+	for i := range view.Queue {
+		if view.Queue[i].ID == itemID {
+			view.Queue = append(view.Queue[:i], view.Queue[i+1:]...)
+			return
+		}
+	}
 }
 
 func (a *app) takeQueueItem(view *state.SessionView, itemID string) (session.QueueItem, bool) {
@@ -214,6 +258,9 @@ func (a *app) takeQueueItem(view *state.SessionView, itemID string) (session.Que
 		if view.Queue[i].ID == itemID {
 			picked := view.Queue[i]
 			view.Queue = append(view.Queue[:i], view.Queue[i+1:]...)
+			if a.Agent != nil && view.Id != "" {
+				a.Agent.DeliveryBus().RemoveSteered(view.Id, itemID)
+			}
 			a.removeQueueItemDB(view.Id, itemID)
 			return picked, true
 		}
@@ -249,24 +296,18 @@ func (a *app) editQueueItem(c *ui.Context, view *state.SessionView, itemID strin
 }
 
 func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {
-	if delta == 0 {
+	if delta == 0 || view == nil {
 		return
 	}
-	idx := -1
-	for i := range view.Queue {
-		if view.Queue[i].ID == itemID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+	idx, minIdx, movable := delivery.CanMoveItemInSlice(view.Queue, itemID)
+	if !movable || idx < 0 {
 		return
 	}
-	target := min(max(idx+delta, 0), len(view.Queue)-1)
+	target := min(max(idx+delta, minIdx), len(view.Queue)-1)
 	if target == idx {
 		return
 	}
-	// 与拖拽预览及 SQLite 保持一致：移出原位并顺移插入目标位，不做跨多格首尾 swap。
+	// 与拖拽预览及 SQLite 保持一致：移出原位并顺移插入目标位，不做跨多格首尾 swap，且不越过 Steered 插话区。
 	moved := view.Queue[idx]
 	rest := make([]session.QueueItem, 0, len(view.Queue)-1)
 	rest = append(rest, view.Queue[:idx]...)
@@ -286,22 +327,57 @@ func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {
 	}
 }
 
+// promoteQueueItemToSteer 将普通排队项提升为步骤边界插话（Steered），不取消当前步，而是在下一步边界无缝汇入本轮。
+func (a *app) promoteQueueItemToSteer(view *state.SessionView, itemID string) {
+	if view == nil || view.Cancel == nil || itemID == "" {
+		return
+	}
+	next, promoted, ok := delivery.PromoteInSlice(view.Queue, itemID, true)
+	if !ok {
+		return
+	}
+	view.Queue = next
+	view.ListState.ScrollToEnd()
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().PushSteered(view.Id, promoted)
+	}
+	if view.Id != "" && a.Store != nil {
+		store, update, sid := a.Store, a.Update, view.Id
+		a.submitQueueDB(func() {
+			if err := store.PromoteQueueItem(context.Background(), sid, itemID, true); err != nil && update != nil {
+				update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
+	}
+}
+
 func (a *app) sendQueueItemNow(view *state.SessionView, itemID string) {
-	if view == nil || view.Loading || view.Truncating || view.PendingSendNow != nil {
+	if view == nil || view.Loading || view.Truncating || view.Compacting || view.PendingSendNow != nil {
 		return
 	}
 	model, ok := chatmodelmenu.ModelForSession(&a.App, view.Id)
 	if !ok || a.Agent == nil {
 		return
 	}
-	picked, ok := a.takeQueueItem(view, itemID)
-	if !ok {
+	// 延迟出队：先确认能够安全切换/派发再从内存与 SQLite 移除，杜绝提前 take 丢消息。
+	var dispatched session.QueueItem
+	next, removed := delivery.SafeSendNow(view.Queue, itemID, func(picked session.QueueItem) bool {
+		dispatched = picked
+		if view.Cancel != nil {
+			cp := picked
+			view.PendingSendNow = &cp
+			view.Cancel()
+			return true
+		}
+		a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
+		return true
+	})
+	if !removed {
 		return
 	}
-	if view.Cancel != nil {
-		view.PendingSendNow = &picked
-		view.Cancel()
-		return
+	view.Queue = next
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().RemoveSteered(view.Id, dispatched.ID)
 	}
-	a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
+	a.removeQueueItemDB(view.Id, dispatched.ID)
 }

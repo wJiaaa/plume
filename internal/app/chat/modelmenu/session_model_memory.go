@@ -27,6 +27,13 @@ func (a *view) sessionModelIDFor(sessionID string) string {
 	} else if a.DraftModelID != "" {
 		return a.DraftModelID
 	}
+	if a.Bus.EffectiveProjectConfigFor != nil {
+		if cwd := a.SessionCWD(sessionID); cwd != "" {
+			if pm := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.DefaultModel); pm != "" {
+				return pm
+			}
+		}
+	}
 	return a.Prefs.Model
 }
 
@@ -53,6 +60,13 @@ func (a *view) thinkingEffortForSession(sessionID string) llm.ThinkingEffort {
 		}
 	} else if a.DraftThinkingEffort != "" {
 		return parseThinkingEffort(a.DraftThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+	}
+	if a.Bus.EffectiveProjectConfigFor != nil {
+		if cwd := a.SessionCWD(sessionID); cwd != "" {
+			if pt := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.Thinking); pt != "" {
+				return parseThinkingEffort(pt, a.Prefs.ResolvedThinkingEffort())
+			}
+		}
 	}
 	return a.Prefs.ResolvedThinkingEffort()
 }

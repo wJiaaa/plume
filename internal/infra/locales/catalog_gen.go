@@ -16500,3 +16500,1045 @@ func EnvGitDefaultBranchConfirm() string { return In(i18n.Locale()).EnvGitDefaul
 func (msgs Messages) EnvGitDefaultBranchConfirm() string {
 	return Catalog.Format(msgs.locale, "envGitDefaultBranchConfirm", nil)
 }
+
+// CommonSaved says "已保存"
+// in the language the app shows.
+func CommonSaved() string { return In(i18n.Locale()).CommonSaved() }
+
+// CommonSaved says "已保存"
+// in the language of msgs.
+func (msgs Messages) CommonSaved() string {
+	return Catalog.Format(msgs.locale, "commonSaved", nil)
+}
+
+// SettingsNavPersonalization says "个性化"
+// in the language the app shows.
+func SettingsNavPersonalization() string { return In(i18n.Locale()).SettingsNavPersonalization() }
+
+// SettingsNavPersonalization says "个性化"
+// in the language of msgs.
+func (msgs Messages) SettingsNavPersonalization() string {
+	return Catalog.Format(msgs.locale, "settingsNavPersonalization", nil)
+}
+
+// PersonalizationInstructionsTitle says "自定义指令"
+// in the language the app shows.
+func PersonalizationInstructionsTitle() string {
+	return In(i18n.Locale()).PersonalizationInstructionsTitle()
+}
+
+// PersonalizationInstructionsTitle says "自定义指令"
+// in the language of msgs.
+func (msgs Messages) PersonalizationInstructionsTitle() string {
+	return Catalog.Format(msgs.locale, "personalizationInstructionsTitle", nil)
+}
+
+// PersonalizationGlobalRules says "跨所有项目与会话生效的个人全局偏好与指令"
+// in the language the app shows.
+func PersonalizationGlobalRules() string { return In(i18n.Locale()).PersonalizationGlobalRules() }
+
+// PersonalizationGlobalRules says "跨所有项目与会话生效的个人全局偏好与指令"
+// in the language of msgs.
+func (msgs Messages) PersonalizationGlobalRules() string {
+	return Catalog.Format(msgs.locale, "personalizationGlobalRules", nil)
+}
+
+// PersonalizationSampleRules says "例如：优先使用简洁中文回答；修改代码前先列出受影响文件；不要主动运行 git push。"
+// in the language the app shows.
+func PersonalizationSampleRules() string { return In(i18n.Locale()).PersonalizationSampleRules() }
+
+// PersonalizationSampleRules says "例如：优先使用简洁中文回答；修改代码前先列出受影响文件；不要主动运行 git push。"
+// in the language of msgs.
+func (msgs Messages) PersonalizationSampleRules() string {
+	return Catalog.Format(msgs.locale, "personalizationSampleRules", nil)
+}
+
+// PersonalizationCustomDetail says "支持 Markdown 语法；项目根目录的 PLUME.md / AGENTS.md / CLAUDE.md …"
+// in the language the app shows.
+func PersonalizationCustomDetail() string { return In(i18n.Locale()).PersonalizationCustomDetail() }
+
+// PersonalizationCustomDetail says "支持 Markdown 语法；项目根目录的 PLUME.md / AGENTS.md / CLAUDE.md …"
+// in the language of msgs.
+func (msgs Messages) PersonalizationCustomDetail() string {
+	return Catalog.Format(msgs.locale, "personalizationCustomDetail", nil)
+}
+
+// PersonalizationToneSection says "个性与语气偏好"
+// in the language the app shows.
+func PersonalizationToneSection() string { return In(i18n.Locale()).PersonalizationToneSection() }
+
+// PersonalizationToneSection says "个性与语气偏好"
+// in the language of msgs.
+func (msgs Messages) PersonalizationToneSection() string {
+	return Catalog.Format(msgs.locale, "personalizationToneSection", nil)
+}
+
+// PersonalizationToneIntro says "调整助手在回复中采用的交流语气与表达风格"
+// in the language the app shows.
+func PersonalizationToneIntro() string { return In(i18n.Locale()).PersonalizationToneIntro() }
+
+// PersonalizationToneIntro says "调整助手在回复中采用的交流语气与表达风格"
+// in the language of msgs.
+func (msgs Messages) PersonalizationToneIntro() string {
+	return Catalog.Format(msgs.locale, "personalizationToneIntro", nil)
+}
+
+// PersonalizationToneTitle says "语气风格"
+// in the language the app shows.
+func PersonalizationToneTitle() string { return In(i18n.Locale()).PersonalizationToneTitle() }
+
+// PersonalizationToneTitle says "语气风格"
+// in the language of msgs.
+func (msgs Messages) PersonalizationToneTitle() string {
+	return Catalog.Format(msgs.locale, "personalizationToneTitle", nil)
+}
+
+// PersonalizationToneDetail says "更改后立即对下一轮生效"
+// in the language the app shows.
+func PersonalizationToneDetail() string { return In(i18n.Locale()).PersonalizationToneDetail() }
+
+// PersonalizationToneDetail says "更改后立即对下一轮生效"
+// in the language of msgs.
+func (msgs Messages) PersonalizationToneDetail() string {
+	return Catalog.Format(msgs.locale, "personalizationToneDetail", nil)
+}
+
+// ToneWarm says "亲和温和（默认）"
+// in the language the app shows.
+func ToneWarm() string { return In(i18n.Locale()).ToneWarm() }
+
+// ToneWarm says "亲和温和（默认）"
+// in the language of msgs.
+func (msgs Messages) ToneWarm() string {
+	return Catalog.Format(msgs.locale, "toneWarm", nil)
+}
+
+// ToneProfessional says "专业严谨"
+// in the language the app shows.
+func ToneProfessional() string { return In(i18n.Locale()).ToneProfessional() }
+
+// ToneProfessional says "专业严谨"
+// in the language of msgs.
+func (msgs Messages) ToneProfessional() string {
+	return Catalog.Format(msgs.locale, "toneProfessional", nil)
+}
+
+// ToneTerse says "极度精炼（少废话）"
+// in the language the app shows.
+func ToneTerse() string { return In(i18n.Locale()).ToneTerse() }
+
+// ToneTerse says "极度精炼（少废话）"
+// in the language of msgs.
+func (msgs Messages) ToneTerse() string {
+	return Catalog.Format(msgs.locale, "toneTerse", nil)
+}
+
+// ToneBlunt says "直接坦率（直指缺陷）"
+// in the language the app shows.
+func ToneBlunt() string { return In(i18n.Locale()).ToneBlunt() }
+
+// ToneBlunt says "直接坦率（直指缺陷）"
+// in the language of msgs.
+func (msgs Messages) ToneBlunt() string {
+	return Catalog.Format(msgs.locale, "toneBlunt", nil)
+}
+
+// TonePlayful says "幽默风趣"
+// in the language the app shows.
+func TonePlayful() string { return In(i18n.Locale()).TonePlayful() }
+
+// TonePlayful says "幽默风趣"
+// in the language of msgs.
+func (msgs Messages) TonePlayful() string {
+	return Catalog.Format(msgs.locale, "tonePlayful", nil)
+}
+
+// PromptPresetsTitle says "身份与准则"
+// in the language the app shows.
+func PromptPresetsTitle() string { return In(i18n.Locale()).PromptPresetsTitle() }
+
+// PromptPresetsTitle says "身份与准则"
+// in the language of msgs.
+func (msgs Messages) PromptPresetsTitle() string {
+	return Catalog.Format(msgs.locale, "promptPresetsTitle", nil)
+}
+
+// PromptPresetsIntro says "…"
+// in the language the app shows.
+func PromptPresetsIntro() string { return In(i18n.Locale()).PromptPresetsIntro() }
+
+// PromptPresetsIntro says "…"
+// in the language of msgs.
+func (msgs Messages) PromptPresetsIntro() string {
+	return Catalog.Format(msgs.locale, "promptPresetsIntro", nil)
+}
+
+// PromptPresetGeneral says "通用"
+// in the language the app shows.
+func PromptPresetGeneral() string { return In(i18n.Locale()).PromptPresetGeneral() }
+
+// PromptPresetGeneral says "通用"
+// in the language of msgs.
+func (msgs Messages) PromptPresetGeneral() string {
+	return Catalog.Format(msgs.locale, "promptPresetGeneral", nil)
+}
+
+// PromptPresetGeneralDetail says "面向日常文件处理、命令执行与通用任务的默认身份和准则"
+// in the language the app shows.
+func PromptPresetGeneralDetail() string { return In(i18n.Locale()).PromptPresetGeneralDetail() }
+
+// PromptPresetGeneralDetail says "面向日常文件处理、命令执行与通用任务的默认身份和准则"
+// in the language of msgs.
+func (msgs Messages) PromptPresetGeneralDetail() string {
+	return Catalog.Format(msgs.locale, "promptPresetGeneralDetail", nil)
+}
+
+// PromptPresetCoding says "编程"
+// in the language the app shows.
+func PromptPresetCoding() string { return In(i18n.Locale()).PromptPresetCoding() }
+
+// PromptPresetCoding says "编程"
+// in the language of msgs.
+func (msgs Messages) PromptPresetCoding() string {
+	return Catalog.Format(msgs.locale, "promptPresetCoding", nil)
+}
+
+// PromptPresetCodingDetail says "在通用准则基础上增加根因修复、代码风格匹配与按需验证等编程要求"
+// in the language the app shows.
+func PromptPresetCodingDetail() string { return In(i18n.Locale()).PromptPresetCodingDetail() }
+
+// PromptPresetCodingDetail says "在通用准则基础上增加根因修复、代码风格匹配与按需验证等编程要求"
+// in the language of msgs.
+func (msgs Messages) PromptPresetCodingDetail() string {
+	return Catalog.Format(msgs.locale, "promptPresetCodingDetail", nil)
+}
+
+// PromptPresetCustom says "自己写的"
+// in the language the app shows.
+func PromptPresetCustom() string { return In(i18n.Locale()).PromptPresetCustom() }
+
+// PromptPresetCustom says "自己写的"
+// in the language of msgs.
+func (msgs Messages) PromptPresetCustom() string {
+	return Catalog.Format(msgs.locale, "promptPresetCustom", nil)
+}
+
+// PromptPresetBuiltin says "内置"
+// in the language the app shows.
+func PromptPresetBuiltin() string { return In(i18n.Locale()).PromptPresetBuiltin() }
+
+// PromptPresetBuiltin says "内置"
+// in the language of msgs.
+func (msgs Messages) PromptPresetBuiltin() string {
+	return Catalog.Format(msgs.locale, "promptPresetBuiltin", nil)
+}
+
+// PromptPresetModified says "已修改"
+// in the language the app shows.
+func PromptPresetModified() string { return In(i18n.Locale()).PromptPresetModified() }
+
+// PromptPresetModified says "已修改"
+// in the language of msgs.
+func (msgs Messages) PromptPresetModified() string {
+	return Catalog.Format(msgs.locale, "promptPresetModified", nil)
+}
+
+// PromptPresetInUse says "使用中"
+// in the language the app shows.
+func PromptPresetInUse() string { return In(i18n.Locale()).PromptPresetInUse() }
+
+// PromptPresetInUse says "使用中"
+// in the language of msgs.
+func (msgs Messages) PromptPresetInUse() string {
+	return Catalog.Format(msgs.locale, "promptPresetInUse", nil)
+}
+
+// PromptPresetCreate says "新建一套"
+// in the language the app shows.
+func PromptPresetCreate() string { return In(i18n.Locale()).PromptPresetCreate() }
+
+// PromptPresetCreate says "新建一套"
+// in the language of msgs.
+func (msgs Messages) PromptPresetCreate() string {
+	return Catalog.Format(msgs.locale, "promptPresetCreate", nil)
+}
+
+// PromptPresetCopy says "复制"
+// in the language the app shows.
+func PromptPresetCopy() string { return In(i18n.Locale()).PromptPresetCopy() }
+
+// PromptPresetCopy says "复制"
+// in the language of msgs.
+func (msgs Messages) PromptPresetCopy() string {
+	return Catalog.Format(msgs.locale, "promptPresetCopy", nil)
+}
+
+// PromptPresetEdit says "编辑"
+// in the language the app shows.
+func PromptPresetEdit() string { return In(i18n.Locale()).PromptPresetEdit() }
+
+// PromptPresetEdit says "编辑"
+// in the language of msgs.
+func (msgs Messages) PromptPresetEdit() string {
+	return Catalog.Format(msgs.locale, "promptPresetEdit", nil)
+}
+
+// PromptPresetRemove says "删除"
+// in the language the app shows.
+func PromptPresetRemove() string { return In(i18n.Locale()).PromptPresetRemove() }
+
+// PromptPresetRemove says "删除"
+// in the language of msgs.
+func (msgs Messages) PromptPresetRemove() string {
+	return Catalog.Format(msgs.locale, "promptPresetRemove", nil)
+}
+
+// PromptPresetCopyName says "{name} 副本"
+// in the language the app shows.
+func PromptPresetCopyName(name string) string { return In(i18n.Locale()).PromptPresetCopyName(name) }
+
+// PromptPresetCopyName says "{name} 副本"
+// in the language of msgs.
+func (msgs Messages) PromptPresetCopyName(name string) string {
+	return Catalog.Format(msgs.locale, "promptPresetCopyName", map[string]any{"name": name})
+}
+
+// PromptPresetNewTitle says "新建身份与准则"
+// in the language the app shows.
+func PromptPresetNewTitle() string { return In(i18n.Locale()).PromptPresetNewTitle() }
+
+// PromptPresetNewTitle says "新建身份与准则"
+// in the language of msgs.
+func (msgs Messages) PromptPresetNewTitle() string {
+	return Catalog.Format(msgs.locale, "promptPresetNewTitle", nil)
+}
+
+// PromptPresetEditTitle says "编辑「{name}」"
+// in the language the app shows.
+func PromptPresetEditTitle(name string) string { return In(i18n.Locale()).PromptPresetEditTitle(name) }
+
+// PromptPresetEditTitle says "编辑「{name}」"
+// in the language of msgs.
+func (msgs Messages) PromptPresetEditTitle(name string) string {
+	return Catalog.Format(msgs.locale, "promptPresetEditTitle", map[string]any{"name": name})
+}
+
+// PromptPresetNameLabel says "名称"
+// in the language the app shows.
+func PromptPresetNameLabel() string { return In(i18n.Locale()).PromptPresetNameLabel() }
+
+// PromptPresetNameLabel says "名称"
+// in the language of msgs.
+func (msgs Messages) PromptPresetNameLabel() string {
+	return Catalog.Format(msgs.locale, "promptPresetNameLabel", nil)
+}
+
+// PromptPresetIdentityLabel says "身份"
+// in the language the app shows.
+func PromptPresetIdentityLabel() string { return In(i18n.Locale()).PromptPresetIdentityLabel() }
+
+// PromptPresetIdentityLabel says "身份"
+// in the language of msgs.
+func (msgs Messages) PromptPresetIdentityLabel() string {
+	return Catalog.Format(msgs.locale, "promptPresetIdentityLabel", nil)
+}
+
+// PromptPresetIdentityHint says "简述助手是谁、做什么，例如：You are Plume, a helpful assistant..."
+// in the language the app shows.
+func PromptPresetIdentityHint() string { return In(i18n.Locale()).PromptPresetIdentityHint() }
+
+// PromptPresetIdentityHint says "简述助手是谁、做什么，例如：You are Plume, a helpful assistant..."
+// in the language of msgs.
+func (msgs Messages) PromptPresetIdentityHint() string {
+	return Catalog.Format(msgs.locale, "promptPresetIdentityHint", nil)
+}
+
+// PromptPresetGuidelinesLabel says "做事准则（Markdown，可留空）"
+// in the language the app shows.
+func PromptPresetGuidelinesLabel() string { return In(i18n.Locale()).PromptPresetGuidelinesLabel() }
+
+// PromptPresetGuidelinesLabel says "做事准则（Markdown，可留空）"
+// in the language of msgs.
+func (msgs Messages) PromptPresetGuidelinesLabel() string {
+	return Catalog.Format(msgs.locale, "promptPresetGuidelinesLabel", nil)
+}
+
+// PromptPresetGuidelinesHint says "按要点写清希望助手遵守的工作习惯；安全边界与文件链接规范始终自动附加。"
+// in the language the app shows.
+func PromptPresetGuidelinesHint() string { return In(i18n.Locale()).PromptPresetGuidelinesHint() }
+
+// PromptPresetGuidelinesHint says "按要点写清希望助手遵守的工作习惯；安全边界与文件链接规范始终自动附加。"
+// in the language of msgs.
+func (msgs Messages) PromptPresetGuidelinesHint() string {
+	return Catalog.Format(msgs.locale, "promptPresetGuidelinesHint", nil)
+}
+
+// PromptPresetDiscardTitle says "放弃没保存的改动？"
+// in the language the app shows.
+func PromptPresetDiscardTitle() string { return In(i18n.Locale()).PromptPresetDiscardTitle() }
+
+// PromptPresetDiscardTitle says "放弃没保存的改动？"
+// in the language of msgs.
+func (msgs Messages) PromptPresetDiscardTitle() string {
+	return Catalog.Format(msgs.locale, "promptPresetDiscardTitle", nil)
+}
+
+// PromptPresetDiscard says "放弃"
+// in the language the app shows.
+func PromptPresetDiscard() string { return In(i18n.Locale()).PromptPresetDiscard() }
+
+// PromptPresetDiscard says "放弃"
+// in the language of msgs.
+func (msgs Messages) PromptPresetDiscard() string {
+	return Catalog.Format(msgs.locale, "promptPresetDiscard", nil)
+}
+
+// PromptPresetKeepEditing says "接着改"
+// in the language the app shows.
+func PromptPresetKeepEditing() string { return In(i18n.Locale()).PromptPresetKeepEditing() }
+
+// PromptPresetKeepEditing says "接着改"
+// in the language of msgs.
+func (msgs Messages) PromptPresetKeepEditing() string {
+	return Catalog.Format(msgs.locale, "promptPresetKeepEditing", nil)
+}
+
+// PromptPresetRemoveTitle says "删除「{name}」？"
+// in the language the app shows.
+func PromptPresetRemoveTitle(name string) string {
+	return In(i18n.Locale()).PromptPresetRemoveTitle(name)
+}
+
+// PromptPresetRemoveTitle says "删除「{name}」？"
+// in the language of msgs.
+func (msgs Messages) PromptPresetRemoveTitle(name string) string {
+	return Catalog.Format(msgs.locale, "promptPresetRemoveTitle", map[string]any{"name": name})
+}
+
+// PromptPresetRemoveDetail says "预设文件将移入系统废纸篓，已有会话已锁定的身份副本不受影响。"
+// in the language the app shows.
+func PromptPresetRemoveDetail() string { return In(i18n.Locale()).PromptPresetRemoveDetail() }
+
+// PromptPresetRemoveDetail says "预设文件将移入系统废纸篓，已有会话已锁定的身份副本不受影响。"
+// in the language of msgs.
+func (msgs Messages) PromptPresetRemoveDetail() string {
+	return Catalog.Format(msgs.locale, "promptPresetRemoveDetail", nil)
+}
+
+// PromptPresetReset says "恢复默认"
+// in the language the app shows.
+func PromptPresetReset() string { return In(i18n.Locale()).PromptPresetReset() }
+
+// PromptPresetReset says "恢复默认"
+// in the language of msgs.
+func (msgs Messages) PromptPresetReset() string {
+	return Catalog.Format(msgs.locale, "promptPresetReset", nil)
+}
+
+// PromptPresetResetTitle says "恢复「{name}」为内置默认？"
+// in the language the app shows.
+func PromptPresetResetTitle(name string) string {
+	return In(i18n.Locale()).PromptPresetResetTitle(name)
+}
+
+// PromptPresetResetTitle says "恢复「{name}」为内置默认？"
+// in the language of msgs.
+func (msgs Messages) PromptPresetResetTitle(name string) string {
+	return Catalog.Format(msgs.locale, "promptPresetResetTitle", map[string]any{"name": name})
+}
+
+// PromptPresetResetDetail says "将删除你对这套内置预设的覆盖改动，恢复跟随应用内置版本。"
+// in the language the app shows.
+func PromptPresetResetDetail() string { return In(i18n.Locale()).PromptPresetResetDetail() }
+
+// PromptPresetResetDetail says "将删除你对这套内置预设的覆盖改动，恢复跟随应用内置版本。"
+// in the language of msgs.
+func (msgs Messages) PromptPresetResetDetail() string {
+	return Catalog.Format(msgs.locale, "promptPresetResetDetail", nil)
+}
+
+// PromptPresetBuiltinNote says "…"
+// in the language the app shows.
+func PromptPresetBuiltinNote() string { return In(i18n.Locale()).PromptPresetBuiltinNote() }
+
+// PromptPresetBuiltinNote says "…"
+// in the language of msgs.
+func (msgs Messages) PromptPresetBuiltinNote() string {
+	return Catalog.Format(msgs.locale, "promptPresetBuiltinNote", nil)
+}
+
+// PromptPresetProblemMissing says "之前选中的自定义预设文件已丢失，新会话已自动回退为「通用」。"
+// in the language the app shows.
+func PromptPresetProblemMissing() string { return In(i18n.Locale()).PromptPresetProblemMissing() }
+
+// PromptPresetProblemMissing says "之前选中的自定义预设文件已丢失，新会话已自动回退为「通用」。"
+// in the language of msgs.
+func (msgs Messages) PromptPresetProblemMissing() string {
+	return Catalog.Format(msgs.locale, "promptPresetProblemMissing", nil)
+}
+
+// PromptPresetProblemInvalid says "之前选中的自定义预设文件已损坏，新会话已自动回退为「通用」。"
+// in the language the app shows.
+func PromptPresetProblemInvalid() string { return In(i18n.Locale()).PromptPresetProblemInvalid() }
+
+// PromptPresetProblemInvalid says "之前选中的自定义预设文件已损坏，新会话已自动回退为「通用」。"
+// in the language of msgs.
+func (msgs Messages) PromptPresetProblemInvalid() string {
+	return Catalog.Format(msgs.locale, "promptPresetProblemInvalid", nil)
+}
+
+// PromptPresetLoadFailed says "读取身份与准则失败：{reason}"
+// in the language the app shows.
+func PromptPresetLoadFailed(reason string) string {
+	return In(i18n.Locale()).PromptPresetLoadFailed(reason)
+}
+
+// PromptPresetLoadFailed says "读取身份与准则失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) PromptPresetLoadFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "promptPresetLoadFailed", map[string]any{"reason": reason})
+}
+
+// PromptPresetActionFailed says "保存身份与准则失败：{reason}"
+// in the language the app shows.
+func PromptPresetActionFailed(reason string) string {
+	return In(i18n.Locale()).PromptPresetActionFailed(reason)
+}
+
+// PromptPresetActionFailed says "保存身份与准则失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) PromptPresetActionFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "promptPresetActionFailed", map[string]any{"reason": reason})
+}
+
+// PromptPresetErrNameEmpty says "名称不能为空"
+// in the language the app shows.
+func PromptPresetErrNameEmpty() string { return In(i18n.Locale()).PromptPresetErrNameEmpty() }
+
+// PromptPresetErrNameEmpty says "名称不能为空"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrNameEmpty() string {
+	return Catalog.Format(msgs.locale, "promptPresetErrNameEmpty", nil)
+}
+
+// PromptPresetErrNameTooLong says "名称不能超过 {max} 个字符"
+// in the language the app shows.
+func PromptPresetErrNameTooLong(max int) string {
+	return In(i18n.Locale()).PromptPresetErrNameTooLong(max)
+}
+
+// PromptPresetErrNameTooLong says "名称不能超过 {max} 个字符"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrNameTooLong(max int) string {
+	return Catalog.Format(msgs.locale, "promptPresetErrNameTooLong", map[string]any{"max": max})
+}
+
+// PromptPresetErrNameTaken says "名称「{name}」已被占用"
+// in the language the app shows.
+func PromptPresetErrNameTaken(name string) string {
+	return In(i18n.Locale()).PromptPresetErrNameTaken(name)
+}
+
+// PromptPresetErrNameTaken says "名称「{name}」已被占用"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrNameTaken(name string) string {
+	return Catalog.Format(msgs.locale, "promptPresetErrNameTaken", map[string]any{"name": name})
+}
+
+// PromptPresetErrIdentityEmpty says "身份描述不能为空"
+// in the language the app shows.
+func PromptPresetErrIdentityEmpty() string { return In(i18n.Locale()).PromptPresetErrIdentityEmpty() }
+
+// PromptPresetErrIdentityEmpty says "身份描述不能为空"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrIdentityEmpty() string {
+	return Catalog.Format(msgs.locale, "promptPresetErrIdentityEmpty", nil)
+}
+
+// PromptPresetErrTooLarge says "{what}体积超出上限（{kib} KiB）"
+// in the language the app shows.
+func PromptPresetErrTooLarge(what string, kib int) string {
+	return In(i18n.Locale()).PromptPresetErrTooLarge(what, kib)
+}
+
+// PromptPresetErrTooLarge says "{what}体积超出上限（{kib} KiB）"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrTooLarge(what string, kib int) string {
+	return Catalog.Format(msgs.locale, "promptPresetErrTooLarge", map[string]any{"what": what, "kib": kib})
+}
+
+// PromptPresetErrNotFound says "未找到对应的预设"
+// in the language the app shows.
+func PromptPresetErrNotFound() string { return In(i18n.Locale()).PromptPresetErrNotFound() }
+
+// PromptPresetErrNotFound says "未找到对应的预设"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrNotFound() string {
+	return Catalog.Format(msgs.locale, "promptPresetErrNotFound", nil)
+}
+
+// PromptPresetErrBuiltinNotRemovable says "内置预设不可删除"
+// in the language the app shows.
+func PromptPresetErrBuiltinNotRemovable() string {
+	return In(i18n.Locale()).PromptPresetErrBuiltinNotRemovable()
+}
+
+// PromptPresetErrBuiltinNotRemovable says "内置预设不可删除"
+// in the language of msgs.
+func (msgs Messages) PromptPresetErrBuiltinNotRemovable() string {
+	return Catalog.Format(msgs.locale, "promptPresetErrBuiltinNotRemovable", nil)
+}
+
+// ProjectCfgNotObject says "项目配置 {path} 顶层必须是 JSON 对象，已使用全局设置"
+// in the language the app shows.
+func ProjectCfgNotObject(path string) string { return In(i18n.Locale()).ProjectCfgNotObject(path) }
+
+// ProjectCfgNotObject says "项目配置 {path} 顶层必须是 JSON 对象，已使用全局设置"
+// in the language of msgs.
+func (msgs Messages) ProjectCfgNotObject(path string) string {
+	return Catalog.Format(msgs.locale, "projectCfgNotObject", map[string]any{"path": path})
+}
+
+// ProjectCfgInvalidJSONAt says "项目配置 {path} JSON 语法错误（{detail}），已使用全局设置"
+// in the language the app shows.
+func ProjectCfgInvalidJSONAt(path string, detail string) string {
+	return In(i18n.Locale()).ProjectCfgInvalidJSONAt(path, detail)
+}
+
+// ProjectCfgInvalidJSONAt says "项目配置 {path} JSON 语法错误（{detail}），已使用全局设置"
+// in the language of msgs.
+func (msgs Messages) ProjectCfgInvalidJSONAt(path string, detail string) string {
+	return Catalog.Format(msgs.locale, "projectCfgInvalidJSONAt", map[string]any{"path": path, "detail": detail})
+}
+
+// ProjectCfgRefusedNotice says "项目配置中的敏感字段已被忽略：{keys}"
+// in the language the app shows.
+func ProjectCfgRefusedNotice(keys string) string {
+	return In(i18n.Locale()).ProjectCfgRefusedNotice(keys)
+}
+
+// ProjectCfgRefusedNotice says "项目配置中的敏感字段已被忽略：{keys}"
+// in the language of msgs.
+func (msgs Messages) ProjectCfgRefusedNotice(keys string) string {
+	return Catalog.Format(msgs.locale, "projectCfgRefusedNotice", map[string]any{"keys": keys})
+}
+
+// ProjectCfgLoosenedNotice says "项目配置尝试放宽权限，已被忽略：{keys}"
+// in the language the app shows.
+func ProjectCfgLoosenedNotice(keys string) string {
+	return In(i18n.Locale()).ProjectCfgLoosenedNotice(keys)
+}
+
+// ProjectCfgLoosenedNotice says "项目配置尝试放宽权限，已被忽略：{keys}"
+// in the language of msgs.
+func (msgs Messages) ProjectCfgLoosenedNotice(keys string) string {
+	return Catalog.Format(msgs.locale, "projectCfgLoosenedNotice", map[string]any{"keys": keys})
+}
+
+// SettingsProjectConfigReplaced says "整体替换"
+// in the language the app shows.
+func SettingsProjectConfigReplaced() string { return In(i18n.Locale()).SettingsProjectConfigReplaced() }
+
+// SettingsProjectConfigReplaced says "整体替换"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigReplaced() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigReplaced", nil)
+}
+
+// SettingsProjectConfigOverrodeMode says "被项目值{mode}，不生效"
+// in the language the app shows.
+func SettingsProjectConfigOverrodeMode(mode string) string {
+	return In(i18n.Locale()).SettingsProjectConfigOverrodeMode(mode)
+}
+
+// SettingsProjectConfigOverrodeMode says "被项目值{mode}，不生效"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigOverrodeMode(mode string) string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigOverrodeMode", map[string]any{"mode": mode})
+}
+
+// SettingsProjectConfigCovered says "覆盖"
+// in the language the app shows.
+func SettingsProjectConfigCovered() string { return In(i18n.Locale()).SettingsProjectConfigCovered() }
+
+// SettingsProjectConfigCovered says "覆盖"
+// in the language of msgs.
+func (msgs Messages) SettingsProjectConfigCovered() string {
+	return Catalog.Format(msgs.locale, "settingsProjectConfigCovered", nil)
+}
+
+// LoopOutputLimit says "模型连续多次达到输出上限，已停止自动续写"
+// in the language the app shows.
+func LoopOutputLimit() string { return In(i18n.Locale()).LoopOutputLimit() }
+
+// LoopOutputLimit says "模型连续多次达到输出上限，已停止自动续写"
+// in the language of msgs.
+func (msgs Messages) LoopOutputLimit() string {
+	return Catalog.Format(msgs.locale, "loopOutputLimit", nil)
+}
+
+// LoopEmptyReplies says "模型连续返回空回复，本轮已结束"
+// in the language the app shows.
+func LoopEmptyReplies() string { return In(i18n.Locale()).LoopEmptyReplies() }
+
+// LoopEmptyReplies says "模型连续返回空回复，本轮已结束"
+// in the language of msgs.
+func (msgs Messages) LoopEmptyReplies() string {
+	return Catalog.Format(msgs.locale, "loopEmptyReplies", nil)
+}
+
+// LoopTruncatedCalls says "工具调用参数多次因长度上限被截断，本轮已结束"
+// in the language the app shows.
+func LoopTruncatedCalls() string { return In(i18n.Locale()).LoopTruncatedCalls() }
+
+// LoopTruncatedCalls says "工具调用参数多次因长度上限被截断，本轮已结束"
+// in the language of msgs.
+func (msgs Messages) LoopTruncatedCalls() string {
+	return Catalog.Format(msgs.locale, "loopTruncatedCalls", nil)
+}
+
+// LoopArgumentsLost says "模型连续丢失必填工具参数，本轮已结束"
+// in the language the app shows.
+func LoopArgumentsLost() string { return In(i18n.Locale()).LoopArgumentsLost() }
+
+// LoopArgumentsLost says "模型连续丢失必填工具参数，本轮已结束"
+// in the language of msgs.
+func (msgs Messages) LoopArgumentsLost() string {
+	return Catalog.Format(msgs.locale, "loopArgumentsLost", nil)
+}
+
+// LoopStalled says "检测到重复执行相同调用且无进展，本轮已自动停止"
+// in the language the app shows.
+func LoopStalled() string { return In(i18n.Locale()).LoopStalled() }
+
+// LoopStalled says "检测到重复执行相同调用且无进展，本轮已自动停止"
+// in the language of msgs.
+func (msgs Messages) LoopStalled() string {
+	return Catalog.Format(msgs.locale, "loopStalled", nil)
+}
+
+// LoopContextOverflow says "上下文超出模型窗口上限，正在自动压缩后重试…"
+// in the language the app shows.
+func LoopContextOverflow() string { return In(i18n.Locale()).LoopContextOverflow() }
+
+// LoopContextOverflow says "上下文超出模型窗口上限，正在自动压缩后重试…"
+// in the language of msgs.
+func (msgs Messages) LoopContextOverflow() string {
+	return Catalog.Format(msgs.locale, "loopContextOverflow", nil)
+}
+
+// LoopRequestRejected says "请求被模型服务拒绝，正在临时收起大段旧工具输出后重试…"
+// in the language the app shows.
+func LoopRequestRejected() string { return In(i18n.Locale()).LoopRequestRejected() }
+
+// LoopRequestRejected says "请求被模型服务拒绝，正在临时收起大段旧工具输出后重试…"
+// in the language of msgs.
+func (msgs Messages) LoopRequestRejected() string {
+	return Catalog.Format(msgs.locale, "loopRequestRejected", nil)
+}
+
+// ResumeStoppedUser says "已暂停"
+// in the language the app shows.
+func ResumeStoppedUser() string { return In(i18n.Locale()).ResumeStoppedUser() }
+
+// ResumeStoppedUser says "已暂停"
+// in the language of msgs.
+func (msgs Messages) ResumeStoppedUser() string {
+	return Catalog.Format(msgs.locale, "resumeStoppedUser", nil)
+}
+
+// ResumeStoppedError says "上次请求失败"
+// in the language the app shows.
+func ResumeStoppedError() string { return In(i18n.Locale()).ResumeStoppedError() }
+
+// ResumeStoppedError says "上次请求失败"
+// in the language of msgs.
+func (msgs Messages) ResumeStoppedError() string {
+	return Catalog.Format(msgs.locale, "resumeStoppedError", nil)
+}
+
+// ResumeStoppedInterrupt says "上次执行被中断"
+// in the language the app shows.
+func ResumeStoppedInterrupt() string { return In(i18n.Locale()).ResumeStoppedInterrupt() }
+
+// ResumeStoppedInterrupt says "上次执行被中断"
+// in the language of msgs.
+func (msgs Messages) ResumeStoppedInterrupt() string {
+	return Catalog.Format(msgs.locale, "resumeStoppedInterrupt", nil)
+}
+
+// ResumeRetryConfirmTitle says "重试本轮回答？"
+// in the language the app shows.
+func ResumeRetryConfirmTitle() string { return In(i18n.Locale()).ResumeRetryConfirmTitle() }
+
+// ResumeRetryConfirmTitle says "重试本轮回答？"
+// in the language of msgs.
+func (msgs Messages) ResumeRetryConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "resumeRetryConfirmTitle", nil)
+}
+
+// ResumeRetryConfirmBody says "将丢弃本轮已生成的回复和中间步骤，按上一条用户消息重新生成。"
+// in the language the app shows.
+func ResumeRetryConfirmBody() string { return In(i18n.Locale()).ResumeRetryConfirmBody() }
+
+// ResumeRetryConfirmBody says "将丢弃本轮已生成的回复和中间步骤，按上一条用户消息重新生成。"
+// in the language of msgs.
+func (msgs Messages) ResumeRetryConfirmBody() string {
+	return Catalog.Format(msgs.locale, "resumeRetryConfirmBody", nil)
+}
+
+// SettingsTitleModel says "自动标题模型"
+// in the language the app shows.
+func SettingsTitleModel() string { return In(i18n.Locale()).SettingsTitleModel() }
+
+// SettingsTitleModel says "自动标题模型"
+// in the language of msgs.
+func (msgs Messages) SettingsTitleModel() string {
+	return Catalog.Format(msgs.locale, "settingsTitleModel", nil)
+}
+
+// SettingsTitleModelDesc says "…"
+// in the language the app shows.
+func SettingsTitleModelDesc() string { return In(i18n.Locale()).SettingsTitleModelDesc() }
+
+// SettingsTitleModelDesc says "…"
+// in the language of msgs.
+func (msgs Messages) SettingsTitleModelDesc() string {
+	return Catalog.Format(msgs.locale, "settingsTitleModelDesc", nil)
+}
+
+// SettingsTitleModelFollow says "跟随当前会话模型"
+// in the language the app shows.
+func SettingsTitleModelFollow() string { return In(i18n.Locale()).SettingsTitleModelFollow() }
+
+// SettingsTitleModelFollow says "跟随当前会话模型"
+// in the language of msgs.
+func (msgs Messages) SettingsTitleModelFollow() string {
+	return Catalog.Format(msgs.locale, "settingsTitleModelFollow", nil)
+}
+
+// QueueSteerBadge says "插话"
+// in the language the app shows.
+func QueueSteerBadge() string { return In(i18n.Locale()).QueueSteerBadge() }
+
+// QueueSteerBadge says "插话"
+// in the language of msgs.
+func (msgs Messages) QueueSteerBadge() string {
+	return Catalog.Format(msgs.locale, "queueSteerBadge", nil)
+}
+
+// QueuePromoteSteer says "插进这一轮"
+// in the language the app shows.
+func QueuePromoteSteer() string { return In(i18n.Locale()).QueuePromoteSteer() }
+
+// QueuePromoteSteer says "插进这一轮"
+// in the language of msgs.
+func (msgs Messages) QueuePromoteSteer() string {
+	return Catalog.Format(msgs.locale, "queuePromoteSteer", nil)
+}
+
+// QueuePromoteTop says "移到队首"
+// in the language the app shows.
+func QueuePromoteTop() string { return In(i18n.Locale()).QueuePromoteTop() }
+
+// QueuePromoteTop says "移到队首"
+// in the language of msgs.
+func (msgs Messages) QueuePromoteTop() string {
+	return Catalog.Format(msgs.locale, "queuePromoteTop", nil)
+}
+
+// CompactSlashDesc says "压缩当前会话较早的上下文并保留摘要"
+// in the language the app shows.
+func CompactSlashDesc() string { return In(i18n.Locale()).CompactSlashDesc() }
+
+// CompactSlashDesc says "压缩当前会话较早的上下文并保留摘要"
+// in the language of msgs.
+func (msgs Messages) CompactSlashDesc() string {
+	return Catalog.Format(msgs.locale, "compactSlashDesc", nil)
+}
+
+// CompactArgHint says "[保留重点说明]"
+// in the language the app shows.
+func CompactArgHint() string { return In(i18n.Locale()).CompactArgHint() }
+
+// CompactArgHint says "[保留重点说明]"
+// in the language of msgs.
+func (msgs Messages) CompactArgHint() string {
+	return Catalog.Format(msgs.locale, "compactArgHint", nil)
+}
+
+// CompactBusyError says "当前会话正在运行，请等待结束后再压缩上下文"
+// in the language the app shows.
+func CompactBusyError() string { return In(i18n.Locale()).CompactBusyError() }
+
+// CompactBusyError says "当前会话正在运行，请等待结束后再压缩上下文"
+// in the language of msgs.
+func (msgs Messages) CompactBusyError() string {
+	return Catalog.Format(msgs.locale, "compactBusyError", nil)
+}
+
+// CompactHasAttachmentError says "执行 /compact 时不能附带附件或引用"
+// in the language the app shows.
+func CompactHasAttachmentError() string { return In(i18n.Locale()).CompactHasAttachmentError() }
+
+// CompactHasAttachmentError says "执行 /compact 时不能附带附件或引用"
+// in the language of msgs.
+func (msgs Messages) CompactHasAttachmentError() string {
+	return Catalog.Format(msgs.locale, "compactHasAttachmentError", nil)
+}
+
+// CompactDoneSummary says "上下文已压缩：{before} 条整理为 {after} 条"
+// in the language the app shows.
+func CompactDoneSummary(before int, after int) string {
+	return In(i18n.Locale()).CompactDoneSummary(before, after)
+}
+
+// CompactDoneSummary says "上下文已压缩：{before} 条整理为 {after} 条"
+// in the language of msgs.
+func (msgs Messages) CompactDoneSummary(before int, after int) string {
+	return Catalog.Format(msgs.locale, "compactDoneSummary", map[string]any{"before": before, "after": after})
+}
+
+// CompactDoneLocal says "上下文已本地整理：{before} 条整理为 {after} 条"
+// in the language the app shows.
+func CompactDoneLocal(before int, after int) string {
+	return In(i18n.Locale()).CompactDoneLocal(before, after)
+}
+
+// CompactDoneLocal says "上下文已本地整理：{before} 条整理为 {after} 条"
+// in the language of msgs.
+func (msgs Messages) CompactDoneLocal(before int, after int) string {
+	return Catalog.Format(msgs.locale, "compactDoneLocal", map[string]any{"before": before, "after": after})
+}
+
+// CompactRunning says "正在压缩上下文…"
+// in the language the app shows.
+func CompactRunning() string { return In(i18n.Locale()).CompactRunning() }
+
+// CompactRunning says "正在压缩上下文…"
+// in the language of msgs.
+func (msgs Messages) CompactRunning() string {
+	return Catalog.Format(msgs.locale, "compactRunning", nil)
+}
+
+// CompactFailed says "压缩上下文失败：{reason}"
+// in the language the app shows.
+func CompactFailed(reason string) string { return In(i18n.Locale()).CompactFailed(reason) }
+
+// CompactFailed says "压缩上下文失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) CompactFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "compactFailed", map[string]any{"reason": reason})
+}
+
+// CompactCancelled says "上下文压缩已取消"
+// in the language the app shows.
+func CompactCancelled() string { return In(i18n.Locale()).CompactCancelled() }
+
+// CompactCancelled says "上下文压缩已取消"
+// in the language of msgs.
+func (msgs Messages) CompactCancelled() string {
+	return Catalog.Format(msgs.locale, "compactCancelled", nil)
+}
+
+// CompactNothingToCompact says "当前对话较短，暂无需压缩"
+// in the language the app shows.
+func CompactNothingToCompact() string { return In(i18n.Locale()).CompactNothingToCompact() }
+
+// CompactNothingToCompact says "当前对话较短，暂无需压缩"
+// in the language of msgs.
+func (msgs Messages) CompactNothingToCompact() string {
+	return Catalog.Format(msgs.locale, "compactNothingToCompact", nil)
+}
+
+// ModelSwitchDivider says "已从 {from} 切换到 {to}"
+// in the language the app shows.
+func ModelSwitchDivider(from string, to string) string {
+	return In(i18n.Locale()).ModelSwitchDivider(from, to)
+}
+
+// ModelSwitchDivider says "已从 {from} 切换到 {to}"
+// in the language of msgs.
+func (msgs Messages) ModelSwitchDivider(from string, to string) string {
+	return Catalog.Format(msgs.locale, "modelSwitchDivider", map[string]any{"from": from, "to": to})
+}
+
+// ContextSegSystem says "系统提示词"
+// in the language the app shows.
+func ContextSegSystem() string { return In(i18n.Locale()).ContextSegSystem() }
+
+// ContextSegSystem says "系统提示词"
+// in the language of msgs.
+func (msgs Messages) ContextSegSystem() string {
+	return Catalog.Format(msgs.locale, "contextSegSystem", nil)
+}
+
+// ContextSegMemoryFiles says "记忆与项目指令"
+// in the language the app shows.
+func ContextSegMemoryFiles() string { return In(i18n.Locale()).ContextSegMemoryFiles() }
+
+// ContextSegMemoryFiles says "记忆与项目指令"
+// in the language of msgs.
+func (msgs Messages) ContextSegMemoryFiles() string {
+	return Catalog.Format(msgs.locale, "contextSegMemoryFiles", nil)
+}
+
+// ContextMemoryFileCount says "{count} 个文件"
+// in the language the app shows.
+func ContextMemoryFileCount(count int) string { return In(i18n.Locale()).ContextMemoryFileCount(count) }
+
+// ContextMemoryFileCount says "{count} 个文件"
+// in the language of msgs.
+func (msgs Messages) ContextMemoryFileCount(count int) string {
+	return Catalog.Format(msgs.locale, "contextMemoryFileCount", map[string]any{"count": count})
+}
+
+// ContextSegTools says "内置工具"
+// in the language the app shows.
+func ContextSegTools() string { return In(i18n.Locale()).ContextSegTools() }
+
+// ContextSegTools says "内置工具"
+// in the language of msgs.
+func (msgs Messages) ContextSegTools() string {
+	return Catalog.Format(msgs.locale, "contextSegTools", nil)
+}
+
+// ContextSegMCPTools says "MCP 工具"
+// in the language the app shows.
+func ContextSegMCPTools() string { return In(i18n.Locale()).ContextSegMCPTools() }
+
+// ContextSegMCPTools says "MCP 工具"
+// in the language of msgs.
+func (msgs Messages) ContextSegMCPTools() string {
+	return Catalog.Format(msgs.locale, "contextSegMCPTools", nil)
+}
+
+// ContextSegSkills says "技能目录"
+// in the language the app shows.
+func ContextSegSkills() string { return In(i18n.Locale()).ContextSegSkills() }
+
+// ContextSegSkills says "技能目录"
+// in the language of msgs.
+func (msgs Messages) ContextSegSkills() string {
+	return Catalog.Format(msgs.locale, "contextSegSkills", nil)
+}
+
+// ContextSegMessages says "对话消息"
+// in the language the app shows.
+func ContextSegMessages() string { return In(i18n.Locale()).ContextSegMessages() }
+
+// ContextSegMessages says "对话消息"
+// in the language of msgs.
+func (msgs Messages) ContextSegMessages() string {
+	return Catalog.Format(msgs.locale, "contextSegMessages", nil)
+}
+
+// ContextSegFree says "剩余空间"
+// in the language the app shows.
+func ContextSegFree() string { return In(i18n.Locale()).ContextSegFree() }
+
+// ContextSegFree says "剩余空间"
+// in the language of msgs.
+func (msgs Messages) ContextSegFree() string {
+	return Catalog.Format(msgs.locale, "contextSegFree", nil)
+}

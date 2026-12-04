@@ -42,6 +42,9 @@ type Palette struct {
 	Ok              ui.Color
 	Warning         ui.Color
 	Danger          ui.Color
+	Chart2          ui.Color
+	Chart3          ui.Color
+	Chart5          ui.Color
 	BubbleUserBg    ui.Color
 	ComposerTray    ui.Color
 	CodeBg          ui.Color
@@ -133,6 +136,9 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 			Ok:             ui.Hex("#3ecf8e"),
 			Warning:        ui.Hex("#fbbf24"),
 			Danger:         ui.Hex("#f2555a"),
+			Chart2:         ui.Hex("#34d399"),
+			Chart3:         ui.Hex("#fbbf24"),
+			Chart5:         ui.Hex("#f472b6"),
 			BubbleUserBg:   bg.Mix(fg, 0.03),
 			ComposerTray:   fg.Alpha(0.05),
 			CodeBg:         bg.Mix(ui.RGB(0, 0, 0), 0.18),
@@ -179,6 +185,9 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 		Ok:             ui.Hex("#3ecf8e"),
 		Warning:        ui.Hex("#d97706"),
 		Danger:         ui.Hex("#c92a30"),
+		Chart2:         ui.Hex("#10b981"),
+		Chart3:         ui.Hex("#f59e0b"),
+		Chart5:         ui.Hex("#ec4899"),
 		BubbleUserBg:   fg.Alpha(0.05),
 		ComposerTray:   fg.Alpha(0.03),
 		CodeBg:         bg.Mix(ui.RGB(0, 0, 0), 0.04),
@@ -241,6 +250,9 @@ func Mix(from, to Palette, t float32) Palette {
 		Ok:             from.Ok.MixOklab(to.Ok, t),
 		Warning:        from.Warning.MixOklab(to.Warning, t),
 		Danger:         from.Danger.MixOklab(to.Danger, t),
+		Chart2:         from.Chart2.MixOklab(to.Chart2, t),
+		Chart3:         from.Chart3.MixOklab(to.Chart3, t),
+		Chart5:         from.Chart5.MixOklab(to.Chart5, t),
 		BubbleUserBg:   from.BubbleUserBg.MixOklab(to.BubbleUserBg, t),
 		ComposerTray:   from.ComposerTray.MixOklab(to.ComposerTray, t),
 		CodeBg:         from.CodeBg.MixOklab(to.CodeBg, t),

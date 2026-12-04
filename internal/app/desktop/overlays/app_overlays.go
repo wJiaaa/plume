@@ -61,6 +61,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.SettingsOpen {
 		a.Bus.BuildSettingsModelsOverlays(c, p)
 		a.Bus.BuildCommandsSettingsOverlays(c, p)
+		a.Bus.BuildPersonalizationSettingsOverlays(c, p)
 	}
 	if a.SessionList.Rename != nil {
 		a.Bus.BuildSessionRenameDialog(c, p)

@@ -38,6 +38,11 @@ func HasSettingsCommandsOverlay(a *state.App) bool {
 	return a.SettingsOpen && a.SettingsSection == state.SecCommands && v.commandsState().HasChildOverlay()
 }
 
+// BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
+func BuildPersonalizationSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
+	(&view{App: a}).buildPersonalizationSettingsOverlays(c, p)
+}
+
 // RefreshSettingsCommands 刷新设置命令页当前选定项目与全局目录的命令列表。
 func RefreshSettingsCommands(a *state.App, force bool) {
 	(&view{App: a}).refreshSettingsCommands(force)

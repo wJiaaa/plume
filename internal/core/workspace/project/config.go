@@ -2,8 +2,10 @@
 package project
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,11 +24,12 @@ type ConfigOverride struct {
 	GlobalValue  string
 }
 
-// ProjectConfig 是读取 `<cwd>/.plume/config.json` 后的安全配置、结构化覆写明细与兼容告警。
+// ProjectConfig 是读取 `<cwd>/.plume/config.json` 后的安全配置、全量覆写字段、结构化差异明细与兼容告警。
 type ProjectConfig struct {
 	Found          bool
 	Path           string
 	PermissionMode string
+	Effective      EffectiveOverrides
 	Error          string
 	Overrides      []ConfigOverride
 	Loosened       []string
@@ -47,6 +50,11 @@ func projectConfigError(cfgPath, msg string) ProjectConfig {
 
 // LoadProjectConfig 只读 `<cwd>/.plume/config.json` 一处（不向上查找），用 Lstat 防符号链接穿透并收集结构化覆写与告警。
 func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
+	return LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: globalMode})
+}
+
+// LoadProjectConfigWithGlobal 按完整全局设置基线读取 `<cwd>/.plume/config.json`，解析全部 7 类允许覆写字段并生成差异明细。
+func LoadProjectConfigWithGlobal(cwd string, global GlobalSnapshot) ProjectConfig {
 	if strings.TrimSpace(cwd) == "" {
 		return ProjectConfig{}
 	}
@@ -110,43 +118,24 @@ func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
 		return projectConfigError(cfgPath, locales.ProjectCfgReadFailed("config file read failed or too large"))
 	}
 
-	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return projectConfigError(cfgPath, locales.ProjectCfgInvalidJSON())
-	}
-	res := ProjectConfig{Found: true, Path: cfgPath}
-	forbidden := []string{"providers", "apiKey", "credentials", "githubToken", "mcpServers", "sessionManager", "hooks", "alwaysAllow"}
-	for _, key := range forbidden {
-		if _, exists := data[key]; exists {
-			res.Refused = append(res.Refused, key)
-			res.Warnings = append(res.Warnings, locales.ProjectCfgSensitiveIgnored(key))
+	// 兼容 Windows 编辑器保存的 UTF-8 BOM。
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		detail := "invalid JSON"
+		var synErr *json.SyntaxError
+		if errors.As(err, &synErr) && synErr.Offset > 0 {
+			detail = fmt.Sprintf("offset %d", synErr.Offset)
 		}
+		return projectConfigError(cfgPath, locales.ProjectCfgInvalidJSONAt(cfgPath, detail))
 	}
-	if pm, ok := data["permissionMode"].(string); ok && pm != "" {
-		if _, valid := permStrictness(pm); !valid {
-			res.Loosened = append(res.Loosened, "permissionMode")
-			res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(sanitizeConfigToken(pm)))
-		} else {
-			effGlobal := strings.TrimSpace(globalMode)
-			if effGlobal == "" {
-				effGlobal = PermAuto
-			}
-			eff, tightened := EffectivePermission(globalMode, pm)
-			if tightened {
-				res.PermissionMode = eff
-				res.Overrides = append(res.Overrides, ConfigOverride{
-					Key:          "permissionMode",
-					Kind:         "scalar",
-					ProjectValue: strconv.Quote(eff),
-					GlobalValue:  strconv.Quote(effGlobal),
-				})
-			} else if pm != eff {
-				res.Loosened = append(res.Loosened, "permissionMode")
-				res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
-			}
-		}
+	data, ok := decoded.(map[string]any)
+	if !ok || data == nil {
+		return projectConfigError(cfgPath, locales.ProjectCfgNotObject(cfgPath))
 	}
-	return res
+
+	return applyProjectConfigMap(cfgPath, data, global)
 }
 
 // sanitizeConfigToken 截断未知权限值并过滤控制字符，避免把仓库内恶意原文大段回显到 UI 告警中。

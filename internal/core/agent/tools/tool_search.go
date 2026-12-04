@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
@@ -24,6 +25,9 @@ import (
 type lsTool struct{}
 
 func (lsTool) ReadOnly() bool { return true }
+func (lsTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "ls", Kind: prompt.ToolKindList, Plugin: "plume.tools", Builtin: true}
+}
 
 func (lsTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
@@ -82,6 +86,9 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 type globTool struct{}
 
 func (globTool) ReadOnly() bool { return true }
+func (globTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "glob", Kind: prompt.ToolKindFind, Plugin: "plume.tools", Builtin: true}
+}
 
 func (globTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
@@ -196,6 +203,9 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 type grepTool struct{}
 
 func (grepTool) ReadOnly() bool { return true }
+func (grepTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "grep", Kind: prompt.ToolKindSearch, Plugin: "plume.tools", Builtin: true}
+}
 
 func (grepTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{

@@ -1,0 +1,113 @@
+// settings_personalization.go 承载设置页「个性化」分组的宿主接线，串联全局自定义指令、语气偏好与本地身份预设存储。
+package dialog
+
+import (
+	"errors"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	persview "plume/internal/app/settings/dialog/personalization"
+	"plume/internal/app/state"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *view) personalizationState() *persview.State {
+	return persview.StateFor(&a.SettingsPersonalization)
+}
+
+func (a *view) deactivatePersonalizationSettings() {
+	a.SettingsPersonalizationActive = false
+	a.personalizationState().ResetOverlays()
+}
+
+func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
+	if a.AgentRuntime.PromptPresets != nil {
+		return a.AgentRuntime.PromptPresets
+	}
+	trashFn := a.TrashPathFn
+	if trashFn == nil {
+		trashFn = mygo.Shell.TrashItem
+	}
+	a.AgentRuntime.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
+	return a.AgentRuntime.PromptPresets
+}
+
+func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.Host {
+	inst, rawTone := a.Prefs.ResolvedPersonalization()
+	store := a.ensurePromptPresetStore()
+	return persview.Host{
+		GlobalInstructions: inst,
+		Tone:               prompt.NormalizeTone(rawTone),
+		Reduced:            a.ReduceMotion(c),
+		LoadPresets: func() prompt.PresetsView {
+			if store == nil {
+				return prompt.PresetsView{}
+			}
+			return store.View()
+		},
+		SaveInstructions: func(text string) error {
+			if a.Prefs.Personalization == nil {
+				a.Prefs.Personalization = &state.PersonalizationPrefs{}
+			}
+			a.Prefs.Personalization.CustomInstructions = text
+			a.SavePreferences()
+			a.ProjectLayers.Loaded = false
+			return nil
+		},
+		SelectTone: func(tone prompt.Tone) {
+			if a.Prefs.Personalization == nil {
+				a.Prefs.Personalization = &state.PersonalizationPrefs{}
+			}
+			a.Prefs.Personalization.Tone = string(prompt.NormalizeTone(string(tone)))
+			a.SavePreferences()
+			a.ProjectLayers.Loaded = false
+		},
+		SelectPreset: func(id string) error {
+			if store == nil {
+				return errors.New("preset store unavailable")
+			}
+			return store.Select(id)
+		},
+		SavePreset: func(in prompt.SavePresetInput) (prompt.PresetItem, error) {
+			if store == nil {
+				return prompt.PresetItem{}, errors.New("preset store unavailable")
+			}
+			return store.Save(in)
+		},
+		ResetPreset: func(id string) error {
+			if store == nil {
+				return errors.New("preset store unavailable")
+			}
+			return store.Reset(id)
+		},
+		RemovePreset: func(id string) error {
+			if store == nil {
+				return errors.New("preset store unavailable")
+			}
+			return store.Remove(id)
+		},
+	}
+}
+
+func (a *view) buildPersonalizationSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+	st := a.personalizationState()
+	host := a.personalizationHost(c, m)
+	if a.SettingsOpen && a.SettingsSection == state.SecPersonalization && !a.SettingsPersonalizationActive {
+		a.SettingsPersonalizationActive = true
+		st.InstructionsLoaded = false
+		st.PresetsLoaded = false
+	}
+	persview.BuildPage(c, p, m, st, host)
+}
+
+func (a *view) buildPersonalizationSettingsOverlays(c *ui.Context, p theme.Palette) {
+	st := a.personalizationState()
+	if !a.SettingsOpen || a.SettingsSection != state.SecPersonalization || !st.HasChildOverlay() {
+		return
+	}
+	m := locales.In(c.Locale())
+	persview.BuildOverlays(c, p, m, st, a.personalizationHost(c, m))
+}

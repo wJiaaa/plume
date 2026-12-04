@@ -13,6 +13,7 @@ import (
 
 	deskupdater "plume/internal/app/desktop/updater"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
@@ -20,6 +21,7 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
+	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/prefs"
 	"plume/internal/ui/engines/pluginsurface"
@@ -106,6 +108,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		})
 	}
 	a.SyncRetryPolicySnapshot()
+	a.AgentRuntime.PromptPresets = prompt.NewPresetStore(dataDir, mygo.Shell.TrashItem)
+	a.AgentRuntime.ScratchMgr = scratch.NewManager(dataDir)
 	a.wireBus()
 	panelskinstudio.InitSkinStudio(&a.App)
 	if store != nil {
@@ -114,6 +118,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		skinstudio.RegisterTool(reg, a.SkinStudio.Store)
 		a.Agent = agent.NewWithRegistry(store, reg)
 		a.Agent.SetAlwaysAllowStore(a.AlwaysAllow)
+		a.Agent.SetPresetStore(a.AgentRuntime.PromptPresets)
+		a.Agent.SetScratchManager(a.AgentRuntime.ScratchMgr)
 	}
 	go sidebarproj.WriteProjectsInOrder(&a.App)
 	go a.runQueueDBLoop()

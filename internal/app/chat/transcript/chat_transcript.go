@@ -19,14 +19,32 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func transcriptItemsSignature(messages []*state.ChatMessage, running, showThinking bool) uint64 {
+func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) uint64 {
+	messages := v.Messages
 	h := uint64(14695981039346656037)
 	h = kit.FnvMixBool(h, running)
 	h = kit.FnvMixBool(h, showThinking)
+	if v.LastStop != nil {
+		h = kit.FnvMixString(h, string(v.LastStop.Reason))
+		h = kit.FnvMixString(h, v.LastStop.Error)
+	}
+	h = kit.FnvMixUint64(h, uint64(len(v.CompactionRuns)))
+	for _, r := range v.CompactionRuns {
+		h = kit.FnvMixString(h, r.ID)
+		h = kit.FnvMixString(h, r.Status)
+		h = kit.FnvMixString(h, r.Via)
+		h = kit.FnvMixString(h, r.Note)
+		h = kit.FnvMixString(h, r.Error)
+		h = kit.FnvMixUint64(h, uint64(r.BeforeMsgs))
+		h = kit.FnvMixUint64(h, uint64(r.AfterMsgs))
+		h = kit.FnvMixUint64(h, uint64(r.AfterSeq))
+	}
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
 		h = kit.FnvMixUint64(h, uint64(m.Id))
 		h = kit.FnvMixBool(h, m.Mine)
+		h = kit.FnvMixBool(h, m.Steered)
+		h = kit.FnvMixString(h, m.ModelID)
 		h = kit.FnvMixBool(h, m.Done)
 		h = kit.FnvMixBool(h, m.ReplyChunkReady())
 		h = kit.FnvMixBool(h, m.Stopped)
@@ -54,11 +72,11 @@ func transcriptItemsSignature(messages []*state.ChatMessage, running, showThinki
 }
 
 func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
-	sig := transcriptItemsSignature(v.Messages, running, showThinking)
+	sig := transcriptItemsSignature(v, running, showThinking)
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
 	}
-	items := BuildTranscriptItems(v.Messages, running, showThinking)
+	items := BuildTranscriptItemsForView(v, running, showThinking)
 	v.TranscriptCacheItems = items
 	v.TranscriptCacheSig = sig
 	v.TranscriptCacheCount = len(v.Messages)
@@ -197,6 +215,10 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 							a.buildThinkingBlock(c, view, it.Msg, it.ThinkingLive, p)
 						case state.ItemToolGroup:
 							chattools.BuildToolGroup(a.App, c, view, it.GroupKey, it.GroupMembers, it.SessionActive, p)
+						case state.ItemCompaction:
+							a.buildCompactionRow(c, it.Compaction, p)
+						case state.ItemModelSwitch:
+							a.buildModelSwitchRow(c, it.Key, it.FromModel, it.ToModel, p)
 						case state.ItemRetry:
 							a.buildRetryRow(c, view, it.Msg, p)
 						case state.ItemReply:

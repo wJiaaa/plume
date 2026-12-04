@@ -5,12 +5,97 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
+
+// coerceReplyToolCalls 在助手回复入库前按各工具 Schema 无歧义强转顶层参数，避免模型字符串化数字/布尔导致执行或回放失败。
+func (a *Agent) coerceReplyToolCalls(reply *llm.Message) {
+	if a.registry == nil || reply == nil {
+		return
+	}
+	for i := range reply.Content {
+		part := &reply.Content[i]
+		if part.Type != "tool_use" || part.InputMalformed || len(part.Input) == 0 {
+			continue
+		}
+		tool, ok := a.registry.Lookup(part.Name)
+		if !ok {
+			continue
+		}
+		part.Input = guard.CoerceArgs(part.Input, tool.Definition().InputSchema)
+	}
+}
+
+func (a *Agent) toolSchemaOf(name string) map[string]any {
+	if a.registry == nil {
+		return nil
+	}
+	if tool, ok := a.registry.Lookup(name); ok {
+		return tool.Definition().InputSchema
+	}
+	return nil
+}
+
+func (a *Agent) toolKindOf(name string) string {
+	if a.registry == nil {
+		return ""
+	}
+	tool, ok := a.registry.Lookup(name)
+	if !ok {
+		return ""
+	}
+	if mp, ok := tool.(ToolMetadataProvider); ok {
+		return string(mp.Meta().Kind)
+	}
+	if tool.ReadOnly() {
+		return "view"
+	}
+	return "command"
+}
+
+func isArtifactReadCall(call llm.Content) bool {
+	if call.Name != "read" || len(call.Input) == 0 {
+		return false
+	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	return json.Unmarshal(call.Input, &args) == nil && strings.HasPrefix(strings.TrimSpace(args.Path), "artifact://")
+}
+
+func emitRejectedToolBatch(calls, rejected []llm.Content, cb TurnCallbacks) {
+	if cb.OnToolDone == nil {
+		return
+	}
+	for i := range calls {
+		if i < len(rejected) {
+			cb.OnToolDone(calls[i], rejected[i])
+		}
+	}
+}
+
+func rejectedBatchResults(calls []llm.Content, reason string) []llm.Content {
+	out := make([]llm.Content, len(calls))
+	for i, call := range calls {
+		out[i] = llm.Content{
+			Type:      "tool_result",
+			ToolUseID: call.ID,
+			Name:      call.Name,
+			Result:    reason,
+			IsError:   true,
+			Summary:   reason,
+		}
+	}
+	return out
+}
 
 func (a *Agent) executeToolBatch(
 	ctx context.Context,
@@ -18,8 +103,16 @@ func (a *Agent) executeToolBatch(
 	calls []llm.Content,
 	hooks []Hook,
 	cb TurnCallbacks,
-) []llm.Content {
+) ([]llm.Content, bool) {
 	results := make([]llm.Content, len(calls))
+	allReadOnly := len(calls) > 0
+	for _, call := range calls {
+		tool, ok := a.registry.Lookup(call.Name)
+		if !ok || !tool.ReadOnly() {
+			allReadOnly = false
+			break
+		}
+	}
 	var cbMu sync.Mutex
 	runOne := func(i int) {
 		call := calls[i]
@@ -40,6 +133,9 @@ func (a *Agent) executeToolBatch(
 			}
 		}
 		out := a.runSingleTool(ctx, &callTC, call, hooks)
+		if len(out.Content) > compaction.FreshViewLimitBytes && !isArtifactReadCall(call) {
+			out.Content = compaction.FreshView(tc.Artifacts, tc.SessionID, call.Name, out.Content)
+		}
 		res := llm.Content{
 			Type:       "tool_result",
 			ToolUseID:  call.ID,
@@ -91,7 +187,7 @@ func (a *Agent) executeToolBatch(
 		runOne(i)
 		i++
 	}
-	return results
+	return results, allReadOnly
 }
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
@@ -124,6 +220,14 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	if len(in) == 0 || !json.Valid(in) {
 		in = json.RawMessage(`{}`)
 	}
+	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
+		msg := fmt.Sprintf("Invalid arguments for tool %s: %s", call.Name, strings.Join(problems, "; "))
+		return ToolOutput{
+			Content: msg,
+			IsError: true,
+			Summary: fmt.Sprintf("%s: 参数校验未通过", call.Name),
+		}
+	}
 	out := tool.Execute(ctx, tc, in)
 	for _, h := range hooks {
 		if h.AfterTool != nil {
@@ -131,4 +235,143 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 		}
 	}
 	return out
+}
+
+// handleAbnormalReply 处理输出截断（纯文本续写/工具调用截断拆小）与完全空回复自愈；
+// 仅在真正命中自愈分支时计一次 spend，且截断工具批会逐条回调 OnToolDone 并传播写库错误。
+func (a *Agent) handleAbnormalReply(
+	ctx context.Context,
+	req TurnRequest,
+	reply llm.Message,
+	calls []llm.Content,
+	thinkingMS int64,
+	cb TurnCallbacks,
+	recovery *guard.RecoveryTracker,
+	nextNote *string,
+) (handled, cont bool, stopReason session.TurnStopReason, stopErr string, err error) {
+	if reply.StopReason == llm.StopLength {
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		if len(calls) > 0 {
+			note, exhausted, reason := recovery.OnTruncatedToolCalls()
+			errRes := rejectedBatchResults(calls, "Tool call arguments were truncated at max_tokens.")
+			emitRejectedToolBatch(calls, errRes, cb)
+			if aErr := a.appendToolResults(ctx, req.SessionID, errRes); aErr != nil {
+				return true, false, session.StopReasonError, aErr.Error(), aErr
+			}
+			if exhausted {
+				return true, false, session.StopReasonError, reason, nil
+			}
+			*nextNote = note
+			return true, true, "", "", nil
+		}
+		note, exhausted, reason := recovery.OnMaxTokens()
+		if exhausted {
+			return true, false, session.StopReasonMaxTurns, reason, nil
+		}
+		*nextNote = note
+		return true, true, "", "", nil
+	}
+	if !hasReplyContent(reply) {
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		note, exhausted, reason := recovery.OnEmptyReply(guard.EmptyReplyHint(req.SessionID, req.Waiters))
+		if exhausted {
+			return true, false, session.StopReasonError, reason, nil
+		}
+		*nextNote = note
+		return true, true, "", "", nil
+	}
+	return false, false, "", "", nil
+}
+
+// runAndRecordToolStep 执行整批工具、更新重复检测与防空转观察器，并持久化 tool_result 与 spend 账本。
+func (a *Agent) runAndRecordToolStep(
+	ctx context.Context,
+	req TurnRequest,
+	tc *ToolContext,
+	reply llm.Message,
+	calls []llm.Content,
+	hooks []Hook,
+	cb TurnCallbacks,
+	thinkingMS int64,
+	repWatch *guard.RepetitionWatch,
+	awaitWatch *guard.AwaitWatch,
+	recovery *guard.RecoveryTracker,
+) (stalledReason string, nextNote string, err error) {
+	toolStart := time.Now()
+	results, allReadOnly := a.executeToolBatch(ctx, tc, calls, hooks, cb)
+	toolMS := time.Since(toolStart).Milliseconds()
+	toolErrors := 0
+	var notes []string
+	for i, r := range results {
+		if r.IsError {
+			toolErrors++
+		}
+		if i < len(calls) {
+			out := repWatch.Record(calls[i].ID, calls[i].Name, a.toolKindOf(calls[i].Name), calls[i].Input, r.Result, r.Images, r.IsError)
+			if out.Stalled && stalledReason == "" {
+				stalledReason = out.Reason
+			} else if out.Nudge != "" {
+				notes = append(notes, out.Nudge)
+			}
+		}
+	}
+	a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, len(calls), toolErrors, toolMS)
+	if err := a.appendToolResults(ctx, req.SessionID, results); err != nil {
+		return "", "", err
+	}
+	if waitNote := awaitWatch.Observe(req.SessionID, allReadOnly, req.Waiters); waitNote != "" {
+		notes = append(notes, waitNote)
+	}
+	if progNote := recovery.TickStep(strings.TrimSpace(reply.Text()) != ""); progNote != "" {
+		notes = append(notes, progNote)
+	}
+	return stalledReason, strings.Join(notes, "\n"), nil
+}
+
+// consumeSteeredBoundary 在步骤边界消费一条插话消息：严格按「先落库 → 再推转录回调 → 最后移除排队条」执行，杜绝闪烁真空。
+func (a *Agent) consumeSteeredBoundary(ctx context.Context, req TurnRequest, cb TurnCallbacks) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	consumer := req.ConsumeSteered
+	if consumer == nil && req.SessionID != "" {
+		bus := a.DeliveryBus()
+		consumer = func() (session.QueueItem, func(), bool) {
+			return bus.PeekSteered(req.SessionID)
+		}
+	}
+	if consumer == nil {
+		return false
+	}
+	item, confirmRemoved, ok := consumer()
+	if !ok {
+		return false
+	}
+	var content []llm.Content
+	content = append(content, item.Attachments...)
+	if item.Text != "" || len(content) == 0 {
+		content = append(content, llm.Content{Type: "text", Text: item.Text})
+	}
+	msg := llm.Message{
+		Role:        llm.RoleUser,
+		Content:     content,
+		Attachments: append([]llm.FileAttachment(nil), item.FileRefs...),
+		Timestamp:   time.Now().UnixMilli(),
+		Steered:     true,
+	}
+	seq, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, msg)
+	if err != nil {
+		return false
+	}
+	// 落库成功后立即同步清理 SQLite queue 表，不依赖主线程 UI 是否存活，避免关窗/弃置后重启复活。
+	if a.store != nil && item.ID != "" && req.SessionID != "" {
+		_ = a.store.RemoveQueueItem(context.WithoutCancel(ctx), req.SessionID, item.ID)
+	}
+	if cb.OnSteered != nil {
+		cb.OnSteered(item, seq)
+	}
+	if confirmRemoved != nil {
+		confirmRemoved()
+	}
+	return true
 }

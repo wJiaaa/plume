@@ -1,0 +1,232 @@
+// phase3c_steer_delivery_test.go 端到端验证 P3-04：步骤边界插话、先落库推转录再撤排队条、插话气泡不切回合不进问题导航、冷启动洗白与禁拖。
+package shell
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	chattranscript "plume/internal/app/chat/transcript"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/providers/magpie"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+)
+
+type steerBoundaryModel struct {
+	step1Entered chan struct{}
+	step1Release chan struct{}
+	stepCalls    atomic.Int32
+}
+
+func (m *steerBoundaryModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
+}
+
+func (m *steerBoundaryModel) StreamWithOptions(_ context.Context, history []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+	n := m.stepCalls.Add(1)
+	if n == 1 {
+		close(m.step1Entered)
+		<-m.step1Release
+		if cb.OnText != nil {
+			cb.OnText("第一步初步结论")
+		}
+		return llm.Message{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "text", Text: "第一步初步结论"}},
+			StopReason: llm.StopDone,
+		}, nil
+	}
+	if cb.OnText != nil {
+		cb.OnText("已按插话调整")
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "已按插话调整"}},
+		StopReason: llm.StopDone,
+	}, nil
+}
+
+func TestPhase3CSteerBoundaryPromotionTranscriptAndColdUnsteer(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+
+	bm := &steerBoundaryModel{
+		step1Entered: make(chan struct{}),
+		step1Release: make(chan struct{}),
+	}
+	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return bm }
+
+	h.sendByEnter("先分析整体架构")
+	select {
+	case <-bm.step1Entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("第 1 步未进入模型")
+	}
+	h.applyUntil("会话已建库", func() bool { return h.app.CurrentID != "" })
+	sid := h.app.CurrentID
+	view := h.app.Views[sid]
+
+	// 运行中入队两条普通消息，把第二条点「插进这一轮」提升为 Steered，验证它排到队首且禁止拖动。
+	h.app.enqueueToView(view, "后续普通任务", nil)
+	h.app.enqueueToView(view, "请改用最简洁结论", nil)
+	steerID := view.Queue[1].ID
+	h.app.promoteQueueItemToSteer(view, steerID)
+	if len(view.Queue) != 2 || !view.Queue[0].Steered || view.Queue[0].ID != steerID {
+		t.Fatalf("PromoteQueueItemToSteer 应把目标项标为 Steered 并置顶：%+v", view.Queue)
+	}
+	// 尝试拖动 Steered 项应被忽略。
+	h.app.moveQueueItem(view, steerID, 1)
+	if view.Queue[0].ID != steerID {
+		t.Fatalf("Steered 项不应允许移动：%+v", view.Queue)
+	}
+
+	// 放行第 1 步，模型在步骤边界消费 Steer 插话（同一轮内调用第 2 步），之后自动继续跑剩余普通队列项。
+	close(bm.step1Release)
+	h.applyUntil("等待插话与后续排队跑完", func() bool {
+		return view.Cancel == nil && len(view.Queue) == 0 && bm.stepCalls.Load() >= 3
+	})
+
+	// 校验转录流：Steered 插话气泡不应切新回合（与首问同属 Turn 1）。
+	items := chattranscript.BuildTranscriptItemsForView(view, false, false)
+	steeredFound := false
+	for _, it := range items {
+		if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Steered {
+			steeredFound = true
+			if it.Turn != 1 {
+				t.Fatalf("Steered 气泡应留在 Turn 1 不切新回合，got Turn=%d", it.Turn)
+			}
+		}
+	}
+	if !steeredFound {
+		t.Fatalf("转录中应包含 Steered 插话气泡，messages=%d", len(view.Messages))
+	}
+
+	// 校验冷启动 UnsteerAll 洗白残留 Steered 项。
+	ctx := context.Background()
+	s2, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.PushSteered(ctx, s2.ID, session.QueueItem{ID: "stale-steer", Text: "崩溃前残留插话"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.UnsteerAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.store.ListQueue(ctx, s2.ID)
+	if err != nil || len(rows) != 1 || rows[0].Steered {
+		t.Fatalf("冷启动 UnsteerAll 应洗白残留 Steered 标记：rows=%+v err=%v", rows, err)
+	}
+}
+
+func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
+	// 1. 回合内含 Steered 插话：整回合唯一页脚、汇总统计、IsLastUser 归普通用户消息、运行中 lastTurn 不断链。
+	base := time.Now().Add(-30 * time.Second)
+	msgs := []*state.ChatMessage{
+		{Id: 1, Seq: 0, Mine: true, Text: "原问题", Done: true, CreatedAt: base},
+		{Id: 2, Seq: 1, Mine: false, Text: "前半段回复", Done: true, StartedAt: base.Add(time.Second), FinishedAt: base.Add(4 * time.Second), OutputTokens: 120},
+		{Id: 3, Seq: 2, Mine: true, Steered: true, Text: "中途插话", Done: true, CreatedAt: base.Add(5 * time.Second)},
+		{Id: 4, Seq: 3, Mine: false, Text: "最终总结回复", Done: true, StartedAt: base.Add(6 * time.Second), FinishedAt: base.Add(9 * time.Second), OutputTokens: 80},
+	}
+	items := chattranscript.BuildTranscriptItems(msgs, false, false)
+	footerCount := 0
+	var footerStats *state.TurnFooterStats
+	lastUserID := -1
+	for _, it := range items {
+		if it.Kind == state.ItemUser && it.IsLastUser && it.Msg != nil {
+			lastUserID = it.Msg.Id
+		}
+		if it.Kind == state.ItemReply && it.ShowActions {
+			footerCount++
+			footerStats = it.TurnStats
+			if it.Msg.Id != 4 {
+				t.Fatalf("唯一页脚应落在最终助手回复上，got msgID=%d", it.Msg.Id)
+			}
+		}
+	}
+	if footerCount != 1 {
+		t.Fatalf("含 Steered 插话的同一回合只能有 1 个页脚，got=%d", footerCount)
+	}
+	if footerStats == nil || footerStats.RequestCount != 2 || footerStats.OutputTokens != 200 {
+		t.Fatalf("回合页脚统计应跨插话汇总全部助手段，got=%+v", footerStats)
+	}
+	if lastUserID != 1 {
+		t.Fatalf("IsLastUser 应落在最后一条普通用户消息上而非 Steered 插话，got=%d", lastUserID)
+	}
+
+	liveItems := chattranscript.BuildTranscriptItems(msgs, true, false)
+	var liveTurnCount int
+	for _, it := range liveItems {
+		if it.HasTail || it.Kind == state.ItemTail {
+			liveTurnCount = len(it.TurnMessages)
+		}
+	}
+	if liveTurnCount != 2 {
+		t.Fatalf("运行中末尾状态槽的 TurnMessages 应跨 Steered 插话汇总 2 条助手消息，got=%d", liveTurnCount)
+	}
+
+	// 2. prependToQueue 维护队首 [0, steeredCount) 不变量，且 persistQueueItem 回写不覆写 Steered。
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	s, err := h.store.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &state.SessionView{
+		Id:            s.ID,
+		GroupExpanded: map[string]bool{},
+		Queue: []session.QueueItem{
+			{ID: "st-1", Text: "插话 1", Steered: true},
+			{ID: "nm-1", Text: "普通 1"},
+		},
+	}
+	h.app.Views[s.ID] = v
+	h.app.prependToQueue(v, session.QueueItem{ID: "nm-0", Text: "普通插首"})
+	if len(v.Queue) != 3 || !v.Queue[0].Steered || v.Queue[0].ID != "st-1" || v.Queue[1].ID != "nm-0" || v.Queue[2].ID != "nm-1" {
+		t.Fatalf("普通项插首必须落在 Steered 区之后，got=%+v", v.Queue)
+	}
+	// 模拟入队后在落盘回调回来前迅速被提升为 Steered，回调回写不得把 Steered 覆盖回 false。
+	h.app.enqueueToView(v, "快提插话", nil)
+	lastIdx := len(v.Queue) - 1
+	v.Queue[lastIdx].Steered = true
+	h.app.closeQueueDBWriter()
+	h.settle()
+	foundFast := false
+	for _, it := range v.Queue {
+		if it.Text == "快提插话" {
+			foundFast = true
+			if !it.Steered {
+				t.Fatal("persistQueueItem 回写元数据不得覆写期间已置真的 Steered 标记")
+			}
+		}
+	}
+	if !foundFast {
+		t.Fatal("快提插话项应留在队列中")
+	}
+
+	// 3. 末条是用户消息（last==nil）且带持久化 LastStop 时，真渲染必须绘制 ResumeRow 而非空白。
+	h2 := newHarness(t)
+	h2.app.setGateway(testGateway)
+	sStop, err := h2.store.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopView := &state.SessionView{
+		Id:            sStop.ID,
+		GroupExpanded: map[string]bool{},
+		Messages: []*state.ChatMessage{
+			{Id: 10, Seq: 0, Mine: true, Text: "首字前就中止的消息", Done: true, CreatedAt: time.Now()},
+		},
+		LastStop: &session.TurnStop{Reason: session.StopReasonAborted},
+	}
+	h2.app.Views[sStop.ID] = stopView
+	h2.app.CurrentID = sStop.ID
+	h2.tester.Frame()
+	if _, ok := h2.tester.Find(locales.ChatContinue()); !ok {
+		t.Fatal("末条无助手回复（last==nil）但带 LastStop 时，真渲染必须显示 ResumeRow 的继续按钮")
+	}
+}

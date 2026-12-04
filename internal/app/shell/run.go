@@ -94,11 +94,24 @@ func Run() {
 		a.ErrorText = prefsErr.Error()
 	}
 	defer store.Close()
+	if err := store.SettleStaleCompactionRuns(context.Background()); err != nil {
+		log.Printf("settle stale compaction runs warning: %v", err)
+	}
+	if err := store.UnsteerAll(context.Background()); err != nil {
+		log.Printf("unsteer stale queue items warning: %v", err)
+	}
 	sessions, err := store.List(context.Background())
 	if err != nil {
 		a.ErrorText = err.Error()
 	}
 	a.Sessions = sessions
+	if a.AgentRuntime.PromptPresets != nil {
+		alive := make(map[string]bool, len(sessions))
+		for _, s := range sessions {
+			alive[s.ID] = true
+		}
+		go a.AgentRuntime.PromptPresets.KeepOnly(alive)
+	}
 	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
 	defer a.close()
 	defer cancelApp()

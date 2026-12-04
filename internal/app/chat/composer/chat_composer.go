@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 
@@ -37,6 +38,7 @@ func (a *view) userInputHistory() []string {
 }
 
 func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
+	// 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
 	model, ok := a.ActiveModel()
 	if !ok || model.ContextTokens <= 0 {
 		return state.ContextUsageInfo{}, false
@@ -54,21 +56,68 @@ func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
 			break
 		}
 	}
-	if lastUsage == nil {
+	// 优先采用实测 Usage（保留 Input/Output/Cache 明细与后续消息累加）；仅当压缩发生在最新实测回复之后时，才用压缩后的瘦身估算覆盖旧实测总值。
+	var segments []state.ContextSegment
+	var memFiles []session.MemoryFileToken
+	estTotal := 0
+	compactedAfterUsage := false
+	if est := view.ContextEstimate; est != nil {
+		memFiles = est.MemoryFiles
+		memTok := est.Conventions + est.Memory
+		rawSegs := []state.ContextSegment{
+			{Key: "systemPrompt", Tokens: est.SystemPrompt},
+			{Key: "memoryFiles", Tokens: memTok},
+			{Key: "tools", Tokens: est.Tools},
+			{Key: "mcpTools", Tokens: est.MCPTools},
+			{Key: "skills", Tokens: est.Skills},
+			{Key: "messages", Tokens: est.Messages},
+		}
+		for _, s := range rawSegs {
+			if s.Tokens > 0 {
+				segments = append(segments, s)
+				estTotal += s.Tokens
+			}
+		}
+		if est.Compacted {
+			var lastMsgTs int64
+			if lastUsageIdx >= 0 {
+				msg := view.Messages[lastUsageIdx]
+				if !msg.FinishedAt.IsZero() {
+					lastMsgTs = msg.FinishedAt.UnixMilli()
+				} else if !msg.CreatedAt.IsZero() {
+					lastMsgTs = msg.CreatedAt.UnixMilli()
+				}
+			}
+			if lastMsgTs == 0 || est.At == 0 || est.At >= lastMsgTs {
+				compactedAfterUsage = true
+			}
+		}
+	}
+	if lastUsage == nil && estTotal == 0 {
 		return state.ContextUsageInfo{}, false
 	}
-	used := lastUsage.Total
-	for i := lastUsageIdx + 1; i < len(view.Messages); i++ {
-		used += chatrun.EstimateTokens(view.Messages[i].Text)
+	used := estTotal
+	measured := false
+	var inTok, outTok, crTok, cwTok int
+	if lastUsage != nil && !compactedAfterUsage {
+		used = lastUsage.Total
+		for i := lastUsageIdx + 1; i < len(view.Messages); i++ {
+			used += chatrun.EstimateTokens(view.Messages[i].Text)
+		}
+		measured = true
+		inTok, outTok, crTok, cwTok = lastUsage.Input, lastUsage.Output, lastUsage.CacheRead, lastUsage.CacheWrite
 	}
 	return state.ContextUsageInfo{
 		UsedTokens:  used,
 		WindowTotal: model.ContextTokens,
 		Ratio:       float64(used) / float64(model.ContextTokens),
-		Input:       lastUsage.Input,
-		Output:      lastUsage.Output,
-		CacheRead:   lastUsage.CacheRead,
-		CacheWrite:  lastUsage.CacheWrite,
+		Measured:    measured,
+		Input:       inTok,
+		Output:      outTok,
+		CacheRead:   crTok,
+		CacheWrite:  cwTok,
+		Segments:    segments,
+		MemoryFiles: memFiles,
 	}, true
 }
 
@@ -79,7 +128,7 @@ func (a *view) activeCommandArgHint(m locales.Messages) (string, string, bool) {
 		return "", "", false
 	}
 	wantKey := a.CurrentSessionCWD() + "\x00" + a.DataDir
-	if invName != "clear" && invName != "commands" && (a.Ac.ExtCacheKey != wantKey || a.Ac.ExtCacheAt.IsZero()) {
+	if invName != "clear" && invName != "commands" && invName != "compact" && (a.Ac.ExtCacheKey != wantKey || a.Ac.ExtCacheAt.IsZero()) {
 		a.ensureLocalExtensionsLoaded()
 	}
 	if !hasHint {

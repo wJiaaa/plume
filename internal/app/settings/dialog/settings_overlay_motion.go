@@ -25,6 +25,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 	return a.ModelMenuOpen ||
 		(a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
 		(a.SettingsSection == state.SecCommands && a.commandsState().HasChildOverlay()) ||
+		(a.SettingsSection == state.SecPersonalization && a.personalizationState().HasChildOverlay()) ||
 		a.HasSessionDialog() ||
 		a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() ||
 		a.ArchivedClearConfirm ||

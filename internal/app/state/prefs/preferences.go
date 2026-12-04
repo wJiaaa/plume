@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	storageprefs "plume/internal/infra/storage/prefs"
+	"strings"
 )
 
 // preferences 是界面上人选过的东西，存在数据目录的 preferences.json。
@@ -75,6 +76,10 @@ type Preferences struct {
 
 	// AutoTitle 控制首条长消息是否后台生成智能标题，默认开。
 	AutoTitle *bool `json:"autoTitle,omitempty"`
+	// TitleModel 指定自动标题生成使用的独立模型（"<providerID>/<modelID>"），空值表示跟随当前会话模型。
+	TitleModel string `json:"titleModel,omitempty"`
+	// Personalization 保存「设置 › 个性化」中的全局自定义指令与语气风格偏好。
+	Personalization *PersonalizationPrefs `json:"personalization,omitempty"`
 	// RetryPolicy 存储网络/上游双规则重试策略；RetryEnabled / RetryMaxAttempts 仅保留用于兼容旧版 preferences.json。
 	RetryPolicy      *llm.RetryPolicy `json:"retryPolicy,omitempty"`
 	RetryEnabled     *bool            `json:"retryEnabled,omitempty"`
@@ -235,6 +240,26 @@ func (p Preferences) ResolvedUpdateCheckHours() int {
 		return 0
 	}
 	return v
+}
+
+// PersonalizationPrefs 保存全局自定义指令与交流语气风格偏好。
+type PersonalizationPrefs struct {
+	CustomInstructions string `json:"customInstructions,omitempty"`
+	Tone               string `json:"tone,omitempty"`
+}
+
+// ResolvedPersonalization 返回归一化后的全局自定义指令与语气（缺省语气为 friendly）。
+func (p Preferences) ResolvedPersonalization() (customInstructions string, tone string) {
+	tone = "friendly"
+	if p.Personalization == nil {
+		return "", tone
+	}
+	customInstructions = p.Personalization.CustomInstructions
+	switch strings.ToLower(strings.TrimSpace(p.Personalization.Tone)) {
+	case "friendly", "professional", "concise", "candid", "humorous":
+		tone = strings.ToLower(strings.TrimSpace(p.Personalization.Tone))
+	}
+	return customInstructions, tone
 }
 
 // EnvironmentCardPrefs 返回归一化后的会话右上角环境卡片偏好配置。

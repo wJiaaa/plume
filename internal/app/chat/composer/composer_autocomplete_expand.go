@@ -87,7 +87,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 	trimmed := strings.TrimSpace(raw)
 	needsIO := false
 	// 任意非内置 /命令均在发送前现读磁盘，确保新建或修改后的命令立即生效。
-	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name != "clear" && inv.Name != "commands" {
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name != "clear" && inv.Name != "commands" && inv.Name != "compact" {
 		needsIO = true
 	}
 	if strings.Contains(raw, "$") && !extLoaded {
@@ -143,7 +143,7 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 	}
 
 	// 1. 自定义 /命令 现读磁盘并展开（支持精确匹配与唯一末段匹配）。
-	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name != "clear" && inv.Name != "commands" {
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name != "clear" && inv.Name != "commands" && inv.Name != "compact" {
 		loadRes := commands.LoadForWorkspace(snap.dataDir, snap.cwd)
 		cmds = loadRes.Commands
 		scanned = true

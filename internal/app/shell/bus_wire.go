@@ -131,7 +131,22 @@ func (a *app) wireBus() {
 	a.Bus.RestoreSessionPanelState = bind1(s, deskwin.RestoreSessionPanelState)
 	a.Bus.ExportAllSQLite = a.exportAllSQLite
 	a.Bus.GarbageCollectMediaAsync = bind0(s, deskmedia.GarbageCollectMediaAsync)
-	a.Bus.ForgetSessionScratchAsync = bindVar1(s, deskmedia.ForgetSessionScratchAsync)
+	a.Bus.ForgetSessionScratchAsync = func(ids ...string) {
+		deskmedia.ForgetSessionScratchAsync(s, ids...)
+		if presets := a.AgentRuntime.PromptPresets; presets != nil && len(ids) > 0 {
+			copied := append([]string(nil), ids...)
+			go func() {
+				for _, id := range copied {
+					presets.Forget(id)
+				}
+			}()
+		}
+		if a.Agent != nil {
+			for _, id := range ids {
+				a.Agent.ForgetSession(id)
+			}
+		}
+	}
 	a.Bus.AppVersionString = bind0R(s, deskupdater.AppVersionString)
 	a.Bus.UpdateProgressRatio = bind0R(s, deskupdater.UpdateProgressRatio)
 	a.Bus.CheckForUpdates = bind1(s, deskupdater.CheckForUpdates)
@@ -242,6 +257,7 @@ func (a *app) wireBus() {
 	a.Bus.EditQueueItem = a.editQueueItem
 	a.Bus.MoveQueueItem = a.moveQueueItem
 	a.Bus.SendQueueItemNow = a.sendQueueItemNow
+	a.Bus.PromoteQueueItemToSteer = a.promoteQueueItemToSteer
 	a.Bus.StopCurrent = a.stopCurrent
 	a.Bus.ContinueCurrent = a.continueCurrent
 	a.Bus.BeginInlineEdit = a.beginInlineEdit
@@ -260,6 +276,9 @@ func (a *app) wireBus() {
 	a.Bus.OpenCommandsSettings = bind0(s, setdialog.OpenCommandsSettings)
 	a.Bus.BuildCommandsSettingsOverlays = bind2(s, setdialog.BuildCommandsSettingsOverlays)
 	a.Bus.HasSettingsCommandsOverlay = bind0R(s, setdialog.HasSettingsCommandsOverlay)
+	a.Bus.BuildPersonalizationSettingsOverlays = bind2(s, setdialog.BuildPersonalizationSettingsOverlays)
+	a.Bus.ExecuteCompactForSession = a.executeCompactForSession
+	a.Bus.EffectiveProjectConfigFor = bind1R(s, sidebarproj.EffectiveProjectConfigFor)
 	a.Bus.OnMainWindowFocused = a.onMainWindowFocused
 	a.Bus.ClearComposerDraft = bind1(s, chatcomposer.ClearComposerDraft)
 	a.Bus.ApplySessionProjectForClear = bind1(s, chatcomposer.ApplySessionProjectForClear)

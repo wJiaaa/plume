@@ -182,7 +182,19 @@ func (a *view) executeSessionWindowManage(sw *state.SessionPopoutWindow, rest st
 	return true
 }
 
-// submitSessionWindowComposer 处理独立会话窗发送：内置 /clear、/commands 免模型校验，自定义命令按会话工作区现读展开并支持 steer/排队。
+func (a *view) executeSessionWindowCompact(sw *state.SessionPopoutWindow, note string, setText func(string)) {
+	if sw == nil || sw.SessionID == "" || a.Bus.ExecuteCompactForSession == nil {
+		return
+	}
+	a.Bus.ExecuteCompactForSession(sw.SessionID, note, func() {
+		a.clearSessionWindowInput(sw, setText)
+	})
+	if sw.Win != nil {
+		sw.Win.Update(func() {})
+	}
+}
+
+// submitSessionWindowComposer 处理独立会话窗发送：内置 /clear、/commands、/compact 与 @compact 免模型校验，自定义命令按会话工作区现读展开并支持 steer/排队。
 func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw string, later bool, setText func(string)) {
 	if sw == nil || sw.SessionID == "" {
 		return
@@ -199,7 +211,15 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 		case "commands":
 			a.executeSessionWindowManage(sw, inv.Rest, setText)
 			return
+		case "compact":
+			a.executeSessionWindowCompact(sw, inv.Rest, setText)
+			return
 		}
+	}
+	if trimmed == "@compact" || strings.HasPrefix(trimmed, "@compact ") || strings.HasPrefix(trimmed, "@compact\t") || strings.HasPrefix(trimmed, "@compact\n") {
+		note := strings.TrimSpace(strings.TrimPrefix(trimmed, "@compact"))
+		a.executeSessionWindowCompact(sw, note, setText)
+		return
 	}
 	if sw.Expanding {
 		return
@@ -267,7 +287,7 @@ func (a *view) sessionWindowCommandArgHint(sw *state.SessionPopoutWindow, m loca
 	if invName == "" {
 		return "", "", false
 	}
-	if invName != "clear" && invName != "commands" && !loaded &&
+	if invName != "clear" && invName != "commands" && invName != "compact" && !loaded &&
 		!(sw.ArgHint.Loading && sw.ArgHint.Key == wantKey) && a.Update != nil {
 		sw.ArgHint.Key = wantKey
 		sw.ArgHint.Loading = true

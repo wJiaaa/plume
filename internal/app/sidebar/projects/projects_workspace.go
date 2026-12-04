@@ -300,24 +300,80 @@ func (a *view) refreshProjectConfigFor(cwd string) {
 	// 入口即标记目标目录并清加载标志，避免后台读盘完成前每帧重复派发刷新。
 	a.ProjectCfgCWD = cwd
 	a.ProjectCfgLoaded = false
-	globalMode := string(a.Prefs.ResolvedPermissionMode())
+	snap := a.GlobalProjectSnapshot()
 	a.ProjectCfgGen++
 	gen := a.ProjectCfgGen
 	update := a.Update
+	applyCfg := func(cfg project.ProjectConfig) {
+		if a.ProjectCfgGen != gen || a.ProjectCfgCWD != cwd {
+			return
+		}
+		a.ProjectCfgLoaded = true
+		a.ProjectCfg = cfg
+		if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+			e.ProjectCfg = cfg
+			e.HasCfg = true
+		}
+		a.emitProjectConfigNoticeIfChanged(cwd, cfg)
+		if a.Bus.SyncSessionModelAndEffortOnSwitch != nil {
+			a.Bus.SyncSessionModelAndEffortOnSwitch()
+		}
+	}
+	if update == nil {
+		applyCfg(project.LoadProjectConfigWithGlobal(cwd, snap))
+		return
+	}
 	go func() {
-		cfg := project.LoadProjectConfig(cwd, globalMode)
-		update(func() {
-			if a.ProjectCfgGen != gen || a.ProjectCfgCWD != cwd {
-				return
-			}
-			a.ProjectCfgLoaded = true
-			a.ProjectCfg = cfg
-			if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-				e.ProjectCfg = cfg
-				e.HasCfg = true
-			}
-		})
+		cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
+		update(func() { applyCfg(cfg) })
 	}()
+}
+
+// emitProjectConfigNoticeIfChanged 按 cwd 缓存告警签名去重：首进或变化时弹 warning Toast，修好再坏时重新提醒。
+func (a *view) emitProjectConfigNoticeIfChanged(cwd string, cfg project.ProjectConfig) {
+	sig := cfg.Error + "\x00" + strings.Join(cfg.Refused, ",") + "\x00" + strings.Join(cfg.Loosened, ",")
+	if sig == "\x00\x00" {
+		if a.AgentRuntime.ProjectNoticeSigs != nil {
+			delete(a.AgentRuntime.ProjectNoticeSigs, cwd)
+		}
+		return
+	}
+	if a.AgentRuntime.ProjectNoticeSigs == nil {
+		a.AgentRuntime.ProjectNoticeSigs = map[string]string{}
+	}
+	if a.AgentRuntime.ProjectNoticeSigs[cwd] == sig {
+		return
+	}
+	a.AgentRuntime.ProjectNoticeSigs[cwd] = sig
+	if cfg.Error != "" {
+		a.PushToast(ui.Toast{Title: cfg.Error, Type: "warning"})
+	}
+	if len(cfg.Refused) > 0 {
+		a.PushToast(ui.Toast{Title: locales.ProjectCfgRefusedNotice(strings.Join(cfg.Refused, ", ")), Type: "warning"})
+	}
+	if len(cfg.Loosened) > 0 {
+		a.PushToast(ui.Toast{Title: locales.ProjectCfgLoosenedNotice(strings.Join(cfg.Loosened, ", ")), Type: "warning"})
+	}
+}
+
+// effectiveProjectConfigFor 返回指定目录最近一次生效的项目配置，未缓存时基于当前全局快照同步加载并写入缓存。
+func (a *view) effectiveProjectConfigFor(cwd string) project.ProjectConfig {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return project.ProjectConfig{}
+	}
+	if a.ProjectCfgCWD == cwd && a.ProjectCfgLoaded {
+		return a.ProjectCfg
+	}
+	if e := a.WorkspaceCacheEntryFor(cwd); e != nil && e.HasCfg {
+		return e.ProjectCfg
+	}
+	cfg := project.LoadProjectConfigWithGlobal(cwd, a.GlobalProjectSnapshot())
+	if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+		e.ProjectCfg = cfg
+		e.HasCfg = true
+	}
+	return cfg
 }
 
 // FormatGroupedInt 将非负整数按千分位格式化（委托给 internal/ui/atoms/display.FormatGroupedInt）。

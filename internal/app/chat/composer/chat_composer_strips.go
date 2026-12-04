@@ -1,4 +1,4 @@
-// chat_composer_strips.go 渲染输入框上方的待发送队列条、引用条、附件条、上下文环形指示器与连接引导按钮。
+// chat_composer_strips.go 渲染输入框上方的引用条、附件条、上下文环形指示器与连接引导按钮（排队条拆至 composer_queue_strip.go）。
 package composer
 
 import (
@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"plume/internal/app/state"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,151 +18,6 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-// buildQueueStrip 对齐旧 Plume QueuedMessages.tsx：
-// 外圈单层轻描边卡片（rounded-xl bg-card/40 border-line-soft），无多余标题和每行套娃边框；
-// 每行 32px，含拖拽排序手柄、截断预览文本与右侧紧凑图标按钮（现在就发 / 删除 / 编辑）。
-func (a *view) buildQueueStrip(c *ui.Context, view *state.SessionView, p theme.Palette) {
-	m := locales.In(c.Locale())
-	running := view.Cancel != nil
-	statusText := m.ChatQueuePausedStatus()
-	nowTip := m.ChatQueueSendNow()
-	if running {
-		statusText = m.ChatQueueWaitingStatus()
-		nowTip = m.ChatQueueSendNowBusyTooltip()
-	}
-	sortable := len(view.Queue) > 1
-	if view.QueueDragging && (!sortable || !queueHasDragTarget(view)) {
-		view.QueueDragging, view.QueueDragID, view.QueueDragDeltaY = false, "", 0
-	}
-	const rowH float32 = 32
-
-	p.Motion(
-		ui.Column(c.Key("queue-strip")).FillWidth().Radius(p.RCard).Background(p.Card.Alpha(0.65)).
-			Border(1, p.LineSoft).Clip().Role(ui.RoleList).Label(m.ChatQueueListLabel()),
-		motion.Collapse(),
-	).Children(func() {
-		for i, item := range view.Queue {
-			q := item
-			idx := i
-			preview := strings.TrimSpace(q.Text)
-			if nl := strings.IndexAny(preview, "\r\n"); nl >= 0 {
-				preview = preview[:nl]
-			}
-			if preview == "" && len(q.Attachments) > 0 {
-				preview = m.ChatQueueAttachmentsPreview(len(q.Attachments))
-			}
-
-			// 拖拽排序偏移量（对齐 QueuedMessages.tsx offsetOf）。
-			var offsetY float32
-			draggingThis := view.QueueDragging && view.QueueDragID == q.ID
-			if view.QueueDragging {
-				switch {
-				case idx == view.QueueDragFrom:
-					offsetY = view.QueueDragDeltaY
-				case view.QueueDragFrom < view.QueueDragTo && idx > view.QueueDragFrom && idx <= view.QueueDragTo:
-					offsetY = -rowH
-				case view.QueueDragFrom > view.QueueDragTo && idx >= view.QueueDragTo && idx < view.QueueDragFrom:
-					offsetY = rowH
-				}
-			}
-
-			row := ui.Row(c.Key("qitem-"+q.ID)).FillWidth().Height(rowH).Padding(0, 8).
-				AlignItems(ui.Center).Gap(8)
-			p.Hover(row)
-			if draggingThis {
-				row.Background(p.CardHover).ZIndex(2)
-				if offsetY != 0 {
-					row.Translate(0, offsetY)
-				}
-			} else {
-				if row.Hovered() {
-					row.Background(p.CardHover)
-				}
-				if offsetY != 0 {
-					anim.AnimatePoseOrInstant(row, ui.Pose{Y: offsetY}, ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut}, a.ReduceMotion(c))
-				}
-			}
-
-			row.Children(func() {
-				// 拖拽手柄（多条时支持拖动排序与 ↑↓ 键调整顺序）。
-				grip := ui.ButtonBase(c.Key("qgrip-"+q.ID)).Size(16, 24).Center().Disabled(!sortable).
-					Label(m.ChatQueueDragTooltip())
-				if sortable {
-					grip.Cursor(ui.CursorGrab).Tooltip(m.ChatQueueDragTooltip())
-				}
-				gripFg := p.InkFaint
-				if sortable && grip.Hovered() {
-					gripFg = p.InkMuted
-				}
-				grip.Children(func() {
-					ui.Icon(c, icons.GripVertical).Size(13, 13).TextColor(gripFg)
-				})
-				if sortable {
-					if _, dy, held := grip.Dragged(); held {
-						if !view.QueueDragging {
-							view.QueueDragging, view.QueueDragID, view.QueueDragFrom, view.QueueDragDeltaY = true, q.ID, idx, 0
-						}
-						if view.QueueDragID == q.ID {
-							minDelta := -float32(view.QueueDragFrom) * rowH
-							maxDelta := float32(len(view.Queue)-1-view.QueueDragFrom) * rowH
-							view.QueueDragDeltaY = min(max(view.QueueDragDeltaY+dy, minDelta), maxDelta)
-							view.QueueDragTo = min(max(view.QueueDragFrom+int(math.Round(float64(view.QueueDragDeltaY/rowH))), 0), len(view.Queue)-1)
-						}
-					} else if view.QueueDragging && view.QueueDragID == q.ID {
-						from, to := view.QueueDragFrom, view.QueueDragTo
-						view.QueueDragging, view.QueueDragID, view.QueueDragDeltaY = false, "", 0
-						if _, _, ended := grip.DragEnded(); ended && from != to && from >= 0 && from < len(view.Queue) {
-							a.Bus.MoveQueueItem(view, q.ID, to-from)
-						}
-					}
-					if grip.PressCanceled() && view.QueueDragging && view.QueueDragID == q.ID {
-						view.QueueDragging, view.QueueDragID, view.QueueDragDeltaY = false, "", 0
-					}
-					if grip.Shortcut(0, ui.KeyUp) && idx > 0 {
-						a.Bus.MoveQueueItem(view, q.ID, -1)
-					}
-					if grip.Shortcut(0, ui.KeyDown) && idx+1 < len(view.Queue) {
-						a.Bus.MoveQueueItem(view, q.ID, 1)
-					}
-				}
-
-				ui.Text(c, preview).FontSize(13.5).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0).
-					Tooltip(preview + "\n\n" + statusText)
-
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-					a.queueIconButton(c, "qnow-"+q.ID, icons.CornerDownLeft, m.ChatQueueSendNow(), nowTip, false, p, func() {
-						a.Bus.SendQueueItemNow(view, q.ID)
-					})
-					a.queueIconButton(c, "qdel-"+q.ID, icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, p, func() {
-						a.Bus.RemoveQueueItem(view, q.ID)
-					})
-					a.queueIconButton(c, "qedit-"+q.ID, icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, p, func() {
-						a.Bus.EditQueueItem(c, view, q.ID)
-					})
-				})
-			})
-		}
-	})
-}
-
-func (a *view) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, danger bool, p theme.Palette, onClick func()) {
-	tone := kit.IconToneGhost
-	if danger {
-		tone = kit.IconToneDangerHover
-	}
-	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    label,
-		Tooltip:  tip,
-		Size:     22,
-		IconSize: 13.5,
-		Radius:   p.RSM,
-		Tone:     tone,
-		OnClick:  onClick,
-	})
-}
 
 // buildQuoteStrip 对齐旧 Plume QuoteChip.tsx：
 // 多条引用横向紧凑排列（每枚高 32px、最宽 240px、ClipboardPen 图标 + 首行截断 + 右侧 ×），点击签打开 6 行完整引文预览弹层。
@@ -302,15 +156,6 @@ func quoteHoverExcerpt(text string) string {
 	return t
 }
 
-func queueHasDragTarget(view *state.SessionView) bool {
-	for _, it := range view.Queue {
-		if it.ID == view.QueueDragID {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *view) buildFileAttachmentChip(c *ui.Context, att state.PendingAttachment, p theme.Palette) {
 	ic, icCol := filelink.FileKindSVGAndColor(filepath.Ext(att.Name), p)
 	tip := att.Name
@@ -363,10 +208,33 @@ func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInf
 	if info.Ratio >= 0.80 {
 		arcCol = p.Danger
 	}
+	segs := info.Segments
+	winTotal := float32(max(1, info.WindowTotal))
 	btn.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		const radius, strokeW float32 = 5.25, 2.0 // 14px 视框内对应 24px 视框的 r=9
 		painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius), strokeW, trackCol)
+		if info.Ratio < 0.80 && len(segs) > 0 {
+			var cursor float32
+			for _, seg := range segs {
+				if seg.Tokens <= 0 {
+					continue
+				}
+				span := float32(seg.Tokens) / winTotal
+				if span < 0.015 {
+					span = 0.015
+				}
+				end := min(float32(1), cursor+span)
+				if end > cursor {
+					painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Trim(cursor, end), strokeW, contextSegmentColor(seg.Key, p))
+					cursor = end
+				}
+				if cursor >= 1 {
+					break
+				}
+			}
+			return
+		}
 		if ratio > 0 {
 			painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
 		}
@@ -376,6 +244,25 @@ func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInf
 		a.CloseTransientPopovers()
 		a.ContextMenuOpen = open
 	})
+}
+
+func contextSegmentColor(key string, p theme.Palette) ui.Color {
+	switch key {
+	case "systemPrompt":
+		return p.Accent
+	case "memoryFiles":
+		return p.Violet
+	case "tools":
+		return p.Chart2
+	case "mcpTools":
+		return p.Chart5
+	case "skills":
+		return p.Chart3
+	case "messages":
+		return p.InkMuted
+	default:
+		return p.Line
+	}
 }
 
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。

@@ -94,41 +94,50 @@ func (s *Store) RemoveQueueItem(ctx context.Context, sessionID, itemID string) e
 }
 
 // MoveQueueItem 将排队消息向上（delta < 0）或向下（delta > 0）移动指定步数，按顺序插入目标位并重排区间 seq。
+// Steered 插话项不可拖动，普通项也不能越过 Steered 插话区。
 func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, delta int) error {
 	if delta == 0 {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "SELECT id, seq FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
+	rows, err := s.db.Query(ctx, "SELECT id, seq, body FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
 		return locales.Wrap(locales.SessionErrReadQueueOrder(err.Error()), err)
 	}
 	type entry struct {
-		id  string
-		seq int
+		id      string
+		seq     int
+		steered bool
 	}
 	entries := make([]entry, 0, len(rows.Values))
 	idx := -1
+	steeredCount := 0
 	for _, r := range rows.Values {
 		id, ok := r[0].(string)
 		if !ok {
 			continue
 		}
-		e := entry{id: id, seq: asInt(r[1])}
+		var item QueueItem
+		if raw, ok := r[2].(string); ok {
+			_ = json.Unmarshal([]byte(raw), &item)
+		}
+		e := entry{id: id, seq: asInt(r[1]), steered: item.Steered}
+		if e.steered {
+			steeredCount++
+		}
 		if e.id == itemID {
 			idx = len(entries)
 		}
 		entries = append(entries, e)
 	}
-	if idx < 0 {
+	if idx < 0 || entries[idx].steered {
 		return nil
 	}
-	target := min(max(idx+delta, 0), len(entries)-1)
+	target := min(max(idx+delta, steeredCount), len(entries)-1)
 	if target == idx {
 		return nil
 	}
-	// 保存原 seq 槽位，将目标项移出并顺移插入 target 位置后按新顺序写回 seq。
 	seqs := make([]int, len(entries))
 	for i, e := range entries {
 		seqs[i] = e.seq
@@ -145,6 +154,137 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 			SQL:  "UPDATE queue SET seq = ? WHERE id = ? AND session_id = ?",
 			Args: []any{seqs[i], reordered[i].id, sessionID},
 		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
+	return err
+}
+
+// PushSteered 将一条步骤边界插话消息排在所有已有 Steered 项之后、所有普通 followUp 项之前。
+func (s *Store) PushSteered(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
+	item.Steered = true
+	saved, err := s.Enqueue(ctx, sessionID, item)
+	if err != nil {
+		return QueueItem{}, err
+	}
+	if err := s.PromoteQueueItem(ctx, sessionID, saved.ID, true); err != nil {
+		return saved, err
+	}
+	return saved, nil
+}
+
+// PeekSteered 查看队首第一条 Steered 插话项而不移除，确保“先落库推转录、再撤排队条”。
+func (s *Store) PeekSteered(ctx context.Context, sessionID string) (QueueItem, bool, error) {
+	items, err := s.ListQueue(ctx, sessionID)
+	if err != nil {
+		return QueueItem{}, false, err
+	}
+	for _, it := range items {
+		if it.Steered {
+			return it, true, nil
+		}
+	}
+	return QueueItem{}, false, nil
+}
+
+// PromoteQueueItem 将队列中指定项提升至插话区末尾（steer=true）或普通队列队首（steer=false）。
+func (s *Store) PromoteQueueItem(ctx context.Context, sessionID, itemID string, steer bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT id, seq, body FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
+	if err != nil {
+		return err
+	}
+	type rowItem struct {
+		id   string
+		seq  int
+		item QueueItem
+	}
+	var list []rowItem
+	idx := -1
+	for _, r := range rows.Values {
+		id, ok := r[0].(string)
+		if !ok {
+			continue
+		}
+		raw, _ := r[2].(string)
+		var it QueueItem
+		if err := json.Unmarshal([]byte(raw), &it); err != nil {
+			continue
+		}
+		if id == itemID {
+			idx = len(list)
+		}
+		list = append(list, rowItem{id: id, seq: asInt(r[1]), item: it})
+	}
+	if idx < 0 {
+		return nil
+	}
+	seqs := make([]int, len(list))
+	for i, e := range list {
+		seqs[i] = e.seq
+	}
+	targetRow := list[idx]
+	targetRow.item.Steered = steer
+	rest := make([]rowItem, 0, len(list)-1)
+	rest = append(rest, list[:idx]...)
+	rest = append(rest, list[idx+1:]...)
+
+	insertAt := 0
+	for insertAt < len(rest) && rest[insertAt].item.Steered {
+		insertAt++
+	}
+	reordered := make([]rowItem, 0, len(list))
+	reordered = append(reordered, rest[:insertAt]...)
+	reordered = append(reordered, targetRow)
+	reordered = append(reordered, rest[insertAt:]...)
+
+	stmts := make([]sqlite.Statement, 0, len(reordered))
+	for i, e := range reordered {
+		body, mErr := json.Marshal(e.item)
+		if mErr != nil {
+			return mErr
+		}
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "UPDATE queue SET seq = ?, body = ? WHERE id = ? AND session_id = ?",
+			Args: []any{seqs[i], string(body), e.id, sessionID},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
+	return err
+}
+
+// UnsteerAll 在冷启动时洗白所有残留的 Steered 插话标记为普通排队消息，避免崩溃重开后误触发插话状态。
+func (s *Store) UnsteerAll(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT id, session_id, body FROM queue")
+	if err != nil {
+		return err
+	}
+	var stmts []sqlite.Statement
+	for _, r := range rows.Values {
+		if len(r) < 3 {
+			continue
+		}
+		id, _ := r[0].(string)
+		sid, _ := r[1].(string)
+		raw, _ := r[2].(string)
+		var it QueueItem
+		if err := json.Unmarshal([]byte(raw), &it); err != nil || !it.Steered {
+			continue
+		}
+		it.Steered = false
+		body, mErr := json.Marshal(it)
+		if mErr != nil {
+			continue
+		}
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "UPDATE queue SET body = ? WHERE id = ? AND session_id = ?",
+			Args: []any{string(body), id, sid},
+		})
+	}
+	if len(stmts) == 0 {
+		return nil
 	}
 	_, err = s.db.Transaction(ctx, stmts)
 	return err

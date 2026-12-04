@@ -1,9 +1,7 @@
-// overlays_popovers.go 渲染活动栏通知菜单、上下文用量弹层、引用预览及各类危险确认弹窗。
+// overlays_popovers.go 渲染活动栏通知菜单、引用预览及各类危险确认弹窗（上下文弹层位于 overlays_context_popover.go）。
 package overlays
 
 import (
-	"fmt"
-	"math"
 	"sort"
 
 	"github.com/egoist/mygo/ui"
@@ -117,72 +115,6 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 						a.NotifyMenuOpen = false
 						a.Bus.OpenSession(e.SessionID)
 					})
-				}
-			})
-		},
-	})
-}
-
-func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
-	if !a.ContextMenuOpen {
-		return
-	}
-	info, ok := a.Bus.CurrentContextUsage()
-	if !ok {
-		a.ContextMenuOpen = false
-		return
-	}
-	m := locales.In(c.Locale())
-
-	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
-	barCol := p.Accent
-	if info.Ratio >= 0.80 {
-		barCol = p.Danger
-	}
-	remaining := max(0, info.WindowTotal-info.UsedTokens)
-	ratioPct := float32(min(max(info.Ratio, 0), 1) * 100)
-
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          "context-popover",
-		AnchorHandle: a.ContextBtnHandle,
-		ColumnHandle: a.ChatPaneHandle,
-		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignCenter,
-		Width:        kit.PopoverWidthPanel,
-		Surface:      kit.PopoverSurfacePanel,
-		Role:         ui.RoleDialog,
-		Label:        m.ContextMenuLabel(),
-		OnClose:      func() { a.ContextMenuOpen = false },
-		Body: func(_ ui.Element) {
-			ui.Column(c).FillWidth().Padding(14).Gap(10).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.ContextWindowTitle()).FontSize(13).FontWeight(500).TextColor(p.Ink)
-					ui.Spacer(c)
-					ui.Text(c, m.ContextUsedPercent(pct)).FontSize(12.5).FontWeight(500).TextColor(barCol).FontFeatures("tnum")
-				})
-				// 进度条
-				ui.Box(c).FillWidth().Height(6).Radius(3).Background(p.Ink.Alpha(0.10)).Clip().Children(func() {
-					ui.Box(c).WidthPercent(ratioPct).Height(6).Radius(3).Background(barCol)
-				})
-				ui.Text(c, fmt.Sprintf("%s / %s tokens", kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))).
-					FontSize(12).TextColor(p.InkMuted).FontFeatures("tnum")
-				ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-					ctxRow := func(k, v string) {
-						ui.Row(c).FillWidth().Children(func() {
-							ui.Text(c, k).FontSize(12).TextColor(p.InkFaint)
-							ui.Spacer(c)
-							ui.Text(c, v).FontSize(12).TextColor(p.InkMuted).FontFeatures("tnum")
-						})
-					}
-					ctxRow(m.ContextInput(), kit.FormatTokens(info.Input))
-					ctxRow(m.ContextOutput(), kit.FormatTokens(info.Output))
-					if info.CacheRead > 0 || info.CacheWrite > 0 {
-						ctxRow(m.ContextCacheReadWrite(), fmt.Sprintf("%s / %s", kit.FormatTokens(info.CacheRead), kit.FormatTokens(info.CacheWrite)))
-					}
-					ctxRow(m.ContextRemaining(), kit.FormatTokens(remaining))
-				})
-				if info.Ratio >= 0.80 {
-					ui.Text(c, m.ContextNearLimit()).FontSize(11.5).TextColor(p.Danger)
 				}
 			})
 		},

@@ -113,6 +113,12 @@ type Message struct {
 	Content []Content `json:"content"`
 	// Attachments 记录用户消息附带的本地文件来源路径（仅用于本地会话持久化与 UI 引用展示，不发送给上游模型 API）。
 	Attachments []FileAttachment `json:"attachments,omitempty"`
+	// Synthetic 标记系统自动注入的续写、环境日期或增量更新消息，转录气泡与 Markdown 导出默认隐藏。
+	Synthetic bool `json:"synthetic,omitempty"`
+	// MidTurn 标记轮次中途（如自愈续写或催促）自动插入的合成消息，不触发新轮首冻或重复检测清零。
+	MidTurn bool `json:"midTurn,omitempty"`
+	// Steered 标记运行中由步骤边界插话注入的用户消息，不切分新回合。
+	Steered bool `json:"steered,omitempty"`
 	// Timestamp 是 Unix 毫秒。
 	Timestamp int64 `json:"timestamp"`
 

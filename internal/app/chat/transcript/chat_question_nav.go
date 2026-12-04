@@ -79,19 +79,21 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 	// 仅统计用户提问条目，不足 2 条时外层不展示导航，避免每次流式重绘都扫描和分配 map。
 	userCount := 0
 	for _, it := range items {
-		if it.Kind == state.ItemUser && it.Msg != nil {
+		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
 			userCount++
 		}
 	}
 	if userCount == 0 {
 		return nil
 	}
-	// 按消息对象找到每条用户提问后面的最后一段助手正文作为预览回答，仅对最终命中文本做零分配 UTF-8 截断。
+	// 按消息对象找到每条非插话用户提问后面的最后一段助手正文作为预览回答，仅对最终命中文本做零分配 UTF-8 截断。
 	answerByUserID := make(map[int]string, userCount)
 	lastUserID := 0
 	for _, m := range messages {
 		if m.Mine {
-			lastUserID = m.Id
+			if !m.Steered {
+				lastUserID = m.Id
+			}
 			continue
 		}
 		if lastUserID != 0 {
@@ -103,7 +105,7 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 
 	out := make([]navQuestion, 0, userCount)
 	for idx, it := range items {
-		if it.Kind != state.ItemUser || it.Msg == nil {
+		if it.Kind != state.ItemUser || it.Msg == nil || it.Msg.Steered {
 			continue
 		}
 		text := strings.TrimSpace(it.Msg.Text)
@@ -133,7 +135,7 @@ func questionWindowBounds(total, center int) (start, end int) {
 func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []state.TranscriptItem, paneW float32, p theme.Palette) {
 	userCount := 0
 	for _, it := range items {
-		if it.Kind == state.ItemUser && it.Msg != nil {
+		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
 			userCount++
 			if userCount >= 2 {
 				break

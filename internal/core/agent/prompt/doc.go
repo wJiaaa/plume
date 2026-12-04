@@ -1,0 +1,74 @@
+// Package prompt 承载 Plume 系统提示词 8 段拼装、项目指令发现、身份预设存储、首轮冻结增量、工具确定性排序与日期外置。
+//
+// 内嵌于 templates/*.md 的英文提示词模板标为 i18n-exempt，不随界面语言变动，以最大化上游模型前缀缓存命中率。
+package prompt
+
+import (
+	_ "embed"
+	"strings"
+)
+
+//go:embed templates/general_identity.md
+var rawGeneralIdentity string
+
+//go:embed templates/general_guidelines.md
+var rawGeneralGuidelines string
+
+//go:embed templates/coding_identity.md
+var rawCodingIdentity string
+
+//go:embed templates/coding_guidelines.md
+var rawCodingGuidelinesExtra string
+
+//go:embed templates/fixed_guidelines.md
+var rawFixedGuidelines string
+
+//go:embed templates/boundaries.md
+var rawBoundaries string
+
+// Persona 表示一套助手身份与做事准则（不含固定追加的边界与权限条目）。
+type Persona struct {
+	Identity   string `json:"identity"`
+	Guidelines string `json:"guidelines"`
+}
+
+// BuiltinIDs 按设置页展示顺序列出内置预设 ID。
+var BuiltinIDs = []string{"general", "coding"}
+
+// BuiltinPersona 返回指定内置预设（"general" 或 "coding"）的不可变原文副本。
+func BuiltinPersona(id string) (Persona, bool) {
+	switch id {
+	case "general":
+		return Persona{
+			Identity:   strings.TrimSpace(rawGeneralIdentity),
+			Guidelines: strings.TrimSpace(rawGeneralGuidelines),
+		}, true
+	case "coding":
+		g := strings.TrimSpace(rawGeneralGuidelines)
+		extra := strings.TrimSpace(rawCodingGuidelinesExtra)
+		return Persona{
+			Identity:   strings.TrimSpace(rawCodingIdentity),
+			Guidelines: g + "\n" + extra,
+		}, true
+	default:
+		return Persona{}, false
+	}
+}
+
+func fixedGuidelineLines() []string {
+	return nonEmptyLines(rawFixedGuidelines)
+}
+
+func boundaryLines() []string {
+	return nonEmptyLines(rawBoundaries)
+}
+
+func nonEmptyLines(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}

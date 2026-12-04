@@ -4486,5 +4486,254 @@
       }
     }
   },
-  "envGitDefaultBranchConfirm": "确认推送"
+  "envGitDefaultBranchConfirm": "确认推送",
+  "commonSaved": "已保存",
+  "settingsNavPersonalization": "个性化",
+  "personalizationInstructionsTitle": "自定义指令",
+  "personalizationGlobalRules": "跨所有项目与会话生效的个人全局偏好与指令",
+  "personalizationSampleRules": "例如：优先使用简洁中文回答；修改代码前先列出受影响文件；不要主动运行 git push。",
+  "personalizationCustomDetail": "支持 Markdown 语法；项目根目录的 PLUME.md / AGENTS.md / CLAUDE.md 会按就近原则优先于全局指令生效。",
+  "personalizationToneSection": "个性与语气偏好",
+  "personalizationToneIntro": "调整助手在回复中采用的交流语气与表达风格",
+  "personalizationToneTitle": "语气风格",
+  "personalizationToneDetail": "更改后立即对下一轮生效",
+  "toneWarm": "亲和温和（默认）",
+  "toneProfessional": "专业严谨",
+  "toneTerse": "极度精炼（少废话）",
+  "toneBlunt": "直接坦率（直指缺陷）",
+  "tonePlayful": "幽默风趣",
+  "promptPresetsTitle": "身份与准则",
+  "promptPresetsIntro": "为新会话选择默认的助手身份与做事准则；每个会话发出首句后锁定所用版本，不再受后续切换影响。",
+  "promptPresetGeneral": "通用",
+  "promptPresetGeneralDetail": "面向日常文件处理、命令执行与通用任务的默认身份和准则",
+  "promptPresetCoding": "编程",
+  "promptPresetCodingDetail": "在通用准则基础上增加根因修复、代码风格匹配与按需验证等编程要求",
+  "promptPresetCustom": "自己写的",
+  "promptPresetBuiltin": "内置",
+  "promptPresetModified": "已修改",
+  "promptPresetInUse": "使用中",
+  "promptPresetCreate": "新建一套",
+  "promptPresetCopy": "复制",
+  "promptPresetEdit": "编辑",
+  "promptPresetRemove": "删除",
+  "promptPresetCopyName": "{name} 副本",
+  "@promptPresetCopyName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetNewTitle": "新建身份与准则",
+  "promptPresetEditTitle": "编辑「{name}」",
+  "@promptPresetEditTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetNameLabel": "名称",
+  "promptPresetIdentityLabel": "身份",
+  "promptPresetIdentityHint": "简述助手是谁、做什么，例如：You are Plume, a helpful assistant...",
+  "promptPresetGuidelinesLabel": "做事准则（Markdown，可留空）",
+  "promptPresetGuidelinesHint": "按要点写清希望助手遵守的工作习惯；安全边界与文件链接规范始终自动附加。",
+  "promptPresetDiscardTitle": "放弃没保存的改动？",
+  "promptPresetDiscard": "放弃",
+  "promptPresetKeepEditing": "接着改",
+  "promptPresetRemoveTitle": "删除「{name}」？",
+  "@promptPresetRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetRemoveDetail": "预设文件将移入系统废纸篓，已有会话已锁定的身份副本不受影响。",
+  "promptPresetReset": "恢复默认",
+  "promptPresetResetTitle": "恢复「{name}」为内置默认？",
+  "@promptPresetResetTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetResetDetail": "将删除你对这套内置预设的覆盖改动，恢复跟随应用内置版本。",
+  "promptPresetBuiltinNote": "修改内置预设会保存为本机覆盖副本，应用升级不会覆盖你的改动；随时可点「恢复默认」还原。",
+  "promptPresetProblemMissing": "之前选中的自定义预设文件已丢失，新会话已自动回退为「通用」。",
+  "promptPresetProblemInvalid": "之前选中的自定义预设文件已损坏，新会话已自动回退为「通用」。",
+  "promptPresetLoadFailed": "读取身份与准则失败：{reason}",
+  "@promptPresetLoadFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetActionFailed": "保存身份与准则失败：{reason}",
+  "@promptPresetActionFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetErrNameEmpty": "名称不能为空",
+  "promptPresetErrNameTooLong": "名称不能超过 {max} 个字符",
+  "@promptPresetErrNameTooLong": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "promptPresetErrNameTaken": "名称「{name}」已被占用",
+  "@promptPresetErrNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "promptPresetErrIdentityEmpty": "身份描述不能为空",
+  "promptPresetErrTooLarge": "{what}体积超出上限（{kib} KiB）",
+  "@promptPresetErrTooLarge": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      },
+      "kib": {
+        "type": "int"
+      }
+    }
+  },
+  "promptPresetErrNotFound": "未找到对应的预设",
+  "promptPresetErrBuiltinNotRemovable": "内置预设不可删除",
+  "projectCfgNotObject": "项目配置 {path} 顶层必须是 JSON 对象，已使用全局设置",
+  "@projectCfgNotObject": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCfgInvalidJSONAt": "项目配置 {path} JSON 语法错误（{detail}），已使用全局设置",
+  "@projectCfgInvalidJSONAt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCfgRefusedNotice": "项目配置中的敏感字段已被忽略：{keys}",
+  "@projectCfgRefusedNotice": {
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCfgLoosenedNotice": "项目配置尝试放宽权限，已被忽略：{keys}",
+  "@projectCfgLoosenedNotice": {
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProjectConfigReplaced": "整体替换",
+  "settingsProjectConfigOverrodeMode": "被项目值{mode}，不生效",
+  "@settingsProjectConfigOverrodeMode": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProjectConfigCovered": "覆盖",
+  "loopOutputLimit": "模型连续多次达到输出上限，已停止自动续写",
+  "loopEmptyReplies": "模型连续返回空回复，本轮已结束",
+  "loopTruncatedCalls": "工具调用参数多次因长度上限被截断，本轮已结束",
+  "loopArgumentsLost": "模型连续丢失必填工具参数，本轮已结束",
+  "loopStalled": "检测到重复执行相同调用且无进展，本轮已自动停止",
+  "loopContextOverflow": "上下文超出模型窗口上限，正在自动压缩后重试…",
+  "loopRequestRejected": "请求被模型服务拒绝，正在临时收起大段旧工具输出后重试…",
+  "resumeStoppedUser": "已暂停",
+  "resumeStoppedError": "上次请求失败",
+  "resumeStoppedInterrupt": "上次执行被中断",
+  "resumeRetryConfirmTitle": "重试本轮回答？",
+  "resumeRetryConfirmBody": "将丢弃本轮已生成的回复和中间步骤，按上一条用户消息重新生成。",
+  "settingsTitleModel": "自动标题模型",
+  "settingsTitleModelDesc": "可选为新会话起标题指定独立轻量模型；若所选模型不可用将保留默认标题，不会回退主模型",
+  "settingsTitleModelFollow": "跟随当前会话模型",
+  "queueSteerBadge": "插话",
+  "queuePromoteSteer": "插进这一轮",
+  "queuePromoteTop": "移到队首",
+  "compactSlashDesc": "压缩当前会话较早的上下文并保留摘要",
+  "compactArgHint": "[保留重点说明]",
+  "compactBusyError": "当前会话正在运行，请等待结束后再压缩上下文",
+  "compactHasAttachmentError": "执行 /compact 时不能附带附件或引用",
+  "compactDoneSummary": "上下文已压缩：{before} 条整理为 {after} 条",
+  "@compactDoneSummary": {
+    "placeholders": {
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      }
+    }
+  },
+  "compactDoneLocal": "上下文已本地整理：{before} 条整理为 {after} 条",
+  "@compactDoneLocal": {
+    "placeholders": {
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      }
+    }
+  },
+  "compactRunning": "正在压缩上下文…",
+  "compactFailed": "压缩上下文失败：{reason}",
+  "@compactFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "compactCancelled": "上下文压缩已取消",
+  "compactNothingToCompact": "当前对话较短，暂无需压缩",
+  "modelSwitchDivider": "已从 {from} 切换到 {to}",
+  "@modelSwitchDivider": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "contextSegSystem": "系统提示词",
+  "contextSegMemoryFiles": "记忆与项目指令",
+  "contextMemoryFileCount": "{count} 个文件",
+  "@contextMemoryFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "contextSegTools": "内置工具",
+  "contextSegMCPTools": "MCP 工具",
+  "contextSegSkills": "技能目录",
+  "contextSegMessages": "对话消息",
+  "contextSegFree": "剩余空间"
 }

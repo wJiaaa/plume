@@ -127,6 +127,11 @@ func RefreshProjectConfigFor(a *state.App, cwd string) {
 	(&view{App: a}).refreshProjectConfigFor(cwd)
 }
 
+// EffectiveProjectConfigFor 返回指定工作区目录的有效项目级配置覆写快照。
+func EffectiveProjectConfigFor(a *state.App, cwd string) project.ProjectConfig {
+	return (&view{App: a}).effectiveProjectConfigFor(cwd)
+}
+
 func RemoveProject(a *state.App, projectID string) {
 	(&view{App: a}).removeProject(projectID)
 }

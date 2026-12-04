@@ -154,9 +154,8 @@ func (s *AlwaysAllowStore) Grant(g AlwaysAllowGrant) error {
 	s.grants = append(s.grants, norm)
 	snapshot := append([]AlwaysAllowGrant(nil), s.grants...)
 	cb := s.onChange
-	s.mu.Unlock()
-
 	err := s.writeAtomic(snapshot)
+	s.mu.Unlock()
 	if cb != nil {
 		cb()
 	}
@@ -187,9 +186,8 @@ func (s *AlwaysAllowStore) Revoke(g AlwaysAllowGrant) error {
 	s.grants = append(s.grants[:idx], s.grants[idx+1:]...)
 	snapshot := append([]AlwaysAllowGrant(nil), s.grants...)
 	cb := s.onChange
-	s.mu.Unlock()
-
 	err := s.writeAtomic(snapshot)
+	s.mu.Unlock()
 	if cb != nil {
 		cb()
 	}
@@ -208,9 +206,8 @@ func (s *AlwaysAllowStore) Clear() error {
 	}
 	s.grants = nil
 	cb := s.onChange
-	s.mu.Unlock()
-
 	err := s.writeAtomic([]AlwaysAllowGrant{})
+	s.mu.Unlock()
 	if cb != nil {
 		cb()
 	}

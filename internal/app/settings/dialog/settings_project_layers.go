@@ -2,6 +2,7 @@
 package dialog
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"path/filepath"
@@ -44,15 +45,17 @@ func (a *view) deduplicatedProjectTargets() []projectLayerTarget {
 	for i, p := range paths {
 		out[i] = projectLayerTarget{
 			path: p,
-			name: strings.Join(namesByIdx[i], "、"),
+			name: strings.Join(namesByIdx[i], " / "),
 		}
 	}
 	return out
 }
 
-func projectLayersSignature(targets []projectLayerTarget, globalPerm string) uint64 {
+func projectLayersSignature(targets []projectLayerTarget, snap project.GlobalSnapshot) uint64 {
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(globalPerm))
+	if b, err := json.Marshal(snap); err == nil {
+		_, _ = h.Write(b)
+	}
 	for _, t := range targets {
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(t.path))
@@ -62,11 +65,11 @@ func projectLayersSignature(targets []projectLayerTarget, globalPerm string) uin
 	return h.Sum64()
 }
 
-// ensureProjectLayersLoaded 在常规页打开或项目列表/全局权限变化时异步扫描项目配置，渲染帧零阻塞 IO。
+// ensureProjectLayersLoaded 在常规页打开或项目列表/全局偏好变化时异步扫描项目配置，渲染帧零阻塞 IO。
 func (a *view) ensureProjectLayersLoaded() {
 	targets := a.deduplicatedProjectTargets()
-	globalPerm := string(a.Prefs.ResolvedPermissionMode())
-	sig := projectLayersSignature(targets, globalPerm)
+	snap := a.GlobalProjectSnapshot()
+	sig := projectLayersSignature(targets, snap)
 	st := &a.ProjectLayers
 
 	if len(targets) == 0 {
@@ -87,11 +90,10 @@ func (a *view) ensureProjectLayersLoaded() {
 	st.Sig = sig
 	st.Loading = true
 	update := a.Update
-
-	go func() {
+	loadFound := func() []state.ProjectLayerCard {
 		found := make([]state.ProjectLayerCard, 0, len(targets))
 		for _, target := range targets {
-			cfg := project.LoadProjectConfig(target.path, globalPerm)
+			cfg := project.LoadProjectConfigWithGlobal(target.path, snap)
 			if cfg.Found {
 				found = append(found, state.ProjectLayerCard{
 					Name: target.name,
@@ -99,19 +101,24 @@ func (a *view) ensureProjectLayersLoaded() {
 				})
 			}
 		}
-		apply := func() {
-			if a.ProjectLayers.Gen != gen {
-				return
-			}
-			a.ProjectLayers.Items = found
-			a.ProjectLayers.Loaded = true
-			a.ProjectLayers.Loading = false
+		return found
+	}
+	applyFound := func(found []state.ProjectLayerCard) {
+		if a.ProjectLayers.Gen != gen {
+			return
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
-		}
+		a.ProjectLayers.Items = found
+		a.ProjectLayers.Loaded = true
+		a.ProjectLayers.Loading = false
+	}
+	if update == nil {
+		applyFound(loadFound())
+		return
+	}
+
+	go func() {
+		found := loadFound()
+		update(func() { applyFound(found) })
 	}()
 }
 
@@ -145,7 +152,11 @@ func (a *view) buildProjectLayerCardsSection(c *ui.Context, p theme.Palette, m l
 						ui.Row(c).Padding(0, 0, 0, 12).Gap(4).Wrap().Children(func() {
 							ui.Text(c, m.SettingsProjectConfigGlobalVal()).FontSize(12).TextColor(p.InkMuted)
 							ui.Text(c, ov.GlobalValue).Font("monospace").FontSize(12).TextColor(p.InkMuted)
-							ui.Text(c, m.SettingsProjectConfigOverrode()).FontSize(12).TextColor(p.Accent)
+							modeLabel := m.SettingsProjectConfigCovered()
+							if ov.Kind == "array" {
+								modeLabel = m.SettingsProjectConfigReplaced()
+							}
+							ui.Text(c, m.SettingsProjectConfigOverrodeMode(modeLabel)).FontSize(12).TextColor(p.Accent)
 						})
 					})
 				}

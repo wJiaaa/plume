@@ -187,6 +187,19 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 					CommandName: entry.Name,
 					Icon:        icons.SquareTerminal,
 				})
+			case commands.ActionCompact:
+				out = append(out, state.AcItem{
+					Id:          "cmd-compact",
+					GroupKey:    "builtin",
+					Group:       m.AcGroupCommands(),
+					Kind:        state.AcKindCommand,
+					Title:       "/compact",
+					Subtitle:    entry.Description,
+					Badge:       m.AcBadgeBuiltin(),
+					Insert:      "/compact",
+					CommandName: entry.Name,
+					Icon:        icons.Minimize2,
+				})
 			default:
 				subtitle := entry.Description
 				if entry.ArgumentHint != "" {

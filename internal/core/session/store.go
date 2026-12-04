@@ -19,19 +19,21 @@ import (
 
 // Summary 是会话列表里的一行。
 type Summary struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	TitleEdited    bool   `json:"titleEdited,omitempty"`
-	ProjectID      string `json:"projectId,omitempty"`
-	CWD            string `json:"cwd,omitempty"`
-	ForkedFrom     string `json:"forkedFrom,omitempty"`
-	SpawnedFrom    string `json:"spawnedFrom,omitempty"`
-	Pinned         bool   `json:"pinned,omitempty"`
-	Archived       bool   `json:"archived,omitempty"`
-	Unread         bool   `json:"unread,omitempty"`
-	Model          string `json:"model,omitempty"`
-	ThinkingEffort string `json:"thinkingEffort,omitempty"`
-	MessageCount   int    `json:"messageCount,omitempty"`
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	TitleEdited    bool      `json:"titleEdited,omitempty"`
+	ProjectID      string    `json:"projectId,omitempty"`
+	CWD            string    `json:"cwd,omitempty"`
+	ForkedFrom     string    `json:"forkedFrom,omitempty"`
+	SpawnedFrom    string    `json:"spawnedFrom,omitempty"`
+	Pinned         bool      `json:"pinned,omitempty"`
+	Archived       bool      `json:"archived,omitempty"`
+	Unread         bool      `json:"unread,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	ThinkingEffort string    `json:"thinkingEffort,omitempty"`
+	Kind           string    `json:"kind,omitempty"` // ""|"top"（顶层会话）| "subagent" | "sidechat"
+	Stop           *TurnStop `json:"stop,omitempty"`
+	MessageCount   int       `json:"messageCount,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
 	CreatedAt int64 `json:"createdAt"`
 	UpdatedAt int64 `json:"updatedAt"`
@@ -51,10 +53,16 @@ type Record struct {
 	Message llm.Message
 }
 
-// QueueItem 是某个会话待发送队列里的一条消息。
+// QueueItem 是某个会话待发送队列里的一条消息（同时承载普通排队与步骤边界插话元数据）。
 type QueueItem struct {
 	ID          string               `json:"id"`
 	Text        string               `json:"text"`
+	Preview     string               `json:"preview,omitempty"`
+	DisplayText string               `json:"displayText,omitempty"`
+	Steered     bool                 `json:"steered,omitempty"`
+	Origin      string               `json:"origin,omitempty"` // ""|"user"|"background"|"subagent"
+	ChildID     string               `json:"childId,omitempty"`
+	FromPlugin  string               `json:"fromPlugin,omitempty"`
 	Attachments []llm.Content        `json:"attachments,omitempty"`
 	FileRefs    []llm.FileAttachment `json:"fileRefs,omitempty"`
 	CreatedAt   int64                `json:"createdAt"`
@@ -268,7 +276,7 @@ func (s *Store) Delete(ctx context.Context, sessionID string) error {
 func ComputeStats(messages []llm.Message) Stats {
 	var stats Stats
 	for _, m := range messages {
-		if m.IsToolResultOnly() {
+		if m.IsToolResultOnly() || m.Synthetic {
 			continue
 		}
 		stats.MessageCount++

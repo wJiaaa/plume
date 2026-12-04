@@ -1,55 +1,269 @@
+// prompt.go 组装系统提示词 8 段内容并驱动 sessions.context 的首轮冻结、跨轮 <system-update> 增量与 <env> 日期外置。
 package agent
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
-	"runtime"
 	"strings"
 	"time"
+
+	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
-// BuildSystemPrompt 构造基础系统提示词，并拼入已注册钩子提供的附加章节。
+// PromptConfig 承载单轮对话所需的个性化、预设继承、临时目录与环境信息。
+type PromptConfig struct {
+	Tone               prompt.Tone
+	CustomInstructions string
+	ScratchDir         string
+	ModelName          string
+	ReadOnly           bool
+	Shell              *prompt.ShellInfo
+	ParentID           string
+}
+
+// BuildSystemPrompt 构造不带日期的 8 段基础系统提示词并拼入已注册钩子的附加段落（兼容既有直接调用）。
 func BuildSystemPrompt(cwd string, extraRoots []string, mode PermissionMode, hasTools bool, hooks []Hook) string {
-	var sections []string
-	sections = append(sections, "你是 Plume 的编程与桌面智能助手，简洁、准确、基于实际读取到的证据作答。")
-
-	var envLines []string
-	envLines = append(envLines, fmt.Sprintf("- 当前日期：%s", time.Now().Format("2006-01-02")))
-	envLines = append(envLines, fmt.Sprintf("- 运行平台：%s/%s", runtime.GOOS, runtime.GOARCH))
-	if cwd != "" {
-		envLines = append(envLines, fmt.Sprintf("- 当前工作目录：%s", cwd))
-	}
-	if len(extraRoots) > 0 {
-		envLines = append(envLines, fmt.Sprintf("- 项目额外可读源目录：%s", strings.Join(extraRoots, ", ")))
-	}
-	envLines = append(envLines, fmt.Sprintf("- 当前权限模式：%s", permissionPromptDesc(mode)))
-	sections = append(sections, "## 环境\n"+strings.Join(envLines, "\n"))
-
+	persona, _ := prompt.BuiltinPersona("general")
+	sh := prompt.DefaultShellInfo()
+	var toolMetas []prompt.ToolMeta
 	if hasTools {
-		sections = append(sections, `## 工具使用约定
-- 优先使用专用文件工具（read、ls、glob、grep、edit、write），只在运行测试、构建、git 或专用工具无法覆盖时使用 bash。
-- 修改文件前先 read 确认上下文，优先使用 edit 做精确局部修改而非整文件覆写。
-- 若 bash 因沙箱限制被拒绝且确实需要写工作区外路径或调用受限系统服务，可向用户说明原因后带 escalate=true 重新申请。
-- 不要编造未实际读取或未实际运行过的命令输出与文件内容。`)
+		toolMetas = []prompt.ToolMeta{
+			{Name: "read", Kind: prompt.ToolKindView, Builtin: true},
+			{Name: "write", Kind: prompt.ToolKindCreate, Builtin: true},
+			{Name: "edit", Kind: prompt.ToolKindModify, Builtin: true},
+			{Name: "bash", Kind: prompt.ToolKindCommand, Builtin: true},
+		}
 	}
+	sections := prompt.BuildSections(prompt.SystemPromptInput{
+		CWD:                 cwd,
+		ProjectRoots:        extraRoots,
+		Shell:               &sh,
+		Tools:               toolMetas,
+		PermissionMode:      string(NormalizePermissionMode(mode)),
+		IsGitRepo:           prompt.FindRepoRoot(cwd) != "",
+		IsolatedWorktree:    prompt.IsIsolatedWorktree(cwd),
+		ProjectInstructions: prompt.LoadProjectInstructions(cwd),
+		Tone:                prompt.ToneFriendly,
+		Persona:             persona,
+	})
+	sections = appendHookPromptSections(sections, cwd, extraRoots, hooks)
+	return prompt.JoinSections(sections)
+}
 
-	for _, h := range hooks {
+func appendHookPromptSections(sections []prompt.Section, cwd string, extraRoots []string, hooks []Hook) []prompt.Section {
+	for i, h := range hooks {
 		if h.SystemPrompt == nil {
 			continue
 		}
 		if extra := strings.TrimSpace(h.SystemPrompt(cwd, extraRoots)); extra != "" {
-			sections = append(sections, extra)
+			id := strings.TrimSpace(h.Name)
+			if id == "" {
+				id = fmt.Sprintf("hook_%d", i)
+			}
+			sections = append(sections, prompt.Section{ID: "hook:" + id, Text: extra})
 		}
 	}
-	return strings.Join(sections, "\n\n")
+	return sections
 }
 
-func permissionPromptDesc(mode PermissionMode) string {
-	switch NormalizePermissionMode(mode) {
-	case PermissionAsk:
-		return "请求批准（改文件与非只读命令需用户批准，命令在只读沙箱中运行）"
-	case PermissionFull:
-		return "完全访问（直接执行，仅修改 Plume 数据目录与密钥需确认）"
-	default:
-		return "帮我批准（工作区内常规读写与命令自动执行，命令在工作区写沙箱中运行，风险操作与提权需用户确认）"
+type preparedStepContext struct {
+	System      string
+	Messages    []llm.Message
+	Tools       []llm.ToolDefinition
+	Sections    []prompt.Section
+	MemoryFiles []session.MemoryFileToken
+}
+
+// projectRequestMessages 按 sessions.context 投影有效窗口、清理空块、剪枝老工具输出并应用临时收起列表。
+func (a *Agent) projectRequestMessages(ctx context.Context, sessionID string, raw []llm.Message) ([]llm.Message, session.ContextRecord) {
+	if a.store == nil || sessionID == "" {
+		return raw, session.ContextRecord{}
 	}
+	rec, _ := a.store.Context(ctx, sessionID)
+	eff := compaction.EffectiveMessages(raw, rec)
+	eff = compaction.DropUneventful(eff)
+	pruned, nextViews, changed := compaction.PruneOldResults(eff, a.artifactStore(), sessionID, rec.Views)
+	if changed {
+		nowMs := time.Now().UnixMilli()
+		rec.Views = nextViews
+		rec.ViewsAt = nowMs
+		_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+			cur.Views = nextViews
+			cur.ViewsAt = nowMs
+		})
+	}
+	pruned = compaction.ApplyWithheld(pruned, rec.Withheld)
+	return pruned, rec
+}
+
+func (a *Agent) saveStepContextEstimate(ctx context.Context, sessionID string, prepared preparedStepContext, toolDefs []llm.ToolDefinition, reply llm.Message, cb TurnCallbacks) {
+	if a.store == nil || sessionID == "" {
+		return
+	}
+	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
+	for _, s := range prepared.Sections {
+		secs = append(secs, compaction.SectionInput{ID: s.ID, Text: s.Text})
+	}
+	measured := 0
+	if reply.Usage != nil && reply.Usage.Total > 0 {
+		measured = reply.Usage.Total
+	}
+	est := compaction.EstimateContext(compaction.BreakdownInput{
+		Sections:     secs,
+		MemoryFiles:  prepared.MemoryFiles,
+		BuiltinTools: toolDefs,
+		Messages:     prepared.Messages,
+		MeasuredTot:  measured,
+		Now:          time.Now(),
+	})
+	_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+		cp := est
+		cur.Estimate = &cp
+	})
+	if cb.OnContextEstimate != nil {
+		cb.OnContextEstimate(est)
+	}
+}
+
+func repeatExcludedOriginIDs(rec session.ContextRecord) map[string]bool {
+	if len(rec.Withheld) == 0 && len(rec.Views) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(rec.Withheld)+len(rec.Views))
+	for _, id := range rec.Withheld {
+		if id != "" {
+			out[id] = true
+		}
+	}
+	for id := range rec.Views {
+		if id != "" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func estimatedSystemTokens(rec session.ContextRecord) int {
+	if rec.Estimate == nil {
+		return 0
+	}
+	return rec.Estimate.SystemPrompt + rec.Estimate.Conventions + rec.Estimate.Memory + rec.Estimate.Skills
+}
+
+// prepareStepContext 在每一步模型请求前完成：读取冻结快照 -> 回放历史增量 -> 注入 <env> 日期 -> 跑 BeforeModel -> 结算首冻/跨轮增量并落盘。
+func (a *Agent) prepareStepContext(
+	ctx context.Context,
+	req TurnRequest,
+	perm PermissionMode,
+	isRich bool,
+	history []llm.Message,
+	toolDefs []llm.ToolDefinition,
+	toolMetas []prompt.ToolMeta,
+	hooks []Hook,
+	now time.Time,
+) preparedStepContext {
+	// 仅面向支持 System/Tools 的 RichModel（全部生产模型）启用系统提示词冻结与 <env> 外置管线；
+	// 极简基础 Model 接口不接收 System/Tools，且调用方显式指定 System 时仅跑 BeforeModel。
+	if strings.TrimSpace(req.Options.System) != "" || !isRich {
+		msgs := applyBeforeModelHooks(ctx, history, hooks)
+		return preparedStepContext{
+			System:   req.Options.System,
+			Messages: msgs,
+			Tools:    toolDefs,
+		}
+	}
+
+	var stored *prompt.FrozenPrompt
+	if a.store != nil && req.SessionID != "" {
+		if rec, err := a.store.Context(ctx, req.SessionID); err == nil && len(rec.Prompt) > 0 {
+			var fp prompt.FrozenPrompt
+			if uErr := json.Unmarshal(rec.Prompt, &fp); uErr == nil && fp.Head > 0 {
+				stored = &fp
+			}
+		}
+	}
+
+	a.alwaysMu.Lock()
+	presets := a.presets
+	a.alwaysMu.Unlock()
+
+	var persona prompt.Persona
+	if presets != nil {
+		persona = presets.ForRequest(req.SessionID, req.Prompt.ParentID, len(history) > 0)
+	} else {
+		persona, _ = prompt.BuiltinPersona("general")
+	}
+
+	sh := req.Prompt.Shell
+	if sh == nil {
+		def := prompt.DefaultShellInfo()
+		sh = &def
+	}
+	modelName := strings.TrimSpace(req.Prompt.ModelName)
+	if modelName == "" {
+		modelName = strings.TrimSpace(req.ModelID)
+	}
+	projInsts := prompt.LoadProjectInstructions(req.Scope.CWD)
+	var memFiles []session.MemoryFileToken
+	for _, pi := range projInsts {
+		memFiles = append(memFiles, session.MemoryFileToken{
+			Path:   pi.Path,
+			Kind:   "conventions",
+			Chars:  len([]rune(pi.Content)),
+			Tokens: compaction.EstimateTextTokens(pi.Content),
+		})
+	}
+	freshSections := prompt.BuildSections(prompt.SystemPromptInput{
+		CWD:                 req.Scope.CWD,
+		ProjectRoots:        req.Scope.ExtraRoots,
+		Shell:               sh,
+		Tools:               toolMetas,
+		ModelName:           modelName,
+		PermissionMode:      string(perm),
+		ReadOnly:            req.Prompt.ReadOnly,
+		IsGitRepo:           prompt.FindRepoRoot(req.Scope.CWD) != "",
+		IsolatedWorktree:    prompt.IsIsolatedWorktree(req.Scope.CWD),
+		ProjectInstructions: projInsts,
+		Tone:                req.Prompt.Tone,
+		CustomInstructions:  req.Prompt.CustomInstructions,
+		ScratchDir:          req.Prompt.ScratchDir,
+		Persona:             persona,
+	})
+	freshSections = appendHookPromptSections(freshSections, req.Scope.CWD, req.Scope.ExtraRoots, hooks)
+
+	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel 钩子 -> 最后结算首冻或新轮增量。
+	prep, msgs := prompt.Prepare(stored, history)
+	msgs = prompt.WithEnvironmentDate(msgs, now)
+	msgs = applyBeforeModelHooks(ctx, msgs, hooks)
+	settled := prep.Settle(freshSections, msgs, toolDefs)
+
+	if settled.Changed && settled.Next != nil && a.store != nil && req.SessionID != "" {
+		if rawPrompt, err := json.Marshal(settled.Next); err == nil {
+			_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
+				cur.Prompt = rawPrompt
+			})
+		}
+	}
+
+	return preparedStepContext{
+		System:      prompt.JoinSections(settled.Sections),
+		Messages:    settled.Messages,
+		Tools:       settled.Tools,
+		Sections:    settled.Sections,
+		MemoryFiles: memFiles,
+	}
+}
+
+func applyBeforeModelHooks(ctx context.Context, history []llm.Message, hooks []Hook) []llm.Message {
+	msgs := history
+	for _, h := range hooks {
+		if h.BeforeModel != nil {
+			msgs = h.BeforeModel(ctx, msgs)
+		}
+	}
+	return msgs
 }

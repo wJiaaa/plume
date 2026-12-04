@@ -185,11 +185,17 @@ func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 		t.Fatalf("设置导航应对齐 Electron 为 4 组（basic/agent/data/about），got=%d", len(settingsNavGroups))
 	}
 	totalSections := 0
+	hasPersonalization := false
 	for _, g := range settingsNavGroups {
 		totalSections += len(g.Items)
+		for _, item := range g.Items {
+			if item.ID == state.SecPersonalization {
+				hasPersonalization = true
+			}
+		}
 	}
-	if totalSections != 7 {
-		t.Fatalf("设置导航应完整包含 7 个章节，got=%d", totalSections)
+	if totalSections != 8 || !hasPersonalization {
+		t.Fatalf("设置导航应完整包含 8 个章节且含个性化页，got=%d hasPersonalization=%v", totalSections, hasPersonalization)
 	}
 
 	ctx := context.Background()

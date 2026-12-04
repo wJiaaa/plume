@@ -93,6 +93,8 @@ const (
 	ActionClear
 	// ActionManage 表示 `/commands`，打开设置中的命令管理页。
 	ActionManage
+	// ActionCompact 表示 `/compact`，立即压缩当前会话较早的上下文并保留摘要。
+	ActionCompact
 )
 
 // Entry 表示命令菜单或解析列表中统一呈现的一条候选命令。

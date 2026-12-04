@@ -183,9 +183,29 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	}
 	summary.UpdatedAt = time.Now().UnixMilli()
 	summary.MessageCount = remain
+	summary.Stop = nil
 	body, err := json.Marshal(summary)
 	if err != nil {
 		return Summary{}, err
+	}
+	var ctxArg any
+	if remain > 0 {
+		if rawCtx, rErr := s.readContextRawLocked(ctx, sessionID); rErr == nil && strings.TrimSpace(rawCtx) != "" {
+			if recs, lErr := s.Records(ctx, sessionID); lErr == nil {
+				keptMsgs := make([]llm.Message, 0, remain)
+				for _, r := range recs {
+					if r.Seq < fromSeq {
+						keptMsgs = append(keptMsgs, r.Message)
+					}
+				}
+				keptRec := KeptContextRecord(parseContextRecord(rawCtx), keptMsgs)
+				if !keptRec.IsEmpty() {
+					if b, mErr := json.Marshal(keptRec); mErr == nil {
+						ctxArg = string(b)
+					}
+				}
+			}
+		}
 	}
 	_, err = s.db.Transaction(ctx, []sqlite.Statement{
 		{
@@ -197,8 +217,8 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 			Args: []any{sessionID},
 		},
 		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(body), sessionID},
+			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, context = ? WHERE id = ?",
+			Args: []any{summary.UpdatedAt, string(body), ctxArg, sessionID},
 		},
 	})
 	if err != nil {
@@ -258,10 +278,22 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 	if err != nil {
 		return Summary{}, err
 	}
+	var forkCtxArg any
+	if rawCtx, rErr := s.readContextRawLocked(ctx, sessionID); rErr == nil && strings.TrimSpace(rawCtx) != "" {
+		keptRec := KeptContextRecord(parseContextRecord(rawCtx), copied)
+		// 分叉后的新会话拥有独立 scratch/spill 命名空间，不可沿用指向原会话 artifact:// 的剪枝视图。
+		keptRec.Views = nil
+		keptRec.ViewsAt = 0
+		if !keptRec.IsEmpty() {
+			if b, mErr := json.Marshal(keptRec); mErr == nil {
+				forkCtxArg = string(b)
+			}
+		}
+	}
 	stmts := make([]sqlite.Statement, 0, len(copied)+1)
 	stmts = append(stmts, sqlite.Statement{
-		SQL:  "INSERT INTO sessions (id, updated_at, summary) VALUES (?, ?, ?)",
-		Args: []any{forkSummary.ID, now, string(summaryBody)},
+		SQL:  "INSERT INTO sessions (id, updated_at, summary, context) VALUES (?, ?, ?, ?)",
+		Args: []any{forkSummary.ID, now, string(summaryBody), forkCtxArg},
 	})
 	for i, msg := range copied {
 		msgBody, err := json.Marshal(msg)

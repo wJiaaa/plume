@@ -8,7 +8,7 @@ Plume 是一款基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的原
 
 - **原生 GPU 渲染、思考球与丝滑主题体系**：基于 MyGo GPU 绘制与 Oklab 连续色彩插值实现全界面 `190ms` 零滞后明暗切换、9 种 Mood 单色点阵思考球（连续 `darkMix` 灰阶过渡）、4 阶量化原生控件同步、毛玻璃窗口缓冲与「减少动态效果」适配；由独立包 `internal/ui/tokens/theme/` 与 CI 静态门禁永久保证零组件撕裂。
 - **原生双语国际化与本地 Markdown 引擎**：内置 `internal/infra/locales/`（简体中文 / English 完整词表与编译期强类型访问器，接入 `mygo i18n check` 门禁）与本地深度定制的 `internal/ui/engines/markdown/`（拆分为 `tail`/`syntax`/`spans` 与主引擎，支持流式尾部语法补全、表格列宽与代码块平滑生长、跨块源码复制）。
-- **多步编程 Agent 与工作区安全边界**：内置 `read` / `write` / `edit` / `ls` / `glob` / `grep` / `bash` 七大工具，结合符号链接防逃逸、密钥与数据目录保护（`internal/core/workspace`）、macOS Seatbelt fail-closed 沙箱（`internal/core/workspace/sandbox`）及三档权限审批流。
+- **多步编程 Agent 与工作区安全边界**：内置 `read` / `write` / `edit` / `ls` / `glob` / `grep` / `bash` / `recall` 八大工具，支持 200 步自愈循环、Prompt 与工具表首轮冻结、步骤边界插话（Steer）与 90% 上下文自动/手动压缩，结合符号链接防逃逸、密钥与数据目录保护（`internal/core/workspace`）、macOS Seatbelt fail-closed 沙箱（`internal/core/workspace/sandbox`）及三档权限审批流。
 - **高性能虚拟化多面板工作台**：支持按会话持久化的多标签右侧边面板（原生终端、虚拟化项目文件树与搜索、`editor.View` 代码预览、`editor.DiffView` 虚拟化 Git 分栏/统一 Diff 与 AI 换肤工坊），以及独立会话窗口与弹出面板窗口。
 - **高效对话与输入体验**：虚拟化消息流、流式出字节奏控制、无框思考块折叠、工具组参数解析缓存与实时行露出、排队条与拖拽重排、划词引用、问题导航、`@` / `/` / `$` 自动补全与发送前异步扩展、附件与全屏看图器。
 - **原生插件微内核（Wave 1）**：独立纯标准库契约模块 `pkg/`（`pluginapi` / `uischema` / `pluginsdk`）、Ed25519 签名验真、不可变私有 staging、双向 LF-JSON stdio 线协议、60Hz 声明式 UI 合批投影与生产默认拒绝型沙箱装配。
@@ -32,12 +32,12 @@ plume/
 │   │   ├── platform/                跨平台 OS 原语（macOS 字体平滑、Windows/POSIX 终端环境）
 │   │   └── storage/{prefs,vault}    preferences.json 0600 队列写盘与本机加密密钥库
 │   │
-│   ├── core/                        L1 核心业务领域（19 包，零 GUI）
+│   ├── core/                        L1 核心业务领域（23 包，零 GUI）
 │   │   ├── llm/{.,catalog,transfer,anthropic,openai,ops}
 │   │   ├── providers/{.,magpie}     服务商配置、OAuth 授权与 Magpie 网关热同步
 │   │   ├── workspace/{.,project,sandbox,gitutil,scratch,resources}
-│   │   ├── session/                 SQLite 会话/记录/队列持久化、费用统计与导出
-│   │   ├── agent/{.,tools}          多步 Agent 循环、权限风险评估与 7 大内置编程工具
+│   │   ├── session/                 SQLite 会话/记录/队列/上下文持久化、费用统计与导出
+│   │   ├── agent/{.,tools,prompt,guard,delivery,compaction}  200 步自愈循环、Prompt 冻结、插话总线、上下文压缩与 8 大内置工具
 │   │   ├── commands/                自定义斜杠命令解析、多源发现与占位符扩展
 │   │   └── skinstudio/              AI 皮肤工作室领域引擎与方案持久化
 │   │
@@ -51,14 +51,14 @@ plume/
 │   │   ├── molecules/{form,table,overlay}
 │   │   └── engines/{thinking,pluginsurface,markdown/{.,tail,syntax,spans}}
 │   │
-│   └── app/                         L3 垂直原子桌面业务层（7 大域 34 包，每包 ≤ 12 生产文件）
+│   └── app/                         L3 垂直原子桌面业务层（7 大域 36 包，每包 ≤ 12 生产文件）
 │       ├── state/{.,anim,environment,kit,prefs} 共享状态内核、Bus 事件总线、环境卡片与偏好模型
 │       ├── panel/{terminal,files,preview,git,skinstudio,frame}
-│       ├── settings/{providers,catalog,appearance,storage,commands,models,dialog}
+│       ├── settings/{providers,catalog,appearance,storage,commands,models,dialog/{.,personalization}}
 │       ├── desktop/{bridge,media,overlays,updater,windows}
 │       ├── sidebar/{sessions,projects,rail}
 │       ├── chat/{filelink,modelmenu,markdown,tools,running,composer,transcript}
-│       └── shell/                   极薄主壳启动、Bus 接线、窗口视图与会话轮次编排（12 文件）
+│       └── shell/{.,turnhost}       极薄主壳启动、Bus 接线、窗口视图与会话轮次/压缩编排
 │
 ├── pkg/                             L0 独立纯标准库契约子模块（github.com/wJiaaa/plume/pkg，零三方/零 cgo）
 │   ├── pluginapi/                   插件清单、错误码、线协议帧与 Schema

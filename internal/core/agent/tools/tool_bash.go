@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
@@ -23,6 +24,9 @@ import (
 type bashTool struct{}
 
 func (bashTool) ReadOnly() bool { return false }
+func (bashTool) Meta() prompt.ToolMeta {
+	return prompt.ToolMeta{Name: "bash", Kind: prompt.ToolKindCommand, Plugin: "plume.tools", Builtin: true}
+}
 
 func (bashTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{

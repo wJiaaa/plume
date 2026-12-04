@@ -209,8 +209,10 @@ func (a *app) showSession(sessionID string) {
 	go func() {
 		records, err := store.Records(context.Background(), sessionID)
 		var queue []session.QueueItem
+		var ctxRec session.ContextRecord
 		if err == nil {
 			queue, _ = store.ListQueue(context.Background(), sessionID)
+			ctxRec, _ = store.Context(context.Background(), sessionID)
 		}
 		update(func() {
 			view.Loading = false
@@ -220,8 +222,20 @@ func (a *app) showSession(sessionID string) {
 				a.ErrorText = err.Error()
 				return
 			}
+			view.CompactionRuns = ctxRec.Runs
+			view.ContextEstimate = ctxRec.Estimate
+			if ctxRec.Stop != nil && ctxRec.Stop.Reason != "" && ctxRec.Stop.Reason != session.StopReasonDone {
+				cp := *ctxRec.Stop
+				view.LastStop = &cp
+			} else {
+				view.LastStop = nil
+			}
 			for i := 0; i < len(records); i++ {
 				rec := records[i]
+				// 内部合成指令消息（如续写提示、系统提醒等）仅留给模型，不在聊天界面展示气泡。
+				if rec.Message.Synthetic {
+					continue
+				}
 				// 纯 tool_result 的用户记录已经配对到前一条助手消息的 toolCalls 中，不在对话流里画成用户气泡。
 				if rec.Message.IsToolResultOnly() {
 					if n := len(view.Messages); n > 0 {
@@ -263,6 +277,18 @@ func (a *app) showSession(sessionID string) {
 				view.Messages = append(view.Messages, m)
 			}
 			view.Queue = queue
+			// 若崩溃前最后一条助手回复带有未配对的 tool_use 且无显式停机记录，标为中断恢复态。
+			if view.LastStop == nil && len(view.Messages) > 0 {
+				last := view.Messages[len(view.Messages)-1]
+				if !last.Mine && !last.Stopped && last.Failed == "" {
+					for _, tc := range last.ToolCalls {
+						if tc.Summary == "" && tc.Result == "" && !tc.IsError && tc.Status == "" {
+							view.LastStop = &session.TurnStop{Reason: session.StopReasonInterrupted}
+							break
+						}
+					}
+				}
+			}
 			if len(a.SessionWindows) > 0 {
 				deskwin.NotifyPopoutWindows(&a.App)
 			}
@@ -283,6 +309,8 @@ func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
 	}
 	m := a.newMessage(msg.Role == llm.RoleUser, msg.Text(), createdAt)
 	m.Seq = rec.Seq
+	m.Steered = msg.Steered
+	m.ModelID = msg.Model
 	m.Thinking = msg.ThinkingText()
 	m.Images = msg.Images()
 	if len(msg.Attachments) > 0 {

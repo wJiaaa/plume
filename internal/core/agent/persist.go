@@ -4,12 +4,81 @@ package agent
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
+	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/session"
 )
+
+func (a *Agent) sessionAlwaysMap(sessionID string) map[string]bool {
+	a.alwaysMu.Lock()
+	defer a.alwaysMu.Unlock()
+	m := a.alwaysAllow[sessionID]
+	if m == nil {
+		m = map[string]bool{}
+		a.alwaysAllow[sessionID] = m
+	}
+	return m
+}
+
+func (a *Agent) sessionRepetitionWatch(sessionID string, reset bool) *guard.RepetitionWatch {
+	a.alwaysMu.Lock()
+	defer a.alwaysMu.Unlock()
+	if a.repWatch == nil {
+		a.repWatch = map[string]*guard.RepetitionWatch{}
+	}
+	w := a.repWatch[sessionID]
+	if w == nil {
+		w = guard.NewRepetitionWatch()
+		a.repWatch[sessionID] = w
+	} else if reset {
+		w.ResetForNewUserTurn()
+	}
+	return w
+}
+
+// ForgetSession 释放指定会话在内存中的重复检测、投递总线与会话级授权状态。
+func (a *Agent) ForgetSession(sessionID string) {
+	a.alwaysMu.Lock()
+	delete(a.alwaysAllow, sessionID)
+	delete(a.repWatch, sessionID)
+	bus := a.deliveryBus
+	a.alwaysMu.Unlock()
+	if bus != nil {
+		bus.ForgetSession(sessionID)
+	}
+}
+
+func (a *Agent) finishTurnStop(ctx context.Context, sessionID string, reason session.TurnStopReason, errMsg string) session.TurnStop {
+	st := session.TurnStop{Reason: reason, Error: errMsg}
+	if a.store != nil && sessionID != "" {
+		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
+	}
+	return st
+}
+
+func syntheticMidTurnMessage(text string) llm.Message {
+	return llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: text}},
+		Timestamp: time.Now().UnixMilli(),
+		Synthetic: true,
+		MidTurn:   true,
+	}
+}
+
+func (a *Agent) appendToolResults(ctx context.Context, sessionID string, results []llm.Content) error {
+	toolMsg := llm.Message{
+		Role:      llm.RoleUser,
+		Content:   results,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	_, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), sessionID, toolMsg)
+	return err
+}
 
 func draftContentSnapshot(thinking, text string) []llm.Content {
 	var blocks []llm.Content
@@ -185,4 +254,112 @@ func (a *Agent) recordStepSpend(
 	}
 	// 账本落盘为辅助计量，不覆盖主对话返回错误。
 	_, _ = a.store.RecordSpend(context.WithoutCancel(ctx), rec)
+}
+
+func (a *Agent) streamStep(
+	ctx context.Context,
+	model Model,
+	sessionID string,
+	head session.DraftHead,
+	startedAt int64,
+	history []llm.Message,
+	opts llm.StreamOptions,
+	cb TurnCallbacks,
+) (llm.Message, int64, error) {
+	var (
+		mu                sync.Mutex
+		partialText       strings.Builder
+		partialThink      strings.Builder
+		firstWordAt       int64
+		thinkingStartedAt time.Time
+		thinkingMS        int64
+	)
+	updateDraft := func() {
+		mu.Lock()
+		blocks := draftContentSnapshot(partialThink.String(), partialText.String())
+		mu.Unlock()
+		if len(blocks) == 0 {
+			return
+		}
+		// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
+		_ = a.store.UpdateDraft(context.WithoutCancel(ctx), sessionID, head, blocks)
+	}
+	closeThink := func() {
+		if !thinkingStartedAt.IsZero() && thinkingMS == 0 {
+			thinkingMS = max(int64(1), time.Since(thinkingStartedAt).Milliseconds())
+		}
+	}
+
+	onText := func(delta string) {
+		mu.Lock()
+		closeThink()
+		if firstWordAt == 0 && delta != "" {
+			firstWordAt = time.Now().UnixMilli()
+		}
+		partialText.WriteString(delta)
+		mu.Unlock()
+		if cb.OnText != nil {
+			cb.OnText(delta)
+		}
+		updateDraft()
+	}
+	onThinking := func(delta string) {
+		mu.Lock()
+		if thinkingStartedAt.IsZero() && delta != "" {
+			thinkingStartedAt = time.Now()
+		}
+		partialThink.WriteString(delta)
+		mu.Unlock()
+		if cb.OnThinking != nil {
+			cb.OnThinking(delta)
+		}
+		updateDraft()
+	}
+	onReset := func() {
+		mu.Lock()
+		partialText.Reset()
+		partialThink.Reset()
+		firstWordAt = 0
+		thinkingStartedAt = time.Time{}
+		thinkingMS = 0
+		mu.Unlock()
+		_ = a.store.DropDraft(context.WithoutCancel(ctx), sessionID)
+		if cb.OnReset != nil {
+			cb.OnReset()
+		}
+	}
+
+	var reply llm.Message
+	var modelErr error
+	if rich, ok := model.(RichModel); ok {
+		reply, modelErr = rich.StreamWithOptions(ctx, history, opts, llm.StreamCallbacks{
+			OnText:         onText,
+			OnThinking:     onThinking,
+			OnToolUseStart: cb.OnToolUseStart,
+			OnToolUseDelta: cb.OnToolUseDelta,
+			OnToolUse:      cb.OnToolUse,
+			OnRetry:        cb.OnRetry,
+			OnReset:        onReset,
+		})
+	} else {
+		reply, modelErr = model.Stream(ctx, history, onText)
+	}
+	mu.Lock()
+	closeThink()
+	finalThinkingMS := thinkingMS
+	finalFirstWord := firstWordAt
+	mu.Unlock()
+	if reply.StartedAt == 0 {
+		reply.StartedAt = startedAt
+	}
+	if reply.FirstWordAt == 0 && finalFirstWord != 0 {
+		reply.FirstWordAt = finalFirstWord
+	}
+	if reply.FinishedAt == 0 {
+		reply.FinishedAt = time.Now().UnixMilli()
+	}
+	if reply.Timestamp == 0 {
+		reply.Timestamp = reply.FinishedAt
+	}
+	return reply, finalThinkingMS, modelErr
 }
