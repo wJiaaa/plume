@@ -3,7 +3,6 @@ package composer
 
 import (
 	"math"
-	"plume/internal/app/state"
 	"strings"
 	"unicode/utf8"
 
@@ -12,8 +11,6 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/llm"
-	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 
@@ -35,90 +32,6 @@ func (a *view) userInputHistory() []string {
 		}
 	}
 	return out
-}
-
-func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
-	// 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
-	model, ok := a.ActiveModel()
-	if !ok || model.ContextTokens <= 0 {
-		return state.ContextUsageInfo{}, false
-	}
-	view := a.CurrentView()
-	if view == nil || len(view.Messages) == 0 {
-		return state.ContextUsageInfo{}, false
-	}
-	lastUsageIdx := -1
-	var lastUsage *llm.Usage
-	for i := len(view.Messages) - 1; i >= 0; i-- {
-		if !view.Messages[i].Mine && view.Messages[i].Done && view.Messages[i].Usage != nil && view.Messages[i].Usage.Total > 0 {
-			lastUsageIdx = i
-			lastUsage = view.Messages[i].Usage
-			break
-		}
-	}
-	// 优先采用实测 Usage（保留 Input/Output/Cache 明细与后续消息累加）；仅当压缩发生在最新实测回复之后时，才用压缩后的瘦身估算覆盖旧实测总值。
-	var segments []state.ContextSegment
-	var memFiles []session.MemoryFileToken
-	estTotal := 0
-	compactedAfterUsage := false
-	if est := view.ContextEstimate; est != nil {
-		memFiles = est.MemoryFiles
-		memTok := est.Conventions + est.Memory
-		rawSegs := []state.ContextSegment{
-			{Key: "systemPrompt", Tokens: est.SystemPrompt},
-			{Key: "memoryFiles", Tokens: memTok},
-			{Key: "tools", Tokens: est.Tools},
-			{Key: "mcpTools", Tokens: est.MCPTools},
-			{Key: "skills", Tokens: est.Skills},
-			{Key: "messages", Tokens: est.Messages},
-		}
-		for _, s := range rawSegs {
-			if s.Tokens > 0 {
-				segments = append(segments, s)
-				estTotal += s.Tokens
-			}
-		}
-		if est.Compacted {
-			var lastMsgTs int64
-			if lastUsageIdx >= 0 {
-				msg := view.Messages[lastUsageIdx]
-				if !msg.FinishedAt.IsZero() {
-					lastMsgTs = msg.FinishedAt.UnixMilli()
-				} else if !msg.CreatedAt.IsZero() {
-					lastMsgTs = msg.CreatedAt.UnixMilli()
-				}
-			}
-			if lastMsgTs == 0 || est.At == 0 || est.At >= lastMsgTs {
-				compactedAfterUsage = true
-			}
-		}
-	}
-	if lastUsage == nil && estTotal == 0 {
-		return state.ContextUsageInfo{}, false
-	}
-	used := estTotal
-	measured := false
-	var inTok, outTok, crTok, cwTok int
-	if lastUsage != nil && !compactedAfterUsage {
-		used = lastUsage.Total
-		for i := lastUsageIdx + 1; i < len(view.Messages); i++ {
-			used += chatrun.EstimateTokens(view.Messages[i].Text)
-		}
-		measured = true
-		inTok, outTok, crTok, cwTok = lastUsage.Input, lastUsage.Output, lastUsage.CacheRead, lastUsage.CacheWrite
-	}
-	return state.ContextUsageInfo{
-		UsedTokens:  used,
-		WindowTotal: model.ContextTokens,
-		Ratio:       float64(used) / float64(model.ContextTokens),
-		Measured:    measured,
-		Input:       inTok,
-		Output:      outTok,
-		CacheRead:   crTok,
-		CacheWrite:  cwTok,
-		Segments:    segments,
-		MemoryFiles: memFiles,
-	}, true
 }
 
 // activeCommandArgHint 在输入行首已构成无参数 /命令且该命令声明了 argument-hint 时返回提示内容。
@@ -351,7 +264,7 @@ func (a *view) buildComposer(c *ui.Context, p theme.Palette, centered bool) {
 							}
 
 							trimmedInput := strings.TrimSpace(a.Input)
-							isBuiltinCmd := kit.IsLocalBuiltinSlashCommand(trimmedInput)
+							isBuiltinCmd := kit.IsOfflineExecutableCommand(trimmedInput)
 							hasPayload := trimmedInput != "" || len(a.Attachments) > 0 || len(a.Quotes) > 0
 							canSend := isBuiltinCmd || (!loading && hasModel && a.Agent != nil && hasPayload)
 							submit := func() {

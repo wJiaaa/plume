@@ -21,6 +21,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -56,6 +57,9 @@ func (a *app) onMainWindowFocused() {
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecGeneral {
 		a.ProjectLayers.Loaded = false
+	}
+	if a.SettingsOpen && a.SettingsSection == state.SecPersonalization {
+		setdialog.RefreshSettingsPersonalization(&a.App)
 	}
 }
 
@@ -115,7 +119,12 @@ func (a *app) resolveTurnProjectConfig(
 // resolveAutoTitleTarget 按独立 TitleModel 偏好解析标题生成目标模型；
 // 若用户显式配置了独立标题模型但该模型当前不可用，记录警告日志并跳过生成，绝不静默回退到昂贵主模型。
 func (a *app) resolveAutoTitleTarget(sessionID, text string, mainModel state.ComposerModel) (agent.Model, string, string, *llm.ModelPricing, bool) {
-	if !a.Prefs.AutoTitleEnabled() || !agent.ShouldGenerateTitle(text) {
+	trimmed := strings.TrimSpace(text)
+	if !a.Prefs.AutoTitleEnabled() || !agent.ShouldGenerateTitle(trimmed) {
+		return nil, "", "", nil, false
+	}
+	// 跳过系统注入或后台任务聚合通知，避免拿系统头自动起标题。
+	if strings.HasPrefix(trimmed, delivery.DeliveredHeader) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<system-update>") {
 		return nil, "", "", nil, false
 	}
 	if sessionID != "" {
@@ -136,10 +145,10 @@ func (a *app) resolveAutoTitleTarget(sessionID, text string, mainModel state.Com
 }
 
 func (a *app) executeBuiltinCompact(note string, setText func(string)) {
-	a.executeCompactForSession(a.CurrentID, note, func() { chatcomposer.ClearComposerDraft(&a.App, setText) })
+	a.executeCompactForSession(a.CurrentID, note, func() { chatcomposer.ClearComposerDraft(&a.App, setText) }, nil)
 }
 
-func (a *app) executeCompactForSession(sessionID, note string, clearDraft func()) {
+func (a *app) executeCompactForSession(sessionID, note string, clearDraft func(), pushToast func(ui.Toast)) {
 	var view *state.SessionView
 	if sessionID != "" {
 		view = a.Views[sessionID]
@@ -166,6 +175,7 @@ func (a *app) executeCompactForSession(sessionID, note string, clearDraft func()
 		Note:           note,
 		HasAttachments: hasAtt,
 		ClearDraft:     clearDraft,
+		PushToast:      pushToast,
 		Update:         a.Update,
 	})
 }

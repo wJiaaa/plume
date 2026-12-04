@@ -104,16 +104,33 @@ type ContextUsageSnapshot struct {
 	CacheWrite int
 }
 
-// ComputeContextUsage 从当前生效窗口消息计算实时上下文占用：找到最后一条带实测 Usage 的已完成助手回复并叠加其后新增消息估算。
+// ComputeContextUsage 从当前生效窗口消息计算实时上下文占用（兼容无压缩边界的直接调用）。
 func ComputeContextUsage(systemTokens, toolsTokens int, messages []llm.Message) ContextUsageSnapshot {
+	return ComputeContextUsageAfter(systemTokens, toolsTokens, messages, 0)
+}
+
+// ComputeContextUsageAfter 在感知最新压缩时间戳的前提下计算实时上下文占用：
+// 忽略早于或等于 compactedAtMs 的旧实测 Usage（防止压缩后保留尾部中的旧高额 Usage 误触发二次自动压缩）。
+func ComputeContextUsageAfter(systemTokens, toolsTokens int, messages []llm.Message, compactedAtMs int64) ContextUsageSnapshot {
 	lastIdx := -1
 	var lastUsage *llm.Usage
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == llm.RoleAssistant && messages[i].Usage != nil && messages[i].Usage.Total > 0 {
-			lastIdx = i
-			lastUsage = messages[i].Usage
-			break
+		m := messages[i]
+		if m.Role != llm.RoleAssistant || m.Usage == nil || m.Usage.Total <= 0 {
+			continue
 		}
+		if compactedAtMs > 0 {
+			msgTs := m.FinishedAt
+			if msgTs == 0 {
+				msgTs = m.Timestamp
+			}
+			if msgTs == 0 || msgTs <= compactedAtMs {
+				continue
+			}
+		}
+		lastIdx = i
+		lastUsage = m.Usage
+		break
 	}
 	if lastUsage == nil {
 		return ContextUsageSnapshot{

@@ -301,3 +301,41 @@ func TestLoadProjectInstructionsRejectsSymlinksAndStripsBOM(t *testing.T) {
 		t.Fatalf("BOM 应被剥离且不得读入外部文件，got=%q", got[0].Content)
 	}
 }
+
+func TestPresetStoreCorruptSelectedAndBuiltinOverrideReportProblems(t *testing.T) {
+	dir := t.TempDir()
+	store := NewPresetStore(dir, nil)
+	promptDir := filepath.Join(dir, "prompt")
+	presetsDir := filepath.Join(promptDir, "presets")
+	if err := os.MkdirAll(presetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. selected.json 损坏时应暴露 Problem 并安全回退 general。
+	if err := os.WriteFile(filepath.Join(promptDir, "selected.json"), []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v1 := store.View()
+	if v1.Selected != "general" || v1.Problem == nil || v1.Problem.Reason != "invalid" {
+		t.Fatalf("损坏 selected.json 应回退 general 并上报 invalid Problem，got=%+v", v1)
+	}
+
+	// 2. 修复 selected.json 后损坏内置 overrides/general.json 覆盖文件，也应上报 invalid Problem 并回退内置默认文案。
+	if err := store.Select("general"); err != nil {
+		t.Fatal(err)
+	}
+	overridesDir := filepath.Join(promptDir, "overrides")
+	if err := os.MkdirAll(overridesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(overridesDir, "general.json"), []byte("{broken-builtin"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v2 := store.View()
+	if v2.Problem == nil || v2.Problem.Reason != "invalid" {
+		t.Fatalf("损坏内置预设覆盖文件应上报 invalid Problem，got=%+v", v2)
+	}
+	if len(v2.Presets) == 0 || strings.TrimSpace(v2.Presets[0].Identity) == "" {
+		t.Fatalf("损坏内置覆盖时仍应安全回退内置默认身份，got=%+v", v2.Presets)
+	}
+}

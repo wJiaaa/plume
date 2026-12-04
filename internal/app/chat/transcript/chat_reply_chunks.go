@@ -68,3 +68,58 @@ func (a *view) buildReplyChunkSegment(c *ui.Context, m *state.ChatMessage, doc *
 		}
 	})
 }
+
+// planRoundFooter 判断单回合的操作页脚挂点与是否独立成行（Align Run.closes / Run.trailer）。
+func planRoundFooter(roundAssts []*state.ChatMessage, running, isLastRound bool) (target *state.ChatMessage, trailer bool) {
+	if running && isLastRound {
+		return nil, false
+	}
+	footerIdx := -1
+	for k := len(roundAssts) - 1; k >= 0; k-- {
+		if replySettled(roundAssts[k]) {
+			if strings.TrimSpace(roundAssts[k].Text) != "" {
+				target = roundAssts[k]
+				footerIdx = k
+			}
+			break
+		}
+	}
+	if footerIdx < 0 {
+		return nil, false
+	}
+	for _, later := range roundAssts[footerIdx:] {
+		if len(later.ToolCalls) > 0 {
+			return target, true
+		}
+	}
+	return target, false
+}
+
+// replySettled 对齐旧 Plume turns.ts settled：这条回复停在了这里（正常答完、出错、被停下），
+// 而不是还在写或交给了工具、后面还有。
+func replySettled(m *state.ChatMessage) bool {
+	if !m.Done {
+		return false
+	}
+	return len(m.ToolCalls) == 0 || m.Stopped || m.Failed != ""
+}
+
+// thinkingStillWriting 对齐旧 Plume turn-blocks.ts thinkingLive：推理还在写，后面什么都还没有。
+func thinkingStillWriting(m *state.ChatMessage) bool {
+	return !m.Done && strings.TrimSpace(m.Text) == "" && len(m.ToolCalls) == 0
+}
+
+func hasVisibleRetryRows(m *state.ChatMessage) bool {
+	if m == nil {
+		return false
+	}
+	if m.Retry != nil {
+		return true
+	}
+	for _, r := range m.Retries {
+		if r.Outcome != "gave_up" {
+			return true
+		}
+	}
+	return false
+}

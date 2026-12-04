@@ -75,7 +75,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 
 	summary.UpdatedAt = time.Now().UnixMilli()
 	summary.MessageCount = count + 1
-	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser {
+	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser && !message.Synthetic && !message.IsToolResultOnly() {
 		title := titleOf(message.Text())
 		if title == "" && len(message.Images()) > 0 {
 			title = locales.ChatImageMessageFallback()
@@ -188,25 +188,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	if err != nil {
 		return Summary{}, err
 	}
-	var ctxArg any
-	if remain > 0 {
-		if rawCtx, rErr := s.readContextRawLocked(ctx, sessionID); rErr == nil && strings.TrimSpace(rawCtx) != "" {
-			if recs, lErr := s.Records(ctx, sessionID); lErr == nil {
-				keptMsgs := make([]llm.Message, 0, remain)
-				for _, r := range recs {
-					if r.Seq < fromSeq {
-						keptMsgs = append(keptMsgs, r.Message)
-					}
-				}
-				keptRec := KeptContextRecord(parseContextRecord(rawCtx), keptMsgs)
-				if !keptRec.IsEmpty() {
-					if b, mErr := json.Marshal(keptRec); mErr == nil {
-						ctxArg = string(b)
-					}
-				}
-			}
-		}
-	}
+	ctxArg := s.keptContextArgLocked(ctx, sessionID, fromSeq, remain)
 	_, err = s.db.Transaction(ctx, []sqlite.Statement{
 		{
 			SQL:  "DELETE FROM records WHERE session_id = ? AND seq >= ?",
@@ -233,6 +215,35 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	return summary, nil
 }
 
+func (s *Store) keptContextArgLocked(ctx context.Context, sessionID string, fromSeq, remain int) any {
+	if remain <= 0 {
+		return nil
+	}
+	rawCtx, err := s.readContextRawLocked(ctx, sessionID)
+	if err != nil || strings.TrimSpace(rawCtx) == "" {
+		return nil
+	}
+	recs, err := s.Records(ctx, sessionID)
+	if err != nil {
+		return nil
+	}
+	keptRecs := make([]Record, 0, remain)
+	for _, r := range recs {
+		if r.Seq < fromSeq {
+			keptRecs = append(keptRecs, r)
+		}
+	}
+	keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), keptRecs, false)
+	if keptRec.IsEmpty() {
+		return nil
+	}
+	b, err := json.Marshal(keptRec)
+	if err != nil {
+		return nil
+	}
+	return string(b)
+}
+
 // Fork 复制会话截至 throughSeq（含）的全部消息到一个新会话。
 func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Summary, error) {
 	s.mu.Lock()
@@ -246,9 +257,11 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		return Summary{}, err
 	}
 	copied := make([]llm.Message, 0, len(records))
+	copiedRecs := make([]Record, 0, len(records))
 	for _, r := range records {
 		if r.Seq <= throughSeq {
 			copied = append(copied, r.Message)
+			copiedRecs = append(copiedRecs, r)
 		}
 	}
 
@@ -280,7 +293,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 	}
 	var forkCtxArg any
 	if rawCtx, rErr := s.readContextRawLocked(ctx, sessionID); rErr == nil && strings.TrimSpace(rawCtx) != "" {
-		keptRec := KeptContextRecord(parseContextRecord(rawCtx), copied)
+		keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), copiedRecs, true)
 		// 分叉后的新会话拥有独立 scratch/spill 命名空间，不可沿用指向原会话 artifact:// 的剪枝视图。
 		keptRec.Views = nil
 		keptRec.ViewsAt = 0

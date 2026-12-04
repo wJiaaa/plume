@@ -40,3 +40,41 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 		t.Fatalf("DividerRow 文本未渲染：%q", tester.Texts())
 	}
 }
+
+func TestSegmentedBarClampedTinySegmentsNeverOverflow100Pct(t *testing.T) {
+	p := theme.Compute(false, ui.Color{}, 0.5)
+	// 1 个 99.5% 大段 + 5 个极小 0.05% 段（钳位 0.8% 后原始和 103.5% > 100%，需经二次归一化不溢出容器）。
+	segs := []BarSegment{
+		{Key: "big", Value: 995, Color: p.Accent},
+		{Key: "t1", Value: 0.5, Color: p.Violet},
+		{Key: "t2", Value: 0.5, Color: p.Chart2},
+		{Key: "t3", Value: 0.5, Color: p.Chart3},
+		{Key: "t4", Value: 0.5, Color: p.Chart5},
+		{Key: "t5", Value: 0.5, Color: p.InkMuted},
+	}
+	laid := computeLaidBarSegments(1000, segs, p.Accent)
+	if len(laid) != len(segs) {
+		t.Fatalf("期望保留全部 %d 个非零段，got=%d", len(segs), len(laid))
+	}
+	var sumPct float32
+	for _, s := range laid {
+		if s.pct <= 0 {
+			t.Fatalf("极小段 %q 归一化后仍应保持正宽度，got=%v", s.key, s.pct)
+		}
+		sumPct += s.pct
+	}
+	if sumPct > 100.001 {
+		t.Fatalf("钳位后的多极小段经二次归一化后总宽不得超过 100%%，got=%v", sumPct)
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Width(200).Height(20).Children(func() {
+			SegmentedBar(c, p, SegmentedBarSpec{
+				Key:      "ctx-overflow-guard",
+				Height:   6,
+				Total:    1000,
+				Segments: segs,
+			})
+		})
+	}, 240, 40)
+	tester.Frame()
+}

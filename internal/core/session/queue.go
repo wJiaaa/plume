@@ -120,6 +120,7 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 		}
 		var item QueueItem
 		if raw, ok := r[2].(string); ok {
+			// 历史坏载荷按非插话项保底参与排序，避免单条损坏锁死整条队列重排。
 			_ = json.Unmarshal([]byte(raw), &item)
 		}
 		e := entry{id: id, seq: asInt(r[1]), steered: item.Steered}
@@ -238,6 +239,64 @@ func (s *Store) PromoteQueueItem(ctx context.Context, sessionID, itemID string, 
 	reordered = append(reordered, targetRow)
 	reordered = append(reordered, rest[insertAt:]...)
 
+	stmts := make([]sqlite.Statement, 0, len(reordered))
+	for i, e := range reordered {
+		body, mErr := json.Marshal(e.item)
+		if mErr != nil {
+			return mErr
+		}
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "UPDATE queue SET seq = ?, body = ? WHERE id = ? AND session_id = ?",
+			Args: []any{seqs[i], string(body), e.id, sessionID},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
+	return err
+}
+
+// DemoteSteered 在单事务内按原相对顺序洗白指定会话全部 Steered 项，并按 moveToTail 统一置队首或队尾。
+func (s *Store) DemoteSteered(ctx context.Context, sessionID string, moveToTail bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT id, seq, body FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
+	if err != nil {
+		return err
+	}
+	type rowItem struct {
+		id   string
+		seq  int
+		item QueueItem
+	}
+	var demoted, normal []rowItem
+	seqs := make([]int, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		id, ok := r[0].(string)
+		if !ok {
+			continue
+		}
+		raw, _ := r[2].(string)
+		var it QueueItem
+		if err := json.Unmarshal([]byte(raw), &it); err != nil {
+			continue
+		}
+		e := rowItem{id: id, seq: asInt(r[1]), item: it}
+		seqs = append(seqs, e.seq)
+		if e.item.Steered {
+			e.item.Steered = false
+			demoted = append(demoted, e)
+		} else {
+			normal = append(normal, e)
+		}
+	}
+	if len(demoted) == 0 {
+		return nil
+	}
+	var reordered []rowItem
+	if moveToTail {
+		reordered = append(normal, demoted...)
+	} else {
+		reordered = append(demoted, normal...)
+	}
 	stmts := make([]sqlite.Statement, 0, len(reordered))
 	for i, e := range reordered {
 		body, mErr := json.Marshal(e.item)

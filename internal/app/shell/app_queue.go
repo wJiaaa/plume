@@ -179,11 +179,14 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 		return
 	}
 
-	// 停机状态且队列非空时：非 steer（或 ⌘+Enter）必须先排到队尾并弹出队首启动，绝不越队抢发。
+	// 停机状态且队列非空时：非 steer（或 ⌘+Enter）必须先排到队尾并弹出队首启动，绝不越队抢发，并清 DeliveryBus 防重复投递。
 	if len(view.Queue) > 0 && (deliver != commands.DeliverySteer || later) {
 		a.enqueueToView(view, outText, images, fileRefs...)
 		next := view.Queue[0]
 		view.Queue = view.Queue[1:]
+		if a.Agent != nil && view.Id != "" {
+			a.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
+		}
 		a.removeQueueItemDB(view.Id, next.ID)
 		a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 		return
@@ -209,6 +212,7 @@ func (a *app) enqueueToView(view *state.SessionView, text string, images []llm.C
 	item := newQueueItem(text, images, fileRefs...)
 	view.Queue = append(view.Queue, item)
 	a.persistQueueItem(view, item, 0)
+	a.notifyQueueChanged()
 }
 
 func (a *app) prependToQueue(view *state.SessionView, item session.QueueItem) {
@@ -226,6 +230,7 @@ func (a *app) prependToQueue(view *state.SessionView, item session.QueueItem) {
 			a.Agent.DeliveryBus().PushSteered(view.Id, item)
 		}
 		a.persistQueueItem(view, item, 0)
+		a.notifyQueueChanged()
 		return
 	}
 	// 维护队首 [0, steeredCount) 全为 Steered 的不变量，普通插首项落在 Steered 段之后。
@@ -239,6 +244,7 @@ func (a *app) prependToQueue(view *state.SessionView, item session.QueueItem) {
 	next = append(next, view.Queue[steeredCount:]...)
 	view.Queue = next
 	a.persistQueueItem(view, item, len(view.Queue)-1-steeredCount)
+	a.notifyQueueChanged()
 }
 
 func (a *app) removeQueueItemMemory(view *state.SessionView, itemID string) {
@@ -262,6 +268,7 @@ func (a *app) takeQueueItem(view *state.SessionView, itemID string) (session.Que
 				a.Agent.DeliveryBus().RemoveSteered(view.Id, itemID)
 			}
 			a.removeQueueItemDB(view.Id, itemID)
+			a.notifyQueueChanged()
 			return picked, true
 		}
 	}
@@ -325,6 +332,7 @@ func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {
 			}
 		})
 	}
+	a.notifyQueueChanged()
 }
 
 // promoteQueueItemToSteer 将普通排队项提升为步骤边界插话（Steered），不取消当前步，而是在下一步边界无缝汇入本轮。
@@ -349,6 +357,7 @@ func (a *app) promoteQueueItemToSteer(view *state.SessionView, itemID string) {
 			}
 		})
 	}
+	a.notifyQueueChanged()
 }
 
 func (a *app) sendQueueItemNow(view *state.SessionView, itemID string) {
@@ -359,25 +368,29 @@ func (a *app) sendQueueItemNow(view *state.SessionView, itemID string) {
 	if !ok || a.Agent == nil {
 		return
 	}
-	// 延迟出队：先确认能够安全切换/派发再从内存与 SQLite 移除，杜绝提前 take 丢消息。
-	var dispatched session.QueueItem
-	next, removed := delivery.SafeSendNow(view.Queue, itemID, func(picked session.QueueItem) bool {
-		dispatched = picked
-		if view.Cancel != nil {
-			cp := picked
-			view.PendingSendNow = &cp
-			view.Cancel()
-			return true
+	idx := -1
+	for i := range view.Queue {
+		if view.Queue[i].ID == itemID {
+			idx = i
+			break
 		}
-		a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
-		return true
-	})
-	if !removed {
+	}
+	if idx < 0 {
 		return
 	}
-	view.Queue = next
+	// 先原子完成出队、清除 DeliveryBus 残留与删库，再 Cancel 旧轮或直接 startTurn，杜绝临界双重投递竞态。
+	picked := view.Queue[idx]
+	view.Queue = append(view.Queue[:idx], view.Queue[idx+1:]...)
 	if a.Agent != nil && view.Id != "" {
-		a.Agent.DeliveryBus().RemoveSteered(view.Id, dispatched.ID)
+		a.Agent.DeliveryBus().RemoveSteered(view.Id, picked.ID)
 	}
-	a.removeQueueItemDB(view.Id, dispatched.ID)
+	a.removeQueueItemDB(view.Id, picked.ID)
+	if view.Cancel != nil {
+		cp := picked
+		view.PendingSendNow = &cp
+		view.Cancel()
+	} else {
+		a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
+	}
+	a.notifyQueueChanged()
 }

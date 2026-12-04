@@ -24,6 +24,8 @@ import (
 type readTool struct{}
 
 func (readTool) ReadOnly() bool { return true }
+
+// Meta 返回 read 文件读取工具的元数据。
 func (readTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "read", Kind: prompt.ToolKindView, Plugin: "plume.tools", Builtin: true}
 }
@@ -119,6 +121,8 @@ func formatLineNumberedSlice(raw, shown string, offset, limit int) (string, int)
 type writeTool struct{}
 
 func (writeTool) ReadOnly() bool { return false }
+
+// Meta 返回 write 文件写入工具的元数据。
 func (writeTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "write", Kind: prompt.ToolKindCreate, Plugin: "plume.tools", Builtin: true}
 }
@@ -180,6 +184,8 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 type editTool struct{}
 
 func (editTool) ReadOnly() bool { return false }
+
+// Meta 返回 edit 文件编辑工具的元数据。
 func (editTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "edit", Kind: prompt.ToolKindModify, Plugin: "plume.tools", Builtin: true}
 }

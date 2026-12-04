@@ -29,6 +29,9 @@ Produce concise, factual Markdown with EXACTLY these 6 sections:
 
 Rules:
 - Preserve exact file paths, symbol names, command outputs, error codes, and user constraints.
+- Record the rationale behind key technical or design decisions (why an option was chosen and alternatives rejected).
+- Distinguish verified facts (confirmed via tool output, tests, or file reads) from unverified assumptions or open hypotheses.
+- If an existing summary is provided, incrementally update it rather than dropping still-relevant earlier goals, decisions, or constraints.
 - Do not fabricate details or invent completed work.
 - Keep it tight and directly actionable.`
 
@@ -73,8 +76,15 @@ func ExtractTouchedFiles(retired []llm.Message) FileTouchSummary {
 	return FileTouchSummary{ReadFiles: readList, WrittenFiles: writeList}
 }
 
-// BuildCompactedHead 将压缩摘要、可选用户重点说明与读写文件清单打包为替换被压缩历史的标准头部消息。
+// BuildCompactedHead 将压缩摘要、可选用户重点说明与读写文件清单打包为替换被压缩历史的标准头部消息（默认下接 RoleUser）。
 func BuildCompactedHead(summary, standingNote string, files FileTouchSummary, now time.Time) []llm.Message {
+	return BuildCompactedHeadForNext(summary, standingNote, files, now, llm.RoleUser)
+}
+
+// BuildCompactedHeadForNext 按保留区首条消息角色构造交替合法的压缩头部：
+// 下接 RoleAssistant（单轮多步工具循环切分）时仅返回单条 RoleUser 摘要头，避免拼出连续双 Assistant；
+// 下接 RoleUser 时返回 User+Assistant 确认对保持严格交替。
+func BuildCompactedHeadForNext(summary, standingNote string, files FileTouchSummary, now time.Time, nextRole string) []llm.Message {
 	var b strings.Builder
 	b.WriteString("<task-context>\n")
 	b.WriteString(strings.TrimSpace(summary))
@@ -109,13 +119,17 @@ func BuildCompactedHead(summary, standingNote string, files FileTouchSummary, no
 	if now.IsZero() {
 		ts = time.Now().UnixMilli()
 	}
+	userHead := llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: b.String()}},
+		Timestamp: ts,
+		Synthetic: true,
+	}
+	if nextRole == llm.RoleAssistant {
+		return []llm.Message{userHead}
+	}
 	return []llm.Message{
-		{
-			Role:      llm.RoleUser,
-			Content:   []llm.Content{{Type: "text", Text: b.String()}},
-			Timestamp: ts,
-			Synthetic: true,
-		},
+		userHead,
 		{
 			Role:      llm.RoleAssistant,
 			Content:   []llm.Content{{Type: "text", Text: "Understood. I have the compacted task context and will continue from here."}},
@@ -126,10 +140,12 @@ func BuildCompactedHead(summary, standingNote string, files FileTouchSummary, no
 }
 
 // BuildMechanicalFallbackSummary 在模型不可用或超限时（L3 降级），直接从退休消息提取结构化 6 节本地摘要。
+// 若首部存在上一次压缩的 <task-context>，将其核心摘要保留在 Important Context 中防止二次压缩蒸发早期目标与决策。
 func BuildMechanicalFallbackSummary(retired []llm.Message, files FileTouchSummary, standingNote string) string {
+	priorSummary, body := extractPriorTaskContext(retired)
 	var userGoals []string
 	var lastAssistant string
-	for _, m := range retired {
+	for _, m := range body {
 		if m.Synthetic || m.IsToolResultOnly() {
 			continue
 		}
@@ -171,9 +187,12 @@ func BuildMechanicalFallbackSummary(retired []llm.Message, files FileTouchSummar
 		b.WriteString("- Continue from the recent uncompacted messages below.\n")
 	}
 	b.WriteString("\n## Important Context\n")
+	if priorSummary != "" {
+		b.WriteString("- Carried over from prior compaction:\n" + truncateRunes(priorSummary, 1600) + "\n")
+	}
 	if len(files.ReadFiles) > 0 {
 		b.WriteString("- Inspected files: " + strings.Join(files.ReadFiles, ", ") + "\n")
-	} else {
+	} else if priorSummary == "" {
 		b.WriteString("- Use `recall` to retrieve verbatim snippets from earlier turns.\n")
 	}
 	b.WriteString("\n## Next Steps\n- Proceed with the active tail of the conversation.\n")

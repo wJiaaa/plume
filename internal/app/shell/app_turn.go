@@ -3,9 +3,16 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
+	"path/filepath"
+	"sync"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	chatcomposer "plume/internal/app/chat/composer"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chattools "plume/internal/app/chat/tools"
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
@@ -15,12 +22,18 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 // approvalTimeout 审批卡默认 5 分钟超时自动拒绝（包级变量便于自动化单测注入短超时验证）。
 var approvalTimeout = 5 * time.Minute
 
 func (a *app) startTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+	if view != nil && view.Id != "" && a.Agent != nil {
+		// 主线程入口即刻抢占取消在途空闲压缩，封死创建后台协程前的竞态窗口。
+		a.Agent.DeliveryBus().CancelIdle(view.Id)
+	}
 	now := time.Now()
 	wasFirstTurn := len(view.Messages) == 0 && !isContinue
 	fromWelcome := view.Id == "" && wasFirstTurn
@@ -148,8 +161,10 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		// 发送前实时按当前目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
 		effPerm, promptCfg, retrySrc := a.resolveTurnProjectConfig(sessionID, parentIDSnap, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, globalPermSnap)
 		streamOpts.RetrySource = retrySrc
-		turnAgent.DeliveryBus().BeginTurn(sessionID)
-		defer turnAgent.DeliveryBus().EndTurn(sessionID)
+		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
+		var endOnce sync.Once
+		finishBusTurn := func() { endOnce.Do(endTurn) }
+		defer finishBusTurn()
 
 		deps := turnhost.CallbackDeps{
 			App:                &a.App,
@@ -184,7 +199,12 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			ProviderID:   modelSnap.ProviderID,
 			ModelID:      modelSnap.ModelID,
 			Pricing:      modelPricingSnap,
+			RemoveQueueItem: func(itemID string) {
+				a.removeQueueItemDB(sessionID, itemID)
+			},
 		}, turnhost.BuildTurnCallbacks(deps))
+		// 先于主线程 finishReply 归还总线世代，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
+		finishBusTurn()
 		updateAndNotify(func() {
 			state.CloseThinkingTimer(curReply)
 			if user != nil && res.UserSeq >= 0 {
@@ -195,4 +215,104 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			a.reloadSessions()
 		})
 	}()
+}
+
+// unsteerSessionQueue 清理会话在 DeliveryBus 中残留的插话项，并将队列中未消费的 Steered 项洗白回普通排队：
+// moveToTail=false（中断/报错/停止）保留在队首，moveToTail=true（轮末正常降级）挪至队尾，同步持久化 SQLite。
+func (a *app) unsteerSessionQueue(view *state.SessionView, moveToTail bool) {
+	if view == nil {
+		return
+	}
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().ClearSteered(view.Id)
+	}
+	var demoted, normal []session.QueueItem
+	for _, it := range view.Queue {
+		if it.Steered {
+			it.Steered = false
+			demoted = append(demoted, it)
+		} else {
+			normal = append(normal, it)
+		}
+	}
+	if len(demoted) == 0 {
+		return
+	}
+	if moveToTail {
+		view.Queue = append(normal, demoted...)
+	} else {
+		view.Queue = append(demoted, normal...)
+	}
+	if view.Id == "" || a.Store == nil {
+		return
+	}
+	store, update, sid := a.Store, a.Update, view.Id
+	a.submitQueueDB(func() {
+		if err := store.DemoteSteered(context.Background(), sid, moveToTail); err != nil && update != nil {
+			update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+		}
+	})
+	a.notifyQueueChanged()
+}
+
+func (a *app) notifyQueueChanged() {
+	deskwin.NotifyPopoutWindows(&a.App)
+	if a.Update != nil {
+		a.Update(func() {})
+	}
+}
+
+// scheduleIdleCompactionForView 在本轮正常结束且队列为空时，检查上下文水位并调度热缓存空闲 L1 自动分叉压缩。
+func (a *app) scheduleIdleCompactionForView(view *state.SessionView) {
+	if view == nil || view.Id == "" || view.Disposed || view.Cancel != nil || view.Compacting || len(view.Queue) > 0 || len(view.Messages) <= 6 || a.Agent == nil {
+		return
+	}
+	mdl, ok := chatmodelmenu.ModelForSession(&a.App, view.Id)
+	if !ok {
+		return
+	}
+	used := 0
+	if info, ok := chatcomposer.ContextUsageForSession(&a.App, view.Id); ok {
+		used = info.UsedTokens
+	} else if view.ContextEstimate != nil {
+		e := view.ContextEstimate
+		used = e.SystemPrompt + e.Conventions + e.Memory + e.Tools + e.MCPTools + e.Skills + e.Messages
+	}
+	if !turnhost.ShouldScheduleIdleCompaction(mdl.ContextTokens, used) {
+		return
+	}
+	turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
+		App:          &a.App,
+		View:         view,
+		Agent:        a.Agent,
+		Model:        setproviders.CreateTurnModel(&a.App, mdl),
+		WindowTokens: mdl.ContextTokens,
+		UsedTokens:   used,
+		Update:       a.Update,
+	})
+}
+
+func (a *app) recordTouchedFile(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
+	if view == nil {
+		return
+	}
+	raw := diffPath
+	if raw == "" && (toolName == "read" || toolName == "write" || toolName == "edit") {
+		raw = chattools.ExtractToolJSONString(input, "path")
+	}
+	if raw == "" {
+		return
+	}
+	abs := raw
+	if !filepath.IsAbs(abs) {
+		if cwd == "" {
+			return
+		}
+		abs = filepath.Join(cwd, filepath.FromSlash(raw))
+	}
+	abs = filepath.Clean(abs)
+	if view.TouchedFiles == nil {
+		view.TouchedFiles = map[string]bool{}
+	}
+	view.TouchedFiles[abs] = true
 }

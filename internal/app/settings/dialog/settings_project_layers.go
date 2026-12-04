@@ -116,8 +116,17 @@ func (a *view) ensureProjectLayersLoaded() {
 		return
 	}
 
+	lifeCtx := a.LifeCtx
+	a.TurnWG.Add(1)
 	go func() {
+		defer a.TurnWG.Done()
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
 		found := loadFound()
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
 		update(func() { applyFound(found) })
 	}()
 }

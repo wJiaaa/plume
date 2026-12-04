@@ -1,4 +1,4 @@
-// stale.go 实现超长/被拒请求的两级临时收起（Withhold / Undo）与陈旧工具结果文本精简（始终保留所有 image 块）。
+// stale.go 实现超长/被拒请求的两级临时收起（Withhold / Undo）与供应商超长错误识别（始终保留所有 image 块）。
 package compaction
 
 import (
@@ -12,8 +12,6 @@ import (
 const (
 	// WithholdMinBytes 单条工具输出至少超过 2 KiB 才纳入超长临时收起候选。
 	WithholdMinBytes = 2048
-	// StaleTextKeepBytes 精简陈旧工具结果时保留的头部预览字节数。
-	StaleTextKeepBytes = 512
 )
 
 // ApplyWithheld 在发往模型的请求副本中，将 withheldIDs 集合内的工具结果正文替换为简短占位提示，
@@ -96,47 +94,6 @@ func PickWithholdCandidates(messages []llm.Message, already []string) []string {
 	}
 	return added
 }
-
-// DropStaleResults 在紧急瘦身时将较早步数的工具结果纯文本压到 512 字节以内，但原封不动保留所有 image 块。
-func DropStaleResults(messages []llm.Message, keepRecent int) []llm.Message {
-	if keepRecent < 2 {
-		keepRecent = 2
-	}
-	if len(messages) <= keepRecent {
-		return messages
-	}
-	cutoff := len(messages) - keepRecent
-	var out []llm.Message
-	for i := 0; i < cutoff; i++ {
-		if !messages[i].IsToolResultOnly() {
-			continue
-		}
-		var copied []llm.Content
-		for j, part := range messages[i].Content {
-			if part.Type != "tool_result" || len(part.Result) <= StaleTextKeepBytes {
-				continue
-			}
-			if out == nil {
-				out = make([]llm.Message, len(messages))
-				copy(out, messages)
-			}
-			if copied == nil {
-				copied = make([]llm.Content, len(msgContent(messages[i])))
-				copy(copied, messages[i].Content)
-			}
-			copied[j].Result = safeUTF8Prefix(part.Result, StaleTextKeepBytes) + "\n[Stale tool output condensed]"
-		}
-		if copied != nil {
-			out[i].Content = copied
-		}
-	}
-	if out == nil {
-		return messages
-	}
-	return out
-}
-
-func msgContent(m llm.Message) []llm.Content { return m.Content }
 
 // IsContextOverflowError 识别常见 LLM 供应商返回的上下文窗口超长 / 请求体过大错误。
 func IsContextOverflowError(err error) bool {

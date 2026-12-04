@@ -226,7 +226,7 @@ func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInf
 				}
 				end := min(float32(1), cursor+span)
 				if end > cursor {
-					painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Trim(cursor, end), strokeW, contextSegmentColor(seg.Key, p))
+					painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Trim(cursor, end), strokeW, kit.ContextSegmentColor(seg.Key, p))
 					cursor = end
 				}
 				if cursor >= 1 {
@@ -244,25 +244,6 @@ func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInf
 		a.CloseTransientPopovers()
 		a.ContextMenuOpen = open
 	})
-}
-
-func contextSegmentColor(key string, p theme.Palette) ui.Color {
-	switch key {
-	case "systemPrompt":
-		return p.Accent
-	case "memoryFiles":
-		return p.Violet
-	case "tools":
-		return p.Chart2
-	case "mcpTools":
-		return p.Chart5
-	case "skills":
-		return p.Chart3
-	case "messages":
-		return p.InkMuted
-	default:
-		return p.Line
-	}
 }
 
 // buildConnectMagpieButton 在还没有模型时占着模型按钮的位置，点开设置里的模型页。

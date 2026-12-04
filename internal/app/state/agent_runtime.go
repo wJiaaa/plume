@@ -5,7 +5,6 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
-	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/core/workspace/scratch"
 )
@@ -19,21 +18,11 @@ type ContextSegment struct {
 	Tokens int
 }
 
-// ContextBreakdownState 保存当前会话上下文用量的多色分段与记忆/项目指令文件清单。
-type ContextBreakdownState struct {
-	UsedTokens  int
-	LimitTokens int
-	Measured    bool
-	Segments    []ContextSegment
-	MemoryFiles []session.MemoryFileToken
-}
-
-// AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器、项目告警签名缓存与上下文分段缓存。
+// AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器与项目告警签名缓存。
 type AgentRuntimeState struct {
 	PromptPresets     *prompt.PresetStore
 	ScratchMgr        *scratch.Manager
 	ProjectNoticeSigs map[string]string
-	ContextBreakdown  *ContextBreakdownState
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

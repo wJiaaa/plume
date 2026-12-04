@@ -20,12 +20,15 @@ const (
 
 type recallTool struct{}
 
+// ReadOnly 报告 recall 属于纯只读工具，可在任意权限模式下安全并发执行。
 func (recallTool) ReadOnly() bool { return true }
 
+// Meta 返回 recall 的工具排序与提示词元数据。
 func (recallTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "recall", Kind: prompt.ToolKindView, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回暴露给模型的 recall 工具 JSON Schema 定义。
 func (recallTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "recall",
@@ -41,6 +44,7 @@ func (recallTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 在当前会话完整历史记录中检索关键词并返回居中摘要窗口。
 func (recallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	var args struct {
 		Query string `json:"query"`

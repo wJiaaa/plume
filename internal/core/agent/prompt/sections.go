@@ -10,12 +10,13 @@ import (
 // Tone 表示助手的回复语气风格偏好（默认 friendly，professional 为无修饰基线不占段）。
 type Tone string
 
+// 系统提示词支持的 5 档回复语气常量。
 const (
-	ToneFriendly     Tone = "friendly"
-	ToneProfessional Tone = "professional"
-	ToneConcise      Tone = "concise"
-	ToneCandid       Tone = "candid"
-	ToneHumorous     Tone = "humorous"
+	ToneFriendly     Tone = "friendly"     // 友好温和（默认）
+	ToneProfessional Tone = "professional" // 专业中性（基线不占独立段）
+	ToneConcise      Tone = "concise"      // 极简直截
+	ToneCandid       Tone = "candid"       // 坦率务实
+	ToneHumorous     Tone = "humorous"     // 机智幽默
 )
 
 // NormalizeTone 规范化语气值，未知或空值回退默认 friendly。
@@ -49,16 +50,17 @@ func IsValidTone(raw string) bool {
 // ToolKind 声明工具的行为类别，用于确定性工具排序、提示词动态点名与重复检测清零判断。
 type ToolKind string
 
+// 内置与扩展工具的语义类别常量。
 const (
-	ToolKindView    ToolKind = "view"
-	ToolKindList    ToolKind = "list"
-	ToolKindFind    ToolKind = "find"
-	ToolKindSearch  ToolKind = "search"
-	ToolKindCreate  ToolKind = "create"
-	ToolKindModify  ToolKind = "modify"
-	ToolKindCommand ToolKind = "command"
-	ToolKindWatch   ToolKind = "watch"
-	ToolKindJob     ToolKind = "job"
+	ToolKindView    ToolKind = "view"    // 读取文件或记忆内容
+	ToolKindList    ToolKind = "list"    // 列举目录条目
+	ToolKindFind    ToolKind = "find"    // 通配符查找路径
+	ToolKindSearch  ToolKind = "search"  // 正则检索文本
+	ToolKindCreate  ToolKind = "create"  // 创建或整文件写入
+	ToolKindModify  ToolKind = "modify"  // 局部修改已有文件
+	ToolKindCommand ToolKind = "command" // 执行 Shell 命令
+	ToolKindWatch   ToolKind = "watch"   // 观察状态或流
+	ToolKindJob     ToolKind = "job"     // 管理后台任务
 )
 
 // ToolMeta 描述单个工具用于排序和系统提示词引用的轻量元数据。
@@ -130,49 +132,17 @@ var toneRules = map[Tone]string{
 // BuildSections 按变化频率从低到高构造系统提示词各段，严禁包含日期。
 func BuildSections(in SystemPromptInput) []Section {
 	cwd := filepath.ToSlash(strings.TrimSpace(in.CWD))
-	platform := strings.TrimSpace(in.Platform)
-	if platform == "" {
-		platform = canonicalPlatform(runtime.GOOS)
-	}
 	persona := in.Persona
 	if strings.TrimSpace(persona.Identity) == "" {
 		persona, _ = BuiltinPersona("general")
-	}
-
-	var shellRules []string
-	if in.Shell != nil && hasCommandTool(in.Tools) {
-		shellRules = ShellGuidance(*in.Shell)
-	}
-
-	var envBuilder strings.Builder
-	envBuilder.WriteString("Environment:\n- Platform: ")
-	envBuilder.WriteString(platform)
-	if in.Shell != nil && strings.TrimSpace(in.Shell.Label) != "" {
-		envBuilder.WriteString("\n- Shell: ")
-		envBuilder.WriteString(strings.TrimSpace(in.Shell.Label))
-	}
-	for _, r := range shellRules {
-		envBuilder.WriteString("\n- ")
-		envBuilder.WriteString(r)
-	}
-	envBuilder.WriteString("\n- Git repository: ")
-	if in.IsGitRepo {
-		envBuilder.WriteString("yes")
-	} else {
-		envBuilder.WriteString("no")
-	}
-	if modelName := strings.TrimSpace(in.ModelName); modelName != "" {
-		envBuilder.WriteString("\n- Model: ")
-		envBuilder.WriteString(modelName)
 	}
 
 	sections := []Section{
 		{ID: "identity", Category: "identity", Text: strings.TrimSpace(persona.Identity)},
 		{ID: "guidelines", Category: "guidelines", Text: buildGuidelinesText(persona.Guidelines, in)},
 		{ID: "boundaries", Text: "Boundaries:\n" + bulletLines(boundaryLines())},
-		{ID: "environment", Text: envBuilder.String()},
+		{ID: "environment", Text: buildEnvironmentSectionText(in)},
 	}
-
 	tone := in.Tone
 	if tone == "" {
 		tone = ToneFriendly
@@ -180,7 +150,6 @@ func BuildSections(in SystemPromptInput) []Section {
 	if rule, ok := toneRules[tone]; ok {
 		sections = append(sections, Section{ID: "tone", Text: rule})
 	}
-
 	if globalInst := strings.TrimSpace(in.CustomInstructions); globalInst != "" {
 		sections = append(sections, Section{
 			ID:       "userInstructions",
@@ -188,27 +157,69 @@ func BuildSections(in SystemPromptInput) []Section {
 			Text:     "<global_user_instructions>\nUser's global personal instructions across all projects and chats:\n" + globalInst + "\n</global_user_instructions>",
 		})
 	}
-
-	if len(in.ProjectInstructions) > 0 {
-		blocks := make([]string, 0, len(in.ProjectInstructions))
-		files := make([]SectionFile, 0, len(in.ProjectInstructions))
-		for _, pi := range in.ProjectInstructions {
-			block := "<project_instructions path=\"" + escapeXMLAttr(pi.Path) + "\">\n" + pi.Content + "\n</project_instructions>"
-			blocks = append(blocks, block)
-			files = append(files, SectionFile{Path: pi.Path, Chars: len(block)})
-		}
-		sections = append(sections, Section{
-			ID:       "projectInstructions",
-			Category: "conventions",
-			Text:     "<project_context>\n\nProject-specific instructions and guidelines:\n\n" + strings.Join(blocks, "\n\n") + "\n\n</project_context>",
-			Files:    files,
-		})
+	if projSec, ok := buildProjectInstructionsSection(in.ProjectInstructions); ok {
+		sections = append(sections, projSec)
 	}
+	sections = append(sections, Section{ID: "workspace", Text: buildWorkspaceSectionText(in, cwd)})
+	return sections
+}
 
-	var wsBuilder strings.Builder
-	wsBuilder.WriteString("Current working directory: ")
-	wsBuilder.WriteString(cwd)
+func buildEnvironmentSectionText(in SystemPromptInput) string {
+	platform := strings.TrimSpace(in.Platform)
+	if platform == "" {
+		platform = canonicalPlatform(runtime.GOOS)
+	}
+	var shellRules []string
+	if in.Shell != nil && hasCommandTool(in.Tools) {
+		shellRules = ShellGuidance(*in.Shell)
+	}
+	var b strings.Builder
+	b.WriteString("Environment:\n- Platform: ")
+	b.WriteString(platform)
+	if in.Shell != nil && strings.TrimSpace(in.Shell.Label) != "" {
+		b.WriteString("\n- Shell: ")
+		b.WriteString(strings.TrimSpace(in.Shell.Label))
+	}
+	for _, r := range shellRules {
+		b.WriteString("\n- ")
+		b.WriteString(r)
+	}
+	b.WriteString("\n- Git repository: ")
+	if in.IsGitRepo {
+		b.WriteString("yes")
+	} else {
+		b.WriteString("no")
+	}
+	if modelName := strings.TrimSpace(in.ModelName); modelName != "" {
+		b.WriteString("\n- Model: ")
+		b.WriteString(modelName)
+	}
+	return b.String()
+}
 
+func buildProjectInstructionsSection(items []ProjectInstruction) (Section, bool) {
+	if len(items) == 0 {
+		return Section{}, false
+	}
+	blocks := make([]string, 0, len(items))
+	files := make([]SectionFile, 0, len(items))
+	for _, pi := range items {
+		block := "<project_instructions path=\"" + escapeXMLAttr(pi.Path) + "\">\n" + pi.Content + "\n</project_instructions>"
+		blocks = append(blocks, block)
+		files = append(files, SectionFile{Path: pi.Path, Chars: len(block)})
+	}
+	return Section{
+		ID:       "projectInstructions",
+		Category: "conventions",
+		Text:     "<project_context>\n\nProject-specific instructions and guidelines:\n\n" + strings.Join(blocks, "\n\n") + "\n\n</project_context>",
+		Files:    files,
+	}, true
+}
+
+func buildWorkspaceSectionText(in SystemPromptInput, cwd string) string {
+	var b strings.Builder
+	b.WriteString("Current working directory: ")
+	b.WriteString(cwd)
 	var otherRoots []string
 	for _, root := range in.ProjectRoots {
 		norm := filepath.ToSlash(strings.TrimSpace(root))
@@ -217,27 +228,25 @@ func BuildSections(in SystemPromptInput) []Section {
 		}
 	}
 	if len(otherRoots) > 0 {
-		wsBuilder.WriteString("\n\nThis project also covers these folders — read, search and list them without asking:\n")
+		b.WriteString("\n\nThis project also covers these folders — read, search and list them without asking:\n")
 		for _, r := range otherRoots {
-			wsBuilder.WriteString("- ")
-			wsBuilder.WriteString(r)
-			wsBuilder.WriteByte('\n')
+			b.WriteString("- ")
+			b.WriteString(r)
+			b.WriteByte('\n')
 		}
-		wsBuilder.WriteString("Use absolute paths there; a relative path resolves against the working directory.")
+		b.WriteString("Use absolute paths there; a relative path resolves against the working directory.")
 		if strings.TrimSpace(in.PermissionMode) == "ask" {
-			wsBuilder.WriteString(" Writing there is not free: ")
-			wsBuilder.WriteString(writersAsk(in.Tools))
-			wsBuilder.WriteString(", as for any path outside the working directory.")
+			b.WriteString(" Writing there is not free: ")
+			b.WriteString(writersAsk(in.Tools))
+			b.WriteString(", as for any path outside the working directory.")
 		}
 	}
-
 	if scratch := filepath.ToSlash(strings.TrimSpace(in.ScratchDir)); scratch != "" {
-		wsBuilder.WriteString("\n\nScratch directory: ")
-		wsBuilder.WriteString(scratch)
-		wsBuilder.WriteString("\nFiles that exist only to get this answer — a script to check a hypothesis, downloaded sample data, output you needed once — go here, whether or not the user said so; it is deleted with the conversation. Files the user will keep, run or commit go in the working directory, and nothing else does: no documentation, README or example files they did not ask for.")
+		b.WriteString("\n\nScratch directory: ")
+		b.WriteString(scratch)
+		b.WriteString("\nFiles that exist only to get this answer — a script to check a hypothesis, downloaded sample data, output you needed once — go here, whether or not the user said so; it is deleted with the conversation. Files the user will keep, run or commit go in the working directory, and nothing else does: no documentation, README or example files they did not ask for.")
 	}
-	sections = append(sections, Section{ID: "workspace", Text: wsBuilder.String()})
-	return sections
+	return b.String()
 }
 
 // JoinSections 将非空语义段按 \n\n 连接成最终系统提示词字符串。

@@ -87,7 +87,6 @@ type PresetStore struct {
 	root    string
 	trashFn func(string) error
 	held    map[string]Persona
-	warned  map[string]bool
 }
 
 // NewPresetStore 在 dataDir/prompt 下构造身份预设存储（trashFn 可选，为空时退回 os.Remove）。
@@ -96,7 +95,6 @@ func NewPresetStore(dataDir string, trashFn func(string) error) *PresetStore {
 		root:    filepath.Join(strings.TrimSpace(dataDir), "prompt"),
 		trashFn: trashFn,
 		held:    map[string]Persona{},
-		warned:  map[string]bool{},
 	}
 }
 
@@ -176,12 +174,14 @@ func (s *PresetStore) Save(in SavePresetInput) (PresetItem, error) {
 			if err := os.Remove(s.overridePath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return PresetItem{}, err
 			}
-			return s.builtinItemLocked(id), nil
+			it, _ := s.builtinItemLocked(id)
+			return it, nil
 		}
 		if err := writeJSONAtomic(s.overridePath(id), overrideFile{Identity: identity, Guidelines: guidelines}); err != nil {
 			return PresetItem{}, err
 		}
-		return s.builtinItemLocked(id), nil
+		it, _ := s.builtinItemLocked(id)
+		return it, nil
 	}
 
 	name := strings.TrimSpace(in.Name)
@@ -251,7 +251,7 @@ func (s *PresetStore) Remove(id string) error {
 		s.mu.Unlock()
 		return errors.New(locales.PromptPresetErrNotFound())
 	}
-	if s.readSelectedLocked() == id {
+	if curSel, _ := s.readSelectedLocked(); curSel == id {
 		if err := writeJSONAtomic(s.selectedPath(), selectedFile{ID: "general"}); err != nil {
 			s.mu.Unlock()
 			return err

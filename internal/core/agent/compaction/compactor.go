@@ -24,6 +24,9 @@ const (
 // Summarizer 是用于 L1/L2 压缩总结的抽象模型调用函数。
 type Summarizer func(ctx context.Context, system string, messages []llm.Message, maxTokens int) (string, error)
 
+// ForkSummarizer 是 L1 热缓存分叉总结函数：复用主对话冻结 System/Tools 与已投影前缀，仅在末尾追加总结请求。
+type ForkSummarizer func(ctx context.Context, appendPrompt string, maxTokens int) (string, error)
+
 // CompactRequest 描述一次上下文压缩请求（自动、手动 /compact、空闲 L1 或应急恢复）。
 type CompactRequest struct {
 	SessionID     string
@@ -34,8 +37,10 @@ type CompactRequest struct {
 	LastRequestAt time.Time
 	Now           time.Time
 	Messages      []llm.Message
+	RecordSeqs    []int // 可选：与 Messages 一一对应的数据库真实 Record.Seq，供 CompactionRun.AfterSeq 精确定位。
 	Record        session.ContextRecord
 	Summarize     Summarizer
+	ForkSummarize ForkSummarizer
 	Artifacts     *scratch.ArtifactStore
 }
 
@@ -82,20 +87,19 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	}
 	budget := ComputeBudget(req.WindowTokens)
 	effective := EffectiveMessages(req.Messages, req.Record)
-	splitEff := ChooseSplitIndex(effective, budget.KeepTailBudget)
-	if splitEff <= 0 {
-		return CompactResult{Compacted: false, Record: req.Record}, nil
-	}
 
-	// 将有效视图中的切分点映射回原始消息列表的真实下标 keptFrom（仅采信仍然有效的历史边界）。
+	// 先确定上一次仍然有效的历史压缩头长度，防止切分点卡死在旧压缩头边界或二次压缩丢失历史文件清单。
 	prevHeadLen := 0
 	prevKeptFrom := 0
+	var prevEntry *session.CompactionEntry
 	if last, ok := activeCompaction(req.Messages, req.Record); ok {
 		prevHeadLen = len(last.Head)
 		prevKeptFrom = last.KeptFrom
+		cp := last
+		prevEntry = &cp
 	}
+	splitEff := ChooseSplitIndexAfter(effective, budget.KeepTailBudget, max(1, prevHeadLen))
 	if splitEff <= prevHeadLen {
-		// 切分点未越过上一轮压缩头，推进量为零，不原地重复压缩旧摘要。
 		return CompactResult{Compacted: false, Record: req.Record}, nil
 	}
 	keptFrom := prevKeptFrom + (splitEff - prevHeadLen)
@@ -105,6 +109,9 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 
 	retired := effective[:splitEff]
 	files := ExtractTouchedFiles(retired)
+	if prevEntry != nil {
+		files = mergePriorTouchedFiles(files, prevEntry.ReadFiles, prevEntry.WrittenFiles)
+	}
 	beforeCount := len(effective)
 
 	summary, via, err := summarizeWithFallback(ctx, req, retired, files, now)
@@ -112,12 +119,16 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 		return CompactResult{Compacted: false, Record: req.Record}, err
 	}
 
-	var head []llm.Message
+	nextRole := req.Messages[keptFrom].Role
+	summaryText := summary
 	if via == "dropped" {
 		// L4 极端降级：不附加长摘要，仅放一条极简边界声明。
-		head = BuildCompactedHead("## Goal\n- Earlier messages dropped to fit model context window.", req.Note, files, now)
-	} else {
-		head = BuildCompactedHead(summary, req.Note, files, now)
+		summaryText = "## Goal\n- Earlier messages dropped to fit model context window."
+	}
+	head := BuildCompactedHeadForNext(summaryText, req.Note, files, now, nextRole)
+	afterSeq := keptFrom - 1
+	if keptFrom-1 < len(req.RecordSeqs) {
+		afterSeq = req.RecordSeqs[keptFrom-1]
 	}
 
 	entry := session.CompactionEntry{
@@ -136,7 +147,7 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	run := session.CompactionRun{
 		ID:         fmt.Sprintf("cmp-%d", now.UnixNano()),
 		At:         now.UnixMilli(),
-		AfterSeq:   keptFrom - 1,
+		AfterSeq:   afterSeq,
 		AfterStamp: req.Messages[keptFrom-1].Timestamp,
 		Manual:     req.Manual,
 		Note:       strings.TrimSpace(req.Note),
@@ -162,15 +173,22 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 
 func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []llm.Message, files FileTouchSummary, now time.Time) (string, string, error) {
 	hot := !req.LastRequestAt.IsZero() && now.Sub(req.LastRequestAt) <= HotCacheWindow
+	hasModel := req.ForkSummarize != nil || req.Summarize != nil
 	// 空闲压缩严格仅走热缓存 L1：无模型或已过期立刻撤回，绝不静默降级覆盖上下文。
-	if req.IdleOnly && (req.Summarize == nil || !hot) {
+	if req.IdleOnly && (!hasModel || !hot) {
 		return "", "", context.Canceled
 	}
 
-	// L1：热缓存 4.5 分钟内直接分叉复用前缀缓存做单次总结。
-	if req.Summarize != nil && hot {
-		if hot {
-			promptText := buildSummaryRequestText(req.Note)
+	// L1：热缓存 4.5 分钟内优先通过 ForkSummarize 复用主对话冻结 System/Tools/前缀命中 Prompt Cache。
+	if hasModel && hot {
+		promptText := buildSummaryRequestText(req.Note)
+		var (
+			text string
+			err  error
+		)
+		if req.ForkSummarize != nil {
+			text, err = req.ForkSummarize(ctx, promptText, 2048)
+		} else {
 			forkMsgs := make([]llm.Message, 0, len(retired)+1)
 			forkMsgs = append(forkMsgs, retired...)
 			forkMsgs = append(forkMsgs, llm.Message{
@@ -179,12 +197,13 @@ func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []ll
 				Timestamp: now.UnixMilli(),
 				Synthetic: true,
 			})
-			if text, err := req.Summarize(ctx, SummaryPromptSystem, forkMsgs, 2048); err == nil && strings.TrimSpace(text) != "" {
-				return strings.TrimSpace(text), "fork", nil
-			}
+			text, err = req.Summarize(ctx, SummaryPromptSystem, forkMsgs, 2048)
+		}
+		if err == nil && strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text), "fork", nil
 		}
 		if req.IdleOnly {
-			// 空闲压缩仅跑 L1；未命中热缓存或调用失败直接撤回不降级。
+			// 空闲压缩仅跑 L1；调用失败或被抢占取消直接撤回不降级。
 			return "", "", context.Canceled
 		}
 	}
@@ -210,31 +229,19 @@ func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []ll
 }
 
 func summarizeIndependentChunked(ctx context.Context, sumFn Summarizer, retired []llm.Message, note string, now time.Time) (string, bool) {
-	chunks := splitMessagesIntoChunks(retired, IndependentChunkTokens, IndependentMaxChunks)
-	runningSummary := ""
+	runningSummary, body := extractPriorTaskContext(retired)
+	chunks := splitMessagesIntoChunks(body, IndependentChunkTokens, IndependentMaxChunks)
+	if len(chunks) == 0 {
+		return runningSummary, runningSummary != ""
+	}
 	for i, ch := range chunks {
 		if ctx.Err() != nil {
 			return "", false
 		}
-		var b strings.Builder
-		if runningSummary != "" {
-			b.WriteString("Existing rolling summary so far:\n")
-			b.WriteString(runningSummary)
-			b.WriteString("\n\nIntegrate the next conversation segment below into an updated 6-section summary:\n")
-		} else {
-			b.WriteString(fmt.Sprintf("Summarize segment %d/%d of the conversation below:\n", i+1, len(chunks)))
-		}
-		for _, m := range ch {
-			if txt := strings.TrimSpace(m.Text()); txt != "" {
-				b.WriteString(fmt.Sprintf("[%s]: %s\n", m.Role, truncateRunes(txt, 1200)))
-			}
-		}
-		if strings.TrimSpace(note) != "" {
-			b.WriteString("\nFocus especially on: " + strings.TrimSpace(note) + "\n")
-		}
+		prompt := formatChunkSummaryPrompt(runningSummary, ch, i, len(chunks), note)
 		out, err := sumFn(ctx, SummaryPromptSystem, []llm.Message{{
 			Role:      llm.RoleUser,
-			Content:   []llm.Content{{Type: "text", Text: b.String()}},
+			Content:   []llm.Content{{Type: "text", Text: prompt}},
 			Timestamp: now.UnixMilli(),
 		}}, 2048)
 		if err != nil || strings.TrimSpace(out) == "" {
@@ -243,6 +250,93 @@ func summarizeIndependentChunked(ctx context.Context, sumFn Summarizer, retired 
 		runningSummary = strings.TrimSpace(out)
 	}
 	return runningSummary, runningSummary != ""
+}
+
+// extractPriorTaskContext 识别二次压缩时位于 retired 首部的旧 <task-context>（及可选 <standing-request>）摘要，
+// 原样作为初始滚动摘要而不经短截断；使用 LastIndex 防正文内嵌闭合标签提前截断。
+func extractPriorTaskContext(retired []llm.Message) (string, []llm.Message) {
+	if len(retired) == 0 || !retired[0].Synthetic {
+		return "", retired
+	}
+	txt := retired[0].Text()
+	start := strings.Index(txt, "<task-context>")
+	end := strings.LastIndex(txt, "</task-context>")
+	if start < 0 || end <= start+len("<task-context>") {
+		return "", retired
+	}
+	prior := strings.TrimSpace(txt[start+len("<task-context>") : end])
+	if srStart := strings.Index(txt, "<standing-request>"); srStart >= 0 {
+		if srEnd := strings.LastIndex(txt, "</standing-request>"); srEnd > srStart+len("<standing-request>") {
+			if sr := strings.TrimSpace(txt[srStart+len("<standing-request>") : srEnd]); sr != "" {
+				prior += "\n\nStanding requirement from earlier compaction:\n" + sr
+			}
+		}
+	}
+	skip := 1
+	if len(retired) > 1 && retired[1].Synthetic && retired[1].Role == llm.RoleAssistant {
+		skip = 2
+	}
+	return prior, retired[skip:]
+}
+
+func mergePriorTouchedFiles(cur FileTouchSummary, prevRead, prevWritten []string) FileTouchSummary {
+	mergeUnique := func(newer, older []string, limit int) []string {
+		seen := make(map[string]bool, len(newer)+len(older))
+		out := make([]string, 0, min(limit, len(newer)+len(older)))
+		for _, list := range [][]string{newer, older} {
+			for _, p := range list {
+				if p == "" || seen[p] {
+					continue
+				}
+				seen[p] = true
+				out = append(out, p)
+				if len(out) >= limit {
+					return out
+				}
+			}
+		}
+		return out
+	}
+	return FileTouchSummary{
+		ReadFiles:    mergeUnique(cur.ReadFiles, prevRead, 20),
+		WrittenFiles: mergeUnique(cur.WrittenFiles, prevWritten, 20),
+	}
+}
+
+func formatChunkSummaryPrompt(runningSummary string, ch []llm.Message, idx, total int, note string) string {
+	var b strings.Builder
+	if runningSummary != "" {
+		b.WriteString("Existing rolling summary so far:\n")
+		b.WriteString(runningSummary)
+		b.WriteString("\n\nIncrementally integrate the next conversation segment below into an updated 6-section summary:\n")
+	} else {
+		b.WriteString(fmt.Sprintf("Summarize segment %d/%d of the conversation below:\n", idx+1, total))
+	}
+	for _, m := range ch {
+		appendMessageSummaryLines(&b, m)
+	}
+	if strings.TrimSpace(note) != "" {
+		b.WriteString("\nFocus especially on: " + strings.TrimSpace(note) + "\n")
+	}
+	return b.String()
+}
+
+func appendMessageSummaryLines(b *strings.Builder, m llm.Message) {
+	if txt := strings.TrimSpace(m.Text()); txt != "" {
+		b.WriteString(fmt.Sprintf("[%s]: %s\n", m.Role, truncateRunes(txt, 1200)))
+	}
+	for _, part := range m.Content {
+		switch part.Type {
+		case "tool_use":
+			b.WriteString(fmt.Sprintf("[tool_use %s]: %s\n", part.Name, truncateRunes(string(part.Input), 300)))
+		case "tool_result":
+			tag := "ok"
+			if part.IsError {
+				tag = "error"
+			}
+			b.WriteString(fmt.Sprintf("[tool_result %s %s]: %s\n", part.Name, tag, truncateRunes(part.Result, 600)))
+		}
+	}
 }
 
 func splitMessagesIntoChunks(msgs []llm.Message, maxTokPerChunk, maxChunks int) [][]llm.Message {

@@ -55,6 +55,11 @@ func CurrentContextUsage(a *state.App) (state.ContextUsageInfo, bool) {
 	return (&view{App: a}).currentContextUsage()
 }
 
+// ContextUsageForSession 返回指定会话的上下文窗口用量与多色分段明细（供主窗与独立窗复用）。
+func ContextUsageForSession(a *state.App, sessionID string) (state.ContextUsageInfo, bool) {
+	return (&view{App: a}).contextUsageForSession(sessionID)
+}
+
 func EnsureLocalExtensionsLoaded(a *state.App) {
 	(&view{App: a}).ensureLocalExtensionsLoaded()
 }

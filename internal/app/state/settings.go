@@ -58,17 +58,19 @@ type SettingsUIState struct {
 	StorageRangeBusy bool
 }
 
+// SettingsSectionID 标识设置弹窗左侧导航的各个分组。
 type SettingsSectionID string
 
+// 设置弹窗各分组 ID 常量。
 const (
-	SecAppearance      SettingsSectionID = "appearance"
-	SecGeneral         SettingsSectionID = "general"
-	SecPersonalization SettingsSectionID = "personalization"
-	SecModels          SettingsSectionID = "models"
-	SecCommands        SettingsSectionID = "commands"
-	SecStorage         SettingsSectionID = "storage"
-	SecArchived        SettingsSectionID = "archived"
-	SecAbout           SettingsSectionID = "about"
+	SecAppearance      SettingsSectionID = "appearance"      // 外观与主题
+	SecGeneral         SettingsSectionID = "general"         // 常规与项目配置层
+	SecPersonalization SettingsSectionID = "personalization" // 个性化（全局指令、语气、身份预设）
+	SecModels          SettingsSectionID = "models"          // 模型与供应商
+	SecCommands        SettingsSectionID = "commands"        // 自定义斜杠命令
+	SecStorage         SettingsSectionID = "storage"         // 本地存储与清理
+	SecArchived        SettingsSectionID = "archived"        // 已归档会话
+	SecAbout           SettingsSectionID = "about"           // 关于与更新
 )
 
 type AppearanceFontsState struct {

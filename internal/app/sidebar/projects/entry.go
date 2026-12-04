@@ -8,6 +8,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 	"time"
 )
@@ -166,4 +167,12 @@ func SetGlobalProjectSortMode(a *state.App, mode string) {
 
 func WriteProjectsInOrder(a *state.App) {
 	(&view{App: a}).writeProjectsInOrder()
+}
+
+// FormatGroupedInt 将非负整数按千分位格式化（委托给 internal/ui/atoms/display.FormatGroupedInt）。
+func FormatGroupedInt(n int) string {
+	if n < 0 {
+		n = -n
+	}
+	return display.FormatGroupedInt(n)
 }

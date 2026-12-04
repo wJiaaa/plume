@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"math"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state/kit"
 	"strings"
@@ -170,6 +171,17 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	// 按非插话的用户消息切分完整回合；Steered 插话留在当前回合内不递增 turn、不切碎回合统计与唯一页脚。
 	// 同时在相邻已完成助手回复切换模型时插入 ModelSwitchRow，并按 AfterSeq 挂载 CompactionRow。
 	emittedRun := make([]bool, len(compactionRuns))
+	hasPendingRunBefore := func(maxSeq int) bool {
+		if maxSeq < 0 {
+			return false
+		}
+		for rIdx := range compactionRuns {
+			if !emittedRun[rIdx] && compactionRuns[rIdx].AfterSeq >= 0 && compactionRuns[rIdx].AfterSeq <= maxSeq {
+				return true
+			}
+		}
+		return false
+	}
 	emitRunsUpTo := func(maxSeq int) {
 		for rIdx := range compactionRuns {
 			if emittedRun[rIdx] {
@@ -206,32 +218,18 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 		roundStats := computeTurnStats(roundAssts)
 		isLastRound := roundEnd == len(messages)
-		var footerTarget *state.ChatMessage
-		footerIdx := -1
-		if !(running && isLastRound) {
-			for k := len(roundAssts) - 1; k >= 0; k-- {
-				if replySettled(roundAssts[k]) {
-					if strings.TrimSpace(roundAssts[k].Text) != "" {
-						footerTarget = roundAssts[k]
-						footerIdx = k
-					}
-					break
-				}
-			}
-		}
-		roundTrailer := false
-		if footerIdx >= 0 {
-			for _, later := range roundAssts[footerIdx:] {
-				if len(later.ToolCalls) > 0 {
-					roundTrailer = true
-					break
-				}
-			}
-		}
+		footerTarget, roundTrailer := planRoundFooter(roundAssts, running, isLastRound)
+		deferredRoundSeq := -1
 
 		for k := roundStart; k < roundEnd; {
 			m := messages[k]
 			if m.Mine {
+				// 先挂载落在隐藏 tool_result 等前序 seq 上的压缩行；若本条是在途新消息（Seq < 0），先发射全部历史已落盘压缩行防掉底闪跳。
+				if m.Seq < 0 {
+					emitRunsUpTo(math.MaxInt)
+				} else if m.Seq > 0 {
+					emitRunsUpTo(m.Seq - 1)
+				}
 				showTime := !m.Steered && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
 					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
 					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
@@ -269,25 +267,51 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				k++
 			}
 			seg := messages[segStart:k]
-			for _, tm := range seg {
+			isFinalSegOfRound := k == roundEnd
+			subStart := 0
+			maxSegSeq := -1
+			for idx, tm := range seg {
+				if tm.Seq > maxSegSeq {
+					maxSegSeq = tm.Seq
+				}
+				cutSeq := -1
+				if tm.Seq < 0 {
+					cutSeq = math.MaxInt
+				} else if tm.Seq > 0 {
+					cutSeq = tm.Seq - 1
+				}
+				needRunCut := cutSeq >= 0 && hasPendingRunBefore(cutSeq)
+				modelChanged := tm.Done && tm.ModelID != "" && lastCompletedModel != "" && lastCompletedModel != tm.ModelID
+				if (needRunCut || modelChanged) && idx > subStart {
+					emitAssistantSeg(seg[subStart:idx], false, turn, roundStats, footerTarget, roundTrailer)
+					subStart = idx
+				}
+				if needRunCut {
+					emitRunsUpTo(cutSeq)
+				}
+				if modelChanged {
+					items = append(items, state.TranscriptItem{
+						Kind:      state.ItemModelSwitch,
+						Key:       fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
+						TopGap:    10,
+						Turn:      turn,
+						FromModel: lastCompletedModel,
+						ToModel:   tm.ModelID,
+					})
+				}
 				if tm.Done && tm.ModelID != "" {
-					if lastCompletedModel != "" && lastCompletedModel != tm.ModelID {
-						items = append(items, state.TranscriptItem{
-							Kind:      state.ItemModelSwitch,
-							Key:       fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
-							TopGap:    10,
-							Turn:      turn,
-							FromModel: lastCompletedModel,
-							ToModel:   tm.ModelID,
-						})
-					}
 					lastCompletedModel = tm.ModelID
-					break
 				}
 			}
-			emitAssistantSeg(seg, isLastRound && k == roundEnd, turn, roundStats, footerTarget, roundTrailer)
-			if lastMsg := seg[len(seg)-1]; lastMsg.Seq >= 0 {
-				emitRunsUpTo(lastMsg.Seq)
+			if subStart < len(seg) {
+				emitAssistantSeg(seg[subStart:], isLastRound && isFinalSegOfRound, turn, roundStats, footerTarget, roundTrailer)
+			}
+			if maxSegSeq >= 0 {
+				if isFinalSegOfRound && roundTrailer && footerTarget != nil {
+					deferredRoundSeq = maxSegSeq
+				} else {
+					emitRunsUpTo(maxSegSeq)
+				}
 			}
 		}
 		if roundTrailer && footerTarget != nil {
@@ -299,6 +323,9 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				Msg:       footerTarget,
 				TurnStats: roundStats,
 			})
+		}
+		if deferredRoundSeq >= 0 {
+			emitRunsUpTo(deferredRoundSeq)
 		}
 		roundStart = roundEnd
 	}
@@ -360,33 +387,4 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 	}
 	return items
-}
-
-// replySettled 对齐旧 Plume turns.ts settled：这条回复停在了这里（正常答完、出错、被停下），
-// 而不是还在写或交给了工具、后面还有。
-func replySettled(m *state.ChatMessage) bool {
-	if !m.Done {
-		return false
-	}
-	return len(m.ToolCalls) == 0 || m.Stopped || m.Failed != ""
-}
-
-// thinkingStillWriting 对齐旧 Plume turn-blocks.ts thinkingLive：推理还在写，后面什么都还没有。
-func thinkingStillWriting(m *state.ChatMessage) bool {
-	return !m.Done && strings.TrimSpace(m.Text) == "" && len(m.ToolCalls) == 0
-}
-
-func hasVisibleRetryRows(m *state.ChatMessage) bool {
-	if m == nil {
-		return false
-	}
-	if m.Retry != nil {
-		return true
-	}
-	for _, r := range m.Retries {
-		if r.Outcome != "gave_up" {
-			return true
-		}
-	}
-	return false
 }

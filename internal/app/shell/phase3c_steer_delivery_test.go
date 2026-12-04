@@ -3,11 +3,13 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -228,5 +230,193 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 	h2.tester.Frame()
 	if _, ok := h2.tester.Find(locales.ChatContinue()); !ok {
 		t.Fatal("末条无助手回复（last==nil）但带 LastStop 时，真渲染必须显示 ResumeRow 的继续按钮")
+	}
+}
+
+func TestPhase3CSteeredQueueClearedOnStopAndTurnEndNoDuplicateSend(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	blockCh := make(chan struct{})
+	enteredCh := make(chan struct{})
+	var callCount atomic.Int32
+	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+		return &blockOnceModel{entered: enteredCh, release: blockCh, calls: &callCount}
+	}
+
+	// 启动一轮在途对话并在运行中提升一条队列项为 Steered（同步写入 DeliveryBus）。
+	h.sendByEnter("开始执行长任务")
+	<-enteredCh
+	h.applyUntil("等待会话ID落库回写", func() bool {
+		v := h.app.CurrentView()
+		return v != nil && v.Id != ""
+	})
+	view := h.app.CurrentView()
+	h.app.enqueueToView(view, "普通排队尾巴", nil)
+	h.app.enqueueToView(view, "待插话消息", nil)
+	steerID := view.Queue[len(view.Queue)-1].ID
+	h.app.promoteQueueItemToSteer(view, steerID)
+	if !view.Queue[0].Steered || view.Queue[0].ID != steerID {
+		t.Fatalf("提升后插话项应位于队首且 Steered=true，got=%+v", view.Queue)
+	}
+
+	// 用户点击停止（走统一 stopSession）：应立即清 DeliveryBus、洗白 Steered 且保留该条在队首（用户意图优先）。
+	h.app.stopSession(view.Id)
+	h.applyUntil("等待停止收尾", func() bool { return view.Cancel == nil })
+	if len(view.Queue) != 2 || view.Queue[0].ID != steerID || view.Queue[0].Steered {
+		t.Fatalf("用户停止后插话项应保队首并洗白 Steered，got=%+v", view.Queue)
+	}
+	if item, _, ok := h.app.Agent.DeliveryBus().PeekSteered(view.Id); ok {
+		t.Fatalf("停止后 DeliveryBus 不得残留幽灵 Steered 项，got=%+v", item)
+	}
+
+	// 验证轮末未消费的 Steered 项通过 unsteerSessionQueue(moveToTail=true) 洗白并回队尾，且 SQLite 与内存完全同序。
+	view.Queue[0].Steered = true
+	h.app.Agent.DeliveryBus().PushSteered(view.Id, view.Queue[0])
+	h.app.submitQueueDB(func() {
+		_ = h.store.PromoteQueueItem(context.Background(), view.Id, steerID, true)
+	})
+	h.app.unsteerSessionQueue(view, true)
+	if view.Queue[len(view.Queue)-1].ID != steerID || view.Queue[len(view.Queue)-1].Steered {
+		t.Fatalf("轮末未消费插话项应洗白并退回队尾，got=%+v", view.Queue)
+	}
+	if item, _, ok := h.app.Agent.DeliveryBus().PeekSteered(view.Id); ok {
+		t.Fatalf("轮末洗白后 DeliveryBus 必须为空，got=%+v", item)
+	}
+	h.app.closeQueueDBWriter()
+	dbQueue, err := h.store.ListQueue(context.Background(), view.Id)
+	if err != nil || len(dbQueue) != 2 || dbQueue[1].ID != steerID || dbQueue[1].Steered {
+		t.Fatalf("SQLite 队列顺序必须与内存完全一致（steerID 移至队尾且洗白），got=%+v err=%v", dbQueue, err)
+	}
+}
+
+type blockOnceModel struct {
+	entered chan struct{}
+	release chan struct{}
+	calls   *atomic.Int32
+}
+
+func (m *blockOnceModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
+}
+
+func (m *blockOnceModel) StreamWithOptions(ctx context.Context, _ []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+	if m.calls.Add(1) == 1 {
+		close(m.entered)
+		select {
+		case <-ctx.Done():
+			return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopAborted}, nil
+		case <-m.release:
+		}
+	}
+	if cb.OnText != nil {
+		cb.OnText("ok")
+	}
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone}, nil
+}
+
+func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	ctx := context.Background()
+	s, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for i := 0; i < 10; i++ {
+		role := llm.RoleUser
+		if i%2 == 1 {
+			role = llm.RoleAssistant
+		}
+		_ = h.store.Append(ctx, s.ID, llm.Message{
+			Role:       role,
+			Content:    []llm.Content{{Type: "text", Text: strings.Repeat("空闲热缓存压缩测试上下文 ", 320)}},
+			Timestamp:  now.Add(time.Duration(i-15) * time.Second).UnixMilli(),
+			FinishedAt: now.Add(time.Duration(i-15) * time.Second).UnixMilli(),
+		})
+	}
+	h.app.openSession(s.ID)
+	h.applyUntil("加载长会话", func() bool {
+		v := h.app.Views[s.ID]
+		return v != nil && !v.Loading && len(v.Messages) == 10
+	})
+	view := h.app.Views[s.ID]
+	view.Messages[len(view.Messages)-1].FinishedAt = now.Add(-30 * time.Second)
+
+	// 1. 正常空闲达到 ≥75% 有效输入阈值：经 DeliveryBus.OnIdle + AcquireIdleJob 触发 L1 热缓存压缩。
+	scheduled := turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
+		App:          &h.app.App,
+		View:         view,
+		Agent:        h.app.Agent,
+		Model:        compactStubModel{},
+		WindowTokens: 32_000,
+		UsedTokens:   26_000,
+		Update:       h.app.Update,
+	})
+	if !scheduled {
+		t.Fatal("满足热缓存与 75% 阈值时应成功调度空闲压缩")
+	}
+	h.applyUntil("等待空闲热缓存压缩落盘", func() bool {
+		return len(view.CompactionRuns) > 0 && view.ContextEstimate != nil && view.ContextEstimate.Compacted
+	})
+	if view.CompactionRuns[0].Via != "fork" {
+		t.Fatalf("空闲压缩必须走热缓存 L1 fork，got via=%q", view.CompactionRuns[0].Via)
+	}
+
+	// 2. 抢占取消：若空闲任务在途期间新轮 BeginTurn 抢占，取消 ctx 且绝不把过期结果写回视图。
+	s2, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		role := llm.RoleUser
+		if i%2 == 1 {
+			role = llm.RoleAssistant
+		}
+		_ = h.store.Append(ctx, s2.ID, llm.Message{
+			Role:      role,
+			Content:   []llm.Content{{Type: "text", Text: strings.Repeat("抢占测试上下文 ", 320)}},
+			Timestamp: now.Add(time.Duration(i-15) * time.Second).UnixMilli(),
+		})
+	}
+	h.app.openSession(s2.ID)
+	h.applyUntil("加载会话 s2", func() bool {
+		v := h.app.Views[s2.ID]
+		return v != nil && !v.Loading && len(v.Messages) == 10
+	})
+	v2 := h.app.Views[s2.ID]
+	v2.Messages[len(v2.Messages)-1].FinishedAt = now.Add(-20 * time.Second)
+
+	enteredIdle := make(chan struct{})
+	releaseIdle := make(chan struct{})
+	var idleCalls atomic.Int32
+	idleModel := &blockOnceModel{entered: enteredIdle, release: releaseIdle, calls: &idleCalls}
+	if !turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
+		App:          &h.app.App,
+		View:         v2,
+		Agent:        h.app.Agent,
+		Model:        idleModel,
+		WindowTokens: 32_000,
+		UsedTokens:   26_000,
+		Update:       h.app.Update,
+	}) {
+		t.Fatal("s2 应调度空闲压缩")
+	}
+	<-enteredIdle
+	// 模拟用户突然开口：BeginTurn 立即抢占取消在途空闲作业。
+	endTurn := h.app.Agent.DeliveryBus().BeginTurn(s2.ID)
+	endTurn()
+	close(releaseIdle)
+	h.app.TurnWG.Wait()
+	// 排空主线程待执行的 Update 队列，确保没有任何延迟回调脏写视图或 SQLite。
+	for len(h.updates) > 0 {
+		fn := <-h.updates
+		fn()
+	}
+	if len(v2.CompactionRuns) != 0 {
+		t.Fatalf("被新轮抢占取消的空闲压缩不得写入 CompactionRuns，got=%+v", v2.CompactionRuns)
+	}
+	if rec, cErr := h.store.Context(ctx, s2.ID); cErr != nil || len(rec.Compactions) != 0 {
+		t.Fatalf("被抢占取消的空闲压缩不得写入 SQLite Compactions，got=%+v err=%v", rec.Compactions, cErr)
 	}
 }

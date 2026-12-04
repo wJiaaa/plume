@@ -72,6 +72,22 @@ func IsLocalBuiltinSlashCommand(text string) bool {
 	return ok && inv.Trigger == '/' && (inv.Name == "clear" || inv.Name == "commands")
 }
 
+// IsOfflineExecutableCommand 判断原始输入是否为离线即可触发的本地命令（/clear、/commands、/compact 与 @compact）。
+func IsOfflineExecutableCommand(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	if IsLocalBuiltinSlashCommand(trimmed) {
+		return true
+	}
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name == "compact" {
+		return true
+	}
+	_, ok := commands.ParseAtCompactCommand(trimmed)
+	return ok
+}
+
 // ResolveCommandArgHint 在输入行首已构成无参数 /命令且匹配命令声明了 argument-hint 时返回提示信息。
 func ResolveCommandArgHint(m locales.Messages, raw string, cmds []commands.DiskCommand) (invName, cmdName, argHint string, hasHint bool) {
 	trimmed := strings.TrimSpace(raw)
@@ -96,4 +112,24 @@ func BuildCommandArgHintRow(c *ui.Context, p theme.Palette, key string, padX flo
 		ui.Icon(c, icons.SquareTerminal).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
 		ui.Text(c, "/"+name+" "+hint).Font("monospace").FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
 	})
+}
+
+// ContextSegmentColor 返回上下文用量 7 色分段条与图例共享的主题语义色（唯一事实源）。
+func ContextSegmentColor(key string, p theme.Palette) ui.Color {
+	switch key {
+	case "systemPrompt":
+		return p.Accent
+	case "memoryFiles":
+		return p.Violet
+	case "tools":
+		return p.Chart2
+	case "mcpTools":
+		return p.Chart5
+	case "skills":
+		return p.Chart3
+	case "messages":
+		return p.InkMuted
+	default:
+		return p.Line
+	}
 }

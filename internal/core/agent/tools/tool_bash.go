@@ -24,6 +24,8 @@ import (
 type bashTool struct{}
 
 func (bashTool) ReadOnly() bool { return false }
+
+// Meta 返回 bash 命令工具的元数据。
 func (bashTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "bash", Kind: prompt.ToolKindCommand, Plugin: "plume.tools", Builtin: true}
 }
@@ -163,7 +165,12 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	cmd.Stderr = streamW
 	runErr := cmd.Run()
 	streamW.Flush()
-	output := truncateOutput(strings.TrimRight(streamW.String(), "\n"))
+	rawOut := strings.TrimRight(streamW.String(), "\n")
+	output := rawOut
+	// 注入 ArtifactStore 时交由上层 compaction.FreshView（32 KiB 溢出落盘 artifact://），否则保留 24 KiB 硬截断。
+	if tc == nil || tc.Artifacts == nil {
+		output = truncateOutput(rawOut)
+	}
 	if output == "" {
 		output = "（没有输出）"
 	}

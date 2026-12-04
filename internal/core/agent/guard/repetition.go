@@ -47,11 +47,16 @@ type repeatEntry struct {
 	count           int
 }
 
+type repeatRef struct {
+	originToolUseID string
+	attempt         int
+}
+
 // RepetitionWatch 按会话维度追踪连续相同工具调用/结果与翻页打转；点「继续」复用同一实例不重置计数。
 type RepetitionWatch struct {
 	mu           sync.Mutex
 	exact        map[string]*repeatEntry
-	replaced     map[string]string // duplicateToolUseID -> originToolUseID
+	replaced     map[string]repeatRef // duplicateToolUseID -> {originToolUseID, attempt}
 	pageKey      string
 	pageCount    int
 	pageNotified bool
@@ -61,7 +66,7 @@ type RepetitionWatch struct {
 func NewRepetitionWatch() *RepetitionWatch {
 	return &RepetitionWatch{
 		exact:    map[string]*repeatEntry{},
-		replaced: map[string]string{},
+		replaced: map[string]repeatRef{},
 	}
 }
 
@@ -73,7 +78,7 @@ func (w *RepetitionWatch) ResetForNewUserTurn() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.exact = map[string]*repeatEntry{}
-	w.replaced = map[string]string{}
+	w.replaced = map[string]repeatRef{}
 	w.pageKey = ""
 	w.pageCount = 0
 	w.pageNotified = false
@@ -103,7 +108,7 @@ func (w *RepetitionWatch) Record(toolUseID, name, kind string, input json.RawMes
 	} else {
 		ent.count++
 		if ent.count >= RepeatNudgeAt && toolUseID != "" && ent.originToolUseID != "" && toolUseID != ent.originToolUseID {
-			w.replaced[toolUseID] = ent.originToolUseID
+			w.replaced[toolUseID] = repeatRef{originToolUseID: ent.originToolUseID, attempt: ent.count}
 		}
 	}
 
@@ -161,7 +166,7 @@ func (w *RepetitionWatch) ReplaceRepeats(messages []llm.Message, excludedOriginS
 		w.mu.Unlock()
 		return messages
 	}
-	snap := make(map[string]string, len(w.replaced))
+	snap := make(map[string]repeatRef, len(w.replaced))
 	for k, v := range w.replaced {
 		snap[k] = v
 	}
@@ -192,8 +197,8 @@ func (w *RepetitionWatch) ReplaceRepeats(messages []llm.Message, excludedOriginS
 			if part.Type != "tool_result" || part.ToolUseID == "" {
 				continue
 			}
-			originID, isDup := snap[part.ToolUseID]
-			if !isDup || !present[originID] {
+			ref, isDup := snap[part.ToolUseID]
+			if !isDup || !present[ref.originToolUseID] {
 				continue
 			}
 			if out == nil {
@@ -204,7 +209,10 @@ func (w *RepetitionWatch) ReplaceRepeats(messages []llm.Message, excludedOriginS
 				copiedContent = make([]llm.Content, len(msg.Content))
 				copy(copiedContent, msg.Content)
 			}
-			copiedContent[j].Result = fmt.Sprintf("[Duplicate tool output omitted — identical to earlier tool result %s still in context.]", originID)
+			copiedContent[j].Result = fmt.Sprintf(
+				"[Duplicate tool output omitted (attempt #%d) — identical to earlier tool result %s still in context.]",
+				ref.attempt, ref.originToolUseID,
+			)
 			copiedContent[j].Images = nil
 		}
 		if copiedContent != nil {

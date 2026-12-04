@@ -188,6 +188,8 @@ func (a *view) executeSessionWindowCompact(sw *state.SessionPopoutWindow, note s
 	}
 	a.Bus.ExecuteCompactForSession(sw.SessionID, note, func() {
 		a.clearSessionWindowInput(sw, setText)
+	}, func(t ui.Toast) {
+		a.pushSessionWindowToast(sw, t)
 	})
 	if sw.Win != nil {
 		sw.Win.Update(func() {})
@@ -216,8 +218,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			return
 		}
 	}
-	if trimmed == "@compact" || strings.HasPrefix(trimmed, "@compact ") || strings.HasPrefix(trimmed, "@compact\t") || strings.HasPrefix(trimmed, "@compact\n") {
-		note := strings.TrimSpace(strings.TrimPrefix(trimmed, "@compact"))
+	if note, ok := commands.ParseAtCompactCommand(trimmed); ok {
 		a.executeSessionWindowCompact(sw, note, setText)
 		return
 	}

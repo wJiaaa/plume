@@ -35,18 +35,30 @@ func (a *view) imageModels() []state.ComposerModel {
 	return out
 }
 
+func (a *view) projectOverrideImageModel(models []state.ComposerModel) string {
+	if a.Bus.EffectiveProjectConfigFor == nil {
+		return ""
+	}
+	cwd := a.CurrentSessionCWD()
+	if cwd == "" {
+		return ""
+	}
+	projImg := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.ImageModel)
+	if projImg == "" {
+		return ""
+	}
+	for _, model := range models {
+		if model.Id == projImg {
+			return model.Id
+		}
+	}
+	return ""
+}
+
 func (a *view) effectiveImageModelID() string {
 	models := a.imageModels()
-	if a.Bus.EffectiveProjectConfigFor != nil {
-		if cwd := a.CurrentSessionCWD(); cwd != "" {
-			if projImg := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.ImageModel); projImg != "" {
-				for _, model := range models {
-					if model.Id == projImg {
-						return model.Id
-					}
-				}
-			}
-		}
+	if id := a.projectOverrideImageModel(models); id != "" {
+		return id
 	}
 	for _, model := range models {
 		if model.Id == a.Prefs.ImageModel {

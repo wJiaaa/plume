@@ -255,7 +255,7 @@ func (a *view) confirmModelSwitchAndResend() {
 
 // executeModelResend 原位截断旧轮的失败/中止消息，再用新模型重新发起该轮请求（不产生重复用户气泡）。
 func (a *view) executeModelResend(view *state.SessionView, req *state.PendingModelResend) {
-	if view == nil || req == nil {
+	if view == nil || req == nil || view.Compacting || view.Truncating {
 		return
 	}
 	model, ok := a.modelForSession(view.Id)
@@ -296,18 +296,45 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 		return
 	}
 	view.Truncating = true
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().CancelIdle(view.Id)
+	}
 	store, update, sid, seq := a.Store, a.Update, view.Id, req.Seq
+	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
+	a.TurnWG.Add(1)
 	go func() {
+		defer a.TurnWG.Done()
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
+		ctxRec, ctxErr := store.Context(context.Background(), sid)
+		if err == nil && updated.MessageCount == 0 && presets != nil {
+			presets.Forget(sid)
+		}
 		if update != nil {
 			update(func() {
 				view.Truncating = false
+				if view.Disposed || a.Views[sid] != view {
+					return
+				}
 				if err != nil {
 					a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 					return
 				}
 				trimLastUserTurn()
+				if ctxErr == nil {
+					view.CompactionRuns = ctxRec.Runs
+					view.ContextEstimate = ctxRec.Estimate
+				} else {
+					view.CompactionRuns = nil
+					view.ContextEstimate = nil
+				}
+				view.LastStop = updated.Stop
 				a.Bus.ReplaceSessionSummary(updated)
+				if a.Bus.NotifyPopoutWindows != nil {
+					a.Bus.NotifyPopoutWindows()
+				}
 				a.Bus.StartTurn(view, req.Text, req.Images, false, model)
 			})
 		}

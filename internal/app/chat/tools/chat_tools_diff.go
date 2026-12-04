@@ -189,6 +189,8 @@ func SummarizeToolInput(name string, raw json.RawMessage) string {
 		return ExtractToolJSONString(raw, "path")
 	case "glob", "grep":
 		return ExtractToolJSONString(raw, "pattern")
+	case "recall":
+		return ExtractToolJSONString(raw, "query")
 	case "bash":
 		cmd := strings.TrimSpace(ExtractToolJSONString(raw, "command"))
 		if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {

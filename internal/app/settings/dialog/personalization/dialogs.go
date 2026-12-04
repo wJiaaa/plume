@@ -127,102 +127,126 @@ func buildPresetEditorDialog(c *ui.Context, p theme.Palette, m locales.Messages,
 				})
 
 				ui.Scroll(c.Key("pers-ed-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(theme.Space16).Children(func() {
-						if !ed.Builtin {
-							ui.Column(c.Key("pers-ed-name-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
-								ui.Text(c, m.PromptPresetNameLabel()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-								box := ui.Row(c.Key("pers-ed-name-box")).FillWidth().Height(theme.HeightForm).
-									Padding(0, theme.Space10).Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
-								p.HoverWith(box.Border(1, p.Line), motion.FieldFocus())
-								box.Children(func() {
-									in := ui.TextInputBase(c.Key("pers-ed-name-in"), &ed.Name).
-										Label(m.PromptPresetNameLabel()).FontSize(theme.FontControl).
-										TextColor(p.Ink).Grow(1).MinWidth(0).
-										ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-									if ed.FocusField {
-										ed.FocusField = false
-										in.Focus()
-									}
-									if in.Changed() {
-										ed.Error = ""
-										ed.ConfirmCancel = false
-									}
-								})
-							})
-						}
-
-						ui.Column(c.Key("pers-ed-id-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
-							ui.Text(c, m.PromptPresetIdentityLabel()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-							box := ui.Box(c.Key("pers-ed-id-box")).FillWidth().Padding(theme.Space8, theme.Space10).
-								Radius(p.RBtn).Background(p.Input)
-							p.HoverWith(box.Border(1, p.Line), motion.FieldFocus())
-							box.Children(func() {
-								ta := ui.TextAreaBase(c.Key("pers-ed-id-in"), &ed.Identity).
-									FillWidth().MinHeight(68).MaxHeight(120).
-									Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
-									TextColor(p.Ink).Placeholder(m.PromptPresetIdentityHint()).
-									ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-								if ed.Builtin && ed.FocusField {
-									ed.FocusField = false
-									ta.Focus()
-								}
-								if ta.Changed() {
-									ed.Error = ""
-									ed.ConfirmCancel = false
-								}
-							})
-						})
-
-						ui.Column(c.Key("pers-ed-guide-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
-							ui.Text(c, m.PromptPresetGuidelinesLabel()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-							box := ui.Box(c.Key("pers-ed-guide-box")).FillWidth().Padding(theme.Space8, theme.Space10).
-								Radius(p.RBtn).Background(p.Input)
-							p.HoverWith(box.Border(1, p.Line), motion.FieldFocus())
-							box.Children(func() {
-								ta := ui.TextAreaBase(c.Key("pers-ed-guide-in"), &ed.Guidelines).
-									FillWidth().MinHeight(180).MaxHeight(260).
-									Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
-									TextColor(p.Ink).Placeholder(m.PromptPresetGuidelinesHint()).
-									ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-								if ta.Changed() {
-									ed.Error = ""
-									ed.ConfirmCancel = false
-								}
-							})
-						})
-
-						if ed.Error != "" {
-							ui.Text(c, ed.Error).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.Danger)
-						}
-					})
+					buildPresetEditorFields(c, p, m, ed)
 				})
 
-				ui.Row(c.Key("pers-ed-footer")).FillWidth().Shrink(0).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-					if ed.ConfirmCancel {
-						ui.Text(c, m.PromptPresetDiscardTitle()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-						ui.Spacer(c)
-						overlay.DialogActionButton(c, p, "pers-ed-keep", m.PromptPresetKeepEditing(), overlay.DialogToneSecondary, false, func() {
-							ed.ConfirmCancel = false
-						})
-						overlay.DialogActionButton(c, p, "pers-ed-discard", m.PromptPresetDiscard(), overlay.DialogToneDanger, false, func() {
-							st.ClearDraft(ed.DraftKey)
-							st.Editor = nil
-						})
-					} else {
-						ui.Spacer(c)
-						overlay.DialogActionButton(c, p, "pers-ed-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, func() {
-							if ed.IsDirty() {
-								ed.ConfirmCancel = true
-								return
-							}
-							st.ClearDraft(ed.DraftKey)
-							st.Editor = nil
-						})
-						overlay.DialogActionButton(c, p, "pers-ed-save", m.CommonSave(), overlay.DialogTonePrimary, false, submit)
-					}
-				})
+				buildPresetEditorFooter(c, p, m, st, ed, submit)
 			})
 		},
+	})
+}
+
+func buildPresetEditorFields(c *ui.Context, p theme.Palette, m locales.Messages, ed *EditorSession) {
+	ui.Column(c).FillWidth().Gap(theme.Space16).Children(func() {
+		if !ed.Builtin {
+			ui.Column(c.Key("pers-ed-name-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
+				ui.Text(c, m.PromptPresetNameLabel()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+				box := ui.Row(c.Key("pers-ed-name-box")).FillWidth().Height(theme.HeightForm).
+					Padding(0, theme.Space10).Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
+				focused := false
+				box.Children(func() {
+					in := ui.TextInputBase(c.Key("pers-ed-name-in"), &ed.Name).
+						Label(m.PromptPresetNameLabel()).FontSize(theme.FontControl).
+						TextColor(p.Ink).Grow(1).MinWidth(0).
+						ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					focused = in.Focused()
+					if ed.FocusField {
+						ed.FocusField = false
+						in.Focus()
+					}
+					if in.Changed() {
+						ed.Error = ""
+						ed.ConfirmCancel = false
+					}
+				})
+				p.HoverWith(box.Border(1, editorFieldBorder(p, focused, box.Hovered())), motion.FieldFocus())
+			})
+		}
+
+		ui.Column(c.Key("pers-ed-id-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
+			ui.Text(c, m.PromptPresetIdentityLabel()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			box := ui.Box(c.Key("pers-ed-id-box")).FillWidth().Padding(theme.Space8, theme.Space10).
+				Radius(p.RBtn).Background(p.Input)
+			focused := false
+			box.Children(func() {
+				ta := ui.TextAreaBase(c.Key("pers-ed-id-in"), &ed.Identity).
+					FillWidth().MinHeight(68).MaxHeight(120).
+					Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
+					TextColor(p.Ink).Placeholder(m.PromptPresetIdentityHint()).
+					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				focused = ta.Focused()
+				if ed.Builtin && ed.FocusField {
+					ed.FocusField = false
+					ta.Focus()
+				}
+				if ta.Changed() {
+					ed.Error = ""
+					ed.ConfirmCancel = false
+				}
+			})
+			p.HoverWith(box.Border(1, editorFieldBorder(p, focused, box.Hovered())), motion.FieldFocus())
+		})
+
+		ui.Column(c.Key("pers-ed-guide-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
+			ui.Text(c, m.PromptPresetGuidelinesLabel()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			box := ui.Box(c.Key("pers-ed-guide-box")).FillWidth().Padding(theme.Space8, theme.Space10).
+				Radius(p.RBtn).Background(p.Input)
+			focused := false
+			box.Children(func() {
+				ta := ui.TextAreaBase(c.Key("pers-ed-guide-in"), &ed.Guidelines).
+					FillWidth().MinHeight(180).MaxHeight(260).
+					Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
+					TextColor(p.Ink).Placeholder(m.PromptPresetGuidelinesHint()).
+					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				focused = ta.Focused()
+				if ta.Changed() {
+					ed.Error = ""
+					ed.ConfirmCancel = false
+				}
+			})
+			p.HoverWith(box.Border(1, editorFieldBorder(p, focused, box.Hovered())), motion.FieldFocus())
+		})
+
+		if ed.Error != "" {
+			ui.Text(c, ed.Error).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.Danger)
+		}
+	})
+}
+
+func editorFieldBorder(p theme.Palette, focused, hovered bool) ui.Color {
+	if focused {
+		return p.Accent.Alpha(0.55)
+	}
+	if hovered {
+		return p.InkFaint.Alpha(0.55)
+	}
+	return p.Line
+}
+
+func buildPresetEditorFooter(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ed *EditorSession, submit func()) {
+	ui.Row(c.Key("pers-ed-footer")).FillWidth().Shrink(0).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+		if ed.ConfirmCancel {
+			ui.Text(c, m.PromptPresetDiscardTitle()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			ui.Spacer(c)
+			overlay.DialogActionButton(c, p, "pers-ed-keep", m.PromptPresetKeepEditing(), overlay.DialogToneSecondary, false, func() {
+				ed.ConfirmCancel = false
+			})
+			overlay.DialogActionButton(c, p, "pers-ed-discard", m.PromptPresetDiscard(), overlay.DialogToneDanger, false, func() {
+				st.ClearDraft(ed.DraftKey)
+				st.Editor = nil
+			})
+			return
+		}
+		ui.Spacer(c)
+		overlay.DialogActionButton(c, p, "pers-ed-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, func() {
+			if ed.IsDirty() {
+				ed.ConfirmCancel = true
+				return
+			}
+			st.ClearDraft(ed.DraftKey)
+			st.Editor = nil
+		})
+		overlay.DialogActionButton(c, p, "pers-ed-save", m.CommonSave(), overlay.DialogTonePrimary, false, submit)
 	})
 }
 

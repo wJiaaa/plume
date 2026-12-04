@@ -62,7 +62,14 @@ var (
 
 func applyProjectConfigMap(cfgPath string, data map[string]any, global GlobalSnapshot) ProjectConfig {
 	res := ProjectConfig{Found: true, Path: cfgPath}
+	applyProjectSecurityAndPerm(&res, data, global)
+	applyProjectScalarOverrides(&res, data, global)
+	applyProjectPersonalization(&res, data, global)
+	applyProjectRetryPolicy(&res, data, global)
+	return res
+}
 
+func applyProjectSecurityAndPerm(res *ProjectConfig, data map[string]any, global GlobalSnapshot) {
 	// 1. 严格拦截 7 个凭据/宿主敏感键，值绝不跨层透出。
 	for _, key := range refusedSecretKeys {
 		if _, exists := data[key]; exists {
@@ -75,43 +82,42 @@ func applyProjectConfigMap(cfgPath string, data map[string]any, global GlobalSna
 		res.Loosened = append(res.Loosened, "alwaysAllow")
 		res.Warnings = append(res.Warnings, locales.ProjectCfgSensitiveIgnored("alwaysAllow"))
 	}
-
 	// 3. permissionMode：仅允许收紧，禁止放宽。
-	if pm, ok := data["permissionMode"].(string); ok && strings.TrimSpace(pm) != "" {
-		pm = strings.TrimSpace(pm)
-		if _, valid := permStrictness(pm); !valid {
-			res.Loosened = append(res.Loosened, "permissionMode")
-			res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(sanitizeConfigToken(pm)))
-		} else {
-			effGlobal := strings.TrimSpace(global.PermissionMode)
-			if effGlobal == "" {
-				effGlobal = PermAuto
-			}
-			eff, tightened := EffectivePermission(effGlobal, pm)
-			if tightened {
-				res.PermissionMode = eff
-				res.Overrides = append(res.Overrides, ConfigOverride{
-					Key:          "permissionMode",
-					Kind:         "scalar",
-					ProjectValue: briefJSON(eff),
-					GlobalValue:  briefJSON(effGlobal),
-				})
-			} else if pm != eff {
-				res.Loosened = append(res.Loosened, "permissionMode")
-				res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
-			}
-		}
+	pm, ok := data["permissionMode"].(string)
+	if !ok || strings.TrimSpace(pm) == "" {
+		return
 	}
+	pm = strings.TrimSpace(pm)
+	if _, valid := permStrictness(pm); !valid {
+		res.Loosened = append(res.Loosened, "permissionMode")
+		res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(sanitizeConfigToken(pm)))
+		return
+	}
+	effGlobal := strings.TrimSpace(global.PermissionMode)
+	if effGlobal == "" {
+		effGlobal = PermAuto
+	}
+	eff, tightened := EffectivePermission(effGlobal, pm)
+	if tightened {
+		res.PermissionMode = eff
+		res.Overrides = append(res.Overrides, ConfigOverride{
+			Key: "permissionMode", Kind: "scalar",
+			ProjectValue: briefJSON(eff), GlobalValue: briefJSON(effGlobal),
+		})
+	} else if pm != eff {
+		res.Loosened = append(res.Loosened, "permissionMode")
+		res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
+	}
+}
 
+func applyProjectScalarOverrides(res *ProjectConfig, data map[string]any, global GlobalSnapshot) {
 	// 4. defaultModel / imageModel / thinking 标量覆写。
 	if s, ok := stringField(data, "defaultModel"); ok && s != "" {
 		res.Effective.DefaultModel = s
 		if strings.TrimSpace(global.DefaultModel) != s {
 			res.Overrides = append(res.Overrides, ConfigOverride{
-				Key:          "defaultModel",
-				Kind:         "scalar",
-				ProjectValue: briefJSON(s),
-				GlobalValue:  briefJSON(strings.TrimSpace(global.DefaultModel)),
+				Key: "defaultModel", Kind: "scalar",
+				ProjectValue: briefJSON(s), GlobalValue: briefJSON(strings.TrimSpace(global.DefaultModel)),
 			})
 		}
 	}
@@ -119,10 +125,8 @@ func applyProjectConfigMap(cfgPath string, data map[string]any, global GlobalSna
 		res.Effective.ImageModel = s
 		if strings.TrimSpace(global.ImageModel) != s {
 			res.Overrides = append(res.Overrides, ConfigOverride{
-				Key:          "imageModel",
-				Kind:         "scalar",
-				ProjectValue: briefJSON(s),
-				GlobalValue:  briefJSON(strings.TrimSpace(global.ImageModel)),
+				Key: "imageModel", Kind: "scalar",
+				ProjectValue: briefJSON(s), GlobalValue: briefJSON(strings.TrimSpace(global.ImageModel)),
 			})
 		}
 	}
@@ -130,14 +134,11 @@ func applyProjectConfigMap(cfgPath string, data map[string]any, global GlobalSna
 		res.Effective.Thinking = s
 		if strings.TrimSpace(global.Thinking) != s {
 			res.Overrides = append(res.Overrides, ConfigOverride{
-				Key:          "thinking",
-				Kind:         "scalar",
-				ProjectValue: briefJSON(s),
-				GlobalValue:  briefJSON(strings.TrimSpace(global.Thinking)),
+				Key: "thinking", Kind: "scalar",
+				ProjectValue: briefJSON(s), GlobalValue: briefJSON(strings.TrimSpace(global.Thinking)),
 			})
 		}
 	}
-
 	// 5. favoriteModels：数组整体替换。
 	if rawFavs, exists := data["favoriteModels"]; exists {
 		if favs, ok := stringSliceField(rawFavs); ok {
@@ -145,81 +146,80 @@ func applyProjectConfigMap(cfgPath string, data map[string]any, global GlobalSna
 			res.Effective.FavoriteModels = favs
 			if !slices.Equal(global.FavoriteModels, favs) {
 				res.Overrides = append(res.Overrides, ConfigOverride{
-					Key:          "favoriteModels",
-					Kind:         "array",
-					ProjectValue: briefJSON(favs),
-					GlobalValue:  briefJSON(global.FavoriteModels),
+					Key: "favoriteModels", Kind: "array",
+					ProjectValue: briefJSON(favs), GlobalValue: briefJSON(global.FavoriteModels),
 				})
 			}
 		}
 	}
+}
 
+func applyProjectPersonalization(res *ProjectConfig, data map[string]any, global GlobalSnapshot) {
 	// 6. personalization：嵌套对象深合并（子字段独立覆写）。
-	if rawPers, ok := data["personalization"].(map[string]any); ok {
-		var pCfg PersonalizationConfig
-		hasAny := false
-		if inst, ok := stringField(rawPers, "customInstructions"); ok {
-			pCfg.CustomInstructions = &inst
+	rawPers, ok := data["personalization"].(map[string]any)
+	if !ok {
+		return
+	}
+	var pCfg PersonalizationConfig
+	hasAny := false
+	if inst, ok := stringField(rawPers, "customInstructions"); ok {
+		pCfg.CustomInstructions = &inst
+		hasAny = true
+		if strings.TrimSpace(global.CustomInstructions) != inst {
+			res.Overrides = append(res.Overrides, ConfigOverride{
+				Key: "personalization.customInstructions", Kind: "scalar",
+				ProjectValue: briefJSON(inst), GlobalValue: briefJSON(strings.TrimSpace(global.CustomInstructions)),
+			})
+		}
+	}
+	if tone, ok := stringField(rawPers, "tone"); ok {
+		if low := strings.ToLower(tone); validProjectTones[low] {
+			pCfg.Tone = &low
 			hasAny = true
-			if strings.TrimSpace(global.CustomInstructions) != inst {
+			gTone := strings.ToLower(strings.TrimSpace(global.Tone))
+			if gTone == "" {
+				gTone = "friendly"
+			}
+			if gTone != low {
 				res.Overrides = append(res.Overrides, ConfigOverride{
-					Key:          "personalization.customInstructions",
-					Kind:         "scalar",
-					ProjectValue: briefJSON(inst),
-					GlobalValue:  briefJSON(strings.TrimSpace(global.CustomInstructions)),
+					Key: "personalization.tone", Kind: "scalar",
+					ProjectValue: briefJSON(low), GlobalValue: briefJSON(gTone),
 				})
 			}
 		}
-		if tone, ok := stringField(rawPers, "tone"); ok {
-			low := strings.ToLower(tone)
-			if validProjectTones[low] {
-				pCfg.Tone = &low
-				hasAny = true
-				gTone := strings.ToLower(strings.TrimSpace(global.Tone))
-				if gTone == "" {
-					gTone = "friendly"
-				}
-				if gTone != low {
-					res.Overrides = append(res.Overrides, ConfigOverride{
-						Key:          "personalization.tone",
-						Kind:         "scalar",
-						ProjectValue: briefJSON(low),
-						GlobalValue:  briefJSON(gTone),
-					})
-				}
-			}
-		}
-		if hasAny {
-			res.Effective.Personalization = &pCfg
-		}
 	}
+	if hasAny {
+		res.Effective.Personalization = &pCfg
+	}
+}
 
+func applyProjectRetryPolicy(res *ProjectConfig, data map[string]any, global GlobalSnapshot) {
 	// 7. retryPolicy：两轨嵌套对象深合并。
-	if rawRetry, ok := data["retryPolicy"].(map[string]any); ok {
-		var rp RetryPolicyConfig
-		var gNet, gUp *RetryRuleConfig
-		if global.RetryPolicy != nil {
-			gNet = global.RetryPolicy.Network
-			gUp = global.RetryPolicy.Upstream
-		}
-		if m, ok := rawRetry["network"].(map[string]any); ok {
-			if rule, ovs := parseRetryRule("retryPolicy.network", m, gNet); rule != nil {
-				rp.Network = rule
-				res.Overrides = append(res.Overrides, ovs...)
-			}
-		}
-		if m, ok := rawRetry["upstream"].(map[string]any); ok {
-			if rule, ovs := parseRetryRule("retryPolicy.upstream", m, gUp); rule != nil {
-				rp.Upstream = rule
-				res.Overrides = append(res.Overrides, ovs...)
-			}
-		}
-		if rp.Network != nil || rp.Upstream != nil {
-			res.Effective.RetryPolicy = &rp
+	rawRetry, ok := data["retryPolicy"].(map[string]any)
+	if !ok {
+		return
+	}
+	var rp RetryPolicyConfig
+	var gNet, gUp *RetryRuleConfig
+	if global.RetryPolicy != nil {
+		gNet = global.RetryPolicy.Network
+		gUp = global.RetryPolicy.Upstream
+	}
+	if m, ok := rawRetry["network"].(map[string]any); ok {
+		if rule, ovs := parseRetryRule("retryPolicy.network", m, gNet); rule != nil {
+			rp.Network = rule
+			res.Overrides = append(res.Overrides, ovs...)
 		}
 	}
-
-	return res
+	if m, ok := rawRetry["upstream"].(map[string]any); ok {
+		if rule, ovs := parseRetryRule("retryPolicy.upstream", m, gUp); rule != nil {
+			rp.Upstream = rule
+			res.Overrides = append(res.Overrides, ovs...)
+		}
+	}
+	if rp.Network != nil || rp.Upstream != nil {
+		res.Effective.RetryPolicy = &rp
+	}
 }
 
 func parseRetryRule(prefix string, m map[string]any, global *RetryRuleConfig) (*RetryRuleConfig, []ConfigOverride) {

@@ -63,6 +63,23 @@ func ParseInvocation(text string) (Invocation, bool) {
 	}, true
 }
 
+// ParseAtCompactCommand 解析 `@compact [说明]` 快捷别名（大小写不敏感，支持任意 Unicode 空白分隔符）。
+func ParseAtCompactCommand(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	const prefix = "@compact"
+	if len(trimmed) < len(prefix) || !strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		return "", false
+	}
+	if len(trimmed) == len(prefix) {
+		return "", true
+	}
+	r, size := utf8.DecodeRuneInString(trimmed[len(prefix):])
+	if !unicode.IsSpace(r) {
+		return "", false
+	}
+	return strings.TrimSpace(trimmed[len(prefix)+size:]), true
+}
+
 // RankEntries 按输入词对候选命令执行 5 档相关性排序，同档按 Name 字典序排列。
 // 档位依次为：完全相等、前缀匹配、冒号分段前缀匹配、名称包含、说明包含；空检索词原样返回拷贝。
 func RankEntries(entries []Entry, term string) []Entry {

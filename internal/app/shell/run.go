@@ -110,7 +110,12 @@ func Run() {
 		for _, s := range sessions {
 			alive[s.ID] = true
 		}
-		go a.AgentRuntime.PromptPresets.KeepOnly(alive)
+		presets := a.AgentRuntime.PromptPresets
+		a.TurnWG.Add(1)
+		go func() {
+			defer a.TurnWG.Done()
+			presets.KeepOnly(alive)
+		}()
 	}
 	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
 	defer a.close()

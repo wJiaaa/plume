@@ -102,6 +102,7 @@ type WorkspaceCacheEntry struct {
 	HasGit          bool
 	ProjectCfg      project.ProjectConfig
 	HasCfg          bool
+	CfgSnapSig      uint64
 	Branches        gitutil.BranchList
 	HasBranch       bool
 	GitFiles        []string

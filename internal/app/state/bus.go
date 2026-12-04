@@ -210,7 +210,10 @@ type Bus struct {
 	SendQueueItemNow                func(view *SessionView, itemID string)
 	PromoteQueueItemToSteer         func(view *SessionView, itemID string)
 	StopCurrent                     func()
+	StopSession                     func(sessionID string)
 	ContinueCurrent                 func()
+	ContinueSession                 func(sessionID string)
+	ContextUsageForSession          func(sessionID string) (ContextUsageInfo, bool)
 	BeginInlineEdit                 func(c *ui.Context, msg *ChatMessage)
 	CancelInlineEdit                func(msg *ChatMessage)
 	SubmitInlineEdit                func(msg *ChatMessage)
@@ -228,7 +231,7 @@ type Bus struct {
 	BuildCommandsSettingsOverlays        func(c *ui.Context, p theme.Palette)
 	HasSettingsCommandsOverlay           func() bool
 	BuildPersonalizationSettingsOverlays func(c *ui.Context, p theme.Palette)
-	ExecuteCompactForSession             func(sessionID, note string, clearDraft func())
+	ExecuteCompactForSession             func(sessionID, note string, clearDraft func(), pushToast func(ui.Toast))
 	EffectiveProjectConfigFor            func(cwd string) project.ProjectConfig
 	OnMainWindowFocused                  func()
 	ClearComposerDraft                   func(setText func(string))

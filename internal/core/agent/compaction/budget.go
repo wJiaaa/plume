@@ -56,35 +56,58 @@ func ShouldAutoCompact(usedTokens int, msgCount int, budget Budget) bool {
 	return usedTokens >= budget.TriggerThreshold
 }
 
-// ChooseSplitIndex 计算压缩切分点 keptFrom（0..len(messages)）：
-//   - 从末尾逆向累加直至覆盖 KeepTailBudget 且至少保留 MinKeepTailMessages 条；
-//   - 保证不在 tool_use / tool_result 配对中间劈开（若 keptFrom 落在 tool_result 用户消息上，前移一步包含其配对的助手 tool_use）。
-//   - 若无足够可退休的前缀消息（keptFrom <= 1 或总数 <= 6），返回 0 表示无需压缩。
+// ChooseSplitIndex 计算压缩切分点 keptFrom（0..len(messages)），默认要求至少越过首条消息（minExclusive=1）。
 func ChooseSplitIndex(messages []llm.Message, keepBudget int) int {
+	return ChooseSplitIndexAfter(messages, keepBudget, 1)
+}
+
+// ChooseSplitIndexAfter 计算严格大于 minExclusive 的压缩切分点 keptFrom（0..len(messages)）：
+//   - 从末尾逆向累加直至覆盖 KeepTailBudget 且至少保留 MinKeepTailMessages 条；
+//   - 第一优先向前对齐到非纯 tool_result 的 RoleUser 边界（仅当 userSplit > minExclusive 时采信，
+//     防止二次压缩或「短首轮 + 长工具循环二轮」卡死在旧压缩头边界）；
+//   - 第二优先（单轮长工具循环回退）：向前对齐到安全工具步起点（RoleAssistant 且前一条无未配对 tool_use），
+//     同样要求 stepSplit > minExclusive（且至少 >= 2）；
+//   - 若无足够可退休的前缀消息或总数 <= 6，返回 0 表示无需压缩。
+func ChooseSplitIndexAfter(messages []llm.Message, keepBudget int, minExclusive int) int {
 	n := len(messages)
 	if n <= MinMessagesToCompact {
 		return 0
+	}
+	if minExclusive < 1 {
+		minExclusive = 1
 	}
 	if keepBudget <= 0 {
 		keepBudget = 4096
 	}
 	keptTokens := 0
 	keptCount := 0
-	split := n
+	rawSplit := n
 	for i := n - 1; i >= 0; i-- {
 		keptTokens += EstimateMessageTokens(messages[i])
 		keptCount++
-		split = i
+		rawSplit = i
 		if keptCount >= MinKeepTailMessages && keptTokens >= keepBudget {
 			break
 		}
 	}
-	// 防止停在纯 tool_result 或 RoleAssistant 上，避免切开 tool_use/tool_result 配对或与压缩头末尾 Assistant 拼接成两条连续 Assistant。
-	for split > 0 && (messages[split].IsToolResultOnly() || messages[split].Role != llm.RoleUser) {
-		split--
+	// 第一优先：对齐到非纯 tool_result 的 RoleUser 边界，且必须严格推进越过 minExclusive。
+	userSplit := rawSplit
+	for userSplit > minExclusive && (messages[userSplit].IsToolResultOnly() || messages[userSplit].Role != llm.RoleUser) {
+		userSplit--
 	}
-	if split <= 1 {
-		return 0
+	if userSplit > minExclusive && messages[userSplit].Role == llm.RoleUser && !messages[userSplit].IsToolResultOnly() {
+		return userSplit
 	}
-	return split
+	// 第二优先（单轮长工具循环或二次压缩遇长工具循环回退）：对齐到完整工具步起点（RoleAssistant 且不破坏 tool_use/tool_result 配对）。
+	minStep := max(2, minExclusive+1)
+	for stepSplit := rawSplit; stepSplit >= minStep; stepSplit-- {
+		if messages[stepSplit].Role != llm.RoleAssistant {
+			continue
+		}
+		if len(messages[stepSplit-1].ToolUses()) > 0 {
+			continue
+		}
+		return stepSplit
+	}
+	return 0
 }

@@ -91,6 +91,7 @@ func (a *Agent) projectRequestMessages(ctx context.Context, sessionID string, ra
 		nowMs := time.Now().UnixMilli()
 		rec.Views = nextViews
 		rec.ViewsAt = nowMs
+		// 视图映射属缓存优化，落盘失败仅导致下次重算，不阻断本步请求。
 		_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 			cur.Views = nextViews
 			cur.ViewsAt = nowMs
@@ -120,6 +121,7 @@ func (a *Agent) saveStepContextEstimate(ctx context.Context, sessionID string, p
 		MeasuredTot:  measured,
 		Now:          time.Now(),
 	})
+	// 上下文估算属展示元数据，落盘失败不影响已推送给前端的实时估算。
 	_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 		cp := est
 		cur.Estimate = &cp
@@ -152,6 +154,13 @@ func estimatedSystemTokens(rec session.ContextRecord) int {
 		return 0
 	}
 	return rec.Estimate.SystemPrompt + rec.Estimate.Conventions + rec.Estimate.Memory + rec.Estimate.Skills
+}
+
+func latestCompactedAt(rec session.ContextRecord) int64 {
+	if len(rec.Compactions) == 0 {
+		return 0
+	}
+	return rec.Compactions[len(rec.Compactions)-1].At
 }
 
 // prepareStepContext 在每一步模型请求前完成：读取冻结快照 -> 回放历史增量 -> 注入 <env> 日期 -> 跑 BeforeModel -> 结算首冻/跨轮增量并落盘。
@@ -243,6 +252,7 @@ func (a *Agent) prepareStepContext(
 
 	if settled.Changed && settled.Next != nil && a.store != nil && req.SessionID != "" {
 		if rawPrompt, err := json.Marshal(settled.Next); err == nil {
+			// 冻结快照落盘失败时本轮已携带完整段，下轮会重新冻结。
 			_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
 				cur.Prompt = rawPrompt
 			})

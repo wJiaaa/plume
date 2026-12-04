@@ -3,8 +3,7 @@ package shell
 
 import (
 	"context"
-	"encoding/json"
-	"path/filepath"
+	"log"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 
-	chattools "plume/internal/app/chat/tools"
 	deskwin "plume/internal/app/desktop/windows"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -31,6 +29,9 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 	view.PendingSendNow = nil
 	view.PendingResend = nil
 	view.Queue = nil
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().ForgetSession(view.Id)
+	}
 	if view.Cancel != nil {
 		view.Cancel()
 		view.Cancel = nil
@@ -70,6 +71,9 @@ func (a *app) startAutoTitleAsync(
 			return
 		}
 		updated, ok, err := turnAgent.GenerateTitleWithMeta(titleCtx, titleModel, sid, firstText, providerID, modelID, pricing)
+		if err != nil && titleCtx.Err() == nil {
+			log.Printf("plume: auto-title generation failed for session %q: %v", sid, err)
+		}
 		updateAndNotify(func() {
 			if view.TitleCancel != nil {
 				view.TitleCancel = nil
@@ -111,13 +115,21 @@ func (a *app) adoptDraft(view *state.SessionView, summary session.Summary) {
 				}
 			}
 		}
-		store, sid := a.Store, summary.ID
+		store, update, sid := a.Store, a.Update, summary.ID
 		a.submitQueueDB(func() {
 			for _, item := range pending {
+				var qErr error
 				if item.Steered {
-					_, _ = store.PushSteered(context.Background(), sid, item)
+					_, qErr = store.PushSteered(context.Background(), sid, item)
 				} else {
-					_, _ = store.Enqueue(context.Background(), sid, item)
+					_, qErr = store.Enqueue(context.Background(), sid, item)
+				}
+				if qErr != nil {
+					log.Printf("plume: adoptDraft persist queue item %q failed: %v", item.ID, qErr)
+					if update != nil {
+						errMsg := qErr.Error()
+						update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(errMsg), Type: "error"}) })
+					}
 				}
 			}
 		})
@@ -208,16 +220,18 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 			view.PendingSendNow = nil
 			a.prependToQueue(view, *pending)
 		}
+		a.unsteerSessionQueue(view, false)
 		req := view.PendingResend
 		view.PendingResend = nil
 		chatmodelmenu.ExecuteModelResend(&a.App, view, req)
 		return
 	}
 
-	// 若用户点了「现在就发」打断当前轮，立即发出该条排队消息；模型暂不可用时放回队首不静默丢失。
+	// 若用户点了「现在就发」打断当前轮，立即发出该条排队消息；先清空旧轮 DeliveryBus 残留防止跨轮误消费。
 	if view.PendingSendNow != nil {
 		next := view.PendingSendNow
 		view.PendingSendNow = nil
+		a.unsteerSessionQueue(view, false)
 		if model, ok := chatmodelmenu.ModelForSession(&a.App, view.Id); ok {
 			a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 			return
@@ -225,15 +239,23 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		a.prependToQueue(view, *next)
 	}
 
-	// 本轮正常完成且队列有待发消息：先确认有可用模型再出队，避免网关断开时静默丢消息。
+	// 本轮正常完成且队列有待发消息：先确认有可用模型再出队，同步清 DeliveryBus 防幽灵重复投递。
 	if !reply.Stopped && err == nil && len(view.Queue) > 0 {
 		if model, ok := chatmodelmenu.ModelForSession(&a.App, view.Id); ok {
 			next := view.Queue[0]
 			view.Queue = view.Queue[1:]
+			if a.Agent != nil && view.Id != "" {
+				a.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
+			}
 			a.removeQueueItemDB(view.Id, next.ID)
 			a.startTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
 			return
 		}
+	}
+	// 会话停机或未续跑时清理 DeliveryBus 残留并洗白未消费的 Steered 队列项。
+	a.unsteerSessionQueue(view, !reply.Stopped && err == nil)
+	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
+		a.scheduleIdleCompactionForView(view)
 	}
 
 	// 人没看着的会话跑完或出错时在侧栏标上未查看结果，弹 Toast 并在窗口失焦时发系统通知。
@@ -286,10 +308,24 @@ func (a *app) sessionTitleByID(id string) string {
 }
 
 func (a *app) stopCurrent() {
-	if view := a.CurrentView(); view != nil && view.Cancel != nil {
-		view.PendingSendNow = nil
-		view.PendingResend = nil
-		view.Cancel()
+	a.stopSession(a.CurrentID)
+}
+
+func (a *app) stopSession(sessionID string) {
+	view := a.CurrentView()
+	if sessionID != "" && sessionID != a.CurrentID {
+		view = a.Views[sessionID]
+	}
+	if view == nil || view.Cancel == nil {
+		return
+	}
+	view.PendingSendNow = nil
+	view.PendingResend = nil
+	a.unsteerSessionQueue(view, false)
+	view.Cancel()
+	deskwin.NotifyPopoutWindows(&a.App)
+	if a.Update != nil {
+		a.Update(func() {})
 	}
 }
 
@@ -352,29 +388,4 @@ func classifyFailureHint(msg string) string {
 	default:
 		return ""
 	}
-}
-
-func (a *app) recordTouchedFile(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
-	if view == nil {
-		return
-	}
-	raw := diffPath
-	if raw == "" && (toolName == "read" || toolName == "write" || toolName == "edit") {
-		raw = chattools.ExtractToolJSONString(input, "path")
-	}
-	if raw == "" {
-		return
-	}
-	abs := raw
-	if !filepath.IsAbs(abs) {
-		if cwd == "" {
-			return
-		}
-		abs = filepath.Join(cwd, filepath.FromSlash(raw))
-	}
-	abs = filepath.Clean(abs)
-	if view.TouchedFiles == nil {
-		view.TouchedFiles = map[string]bool{}
-	}
-	view.TouchedFiles[abs] = true
 }

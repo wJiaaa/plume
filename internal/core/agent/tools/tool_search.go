@@ -25,6 +25,8 @@ import (
 type lsTool struct{}
 
 func (lsTool) ReadOnly() bool { return true }
+
+// Meta 返回 ls 目录列举工具的元数据。
 func (lsTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "ls", Kind: prompt.ToolKindList, Plugin: "plume.tools", Builtin: true}
 }
@@ -86,6 +88,8 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 type globTool struct{}
 
 func (globTool) ReadOnly() bool { return true }
+
+// Meta 返回 glob 路径通配查找工具的元数据。
 func (globTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "glob", Kind: prompt.ToolKindFind, Plugin: "plume.tools", Builtin: true}
 }
@@ -203,6 +207,8 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 type grepTool struct{}
 
 func (grepTool) ReadOnly() bool { return true }
+
+// Meta 返回 grep 文本正则检索工具的元数据。
 func (grepTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "grep", Kind: prompt.ToolKindSearch, Plugin: "plume.tools", Builtin: true}
 }
@@ -320,8 +326,13 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if out == "" {
 		out = "未找到匹配内容。"
 	}
+	content := out
+	// 注入 ArtifactStore 时交由上层 compaction.FreshView（32 KiB 溢出落盘 artifact://），否则保留 24 KiB 硬截断。
+	if tc == nil || tc.Artifacts == nil {
+		content = truncateOutput(out)
+	}
 	return agent.ToolOutput{
-		Content: truncateOutput(out),
+		Content: content,
 		Summary: locales.ToolSummaryGrepMatches(args.Pattern, len(hits)),
 	}
 }

@@ -1817,6 +1817,8 @@
   "toolSearchedContent": "搜索内容",
   "toolVerbSearch": "搜索",
   "toolVerbSearching": "正在搜索",
+  "toolVerbRecall": "回溯",
+  "toolVerbRecalling": "正在回溯",
   "toolRunningCommand": "正在运行命令",
   "toolRanCommand": "运行命令",
   "toolVerbRun": "运行",
@@ -4725,6 +4727,14 @@
   "contextSegMemoryFiles": "记忆与项目指令",
   "contextMemoryFileCount": "{count} 个文件",
   "@contextMemoryFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupRecall": "回溯历史 {count} 次",
+  "@toolGroupRecall": {
     "placeholders": {
       "count": {
         "type": "int"

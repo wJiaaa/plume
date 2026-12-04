@@ -103,8 +103,9 @@ func (a *Agent) executeToolBatch(
 	calls []llm.Content,
 	hooks []Hook,
 	cb TurnCallbacks,
-) ([]llm.Content, bool) {
+) ([]llm.Content, []bool, bool) {
 	results := make([]llm.Content, len(calls))
+	skipRep := make([]bool, len(calls))
 	allReadOnly := len(calls) > 0
 	for _, call := range calls {
 		tool, ok := a.registry.Lookup(call.Name)
@@ -151,6 +152,7 @@ func (a *Agent) executeToolBatch(
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 		results[i] = res
+		skipRep[i] = out.SkipRepetition
 		if cb.OnToolDone != nil {
 			cbMu.Lock()
 			cb.OnToolDone(call, res)
@@ -187,7 +189,7 @@ func (a *Agent) executeToolBatch(
 		runOne(i)
 		i++
 	}
-	return results, allReadOnly
+	return results, skipRep, allReadOnly
 }
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
@@ -211,9 +213,10 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	}
 	if call.InputMalformed {
 		return ToolOutput{
-			Content: fmt.Sprintf("工具 %s 的参数 JSON 不完整或格式无效，已跳过执行，请重新输出合法的 JSON 对象参数。", call.Name),
-			IsError: true,
-			Summary: fmt.Sprintf("%s: 参数 JSON 无效", call.Name),
+			Content:        fmt.Sprintf("工具 %s 的参数 JSON 不完整或格式无效，已跳过执行，请重新输出合法的 JSON 对象参数。", call.Name),
+			IsError:        true,
+			Summary:        fmt.Sprintf("%s: 参数 JSON 无效", call.Name),
+			SkipRepetition: true,
 		}
 	}
 	in := call.Input
@@ -223,9 +226,10 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
 		msg := fmt.Sprintf("Invalid arguments for tool %s: %s", call.Name, strings.Join(problems, "; "))
 		return ToolOutput{
-			Content: msg,
-			IsError: true,
-			Summary: fmt.Sprintf("%s: 参数校验未通过", call.Name),
+			Content:        msg,
+			IsError:        true,
+			Summary:        fmt.Sprintf("%s: 参数校验未通过", call.Name),
+			SkipRepetition: true,
 		}
 	}
 	out := tool.Execute(ctx, tc, in)
@@ -271,7 +275,7 @@ func (a *Agent) handleAbnormalReply(
 		*nextNote = note
 		return true, true, "", "", nil
 	}
-	if !hasReplyContent(reply) {
+	if !hasDeliverableContent(reply) {
 		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 		note, exhausted, reason := recovery.OnEmptyReply(guard.EmptyReplyHint(req.SessionID, req.Waiters))
 		if exhausted {
@@ -298,7 +302,7 @@ func (a *Agent) runAndRecordToolStep(
 	recovery *guard.RecoveryTracker,
 ) (stalledReason string, nextNote string, err error) {
 	toolStart := time.Now()
-	results, allReadOnly := a.executeToolBatch(ctx, tc, calls, hooks, cb)
+	results, skipRep, allReadOnly := a.executeToolBatch(ctx, tc, calls, hooks, cb)
 	toolMS := time.Since(toolStart).Milliseconds()
 	toolErrors := 0
 	var notes []string
@@ -306,7 +310,7 @@ func (a *Agent) runAndRecordToolStep(
 		if r.IsError {
 			toolErrors++
 		}
-		if i < len(calls) {
+		if i < len(calls) && !skipRep[i] {
 			out := repWatch.Record(calls[i].ID, calls[i].Name, a.toolKindOf(calls[i].Name), calls[i].Input, r.Result, r.Images, r.IsError)
 			if out.Stalled && stalledReason == "" {
 				stalledReason = out.Reason
@@ -363,9 +367,16 @@ func (a *Agent) consumeSteeredBoundary(ctx context.Context, req TurnRequest, cb 
 	if err != nil {
 		return false
 	}
-	// 落库成功后立即同步清理 SQLite queue 表，不依赖主线程 UI 是否存活，避免关窗/弃置后重启复活。
-	if a.store != nil && item.ID != "" && req.SessionID != "" {
-		_ = a.store.RemoveQueueItem(context.WithoutCancel(ctx), req.SessionID, item.ID)
+	// 落库成功后立即清理 SQLite queue 表：优先经宿主串行 FIFO 通道，杜绝与异步 Enqueue/PushSteered 乱序复活。
+	if item.ID != "" && req.SessionID != "" {
+		if req.RemoveQueueItem != nil {
+			req.RemoveQueueItem(item.ID)
+		} else if a.store != nil {
+			if rErr := a.store.RemoveQueueItem(context.WithoutCancel(ctx), req.SessionID, item.ID); rErr != nil {
+				// 兜底直删失败记录在内存之外不阻断对话推进。
+				_ = rErr
+			}
+		}
 	}
 	if cb.OnSteered != nil {
 		cb.OnSteered(item, seq)

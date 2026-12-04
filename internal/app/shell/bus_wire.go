@@ -135,7 +135,9 @@ func (a *app) wireBus() {
 		deskmedia.ForgetSessionScratchAsync(s, ids...)
 		if presets := a.AgentRuntime.PromptPresets; presets != nil && len(ids) > 0 {
 			copied := append([]string(nil), ids...)
+			a.TurnWG.Add(1)
 			go func() {
+				defer a.TurnWG.Done()
 				for _, id := range copied {
 					presets.Forget(id)
 				}
@@ -259,7 +261,10 @@ func (a *app) wireBus() {
 	a.Bus.SendQueueItemNow = a.sendQueueItemNow
 	a.Bus.PromoteQueueItemToSteer = a.promoteQueueItemToSteer
 	a.Bus.StopCurrent = a.stopCurrent
+	a.Bus.StopSession = a.stopSession
 	a.Bus.ContinueCurrent = a.continueCurrent
+	a.Bus.ContinueSession = a.continueSession
+	a.Bus.ContextUsageForSession = bind1R2(s, chatcomposer.ContextUsageForSession)
 	a.Bus.BeginInlineEdit = a.beginInlineEdit
 	a.Bus.CancelInlineEdit = a.cancelInlineEdit
 	a.Bus.SubmitInlineEdit = a.submitInlineEdit

@@ -43,6 +43,12 @@ func BuildPersonalizationSettingsOverlays(a *state.App, c *ui.Context, p theme.P
 	(&view{App: a}).buildPersonalizationSettingsOverlays(c, p)
 }
 
+// RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
+func RefreshSettingsPersonalization(a *state.App) {
+	st := (&view{App: a}).personalizationState()
+	st.PresetsLoaded = false
+}
+
 // RefreshSettingsCommands 刷新设置命令页当前选定项目与全局目录的命令列表。
 func RefreshSettingsCommands(a *state.App, force bool) {
 	(&view{App: a}).refreshSettingsCommands(force)

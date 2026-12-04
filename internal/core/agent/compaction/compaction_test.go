@@ -261,3 +261,244 @@ func TestBreakdownProjectInstructionsAndCompactionEdgeCases(t *testing.T) {
 		t.Fatalf("新边界下标应在合法范围内，got=%d", resStale.Entry.KeptFrom)
 	}
 }
+
+func TestChooseSplitIndexSingleTurnToolLoopAndNoConsecutiveAssistant(t *testing.T) {
+	now := time.Now()
+	// 构造单轮长工具循环：[U0, A0(tu), TR0, A1(tu), TR1, ..., A5(text)]，中间无新的真实用户消息。
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "排查全仓构建问题"}}, Timestamp: now.UnixMilli()},
+	}
+	for i := 0; i < 6; i++ {
+		tuID := "call-" + string(rune('a'+i))
+		msgs = append(msgs,
+			llm.Message{
+				Role: llm.RoleAssistant,
+				Content: []llm.Content{
+					{Type: "text", Text: strings.Repeat("分析步骤说明 ", 180)},
+					{Type: "tool_use", ID: tuID, Name: "read", Input: []byte(`{"path":"main.go"}`)},
+				},
+				Timestamp: now.Add(time.Duration(i*2+1) * time.Second).UnixMilli(),
+			},
+			llm.Message{
+				Role: llm.RoleUser,
+				Content: []llm.Content{
+					{Type: "tool_result", ToolUseID: tuID, Name: "read", Result: strings.Repeat("大段工具输出内容 ", 260)},
+				},
+				Timestamp: now.Add(time.Duration(i*2+2) * time.Second).UnixMilli(),
+			},
+		)
+	}
+	msgs = append(msgs, llm.Message{
+		Role:      llm.RoleAssistant,
+		Content:   []llm.Content{{Type: "text", Text: "最终整理结论"}},
+		Timestamp: now.Add(30 * time.Second).UnixMilli(),
+	})
+
+	split := ChooseSplitIndex(msgs, 1500)
+	if split <= 0 {
+		t.Fatalf("单轮多步工具循环应回退切分至安全工具步起点，got split=%d", split)
+	}
+	if msgs[split].Role != llm.RoleAssistant {
+		t.Fatalf("单轮工具循环回退边界应落在 RoleAssistant 步首，got role=%q", msgs[split].Role)
+	}
+	for _, part := range msgs[split-1].Content {
+		if part.Type == "tool_use" {
+			t.Fatalf("回退边界前一条不得存在未配对 tool_use，prev=%+v", msgs[split-1])
+		}
+	}
+
+	// 压缩结果拼接后，RoleAssistant 之前只能跟单条 RoleUser 摘要头，绝不产生连续两条 RoleAssistant。
+	res, err := Compact(context.Background(), CompactRequest{
+		SessionID:    "s-tool-loop",
+		Manual:       true,
+		WindowTokens: 16_000,
+		Now:          now.Add(1 * time.Minute),
+		Messages:     msgs,
+		Summarize: func(context.Context, string, []llm.Message, int) (string, error) {
+			return "已完成 6 步排查摘要", nil
+		},
+	})
+	if err != nil || !res.Compacted {
+		t.Fatalf("单轮工具循环应成功压缩，got compacted=%v err=%v", res.Compacted, err)
+	}
+	if len(res.Entry.Head) != 1 || res.Entry.Head[0].Role != llm.RoleUser {
+		t.Fatalf("下接 RoleAssistant 时摘要头应为单条 RoleUser 防双 Assistant，got=%+v", res.Entry.Head)
+	}
+	eff := EffectiveMessages(msgs, res.Record)
+	for i := 1; i < len(eff); i++ {
+		if eff[i-1].Role == llm.RoleAssistant && eff[i].Role == llm.RoleAssistant {
+			t.Fatalf("压缩后有效窗口出现连续双 RoleAssistant（idx=%d）", i)
+		}
+	}
+}
+
+func TestCompactL2IndependentChunkedPreservesPriorSummaryAndTools(t *testing.T) {
+	now := time.Now()
+	// 超过 1400 runes 的旧 <task-context>（含 <standing-request> 与正文内嵌标签字样），且 Synthetic=true。
+	tailMarker := "LONG_PRIOR_TAIL_MARKER_MUST_SURVIVE"
+	priorSummary := "<task-context>\n早期已确认架构选型：必须保持零 cgo 纯 Go 标准库。\n" +
+		strings.Repeat("关键决策上下文详述段落。", 130) + "\n" + tailMarker + "\n</task-context>\n" +
+		"<standing-request>\n始终保留回归验证结果\n</standing-request>"
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Synthetic: true, Content: []llm.Content{{Type: "text", Text: priorSummary}}, Timestamp: now.UnixMilli()},
+		{Role: llm.RoleAssistant, Synthetic: true, Content: []llm.Content{{Type: "text", Text: "Understood."}}, Timestamp: now.Add(time.Second).UnixMilli()},
+	}
+	for i := 0; i < 10; i++ {
+		tuID := "l2-tu-" + string(rune('a'+i))
+		msgs = append(msgs,
+			llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: strings.Repeat("历史讨论背景段落 ", 600)}}, Timestamp: now.Add(time.Duration(i*3+2) * time.Second).UnixMilli()},
+			llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: tuID, Name: "grep", Input: []byte(`{"pattern":"KeepMe"}`)}}, Timestamp: now.Add(time.Duration(i*3+3) * time.Second).UnixMilli()},
+			llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: tuID, Name: "grep", Result: "hit KeepMe in pkg/a.go"}}, Timestamp: now.Add(time.Duration(i*3+4) * time.Second).UnixMilli()},
+		)
+	}
+
+	var prompts []string
+	res, err := Compact(context.Background(), CompactRequest{
+		SessionID:     "s-l2",
+		Manual:        true,
+		WindowTokens:  24_000,
+		LastRequestAt: now.Add(-15 * time.Minute), // 超过热缓存窗口，直接走 L2 独立分段
+		Now:           now,
+		Messages:      msgs,
+		Summarize: func(_ context.Context, _ string, in []llm.Message, _ int) (string, error) {
+			if len(in) > 0 {
+				prompts = append(prompts, in[0].Text())
+			}
+			return "阶段摘要#" + string(rune('0'+len(prompts))), nil
+		},
+	})
+	if err != nil || !res.Compacted || res.Entry.Via != "independent" {
+		t.Fatalf("应走 L2 independent 总结，got via=%q compacted=%v err=%v", res.Entry.Via, res.Compacted, err)
+	}
+	if len(prompts) == 0 {
+		t.Fatal("L2 Summarize 应至少被调用一次")
+	}
+	if !strings.Contains(prompts[0], "Existing rolling summary so far:") {
+		t.Fatalf("首段 L2 提示词必须通过 extractPriorTaskContext 注入滚存摘要，got=%q", prompts[0][:min(len(prompts[0]), 260)])
+	}
+	joined := strings.Join(prompts, "\n---\n")
+	if !strings.Contains(joined, tailMarker) || !strings.Contains(joined, "始终保留回归验证结果") {
+		t.Fatalf("L2 应完整保留超 1200 字旧 <task-context> 尾句与 <standing-request>")
+	}
+	if !strings.Contains(joined, "grep") || !strings.Contains(joined, "KeepMe") {
+		t.Fatalf("L2 转录应序列化精简 tool_use/tool_result 内容")
+	}
+}
+
+func TestCompactAfterPriorCompactionWithLongToolLoopAdvancesAndPreservesHistory(t *testing.T) {
+	now := time.Now()
+	// 场景：短首轮 [U0, A0] + 第二轮普通问题 U2 发起 8 步工具循环。
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "短首轮提问"}}, Timestamp: now.UnixMilli()},
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "tool_use", ID: "init-r", Name: "read", Input: []byte(`{"path":"docs/spec.md"}`)},
+				{Type: "text", Text: "短首轮答复"},
+			},
+			Timestamp: now.Add(time.Second).UnixMilli(),
+		},
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "开始排查全仓大循环问题"}}, Timestamp: now.Add(2 * time.Second).UnixMilli()},
+	}
+	for i := 0; i < 8; i++ {
+		tuID := "loop-tu-" + string(rune('a'+i))
+		msgs = append(msgs,
+			llm.Message{
+				Role: llm.RoleAssistant,
+				Content: []llm.Content{
+					{Type: "text", Text: strings.Repeat("排查中间步骤分析 ", 200)},
+					{Type: "tool_use", ID: tuID, Name: "edit", Input: []byte(`{"path":"pkg/mod.go"}`)},
+				},
+				Timestamp: now.Add(time.Duration(3+i*2) * time.Second).UnixMilli(),
+			},
+			llm.Message{
+				Role: llm.RoleUser,
+				Content: []llm.Content{
+					{Type: "tool_result", ToolUseID: tuID, Name: "edit", Result: strings.Repeat("大段工具执行输出 ", 240)},
+				},
+				Timestamp: now.Add(time.Duration(4+i*2) * time.Second).UnixMilli(),
+			},
+		)
+	}
+	msgs = append(msgs, llm.Message{
+		Role:      llm.RoleAssistant,
+		Content:   []llm.Content{{Type: "text", Text: "循环结束总结"}},
+		Timestamp: now.Add(40 * time.Second).UnixMilli(),
+	})
+
+	// 第一次压缩落在 U2（生成 2 条 Head，prevHeadLen=2）。
+	res1, err := Compact(context.Background(), CompactRequest{
+		SessionID:    "s-recompact",
+		Manual:       true,
+		WindowTokens: 16_000,
+		Now:          now.Add(1 * time.Minute),
+		Messages:     msgs,
+		Summarize: func(context.Context, string, []llm.Message, int) (string, error) {
+			return "第一轮核心目标与架构约束 FIRST_COMPACT_MARKER", nil
+		},
+	})
+	if err != nil || !res1.Compacted || len(res1.Entry.Head) != 2 {
+		t.Fatalf("第一次普通压缩应成功且生成 2 条 Head，got compacted=%v headLen=%d err=%v", res1.Compacted, len(res1.Entry.Head), err)
+	}
+
+	// 第二次压缩（紧接长工具循环，无新普通用户消息）：绝不能死锁卡在 splitEff==prevHeadLen==2，必须切入工具步且降级 L3 时仍保留首次摘要与历史已读文件！
+	res2, err := Compact(context.Background(), CompactRequest{
+		SessionID:    "s-recompact",
+		Manual:       true,
+		WindowTokens: 16_000,
+		Now:          now.Add(2 * time.Minute),
+		Messages:     msgs,
+		Record:       res1.Record,
+		Summarize:    nil, // 同时验证二次压缩降级 L3 本地整理仍保留首次摘要与历史文件清单
+	})
+	if err != nil || !res2.Compacted {
+		t.Fatalf("普通压缩后接长工具循环二次压缩不得死锁，got compacted=%v err=%v", res2.Compacted, err)
+	}
+	if res2.Entry.KeptFrom <= res1.Entry.KeptFrom {
+		t.Fatalf("二次压缩必须严格推进 KeptFrom：first=%d second=%d", res1.Entry.KeptFrom, res2.Entry.KeptFrom)
+	}
+	if !strings.Contains(res2.Entry.Summary, "FIRST_COMPACT_MARKER") {
+		t.Fatalf("二次压缩 L3 降级必须保留前次 <task-context> 核心摘要，got=%q", res2.Entry.Summary)
+	}
+	foundPriorRead := false
+	for _, f := range res2.Entry.ReadFiles {
+		if f == "docs/spec.md" {
+			foundPriorRead = true
+		}
+	}
+	if !foundPriorRead {
+		t.Fatalf("二次压缩应继承首次压缩记录的 ReadFiles(docs/spec.md)，got=%v", res2.Entry.ReadFiles)
+	}
+	eff := EffectiveMessages(msgs, res2.Record)
+	for i := 1; i < len(eff); i++ {
+		if eff[i-1].Role == llm.RoleAssistant && eff[i].Role == llm.RoleAssistant {
+			t.Fatalf("二次压缩工具循环后不得出现连续双 RoleAssistant（idx=%d）", i)
+		}
+	}
+}
+
+func TestComputeContextUsageAfterIgnoresPreCompactionUsage(t *testing.T) {
+	now := time.Now()
+	oldTs := now.Add(-2 * time.Minute).UnixMilli()
+	compactedAt := now.Add(-1 * time.Minute).UnixMilli()
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "压缩后摘要"}}, Timestamp: compactedAt},
+		{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "text", Text: "很短的旧回复"}},
+			Timestamp:  oldTs,
+			FinishedAt: oldTs,
+			Usage:      &llm.Usage{Input: 190_000, Output: 5_000, Total: 195_000},
+		},
+	}
+	// 旧实测 Usage 早于 compactedAt，必须被忽略并回退到当前压缩后实际长度估算，不再误触发 ≥90% 二次自动压缩。
+	used := ComputeContextUsageAfter(500, 0, msgs, compactedAt)
+	if used.UsedTokens >= 20_000 {
+		t.Fatalf("应忽略早于压缩时间的旧实测 Usage(195000)，got used=%+v", used)
+	}
+	// 若不传 compactedAt（为 0），则仍沿用实测 Usage。
+	legacy := ComputeContextUsageAfter(500, 0, msgs, 0)
+	if legacy.UsedTokens < 195_000 {
+		t.Fatalf("未压缩时应优先使用实测 Usage，got=%+v", legacy)
+	}
+}

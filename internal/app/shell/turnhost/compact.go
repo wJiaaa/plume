@@ -25,18 +25,12 @@ func IsCompactCommandInput(trimmed string) bool {
 	return ok
 }
 
-// ParseAtCompactCommand 解析 `@compact [说明]` 快捷别名。
+// ParseAtCompactCommand 解析 `@compact [说明]` 快捷别名（与主窗/独立窗按钮校验共享唯一事实源）。
 func ParseAtCompactCommand(trimmed string) (string, bool) {
-	if trimmed == "@compact" {
-		return "", true
-	}
-	if strings.HasPrefix(trimmed, "@compact ") || strings.HasPrefix(trimmed, "@compact\t") || strings.HasPrefix(trimmed, "@compact\n") {
-		return strings.TrimSpace(trimmed[len("@compact"):]), true
-	}
-	return "", false
+	return commands.ParseAtCompactCommand(trimmed)
 }
 
-// ManualCompactDeps 汇集手动压缩所需的宿主视图、模型与异步刷新回调。
+// ManualCompactDeps 汇集手动压缩所需的宿主视图、模型、Toast 路由与异步刷新回调。
 type ManualCompactDeps struct {
 	App            *state.App
 	View           *state.SessionView
@@ -46,21 +40,63 @@ type ManualCompactDeps struct {
 	Note           string
 	HasAttachments bool
 	ClearDraft     func()
+	PushToast      func(ui.Toast)
 	Update         func(func())
 }
 
-// RunManualCompaction 校验运行态、并发压缩互斥与附件/引文限制，并执行手动上下文压缩。
+// IdleCompactDeps 汇集会话回归空闲后触发热缓存 L1 自动分叉压缩所需的依赖。
+type IdleCompactDeps struct {
+	App          *state.App
+	View         *state.SessionView
+	Agent        *agent.Agent
+	Model        agent.Model
+	WindowTokens int
+	UsedTokens   int
+	Update       func(func())
+}
+
+func emitCompactToast(d ManualCompactDeps, t ui.Toast) {
+	if d.PushToast != nil {
+		d.PushToast(t)
+		return
+	}
+	if d.App != nil {
+		d.App.PushToast(t)
+	}
+}
+
+func latestReplySeqAndFinishedAt(msgs []*state.ChatMessage) (int, time.Time) {
+	afterSeq := -1
+	var lastReqAt time.Time
+	for i := len(msgs) - 1; i >= 0; i-- {
+		msg := msgs[i]
+		if afterSeq < 0 {
+			afterSeq = msg.Seq
+		}
+		if !msg.Mine && !msg.FinishedAt.IsZero() {
+			lastReqAt = msg.FinishedAt
+			break
+		}
+	}
+	return afterSeq, lastReqAt
+}
+
+// RunManualCompaction 校验运行态、加载/截断/并发压缩互斥与附件/引文限制，并执行手动上下文压缩。
 func RunManualCompaction(d ManualCompactDeps) bool {
-	if d.View == nil || d.View.Id == "" || d.Agent == nil {
+	if d.App == nil || d.Agent == nil {
 		return false
 	}
-	if d.View.Cancel != nil || d.View.Compacting {
-		d.App.PushToast(ui.Toast{Title: locales.CompactBusyError(), Type: "error"})
+	if d.View == nil || d.View.Id == "" {
+		emitCompactToast(d, ui.Toast{Title: locales.CompactNothingToCompact()})
 		return false
 	}
-	hasAtt := d.HasAttachments || (d.App != nil && d.View.Id == d.App.CurrentID && (len(d.App.Attachments) > 0 || len(d.App.Quotes) > 0))
+	if d.View.Disposed || d.View.Loading || d.View.Truncating || d.View.Cancel != nil || d.View.Compacting {
+		emitCompactToast(d, ui.Toast{Title: locales.CompactBusyError(), Type: "error"})
+		return false
+	}
+	hasAtt := d.HasAttachments || (d.View.Id == d.App.CurrentID && (len(d.App.Attachments) > 0 || len(d.App.Quotes) > 0))
 	if hasAtt {
-		d.App.PushToast(ui.Toast{Title: locales.CompactHasAttachmentError(), Type: "error"})
+		emitCompactToast(d, ui.Toast{Title: locales.CompactHasAttachmentError(), Type: "error"})
 		return false
 	}
 	if d.ClearDraft != nil {
@@ -71,19 +107,10 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		windowTokens = 128_000
 	}
 	sid := d.View.Id
+	// 手动压缩先抢占取消任何在途后台空闲压缩，防止竞态冲突弹错。
+	d.Agent.DeliveryBus().CancelIdle(sid)
 	runID := fmt.Sprintf("cmp-manual-%d", time.Now().UnixNano())
-	afterSeq := -1
-	var lastReqAt time.Time
-	for i := len(d.View.Messages) - 1; i >= 0; i-- {
-		msg := d.View.Messages[i]
-		if afterSeq < 0 {
-			afterSeq = msg.Seq
-		}
-		if !msg.Mine && !msg.FinishedAt.IsZero() {
-			lastReqAt = msg.FinishedAt
-			break
-		}
-	}
+	afterSeq, lastReqAt := latestReplySeqAndFinishedAt(d.View.Messages)
 	d.View.Compacting = true
 	d.View.CompactionRuns = append(d.View.CompactionRuns, session.CompactionRun{
 		ID:       runID,
@@ -93,36 +120,15 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		Note:     strings.TrimSpace(d.Note),
 		Status:   "running",
 	})
+	if d.App != nil && d.App.Bus.NotifyPopoutWindows != nil {
+		d.App.Bus.NotifyPopoutWindows()
+	}
 	parentCtx := d.App.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	apply := func(compacted bool, run session.CompactionRun, est *session.ContextEstimate, err error) {
-		d.View.Compacting = false
-		if d.View.Disposed || d.App.Views[sid] != d.View {
-			return
-		}
-		filtered := d.View.CompactionRuns[:0]
-		for _, r := range d.View.CompactionRuns {
-			if r.ID != runID {
-				filtered = append(filtered, r)
-			}
-		}
-		d.View.CompactionRuns = filtered
-		if err != nil {
-			d.App.PushToast(ui.Toast{Title: locales.CompactFailed(err.Error()), Type: "error"})
-		} else if compacted {
-			d.View.CompactionRuns = append(d.View.CompactionRuns, run)
-			if est != nil {
-				cp := *est
-				d.View.ContextEstimate = &cp
-			}
-		} else {
-			d.App.PushToast(ui.Toast{Title: locales.CompactNothingToCompact()})
-		}
-		if d.App.Bus.NotifyPopoutWindows != nil {
-			d.App.Bus.NotifyPopoutWindows()
-		}
+		finishManualCompaction(d, sid, runID, compacted, run, est, err)
 	}
 	if d.Update == nil {
 		res, err := d.Agent.CompactSession(parentCtx, d.Model, sid, windowTokens, true, false, d.Note, lastReqAt, nil)
@@ -135,5 +141,123 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		res, err := d.Agent.CompactSession(parentCtx, d.Model, sid, windowTokens, true, false, d.Note, lastReqAt, nil)
 		d.Update(func() { apply(res.Compacted, res.Run, res.Record.Estimate, err) })
 	}()
+	return true
+}
+
+func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bool, run session.CompactionRun, est *session.ContextEstimate, err error) {
+	d.View.Compacting = false
+	if d.View.Disposed || d.App.Views[sid] != d.View {
+		return
+	}
+	filtered := d.View.CompactionRuns[:0]
+	for _, r := range d.View.CompactionRuns {
+		if r.ID != runID {
+			filtered = append(filtered, r)
+		}
+	}
+	d.View.CompactionRuns = filtered
+	if err != nil {
+		emitCompactToast(d, ui.Toast{Title: locales.CompactFailed(err.Error()), Type: "error"})
+	} else if compacted {
+		d.View.CompactionRuns = append(d.View.CompactionRuns, run)
+		if est != nil {
+			cp := *est
+			d.View.ContextEstimate = &cp
+		}
+	} else {
+		emitCompactToast(d, ui.Toast{Title: locales.CompactNothingToCompact()})
+	}
+	if d.App.Bus.NotifyPopoutWindows != nil {
+		d.App.Bus.NotifyPopoutWindows()
+	}
+}
+
+// ShouldScheduleIdleCompaction 判断指定窗口与已用 token 是否达到空闲热缓存预压水位（≥75% 有效输入）。
+func ShouldScheduleIdleCompaction(windowTokens, usedTokens int) bool {
+	if windowTokens <= 0 {
+		windowTokens = 128_000
+	}
+	reserve := min(8_192, windowTokens/5)
+	if windowTokens >= 128_000 {
+		reserve = min(16_384, windowTokens/8)
+	}
+	effInput := max(4096, windowTokens-reserve)
+	return usedTokens >= (effInput*3)/4
+}
+
+// ScheduleIdleCompaction 在会话回归空闲且上下文达到热缓存预压水位（≥75% 有效输入）时，
+// 经 DeliveryBus.OnIdleOrDefer + AcquireIdleJob 启动可抢占的 L1 热缓存后台分叉压缩；遇用户开口即让位，失败静默撤回。
+func ScheduleIdleCompaction(d IdleCompactDeps) bool {
+	if d.App == nil || d.View == nil || d.View.Id == "" || d.View.Disposed || d.Agent == nil || d.Model == nil {
+		return false
+	}
+	if d.View.Cancel != nil || d.View.Compacting || len(d.View.Queue) > 0 || len(d.View.Messages) <= 6 {
+		return false
+	}
+	windowTokens := d.WindowTokens
+	if windowTokens <= 0 {
+		windowTokens = 128_000
+	}
+	if !ShouldScheduleIdleCompaction(windowTokens, d.UsedTokens) {
+		return false
+	}
+	_, lastReqAt := latestReplySeqAndFinishedAt(d.View.Messages)
+	if lastReqAt.IsZero() {
+		return false
+	}
+	sid := d.View.Id
+	parentCtx := d.App.LifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	startIdle := func() {
+		// 再次校验视图未进入运行/压缩/弃置状态，防 OnIdle 滞后回调竞态。
+		if d.View.Disposed || d.View.Cancel != nil || d.View.Compacting || d.View.Truncating || len(d.View.Queue) > 0 || d.App.Views[sid] != d.View {
+			return
+		}
+		jobCtx, release, ok := d.Agent.DeliveryBus().AcquireIdleJob(parentCtx, sid)
+		if !ok {
+			return
+		}
+		applyResult := func(compacted bool, run session.CompactionRun, est *session.ContextEstimate) {
+			// 此处在 UI 主线程异步执行，后台 goroutine 退出时 defer release() 会 cancel jobCtx；
+			// 抢占取消已在落库前及投递 Update 前严格拦截，因此此处仅做视图归属校验。
+			if !compacted || d.View.Disposed || d.App.Views[sid] != d.View {
+				return
+			}
+			upsertCompactionRun(d.View, run)
+			if est != nil {
+				cp := *est
+				d.View.ContextEstimate = &cp
+			}
+			if d.App.Bus.NotifyPopoutWindows != nil {
+				d.App.Bus.NotifyPopoutWindows()
+			}
+		}
+		if d.Update == nil {
+			defer release()
+			res, err := d.Agent.CompactSession(jobCtx, d.Model, sid, windowTokens, false, true, "", lastReqAt, nil)
+			if err == nil {
+				applyResult(res.Compacted, res.Run, res.Record.Estimate)
+			}
+			return
+		}
+		d.App.TurnWG.Add(1)
+		go func() {
+			defer d.App.TurnWG.Done()
+			defer release()
+			res, err := d.Agent.CompactSession(jobCtx, d.Model, sid, windowTokens, false, true, "", lastReqAt, nil)
+			if err != nil || !res.Compacted || jobCtx.Err() != nil {
+				return
+			}
+			d.Update(func() { applyResult(res.Compacted, res.Run, res.Record.Estimate) })
+		}()
+	}
+	// 已空闲时在主线程同步启动；若尚在运行态，则经 OnIdleOrDefer 延后并通过 d.Update 切回主线程，零共享状态零竞态。
+	deferred := startIdle
+	if d.Update != nil {
+		deferred = func() { d.Update(startIdle) }
+	}
+	d.Agent.DeliveryBus().OnIdleOrDefer(sid, startIdle, deferred)
 	return true
 }

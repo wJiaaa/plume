@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -211,8 +212,15 @@ func (a *app) showSession(sessionID string) {
 		var queue []session.QueueItem
 		var ctxRec session.ContextRecord
 		if err == nil {
-			queue, _ = store.ListQueue(context.Background(), sessionID)
-			ctxRec, _ = store.Context(context.Background(), sessionID)
+			var qErr, cErr error
+			queue, qErr = store.ListQueue(context.Background(), sessionID)
+			if qErr != nil {
+				log.Printf("plume: 读取会话 %s 排队记录失败: %v", sessionID, qErr)
+			}
+			ctxRec, cErr = store.Context(context.Background(), sessionID)
+			if cErr != nil {
+				log.Printf("plume: 读取会话 %s 上下文记录失败: %v", sessionID, cErr)
+			}
 		}
 		update(func() {
 			view.Loading = false

@@ -42,6 +42,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
 		h = kit.FnvMixUint64(h, uint64(m.Id))
+		h = kit.FnvMixUint64(h, uint64(m.Seq))
 		h = kit.FnvMixBool(h, m.Mine)
 		h = kit.FnvMixBool(h, m.Steered)
 		h = kit.FnvMixString(h, m.ModelID)

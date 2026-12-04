@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,22 +63,26 @@ func (s *PresetStore) ForRequest(sessionID, parentID string, persist bool) Perso
 
 	if persist && sessionID != "" && IsSafePresetID(sessionID) {
 		s.held[sessionID] = chosen
-		_ = writeJSONAtomic(s.sessionPath(sessionID), sessionPersonaFile{
+		if err := writeJSONAtomic(s.sessionPath(sessionID), sessionPersonaFile{
 			PresetID:   presetID,
 			Identity:   chosen.Identity,
 			Guidelines: chosen.Guidelines,
-		})
+		}); err != nil {
+			log.Printf("plume: persist session persona %q failed: %v", sessionID, err)
+		}
 	}
 	return chosen
 }
 
-// Forget 在删除会话时清理对应的首句冻结身份文件与内存缓存。
+// Forget 在删除会话或撤回首条消息时清理对应的首句冻结身份文件与内存缓存。
 func (s *PresetStore) Forget(sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.held, sessionID)
 	if IsSafePresetID(sessionID) {
-		_ = os.Remove(s.sessionPath(sessionID))
+		if err := os.Remove(s.sessionPath(sessionID)); err != nil && !os.IsNotExist(err) {
+			log.Printf("plume: remove session persona %q failed: %v", sessionID, err)
+		}
 	}
 }
 
@@ -101,24 +106,42 @@ func (s *PresetStore) KeepOnly(alive map[string]bool) {
 		if _, inMem := s.held[sid]; inMem {
 			continue
 		}
-		_ = os.Remove(filepath.Join(dir, e.Name()))
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !os.IsNotExist(err) {
+			log.Printf("plume: prune orphan persona %q failed: %v", sid, err)
+		}
 	}
 }
 
 func (s *PresetStore) viewLocked() PresetsView {
 	items := make([]PresetItem, 0, len(BuiltinIDs)+4)
+	brokenOverrides := map[string]bool{}
 	for _, id := range BuiltinIDs {
-		items = append(items, s.builtinItemLocked(id))
+		it, broken := s.builtinItemLocked(id)
+		items = append(items, it)
+		if broken {
+			brokenOverrides[id] = true
+		}
 	}
 	customs := s.listCustomLocked()
 	items = append(items, customs...)
 
-	rawSel := s.readSelectedLocked()
+	rawSel, selBroken := s.readSelectedLocked()
+	if selBroken {
+		return PresetsView{
+			Selected: "general",
+			Presets:  items,
+			Problem:  &PresetProblem{ID: "selected.json", Reason: "invalid"},
+		}
+	}
 	if rawSel == "" {
 		rawSel = "general"
 	}
 	if _, ok := BuiltinPersona(rawSel); ok {
-		return PresetsView{Selected: rawSel, Presets: items}
+		var prob *PresetProblem
+		if brokenOverrides[rawSel] {
+			prob = &PresetProblem{ID: rawSel, Reason: "invalid"}
+		}
+		return PresetsView{Selected: rawSel, Presets: items, Problem: prob}
 	}
 	for _, c := range customs {
 		if c.ID == rawSel {
@@ -140,7 +163,7 @@ func (s *PresetStore) viewLocked() PresetsView {
 	}
 }
 
-func (s *PresetStore) builtinItemLocked(id string) PresetItem {
+func (s *PresetStore) builtinItemLocked(id string) (PresetItem, bool) {
 	base, _ := BuiltinPersona(id)
 	name := locales.PromptPresetGeneral()
 	if id == "coding" {
@@ -155,23 +178,24 @@ func (s *PresetStore) builtinItemLocked(id string) PresetItem {
 	}
 	raw, err := os.ReadFile(s.overridePath(id))
 	if err != nil {
-		return item
+		if os.IsNotExist(err) {
+			return item, false
+		}
+		return item, true
 	}
 	var ov overrideFile
 	if err := json.Unmarshal(raw, &ov); err != nil {
-		s.warned["override:"+id] = true
-		return item
+		return item, true
 	}
 	ovID := strings.TrimSpace(ov.Identity)
 	ovG := strings.TrimSpace(ov.Guidelines)
 	if ovID == "" || len(ovID) > LimitIdentityBytes || len(ovG) > LimitGuidelinesBytes {
-		s.warned["override:"+id] = true
-		return item
+		return item, true
 	}
 	item.Identity = ovID
 	item.Guidelines = ovG
 	item.Modified = ovID != strings.TrimSpace(base.Identity) || ovG != strings.TrimSpace(base.Guidelines)
-	return item
+	return item, false
 }
 
 func (s *PresetStore) listCustomLocked() []PresetItem {
@@ -236,16 +260,19 @@ func (s *PresetStore) isNameTakenLocked(name, exceptID string) bool {
 	return false
 }
 
-func (s *PresetStore) readSelectedLocked() string {
+func (s *PresetStore) readSelectedLocked() (string, bool) {
 	raw, err := os.ReadFile(s.selectedPath())
 	if err != nil {
-		return ""
+		if os.IsNotExist(err) {
+			return "", false
+		}
+		return "", true
 	}
 	var sf selectedFile
 	if err := json.Unmarshal(raw, &sf); err != nil {
-		return ""
+		return "", true
 	}
-	return strings.TrimSpace(sf.ID)
+	return strings.TrimSpace(sf.ID), false
 }
 
 func (s *PresetStore) readSessionPersonaLocked(sid string) (Persona, bool) {
@@ -287,17 +314,19 @@ func writeJSONAtomic(path string, v any) error {
 		return err
 	}
 	if _, err := f.Write(body); err != nil {
+		// 写失败回滚：尽力关闭并清理临时文件，主错误直接向上返回。
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Sync(); err != nil {
+		// 刷盘失败回滚：尽力关闭并清理临时文件，主错误直接向上返回。
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) // 尽力清理失败临时文件。
 		return err
 	}
 	var renameErr error
@@ -310,8 +339,11 @@ func writeJSONAtomic(path string, v any) error {
 		if renameErr == nil {
 			return nil
 		}
-		time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
+		if i+1 < attempts {
+			// Windows 杀软/索引器短时占用时做短暂退避重试，末次失败不再空等。
+			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
+		}
 	}
-	_ = os.Remove(tmp)
+	_ = os.Remove(tmp) // 替换失败尽力删除临时文件。
 	return renameErr
 }

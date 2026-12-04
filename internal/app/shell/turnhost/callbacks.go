@@ -1,4 +1,5 @@
-// Package turnhost 承接主应用单轮对话的审批器与 TurnCallbacks 回调装配，保持 shell/app_turn.go 精简高内聚。
+// callbacks.go 组装单轮对话的 Approver 与 TurnCallbacks 回调，将引擎流式/工具/压缩事件回写到主线程 SessionView。
+// Package turnhost 承接主应用单轮对话的审批器、回调装配与手动/空闲压缩编排，保持 shell/app_turn.go 精简高内聚。
 package turnhost
 
 import (
@@ -66,257 +67,250 @@ func BuildApprover(d CallbackDeps) agent.Approver {
 
 // BuildTurnCallbacks 构造单轮推演的流式增量、多步切换、工具起止与重试回调。
 func BuildTurnCallbacks(d CallbackDeps) agent.TurnCallbacks {
-	return agent.TurnCallbacks{
-		OnStepStart: func(_ int, replySeq int) {
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				state.CloseThinkingTimer(cur)
-				cur.Done = true
-				cur.Retry = nil
-				d.MarkWaitingRetries(cur, "recovered")
-				cur.FinishedAt = time.Now()
-				next := d.NewMessage(false, "", time.Now())
-				next.Seq = replySeq
-				next.ModelID = d.ModelID
-				next.StartedAt = time.Now()
-				next.ThinkingOpen = false
-				next.ThinkingPinned = true
-				d.View.Messages = append(d.View.Messages, next)
-				*d.CurReply = next
-			})
-		},
-		OnStepSaved: func(_ int, replySeq int) {
-			d.UpdateAndNotify(func() {
-				if replySeq >= 0 {
-					(*d.CurReply).Seq = replySeq
-				}
-			})
-		},
-		OnSteered: func(item session.QueueItem, seq int) {
-			copied := item
-			done := make(chan struct{})
-			d.UpdateAndNotify(func() {
-				defer close(done)
-				now := time.Now()
-				cur := *d.CurReply
-				state.CloseThinkingTimer(cur)
-				cur.Done = true
-				cur.Retry = nil
-				d.MarkWaitingRetries(cur, "recovered")
-				cur.FinishedAt = now
+	cb := agent.TurnCallbacks{}
+	attachStreamCallbacks(&cb, d)
+	attachToolCallbacks(&cb, d)
+	attachStatusCallbacks(&cb, d)
+	return cb
+}
 
-				user := d.NewMessage(true, copied.Text, now)
-				user.Seq = seq
-				user.Images = append([]llm.Content(nil), copied.Attachments...)
-				user.FileRefs = append([]llm.FileAttachment(nil), copied.FileRefs...)
-				user.Steered = true
-				user.Done = true
-				user.SentAt = now
-				d.View.Messages = append(d.View.Messages, user)
-				d.View.Returning = false
-				d.View.UnreadWhileAway = 0
-				d.View.Slack = 0
-				d.View.HoldUntil = time.Time{}
-				d.View.ListState.ScrollToEnd()
-				// 气泡已落库并推入转录流后再撤排队条，彻底消除排队条消失的真空闪烁。
-				if d.OnSteeredRemoveItem != nil && copied.ID != "" {
-					d.OnSteeredRemoveItem(copied.ID)
-				}
-			})
-			timer := time.NewTimer(500 * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-done:
-			case <-timer.C:
+func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
+	cb.OnStepStart = func(_ int, replySeq int) {
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			state.CloseThinkingTimer(cur)
+			cur.Done = true
+			cur.Retry = nil
+			d.MarkWaitingRetries(cur, "recovered")
+			cur.FinishedAt = time.Now()
+			next := d.NewMessage(false, "", time.Now())
+			next.Seq = replySeq
+			next.ModelID = d.ModelID
+			next.StartedAt = time.Now()
+			next.ThinkingOpen = false
+			next.ThinkingPinned = true
+			d.View.Messages = append(d.View.Messages, next)
+			*d.CurReply = next
+		})
+	}
+	cb.OnStepSaved = func(_ int, replySeq int) {
+		d.UpdateAndNotify(func() {
+			if replySeq >= 0 {
+				(*d.CurReply).Seq = replySeq
 			}
-		},
-		OnReset: func() {
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				cur.Text = ""
-				cur.Thinking = ""
-				cur.ToolCalls = nil
-				cur.FirstWordAt = time.Time{}
-				cur.ThinkingStartedAt = time.Time{}
-				cur.ThinkingDurationMs = 0
-			})
-		},
-		OnText: func(delta string) {
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				cur.Retry = nil
-				d.MarkWaitingRetries(cur, "recovered")
-				state.CloseThinkingTimer(cur)
-				nowDelta := time.Now()
-				if cur.FirstWordAt.IsZero() {
-					cur.FirstWordAt = nowDelta
-				}
-				cur.ProgressAt = nowDelta
-				cur.Text += delta
-				d.View.RecordUnreadIfAway()
-			})
-		},
-		OnThinking: func(delta string) {
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				cur.Retry = nil
-				d.MarkWaitingRetries(cur, "recovered")
-				nowDelta := time.Now()
-				if cur.ThinkingStartedAt.IsZero() {
-					cur.ThinkingStartedAt = nowDelta
-				}
-				cur.ProgressAt = nowDelta
-				cur.Thinking += delta
-			})
-		},
-		OnToolUseStart: func(id, name string) {
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				cur.Retry = nil
-				d.MarkWaitingRetries(cur, "recovered")
-				state.CloseThinkingTimer(cur)
-				for _, tc := range cur.ToolCalls {
-					if tc.Id == id {
-						return
-					}
-				}
-				cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
-					Id:      id,
-					Name:    name,
-					Pending: true,
-					Done:    false,
-				})
-			})
-		},
-		OnToolUseDelta: func(id, partialJSON string) {
-			d.Update(func() {
-				for _, tc := range (*d.CurReply).ToolCalls {
-					if tc.Id == id {
-						tc.PartialInput += partialJSON
-						return
-					}
-				}
-			})
-		},
-		OnToolUse: func(call llm.Content) {
-			cCopy := call
-			d.Update(func() {
-				cur := *d.CurReply
-				for _, tc := range cur.ToolCalls {
-					if tc.Id == cCopy.ID {
-						tc.Input = cCopy.Input
-						tc.PartialInput = string(cCopy.Input)
-						return
-					}
-				}
-				cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
-					Id:           cCopy.ID,
-					Name:         cCopy.Name,
-					Input:        cCopy.Input,
-					PartialInput: string(cCopy.Input),
-					Pending:      true,
-					Done:         false,
-				})
-			})
-		},
-		OnToolStart: func(call llm.Content) {
-			cCopy := call
-			d.Update(func() {
-				cur := *d.CurReply
-				cur.Retry = nil
-				d.MarkWaitingRetries(cur, "recovered")
-				state.CloseThinkingTimer(cur)
-				started := time.Now()
-				for _, tc := range cur.ToolCalls {
-					if tc.Id == cCopy.ID {
-						tc.Input = cCopy.Input
-						tc.Pending = false
-						tc.Done = false
-						if tc.StartedAt.IsZero() {
-							tc.StartedAt = started
-						}
-						return
-					}
-				}
-				cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
-					Id:        cCopy.ID,
-					Name:      cCopy.Name,
-					Input:     cCopy.Input,
-					Pending:   false,
-					Done:      false,
-					StartedAt: started,
-				})
-				d.View.RecordUnreadIfAway()
-			})
-		},
-		OnToolOutputDelta: func(id, chunk string) {
-			d.UpdateAndNotify(func() {
-				for _, tc := range (*d.CurReply).ToolCalls {
-					if tc.Id == id {
-						if len(tc.LiveOutput) < 24*1024 {
-							tc.LiveOutput += chunk
-						}
-						return
-					}
-				}
-			})
-		},
-		OnToolDone: func(call llm.Content, tr llm.Content) {
-			cCopy, rCopy := call, tr
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				var target *state.ToolCallEntry
-				for _, tc := range cur.ToolCalls {
-					if tc.Id == cCopy.ID {
-						target = tc
-						break
-					}
-				}
-				if target == nil {
-					target = &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input}
-					cur.ToolCalls = append(cur.ToolCalls, target)
-				}
-				target.Pending, target.Done, target.FinishedAt = false, true, time.Now()
-				target.Summary, target.Result, target.IsError, target.Status, target.DurationMs = rCopy.Summary, rCopy.Result, rCopy.IsError, rCopy.Status, rCopy.DurationMs
-				target.DiffPath, target.DiffOld, target.DiffNew = rCopy.DiffPath, rCopy.DiffOld, rCopy.DiffNew
-				if rCopy.DiffPath != "" && (rCopy.DiffOld != "" || rCopy.DiffNew != "") {
-					target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(rCopy.DiffOld, rCopy.DiffNew)
-				}
-				if len(rCopy.Images) > 0 {
-					cur.ToolImages = append(cur.ToolImages, rCopy.Images...)
-				}
-				d.View.LastToolName, d.View.LastToolSummary, d.View.LastToolFinishedAt = cCopy.Name, chattools.SummarizeToolInput(cCopy.Name, cCopy.Input), target.FinishedAt
-				d.RecordTouchedFile(d.View, d.ScopeCWD, cCopy.Name, cCopy.Input, rCopy.DiffPath)
+		})
+	}
+	cb.OnSteered = func(item session.QueueItem, seq int) {
+		copied := item
+		done := make(chan struct{})
+		d.UpdateAndNotify(func() {
+			defer close(done)
+			now := time.Now()
+			cur := *d.CurReply
+			state.CloseThinkingTimer(cur)
+			cur.Done = true
+			cur.Retry = nil
+			d.MarkWaitingRetries(cur, "recovered")
+			cur.FinishedAt = now
 
-				if !rCopy.IsError && (cCopy.Name == "write" || cCopy.Name == "edit" || cCopy.Name == "bash") {
-					chatfilelink.InvalidateFileExistCache(d.App)
-					if d.ScopeCWD != "" {
-						sidebarproj.RefreshGitStatusFor(d.App, d.ScopeCWD, true)
-					}
-					panelframe.SyncOpenPanelsWorkspace(d.App, true)
+			user := d.NewMessage(true, copied.Text, now)
+			user.Seq = seq
+			user.Images = append([]llm.Content(nil), copied.Attachments...)
+			user.FileRefs = append([]llm.FileAttachment(nil), copied.FileRefs...)
+			user.Steered = true
+			user.Done = true
+			user.SentAt = now
+			d.View.Messages = append(d.View.Messages, user)
+			d.View.Returning = false
+			d.View.UnreadWhileAway = 0
+			d.View.Slack = 0
+			d.View.HoldUntil = time.Time{}
+			d.View.ListState.ScrollToEnd()
+			// 气泡已落库并推入转录流后再撤排队条，彻底消除排队条消失的真空闪烁。
+			if d.OnSteeredRemoveItem != nil && copied.ID != "" {
+				d.OnSteeredRemoveItem(copied.ID)
+			}
+		})
+		timer := time.NewTimer(500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+		}
+	}
+	cb.OnReset = func() {
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			cur.Text = ""
+			cur.Thinking = ""
+			cur.ToolCalls = nil
+			cur.FirstWordAt = time.Time{}
+			cur.ThinkingStartedAt = time.Time{}
+			cur.ThinkingDurationMs = 0
+		})
+	}
+	cb.OnText = func(delta string) {
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			cur.Retry = nil
+			d.MarkWaitingRetries(cur, "recovered")
+			state.CloseThinkingTimer(cur)
+			nowDelta := time.Now()
+			if cur.FirstWordAt.IsZero() {
+				cur.FirstWordAt = nowDelta
+			}
+			cur.ProgressAt = nowDelta
+			cur.Text += delta
+			d.View.RecordUnreadIfAway()
+		})
+	}
+	cb.OnThinking = func(delta string) {
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			cur.Retry = nil
+			d.MarkWaitingRetries(cur, "recovered")
+			nowDelta := time.Now()
+			if cur.ThinkingStartedAt.IsZero() {
+				cur.ThinkingStartedAt = nowDelta
+			}
+			cur.ProgressAt = nowDelta
+			cur.Thinking += delta
+		})
+	}
+}
+
+func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
+	cb.OnToolUseStart = func(id, name string) {
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			cur.Retry = nil
+			d.MarkWaitingRetries(cur, "recovered")
+			state.CloseThinkingTimer(cur)
+			for _, tc := range cur.ToolCalls {
+				if tc.Id == id {
+					return
 				}
+			}
+			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: id, Name: name, Pending: true})
+		})
+	}
+	cb.OnToolUseDelta = func(id, partialJSON string) {
+		d.Update(func() {
+			for _, tc := range (*d.CurReply).ToolCalls {
+				if tc.Id == id {
+					tc.PartialInput += partialJSON
+					return
+				}
+			}
+		})
+	}
+	cb.OnToolUse = func(call llm.Content) {
+		cCopy := call
+		d.Update(func() {
+			cur := *d.CurReply
+			for _, tc := range cur.ToolCalls {
+				if tc.Id == cCopy.ID {
+					tc.Input = cCopy.Input
+					tc.PartialInput = string(cCopy.Input)
+					return
+				}
+			}
+			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
+				Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, PartialInput: string(cCopy.Input), Pending: true,
 			})
-		},
-		OnRetry: func(notice llm.RetryNotice) {
-			n := notice
-			d.UpdateAndNotify(func() {
-				cur := *d.CurReply
-				cur.Retry = &n
-				d.RecordRetryWaiting(cur, n, time.Now())
+		})
+	}
+	cb.OnToolStart = func(call llm.Content) {
+		cCopy := call
+		d.Update(func() {
+			cur := *d.CurReply
+			cur.Retry = nil
+			d.MarkWaitingRetries(cur, "recovered")
+			state.CloseThinkingTimer(cur)
+			started := time.Now()
+			for _, tc := range cur.ToolCalls {
+				if tc.Id == cCopy.ID {
+					tc.Input, tc.Pending, tc.Done = cCopy.Input, false, false
+					if tc.StartedAt.IsZero() {
+						tc.StartedAt = started
+					}
+					return
+				}
+			}
+			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
+				Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started,
 			})
-		},
-		OnCompaction: func(run session.CompactionRun) {
-			r := run
-			d.UpdateAndNotify(func() {
-				upsertCompactionRun(d.View, r)
-			})
-		},
-		OnContextEstimate: func(est session.ContextEstimate) {
-			cp := est
-			d.UpdateAndNotify(func() {
-				d.View.ContextEstimate = &cp
-			})
-		},
+			d.View.RecordUnreadIfAway()
+		})
+	}
+	cb.OnToolOutputDelta = func(id, chunk string) {
+		d.UpdateAndNotify(func() {
+			for _, tc := range (*d.CurReply).ToolCalls {
+				if tc.Id == id {
+					if len(tc.LiveOutput) < 24*1024 {
+						tc.LiveOutput += chunk
+					}
+					return
+				}
+			}
+		})
+	}
+	cb.OnToolDone = func(call llm.Content, tr llm.Content) {
+		cCopy, rCopy := call, tr
+		d.UpdateAndNotify(func() { applyToolDone(d, cCopy, rCopy) })
+	}
+}
+
+func applyToolDone(d CallbackDeps, call, tr llm.Content) {
+	cur := *d.CurReply
+	var target *state.ToolCallEntry
+	for _, tc := range cur.ToolCalls {
+		if tc.Id == call.ID {
+			target = tc
+			break
+		}
+	}
+	if target == nil {
+		target = &state.ToolCallEntry{Id: call.ID, Name: call.Name, Input: call.Input}
+		cur.ToolCalls = append(cur.ToolCalls, target)
+	}
+	target.Pending, target.Done, target.FinishedAt = false, true, time.Now()
+	target.Summary, target.Result, target.IsError, target.Status, target.DurationMs = tr.Summary, tr.Result, tr.IsError, tr.Status, tr.DurationMs
+	target.DiffPath, target.DiffOld, target.DiffNew = tr.DiffPath, tr.DiffOld, tr.DiffNew
+	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
+		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
+	}
+	if len(tr.Images) > 0 {
+		cur.ToolImages = append(cur.ToolImages, tr.Images...)
+	}
+	d.View.LastToolName, d.View.LastToolSummary, d.View.LastToolFinishedAt = call.Name, chattools.SummarizeToolInput(call.Name, call.Input), target.FinishedAt
+	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
+
+	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash") {
+		chatfilelink.InvalidateFileExistCache(d.App)
+		if d.ScopeCWD != "" {
+			sidebarproj.RefreshGitStatusFor(d.App, d.ScopeCWD, true)
+		}
+		panelframe.SyncOpenPanelsWorkspace(d.App, true)
+	}
+}
+
+func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
+	cb.OnRetry = func(notice llm.RetryNotice) {
+		n := notice
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			cur.Retry = &n
+			d.RecordRetryWaiting(cur, n, time.Now())
+		})
+	}
+	cb.OnCompaction = func(run session.CompactionRun) {
+		r := run
+		d.UpdateAndNotify(func() { upsertCompactionRun(d.View, r) })
+	}
+	cb.OnContextEstimate = func(est session.ContextEstimate) {
+		cp := est
+		d.UpdateAndNotify(func() { d.View.ContextEstimate = &cp })
 	}
 }
 

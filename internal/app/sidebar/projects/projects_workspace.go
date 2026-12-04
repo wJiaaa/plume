@@ -13,7 +13,6 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/display"
 )
 
 // addFolderToProjectFromDialog 给已有项目追加一个额外源目录。
@@ -301,6 +300,7 @@ func (a *view) refreshProjectConfigFor(cwd string) {
 	a.ProjectCfgCWD = cwd
 	a.ProjectCfgLoaded = false
 	snap := a.GlobalProjectSnapshot()
+	snapSig := snap.Signature()
 	a.ProjectCfgGen++
 	gen := a.ProjectCfgGen
 	update := a.Update
@@ -313,6 +313,7 @@ func (a *view) refreshProjectConfigFor(cwd string) {
 		if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
 			e.ProjectCfg = cfg
 			e.HasCfg = true
+			e.CfgSnapSig = snapSig
 		}
 		a.emitProjectConfigNoticeIfChanged(cwd, cfg)
 		if a.Bus.SyncSessionModelAndEffortOnSwitch != nil {
@@ -356,30 +357,26 @@ func (a *view) emitProjectConfigNoticeIfChanged(cwd string, cfg project.ProjectC
 	}
 }
 
-// effectiveProjectConfigFor 返回指定目录最近一次生效的项目配置，未缓存时基于当前全局快照同步加载并写入缓存。
+// effectiveProjectConfigFor 返回指定目录最近一次生效的项目配置，若全局偏好快照已变化则自动重算刷新缓存。
 func (a *view) effectiveProjectConfigFor(cwd string) project.ProjectConfig {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
 		return project.ProjectConfig{}
 	}
-	if a.ProjectCfgCWD == cwd && a.ProjectCfgLoaded {
-		return a.ProjectCfg
-	}
-	if e := a.WorkspaceCacheEntryFor(cwd); e != nil && e.HasCfg {
+	snap := a.GlobalProjectSnapshot()
+	snapSig := snap.Signature()
+	if e := a.WorkspaceCacheEntryFor(cwd); e != nil && e.HasCfg && e.CfgSnapSig == snapSig {
 		return e.ProjectCfg
 	}
-	cfg := project.LoadProjectConfigWithGlobal(cwd, a.GlobalProjectSnapshot())
+	cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
 	if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
 		e.ProjectCfg = cfg
 		e.HasCfg = true
+		e.CfgSnapSig = snapSig
+	}
+	if a.ProjectCfgCWD == cwd {
+		a.ProjectCfg = cfg
+		a.ProjectCfgLoaded = true
 	}
 	return cfg
-}
-
-// FormatGroupedInt 将非负整数按千分位格式化（委托给 internal/ui/atoms/display.FormatGroupedInt）。
-func FormatGroupedInt(n int) string {
-	if n < 0 {
-		n = -n
-	}
-	return display.FormatGroupedInt(n)
 }

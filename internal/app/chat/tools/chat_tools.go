@@ -83,7 +83,7 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.FileCode
 	case "ls":
 		return icons.FolderTree
-	case "glob", "grep":
+	case "glob", "grep", "recall":
 		return icons.Search
 	case "bash":
 		return icons.Terminal
@@ -97,7 +97,7 @@ func ToolSemanticIcon(name string) *ui.SVG {
 // toolKindCategory 对齐旧 Plume tool-category.ts 的归类。
 func toolKindCategory(name string, raw json.RawMessage) string {
 	switch name {
-	case "read", "ls", "glob", "grep":
+	case "read", "ls", "glob", "grep", "recall":
 		return "explore"
 	case "write", "edit":
 		return "files"

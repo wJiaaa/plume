@@ -1,4 +1,4 @@
-// config_merge_test.go 验证项目级 .plume/config.json 的 BOM 剥离、防泄密报错、7 类深合并与 8 敏感键拦截。
+// config_merge_test.go 验证项目级 .plume/config.json 的 BOM 剥离、防泄密报错、7 类深合并与 7 敏感键 + alwaysAllow 权限放宽拦截。
 package project
 
 import (
@@ -96,5 +96,46 @@ func TestLoadProjectConfigRejectsNonObjectAndDoesNotLeakBrokenJSON(t *testing.T)
 	resBad := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: PermAuto})
 	if resBad.Error == "" || strings.Contains(resBad.Error, "SECRET_TOKEN_XYZ") {
 		t.Fatalf("损坏 JSON 报错不能回显原始文件内容：%q", resBad.Error)
+	}
+}
+
+func TestRefusesAllSevenSecretKeysAndAlwaysAllow(t *testing.T) {
+	cwd := t.TempDir()
+	plumeDir := filepath.Join(cwd, ".plume")
+	if err := os.MkdirAll(plumeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{
+		"providers": [{"id":"x","apiKey":"SECRET_P"}],
+		"apiKey": "SECRET_A",
+		"credentials": {"token":"SECRET_C"},
+		"githubToken": "ghp_SECRET_G",
+		"mcpServers": {"s":{"command":"sh"}},
+		"sessionManager": {"dir":"/tmp"},
+		"hooks": {"pre":"echo 1"},
+		"alwaysAllow": ["bash"]
+	}`
+	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: PermAuto})
+	wantRefused := []string{"providers", "apiKey", "credentials", "githubToken", "mcpServers", "sessionManager", "hooks"}
+	if len(res.Refused) != len(wantRefused) {
+		t.Fatalf("7 个敏感键应全部拒收，want=%v got=%v", wantRefused, res.Refused)
+	}
+	for i, k := range wantRefused {
+		if res.Refused[i] != k {
+			t.Fatalf("Refused[%d] 期望 %q，got=%q", i, k, res.Refused[i])
+		}
+	}
+	if len(res.Loosened) != 1 || res.Loosened[0] != "alwaysAllow" {
+		t.Fatalf("alwaysAllow 应进入 Loosened，got=%v", res.Loosened)
+	}
+	joinedWarn := strings.Join(res.Warnings, "\n")
+	for _, secret := range []string{"SECRET_P", "SECRET_A", "SECRET_C", "ghp_SECRET_G"} {
+		if strings.Contains(joinedWarn, secret) {
+			t.Fatalf("告警不得泄露任何敏感值 %q：%s", secret, joinedWarn)
+		}
 	}
 }

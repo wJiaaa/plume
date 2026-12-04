@@ -343,3 +343,208 @@ func TestStopLengthToolUseRejectCallbacksAndOverflowInPlaceRetry(t *testing.T) {
 		t.Fatalf("原位重试不得丢失 Continue 合成提示，got=%+v", lastRetryMsg)
 	}
 }
+
+// overflowStageModel 按脚本在指定调用下标返回上下文超长错误，其余返回正常回复或工具调用。
+type overflowStageModel struct {
+	callIdx   int
+	failCalls map[int]bool
+	steps     []llm.Message
+	stepIdx   int
+}
+
+func (m *overflowStageModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
+}
+
+func (m *overflowStageModel) StreamWithOptions(_ context.Context, _ []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+	idx := m.callIdx
+	m.callIdx++
+	if m.failCalls[idx] {
+		return llm.Message{}, errors.New("prompt is too long: maximum context length exceeded")
+	}
+	if m.stepIdx >= len(m.steps) {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "compacted summary"}}, StopReason: llm.StopDone}, nil
+	}
+	out := m.steps[m.stepIdx]
+	m.stepIdx++
+	if cb.OnText != nil && out.Text() != "" {
+		cb.OnText(out.Text())
+	}
+	return out, nil
+}
+
+func TestContextOverflowL2DirectRecoveryAndStageReset(t *testing.T) {
+	store := openGuardTestStore(t)
+	reg := NewRegistry()
+	tool := &strictEchoTool{}
+	reg.RegisterTool(tool)
+	ag := NewWithRegistry(store, reg)
+	ctx := context.Background()
+
+	s, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 写入多轮纯文本历史（总估算 ~12k tokens，远低于 WindowTokens=200_000 的 90% 阈值，确保绝不抢先触发自动压缩，
+	// 而是由主请求遇超长错误真正命中 tryRecoverContextOverflow L2 应急压缩，且两次压缩均推进！）
+	for i := 0; i < 10; i++ {
+		_ = store.Append(ctx, s.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: strings.Repeat("历史用户背景 ", 260)}}})
+		_ = store.Append(ctx, s.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: strings.Repeat("历史助手答复 ", 260)}}})
+	}
+
+	// 严格按序验证 6 次模型调用：
+	// 0: Step 0 主请求遇超长 -> 1: L2 紧急压缩摘要 1 -> 2: Step 0 原位重试返回 tool_use（成功后 overflowStage 归零）
+	// -> 3: Step 1 主请求再遇超长 -> 4: L2 紧急压缩摘要 2 -> 5: Step 1 原位重试返回完成文本。
+	model := &overflowStageModel{
+		failCalls: map[int]bool{0: true, 3: true},
+		steps: []llm.Message{
+			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "L2 摘要 1"}}, StopReason: llm.StopDone},
+			{
+				Role:       llm.RoleAssistant,
+				Content:    []llm.Content{{Type: "tool_use", ID: "ov-tu-1", Name: "strict_echo", Input: json.RawMessage(`{"path":"a.go","count":1}`)}},
+				StopReason: llm.StopToolUse,
+			},
+			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "L2 摘要 2"}}, StopReason: llm.StopDone},
+			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "二次超长后恢复完成"}}, StopReason: llm.StopDone},
+		},
+	}
+	var compEvents []session.CompactionRun
+	var estCount int
+	res, err := ag.SendTurn(ctx, model, TurnRequest{
+		SessionID:    s.ID,
+		Text:         strings.Repeat("新一轮超长上下文请求 ", 220),
+		WindowTokens: 200_000,
+		Approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+			return DecisionAllowOnce, nil
+		},
+	}, TurnCallbacks{
+		OnCompaction:      func(r session.CompactionRun) { compEvents = append(compEvents, r) },
+		OnContextEstimate: func(session.ContextEstimate) { estCount++ },
+	})
+	if err != nil || res.Stop.Reason != session.StopReasonDone || res.Reply.Text() != "二次超长后恢复完成" {
+		t.Fatalf("无 L1 候选直接走 L2 且步成功后 stage 归零应真正走到最终回复，got stop=%+v reply=%q err=%v", res.Stop, res.Reply.Text(), err)
+	}
+	if tool.called != 1 || model.callIdx != 6 || len(compEvents) != 2 || estCount < 2 {
+		t.Fatalf("必须真正命中两次 L2 应急恢复与一次工具执行：tool.called=%d calls=%d compEvents=%d estCount=%d", tool.called, model.callIdx, len(compEvents), estCount)
+	}
+}
+
+func TestThinkingOnlyEmptyReplyAndMalformedRepeatGuard(t *testing.T) {
+	store := openGuardTestStore(t)
+	reg := NewRegistry()
+	tool := &strictEchoTool{}
+	reg.RegisterTool(tool)
+	ag := NewWithRegistry(store, reg)
+	ctx := context.Background()
+
+	// 1. 纯 thinking 块（无正文且无工具调用）必须被 hasDeliverableContent 判空并触发空回复自愈。
+	s1, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thinkModel := &scriptedRichModel{steps: []llm.Message{
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "thinking", Thinking: "仅内部思考未输出任何正文"}}, StopReason: llm.StopDone},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "自愈后的正式回答"}}, StopReason: llm.StopDone},
+	}}
+	res1, err := ag.SendTurn(ctx, thinkModel, TurnRequest{SessionID: s1.ID, Text: "请回答"}, TurnCallbacks{})
+	if err != nil || res1.Stop.Reason != session.StopReasonDone || res1.Reply.Text() != "自愈后的正式回答" {
+		t.Fatalf("纯 thinking 空回复应自愈，got stop=%+v reply=%q err=%v", res1.Stop, res1.Reply.Text(), err)
+	}
+	if thinkModel.callIndex != 2 {
+		t.Fatalf("纯 thinking 应触发一次自愈重试（共 2 次模型调用），got=%d", thinkModel.callIndex)
+	}
+
+	// 2. 单次缺参工具调用（SkipRepetition=true）不计入重复检测；而合法重复调用达到第 3 次（RepeatNudgeAt）被替换时输出含 (attempt #3)。
+	s2, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repModel := &scriptedRichModel{steps: []llm.Message{
+		// 缺 count 必填参数两次，均跳过执行且不计入重复死循环。
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "bad-1", Name: "strict_echo", Input: json.RawMessage(`{"path":"a.go"}`)}}, StopReason: llm.StopToolUse},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "bad-2", Name: "strict_echo", Input: json.RawMessage(`{"path":"a.go"}`)}}, StopReason: llm.StopToolUse},
+		// 紧接着三次合法相同调用：第 3 次结果应触发重复提醒并在下步历史中被替换为含 "(attempt #3)" 的提示。
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "ok-1", Name: "strict_echo", Input: json.RawMessage(`{"path":"b.go","count":3}`)}}, StopReason: llm.StopToolUse},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "ok-2", Name: "strict_echo", Input: json.RawMessage(`{"path":"b.go","count":3}`)}}, StopReason: llm.StopToolUse},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "ok-3", Name: "strict_echo", Input: json.RawMessage(`{"path":"b.go","count":3}`)}}, StopReason: llm.StopToolUse},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已停止重复"}}, StopReason: llm.StopDone},
+	}}
+	res2, err := ag.SendTurn(ctx, repModel, TurnRequest{
+		SessionID: s2.ID,
+		Text:      "测试重复检测",
+		Approver:  func(context.Context, ApprovalRequest) (ApprovalDecision, error) { return DecisionAllowOnce, nil },
+	}, TurnCallbacks{})
+	if err != nil || res2.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("缺参跳过与重复替换场景应顺利完成，got stop=%+v err=%v", res2.Stop, err)
+	}
+	// 检查发往第 6 步模型的历史里，第 3 次合法调用的 tool_result 已被替换为包含 attempt #3。
+	lastHist := repModel.seenHist[len(repModel.seenHist)-1]
+	foundAttempt := false
+	for _, msg := range lastHist {
+		for _, c := range msg.Content {
+			if c.Type == "tool_result" && c.ToolUseID == "ok-3" && strings.Contains(c.Result, "attempt #3") {
+				foundAttempt = true
+			}
+		}
+	}
+	if !foundAttempt {
+		t.Fatalf("第 3 次重复工具结果应包含 (attempt #3) 替换提示，hist=%+v", lastHist)
+	}
+}
+
+func TestAutoCompactionDoesNotDoubleTriggerOnNextStep(t *testing.T) {
+	store := openGuardTestStore(t)
+	reg := NewRegistry()
+	tool := &strictEchoTool{}
+	reg.RegisterTool(tool)
+	ag := NewWithRegistry(store, reg)
+	ctx := context.Background()
+
+	s, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 写入高实测 Usage（29_000 / 32_000 > 90%）+ 多轮文本，触发第 0 步自动压缩；
+	// 压缩后紧接工具循环第 1 步，绝不能被旧实测 Usage 再次误触发二次自动压缩。
+	for i := 0; i < 4; i++ {
+		_ = store.Append(ctx, s.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: strings.Repeat("长背景 ", 260)}}})
+		_ = store.Append(ctx, s.ID, llm.Message{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "text", Text: strings.Repeat("长答复 ", 260)}},
+			Usage:      &llm.Usage{Input: 29_500, Output: 500, Total: 30_000},
+			StopReason: llm.StopDone,
+		})
+	}
+	model := &scriptedRichModel{steps: []llm.Message{
+		// 第 1 次被 CompactSession 调用于生成摘要
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "自动压缩摘要"}}, StopReason: llm.StopDone},
+		// 第 2 次主步故意不返回 Usage（nil），确保保留尾部里的旧 30_000 实测 Usage 由 ComputeContextUsageAfter 屏蔽而非被新低额 Usage 掩盖！
+		{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "tool_use", ID: "ac-1", Name: "strict_echo", Input: json.RawMessage(`{"path":"x.go","count":1}`)}},
+			Usage:      nil,
+			StopReason: llm.StopToolUse,
+		},
+		// 第 3 次主步直接结束
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "完成"}}, StopReason: llm.StopDone},
+	}}
+	doneCompacts := 0
+	res, err := ag.SendTurn(ctx, model, TurnRequest{
+		SessionID:    s.ID,
+		Text:         "继续执行",
+		WindowTokens: 32_000,
+		Approver:     func(context.Context, ApprovalRequest) (ApprovalDecision, error) { return DecisionAllowOnce, nil },
+	}, TurnCallbacks{
+		OnCompaction: func(r session.CompactionRun) {
+			if r.Status == "done" {
+				doneCompacts++
+			}
+		},
+	})
+	if err != nil || res.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("自动压缩后继续工具循环应成功，got stop=%+v err=%v", res.Stop, err)
+	}
+	if doneCompacts != 1 {
+		t.Fatalf("压缩后紧接下一步不得误触发二次自动压缩，期望 doneCompacts=1 got=%d", doneCompacts)
+	}
+}

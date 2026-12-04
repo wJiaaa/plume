@@ -44,11 +44,12 @@ func BuildPage(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 
 func buildInstructionsSection(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) {
 	dirty := st.InstructionsDraft != host.GlobalInstructions
-	now := time.Now()
-	showSaved := !dirty && !st.InstructionsSavedAt.IsZero() && now.Sub(st.InstructionsSavedAt) < savedFeedbackDuration
+	now := c.Now()
+	remaining := savedFeedbackDuration - now.Sub(st.InstructionsSavedAt)
+	showSaved := !dirty && !st.InstructionsSavedAt.IsZero() && remaining > 0
 	if showSaved {
-		// 保持定时器刷新直至 2s 结束切回默认态。
-		c.AnimationFrame()
+		// 使用一次性定时器在 2s 结束时回切默认态，避免满帧空转重绘。
+		c.After(remaining)
 	}
 
 	ui.Column(c.Key("pers-inst-sec")).FillWidth().Gap(theme.Space10).Children(func() {
@@ -78,7 +79,7 @@ func buildInstructionsSection(c *ui.Context, p theme.Palette, m locales.Messages
 								return
 							}
 						}
-						st.InstructionsSavedAt = time.Now()
+						st.InstructionsSavedAt = c.Now()
 					},
 				})
 			}
@@ -188,7 +189,7 @@ func buildPresetRow(c *ui.Context, p theme.Palette, m locales.Messages, st *Stat
 
 	row.Children(func() {
 		pick := ui.ButtonBase(c.Key("pers-preset-pick-" + item.ID)).Grow(1).MinWidth(0).
-			AlignItems(ui.Start).Cursor(ui.CursorPointer).Label(item.Name)
+			AlignItems(ui.Start).Cursor(ui.CursorPointer).Label(presetDisplayName(item, m))
 		pick.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(theme.Space10).Children(func() {
 				// 单选圆点指示器
@@ -235,64 +236,68 @@ func buildPresetRow(c *ui.Context, p theme.Palette, m locales.Messages, st *Stat
 		})
 
 		// 右侧操作按钮：编辑 / 复制 / 恢复默认(已修改内置) / 删除(自定义)
-		ui.Row(c.Key("pers-preset-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
-			action.IconButton(c, p, action.IconSpec{
-				Key:      "pers-preset-edit-" + item.ID,
-				Icon:     icons.Pencil,
-				Label:    m.PromptPresetEdit(),
-				Tooltip:  m.PromptPresetEdit(),
-				Size:     26,
-				IconSize: 13,
-				Tone:     action.IconToneMuted,
-				OnClick: func() {
-					st.PresetsError = ""
-					st.OpenEditEditor(item, m.PromptPresetEditTitle(presetDisplayName(item, m)))
-				},
-			})
-			action.IconButton(c, p, action.IconSpec{
-				Key:      "pers-preset-copy-" + item.ID,
-				Icon:     icons.Copy,
-				Label:    m.PromptPresetCopy(),
-				Tooltip:  m.PromptPresetCopy(),
-				Size:     26,
-				IconSize: 13,
-				Tone:     action.IconToneMuted,
-				OnClick: func() {
-					st.PresetsError = ""
-					st.OpenCopyEditor(item, m.PromptPresetCopyName(presetDisplayName(item, m)), m.PromptPresetNewTitle())
-				},
-			})
-			if item.Builtin && item.Modified {
-				action.IconButton(c, p, action.IconSpec{
-					Key:      "pers-preset-reset-" + item.ID,
-					Icon:     icons.RotateCcw,
-					Label:    m.PromptPresetReset(),
-					Tooltip:  m.PromptPresetReset(),
-					Size:     26,
-					IconSize: 13,
-					Tone:     action.IconToneMuted,
-					OnClick: func() {
-						cp := item
-						st.ResetTarget = &cp
-					},
-				})
-			}
-			if !item.Builtin {
-				action.IconButton(c, p, action.IconSpec{
-					Key:      "pers-preset-del-" + item.ID,
-					Icon:     icons.Trash2,
-					Label:    m.PromptPresetRemove(),
-					Tooltip:  m.PromptPresetRemove(),
-					Size:     26,
-					IconSize: 13,
-					Tone:     action.IconToneDangerHover,
-					OnClick: func() {
-						cp := item
-						st.DeleteTarget = &cp
-					},
-				})
-			}
+		buildPresetRowActions(c, p, m, st, item)
+	})
+}
+
+func buildPresetRowActions(c *ui.Context, p theme.Palette, m locales.Messages, st *State, item prompt.PresetItem) {
+	ui.Row(c.Key("pers-preset-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
+		action.IconButton(c, p, action.IconSpec{
+			Key:      "pers-preset-edit-" + item.ID,
+			Icon:     icons.Pencil,
+			Label:    m.PromptPresetEdit(),
+			Tooltip:  m.PromptPresetEdit(),
+			Size:     26,
+			IconSize: 13,
+			Tone:     action.IconToneMuted,
+			OnClick: func() {
+				st.PresetsError = ""
+				st.OpenEditEditor(item, m.PromptPresetEditTitle(presetDisplayName(item, m)))
+			},
 		})
+		action.IconButton(c, p, action.IconSpec{
+			Key:      "pers-preset-copy-" + item.ID,
+			Icon:     icons.Copy,
+			Label:    m.PromptPresetCopy(),
+			Tooltip:  m.PromptPresetCopy(),
+			Size:     26,
+			IconSize: 13,
+			Tone:     action.IconToneMuted,
+			OnClick: func() {
+				st.PresetsError = ""
+				st.OpenCopyEditor(item, m.PromptPresetCopyName(presetDisplayName(item, m)), m.PromptPresetNewTitle())
+			},
+		})
+		if item.Builtin && item.Modified {
+			action.IconButton(c, p, action.IconSpec{
+				Key:      "pers-preset-reset-" + item.ID,
+				Icon:     icons.RotateCcw,
+				Label:    m.PromptPresetReset(),
+				Tooltip:  m.PromptPresetReset(),
+				Size:     26,
+				IconSize: 13,
+				Tone:     action.IconToneMuted,
+				OnClick: func() {
+					cp := item
+					st.ResetTarget = &cp
+				},
+			})
+		}
+		if !item.Builtin {
+			action.IconButton(c, p, action.IconSpec{
+				Key:      "pers-preset-del-" + item.ID,
+				Icon:     icons.Trash2,
+				Label:    m.PromptPresetRemove(),
+				Tooltip:  m.PromptPresetRemove(),
+				Size:     26,
+				IconSize: 13,
+				Tone:     action.IconToneDangerHover,
+				OnClick: func() {
+					cp := item
+					st.DeleteTarget = &cp
+				},
+			})
+		}
 	})
 }
 

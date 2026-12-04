@@ -60,6 +60,8 @@ type TurnRequest struct {
 	Waiters guard.PendingWaiters
 	// ConsumeSteered 在步骤边界查看待消费插话消息而不立即移除；落库推转录后再调用 confirm 移除。
 	ConsumeSteered func() (session.QueueItem, func(), bool)
+	// RemoveQueueItem 可选由宿主注入的串行队列删库回调，确保与异步入库共用 FIFO 通道防止 SQLite 复活竞态。
+	RemoveQueueItem func(itemID string)
 }
 
 // TurnCallbacks 接收一轮多步对话中的流式增量、工具起止、插话与上下文压缩通知。
@@ -189,7 +191,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		alwaysAllow: a.sessionAlwaysMap(req.SessionID),
 	}
 
-	// 新一轮启动先清旧停机标记；仅非 Continue 的新用户消息重置重复检测（点「继续」保留计数）。
+	// 新一轮启动先清旧停机标记；清除失败不阻断本轮继续执行，轮末会再次覆盖。
 	if a.store != nil && req.SessionID != "" {
 		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
 	}
@@ -211,9 +213,12 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		history, ctxRec := a.projectRequestMessages(ctx, req.SessionID, rawHistory)
 		budget := compaction.ComputeBudget(req.WindowTokens)
-		usageSnap := compaction.ComputeContextUsage(estimatedSystemTokens(ctxRec), compaction.EstimateToolsTokens(toolDefs), history)
+		usageSnap := compaction.ComputeContextUsageAfter(estimatedSystemTokens(ctxRec), compaction.EstimateToolsTokens(toolDefs), history, latestCompactedAt(ctxRec))
 		if compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
 			if cRes, cErr := a.CompactSession(ctx, model, req.SessionID, req.WindowTokens, false, false, "", lastReqAt, cb.OnCompaction); cErr == nil && cRes.Compacted {
+				if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
+					cb.OnContextEstimate(*cRes.Record.Estimate)
+				}
 				history, ctxRec = a.projectRequestMessages(ctx, req.SessionID, rawHistory)
 			}
 		}
@@ -256,12 +261,15 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			Timestamp: startedAt,
 		}
 		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, cb)
-		lastReqAt = time.Now()
 		if a.tryRecoverContextOverflow(ctx, model, req, cb, history, &ctxRec, lastReqAt, modelErr, &overflowStage) {
 			// 原位重试当前步：不递增 step、不触发 OnStepStart、不丢失 pendingContinue/nextSyntheticNote/steeredInTurn。
 			retryingStep = true
 			step--
 			continue
+		}
+		if modelErr == nil && ctx.Err() == nil {
+			lastReqAt = time.Now()
+			overflowStage = 0
 		}
 		pendingContinue = false
 		nextSyntheticNote = ""
@@ -272,7 +280,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		result.Reply = reply
 		if ctx.Err() != nil && modelErr == nil && !hasReplyContent(reply) {
-			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息。
+			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息（清理失败不影响本次中止返回）。
 			result.Reply.StopReason = llm.StopAborted
 			_ = a.store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
@@ -314,6 +322,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			}
 			if cont {
 				if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
+					repWatch.ResetForNewUserTurn()
 					steeredInTurn = true
 					nextSyntheticNote = ""
 				}
@@ -327,7 +336,9 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
 			if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
 				recovery.ResetNormalProgress()
+				repWatch.ResetForNewUserTurn()
 				steeredInTurn = true
+				nextSyntheticNote = ""
 				continue
 			}
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
@@ -367,9 +378,12 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			return result, nil
 		}
 		if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
+			repWatch.ResetForNewUserTurn()
 			steeredInTurn = true
+			nextSyntheticNote = ""
+		} else {
+			nextSyntheticNote = stepNote
 		}
-		nextSyntheticNote = stepNote
 	}
 	result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonMaxTurns, locales.LoopOutputLimit())
 	return result, nil

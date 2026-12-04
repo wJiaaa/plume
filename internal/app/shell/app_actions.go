@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -19,9 +20,18 @@ import (
 
 // continueCurrent 接着当前会话中断或失败的回复继续生成，不新增用户气泡。
 func (a *app) continueCurrent() {
+	a.continueSession(a.CurrentID)
+}
+
+// continueSession 接着指定会话中断或失败的回复继续生成（供主窗与独立会话窗复用）。
+func (a *app) continueSession(sessionID string) {
 	view := a.CurrentView()
 	model, ok := a.ActiveModel()
-	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating {
+	if sessionID != "" && sessionID != a.CurrentID {
+		view = a.Views[sessionID]
+		model, ok = chatmodelmenu.ModelForSession(&a.App, sessionID)
+	}
+	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
 		return
 	}
 	a.startTurn(view, "", nil, true, model)
@@ -31,7 +41,7 @@ func (a *app) continueCurrent() {
 func (a *app) retryLastTurn() {
 	view := a.CurrentView()
 	model, ok := a.ActiveModel()
-	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating {
+	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
 		return
 	}
 	var lastUser *state.ChatMessage
@@ -50,7 +60,7 @@ func (a *app) retryLastTurn() {
 // beginInlineEdit 让最后一条用户消息在气泡原地切换成内嵌编辑框（对齐旧 Plume UserBubble + MessageEditor）。
 func (a *app) beginInlineEdit(c *ui.Context, msg *state.ChatMessage) {
 	view := a.CurrentView()
-	if view == nil || view.Cancel != nil || view.Truncating || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if view == nil || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	for _, m := range view.Messages {
@@ -75,7 +85,7 @@ func (a *app) cancelInlineEdit(msg *state.ChatMessage) {
 func (a *app) submitInlineEdit(msg *state.ChatMessage) {
 	view := a.CurrentView()
 	model, ok := a.ActiveModel()
-	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	edited := strings.TrimSpace(msg.InlineEditDraft)
@@ -90,7 +100,7 @@ func (a *app) submitInlineEdit(msg *state.ChatMessage) {
 // requestRevertMessage 撤回指定用户消息：最后一条直接撤回并放回输入框，更早的弹确认框（对齐旧 Plume RevertAction）。
 func (a *app) requestRevertMessage(c *ui.Context, msg *state.ChatMessage, isLastUser bool) {
 	view := a.CurrentView()
-	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	if isLastUser {
@@ -107,7 +117,7 @@ func (a *app) requestRevertMessage(c *ui.Context, msg *state.ChatMessage, isLast
 
 func (a *app) openRevertConfirm(msg *state.ChatMessage) {
 	view := a.CurrentView()
-	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	preview := strings.TrimSpace(msg.Text)
@@ -129,7 +139,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 	}
 	a.RevertConfirm = nil
 	view := a.Views[st.SessionID]
-	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || a.Store == nil {
+	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.Store == nil {
 		return
 	}
 	view.Truncating = true
@@ -167,9 +177,26 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 		a.InputHandle.Focus(c)
 	}
 
+	if a.Agent != nil && st.SessionID != "" {
+		// 撤回前立刻抢占取消在途后台空闲压缩，防止过期压缩结果脏写覆盖。
+		a.Agent.DeliveryBus().CancelIdle(st.SessionID)
+	}
 	store, update, sid, seq, restoredText := a.Store, a.Update, st.SessionID, st.Seq, st.Restore
+	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
+	a.TurnWG.Add(1)
 	go func() {
+		defer a.TurnWG.Done()
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
+		var ctxRec session.ContextRecord
+		if err == nil {
+			ctxRec, _ = store.Context(context.Background(), sid) // 读失败时按空上下文同步清理内存残留。
+			if updated.MessageCount == 0 && presets != nil {
+				presets.Forget(sid)
+			}
+		}
 		update(func() {
 			view.Truncating = false
 			if view.Disposed || a.Views[sid] != view {
@@ -190,6 +217,9 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
 			}
+			view.CompactionRuns = ctxRec.Runs
+			view.ContextEstimate = ctxRec.Estimate
+			view.LastStop = updated.Stop
 			sidebarsess.ReplaceSessionSummary(&a.App, updated)
 			deskwin.NotifyPopoutWindows(&a.App)
 		})
@@ -197,7 +227,7 @@ func (a *app) confirmRevertMessage(c *ui.Context) {
 }
 
 func (a *app) truncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
-	if a.Store == nil || view == nil || view.Disposed || view.Truncating || view.Cancel != nil {
+	if a.Store == nil || view == nil || view.Disposed || view.Truncating || view.Compacting || view.Cancel != nil {
 		return
 	}
 	view.Truncating = true
@@ -210,9 +240,25 @@ func (a *app) truncateAndRunTurn(view *state.SessionView, fromSeq int, text stri
 		}
 	}
 	view.Messages = kept
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().CancelIdle(view.Id)
+	}
 	store, update, sid := a.Store, a.Update, view.Id
+	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
+	a.TurnWG.Add(1)
 	go func() {
+		defer a.TurnWG.Done()
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
 		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
+		var ctxRec session.ContextRecord
+		if err == nil {
+			ctxRec, _ = store.Context(context.Background(), sid) // 读失败时按空上下文同步清理内存残留。
+			if updated.MessageCount == 0 && presets != nil {
+				presets.Forget(sid)
+			}
+		}
 		update(func() {
 			view.Truncating = false
 			if view.Disposed || a.Views[sid] != view {
@@ -224,6 +270,9 @@ func (a *app) truncateAndRunTurn(view *state.SessionView, fromSeq int, text stri
 				a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
 				return
 			}
+			view.CompactionRuns = ctxRec.Runs
+			view.ContextEstimate = ctxRec.Estimate
+			view.LastStop = updated.Stop
 			sidebarsess.ReplaceSessionSummary(&a.App, updated)
 			if view.Cancel != nil {
 				return
@@ -252,8 +301,18 @@ func (a *app) forkAtMessage(msg *state.ChatMessage) {
 		restoreImages = append([]llm.Content(nil), msg.Images...)
 	}
 	store, update, sid := a.Store, a.Update, view.Id
+	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
+	a.TurnWG.Add(1)
 	go func() {
+		defer a.TurnWG.Done()
+		if lifeCtx != nil && lifeCtx.Err() != nil {
+			return
+		}
 		forked, err := store.Fork(context.Background(), sid, throughSeq)
+		if err == nil && presets != nil {
+			// 分叉成功即刻锁定父会话身份副本，防止原会话随后被删除导致继承丢失。
+			presets.ForRequest(forked.ID, sid, true)
+		}
 		update(func() {
 			a.ForkingSession = false
 			if err != nil {

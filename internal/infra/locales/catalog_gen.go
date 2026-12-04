@@ -7231,6 +7231,26 @@ func (msgs Messages) ToolVerbSearching() string {
 	return Catalog.Format(msgs.locale, "toolVerbSearching", nil)
 }
 
+// ToolVerbRecall says "回溯"
+// in the language the app shows.
+func ToolVerbRecall() string { return In(i18n.Locale()).ToolVerbRecall() }
+
+// ToolVerbRecall says "回溯"
+// in the language of msgs.
+func (msgs Messages) ToolVerbRecall() string {
+	return Catalog.Format(msgs.locale, "toolVerbRecall", nil)
+}
+
+// ToolVerbRecalling says "正在回溯"
+// in the language the app shows.
+func ToolVerbRecalling() string { return In(i18n.Locale()).ToolVerbRecalling() }
+
+// ToolVerbRecalling says "正在回溯"
+// in the language of msgs.
+func (msgs Messages) ToolVerbRecalling() string {
+	return Catalog.Format(msgs.locale, "toolVerbRecalling", nil)
+}
+
 // ToolRunningCommand says "正在运行命令"
 // in the language the app shows.
 func ToolRunningCommand() string { return In(i18n.Locale()).ToolRunningCommand() }
@@ -17491,6 +17511,16 @@ func ContextMemoryFileCount(count int) string { return In(i18n.Locale()).Context
 // in the language of msgs.
 func (msgs Messages) ContextMemoryFileCount(count int) string {
 	return Catalog.Format(msgs.locale, "contextMemoryFileCount", map[string]any{"count": count})
+}
+
+// ToolGroupRecall says "回溯历史 {count} 次"
+// in the language the app shows.
+func ToolGroupRecall(count int) string { return In(i18n.Locale()).ToolGroupRecall(count) }
+
+// ToolGroupRecall says "回溯历史 {count} 次"
+// in the language of msgs.
+func (msgs Messages) ToolGroupRecall(count int) string {
+	return Catalog.Format(msgs.locale, "toolGroupRecall", map[string]any{"count": count})
 }
 
 // ContextSegTools says "内置工具"

@@ -13,14 +13,18 @@ import (
 type SessionState string
 
 const (
-	StateIdle       SessionState = "idle"
-	StateRunning    SessionState = "running"
+	// StateIdle 表示会话当前空闲，允许挂载可被用户输入抢占的后台空闲作业。
+	StateIdle SessionState = "idle"
+	// StateRunning 表示会话正在执行前台推演轮次。
+	StateRunning SessionState = "running"
+	// StateBackground 表示会话正在执行可抢占的后台空闲作业（如热缓存空闲压缩）。
 	StateBackground SessionState = "background"
 )
 
 type sessionSlot struct {
 	state      SessionState
 	steered    []session.QueueItem
+	turnGen    uint64
 	idleGen    uint64
 	idleCancel context.CancelFunc
 	idleHooks  []func()
@@ -57,22 +61,34 @@ func (b *Bus) State(sessionID string) SessionState {
 }
 
 // BeginTurn 标记会话进入前台运行态，并立即抢占取消正在进行的后台空闲任务（如空闲压缩）。
-func (b *Bus) BeginTurn(sessionID string) {
+// 返回带单调世代保护的结束回调，防止旧轮滞后结束将新轮状态误改回 StateIdle。
+func (b *Bus) BeginTurn(sessionID string) func() {
 	b.mu.Lock()
 	s := b.slotLocked(sessionID)
 	cancel := s.idleCancel
 	s.idleCancel = nil
+	s.turnGen++
+	gen := s.turnGen
 	s.state = StateRunning
 	b.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+	return func() { b.endTurnGen(sessionID, gen) }
 }
 
-// EndTurn 结束前台运行态并回到空闲，随后按注册顺序唤醒一次性空闲钩子。
+// EndTurn 结束前台运行态并回到空闲，随后按注册顺序唤醒一次性空闲钩子（兼容无世代调用）。
 func (b *Bus) EndTurn(sessionID string) {
+	b.endTurnGen(sessionID, 0)
+}
+
+func (b *Bus) endTurnGen(sessionID string, gen uint64) {
 	b.mu.Lock()
 	s := b.slotLocked(sessionID)
+	if gen != 0 && s.turnGen != gen {
+		b.mu.Unlock()
+		return
+	}
 	if s.state == StateRunning {
 		s.state = StateIdle
 	}
@@ -83,6 +99,28 @@ func (b *Bus) EndTurn(sessionID string) {
 		if fn != nil {
 			fn()
 		}
+	}
+}
+
+// CancelIdle 抢占取消指定会话正在运行的后台空闲作业（用于撤回、手动压缩或启动新轮前的同步防冲突）。
+func (b *Bus) CancelIdle(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	b.mu.Lock()
+	s := b.slots[sessionID]
+	var cancel context.CancelFunc
+	if s != nil {
+		cancel = s.idleCancel
+		s.idleCancel = nil
+		s.idleHooks = nil
+		if s.state == StateBackground {
+			s.state = StateIdle
+		}
+	}
+	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -127,17 +165,28 @@ func (b *Bus) AcquireIdleJob(parent context.Context, sessionID string) (context.
 
 // OnIdle 注册一个会话回到空闲态时执行的一次性回调；若当前已空闲立即执行。
 func (b *Bus) OnIdle(sessionID string, fn func()) {
-	if fn == nil {
+	b.OnIdleOrDefer(sessionID, fn, fn)
+}
+
+// OnIdleOrDefer 在持有总线锁时判定会话当前是否已空闲：
+// 若已空闲，放锁后在调用者线程同步执行 syncFn；否则将 deferredFn 挂入等待队列，待会话回空闲时触发。
+// 这样调用方无需维护额外共享布尔标志，彻底杜绝跨协程 DATA RACE。
+func (b *Bus) OnIdleOrDefer(sessionID string, syncFn, deferredFn func()) {
+	if syncFn == nil && deferredFn == nil {
 		return
 	}
 	b.mu.Lock()
 	s := b.slotLocked(sessionID)
 	if s.state == StateIdle {
 		b.mu.Unlock()
-		fn()
+		if syncFn != nil {
+			syncFn()
+		}
 		return
 	}
-	s.idleHooks = append(s.idleHooks, fn)
+	if deferredFn != nil {
+		s.idleHooks = append(s.idleHooks, deferredFn)
+	}
 	b.mu.Unlock()
 }
 
@@ -198,6 +247,15 @@ func (b *Bus) PeekSteered(sessionID string) (session.QueueItem, func(), bool) {
 		b.RemoveSteered(sessionID, head.ID)
 	}
 	return head, confirm, true
+}
+
+// ClearSteered 清空指定会话在投递总线中残留的全部未消费插话项（用于停机、中断与轮末洗白防重复投递）。
+func (b *Bus) ClearSteered(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.slots[sessionID]; s != nil {
+		s.steered = nil
+	}
 }
 
 // ForgetSession 释放指定会话在投递总线中的所有内存状态与后台取消器。

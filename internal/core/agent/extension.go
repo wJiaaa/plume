@@ -66,14 +66,15 @@ type Approver func(ctx context.Context, req ApprovalRequest) (ApprovalDecision, 
 
 // ToolOutput 是单个工具执行完返回给循环的结果与展示元数据。
 type ToolOutput struct {
-	Content  string
-	Images   []llm.Content
-	IsError  bool
-	Status   string // "stopped" | "denied" | ""
-	Summary  string
-	DiffPath string
-	DiffOld  string
-	DiffNew  string
+	Content        string
+	Images         []llm.Content
+	IsError        bool
+	Status         string // "stopped" | "denied" | ""
+	Summary        string
+	DiffPath       string
+	DiffOld        string
+	DiffNew        string
+	SkipRepetition bool // 参数缺失或 JSON 畸形导致跳过执行时置真，不计入重复死循环统计。
 }
 
 // ToolContext 为一次工具调用提供工作区边界、权限档、审批、资源路由与只读会话库访问。
@@ -315,6 +316,7 @@ func (a *Agent) SetScratchManager(mgr *scratch.Manager) {
 		return
 	}
 	router := resources.NewRouter()
+	// 内置 artifact:// 与 scratch:// scheme 固定合法且唯一，注册不会冲突。
 	_ = router.Register(resources.NewArtifactHandler(mgr.Artifacts()))
 	_ = router.Register(resources.NewScratchHandler(mgr))
 	a.resources = router

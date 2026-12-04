@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
 
@@ -190,5 +191,91 @@ func TestPhase3AShowSessionSkipsSyntheticMessages(t *testing.T) {
 		if strings.Contains(msg.Text, "内部续写指令") {
 			t.Fatalf("Synthetic 消息意外泄漏到了会话视图：%q", msg.Text)
 		}
+	}
+}
+
+func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	ctx := context.Background()
+
+	// 1. 准备两套不同身份预设，选中 "coding" 绑定到原会话 s1。
+	if h.app.AgentRuntime.PromptPresets == nil {
+		h.app.AgentRuntime.PromptPresets = prompt.NewPresetStore(h.app.DataDir, nil)
+	}
+	ps := h.app.AgentRuntime.PromptPresets
+	if err := ps.Select("coding"); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1 := ps.ForRequest(s1.ID, "", true)
+	if !strings.Contains(p1.Identity, "software") && !strings.Contains(strings.ToLower(p1.Identity), "code") {
+		t.Fatalf("s1 应锁定 coding 身份预设，got=%q", p1.Identity)
+	}
+	_ = h.store.Append(ctx, s1.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第一条消息"}}})
+	_ = h.store.Append(ctx, s1.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "第一条回复"}}})
+	_ = h.store.UpdateContext(ctx, s1.ID, func(cur *session.ContextRecord) {
+		cur.Runs = []session.CompactionRun{{ID: "r1", Status: "done", AfterSeq: 1}}
+		cur.Estimate = &session.ContextEstimate{SystemPrompt: 300, Messages: 500}
+		cur.Stop = &session.TurnStop{Reason: session.StopReasonAborted}
+	})
+
+	h.app.openSession(s1.ID)
+	h.applyUntil("加载 s1", func() bool {
+		v := h.app.Views[s1.ID]
+		return v != nil && !v.Loading && len(v.Messages) == 2
+	})
+	v1 := h.app.Views[s1.ID]
+	if len(v1.CompactionRuns) != 1 || v1.ContextEstimate == nil || v1.LastStop == nil {
+		t.Fatalf("加载后内存视图应带有历史压缩与停机状态，runs=%d est=%v stop=%v", len(v1.CompactionRuns), v1.ContextEstimate, v1.LastStop)
+	}
+
+	// 2. 分叉会话（全局随后切回 general 并立刻删除原会话 s1 身份）：子会话必须已独立持久化原父会话 coding 身份。
+	if err := ps.Select("general"); err != nil {
+		t.Fatal(err)
+	}
+	h.app.forkAtMessage(v1.Messages[1])
+	h.applyUntil("等待分叉完成", func() bool { return h.app.CurrentID != "" && h.app.CurrentID != s1.ID })
+	forkedID := h.app.CurrentID
+	// 立刻遗忘原父会话身份，模拟随后删除原会话。
+	ps.Forget(s1.ID)
+	gotForkPersona := ps.ForRequest(forkedID, "", false)
+	if gotForkPersona.Identity != p1.Identity {
+		t.Fatalf("分叉后即使父会话被删，子会话仍应保持原父身份：\nwant=%q\ngot =%q", p1.Identity, gotForkPersona.Identity)
+	}
+
+	// 3. 切回 s1 并撤回至第 0 条（清空会话）：应同步清理内存 CompactionRuns/ContextEstimate/LastStop，并 Forget(s1) 使下轮采用最新全局 general 身份。
+	h.app.openSession(s1.ID)
+	h.app.RevertConfirm = &state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"}
+	h.app.confirmRevertMessage(nil)
+	h.applyUntil("等待撤回清空完成", func() bool { return !v1.Truncating && len(v1.Messages) == 0 })
+	if len(v1.CompactionRuns) != 0 || v1.ContextEstimate != nil || v1.LastStop != nil {
+		t.Fatalf("撤回至第 0 条后内存视图压缩/估算/停机残留必须同步清零：runs=%+v est=%+v stop=%+v", v1.CompactionRuns, v1.ContextEstimate, v1.LastStop)
+	}
+	afterResetPersona := ps.ForRequest(s1.ID, "", true)
+	if afterResetPersona.Identity == p1.Identity {
+		t.Fatalf("清空会话后应 Forget 旧 coding 身份并重新绑定最新 general 预设")
+	}
+
+	// 4. 修改全局默认偏好后，WorkspaceCache 必须因 CfgSnapSig 变化即时重算 Overrides（不再返回过期缓存）。
+	projDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projDir, ".plume"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(`{"defaultModel":"p/m1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.app.Prefs.Model = "p/other"
+	cfg1 := sidebarproj.EffectiveProjectConfigFor(&h.app.App, projDir)
+	if len(cfg1.Overrides) != 1 || cfg1.Overrides[0].Key != "defaultModel" {
+		t.Fatalf("全局与项目模型不同时应展示 defaultModel 覆写，got=%+v", cfg1.Overrides)
+	}
+	h.app.Prefs.Model = "p/m1"
+	cfg2 := sidebarproj.EffectiveProjectConfigFor(&h.app.App, projDir)
+	if len(cfg2.Overrides) != 0 {
+		t.Fatalf("修改全局默认模型与项目一致后缓存应立即失效并清空 Overrides，got=%+v", cfg2.Overrides)
 	}
 }

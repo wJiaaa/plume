@@ -207,29 +207,32 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 			ui.Box(c.Key("sw-loading-"+sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
 				ui.Text(c, m.WindowLoadingSession()).FontSize(13).TextColor(p.InkFaint)
 			})
-		} else if len(view.Messages) == 0 {
-			ui.Box(c.Key("sw-empty-"+sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
-				ui.Text(c, m.WindowNoMessages()).FontSize(13).TextColor(p.InkFaint)
-			})
 		} else {
-			msgs := view.Messages
-			sw.ListState.Key = func(i int) any {
-				if i >= 0 && i < len(msgs) {
-					return msgs[i].Id
+			rows := buildSessionWindowRows(view, running)
+			if len(rows) == 0 {
+				ui.Box(c.Key("sw-empty-"+sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
+					ui.Text(c, m.WindowNoMessages()).FontSize(13).TextColor(p.InkFaint)
+				})
+			} else {
+				sw.ListState.Key = func(i int) any {
+					if i >= 0 && i < len(rows) {
+						return rows[i].Key
+					}
+					return i
 				}
-				return i
+				sw.ListState.FollowEnd = true
+				listHost := ui.Box(c.Key("sw-list-host-" + sw.SessionID)).Grow(1).MinHeight(0).FillWidth()
+				freshMount := anim.IsFreshMount(c, listHost)
+				listHost.Children(func() {
+					ui.List(c.Key("sw-list-"+sw.SessionID), &sw.ListState, len(rows), func(i int) {
+						a.buildSessionWindowRow(c, sw, view, rows[i], freshMount, p)
+					}).Fill().Padding(16, 20).Gap(12).TrackScroll(&sw.ScrollState)
+				})
 			}
-			sw.ListState.FollowEnd = true
-			listHost := ui.Box(c.Key("sw-list-host-" + sw.SessionID)).Grow(1).MinHeight(0).FillWidth()
-			freshMount := anim.IsFreshMount(c, listHost)
-			listHost.Children(func() {
-				ui.List(c.Key("sw-list-"+sw.SessionID), &sw.ListState, len(msgs), func(i int) {
-					a.buildRichPreviewMessage(c, "sw-"+sw.SessionID+"-", msgs[i], freshMount, p)
-				}).Fill().Padding(16, 20).Gap(12).TrackScroll(&sw.ScrollState)
-			})
 		}
 
-		ui.Box(c).FillWidth().Padding(8, 16, 14, 16).Children(func() {
+		ui.Column(c).FillWidth().Padding(8, 16, 14, 16).Gap(8).Children(func() {
+			a.buildSessionWindowQueueStrip(c, sw, view, running, p)
 			card := ui.Column(c.Key("sw-composer-"+sw.SessionID)).FillWidth().Radius(p.RCard).
 				Background(p.Float).Border(1, p.LineFloat).Bind(&sw.ComposerHandle)
 			card.Children(func() {
@@ -272,26 +275,22 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 				if hintName, argHint, ok := a.sessionWindowCommandArgHint(sw, m); ok {
 					kit.BuildCommandArgHintRow(c, p, "sw-arg-hint", 12, hintName, argHint)
 				}
-				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, m.WindowCharCount(utf8.RuneCountInString(sw.Input))).FontSize(11).TextColor(p.InkFaint).SingleLine()
+					a.buildSessionWindowContextBadge(c, sw, p)
 					ui.Spacer(c)
 					btn := ui.ButtonBase(c.Key("sw-send-"+sw.SessionID)).Size(28, 28).Radius(p.RBtn).Center().Cursor(ui.CursorPointer)
 					if running {
 						stopLabel := m.CommonStop()
 						btn.Background(p.Elevated).Label(stopLabel).Tooltip(stopLabel).OnClick(func() {
-							if v := a.Views[sw.SessionID]; v != nil && v.Cancel != nil {
-								v.PendingSendNow = nil
-								v.PendingResend = nil
-								v.Cancel()
-								if a.Update != nil {
-									a.Update(func() {})
-								}
+							if a.Bus.StopSession != nil {
+								a.Bus.StopSession(sw.SessionID)
 							}
 						})
 						btn.Children(func() { ui.Icon(c, icons.Stop).Size(16, 16).TextColor(p.Ink) })
 					} else {
 						trimmedInput := strings.TrimSpace(sw.Input)
-						can := kit.IsLocalBuiltinSlashCommand(trimmedInput) || (hasModel && a.Agent != nil && ready && trimmedInput != "")
+						can := kit.IsOfflineExecutableCommand(trimmedInput) || (hasModel && a.Agent != nil && ready && trimmedInput != "")
 						bg := p.Ink
 						if !can {
 							bg = p.Ink.Alpha(0.4)

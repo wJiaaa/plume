@@ -177,7 +177,7 @@ func TestPhase3DContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 	lastMsg.FinishedAt = time.Time{}
 	lastMsg.CreatedAt = time.Time{}
 	draftCleared := false
-	h.app.Bus.ExecuteCompactForSession(s.ID, "独立窗压缩", func() { draftCleared = true })
+	h.app.Bus.ExecuteCompactForSession(s.ID, "独立窗压缩", func() { draftCleared = true }, nil)
 	if !draftCleared {
 		t.Fatal("独立窗执行 /compact 校验通过后应清空独立窗草稿")
 	}

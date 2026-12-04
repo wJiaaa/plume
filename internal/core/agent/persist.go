@@ -55,6 +55,7 @@ func (a *Agent) ForgetSession(sessionID string) {
 func (a *Agent) finishTurnStop(ctx context.Context, sessionID string, reason session.TurnStopReason, errMsg string) session.TurnStop {
 	st := session.TurnStop{Reason: reason, Error: errMsg}
 	if a.store != nil && sessionID != "" {
+		// 停机标记持久化失败时仍将结果通过 TurnResult 返回给内存视图。
 		_ = a.store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
 	}
 	return st
@@ -89,6 +90,28 @@ func draftContentSnapshot(thinking, text string) []llm.Content {
 		blocks = append(blocks, llm.Content{Type: "text", Text: text})
 	}
 	return blocks
+}
+
+// hasDeliverableContent 判断助手回复是否包含对用户或后续步骤可见的实际内容（排除纯 thinking，供空回复自愈判定）。
+func hasDeliverableContent(m llm.Message) bool {
+	if strings.TrimSpace(m.ErrorMessage) != "" {
+		return true
+	}
+	for _, b := range m.Content {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) != "" {
+				return true
+			}
+		case "tool_use":
+			return true
+		case "image":
+			if b.Data != "" || b.Path != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasReplyContent(m llm.Message) bool {

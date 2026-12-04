@@ -136,6 +136,13 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 			verb = m.ToolVerbSearching()
 		}
 		return ToolCallLabel{Verb: verb, Subject: pat}
+	case "recall":
+		q := strings.TrimSpace(ExtractToolJSONString(args.Effective, "query"))
+		verb := m.ToolVerbRecall()
+		if running {
+			verb = m.ToolVerbRecalling()
+		}
+		return ToolCallLabel{Verb: verb, Subject: q}
 	case "bash":
 		// 对齐旧 Plume call-words.ts（lineNote）：模型写了 description 就直接说它，不拼「运行 / 正在运行」前缀。
 		if desc := strings.TrimSpace(args.Description); desc != "" {
@@ -204,6 +211,8 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolFoundFiles()
 	case "grep":
 		return m.ToolVerbSearch()
+	case "recall":
+		return m.ToolVerbRecall()
 	case "bash":
 		return m.ToolVerbRun()
 	case "skin_studio_theme":
@@ -266,7 +275,7 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 				fp = tc.Id
 			}
 			add(tc.Name, fp, failed)
-		case "ls", "glob", "grep", "bash":
+		case "ls", "glob", "grep", "bash", "recall":
 			add(tc.Name, "", failed)
 		default:
 			add("other", "", failed)
@@ -292,6 +301,8 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			phrase = m.ToolGroupEditFiles(b.count)
 		case "bash":
 			phrase = m.ToolGroupRunCommands(b.count)
+		case "recall":
+			phrase = m.ToolGroupRecall(b.count)
 		default:
 			phrase = m.ToolGroupOtherCalls(b.count)
 		}
@@ -328,7 +339,7 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 	counts := map[string]int{}
 	for _, tc := range active {
 		switch tc.Name {
-		case "read", "ls", "glob", "grep", "write", "edit", "bash":
+		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall":
 			counts[tc.Name]++
 		default:
 			counts["other"]++
@@ -345,6 +356,7 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		{"write", m.ToolGroupCreateFiles},
 		{"edit", m.ToolGroupEditFiles},
 		{"bash", m.ToolGroupRunCommands},
+		{"recall", m.ToolGroupRecall},
 		{"other", m.ToolGroupOtherCalls},
 	}
 	var parts []string

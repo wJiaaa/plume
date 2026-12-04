@@ -167,3 +167,51 @@ func TestIdleJobGenerationPreventsStaleReleaseRace(t *testing.T) {
 		t.Fatalf("J2 释放后应回到 StateIdle 并准确触发一次 OnIdle：state=%v idleFired=%d", bus.State("s-gen"), idleFired)
 	}
 }
+
+func TestBeginTurnGenerationPreventsStaleEndTurnClobberingNextTurn(t *testing.T) {
+	bus := NewBus()
+	end1 := bus.BeginTurn("s-turn")
+	end2 := bus.BeginTurn("s-turn")
+
+	idleFired := 0
+	bus.OnIdle("s-turn", func() { idleFired++ })
+
+	// Turn 1 滞后调用 end1()：绝不能篡改 Turn 2 的 StateRunning 或误唤醒 OnIdle。
+	end1()
+	if bus.State("s-turn") != StateRunning || idleFired != 0 {
+		t.Fatalf("旧轮滞后 end1 不得覆盖新轮运行态：state=%v idleFired=%d", bus.State("s-turn"), idleFired)
+	}
+
+	// Turn 2 正常调用 end2()：恢复 StateIdle 并唤醒一次 OnIdle。
+	end2()
+	if bus.State("s-turn") != StateIdle || idleFired != 1 {
+		t.Fatalf("Turn 2 结束后应回到 StateIdle 并触发 OnIdle：state=%v idleFired=%d", bus.State("s-turn"), idleFired)
+	}
+
+	// CancelIdle 立即取消在途后台作业并回归 StateIdle。
+	jCtx, release, ok := bus.AcquireIdleJob(context.Background(), "s-turn")
+	if !ok {
+		t.Fatal("空闲态应成功获取后台作业")
+	}
+	defer release()
+	bus.CancelIdle("s-turn")
+	if jCtx.Err() == nil || bus.State("s-turn") != StateIdle {
+		t.Fatalf("CancelIdle 应立即取消后台作业并回归 StateIdle：err=%v state=%v", jCtx.Err(), bus.State("s-turn"))
+	}
+
+	// OnIdleOrDefer 在空闲态同步走 syncFn，在运行态延后走 deferredFn。
+	syncHits, deferHits := 0, 0
+	bus.OnIdleOrDefer("s-turn", func() { syncHits++ }, func() { deferHits++ })
+	if syncHits != 1 || deferHits != 0 {
+		t.Fatalf("空闲态应仅同步调用 syncFn：sync=%d defer=%d", syncHits, deferHits)
+	}
+	end3 := bus.BeginTurn("s-turn")
+	bus.OnIdleOrDefer("s-turn", func() { syncHits++ }, func() { deferHits++ })
+	if syncHits != 1 || deferHits != 0 {
+		t.Fatalf("运行态不得立即触发回调：sync=%d defer=%d", syncHits, deferHits)
+	}
+	end3()
+	if syncHits != 1 || deferHits != 1 {
+		t.Fatalf("运行结束后应准确触发一次 deferredFn：sync=%d defer=%d", syncHits, deferHits)
+	}
+}

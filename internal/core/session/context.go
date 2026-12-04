@@ -13,13 +13,14 @@ import (
 // TurnStopReason 标识一轮对话结束的精确原因，供停机恢复条（ResumeRow）与诊断使用。
 type TurnStopReason string
 
+// 单轮对话停机原因常量。
 const (
-	StopReasonDone        TurnStopReason = "done"
-	StopReasonAborted     TurnStopReason = "aborted"
-	StopReasonError       TurnStopReason = "error"
-	StopReasonMaxTurns    TurnStopReason = "max_turns"
-	StopReasonStalled     TurnStopReason = "stalled"
-	StopReasonInterrupted TurnStopReason = "interrupted"
+	StopReasonDone        TurnStopReason = "done"        // 正常完成
+	StopReasonAborted     TurnStopReason = "aborted"     // 用户手动停止
+	StopReasonError       TurnStopReason = "error"       // 上游或执行出错
+	StopReasonMaxTurns    TurnStopReason = "max_turns"   // 达到单轮最大步数上限
+	StopReasonStalled     TurnStopReason = "stalled"     // 重复操作或空回复停滞
+	StopReasonInterrupted TurnStopReason = "interrupted" // 进程意外中断后恢复
 )
 
 // TurnStop 持久化最近一轮对话的停下原因与可选错误说明。
@@ -229,9 +230,11 @@ func (s *Store) SettleStaleCompactionRuns(ctx context.Context) error {
 		}
 		body, err := json.Marshal(rec)
 		if err != nil {
-			continue
+			return err
 		}
-		_, _ = s.db.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sid)
+		if _, err := s.db.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sid); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -260,9 +263,56 @@ func parseContextRecord(raw string) ContextRecord {
 	return rec
 }
 
-// KeptContextRecord 根据截断或分叉后仍存活的消息列表，裁剪指向已删除消息的压缩边界、剪枝视图、拒收列表与运行记录。
-// 截断/分叉后一律清空过期的 Estimate，由视图与下次请求重新计算。
+// AppendCompactionAtomic 在单锁内校验历史消息边界与压缩基线未被并发撤回或覆盖后，原子追加压缩条目与运行记录。
+func (s *Store) AppendCompactionAtomic(ctx context.Context, sessionID string, baseCount int, baseLastAt int64, entry CompactionEntry, run CompactionRun, est *ContextEstimate) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recs, err := s.Records(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if entry.KeptFrom < 0 || entry.KeptFrom >= len(recs) {
+		return false, nil
+	}
+	if entry.KeptStamp > 0 && recs[entry.KeptFrom].Message.Timestamp != entry.KeptStamp {
+		return false, nil
+	}
+	raw, err := s.readContextRawLocked(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	cur := parseContextRecord(raw)
+	if len(cur.Compactions) != baseCount {
+		return false, nil
+	}
+	if baseCount > 0 && cur.Compactions[baseCount-1].At != baseLastAt {
+		return false, nil
+	}
+	cur.Compactions = append(cur.Compactions, entry)
+	cur.Runs = append(cur.Runs, run)
+	cur.Withheld = nil
+	if est != nil {
+		cp := *est
+		cur.Estimate = &cp
+	}
+	if err := s.saveContextLocked(ctx, sessionID, cur); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// KeptContextRecord 根据截断或分叉后仍存活的消息列表裁剪上下文（保留兼容签名）。
 func KeptContextRecord(rec ContextRecord, remaining []llm.Message) ContextRecord {
+	recs := make([]Record, len(remaining))
+	for i, m := range remaining {
+		recs[i] = Record{Seq: i, Message: m}
+	}
+	return KeptContextRecordForRecords(rec, recs, false)
+}
+
+// KeptContextRecordForRecords 根据仍存活的真实 Record 列表裁剪压缩边界、剪枝视图、拒收列表与运行记录。
+// remapSeq=true（分叉重编号为 0..N-1）时将存活 CompactionRun.AfterSeq 精确重映射到新序号。
+func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq bool) ContextRecord {
 	if len(remaining) == 0 {
 		return ContextRecord{}
 	}
@@ -270,17 +320,18 @@ func KeptContextRecord(rec ContextRecord, remaining []llm.Message) ContextRecord
 		Prompt:  rec.Prompt,
 		ViewsAt: rec.ViewsAt,
 	}
-	// 收集存活消息中的 toolUseID 集合，用于裁剪 withheld 与 views。
 	aliveTools := map[string]bool{}
-	for _, m := range remaining {
-		for _, part := range m.Content {
+	seqToIdx := make(map[int]int, len(remaining))
+	for i, r := range remaining {
+		seqToIdx[r.Seq] = i
+		for _, part := range r.Message.Content {
 			if part.Type == "tool_result" && part.ToolUseID != "" {
 				aliveTools[part.ToolUseID] = true
 			}
 		}
 	}
 	for _, entry := range rec.Compactions {
-		if entry.KeptFrom >= 0 && entry.KeptFrom < len(remaining) && remaining[entry.KeptFrom].Timestamp == entry.KeptStamp {
+		if entry.KeptFrom >= 0 && entry.KeptFrom < len(remaining) && remaining[entry.KeptFrom].Message.Timestamp == entry.KeptStamp {
 			out.Compactions = append(out.Compactions, entry)
 		}
 	}
@@ -304,9 +355,17 @@ func KeptContextRecord(rec ContextRecord, remaining []llm.Message) ContextRecord
 			out.Runs = append(out.Runs, run)
 			continue
 		}
-		if run.AfterSeq < len(remaining) && (run.AfterStamp == 0 || remaining[run.AfterSeq].Timestamp == run.AfterStamp) {
-			out.Runs = append(out.Runs, run)
+		idx, ok := seqToIdx[run.AfterSeq]
+		if !ok {
+			continue
 		}
+		if run.AfterStamp != 0 && remaining[idx].Message.Timestamp != run.AfterStamp {
+			continue
+		}
+		if remapSeq {
+			run.AfterSeq = idx
+		}
+		out.Runs = append(out.Runs, run)
 	}
 	return out
 }

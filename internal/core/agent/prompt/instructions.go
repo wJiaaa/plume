@@ -138,7 +138,7 @@ func readFirstInstructionInDir(dir string) (ProjectInstruction, bool) {
 			continue
 		}
 		raw, rErr := io.ReadAll(io.LimitReader(f, InstructionByteLimit+4096))
-		_ = f.Close()
+		_ = f.Close() // 只读句柄关闭错误不影响已读内容。
 		if rErr != nil {
 			continue
 		}
