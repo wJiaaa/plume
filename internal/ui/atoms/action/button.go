@@ -13,6 +13,7 @@ type ButtonTone uint8
 const (
 	ToneOutline       ButtonTone = iota // 透明底 + Line 描边 + Ink 字
 	ToneCard                            // Card 底 + LineFloat/LineSoft 描边
+	ToneSoft                            // Card 浅底 + Ink 字（无描边，对齐 Electron button.variant.soft）
 	ToneSecondary                       // CardHover 底 + Ink 字（弹窗次操作钮）
 	TonePrimary                         // Ink 实底 + Shell 字（主操作钮）
 	ToneAccent                          // Accent 实底 + 白字（插件或特定强调动作）
@@ -42,6 +43,8 @@ type ButtonSpec struct {
 	Tone       ButtonTone
 	Size       ButtonSize
 	FontWeight int
+	MaxWidth   float32
+	Keycaps    []string
 	Disabled   bool
 	OnClick    func()
 }
@@ -78,6 +81,9 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 
 	btn := ui.ButtonBase(c.Key(spec.Key)).Height(h).Padding(0, padX).Radius(radius).
 		Center().Label(spec.Label).Disabled(spec.Disabled)
+	if spec.MaxWidth > 0 {
+		btn.MaxWidth(spec.MaxWidth).Shrink(1).MinWidth(0).Clip()
+	}
 	if !spec.Disabled {
 		btn.Cursor(ui.CursorPointer)
 	}
@@ -116,6 +122,15 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 				bg = p.Danger.Mix(ui.RGB(0, 0, 0), 0.22)
 			} else if hovered {
 				bg = p.Danger.Mix(ui.RGB(0, 0, 0), 0.12)
+			}
+		}
+	case ToneSoft:
+		bg, fg = p.Card, p.Ink
+		if !spec.Disabled {
+			if pressed {
+				bg = p.Elevated
+			} else if hovered {
+				bg = p.CardHover
 			}
 		}
 	case ToneSecondary:
@@ -177,14 +192,36 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 		btn.Border(1, border)
 	}
 	btn.Children(func() {
-		if spec.Icon != nil {
-			ui.Row(c).AlignItems(ui.Center).Gap(gap).Children(func() {
-				ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg).Shrink(0)
-				ui.Text(c, spec.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
+		if spec.Icon != nil || len(spec.Keycaps) > 0 {
+			row := ui.Row(c).AlignItems(ui.Center).Gap(gap)
+			if spec.MaxWidth > 0 {
+				row.Shrink(1).MinWidth(0)
+			}
+			row.Children(func() {
+				if spec.Icon != nil {
+					ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg).Shrink(0)
+				}
+				lbl := ui.Text(c, spec.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
+				if spec.MaxWidth > 0 {
+					lbl.Shrink(1).MinWidth(0)
+				}
+				if len(spec.Keycaps) > 0 {
+					ui.Row(c).AlignItems(ui.Center).Gap(3).Margin(0, 0, 0, 2).Shrink(0).Children(func() {
+						for _, k := range spec.Keycaps {
+							ui.Box(c).Height(18).MinWidth(18).Padding(0, 4).Radius(p.RSM).
+								Border(1, fg.Alpha(0.30)).Center().Shrink(0).Children(func() {
+								ui.Text(c, k).FontSize(theme.FontLabel).TextColor(fg.Alpha(0.70)).SingleLine()
+							})
+						}
+					})
+				}
 			})
 			return
 		}
-		ui.Text(c, spec.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
+		lbl := ui.Text(c, spec.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
+		if spec.MaxWidth > 0 {
+			lbl.Shrink(1).MinWidth(0)
+		}
 	})
 	if !spec.Disabled && spec.OnClick != nil {
 		btn.OnClick(spec.OnClick)

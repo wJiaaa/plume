@@ -117,6 +117,8 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 	a.syncReturnToBottom(view, now)
 	running := view.Cancel != nil
 	items := SessionTranscriptItemsCached(view, running, a.Prefs.ShowThinking)
+	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, view.Id)
+	items = spliceTranscriptPlanItem(items, pendingPlan)
 
 	maxW := a.ChatMaxWidth()
 	sessionKey := view.UiKey()
@@ -244,6 +246,10 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 							})
 						case state.ItemDelivery:
 							cards.BuildDeliveryCard(a.App, c, view, it.Key, it.TurnMessages, p)
+						case state.ItemPlanApproval:
+							ui.Column(c).FillWidth().Padding(12, 0, 12, 0).Children(func() {
+								chattools.BuildPlanApprovalCard(a.App, c, pendingPlan, pendingPlanExtra, p)
+							})
 						case state.ItemTail:
 							a.buildTranscriptTail(c, view, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
 						}

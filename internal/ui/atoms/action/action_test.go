@@ -154,3 +154,51 @@ func TestIconButtonTooltipBelow(t *testing.T) {
 		t.Fatalf("TooltipBelow=true 时提示应位于按钮下方：btn=%+v tip=%+v", btn.Bounds, tip.Bounds)
 	}
 }
+
+func TestButtonSoftToneAndKeycaps(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
+		softClicks := 0
+		primaryClicks := 0
+		tt := ui.NewTester(func(c *ui.Context) {
+			c.Root().Background(p.Shell)
+			ui.Row(c).Padding(16).Gap(8).Children(func() {
+				Button(c, p, ButtonSpec{
+					Key:        "btn-soft",
+					Label:      "修改…",
+					Tone:       ToneSoft,
+					Size:       SizeLG,
+					FontWeight: theme.WeightRegular,
+					Keycaps:    []string{"Esc"},
+					OnClick:    func() { softClicks++ },
+				})
+				Button(c, p, ButtonSpec{
+					Key:     "btn-pri-key",
+					Label:   "接受",
+					Tone:    TonePrimary,
+					Size:    SizeLG,
+					Keycaps: []string{"⌘", "↩\uFE0E"},
+					OnClick: func() { primaryClicks++ },
+				})
+			})
+		}, 360, 120)
+		tt.SetDark(dark)
+		tt.Frame()
+
+		for _, want := range []string{"修改…", "Esc", "接受", "⌘"} {
+			if !tt.HasText(want) {
+				t.Fatalf("dark=%v 柔和/主按钮缺少预期文案或键帽 %q，画面=%q", dark, want, tt.Texts())
+			}
+		}
+		if err := tt.Click("修改…"); err != nil {
+			t.Fatalf("dark=%v 点击 ToneSoft 按钮失败: %v", dark, err)
+		}
+		if err := tt.Click("接受"); err != nil {
+			t.Fatalf("dark=%v 点击带键帽 TonePrimary 按钮失败: %v", dark, err)
+		}
+		tt.Frame()
+		if softClicks != 1 || primaryClicks != 1 {
+			t.Fatalf("dark=%v 点击计数异常: soft=%d primary=%d", dark, softClicks, primaryClicks)
+		}
+	}
+}

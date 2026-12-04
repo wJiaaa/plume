@@ -57,10 +57,13 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	}
 	for _, pa := range a.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
+			if pa.Kind == statewf.RequestKindPlan {
+				return true
+			}
 			if pa.Req.ID != "" && pa.Req.ID == a.CollapsedApprovalID {
 				return false
 			}
-			return pa.Kind == statewf.RequestKindQuestion || pa.Kind == statewf.RequestKindPlan
+			return pa.Kind == statewf.RequestKindQuestion
 		}
 	}
 	return false
@@ -77,19 +80,7 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 	collapsed := a.CollapsedApprovalID == reqID
 	reduced := a.ReduceMotion(c)
 
-	var expiryText string
-	if !pa.ExpiresAt.IsZero() {
-		rem := pa.ExpiresAt.Sub(c.Now())
-		if rem > 0 {
-			secs := int(rem.Seconds())
-			expiryText = m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
-			wait := rem % time.Second
-			if wait <= 0 {
-				wait = time.Second
-			}
-			c.After(wait)
-		}
-	}
+	expiryText := approvalExpiryText(c, m, pa.ExpiresAt)
 
 	card := ui.Column(c.Key("ask-card-"+reqID)).FillWidth().Radius(p.RCard).
 		Border(1, p.Line).Clip().Role(ui.RoleDialog).Label(ap.Question)
@@ -309,6 +300,23 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 			})
 		})
 	})
+}
+
+func approvalExpiryText(c *ui.Context, m locales.Messages, expiresAt time.Time) string {
+	if expiresAt.IsZero() {
+		return ""
+	}
+	rem := expiresAt.Sub(c.Now())
+	if rem <= 0 {
+		return ""
+	}
+	secs := int(rem.Seconds())
+	wait := rem % time.Second
+	if wait <= 0 {
+		wait = time.Second
+	}
+	c.After(wait)
+	return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
 }
 
 func hasAskSelection(ap *statewf.AskUserPayload, st *askCardState) bool {

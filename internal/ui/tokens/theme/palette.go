@@ -322,6 +322,7 @@ func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tin
 		frostedValuesBuf.Color(frostedTintVar, tint)
 		frostedValuesBuf.Float(frostedOpacityVar, opacity)
 		frostedBackdropShader.Draw(painter, r, shader.Options{
+			Radius:       radius,
 			BackdropBlur: blur,
 			Values:       frostedValuesBuf,
 		})

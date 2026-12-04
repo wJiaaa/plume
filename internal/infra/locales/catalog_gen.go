@@ -18327,11 +18327,21 @@ func (msgs Messages) PlanPanelEmpty() string {
 	return Catalog.Format(msgs.locale, "planPanelEmpty", nil)
 }
 
-// PlanOpenPanelButton says "展开计划"
+// PlanApprovalHeading says "Plume 提出了一个计划"
+// in the language the app shows.
+func PlanApprovalHeading() string { return In(i18n.Locale()).PlanApprovalHeading() }
+
+// PlanApprovalHeading says "Plume 提出了一个计划"
+// in the language of msgs.
+func (msgs Messages) PlanApprovalHeading() string {
+	return Catalog.Format(msgs.locale, "planApprovalHeading", nil)
+}
+
+// PlanOpenPanelButton says "打开计划"
 // in the language the app shows.
 func PlanOpenPanelButton() string { return In(i18n.Locale()).PlanOpenPanelButton() }
 
-// PlanOpenPanelButton says "展开计划"
+// PlanOpenPanelButton says "打开计划"
 // in the language of msgs.
 func (msgs Messages) PlanOpenPanelButton() string {
 	return Catalog.Format(msgs.locale, "planOpenPanelButton", nil)
@@ -18409,14 +18419,54 @@ func (msgs Messages) PlanAddCommentButton() string {
 	return Catalog.Format(msgs.locale, "planAddCommentButton", nil)
 }
 
-// PlanRevisePlaceholder says "填写希望调整的地方…"
+// PlanDeleteCommentTip says "删除评论"
+// in the language the app shows.
+func PlanDeleteCommentTip() string { return In(i18n.Locale()).PlanDeleteCommentTip() }
+
+// PlanDeleteCommentTip says "删除评论"
+// in the language of msgs.
+func (msgs Messages) PlanDeleteCommentTip() string {
+	return Catalog.Format(msgs.locale, "planDeleteCommentTip", nil)
+}
+
+// PlanNotesOnAcceptTip says "{count} 条评论会作为注意事项一起带上，计划不重写"
+// in the language the app shows.
+func PlanNotesOnAcceptTip(count int) string { return In(i18n.Locale()).PlanNotesOnAcceptTip(count) }
+
+// PlanNotesOnAcceptTip says "{count} 条评论会作为注意事项一起带上，计划不重写"
+// in the language of msgs.
+func (msgs Messages) PlanNotesOnAcceptTip(count int) string {
+	return Catalog.Format(msgs.locale, "planNotesOnAcceptTip", map[string]any{"count": count})
+}
+
+// PlanAddMorePlaceholder says "还有什么要补充的吗？"
+// in the language the app shows.
+func PlanAddMorePlaceholder() string { return In(i18n.Locale()).PlanAddMorePlaceholder() }
+
+// PlanAddMorePlaceholder says "还有什么要补充的吗？"
+// in the language of msgs.
+func (msgs Messages) PlanAddMorePlaceholder() string {
+	return Catalog.Format(msgs.locale, "planAddMorePlaceholder", nil)
+}
+
+// PlanRevisePlaceholder says "说说要怎么改"
 // in the language the app shows.
 func PlanRevisePlaceholder() string { return In(i18n.Locale()).PlanRevisePlaceholder() }
 
-// PlanRevisePlaceholder says "填写希望调整的地方…"
+// PlanRevisePlaceholder says "说说要怎么改"
 // in the language of msgs.
 func (msgs Messages) PlanRevisePlaceholder() string {
 	return Catalog.Format(msgs.locale, "planRevisePlaceholder", nil)
+}
+
+// PlanSendRevisionButton says "修订"
+// in the language the app shows.
+func PlanSendRevisionButton() string { return In(i18n.Locale()).PlanSendRevisionButton() }
+
+// PlanSendRevisionButton says "修订"
+// in the language of msgs.
+func (msgs Messages) PlanSendRevisionButton() string {
+	return Catalog.Format(msgs.locale, "planSendRevisionButton", nil)
 }
 
 // PlanHandoffModelLabel says "新会话模型："
@@ -18429,6 +18479,26 @@ func (msgs Messages) PlanHandoffModelLabel() string {
 	return Catalog.Format(msgs.locale, "planHandoffModelLabel", nil)
 }
 
+// PlanHandoffModelAria says "新会话用的模型"
+// in the language the app shows.
+func PlanHandoffModelAria() string { return In(i18n.Locale()).PlanHandoffModelAria() }
+
+// PlanHandoffModelAria says "新会话用的模型"
+// in the language of msgs.
+func (msgs Messages) PlanHandoffModelAria() string {
+	return Catalog.Format(msgs.locale, "planHandoffModelAria", nil)
+}
+
+// PlanHandoffModelDetail says "沿用当前会话的模型；只影响交出去的新会话，这个会话的模型不变"
+// in the language the app shows.
+func PlanHandoffModelDetail() string { return In(i18n.Locale()).PlanHandoffModelDetail() }
+
+// PlanHandoffModelDetail says "沿用当前会话的模型；只影响交出去的新会话，这个会话的模型不变"
+// in the language of msgs.
+func (msgs Messages) PlanHandoffModelDetail() string {
+	return Catalog.Format(msgs.locale, "planHandoffModelDetail", nil)
+}
+
 // PlanHandoffSameModel says "沿用当前模型"
 // in the language the app shows.
 func PlanHandoffSameModel() string { return In(i18n.Locale()).PlanHandoffSameModel() }
@@ -18437,6 +18507,26 @@ func PlanHandoffSameModel() string { return In(i18n.Locale()).PlanHandoffSameMod
 // in the language of msgs.
 func (msgs Messages) PlanHandoffSameModel() string {
 	return Catalog.Format(msgs.locale, "planHandoffSameModel", nil)
+}
+
+// PlanHandoffWithModel says "用 {model} 在新会话里执行"
+// in the language the app shows.
+func PlanHandoffWithModel(model string) string { return In(i18n.Locale()).PlanHandoffWithModel(model) }
+
+// PlanHandoffWithModel says "用 {model} 在新会话里执行"
+// in the language of msgs.
+func (msgs Messages) PlanHandoffWithModel(model string) string {
+	return Catalog.Format(msgs.locale, "planHandoffWithModel", map[string]any{"model": model})
+}
+
+// PlanHandoffTip says "计划存成文件，交给一个新会话去实施；这个会话停在这里，留着回答那边的提问"
+// in the language the app shows.
+func PlanHandoffTip() string { return In(i18n.Locale()).PlanHandoffTip() }
+
+// PlanHandoffTip says "计划存成文件，交给一个新会话去实施；这个会话停在这里，留着回答那边的提问"
+// in the language of msgs.
+func (msgs Messages) PlanHandoffTip() string {
+	return Catalog.Format(msgs.locale, "planHandoffTip", nil)
 }
 
 // PlanDeclineButton says "拒绝"
@@ -18449,41 +18539,41 @@ func (msgs Messages) PlanDeclineButton() string {
 	return Catalog.Format(msgs.locale, "planDeclineButton", nil)
 }
 
-// PlanReviseButton says "修改计划"
+// PlanReviseButton says "修改…"
 // in the language the app shows.
 func PlanReviseButton() string { return In(i18n.Locale()).PlanReviseButton() }
 
-// PlanReviseButton says "修改计划"
+// PlanReviseButton says "修改…"
 // in the language of msgs.
 func (msgs Messages) PlanReviseButton() string {
 	return Catalog.Format(msgs.locale, "planReviseButton", nil)
 }
 
-// PlanHandoffButton says "新会话执行"
+// PlanHandoffButton says "在新会话里执行"
 // in the language the app shows.
 func PlanHandoffButton() string { return In(i18n.Locale()).PlanHandoffButton() }
 
-// PlanHandoffButton says "新会话执行"
+// PlanHandoffButton says "在新会话里执行"
 // in the language of msgs.
 func (msgs Messages) PlanHandoffButton() string {
 	return Catalog.Format(msgs.locale, "planHandoffButton", nil)
 }
 
-// PlanAcceptAutoButton says "接受并自动"
+// PlanAcceptAutoButton says "接受并开启自动模式"
 // in the language the app shows.
 func PlanAcceptAutoButton() string { return In(i18n.Locale()).PlanAcceptAutoButton() }
 
-// PlanAcceptAutoButton says "接受并自动"
+// PlanAcceptAutoButton says "接受并开启自动模式"
 // in the language of msgs.
 func (msgs Messages) PlanAcceptAutoButton() string {
 	return Catalog.Format(msgs.locale, "planAcceptAutoButton", nil)
 }
 
-// PlanAcceptButton says "接受计划"
+// PlanAcceptButton says "接受"
 // in the language the app shows.
 func PlanAcceptButton() string { return In(i18n.Locale()).PlanAcceptButton() }
 
-// PlanAcceptButton says "接受计划"
+// PlanAcceptButton says "接受"
 // in the language of msgs.
 func (msgs Messages) PlanAcceptButton() string {
 	return Catalog.Format(msgs.locale, "planAcceptButton", nil)

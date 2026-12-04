@@ -17,6 +17,14 @@ func BuildApprovalBanner(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildApprovalBanner(c, p)
 }
 
+func BuildPlanApprovalCard(a *state.App, c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+	(&view{App: a}).buildPlanApprovalCard(c, pa, extraCount, p)
+}
+
+func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
+	return (&view{App: a}).pendingPlanApprovalForSession(sessionID)
+}
+
 func BuildFullAccessConfirmDialog(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildFullAccessConfirmDialog(c, p)
 }

@@ -35,6 +35,35 @@ func CtrlShortcutLabel(key string) string {
 	return "Ctrl+" + key
 }
 
+// ShortcutKeycaps 按平台返回按钮内联键帽文本切片；show 为 false 时返回 nil。
+func ShortcutKeycaps(show bool, kind string) []string {
+	if !show {
+		return nil
+	}
+	mac := runtime.GOOS == "darwin"
+	switch kind {
+	case "esc":
+		return []string{"Esc"}
+	case "enter":
+		if mac {
+			return []string{"↩\uFE0E"}
+		}
+		return []string{"Enter"}
+	case "cmd-enter":
+		if mac {
+			return []string{"⌘", "↩\uFE0E"}
+		}
+		return []string{"Ctrl+Enter"}
+	case "shift-cmd-enter":
+		if mac {
+			return []string{"⇧", "⌘", "↩\uFE0E"}
+		}
+		return []string{"Ctrl+Shift+Enter"}
+	default:
+		return nil
+	}
+}
+
 // 窗口壳层几何参数。
 const (
 	RailWidth           float32 = 48

@@ -343,3 +343,8 @@ var (
 	SplitFontStack        = stateprefs.SplitFontStack
 	UnquoteFontName       = stateprefs.UnquoteFontName
 )
+
+// IsCompactWindow 报告主窗口当前是否处于窄屏紧凑形态（< 760px，与 Electron layoutMode=="compact" 对齐）。
+func (a *App) IsCompactWindow() bool {
+	return a != nil && a.LastWinW > 0 && a.LastWinW < kit.CompactWindowWidth
+}

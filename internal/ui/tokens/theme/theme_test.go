@@ -377,6 +377,20 @@ func TestDrawFrostedSurfaceOpacity(t *testing.T) {
 	if rFull < 140 || rFull > 165 {
 		t.Fatalf("opacity=1 时 0.60 白色覆盖黑底应接近 153，got R=%d", rFull)
 	}
+
+	// 验证正圆角半径下四角保持底色而不绘成硬直角。
+	rt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Size(32, 32).Background(ui.RGB(0, 0, 0)).Children(func() {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				tint := ui.RGBA(255, 255, 255, 1)
+				DrawFrostedSurfaceOpacity(p, r, 4, tint, tint, 12, 1)
+			})
+		})
+	}, 32, 32)
+	rt.Frame()
+	if cornerR, centerR := rt.Image().RGBAAt(0, 0).R, rt.Image().RGBAAt(16, 16).R; cornerR >= 16 || centerR < 240 {
+		t.Fatalf("带 radius=12 的毛玻璃填充四角应保持圆角透明：cornerR=%d centerR=%d", cornerR, centerR)
+	}
 }
 
 func TestDialogMotionTrackCustomDurationAndReduced(t *testing.T) {

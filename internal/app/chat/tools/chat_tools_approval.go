@@ -110,6 +110,27 @@ func (a *view) hasPendingApprovalForCurrent() bool {
 	return false
 }
 
+// pendingPlanApprovalForSession 仅在指定会话待处理队首即为计划审批卡时返回该卡片及后续排队数。
+func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingApproval, int) {
+	if a == nil || len(a.Approvals) == 0 {
+		return nil, 0
+	}
+	var head *state.PendingApproval
+	count := 0
+	for _, pa := range a.Approvals {
+		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
+			if head == nil {
+				head = pa
+			}
+			count++
+		}
+	}
+	if head == nil || head.Kind != statewf.RequestKindPlan || head.PlanPayload == nil {
+		return nil, 0
+	}
+	return head, max(0, count-1)
+}
+
 func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 	mode = agent.NormalizePermissionMode(mode)
 	if mode == a.Prefs.ResolvedPermissionMode() {
@@ -200,6 +221,10 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
+		// 对齐 Electron（place: "transcript"）：当前会话已有消息流时由 buildTranscript 在末尾左对齐渲染，不压在输入框上方。
+		if v := a.CurrentView(); v != nil && len(v.Messages) > 0 {
+			return
+		}
 		a.buildPlanApprovalCard(c, pa, extraCount, p)
 		return
 	}
@@ -207,19 +232,7 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 	collapsed := a.CollapsedApprovalID == req.ID
 	kindLabel := approvalKindLabelFor(m, req.ToolName)
 
-	var expiryText string
-	if !pa.ExpiresAt.IsZero() {
-		rem := pa.ExpiresAt.Sub(c.Now())
-		if rem > 0 {
-			secs := int(rem.Seconds())
-			expiryText = m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
-			wait := rem % time.Second
-			if wait <= 0 {
-				wait = time.Second
-			}
-			c.After(wait)
-		}
-	}
+	expiryText := approvalExpiryText(c, m, pa.ExpiresAt)
 
 	card := ui.Column(c.Key("approval-card-"+req.ID)).FillWidth().Radius(p.RCard).
 		Border(1, p.Line).Clip().
