@@ -387,3 +387,10 @@ func (a *Agent) streamStep(
 	}
 	return reply, finalThinkingMS, modelErr
 }
+
+func ensureTurnID(id string) string {
+	if strings.TrimSpace(id) != "" {
+		return id
+	}
+	return newTurnID()
+}

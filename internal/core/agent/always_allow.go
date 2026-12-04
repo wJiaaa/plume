@@ -8,6 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/workspace/resources"
+	"plume/internal/core/workspace/scratch"
 )
 
 const (
@@ -263,4 +268,71 @@ func (s *AlwaysAllowStore) writeAtomic(grants []AlwaysAllowGrant) error {
 		return err
 	}
 	return nil
+}
+
+// DeliveryBus 返回 Agent 内置的统一投递总线，供宿主协调插话、排队与可抢占后台空闲作业。
+func (a *Agent) DeliveryBus() *delivery.Bus {
+	a.alwaysMu.Lock()
+	defer a.alwaysMu.Unlock()
+	if a.deliveryBus == nil {
+		a.deliveryBus = delivery.NewBus()
+	}
+	return a.deliveryBus
+}
+
+// SetAlwaysAllowStore 注入本机持久化永久授权存储，供工具审批与设置页撤销实时共享。
+func (a *Agent) SetAlwaysAllowStore(s *AlwaysAllowStore) {
+	a.alwaysMu.Lock()
+	a.alwaysStore = s
+	a.alwaysMu.Unlock()
+}
+
+// SetPresetStore 注入本机身份与准则预设存储，供每轮对话首句锁定与子/分叉会话继承。
+func (a *Agent) SetPresetStore(s *prompt.PresetStore) {
+	a.alwaysMu.Lock()
+	a.presets = s
+	a.alwaysMu.Unlock()
+}
+
+// Registry 返回当前 Agent 挂载的工具与钩子注册表。
+func (a *Agent) Registry() *Registry {
+	return a.registry
+}
+
+// SetScratchManager 注入会话临时目录管理器，自动装配 artifact:// 与 scratch:// 只读资源路由供 read 与 FreshView 使用。
+func (a *Agent) SetScratchManager(mgr *scratch.Manager) {
+	a.alwaysMu.Lock()
+	defer a.alwaysMu.Unlock()
+	a.scratchMgr = mgr
+	if mgr == nil {
+		a.resources = nil
+		return
+	}
+	router := resources.NewRouter()
+	// 内置 artifact:// 与 scratch:// scheme 固定合法且唯一，注册不会冲突。
+	_ = router.Register(resources.NewArtifactHandler(mgr.Artifacts()))
+	_ = router.Register(resources.NewScratchHandler(mgr))
+	a.resources = router
+}
+
+func (a *Agent) artifactStore() *scratch.ArtifactStore {
+	a.alwaysMu.Lock()
+	mgr := a.scratchMgr
+	a.alwaysMu.Unlock()
+	if mgr == nil {
+		return nil
+	}
+	return mgr.Artifacts()
+}
+
+func (a *Agent) resourceRouter() *resources.Router {
+	a.alwaysMu.Lock()
+	r := a.resources
+	a.alwaysMu.Unlock()
+	return r
+}
+
+// ResourceRouter 返回当前 Agent 持有的统一 scheme:// 资源路由器，供扩展包注册 skill:// 与 mcp:// 只读处理器。
+func (a *Agent) ResourceRouter() *resources.Router {
+	return a.resourceRouter()
 }

@@ -119,8 +119,6 @@ func NewWithRegistry(store *session.Store, registry *Registry) *Agent {
 	}
 }
 
-// DeliveryBus、SetAlwaysAllowStore、SetPresetStore、SetScratchManager 与 Registry 访问器见 extension.go。
-
 // Send 用 model 跑一轮纯文本对话，保持简洁向后兼容。
 func (a *Agent) Send(ctx context.Context, model Model, sessionID, text string, onText func(string)) (llm.Message, error) {
 	res, err := a.SendTurn(ctx, model, TurnRequest{
@@ -140,8 +138,12 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		defer releasePrompt()
 	}
+	req.TurnID = ensureTurnID(req.TurnID)
 	perm := NormalizePermissionMode(req.Permission)
 	lc := a.turnLifecycle()
+	if lc.OnSessionStart != nil {
+		lc.OnSessionStart(ctx, req.SessionID, req.Scope.CWD, string(perm), req.Continue)
+	}
 	if lc.BeforeUserPrompt != nil && !req.Continue {
 		if blocked, reason := lc.BeforeUserPrompt(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), req.Text); blocked {
 			if reason == "" {
@@ -167,9 +169,6 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	maxSteps := req.MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = defaultMaxSteps
-	}
-	if lc.OnSessionStart != nil {
-		lc.OnSessionStart(ctx, req.SessionID, req.Scope.CWD, string(perm), req.Continue)
 	}
 	var toolDefs []llm.ToolDefinition
 	var toolMetas []prompt.ToolMeta
@@ -249,7 +248,9 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, cb)
 		a.observeModelStep(turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if a.tryRecoverContextOverflow(ctx, model, req, cb, history, &ctxRec, lastReqAt, modelErr, &overflowStage) {
-			// 原位重试当前步：不递增 step、不触发 OnStepStart、不丢失 pendingContinue/nextSyntheticNote/steeredInTurn。
+			if lc.OnStepRetry != nil {
+				lc.OnStepRetry(req.SessionID)
+			}
 			retryingStep = true
 			step--
 			continue
@@ -263,7 +264,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		steeredInTurn = false
 		a.coerceReplyToolCalls(&reply)
 		if modelErr == nil && ctx.Err() == nil {
-			a.saveStepContextEstimate(ctx, req.SessionID, prepared, toolDefs, reply, cb)
+			a.saveStepContextEstimate(ctx, req.SessionID, prepared, prepared.Tools, reply, cb)
 		}
 		result.Reply = reply
 		if ctx.Err() != nil && modelErr == nil && !hasReplyContent(reply) {

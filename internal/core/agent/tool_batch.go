@@ -104,13 +104,14 @@ func (a *Agent) executeToolBatch(
 	calls []llm.Content,
 	hooks []Hook,
 	cb TurnCallbacks,
-) ([]llm.Content, []bool, bool, string) {
+) ([]llm.Content, []json.RawMessage, []bool, bool, string) {
 	results := make([]llm.Content, len(calls))
+	effectiveInputs := make([]json.RawMessage, len(calls))
 	skipRep := make([]bool, len(calls))
 	allReadOnly := len(calls) > 0
 	for _, call := range calls {
 		tool, ok := a.registry.Lookup(call.Name)
-		if !ok || !tool.ReadOnly() {
+		if !ok || !toolReadOnlyForCall(tool, call.Input) {
 			allReadOnly = false
 			break
 		}
@@ -128,6 +129,7 @@ func (a *Agent) executeToolBatch(
 		start := time.Now()
 		callTC := *tc
 		callTC.CallID = call.ID
+		callTC.CurrentToolInput = call.Input
 		callTC.SoloToolCall = soloCall
 		a.observeToolStart(&callTC, call, start)
 		if cb.OnToolOutputDelta != nil {
@@ -139,7 +141,12 @@ func (a *Agent) executeToolBatch(
 			}
 		}
 		out := a.runSingleTool(ctx, &callTC, call, hooks)
-		if len(out.Content) > compaction.FreshViewLimitBytes && !isArtifactReadCall(call) {
+		effectiveCall := call
+		if len(callTC.UpdatedToolInput) > 0 && len(callTC.CurrentToolInput) > 0 {
+			effectiveCall.Input = callTC.CurrentToolInput
+		}
+		effectiveInputs[i] = effectiveCall.Input
+		if len(out.Content) > compaction.FreshViewLimitBytes && !isArtifactReadCall(effectiveCall) {
 			out.Content = compaction.FreshView(tc.Artifacts, tc.SessionID, call.Name, out.Content)
 		}
 		res := llm.Content{
@@ -159,7 +166,7 @@ func (a *Agent) executeToolBatch(
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 		results[i] = res
-		a.observeToolDone(&callTC, call, res, start)
+		a.observeToolDone(&callTC, effectiveCall, res, start)
 		skipRep[i] = out.SkipRepetition
 		if out.Terminate != "" {
 			cbMu.Lock()
@@ -168,7 +175,7 @@ func (a *Agent) executeToolBatch(
 		}
 		if cb.OnToolDone != nil {
 			cbMu.Lock()
-			cb.OnToolDone(call, res)
+			cb.OnToolDone(effectiveCall, res)
 			cbMu.Unlock()
 		}
 	}
@@ -176,12 +183,12 @@ func (a *Agent) executeToolBatch(
 	i := 0
 	for i < len(calls) {
 		tool, ok := a.registry.Lookup(calls[i].Name)
-		if ok && tool.ReadOnly() {
+		if ok && toolReadOnlyForCall(tool, calls[i].Input) {
 			// 把相邻的只读工具打成一个并发组同时跑。
 			j := i + 1
 			for j < len(calls) {
 				nextTool, nextOK := a.registry.Lookup(calls[j].Name)
-				if !nextOK || !nextTool.ReadOnly() {
+				if !nextOK || !toolReadOnlyForCall(nextTool, calls[j].Input) {
 					break
 				}
 				j++
@@ -202,12 +209,15 @@ func (a *Agent) executeToolBatch(
 		runOne(i)
 		i++
 	}
-	return results, skipRep, allReadOnly, terminate
+	return results, effectiveInputs, skipRep, allReadOnly, terminate
 }
 
 func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
 	if ctx.Err() != nil {
 		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
+	}
+	if tc != nil && len(tc.CurrentToolInput) == 0 {
+		tc.CurrentToolInput = call.Input
 	}
 	for _, h := range hooks {
 		if h.BeforeTool != nil {
@@ -233,11 +243,16 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 		}
 	}
 	in := call.Input
+	updated := false
 	if tc != nil && len(tc.UpdatedToolInput) > 0 {
 		in = tc.UpdatedToolInput
+		updated = true
 	}
 	if len(in) == 0 || !json.Valid(in) {
 		in = json.RawMessage(`{}`)
+	}
+	if tc != nil {
+		tc.CurrentToolInput = in
 	}
 	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
 		msg := fmt.Sprintf("Invalid arguments for tool %s: %s", call.Name, strings.Join(problems, "; "))
@@ -248,7 +263,7 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 			SkipRepetition: true,
 		}
 	}
-	if tc != nil && tc.EffectiveReadOnly && !isAllowedInPlanReadOnly(call.Name, tool) {
+	if tc != nil && tc.EffectiveReadOnly && !isAllowedInPlanReadOnly(call.Name, tool, in) {
 		return ToolOutput{
 			Content: locales.PlanModeReadOnlyWriteDenied(),
 			IsError: true,
@@ -257,25 +272,16 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 		}
 	}
 	out := tool.Execute(ctx, tc, in)
+	effectiveCall := call
+	if updated {
+		effectiveCall.Input = in
+	}
 	for _, h := range hooks {
 		if h.AfterTool != nil {
-			out = h.AfterTool(ctx, tc, call, out)
+			out = h.AfterTool(ctx, tc, effectiveCall, out)
 		}
 	}
 	return out
-}
-
-// isAllowedInPlanReadOnly 计划只读模式下采用严格显式白名单：仅允许只读工具、bash（内嵌只读沙箱）与工作流编排工具，封杀一切写工具及第三方变更工具。
-func isAllowedInPlanReadOnly(name string, tool Tool) bool {
-	if tool != nil && tool.ReadOnly() {
-		return true
-	}
-	switch name {
-	case "bash", "bash_output", "todo_write", "ask_user", "submit_plan":
-		return true
-	default:
-		return false
-	}
 }
 
 // runAndRecordToolStep 执行整批工具、更新重复检测与防空转观察器，并持久化 tool_result 与 spend 账本。
@@ -294,7 +300,7 @@ func (a *Agent) runAndRecordToolStep(
 	wfTrack *workflow.TurnTracker,
 ) (stalledReason, nextNote, terminate string, err error) {
 	toolStart := time.Now()
-	results, skipRep, allReadOnly, term := a.executeToolBatch(ctx, tc, calls, hooks, cb)
+	results, effectiveInputs, skipRep, allReadOnly, term := a.executeToolBatch(ctx, tc, calls, hooks, cb)
 	toolMS := time.Since(toolStart).Milliseconds()
 	toolErrors := 0
 	var notes []string
@@ -303,7 +309,7 @@ func (a *Agent) runAndRecordToolStep(
 			toolErrors++
 		}
 		if i < len(calls) && !skipRep[i] {
-			out := repWatch.Record(calls[i].ID, calls[i].Name, a.toolKindOf(calls[i].Name), calls[i].Input, r.Result, r.Images, r.IsError)
+			out := repWatch.Record(calls[i].ID, calls[i].Name, a.toolKindOf(calls[i].Name), effectiveInputs[i], r.Result, r.Images, r.IsError)
 			if out.Stalled && stalledReason == "" {
 				stalledReason = out.Reason
 			} else if out.Nudge != "" {

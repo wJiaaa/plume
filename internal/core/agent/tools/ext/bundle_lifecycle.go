@@ -163,7 +163,7 @@ func (b *Bundle) OnSessionDeleted(sessionID string) {
 		b.SkillTools.OnSessionDeleted(sid)
 	}
 	if b.IdleSummarizer != nil {
-		b.IdleSummarizer.MarkSessionIdle(sid, oldCWD)
+		b.IdleSummarizer.DeleteSession(sid)
 	}
 }
 
@@ -391,5 +391,6 @@ func BindAgentLifecycle(ag *agent.Agent, b *Bundle) {
 			}
 		},
 		OnCompacted: b.OnSessionCompacted,
+		OnStepRetry: hb.RestoreLastDrained,
 	})
 }

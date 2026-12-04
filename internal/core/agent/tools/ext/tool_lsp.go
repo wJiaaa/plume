@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
@@ -20,9 +19,26 @@ type lspTool struct {
 	bundle *Bundle
 }
 
-// ReadOnly 返回 true 使查询类 LSP 操作对齐 read 权限并在计划只读模式与并发组中可用；
-// rename 在 Execute 内部按 lsp.OperationPermissionClass 硬拦截计划只读模式并强制走写审批与写串行锁。
+// ReadOnly 返回 true 使未解析入参时的静态能力描述对齐只读查询；
+// 实际并发分组与计划模式白名单统一由 ReadOnlyForInput 按具体操作精确判定。
 func (*lspTool) ReadOnly() bool { return true }
+
+// ReadOnlyForInput 按具体操作区分只读语义查询与 rename 写操作，确保 rename 绝不混入并发只读组且在计划模式下被工具层拦截。
+func (*lspTool) ReadOnlyForInput(input json.RawMessage) bool {
+	req, err := lsp.ParseToolRequest(input)
+	if err != nil {
+		return false
+	}
+	if strings.TrimSpace(string(req.Operation)) == "" {
+		if m, merr := decodeJSONObject(input); merr == nil {
+			if strings.EqualFold(extractStringArg(m, "action"), string(lsp.OpRename)) {
+				return false
+			}
+		}
+		return false
+	}
+	return lsp.OperationPermissionClass(req.Operation) == lsp.PermissionRead
+}
 
 func (*lspTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
@@ -97,7 +113,7 @@ func (t *lspTool) Execute(ctx context.Context, tc *agent.ToolContext, input json
 
 	var auth lsp.Authorizer
 	if tc != nil {
-		rawInputMap, _ := decodeJSONObject(input)
+		inputCopy := append(json.RawMessage(nil), input...)
 		auth = &lsp.ScopeAuthorizer{
 			Scope:             tc.Scope,
 			Permission:        approval.PermissionMode(tc.Permission),
@@ -115,25 +131,13 @@ func (t *lspTool) Execute(ctx context.Context, tc *agent.ToolContext, input json
 					Detail:      p.Path,
 					Subject:     p.Subject,
 					Plugin:      p.Plugin,
+					ToolInput:   inputCopy,
 					AllowAlways: p.AllowAlways,
 				}
 				if p.Write {
 					reqApproval.DiffPath = p.Path
 				}
-				// 经过 PermissionRequest 钩子（对写 <dataDir> 等安全护栏强制不可绕过）。
-				if t.bundle.hooksBridge != nil {
-					hRes, hErr := t.bundle.hooksBridge.DispatchPermissionRequest(askCtx, tc, reqApproval, rawInputMap, false)
-					if hErr != nil {
-						t.bundle.reportError(hErr)
-					} else {
-						if hRes.Blocked || hRes.PermissionDecision == hooks.DecisionDeny {
-							return false, nil
-						}
-						if hRes.PermissionDecision == hooks.DecisionAllow && !hRes.BypassBlocked {
-							return true, nil
-						}
-					}
-				}
+				// 统一经 tc.Approve（外层 WrapApprover）单次派发 PermissionRequest 钩子并强制安全护栏。
 				return tc.Approve(askCtx, reqApproval)
 			},
 		}

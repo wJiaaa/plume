@@ -32,6 +32,7 @@ type TurnLifecycle struct {
 	OnStop           func(ctx context.Context, sessionID, turnID, cwd, permMode string) (shouldContinue bool, note string)
 	OnStopFailure    func(ctx context.Context, sessionID, turnID, cwd, permMode, reason string)
 	OnCompacted      func(sessionID string)
+	OnStepRetry      func(sessionID string)
 }
 
 type runtimeHandles struct {
@@ -179,9 +180,7 @@ func (a *Agent) isTopLevelSession(ctx context.Context, req TurnRequest) bool {
 }
 
 func (a *Agent) beginTurnObservation(ctx context.Context, req *TurnRequest) turnTraceState {
-	if strings.TrimSpace(req.TurnID) == "" {
-		req.TurnID = newTurnID()
-	}
+	req.TurnID = ensureTurnID(req.TurnID)
 	turnNo := 1
 	if a.store != nil && req.SessionID != "" {
 		if msgs, err := a.store.Messages(ctx, req.SessionID); err == nil {

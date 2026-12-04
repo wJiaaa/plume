@@ -69,18 +69,21 @@ func RegisterResources(
 	return errors.Join(errs...)
 }
 
-// SyncMCPToolsToRegistry 将当前 MCP 连接池中的全部活跃工具同步注册为直曝 agent.Tool，返回注册数。
+// SyncMCPToolsToRegistry 将当前 MCP 连接池中的全部活跃工具原子同步为直曝 agent.Tool，
+// 先清除所有已禁用/删除/断连的旧 mcp__ 幽灵工具，再注册当前活跃工具，返回注册数。
 func SyncMCPToolsToRegistry(reg *agent.Registry, bundle *Bundle) int {
 	if reg == nil || bundle == nil || bundle.MCP == nil {
 		return 0
 	}
 	entries := bundle.MCP.Tools()
+	wrapped := make([]agent.Tool, 0, len(entries))
+	for _, entry := range entries {
+		wrapped = append(wrapped, WrapMCPTool(bundle, entry))
+	}
 	bundle.registeredMu.Lock()
 	defer bundle.registeredMu.Unlock()
-	for _, entry := range entries {
-		reg.RegisterTool(WrapMCPTool(bundle, entry))
-	}
-	return len(entries)
+	reg.SyncPrefixedTools("mcp__", wrapped)
+	return len(wrapped)
 }
 
 // ShouldExposeSkillTool 报告在 cwd 下是否存在至少一条已启用技能；无可用技能时返回 false（隐藏 skill 工具与目录）。
@@ -179,10 +182,18 @@ func FilterTurnTools(
 		}
 	}
 
+	allowedDirectMCP := make(map[string]bool, len(plan.MCPExposed.DirectTools))
+	for _, entry := range plan.MCPExposed.DirectTools {
+		allowedDirectMCP[entry.Name] = true
+	}
+
 	defs := make([]llm.ToolDefinition, 0, len(baseDefs)+len(plan.DirectMCPTools))
 	seen := make(map[string]bool, len(baseDefs)+len(plan.DirectMCPTools))
 
 	for _, d := range baseDefs {
+		if strings.HasPrefix(d.Name, "mcp__") && !allowedDirectMCP[d.Name] {
+			continue
+		}
 		if plan.HiddenToolNames[d.Name] || seen[d.Name] {
 			continue
 		}

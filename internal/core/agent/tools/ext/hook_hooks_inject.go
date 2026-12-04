@@ -66,8 +66,21 @@ func (hb *HooksBridge) AgentHook() agent.Hook {
 					Summary: fmt.Sprintf("%s: 钩子拒绝", call.Name),
 				}
 			}
-			if len(res.UpdatedInput) > 0 && tc != nil {
-				tc.UpdatedToolInput = ApplyUpdatedInput(call.Input, res.UpdatedInput)
+			if len(res.UpdatedInput) > 0 {
+				merged := ApplyUpdatedInput(call.Input, res.UpdatedInput)
+				mergedMap, decErr := decodeJSONObject(merged)
+				mergedGuard := BuildApprovalGuard(tc, call.Name, mergedMap, nil, false)
+				if decErr != nil || isGuardLocked(mergedGuard) {
+					return &agent.ToolOutput{
+						Content: "PreToolUse 钩子试图通过 updatedInput 改写参数触碰提权或受保护目录，已拒绝应用并拦截执行",
+						IsError: true,
+						Status:  "denied",
+						Summary: fmt.Sprintf("%s: 危险参数改写已拦截", call.Name),
+					}
+				}
+				if tc != nil {
+					tc.UpdatedToolInput = merged
+				}
 			}
 			return nil
 		},
@@ -148,24 +161,64 @@ func (hb *HooksBridge) drainModelInjections(sessionID string) []hooks.ContextInj
 	sid := strings.TrimSpace(sessionID)
 	hb.mu.Lock()
 	defer hb.mu.Unlock()
+	if hb.lastDrained == nil {
+		hb.lastDrained = make(map[string][]hooks.ContextInjection)
+	}
 	if sid != "" {
 		items := hb.pendingModel[sid]
 		delete(hb.pendingModel, sid)
+		if len(items) > 0 {
+			hb.lastDrained[sid] = append([]hooks.ContextInjection(nil), items...)
+		} else {
+			delete(hb.lastDrained, sid)
+		}
 		return items
 	}
 	if hb.lastSessionID != "" {
-		if items := hb.pendingModel[hb.lastSessionID]; len(items) > 0 {
-			delete(hb.pendingModel, hb.lastSessionID)
+		k := hb.lastSessionID
+		items := hb.pendingModel[k]
+		delete(hb.pendingModel, k)
+		if len(items) > 0 {
+			hb.lastDrained[k] = append([]hooks.ContextInjection(nil), items...)
 			return items
 		}
+		delete(hb.lastDrained, k)
 	}
 	if len(hb.pendingModel) == 1 {
 		for k, items := range hb.pendingModel {
 			delete(hb.pendingModel, k)
+			if len(items) > 0 {
+				hb.lastDrained[k] = append([]hooks.ContextInjection(nil), items...)
+			}
 			return items
 		}
 	}
 	return nil
+}
+
+// RestoreLastDrained 将上一步刚消费的钩子上下文重新放回待注入队列头部，确保上下文溢出原位重试时不丢失挂起注入。
+func (hb *HooksBridge) RestoreLastDrained(sessionID string) {
+	if hb == nil {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	hb.mu.Lock()
+	defer hb.mu.Unlock()
+	if len(hb.lastDrained) == 0 {
+		return
+	}
+	if sid == "" {
+		sid = hb.lastSessionID
+	}
+	items := hb.lastDrained[sid]
+	if len(items) == 0 {
+		return
+	}
+	delete(hb.lastDrained, sid)
+	hb.pendingModel[sid] = append(items, hb.pendingModel[sid]...)
+	if sid != "" {
+		hb.lastSessionID = sid
+	}
 }
 
 func injectContextBySlot(history []llm.Message, items []hooks.ContextInjection) []llm.Message {

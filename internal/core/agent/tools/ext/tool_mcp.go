@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/scratch"
@@ -76,6 +75,24 @@ type mcpCallTool struct {
 }
 
 func (*mcpCallTool) ReadOnly() bool { return false }
+
+// ReadOnlyForInput 仅当目标 MCP 工具存在且显式标注为只读且非破坏性（EffectiveReadOnly）时返回 true；
+// 非只读、破坏性、未知工具或畸形参数一律保守返回 false。
+func (t *mcpCallTool) ReadOnlyForInput(input json.RawMessage) bool {
+	if t == nil || t.bundle == nil || t.bundle.MCP == nil {
+		return false
+	}
+	argsMap, err := decodeJSONObject(input)
+	if err != nil {
+		return false
+	}
+	toolName := extractStringArg(argsMap, "tool")
+	if toolName == "" {
+		return false
+	}
+	entry, ok := mcp.FindTool(t.bundle.MCP.Tools(), toolName)
+	return ok && entry.Approval.EffectiveReadOnly
+}
 
 func (*mcpCallTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
@@ -210,32 +227,18 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 	}
 
 	approveFn := func(ctx context.Context, req mcp.ApprovalPrompt) (mcp.ApprovalDecision, error) {
-		// 先经过 PermissionRequest 钩子（带安全护栏保护）；若明确允许则放行，拒绝则直拒。
-		if bundle != nil && bundle.hooksBridge != nil {
-			hRes, hErr := bundle.hooksBridge.DispatchPermissionRequest(ctx, tc, agent.ApprovalRequest{
-				ToolName:    req.Meta.QualifiedName,
-				Title:       req.Title,
-				Summary:     req.Title,
-				Detail:      req.DetailJSON,
-				Subject:     req.Subject,
-				Plugin:      req.Meta.PluginNamespace,
-				AllowAlways: req.AllowAlways,
-			}, req.ArgumentsMap, false)
-			if hErr != nil {
-				bundle.reportError(hErr)
-			} else {
-				if hRes.Blocked || hRes.PermissionDecision == hooks.DecisionDeny {
-					return mcp.ApprovalDenied, nil
-				}
-				if hRes.PermissionDecision == hooks.DecisionAllow && !hRes.BypassBlocked {
-					return mcp.ApprovalAllowedOnce, nil
-				}
-			}
-		}
-
 		if tc == nil {
 			return mcp.ApprovalDenied, nil
 		}
+		var toolInput json.RawMessage
+		if len(req.ArgumentsMap) > 0 {
+			if raw, mErr := json.Marshal(req.ArgumentsMap); mErr == nil {
+				toolInput = raw
+			}
+		} else if trimmed := strings.TrimSpace(req.DetailJSON); strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+			toolInput = json.RawMessage(trimmed)
+		}
+		// 统一经 tc.Approve（外层 WrapApprover）单次派发 PermissionRequest 钩子并强制安全护栏。
 		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 			ToolName:    req.Meta.QualifiedName,
 			Title:       req.Title,
@@ -243,6 +246,7 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 			Detail:      req.DetailJSON,
 			Subject:     req.Subject,
 			Plugin:      req.Meta.PluginNamespace,
+			ToolInput:   toolInput,
 			AllowAlways: req.AllowAlways,
 		})
 		if err != nil {

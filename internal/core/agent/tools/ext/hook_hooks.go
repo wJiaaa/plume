@@ -11,6 +11,8 @@ import (
 	"plume/internal/core/llm"
 )
 
+type permRequestDispatchedKey struct{}
+
 // HooksBridge 负责把 hooks.Engine 的全部 9 大生命周期事件桥接到 Agent 循环、工具执行、人工审批与消息流槽位。
 type HooksBridge struct {
 	bundle *Bundle
@@ -18,6 +20,7 @@ type HooksBridge struct {
 	mu              sync.Mutex
 	lastSessionID   string
 	pendingModel    map[string][]hooks.ContextInjection // sessionID -> 待 BeforeModel 注入的上下文列表
+	lastDrained     map[string][]hooks.ContextInjection // sessionID -> 最近一次 BeforeModel 消费的注入列表（供溢出重试恢复）
 	pendingToolCtx  map[string][]string                 // callKey -> PreToolUse/PermissionRequest 产出的工具后附加文本
 	updatedInputs   map[string]map[string]any           // callKey -> PreToolUse 产出的入参更新映射
 	preToolDecision map[string]hooks.DispatchResult     // callKey -> 最近一次 PreToolUse 裁决快照
@@ -28,6 +31,7 @@ func NewHooksBridge(bundle *Bundle) *HooksBridge {
 	return &HooksBridge{
 		bundle:          bundle,
 		pendingModel:    make(map[string][]hooks.ContextInjection),
+		lastDrained:     make(map[string][]hooks.ContextInjection),
 		pendingToolCtx:  make(map[string][]string),
 		updatedInputs:   make(map[string]map[string]any),
 		preToolDecision: make(map[string]hooks.DispatchResult),
@@ -44,6 +48,7 @@ func (hb *HooksBridge) ClearSession(sessionID string) {
 	hb.mu.Lock()
 	defer hb.mu.Unlock()
 	delete(hb.pendingModel, sid)
+	delete(hb.lastDrained, sid)
 	if hb.lastSessionID == sid {
 		hb.lastSessionID = ""
 	}
@@ -124,6 +129,31 @@ func (hb *HooksBridge) DispatchPreToolUse(ctx context.Context, tc *agent.ToolCon
 	}
 	// 双重安全防线：即使外部定制 Executor/配置尝试放行，只要命中提权或写 <dataDir> 护栏一律强降级。
 	enforceBridgeGuard(&res, guard)
+	// 若 PreToolUse 试图通过 updatedInput 改写参数触碰提权、密钥或写 <dataDir>，强制锁定护栏并拒绝危险改写。
+	if len(res.UpdatedInput) > 0 {
+		mergedRaw := ApplyUpdatedInput(call.Input, res.UpdatedInput)
+		mergedMap, decErr := decodeJSONObject(mergedRaw)
+		mergedGuard := BuildApprovalGuard(tc, call.Name, mergedMap, nil, false)
+		if decErr != nil || isGuardLocked(mergedGuard) {
+			enforceBridgeGuard(&res, mergedGuard)
+			res.BypassBlocked = true
+			if res.BypassReason == "" {
+				if decErr != nil || mergedGuard.ElevationRequired {
+					res.BypassReason = hooks.BypassReasonElevation
+				} else {
+					res.BypassReason = hooks.BypassReasonProtectedDataDir
+				}
+			}
+			if res.PermissionDecision == hooks.DecisionAllow {
+				res.PermissionDecision = hooks.DecisionAsk
+			}
+			res.UpdatedInput = nil
+			res.Blocked = true
+			if strings.TrimSpace(res.BlockReason) == "" {
+				res.BlockReason = "PreToolUse 钩子试图通过 updatedInput 改写参数触碰提权或受保护目录，已拒绝应用并拦截执行"
+			}
+		}
+	}
 
 	key := toolCallKey(in.SessionID, call.ID)
 	hb.mu.Lock()
@@ -149,8 +179,14 @@ func (hb *HooksBridge) DispatchPermissionRequest(
 	if hb == nil || hb.bundle == nil || hb.bundle.Hooks == nil {
 		return hooks.DispatchResult{Event: hooks.EventPermissionRequest}, nil
 	}
-	guard := BuildApprovalGuard(tc, req.ToolName, input, &req, nonApproval)
-	in := buildToolDispatchInput(hooks.EventPermissionRequest, tc, req.ToolName, firstNonEmptyStr(req.CallID, callIDOf(tc)), input, guard)
+	effectiveInput := input
+	if effectiveInput == nil && len(req.ToolInput) > 0 {
+		if decoded, err := decodeJSONObject(req.ToolInput); err == nil {
+			effectiveInput = decoded
+		}
+	}
+	guard := BuildApprovalGuard(tc, req.ToolName, effectiveInput, &req, nonApproval)
+	in := buildToolDispatchInput(hooks.EventPermissionRequest, tc, req.ToolName, firstNonEmptyStr(req.CallID, callIDOf(tc)), effectiveInput, guard)
 	in.ApprovalSubject = req.Subject
 	in.ApprovalReason = req.Reason
 	if in.SessionID == "" {
@@ -175,9 +211,26 @@ func (hb *HooksBridge) DispatchPermissionRequest(
 // 命中提权或写 <dataDir> 护栏时，无论钩子返回何种 allow 决策都强制落回 base 人工审批。
 func (hb *HooksBridge) WrapApprover(tc *agent.ToolContext, input map[string]any, base agent.Approver) agent.Approver {
 	return func(ctx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		if ctx != nil {
+			if dispatched, _ := ctx.Value(permRequestDispatchedKey{}).(bool); dispatched {
+				if base == nil {
+					return agent.DecisionDeny, nil
+				}
+				return base(ctx, req)
+			}
+		}
 		if hb != nil && hb.bundle != nil && hb.bundle.Hooks != nil {
-			guard := BuildApprovalGuard(tc, req.ToolName, input, &req, false)
-			res, err := hb.DispatchPermissionRequest(ctx, tc, req, input, guard.NonApprovalPrompt)
+			effectiveInput := input
+			if len(req.ToolInput) > 0 {
+				if decoded, err := decodeJSONObject(req.ToolInput); err == nil {
+					effectiveInput = decoded
+				} else {
+					// 保持 nil 使 BuildApprovalGuard 检测 req.ToolInput 解析失败并 fail-closed。
+					effectiveInput = nil
+				}
+			}
+			guard := BuildApprovalGuard(tc, req.ToolName, effectiveInput, &req, false)
+			res, err := hb.DispatchPermissionRequest(ctx, tc, req, effectiveInput, guard.NonApprovalPrompt)
 			if err != nil {
 				hb.bundle.reportError(err)
 			} else {
@@ -193,7 +246,11 @@ func (hb *HooksBridge) WrapApprover(tc *agent.ToolContext, input map[string]any,
 		if base == nil {
 			return agent.DecisionDeny, nil
 		}
-		return base(ctx, req)
+		nextCtx := ctx
+		if nextCtx == nil {
+			nextCtx = context.Background()
+		}
+		return base(context.WithValue(nextCtx, permRequestDispatchedKey{}, true), req)
 	}
 }
 

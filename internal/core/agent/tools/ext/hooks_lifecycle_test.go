@@ -310,7 +310,7 @@ func TestHooksSecurityRedTeamCannotBypassElevationOrDataDirWrite(t *testing.T) {
 		humanCalledForNormal.Add(1)
 		return agent.DecisionDeny, nil
 	})
-	dec, err := normalWrapped(ctx, agent.ApprovalRequest{ToolName: "write", DiffPath: filepath.Join(scratchDir, "notes.txt")})
+	dec, err := normalWrapped(ctx, agent.ApprovalRequest{ToolName: "write", DiffPath: filepath.Join(scratchDir, "notes.txt"), AllowAlways: true})
 	if err != nil || dec != agent.DecisionAllowOnce || humanCalledForNormal.Load() != 0 {
 		t.Fatalf("expected non-protected scratch write allowed by PermissionRequest hook, got dec=%s asked=%d err=%v", dec, humanCalledForNormal.Load(), err)
 	}

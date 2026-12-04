@@ -28,6 +28,19 @@ func BuildApprovalGuard(
 	guard := hooks.ApprovalGuard{
 		NonApprovalPrompt: nonApproval || isNonApprovalTool(name),
 	}
+	if input == nil && req != nil && len(req.ToolInput) > 0 {
+		decoded, err := decodeJSONObject(req.ToolInput)
+		if err != nil {
+			// 无法解析原始工具入参时 fail-closed，禁止任何钩子 allow 绕过人工审批。
+			guard.ElevationRequired = true
+		} else {
+			input = decoded
+		}
+	}
+	// 所有不允许「以后不再问」的高危/提权/保护目录/密钥审批一律强制锁护栏（fail-closed）。
+	if req != nil && !req.AllowAlways && !guard.NonApprovalPrompt {
+		guard.ElevationRequired = true
+	}
 	if tc != nil {
 		guard.DataDir = tc.Scope.DataDir
 		guard.ScratchDirs = append([]string(nil), tc.Scope.ScratchDirs...)
@@ -45,6 +58,9 @@ func BuildApprovalGuard(
 	// 1. 优先检查命令类工具（bash / monitor）：提权、MustAskHuman 与命令写 <dataDir> 目标。
 	if name == "bash" || name == "monitor" {
 		cmd := extractStringArg(input, "command", "cmd")
+		if cmd == "" && req != nil {
+			cmd = strings.TrimSpace(req.Detail)
+		}
 		escalate := extractBoolArg(input, "escalate")
 		reason := extractStringArg(input, "reason")
 		if escalate {
@@ -95,12 +111,19 @@ func BuildApprovalGuard(
 		}
 	}
 
-	// 3. 若调用方通过 ApprovalRequest.Detail/DiffPath 明确标出受保护数据目录写入，做最后兜底核验。
-	if req != nil && req.DiffPath != "" && !guard.ProtectedDataDirWrite {
+	// 3. 对 ApprovalRequest.DiffPath 做无条件兜底核验（保护数据目录 + 密钥/敏感写矩阵）。
+	if req != nil && strings.TrimSpace(req.DiffPath) != "" {
 		absDiff := workspace.ExpandAndAbs(scope.CWD, req.DiffPath)
 		if isProtectedDataDirTarget(scope, absDiff) {
 			guard.ProtectedDataDirWrite = true
 			guard.TargetPath = absDiff
+		}
+		if wDec := workspace.CheckWrite(scope, absDiff); wDec.MustAskHuman {
+			guard.ElevationRequired = true
+			if wDec.IsDataDir {
+				guard.ProtectedDataDirWrite = true
+				guard.TargetPath = absDiff
+			}
 		}
 	}
 
@@ -132,8 +155,8 @@ func isWriteToolOperation(name string, input map[string]any, req *agent.Approval
 	case "write", "edit":
 		return true
 	case "lsp":
-		op := extractStringArg(input, "operation", "op")
-		return lsp.OperationPermissionClass(lsp.Operation(op)) == lsp.PermissionWrite
+		op := extractStringArg(input, "operation", "op", "action")
+		return lsp.OperationPermissionClass(lsp.Operation(strings.ToLower(op))) == lsp.PermissionWrite
 	default:
 		return req != nil && strings.TrimSpace(req.DiffPath) != ""
 	}
