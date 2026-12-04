@@ -204,6 +204,7 @@ type Bus struct {
 	ReplaceSessionSummary           func(updated session.Summary)
 	AddAttachmentsFromDialog        func()
 	TryPasteClipboardImage          func() bool
+	CopyImageToClipboard            func(svc ui.Services, relPath string) error
 	RemoveQueueItem                 func(view *SessionView, itemID string)
 	EditQueueItem                   func(c *ui.Context, view *SessionView, itemID string)
 	MoveQueueItem                   func(view *SessionView, itemID string, delta int)

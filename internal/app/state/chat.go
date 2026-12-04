@@ -8,6 +8,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 	"sync"
@@ -17,9 +18,11 @@ import (
 // composerUIState 封装输入框、附件、引文、历史翻阅、Markdown 渲染缓存及按会话索引的 sessionUIStore。
 type ComposerUIState struct {
 	Input              string
+	ComposerField      richinput.State
 	InputHandle        ui.Handle
 	ComposerHandle     ui.Handle
 	Attachments        []PendingAttachment
+	AttachmentChips    AttachmentChipSessionState
 	NextAttachmentID   int
 	MediaBitmaps       MediaBitmapCache
 	MarkdownImages     MarkdownImageCache

@@ -3,6 +3,7 @@ package composer
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -14,20 +15,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) handleAutocompleteTextKey(key ui.TextKey) bool {
+func (a *view) handleAutocompleteKey(key ui.Key, mods ui.Modifiers) bool {
 	if !a.Ac.Open {
 		return false
 	}
-	switch key.Key {
+	switch key {
 	case ui.KeyEscape:
-		if key.Mods == 0 {
+		if mods == 0 {
 			a.Ac.Dismissed = a.Ac.Trigger
 			a.Ac.Open = false
 			a.Ac.SlashWasActive = false
 			return true
 		}
 	case ui.KeyUp:
-		if key.Mods == 0 && len(a.Ac.Items) > 0 {
+		if mods == 0 && len(a.Ac.Items) > 0 {
 			a.Ac.Active--
 			if a.Ac.Active < 0 {
 				a.Ac.Active = len(a.Ac.Items) - 1
@@ -36,19 +37,23 @@ func (a *view) handleAutocompleteTextKey(key ui.TextKey) bool {
 			return true
 		}
 	case ui.KeyDown:
-		if key.Mods == 0 && len(a.Ac.Items) > 0 {
+		if mods == 0 && len(a.Ac.Items) > 0 {
 			a.Ac.Active = (a.Ac.Active + 1) % len(a.Ac.Items)
 			a.scrollAutocompleteActiveIntoView()
 			return true
 		}
 	case ui.KeyTab, ui.KeyEnter:
-		if key.Mods == 0 && len(a.Ac.Items) > 0 && a.Ac.Active >= 0 && a.Ac.Active < len(a.Ac.Items) {
+		if mods == 0 && len(a.Ac.Items) > 0 && a.Ac.Active >= 0 && a.Ac.Active < len(a.Ac.Items) {
 			item := a.Ac.Items[a.Ac.Active]
-			a.applyAutocompleteFromKey(key, item)
+			a.applyAutocompleteFromRichKey(key, item)
 			return true
 		}
 	}
 	return false
+}
+
+func (a *view) handleAutocompleteTextKey(key ui.TextKey) bool {
+	return a.handleAutocompleteKey(key.Key, key.Mods)
 }
 
 func completionInsertText(item state.AcItem) string {
@@ -77,31 +82,49 @@ func itemCommandName(item state.AcItem) string {
 	return ""
 }
 
-func (a *view) applyAutocompleteKeyInsert(key ui.TextKey, trig state.ComposerTrigger, item state.AcItem) {
-	next, cur := applyCompletionInsert(key.Text(), trig.StartRune, trig.EndRune, completionInsertText(item))
-	key.SetText(next)
-	a.Ac.PendingCursor = cur
-	if nextTrig := ParseComposerTrigger(next, cur); nextTrig.Kind != state.TriggerNone {
+func (a *view) applyAutocompleteInsertRich(trig state.ComposerTrigger, item state.AcItem) {
+	a.ComposerField.SyncExternal(&a.Input)
+	plain := a.ComposerField.PlainText()
+	n := utf8.RuneCountInString(plain)
+	start := min(max(trig.StartRune, 0), n)
+	end := min(max(trig.EndRune, start), n)
+	rep := completionInsertReplacement(plain, end, completionInsertText(item))
+	cur := start + utf8.RuneCountInString(rep)
+	a.ComposerField.ReplacePlainRange(start, end, rep, cur, &a.Input)
+	if a.CurrentID != "" {
+		a.Bus.PushDraftToSessionWindow(a.CurrentID, a.Input)
+	}
+	nextPlain := a.ComposerField.PlainText()
+	if nextTrig := ParseComposerTrigger(nextPlain, cur); nextTrig.Kind != state.TriggerNone {
 		a.Ac.Dismissed = nextTrig
 	}
 }
 
-func (a *view) applyAutocompleteFromKey(key ui.TextKey, item state.AcItem) {
+func (a *view) clearTriggerForPickFile(trig state.ComposerTrigger) {
+	a.ComposerField.SyncExternal(&a.Input)
+	n := utf8.RuneCountInString(a.ComposerField.PlainText())
+	start := min(max(trig.StartRune, 0), n)
+	end := min(max(trig.EndRune, start), n)
+	a.ComposerField.ReplacePlainRange(start, end, "", start, &a.Input)
+	if a.CurrentID != "" {
+		a.Bus.PushDraftToSessionWindow(a.CurrentID, a.Input)
+	}
+}
+
+func (a *view) applyAutocompleteFromRichKey(key ui.Key, item state.AcItem) {
 	trig := a.Ac.Trigger
 	a.Ac.Open = false
 	a.Ac.Items = nil
 	a.Ac.SlashWasActive = false
 
 	// Tab 始终仅补全填词（除本机文件选择动作外），不直接触发发送或内置命令动作。
-	if key.Key == ui.KeyTab {
+	if key == ui.KeyTab {
 		if item.Kind == state.AcKindPickFile {
-			next, cur := replaceRuneRange(key.Text(), trig.StartRune, trig.EndRune, "")
-			key.SetText(next)
-			a.Ac.PendingCursor = cur
+			a.clearTriggerForPickFile(trig)
 			a.Bus.AddAttachmentsFromDialog()
 			return
 		}
-		a.applyAutocompleteKeyInsert(key, trig, item)
+		a.applyAutocompleteInsertRich(trig, item)
 		return
 	}
 
@@ -111,17 +134,18 @@ func (a *view) applyAutocompleteFromKey(key ui.TextKey, item state.AcItem) {
 		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok &&
 			strings.EqualFold(resolved.Name, itemCommandName(item)) {
 			a.Ac.Dismissed = trig
-			a.Bus.SubmitComposer(key.Text(), false, key.SetText)
+			a.ComposerField.SyncExternal(&a.Input)
+			a.Bus.SubmitComposer(a.ComposerField.Markdown(), false, func(s string) {
+				a.ComposerField.SetMarkdown(s, &a.Input)
+			})
 			return
 		}
-		a.applyAutocompleteKeyInsert(key, trig, item)
+		a.applyAutocompleteInsertRich(trig, item)
 	case state.AcKindPickFile:
-		next, cur := replaceRuneRange(key.Text(), trig.StartRune, trig.EndRune, "")
-		key.SetText(next)
-		a.Ac.PendingCursor = cur
+		a.clearTriggerForPickFile(trig)
 		a.Bus.AddAttachmentsFromDialog()
 	default:
-		a.applyAutocompleteKeyInsert(key, trig, item)
+		a.applyAutocompleteInsertRich(trig, item)
 	}
 }
 
@@ -132,23 +156,12 @@ func (a *view) applyAutocompleteFromClick(c *ui.Context, item state.AcItem) {
 	a.Ac.SlashWasActive = false
 	switch item.Kind {
 	case state.AcKindPickFile:
-		next, cur := replaceRuneRange(a.Input, trig.StartRune, trig.EndRune, "")
-		a.Input = next
-		a.PendingDraft = next
-		a.PendingDraftSet = true
-		a.Ac.PendingCursor = cur
+		a.clearTriggerForPickFile(trig)
 		a.PendingFocus = true
 		a.Bus.AddAttachmentsFromDialog()
 	default:
-		next, cur := applyCompletionInsert(a.Input, trig.StartRune, trig.EndRune, completionInsertText(item))
-		a.Input = next
-		a.PendingDraft = next
-		a.PendingDraftSet = true
-		a.Ac.PendingCursor = cur
+		a.applyAutocompleteInsertRich(trig, item)
 		a.PendingFocus = true
-		if nextTrig := ParseComposerTrigger(next, cur); nextTrig.Kind != state.TriggerNone {
-			a.Ac.Dismissed = nextTrig
-		}
 	}
 	if c != nil {
 		a.InputHandle.Focus(c)

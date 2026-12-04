@@ -1,3 +1,4 @@
+// attachments.go 负责图片落盘与磁盘文件/目录附件读取（含文件夹、文本与无内容 bodiless 分流）及缩略图 LRU 缓存查询。
 package media
 
 import (
@@ -15,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/core/llm"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -89,62 +90,160 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 	return state.PendingAttachment{
 		Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
 		Name:      name,
+		Kind:      kit.AttachmentKindImage,
 		IsImage:   true,
 		MediaType: mediaType,
 		MediaPath: filename,
 	}, nil
 }
 
-// loadFileAttachment 读取本地文件：图片落盘进 session-media/，UTF-8 文本文件作为文本片段附上。
+// loadFileAttachment 读取本地文件或目录：
+// - 目录记为文件夹路径附件；
+// - 可解码图片落盘进 session-media/ 并保留原磁盘路径；
+// - 可读且 ≤ 512 KiB 的 UTF-8 文本带全文；
+// - 其余二进制、未知或超大非图片文件以 Bodiless 形式挂接，芯片图标淡一档，发送时只传名/类型/路径。
 func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) {
-	info, err := os.Stat(path)
+	cleanPath := filepath.Clean(path)
+	info, err := os.Stat(cleanPath)
 	if err != nil {
 		return state.PendingAttachment{}, err
 	}
+	name := filepath.Base(cleanPath)
 	if info.IsDir() {
-		return state.PendingAttachment{}, errors.New(locales.AttachFolderUnsupported(filepath.Base(path)))
+		a.NextAttachmentID++
+		return state.PendingAttachment{
+			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Name:       name,
+			Kind:       kit.AttachmentKindFolder,
+			IsFolder:   true,
+			MediaType:  "inode/directory",
+			SourcePath: cleanPath,
+		}, nil
 	}
-	name := filepath.Base(path)
 	if !info.Mode().IsRegular() {
-		return state.PendingAttachment{}, errors.New(locales.AttachBinaryUnsupported(name))
+		return a.makeBodilessAttachment(name, kit.AttachmentKindBinary, "application/octet-stream", cleanPath), nil
 	}
-	// 先按磁盘体积拦截超大文件，避免在 UI 主线程把大归档/视频整文件读入内存导致卡死或 OOM。
-	if info.Size() > MaxImageAttachmentBytes {
-		return state.PendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
-	}
-	if info.Size() > maxTextAttachmentBytes {
-		f, err := os.Open(path)
+	kind := kit.DetectAttachmentKind(name, "")
+	if kind == kit.AttachmentKindImage && info.Size() <= MaxImageAttachmentBytes {
+		raw, err := os.ReadFile(cleanPath)
 		if err != nil {
 			return state.PendingAttachment{}, err
 		}
-		var head [512]byte
-		n, _ := f.Read(head[:])
-		_ = f.Close()
-		if extForImageMediaType(detectImageMediaType(head[:n], name)) == "" {
-			return state.PendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
+		if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
+			att, err := a.saveImageAttachment(name, raw, mt)
+			if err != nil {
+				return state.PendingAttachment{}, err
+			}
+			att.SourcePath = cleanPath
+			return att, nil
 		}
+		// 无法按位图解码的图片格式（如 .svg/.ico/.heic/.avif）：SVG 按文本读，其余降级为 bodiless。
+		if strings.EqualFold(filepath.Ext(name), ".svg") && len(raw) <= maxTextAttachmentBytes && utf8.Valid(raw) && !kit.LooksBinary(raw) {
+			a.NextAttachmentID++
+			return state.PendingAttachment{
+				Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+				Name:       name,
+				Kind:       kit.AttachmentKindImage,
+				MediaType:  "image/svg+xml",
+				SourcePath: cleanPath,
+				TextBody:   string(raw),
+			}, nil
+		}
+		return a.makeBodilessAttachment(name, kind, sniffFileMIME(raw, name), cleanPath), nil
 	}
-	raw, err := os.ReadFile(path)
+
+	// 大于文本上限时仅嗅探头部 512 字节识别是否为可发送图片，否则按 bodiless 挂接（避免大归档/视频 OOM）。
+	if info.Size() > maxTextAttachmentBytes {
+		head := readFileHead(cleanPath, 512)
+		if mt := detectImageMediaType(head, name); extForImageMediaType(mt) != "" && info.Size() <= MaxImageAttachmentBytes {
+			raw, err := os.ReadFile(cleanPath)
+			if err != nil {
+				return state.PendingAttachment{}, err
+			}
+			att, err := a.saveImageAttachment(name, raw, mt)
+			if err != nil {
+				return state.PendingAttachment{}, err
+			}
+			att.SourcePath = cleanPath
+			return att, nil
+		}
+		return a.makeBodilessAttachment(name, kind, sniffFileMIME(head, name), cleanPath), nil
+	}
+
+	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return state.PendingAttachment{}, err
 	}
 	if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
-		return a.saveImageAttachment(name, raw, mt)
+		att, err := a.saveImageAttachment(name, raw, mt)
+		if err != nil {
+			return state.PendingAttachment{}, err
+		}
+		att.SourcePath = cleanPath
+		return att, nil
 	}
-	if len(raw) > maxTextAttachmentBytes {
-		return state.PendingAttachment{}, errors.New(locales.AttachTextTooLarge(name))
+	if !kit.IsReadableAsText(kind, name) {
+		return a.makeBodilessAttachment(name, kind, sniffFileMIME(raw, name), cleanPath), nil
 	}
-	if !utf8.Valid(raw) {
-		return state.PendingAttachment{}, errors.New(locales.AttachBinaryUnsupported(name))
+	if kit.LooksBinary(raw) || !utf8.Valid(raw) {
+		return a.makeBodilessAttachment(name, kit.AttachmentKindBinary, sniffFileMIME(raw, name), cleanPath), nil
 	}
 	a.NextAttachmentID++
 	return state.PendingAttachment{
 		Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
 		Name:       name,
-		IsImage:    false,
-		SourcePath: filepath.Clean(path),
+		Kind:       kind,
+		MediaType:  "text/plain",
+		SourcePath: cleanPath,
 		TextBody:   string(raw),
 	}, nil
+}
+
+func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mimeType, cleanPath string) state.PendingAttachment {
+	a.NextAttachmentID++
+	if kind == "" {
+		kind = kit.AttachmentKindBinary
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	return state.PendingAttachment{
+		Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+		Name:       name,
+		Kind:       kind,
+		Bodiless:   true,
+		MediaType:  mimeType,
+		SourcePath: cleanPath,
+	}
+}
+
+func readFileHead(path string, n int) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }() // 只读嗅探句柄关闭错误无害。
+	buf := make([]byte, n)
+	got, _ := f.Read(buf)
+	return buf[:got]
+}
+
+func sniffFileMIME(sample []byte, name string) string {
+	if len(sample) > 0 {
+		if mt := http.DetectContentType(sample); mt != "" && mt != "application/octet-stream" {
+			return mt
+		}
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pdf":
+		return "application/pdf"
+	case ".zip":
+		return "application/zip"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return "application/octet-stream"
+	}
 }
 
 func (a *view) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
@@ -224,42 +323,6 @@ func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitma
 func (a *view) mediaBitmap(relPath string) *ui.Bitmap {
 	bmp, _ := a.mediaBitmapState(relPath)
 	return bmp
-}
-
-// composeOutgoingPayload 把用户文字、单条引用文本和待发附件整理成最终发给 agent 的文本与图片块。
-func ComposeOutgoingPayload(text, quote string, atts []state.PendingAttachment) (outText string, images []llm.Content) {
-	var quotes []state.DraftQuote
-	if q := strings.TrimSpace(quote); q != "" {
-		quotes = []state.DraftQuote{{Text: q}}
-	}
-	return ComposeOutgoingPayloadWithQuotes(text, quotes, atts)
-}
-
-// composeOutgoingPayloadWithQuotes 把用户文字、多条对话引用和待发附件整理成最终发给 agent 的文本与图片块。
-func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, atts []state.PendingAttachment) (outText string, images []llm.Content) {
-	var parts []string
-	for _, item := range quotes {
-		if q := strings.TrimSpace(item.Text); q != "" {
-			quoted := "> " + strings.ReplaceAll(q, "\n", "\n> ")
-			parts = append(parts, quoted)
-		}
-	}
-	for _, att := range atts {
-		if att.IsImage {
-			images = append(images, llm.Content{
-				Type:      "image",
-				MediaType: att.MediaType,
-				Path:      att.MediaPath,
-				Name:      att.Name,
-			})
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("```text\n// 附件：%s\n%s\n```", att.Name, strings.TrimRight(att.TextBody, "\n")))
-	}
-	if t := strings.TrimSpace(text); t != "" {
-		parts = append(parts, t)
-	}
-	return strings.Join(parts, "\n\n"), images
 }
 
 func detectImageMediaType(raw []byte, name string) string {

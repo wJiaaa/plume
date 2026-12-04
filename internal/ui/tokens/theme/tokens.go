@@ -98,6 +98,38 @@ func FileExtColor(ext string, p Palette) ui.Color {
 	}
 }
 
+// AttachmentKindColor 返回附件门类的约定语义色（与 Electron FileKindIcon KIND_LOOK 对齐，集中于 theme 令牌源）。
+func AttachmentKindColor(kind string, p Palette) ui.Color {
+	switch kind {
+	case "image":
+		return ui.Hex("#8b5cf6")
+	case "video":
+		return ui.Hex("#ec4899")
+	case "audio":
+		return ui.Hex("#f59e0b")
+	case "pdf":
+		return ui.Hex("#ef4444")
+	case "word":
+		return ui.Hex("#2b7cd3")
+	case "excel":
+		return ui.Hex("#16a34a")
+	case "powerpoint":
+		return ui.Hex("#ea580c")
+	case "archive":
+		return ui.Hex("#a16207")
+	case "design":
+		return ui.Hex("#d946ef")
+	case "font":
+		return ui.Hex("#0ea5e9")
+	case "binary":
+		return p.InkFaint
+	case "folder", "text":
+		return p.InkMuted
+	default:
+		return p.InkMuted
+	}
+}
+
 // AnimateToOrJump 在未启用减少动态效果时执行 el.AnimateTo(key, target, anim)；
 // 在 reduced 为 true 时调用 el.Jump(key, target) 立即到位，
 // 避免向 MyGo 传入 Duration==0 的 ui.Animation{} 反向退化为默认 500ms 弹簧。

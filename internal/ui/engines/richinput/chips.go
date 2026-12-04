@@ -1,0 +1,249 @@
+// chips.go 定义富文本输入框的通用内联原子芯片模型、占位符扫描/改写与中间截断算法。
+// 芯片测宽与 Painter 自绘见 chips_paint.go，文档交互与剪贴板拦截见 chips_interact.go。
+package richinput
+
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
+)
+
+const (
+	chipLinkPrefix         = "plume-chip://"
+	chipMaxWidth   float32 = 240
+	chipMinMaxW    float32 = 96
+	chipMarginX    float32 = 2
+	chipPadX       float32 = 5
+	chipIconGap    float32 = 4
+)
+
+// InlineChip 描述嵌入富文本正文中的一枚原子占位芯片（如图片或文件附件）。
+type InlineChip struct {
+	ID        string
+	Label     string
+	Icon      *ui.SVG
+	IconColor ui.Color
+	// Muted 为 true 时将图标降透明至 0.42（对齐仅发送文件名/路径的 bodiless 附件视觉）。
+	Muted bool
+}
+
+// ChipMeta 挂载在 richtext.Attachment.Data 上，用于识别该内联对象属于输入框原子芯片。
+type ChipMeta struct {
+	ID string
+}
+
+// ChipPlaceholderHit 记录正文 UTF-8 字节区间 [Start, End) 命中的内联芯片占位符。
+type ChipPlaceholderHit struct {
+	Start int
+	End   int
+	Chip  InlineChip
+}
+
+type chipVisual struct {
+	chip     InlineChip
+	display  string
+	layout   *ui.TextLayout
+	textW    float32
+	textH    float32
+	iconSize float32
+	width    float32
+	height   float32
+}
+
+type drawnChipRect struct {
+	ID   string
+	Rect ui.Rect
+}
+
+// PlaceholderFor 返回写回外部 Markdown/纯文本存储格式的占位符记号（固定使用全角方括号）。
+func PlaceholderFor(label string) string {
+	return "【" + label + "】"
+}
+
+// ScanChipPlaceholders 按出现次序扫描 text 中与 chips 匹配的【label】占位符。
+// 每份芯片最多匹配一次，未命中的中文方括号原样保留为普通文本。
+func ScanChipPlaceholders(text string, chips []InlineChip) []ChipPlaceholderHit {
+	if text == "" || len(chips) == 0 || !strings.Contains(text, "【") {
+		return nil
+	}
+	taken := make([]bool, len(chips))
+	return scanChipPlaceholdersWithTaken(text, chips, taken)
+}
+
+func scanChipPlaceholdersWithTaken(text string, chips []InlineChip, taken []bool) []ChipPlaceholderHit {
+	if text == "" || len(chips) == 0 || !strings.Contains(text, "【") {
+		return nil
+	}
+	const openStr, closeStr = "【", "】"
+	var hits []ChipPlaceholderHit
+	for at := 0; at < len(text); {
+		relStart := strings.Index(text[at:], openStr)
+		if relStart < 0 {
+			break
+		}
+		start := at + relStart
+		afterOpen := start + len(openStr)
+		relEnd := strings.Index(text[afterOpen:], closeStr)
+		if relEnd < 0 {
+			break
+		}
+		end := afterOpen + relEnd
+		label := text[afterOpen:end]
+		matched := -1
+		for i, ch := range chips {
+			if !taken[i] && ch.Label != "" && ch.Label == label {
+				matched = i
+				break
+			}
+		}
+		if matched < 0 {
+			// 未命中附件列表的普通中文方括号从开括号后继续向后扫描，确保「【a【b.md】」仍能识别内层。
+			at = afterOpen
+			continue
+		}
+		taken[matched] = true
+		hits = append(hits, ChipPlaceholderHit{
+			Start: start,
+			End:   end + len(closeStr),
+			Chip:  chips[matched],
+		})
+		at = end + len(closeStr)
+	}
+	return hits
+}
+
+// RenameChipPlaceholders 根据改名前清单 before 与改名映射 nextLabel 重写 text 中的占位符；
+// nextLabel 返回 (_, false) 表示该项已卸下，移除其占位符并收敛多余空格。
+func RenameChipPlaceholders(text string, before []InlineChip, nextLabel func(id string) (string, bool)) string {
+	hits := ScanChipPlaceholders(text, before)
+	if len(hits) == 0 {
+		return text
+	}
+	var b strings.Builder
+	cursor := 0
+	removedAny := false
+	for _, hit := range hits {
+		b.WriteString(text[cursor:hit.Start])
+		if next, keep := nextLabel(hit.Chip.ID); keep && next != "" {
+			b.WriteString(PlaceholderFor(next))
+		} else {
+			removedAny = true
+		}
+		cursor = hit.End
+	}
+	b.WriteString(text[cursor:])
+	out := b.String()
+	if !removedAny {
+		return out
+	}
+	return collapseGapSpaces(out)
+}
+
+func collapseGapSpaces(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	prevSpace := false
+	newlineRun := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r == '\n' {
+			prevSpace = false
+			newlineRun++
+			if newlineRun <= 2 {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		newlineRun = 0
+		if r == ' ' || r == '\t' {
+			if prevSpace {
+				continue
+			}
+			prevSpace = true
+			b.WriteByte(' ')
+			continue
+		}
+		prevSpace = false
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// splitChipExtension 拆分扩展名（扩展名过长或含空格视为普通名称，对齐 Electron nameParts）。
+func splitChipExtension(name string) (stem, ext string) {
+	dot := strings.LastIndexByte(name, '.')
+	if dot <= 0 || dot >= len(name)-1 {
+		return name, ""
+	}
+	cand := name[dot+1:]
+	if len(cand) > 8 || strings.IndexFunc(cand, unicode.IsSpace) >= 0 {
+		return name, ""
+	}
+	return name[:dot], name[dot:]
+}
+
+// TruncateChipLabel 在 maxTextW 宽度上限内对标签做中间截断（优先保留扩展名），返回展示文本、布局与测量宽高。
+func TruncateChipLabel(label string, maxTextW float32, font ui.Font) (string, *ui.TextLayout, float32, float32) {
+	if label == "" {
+		label = " "
+	}
+	full := ui.ShapeText(label, font, 0)
+	fw, fh := full.Size()
+	if maxTextW <= 0 || fw <= maxTextW {
+		return label, full, fw, fh
+	}
+	stem, ext := splitChipExtension(label)
+	stemRunes := []rune(stem)
+	if len(stemRunes) <= 1 {
+		runes := []rune(label)
+		if len(runes) <= 2 {
+			return label, full, fw, fh
+		}
+		lo, hi := 1, len(runes)-1
+		best := string(runes[:1]) + "…"
+		bestL := ui.ShapeText(best, font, 0)
+		for lo <= hi {
+			mid := (lo + hi) / 2
+			cand := string(runes[:mid]) + "…"
+			l := ui.ShapeText(cand, font, 0)
+			if w, _ := l.Size(); w <= maxTextW {
+				best, bestL = cand, l
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		bw, bh := bestL.Size()
+		return best, bestL, bw, bh
+	}
+
+	// 对 stem 做二分保留前缀 + "…" + ext，保证扩展名始终完整可见。
+	lo, hi := 1, len(stemRunes)-1
+	best := string(stemRunes[:1]) + "…" + ext
+	bestL := ui.ShapeText(best, font, 0)
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cand := string(stemRunes[:mid]) + "…" + ext
+		l := ui.ShapeText(cand, font, 0)
+		if w, _ := l.Size(); w <= maxTextW {
+			best, bestL = cand, l
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	bw, bh := bestL.Size()
+	return best, bestL, bw, bh
+}
+
+func chipMetaOf(a richtext.Attributes) (ChipMeta, bool) {
+	if a.Attachment == nil {
+		return ChipMeta{}, false
+	}
+	meta, ok := a.Attachment.Data.(ChipMeta)
+	return meta, ok && meta.ID != ""
+}
