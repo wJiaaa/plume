@@ -87,14 +87,9 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 			mw.SetAutoHideMenuBar(true)
 		}
 	}
-	// PDF 预览在独立面板窗中使用该窗体自身 WebView 工厂，先销毁原主窗句柄避免跨窗残留。
+	// PDF 预览在独立面板窗中使用该窗体自身 WebView 工厂，先销毁原主窗句柄避免跨窗残留；同时关闭预览下拉树并重置交互瞬态。
 	if pw.Tab.Preview != nil {
-		if pw.Tab.Preview.PdfWebView != nil {
-			if !pw.Tab.Preview.PdfWebView.IsDestroyed() {
-				pw.Tab.Preview.PdfWebView.Destroy()
-			}
-			pw.Tab.Preview.PdfWebView = nil
-		}
+		resetPreviewPopoutState(pw.Tab.Preview)
 		if wv, ok := win.(interface {
 			NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
 		}); ok {
@@ -120,6 +115,18 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 			})
 		}
 	})
+	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
+		fw.OnFocus(func() {
+			if a.Update == nil {
+				return
+			}
+			a.Update(func() {
+				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
+					a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+				}
+			})
+		})
+	}
 	win.OnClosed(func() {
 		a.Update(func() {
 			a.drainPopoutToasts(&pw.PendingToasts)
@@ -179,14 +186,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 	ownerID := pw.OwnerSessionID
 	tab := pw.Tab
 	if tab.Preview != nil {
-		// 收回主窗口前释放跨窗 WebView 句柄并恢复主窗口工厂。
-		if tab.Preview.PdfWebView != nil {
-			if !tab.Preview.PdfWebView.IsDestroyed() {
-				tab.Preview.PdfWebView.Destroy()
-			}
-			tab.Preview.PdfWebView = nil
-		}
-		tab.Preview.NewWebView = nil
+		resetPreviewPopoutState(tab.Preview)
 	}
 	a.closePanelWindow(pw, false)
 
@@ -378,4 +378,19 @@ func (a *view) closeAllPopoutWindows() {
 	for len(a.PanelWindows) > 0 {
 		a.closePanelWindow(a.PanelWindows[0], true)
 	}
+}
+
+// resetPreviewPopoutState 在预览标签跨窗口弹出或收回时释放 WebView 句柄并重置瞬态交互状态。
+func resetPreviewPopoutState(st *state.PreviewPanelState) {
+	st.TreePopoverOpen = false
+	if st.TreeState != nil {
+		st.TreeState.TreeGen++
+		st.TreeState.StopSearch()
+	}
+	st.ImgView.Dragging, st.ImgView.Gliding = false, false
+	st.ImgView.LastViewW, st.ImgView.LastViewH = 0, 0
+	if st.PdfWebView != nil && !st.PdfWebView.IsDestroyed() {
+		st.PdfWebView.Destroy()
+	}
+	st.PdfWebView, st.NewWebView = nil, nil
 }

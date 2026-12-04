@@ -504,6 +504,7 @@
   "previewImageTooLargeSubtitle": "Image is too large ({meta}) for inline preview.",
   "previewImageDecodeFailedSubtitle": "Unable to decode this image ({size}); open it in the default app.",
   "previewImageScaledMeta": "{width} × {height} · Scaled preview",
+  "previewImageActualSize": "Actual size",
   "previewLargeTextHeadNote": "Large file ({total}); showing first {shown}",
   "previewLargeTextTailNote": "Large file ({total}); showing last {shown}",
   "previewLargeTextShowTail": "View tail",

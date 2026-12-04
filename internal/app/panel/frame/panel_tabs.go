@@ -111,6 +111,10 @@ func (a *view) resetAllFilesDragStates() {
 		if tab.Kind == state.PanelFiles && tab.Files != nil && tab.Files.DragActivePath != "" {
 			files.ResetFilesDragState(tab.Files)
 		}
+		if tab.Kind == state.PanelPreview && tab.Preview != nil {
+			tab.Preview.ImgView.Dragging = false
+			tab.Preview.ImgView.Gliding = false
+		}
 	}
 }
 

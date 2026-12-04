@@ -5313,6 +5313,16 @@ func (msgs Messages) PreviewImageScaledMeta(width int, height int) string {
 	return Catalog.Format(msgs.locale, "previewImageScaledMeta", map[string]any{"width": width, "height": height})
 }
 
+// PreviewImageActualSize says "实际大小"
+// in the language the app shows.
+func PreviewImageActualSize() string { return In(i18n.Locale()).PreviewImageActualSize() }
+
+// PreviewImageActualSize says "实际大小"
+// in the language of msgs.
+func (msgs Messages) PreviewImageActualSize() string {
+	return Catalog.Format(msgs.locale, "previewImageActualSize", nil)
+}
+
 // PreviewLargeTextHeadNote says "文件较大（{total}），当前仅预览前 {shown}"
 // in the language the app shows.
 func PreviewLargeTextHeadNote(total string, shown string) string {

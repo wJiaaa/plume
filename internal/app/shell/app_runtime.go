@@ -42,7 +42,8 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return deskbridge.HasModalBackdropOpen(&a.App) || a.HasSessionOverlay() || a.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.ProjectPickerOpen || a.BranchMenuOpen || a.PermMenuOpen || a.ModelMenuOpen ||
 		a.NotifyMenuOpen || a.ContextMenuOpen || a.ThinkingMenuOpen || a.PanelAddMenuOpen ||
-		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.AgentRuntime.Workflow.HasOpenPopover()
+		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.AgentRuntime.Workflow.HasOpenPopover() ||
+		a.HasOpenPreviewTreePopover()
 }
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。
@@ -60,6 +61,18 @@ func (a *app) onMainWindowFocused() {
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecPersonalization {
 		setdialog.RefreshSettingsPersonalization(&a.App)
+	}
+	if a.Bus.RefreshPreviewIfChanged != nil {
+		for _, tab := range a.PanelTabs {
+			if tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil {
+				a.Bus.RefreshPreviewIfChanged(tab.Preview)
+			}
+		}
+		for _, pw := range a.PanelWindows {
+			if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil {
+				a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+			}
+		}
 	}
 }
 

@@ -322,6 +322,28 @@ func buildPreviewEditorBuffer(filePath, text string) *editor.Buffer {
 	return buf
 }
 
+func jumpEditorToLine(ed *editor.State, text string, line int) {
+	if ed == nil || line <= 0 {
+		return
+	}
+	cur := 1
+	start := 0
+	for i := 0; i < len(text) && cur < line; i++ {
+		if text[i] == '\n' {
+			cur++
+			start = i + 1
+		}
+	}
+	if cur < line {
+		return
+	}
+	end := start
+	for end < len(text) && text[end] != '\n' {
+		end++
+	}
+	ed.Select(start, end)
+}
+
 func hasLongLine(text string, maxLineBytes int) bool {
 	if maxLineBytes <= 0 {
 		return false

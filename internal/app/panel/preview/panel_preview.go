@@ -8,6 +8,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -19,26 +20,6 @@ import (
 const (
 	maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 )
-
-func (a *view) previewRelPath(clean string) string {
-	if cwd := a.CurrentSessionCWD(); cwd != "" {
-		if r, err := filepath.Rel(cwd, clean); err == nil && !strings.HasPrefix(r, "..") {
-			return filepath.ToSlash(r)
-		}
-	}
-	return kit.ShortenHomePath(clean)
-}
-
-func (a *view) currentWorkspaceRoots() []string {
-	var roots []string
-	if cwd := a.CurrentSessionCWD(); cwd != "" {
-		roots = append(roots, cwd)
-	}
-	if proj := a.CurrentProject(); proj != nil {
-		roots = append(roots, proj.ExtraFolders()...)
-	}
-	return roots
-}
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
 func (a *view) openFilePreview(c *ui.Context, filePath string) {
@@ -52,22 +33,54 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 	}
 	clean := filepath.Clean(filePath)
 	a.ClosePanelAddMenu()
+	wasOpen := a.PanelOpen
+	prevActiveID := a.ActivePanelTabID
+	prevTabCount := len(a.PanelTabs)
 	a.PanelOpen = true
 	for _, tab := range a.PanelTabs {
 		if tab.Kind == state.PanelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == clean {
+			st := tab.Preview
+			prevShowSource := st.ShowSource
 			a.DropActiveStartTab()
 			a.ActivePanelTabID = tab.Id
-			tab.Preview.TargetLine = line
-			if line > 0 && tab.Preview.Mode == state.PreviewMarkdown {
-				tab.Preview.ShowSource = true
-			}
-			if tab.Preview.Ed != nil && line > 0 && tab.Preview.TextSlice != state.PreviewSliceTail {
-				jumpEditorToLine(tab.Preview.Ed, tab.Preview.Text, line)
-				tab.Preview.TargetLine = 0
+			a.PanelHeader.RevealActiveTab = true
+			if line > 0 {
+				st.TargetLine = line
+				st.RevealLine = line
+				st.RevealAt = time.Time{}
+				if st.Mode == state.PreviewMarkdown || st.Mode == state.PreviewLoading {
+					st.ShowSource = true
+				}
 			} else {
-				a.loadFilePreview(tab.Preview)
+				st.TargetLine = 0
+				st.RevealLine = 0
+				st.RevealAt = time.Time{}
 			}
-			a.Bus.SyncCurrentSessionPanelPersistence()
+			switch st.Mode {
+			case state.PreviewError:
+				a.loadFilePreview(st)
+			case state.PreviewLoading:
+				if !st.Loading || (line > 0 && st.TextSlice == state.PreviewSliceTail) {
+					a.loadFilePreview(st)
+				}
+			default:
+				if line > 0 && st.Ed != nil && st.TextSlice != state.PreviewSliceTail {
+					jumpEditorToLine(st.Ed, st.Text, line)
+					st.TargetLine = 0
+					if c != nil {
+						st.RevealAt = c.Now()
+					}
+					a.refreshPreviewIfChangedAt(st, line)
+				} else if line > 0 && st.TextSlice == state.PreviewSliceTail {
+					a.loadFilePreview(st)
+				} else {
+					st.TargetLine = 0
+					a.refreshPreviewIfChanged(st)
+				}
+			}
+			if !wasOpen || prevActiveID != tab.Id || len(a.PanelTabs) != prevTabCount || st.ShowSource != prevShowSource {
+				a.Bus.SyncCurrentSessionPanelPersistence()
+			}
 			if c != nil {
 				c.Invalidate()
 			}
@@ -82,6 +95,7 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 		Mode:       state.PreviewLoading,
 		Wrap:       true,
 		TargetLine: line,
+		RevealLine: line,
 		ShowSource: line > 0,
 	}
 	tab := &state.PanelTab{
@@ -95,28 +109,6 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 	if c != nil {
 		c.Invalidate()
 	}
-}
-
-func jumpEditorToLine(ed *editor.State, text string, line int) {
-	if ed == nil || line <= 0 {
-		return
-	}
-	cur := 1
-	start := 0
-	for i := 0; i < len(text) && cur < line; i++ {
-		if text[i] == '\n' {
-			cur++
-			start = i + 1
-		}
-	}
-	if cur < line {
-		return
-	}
-	end := start
-	for end < len(text) && text[end] != '\n' {
-		end++
-	}
-	ed.Select(start, end)
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
@@ -137,37 +129,70 @@ func (a *view) focusPreviewPanel(c *ui.Context) {
 	a.Bus.OpenFilesPanel(c)
 }
 
-func (a *view) loadFilePreview(st *state.PreviewPanelState) {
-	a.loadFilePreviewWithOptions(st, false)
+type previewLoadOpts struct {
+	keepTextSlice bool
+	keepContent   bool // 刷新期间保留旧内容显示，待后台读完后再原子切换，消除「正在读取文件...」闪烁
 }
 
-func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextSlice bool) {
+func capturePreviewScroll(st *state.PreviewPanelState) {
+	if st == nil || st.TargetLine > 0 {
+		return
+	}
+	if st.Ed != nil && (st.Mode == state.PreviewCode || (st.Mode == state.PreviewMarkdown && st.ShowSource)) {
+		st.PendingScrollY = float32(st.Ed.ScrollY())
+	} else if st.Mode == state.PreviewMarkdown {
+		st.PendingScrollY = st.ScrollState.Y
+	}
+}
+
+func clearPreviewPayload(st *state.PreviewPanelState) {
+	if st == nil {
+		return
+	}
+	st.ClearMediaResources()
+	st.ErrText, st.PdfWebViewFailed, st.PdfFallbackTried = "", false, false
+	st.SizeBytes, st.ModTime, st.Text = 0, time.Time{}, ""
+	st.Ed = nil
+	st.ImgW, st.ImgH, st.ImgScaled = 0, 0, false
+	st.FallbackReason = state.PreviewFallbackBinary
+	st.TextTruncated, st.TextShownBytes = false, 0
+	st.Md.ClearImages()
+}
+
+func (a *view) loadFilePreview(st *state.PreviewPanelState) {
+	a.loadFilePreviewWithOptions(st, previewLoadOpts{})
+}
+
+func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts previewLoadOpts) {
 	if st == nil || st.Path == "" {
 		return
 	}
 	st.StopLoad()
-	st.CleanupMedia()
 	ctx, cancel := context.WithCancel(context.Background())
 	st.LoadCtx, st.LoadCancel = ctx, cancel
 	st.LoadGen++
 	gen := st.LoadGen
-	if !keepTextSlice {
+	st.Loading = true
+	if !opts.keepTextSlice {
 		st.TextSlice = state.PreviewSliceFull
 		st.TextForceFull = false
 	}
 	reqSlice := st.TextSlice
 	reqForceFull := st.TextForceFull
-	st.Mode, st.ErrText, st.PdfWebViewFailed = state.PreviewLoading, "", false
-	st.Ed = nil
-	st.Bitmap, st.ImgW, st.ImgH, st.ImgScaled = nil, 0, 0, false
-	st.FallbackReason = state.PreviewFallbackBinary
-	st.TextTruncated, st.TextShownBytes = false, 0
-	st.Md.ClearImages()
+	if !opts.keepContent {
+		st.CleanupMedia()
+		clearPreviewPayload(st)
+		st.Mode = state.PreviewLoading
+		st.ContentGen++
+	}
 	filePath := st.Path
 	wsRoots := a.currentWorkspaceRoots()
 	if err := workspace.IsSafeLocalPreviewPath(filePath, wsRoots); err != nil {
+		st.Loading = false
+		clearPreviewPayload(st)
 		st.Mode = state.PreviewError
 		st.ErrText = err.Error()
+		st.ContentGen++
 		return
 	}
 	update := func(fn func()) {
@@ -179,59 +204,65 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextS
 			a.Bus.NotifyPopoutWindows()
 		})
 	}
+	commit := func(onStale, apply func()) {
+		update(func() {
+			if st.LoadGen != gen {
+				if onStale != nil {
+					onStale()
+				}
+				return
+			}
+			st.Loading = false
+			if opts.keepContent && st.TargetLine == 0 && st.PendingScrollY == 0 {
+				capturePreviewScroll(st)
+			}
+			clearPreviewPayload(st)
+			apply()
+			st.ContentGen++
+		})
+	}
+	commitError := func(errText string, size int64, modTime time.Time) {
+		commit(nil, func() {
+			st.SizeBytes = size
+			st.ModTime = modTime
+			st.Mode = state.PreviewError
+			st.ErrText = errText
+		})
+	}
 
 	go func() {
 		info, err := os.Stat(filePath)
 		if err != nil {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
-				st.Mode = state.PreviewError
-				st.ErrText = err.Error()
-			})
+			commitError(err.Error(), 0, time.Time{})
 			return
 		}
 		if info.IsDir() {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
-				st.Mode = state.PreviewError
-				st.ErrText = locales.FilesIsDirectoryError()
-			})
+			commitError(locales.FilesIsDirectoryError(), 0, time.Time{})
 			return
 		}
 		if !info.Mode().IsRegular() {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
-				st.Mode = state.PreviewError
-				st.ErrText = locales.PreviewUnsafePathError()
-			})
+			commitError(locales.PreviewUnsafePathError(), 0, time.Time{})
 			return
 		}
 		size := info.Size()
+		modTime := info.ModTime()
 		ext := strings.ToLower(filepath.Ext(filePath))
 
 		// 视频预览（mygo/ui/video 硬件解码；失败则回落系统打开提示卡）
 		if kit.IsPreviewVideoExt(ext) {
 			vp, vpErr := openVideoPreview(filePath)
-			if ctx.Err() != nil {
+			closeVP := func() {
 				if vp != nil {
 					vp.Close()
 				}
+			}
+			if ctx.Err() != nil {
+				closeVP()
 				return
 			}
-			update(func() {
-				if st.LoadGen != gen {
-					if vp != nil {
-						vp.Close()
-					}
-					return
-				}
+			commit(closeVP, func() {
 				st.SizeBytes = size
+				st.ModTime = modTime
 				if vpErr == nil && vp != nil {
 					st.VideoPlayer = vp
 				}
@@ -243,26 +274,21 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextS
 		// 纯音频预览（mygo/audio 流式解码 + 原生播控条，避免 ui/video 纯音永不 Ready）
 		if kit.IsPreviewAudioExt(ext) {
 			ap, af, apErr := openAudioPreview(filePath)
-			if ctx.Err() != nil {
+			closeAudio := func() {
 				if ap != nil {
 					ap.Close()
 				}
 				if af != nil {
-					_ = af.Close() // 已取消加载时就地释放文件句柄
+					_ = af.Close() // 已取消或过期加载结果丢弃前释放文件句柄
 				}
+			}
+			if ctx.Err() != nil {
+				closeAudio()
 				return
 			}
-			update(func() {
-				if st.LoadGen != gen {
-					if ap != nil {
-						ap.Close()
-					}
-					if af != nil {
-						_ = af.Close() // 过期加载结果丢弃前释放文件句柄
-					}
-					return
-				}
+			commit(closeAudio, func() {
 				st.SizeBytes = size
+				st.ModTime = modTime
 				if apErr == nil && ap != nil {
 					st.AudioPlayer = ap
 					st.AudioFile = af
@@ -272,25 +298,24 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextS
 			return
 		}
 
-		// 图片预览：统一降采样控制驻留内存，macOS 超大图走 sips 避免 Go 堆峰值。
+		// 图片预览：统一降采样控制驻留内存，SVG 优先原生矢量，macOS 超大图与 AVIF/ICO 走 sips 通道。
 		if kit.IsPreviewImageExt(ext) {
 			res := loadImagePreview(ctx, filePath, size)
 			if res.Canceled || ctx.Err() != nil {
 				return
 			}
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
+			commit(nil, func() {
 				st.SizeBytes = size
+				st.ModTime = modTime
 				st.ImgW, st.ImgH = res.ImgW, res.ImgH
 				st.ImgScaled = res.ImgScaled
-				if res.Bitmap == nil {
+				if res.Bitmap == nil && res.SVG == nil {
 					st.FallbackReason = res.FallbackReason
 					st.Mode = state.PreviewBinary
 					return
 				}
 				st.Bitmap = res.Bitmap
+				st.ImgView.SVG = res.SVG
 				st.FallbackReason = state.PreviewFallbackBinary
 				st.Mode = state.PreviewImage
 			})
@@ -299,12 +324,9 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextS
 
 		// PDF 预览：优先走原生 WebView 多页展示，仅在 WebView 不可用时再按需懒降级为 macOS sips 首页位图。
 		if ext == ".pdf" {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
+			commit(nil, func() {
 				st.SizeBytes = size
-				st.PdfFallbackTried = false
+				st.ModTime = modTime
 				st.Mode = state.PreviewPDF
 			})
 			return
@@ -316,22 +338,13 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextS
 			return
 		}
 		if readErr != nil {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
-				st.SizeBytes = size
-				st.Mode = state.PreviewError
-				st.ErrText = readErr.Error()
-			})
+			commitError(readErr.Error(), size, modTime)
 			return
 		}
 		if res.Binary {
-			update(func() {
-				if st.LoadGen != gen {
-					return
-				}
+			commit(nil, func() {
 				st.SizeBytes = res.ActualSize
+				st.ModTime = modTime
 				st.FallbackReason = state.PreviewFallbackBinary
 				st.Mode = state.PreviewBinary
 			})
@@ -342,11 +355,9 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, keepTextS
 		// 超过 4 MiB 的 Markdown 即便点击了「加载完整文件」，仍保持源码模式，避免 UI 线程全量富文本排版卡死。
 		isMD := !res.Truncated && res.ActualSize <= state.MaxPreviewFileBytes && (ext == ".md" || ext == ".markdown" || ext == ".mdx")
 
-		update(func() {
-			if st.LoadGen != gen {
-				return
-			}
+		commit(nil, func() {
 			st.SizeBytes = res.ActualSize
+			st.ModTime = modTime
 			st.Text = res.Text
 			st.TextTruncated = res.Truncated
 			st.TextSlice = res.Slice

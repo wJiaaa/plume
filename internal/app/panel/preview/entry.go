@@ -43,3 +43,7 @@ func OpenFilePreviewAtLine(a *state.App, c *ui.Context, filePath string, line in
 func PreviewRelPath(a *state.App, clean string) string {
 	return (&view{App: a}).previewRelPath(clean)
 }
+
+func RefreshPreviewIfChanged(a *state.App, st *state.PreviewPanelState) {
+	(&view{App: a}).refreshPreviewIfChanged(st)
+}

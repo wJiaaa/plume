@@ -101,7 +101,12 @@ func (a *app) wireBus() {
 	a.Bus.OpenFilePreviewAtLine = bind3(s, panelpreview.OpenFilePreviewAtLine)
 	a.Bus.FocusPreviewPanel = bind1(s, panelpreview.FocusPreviewPanel)
 	a.Bus.PreviewRelPath = bind1R(s, panelpreview.PreviewRelPath)
+	a.Bus.RefreshPreviewIfChanged = bind1(s, panelpreview.RefreshPreviewIfChanged)
 	a.Bus.OpenFilesPanel = bind1(s, panelfiles.OpenFilesPanel)
+	a.Bus.PreparePreviewFileTree = bind4(s, panelfiles.PreparePreviewFileTree)
+	a.Bus.BuildPreviewFileTree = func(c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(string), p theme.Palette) {
+		panelfiles.BuildPreviewFileTree(s, c, keyPrefix, st, openPath, onPick, p)
+	}
 	a.Bus.StartTerminal = bind1(s, panelterminal.StartTerminal)
 	a.Bus.NewTerminalTab = bind0R(s, panelframe.NewTerminalTab)
 	a.Bus.ForceClosePanelTab = bind2(s, panelframe.ForceClosePanelTab)

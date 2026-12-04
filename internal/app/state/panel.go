@@ -114,26 +114,28 @@ type FileSearchHit struct {
 }
 
 type FilesPanelState struct {
-	RootPath         string
-	ExtraRoots       []string
-	Roots            []*FileTreeNode
-	SelectedPath     string
-	SelectedPaths    map[string]bool
-	AnchorPath       string
-	PendingFocusPath string
-	FocusHandle      ui.Handle
-	Query            string
-	PrevQuery        string
-	SearchScope      string
-	SearchHits       []FileSearchHit
-	Searching        bool
-	SearchGen        int
-	SearchCancel     context.CancelFunc
-	SearchTimer      *time.Timer
-	TreeListState    ui.ListState
-	SearchListState  ui.ListState
-	TreeScroll       ui.ScrollState
-	SearchScroll     ui.ScrollState
+	RootPath          string
+	ExtraRoots        []string
+	Roots             []*FileTreeNode
+	SelectedPath      string
+	SelectedPaths     map[string]bool
+	AnchorPath        string
+	PendingFocusPath  string
+	FocusHandle       ui.Handle
+	Query             string
+	PrevQuery         string
+	SearchScope       string
+	SearchHits        []FileSearchHit
+	Searching         bool
+	SearchGen         int
+	SearchCancel      context.CancelFunc
+	SearchTimer       *time.Timer
+	SearchInputHandle ui.Handle
+	TreeGen           int
+	TreeListState     ui.ListState
+	SearchListState   ui.ListState
+	TreeScroll        ui.ScrollState
+	SearchScroll      ui.ScrollState
 
 	CreatingFile  bool
 	CreatingDir   bool
@@ -177,6 +179,7 @@ func (st *FilesPanelState) StopSearch() {
 		st.SearchCancel()
 		st.SearchCancel = nil
 	}
+	st.Searching = false
 }
 
 func (st *FilesPanelState) AllRoots() []string {
@@ -202,10 +205,11 @@ const (
 	MaxPreviewForceFullTextBytes = 16 * 1024 * 1024
 )
 
-// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单。
+// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单以及预览顶栏下拉文件树浮层。
 func (a *App) ClosePanelAddMenu() {
 	a.PanelAddMenuOpen = false
 	a.PanelAddMenuIdx = -1
+	a.ClosePreviewTreePopovers()
 }
 
 // InsertPanelTab 插入新建面板标签：若当前停在开始页（或只剩开始页），原地替换它，不并排留空开始页。

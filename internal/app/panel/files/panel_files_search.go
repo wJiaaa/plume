@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"plume/internal/app/state/kit"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -38,10 +38,14 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 		st.SearchHits = nil
 		return
 	}
+	update := a.Update
+	if update == nil {
+		st.Searching = false
+		return
+	}
 	st.Searching = true
 	ctx, cancel := context.WithCancel(context.Background())
 	st.SearchCancel = cancel
-	update := a.Update
 	// 80ms 防抖 + context 取消旧搜索，大仓库快速打字不堆积并发全量 WalkDir。
 	st.SearchTimer = time.AfterFunc(80*time.Millisecond, func() {
 		if ctx.Err() != nil {
@@ -101,7 +105,9 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 			}
 			st.Searching = false
 			st.SearchHits = hits
-			a.Bus.NotifyPopoutWindows()
+			if a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	})
 }
@@ -236,7 +242,8 @@ func (a *view) buildFilesSearchResults(c *ui.Context, tab *state.PanelTab, st *s
 		}
 		p.Hover(row.Background(bg)).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.FileIconForName(hit.Rel)).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
+				look := icons.FileLookFor(hit.Rel, false, false)
+				ui.Icon(c, look.Icon).Size(13, 13).TextColor(look.Color(p.DarkMix)).Shrink(0)
 				ui.Text(c, hit.Rel).FontSize(12.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 			})
 		})

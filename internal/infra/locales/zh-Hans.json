@@ -1282,6 +1282,7 @@
     }
   },
   "previewImageScaledMeta": "{width} × {height} · 已缩放预览",
+  "previewImageActualSize": "实际大小",
   "@previewImageScaledMeta": {
     "placeholders": {
       "width": {
