@@ -10,9 +10,12 @@ import (
 	"time"
 )
 
-func configureHookProcess(cmd *exec.Cmd) {
+func configureHookProcess(cmd *exec.Cmd, waitDelay time.Duration) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 2 * time.Second
+	if waitDelay <= 0 {
+		waitDelay = defaultHookWaitDelay
+	}
+	cmd.WaitDelay = waitDelay
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil

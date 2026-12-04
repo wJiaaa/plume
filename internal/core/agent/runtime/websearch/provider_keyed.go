@@ -122,14 +122,33 @@ func newKeyedProvider(id string, readKey func() string, client *http.Client, end
 	if strings.TrimSpace(endpoint) == "" {
 		endpoint = spec.endpoint
 	}
-	if client == nil {
-		client = &http.Client{}
+	var clientCopy http.Client
+	if client != nil {
+		clientCopy = *client
+	}
+	origCheckRedirect := clientCopy.CheckRedirect
+	// 禁用跨站与降级重定向，防止自定义鉴权头（x-api-key / X-Subscription-Token）泄漏给第三方站点。
+	clientCopy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= MaxRedirects {
+			return fmt.Errorf("stopped after %d redirects", MaxRedirects)
+		}
+		if len(via) > 0 {
+			start := via[0].URL
+			prev := via[len(via)-1].URL
+			if !SameSite(start, req.URL) || !SameSite(prev, req.URL) {
+				return fmt.Errorf("refused cross-site redirect (%s -> %s)", redact.Text(originOf(prev)), redact.Text(originOf(req.URL)))
+			}
+		}
+		if origCheckRedirect != nil {
+			return origCheckRedirect(req, via)
+		}
+		return nil
 	}
 	return &keyedProvider{
 		spec:     spec,
 		endpoint: endpoint,
 		readKey:  readKey,
-		client:   client,
+		client:   &clientCopy,
 	}
 }
 
@@ -161,7 +180,7 @@ func (p *keyedProvider) Search(ctx context.Context, req SearchRequest) (SearchRe
 		return SearchResult{}, &SearchError{
 			Code:    ErrCodeProviderError,
 			Message: fmt.Sprintf("%s 请求构造失败: %s", p.spec.name, sanitizeSecretError(err, key)),
-			Cause:   err,
+			Cause:   sanitizeSecretCause(err, key),
 		}
 	}
 
@@ -180,27 +199,27 @@ func (p *keyedProvider) Search(ctx context.Context, req SearchRequest) (SearchRe
 		return SearchResult{}, &SearchError{
 			Code:    ErrCodeProviderError,
 			Message: fmt.Sprintf("%s 读取响应失败: %s", p.spec.name, sanitizeSecretError(err, key)),
-			Cause:   err,
+			Cause:   sanitizeSecretCause(err, key),
 		}
 	}
 	res, err := p.spec.parse(body)
 	if err != nil {
-		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: fmt.Sprintf("%s 的返回读不懂", p.spec.name), Cause: err}
+		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: fmt.Sprintf("%s 的返回读不懂", p.spec.name), Cause: sanitizeSecretCause(err, key)}
 	}
 	return res, nil
 }
 
 func classifySearchDoError(name, key string, err error) error {
 	if errors.Is(err, context.Canceled) {
-		return &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: err}
+		return &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: context.Canceled}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return &SearchError{Code: ErrCodeTimeout, Message: fmt.Sprintf("%s 请求超时", name), Cause: err}
+		return &SearchError{Code: ErrCodeTimeout, Message: fmt.Sprintf("%s 请求超时", name), Cause: context.DeadlineExceeded}
 	}
 	return &SearchError{
 		Code:    ErrCodeProviderError,
 		Message: fmt.Sprintf("%s 请求失败: %s", name, sanitizeSecretError(err, key)),
-		Cause:   err,
+		Cause:   sanitizeSecretCause(err, key),
 	}
 }
 

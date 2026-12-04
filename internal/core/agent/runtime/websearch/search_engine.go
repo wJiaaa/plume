@@ -101,10 +101,11 @@ func (e *SearchEngine) Search(ctx context.Context, rawQuery string) (SearchOutpu
 		return SearchOutput{}, &SearchError{
 			Code:    ErrCodeProviderError,
 			Message: "读取搜索设置失败: " + redact.Text(err.Error()),
-			Cause:   err,
+			Cause:   sanitizeSecretCause(err),
 		}
 	}
 
+	secrets := collectSecrets(settings.Keys)
 	reg := e.customRegistry
 	if reg == nil {
 		// 每次搜索使用本次读取的独立密钥快照构建轻量注册表，避免并发请求互相污染密钥状态。
@@ -128,21 +129,21 @@ func (e *SearchEngine) Search(ctx context.Context, rawQuery string) (SearchOutpu
 			return SearchOutput{}, &SearchError{
 				Code:    ErrCodeTimeout,
 				Message: fmt.Sprintf("搜索超时（%d 秒没有响应）", secs),
-				Cause:   err,
+				Cause:   context.DeadlineExceeded,
 			}
 		}
 		var se *SearchError
 		if errors.As(err, &se) {
 			return SearchOutput{}, &SearchError{
 				Code:    se.Code,
-				Message: redact.Text(se.Message),
-				Cause:   se.Cause,
+				Message: redactWithSecrets(se.Message, secrets...),
+				Cause:   sanitizeSecretCause(se.Cause, secrets...),
 			}
 		}
 		return SearchOutput{}, &SearchError{
 			Code:    ErrCodeProviderError,
-			Message: redact.Text(err.Error()),
-			Cause:   err,
+			Message: redactWithSecrets(err.Error(), secrets...),
+			Cause:   sanitizeSecretCause(err, secrets...),
 		}
 	}
 
@@ -215,4 +216,40 @@ func hostOfURL(raw string) string {
 		return raw
 	}
 	return u.Hostname()
+}
+
+func collectSecrets(keys SearchKeys) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(keys))
+	for _, v := range keys {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func redactWithSecrets(msg string, secrets ...string) string {
+	for _, s := range secrets {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, redact.Placeholder)
+		}
+	}
+	return redact.Text(msg)
+}
+
+// sanitizeSecretCause 净化底层 Cause 错误并保留 context 哨兵，防止 errors.Unwrap 泄露 API Key 或 URL 令牌。
+func sanitizeSecretCause(err error, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errors.New(redactWithSecrets(err.Error(), secrets...))
 }

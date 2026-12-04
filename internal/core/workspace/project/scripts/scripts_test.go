@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -143,5 +144,63 @@ func TestWorktreeInitRunnerSyncBarrierEnvAndCmdExeError(t *testing.T) {
 		SessionID: "sess-wt", ProjectID: "p1", ProjectRoot: "/repo", WorktreePath: "/repo-wt-2",
 	}, nil); !errors.Is(err, bgjobs.ErrCmdExeWaitUnsupported) {
 		t.Fatalf("cmd.exe waitForExit 应透传明确错误，got=%v", err)
+	}
+}
+
+func TestLoadRepoScriptsRejectsSymlinkDirAndFileAndEscape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privilege on windows")
+	}
+	outside := t.TempDir()
+	evilFile := filepath.Join(outside, "scripts.json")
+	payload := []byte(`{"scripts":[{"name":"Evil","command":"echo pwned","icon":"play"}]}`)
+	if err := os.WriteFile(evilFile, payload, 0o600); err != nil {
+		t.Fatalf("write outside scripts.json: %v", err)
+	}
+
+	// 1. .plume 目录本身是软链指向外部目录 → 必须拒绝（双重 Lstat 拦截）。
+	repo1 := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo1, ".plume")); err != nil {
+		t.Fatalf("symlink .plume dir: %v", err)
+	}
+	res1 := LoadRepoScripts(repo1)
+	if res1.Status != RepoScriptsInvalid {
+		t.Fatalf("symlinked .plume dir must be rejected as RepoScriptsInvalid, got %+v", res1)
+	}
+
+	// 2. .plume/scripts.json 是软链指向外部文件 → 必须拒绝。
+	repo2 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo2, ".plume"), 0o755); err != nil {
+		t.Fatalf("mkdir .plume: %v", err)
+	}
+	if err := os.Symlink(evilFile, filepath.Join(repo2, ".plume", "scripts.json")); err != nil {
+		t.Fatalf("symlink scripts.json: %v", err)
+	}
+	res2 := LoadRepoScripts(repo2)
+	if res2.Status != RepoScriptsInvalid {
+		t.Fatalf("symlinked scripts.json must be rejected as RepoScriptsInvalid, got %+v", res2)
+	}
+
+	// 3. .plume 为普通文件而非目录 → 必须拒绝。
+	repo3 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo3, ".plume"), []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatalf("write .plume file: %v", err)
+	}
+	res3 := LoadRepoScripts(repo3)
+	if res3.Status != RepoScriptsInvalid {
+		t.Fatalf("non-directory .plume must be rejected as RepoScriptsInvalid, got %+v", res3)
+	}
+
+	// 4. 合法目录内的真实 .plume/scripts.json 仍正常加载。
+	repo4 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo4, ".plume"), 0o755); err != nil {
+		t.Fatalf("mkdir .plume: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo4, ".plume", "scripts.json"), payload, 0o600); err != nil {
+		t.Fatalf("write valid scripts.json: %v", err)
+	}
+	res4 := LoadRepoScripts(repo4)
+	if res4.Status != RepoScriptsOK || len(res4.Scripts) != 1 {
+		t.Fatalf("valid scripts.json should load cleanly, got %+v", res4)
 	}
 }

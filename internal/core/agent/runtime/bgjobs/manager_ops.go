@@ -121,10 +121,11 @@ func (m *Manager) ReadOutput(ctx context.Context, sessionID, jobID string, kill 
 	}, nil
 }
 
-// Kill 终止指定后台任务：首次 force=false 温和停机并进入 StatusStopping，二次或 force=true 强杀进程树。
+// Kill 终止指定后台任务：首次 force=false 温和停机并进入 StatusStopping（超时自动升级 SIGKILL），二次或 force=true 强杀进程树。
 func (m *Manager) Kill(jobID string, force bool) error {
 	m.mu.Lock()
 	entry := m.jobs[jobID]
+	grace := m.softStopGrace
 	m.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("background job not found: %s", jobID)
@@ -155,6 +156,17 @@ func (m *Manager) Kill(jobID string, force bool) error {
 	}
 	if force && cancel != nil {
 		cancel()
+	}
+	if !force && grace > 0 {
+		go func(e *jobEntry, d time.Duration) {
+			timer := time.NewTimer(d)
+			defer timer.Stop()
+			select {
+			case <-e.doneCh:
+			case <-timer.C:
+				_ = m.Kill(e.id, true)
+			}
+		}(entry, grace)
 	}
 	m.notifyChanged(sessID)
 	return nil
@@ -306,16 +318,25 @@ func (m *Manager) TerminateSession(sessionID string) {
 	m.notifyChanged(sessionID)
 }
 
-// CloseAll 在应用退出时强杀所有会话的全部运行中后台任务。
+// CloseAll 在应用退出时强杀所有会话的全部运行中后台任务并等待有限宽限回收子进程。
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
-	ids := make([]string, 0, len(m.jobs))
-	for id := range m.jobs {
-		ids = append(ids, id)
+	entries := make([]*jobEntry, 0, len(m.jobs))
+	for _, e := range m.jobs {
+		entries = append(entries, e)
 	}
 	m.mu.Unlock()
-	for _, id := range ids {
-		_ = m.Kill(id, true)
+	for _, e := range entries {
+		_ = m.Kill(e.id, true)
+	}
+	timer := time.NewTimer(closeAllWaitGrace)
+	defer timer.Stop()
+	for _, e := range entries {
+		select {
+		case <-e.doneCh:
+		case <-timer.C:
+			return
+		}
 	}
 }
 

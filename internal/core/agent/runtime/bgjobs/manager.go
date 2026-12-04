@@ -37,7 +37,11 @@ const (
 	StatusStopped  JobStatus = "stopped"
 )
 
-const DefaultPollWaitInterval = 30 * time.Second
+const (
+	DefaultPollWaitInterval = 30 * time.Second
+	DefaultSoftStopGrace    = 3 * time.Second
+	closeAllWaitGrace       = 2 * time.Second
+)
 
 // JobSnapshot 是供 UI 面板、环境卡片与测试读取的只读任务快照。
 type JobSnapshot struct {
@@ -93,6 +97,7 @@ type Manager struct {
 	deliver          DeliverFunc
 	onChanged        func(sessionID string)
 	pollWaitInterval time.Duration
+	softStopGrace    time.Duration
 
 	mu      sync.Mutex
 	seq     atomic.Uint64
@@ -140,6 +145,7 @@ func NewManager(scratchMgr *scratch.Manager, deliver DeliverFunc, onChanged func
 		deliver:          deliver,
 		onChanged:        onChanged,
 		pollWaitInterval: DefaultPollWaitInterval,
+		softStopGrace:    DefaultSoftStopGrace,
 		jobs:             map[string]*jobEntry{},
 		stopped:          map[string]map[string]bool{},
 	}
@@ -149,6 +155,13 @@ func NewManager(scratchMgr *scratch.Manager, deliver DeliverFunc, onChanged func
 func (m *Manager) SetPollWaitInterval(d time.Duration) {
 	m.mu.Lock()
 	m.pollWaitInterval = d
+	m.mu.Unlock()
+}
+
+// SetSoftStopGrace 供测试调整软停超时后自动升级强杀的宽限时长（默认 3s）。
+func (m *Manager) SetSoftStopGrace(d time.Duration) {
+	m.mu.Lock()
+	m.softStopGrace = d
 	m.mu.Unlock()
 }
 

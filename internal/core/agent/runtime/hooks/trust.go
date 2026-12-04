@@ -227,16 +227,58 @@ func (s *Store) readTrustLocked() (trustFile, error) {
 	if tf.Workspaces == nil {
 		tf.Workspaces = map[string]map[string]TrustStatus{}
 	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		tf.Workspaces = normalizeTrustWorkspaceKeys(tf.Workspaces, runtime.GOOS)
+	}
 	return tf, nil
 }
 
+// normalizeTrustWorkspaceKeys 在大小写不敏感平台上折叠历史键名，冲突时以更严状态优先（Rejected > Pending > Approved）。
+func normalizeTrustWorkspaceKeys(raw map[string]map[string]TrustStatus, goos string) map[string]map[string]TrustStatus {
+	out := make(map[string]map[string]TrustStatus, len(raw))
+	for k, fps := range raw {
+		folded := foldWorkspaceKeyForOS(k, goos)
+		dst := out[folded]
+		if dst == nil {
+			dst = make(map[string]TrustStatus, len(fps))
+			out[folded] = dst
+		}
+		for fp, st := range fps {
+			if cur, exists := dst[fp]; exists {
+				dst[fp] = stricterTrustStatus(cur, st)
+			} else {
+				dst[fp] = st
+			}
+		}
+	}
+	return out
+}
+
+func stricterTrustStatus(a, b TrustStatus) TrustStatus {
+	if a == TrustRejected || b == TrustRejected {
+		return TrustRejected
+	}
+	if a == TrustPending || b == TrustPending {
+		return TrustPending
+	}
+	return a
+}
+
 // canonicalWorkspaceKey 规范化单个工作目录/工作树路径（保留各 worktree 独立路径，绝不折叠到主仓库）。
+// 在 darwin/windows 大小写不敏感文件系统上折叠为小写，防止路径大小写变体绕过 Rejected 拒绝状态。
 func canonicalWorkspaceKey(workspaceDir string) string {
 	trimmed := strings.TrimSpace(workspaceDir)
 	if trimmed == "" {
 		return ""
 	}
-	return workspace.Canonical(trimmed)
+	return foldWorkspaceKeyForOS(workspace.Canonical(trimmed), runtime.GOOS)
+}
+
+func foldWorkspaceKeyForOS(canon, goos string) string {
+	if goos == "darwin" || goos == "windows" {
+		return strings.ToLower(canon)
+	}
+	return canon
 }
 
 func writeJSONAtomic(path string, v any, mode os.FileMode) error {

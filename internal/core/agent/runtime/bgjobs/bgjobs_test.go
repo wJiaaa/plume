@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -119,12 +119,9 @@ func TestManagerBackgroundLifecycleMonitorAndDevServerStanding(t *testing.T) {
 	wsDir := t.TempDir()
 	sm := scratch.NewManager(dataDir)
 
-	var deliveredMu sync.Mutex
-	var delivered []string
+	deliveredCh := make(chan string, 4)
 	mgr := NewManager(sm, func(sessionID, jobID, payload string) {
-		deliveredMu.Lock()
-		delivered = append(delivered, payload)
-		deliveredMu.Unlock()
+		deliveredCh <- payload
 	}, nil)
 	mgr.SetPollWaitInterval(30 * time.Millisecond)
 	defer mgr.CloseAll()
@@ -150,24 +147,13 @@ func TestManagerBackgroundLifecycleMonitorAndDevServerStanding(t *testing.T) {
 		t.Fatalf("tool-output 日志权限应为 0600，got=%v err=%v", info, err)
 	}
 
-	// 等待自动送达完成。
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		deliveredMu.Lock()
-		n := len(delivered)
-		deliveredMu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	deliveredMu.Lock()
-	if len(delivered) == 0 {
-		deliveredMu.Unlock()
+	// 等待自动送达完成（纯通道等待，零 time.Sleep）。
+	var gotPayload string
+	select {
+	case gotPayload = <-deliveredCh:
+	case <-time.After(5 * time.Second):
 		t.Fatal("顶层会话后台任务结束后应自动送达")
 	}
-	gotPayload := delivered[0]
-	deliveredMu.Unlock()
 	if strings.Contains(gotPayload, "sk-proj-secret12345678901234567890") || !strings.Contains(gotPayload, "[secret]") {
 		t.Fatalf("后台送达正文必须脱敏密钥：%q", gotPayload)
 	}
@@ -241,4 +227,92 @@ func TestManagerBackgroundLifecycleMonitorAndDevServerStanding(t *testing.T) {
 		t.Fatalf("零 cgo 端口发现应检测到当前进程监听的端口 %d，got=%+v", listenPort, eps)
 	}
 	_ = filepath.Clean(dataDir)
+}
+
+func TestManagerCloseAllWaitsForDoneAndSoftStopEscalates(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "plume-test")
+	wsDir := t.TempDir()
+	sm := scratch.NewManager(t.TempDir())
+
+	// 1. CloseAll 必须在返回前等待有限宽限 <-doneCh 完成子进程清理与日志文件关闭。
+	closeMgr := NewManager(sm, nil, nil)
+	snap1, err := closeMgr.Launch(LaunchRequest{
+		SessionID: "sess-close",
+		Kind:      KindCommand,
+		Command:   "sleep 30",
+		CWD:       wsDir,
+		Policy:    sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir},
+	})
+	if err != nil {
+		t.Fatalf("Launch sleep: %v", err)
+	}
+	closeMgr.mu.Lock()
+	entry1 := closeMgr.jobs[snap1.ID]
+	closeMgr.mu.Unlock()
+
+	closeMgr.CloseAll()
+	select {
+	case <-entry1.doneCh:
+	default:
+		t.Fatal("CloseAll returned before background job doneCh closed")
+	}
+	if fin := entry1.snapshot(); fin.FinishedAt == nil || fin.Status != StatusStopped {
+		t.Fatalf("CloseAll should leave job stopped and finished, got %+v", fin)
+	}
+
+	// 2. Unix 下屏蔽 SIGTERM 的后台任务经软停 Kill(id, false) 超时后必须自动升级 SIGKILL 并结束。
+	if runtime.GOOS != "windows" {
+		escMgr := NewManager(sm, nil, nil)
+		escMgr.SetSoftStopGrace(120 * time.Millisecond)
+		defer escMgr.CloseAll()
+
+		snap2, err := escMgr.Launch(LaunchRequest{
+			SessionID: "sess-softstop",
+			Kind:      KindCommand,
+			Command:   `trap '' TERM; printf 'ready\n'; sleep 60`,
+			CWD:       wsDir,
+			Policy:    sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir},
+		})
+		if err != nil {
+			t.Fatalf("Launch trap TERM: %v", err)
+		}
+		escMgr.mu.Lock()
+		entry2 := escMgr.jobs[snap2.ID]
+		escMgr.mu.Unlock()
+
+		// 通道等待子进程输出 ready 确保 trap 已就位（零 time.Sleep）。
+		readyDeadline := time.NewTimer(5 * time.Second)
+		defer readyDeadline.Stop()
+		for {
+			entry2.mu.Lock()
+			hasReady := entry2.allBuf.TotalChars() > 0
+			entry2.mu.Unlock()
+			if hasReady {
+				break
+			}
+			select {
+			case <-entry2.wakeCh:
+			case <-entry2.doneCh:
+				t.Fatal("trap TERM process exited unexpectedly before soft stop")
+			case <-readyDeadline.C:
+				t.Fatal("timed out waiting for trap TERM process ready output")
+			}
+		}
+
+		if err := escMgr.Kill(snap2.ID, false); err != nil {
+			t.Fatalf("soft Kill failed: %v", err)
+		}
+		if st := entry2.snapshot().Status; st != StatusStopping && st != StatusStopped {
+			t.Fatalf("expected StatusStopping/StatusStopped after soft Kill, got %q", st)
+		}
+
+		select {
+		case <-entry2.doneCh:
+		case <-time.After(3 * time.Second):
+			t.Fatal("soft stop did not auto-escalate to SIGKILL within grace period")
+		}
+		if fin := entry2.snapshot(); fin.Status != StatusStopped || fin.FinishedAt == nil {
+			t.Fatalf("expected job stopped after escalation, got %+v", fin)
+		}
+	}
 }

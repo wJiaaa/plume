@@ -7,23 +7,28 @@ import (
 	"strings"
 )
 
-const Placeholder = "[secret]"
+const (
+	Placeholder = "[secret]"
+	// kvSecretKeyPattern 覆盖常见敏感键名与 token/secret 独立词、分隔符前缀及驼峰边界。
+	kvSecretKeyPattern = `(?:(?:[A-Z0-9_.-]+[_.-])?(?:token|secret)|(?-i:[a-z0-9]+(?:Token|Secret))|[A-Z0-9_.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|session[_-]?token|bearer[_-]?token|cookie|credential))`
+)
 
 var (
 	// 1. PEM 私钥整块脱敏（多行）。
 	pemBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	// 2. HTTP Authorization / Bearer / Basic 凭据头。
 	authHeaderRe = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{8,})`)
-	// 3. 常见认证请求头（x-api-key / api-key / x-auth-token 等）。
-	apiKeyHeaderRe = regexp.MustCompile(`(?i)\b(x-api-key|api-key|x-auth-token|x-access-token|private-token)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{8,})["']?`)
+	// 3. 常见认证请求头（x-api-key / api-key / x-auth-token / x-subscription-token 等）。
+	apiKeyHeaderRe = regexp.MustCompile(`(?i)\b(x-api-key|api-key|x-auth-token|x-access-token|x-subscription-token|private-token)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{8,})["']?`)
 	// 4. URL 内嵌用户密码（https://user:pass@host）。
 	urlCredRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'` + "`" + `]+:)([^/\s@"'` + "`" + `]+)(@)`)
 	// 5. 知名云与模型供应商密钥前缀（OpenAI/Anthropic/GitHub/GitLab/Slack/AWS/Google/Stripe/HuggingFace/npm）。
 	knownPrefixRe = regexp.MustCompile(`\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{14,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|(?:rk|pk|sk)_(?:live|test)_[0-9A-Za-z]{16,})\b`)
 	// 6. JWT 三段式令牌（header.payload.signature，header 以 eyJ 开头）。
 	jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
-	// 7. 命令行/环境变量/JSON 键值中的敏感字段（KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL）。
-	kvSecretRe = regexp.MustCompile(`(?i)("?(?:[A-Z0-9_.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|session[_-]?token|bearer[_-]?token|cookie|credential))"?\s*[:=]\s*["']?)([^\s"',;}{` + "`" + `]{6,})(["']?)`)
+	// 7. 命令行/环境变量/JSON 键值与 URL 参数中的敏感字段（KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL）。
+	// 要求成对 JSON 双引号键或明确分隔符前导的无引号键，既避免误伤 betoken/max_tokens，也避免误把 URL 路径 "http://host/secret": Refused 错当键值。
+	kvSecretRe = regexp.MustCompile(`(?i)((?:"` + kvSecretKeyPattern + `"\s*[:=]|(?:^|[\s,;&?({\[])` + kvSecretKeyPattern + `\s*[:=])\s*["']?)([^\s"',;}{&)\]` + "`" + `]{6,})(["']?)`)
 	// 8. curl -u user:pass / --user user:pass / -H 'Authorization: ...' 简写密码。
 	curlUserRe = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)\s+["']?[^:\s"']+:?)([^\s"']{3,})(["']?)`)
 )
@@ -101,14 +106,26 @@ func SanitizeDiagnosticMap(v any) any {
 }
 
 func isSensitiveHeaderOrKey(key string) bool {
-	low := strings.ToLower(strings.TrimSpace(key))
+	trimmed := strings.TrimSpace(key)
+	low := strings.ToLower(trimmed)
 	switch low {
 	case "authorization", "x-api-key", "api-key", "apikey", "api_key",
 		"access_token", "accesstoken", "refresh_token", "refreshtoken",
 		"client_secret", "clientsecret", "private_key", "privatekey",
-		"password", "passwd", "secret", "x-auth-token":
+		"password", "passwd", "secret", "token", "x-auth-token",
+		"x-access-token", "x-subscription-token", "private-token",
+		"cookie", "set-cookie", "credential", "credentials":
 		return true
-	default:
-		return false
 	}
+	for _, suf := range []string{"_token", "-token", ".token", "_secret", "-secret", ".secret", "_api_key", "-api-key", "_apikey"} {
+		if strings.HasSuffix(low, suf) {
+			return true
+		}
+	}
+	for _, suf := range []string{"Token", "Secret", "ApiKey", "APIKey", "Password"} {
+		if len(trimmed) > len(suf) && strings.HasSuffix(trimmed, suf) {
+			return true
+		}
+	}
+	return false
 }

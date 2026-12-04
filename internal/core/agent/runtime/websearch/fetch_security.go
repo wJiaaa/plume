@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -12,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -51,7 +51,7 @@ func ValidateFetchURL(raw string, blockPrivate bool) (*url.URL, error) {
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, fmt.Errorf("Not a valid URL: %s", trimmed)
+		return nil, fmt.Errorf("Not a valid URL: %s", redact.Text(trimmed))
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -113,21 +113,7 @@ func sanitizeURLForError(u *url.URL) string {
 	if cp.User != nil {
 		cp.User = url.User("[secret]")
 	}
-	return cp.String()
-}
-
-func isPrivateHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(h)
-	if err != nil {
-		return false
-	}
-	addr = addr.Unmap()
-	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() || addr.IsUnspecified()
+	return redact.Text(cp.String())
 }
 
 func classifyContentType(contentType string) contentKind {
@@ -280,37 +266,80 @@ func convertFetchedContent(raw string, kind contentKind, format FetchFormat) str
 	}
 }
 
+type replayReader struct {
+	r         io.Reader
+	recording bool
+	recorded  []byte
+}
+
+func (rr *replayReader) Read(p []byte) (int, error) {
+	n, err := rr.r.Read(p)
+	if rr.recording && n > 0 {
+		rr.recorded = append(rr.recorded, p[:n]...)
+	}
+	return n, err
+}
+
+func (rr *replayReader) stopRecording() {
+	rr.recording = false
+	rr.recorded = nil
+}
+
 func readDecompressedBody(resp *http.Response, limit int) ([]byte, error) {
 	tooLargeErr := func() error {
 		return fmt.Errorf("Response is larger than the %g MB limit.", float64(limit)/(1024*1024))
+	}
+	compressedLimit := int64(limit) * 4
+	compressedTooLargeErr := func() error {
+		return fmt.Errorf("Compressed response is larger than the %g MB limit.", float64(compressedLimit)/(1024*1024))
 	}
 	encoding := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
 	if encoding == "" {
 		encoding = "identity"
 	}
-	if encoding == "identity" {
-		if cl := strings.TrimSpace(resp.Header.Get("Content-Length")); cl != "" {
-			if declared, err := strconv.ParseInt(cl, 10, 64); err == nil && declared > int64(limit) {
+	if cl := strings.TrimSpace(resp.Header.Get("Content-Length")); cl != "" {
+		if declared, err := strconv.ParseInt(cl, 10, 64); err == nil {
+			if encoding == "identity" && declared > int64(limit) {
 				return nil, tooLargeErr()
+			}
+			if encoding != "identity" && declared > compressedLimit {
+				return nil, compressedTooLargeErr()
 			}
 		}
 	}
 
 	var reader io.Reader = resp.Body
 	var closer io.Closer
+	var limitedRaw *io.LimitedReader
 	switch encoding {
 	case "identity":
 	case "gzip", "x-gzip":
-		gr, err := gzip.NewReader(resp.Body)
+		limitedRaw = &io.LimitedReader{R: resp.Body, N: compressedLimit + 1}
+		gr, err := gzip.NewReader(limitedRaw)
 		if err != nil {
+			if limitedRaw.N <= 0 {
+				return nil, compressedTooLargeErr()
+			}
 			return nil, fmt.Errorf("Failed to decode gzip response: %w", err)
 		}
 		reader = gr
 		closer = gr
 	case "deflate":
-		fr := flate.NewReader(resp.Body)
-		reader = fr
-		closer = fr
+		limitedRaw = &io.LimitedReader{R: resp.Body, N: compressedLimit + 1}
+		// RFC 1950 zlib 封装优先，失败时完整回放已读前缀并回落至 RFC 1951 裸 flate 流。
+		rr := &replayReader{r: limitedRaw, recording: true}
+		if zr, zerr := zlib.NewReader(rr); zerr == nil {
+			rr.stopRecording()
+			reader = zr
+			closer = zr
+		} else {
+			if limitedRaw.N <= 0 {
+				return nil, compressedTooLargeErr()
+			}
+			fr := flate.NewReader(io.MultiReader(bytes.NewReader(rr.recorded), limitedRaw))
+			reader = fr
+			closer = fr
+		}
 	default:
 		return nil, fmt.Errorf("Unsupported content encoding %q.", encoding)
 	}
@@ -329,6 +358,9 @@ func readDecompressedBody(resp *http.Response, limit int) ([]byte, error) {
 				return nil, tooLargeErr()
 			}
 			buf.Write(chunk[:n])
+		}
+		if limitedRaw != nil && limitedRaw.N <= 0 {
+			return nil, compressedTooLargeErr()
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {

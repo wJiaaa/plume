@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -442,6 +444,34 @@ func TestHookHelperProcess(t *testing.T) {
 	case "exit-2":
 		_, _ = os.Stderr.WriteString("real shell exit 2 block\n")
 		os.Exit(2)
+	case "quit-hold-pipe":
+		// 派生一个继承 stdout 管道的短命孙进程后立即退出，模拟退出钩子遗留后台进程占住管道。
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(1)
+		}
+		child := exec.Command(exe, "-test.run=TestHookHelperProcess")
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if len(kv) >= len("PLUME_HOOK_HELPER=") && kv[:len("PLUME_HOOK_HELPER=")] == "PLUME_HOOK_HELPER=" {
+				continue
+			}
+			env = append(env, kv)
+		}
+		child.Env = append(env, "PLUME_HOOK_HELPER=hold-pipe-child")
+		child.Stdout = os.Stdout
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			os.Exit(1)
+		}
+		if pidFile := os.Getenv("PLUME_HOOK_CHILD_PID_FILE"); pidFile != "" && child.Process != nil {
+			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+		}
+		os.Exit(0)
+	case "hold-pipe-child":
+		timer := time.NewTimer(2500 * time.Millisecond)
+		<-timer.C
+		os.Exit(0)
 	}
 }
 

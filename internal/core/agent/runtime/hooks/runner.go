@@ -46,13 +46,72 @@ func DefaultExecutor() CommandExecutor {
 	return osCommandExecutor{}
 }
 
+const (
+	defaultHookWaitDelay = 2 * time.Second
+	minHookWaitDelay     = 20 * time.Millisecond
+	maxQuitHookWaitDelay = 150 * time.Millisecond
+)
+
+func computeHookWaitDelay(ctx context.Context, event Event, hookTimeout time.Duration) time.Duration {
+	delay := defaultHookWaitDelay
+	budget := hookTimeout
+	if dl, ok := ctx.Deadline(); ok {
+		rem := time.Until(dl)
+		if rem <= 0 {
+			return minHookWaitDelay
+		}
+		if budget <= 0 || rem < budget {
+			budget = rem
+		}
+	}
+	if event == EventSessionEnd {
+		if delay > maxQuitHookWaitDelay {
+			delay = maxQuitHookWaitDelay
+		}
+		if budget > 0 {
+			if quarter := budget / 4; quarter < delay {
+				delay = quarter
+			}
+		}
+	} else if budget > 0 && budget < defaultHookWaitDelay {
+		if quarter := budget / 4; quarter < delay {
+			delay = quarter
+		}
+	}
+	if delay < minHookWaitDelay {
+		delay = minHookWaitDelay
+	}
+	if budget > 0 && delay > budget {
+		delay = budget
+	}
+	if delay <= 0 {
+		delay = minHookWaitDelay
+	}
+	return delay
+}
+
 func (osCommandExecutor) Execute(ctx context.Context, req ExecRequest) ExecResult {
 	started := time.Now()
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = req.Hook.EffectiveTimeout()
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	env := buildHookEnv(req)
+	waitDelay := computeHookWaitDelay(ctx, req.Event, timeout)
+	effectiveTimeout := timeout
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 {
+			// 为 cmd.WaitDelay 预留管道排空窗口，避免 Cancel + WaitDelay 叠加突破总预算。
+			allowed := rem - waitDelay
+			if allowed < minHookWaitDelay {
+				allowed = rem / 2
+			}
+			if allowed > 0 && allowed < effectiveTimeout {
+				effectiveTimeout = allowed
+			}
+		}
+	}
+	runCtx, cancel := context.WithTimeout(ctx, effectiveTimeout)
 	defer cancel()
 
 	cmd, cleanup, err := buildHookCommand(runCtx, req)
@@ -70,14 +129,14 @@ func (osCommandExecutor) Execute(ctx context.Context, req ExecRequest) ExecResul
 	if req.WorkDir != "" {
 		cmd.Dir = req.WorkDir
 	}
-	cmd.Env = buildHookEnv(req)
+	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(req.Stdin)
 
 	stdoutBuf := &limitedBuffer{limit: MaxHookOutputBytes}
 	stderrBuf := &limitedBuffer{limit: MaxHookOutputBytes}
 	cmd.Stdout = stdoutBuf
 	cmd.Stderr = stderrBuf
-	configureHookProcess(cmd)
+	configureHookProcess(cmd, waitDelay)
 
 	handle, err := startHookProcess(cmd)
 	if err != nil {

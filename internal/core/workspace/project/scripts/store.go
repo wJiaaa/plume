@@ -156,53 +156,6 @@ func FilterImportableScripts(existing, candidates []ProjectScript) []ProjectScri
 	return out
 }
 
-// LoadRepoScripts 只读解析 <projectRoot>/.plume/scripts.json（防符号链接穿透，绝不自动执行）。
-func LoadRepoScripts(projectRoot string) RepoScriptsResult {
-	if strings.TrimSpace(projectRoot) == "" {
-		return RepoScriptsResult{Status: RepoScriptsMissing}
-	}
-	p := filepath.Join(filepath.Clean(projectRoot), ".plume", "scripts.json")
-	info, err := os.Lstat(p)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return RepoScriptsResult{Status: RepoScriptsMissing, Path: p}
-		}
-		return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: err.Error()}
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: "scripts.json must be a regular non-symlink file"}
-	}
-	if info.Size() > 512*1024 {
-		return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: "scripts.json exceeds 512 KiB limit"}
-	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: err.Error()}
-	}
-	var doc struct {
-		Scripts []ProjectScript `json:"scripts"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: "invalid JSON syntax"}
-	}
-	for i, s := range doc.Scripts {
-		if strings.TrimSpace(s.Name) == "" {
-			return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: fmt.Sprintf("scripts[%d]: name is required", i)}
-		}
-		if strings.TrimSpace(s.Command) == "" {
-			return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: fmt.Sprintf("scripts[%d]: command is required", i)}
-		}
-		if s.Icon != "" && !IsValidIcon(s.Icon) {
-			return RepoScriptsResult{Status: RepoScriptsInvalid, Path: p, Error: fmt.Sprintf("scripts[%d]: unsupported icon %q", i, s.Icon)}
-		}
-	}
-	return RepoScriptsResult{
-		Status:  RepoScriptsOK,
-		Path:    p,
-		Scripts: NormalizeList(doc.Scripts, ""),
-	}
-}
-
 // Store 持久化管理 <dataDir>/scripts.json（原子写 0o600，线程安全）。
 type Store struct {
 	mu   sync.RWMutex

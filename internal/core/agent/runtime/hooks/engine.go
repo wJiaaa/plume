@@ -44,6 +44,8 @@ type Engine struct {
 	sessionStarted map[string]bool
 	stopCounts     map[string]int // key = sessionID + "\x00" + turnID
 
+	bgMu     sync.Mutex
+	closed   bool
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
@@ -126,8 +128,11 @@ func (e *Engine) WaitAsync(ctx context.Context) error {
 	}
 }
 
-// Close 取消所有未结束的后台异步钩子并等待回收（受 ctx 截止时间约束），保证零 goroutine 泄漏。
+// Close 取消所有未结束的后台异步钩子并等待回收（受 ctx 截止时间约束），保证零 goroutine 泄漏与零 WaitGroup 竞态。
 func (e *Engine) Close(ctx context.Context) error {
+	e.bgMu.Lock()
+	e.closed = true
+	e.bgMu.Unlock()
 	e.bgCancel()
 	return e.WaitAsync(ctx)
 }
@@ -225,8 +230,9 @@ func (e *Engine) Dispatch(ctx context.Context, in DispatchInput) (DispatchResult
 		}
 		// 后台异步模式：不阻塞当前事件返回，在受控协程池里执行并落入运行记录。
 		if cand.Definition.IsAsync() {
-			e.launchAsync(cand, in, stdinBytes)
-			res.Records = append(res.Records, e.appendSimpleRecord(cand, in, RunStatusAsync, 0, "dispatched in background", "", true))
+			if e.launchAsync(cand, in, stdinBytes) {
+				res.Records = append(res.Records, e.appendSimpleRecord(cand, in, RunStatusAsync, 0, "dispatched in background", "", true))
+			}
 			traceLayers = append(traceLayers, diagnostics.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "next"})
 			continue
 		}
@@ -324,8 +330,14 @@ func (e *Engine) collectEventHooks(ev Event, workspaceDir string) ([]ResolvedHoo
 	return out, errs
 }
 
-func (e *Engine) launchAsync(cand ResolvedHook, in DispatchInput, stdinBytes []byte) {
+func (e *Engine) launchAsync(cand ResolvedHook, in DispatchInput, stdinBytes []byte) bool {
+	e.bgMu.Lock()
+	if e.closed {
+		e.bgMu.Unlock()
+		return false
+	}
 	e.bgWG.Add(1)
+	e.bgMu.Unlock()
 	go func() {
 		defer e.bgWG.Done()
 		execRes := e.executor.Execute(e.bgCtx, ExecRequest{
@@ -369,4 +381,5 @@ func (e *Engine) launchAsync(cand ResolvedHook, in DispatchInput, stdinBytes []b
 		}
 		e.records.Append(rec)
 	}()
+	return true
 }

@@ -48,9 +48,6 @@ func DefaultProviders(readKeys func() SearchKeys, opts ProviderOptions) []Search
 		readKeys = func() SearchKeys { return nil }
 	}
 	client := opts.Client
-	if client == nil {
-		client = &http.Client{}
-	}
 	endpoint := func(id, def string) string {
 		if opts.EndpointOverrides != nil {
 			if override := strings.TrimSpace(opts.EndpointOverrides[id]); override != "" {

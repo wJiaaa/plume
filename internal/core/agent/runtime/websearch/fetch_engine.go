@@ -88,11 +88,14 @@ type Fetcher struct {
 
 // NewFetcher 创建 web_fetch 执行引擎。
 func NewFetcher(cfg FetcherConfig) *Fetcher {
-	base := cfg.Client
-	if base == nil {
-		base = &http.Client{}
+	var clientCopy http.Client
+	if cfg.Client == nil {
+		if cfg.BlockPrivateNetworks {
+			clientCopy.Transport = newSafeTransport()
+		}
+	} else {
+		clientCopy = *cfg.Client
 	}
-	clientCopy := *base
 	// 严禁 net/http 自动跟随跳转，确保每跳都经过同站与次数校验。
 	clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -181,10 +184,14 @@ func (f *Fetcher) fetchHop(
 			if perr != nil {
 				return FetchOutput{}, nil, false, fmt.Errorf("Redirected to an address that cannot be parsed: %s", redact.Text(loc))
 			}
-			if !SameSite(start, parsedNext) {
+			if !SameSite(start, parsedNext) || !SameSite(current, parsedNext) {
+				fromOrigin := originOf(start)
+				if SameSite(start, parsedNext) {
+					fromOrigin = originOf(current)
+				}
 				return FetchOutput{}, nil, false, fmt.Errorf(
 					"Refused a redirect that leaves the original site (%s → %s). Fetch %s explicitly if that is what you want.",
-					originOf(start), originOf(parsedNext), sanitizeURLForError(parsedNext),
+					redact.Text(fromOrigin), redact.Text(originOf(parsedNext)), sanitizeURLForError(parsedNext),
 				)
 			}
 			checked, verr := ValidateFetchURL(parsedNext.String(), f.blockPrivate)

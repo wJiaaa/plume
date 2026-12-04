@@ -77,7 +77,7 @@ func (p *instantAnswerProvider) Keyless() KeylessMode { return KeylessDefault }
 func (p *instantAnswerProvider) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
 	u, err := url.Parse(p.endpoint)
 	if err != nil {
-		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口地址无效", Cause: err}
+		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口地址无效", Cause: sanitizeSecretCause(err)}
 	}
 	q := u.Query()
 	q.Set("q", req.Query)
@@ -89,22 +89,22 @@ func (p *instantAnswerProvider) Search(ctx context.Context, req SearchRequest) (
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口请求失败", Cause: err}
+		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口请求失败", Cause: sanitizeSecretCause(err)}
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			return SearchResult{}, &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: err}
+			return SearchResult{}, &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: context.Canceled}
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return SearchResult{}, &SearchError{Code: ErrCodeTimeout, Message: "速答接口请求超时", Cause: err}
+			return SearchResult{}, &SearchError{Code: ErrCodeTimeout, Message: "速答接口请求超时", Cause: context.DeadlineExceeded}
 		}
 		return SearchResult{}, &SearchError{
 			Code:    ErrCodeProviderError,
 			Message: "速答接口请求失败: " + redact.Text(err.Error()),
-			Cause:   err,
+			Cause:   sanitizeSecretCause(err),
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -121,11 +121,11 @@ func (p *instantAnswerProvider) Search(ctx context.Context, req SearchRequest) (
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSearchResponseBytes))
 	if err != nil {
-		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口读取响应失败", Cause: err}
+		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口读取响应失败", Cause: sanitizeSecretCause(err)}
 	}
 	var payload instantPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口的返回读不懂", Cause: err}
+		return SearchResult{}, &SearchError{Code: ErrCodeProviderError, Message: "速答接口的返回读不懂", Cause: sanitizeSecretCause(err)}
 	}
 
 	return SearchResult{
@@ -232,6 +232,16 @@ func (p *duckDuckGoProvider) Search(ctx context.Context, req SearchRequest) (Sea
 	return SearchResult{Sources: sources}, nil
 }
 
+func classifyDDGContextError(ctx context.Context, err error) *SearchError {
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: context.Canceled}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &SearchError{Code: ErrCodeTimeout, Message: "DuckDuckGo 请求超时", Cause: context.DeadlineExceeded}
+	}
+	return nil
+}
+
 func (p *duckDuckGoProvider) fetchWithBackoff(ctx context.Context, req SearchRequest) (string, error) {
 	var lastErr error
 	for attempt := 0; attempt <= len(p.backoff); attempt++ {
@@ -242,11 +252,11 @@ func (p *duckDuckGoProvider) fetchWithBackoff(ctx context.Context, req SearchReq
 				select {
 				case <-ctx.Done():
 					timer.Stop()
-					return "", &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: ctx.Err()}
+					return "", classifyDDGContextError(ctx, ctx.Err())
 				case <-timer.C:
 				}
-			} else if ctx.Err() != nil {
-				return "", &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: ctx.Err()}
+			} else if se := classifyDDGContextError(ctx, ctx.Err()); se != nil {
+				return "", se
 			}
 		}
 
@@ -254,15 +264,15 @@ func (p *duckDuckGoProvider) fetchWithBackoff(ctx context.Context, req SearchReq
 		form.Set("q", req.Query)
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, strings.NewReader(form.Encode()))
 		if err != nil {
-			return "", &SearchError{Code: ErrCodeProviderError, Message: "DuckDuckGo 请求构造失败", Cause: err}
+			return "", &SearchError{Code: ErrCodeProviderError, Message: "DuckDuckGo 请求构造失败", Cause: sanitizeSecretCause(err)}
 		}
 		httpReq.Header.Set("User-Agent", ddgBrowserUA)
 		httpReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 		resp, err := p.client.Do(httpReq)
 		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return "", &SearchError{Code: ErrCodeAborted, Message: "搜索已取消", Cause: err}
+			if se := classifyDDGContextError(ctx, err); se != nil {
+				return "", se
 			}
 			lastErr = err
 			continue
@@ -281,6 +291,9 @@ func (p *duckDuckGoProvider) fetchWithBackoff(ctx context.Context, req SearchReq
 			}
 		}
 		if readErr != nil {
+			if se := classifyDDGContextError(ctx, readErr); se != nil {
+				return "", se
+			}
 			lastErr = readErr
 			continue
 		}
@@ -293,7 +306,7 @@ func (p *duckDuckGoProvider) fetchWithBackoff(ctx context.Context, req SearchReq
 	return "", &SearchError{
 		Code:    ErrCodeProviderError,
 		Message: "DuckDuckGo 请求失败",
-		Cause:   lastErr,
+		Cause:   sanitizeSecretCause(lastErr),
 	}
 }
 

@@ -14,13 +14,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func configureHookProcess(cmd *exec.Cmd) {
+func configureHookProcess(cmd *exec.Cmd, waitDelay time.Duration) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.HideWindow = true
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
-	cmd.WaitDelay = 2 * time.Second
+	if waitDelay <= 0 {
+		waitDelay = defaultHookWaitDelay
+	}
+	cmd.WaitDelay = waitDelay
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
