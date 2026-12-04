@@ -1,0 +1,333 @@
+// ext_hub_connectors.go 渲染扩展中心「连接器（MCP）」子页：
+// 展示用户/项目/Magpie MCP 服务器卡片列表、连接状态圆点、重连与脱敏错误、
+// 「常驻（Pinned）」「每会话独立（PerSession）」开关、OAuth 2.0 登录/重授权与单工具审批折叠列表。
+package extensions
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/store"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/theme"
+)
+
+func buildConnectorsTab(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons, reduced bool) {
+	if host.Magpie.Connected || host.Magpie.SkillCount > 0 || host.Magpie.GlobalInstructionPresent || host.Magpie.MCPServerCount > 0 {
+		buildMagpieSummaryCard(c, p, host.Magpie, lbl, ic)
+	}
+
+	filtered := stateext.FilterConnectors(host.Connectors, st.ConnectorsQuery)
+	if len(host.Connectors) == 0 {
+		feedback.EmptyState(c, p, feedback.EmptySpec{
+			Key: "ext-conn-empty", Icon: ic.Connectors, Title: "暂无 MCP 连接器", Subtitle: lbl.ConnectorsEmpty,
+			Actions: func() {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "ext-conn-empty-add", Label: lbl.AddConnector, Icon: ic.Plus,
+					Tone: action.TonePrimary, Size: action.SizeMD,
+					OnClick: func() { st.ServerEditor.OpenNew(store.ScopeUser) },
+				})
+			},
+		})
+		return
+	}
+	if len(filtered) == 0 {
+		feedback.EmptyState(c, p, feedback.EmptySpec{
+			Key: "ext-conn-nomatch", Icon: ic.Search, Title: lbl.ConnectorsNoMatch,
+			Subtitle: fmt.Sprintf("搜索关键词：%q", strings.TrimSpace(st.ConnectorsQuery)),
+		})
+		return
+	}
+
+	ui.Column(c.Key("ext-conn-list")).FillWidth().Gap(theme.Space12).Children(func() {
+		for _, item := range filtered {
+			buildConnectorCard(c, p, st, host, item, lbl, ic, reduced)
+		}
+	})
+}
+
+func buildConnectorCard(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	item stateext.ConnectorItem, lbl Labels, ic Icons, reduced bool,
+) {
+	cfg, status := item.Config, item.Status
+	toolsOpen := st.ExpandedServerTools[cfg.ID]
+	oauthBusy := st.IsOAuthInFlight(cfg.ID)
+	borderCol := p.LineSoft
+	if st.SelectedServerID == cfg.ID {
+		borderCol = p.Accent.Alpha(0.55)
+	}
+
+	ui.Column(c.Key("ext-conn-card-"+cfg.ID)).FillWidth().Radius(p.RCard).Background(p.Card).
+		Border(1, borderCol).Clip().Children(func() {
+		ui.Column(c).FillWidth().Padding(theme.Space12).Gap(theme.Space8).Children(func() {
+			buildConnectorCardHeader(c, p, st, host, item, reduced)
+			if ep := connectorEndpointText(cfg); ep != "" {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+					epIcon := ic.Terminal
+					if cfg.Transport != mcp.TransportStdio {
+						epIcon = ic.Globe
+					}
+					ui.Icon(c, epIcon).Size(12.5, 12.5).TextColor(p.InkFaint).Shrink(0)
+					ui.Text(c, ep).Font("monospace").FontSize(theme.FontLabel).
+						TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+				})
+			}
+			buildConnectorDiagnostics(c, p, cfg.ID, status, ic)
+			buildConnectorControls(c, p, st, host, item, oauthBusy, lbl, ic)
+		})
+		if toolsOpen {
+			buildConnectorToolsPanel(c, p, st, host, item, lbl, ic, reduced)
+		}
+	})
+}
+
+func buildConnectorCardHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, item stateext.ConnectorItem, reduced bool) {
+	cfg, status := item.Config, item.Status
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+		feedback.StatusDot(c, 8, serverStateColor(p, status.State), status.State == mcp.StateDisabled)
+		titleBtn := ui.ButtonBase(c.Key("ext-conn-select-" + cfg.ID)).Cursor(ui.CursorPointer).Label(cfg.Name)
+		titleBtn.OnClick(func() { st.SelectedServerID = cfg.ID })
+		titleBtn.Children(func() {
+			ui.Text(c, cfg.Name).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
+		})
+		display.Badge(c, p, display.BadgeSpec{Text: strings.ToUpper(string(cfg.Transport)), Tone: display.BadgeNeutral})
+		display.Badge(c, p, display.BadgeSpec{Text: connectorScopeLabel(item), Tone: display.BadgeNeutral, Outlined: true})
+		display.Badge(c, p, display.BadgeSpec{Text: serverStateLabel(status), Tone: serverStateBadgeTone(status.State), Dot: true})
+		display.Badge(c, p, display.BadgeSpec{Text: fmt.Sprintf("%d 工具", item.ToolCount()), Tone: display.BadgeInfo})
+		ui.Spacer(c)
+		form.Switch(c, p, "ext-conn-enable-"+cfg.ID, "启用连接器 "+cfg.Name, cfg.Enabled, reduced, func(next bool) {
+			if host.OnToggleServer != nil {
+				applyHubErr(st, host.OnToggleServer(cfg.ID, next))
+			}
+		})
+	})
+}
+
+func buildConnectorControls(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	item stateext.ConnectorItem, oauthBusy bool, lbl Labels, ic Icons,
+) {
+	cfg, status := item.Config, item.Status
+	ui.Row(c.Key("ext-conn-controls-" + cfg.ID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+		action.Chip(c, p, action.ChipSpec{
+			Key: "ext-conn-pinned-" + cfg.ID, Label: lbl.ConnectorPinned, Icon: ic.Pin,
+			Selected: cfg.Pinned, Accent: true, Tooltip: "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
+			OnClick: func() {
+				if host.OnTogglePinned != nil {
+					applyHubErr(st, host.OnTogglePinned(cfg.ID, !cfg.Pinned))
+				}
+			},
+		})
+		action.Chip(c, p, action.ChipSpec{
+			Key: "ext-conn-persession-" + cfg.ID, Label: lbl.ConnectorPerSession, Icon: ic.Layers,
+			Selected: cfg.PerSession, Accent: true, Tooltip: "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
+			OnClick: func() {
+				if host.OnTogglePerSession != nil {
+					applyHubErr(st, host.OnTogglePerSession(cfg.ID, !cfg.PerSession))
+				}
+			},
+		})
+
+		if item.UsesOAuth || status.State == mcp.StateNeedsLogin {
+			loginLabel := lbl.ConnectorOAuthLogin
+			if item.OAuthSignedIn || status.State == mcp.StateNeedsLogin {
+				loginLabel = lbl.ConnectorOAuthReauth
+			}
+			if oauthBusy {
+				loginLabel = lbl.ConnectorOAuthBusy
+			}
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-conn-oauth-" + cfg.ID, Label: loginLabel, Icon: ic.Lock,
+				Tone: action.ToneAccent, Size: action.SizeSM, Disabled: oauthBusy,
+				OnClick: func() {
+					if host.OnOAuthLogin == nil {
+						return
+					}
+					st.SetOAuthInFlight(cfg.ID, true)
+					if !applyHubErr(st, host.OnOAuthLogin(cfg.ID)) {
+						st.SetOAuthInFlight(cfg.ID, false)
+					}
+				},
+			})
+			if item.OAuthSignedIn && host.OnOAuthLogout != nil {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "ext-conn-oauth-logout-" + cfg.ID, Label: lbl.ConnectorOAuthLogout,
+					Tone: action.ToneGhost, Size: action.SizeSM, Disabled: oauthBusy,
+					OnClick: func() { applyHubErr(st, host.OnOAuthLogout(cfg.ID)) },
+				})
+			}
+		}
+
+		ui.Spacer(c)
+		action.Button(c, p, action.ButtonSpec{
+			Key: "ext-conn-tools-btn-" + cfg.ID, Label: fmt.Sprintf("%s (%d)", lbl.ConnectorToolsToggle, item.ToolCount()),
+			Tone: action.ToneOutline, Size: action.SizeSM,
+			OnClick: func() { st.ToggleServerToolsExpanded(cfg.ID) },
+		})
+		if host.OnReconnectServer != nil && cfg.Enabled {
+			action.IconButton(c, p, action.IconSpec{
+				Key: "ext-conn-reconnect-" + cfg.ID, Icon: ic.Refresh, Label: lbl.ConnectorReconnect + " " + cfg.Name,
+				Tooltip: lbl.ConnectorReconnect, Size: theme.HeightSM, IconSize: 13,
+				OnClick: func() { applyHubErr(st, host.OnReconnectServer(cfg.ID)) },
+			})
+		}
+		if !item.ReadOnlyManaged() {
+			action.IconButton(c, p, action.IconSpec{
+				Key: "ext-conn-edit-" + cfg.ID, Icon: ic.Edit, Label: lbl.Edit + " " + cfg.Name, Tooltip: lbl.Edit,
+				Size: theme.HeightSM, IconSize: 13,
+				OnClick: func() {
+					st.ActionError = ""
+					st.ServerEditor.OpenEdit(cfg, item.Vars)
+				},
+			})
+			action.IconButton(c, p, action.IconSpec{
+				Key: "ext-conn-del-" + cfg.ID, Icon: ic.Trash, Label: lbl.Delete + " " + cfg.Name, Tooltip: lbl.Delete,
+				Tone: action.IconToneDangerHover, Size: theme.HeightSM, IconSize: 13,
+				OnClick: func() {
+					st.ActionError = ""
+					st.OpenDeleteServerConfirm(cfg)
+				},
+			})
+		}
+	})
+}
+
+func buildConnectorDiagnostics(c *ui.Context, p theme.Palette, serverID string, status mcp.ServerStatus, ic Icons) {
+	if len(status.Missing) > 0 {
+		feedback.Banner(c, p, feedback.BannerSpec{
+			Key: "ext-conn-missing-" + serverID, Tone: feedback.BannerWarning, Icon: ic.Warning,
+			Detail: "缺少必需变量：" + strings.Join(status.Missing, "、"),
+		})
+	}
+	if errMsg := strings.TrimSpace(status.Error); errMsg != "" {
+		feedback.Banner(c, p, feedback.BannerSpec{
+			Key: "ext-conn-err-" + serverID, Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg,
+		})
+	}
+}
+
+func buildConnectorToolsPanel(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	item stateext.ConnectorItem, lbl Labels, ic Icons, reduced bool,
+) {
+	cfg := item.Config
+	ui.Column(c.Key("ext-conn-tools-panel-"+cfg.ID)).FillWidth().
+		Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
+		Background(p.Input).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
+			ui.Icon(c, ic.ShieldCheck).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, lbl.ConnectorTrustRO).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+				ui.Text(c, "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。").FontSize(theme.FontLabel).TextColor(p.InkFaint)
+			})
+			form.Switch(c, p, "ext-conn-trust-ro-"+cfg.ID, lbl.ConnectorTrustRO+" "+cfg.Name, cfg.TrustReadOnly, reduced, func(next bool) {
+				if host.OnToggleTrustReadOnly != nil {
+					applyHubErr(st, host.OnToggleTrustReadOnly(cfg.ID, next))
+				}
+			})
+		})
+
+		if len(item.Tools) == 0 && len(item.Status.Tools) == 0 {
+			ui.Text(c, "当前未暴露任何工具（请先连接服务器）。").FontSize(theme.FontCaption).TextColor(p.InkFaint)
+			return
+		}
+		for _, tool := range item.Tools {
+			t := tool
+			subject := t.Approval.Subject
+			if subject == "" {
+				subject = t.Name
+			}
+			ui.Row(c.Key("ext-conn-tool-"+cfg.ID+"-"+subject)).FillWidth().
+				Padding(theme.Space6, theme.Space8).Radius(p.RSM).
+				Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+						name := t.RawName
+						if name == "" {
+							name = t.Name
+						}
+						ui.Text(c, name).Font("monospace").FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
+						if t.Approval.DestructiveHint {
+							display.Badge(c, p, display.BadgeSpec{Text: "破坏性", Tone: display.BadgeDanger})
+						} else if t.Approval.EffectiveReadOnly || t.ReadOnly {
+							display.Badge(c, p, display.BadgeSpec{Text: "只读注解", Tone: display.BadgeSuccess})
+						}
+					})
+					if desc := strings.TrimSpace(t.Description); desc != "" {
+						ui.Text(c, desc).FontSize(theme.FontLabel).TextColor(p.InkMuted)
+					}
+				})
+				form.Switch(c, p, "ext-conn-tool-allow-"+subject, lbl.ConnectorAlwaysAllow+" "+t.RawName, item.AlwaysAllowed[subject], reduced, func(next bool) {
+					if host.OnToggleToolAlwaysAllow != nil {
+						applyHubErr(st, host.OnToggleToolAlwaysAllow(cfg.ID, subject, next))
+					}
+				})
+			})
+		}
+		if len(item.Tools) == 0 {
+			for _, brief := range item.Status.Tools {
+				ui.Row(c.Key("ext-conn-brief-"+cfg.ID+"-"+brief.Name)).FillWidth().
+					Padding(theme.Space6, theme.Space8).Radius(p.RSM).
+					Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+					ui.Text(c, brief.Name).Font("monospace").FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
+					if brief.Description != "" {
+						ui.Text(c, brief.Description).FontSize(theme.FontLabel).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+					}
+				})
+			}
+		}
+	})
+}
+
+func connectorScopeLabel(item stateext.ConnectorItem) string {
+	switch item.Config.ManagedBy {
+	case mcp.ManagedByExternal:
+		if strings.TrimSpace(item.ExternalLabel) != "" {
+			return item.ExternalLabel + " 资源库"
+		}
+		return "Magpie 资源库"
+	case mcp.ManagedByPlugin:
+		if item.Config.Plugin != "" {
+			return "插件 · " + item.Config.Plugin
+		}
+		return "插件托管"
+	default:
+		if item.Config.Scope == store.ScopeProject {
+			return "项目级"
+		}
+		return "用户级"
+	}
+}
+
+func serverStateBadgeTone(state mcp.ServerState) display.BadgeTone {
+	switch state {
+	case mcp.StateConnected:
+		return display.BadgeSuccess
+	case mcp.StateConnecting, mcp.StateReconnecting:
+		return display.BadgeInfo
+	case mcp.StateNeedsLogin:
+		return display.BadgeWarning
+	case mcp.StateFailed, mcp.StateMissing:
+		return display.BadgeDanger
+	default:
+		return display.BadgeNeutral
+	}
+}
+
+func connectorEndpointText(cfg mcp.ServerConfig) string {
+	if cfg.Transport == mcp.TransportStdio {
+		if len(cfg.Args) == 0 {
+			return cfg.Command
+		}
+		return strings.TrimSpace(cfg.Command + " " + strings.Join(cfg.Args, " "))
+	}
+	return cfg.URL
+}
