@@ -21,12 +21,8 @@ const (
 	// MinSplitStageWidth 是聊天主舞台能够同时渲染左右两屏与分割线的最小净宽（420 + 1 + 420 = 841）。
 	MinSplitStageWidth float32 = MinPaneWidth*2 + DividerWidth
 
-	// DefaultShare 是未配置或双击重置后的默认左屏占比。
+	// DefaultShare 是未配置或双击重置后的默认左屏占比（仅内存态，不写盘）。
 	DefaultShare float32 = 0.5
-	// MinShare 是允许持久化的最小左屏占比。
-	MinShare float32 = 0.2
-	// MaxShare 是允许持久化的最大左屏占比。
-	MaxShare float32 = 0.8
 
 	// DragHitWidth 是分割线拖拽热区总宽度（左 1px + 右 8px，避让左屏滚动条）。
 	DragHitWidth float32 = 9
@@ -207,17 +203,11 @@ type RemoveResult struct {
 	State         State
 }
 
-// NormalizeShare 将分屏比例归一化至 [MinShare, MaxShare]；非正数或 NaN/Inf 回退 DefaultShare。
+// NormalizeShare 校验分屏比例位于开区间 (0, 1)；无效值回退 DefaultShare，实际宽度由 420px 像素下限钳制。
 func NormalizeShare(share float32) float32 {
 	v := float64(share)
-	if math.IsNaN(v) || math.IsInf(v, 0) || share <= 0 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || share <= 0 || share >= 1 {
 		return DefaultShare
-	}
-	if share < MinShare {
-		return MinShare
-	}
-	if share > MaxShare {
-		return MaxShare
 	}
 	return share
 }

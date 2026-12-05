@@ -1,21 +1,21 @@
-// splitview_integration_test.go 验证侧栏菜单/角标/修饰键拦截、关闭左右屏、删除/归档回退、全局快捷键与热停用清理。
+// splitview_integration_test.go 验证侧栏菜单注入、无额外角标与修饰键拦截、顶行关闭按钮、删除/归档回退与热停用清理。
 package splitview
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	deskwin "plume/internal/app/desktop/windows"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	splitdomain "plume/internal/plugin/builtin/splitview"
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestSidebarMenuBadgesClickInterceptAndDoubleHighlight(t *testing.T) {
+func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 	h := newSplitTestHarness(t)
 	h.app.LastWinW = 1200
 	m := locales.In("zh-Hans")
@@ -30,7 +30,7 @@ func TestSidebarMenuBadgesClickInterceptAndDoubleHighlight(t *testing.T) {
 		t.Fatalf("titlebar menu must omit split item, got %+v", titleItems)
 	}
 
-	// 2. 点击注入的菜单项触发分屏，验证侧栏双高亮与角标（s1 左非焦点柔淡、s2 右焦点强调色）。
+	// 2. 点击注入的菜单项触发分屏，验证侧栏仅双高亮、不叠加「左/右」角标。
 	items[0].OnClick(nil)
 	if !h.plugin.IsStageActive() || h.app.CurrentID != "s2" {
 		t.Fatalf("clicking menu item should open split on s2, active=%v cur=%q", h.plugin.IsStageActive(), h.app.CurrentID)
@@ -41,31 +41,24 @@ func TestSidebarMenuBadgesClickInterceptAndDoubleHighlight(t *testing.T) {
 			deskwin.IsSessionHighlightedInSidebar(h.app, "s2"),
 			deskwin.IsSessionHighlightedInSidebar(h.app, "s3"))
 	}
-	leftBadges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s1"}, pal, m)
-	rightBadges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s2"}, pal, m)
-	if len(leftBadges) != 1 || leftBadges[0].Label != m.SplitBadgeLeft() || !leftBadges[0].Muted {
-		t.Fatalf("expected muted left badge for s1, got %+v", leftBadges)
+	if badges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s1"}, pal, m); len(badges) != 0 {
+		t.Fatalf("aligned with Electron: must not render sidebar split badges, got %+v", badges)
 	}
-	if len(rightBadges) != 1 || rightBadges[0].Label != m.SplitBadgeRight() || rightBadges[0].Muted {
-		t.Fatalf("expected active right badge for s2, got %+v", rightBadges)
+	if badges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s2"}, pal, m); len(badges) != 0 {
+		t.Fatalf("aligned with Electron: must not render sidebar split badges, got %+v", badges)
 	}
 
-	// 3. 侧栏点击拦截：无修饰键不拦截；Cmd 或 Alt 点击拦截并在分屏打开 s3。
-	if h.plugin.InterceptSessionClick(nil, "s3", 0) {
-		t.Fatal("plain click without modifier must not be intercepted")
+	// 3. 不拦截 Cmd+Click / Alt+Click 修饰键点击，也不注册 CommandContributor / SettingsContributor。
+	for _, mod := range []ui.Modifiers{0, ui.Cmd, ui.Alt} {
+		if h.plugin.InterceptSessionClick(nil, "s3", mod) {
+			t.Fatalf("aligned with Electron: must not intercept sidebar click with mods=%v", mod)
+		}
 	}
-	if !h.plugin.InterceptSessionClick(nil, "s3", ui.Cmd) {
-		t.Fatal("Cmd+Click should be intercepted")
+	if _, ok := any(h.plugin).(stateplugins.CommandContributor); ok {
+		t.Fatal("aligned with Electron: plugin must not implement CommandContributor")
 	}
-	if h.app.CurrentID != "s3" || !slices.Equal(h.plugin.VisibleSessionIDs(), []string{"s3", "s2"}) {
-		t.Fatalf("Cmd+Click s3 should replace unfocused left pane and focus s3: cur=%q vis=%v",
-			h.app.CurrentID, h.plugin.VisibleSessionIDs())
-	}
-	if !h.plugin.InterceptSessionClick(nil, "s1", ui.Alt) {
-		t.Fatal("Alt+Click should be intercepted")
-	}
-	if h.app.CurrentID != "s1" {
-		t.Fatalf("Alt+Click s1 should focus s1, got %q", h.app.CurrentID)
+	if _, ok := any(h.plugin).(stateplugins.SettingsContributor); ok {
+		t.Fatal("aligned with Electron: plugin must not implement SettingsContributor")
 	}
 }
 
@@ -73,34 +66,48 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	h := newSplitTestHarness(t)
 	h.app.LastWinW = 1200
 
-	// 1. 打开分屏（s1 左非焦点、s2 右焦点），通过 UI 关闭按钮关闭左屏 → 保留右屏 s2。
+	// 1. 打开分屏（s1 左非焦点、s2 右焦点），通过窗口顶行关闭按钮关闭左屏，保留右屏 s2 且光标回到输入框。
 	h.plugin.OpenSplit(nil, "s2")
 	tester := ui.NewTester(func(c *ui.Context) {
 		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		h.plugin.BuildStageBody(c, p, 1200, 640, func(req stateplugins.PaneRenderReq) {
-			ui.Box(c.Key("close-pane-" + req.PaneID)).Fill()
+		ui.Column(c.Key("test-shell")).Fill().Children(func() {
+			ui.Row(c.Key("test-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().Children(func() {
+				h.plugin.BuildStageTopRow(c, p, 1200, 600, 10, 10, nil)
+			})
+			ui.Row(c.Key("test-body")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				h.plugin.BuildStageBody(c, p, 1200, 600, func(req stateplugins.PaneRenderReq) {
+					ui.Box(c.Key("close-pane-" + req.PaneID)).Fill()
+				})
+			})
 		})
 	}, 1200, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	// 点击左屏标题栏关闭按钮（X 在左屏右端，靠近 x=585, y=18）。
-	tester.ClickAt(584, 18)
+	// 点击左屏顶行关闭按钮（X 在左屏右端，靠近 x=576, y=20）。
+	tester.ClickAt(576, 20)
 	tester.Frame()
 	if h.plugin.IsStageActive() || h.app.Panes.IsSplit() || h.app.CurrentID != "s2" {
 		t.Fatalf("closing unfocused left pane must keep s2 single-pane: active=%v split=%v cur=%q",
 			h.plugin.IsStageActive(), h.app.Panes.IsSplit(), h.app.CurrentID)
 	}
+	if !h.app.ComposerDraftState.PendingFocus {
+		t.Fatal("closing pane must restore composer focus (aligned with Electron closeScreen)")
+	}
 
-	// 2. 重开分屏（s2 左非焦点、s1 右焦点），点击右屏关闭按钮关闭焦点屏 → 扶正左屏 s2。
+	// 2. 重开分屏（s2 左非焦点、s1 右焦点），点击右屏顶行关闭按钮关闭焦点屏，扶正左屏 s2。
+	h.app.ComposerDraftState.PendingFocus = false
 	h.plugin.OpenSplit(nil, "s1")
 	tester.Frame()
-	tester.ClickAt(1184, 18)
+	tester.ClickAt(1176, 20)
 	tester.Frame()
 	if h.plugin.IsStageActive() || h.app.Panes.IsSplit() || h.app.CurrentID != "s2" {
 		t.Fatalf("closing focused right pane must promote s2: active=%v split=%v cur=%q",
 			h.plugin.IsStageActive(), h.app.Panes.IsSplit(), h.app.CurrentID)
+	}
+	if !h.app.ComposerDraftState.PendingFocus {
+		t.Fatal("closing focused pane must restore composer focus on surviving session")
 	}
 
 	// 3. 删除/归档非焦点屏：自动收起分屏；删除/归档焦点屏：焦点屏置空保留另一屏。
@@ -155,65 +162,5 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	tester.Frame()
 	if h.plugin.BuildStageBody(nil, theme.Palette{}, 1200, 640, nil) {
 		t.Fatal("disabled plugin BuildStageBody must return false")
-	}
-}
-
-func TestGlobalShortcutsAndCmdKEntries(t *testing.T) {
-	h := newSplitTestHarness(t)
-	h.app.LastWinW = 1200
-	m := locales.In("zh-Hans")
-
-	entries := h.plugin.CmdKEntries("s1", m)
-	if len(entries) != 4 {
-		t.Fatalf("expected 4 Cmd+K entries, got %d: %+v", len(entries), entries)
-	}
-
-	// 验证全局快捷键：Cmd+\ 开关分屏、Cmd+Alt+Left / Cmd+Alt+Right 切换焦点。
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
-		p.Reduced = true
-		h.plugin.HandleGlobalShortcut(c, h.app.CurrentID)
-		ui.Box(c.Key("shortcut-root")).Fill()
-	}, 1200, 640)
-	tester.SetLocale("zh-Hans")
-	tester.Frame()
-
-	// Cmd+\ 开启分屏（自动选择最近活跃的 s2）。
-	tester.Key(ui.Cmd, ui.KeyBackslash)
-	tester.Frame()
-	if !h.plugin.IsStageActive() || h.app.CurrentID != "s2" {
-		t.Fatalf("Cmd+\\ should open split with most recent session s2: active=%v cur=%q", h.plugin.IsStageActive(), h.app.CurrentID)
-	}
-
-	// Cmd+Alt+Left 切焦点至左屏 s1。
-	tester.Key(ui.Cmd|ui.Alt, ui.KeyLeft)
-	tester.Frame()
-	if h.app.CurrentID != "s1" || h.plugin.Controller().State().FocusedSide != splitdomain.SideLeft {
-		t.Fatalf("Cmd+Alt+Left should focus left s1: cur=%q state=%+v", h.app.CurrentID, h.plugin.Controller().State())
-	}
-
-	// Cmd+Alt+Right 切焦点回右屏 s2。
-	tester.Key(ui.Cmd|ui.Alt, ui.KeyRight)
-	tester.Frame()
-	if h.app.CurrentID != "s2" || h.plugin.Controller().State().FocusedSide != splitdomain.SideRight {
-		t.Fatalf("Cmd+Alt+Right should focus right s2: cur=%q state=%+v", h.app.CurrentID, h.plugin.Controller().State())
-	}
-
-	// Cmd+\ 再次按下关闭非焦点屏退出分屏。
-	tester.Key(ui.Cmd, ui.KeyBackslash)
-	tester.Frame()
-	if h.plugin.IsStageActive() || h.app.CurrentID != "s2" {
-		t.Fatalf("second Cmd+\\ should close split keeping s2: active=%v cur=%q", h.plugin.IsStageActive(), h.app.CurrentID)
-	}
-
-	// 无其他未归档会话时按 Cmd+\ 弹警告提示。
-	h.app.Sessions = h.app.Sessions[:1]
-	h.app.CurrentID = "s1"
-	h.app.PendingToasts = nil
-	tester.Key(ui.Cmd, ui.KeyBackslash)
-	tester.Frame()
-	if h.plugin.IsStageActive() || len(h.app.PendingToasts) == 0 || h.app.PendingToasts[0].Title != m.SplitNoOtherSession() {
-		t.Fatalf("expected SplitNoOtherSession toast when no fallback exists: active=%v toasts=%+v",
-			h.plugin.IsStageActive(), h.app.PendingToasts)
 	}
 }

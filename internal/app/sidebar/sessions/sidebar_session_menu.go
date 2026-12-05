@@ -133,14 +133,22 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		spec.Point = menu.Point
 		spec.Placement = kit.PopoverBottom
 	case menu.BelowAnchor:
-		spec.AnchorHandle = a.ChatTitleMenuHandle
-		spec.ColumnHandle = a.ChatPaneHandle
+		anchorHandle := a.ChatTitleMenuHandle
+		colHandle := a.ChatPaneHandle
+		if a.Panes.IsSplit() {
+			if cp := a.Panes.PaneForSession(menu.SessionID); cp != nil {
+				anchorHandle = cp.TitleMenuHandle
+				colHandle = cp.PaneHandle
+			}
+		}
+		spec.AnchorHandle = anchorHandle
+		spec.ColumnHandle = colHandle
 		spec.Placement = kit.PopoverBottom
 		spec.HandleEscape = true
 		spec.OnCard = func(card ui.Element) {
 			if card.OverlayShortcut(0, ui.KeyEscape) {
 				a.CloseSessionMenu()
-				a.ChatTitleMenuHandle.Focus(c)
+				anchorHandle.Focus(c)
 			}
 		}
 	default:

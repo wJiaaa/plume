@@ -45,8 +45,9 @@ type ComposerDraftState struct {
 type ComposerUIState struct {
 	ComposerDraftState
 	PaneMarkdownState
-	InputHistoryCursor int
-	Ac                 ComposerAutocompleteState
+	InputHistoryCursor  int
+	Ac                  ComposerAutocompleteState
+	PlaceholderOverride string
 }
 
 // NewComposerUIState 返回带有默认游标初值的窗格级输入框状态。

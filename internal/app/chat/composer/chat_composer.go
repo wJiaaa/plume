@@ -172,6 +172,8 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							placeholder := m.ChatComposerPlaceholder()
 							if running {
 								placeholder = m.ChatComposerPlaceholderBusy()
+							} else if pc.cp != nil && pc.cp.Composer.PlaceholderOverride != "" {
+								placeholder = pc.cp.Composer.PlaceholderOverride
 							}
 							availW, fontSize, lineH := a.composerChipMetrics(cardW)
 							chips := a.buildInlineAttachmentChipsFor(pc.draft, m, p)
@@ -273,6 +275,8 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							})
 							if pc.isLegacy {
 								input.Bind(&pc.cp.Composer.InputHandle)
+							}
+							if !isChild && a.IsActivePane(pc.cp) {
 								a.ComposerFocusedLast = input.Focused()
 							}
 							if input.Focused() {
@@ -320,28 +324,29 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 	})
 }
 
-// clearComposerTextOnly 仅清空输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
+// clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
 func (a *view) clearComposerTextOnly(setText func(string)) {
+	pc := a.composerBinding(a.ActivePane())
 	if setText != nil {
 		setText("")
 	} else {
-		a.PendingDraft = ""
-		a.PendingDraftSet = true
+		pc.draft.PendingDraft = ""
+		pc.draft.PendingDraftSet = true
 	}
-	a.Input = ""
-	a.Ac.Open = false
-	a.Ac.Items = nil
-	a.Ac.SlashWasActive = false
-	a.InputHistoryCursor = -1
-	a.InputHistoryBackup = ""
-	if len(a.Attachments) > 0 || len(a.Quotes) > 0 {
+	pc.draft.Input = ""
+	pc.ac.Open = false
+	pc.ac.Items = nil
+	pc.ac.SlashWasActive = false
+	*pc.histCursor = -1
+	pc.draft.InputHistoryBackup = ""
+	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
 		if a.Drafts == nil {
 			a.Drafts = map[string]state.SessionDraft{}
 		}
-		atts := make([]state.PendingAttachment, len(a.Attachments))
-		copy(atts, a.Attachments)
-		qs := make([]state.DraftQuote, len(a.Quotes))
-		copy(qs, a.Quotes)
+		atts := make([]state.PendingAttachment, len(pc.draft.Attachments))
+		copy(atts, pc.draft.Attachments)
+		qs := make([]state.DraftQuote, len(pc.draft.Quotes))
+		copy(qs, pc.draft.Quotes)
 		draft := state.SessionDraft{Attachments: atts, Quotes: qs}
 		a.Drafts[a.CurrentID] = draft
 		a.SessionUIEntryFor(a.CurrentID).Draft = draft
@@ -351,15 +356,16 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 			entry.Draft = state.SessionDraft{}
 		}
 	}
-	if a.CurrentID != "" {
+	if a.CurrentID != "" && a.Bus.PushDraftToSessionWindow != nil {
 		a.Bus.PushDraftToSessionWindow(a.CurrentID, "")
 	}
 }
 
 func (a *view) clearComposerDraft(setText func(string)) {
-	a.Attachments = nil
-	a.AttachmentChips.Reset()
-	a.Quotes = nil
-	a.QuotePreviewID = ""
+	pc := a.composerBinding(a.ActivePane())
+	pc.draft.Attachments = nil
+	pc.draft.AttachmentChips.Reset()
+	pc.draft.Quotes = nil
+	pc.draft.QuotePreviewID = ""
 	a.clearComposerTextOnly(setText)
 }

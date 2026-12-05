@@ -3,7 +3,6 @@ package splitview
 
 import (
 	"errors"
-	"sort"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,7 +10,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/core/session"
 	splitdomain "plume/internal/plugin/builtin/splitview"
 )
 
@@ -139,32 +137,11 @@ func (p *Plugin) CloseScreen(_ *ui.Context, sessionID string) bool {
 		mgr.Primary.SessionID = a.CurrentID
 		mgr.ActiveID = mgr.Primary.ID
 	}
+	a.ChatSplit.Share = p.ctrl.Share()
 	p.restoreDraftsAfterTransition(snap)
+	// 对齐 Electron closeScreen：关闭非焦点屏回到单屏后自动把光标交回输入框。
+	a.ComposerDraftState.PendingFocus = true
 	return true
-}
-
-// ToggleSplit 开关分屏：已分屏时关闭非焦点屏；未分屏时自动挑选最近活跃的另一未归档会话打开分屏。
-func (p *Plugin) ToggleSplit(c *ui.Context) bool {
-	if !p.enabled.Load() || p.app == nil {
-		return false
-	}
-	if p.ctrl.Active() {
-		return p.CloseScreen(c, p.ctrl.State().OtherSessionID)
-	}
-	fallback := p.pickFallbackSessionID()
-	if fallback == "" {
-		p.app.PushToast(ui.Toast{Title: p.messages(c).SplitNoOtherSession(), Type: "warning"})
-		return false
-	}
-	return p.OpenSplit(c, fallback)
-}
-
-// FocusOther 在左右分屏之间互切焦点。
-func (p *Plugin) FocusOther(c *ui.Context) bool {
-	if !p.enabled.Load() || !p.ctrl.Active() {
-		return false
-	}
-	return p.FocusPane(c, p.ctrl.State().OtherSide.PaneID())
 }
 
 // switchFocusedSession 执行焦点切换并完整保留双屏各自的常驻会话面板态（不销毁任何后台终端 PTY）。
@@ -178,6 +155,7 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 
 	a.CurrentID = nextSessionID
 	if collapse {
+		a.ChatSplit.Share = p.ctrl.Share()
 		mgr := a.EnsurePanes()
 		if mgr != nil && mgr.IsSplit() && closedPaneID != "" {
 			mgr.ClosePane(closedPaneID)
@@ -194,6 +172,9 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 		a.Bus.ShowSession(nextSessionID)
 	}
 	p.restoreDraftsAfterTransition(snap)
+	if collapse {
+		a.ComposerDraftState.PendingFocus = true
+	}
 	deskwin.RestoreSessionPanelState(a, nextSessionID)
 	if nextSessionID != "" && a.Bus.SetSessionActivity != nil {
 		a.Bus.SetSessionActivity(nextSessionID, state.ActivityNone)
@@ -257,27 +238,6 @@ func (p *Plugin) syncPanesFromController() {
 		mgr.Secondary.SessionID = st.OtherSessionID
 		mgr.SetActive(pane.PrimaryID)
 	}
-}
-
-func (p *Plugin) pickFallbackSessionID() string {
-	a := p.app
-	if a == nil || len(a.Sessions) == 0 {
-		return ""
-	}
-	candidates := make([]session.Summary, 0, len(a.Sessions))
-	for _, s := range a.Sessions {
-		if s.Archived || s.ID == "" || s.ID == a.CurrentID {
-			continue
-		}
-		candidates = append(candidates, s)
-	}
-	if len(candidates) == 0 {
-		return ""
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return candidates[i].UpdatedAt > candidates[j].UpdatedAt
-	})
-	return candidates[0].ID
 }
 
 type splitDraftSnapshot struct {

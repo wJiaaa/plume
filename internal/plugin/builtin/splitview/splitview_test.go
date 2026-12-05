@@ -251,14 +251,24 @@ func TestDragKeyboardAndResetShare(t *testing.T) {
 		t.Fatalf("expected right-clamped share %v, got %v", wantMax, sMax)
 	}
 
-	// 超宽舞台 3000px 拖拽到极右 → 仍受 MaxShare=0.8 钳制。
+	// 超宽舞台 3000px 拖拽到极右/极左：仅受左右各 420px 最小宽钳制（对齐 Electron SCREEN_MIN，无固定 0.2/0.8 比例封顶）。
 	sWide := ctrl.ApplyDrag(1500, 1200, 3000)
-	if sWide != MaxShare {
-		t.Fatalf("expected MaxShare 0.8 on 3000px stage, got %v", sWide)
+	wantWideMax := float32(3000-DividerWidth-MinPaneWidth) / float32(3000)
+	if math.Abs(float64(sWide-wantWideMax)) > 1e-4 {
+		t.Fatalf("expected 420px-clamped max share %v on 3000px stage, got %v", wantWideMax, sWide)
 	}
 	sWideMin := ctrl.ApplyDrag(1500, -1400, 3000)
-	if sWideMin != MinShare {
-		t.Fatalf("expected MinShare 0.2 on 3000px stage, got %v", sWideMin)
+	wantWideMin := float32(MinPaneWidth) / float32(3000)
+	if math.Abs(float64(sWideMin-wantWideMin)) > 1e-4 {
+		t.Fatalf("expected 420px-clamped min share %v on 3000px stage, got %v", wantWideMin, sWideMin)
+	}
+
+	// 关闭分屏后内存比例复位至 0.5，重新开启分屏不沿用上次拖拽比例。
+	ctrl.OpenSplit("s1", "s2", 1600)
+	ctrl.ApplyDrag(800, 200, 1600)
+	ctrl.CloseScreen("s2", "s1")
+	if ctrl.Share() != DefaultShare {
+		t.Fatalf("closing split must reset in-memory share to 0.5, got %v", ctrl.Share())
 	}
 
 	// ResetShare 复位 0.5。

@@ -92,14 +92,16 @@ func (a *view) syncCurrentSessionPanelPersistence() {
 	if a.SessionPanels == nil {
 		a.SessionPanels = map[string]*state.SessionPanelState{}
 	}
-	st := &state.SessionPanelState{
-		Open:        a.PanelOpen,
-		Maximized:   a.PanelHeader.Maximized,
-		Width:       a.Prefs.PanelWidth,
-		Tabs:        a.PanelTabs,
-		ActiveTabID: a.ActivePanelTabID,
+	st := a.SessionPanels[sid]
+	if st == nil {
+		st = &state.SessionPanelState{}
+		a.SessionPanels[sid] = st
 	}
-	a.SessionPanels[sid] = st
+	st.Open = a.PanelOpen
+	st.Maximized = a.PanelHeader.Maximized
+	st.Width = a.Prefs.PanelWidth
+	st.Tabs = a.PanelTabs
+	st.ActiveTabID = a.ActivePanelTabID
 	a.SessionUIEntryFor(sid).Panel = st
 	saved := a.panelStateForSave(a.PanelOpen, a.Prefs.PanelWidth, a.PanelTabs, a.ActivePanelTabID)
 	if a.Prefs.PanelSessions == nil {

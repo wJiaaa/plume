@@ -27,6 +27,8 @@ var (
 	_ stateplugins.Prioritized                = (*Plugin)(nil)
 	_ stateplugins.AgentContributor           = (*Plugin)(nil)
 	_ stateplugins.PanelTabContributor        = (*Plugin)(nil)
+	_ stateplugins.PanelTabMetaProvider       = (*Plugin)(nil)
+	_ stateplugins.PanelTabCloseGuard         = (*Plugin)(nil)
 	_ stateplugins.ChatCardContributor        = (*Plugin)(nil)
 	_ stateplugins.CommandContributor         = (*Plugin)(nil)
 	_ stateplugins.SlashCommandExecutor       = (*Plugin)(nil)
@@ -50,19 +52,19 @@ func (pr PluginPrefs) confirmCloseEnabled() bool {
 }
 
 type closeTabConfirmState struct {
-	TabID    string
-	ParentID string
-	SideID   string
-	Title    string
-	DontAsk  bool
+	PanelTabID   int
+	BindingTabID string
+	ParentID     string
+	SideID       string
+	Title        string
+	DontAsk      bool
+	ConfirmClose func(c *ui.Context)
 }
 
 type dispatchCardUIState struct {
 	Destination     string // "" | "main" | "existing" | "new" | "here"
 	TargetSessionID string
 	TargetTitle     string
-	PickingExisting bool
-	NewSessionOpen  bool
 	ReportBack      bool
 	ModelID         string
 	ModelMenuOpen   bool
@@ -77,19 +79,18 @@ type Plugin struct {
 	changes   *sidechatdomain.ChangeTracker
 	childPane *childchat.ChildPane
 
-	mu                 sync.RWMutex
-	host               stateplugins.HostContext
-	prefs              PluginPrefs
-	activeTabByParent  map[string]string
-	unreadSideIDs      map[string]bool
-	tabSeq             uint64
-	closeConfirm       *closeTabConfirmState
-	dispatchCards      map[string]*dispatchCardUIState
-	taskStripCollapsed map[string]bool
-	settingsModelOpen  bool
-	settingsModelBtn   ui.Handle
-	truncHooked        bool
-	enabled            atomic.Bool
+	mu                sync.RWMutex
+	host              stateplugins.HostContext
+	prefs             PluginPrefs
+	panelTabBindings  map[int]string
+	unreadSideIDs     map[string]bool
+	tabSeq            uint64
+	closeConfirm      *closeTabConfirmState
+	dispatchCards     map[string]*dispatchCardUIState
+	settingsModelOpen bool
+	settingsModelBtn  ui.Handle
+	truncHooked       bool
+	enabled           atomic.Bool
 }
 
 // New 构造绑定指定共享状态内核的侧边聊天内置插件实例。
@@ -97,15 +98,14 @@ func New(a *state.App) *Plugin {
 	bs, _ := sidechatdomain.NewBindingStore("")
 	ms, _ := sidechatdomain.NewMarkStore("")
 	return &Plugin{
-		app:                a,
-		bindings:           bs,
-		marks:              ms,
-		changes:            sidechatdomain.NewChangeTracker(),
-		childPane:          childchat.New(),
-		activeTabByParent:  map[string]string{},
-		unreadSideIDs:      map[string]bool{},
-		dispatchCards:      map[string]*dispatchCardUIState{},
-		taskStripCollapsed: map[string]bool{},
+		app:              a,
+		bindings:         bs,
+		marks:            ms,
+		changes:          sidechatdomain.NewChangeTracker(),
+		childPane:        childchat.New(),
+		panelTabBindings: map[int]string{},
+		unreadSideIDs:    map[string]bool{},
+		dispatchCards:    map[string]*dispatchCardUIState{},
 	}
 }
 
@@ -180,6 +180,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.host = nil
 	p.closeConfirm = nil
 	p.settingsModelOpen = false
+	clear(p.panelTabBindings)
 	p.mu.Unlock()
 
 	p.pruneOwnPanelTabs()
@@ -233,7 +234,7 @@ func (p *Plugin) AllowToolForSession(sessionID, toolName string) bool {
 
 // --- SessionEventSubscriber ---
 
-// OnSessionEvent 响应会话删除/归档清理绑定与水位，并在后台侧边聊天回复完成后点亮对应标签未读点。
+// OnSessionEvent 响应会话删除/归档清理绑定与水位，并在后台侧边聊天回复完成后点亮对应顶栏标签未读点。
 func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	if !p.enabled.Load() || ev.SessionID == "" {
 		return
@@ -256,7 +257,13 @@ func (p *Plugin) forgetSessionState(sessionID string) {
 	p.mu.Lock()
 	bs, ms, ch := p.bindings, p.marks, p.changes
 	delete(p.unreadSideIDs, sessionID)
-	delete(p.activeTabByParent, sessionID)
+	for panelTabID, bindingTabID := range p.panelTabBindings {
+		if bs != nil {
+			if b, ok := bs.Get(bindingTabID); ok && (b.Parent == sessionID || b.SideID() == sessionID) {
+				delete(p.panelTabBindings, panelTabID)
+			}
+		}
+	}
 	if p.closeConfirm != nil && (p.closeConfirm.ParentID == sessionID || p.closeConfirm.SideID == sessionID) {
 		p.closeConfirm = nil
 	}
@@ -314,19 +321,20 @@ func (p *Plugin) IsUnread(sideID string) bool {
 	return p.unreadSideIDs[strings.TrimSpace(sideID)]
 }
 
-// ActiveSideSession 返回指定主会话当前选中的侧边子会话 ID。
+// ActiveSideSession 返回指定主会话当前激活顶层面板标签对应的侧边子会话 ID。
 func (p *Plugin) ActiveSideSession(parentID string) string {
+	if p.app != nil {
+		if cur := p.app.ActivePanelTab(); cur != nil && cur.Kind == state.PanelTabKind(sidechatdomain.PanelKind) {
+			if sid := p.sideIDForPanelTab(cur.Id); sid != "" {
+				return sid
+			}
+		}
+	}
 	p.mu.RLock()
-	tid := p.activeTabByParent[parentID]
 	bs := p.bindings
 	p.mu.RUnlock()
 	if bs == nil {
 		return ""
-	}
-	if tid != "" {
-		if b, ok := bs.Get(tid); ok && b.Parent == parentID {
-			return b.SideID()
-		}
 	}
 	if first, ok := bs.FirstTab(parentID); ok {
 		return first.Binding.SideID()

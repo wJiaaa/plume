@@ -1,4 +1,5 @@
-// stage.go 实现 StageLayoutContributor：渲染稳定左右双窗格、紧凑顶栏与非焦点纯色压淡蒙层。
+// stage.go 实现 StageLayoutContributor 与 StageTopRowContributor：
+// macOS 下将双屏标题栏与 20px 居中竖线渲染在窗口顶行，卡片内仅留正文与 1px 分割线（对齐 Electron Chat.tsx）。
 package splitview
 
 import (
@@ -16,9 +17,9 @@ import (
 )
 
 const (
-	splitPaneHeaderHeight float32 = 36
 	splitUnfocusedVeilMax float32 = 0.45
 	splitHeaderDimOpacity float32 = 0.6
+	splitTopDividerHeight float32 = 20
 )
 
 // IsStageActive 报告分屏插件当前是否接管主聊天舞台（含窄屏临时退化保活期，确保不重挂聚焦窗格）。
@@ -69,7 +70,133 @@ func (p *Plugin) isSplitVisibleNow() bool {
 	return p.ctrl.ComputeLayout(p.app.CurrentID, winW, stageW).SplitRendered
 }
 
-// BuildStageBody 接管主聊天舞台布局：渲染稳定键控左右双屏、紧凑顶栏、1px 竖线 + 9px 拖拽热区与非焦点纯色压淡蒙层。
+// IsSplitRendered 报告在给定窗口与舞台宽度下当前帧是否实际并排渲染双屏（未因窄窗退化）。
+func (p *Plugin) IsSplitRendered(winW, stageW float32) bool {
+	if !p.enabled.Load() || !p.ctrl.Active() || p.app == nil {
+		return false
+	}
+	if winW <= 0 {
+		winW = stageW
+	}
+	return p.ctrl.ComputeLayout(p.app.CurrentID, winW, stageW).SplitRendered
+}
+
+// BuildStageTopRow 在 macOS 窗口顶行绘制左右双屏标题栏与居中 20px 竖向分隔线；
+// 窄屏退化单屏时返回 false，由宿主回落到标准单屏顶行（避免出现双层标题栏）。
+func (p *Plugin) BuildStageTopRow(
+	c *ui.Context,
+	pal theme.Palette,
+	width, stageH, leftPad, rightPad float32,
+	renderTitle func(req stateplugins.StagePaneTopRowReq),
+) bool {
+	if !p.enabled.Load() || !p.ctrl.Active() || p.app == nil {
+		return false
+	}
+	winW := p.windowWidth(c)
+	if winW <= 0 {
+		winW = width
+	}
+	lay := p.ctrl.ComputeLayout(p.app.CurrentID, winW, width)
+	if !lay.SplitRendered || len(lay.Panes) < 2 {
+		return false
+	}
+	m := p.messages(c)
+	ui.Row(c.Key("split-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch).Children(func() {
+		p.buildTopRowPane(c, pal, m, lay.Panes[0], stageH, leftPad, 10, renderTitle)
+		ui.Box(c.Key("split-top-divider")).Width(splitdomain.DividerWidth).Shrink(0).FillHeight().Center().Children(func() {
+			ui.Box(c).Width(splitdomain.DividerWidth).Height(splitTopDividerHeight).Background(pal.LineFloat)
+		})
+		p.buildTopRowPane(c, pal, m, lay.Panes[1], stageH, 10, rightPad, renderTitle)
+	})
+	return true
+}
+
+func (p *Plugin) buildTopRowPane(
+	c *ui.Context,
+	pal theme.Palette,
+	m locales.Messages,
+	slot splitdomain.PaneSlot,
+	stageH, padLeft, padRight float32,
+	renderTitle func(req stateplugins.StagePaneTopRowReq),
+) {
+	slotID := slot.PaneID
+	sessionID := slot.SessionID
+	row := ui.Row(c.Key("split-top-" + slotID)).FillHeight().AlignItems(ui.Stretch)
+	if renderTitle == nil {
+		row.AlignItems(ui.Center).Gap(theme.Space6).Padding(0, padRight, 0, padLeft).DragWindow()
+	}
+	if slot.Side == splitdomain.SideLeft {
+		row.Width(slot.Width).Shrink(0)
+	} else {
+		row.Grow(1).MinWidth(0)
+	}
+	focusPane := func() {
+		p.FocusPane(nil, slotID)
+	}
+	if !slot.Focused {
+		row.Opacity(splitHeaderDimOpacity)
+		row.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
+				focusPane()
+			}
+		})
+	}
+	req := stateplugins.StagePaneTopRowReq{
+		PaneID:    sideToPaneID(slot.Side),
+		SessionID: sessionID,
+		Focused:   slot.Focused,
+		Split:     true,
+		Side:      slot.Side.String(),
+		Width:     slot.Width,
+		Height:    stageH,
+		PadLeft:   padLeft,
+		PadRight:  padRight,
+		CloseTip:  m.SplitClosePane(),
+		OnClose: func(ctx *ui.Context) {
+			p.CloseScreen(ctx, sessionID)
+		},
+		OnFocus: focusPane,
+	}
+	row.Children(func() {
+		if renderTitle != nil {
+			renderTitle(req)
+			return
+		}
+		p.buildFallbackTopTitle(c, pal, m, slot, req)
+	})
+}
+
+func (p *Plugin) buildFallbackTopTitle(
+	c *ui.Context,
+	pal theme.Palette,
+	m locales.Messages,
+	slot splitdomain.PaneSlot,
+	req stateplugins.StagePaneTopRowReq,
+) {
+	if slot.SessionID != "" {
+		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(pal.InkFaint).Shrink(0)
+	}
+	ui.Text(c, p.resolveSessionTitle(slot.SessionID, m)).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+		TextColor(pal.Ink).SingleLine().Shrink(1).MinWidth(0)
+	ui.Spacer(c).MinWidth(4)
+	kit.IconButton(c, pal, kit.IconButtonSpec{
+		Key:        "split-close-" + slot.PaneID,
+		Icon:       icons.Close,
+		Label:      req.CloseTip,
+		Tooltip:    req.CloseTip,
+		Size:       28,
+		IconSize:   13,
+		Radius:     pal.RBtn,
+		ShrinkZero: true,
+		OnClick: func() {
+			if req.OnClose != nil {
+				req.OnClose(nil)
+			}
+		},
+	})
+}
+
+// BuildStageBody 接管主聊天舞台布局：渲染稳定键控左右双屏、1px 竖线 + 9px 拖拽热区与非焦点纯色压淡蒙层。
 func (p *Plugin) BuildStageBody(
 	c *ui.Context,
 	pal theme.Palette,
@@ -154,10 +281,13 @@ func (p *Plugin) buildSplitPane(
 		},
 	}
 
-	paneBox.Children(func() {
-		p.buildPaneHeader(c, pal, m, slot, isSplit)
+	inCardHeaderH := float32(0)
+	if runtime.GOOS != "darwin" {
+		inCardHeaderH = kit.MainToolbarHeight
+	}
 
-		bodyH := max(float32(0), totalH-splitPaneHeaderHeight)
+	paneBox.Children(func() {
+		bodyH := max(float32(0), totalH-inCardHeaderH)
 		bodyWrap := ui.Box(c.Key("split-body-" + slotID)).Grow(1).MinHeight(0).FillWidth()
 		if isSplit && !slot.Focused {
 			// 非焦点屏通过捕获阶段输入监听切换焦点（不靠被动 Focus 避免弹窗关闭误抢焦）。
@@ -166,9 +296,6 @@ func (p *Plugin) buildSplitPane(
 					p.FocusPane(nil, slotID)
 				}
 			})
-			if bodyWrap.Pressed() {
-				p.FocusPane(c, slotID)
-			}
 		}
 
 		bodyWrap.Children(func() {
@@ -181,72 +308,17 @@ func (p *Plugin) buildSplitPane(
 				Width:      slot.Width,
 				Height:     bodyH,
 				HeaderSlot: headerSlot,
+				OnFocus: func() {
+					p.FocusPane(nil, slotID)
+				},
 			})
 
-			// 非焦点纯色压淡蒙层：严禁模糊特效，不截断指针交互。
+			// 非焦点纯色压淡蒙层：macOS 覆满整个卡片身子（含该屏独立面板），Windows/Linux 覆在卡片首行标题栏下方。
 			if veilAlpha > 0.002 {
-				ui.Box(c.Key("split-veil-" + slotID)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				ui.Box(c.Key("split-veil-" + slotID)).Absolute().Left(0).Top(inCardHeaderH).Right(0).Bottom(0).
 					Background(pal.Shell.Alpha(veilAlpha)).IgnoreInput(true).AccessHidden(true)
 			}
 		})
-	})
-}
-
-func (p *Plugin) buildPaneHeader(
-	c *ui.Context,
-	pal theme.Palette,
-	m locales.Messages,
-	slot splitdomain.PaneSlot,
-	isSplit bool,
-) {
-	title := p.resolveSessionTitle(slot.SessionID, m)
-	slotID := slot.PaneID
-	sessionID := slot.SessionID
-
-	padRight := theme.Space10
-	// Windows/Linux 面板收起时，右上角浮动面板开关位于卡片顶行右侧，需为最右分屏顶栏让位防遮挡关闭按钮。
-	if runtime.GOOS != "darwin" && p.app != nil && !p.app.PanelOpen && (!isSplit || slot.Side == splitdomain.SideRight) {
-		padRight = kit.PanelToggleRoom
-	}
-	header := ui.Row(c.Key("split-header-"+slotID)).Height(splitPaneHeaderHeight).Shrink(0).FillWidth().
-		Padding(0, padRight, 0, theme.Space12).Gap(theme.Space6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.LineFloat)
-
-	header.Children(func() {
-		titleArea := ui.Row(c.Key("split-title-" + slotID)).Grow(1).MinWidth(0).FillHeight().
-			AlignItems(ui.Center).Gap(theme.Space6)
-		if isSplit && !slot.Focused {
-			titleArea.Opacity(splitHeaderDimOpacity)
-			titleArea.ObserveInput(func(ev ui.InputEvent) {
-				if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
-					p.FocusPane(nil, slotID)
-				}
-			})
-			if titleArea.Pressed() {
-				p.FocusPane(c, slotID)
-			}
-		}
-		titleArea.Children(func() {
-			ui.Icon(c, icons.Folder).Size(14, 14).TextColor(pal.InkFaint).Shrink(0)
-			ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).SingleLine().Shrink(1).MinWidth(0)
-		})
-
-		if isSplit {
-			kit.IconButton(c, pal, kit.IconButtonSpec{
-				Key:        "split-close-" + slotID,
-				Icon:       icons.Close,
-				Label:      m.SplitClosePane(),
-				Tooltip:    m.SplitClosePane(),
-				Size:       24,
-				IconSize:   13,
-				Radius:     pal.RSM,
-				ShrinkZero: true,
-				OnClick: func() {
-					p.CloseScreen(nil, sessionID)
-				},
-			})
-		}
 	})
 }
 

@@ -302,6 +302,7 @@ func (a *view) buildDiagnosticsOverlays(c *ui.Context, p theme.Palette) {
 	if HasDiagnosticsPopoverOpen(a.App) {
 		diagpanel.BuildTraceOverlays(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true))
 	}
+	a.buildPluginPanelOverlays(c, p)
 }
 
 func (a *view) nowOrTime() time.Time {

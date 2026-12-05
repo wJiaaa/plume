@@ -38,6 +38,7 @@ func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 		TailKey:      ui.KeyU,
 		Multiple:     false,
 		Order:        30,
+		Available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
 	}}
 }
 

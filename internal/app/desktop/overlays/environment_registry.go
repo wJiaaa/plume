@@ -301,15 +301,23 @@ func mergeEnvironmentSections(base, extra []envview.SectionSnapshot) []envview.S
 }
 
 func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
-	if a.CurrentID == "" {
+	a.buildEnvironmentToggleFor(c, p, a.CurrentID, "", true)
+}
+
+func (a *view) buildEnvironmentToggleFor(c *ui.Context, p theme.Palette, sessionID, keyPrefix string, focused bool) {
+	if sessionID == "" {
 		return
 	}
 	m := locales.In(c.Locale())
-	host := a.environmentHost(c, m, false)
+	var sv *state.SessionView
+	if a.Views != nil {
+		sv = a.Views[sessionID]
+	}
+	host := a.environmentHostFor(c, m, sessionID, sv, false)
 	ctx := a.environmentProviderCtx(c, m, host, false)
 	reg := a.ensureEnvRegistry()
 	extra := a.pluginEnvironmentSections(m, host, ctx.ProjectID)
-	if len(extra) == 0 {
+	if len(extra) == 0 && keyPrefix == "" && focused {
 		reg.BuildToggle(c, p, ctx)
 		return
 	}
@@ -325,7 +333,7 @@ func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
 		})
 	}
 	snaps = mergeEnvironmentSections(snaps, extra)
-	envview.BuildToggle(c, p, m, &a.EnvCard, host, snaps)
+	envview.BuildToggleScoped(c, p, m, &a.EnvCard, host, snaps, keyPrefix, focused)
 }
 
 func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {

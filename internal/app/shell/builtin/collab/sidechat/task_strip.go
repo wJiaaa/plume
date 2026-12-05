@@ -1,4 +1,4 @@
-// task_strip.go 实现侧边聊天输入框上方的 ChildTasks 实时回执条（TaskStrip）以及交办卡/设置页共用的模型下拉弹层。
+// task_strip.go 实现对齐 Electron TaskStrip 的轻量化无边框回执行，以及交办卡/设置页共用的模型下拉弹层。
 package sidechat
 
 import (
@@ -11,91 +11,96 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildTaskStrip 在子会话输入框上方渲染 ChildTasks 实时回执状态条（排队/运行/完成/失败/取消）。
+const recentCompletedTasksKept = 3
+
+// buildTaskStrip 在侧边聊天转录与输入框之间渲染无边框、无底色的极简回执行（对齐 Electron TaskStrip.tsx）：
+// 仅保留最近 3 条已收场（完成/失败/随主会话中断）+ 全部排队/运行中任务，操作按钮仅在悬停时显露。
 func (p *Plugin) buildTaskStrip(c *ui.Context, pal theme.Palette, tr sideMessages, parentID, childID string) {
 	if p.app == nil || p.app.AgentRuntime.ChildTasks == nil || childID == "" {
 		return
 	}
-	tasks := p.app.AgentRuntime.ChildTasks.ListForChild(childID)
-	if len(tasks) == 0 {
+	all := p.app.AgentRuntime.ChildTasks.ListForChild(childID)
+	if len(all) == 0 {
 		return
 	}
 
-	p.mu.RLock()
-	collapsed := p.taskStripCollapsed[childID]
-	p.mu.RUnlock()
-
-	ui.Column(c.Key("sidechat-taskstrip-"+childID)).FillWidth().Margin(0, theme.Space8, theme.Space6, theme.Space8).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Clip().Children(func() {
-		hdr := ui.ButtonBase(c.Key("sidechat-taskstrip-hdr-"+childID)).FillWidth().Height(26).
-			Padding(0, theme.Space8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Label(tr.TaskStripHeader(len(tasks)))
-		if hdr.Hovered() {
-			pal.Hover(hdr.Background(pal.CardHover))
-		} else {
-			pal.Hover(hdr.Background(ui.Transparent))
+	var recentDone []delivery.ChildTask
+	var active []delivery.ChildTask
+	for _, tk := range all {
+		switch tk.Status {
+		case delivery.ChildTaskQueued, delivery.ChildTaskRunning:
+			active = append(active, tk)
+		case delivery.ChildTaskDone, delivery.ChildTaskFailed:
+			recentDone = append(recentDone, tk)
+		case delivery.ChildTaskCancelled:
+			if tk.CancelledBy == "stop" {
+				recentDone = append(recentDone, tk)
+			}
 		}
-		hdr.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Icon(c, icons.ListChecks).Size(12.5, 12.5).TextColor(pal.InkMuted).Shrink(0)
-				ui.Text(c, tr.TaskStripHeader(len(tasks))).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).
-					TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-				chevIcon := icons.ChevronDown
-				if collapsed {
-					chevIcon = icons.Chevron
-				}
-				ui.Icon(c, chevIcon).Size(11, 11).TextColor(pal.InkFaint).Shrink(0)
+	}
+	if len(recentDone) > recentCompletedTasksKept {
+		recentDone = recentDone[len(recentDone)-recentCompletedTasksKept:]
+	}
+	shown := make([]delivery.ChildTask, 0, len(recentDone)+len(active))
+	shown = append(shown, recentDone...)
+	shown = append(shown, active...)
+	if len(shown) == 0 {
+		return
+	}
+
+	ui.Column(c.Key("sidechat-taskstrip-"+childID)).FillWidth().Shrink(0).
+		Padding(0, theme.Space8, theme.Space4, theme.Space8).Gap(1).Children(func() {
+		for _, task := range shown {
+			p.buildTaskStripRow(c, pal, tr, parentID, task)
+		}
+	})
+}
+
+func (p *Plugin) buildTaskStripRow(c *ui.Context, pal theme.Palette, tr sideMessages, parentID string, tk delivery.ChildTask) {
+	title := strings.TrimSpace(tk.Title)
+	if title == "" {
+		title = strings.TrimSpace(tk.Instruction)
+	}
+	ic, icCol, statusText := taskRowLook(tk.Status, pal, tr)
+	tip := title + "\n\n" + statusText
+
+	row := ui.Row(c.Key("sidechat-task-row-"+tk.ID)).FillWidth().AlignItems(ui.Center).
+		Padding(theme.Space4, theme.Space6).Gap(theme.Space8).Radius(pal.RSM).Tooltip(tip)
+	hovered := row.Hovered()
+	bg := ui.Transparent
+	if hovered {
+		bg = pal.CardHover
+	}
+	pal.Hover(row.Background(bg))
+
+	row.Children(func() {
+		ui.Icon(c, ic).Size(12, 12).TextColor(icCol).Shrink(0)
+		ui.Text(c, title).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
+
+		if tk.Status == delivery.ChildTaskQueued {
+			btn := ui.ButtonBase(c.Key("sidechat-task-cancel-"+tk.ID)).Size(18, 18).Radius(pal.RXS).
+				Center().Cursor(ui.CursorPointer).Shrink(0).Label(tr.CancelTaskTooltip()).Tooltip(tr.CancelTaskTooltip())
+			btnHovered := btn.Hovered()
+			op := float32(0)
+			if hovered || btnHovered {
+				op = 1
+			}
+			btnBg := ui.Transparent
+			if btnHovered {
+				btnBg = pal.Elevated
+			}
+			pal.Hover(btn.Background(btnBg).Opacity(op))
+			btn.Children(func() {
+				ui.Icon(c, icons.Close).Size(11, 11).TextColor(pal.InkMuted)
 			})
-		})
-		hdr.OnClick(func() {
-			p.mu.Lock()
-			p.taskStripCollapsed[childID] = !p.taskStripCollapsed[childID]
-			p.mu.Unlock()
-		})
-
-		if collapsed {
-			return
-		}
-		for _, task := range tasks {
-			tk := task
-			tone, statusLabel := taskStatusBadge(tk.Status, tr)
-			ui.Row(c.Key("sidechat-task-row-"+tk.ID)).FillWidth().MinHeight(26).
-				Padding(theme.Space4, theme.Space8).Gap(theme.Space6).AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-				display.Badge(c, pal, display.BadgeSpec{
-					Key:      "sidechat-task-badge-" + tk.ID,
-					Text:     statusLabel,
-					Tone:     tone,
-					Dot:      true,
-					FontSize: theme.FontMicro,
-				})
-				title := strings.TrimSpace(tk.Title)
-				if title == "" {
-					title = tk.Instruction
-				}
-				ui.Text(c, title).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
-				if tk.Status == delivery.ChildTaskQueued {
-					action.IconButton(c, pal, action.IconSpec{
-						Key:        "sidechat-task-cancel-" + tk.ID,
-						Icon:       icons.Close,
-						Label:      tr.CancelTaskTooltip(),
-						Tooltip:    tr.CancelTaskTooltip(),
-						Size:       18,
-						IconSize:   10.5,
-						Radius:     pal.RSM,
-						ShrinkZero: true,
-						OnClick: func() {
-							p.cancelDispatchedTask(parentID, tk.ID)
-						},
-					})
-				}
+			btn.OnClick(func() {
+				p.cancelDispatchedTask(parentID, tk.ID)
+				c.Invalidate()
 			})
 		}
 	})
@@ -115,20 +120,20 @@ func (p *Plugin) cancelDispatchedTask(parentID, taskID string) {
 	}
 }
 
-func taskStatusBadge(st delivery.ChildTaskStatus, tr sideMessages) (display.BadgeTone, string) {
+func taskRowLook(st delivery.ChildTaskStatus, pal theme.Palette, tr sideMessages) (*ui.SVG, ui.Color, string) {
 	switch st {
 	case delivery.ChildTaskQueued:
-		return display.BadgeInfo, tr.TaskStatusQueued()
+		return icons.Clock, pal.InkFaint, tr.TaskStatusQueued()
 	case delivery.ChildTaskRunning:
-		return display.BadgeWarning, tr.TaskStatusRunning()
+		return icons.RefreshCw, pal.InkMuted, tr.TaskStatusRunning()
 	case delivery.ChildTaskDone:
-		return display.BadgeSuccess, tr.TaskStatusDone()
+		return icons.Check, pal.Ok, tr.TaskStatusDone()
 	case delivery.ChildTaskFailed:
-		return display.BadgeDanger, tr.TaskStatusFailed()
+		return icons.TriangleAlert, pal.Danger, tr.TaskStatusFailed()
 	case delivery.ChildTaskCancelled:
-		return display.BadgeNeutral, tr.TaskStatusCancelled()
+		return icons.Close, pal.InkFaint, tr.TaskStatusCancelled()
 	default:
-		return display.BadgeNeutral, string(st)
+		return icons.Clock, pal.InkFaint, string(st)
 	}
 }
 
@@ -238,7 +243,6 @@ func (p *Plugin) dispatchToExistingPeer(parent, target session.Summary, payload 
 		}
 	}
 	st.Destination = "existing"
-	st.PickingExisting = false
 	st.TargetSessionID = target.ID
 	st.TargetTitle = target.Title
 }
@@ -298,7 +302,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 	}
 	p.sendToSessionView(created.ID, payload.Instruction, nil, nil)
 	st.Destination = "new"
-	st.NewSessionOpen = false
+	st.ModelMenuOpen = false
 	st.TargetSessionID = created.ID
 	st.TargetTitle = created.Title
 }

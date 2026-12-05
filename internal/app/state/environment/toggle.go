@@ -22,6 +22,11 @@ const (
 // BuildToggle 渲染 28×28 的环境卡片开关按钮：
 // 卡片收起且存在未隐藏分区提醒时，将提醒短语以「 · 」拼接到无障碍标签与悬停提示，并在图标右上角叠加 6×6 强调色圆点。
 func BuildToggle(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
+	BuildToggleScoped(c, p, m, st, host, sections, "", true)
+}
+
+// BuildToggleScoped 按指定键前缀渲染环境卡片开关按钮，支持双分屏左右顶栏并行渲染而不发生键碰撞。
+func BuildToggleScoped(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot, keyPrefix string, bindHandle bool) {
 	if st == nil {
 		return
 	}
@@ -31,9 +36,13 @@ func BuildToggle(c *ui.Context, p theme.Palette, m locales.Messages, st *State, 
 	}
 	label := buildToggleLabel(m.EnvToggleLabel(), noted)
 
-	ui.Box(c.Key("env-toggle-wrap")).Size(theme.HeightMD, theme.HeightMD).Shrink(0).Children(func() {
+	var handle *ui.Handle
+	if bindHandle {
+		handle = &st.ToggleBtn
+	}
+	ui.Box(c.Key(keyPrefix+"env-toggle-wrap")).Size(theme.HeightMD, theme.HeightMD).Shrink(0).Children(func() {
 		action.IconButton(c, p, action.IconSpec{
-			Key:         "env-toggle",
+			Key:         keyPrefix + "env-toggle",
 			Icon:        icons.SquareMenu,
 			Label:       label,
 			Tooltip:     label,
@@ -44,7 +53,7 @@ func BuildToggle(c *ui.Context, p theme.Palette, m locales.Messages, st *State, 
 			Expanded:    host.Prefs.Open,
 			HasExpanded: true,
 			ShrinkZero:  true,
-			Handle:      &st.ToggleBtn,
+			Handle:      handle,
 			OnClick: func() {
 				next := host.Prefs.Normalized()
 				next.Open = !next.Open
@@ -57,7 +66,7 @@ func BuildToggle(c *ui.Context, p theme.Palette, m locales.Messages, st *State, 
 			},
 		})
 		if len(noted) > 0 {
-			ui.Box(c.Key("env-toggle-dot")).Absolute().Top(toggleDotTop).Right(toggleDotRight).
+			ui.Box(c.Key(keyPrefix+"env-toggle-dot")).Absolute().Top(toggleDotTop).Right(toggleDotRight).
 				Size(toggleDotSize, toggleDotSize).Radius(toggleDotSize / 2).
 				Background(p.Accent).IgnoreInput(true)
 		}

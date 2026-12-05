@@ -476,11 +476,11 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	if !reg.IsEnabled("plume.split-view") {
 		t.Fatal("expected plume.split-view registered and enabled by default")
 	}
-	if reg.SettingsContributorFor("plume.split-view") == nil {
-		t.Fatal("expected plume.split-view to implement SettingsContributor")
+	if reg.SettingsContributorFor("plume.split-view") != nil {
+		t.Fatal("plume.split-view must not expose a SettingsContributor card (aligned with Electron)")
 	}
-	if len(reg.StageLayoutContributors()) == 0 || len(reg.SidebarContributors()) == 0 || len(reg.CommandContributors()) == 0 {
-		t.Fatal("expected plume.split-view stage/sidebar/command contributors enabled")
+	if len(reg.StageLayoutContributors()) == 0 || len(reg.SidebarContributors()) == 0 {
+		t.Fatal("expected plume.split-view stage/sidebar contributors enabled")
 	}
 
 	// 热停用后应立即注销并可重新启用。
@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证 M1+M3+M4+M5 默认注册的全部 7 个进程内原生内置插件均已激活就绪。
+	// 验证 M1+M3+M4+M5 默认注册的全部 7 个进程内原生内置插件均已激活就绪（其中 6 个带设置表单，split-view 无设置卡片）。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -514,7 +514,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		if !reg.IsEnabled(id) {
 			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
 		}
-		if reg.SettingsContributorFor(id) == nil {
+		if id != "plume.split-view" && reg.SettingsContributorFor(id) == nil {
 			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
 		}
 	}

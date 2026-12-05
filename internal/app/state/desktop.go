@@ -150,13 +150,24 @@ type PopoutWindow interface {
 
 type PopoutWindowFactory func(opts mygo.WindowOptions) PopoutWindow
 
-// sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建。
+// sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建，
+// 并在双会话分屏下为左右两屏分别提供独立的展开态、排布比例与滚动/拖拽状态。
 type SessionPanelState struct {
-	Open        bool
-	Maximized   bool
-	Width       float32
-	Tabs        []*PanelTab
-	ActiveTabID int
+	Open           bool
+	Maximized      bool
+	Width          float32
+	VerticalShare  float32
+	Tabs           []*PanelTab
+	ActiveTabID    int
+	TabScroll      ui.ScrollState
+	PanelHandle    ui.Handle
+	PanelRect      ui.Rect
+	RowDragActive  bool
+	RowDragStartW  float32
+	RowDragDeltaX  float32
+	VertDragActive bool
+	VertDragStartH float32
+	VertDragDeltaY float32
 }
 
 // SessionWindowArgHintCache 缓存独立会话窗口的斜杠命令参数提示扫描快照。

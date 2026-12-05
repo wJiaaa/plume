@@ -144,55 +144,7 @@ func (r *Registry) FindDeliveryRowContributor(req DeliveryRowReq) ChatCardContri
 	return nil
 }
 
-// PanelTabContributors 返回所有已启用的 PanelTabContributor。
-func (r *Registry) PanelTabContributors() []PanelTabContributor {
-	return collectContributors[PanelTabContributor](r)
-}
-
-// PanelSpecs 聚合全部插件面板声明并按 (Order, Kind) 稳定排序。
-func (r *Registry) PanelSpecs(m locales.Messages) []PluginPanelSpec {
-	var out []PluginPanelSpec
-	for _, pc := range r.PanelTabContributors() {
-		out = append(out, pc.PanelSpecs(m)...)
-	}
-	slices.SortStableFunc(out, func(a, b PluginPanelSpec) int {
-		if c := cmp.Compare(a.Order, b.Order); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Kind, b.Kind)
-	})
-	return out
-}
-
-// PanelTabContributorFor 返回声明了指定面板类型 kind 的首个已启用贡献者。
-func (r *Registry) PanelTabContributorFor(kind string, m locales.Messages) PanelTabContributor {
-	if kind == "" {
-		return nil
-	}
-	for _, pc := range r.PanelTabContributors() {
-		for _, spec := range pc.PanelSpecs(m) {
-			if spec.Kind == kind {
-				return pc
-			}
-		}
-	}
-	return nil
-}
-
-// CleanupPanelTab 通知声明了目标面板类型的贡献者回收对应标签页运行态资源。
-func (r *Registry) CleanupPanelTab(tabID int, kind string) {
-	if pc := r.PanelTabContributorFor(kind, locales.Messages{}); pc != nil {
-		pc.CleanupPanelTab(tabID, kind)
-	}
-}
-
-// PanelConsumesEscape 询问目标面板类型的贡献者当前 Escape 是否应被面板内部消费。
-func (r *Registry) PanelConsumesEscape(c *ui.Context, tabID int, kind string) bool {
-	if pc := r.PanelTabContributorFor(kind, locales.Messages{}); pc != nil {
-		return pc.PanelConsumesEscape(c, tabID, kind)
-	}
-	return false
-}
+// PanelTabContributor 派发方法定义于 dispatch_panel.go。
 
 // CommandContributors 返回所有已启用的 CommandContributor。
 func (r *Registry) CommandContributors() []CommandContributor {

@@ -189,6 +189,9 @@ func (a *view) addTerminalTab(c *ui.Context) {
 // 可多开面板新开一个标签；单实例面板已打开则切过去；当前停在开始页时原地替换它。
 func (a *view) launchPanelKind(c *ui.Context, kind state.PanelTabKind) {
 	a.ClosePanelAddMenu()
+	if !a.canOpenPanelKind(c, kind) {
+		return
+	}
 	switch kind {
 	case state.PanelFiles:
 		files.OpenFilesPanel(a.App, c)
@@ -224,6 +227,9 @@ func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 			a.closePanel(c)
 			return
 		}
+	}
+	if !a.canOpenPanelKind(c, kind) {
+		return
 	}
 	switch kind {
 	case state.PanelFiles:
@@ -291,11 +297,17 @@ func (a *view) selectPanelTab(c *ui.Context, id int) {
 func (a *view) closePanelTab(c *ui.Context, id int) {
 	a.ClosePanelAddMenu()
 	for _, tab := range a.PanelTabs {
-		if tab.Id == id && terminal.PanelTabNeedsCloseConfirm(a.App, tab) {
+		if tab.Id != id {
+			continue
+		}
+		if terminal.PanelTabNeedsCloseConfirm(a.App, tab) {
 			a.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
 				TabID: tab.Id,
 				Title: PanelTabLabel(tab),
 			}
+			return
+		}
+		if a.interceptPluginPanelClose(c, tab) {
 			return
 		}
 	}
@@ -352,18 +364,6 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 	if c != nil {
 		c.Invalidate()
 	}
-}
-
-// focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
-func (a *view) focusActivePaneComposer(c *ui.Context) {
-	if c == nil {
-		return
-	}
-	if cp := a.ActivePane(); cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		cp.Composer.InputHandle.Focus(c)
-		return
-	}
-	a.InputHandle.Focus(c)
 }
 
 func (a *view) cleanupPanelTab(tab *state.PanelTab) {

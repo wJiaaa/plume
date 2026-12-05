@@ -121,14 +121,20 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		ID: "act-panel", Group: m.CmdKGroupPanel(), Title: panelLabel, Subtitle: kit.CtrlShortcutLabel("`"), Icon: icons.SquareTerminal,
 		Run: func(c *ui.Context) { a.Bus.TogglePanelKindShortcut(c, state.PanelTerminal) },
 	}, "terminal")
-	add(CmdKEntry{
-		ID: "act-files-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenFiles(), Subtitle: kit.ShortcutLabel("P"), Icon: icons.FolderOpen,
-		Run: func(c *ui.Context) { a.Bus.OpenFilesPanel(c) },
-	}, "files", "tree", "explorer")
-	add(CmdKEntry{
-		ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("G"), Icon: icons.GitBranch,
-		Run: func(c *ui.Context) { a.Bus.OpenGitPanel(c) },
-	}, "git", "diff", "commit")
+	hasSession := strings.TrimSpace(a.ActiveSessionID()) != ""
+	hasCWD := strings.TrimSpace(a.CurrentSessionCWD()) != ""
+	if hasSession && hasCWD {
+		add(CmdKEntry{
+			ID: "act-files-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenFiles(), Subtitle: kit.ShortcutLabel("P"), Icon: icons.FolderOpen,
+			Run: func(c *ui.Context) { a.Bus.OpenFilesPanel(c) },
+		}, "files", "tree", "explorer")
+	}
+	if hasCWD {
+		add(CmdKEntry{
+			ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("G"), Icon: icons.GitBranch,
+			Run: func(c *ui.Context) { a.Bus.OpenGitPanel(c) },
+		}, "git", "diff", "commit")
+	}
 	add(CmdKEntry{
 		ID: "act-skin-studio", Group: m.CmdKGroupPanel(), Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
 		Run: func(c *ui.Context) { a.Bus.OpenSkinStudioPanel(c) },

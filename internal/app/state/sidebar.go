@@ -18,6 +18,8 @@ type ChatSplitState struct {
 	// stageW 是当前帧对话主区的实际布局宽（主区扣除侧栏、面板与插件停靠区后的净宽），
 	// 让消息流和输入框当帧就拿到准确留白，不必滞后一帧读 Bounds()。
 	StageW float32
+	// Share 记录当前内存态分屏左屏占比（仅用于同帧布局签名检测，不持久化落盘）。
+	Share float32
 }
 
 type ProjectMenuState struct {

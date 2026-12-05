@@ -29,16 +29,6 @@ func (a *view) buildFilesPane(c *ui.Context, tab *state.PanelTab, p theme.Palett
 		if st.DragActivePath != "" {
 			ResetFilesDragState(st)
 		}
-		kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("files-empty-%d", tab.Id),
-			Icon:      icons.FolderOpen,
-			Title:     m.FilesEmptyTitle(),
-			Subtitle:  m.FilesEmptySubtitle(),
-			PadBottom: 20,
-			Actions: func() {
-				kit.PanelActionButton(c, "files-add-project", m.CmdKAddProject(), p, a.Bus.AddProjectFromDialog)
-			},
-		})
 		return
 	}
 

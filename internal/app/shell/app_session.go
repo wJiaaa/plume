@@ -26,30 +26,42 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) currentTitle(m locales.Messages) string {
-	for _, summary := range a.Sessions {
-		if summary.ID == a.CurrentID && summary.Title != "" {
-			return summary.Title
-		}
+func (a *app) sessionTitleOrFallback(sessionID string, m locales.Messages) string {
+	if t := a.sessionTitleByID(sessionID); t != "" {
+		return t
 	}
 	return m.TrayNewSessionFallback()
 }
 
+func (a *app) currentTitle(m locales.Messages) string {
+	return a.sessionTitleOrFallback(a.CurrentID, m)
+}
+
 // buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）。
 func (a *app) buildChatTitleControl(c *ui.Context, p theme.Palette) {
+	a.buildChatTitleControlFor(c, p, a.CurrentID, "", &a.ChatTitleMenuHandle)
+}
+
+// buildChatTitleControlFor 为指定会话与窗格句柄画顶行标题与「更多」会话菜单（单屏与双分屏共用）。
+func (a *app) buildChatTitleControlFor(c *ui.Context, p theme.Palette, sessionID, keySuffix string, handle *ui.Handle) {
 	m := locales.In(c.Locale())
-	ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
-	ui.Text(c, a.currentTitle(m)).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-	if a.CurrentID == "" {
+	if sessionID != "" {
+		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
+	}
+	ui.Text(c, a.sessionTitleOrFallback(sessionID, m)).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+	if sessionID == "" {
 		return
 	}
-	sessionID := a.CurrentID
 	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor
+	btnKey := "chat-title-menu"
+	if keySuffix != "" {
+		btnKey = "chat-title-menu-" + keySuffix
+	}
 	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key: "chat-title-menu", Icon: icons.MoreHorizontal,
+		Key: btnKey, Icon: icons.MoreHorizontal,
 		Label: m.SidebarSessionActions(), Tooltip: m.SidebarSessionActions(), NoTooltip: menuOpen,
 		Size: 28, IconSize: 15, Radius: p.RBtn,
-		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Handle: &a.ChatTitleMenuHandle,
+		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Handle: handle,
 		OnClick: func() {
 			if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor {
 				a.CloseSessionMenu()

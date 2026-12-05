@@ -14,6 +14,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -127,15 +128,22 @@ func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 		p.Reduced = true
 		w, hh := c.Size()
 		h.app.LastWinW = w
-		h.plugin.BuildStageBody(c, p, w, hh, func(req stateplugins.PaneRenderReq) {
-			lastReqs[req.PaneID] = req
-			body := ui.Box(c.Key("body-content-" + req.PaneID)).Fill().Background(p.Accent)
-			ui.Local(body, "mount-marker", func() int {
-				mounts[req.PaneID]++
-				return mounts[req.PaneID]
+		ui.Column(c.Key("ui-test-root")).Fill().Children(func() {
+			ui.Row(c.Key("ui-test-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().Children(func() {
+				h.plugin.BuildStageTopRow(c, p, w, hh-kit.MainToolbarHeight, 10, 10, nil)
 			})
-			body.Children(func() {
-				ui.Text(c, "Body:"+req.SessionID).FontSize(13).TextColor(p.Ink)
+			ui.Row(c.Key("ui-test-body")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				h.plugin.BuildStageBody(c, p, w, hh-kit.MainToolbarHeight, func(req stateplugins.PaneRenderReq) {
+					lastReqs[req.PaneID] = req
+					body := ui.Box(c.Key("body-content-" + req.PaneID)).Fill().Background(p.Accent)
+					ui.Local(body, "mount-marker", func() int {
+						mounts[req.PaneID]++
+						return mounts[req.PaneID]
+					})
+					body.Children(func() {
+						ui.Text(c, "Body:"+req.SessionID).FontSize(13).TextColor(p.Ink)
+					})
+				})
 			})
 		})
 	}, 1200, 720)
@@ -229,7 +237,7 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 			h.plugin.Controller().Share(), h.plugin.drag.active)
 	}
 
-	// 2. 真实向右拖拽 +120px（总宽 1200 → share=0.6），松手持久化 ChatSplitRatio。
+	// 2. 真实向右拖拽 +120px（总宽 1200 → share=0.6），仅保留在内存态，不写盘也不改写 Prefs.ChatSplitRatio。
 	tester.Press(cx, cy)
 	tester.Move(cx+120, cy)
 	tester.Release(cx+120, cy)
@@ -240,15 +248,13 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 	if h.plugin.drag.active {
 		t.Fatal("drag state must clear on release")
 	}
-	if math.Abs(float64(h.app.Prefs.ChatSplitRatio-h.plugin.Controller().Share())) > 0.001 {
-		t.Fatalf("expected Prefs.ChatSplitRatio synced: pref=%v ctrl=%v", h.app.Prefs.ChatSplitRatio, h.plugin.Controller().Share())
+	if h.app.Prefs.ChatSplitRatio != 0 {
+		t.Fatalf("aligned with Electron: drag share must stay in-memory without writing Prefs.ChatSplitRatio, got %v", h.app.Prefs.ChatSplitRatio)
 	}
 	h.app.PrefsWriter.Close()
-	rawPrefs, err := os.ReadFile(prefstore.Path(h.dir))
-	if err != nil || !strings.Contains(string(rawPrefs), `"chatSplitRatio"`) {
-		t.Fatalf("expected chatSplitRatio persisted on disk: err=%v raw=%s", err, string(rawPrefs))
+	if rawPrefs, err := os.ReadFile(prefstore.Path(h.dir)); err == nil && strings.Contains(string(rawPrefs), `"chatSplitRatio"`) {
+		t.Fatalf("aligned with Electron: chatSplitRatio must not be persisted on disk: raw=%s", string(rawPrefs))
 	}
-	// 重建 writer 供后续持久化断言。
 	h.app.PrefsWriter = prefstore.NewWriter(h.dir, nil)
 
 	// 3. 拖拽中途触发 PressCanceled：立即清态并回滚至起点比例，不卡死。
@@ -269,13 +275,12 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 		t.Fatalf("PressCanceled should rollback share to %v, got %v", shareBeforeCancel, h.plugin.Controller().Share())
 	}
 
-	// 4. 双击分割线复位 0.5。
+	// 4. 双击分割线复位 0.5（仅更新内存态）。
 	tester.ClickAt(cx2, cy)
 	tester.ClickAt(cx2, cy)
 	tester.Frame()
-	if h.plugin.Controller().Share() != splitdomain.DefaultShare || h.app.Prefs.ChatSplitRatio != splitdomain.DefaultShare {
-		t.Fatalf("double-click must reset share to 0.5: ctrl=%v pref=%v",
-			h.plugin.Controller().Share(), h.app.Prefs.ChatSplitRatio)
+	if h.plugin.Controller().Share() != splitdomain.DefaultShare {
+		t.Fatalf("double-click must reset share to 0.5: ctrl=%v", h.plugin.Controller().Share())
 	}
 
 	// 5. 聚焦分割线后键盘 ArrowRight(+16px)、Shift+ArrowLeft(-64px) 与 Home 复位。
@@ -319,33 +324,41 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 	stageW := float32(1200)
 	rightMounts := 0
 	var renderedSessions []string
+	var lastTopRendered bool
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
 		p.Reduced = true
 		renderedSessions = renderedSessions[:0]
-		h.plugin.BuildStageBody(c, p, stageW, 640, func(req stateplugins.PaneRenderReq) {
-			renderedSessions = append(renderedSessions, req.SessionID)
-			box := ui.Box(c.Key("deg-body-" + req.PaneID)).Fill()
-			if req.PaneID == pane.SecondaryID {
-				ui.Local(box, "m", func() int {
-					rightMounts++
-					return rightMounts
+		ui.Column(c.Key("deg-root")).Fill().Children(func() {
+			ui.Row(c.Key("deg-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().Children(func() {
+				lastTopRendered = h.plugin.BuildStageTopRow(c, p, stageW, 600, 10, 10, nil)
+			})
+			ui.Row(c.Key("deg-body-row")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				h.plugin.BuildStageBody(c, p, stageW, 600, func(req stateplugins.PaneRenderReq) {
+					renderedSessions = append(renderedSessions, req.SessionID)
+					box := ui.Box(c.Key("deg-body-" + req.PaneID)).Fill()
+					if req.PaneID == pane.SecondaryID {
+						ui.Local(box, "m", func() int {
+							rightMounts++
+							return rightMounts
+						})
+					}
 				})
-			}
+			})
 		})
 	}, 1200, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
-	if !slices.Equal(renderedSessions, []string{"s1", "s2"}) {
-		t.Fatalf("expected dual render [s1 s2], got %v", renderedSessions)
+	if !lastTopRendered || !slices.Equal(renderedSessions, []string{"s1", "s2"}) {
+		t.Fatalf("expected dual render [s1 s2] with split top row, top=%v rendered=%v", lastTopRendered, renderedSessions)
 	}
 
 	stageW = 800
 	tester.Frame()
-	if !slices.Equal(renderedSessions, []string{"s2"}) || !h.plugin.IsStageActive() {
-		t.Fatalf("stage < 841px should degrade to single focused [s2] keeping memory active: rendered=%v active=%v",
-			renderedSessions, h.plugin.IsStageActive())
+	if lastTopRendered || !slices.Equal(renderedSessions, []string{"s2"}) || !h.plugin.IsStageActive() {
+		t.Fatalf("stage < 841px should degrade to single focused [s2] and fall back top row: top=%v rendered=%v active=%v",
+			lastTopRendered, renderedSessions, h.plugin.IsStageActive())
 	}
 	if vis := h.plugin.VisibleSessionIDs(); !slices.Equal(vis, []string{"s2"}) {
 		t.Fatalf("degraded VisibleSessionIDs should only contain focused [s2], got %v", vis)
@@ -353,35 +366,9 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 
 	stageW = 1200
 	tester.Frame()
-	if !slices.Equal(renderedSessions, []string{"s1", "s2"}) || rightMounts != 1 {
-		t.Fatalf("widening back to 1200px must auto-restore [s1 s2] without remounting right pane: rendered=%v mounts=%d",
-			renderedSessions, rightMounts)
-	}
-
-	// 3. 设置面板 SettingsContributor：渲染当前比例、点击 40/60、60/40 与一键重置 50/50。
-	settingsTester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
-		p.Reduced = true
-		h.plugin.BuildSettingsBody(c, p, m)
-	}, 640, 240)
-	settingsTester.SetLocale("zh-Hans")
-	settingsTester.Frame()
-	if !settingsTester.HasText(m.SplitSettingsRatioValue(50, 50)) {
-		t.Fatalf("expected 50%%/50%% badge in settings, got %q", settingsTester.Texts())
-	}
-	if err := settingsTester.Click(m.SplitSettingsPreset4060()); err != nil {
-		t.Fatalf("click 40/60 preset failed: %v", err)
-	}
-	settingsTester.Frame()
-	if math.Abs(float64(h.app.Prefs.ChatSplitRatio-0.4)) > 0.001 || !settingsTester.HasText(m.SplitSettingsRatioValue(40, 60)) {
-		t.Fatalf("expected 40/60 applied, ratio=%v texts=%q", h.app.Prefs.ChatSplitRatio, settingsTester.Texts())
-	}
-	if err := settingsTester.Click(m.SplitSettingsReset()); err != nil {
-		t.Fatalf("click reset ratio failed: %v", err)
-	}
-	settingsTester.Frame()
-	if math.Abs(float64(h.app.Prefs.ChatSplitRatio-0.5)) > 0.001 {
-		t.Fatalf("expected reset to 0.5, got %v", h.app.Prefs.ChatSplitRatio)
+	if !lastTopRendered || !slices.Equal(renderedSessions, []string{"s1", "s2"}) || rightMounts != 1 {
+		t.Fatalf("widening back to 1200px must auto-restore [s1 s2] without remounting right pane: top=%v rendered=%v mounts=%d",
+			lastTopRendered, renderedSessions, rightMounts)
 	}
 	if !deskwin.IsSessionHighlightedInSidebar(h.app, "s1") || !deskwin.IsSessionHighlightedInSidebar(h.app, "s2") {
 		t.Fatal("both split sessions must remain highlighted in sidebar")

@@ -1,15 +1,16 @@
-// sidechat_collab_ui_test.go 使用 ui.NewTester 验证 DispatchCard 四去向与 OpenSession 跳转、/btw、划选提问、排队条带附件转移与设置表单。
+// sidechat_collab_ui_test.go 使用 ui.NewTester 验证 Electron 风格 DispatchCard 整行去处列表与收束过程行、/btw、划选提问、排队条带附件转移与设置表单。
 package sidechat
 
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -20,9 +21,9 @@ import (
 
 func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	h := newSideChatHarness(t)
-	_, sideID, err := h.plugin.openNewSideTab(h.parent.ID, sideMessages{en: false})
+	_, sideID, err := h.plugin.openNewSideBinding(h.parent.ID)
 	if err != nil {
-		t.Fatalf("openNewSideTab: %v", err)
+		t.Fatalf("openNewSideBinding: %v", err)
 	}
 
 	makeReq := func(callID, title, inst string) stateplugins.ToolCardReq {
@@ -59,28 +60,27 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	}, 460, 520)
 	tester.SetLocale("zh-Hans")
 
-	// 去向 1：交给主会话。
+	// 去向 1：交给主会话（选后收束为单行过程行）。
 	tester.Frame()
+	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
+		dumpSideChatPNG(t, filepath.Join(dir, "sidechat_dispatch_card_light.png"), tester.Image())
+	}
 	if err := tester.Click("交给主会话"); err != nil {
 		t.Fatalf("click send to main failed: %v", err)
 	}
 	tester.Frame()
 	if !tester.HasText("已交给主会话") {
-		t.Fatalf("expected sent-to-main status, texts=%q", tester.Texts())
+		t.Fatalf("expected sent-to-main flow row, texts=%q", tester.Texts())
 	}
 	if tasks := h.app.AgentRuntime.ChildTasks.ListForChild(sideID); len(tasks) != 1 {
 		t.Fatalf("expected 1 ChildTask enqueued, got %+v", tasks)
 	}
 
-	// 去向 2：交给已开会话接着做 + 点击已开会话跳转行调用 OpenSession。
+	// 去向 2：直接列出的已开会话「交给「兄弟 API 会话」接着做」+ 点击收束过程行跳转 OpenSession。
 	activeReq = makeReq("c-exist", "任务二：交给兄弟", "请同步检查兄弟分支的接口")
 	tester.Frame()
-	if err := tester.Click("交给已开会话接着做"); err != nil {
-		t.Fatalf("click existing session picker failed: %v", err)
-	}
-	tester.Frame()
-	if err := tester.Click(h.peer.Title); err != nil {
-		t.Fatalf("click peer row failed: %v", err)
+	if err := tester.Click("交给「" + h.peer.Title + "」接着做"); err != nil {
+		t.Fatalf("click continue in peer row failed: %v", err)
 	}
 	tester.Frame()
 	if recs := h.app.AgentRuntime.LetterLedger.ListForSession(h.peer.ID); len(recs) != 1 {
@@ -93,27 +93,23 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 		t.Fatalf("expected OpenSession(%s), got %v", h.peer.ID, h.host.opened)
 	}
 
-	// 去向 3：开新会话（含「做完送回」开关 + 模型选择 + 跳转行）。
+	// 去向 3：开新会话（行尾内联模型选择器 + 直接点击行启动 + 收束为单行可跳转过程行）。
 	activeReq = makeReq("c-new", "任务三：开新会话", "另起独立会话完成重构")
 	tester.Frame()
-	if err := tester.Click("开新会话"); err != nil {
-		t.Fatalf("click expand new session failed: %v", err)
-	}
-	tester.Frame()
-	if err := tester.Click("跟随当前模型"); err != nil {
-		t.Fatalf("click model select failed: %v", err)
+	if err := tester.Click("默认模型"); err != nil {
+		t.Fatalf("click inline model select failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("GPT-5"); err != nil {
 		t.Fatalf("pick GPT-5 model failed: %v", err)
 	}
 	tester.Frame()
-	if err := tester.Click("开新会话 →"); err != nil {
-		t.Fatalf("click launch new session failed: %v", err)
+	if err := tester.Click("开新会话"); err != nil {
+		t.Fatalf("click launch new session row failed: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("已开新会话") {
-		t.Fatalf("expected new session launched status, texts=%q", tester.Texts())
+	if !tester.HasText("新会话") {
+		t.Fatalf("expected new session flow row, texts=%q", tester.Texts())
 	}
 	var spawned session.Summary
 	for _, s := range h.app.Sessions {
@@ -139,8 +135,8 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 		t.Fatalf("click do here failed: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("在此处继续") {
-		t.Fatalf("expected continuing-here badge, texts=%q", tester.Texts())
+	if !tester.HasText("在这里做") {
+		t.Fatalf("expected do-here flow row, texts=%q", tester.Texts())
 	}
 	if len(h.sent) == 0 || h.sent[len(h.sent)-1].SessionID != sideID {
 		t.Fatalf("expected instruction sent back to sideID %s, got %+v", sideID, h.sent)
@@ -151,7 +147,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	h := newSideChatHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. /btw 命令注册与执行：不打断主会话，自动开侧边聊天并发送问题。
+	// 1. /btw 命令注册与执行：不打断主会话，另开顶层侧边聊天标签并发送问题。
 	slashCmds := h.plugin.SlashCommands(m)
 	if len(slashCmds) != 1 || slashCmds[0].Name != "btw" {
 		t.Fatalf("expected /btw slash command registered, got %+v", slashCmds)
@@ -164,7 +160,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	}
 	firstTabSideID := h.sent[0].SessionID
 
-	// 2. 划选「在侧边聊天中提问」：当前可见时复用现标签，收起面板时新开标签并带引文。
+	// 2. 划选「在侧边聊天中提问」：当前可见时复用现顶层标签，收起面板时新开顶层标签并带引文。
 	selActs := h.plugin.SelectionActions(stateplugins.SelectionActionReq{
 		SessionID:    h.parent.ID,
 		SelectedText: "func extractDelta()",
@@ -177,20 +173,20 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 		t.Fatal("child transcript must not show Ask in Side Chat selection action")
 	}
 	selActs[0].OnClick(nil)
-	panelTab := h.app.FindPanelTabByKind(state.PanelTabKind(sidechatdomain.PanelKind))
+	panelTab := h.app.ActivePanelTab()
 	cp := h.plugin.childPane.Lookup(sideChatPaneID(panelTab.Id))
 	if cp == nil || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Text != "func extractDelta()" {
 		t.Fatalf("expected quote seeded into active side chat pane, cp=%+v", cp)
 	}
-	if len(h.plugin.Bindings().TabsForParent(h.parent.ID)) != 1 {
-		t.Fatal("visible side-chat tab should be reused on selection quote")
+	if len(h.app.PanelTabs) != 1 {
+		t.Fatalf("visible side-chat tab should be reused on selection quote, got %d tabs", len(h.app.PanelTabs))
 	}
 
-	// 收起面板后再次划选：新开第 2 个标签并带引文。
+	// 收起面板后再次划选：新开第 2 个顶层侧边聊天标签并带引文。
 	h.app.PanelOpen = false
 	selActs[0].OnClick(nil)
-	if len(h.plugin.Bindings().TabsForParent(h.parent.ID)) != 2 {
-		t.Fatalf("hidden panel selection should open a new side tab, got %d", len(h.plugin.Bindings().TabsForParent(h.parent.ID)))
+	if len(h.app.PanelTabs) != 2 {
+		t.Fatalf("hidden panel selection should open a second top-level side-chat tab, got %d", len(h.app.PanelTabs))
 	}
 
 	// 3. 主会话排队条「在侧边聊天中打开」：转移消息正文与图片/文件附件到最早打开的第 1 个标签。
@@ -229,10 +225,10 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	}, 600, 320)
 	settingsTester.SetLocale("en")
 	settingsTester.Frame()
-	if !settingsTester.HasText("Default Side Chat Model") || !settingsTester.HasText("Confirm before closing tab") {
+	if !settingsTester.HasText("Default model for side chats") || !settingsTester.HasText("Confirm before closing tab") {
 		t.Fatalf("expected bilingual English settings labels, texts=%q", settingsTester.Texts())
 	}
-	if err := settingsTester.Click("Follow main session"); err != nil {
+	if err := settingsTester.Click("Follow the main session"); err != nil {
 		t.Fatalf("click settings model dropdown failed: %v", err)
 	}
 	settingsTester.Frame()
@@ -246,9 +242,16 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	dark = true
 	settingsTester.Frame()
 
-	// 5. ⌥⌘S 全局快捷键、Cmd+K 条目以及会话删除/归档事件清理绑定。
+	// 5. Cmd+K 条目在新对话（无主会话）时隐藏，在已有主会话时显示；⌥⌘S 快捷键同理。
+	h.app.CurrentID = ""
+	h.app.Panes.Primary.SessionID = ""
+	if entries := h.plugin.CmdKEntries("", m); len(entries) != 0 {
+		t.Fatalf("expected 0 Cmd+K entries on blank new chat, got %d", len(entries))
+	}
+	h.app.CurrentID = h.parent.ID
+	h.app.Panes.Primary.SessionID = h.parent.ID
 	if entries := h.plugin.CmdKEntries(h.parent.ID, m); len(entries) != 2 {
-		t.Fatalf("expected 2 Cmd+K entries, got %d", len(entries))
+		t.Fatalf("expected 2 Cmd+K entries with active session, got %d", len(entries))
 	}
 	h.app.PanelOpen = false
 	shortcutTester := ui.NewTester(func(c *ui.Context) {

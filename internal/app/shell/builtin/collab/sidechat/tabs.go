@@ -1,105 +1,19 @@
-// tabs.go 管理侧边聊天多标签与真子会话的创建、关闭删除（DeleteTree）、面板开关、审批认领同步与消息投递。
+// tabs.go 管理顶层侧边聊天 PanelTab 与真子会话的 1:1 绑定、认领、关闭、面板开关与审批认领同步。
 package sidechat
 
 import (
-	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/core/commands"
-	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 )
 
-func (p *Plugin) resolveTopParentID(rawID string) string {
-	sid := strings.TrimSpace(rawID)
-	if sid == "" && p.app != nil {
-		sid = p.app.ActiveSessionID()
-	}
-	if sid == "" {
-		return ""
-	}
-	if sum, ok := p.lookupSessionSync(sid); ok && sum.IsChild() {
-		return strings.TrimSpace(sum.ParentSessionID)
-	}
-	return sid
-}
-
-func (p *Plugin) resolvedDefaultModelFor(parent session.Summary) string {
-	p.mu.RLock()
-	prefModel := strings.TrimSpace(p.prefs.DefaultModelID)
-	p.mu.RUnlock()
-	if prefModel != "" {
-		return prefModel
-	}
-	if strings.TrimSpace(parent.Model) != "" {
-		return parent.Model
-	}
-	if p.app != nil {
-		if m, ok := p.app.ActiveModel(); ok {
-			return m.Id
-		}
-	}
-	return ""
-}
-
-// createSideChatSession 为指定顶层主会话立即创建真子会话（Owner == "plume.side-chat"），同步入库与内存视图。
-func (p *Plugin) createSideChatSession(parentID, tabTitle string) (session.Summary, error) {
-	pid := strings.TrimSpace(parentID)
-	if pid == "" {
-		return session.Summary{}, errors.New("sidechat: parent session required")
-	}
-	parent, _ := p.lookupSessionSync(pid)
-	modelID := p.resolvedDefaultModelFor(parent)
-
-	var created session.Summary
-	if p.app != nil && p.app.Store != nil {
-		sum, err := p.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
-			ProjectID:      parent.ProjectID,
-			CWD:            parent.CWD,
-			ParentID:       pid,
-			Owner:          sidechatdomain.OwnerID,
-			Title:          tabTitle,
-			Model:          modelID,
-			ThinkingEffort: parent.ThinkingEffort,
-			Kind:           "sidechat",
-		})
-		if err != nil {
-			return session.Summary{}, err
-		}
-		created = sum
-	} else {
-		now := time.Now().UnixMilli()
-		created = session.Summary{
-			ID:              newUIID("side"),
-			Title:           tabTitle,
-			ProjectID:       parent.ProjectID,
-			CWD:             parent.CWD,
-			ParentSessionID: pid,
-			Owner:           sidechatdomain.OwnerID,
-			Model:           modelID,
-			ThinkingEffort:  parent.ThinkingEffort,
-			Kind:            "sidechat",
-			CreatedAt:       now,
-			UpdatedAt:       now,
-		}
-	}
-
-	if p.app != nil {
-		p.app.Sessions = append(p.app.Sessions, created)
-		p.ensureSessionView(created.ID)
-	}
-	return created, nil
-}
-
-// openNewSideTab 为父会话新开一个侧边聊天标签：立即创建真子会话、写入 bindings.json 并切换激活。
-func (p *Plugin) openNewSideTab(parentID string, m sideMessages) (tabID, sideID string, err error) {
+// openNewSideBinding 为父会话创建新的侧边聊天绑定与真子会话并写入 bindings.json。
+func (p *Plugin) openNewSideBinding(parentID string) (tabID, sideID string, err error) {
 	pid := p.resolveTopParentID(parentID)
 	if pid == "" {
 		return "", "", errors.New("sidechat: no active main session")
@@ -111,11 +25,8 @@ func (p *Plugin) openNewSideTab(parentID string, m sideMessages) (tabID, sideID 
 		return "", "", errors.New("sidechat: binding store unavailable")
 	}
 
-	tabIndex := len(bs.TabsForParent(pid)) + 1
 	tabID = p.nextTabID(pid)
-	title := m.TabDefaultTitle(tabIndex)
-
-	child, err := p.createSideChatSession(pid, title)
+	child, err := p.createSideChatSession(pid)
 	if err != nil {
 		return "", "", err
 	}
@@ -123,150 +34,124 @@ func (p *Plugin) openNewSideTab(parentID string, m sideMessages) (tabID, sideID 
 		p.deleteSideChatSession(child.ID)
 		return "", "", err
 	}
-
-	p.mu.Lock()
-	p.activeTabByParent[pid] = tabID
-	delete(p.unreadSideIDs, child.ID)
-	p.mu.Unlock()
 	return tabID, child.ID, nil
 }
 
-// ensureActiveSideTab 确保父会话存在至少一个激活的侧边聊天标签；reuseVisible=false 时始终新建一个标签。
-func (p *Plugin) ensureActiveSideTab(parentID string, reuseVisible bool, m sideMessages) (tabID, sideID string, err error) {
+func (p *Plugin) sideIDForPanelTab(panelTabID int) string {
+	_, _, sideID := p.bindingInfoForPanelTab(panelTabID)
+	return sideID
+}
+
+func (p *Plugin) bindingInfoForPanelTab(panelTabID int) (bindingTabID, parentID, sideID string) {
+	p.mu.RLock()
+	bindingTabID = p.panelTabBindings[panelTabID]
+	bs := p.bindings
+	p.mu.RUnlock()
+	if bindingTabID == "" || bs == nil {
+		return "", "", ""
+	}
+	b, ok := bs.Get(bindingTabID)
+	if !ok {
+		return "", "", ""
+	}
+	return bindingTabID, b.Parent, b.SideID()
+}
+
+// ensureBindingForPanelTab 为指定顶层 PanelTab 绑定 1:1 侧边子会话：优先复用已绑定项，其次认领未认领的最新绑定，否则新建。
+func (p *Plugin) ensureBindingForPanelTab(panelTabID int, parentID string) (bindingTabID, sideID string) {
 	pid := p.resolveTopParentID(parentID)
 	if pid == "" {
-		return "", "", errors.New("sidechat: no active main session")
+		return "", ""
 	}
 	p.mu.RLock()
 	bs := p.bindings
-	curTabID := p.activeTabByParent[pid]
+	existingTabID := p.panelTabBindings[panelTabID]
+	claimed := make(map[string]bool, len(p.panelTabBindings))
+	for id, tid := range p.panelTabBindings {
+		if id != panelTabID && tid != "" {
+			claimed[tid] = true
+		}
+	}
 	p.mu.RUnlock()
 	if bs == nil {
-		return "", "", errors.New("sidechat: binding store unavailable")
+		return "", ""
 	}
 
+	if existingTabID != "" {
+		if b, ok := bs.Get(existingTabID); ok && b.Parent == pid && b.SideID() != "" {
+			return existingTabID, b.SideID()
+		}
+	}
+
+	// 新开标签优先认领该会话尚未被其他顶层标签认领的最新侧边聊天（对齐 Electron ui.tsx）。
 	tabs := bs.TabsForParent(pid)
-	if reuseVisible && len(tabs) > 0 {
-		for _, entry := range tabs {
-			if entry.TabID == curTabID && entry.Binding.SideID() != "" {
-				p.selectSideTab(pid, entry.TabID, entry.Binding.SideID())
-				return entry.TabID, entry.Binding.SideID(), nil
-			}
-		}
-		for _, entry := range tabs {
-			if entry.Binding.SideID() != "" {
-				p.selectSideTab(pid, entry.TabID, entry.Binding.SideID())
-				return entry.TabID, entry.Binding.SideID(), nil
-			}
+	for i := len(tabs) - 1; i >= 0; i-- {
+		entry := tabs[i]
+		if !claimed[entry.TabID] && entry.Binding.SideID() != "" {
+			p.mu.Lock()
+			p.panelTabBindings[panelTabID] = entry.TabID
+			p.mu.Unlock()
+			return entry.TabID, entry.Binding.SideID()
 		}
 	}
-	return p.openNewSideTab(pid, m)
-}
 
-func (p *Plugin) selectSideTab(parentID, tabID, sideID string) {
+	tid, sid, err := p.openNewSideBinding(pid)
+	if err != nil {
+		return "", ""
+	}
 	p.mu.Lock()
-	p.activeTabByParent[parentID] = tabID
-	if sideID != "" {
-		delete(p.unreadSideIDs, sideID)
-	}
+	p.panelTabBindings[panelTabID] = tid
 	p.mu.Unlock()
+	return tid, sid
 }
 
-// closeSideTab 立即关闭标签、记入 bindings.closed 防止迟到复活，并调用 DeleteTree 永久删除子会话。
-func (p *Plugin) closeSideTab(parentID, tabID string) {
-	p.mu.RLock()
+// closeBoundSideTab 立即关闭绑定、记入 bindings.closed 防止迟到复活，并调用 DeleteTree 永久删除子会话。
+func (p *Plugin) closeBoundSideTab(panelTabID int, bindingTabID, fallbackSideID string) {
+	p.childPane.Release(sideChatPaneID(panelTabID))
+	p.mu.Lock()
 	bs := p.bindings
-	p.mu.RUnlock()
-	if bs == nil {
-		return
+	delete(p.panelTabBindings, panelTabID)
+	p.mu.Unlock()
+
+	sideID := strings.TrimSpace(fallbackSideID)
+	if bs != nil && bindingTabID != "" {
+		removed, _, _ := bs.Close(bindingTabID)
+		if removed.SideID() != "" {
+			sideID = removed.SideID()
+		}
 	}
-	removed, _, _ := bs.Close(tabID)
-	sideID := removed.SideID()
 	if sideID != "" {
 		p.deleteSideChatSession(sideID)
 	}
-
-	remaining := bs.TabsForParent(parentID)
-	p.mu.Lock()
-	if p.activeTabByParent[parentID] == tabID {
-		if len(remaining) > 0 {
-			p.activeTabByParent[parentID] = remaining[0].TabID
-			if sid := remaining[0].Binding.SideID(); sid != "" {
-				delete(p.unreadSideIDs, sid)
-			}
-		} else {
-			delete(p.activeTabByParent, parentID)
-		}
-	}
-	p.mu.Unlock()
 	p.SyncApprovalClaims()
 }
 
-func (p *Plugin) deleteSideChatSession(sideID string) {
-	sid := strings.TrimSpace(sideID)
-	if sid == "" {
-		return
-	}
-	a := p.app
-	if a != nil {
-		if a.Bus.StopSession != nil {
-			a.Bus.StopSession(sid)
-		} else if v := a.Views[sid]; v != nil && v.Cancel != nil {
-			v.Cancel()
-			v.Cancel = nil
-		}
-		a.DismissApprovalsForSession(sid)
-		a.AgentRuntime.OnSessionDeleted(sid)
-		if a.Store != nil {
-			_, _ = a.Store.DeleteTree(context.Background(), sid)
-		}
-		delete(a.Views, sid)
-		kept := a.Sessions[:0]
-		for _, s := range a.Sessions {
-			if s.ID != sid {
-				kept = append(kept, s)
-			}
-		}
-		a.Sessions = kept
-	}
-	p.mu.Lock()
-	ms, ch := p.marks, p.changes
-	delete(p.unreadSideIDs, sid)
-	p.mu.Unlock()
-	if ms != nil {
-		_ = ms.ForgetSession(sid)
-	}
-	if ch != nil {
-		ch.ForgetSession(sid)
-	}
-}
-
-// EnsurePanelOpen 打开右侧面板并切换至 side-chat 标签页。
-func (p *Plugin) EnsurePanelOpen(c *ui.Context, m sideMessages) *state.PanelTab {
+// openNewSidePanelTab 在右侧面板顶栏新增一个独立 side-chat 标签页并立即绑定全新真子会话。
+func (p *Plugin) openNewSidePanelTab(c *ui.Context, parentID string, m sideMessages) (*state.PanelTab, string, error) {
 	a := p.app
 	if a == nil {
-		return nil
+		return nil, "", errors.New("sidechat: app unavailable")
 	}
-	kind := state.PanelTabKind(sidechatdomain.PanelKind)
-	if existing := a.FindPanelTabByKind(kind); existing != nil {
-		a.DropActiveStartTab()
-		a.PanelOpen = true
-		a.ActivePanelTabID = existing.Id
-		existing.Title = m.PanelTitle()
-		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-			a.Bus.SyncCurrentSessionPanelPersistence()
-		}
-		if c != nil {
-			c.Invalidate()
-		}
-		return existing
+	pid := p.resolveTopParentID(parentID)
+	if pid == "" {
+		return nil, "", errors.New("sidechat: no active main session")
 	}
+	bindingTabID, sideID, err := p.openNewSideBinding(pid)
+	if err != nil {
+		return nil, "", err
+	}
+
 	a.NextPanelTabID++
 	tab := &state.PanelTab{
 		Id:    a.NextPanelTabID,
-		Kind:  kind,
+		Kind:  state.PanelTabKind(sidechatdomain.PanelKind),
 		Title: m.PanelTitle(),
 	}
+	p.mu.Lock()
+	p.panelTabBindings[tab.Id] = bindingTabID
+	delete(p.unreadSideIDs, sideID)
+	p.mu.Unlock()
+
 	a.PanelOpen = true
 	a.InsertPanelTab(tab)
 	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
@@ -275,7 +160,50 @@ func (p *Plugin) EnsurePanelOpen(c *ui.Context, m sideMessages) *state.PanelTab 
 	if c != nil {
 		c.Invalidate()
 	}
-	return tab
+	return tab, sideID, nil
+}
+
+// activateSidePanelTab 聚焦已有的顶层 side-chat 标签页（preferActive=true 优先当前激活标签，否则取最早标签）；不存在时新建。
+func (p *Plugin) activateSidePanelTab(c *ui.Context, parentID string, preferActive, allowReuse bool, m sideMessages) (*state.PanelTab, string, error) {
+	a := p.app
+	if a == nil {
+		return nil, "", errors.New("sidechat: app unavailable")
+	}
+	pid := p.resolveTopParentID(parentID)
+	if pid == "" {
+		return nil, "", errors.New("sidechat: no active main session")
+	}
+	kind := state.PanelTabKind(sidechatdomain.PanelKind)
+	var picked *state.PanelTab
+	if allowReuse {
+		if preferActive {
+			if cur := a.ActivePanelTab(); cur != nil && cur.Kind == kind {
+				picked = cur
+			}
+		}
+		if picked == nil {
+			picked = a.FindPanelTabByKind(kind)
+		}
+	}
+	if picked == nil {
+		return p.openNewSidePanelTab(c, pid, m)
+	}
+	_, sideID := p.ensureBindingForPanelTab(picked.Id, pid)
+	a.DropActiveStartTab()
+	a.PanelOpen = true
+	a.ActivePanelTabID = picked.Id
+	if sideID != "" {
+		p.mu.Lock()
+		delete(p.unreadSideIDs, sideID)
+		p.mu.Unlock()
+	}
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+		a.Bus.SyncCurrentSessionPanelPersistence()
+	}
+	if c != nil {
+		c.Invalidate()
+	}
+	return picked, sideID, nil
 }
 
 // ToggleSideChatPanel 响应 ⌥⌘S 与 Cmd+K 开关侧边聊天面板；收起时立即释放审批认领退回主输入框上方。
@@ -298,12 +226,13 @@ func (p *Plugin) ToggleSideChatPanel(c *ui.Context, activeSessionID string) {
 			return
 		}
 	}
-	m := msgFor(c, locales.Messages{})
-	tab := p.EnsurePanelOpen(c, m)
-	if pid := p.resolveTopParentID(activeSessionID); pid != "" {
-		_, _, _ = p.ensureActiveSideTab(pid, true, m)
+	pid := p.resolveTopParentID(activeSessionID)
+	if pid == "" && a.FindPanelTabByKind(kind) == nil {
+		return
 	}
-	if c != nil && tab != nil {
+	m := msgFor(c, locales.Messages{})
+	tab, _, err := p.activateSidePanelTab(c, pid, true, true, m)
+	if err == nil && c != nil && tab != nil {
 		p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
 	}
 }
@@ -330,45 +259,6 @@ func (p *Plugin) isSideSessionVisibleOnScreen(parentID, sideID string) bool {
 	if p.resolveTopParentID(p.app.ActiveSessionID()) != parentID {
 		return false
 	}
-	return p.ActiveSideSession(parentID) == sideID
-}
-
-func (p *Plugin) openSession(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.OpenSession(sid, stateplugins.OpenSessionOptions{
-			Target:   stateplugins.OpenTargetDefault,
-			Focus:    true,
-			MarkRead: true,
-		})
-		return
-	}
-	if p.app != nil && p.app.Bus.OpenSession != nil {
-		p.app.Bus.OpenSession(sid)
-	}
-}
-
-func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
-	a := p.app
-	if a == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	v := p.ensureSessionView(sessionID)
-	if a.Bus.SendMessageToViewWithDelivery != nil {
-		a.Bus.SendMessageToViewWithDelivery(v, false, text, atts, quotes, commands.DeliveryDefault, false)
-		return
-	}
-	v.Queue = append(v.Queue, session.QueueItem{
-		ID:          newUIID("q"),
-		Text:        text,
-		Preview:     text,
-		DisplayText: text,
-		CreatedAt:   time.Now().UnixMilli(),
-	})
+	cur := p.app.ActivePanelTab()
+	return cur != nil && p.sideIDForPanelTab(cur.Id) == sideID
 }

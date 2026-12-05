@@ -1,4 +1,4 @@
-// dispatch_card.go 实现 plume.side-chat 的 ChatCardContributor，渲染 4 去处交办卡（交给主会话 / 交给已开会话接着做 / 开新会话含「做完送回」与模型选择 / 在这里做）及目标会话跳转行。
+// dispatch_card.go 实现对齐 Electron DispatchCard 的交办提案卡：待选态为一列 34px 整行去处（含开新会话行尾内联送回开关与模型选择），选定后收束为单行过程行。
 package sidechat
 
 import (
@@ -11,9 +11,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -81,7 +78,7 @@ func parseDispatchPayload(req stateplugins.ToolCardReq) sidechatdomain.DispatchC
 	return out
 }
 
-// BuildToolCard 在侧边聊天转录中渲染扁平克制的 4 去处 DispatchCard 交互卡与已开会话跳转行。
+// BuildToolCard 在侧边聊天转录中渲染对齐 Electron 的提案卡（待选为整行列表，选定后收束为单行过程行）。
 func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
 	if c == nil || !p.enabled.Load() {
 		return
@@ -99,220 +96,23 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		title = tr.DispatchCardBadge()
 	}
 
-	ui.Column(c.Key(cardKey)).FillWidth().Radius(pal.RCard).Background(pal.Card).
-		Border(1, pal.LineSoft).Padding(theme.Space12).Gap(theme.Space8).Children(func() {
-		p.buildDispatchHeader(c, pal, tr, cardKey, title, st)
+	if st.Destination != "" {
+		p.buildResolvedDispatchRow(c, pal, tr, cardKey, title, st)
+		return
+	}
+
+	ui.Column(c.Key(cardKey)).FillWidth().Radius(pal.RCard).Background(pal.Shell).
+		Border(1, pal.LineSoft).Padding(theme.Space12).Children(func() {
+		ui.Row(c.Key(cardKey + "-hdr")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			ui.Icon(c, icons.CornerUpRight).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
+			ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+				TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
+		})
 		if inst := strings.TrimSpace(payload.Instruction); inst != "" {
-			ui.Text(c, inst).FontSize(theme.FontSmall).LineHeight(1.45).TextColor(pal.InkMuted)
+			ui.Text(c, inst).Margin(theme.Space4, 0, 0, 0).
+				FontSize(theme.FontSmall).LineHeight(1.45).TextColor(pal.InkMuted).Tooltip(inst)
 		}
-		if st.Destination == "" {
-			p.buildDispatchChoices(c, pal, tr, cardKey, payload, st)
-		}
-		if st.TargetSessionID != "" {
-			p.buildDispatchTargetRow(c, pal, tr, cardKey, st)
-		}
-	})
-}
-
-func (p *Plugin) buildDispatchHeader(c *ui.Context, pal theme.Palette, tr sideMessages, cardKey, title string, st *dispatchCardUIState) {
-	statusText := tr.DispatchPending()
-	tone := display.BadgeInfo
-	switch st.Destination {
-	case "main":
-		statusText, tone = tr.DispatchDoneMain(), display.BadgeSuccess
-	case "existing":
-		statusText, tone = tr.DispatchDoneExisting(), display.BadgeSuccess
-	case "new":
-		statusText, tone = tr.DispatchDoneNew(), display.BadgeSuccess
-	case "here":
-		statusText, tone = tr.DispatchDoneHere(), display.BadgeNeutral
-	}
-	ui.Row(c.Key(cardKey + "-hdr")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-		ui.Icon(c, icons.Send).Size(13.5, 13.5).TextColor(pal.Accent).Shrink(0)
-		ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-		display.Badge(c, pal, display.BadgeSpec{
-			Key:      cardKey + "-status",
-			Text:     statusText,
-			Tone:     tone,
-			Dot:      true,
-			FontSize: theme.FontMicro,
-		})
-	})
-}
-
-func (p *Plugin) buildDispatchChoices(
-	c *ui.Context,
-	pal theme.Palette,
-	tr sideMessages,
-	cardKey string,
-	payload sidechatdomain.DispatchCardPayload,
-	st *dispatchCardUIState,
-) {
-	ui.Row(c.Key(cardKey + "-actions")).FillWidth().Wrap().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-		action.Button(c, pal, action.ButtonSpec{
-			Key:   cardKey + "-to-main",
-			Label: tr.DispatchToMain(),
-			Icon:  icons.CornerUpRight,
-			Tone:  action.TonePrimary,
-			Size:  action.SizeSM,
-			OnClick: func() {
-				p.dispatchToMain(payload, st)
-				c.Invalidate()
-			},
-		})
-		existingTone := action.ToneOutline
-		if st.PickingExisting {
-			existingTone = action.ToneSecondary
-		}
-		action.Button(c, pal, action.ButtonSpec{
-			Key:   cardKey + "-to-existing",
-			Label: tr.DispatchToExisting(),
-			Icon:  icons.MessagesSquare,
-			Tone:  existingTone,
-			Size:  action.SizeSM,
-			OnClick: func() {
-				st.PickingExisting = !st.PickingExisting
-				if st.PickingExisting {
-					st.NewSessionOpen = false
-				}
-				c.Invalidate()
-			},
-		})
-		newTone := action.ToneOutline
-		if st.NewSessionOpen {
-			newTone = action.ToneSecondary
-		}
-		action.Button(c, pal, action.ButtonSpec{
-			Key:   cardKey + "-to-new",
-			Label: tr.DispatchToNew(),
-			Icon:  icons.Plus,
-			Tone:  newTone,
-			Size:  action.SizeSM,
-			OnClick: func() {
-				st.NewSessionOpen = !st.NewSessionOpen
-				if st.NewSessionOpen {
-					st.PickingExisting = false
-				}
-				c.Invalidate()
-			},
-		})
-		action.Button(c, pal, action.ButtonSpec{
-			Key:   cardKey + "-do-here",
-			Label: tr.DispatchDoHere(),
-			Icon:  icons.Play,
-			Tone:  action.ToneGhost,
-			Size:  action.SizeSM,
-			OnClick: func() {
-				p.dispatchDoHere(payload, st)
-				c.Invalidate()
-			},
-		})
-	})
-
-	if st.PickingExisting {
-		p.buildExistingPeersPicker(c, pal, tr, cardKey, payload, st)
-	}
-	if st.NewSessionOpen {
-		p.buildNewSessionConfig(c, pal, tr, cardKey, payload, st)
-	}
-}
-
-func (p *Plugin) buildExistingPeersPicker(
-	c *ui.Context,
-	pal theme.Palette,
-	tr sideMessages,
-	cardKey string,
-	payload sidechatdomain.DispatchCardPayload,
-	st *dispatchCardUIState,
-) {
-	parent, _ := p.lookupSessionSync(payload.ParentID)
-	peers := sidechatdomain.ListVisiblePeers(context.Background(), p.allSessions(context.Background()), parent)
-
-	ui.Column(c.Key(cardKey+"-peers")).FillWidth().Padding(theme.Space8).Gap(theme.Space4).
-		Radius(pal.RSM).Background(pal.Shell).Border(1, pal.LineSoft).Children(func() {
-		ui.Text(c, tr.DispatchPickSessionHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
-		if len(peers) == 0 {
-			ui.Text(c, tr.DispatchNoVisiblePeers()).FontSize(theme.FontLabel).TextColor(pal.InkMuted)
-			return
-		}
-		for _, peer := range peers {
-			target := peer
-			peerTitle := strings.TrimSpace(target.Title)
-			if peerTitle == "" {
-				peerTitle = target.ID
-			}
-			row := ui.ButtonBase(c.Key(cardKey+"-peer-"+target.ID)).FillWidth().Height(26).
-				Padding(0, theme.Space8).Radius(pal.RSM).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Label(peerTitle)
-			if row.Hovered() {
-				pal.Hover(row.Background(pal.CardHover))
-			} else {
-				pal.Hover(row.Background(ui.Transparent))
-			}
-			row.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Icon(c, icons.MessageSquare).Size(12, 12).TextColor(pal.InkMuted).Shrink(0)
-					ui.Text(c, peerTitle).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-					ui.Icon(c, icons.ArrowUpRight).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
-				})
-			})
-			row.OnClick(func() {
-				p.dispatchToExistingPeer(parent, target, payload, st)
-				c.Invalidate()
-			})
-		}
-	})
-}
-
-func (p *Plugin) buildNewSessionConfig(
-	c *ui.Context,
-	pal theme.Palette,
-	tr sideMessages,
-	cardKey string,
-	payload sidechatdomain.DispatchCardPayload,
-	st *dispatchCardUIState,
-) {
-	reduced := p.app != nil && p.app.ReduceMotion(c)
-	modelDisplay := p.modelDisplayLabel(st.ModelID, tr.DispatchModelInherit())
-
-	ui.Column(c.Key(cardKey+"-new-cfg")).FillWidth().Padding(theme.Space8).Gap(theme.Space8).
-		Radius(pal.RSM).Background(pal.Shell).Border(1, pal.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, tr.DispatchReportBack()).FontSize(theme.FontSmall).TextColor(pal.Ink).Grow(1).MinWidth(0)
-			form.Switch(c, pal, cardKey+"-report-back", tr.DispatchReportBack(), st.ReportBack, reduced, func(on bool) {
-				st.ReportBack = on
-			})
-		})
-
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, tr.DispatchModelLabel()).FontSize(theme.FontSmall).TextColor(pal.InkMuted).Shrink(0)
-			form.Select(c, pal, form.SelectSpec{
-				Key:       cardKey + "-model-select",
-				Label:     tr.DispatchModelLabel(),
-				Value:     modelDisplay,
-				FillWidth: true,
-				Height:    theme.HeightSM,
-				Open:      st.ModelMenuOpen,
-				Anchor:    &st.ModelBtnHandle,
-				OnClick: func() {
-					st.ModelMenuOpen = !st.ModelMenuOpen
-				},
-			})
-		})
-
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			action.Button(c, pal, action.ButtonSpec{
-				Key:   cardKey + "-launch-new",
-				Label: tr.DispatchToNew() + " →",
-				Icon:  icons.ArrowUpRight,
-				Tone:  action.ToneAccent,
-				Size:  action.SizeSM,
-				OnClick: func() {
-					p.dispatchToNewSession(payload, st)
-					c.Invalidate()
-				},
-			})
-		})
+		p.buildDispatchDestinations(c, pal, tr, cardKey, payload, st)
 	})
 
 	if st.ModelMenuOpen {
@@ -325,30 +125,213 @@ func (p *Plugin) buildNewSessionConfig(
 	}
 }
 
-func (p *Plugin) buildDispatchTargetRow(c *ui.Context, pal theme.Palette, tr sideMessages, cardKey string, st *dispatchCardUIState) {
-	label := strings.TrimSpace(st.TargetTitle)
-	if label == "" {
-		if sum, ok := p.lookupSessionSync(st.TargetSessionID); ok && strings.TrimSpace(sum.Title) != "" {
-			label = sum.Title
-		} else {
-			label = st.TargetSessionID
+func (p *Plugin) buildDispatchDestinations(
+	c *ui.Context,
+	pal theme.Palette,
+	tr sideMessages,
+	cardKey string,
+	payload sidechatdomain.DispatchCardPayload,
+	st *dispatchCardUIState,
+) {
+	parent, _ := p.lookupSessionSync(payload.ParentID)
+	peers := sidechatdomain.ListVisiblePeers(context.Background(), p.allSessions(context.Background()), parent)
+
+	ui.Column(c.Key(cardKey+"-dests")).FillWidth().Margin(theme.Space10, 0, 0, 0).Gap(theme.Space4).Children(func() {
+		// 1. 交给主会话
+		buildDispatchDestRow(c, pal, cardKey+"-to-main", icons.CornerUpRight, tr.DispatchToMain(), tr.DispatchToMainTip(), nil, func() {
+			p.dispatchToMain(payload, st)
+			c.Invalidate()
+		})
+
+		// 2. 交给同项目/同仓库已开会话接着做
+		for _, peer := range peers {
+			target := peer
+			peerTitle := strings.TrimSpace(target.Title)
+			if peerTitle == "" {
+				peerTitle = target.ID
+			}
+			buildDispatchDestRow(c, pal, cardKey+"-peer-"+target.ID, icons.Repeat, tr.DispatchContinue(peerTitle), tr.DispatchContinueTip(), nil, func() {
+				p.dispatchToExistingPeer(parent, target, payload, st)
+				c.Invalidate()
+			})
 		}
-	}
-	row := ui.ButtonBase(c.Key(cardKey+"-jump-"+st.TargetSessionID)).FillWidth().Height(28).
-		Padding(0, theme.Space8).Radius(pal.RSM).Background(pal.Shell).Border(1, pal.LineSoft).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tr.DispatchOpenSessionTip() + ": " + label)
-	if row.Hovered() {
-		pal.Hover(row.Background(pal.CardHover))
-	} else {
-		pal.Hover(row.Background(pal.Shell))
-	}
-	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(pal.Ok).Shrink(0)
-			ui.Text(c, label).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-			ui.Icon(c, icons.ArrowUpRight).Size(12.5, 12.5).TextColor(pal.InkMuted).Shrink(0)
+
+		// 3. 开新会话（行尾内联「做完送回」与模型选择，对齐 Electron .plume-side-dest-model）
+		p.buildNewSessionDestRow(c, pal, tr, cardKey, payload, st)
+
+		// 4. 在这里做
+		buildDispatchDestRow(c, pal, cardKey+"-do-here", icons.MessageSquare, tr.DispatchDoHere(), tr.DispatchDoHereTip(), nil, func() {
+			p.dispatchDoHere(payload, st)
+			c.Invalidate()
 		})
 	})
-	targetID := st.TargetSessionID
-	row.OnClick(func() { p.openSession(targetID) })
+}
+
+func buildDispatchDestRow(
+	c *ui.Context,
+	pal theme.Palette,
+	key string,
+	icon *ui.SVG,
+	label, tip string,
+	trailing func(),
+	onPick func(),
+) {
+	row := ui.Row(c.Key(key)).FillWidth().Height(34).AlignItems(ui.Center).
+		Padding(0, theme.Space4, 0, theme.Space10).Gap(theme.Space8).Radius(pal.RBtn)
+	rowHovered := row.Hovered()
+	bg := pal.Card
+	if row.Pressed() {
+		bg = pal.Elevated
+	} else if rowHovered {
+		bg = pal.CardHover
+	}
+	pal.Hover(row.Background(bg))
+
+	row.Children(func() {
+		pick := ui.ButtonBase(c.Key(key + "-pick")).Grow(1).MinWidth(0).FillHeight().
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+		pick.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+				ui.Icon(c, icon).Size(15, 15).TextColor(pal.InkMuted).Shrink(0)
+				ui.Text(c, label).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
+			})
+		})
+		pick.OnClick(onPick)
+
+		if trailing != nil {
+			trailing()
+		}
+
+		goOp := float32(0)
+		if rowHovered || pick.Hovered() {
+			goOp = 1
+		}
+		goWrap := ui.Box(c).Margin(0, theme.Space4, 0, 0).Shrink(0)
+		pal.Hover(goWrap.Opacity(goOp))
+		goWrap.Children(func() {
+			ui.Icon(c, icons.Chevron).Size(13, 13).TextColor(pal.InkFaint)
+		})
+	})
+}
+
+func (p *Plugin) buildNewSessionDestRow(
+	c *ui.Context,
+	pal theme.Palette,
+	tr sideMessages,
+	cardKey string,
+	payload sidechatdomain.DispatchCardPayload,
+	st *dispatchCardUIState,
+) {
+	modelDisplay := p.modelDisplayLabel(st.ModelID, tr.DispatchModelInherit())
+	buildDispatchDestRow(c, pal, cardKey+"-to-new", icons.SquarePen, tr.DispatchToNew(), tr.DispatchToNewTip(), func() {
+		ui.Row(c.Key(cardKey + "-new-controls")).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
+			// 做完送回开关（图标按钮，对齐 Electron ComposerToggle iconOnly）
+			reportTip := tr.DispatchReportBackOffTip()
+			reportFg := pal.InkFaint
+			reportBg := ui.Transparent
+			if st.ReportBack {
+				reportTip = tr.DispatchReportBackOnTip()
+				reportFg = pal.Accent
+				reportBg = pal.AccentDim
+			}
+			repBtn := ui.ButtonBase(c.Key(cardKey+"-report-back")).Size(24, 24).Radius(pal.RSM).
+				Center().Cursor(ui.CursorPointer).Shrink(0).Label(tr.DispatchReportBack()).Tooltip(reportTip)
+			if repBtn.Hovered() && !st.ReportBack {
+				reportBg = pal.Elevated
+				reportFg = pal.Ink
+			}
+			pal.Hover(repBtn.Background(reportBg))
+			repBtn.Children(func() {
+				ui.Icon(c, icons.CornerDownLeft).Size(14, 14).TextColor(reportFg)
+			})
+			repBtn.OnClick(func() {
+				st.ReportBack = !st.ReportBack
+				c.Invalidate()
+			})
+
+			// 模型选择按钮
+			mdlBtn := ui.ButtonBase(c.Key(cardKey+"-model-select")).Height(24).Padding(0, theme.Space6).
+				Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
+				Label(modelDisplay).Tooltip(tr.DispatchModelLabel()).Bind(&st.ModelBtnHandle)
+			mdlBg := ui.Transparent
+			if st.ModelMenuOpen || mdlBtn.Hovered() {
+				mdlBg = pal.Elevated
+			}
+			pal.Hover(mdlBtn.Background(mdlBg))
+			mdlBtn.Children(func() {
+				ui.Text(c, modelDisplay).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().MaxWidth(110)
+			})
+			mdlBtn.OnClick(func() {
+				st.ModelMenuOpen = !st.ModelMenuOpen
+				c.Invalidate()
+			})
+		})
+	}, func() {
+		p.dispatchToNewSession(payload, st)
+		c.Invalidate()
+	})
+}
+
+func (p *Plugin) buildResolvedDispatchRow(
+	c *ui.Context,
+	pal theme.Palette,
+	tr sideMessages,
+	cardKey, title string,
+	st *dispatchCardUIState,
+) {
+	ic := icons.CornerUpRight
+	chosenTitle := tr.DispatchDoneMain()
+	switch st.Destination {
+	case "existing":
+		ic = icons.Repeat
+		targetName := strings.TrimSpace(st.TargetTitle)
+		if targetName == "" {
+			if sum, ok := p.lookupSessionSync(st.TargetSessionID); ok && strings.TrimSpace(sum.Title) != "" {
+				targetName = sum.Title
+			} else {
+				targetName = st.TargetSessionID
+			}
+		}
+		chosenTitle = tr.DispatchDoneExisting(targetName)
+	case "new":
+		ic = icons.SquarePen
+		chosenTitle = tr.DispatchDoneNew()
+	case "here":
+		ic = icons.MessageSquare
+		chosenTitle = tr.DispatchDoneHere()
+	}
+
+	canJump := st.TargetSessionID != "" && (st.Destination == "new" || st.Destination == "existing")
+	if canJump {
+		targetID := st.TargetSessionID
+		targetLabel := strings.TrimSpace(st.TargetTitle)
+		if targetLabel == "" {
+			targetLabel = title
+		}
+		btn := ui.ButtonBase(c.Key(cardKey+"-jump-"+targetID)).FillWidth().Height(28).
+			Padding(0, theme.Space6).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Label(tr.DispatchOpenSessionTip() + ": " + targetLabel)
+		bg := ui.Transparent
+		if btn.Hovered() {
+			bg = pal.CardHover
+		}
+		pal.Hover(btn.Background(bg))
+		btn.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Icon(c, ic).Size(13, 13).TextColor(pal.InkMuted).Shrink(0)
+				ui.Text(c, chosenTitle).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Shrink(0)
+				ui.Text(c, title).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
+				ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
+			})
+		})
+		btn.OnClick(func() { p.openSession(targetID) })
+		return
+	}
+
+	ui.Row(c.Key(cardKey+"-done")).FillWidth().Height(26).Padding(0, theme.Space6).
+		AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+		ui.Icon(c, ic).Size(13, 13).TextColor(pal.InkMuted).Shrink(0)
+		ui.Text(c, chosenTitle).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Shrink(0)
+		ui.Text(c, title).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
+	})
 }

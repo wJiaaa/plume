@@ -17,14 +17,16 @@ import (
 
 const defaultPaneID = "child-pane"
 
-// Options 描述单帧渲染子会话聊天窗格的隔离标识、尺寸、只读模式、可选插槽与审批认领钩子。
+// Options 描述单帧渲染子会话聊天窗格的隔离标识、尺寸、只读模式、可选插槽、输入框占位文案与审批认领钩子。
 type Options struct {
 	PaneID            string
 	SessionID         string
 	Width             float32
 	Height            float32
 	ReadOnly          bool
+	Placeholder       string
 	HeaderSlot        func(c *ui.Context, p theme.Palette)
+	EmptySlot         func(c *ui.Context, p theme.Palette)
 	AboveComposerSlot func(c *ui.Context, p theme.Palette)
 	ClaimApprovals    bool
 	OnClaim           func(sessionID, owner string) func()
@@ -205,6 +207,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 	chatPane := entry.pane
 	chatPane.Mode = pane.ModeChild
 	chatPane.SessionID = opts.SessionID
+	chatPane.Composer.PlaceholderOverride = opts.Placeholder
 	if opts.Width > 0 {
 		chatPane.StageW = opts.Width
 	}
@@ -234,8 +237,8 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 			})
 		}
 
-		// 默认读写模式且无额外输入框上方插槽时直接委托 BuildChatPaneFor（完整复用拖放与 ModeChild 管线）。
-		if !opts.ReadOnly && opts.AboveComposerSlot == nil {
+		// 默认读写模式且无额外空态或输入框上方插槽时直接委托 BuildChatPaneFor（完整复用拖放与 ModeChild 管线）。
+		if !opts.ReadOnly && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
 			ui.Row(chatPane.Key(c, "childchat-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 				transcript.BuildChatPaneFor(a, c, p, chatPane)
 			})
@@ -253,6 +256,8 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 			sv := a.ViewForPane(chatPane)
 			if sv != nil && !sv.Loading && len(sv.Messages) > 0 {
 				transcript.BuildTranscriptFor(a, c, sv, chatPane, p)
+			} else if opts.EmptySlot != nil && (sv == nil || !sv.Loading) {
+				opts.EmptySlot(c, p)
 			} else {
 				ui.Box(chatPane.Key(c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
 			}

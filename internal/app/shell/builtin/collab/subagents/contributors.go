@@ -134,7 +134,7 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 
 // CmdKEntries 向 Cmd+K 快速命令面板注册开关子 Agent 面板与停止全部运行中子任务动作。
 func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
-	if !p.enabled.Load() {
+	if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
 	msg := bundleFor(nil, m)
@@ -166,11 +166,14 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 func (p *Plugin) SlashCommands(_ locales.Messages) []commands.Entry { return nil }
 
 // HandleGlobalShortcut 响应 ⌥⌘U（Windows/Linux 为 Ctrl+Alt+U）快捷开关子 Agent 面板。
-func (p *Plugin) HandleGlobalShortcut(c *ui.Context, _ string) bool {
+func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
 	if !p.enabled.Load() || c == nil {
 		return false
 	}
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyU) {
+		if strings.TrimSpace(activeSessionID) == "" && (p.app == nil || p.app.FindPanelTabByKind(domain.PanelKind) == nil) {
+			return false
+		}
 		p.TogglePanel(c)
 		return true
 	}

@@ -26,9 +26,8 @@ var (
 	_ stateplugins.BuiltinPlugin          = (*Plugin)(nil)
 	_ stateplugins.Prioritized            = (*Plugin)(nil)
 	_ stateplugins.StageLayoutContributor = (*Plugin)(nil)
+	_ stateplugins.StageTopRowContributor = (*Plugin)(nil)
 	_ stateplugins.SidebarContributor     = (*Plugin)(nil)
-	_ stateplugins.CommandContributor     = (*Plugin)(nil)
-	_ stateplugins.SettingsContributor    = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber = (*Plugin)(nil)
 )
 
@@ -64,15 +63,11 @@ type Plugin struct {
 	drag       dividerDragState
 }
 
-// New 构造绑定指定应用状态内核的双会话分屏内置插件实例。
+// New 构造绑定指定应用状态内核的双会话分屏内置插件实例（比例仅驻留内存，默认 0.5）。
 func New(a *state.App) *Plugin {
-	initialShare := splitdomain.DefaultShare
-	if a != nil {
-		initialShare = a.Prefs.ResolvedChatSplitRatio()
-	}
 	return &Plugin{
 		app:  a,
-		ctrl: splitdomain.NewController(initialShare),
+		ctrl: splitdomain.NewController(splitdomain.DefaultShare),
 	}
 }
 
@@ -92,7 +87,7 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 		Icon:           icons.Columns,
 		DefaultEnabled: true,
 		CanDisable:     true,
-		Capabilities:   []string{"stage.layout", "sidebar.menu", "sidebar.badges", "commands", "settings"},
+		Capabilities:   []string{"stage.layout", "sidebar.menu"},
 	}
 }
 
@@ -101,14 +96,14 @@ func (p *Plugin) Priority() int {
 	return splitPluginPriority
 }
 
-// Activate 激活双会话分屏插件：恢复持久化分屏比例并向 desktop/windows 注册双屏可见性查询。
+// Activate 激活双会话分屏插件：重置内存分屏比例并向 desktop/windows 注册双屏可见性查询。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.mu.Lock()
 	p.host = ctx
 	p.mu.Unlock()
 
+	p.setMemoryShare(splitdomain.DefaultShare)
 	if p.app != nil {
-		p.ctrl.SetShare(p.app.Prefs.ResolvedChatSplitRatio())
 		deskwin.SetExtraSessionVisibilityCheck(p.app, p.isSessionVisibleInSplit)
 	}
 	p.enabled.Store(true)
@@ -131,6 +126,9 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		p.collapseToActiveSinglePane()
 	}
 	p.ctrl.Reset()
+	if p.app != nil {
+		p.app.ChatSplit.Share = splitdomain.DefaultShare
+	}
 	if host != nil {
 		host.RequestRepaint()
 	}
@@ -226,11 +224,10 @@ func (p *Plugin) setRecordedStageW(w float32) {
 	p.mu.Unlock()
 }
 
-func (p *Plugin) persistShare(share float32) float32 {
+func (p *Plugin) setMemoryShare(share float32) float32 {
 	norm := p.ctrl.SetShare(share)
 	if p.app != nil {
-		p.app.Prefs.ChatSplitRatio = norm
-		p.app.SavePreferences()
+		p.app.ChatSplit.Share = norm
 	}
 	return norm
 }

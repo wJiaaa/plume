@@ -50,7 +50,7 @@ func (c *Controller) SetShare(share float32) float32 {
 	return c.state.Share
 }
 
-// Reset 清空运行期分屏会话状态（保留 Share 偏好），供插件热停用时收拢回单屏。
+// Reset 清空运行期分屏会话状态与内存比例，供插件热停用时收拢回单屏。
 func (c *Controller) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -62,6 +62,7 @@ func (c *Controller) collapseLocked(surviving Side) {
 	c.state.OtherSessionID = ""
 	c.state.OtherSide = surviving.Opposite()
 	c.state.FocusedSide = surviving
+	c.state.Share = DefaultShare
 }
 
 func (c *Controller) swapFocusLocked(currentID string) {

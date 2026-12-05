@@ -31,6 +31,7 @@ type PaneRenderReq struct {
 	Width      float32
 	Height     float32
 	HeaderSlot StageHeaderSlot
+	OnFocus    func()
 }
 
 // StageHeaderSlot 描述单个窗格标题栏中由布局插件注入的右侧操作区（如关闭当前分屏按钮）。
@@ -38,6 +39,29 @@ type StageHeaderSlot struct {
 	ShowClose bool
 	CloseTip  string
 	OnClose   func(c *ui.Context)
+}
+
+// StagePaneTopRowReq 描述分屏窗格在窗口顶行（macOS）或卡片首行（Windows/Linux）的标题栏渲染上下文。
+type StagePaneTopRowReq struct {
+	PaneID    string
+	SessionID string
+	Focused   bool
+	Split     bool
+	Side      string
+	Width     float32
+	Height    float32
+	PadLeft   float32
+	PadRight  float32
+	CloseTip  string
+	OnClose   func(c *ui.Context)
+	OnFocus   func()
+}
+
+// StageTopRowContributor 由 StageLayoutContributor 可选实现，在 macOS 窗口顶行绘制双屏标题栏与 20px 居中竖线，
+// 并报告当前帧是否实际渲染双分屏（双屏时每屏自持独立面板区，宿主不画全局右侧面板）。
+type StageTopRowContributor interface {
+	IsSplitRendered(winW, stageW float32) bool
+	BuildStageTopRow(c *ui.Context, p theme.Palette, width, stageH, leftPad, rightPad float32, renderTitle func(req StagePaneTopRowReq)) bool
 }
 
 // 2. StageLayoutContributor 接管主聊天舞台的多窗格布局渲染、可见会话查询与当前激活会话解析。
@@ -141,37 +165,7 @@ type ChatCardContributor interface {
 	BuildDeliveryRow(c *ui.Context, p theme.Palette, m locales.Messages, req DeliveryRowReq)
 }
 
-// PluginPanelSpec 声明内置插件向右侧多标签面板注册的一个面板类型。
-type PluginPanelSpec struct {
-	Kind         string
-	Title        string
-	Description  string
-	Icon         *ui.SVG
-	ShortcutHint string
-	TailKey      ui.Key
-	Multiple     bool
-	Order        int
-}
-
-// PanelBodyReq 描述右侧面板渲染单个插件标签页内容时的纯值上下文。
-// 显式携带 SessionID 与 PanelW，使面板内容天然与当前激活分屏解耦。
-type PanelBodyReq struct {
-	TabID     int
-	Kind      string
-	SessionID string
-	CWD       string
-	PanelW    float32
-	PanelH    float32
-	Popout    bool
-}
-
-// 5. PanelTabContributor 向右侧工具面板贡献自定义标签页。
-type PanelTabContributor interface {
-	PanelSpecs(m locales.Messages) []PluginPanelSpec
-	BuildPanelBody(c *ui.Context, p theme.Palette, m locales.Messages, req PanelBodyReq)
-	CleanupPanelTab(tabID int, kind string)
-	PanelConsumesEscape(c *ui.Context, tabID int, kind string) bool
-}
+// 5. PanelTabContributor 及相关面板契约定义于 contracts_panel.go。
 
 // PluginCmdKEntry 描述插件向 Cmd+K 快速命令面板注入的单条动作条目。
 type PluginCmdKEntry struct {

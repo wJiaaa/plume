@@ -294,11 +294,10 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	h.app.openSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
-	// 1. 激活双会话分屏（Cmd+\）。
-	h.tester.Key(ui.Cmd, ui.KeyBackslash)
-	h.settle()
+	// 1. 通过侧栏「打开方式 › 分屏」激活双会话分屏（对齐 Electron 入口）。
+	openSplitViaSidebarMenu(t, h, m, s2.ID)
 	if !h.app.Panes.IsSplit() {
-		t.Fatal("按 Cmd+\\ 应开启双会话分屏")
+		t.Fatal("通过侧栏「打开方式 › 分屏」应开启双会话分屏")
 	}
 
 	// 2. 验证动态右侧面板目录包含 subagents 与 side-chat，且在右侧开始页渲染可见。

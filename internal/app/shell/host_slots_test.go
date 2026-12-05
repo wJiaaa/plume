@@ -289,10 +289,10 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 		t.Fatal("切入双分屏后 columnSig 应变化避免误命中单屏缓存")
 	}
 	splitSigHalf := h.app.ChatSplit.ColumnSig
-	h.app.Prefs.ChatSplitRatio = 0.62
+	h.app.ChatSplit.Share = 0.62
 	h.settle()
 	if h.app.ChatSplit.ColumnSig == splitSigHalf {
-		t.Fatal("修改 ChatSplitRatio 后 columnSig 应随比例变化")
+		t.Fatal("修改内存分屏比例 ChatSplit.Share 后 columnSig 应随比例变化")
 	}
 	if runtime.GOOS == "darwin" {
 		if _, found := h.tester.Find("会话操作"); found {

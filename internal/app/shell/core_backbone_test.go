@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 )
@@ -251,6 +252,14 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.addProjectPath(projDir)
+	projID := ""
+	if len(h.app.Projects) > 0 {
+		projID = h.app.Projects[len(h.app.Projects)-1].ID
+	}
+	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-files-preview", Title: "文件树会话", ProjectID: projID, CWD: projDir})
+	h.app.CurrentID = "s-files-preview"
+	h.app.Panes.EnsureInit()
+	h.app.Panes.Primary.SessionID = "s-files-preview"
 	h.settle()
 
 	// ⌘P 打开「项目文件」面板并加载文件树。

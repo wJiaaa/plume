@@ -120,11 +120,15 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 // buildPanelStartPane 画对齐旧 Plume PanelStart 的开始页：
 // 居中展示所有可用面板卡片，含主题浅底图标块、标题与说明、右侧键帽式快捷键；点击一项即在当前标签启动该面板。
 func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
+	a.buildPanelStartPaneScoped(c, tab, a.currentPanelSessionID(), "", p, nil)
+}
+
+func (a *view) buildPanelStartPaneScoped(c *ui.Context, tab *state.PanelTab, sid, keyPrefix string, p theme.Palette, onLaunch func(state.PanelTabKind)) {
 	m := locales.In(c.Locale())
-	entries := a.listedPanelCatalog(m)
-	key := "panel-start-scroll"
+	entries := a.availablePanelCatalog(sid, m)
+	key := keyPrefix + "panel-start-scroll"
 	if tab != nil {
-		key = fmt.Sprintf("panel-start-scroll-%d", tab.Id)
+		key = fmt.Sprintf("%spanel-start-scroll-%d", keyPrefix, tab.Id)
 	}
 	scroll := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).FillWidth()
 	if tab != nil {
@@ -141,15 +145,15 @@ func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.P
 		// 用 MinHeight(viewportH) + 上下 Spacer 复刻 CSS my-auto：放得下时上下居中，溢出时贴顶往下滚。
 		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(32, 20).Children(func() {
 			ui.Spacer(c)
-			ui.Column(c.Key("panel-start-inner")).FillWidth().MaxWidth(400).AlignItems(ui.Center).Gap(14).Children(func() {
+			ui.Column(c.Key(keyPrefix + "panel-start-inner")).FillWidth().MaxWidth(400).AlignItems(ui.Center).Gap(14).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Icon(c, icons.Compass).Size(14, 14).TextColor(p.InkFaint)
 					ui.Text(c, m.PanelToggleOpen()).FontSize(13).TextColor(p.InkFaint).SingleLine()
 				})
-				ui.Column(c.Key("panel-start-card")).FillWidth().Radius(p.RCard).Border(1, p.Line).Background(p.Card).Clip().Children(func() {
+				ui.Column(c.Key(keyPrefix+"panel-start-card")).FillWidth().Radius(p.RCard).Border(1, p.Line).Background(p.Card).Clip().Children(func() {
 					for i, item := range entries {
 						entry := item
-						row := ui.ButtonBase(c.Key("panel-start-item-"+string(entry.kind))).FillWidth().
+						row := ui.ButtonBase(c.Key(keyPrefix+"panel-start-item-"+string(entry.kind))).FillWidth().
 							Padding(8, 12).Cursor(ui.CursorPointer).Label(entry.title)
 						if entry.description != "" {
 							row.Tooltip(entry.title + "\n" + entry.description)
@@ -189,7 +193,13 @@ func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.P
 								}
 							})
 						})
-						row.OnClick(func() { a.launchPanelKind(c, entry.kind) })
+						row.OnClick(func() {
+							if onLaunch != nil {
+								onLaunch(entry.kind)
+								return
+							}
+							a.launchPanelKind(c, entry.kind)
+						})
 					}
 				})
 			})

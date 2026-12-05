@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -36,6 +37,11 @@ type panelCatalogEntry struct {
 	shortcutHint string
 	tailKey      ui.Key
 	multiple     bool
+	available    func(stateplugins.PanelAvailabilityContext) bool
+}
+
+func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext) bool {
+	return e.available == nil || e.available(ctx)
 }
 
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
@@ -73,6 +79,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: gitHint,
 			tailKey:      ui.KeyG,
 			multiple:     false,
+			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return strings.TrimSpace(ctx.CWD) != "" },
 		},
 		{
 			kind:         state.PanelFiles,
@@ -83,6 +90,9 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: filesHint,
 			tailKey:      ui.KeyP,
 			multiple:     false,
+			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
+				return ctx.Session && strings.TrimSpace(ctx.CWD) != ""
+			},
 		},
 		{
 			kind:         state.PanelTerminal,
@@ -103,6 +113,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: tasksHint,
 			tailKey:      ui.KeyJ,
 			multiple:     false,
+			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
 		},
 		{
 			kind:         state.PanelTrace,
@@ -113,6 +124,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: traceHint,
 			tailKey:      ui.KeyL,
 			multiple:     false,
+			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
 		},
 		{
 			kind:        state.PanelSkinStudio,

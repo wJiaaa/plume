@@ -23,9 +23,9 @@ import (
 
 // --- CommandContributor & SlashCommandExecutor ---
 
-// CmdKEntries 向 Cmd+K 命令面板注册侧边聊天开关与新开标签命令。
+// CmdKEntries 向 Cmd+K 命令面板注册侧边聊天开关与新开标签命令（无主会话时不列出）。
 func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
-	if !p.enabled.Load() {
+	if !p.enabled.Load() || p.resolveTopParentID(sessionID) == "" {
 		return nil
 	}
 	tr := msgFromLocale(m)
@@ -48,11 +48,7 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Keywords: []string{"side", "side chat", "new tab", "侧边聊天", "新建标签"},
 			Icon:     icons.Plus,
 			Run: func(c *ui.Context) {
-				tab := p.EnsurePanelOpen(c, tr)
-				if pid := p.resolveTopParentID(sessionID); pid != "" {
-					_, _, _ = p.openNewSideTab(pid, tr)
-				}
-				if c != nil && tab != nil {
+				if tab, _, err := p.openNewSidePanelTab(c, sessionID, tr); err == nil && c != nil && tab != nil {
 					p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
 				}
 			},
@@ -74,19 +70,23 @@ func (p *Plugin) SlashCommands(m locales.Messages) []commands.Entry {
 	}}
 }
 
-// HandleGlobalShortcut 响应 ⌥⌘S 快捷键开关侧边聊天面板。
+// HandleGlobalShortcut 响应 ⌥⌘S 快捷键开关侧边聊天面板（新对话无会话且未开已有标签时不响应）。
 func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
 	if !p.enabled.Load() || c == nil {
 		return false
 	}
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyS) {
+		kind := state.PanelTabKind(sidechatdomain.PanelKind)
+		if p.resolveTopParentID(activeSessionID) == "" && (p.app == nil || p.app.FindPanelTabByKind(kind) == nil) {
+			return false
+		}
 		p.ToggleSideChatPanel(c, activeSessionID)
 		return true
 	}
 	return false
 }
 
-// ExecuteSlashCommand 拦截并执行 /btw [问题]：不打断主会话，自动打开/复用侧边聊天标签，有参数时立即提问。
+// ExecuteSlashCommand 拦截并执行 /btw [问题]：不打断主会话；带问题时另开顶层侧边聊天标签立即发问，不带参数时打开/聚焦面板。
 func (p *Plugin) ExecuteSlashCommand(sessionID, name, args string) bool {
 	if !p.enabled.Load() || !strings.EqualFold(strings.TrimSpace(name), "btw") {
 		return false
@@ -96,14 +96,16 @@ func (p *Plugin) ExecuteSlashCommand(sessionID, name, args string) bool {
 		return false
 	}
 	tr := msgFromLocale(locales.Messages{})
-	p.EnsurePanelOpen(nil, tr)
-	_, sideID, err := p.ensureActiveSideTab(pid, true, tr)
+	question := strings.TrimSpace(args)
+	if question == "" {
+		_, _, _ = p.activateSidePanelTab(nil, pid, true, true, tr)
+		return true
+	}
+	_, sideID, err := p.openNewSidePanelTab(nil, pid, tr)
 	if err != nil || sideID == "" {
 		return true
 	}
-	if question := strings.TrimSpace(args); question != "" {
-		p.sendToSessionView(sideID, question, nil, nil)
-	}
+	p.sendToSessionView(sideID, question, nil, nil)
 	return true
 }
 
@@ -142,8 +144,7 @@ func (p *Plugin) AskSelectionInSideChat(c *ui.Context, sessionID, selectedText, 
 
 	reuse := p.isSideChatPanelShowing()
 	tr := msgFor(c, locales.Messages{})
-	tab := p.EnsurePanelOpen(c, tr)
-	_, sideID, err := p.ensureActiveSideTab(pid, reuse, tr)
+	tab, sideID, err := p.activateSidePanelTab(c, pid, true, reuse, tr)
 	if err != nil || sideID == "" || tab == nil {
 		return
 	}
@@ -223,21 +224,9 @@ func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, ite
 	}
 
 	tr := msgFor(c, locales.Messages{})
-	tab := p.EnsurePanelOpen(c, tr)
-	p.mu.RLock()
-	bs := p.bindings
-	p.mu.RUnlock()
-
-	var targetSideID string
-	if first, ok := bs.FirstTab(pid); ok && first.Binding.SideID() != "" {
-		targetSideID = first.Binding.SideID()
-		p.selectSideTab(pid, first.TabID, targetSideID)
-	} else {
-		_, sid, err := p.openNewSideTab(pid, tr)
-		if err != nil {
-			return false
-		}
-		targetSideID = sid
+	tab, targetSideID, err := p.activateSidePanelTab(c, pid, false, true, tr)
+	if err != nil || targetSideID == "" {
+		return false
 	}
 
 	atts := queueItemToPendingAttachments(*picked)

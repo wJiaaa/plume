@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/project"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 )
@@ -186,26 +187,51 @@ func TestMainUIEnglishRender(t *testing.T) {
 		}
 	}
 
-	// 2. Cmd+K 命令面板应渲染英文项与分组。
+	// 2. 新对话无项目时 Cmd+K 仅列可用面板（终端），不列项目文件/Git；打开项目会话后展示完整英文面板项与分组。
 	h.app.CmdKOpen = true
 	h.settle()
-	for _, want := range []string{"Actions", "Open project files", "Open Git panel", "Add project…"} {
+	for _, want := range []string{"Actions", "Open terminal", "Add project…"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("英文命令面板缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}
 	}
+	if h.tester.HasText("Open project files") || h.tester.HasText("Open Git panel") {
+		t.Fatalf("无项目新对话命令面板不应显示项目文件/Git，当前文本：%q", h.tester.Texts())
+	}
 	h.app.CmdKOpen = false
 
-	// 3. 右侧面板（项目文件 / Git）空态应渲染英文。
+	projDir := t.TempDir()
+	proj := project.Project{ID: "p-en", Name: "Demo", Path: projDir}
+	h.app.Projects = append(h.app.Projects, proj)
+	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-en", Title: "Demo session", ProjectID: proj.ID, CWD: projDir})
+	h.app.CurrentID = "s-en"
+	h.app.Panes.EnsureInit()
+	h.app.Panes.Primary.SessionID = "s-en"
+	h.settle()
+
+	h.app.CmdKOpen = true
+	h.settle()
+	for _, want := range []string{"Actions", "Open project files", "Open Git panel", "Add project…"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("英文项目会话命令面板缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+	h.app.CmdKOpen = false
+
+	// 3. 右侧面板（项目文件 / Git）在项目会话下应渲染英文界面与非仓库提示。
 	h.app.togglePanelKindShortcut(nil, panelFiles)
 	h.settle()
-	if !h.tester.HasText("Select a project folder first") {
-		t.Fatalf("英文文件面板缺少空态文案，当前文本：%q", h.tester.Texts())
+	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != panelFiles {
+		t.Fatalf("项目会话应可打开项目文件面板，实际=%+v", cur)
 	}
 	h.app.togglePanelKindShortcut(nil, panelGit)
+	h.applyUntil("wait git panel non-repo status", func() bool {
+		cur := h.app.ActivePanelTab()
+		return cur != nil && cur.Kind == panelGit && cur.Git != nil && !cur.Git.Loading
+	})
 	h.settle()
-	if !h.tester.HasText("Open a project to see it") {
-		t.Fatalf("英文 Git 面板缺少空态文案，当前文本：%q", h.tester.Texts())
+	if !h.tester.HasText("No Git repository here") || !h.tester.HasText("Set up a repository") {
+		t.Fatalf("英文 Git 面板缺少非仓库英文文案，当前文本：%q", h.tester.Texts())
 	}
 
 	// 4. 工具组汇总、相对时间与对话时间格式化。

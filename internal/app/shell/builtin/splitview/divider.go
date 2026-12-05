@@ -28,9 +28,10 @@ func (p *Plugin) buildDividerHitZone(
 	reduced bool,
 ) {
 	hitLeft := max(float32(0), lay.DividerX-splitdomain.DragHitLeft)
+	// 对齐 Electron ResizeHandle.tsx：仅保留 RoleSplitter 与无障碍 Label，不弹悬浮 Tooltip 遮挡指针握把。
 	hit := ui.Box(c.Key("split-divider-hit")).Absolute().Left(hitLeft).Top(0).Bottom(0).
 		Width(splitdomain.DragHitWidth).ZIndex(25).Cursor(ui.CursorResizeColumn).
-		Focusable().Role(ui.RoleSplitter).Label(m.SplitDividerLabel()).Tooltip(m.SplitDividerTooltip()).
+		Focusable().Role(ui.RoleSplitter).Label(m.SplitDividerLabel()).
 		Bind(&p.drag.handle)
 
 	hovered := hit.Hovered()
@@ -48,17 +49,14 @@ func (p *Plugin) buildDividerHitZone(
 	switch {
 	case canceled:
 		if p.drag.active && p.drag.dirty {
-			// 被失焦或弹窗打断的拖拽回滚至起点比例，不落盘脏值。
-			restored := p.ctrl.SetShare(p.drag.startShare)
-			if p.app != nil {
-				p.app.Prefs.ChatSplitRatio = restored
-			}
+			// 被失焦或弹窗打断的拖拽回滚至起点内存比例。
+			p.setMemoryShare(p.drag.startShare)
 		}
 		p.drag.reset()
 		dragSuppressed = true
 	case doubleClicked:
 		p.drag.reset()
-		p.persistShare(splitdomain.DefaultShare)
+		p.setMemoryShare(splitdomain.DefaultShare)
 		dragSuppressed = true
 	case held:
 		if !p.drag.active {
@@ -77,7 +75,7 @@ func (p *Plugin) buildDividerHitZone(
 			next := p.ctrl.ApplyDrag(p.drag.startLeftW, p.drag.deltaX, stageW)
 			p.drag.dirty = true
 			if p.app != nil {
-				p.app.Prefs.ChatSplitRatio = next
+				p.app.ChatSplit.Share = next
 			}
 		}
 	default:
@@ -90,7 +88,7 @@ func (p *Plugin) buildDividerHitZone(
 				dragSuppressed = true
 			}
 			if wasDirty {
-				p.persistShare(p.ctrl.Share())
+				p.setMemoryShare(p.ctrl.Share())
 			}
 		}
 	}
@@ -102,15 +100,15 @@ func (p *Plugin) buildDividerHitZone(
 	if focused {
 		switch {
 		case hit.Shortcut(ui.Shift, ui.KeyLeft):
-			p.stepAndPersistShare(stageW, -splitdomain.KeyboardFastStepPx)
+			p.stepMemoryShare(stageW, -splitdomain.KeyboardFastStepPx)
 		case hit.Shortcut(0, ui.KeyLeft):
-			p.stepAndPersistShare(stageW, -splitdomain.KeyboardStepPx)
+			p.stepMemoryShare(stageW, -splitdomain.KeyboardStepPx)
 		case hit.Shortcut(ui.Shift, ui.KeyRight):
-			p.stepAndPersistShare(stageW, splitdomain.KeyboardFastStepPx)
+			p.stepMemoryShare(stageW, splitdomain.KeyboardFastStepPx)
 		case hit.Shortcut(0, ui.KeyRight):
-			p.stepAndPersistShare(stageW, splitdomain.KeyboardStepPx)
+			p.stepMemoryShare(stageW, splitdomain.KeyboardStepPx)
 		case hit.Shortcut(0, ui.KeyHome):
-			p.persistShare(splitdomain.DefaultShare)
+			p.setMemoryShare(splitdomain.DefaultShare)
 		}
 	}
 
@@ -149,7 +147,7 @@ func (p *Plugin) buildDividerHitZone(
 	}
 }
 
-func (p *Plugin) stepAndPersistShare(stageW, deltaPx float32) {
+func (p *Plugin) stepMemoryShare(stageW, deltaPx float32) {
 	next := p.ctrl.StepKeyboard(stageW, deltaPx)
-	p.persistShare(next)
+	p.setMemoryShare(next)
 }

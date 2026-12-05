@@ -39,7 +39,8 @@ func (a *app) submitComposer(raw string, later bool, setText func(string)) {
 	view := a.CurrentView()
 	loading := view != nil && view.Loading
 	_, hasModel := a.ActiveModel()
-	if loading || !hasModel || a.Agent == nil || (trimmed == "" && len(a.Attachments) == 0 && len(a.Quotes) == 0) {
+	draft, _ := a.activeDraftStorage()
+	if loading || !hasModel || a.Agent == nil || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
 		return
 	}
 	a.sendFromComposerCore(raw, later, setText)
@@ -80,22 +81,24 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 		a.executeBuiltinCompact(note, setText)
 		return
 	}
-	if a.Ac.Expanding {
+	ac := a.activeAc()
+	if ac.Expanding {
 		return
 	}
-	atts := make([]state.PendingAttachment, len(a.Attachments))
-	copy(atts, a.Attachments)
-	qs := make([]state.DraftQuote, len(a.Quotes))
-	copy(qs, a.Quotes)
+	draft, _ := a.activeDraftStorage()
+	atts := make([]state.PendingAttachment, len(draft.Attachments))
+	copy(atts, draft.Attachments)
+	qs := make([]state.DraftQuote, len(draft.Quotes))
+	copy(qs, draft.Quotes)
 
 	if text != "" {
 		snap, needsIO := chatcomposer.CaptureComposerExpandSnapshot(&a.App, text)
 		if needsIO && a.Update != nil {
-			a.Ac.Expanding = true
+			ac.Expanding = true
 			update := a.Update
 			targetID := a.CurrentID
 			targetView := a.CurrentView()
-			initialInput := a.Input
+			initialInput := draft.Input
 			savedRaw := text
 			go func() {
 				res := chatcomposer.ExpandComposerTextWithSnapshot(savedRaw, snap)
@@ -119,14 +122,6 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 	}
 	chatcomposer.ClearComposerDraft(&a.App, setText)
 	a.sendMessageToViewWithDelivery(a.CurrentView(), true, "", atts, qs, commands.DeliveryDefault, later)
-}
-
-func (a *app) sendMessage(rawText string, atts []state.PendingAttachment, quote string) {
-	var qs []state.DraftQuote
-	if q := strings.TrimSpace(quote); q != "" {
-		qs = []state.DraftQuote{{Text: q}}
-	}
-	a.sendMessageWithQuotes(rawText, atts, qs)
 }
 
 func (a *app) sendMessageWithQuotes(rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote) {

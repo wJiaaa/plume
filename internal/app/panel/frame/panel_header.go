@@ -89,7 +89,7 @@ func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelPro
 }
 
 func (a *view) hasAddablePanel(m locales.Messages) bool {
-	for _, entry := range a.listedPanelCatalog(m) {
+	for _, entry := range a.availablePanelCatalog(a.currentPanelSessionID(), m) {
 		if entry.multiple || a.FindPanelTabByKind(entry.kind) == nil {
 			return true
 		}
@@ -342,8 +342,9 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 			sel.Tooltip(tip)
 		}
 		sel.Children(func() {
+			unread := a.panelTabUnread(tab, m)
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, a.panelTabIcon(tab)).Size(13, 13).TextColor(fg)
+				a.buildPanelTabIconWithBadge(c, tab, fg, unread, p)
 				ui.Text(c, label).FontSize(13).TextColor(fg).MaxWidth(160).SingleLine()
 			})
 		})

@@ -1,0 +1,130 @@
+// panel_plugin_meta.go 提供面板可用性上下文过滤、插件标签动态标题/未读点查询与关闭确认浮层桥接。
+package frame
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *view) currentPanelSessionID() string {
+	if a == nil || a.App == nil {
+		return ""
+	}
+	if a.RenderPane != nil {
+		return strings.TrimSpace(a.RenderPane.SessionID)
+	}
+	if a.AgentRuntime.Plugins != nil {
+		if sid := strings.TrimSpace(a.AgentRuntime.Plugins.ActiveStageSessionID()); sid != "" {
+			return sid
+		}
+	}
+	return strings.TrimSpace(a.ActiveSessionID())
+}
+
+func (a *view) panelAvailabilityContextFor(sid string) stateplugins.PanelAvailabilityContext {
+	cleanID := strings.TrimSpace(sid)
+	cwd := ""
+	if a != nil && a.App != nil {
+		cwd = strings.TrimSpace(a.SessionCWD(cleanID))
+	}
+	return stateplugins.PanelAvailabilityContext{
+		Session: cleanID != "",
+		CWD:     cwd,
+	}
+}
+
+// availablePanelCatalog 按当前会话与工作目录过滤出允许新开的面板目录（对齐 Electron listPanels(cwd, hasSession)）。
+func (a *view) availablePanelCatalog(sid string, m locales.Messages) []panelCatalogEntry {
+	ctx := a.panelAvailabilityContextFor(sid)
+	all := a.listedPanelCatalog(m)
+	out := make([]panelCatalogEntry, 0, len(all))
+	for _, entry := range all {
+		if entry.isAvailable(ctx) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func (a *view) isPanelKindAvailable(sid string, kind state.PanelTabKind, m locales.Messages) bool {
+	ctx := a.panelAvailabilityContextFor(sid)
+	for _, entry := range a.listedPanelCatalog(m) {
+		if entry.kind == kind {
+			return entry.isAvailable(ctx)
+		}
+	}
+	return true
+}
+
+func (a *view) canOpenPanelKind(c *ui.Context, kind state.PanelTabKind) bool {
+	if a.FindPanelTabByKind(kind) != nil {
+		return true
+	}
+	loc := ""
+	if c != nil {
+		loc = c.Locale()
+	}
+	return a.isPanelKindAvailable(a.currentPanelSessionID(), kind, locales.In(loc))
+}
+
+func (a *view) panelTabMeta(tab *state.PanelTab, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+		return stateplugins.PanelTabMeta{}, false
+	}
+	return a.AgentRuntime.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
+}
+
+func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
+	if meta, ok := a.panelTabMeta(tab, m); ok {
+		return meta.Unread
+	}
+	return false
+}
+
+// buildPanelTabIconWithBadge 绘制面板标签图标并在存在未读状态时于左上角叠加 6px 强调色圆点（对齐 Electron TabIcon）。
+func (a *view) buildPanelTabIconWithBadge(c *ui.Context, tab *state.PanelTab, fg ui.Color, unread bool, p theme.Palette) {
+	icon := a.panelTabIcon(tab)
+	if !unread {
+		ui.Icon(c, icon).Size(13, 13).TextColor(fg).Shrink(0)
+		return
+	}
+	ui.Box(c).Size(13, 13).Shrink(0).Children(func() {
+		ui.Icon(c, icon).Size(13, 13).TextColor(fg)
+		ui.Box(c).Absolute().Top(-2).Left(-2).Size(6, 6).Radius(3).Background(p.Accent)
+	})
+}
+
+func (a *view) interceptPluginPanelClose(c *ui.Context, tab *state.PanelTab) bool {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+		return false
+	}
+	tabID := tab.Id
+	return a.AgentRuntime.Plugins.InterceptClosePanelTab(c, tabID, string(tab.Kind), func(confirmCtx *ui.Context) {
+		a.forceClosePanelTab(confirmCtx, tabID)
+	})
+}
+
+func (a *view) buildPluginPanelOverlays(c *ui.Context, p theme.Palette) {
+	if a == nil || a.App == nil || a.AgentRuntime.Plugins == nil || c == nil {
+		return
+	}
+	a.AgentRuntime.Plugins.BuildPanelTabOverlays(c, p, locales.In(c.Locale()))
+}
+
+// focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
+func (a *view) focusActivePaneComposer(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	if cp := a.ActivePane(); cp != nil && !a.IsLegacyPrimaryPane(cp) {
+		cp.Composer.InputHandle.Focus(c)
+		return
+	}
+	a.InputHandle.Focus(c)
+}

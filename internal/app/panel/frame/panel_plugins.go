@@ -143,6 +143,7 @@ func (a *view) listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: strings.TrimSpace(spec.ShortcutHint),
 			tailKey:      spec.TailKey,
 			multiple:     spec.Multiple,
+			available:    spec.Available,
 		})
 	}
 	return entries
@@ -169,6 +170,10 @@ func (a *view) panelTabLabelFor(tab *state.PanelTab, m locales.Messages) string 
 	}
 	if isBuiltinPanelKind(tab.Kind) {
 		return PanelTabLabelFor(tab, m)
+	}
+	if meta, ok := a.panelTabMeta(tab, m); ok && strings.TrimSpace(meta.Title) != "" {
+		tab.Title = strings.TrimSpace(meta.Title)
+		return tab.Title
 	}
 	if _, spec, ok := a.findPluginPanel(string(tab.Kind), m); ok && strings.TrimSpace(spec.Title) != "" {
 		tab.Title = strings.TrimSpace(spec.Title)
@@ -261,6 +266,9 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID string
 			break
 		}
 	}
+	if sessionID == "" && a.RenderPane != nil && a.RenderPane.SessionID != "" {
+		sessionID = a.RenderPane.SessionID
+	}
 	if sessionID == "" && a.AgentRuntime.Plugins != nil {
 		sessionID = a.AgentRuntime.Plugins.ActiveStageSessionID()
 	}
@@ -319,6 +327,7 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 			PanelW:    panelW,
 			PanelH:    panelH,
 			Popout:    popout,
+			Shown:     popout || a.PanelOpen || a.RenderPane != nil,
 		})
 	})
 }

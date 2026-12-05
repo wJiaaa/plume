@@ -87,7 +87,11 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 }
 
 func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionView, later bool) {
-	if pc.isLegacy {
+	if !pc.cp.IsChild() {
+		if a.Panes.IsSplit() && pc.cp != nil && a.Panes.ActiveID != pc.cp.ID {
+			a.Panes.SetActive(pc.cp.ID)
+			a.CurrentID = pc.cp.SessionID
+		}
 		if a.Bus.SubmitComposer != nil {
 			a.Bus.SubmitComposer(pc.draft.Input, later, func(s string) {
 				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
