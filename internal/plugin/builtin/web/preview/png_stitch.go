@@ -1,5 +1,6 @@
-// png_stitch.go 实现「复制整页」的分段滚屏 PNG 无缝拼接纯 Go 引擎，
-// 强制检查总高度 > 32767 px 报错，并自动处理最后一段滚动触底时的纵向重叠裁剪。
+// png_stitch.go 实现「复制整页」的分段滚屏 PNG 无缝拼接纯 Go 引擎：
+// 强制检查高度 ≤ 32767px、宽度 ≤ 16384px、总像素面积 ≤ 64M、切片数 ≤ 64 防 OOM，
+// 并自动处理最后一段滚动触底时的纵向重叠裁剪。
 package preview
 
 import (
@@ -17,7 +18,7 @@ type ScrollSlice struct {
 }
 
 // StitchFullPagePNG 将按纵轴滚动截取的多段 PNG 拼合成一张整页 PNG。
-// 若总高度 > MaxSnapshotHeightPx（32767 px）或输入为空则返回错误。
+// 强制约束：height <= 32767、width <= 16384、总像素面积 <= 64_000_000、切片数 <= 64。
 func StitchFullPagePNG(totalWidth, totalHeight int, slices []ScrollSlice) ([]byte, error) {
 	if totalHeight > MaxSnapshotHeightPx {
 		return nil, fmt.Errorf("%w: totalHeight=%d px (max %d px)", ErrSnapshotTooTall, totalHeight, MaxSnapshotHeightPx)
@@ -25,11 +26,19 @@ func StitchFullPagePNG(totalWidth, totalHeight int, slices []ScrollSlice) ([]byt
 	if totalWidth <= 0 || totalHeight <= 0 || len(slices) == 0 {
 		return nil, fmt.Errorf("preview: empty snapshot dimensions (%dx%d, slices=%d)", totalWidth, totalHeight, len(slices))
 	}
+	if len(slices) > MaxSnapshotSlices {
+		return nil, fmt.Errorf("%w: slices=%d (max %d)", ErrSnapshotTooLarge, len(slices), MaxSnapshotSlices)
+	}
+	if totalWidth > MaxSnapshotWidthPx {
+		return nil, fmt.Errorf("%w: totalWidth=%d px (max %d px)", ErrSnapshotTooLarge, totalWidth, MaxSnapshotWidthPx)
+	}
+	if int64(totalWidth)*int64(totalHeight) > MaxSnapshotPixels {
+		return nil, fmt.Errorf("%w: logical area %dx%d exceeds %d pixels", ErrSnapshotTooLarge, totalWidth, totalHeight, MaxSnapshotPixels)
+	}
 
-	// 按首张截图的实际像素尺寸计算 DPR 缩放比例，确保高分屏与 1x 截图均严格受 32767 px 硬上限约束。
-	firstImg, err := png.Decode(bytes.NewReader(slices[0].PNG))
+	firstImg, err := decodeBoundedPNG(slices[0].PNG, 0)
 	if err != nil {
-		return nil, fmt.Errorf("preview: decode slice 0: %w", err)
+		return nil, err
 	}
 	firstBounds := firstImg.Bounds()
 	scale := 1.0
@@ -47,6 +56,12 @@ func StitchFullPagePNG(totalWidth, totalHeight int, slices []ScrollSlice) ([]byt
 	if canvasH > MaxSnapshotHeightPx {
 		return nil, fmt.Errorf("%w: pixel height=%d px (max %d px)", ErrSnapshotTooTall, canvasH, MaxSnapshotHeightPx)
 	}
+	if canvasW > MaxSnapshotWidthPx {
+		return nil, fmt.Errorf("%w: pixel width=%d px (max %d px)", ErrSnapshotTooLarge, canvasW, MaxSnapshotWidthPx)
+	}
+	if int64(canvasW)*int64(canvasH) > MaxSnapshotPixels {
+		return nil, fmt.Errorf("%w: pixel area %dx%d exceeds %d pixels", ErrSnapshotTooLarge, canvasW, canvasH, MaxSnapshotPixels)
+	}
 
 	canvas := image.NewNRGBA(image.Rect(0, 0, canvasW, canvasH))
 	for i, sl := range slices {
@@ -54,9 +69,9 @@ func StitchFullPagePNG(totalWidth, totalHeight int, slices []ScrollSlice) ([]byt
 		if i == 0 {
 			img = firstImg
 		} else {
-			dec, dErr := png.Decode(bytes.NewReader(sl.PNG))
+			dec, dErr := decodeBoundedPNG(sl.PNG, i)
 			if dErr != nil {
-				return nil, fmt.Errorf("preview: decode slice %d: %w", i, dErr)
+				return nil, dErr
 			}
 			img = dec
 		}
@@ -65,7 +80,6 @@ func StitchFullPagePNG(totalWidth, totalHeight int, slices []ScrollSlice) ([]byt
 		if dstY < 0 {
 			dstY = 0
 		}
-		// 若最后一段高度超出画布底部，将源图底部对齐画布底部以避免重复或越界。
 		srcStartY := sb.Min.Y
 		copyH := sb.Dy()
 		if dstY+copyH > canvasH {
@@ -87,4 +101,22 @@ func StitchFullPagePNG(totalWidth, totalHeight int, slices []ScrollSlice) ([]byt
 		return nil, fmt.Errorf("preview: encode stitched png: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+func decodeBoundedPNG(raw []byte, idx int) (image.Image, error) {
+	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("preview: decode slice %d config: %w", idx, err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return nil, fmt.Errorf("preview: slice %d has empty dimensions", idx)
+	}
+	if cfg.Width > MaxSnapshotWidthPx || cfg.Height > MaxSnapshotHeightPx || int64(cfg.Width)*int64(cfg.Height) > MaxSnapshotPixels {
+		return nil, fmt.Errorf("%w: slice %d (%dx%d) exceeds safe bounds", ErrSnapshotTooLarge, idx, cfg.Width, cfg.Height)
+	}
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("preview: decode slice %d: %w", idx, err)
+	}
+	return img, nil
 }

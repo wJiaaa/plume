@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -54,13 +55,36 @@ func TestLocalHTMLProtocolLiveDiskReloadAndIsolation(t *testing.T) {
 	if err := os.WriteFile(htmlPath, []byte("<h1>v1</h1>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	u := RegisterLocalHTML(htmlPath)
+	boundPage := new(mygo.Page)
+	otherPage := new(mygo.Page)
+	tok, u := RegisterLocalHTMLForPage(htmlPath, "sess-local", "tab-1", boundPage, domain.PolicyOptions{CWD: dir})
+	t.Cleanup(func() { RevokeLocalHTMLToken(tok) })
 	if !strings.HasPrefix(u, domain.LocalScheme+"://") {
 		t.Fatalf("unexpected local url: %q", u)
 	}
+	origCallerFn := callerPageFn
+	t.Cleanup(func() { callerPageFn = origCallerFn })
+
+	var currentCaller *mygo.Page
+	callerPageFn = func(context.Context) *mygo.Page { return currentCaller }
 	h := LocalHTMLHandler()
 
-	// 1. 首次读取 v1。
+	// 0. 未绑定/无 CallerPage 或其他页面访问必须返回 403 Forbidden（L2-04）。
+	currentCaller = nil
+	recAnon := httptest.NewRecorder()
+	h.ServeHTTP(recAnon, httptest.NewRequest(http.MethodGet, u, nil))
+	if recAnon.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for nil caller page, got %d", recAnon.Code)
+	}
+	currentCaller = otherPage
+	recOther := httptest.NewRecorder()
+	h.ServeHTTP(recOther, httptest.NewRequest(http.MethodGet, u, nil))
+	if recOther.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-page caller, got %d", recOther.Code)
+	}
+
+	// 1. 绑定页面首次读取 v1。
+	currentCaller = boundPage
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "v1") {
@@ -82,6 +106,30 @@ func TestLocalHTMLProtocolLiveDiskReloadAndIsolation(t *testing.T) {
 	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, strings.Replace(u, "index.html", "secret.txt", 1), nil))
 	if rec3.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for sibling file, got %d", rec3.Code)
+	}
+
+	// 4. 软链 TOCTOU：将已注册路径替换为指向其他文件的符号链接，读盘前必须拒绝（L2-04）。
+	secretFile := filepath.Join(t.TempDir(), "secret.html")
+	if err := os.WriteFile(secretFile, []byte("<h1>stolen</h1>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(htmlPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretFile, htmlPath); err == nil {
+		recSym := httptest.NewRecorder()
+		h.ServeHTTP(recSym, httptest.NewRequest(http.MethodGet, u, nil))
+		if recSym.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for symlink TOCTOU replacement, got %d", recSym.Code)
+		}
+	}
+
+	// 5. 按标签吊销后立即返回 404。
+	RevokeLocalHTMLByTab("sess-local", "tab-1")
+	recRevoked := httptest.NewRecorder()
+	h.ServeHTTP(recRevoked, httptest.NewRequest(http.MethodGet, u, nil))
+	if recRevoked.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after tab token revocation, got %d", recRevoked.Code)
 	}
 }
 

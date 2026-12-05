@@ -87,6 +87,9 @@ func (t *openTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 		}
 	}
 	sid := sessionIDFromTC(tc)
+	if target.Kind == TargetHTTP {
+		t.mgr.ApproveOrigin(sid, target.URL)
+	}
 	info, handle, err := t.mgr.OpenTab(ctx, sid, target, in.NewTab, true)
 	if err != nil {
 		t.sc.RecordFailure(tc, err.Error())
@@ -135,6 +138,16 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 		}
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
 	}
+
+	curURL := firstNonEmpty(handle.URL(), info.URL)
+	if _, curOrigin, _, isHTTP := NormalizeOrigin(curURL); isHTTP && !t.mgr.IsOriginApproved(sid, curOrigin) {
+		msg := fmt.Sprintf("当前页面已位于未获批站点 %s，请先通过 browser_open 重新向用户审批后再执行 %s。", curOrigin, action)
+		if !isReadOnlyAction {
+			t.sc.RecordFailure(tc, msg)
+		}
+		return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "未获批站点操作已拦截"}
+	}
+
 	if isReadOnlyAction {
 		offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
 		snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{
@@ -146,6 +159,42 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 			return agent.ToolOutput{Content: rErr.Error(), IsError: true}
 		}
 		return formatPageSnapshotOutput(info, snap, nil, "已读取页面内容")
+	}
+
+	// eval 属于高危任意脚本执行：强制经 tc.Approve 显式高危确认，禁止 AllowAlways 免批或复用其他站点授权。
+	if action == "eval" {
+		if tc == nil {
+			msg := "browser_act(eval) 需要人工高危审批，当前缺少审批上下文已拒绝执行"
+			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
+		}
+		siteLabel := curURL
+		if _, origin, _, ok := NormalizeOrigin(curURL); ok {
+			siteLabel = origin
+		} else if info.LocalPath != "" {
+			siteLabel = info.LocalPath
+		}
+		scriptPreview := strings.TrimSpace(in.Script)
+		if len([]rune(scriptPreview)) > 160 {
+			scriptPreview = string([]rune(scriptPreview)[:160]) + "…"
+		}
+		ok, aErr := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:    ToolAct,
+			Title:       fmt.Sprintf("在 %s 执行页面脚本 (eval)", siteLabel),
+			Summary:     scriptPreview,
+			Detail:      fmt.Sprintf("目标页面：%s\n\n脚本内容：\n%s", curURL, in.Script),
+			Subject:     "browser:eval:" + siteLabel,
+			Plugin:      PluginID,
+			AllowAlways: false,
+		})
+		if aErr != nil {
+			t.sc.RecordFailure(tc, aErr.Error())
+			return agent.ToolOutput{Content: "approval error: " + aErr.Error(), IsError: true, Status: "stopped"}
+		}
+		if !ok {
+			msg := fmt.Sprintf("用户拒绝在 %s 执行页面脚本 (eval)", siteLabel)
+			t.sc.RecordFailure(tc, msg)
+			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
+		}
 	}
 
 	waitMs := in.WaitMs

@@ -7,12 +7,28 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+// ValidateSnapshotID 强校验快照 ID 仅由小写字母、数字和连字符构成（^[a-z0-9-]+$，长度 1..64），
+// 彻底杜绝经由 snapID 向 Content-Security-Policy 头注入分号或任意指令。
+func ValidateSnapshotID(id string) error {
+	if len(id) == 0 || len(id) > MaxSnapshotIDLen {
+		return ErrInvalidSnapshotID
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		isLower := ch >= 'a' && ch <= 'z'
+		isDigit := ch >= '0' && ch <= '9'
+		if !isLower && !isDigit && ch != '-' {
+			return ErrInvalidSnapshotID
+		}
+	}
+	return nil
+}
 
 // TweakControlType 枚举 plume.tweak 支持的原生旋钮控件类型。
 type TweakControlType string
@@ -156,51 +172,6 @@ func ValidateSend(text string, trustedGesture bool, sessionReadOnly bool) (strin
 	return trimmed, nil
 }
 
-// ValidateLocalHTMLPath 校验预览引用的本机单 .html/.htm 文件路径；仅放行单个常规 HTML 文件，绝不开放工作目录。
-func ValidateLocalHTMLPath(rawPath, cwd, dataDir string) (string, error) {
-	p := strings.TrimSpace(rawPath)
-	if p == "" {
-		return "", ErrLocalHTMLRejected
-	}
-	if strings.Contains(strings.ReplaceAll(p, "\\", "/"), "..") {
-		return "", ErrLocalHTMLRejected
-	}
-	if strings.HasPrefix(p, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return "", ErrLocalHTMLRejected
-		}
-		p = filepath.Join(home, strings.TrimPrefix(p, "~/"))
-	} else if !filepath.IsAbs(p) {
-		if strings.TrimSpace(cwd) == "" {
-			return "", ErrLocalHTMLRejected
-		}
-		p = filepath.Join(cwd, p)
-	}
-	cleaned := filepath.Clean(p)
-	ext := strings.ToLower(filepath.Ext(cleaned))
-	if ext != ".html" && ext != ".htm" {
-		return "", ErrLocalHTMLRejected
-	}
-	info, err := os.Stat(cleaned)
-	if err != nil || info.IsDir() || !info.Mode().IsRegular() {
-		return "", ErrLocalHTMLRejected
-	}
-	realPath, err := filepath.EvalSymlinks(cleaned)
-	if err != nil {
-		return "", ErrLocalHTMLRejected
-	}
-	realPath = filepath.Clean(realPath)
-	rext := strings.ToLower(filepath.Ext(realPath))
-	if rext != ".html" && rext != ".htm" {
-		return "", ErrLocalHTMLRejected
-	}
-	if isForbiddenLocalPath(realPath, dataDir) {
-		return "", ErrLocalHTMLRejected
-	}
-	return realPath, nil
-}
-
 // SanitizeVirtualFiles 清洗 files 虚拟文件映射，拒绝绝对路径与目录穿越，且必须包含入口 index.html 或单个 HTML。
 func SanitizeVirtualFiles(files map[string]string) (map[string]string, error) {
 	if len(files) == 0 {
@@ -238,12 +209,10 @@ func SanitizeVirtualFiles(files map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
-// BuildStrictCSP 生成交互网页预览的严格 Content-Security-Policy（零磁盘/零 Node/禁任意外域代码执行）。
+// BuildStrictCSP 生成交互网页预览的严格 Content-Security-Policy（零磁盘/零 Node/禁任意外域代码执行），
+// 并严格过滤 origin 防止通过分号/空白/控制字符注入任意 CSP 指令。
 func BuildStrictCSP(origin string) string {
-	orig := strings.TrimSpace(origin)
-	if orig == "" {
-		orig = "'self'"
-	}
+	orig := sanitizeCSPOrigin(origin)
 	return strings.Join([]string{
 		"default-src " + orig + " 'self'",
 		"script-src " + orig + " 'self' 'unsafe-inline'",
@@ -259,49 +228,44 @@ func BuildStrictCSP(origin string) string {
 	}, "; ")
 }
 
+func sanitizeCSPOrigin(origin string) string {
+	orig := strings.TrimSpace(origin)
+	prefix := PreviewScheme + "://"
+	if !strings.HasPrefix(orig, prefix) {
+		return "'self'"
+	}
+	id := orig[len(prefix):]
+	if ValidateSnapshotID(id) != nil {
+		return "'self'"
+	}
+	return orig
+}
+
 var (
-	reScriptBlock = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`)
-	reStyleBlock  = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
-	reHTMLTags    = regexp.MustCompile(`(?s)<[^>]+>`)
-	reMultiSpace  = regexp.MustCompile(`\s+`)
+	reScriptBlock    = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`)
+	reStyleBlock     = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
+	reScriptUnclosed = regexp.MustCompile(`(?is)<script\b[\s\S]*$`)
+	reStyleUnclosed  = regexp.MustCompile(`(?is)<style\b[\s\S]*$`)
+	reHTMLTags       = regexp.MustCompile(`(?s)<[^>]+>`)
+	reTagUnclosed    = regexp.MustCompile(`(?s)<[^>]*$`)
+	reMultiSpace     = regexp.MustCompile(`\s+`)
 )
 
-// StripScriptsForDraft 在流式参数生成期移除脚本与样式块，生成安全的无脚本静态草稿预览文案。
+// StripScriptsForDraft 在流式参数生成期移除已闭合与未闭合的脚本/样式块，生成安全的无脚本静态草稿预览文案。
 func StripScriptsForDraft(raw string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = 400
 	}
 	s := reScriptBlock.ReplaceAllString(raw, " ")
 	s = reStyleBlock.ReplaceAllString(s, " ")
+	s = reScriptUnclosed.ReplaceAllString(s, " ")
+	s = reStyleUnclosed.ReplaceAllString(s, " ")
 	s = reHTMLTags.ReplaceAllString(s, " ")
+	s = reTagUnclosed.ReplaceAllString(s, " ")
 	s = strings.TrimSpace(reMultiSpace.ReplaceAllString(s, " "))
 	runes := []rune(s)
 	if len(runes) > maxRunes {
 		return string(runes[:maxRunes]) + "…"
 	}
 	return s
-}
-
-func isForbiddenLocalPath(realPath, dataDir string) bool {
-	slashed := strings.ToLower(filepath.ToSlash(filepath.Clean(realPath)))
-	for _, pfx := range []string{"/etc/", "/private/etc/", "/var/db/", "/private/var/db/", "/system/", "/proc/", "/sys/"} {
-		if strings.HasPrefix(slashed, pfx) {
-			return true
-		}
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(filepath.Clean(home))), "/")
-		for _, sub := range []string{"/.ssh/", "/.aws/", "/.gnupg/", "/library/keychains/"} {
-			if strings.HasPrefix(slashed, h+sub) {
-				return true
-			}
-		}
-	}
-	if strings.TrimSpace(dataDir) != "" {
-		base := filepath.Clean(dataDir)
-		if rel, err := filepath.Rel(base, realPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
 }

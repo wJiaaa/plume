@@ -22,16 +22,21 @@ import (
 const crashAutoReloadWindow = 15 * time.Second
 
 type mygoPage struct {
-	driver      *MyGoDriver
-	sessionID   string
-	wv          *mygo.WebView
-	mu          sync.Mutex
-	lastURL     string
-	lastTitle   string
-	crashed     bool
-	lastCrashAt time.Time
-	inspectOn   bool
-	offs        []func()
+	driver         *MyGoDriver
+	sessionID      string
+	tabID          string
+	wv             *mygo.WebView
+	policyOpts     domain.PolicyOptions
+	mu             sync.Mutex
+	lastURL        string
+	lastTitle      string
+	localToken     string
+	agentMode      bool
+	lastBlockedNav string
+	crashed        bool
+	lastCrashAt    time.Time
+	inspectOn      bool
+	offs           []func()
 }
 
 func (p *mygoPage) wireEvents() {
@@ -42,39 +47,24 @@ func (p *mygoPage) wireEvents() {
 	// 所有 Web 权限一律拒绝（摄像头、麦克风、定位、通知等）。
 	pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 
-	// window.open 分流：无尺寸或 target=_blank 开后台标签；带尺寸开挂于主窗的真弹窗（保留 window.opener，Agent 不可操作）。
-	pg.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if req.Width > 0 || req.Height > 0 {
-			var parent *mygo.Window
-			if p.driver.app != nil && p.driver.app.Bus.MainWindow != nil {
-				parent = p.driver.app.Bus.MainWindow()
-			}
-			w, h := max(req.Width, 360), max(req.Height, 260)
-			return &mygo.WindowOptions{
-				Title:  req.URL,
-				Width:  w,
-				Height: h,
-				Parent: parent,
-				Page: mygo.PageOptions{
-					Session:  p.driver.Session(),
-					DevTools: mygo.DevToolsEnabled,
-				},
-			}
-		}
-		if p.driver.onBgOpen != nil && strings.TrimSpace(req.URL) != "" {
-			go p.driver.onBgOpen(p.sessionID, req.URL)
-		}
-		return nil
-	})
+	// window.open 分流：无尺寸或 target=_blank 开后台标签；带尺寸开挂于主窗的受控真弹窗（Untrusted:true + 全拒权限 + 导航拦截）。
+	pg.SetWindowOpenHandler(p.handleWindowOpen)
 
 	p.offs = append(p.offs,
 		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
-			u := strings.ToLower(strings.TrimSpace(e.URL))
-			if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") ||
-				strings.HasPrefix(u, domain.LocalScheme+"://") || strings.HasPrefix(u, "about:") {
+			if e == nil {
 				return
 			}
-			e.PreventDefault()
+			allowed, reason := p.shouldAllowNavigation(e.URL)
+			if !allowed {
+				e.PreventDefault()
+				if reason != "" {
+					p.mu.Lock()
+					p.lastBlockedNav = reason
+					p.mu.Unlock()
+					p.notifyUI()
+				}
+			}
 		}),
 		pg.OnDidNavigate(func(u string) {
 			p.mu.Lock()
@@ -174,16 +164,42 @@ func (p *mygoPage) PopInspectCapture(ctx context.Context) (*InspectCapture, bool
 	return &capData, true
 }
 
+func (p *mygoPage) popBlockedNavigation() string {
+	p.mu.Lock()
+	reason := p.lastBlockedNav
+	p.lastBlockedNav = ""
+	p.mu.Unlock()
+	return reason
+}
+
 func (p *mygoPage) Load(_ context.Context, target domain.ResolvedTarget) error {
 	pg := p.wv.Page()
 	if pg == nil {
 		return domain.ErrDriverUnavailable
 	}
 	p.mu.Lock()
+	oldTok := p.localToken
+	p.localToken = ""
 	p.lastURL = target.URL
+	p.lastBlockedNav = ""
 	p.crashed = false
+	polOpts := p.policyOpts
 	p.mu.Unlock()
-	return pg.LoadURL(resolveNavURL(target))
+	if oldTok != "" {
+		RevokeLocalHTMLToken(oldTok)
+	}
+	navURL := target.URL
+	if target.Kind == domain.TargetLocalHTML && target.LocalPath != "" {
+		tok, localURL := RegisterLocalHTMLForPage(target.LocalPath, p.sessionID, p.tabID, pg, polOpts)
+		if tok == "" || localURL == "" {
+			return domain.ErrInvalidLocalHTML
+		}
+		p.mu.Lock()
+		p.localToken = tok
+		p.mu.Unlock()
+		navURL = localURL
+	}
+	return pg.LoadURL(navURL)
 }
 
 func (p *mygoPage) URL() string {
@@ -226,6 +242,9 @@ func (p *mygoPage) CanGoForward() bool {
 }
 
 func (p *mygoPage) SetAgentMode(agentActive bool) {
+	p.mu.Lock()
+	p.agentMode = agentActive
+	p.mu.Unlock()
 	if pg := p.wv.Page(); pg != nil {
 		_, _ = pg.Eval(fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive))
 	}
@@ -303,6 +322,9 @@ func (p *mygoPage) Act(ctx context.Context, req domain.ActRequest) (domain.ActOu
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return domain.ActOutcome{}, err
 	}
+	if blocked := p.popBlockedNavigation(); blocked != "" {
+		return domain.ActOutcome{OK: false, Message: blocked}, nil
+	}
 	return out, nil
 }
 
@@ -329,6 +351,13 @@ func (p *mygoPage) Screenshot(_ context.Context) (domain.ScreenshotResult, error
 }
 
 func (p *mygoPage) Close() {
+	p.mu.Lock()
+	tok := p.localToken
+	p.localToken = ""
+	p.mu.Unlock()
+	if tok != "" {
+		RevokeLocalHTMLToken(tok)
+	}
 	for _, off := range p.offs {
 		if off != nil {
 			off()

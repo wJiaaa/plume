@@ -33,6 +33,16 @@ const (
 	MaxSendChars = 2000
 	// MaxSnapshotHeightPx 限制「复制整页」分段滚屏拼接 PNG 的最大像素高度。
 	MaxSnapshotHeightPx = 32767
+	// MaxSnapshotWidthPx 限制整页截图拼接画布的最大像素宽度。
+	MaxSnapshotWidthPx = 16384
+	// MaxSnapshotPixels 限制整页截图拼接画布的最大总像素面积（防 OOM）。
+	MaxSnapshotPixels = 64_000_000
+	// MaxSnapshotSlices 限制分段滚屏截屏的最大切片数。
+	MaxSnapshotSlices = 64
+	// MinSnapshotStepPx 限制分段滚屏截屏的单次最小滚动步长（像素）。
+	MinSnapshotStepPx = 100
+	// MaxSnapshotIDLen 限制快照 ID 最大长度（配合 ^[a-z0-9-]+$ 杜绝 CSP 头注入）。
+	MaxSnapshotIDLen = 64
 	// ResizeDebounce 限制卡片/面板拖动改宽时的重排防抖时长（0.14 秒）。
 	ResizeDebounce = 140 * time.Millisecond
 )
@@ -40,6 +50,8 @@ const (
 var (
 	// ErrSnapshotNotFound 表示目标交互网页快照不存在。
 	ErrSnapshotNotFound = errors.New("preview: snapshot not found")
+	// ErrInvalidSnapshotID 表示快照 ID 非法（仅允许 ^[a-z0-9-]+$ 且长度 ≤ 64）。
+	ErrInvalidSnapshotID = errors.New("preview: snapshot id must match ^[a-z0-9-]+$ (max 64 chars)")
 	// ErrInvalidSource 表示快照来源缺失或同时冲突。
 	ErrInvalidSource = errors.New("preview: specify html, files, path, or a checked id")
 	// ErrLocalHTMLRejected 表示本地文件不是受允许的单 .html/.htm 文件或触及工作目录/敏感路径限制。
@@ -60,4 +72,6 @@ var (
 	ErrPublishUnchecked = errors.New("preview: snapshot must pass check:true with zero errors before publishing by id")
 	// ErrSnapshotTooTall 表示整页截图拼接高度超过 32767 px 上限。
 	ErrSnapshotTooTall = errors.New("preview: full-page snapshot exceeds 32767 px height limit")
+	// ErrSnapshotTooLarge 表示整页截图宽度、总像素面积或切片数超出安全上限。
+	ErrSnapshotTooLarge = errors.New("preview: full-page snapshot exceeds safe width, pixel area, or slice limit")
 )

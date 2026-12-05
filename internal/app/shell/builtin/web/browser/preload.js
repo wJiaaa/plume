@@ -1,6 +1,22 @@
 (() => {
   if (window.__plumeBrowserInstalled) return;
-  window.__plumeBrowserInstalled = true;
+
+  const defineProp = Object.defineProperty;
+  const stringifyJSON = JSON.stringify;
+  const arrayFrom = Array.from;
+
+  function lockBridgeProp(name, value) {
+    try {
+      defineProp(window, name, {
+        value,
+        writable: false,
+        configurable: false,
+        enumerable: false,
+      });
+    } catch (_) {}
+  }
+
+  lockBridgeProp("__plumeBrowserInstalled", true);
 
   let agentMode = false;
   let inspectMode = false;
@@ -39,9 +55,9 @@
     }
   }, true);
 
-  window.__plumeBrowserSetMode = function (isAgent) {
+  function setBrowserMode(isAgent) {
     agentMode = !!isAgent;
-  };
+  }
 
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -65,7 +81,7 @@
         break;
       }
       if (cur.parentElement) {
-        const sibs = Array.from(cur.parentElement.children).filter(c => c.tagName === cur.tagName);
+        const sibs = arrayFrom(cur.parentElement.children).filter(c => c.tagName === cur.tagName);
         if (sibs.length > 1) {
           seg += ":nth-of-type(" + (sibs.indexOf(cur) + 1) + ")";
         }
@@ -131,7 +147,7 @@
     } catch (_) {}
   }
 
-  window.__plumeReadSnapshot = function (selector, offset, maxChars) {
+  function readSnapshot(selector, offset, maxChars) {
     let root = document.body || document.documentElement;
     let fallbackFullPage = false;
     if (selector) {
@@ -144,7 +160,7 @@
       }
     }
     const fullText = (root && root.innerText ? root.innerText : "").trim();
-    const chars = Array.from(fullText);
+    const chars = arrayFrom(fullText);
     const totalChars = chars.length;
     const off = Math.max(0, offset | 0);
     const limit = Math.min(40000, Math.max(1, (maxChars | 0) || 8000));
@@ -168,7 +184,7 @@
         disabled: !!el.disabled,
       });
     }
-    return JSON.stringify({
+    return stringifyJSON({
       url: location.href,
       title: document.title || "",
       text: slice,
@@ -179,28 +195,28 @@
       elements,
       wallSignals: collectWallSignals(),
     });
-  };
+  }
 
-  window.__plumeAct = function (req) {
+  function performAct(req) {
     const action = (req && req.action) || "";
     if (action === "click" || action === "hover" || action === "type") {
       let el = null;
       let cx = req.x || 0, cy = req.y || 0;
       if (req.selector) {
         el = document.querySelector(req.selector);
-        if (!el) return JSON.stringify({ ok: false, message: "element not found: " + req.selector });
+        if (!el) return stringifyJSON({ ok: false, message: "element not found: " + req.selector });
         el.scrollIntoView({ block: "center", inline: "center" });
         const r = el.getBoundingClientRect();
         cx = Math.round(r.left + r.width / 2);
         cy = Math.round(r.top + r.height / 2);
       } else {
         el = document.elementFromPoint(cx, cy);
-        if (!el) return JSON.stringify({ ok: false, message: "no element at point" });
+        if (!el) return stringifyJSON({ ok: false, message: "no element at point" });
       }
       if (action === "click") {
         const hit = document.elementFromPoint(cx, cy);
         if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
-          return JSON.stringify({
+          return stringifyJSON({
             ok: false,
             occluded: true,
             occludedBy: hit.tagName.toLowerCase() + (hit.className ? "." + String(hit.className).trim().split(/\s+/).join(".") : ""),
@@ -210,12 +226,12 @@
         showVirtualClick(cx, cy);
         el.focus && el.focus();
         el.click();
-        return JSON.stringify({ ok: true, message: "clicked " + cssPath(el) });
+        return stringifyJSON({ ok: true, message: "clicked " + cssPath(el) });
       }
       if (action === "hover") {
         el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: cx, clientY: cy }));
         el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true, clientX: cx, clientY: cy }));
-        return JSON.stringify({ ok: true, message: "hovered " + cssPath(el) });
+        return stringifyJSON({ ok: true, message: "hovered " + cssPath(el) });
       }
       if (action === "type") {
         el.focus && el.focus();
@@ -224,30 +240,33 @@
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
         }
-        return JSON.stringify({ ok: true, message: "typed into " + cssPath(el) });
+        return stringifyJSON({ ok: true, message: "typed into " + cssPath(el) });
       }
     }
     if (action === "scroll") {
       window.scrollBy(req.dx || 0, req.dy || 0);
-      return JSON.stringify({ ok: true, message: "scrolled" });
+      return stringifyJSON({ ok: true, message: "scrolled" });
     }
     if (action === "press") {
       const target = document.activeElement || document.body;
       const key = req.key || "Enter";
       target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
       target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
-      return JSON.stringify({ ok: true, message: "pressed " + key });
+      return stringifyJSON({ ok: true, message: "pressed " + key });
     }
     if (action === "eval") {
+      if (!agentMode) {
+        return stringifyJSON({ ok: false, message: "eval disabled outside approved agent mode" });
+      }
       try {
         const val = (0, eval)(String(req.script || ""));
-        return JSON.stringify({ ok: true, value: val });
+        return stringifyJSON({ ok: true, value: val });
       } catch (err) {
-        return JSON.stringify({ ok: false, message: String(err) });
+        return stringifyJSON({ ok: false, message: String(err) });
       }
     }
-    return JSON.stringify({ ok: false, message: "unsupported action: " + action });
-  };
+    return stringifyJSON({ ok: false, message: "unsupported action: " + action });
+  }
 
   let hoverBox = null;
   function ensureHoverBox() {
@@ -268,6 +287,18 @@
     b.style.top = r.top + "px";
     b.style.width = r.width + "px";
     b.style.height = r.height + "px";
+  }
+  function setInspect(on) {
+    inspectMode = !!on;
+    if (hoverBox) hoverBox.style.display = "none";
+    if (inspectMode) {
+      lastInspect = null;
+      document.addEventListener("mousemove", onInspectMove, true);
+      document.addEventListener("click", onInspectClick, true);
+    } else {
+      document.removeEventListener("mousemove", onInspectMove, true);
+      document.removeEventListener("click", onInspectClick, true);
+    }
   }
   function onInspectClick(e) {
     if (!inspectMode) return;
@@ -296,25 +327,18 @@
         height: Math.round(r.height) + "px",
       },
     };
-    window.__plumeSetInspect(false);
+    setInspect(false);
   }
-
-  window.__plumeSetInspect = function (on) {
-    inspectMode = !!on;
-    if (hoverBox) hoverBox.style.display = "none";
-    if (inspectMode) {
-      lastInspect = null;
-      document.addEventListener("mousemove", onInspectMove, true);
-      document.addEventListener("click", onInspectClick, true);
-    } else {
-      document.removeEventListener("mousemove", onInspectMove, true);
-      document.removeEventListener("click", onInspectClick, true);
-    }
-  };
-  window.__plumePopInspect = function () {
+  function popInspect() {
     if (!lastInspect) return "";
-    const out = JSON.stringify(lastInspect);
+    const out = stringifyJSON(lastInspect);
     lastInspect = null;
     return out;
-  };
+  }
+
+  lockBridgeProp("__plumeBrowserSetMode", setBrowserMode);
+  lockBridgeProp("__plumeReadSnapshot", readSnapshot);
+  lockBridgeProp("__plumeAct", performAct);
+  lockBridgeProp("__plumeSetInspect", setInspect);
+  lockBridgeProp("__plumePopInspect", popInspect);
 })();

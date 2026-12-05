@@ -74,20 +74,30 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 	if !p.enabled.Load() || c == nil {
 		return
 	}
+	p.RefreshSessionStatesOnMain()
 	sid := strings.TrimSpace(req.SessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(req.OwnerSessionID)
+	}
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
 	}
+
+	sessionSnaps := p.store.ListForSession(sid)
+	snapIDs := make([]string, 0, len(sessionSnaps))
+	for _, s := range sessionSnaps {
+		snapIDs = append(snapIDs, s.ID)
+	}
+	factoryChanged := p.hostMgr.SyncPanelFactory(sid, req.Popout, req.NewWebView, snapIDs)
 
 	p.mu.RLock()
 	snapID := p.panelSnapMap[sid]
 	p.mu.RUnlock()
 	snap, ok := p.store.Get(snapID)
 	if !ok {
-		list := p.store.ListForSession(sid)
-		for i := len(list) - 1; i >= 0; i-- {
-			if list[i].Published {
-				snap = list[i]
+		for i := len(sessionSnaps) - 1; i >= 0; i-- {
+			if sessionSnaps[i].Published {
+				snap = sessionSnaps[i]
 				ok = true
 				break
 			}
@@ -112,14 +122,23 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 			c.AnimationFrame()
 		}
 
+		blurred := p.hostMgr.IsAppBlurred()
 		p.hostMgr.mu.Lock()
 		rt := p.hostMgr.ensureCardLocked(snap.ID)
 		panelWV := rt.panelWV
+		needRebuild := req.Shown && !blurred && (factoryChanged || (rt.movedToPanel && (panelWV == nil || panelWV.IsDestroyed())))
+		p.hostMgr.mu.Unlock()
+		if needRebuild {
+			p.hostMgr.MoveToPanelForSession(sid, snap.ID)
+		}
+
+		p.hostMgr.mu.Lock()
+		rt = p.hostMgr.ensureCardLocked(snap.ID)
+		panelWV = rt.panelWV
 		posterBmp := rt.posterBmp
 		tweakOpen := rt.tweakOpen
 		p.hostMgr.mu.Unlock()
 
-		blurred := p.hostMgr.IsAppBlurred()
 		hasTweaks := snap.Tweak != nil && len(snap.Tweak.Groups) > 0
 
 		// 面板顶栏。
@@ -160,8 +179,22 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 			})
 		})
 
-		if req.Shown && !blurred && panelWV != nil && !panelWV.IsDestroyed() {
-			ui.WebView(c.Key("preview-panel-wv-"+snap.ID), panelWV).Grow(1).MinHeight(0).FillWidth()
+		if req.Shown && !blurred && panelWV != nil && !panelWV.IsDestroyed() && panelWV.WebView() != nil {
+			wvHost := ui.Column(c.Key("preview-panel-wv-wrap-" + snap.ID)).Grow(1).MinHeight(0).FillWidth()
+			wvHost.ObserveInput(func(ev ui.InputEvent) {
+				if isRealGestureEvent(ev) {
+					p.hostMgr.MarkUserGesture(snap.ID)
+				}
+			})
+			if wvHost.PressedInside() || wvHost.Pressed() || wvHost.Clicked() {
+				p.hostMgr.MarkUserGesture(snap.ID)
+			}
+			wvHost.Children(func() {
+				wvEl := ui.WebView(c.Key("preview-panel-wv-"+snap.ID), panelWV.WebView()).Grow(1).MinHeight(0).FillWidth()
+				if wvEl.PressedInside() || wvEl.Pressed() || wvEl.Clicked() {
+					p.hostMgr.MarkUserGesture(snap.ID)
+				}
+			})
 		} else {
 			ui.Column(c.Key("preview-panel-fb-" + snap.ID)).Grow(1).MinHeight(0).FillWidth().
 				Justify(ui.Center).AlignItems(ui.Center).Padding(theme.Space20).Children(func() {
@@ -183,7 +216,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 }
 
 func (p *Plugin) openInRightPanel(c *ui.Context, snap domain.Snapshot) {
-	p.hostMgr.MoveToPanel(snap.ID)
+	p.hostMgr.MoveToPanelForSession(snap.SessionID, snap.ID)
 	p.mu.Lock()
 	p.panelSnapMap[snap.SessionID] = snap.ID
 	p.mu.Unlock()

@@ -5,7 +5,6 @@ package browser
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,15 +13,20 @@ import (
 
 // Manager 管理所有会话的浏览器标签页、Agent/用户双视角、20 页去重与 3 会话 LRU 保活卸载。
 type Manager struct {
-	mu           sync.Mutex
-	driver       BrowserDriver
-	settings     *SettingsStore
-	sessions     map[string]*sessionPool
-	turnActive   map[string]bool
-	touchSeq     atomic.Int64
-	nextTabSeq   atomic.Int64
-	onChange     func()
-	stableWaitFn func(ctx context.Context, h PageHandle, maxWait time.Duration) (PageSnapshot, error)
+	mu              sync.Mutex
+	driver          BrowserDriver
+	settings        *SettingsStore
+	sessions        map[string]*sessionPool
+	turnActive      map[string]bool
+	approvedOrigins map[string]map[string]struct{}
+	epoch           uint64
+	touchSeq        atomic.Int64
+	nextTabSeq      atomic.Int64
+	onChange        func()
+	onTabRevoke     func(sessionID, tabID string)
+	onSessionRevoke func(sessionID string)
+	onAllRevoke     func()
+	stableWaitFn    func(ctx context.Context, h PageHandle, maxWait time.Duration) (PageSnapshot, error)
 }
 
 // NewManager 构造绑定指定驱动与设置存储的浏览器标签管理器。
@@ -31,10 +35,11 @@ func NewManager(driver BrowserDriver, settings *SettingsStore) *Manager {
 		settings = NewSettingsStore("")
 	}
 	return &Manager{
-		driver:     driver,
-		settings:   settings,
-		sessions:   map[string]*sessionPool{},
-		turnActive: map[string]bool{},
+		driver:          driver,
+		settings:        settings,
+		sessions:        map[string]*sessionPool{},
+		turnActive:      map[string]bool{},
+		approvedOrigins: map[string]map[string]struct{}{},
 	}
 }
 
@@ -85,6 +90,7 @@ func (m *Manager) OnSessionDeleted(sessionID string) {
 	sid := normalizeSessionID(sessionID)
 	m.mu.Lock()
 	delete(m.turnActive, sid)
+	delete(m.approvedOrigins, sid)
 	pool := m.sessions[sid]
 	delete(m.sessions, sid)
 	var toClose []PageHandle
@@ -98,7 +104,11 @@ func (m *Manager) OnSessionDeleted(sessionID string) {
 		}
 	}
 	cb := m.onChange
+	revokeSess := m.onSessionRevoke
 	m.mu.Unlock()
+	if revokeSess != nil {
+		revokeSess(sid)
+	}
 	closeHandles(toClose)
 	if cb != nil {
 		cb()
@@ -108,6 +118,7 @@ func (m *Manager) OnSessionDeleted(sessionID string) {
 // CloseAll 关闭全部会话的 WebView 句柄（应用退出或测试收尾调用）。
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
+	m.epoch++
 	var toClose []PageHandle
 	for _, pool := range m.sessions {
 		for _, t := range pool.tabs {
@@ -120,7 +131,12 @@ func (m *Manager) CloseAll() {
 	}
 	clear(m.sessions)
 	clear(m.turnActive)
+	clear(m.approvedOrigins)
+	revokeAll := m.onAllRevoke
 	m.mu.Unlock()
+	if revokeAll != nil {
+		revokeAll()
+	}
 	closeHandles(toClose)
 }
 
@@ -130,8 +146,7 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 	urlKey := CanonicalURLKey(target.URL)
 
 	m.mu.Lock()
-	driver := m.driver
-	if driver == nil {
+	if m.driver == nil {
 		m.mu.Unlock()
 		return TabInfo{}, nil, ErrDriverUnavailable
 	}
@@ -155,6 +170,9 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 			tab = findTabLocked(pool, pool.userActiveID)
 		}
 	}
+	createdNewTab := false
+	prevUserActive := pool.userActiveID
+	prevAgentActive := pool.agentActiveID
 	if tab == nil {
 		if len(pool.tabs) >= MaxTabsPerSession {
 			m.mu.Unlock()
@@ -169,6 +187,7 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 			viewport:  NormalizeViewport(ViewportSpec{}),
 		}
 		pool.tabs = append(pool.tabs, tab)
+		createdNewTab = true
 	} else {
 		tab.target = target
 		tab.url = target.URL
@@ -187,30 +206,22 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 			pool.agentActiveID = tab.id
 		}
 	}
-	handle, tabID, vp := tab.handle, tab.id, tab.viewport
+	hadHandle := tab.handle != nil
+	tabID := tab.id
 	toEvict := m.evictExcessSessionsLocked()
 	cb := m.onChange
 	m.mu.Unlock()
 
 	closeHandles(toEvict)
 
-	if handle == nil {
-		h, err := driver.NewPage(ctx, sid, tabID, target)
-		if err != nil {
+	handle, createdNow, err := m.ensureTabHandle(ctx, sid, tabID, target, createdNewTab, prevUserActive, prevAgentActive)
+	if err != nil {
+		return TabInfo{}, nil, err
+	}
+	if hadHandle && !createdNow {
+		if err := handle.Load(ctx, target); err != nil {
 			return TabInfo{}, nil, err
 		}
-		handle = h
-		m.mu.Lock()
-		tab.handle = handle
-		tab.loaded = true
-		postEvict := m.evictExcessSessionsLocked()
-		m.mu.Unlock()
-		closeHandles(postEvict)
-		if vp.Preset != ViewportResponsive || vp.Zoom != 1.0 || vp.Width > 0 {
-			_ = handle.SetViewport(ctx, vp)
-		}
-	} else if err := handle.Load(ctx, target); err != nil {
-		return TabInfo{}, nil, err
 	}
 	handle.SetAgentMode(fromAgent)
 	m.syncTabMeta(sid, tabID, handle)
@@ -225,7 +236,6 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 func (m *Manager) ResolveHandle(ctx context.Context, sessionID, tabID string, forAgent bool) (TabInfo, PageHandle, error) {
 	sid := normalizeSessionID(sessionID)
 	m.mu.Lock()
-	driver := m.driver
 	pool := m.sessions[sid]
 	if pool == nil || len(pool.tabs) == 0 {
 		m.mu.Unlock()
@@ -247,30 +257,15 @@ func (m *Manager) ResolveHandle(ctx context.Context, sessionID, tabID string, fo
 	if tab == nil {
 		tab = pool.tabs[len(pool.tabs)-1]
 	}
-	handle, target, vp, resolvedID := tab.handle, tab.target, tab.viewport, tab.id
+	target, resolvedID := tab.target, tab.id
 	toEvict := m.evictExcessSessionsLocked()
 	m.mu.Unlock()
 
 	closeHandles(toEvict)
 
-	if handle == nil {
-		if driver == nil {
-			return TabInfo{}, nil, ErrDriverUnavailable
-		}
-		h, err := driver.NewPage(ctx, sid, resolvedID, target)
-		if err != nil {
-			return TabInfo{}, nil, err
-		}
-		handle = h
-		m.mu.Lock()
-		tab.handle = handle
-		tab.loaded = true
-		postEvict := m.evictExcessSessionsLocked()
-		m.mu.Unlock()
-		closeHandles(postEvict)
-		if vp.Preset != ViewportResponsive || vp.Zoom != 1.0 || vp.Width > 0 {
-			_ = handle.SetViewport(ctx, vp)
-		}
+	handle, _, err := m.ensureTabHandle(ctx, sid, resolvedID, target, false, "", "")
+	if err != nil {
+		return TabInfo{}, nil, err
 	}
 	handle.SetAgentMode(forAgent)
 	m.syncTabMeta(sid, resolvedID, handle)
@@ -278,73 +273,94 @@ func (m *Manager) ResolveHandle(ctx context.Context, sessionID, tabID string, fo
 	return info, handle, nil
 }
 
-func (m *Manager) ensurePoolLocked(sid string) *sessionPool {
-	pool := m.sessions[sid]
-	if pool == nil {
-		pool = &sessionPool{sessionID: sid}
-		m.sessions[sid] = pool
-	}
-	return pool
-}
+// ensureTabHandle 单飞创建标签页句柄，防止并发重复建页泄漏、销毁后游离回写及建页失败残留空壳占用配额。
+func (m *Manager) ensureTabHandle(
+	ctx context.Context,
+	sid, tabID string,
+	target ResolvedTarget,
+	rollbackOnFail bool,
+	prevUserActive, prevAgentActive string,
+) (PageHandle, bool, error) {
+	for {
+		m.mu.Lock()
+		pool := m.sessions[sid]
+		if pool == nil {
+			m.mu.Unlock()
+			return nil, false, ErrTabNotFound
+		}
+		tab := findTabLocked(pool, tabID)
+		if tab == nil {
+			m.mu.Unlock()
+			return nil, false, ErrTabNotFound
+		}
+		if tab.handle != nil {
+			h := tab.handle
+			m.mu.Unlock()
+			return h, false, nil
+		}
+		if tab.creating {
+			waitCh := tab.createDone
+			m.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+		driver := m.driver
+		if driver == nil {
+			if rollbackOnFail {
+				m.rollbackNewTabLocked(pool, tab, prevUserActive, prevAgentActive)
+			}
+			m.mu.Unlock()
+			return nil, false, ErrDriverUnavailable
+		}
+		tab.creating = true
+		doneCh := make(chan struct{})
+		tab.createDone = doneCh
+		createEpoch := m.epoch
+		vp := tab.viewport
+		m.mu.Unlock()
 
-func (m *Manager) syncTabMeta(sid, tabID string, h PageHandle) {
-	if h == nil {
-		return
-	}
-	u := strings.TrimSpace(h.URL())
-	title := strings.TrimSpace(h.Title())
-	m.mu.Lock()
-	if pool := m.sessions[sid]; pool != nil {
-		if t := findTabLocked(pool, tabID); t != nil {
-			if u != "" && !strings.HasPrefix(u, LocalScheme+"://") {
-				t.url = u
-			}
-			if title != "" {
-				t.title = title
-			}
-		}
-	}
-	m.mu.Unlock()
-}
+		h, err := driver.NewPage(ctx, sid, tabID, target)
 
-func (m *Manager) evictExcessSessionsLocked() []PageHandle {
-	type candidate struct {
-		sid   string
-		touch int64
-	}
-	var evictable []candidate
-	for sid, pool := range m.sessions {
-		if m.turnActive[sid] {
-			continue
-		}
-		for _, t := range pool.tabs {
-			if t.loaded && t.handle != nil {
-				evictable = append(evictable, candidate{sid: sid, touch: pool.lastTouched})
-				break
+		m.mu.Lock()
+		tab.creating = false
+		tab.createDone = nil
+		close(doneCh)
+
+		if err != nil {
+			if rollbackOnFail && m.epoch == createEpoch && m.sessions[sid] == pool && tab.handle == nil {
+				m.rollbackNewTabLocked(pool, tab, prevUserActive, prevAgentActive)
 			}
+			m.mu.Unlock()
+			return nil, false, err
 		}
-	}
-	if len(evictable) <= MaxWarmSessions {
-		return nil
-	}
-	slices.SortFunc(evictable, func(a, b candidate) int {
-		if a.touch > b.touch {
-			return -1
-		}
-		if a.touch < b.touch {
-			return 1
-		}
-		return strings.Compare(a.sid, b.sid)
-	})
-	var toClose []PageHandle
-	for _, c := range evictable[MaxWarmSessions:] {
-		for _, t := range m.sessions[c.sid].tabs {
-			if t.handle != nil {
-				toClose = append(toClose, t.handle)
-				t.handle = nil
-				t.loaded = false
+
+		// 回锁校验宿主未被 CloseAll、会话与标签页仍存活且尚无句柄，否则立即销毁防泄漏。
+		curPool := m.sessions[sid]
+		stillAlive := m.epoch == createEpoch && curPool == pool && findTabLocked(curPool, tabID) == tab
+		if !stillAlive || tab.handle != nil {
+			existing := tab.handle
+			m.mu.Unlock()
+			if h != nil {
+				h.Close()
 			}
+			if stillAlive && existing != nil {
+				return existing, false, nil
+			}
+			return nil, false, ErrTabNotFound
 		}
+
+		tab.handle = h
+		tab.loaded = true
+		postEvict := m.evictExcessSessionsLocked()
+		m.mu.Unlock()
+		closeHandles(postEvict)
+		if vp.Preset != ViewportResponsive || vp.Zoom != 1.0 || vp.Width > 0 {
+			_ = h.SetViewport(ctx, vp)
+		}
+		return h, true, nil
 	}
-	return toClose
 }

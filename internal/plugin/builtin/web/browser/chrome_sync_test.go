@@ -4,9 +4,11 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeCookieReader struct {
@@ -132,5 +134,154 @@ func TestChromeSyncOneWayDeletePreservePlumeSkipPartitionedAndClearOnDisable(t *
 	}
 	if strings.Contains(syncer.Status().LastErrMessage, secretValue) {
 		t.Fatal("status error must never leak cookie value")
+	}
+}
+
+type blockingCookieReader struct {
+	entered chan struct{}
+}
+
+func (r *blockingCookieReader) CheckAccess(string) error { return nil }
+func (r *blockingCookieReader) ReadCookies(ctx context.Context, _ string) ([]SyncCookie, error) {
+	select {
+	case r.entered <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+type flakyCookieSink struct {
+	mu          sync.Mutex
+	failSetName string
+	failDelName string
+	cookies     map[string]SyncCookie
+}
+
+func (s *flakyCookieSink) SetCookie(c SyncCookie) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.Name == s.failSetName {
+		return errors.New("simulated set failure")
+	}
+	s.cookies[c.Key()] = c
+	return nil
+}
+
+func (s *flakyCookieSink) DeleteCookie(c SyncCookie) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.Name == s.failDelName {
+		return errors.New("simulated delete failure")
+	}
+	delete(s.cookies, c.Key())
+	return nil
+}
+
+func TestChromeSyncConcurrentConfigureStopNoDeadlockAndPartialFailureTracking(t *testing.T) {
+	// 1. 首轮 SyncOnce 阻塞时并发 Stop() 绝不死锁，且快速收敛退出（L2-10）。
+	bReader := &blockingCookieReader{entered: make(chan struct{}, 2)}
+	syncer := NewChromeSyncer(bReader, newFakeCookieSink())
+	syncer.status.Supported = true
+	syncer.SetInterval(20 * time.Millisecond)
+
+	cfgDone := make(chan error, 1)
+	go func() {
+		cfgDone <- syncer.Configure(context.Background(), true, "Default")
+	}()
+	<-bReader.entered
+
+	stopDone := make(chan struct{})
+	go func() {
+		syncer.Stop()
+		close(stopDone)
+	}()
+
+	select {
+	case <-stopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop() deadlocked while Configure() was blocked in initial SyncOnce")
+	}
+	select {
+	case <-cfgDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Configure() did not unwind after Stop()")
+	}
+
+	// 2. 已取消的 parent context 调用 Configure(true) 绝不启动后台协程。
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := syncer.Configure(canceledCtx, true, "Default"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on canceled parent, got %v", err)
+	}
+	if syncer.Status().Enabled {
+		t.Fatal("syncer must stay disabled when parent context already canceled")
+	}
+
+	// 3. 并发反复 Configure/Stop 在 -race 下无竞态、无死锁。
+	fastReader := &fakeCookieReader{cookies: []SyncCookie{{Domain: "a.example.com", Path: "/", Name: "k", Value: "v"}}}
+	syncer2 := NewChromeSyncer(fastReader, newFakeCookieSink())
+	syncer2.status.Supported = true
+	syncer2.SetInterval(10 * time.Millisecond)
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		on := i%2 == 0
+		go func() {
+			defer wg.Done()
+			_ = syncer2.Configure(context.Background(), on, "Default")
+			syncer2.Stop()
+		}()
+	}
+	wg.Wait()
+	syncer2.Stop()
+
+	// 4. 仅对成功写入/删除的 Cookie 更新 s.synced（L2-10 / L4-06）。
+	cGood := SyncCookie{Domain: "good.example.com", Path: "/", Name: "ok", Value: "1"}
+	cFail := SyncCookie{Domain: "fail.example.com", Path: "/", Name: "bad", Value: "2"}
+	flaky := &flakyCookieSink{failSetName: "bad", cookies: map[string]SyncCookie{}}
+	r3 := &fakeCookieReader{cookies: []SyncCookie{cGood, cFail}}
+	s3 := NewChromeSyncer(r3, flaky)
+	s3.status.Supported = true
+
+	if err := s3.SyncOnce(context.Background()); err == nil {
+		t.Fatal("expected partial SetCookie failure returned")
+	}
+	if got := s3.Status().SyncedCount; got != 1 {
+		t.Fatalf("failed SetCookie must NOT be recorded in s.synced, expected SyncedCount=1 got %d", got)
+	}
+
+	// 恢复 SetCookie 成功，下一轮自动补写 cFail。
+	flaky.mu.Lock()
+	flaky.failSetName = ""
+	flaky.mu.Unlock()
+	if err := s3.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("retry SyncOnce should succeed: %v", err)
+	}
+	if got := s3.Status().SyncedCount; got != 2 {
+		t.Fatalf("expected SyncedCount=2 after retry, got %d", got)
+	}
+
+	// DeleteCookie 失败时应保留在 s.synced 中，待下次恢复成功删除。
+	flaky.mu.Lock()
+	flaky.failDelName = "bad"
+	flaky.mu.Unlock()
+	r3.mu.Lock()
+	r3.cookies = []SyncCookie{cGood}
+	r3.mu.Unlock()
+	if err := s3.SyncOnce(context.Background()); err == nil {
+		t.Fatal("expected DeleteCookie failure returned")
+	}
+	if got := s3.Status().SyncedCount; got != 2 {
+		t.Fatalf("failed DeleteCookie must remain in s.synced for retry, got SyncedCount=%d", got)
+	}
+	flaky.mu.Lock()
+	flaky.failDelName = ""
+	flaky.mu.Unlock()
+	if err := s3.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("retry delete should succeed: %v", err)
+	}
+	if got := s3.Status().SyncedCount; got != 1 {
+		t.Fatalf("expected SyncedCount=1 after delete retry, got %d", got)
 	}
 }

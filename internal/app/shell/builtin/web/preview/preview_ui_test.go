@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -83,8 +84,32 @@ func TestPreviewProtocolStrictCSPAndBridgeEnforcement(t *testing.T) {
 	}
 
 	h := PreviewHTTPHandler()
+	pageMain := new(mygo.Page)
+	pageRO := new(mygo.Page)
+	pageOther := new(mygo.Page)
+	p.HostManager().BindPage(snap.ID, pageMain, false)
+	p.HostManager().BindPage(roSnap.ID, pageRO, false)
+	origCaller := callerPageFn
+	t.Cleanup(func() { callerPageFn = origCaller })
+	var curCaller *mygo.Page
+	callerPageFn = func(context.Context) *mygo.Page { return curCaller }
 
-	// 1. GET 入口 HTML 返回严格 CSP 并注入 window.plume 垫片。
+	// 0. 未绑定 CallerPage 或其他页面访问必须返回 403 Forbidden（L2-05）。
+	curCaller = nil
+	recAnon := httptest.NewRecorder()
+	h.ServeHTTP(recAnon, httptest.NewRequest(http.MethodGet, SnapshotURL(snap.ID), nil))
+	if recAnon.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for nil caller page, got %d", recAnon.Code)
+	}
+	curCaller = pageOther
+	recCross := httptest.NewRecorder()
+	h.ServeHTTP(recCross, httptest.NewRequest(http.MethodGet, SnapshotURL(snap.ID), nil))
+	if recCross.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-page caller, got %d", recCross.Code)
+	}
+
+	// 1. 绑定页面 GET 入口 HTML 返回严格 CSP 并注入 window.plume 垫片。
+	curCaller = pageMain
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, SnapshotURL(snap.ID), nil))
 	if rec.Code != http.StatusOK {
@@ -104,7 +129,7 @@ func TestPreviewProtocolStrictCSPAndBridgeEnforcement(t *testing.T) {
 		t.Fatalf("expected virtual file served, code=%d", recJS.Code)
 	}
 
-	// 3. POST /__plume_bridge 校验 state、untrusted send 与只读会话禁发。
+	// 3. POST /__plume_bridge 校验 state、废弃 JS trusted 伪造、Go 原生真实手势、离屏预检禁发与只读会话禁发。
 	bridgeURL := domain.PreviewScheme + "://" + snap.ID + "/__plume_bridge"
 	post := func(targetURL, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRecorder()
@@ -114,17 +139,30 @@ func TestPreviewProtocolStrictCSPAndBridgeEnforcement(t *testing.T) {
 	if r := post(bridgeURL, `{"type":"state","state":{"step":2}}`); r.Code != http.StatusOK {
 		t.Fatalf("valid state bridge failed: %d %s", r.Code, r.Body.String())
 	}
-	if r := post(bridgeURL, `{"type":"send","text":"hello","trusted":false}`); r.Code != http.StatusForbidden {
-		t.Fatalf("untrusted send must be 403, got %d", r.Code)
+	// 即使请求体伪造 "trusted":true，无 Go 原生真实手势也必须返回 403！
+	if r := post(bridgeURL, `{"type":"send","text":"forged","trusted":true}`); r.Code != http.StatusForbidden {
+		t.Fatalf("forged JS trusted=true without native gesture must be 403, got %d", r.Code)
 	}
-	if r := post(bridgeURL, `{"type":"send","text":"real click send","trusted":true}`); r.Code != http.StatusOK {
-		t.Fatalf("trusted send failed: %d %s", r.Code, r.Body.String())
+	// 触发 Go 原生侧真实手势后放行。
+	p.HostManager().MarkUserGesture(snap.ID)
+	if r := post(bridgeURL, `{"type":"send","text":"real click send"}`); r.Code != http.StatusOK {
+		t.Fatalf("send with native user gesture failed: %d %s", r.Code, r.Body.String())
 	}
 	if len(*sent) != 1 || (*sent)[0] != "real click send" {
 		t.Fatalf("expected 1 sent message, got %v", *sent)
 	}
+	// 离屏预检期（check:true）即便刚记录过手势也完全禁止 send。
+	p.HostManager().BeginCheck(snap.ID)
+	if r := post(bridgeURL, `{"type":"send","text":"during check"}`); r.Code != http.StatusForbidden {
+		t.Fatalf("send during offscreen check must be 403, got %d", r.Code)
+	}
+	p.HostManager().EndCheck(snap.ID)
+
+	// 只读会话即使有真实手势也禁止 send。
+	curCaller = pageRO
+	p.HostManager().MarkUserGesture(roSnap.ID)
 	roBridgeURL := domain.PreviewScheme + "://" + roSnap.ID + "/__plume_bridge"
-	if r := post(roBridgeURL, `{"type":"send","text":"blocked","trusted":true}`); r.Code != http.StatusForbidden {
+	if r := post(roBridgeURL, `{"type":"send","text":"blocked"}`); r.Code != http.StatusForbidden {
 		t.Fatalf("read-only session send must be 403, got %d", r.Code)
 	}
 }

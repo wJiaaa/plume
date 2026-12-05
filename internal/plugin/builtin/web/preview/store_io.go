@@ -111,6 +111,9 @@ func cloneSnapshot(src *Snapshot) *Snapshot {
 			cp.Files[k] = v
 		}
 	}
+	if len(src.AllowedRoots) > 0 {
+		cp.AllowedRoots = append([]string(nil), src.AllowedRoots...)
+	}
 	if len(src.LastCheckErrors) > 0 {
 		cp.LastCheckErrors = append([]string(nil), src.LastCheckErrors...)
 	}

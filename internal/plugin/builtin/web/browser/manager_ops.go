@@ -141,7 +141,11 @@ func (m *Manager) CloseTab(sessionID, tabID string) error {
 	removed.handle = nil
 	removed.loaded = false
 	cb := m.onChange
+	revokeTab := m.onTabRevoke
 	m.mu.Unlock()
+	if revokeTab != nil {
+		revokeTab(sid, removed.id)
+	}
 	if handle != nil {
 		handle.Close()
 	}
@@ -250,4 +254,79 @@ func (m *Manager) WarmSessionIDs() []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// SetRevokeCallbacks 注册在关闭标签、删除会话或全量关闭时的协议令牌吊销回调。
+func (m *Manager) SetRevokeCallbacks(onTab func(sessionID, tabID string), onSession func(sessionID string), onAll func()) {
+	m.mu.Lock()
+	m.onTabRevoke = onTab
+	m.onSessionRevoke = onSession
+	m.onAllRevoke = onAll
+	m.mu.Unlock()
+}
+
+// ApproveOrigin 将已通过用户审批的 http/https 站点 origin 记入指定会话的获批白名单。
+func (m *Manager) ApproveOrigin(sessionID, rawURL string) {
+	_, origin, _, ok := NormalizeOrigin(rawURL)
+	if !ok {
+		return
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	set := m.approvedOrigins[sid]
+	if set == nil {
+		set = map[string]struct{}{}
+		m.approvedOrigins[sid] = set
+	}
+	set[origin] = struct{}{}
+	m.mu.Unlock()
+}
+
+// IsOriginApproved 判断给定 URL 或 origin 是否已位于指定会话的已获批站点集合中。
+func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
+	_, origin, _, ok := NormalizeOrigin(rawURL)
+	if !ok {
+		return false
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.approvedOrigins[sid]
+	if set == nil {
+		return false
+	}
+	_, allowed := set[origin]
+	return allowed
+}
+
+// IsTurnActive 返回指定会话当前是否被标记为 Agent 轮次保活状态（供防泄漏回归测试核验）。
+func (m *Manager) IsTurnActive(sessionID string) bool {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.turnActive[sid]
+}
+
+// UnloadSessionHandles 关闭并卸载指定会话的全部已加载标签页句柄（弹出/收回窗或 WebView 工厂切换时调用）。
+func (m *Manager) UnloadSessionHandles(sessionID string) int {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	var toClose []PageHandle
+	if pool != nil {
+		for _, t := range pool.tabs {
+			if t.handle != nil {
+				toClose = append(toClose, t.handle)
+				t.handle = nil
+				t.loaded = false
+			}
+		}
+	}
+	cb := m.onChange
+	m.mu.Unlock()
+	closeHandles(toClose)
+	if len(toClose) > 0 && cb != nil {
+		cb()
+	}
+	return len(toClose)
 }

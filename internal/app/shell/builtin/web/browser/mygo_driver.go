@@ -1,11 +1,14 @@
 // mygo_driver.go 实现基于 MyGo v0.10.0 WebView 的 BrowserDriver 适配：
-// 独立持久化分区 mygo.NewSession("plume-browser")、Cookie 同步接收器、站点数据清理以及无 WebView 优雅降级。
+// 独立持久化分区 mygo.NewSession("plume-browser")、强制 Untrusted:true、弹出窗跨窗 WebView 工厂切换、
+// 真弹窗安全守卫、Cookie 同步接收器、站点数据清理以及无 WebView 优雅降级。
 package browser
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
@@ -24,21 +27,153 @@ type InspectCapture struct {
 	Styles    map[string]string `json:"styles"`
 }
 
+type sessionWebViewFactory struct {
+	popout     bool
+	factoryPtr uintptr
+	create     func(mygo.WebViewOptions) (*mygo.WebView, error)
+}
+
 // MyGoDriver 把领域层 BrowserDriver 绑定到 Plume 的独立分区 WebView 会话。
 type MyGoDriver struct {
-	app        *state.App
-	mu         sync.Mutex
-	session    *mygo.Session
-	onBgOpen   func(sessionID, rawURL string)
-	onPageNote func()
+	app              *state.App
+	mu               sync.Mutex
+	session          *mygo.Session
+	sessionFactories map[string]sessionWebViewFactory
+	approvedCheck    func(sessionID, rawURL string) bool
+	onBgOpen         func(sessionID, rawURL string)
+	onPageNote       func()
+	pendingPopups    atomic.Int32
+	popupHookOff     func()
 }
 
 // NewMyGoDriver 构造 MyGo 原生 WebView 驱动。
 func NewMyGoDriver(a *state.App, onBgOpen func(sessionID, rawURL string), onPageNote func()) *MyGoDriver {
 	return &MyGoDriver{
-		app:        a,
-		onBgOpen:   onBgOpen,
-		onPageNote: onPageNote,
+		app:              a,
+		sessionFactories: map[string]sessionWebViewFactory{},
+		onBgOpen:         onBgOpen,
+		onPageNote:       onPageNote,
+	}
+}
+
+// SetApprovedOriginChecker 注入当前会话已获批站点的校验函数（供 Agent 模式 OnWillNavigate 拦截跨源跳转）。
+func (d *MyGoDriver) SetApprovedOriginChecker(fn func(sessionID, rawURL string) bool) {
+	d.mu.Lock()
+	d.approvedCheck = fn
+	d.mu.Unlock()
+}
+
+// BindSessionFactory 绑定或切换指定会话渲染窗口的 WebView 工厂；当弹出状态或工厂切换时返回 true。
+func (d *MyGoDriver) BindSessionFactory(sessionID string, popout bool, reqFactory func(mygo.WebViewOptions) *mygo.WebView) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = "_default"
+	}
+	var ptr uintptr
+	var wrapped func(mygo.WebViewOptions) (*mygo.WebView, error)
+	if reqFactory != nil {
+		ptr = reflect.ValueOf(reqFactory).Pointer()
+		wrapped = func(opts mygo.WebViewOptions) (*mygo.WebView, error) {
+			wv := reqFactory(opts)
+			if wv == nil {
+				return nil, domain.ErrDriverUnavailable
+			}
+			return wv, nil
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	prev, seen := d.sessionFactories[sid]
+	changed := seen && (prev.popout != popout || prev.factoryPtr != ptr)
+	d.sessionFactories[sid] = sessionWebViewFactory{
+		popout:     popout,
+		factoryPtr: ptr,
+		create:     wrapped,
+	}
+	return changed
+}
+
+// ClearSessionFactory 清理指定会话的弹出窗 WebView 工厂缓存。
+func (d *MyGoDriver) ClearSessionFactory(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	d.mu.Lock()
+	delete(d.sessionFactories, sid)
+	d.mu.Unlock()
+}
+
+// Close 释放驱动注册的全局真弹窗守卫回调并清理工厂缓存。
+func (d *MyGoDriver) Close() {
+	d.mu.Lock()
+	off := d.popupHookOff
+	d.popupHookOff = nil
+	clear(d.sessionFactories)
+	d.mu.Unlock()
+	if off != nil {
+		off()
+	}
+}
+
+func (d *MyGoDriver) resolveFactory(sessionID string) func(mygo.WebViewOptions) (*mygo.WebView, error) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = "_default"
+	}
+	d.mu.Lock()
+	entry := d.sessionFactories[sid]
+	d.mu.Unlock()
+	if entry.create != nil {
+		return entry.create
+	}
+	if d.app != nil && d.app.NewWebView != nil {
+		return d.app.NewWebView
+	}
+	return nil
+}
+
+func (d *MyGoDriver) ensurePopupWindowGuard() {
+	d.mu.Lock()
+	if d.popupHookOff == nil {
+		d.popupHookOff = mygo.App.OnWindowCreated(func(w *mygo.Window) {
+			if w == nil || w.Page() == nil {
+				return
+			}
+			if d.pendingPopups.Load() <= 0 {
+				return
+			}
+			d.pendingPopups.Add(-1)
+			configurePopupPage(w.Page())
+		})
+	}
+	d.mu.Unlock()
+}
+
+func (d *MyGoDriver) markPendingPopup() {
+	d.ensurePopupWindowGuard()
+	d.pendingPopups.Add(1)
+}
+
+func (d *MyGoDriver) isOriginApproved(sessionID, rawURL string) bool {
+	d.mu.Lock()
+	fn := d.approvedCheck
+	d.mu.Unlock()
+	if fn == nil {
+		return false
+	}
+	return fn(sessionID, rawURL)
+}
+
+// buildBrowserPageOptions 构造内置浏览器主标签 WebView 的安全页面配置：强制 Untrusted:true。
+func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
+	return mygo.PageOptions{
+		Session:          sess,
+		Untrusted:        true,
+		DevTools:         mygo.DevToolsEnabled,
+		PreloadScript:    PreloadScript(),
+		PreloadAllFrames: true,
+		SwipeNavigation:  true,
 	}
 }
 
@@ -79,33 +214,61 @@ func (d *MyGoDriver) ClearSiteData() error {
 	return sess.ClearData(mygo.SiteDataAll)
 }
 
+func (d *MyGoDriver) policyOptionsFor(sessionID string) domain.PolicyOptions {
+	if d.app == nil {
+		return domain.PolicyOptions{}
+	}
+	return domain.PolicyOptions{
+		CWD:     d.app.SessionCWD(sessionID),
+		DataDir: d.app.DataDir,
+	}
+}
+
 // NewPage 创建一个绑定到当前窗口与独立分区的浏览器页面句柄；无 WebView 环境自动降级为只读占位句柄。
-func (d *MyGoDriver) NewPage(_ context.Context, sessionID, _ string, target domain.ResolvedTarget) (domain.PageHandle, error) {
-	loadURL := resolveNavURL(target)
-	if d.app == nil || d.app.NewWebView == nil || !mygo.WebViewAvailable() {
+func (d *MyGoDriver) NewPage(_ context.Context, sessionID, tabID string, target domain.ResolvedTarget) (domain.PageHandle, error) {
+	factory := d.resolveFactory(sessionID)
+	if factory == nil || !mygo.WebViewAvailable() {
 		return &fallbackPage{url: target.URL, title: target.DisplayLabel}, nil
 	}
-	wv, err := d.app.NewWebView(mygo.WebViewOptions{
-		URL: loadURL,
-		Page: mygo.PageOptions{
-			Session:          d.Session(),
-			DevTools:         mygo.DevToolsEnabled,
-			PreloadScript:    PreloadScript(),
-			PreloadAllFrames: true,
-			SwipeNavigation:  true,
-		},
+	// 本地 HTML 先建 about:blank 拿到 *mygo.Page 后强绑定令牌，再 LoadURL，杜绝 CallerPage 未绑定竞态。
+	initialURL := target.URL
+	if target.Kind == domain.TargetLocalHTML {
+		initialURL = "about:blank"
+	}
+	wv, err := factory(mygo.WebViewOptions{
+		URL:  initialURL,
+		Page: buildBrowserPageOptions(d.Session()),
 	})
 	if err != nil || wv == nil {
 		return &fallbackPage{url: target.URL, title: target.DisplayLabel}, nil
 	}
+	polOpts := d.policyOptionsFor(sessionID)
 	mp := &mygoPage{
-		driver:    d,
-		sessionID: sessionID,
-		wv:        wv,
-		lastURL:   target.URL,
-		lastTitle: target.DisplayLabel,
+		driver:     d,
+		sessionID:  sessionID,
+		tabID:      tabID,
+		wv:         wv,
+		lastURL:    target.URL,
+		lastTitle:  target.DisplayLabel,
+		policyOpts: polOpts,
 	}
 	mp.wireEvents()
+	if target.Kind == domain.TargetLocalHTML && target.LocalPath != "" {
+		if pg := wv.Page(); pg != nil {
+			tok, localURL := RegisterLocalHTMLForPage(target.LocalPath, sessionID, tabID, pg, polOpts)
+			if tok == "" || localURL == "" {
+				mp.Close()
+				return nil, domain.ErrInvalidLocalHTML
+			}
+			mp.mu.Lock()
+			mp.localToken = tok
+			mp.mu.Unlock()
+			if lErr := pg.LoadURL(localURL); lErr != nil {
+				mp.Close()
+				return nil, lErr
+			}
+		}
+	}
 	return mp, nil
 }
 
@@ -144,15 +307,6 @@ func (f *fallbackPage) Act(_ context.Context, _ domain.ActRequest) (domain.ActOu
 }
 func (f *fallbackPage) Screenshot(_ context.Context) (domain.ScreenshotResult, error) {
 	return domain.ScreenshotResult{}, domain.ErrDriverUnavailable
-}
-
-func resolveNavURL(target domain.ResolvedTarget) string {
-	if target.Kind == domain.TargetLocalHTML && target.LocalPath != "" {
-		if u := RegisterLocalHTML(target.LocalPath); u != "" {
-			return u
-		}
-	}
-	return target.URL
 }
 
 func toMyGoCookie(c domain.SyncCookie) mygo.Cookie {

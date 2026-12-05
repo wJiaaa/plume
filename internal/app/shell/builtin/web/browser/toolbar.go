@@ -47,6 +47,10 @@ func (p *Plugin) buildToolbar(
 		draft = curURL
 		p.addrDrafts[sessionID] = draft
 	}
+	wantFocus := p.addrFocused[sessionID]
+	if wantFocus && activeTab != nil {
+		p.addrFocused[sessionID] = false
+	}
 	addrHandle := p.addrHandles[sessionID]
 	if addrHandle == nil {
 		h := ui.Handle{}
@@ -114,13 +118,17 @@ func (p *Plugin) buildToolbar(
 				Handle:      addrHandle,
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
-						p.navigateFromOmnibox(c, m, sessionID, cwd, draftCopy, false)
+						openNew := p.consumePendingNewTab(sessionID)
+						p.navigateFromOmnibox(c, m, sessionID, cwd, draftCopy, openNew)
 						return true
 					}
 					return false
 				},
 			})
 		})
+		if wantFocus && activeTab != nil && addrHandle != nil {
+			addrHandle.Focus(c)
+		}
 		if draftCopy != draft {
 			p.uiMu.Lock()
 			p.addrDrafts[sessionID] = draftCopy
@@ -185,16 +193,21 @@ func (p *Plugin) buildToolbar(
 			},
 		})
 
-		// 在系统浏览器中打开。
+		// 在系统浏览器中打开（严格校验 http/https 白名单，绝不放行 file:// 或其他危险协议）。
 		action.IconButton(c, pal, action.IconSpec{
 			Key: "browser-ext-open-" + sessionID, Icon: icons.ExternalLink,
 			Label: m.BrowserOpenExternal(), Tooltip: m.BrowserOpenExternal(),
 			Size: theme.HeightSM, IconSize: 13.5, Disabled: curURL == "", ShrinkZero: true,
 			OnClick: func() {
-				if curURL != "" {
-					if err := mygo.Shell.OpenExternal(curURL); err != nil {
-						p.notifyToast(err.Error(), true)
-					}
+				if curURL == "" {
+					return
+				}
+				if _, isLocal, vErr := domain.ValidateOpenURLScheme(curURL); vErr != nil || isLocal {
+					p.notifyToast(m.BrowserSchemeBlocked(), true)
+					return
+				}
+				if err := mygo.Shell.OpenExternal(curURL); err != nil {
+					p.notifyToast(err.Error(), true)
 				}
 			},
 		})
@@ -214,7 +227,10 @@ func (p *Plugin) buildToolbar(
 					action.Button(c, pal, action.ButtonSpec{
 						Key: "browser-sug-" + b.ID, Label: b.Title, Icon: icons.StarFilled,
 						Tone: action.ToneGhost, Size: action.SizeXS,
-						OnClick: func() { p.navigateFromOmnibox(c, m, sessionID, cwd, b.URL, false) },
+						OnClick: func() {
+							openNew := p.consumePendingNewTab(sessionID)
+							p.navigateFromOmnibox(c, m, sessionID, cwd, b.URL, openNew)
+						},
 					})
 				}
 			})
@@ -297,6 +313,14 @@ func (p *Plugin) buildViewportPopover(
 			})
 		},
 	})
+}
+
+func (p *Plugin) consumePendingNewTab(sessionID string) bool {
+	p.uiMu.Lock()
+	openNew := p.pendingNewTab[sessionID]
+	delete(p.pendingNewTab, sessionID)
+	p.uiMu.Unlock()
+	return openNew
 }
 
 func (p *Plugin) navigateFromOmnibox(c *ui.Context, m locales.Messages, sessionID, cwd, raw string, newTab bool) {

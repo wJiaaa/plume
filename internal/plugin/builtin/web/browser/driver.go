@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -184,14 +185,110 @@ var (
 )
 
 type managedTab struct {
-	id        string
-	sessionID string
-	target    ResolvedTarget
-	url       string
-	title     string
-	viewport  ViewportSpec
-	handle    PageHandle
-	loaded    bool
+	id         string
+	sessionID  string
+	target     ResolvedTarget
+	url        string
+	title      string
+	viewport   ViewportSpec
+	handle     PageHandle
+	loaded     bool
+	creating   bool
+	createDone chan struct{}
+}
+
+func (m *Manager) ensurePoolLocked(sid string) *sessionPool {
+	pool := m.sessions[sid]
+	if pool == nil {
+		pool = &sessionPool{sessionID: sid}
+		m.sessions[sid] = pool
+	}
+	return pool
+}
+
+func (m *Manager) syncTabMeta(sid, tabID string, h PageHandle) {
+	if h == nil {
+		return
+	}
+	u := strings.TrimSpace(h.URL())
+	title := strings.TrimSpace(h.Title())
+	m.mu.Lock()
+	if pool := m.sessions[sid]; pool != nil {
+		if t := findTabLocked(pool, tabID); t != nil {
+			if u != "" && !strings.HasPrefix(u, LocalScheme+"://") {
+				t.url = u
+			}
+			if title != "" {
+				t.title = title
+			}
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) rollbackNewTabLocked(pool *sessionPool, tab *managedTab, prevUser, prevAgent string) {
+	for i, t := range pool.tabs {
+		if t == tab {
+			pool.tabs = append(pool.tabs[:i], pool.tabs[i+1:]...)
+			if pool.userActiveID == tab.id {
+				if prevUser != "" && findTabLocked(pool, prevUser) != nil {
+					pool.userActiveID = prevUser
+				} else {
+					pool.userActiveID = fallbackTabID(pool.tabs, i)
+				}
+			}
+			if pool.agentActiveID == tab.id {
+				if prevAgent != "" && findTabLocked(pool, prevAgent) != nil {
+					pool.agentActiveID = prevAgent
+				} else {
+					pool.agentActiveID = fallbackTabID(pool.tabs, i)
+				}
+			}
+			return
+		}
+	}
+}
+
+func (m *Manager) evictExcessSessionsLocked() []PageHandle {
+	type candidate struct {
+		sid   string
+		touch int64
+	}
+	var evictable []candidate
+	for sid, pool := range m.sessions {
+		if m.turnActive[sid] {
+			continue
+		}
+		for _, t := range pool.tabs {
+			if t.loaded && t.handle != nil {
+				evictable = append(evictable, candidate{sid: sid, touch: pool.lastTouched})
+				break
+			}
+		}
+	}
+	if len(evictable) <= MaxWarmSessions {
+		return nil
+	}
+	slices.SortFunc(evictable, func(a, b candidate) int {
+		if a.touch > b.touch {
+			return -1
+		}
+		if a.touch < b.touch {
+			return 1
+		}
+		return strings.Compare(a.sid, b.sid)
+	})
+	var toClose []PageHandle
+	for _, c := range evictable[MaxWarmSessions:] {
+		for _, t := range m.sessions[c.sid].tabs {
+			if t.handle != nil {
+				toClose = append(toClose, t.handle)
+				t.handle = nil
+				t.loaded = false
+			}
+		}
+	}
+	return toClose
 }
 
 type sessionPool struct {

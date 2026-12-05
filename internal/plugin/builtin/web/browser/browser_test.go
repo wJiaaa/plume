@@ -140,9 +140,12 @@ func (d *fakeDriver) NewPage(_ context.Context, _, tabID string, target Resolved
 func TestPolicySchemesAndLocalHTML(t *testing.T) {
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
-	cwd := filepath.Join(tmp, "work")
+	cwd := filepath.Join(home, "work")
 	dataDir := filepath.Join(tmp, "plume-data")
-	for _, dir := range []string{home, cwd, dataDir, filepath.Join(home, ".ssh")} {
+	kubeDir := filepath.Join(home, ".kube")
+	gcloudDir := filepath.Join(home, ".config", "gcloud")
+	chromeDir := filepath.Join(home, "Library", "Application Support", "Google", "Chrome")
+	for _, dir := range []string{home, cwd, dataDir, filepath.Join(home, ".ssh"), kubeDir, gcloudDir, chromeDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -151,12 +154,24 @@ func TestPolicySchemesAndLocalHTML(t *testing.T) {
 	if err := os.WriteFile(okHTML, []byte("<h1>hi</h1>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	homeHTML := filepath.Join(home, "notes.html")
-	if err := os.WriteFile(homeHTML, []byte("<h1>home</h1>"), 0o600); err != nil {
+	outsideHTML := filepath.Join(home, "notes.html")
+	if err := os.WriteFile(outsideHTML, []byte("<h1>outside</h1>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	sshHTML := filepath.Join(home, ".ssh", "leak.html")
 	if err := os.WriteFile(sshHTML, []byte("<h1>secret</h1>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kubeHTML := filepath.Join(kubeDir, "cfg.html")
+	if err := os.WriteFile(kubeHTML, []byte("<h1>kube</h1>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gcloudHTML := filepath.Join(gcloudDir, "tok.html")
+	if err := os.WriteFile(gcloudHTML, []byte("<h1>gcloud</h1>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chromeHTML := filepath.Join(chromeDir, "profile.html")
+	if err := os.WriteFile(chromeHTML, []byte("<h1>chrome</h1>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dataHTML := filepath.Join(dataDir, "internal.html")
@@ -180,7 +195,7 @@ func TestPolicySchemesAndLocalHTML(t *testing.T) {
 	}
 
 	// 2. 非 http/https 协议必须拦截并提示交系统浏览器。
-	for _, blocked := range []string{"mailto:a@b.com", "tel:+123", "javascript:alert(1)", "data:text/html,hi", "ftp://host/a"} {
+	for _, blocked := range []string{"mailto:a@b.com", "tel:+123", "javascript:alert(1)", "data:text/html,hi", "ftp://host/a", "smb://evil/share", `\\evil\share\a.html`} {
 		_, bErr := ResolveTarget(blocked, opts)
 		var sb *SchemeBlockedError
 		if !errors.As(bErr, &sb) {
@@ -188,8 +203,8 @@ func TestPolicySchemesAndLocalHTML(t *testing.T) {
 		}
 	}
 
-	// 3. 本地单 .html 支持相对 CWD、~/、绝对路径与 file://。
-	for _, raw := range []string{"demo.html", "./demo.html", okHTML, "file://" + okHTML, "~/notes.html"} {
+	// 3. 本地单 .html 支持相对 CWD、~/、绝对路径与 file://（均需落在 CWD+ExtraRoots 边界内）。
+	for _, raw := range []string{"demo.html", "./demo.html", okHTML, "file://" + okHTML, "~/work/demo.html"} {
 		local, lErr := ResolveTarget(raw, opts)
 		if lErr != nil {
 			t.Fatalf("expected local html %q allowed, got %v", raw, lErr)
@@ -199,21 +214,32 @@ func TestPolicySchemesAndLocalHTML(t *testing.T) {
 		}
 	}
 
-	// 4. 禁止非 .html、目录穿越与敏感目录。
+	// 4. 绝对路径、file://、~/ 越出 CWD 边界同样必须被拒绝（L2-08）；加入 ExtraRoots 后仅非敏感路径放行。
+	for _, escaped := range []string{outsideHTML, "file://" + outsideHTML, "~/notes.html"} {
+		if _, err := ResolveTarget(escaped, opts); !errors.Is(err, ErrPathTraversal) {
+			t.Fatalf("expected ErrPathTraversal for out-of-CWD %q, got %v", escaped, err)
+		}
+	}
+	optsWithExtra := opts
+	optsWithExtra.ExtraRoots = []string{home}
+	if _, err := ResolveTarget("~/notes.html", optsWithExtra); err != nil {
+		t.Fatalf("expected ~/notes.html allowed when home in ExtraRoots, got %v", err)
+	}
+
+	// 5. 禁止非 .html、目录穿越与敏感目录（含 ~/.kube、~/.config/gcloud、Chrome 用户目录与 dataDir）。
 	if _, err := ResolveTarget(txtFile, opts); !errors.Is(err, ErrInvalidLocalHTML) {
 		t.Fatalf("expected ErrInvalidLocalHTML for txt, got %v", err)
 	}
 	if _, err := ResolveTarget("../work/demo.html", opts); !errors.Is(err, ErrPathTraversal) {
 		t.Fatalf("expected ErrPathTraversal, got %v", err)
 	}
-	if _, err := ResolveTarget(sshHTML, opts); !errors.Is(err, ErrSensitivePath) {
-		t.Fatalf("expected ErrSensitivePath for ~/.ssh, got %v", err)
-	}
-	if _, err := ResolveTarget(dataHTML, opts); !errors.Is(err, ErrSensitivePath) {
-		t.Fatalf("expected ErrSensitivePath for dataDir, got %v", err)
+	for _, sens := range []string{sshHTML, kubeHTML, gcloudHTML, chromeHTML, dataHTML} {
+		if _, err := ResolveTarget(sens, optsWithExtra); !errors.Is(err, ErrSensitivePath) {
+			t.Fatalf("expected ErrSensitivePath for %q, got %v", sens, err)
+		}
 	}
 
-	// 5. Shift 强制走系统浏览器。
+	// 6. Shift 强制走系统浏览器。
 	st := DefaultSettings()
 	if !ShouldRouteExternalLinkInApp("https://example.com", st, false) {
 		t.Fatal("expected in-app routing when DefaultOpenLinks=true")

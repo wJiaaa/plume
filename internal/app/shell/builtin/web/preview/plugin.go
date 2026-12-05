@@ -1,24 +1,24 @@
 // Package preview 实现 plume.preview（回复内交互网页，CanDisable: true）的 L3 原生桌面插件适配器：
 // plume-preview 沙箱协议与严格 CSP、Ephemeral+Untrusted WebView 宿主、流式无脚本草稿、
 // 静帧/激活/移入面板/失焦停帧/0.14s 拖宽防抖、plume.tweak 旋钮栏与 32767px 整页 PNG 拼接。
-// plugin.go 定义 Plugin 主结构体、Manifest、生命周期 Activate/Deactivate、BridgeReceiver 与会话事件订阅。
+// plugin.go 定义 Plugin 主结构体、Manifest、生命周期 Activate/Deactivate、BridgeReceiver、线程安全会话状态表与事件订阅。
 package preview
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	agentext "plume/internal/core/agent/tools/ext"
-	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/preview"
 	"plume/internal/ui/tokens/icons"
@@ -49,6 +49,9 @@ type Plugin struct {
 	host         stateplugins.HostContext
 	enabled      atomic.Bool
 	panelSnapMap map[string]string // sessionID -> 当前移入右侧面板的 snapshotID
+
+	sessMu        sync.RWMutex
+	sessionStates map[string]sessionAccessState // 主线程维护的会话存在性与只读态缓存，供协议线程安全读取
 }
 
 // New 构造绑定指定共享应用内核的 plume.preview 插件实例。
@@ -59,9 +62,10 @@ func New(a *state.App) *Plugin {
 	}
 	st := domain.NewStore(dataDir)
 	p := &Plugin{
-		app:          a,
-		store:        st,
-		panelSnapMap: map[string]string{},
+		app:           a,
+		store:         st,
+		panelSnapMap:  map[string]string{},
+		sessionStates: map[string]sessionAccessState{},
 	}
 	p.hostMgr = NewWebViewHost(a, p.requestRepaint)
 	st.SetOnChange(func(_, _ string) { p.requestRepaint() })
@@ -104,12 +108,14 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 // Priority 返回确定性贡献派发顺序。
 func (p *Plugin) Priority() int { return previewPluginPriority }
 
-// Activate 激活交互网页预览插件：挂载协议桥接接收器、注册 preview 工具与下轮状态注入钩子。
+// Activate 激活交互网页预览插件：挂载协议桥接接收器、同步会话状态表并注册工具与钩子。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.mu.Lock()
 	p.host = ctx
 	p.mu.Unlock()
 
+	p.hostMgr.SetActive(true)
+	p.RefreshSessionStatesOnMain()
 	SetBridgeReceiver(p)
 	if ctx != nil {
 		for _, tl := range p.tools {
@@ -135,6 +141,9 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.host = nil
 	clear(p.panelSnapMap)
 	p.mu.Unlock()
+	p.sessMu.Lock()
+	clear(p.sessionStates)
+	p.sessMu.Unlock()
 	if h != nil {
 		h.RequestRepaint()
 	}
@@ -162,6 +171,10 @@ func (p *Plugin) AllowToolForSession(_ string, _ string) bool {
 }
 
 // --- BridgeReceiver ---
+
+func (p *Plugin) AuthorizeCallerPage(snapshotID string, caller *mygo.Page, forSend bool) bool {
+	return p.hostMgr.AuthorizeCallerPage(snapshotID, caller, forSend)
+}
 
 func (p *Plugin) ResolveSnapshot(id string) (domain.Snapshot, bool) {
 	return p.store.Get(id)
@@ -195,17 +208,19 @@ func (p *Plugin) OnBridgeTweak(snapshotID string, schema domain.TweakSchema) err
 	return nil
 }
 
-func (p *Plugin) OnBridgeSend(snapshotID, text string, trusted bool) error {
+// OnBridgeSend 仅依赖 Go 原生侧真实用户手势时间戳与受锁保护的会话只读状态校验，彻底废弃前端可伪造的 trusted 字段。
+func (p *Plugin) OnBridgeSend(snapshotID, text string) error {
 	snap, ok := p.store.Get(snapshotID)
 	if !ok {
 		return domain.ErrSnapshotNotFound
 	}
-	readOnly := p.isSessionReadOnly(snap.SessionID)
-	cleanText, err := domain.ValidateSend(text, trusted, readOnly)
+	trustedGesture := p.hostMgr.HasRecentUserGesture(snapshotID, time.Now())
+	readOnly := p.isSessionReadOnlyBridge(snap.SessionID)
+	cleanText, err := domain.ValidateSend(text, trustedGesture, readOnly)
 	if err != nil {
 		return err
 	}
-	return p.sendMessageToSession(snap.SessionID, cleanText)
+	return p.sendMessageToSessionFromBridge(snap.SessionID, cleanText)
 }
 
 func (p *Plugin) OnBridgeError(snapshotID, msg string) {
@@ -219,73 +234,29 @@ func (p *Plugin) OnBridgeError(snapshotID, msg string) {
 // --- SessionEventSubscriber ---
 
 func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
-	if strings.TrimSpace(ev.SessionID) == "" {
+	sid := strings.TrimSpace(ev.SessionID)
+	if sid == "" {
 		return
 	}
-	if ev.Kind == stateplugins.EventSessionDeleted {
-		snaps := p.store.ListForSession(ev.SessionID)
+	switch ev.Kind {
+	case stateplugins.EventSessionDeleted:
+		snaps := p.store.ListForSession(sid)
 		ids := make([]string, 0, len(snaps))
 		for _, s := range snaps {
 			ids = append(ids, s.ID)
 		}
 		p.hostMgr.DisposeSnapshots(ids...)
-		_ = p.store.DeleteSession(ev.SessionID)
+		p.hostMgr.ClearSessionFactory(sid)
+		_ = p.store.DeleteSession(sid)
 		p.mu.Lock()
-		delete(p.panelSnapMap, ev.SessionID)
+		delete(p.panelSnapMap, sid)
 		p.mu.Unlock()
+		p.sessMu.Lock()
+		delete(p.sessionStates, sid)
+		p.sessMu.Unlock()
+	case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed, stateplugins.EventSessionArchived:
+		p.RefreshSessionStatesOnMain()
 	}
-}
-
-func (p *Plugin) isSessionReadOnly(sessionID string) bool {
-	if p.app == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	if sum, ok := p.app.FindSession(sessionID); ok {
-		if sum.Archived {
-			return true
-		}
-		if sum.IsChild() || sum.IsSubsession() {
-			return true
-		}
-	}
-	if p.app.Store != nil {
-		if rec, err := p.app.Store.Context(context.Background(), sessionID); err == nil && rec.PlanMode {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *Plugin) sendMessageToSession(sessionID, text string) error {
-	if p.app == nil {
-		return fmt.Errorf("preview: app unavailable")
-	}
-	if p.isSessionReadOnly(sessionID) {
-		return domain.ErrSendReadOnly
-	}
-	a := p.app
-	dispatch := func() {
-		if a.Bus.SendMessageToViewWithDelivery == nil {
-			return
-		}
-		var view *state.SessionView
-		if sessionID != "" && a.Views != nil {
-			view = a.Views[sessionID]
-		}
-		if view == nil {
-			view = a.CurrentView()
-		}
-		if view == nil {
-			return
-		}
-		a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.Delivery(""), false)
-	}
-	if a.Update != nil {
-		a.Update(dispatch)
-	} else {
-		dispatch()
-	}
-	return nil
 }
 
 func (p *Plugin) lifeCtx() context.Context {

@@ -29,7 +29,7 @@ func (p *Plugin) buildTweakBar(
 		return
 	}
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
-	readOnly := p.isSessionReadOnly(snap.SessionID)
+	readOnly := p.isSessionReadOnlyMain(snap.SessionID)
 
 	p.hostMgr.mu.Lock()
 	rt := p.hostMgr.ensureCardLocked(snap.ID)
@@ -198,10 +198,14 @@ func (p *Plugin) SendTweakChanges(snap domain.Snapshot, m locales.Messages) {
 		lines = append(lines, fmt.Sprintf("- %s = %v", k, vals[k]))
 	}
 	msgText := fmt.Sprintf("我调整了交互预览「%s」(%s) 的参数，请按这些参数更新实现：\n%s", snap.Title, snap.ID, strings.Join(lines, "\n"))
-	if rawVals, err := json.Marshal(vals); err == nil {
-		_, _ = p.store.UpdateState(snap.ID, rawVals, false)
+	existingState := snap.State
+	if latest, ok := p.store.Get(snap.ID); ok && len(latest.State) > 0 {
+		existingState = latest.State
 	}
-	if err := p.sendMessageToSession(snap.SessionID, msgText); err != nil {
+	if mergedRaw, err := mergeTweakValuesIntoState(existingState, vals); err == nil {
+		_, _ = p.store.UpdateState(snap.ID, mergedRaw, false)
+	}
+	if err := p.sendMessageToSessionOnMain(snap.SessionID, msgText); err != nil {
 		p.notifyToast(err.Error(), true)
 		return
 	}
@@ -211,6 +215,25 @@ func (p *Plugin) SendTweakChanges(snap domain.Snapshot, m locales.Messages) {
 	}
 	p.hostMgr.mu.Unlock()
 	p.notifyToast(m.PreviewWebTweakSent(), false)
+}
+
+// mergeTweakValuesIntoState 将旋钮栏键值合并进现有 plume.state JSON 对象中，保留页面其他非旋钮状态字段。
+func mergeTweakValuesIntoState(existing json.RawMessage, tweaks map[string]any) (json.RawMessage, error) {
+	merged := map[string]any{}
+	if trimmed := strings.TrimSpace(string(existing)); trimmed != "" {
+		_ = json.Unmarshal([]byte(trimmed), &merged)
+		if merged == nil {
+			merged = map[string]any{}
+		}
+	}
+	for k, v := range tweaks {
+		merged[k] = v
+	}
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(raw), nil
 }
 
 func toFloat64(v any, fallback float64) float64 {

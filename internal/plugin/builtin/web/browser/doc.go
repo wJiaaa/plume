@@ -1,12 +1,15 @@
 // Package browser 实现 Plume 内置浏览器（plume.browser）的纯领域核心：配置存储、URL 与本地 HTML 安全策略、
 // 每会话 20 页与 3 会话 LRU 保活驱动管理、登录/验证墙检测、5 个 browser_* 原生工具以及 macOS Chrome Cookie 单向同步。
 // 本包零 GUI 依赖，隶属 DOMAIN_OR_BASE。
-// doc.go 定义插件常量、工具名称与 //go:embed 内置 browser 技能说明及提示词钩子。
+// doc.go 定义插件常量、工具名称、通用哨兵错误与 //go:embed 内置 browser 技能说明及提示词钩子。
 package browser
 
 import (
 	_ "embed"
+	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"plume/internal/core/agent"
 )
@@ -55,4 +58,41 @@ func NewSkillPromptHook() agent.Hook {
 			return BuiltinSkillMarkdown()
 		},
 	}
+}
+
+var (
+	// ErrChromeSyncUnsupported 表示当前平台不支持 Chrome Cookie 同步（仅 macOS 支持）。
+	ErrChromeSyncUnsupported = errors.New("browser: Chrome cookie sync is only supported on macOS")
+	// ErrFDARequired 表示 macOS 尚未授予 Plume 完全磁盘访问权限（Full Disk Access）。
+	ErrFDARequired = errors.New("browser: macOS Full Disk Access permission required to read Chrome cookies")
+	// ErrKeychainUnavailable 表示 macOS Keychain 不可用或用户拒绝授权，无法解密加密 Cookie。
+	ErrKeychainUnavailable = errors.New("browser: macOS Keychain unavailable to decrypt Chrome cookies")
+)
+
+// SyncCookie 是领域层与底层 WebView Session 交换的纯值 Cookie 结构。
+// 安全不变量：Value 严禁打印到日志、报错文本或工具输出。
+type SyncCookie struct {
+	Name        string
+	Value       string
+	Domain      string
+	Path        string
+	Expires     time.Time
+	Secure      bool
+	HTTPOnly    bool
+	SameSite    string // "none" | "lax" | "strict" | ""
+	Partitioned bool   // 来自 Chrome 分区 Cookie（top_frame_site_key 非空），同步引擎必须跳过
+}
+
+// Key 返回按 Domain + Path + Name 构成的唯一标识（绝不包含 Value）。
+func (c SyncCookie) Key() string {
+	path := strings.TrimSpace(c.Path)
+	if path == "" {
+		path = "/"
+	}
+	return strings.ToLower(strings.TrimSpace(c.Domain)) + "\x00" + path + "\x00" + c.Name
+}
+
+// String 实现 fmt.Stringer，严格遮蔽 Value 防止意外泄漏到日志。
+func (c SyncCookie) String() string {
+	return fmt.Sprintf("SyncCookie{domain=%q, path=%q, name=%q, value=<redacted>}", c.Domain, c.Path, c.Name)
 }

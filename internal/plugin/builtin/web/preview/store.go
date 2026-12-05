@@ -32,6 +32,7 @@ type Snapshot struct {
 	HTML            string            `json:"html,omitempty"`
 	Files           map[string]string `json:"files,omitempty"`
 	LocalPath       string            `json:"localPath,omitempty"`
+	AllowedRoots    []string          `json:"allowedRoots,omitempty"`
 	Height          int               `json:"height,omitempty"`
 	Checked         bool              `json:"checked"`
 	CheckedOK       bool              `json:"checkedOk"`
@@ -60,6 +61,7 @@ type persistedSessionFile struct {
 // Store 维护全会话交互网页快照与 16KB 持久化状态，并在会话删除时级联清理内存与磁盘数据。
 type Store struct {
 	mu       sync.RWMutex
+	dataDir  string
 	dir      string
 	byID     map[string]*Snapshot
 	bySess   map[string][]string
@@ -69,13 +71,15 @@ type Store struct {
 // NewStore 创建绑定指定 dataDir 的交互网页存储（落盘在 <dataDir>/plugins-data/plume.preview/sessions/）。
 func NewStore(dataDir string) *Store {
 	dir := ""
-	if strings.TrimSpace(dataDir) != "" {
-		dir = filepath.Join(strings.TrimSpace(dataDir), "plugins-data", PluginID, "sessions")
+	cleanDataDir := strings.TrimSpace(dataDir)
+	if cleanDataDir != "" {
+		dir = filepath.Join(cleanDataDir, "plugins-data", PluginID, "sessions")
 	}
 	s := &Store{
-		dir:    dir,
-		byID:   map[string]*Snapshot{},
-		bySess: map[string][]string{},
+		dataDir: cleanDataDir,
+		dir:     dir,
+		byID:    map[string]*Snapshot{},
+		bySess:  map[string][]string{},
 	}
 	s.loadAllFromDisk()
 	return s
@@ -88,10 +92,13 @@ func (s *Store) SetOnChange(fn func(sessionID, snapshotID string)) {
 	s.mu.Unlock()
 }
 
-// Upsert 保存或更新一条快照记录，保证 plume.state 合法且 ≤16KB 并落盘对应会话文件。
+// Upsert 保存或更新一条快照记录，保证 ID 合法、不跨会话劫持、plume.state 合法且 ≤16KB 并落盘对应会话文件。
 func (s *Store) Upsert(snap Snapshot) (Snapshot, error) {
-	if strings.TrimSpace(snap.ID) == "" {
+	snap.ID = strings.TrimSpace(snap.ID)
+	if snap.ID == "" {
 		snap.ID = newSnapshotID()
+	} else if err := ValidateSnapshotID(snap.ID); err != nil {
+		return Snapshot{}, err
 	}
 	if strings.TrimSpace(snap.SessionID) == "" {
 		snap.SessionID = "_default"
@@ -109,6 +116,10 @@ func (s *Store) Upsert(snap Snapshot) (Snapshot, error) {
 	cp := cloneSnapshot(&snap)
 
 	s.mu.Lock()
+	if existing := s.byID[cp.ID]; existing != nil && existing.SessionID != cp.SessionID {
+		s.mu.Unlock()
+		return Snapshot{}, ErrSnapshotNotFound
+	}
 	s.byID[cp.ID] = cp
 	ids := s.bySess[cp.SessionID]
 	if !slices.Contains(ids, cp.ID) {
@@ -282,7 +293,7 @@ func (s *Store) ResolveEntryHTML(snap Snapshot) (string, error) {
 		if strings.TrimSpace(snap.LocalPath) == "" {
 			return "", ErrLocalHTMLRejected
 		}
-		raw, err := os.ReadFile(snap.LocalPath)
+		raw, err := RevalidateLocalHTMLFile(snap.LocalPath, s.dataDir, snap.AllowedRoots)
 		if err != nil {
 			return "", err
 		}

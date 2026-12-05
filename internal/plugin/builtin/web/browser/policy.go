@@ -67,6 +67,9 @@ func ResolveTarget(raw string, opts PolicyOptions) (ResolvedTarget, error) {
 	if trimmed == "" {
 		return ResolvedTarget{}, ErrEmptyTarget
 	}
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "//") {
+		return ResolvedTarget{}, &SchemeBlockedError{Scheme: "unc", RawURL: trimmed}
+	}
 	if looksLikeLocalHTMLInput(trimmed) {
 		return resolveLocalHTML(trimmed, opts)
 	}
@@ -120,56 +123,52 @@ func ResolveOmniboxInput(raw string, st Settings, opts PolicyOptions) (ResolvedT
 	return ResolveTarget(st.SearchURL(trimmed), opts)
 }
 
-// ShouldRouteExternalLinkInApp 判断应用内点击的外部链接是否应走内置浏览器。
-// forceExternal（如按住 Shift 点击）始终强制交由系统浏览器。
-func ShouldRouteExternalLinkInApp(rawURL string, st Settings, forceExternal bool) bool {
-	if forceExternal || !st.DefaultOpenLinks {
-		return false
+// ValidateLocalHTMLReopen 供 plume-local 协议每次读盘前复核规范路径的扩展名、敏感目录与工作区边界。
+func ValidateLocalHTMLReopen(realPath string, opts PolicyOptions) error {
+	clean := filepath.Clean(strings.TrimSpace(realPath))
+	if clean == "" {
+		return ErrInvalidLocalHTML
 	}
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
+	ext := strings.ToLower(filepath.Ext(clean))
+	if ext != ".html" && ext != ".htm" {
+		return ErrInvalidLocalHTML
 	}
-	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
-	return (scheme == "http" || scheme == "https") && strings.TrimSpace(parsed.Host) != ""
-}
-
-// CanonicalURLKey 返回用于单会话同页去重的规范化键（去掉末尾斜杠差异与默认端口，保留路径、查询与片段）。
-func CanonicalURLKey(rawURL string) string {
-	trimmed := strings.TrimSpace(rawURL)
-	if trimmed == "" {
-		return ""
+	home := strings.TrimSpace(opts.HomeDir)
+	if home == "" {
+		home, _ = os.UserHomeDir()
 	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil {
-		return trimmed
+	if isSensitiveLocalPath(clean, home, opts.DataDir) {
+		return ErrSensitivePath
 	}
-	scheme := strings.ToLower(parsed.Scheme)
-	host := strings.ToLower(parsed.Host)
-	if (scheme == "http" && strings.HasSuffix(host, ":80")) ||
-		(scheme == "https" && strings.HasSuffix(host, ":443")) {
-		host = host[:strings.LastIndex(host, ":")]
+	if strings.TrimSpace(opts.CWD) != "" || len(opts.ExtraRoots) > 0 {
+		roots := make([]string, 0, 1+len(opts.ExtraRoots))
+		if strings.TrimSpace(opts.CWD) != "" {
+			roots = append(roots, opts.CWD)
+		}
+		roots = append(roots, opts.ExtraRoots...)
+		if !isPathWithinAny(clean, roots) {
+			return ErrPathTraversal
+		}
 	}
-	parsed.Scheme = scheme
-	parsed.Host = host
-	if parsed.Path == "/" {
-		parsed.Path = ""
-	}
-	return parsed.String()
+	return nil
 }
 
 func looksLikeLocalHTMLInput(s string) bool {
-	lower := strings.ToLower(strings.TrimSpace(s))
+	trimmed := strings.TrimSpace(s)
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "//") {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
 	if strings.HasPrefix(lower, "file://") {
 		return true
 	}
-	if strings.HasPrefix(s, "~/") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") {
+	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || strings.HasPrefix(trimmed, "/") {
 		return true
 	}
-	if len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') {
+	if len(trimmed) >= 3 && ((trimmed[0] >= 'a' && trimmed[0] <= 'z') || (trimmed[0] >= 'A' && trimmed[0] <= 'Z')) && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/') {
 		return true
 	}
-	if !strings.Contains(s, "://") && (strings.HasSuffix(lower, ".html") || strings.HasSuffix(lower, ".htm")) {
+	if !strings.Contains(trimmed, "://") && (strings.HasSuffix(lower, ".html") || strings.HasSuffix(lower, ".htm")) {
 		return true
 	}
 	return false
@@ -177,6 +176,9 @@ func looksLikeLocalHTMLInput(s string) bool {
 
 func resolveLocalHTML(raw string, opts PolicyOptions) (ResolvedTarget, error) {
 	rawPath := strings.TrimSpace(raw)
+	if strings.HasPrefix(rawPath, `\\`) || strings.HasPrefix(rawPath, "//") {
+		return ResolvedTarget{}, &SchemeBlockedError{Scheme: "unc", RawURL: rawPath}
+	}
 	if strings.HasPrefix(strings.ToLower(rawPath), "file://") {
 		u, err := url.Parse(rawPath)
 		if err != nil {
@@ -229,26 +231,8 @@ func resolveLocalHTML(raw string, opts PolicyOptions) (ResolvedTarget, error) {
 		return ResolvedTarget{}, ErrInvalidLocalHTML
 	}
 	realPath = filepath.Clean(realPath)
-	realExt := strings.ToLower(filepath.Ext(realPath))
-	if realExt != ".html" && realExt != ".htm" {
-		return ResolvedTarget{}, ErrInvalidLocalHTML
-	}
-	if isSensitiveLocalPath(realPath, home, opts.DataDir) {
-		return ResolvedTarget{}, ErrSensitivePath
-	}
-
-	// 相对路径解析后不得通过符号链接逃逸出工作目录或额外根（若存在 CWD 且原始输入非绝对/非 ~ 且非 file://）。
-	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "file://") &&
-		!strings.HasPrefix(strings.TrimSpace(raw), "~/") &&
-		!filepath.IsAbs(strings.TrimSpace(raw)) &&
-		strings.TrimSpace(opts.CWD) != "" {
-		cwdReal, cErr := filepath.EvalSymlinks(opts.CWD)
-		if cErr != nil {
-			cwdReal = filepath.Clean(opts.CWD)
-		}
-		if !isPathWithinAny(realPath, append([]string{cwdReal}, opts.ExtraRoots...)) {
-			return ResolvedTarget{}, ErrPathTraversal
-		}
+	if err := ValidateLocalHTMLReopen(realPath, opts); err != nil {
+		return ResolvedTarget{}, err
 	}
 
 	fileURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(realPath)}).String()
@@ -271,16 +255,42 @@ func hasRawTraversalSegment(p string) bool {
 	return false
 }
 
-func isPathWithinAny(target string, roots []string) bool {
-	cleanTarget := filepath.Clean(target)
-	for _, r := range roots {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
+// canonicalizePath 对路径（含尚未创建的子目录）规范化符号链接，消除 macOS /var -> /private/var 等比对绕过。
+func canonicalizePath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(real)
+	}
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
 		}
-		cleanRoot := filepath.Clean(r)
-		if rr, err := filepath.EvalSymlinks(cleanRoot); err == nil {
-			cleanRoot = filepath.Clean(rr)
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+	}
+}
+
+func isPathWithinAny(target string, roots []string) bool {
+	cleanTarget := canonicalizePath(target)
+	if cleanTarget == "" {
+		return false
+	}
+	for _, r := range roots {
+		cleanRoot := canonicalizePath(r)
+		if cleanRoot == "" {
+			continue
 		}
 		rel, err := filepath.Rel(cleanRoot, cleanTarget)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -291,7 +301,8 @@ func isPathWithinAny(target string, roots []string) bool {
 }
 
 func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
-	slashed := strings.ToLower(filepath.ToSlash(filepath.Clean(realPath)))
+	canonTarget := canonicalizePath(realPath)
+	slashed := strings.ToLower(filepath.ToSlash(canonTarget))
 	blockedPrefixes := []string{
 		"/etc/", "/private/etc/", "/var/db/", "/private/var/db/",
 		"/system/", "/library/keychains/", "/proc/", "/sys/", "/dev/",
@@ -301,15 +312,14 @@ func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
 			return true
 		}
 	}
-	if homeDir != "" {
-		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(filepath.Clean(homeDir))), "/")
-		if hr, err := filepath.EvalSymlinks(homeDir); err == nil {
-			h = strings.TrimRight(strings.ToLower(filepath.ToSlash(filepath.Clean(hr))), "/")
-		}
+	if strings.TrimSpace(homeDir) != "" {
+		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(canonicalizePath(homeDir))), "/")
 		homeSensitive := []string{
 			"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.config/gcloud/",
+			"/.config/google-chrome/", "/.config/chromium/",
 			"/library/keychains/", "/library/application support/google/chrome/",
 			"/library/cookies/", "/library/safari/",
+			"/appdata/local/google/chrome/",
 		}
 		for _, sub := range homeSensitive {
 			if strings.HasPrefix(slashed, h+sub) {
@@ -318,7 +328,7 @@ func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
 		}
 	}
 	if strings.TrimSpace(dataDir) != "" {
-		if isPathWithinAny(realPath, []string{dataDir}) {
+		if isPathWithinAny(canonTarget, []string{dataDir}) {
 			return true
 		}
 	}

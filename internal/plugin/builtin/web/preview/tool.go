@@ -95,23 +95,30 @@ func (t *previewTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	}
 	sid := "_default"
 	cwd := ""
+	var extraRoots []string
 	if tc != nil {
 		if strings.TrimSpace(tc.SessionID) != "" {
 			sid = strings.TrimSpace(tc.SessionID)
 		}
 		cwd = tc.Scope.CWD
+		extraRoots = tc.Scope.ExtraRoots
 	}
 
 	hasSource := strings.TrimSpace(in.HTML) != "" || len(in.Files) > 0 || strings.TrimSpace(in.Path) != ""
 	id := strings.TrimSpace(in.ID)
+	if id != "" {
+		if err := ValidateSnapshotID(id); err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, SkipRepetition: true}
+		}
+	}
 
-	// 1. 仅传 id 发布：强校验必须已通过无异常 check: true 预检。
+	// 1. 仅传 id 发布：强校验快照归属当前会话且已通过无异常 check: true 预检。
 	if !in.Check && !hasSource {
 		if id == "" {
 			return agent.ToolOutput{Content: ErrInvalidSource.Error(), IsError: true, SkipRepetition: true}
 		}
 		snap, ok := t.store.Get(id)
-		if !ok {
+		if !ok || snap.SessionID != sid {
 			return agent.ToolOutput{Content: ErrSnapshotNotFound.Error(), IsError: true}
 		}
 		if !snap.Checked || !snap.CheckedOK {
@@ -146,7 +153,7 @@ func (t *previewTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	}
 
 	// 2. 解析或更新快照来源。
-	snap, err := t.buildOrUpdateSnapshot(sid, cwd, id, in, hasSource)
+	snap, err := t.buildOrUpdateSnapshot(sid, cwd, extraRoots, id, in, hasSource)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
 	}
@@ -188,10 +195,16 @@ func (t *previewTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	return buildPublishOutput(saved)
 }
 
-func (t *previewTool) buildOrUpdateSnapshot(sid, cwd, id string, in previewInput, hasSource bool) (Snapshot, error) {
+func (t *previewTool) buildOrUpdateSnapshot(sid, cwd string, extraRoots []string, id string, in previewInput, hasSource bool) (Snapshot, error) {
 	var snap Snapshot
 	if id != "" {
+		if err := ValidateSnapshotID(id); err != nil {
+			return Snapshot{}, err
+		}
 		if existing, ok := t.store.Get(id); ok {
+			if existing.SessionID != sid {
+				return Snapshot{}, ErrSnapshotNotFound
+			}
 			snap = existing
 		} else {
 			snap.ID = id
@@ -246,12 +259,13 @@ func (t *previewTool) buildOrUpdateSnapshot(sid, cwd, id string, in previewInput
 			snap.SourceKind = SourceFiles
 			snap.Files = cleanFiles
 		case strings.TrimSpace(in.Path) != "":
-			realPath, err := ValidateLocalHTMLPath(in.Path, cwd, t.opts.DataDir)
+			realPath, err := ValidateLocalHTMLPathWithRoots(in.Path, cwd, t.opts.DataDir, extraRoots)
 			if err != nil {
 				return Snapshot{}, err
 			}
 			snap.SourceKind = SourceLocalPath
 			snap.LocalPath = realPath
+			snap.AllowedRoots = collectAllowedRoots(cwd, extraRoots)
 		}
 	} else if snap.SourceKind == "" {
 		return Snapshot{}, ErrInvalidSource

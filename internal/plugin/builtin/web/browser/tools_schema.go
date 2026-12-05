@@ -52,15 +52,40 @@ type screenshotInput struct {
 	TabID string `json:"tabId,omitempty"`
 }
 
+type sessionCtxKey struct{}
+
+// WithSessionID 把 sessionID 写入上下文，供 BeforeModel 钩子按会话精准清理批处理短路状态。
+func WithSessionID(ctx context.Context, sessionID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, sessionCtxKey{}, strings.TrimSpace(sessionID))
+}
+
+// SessionIDFromContext 从上下文取出当前会话 ID。
+func SessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if sid, ok := ctx.Value(sessionCtxKey{}).(string); ok && strings.TrimSpace(sid) != "" {
+		return strings.TrimSpace(sid)
+	}
+	return ""
+}
+
 // BatchShortCircuit 追踪同一轮同一助手回复中非读浏览器调用的失败状态，遇错即短路同回复后续非读调用。
 type BatchShortCircuit struct {
-	mu     sync.Mutex
-	failed map[string]string
+	mu          sync.Mutex
+	failed      map[string]string
+	callSession map[string]string
 }
 
 // NewBatchShortCircuit 创建新的批处理短路追踪器。
 func NewBatchShortCircuit() *BatchShortCircuit {
-	return &BatchShortCircuit{failed: map[string]string{}}
+	return &BatchShortCircuit{
+		failed:      map[string]string{},
+		callSession: map[string]string{},
+	}
 }
 
 func (b *BatchShortCircuit) batchKey(tc *agent.ToolContext) string {
@@ -71,7 +96,7 @@ func (b *BatchShortCircuit) batchKey(tc *agent.ToolContext) string {
 	return sid + "\x00" + strings.TrimSpace(tc.TurnID)
 }
 
-// ResetTurn 在新一轮或每步模型调用前清理旧的短路状态。
+// ResetTurn 在新一轮或每步模型调用前按会话清理旧的短路状态，绝不跨会话互相抹除。
 func (b *BatchShortCircuit) ResetTurn(sessionID, turnID string) {
 	if b == nil {
 		return
@@ -83,6 +108,11 @@ func (b *BatchShortCircuit) ResetTurn(sessionID, turnID string) {
 		for k := range b.failed {
 			if strings.HasPrefix(k, prefix) {
 				delete(b.failed, k)
+			}
+		}
+		for cid, owner := range b.callSession {
+			if owner == sid {
+				delete(b.callSession, cid)
 			}
 		}
 	} else {
@@ -115,26 +145,62 @@ func (b *BatchShortCircuit) RecordFailure(tc *agent.ToolContext, reason string) 
 	if key == "" {
 		return
 	}
+	sid := normalizeSessionID(tc.SessionID)
+	callID := strings.TrimSpace(tc.CallID)
 	b.mu.Lock()
 	if _, exists := b.failed[key]; !exists {
 		b.failed[key] = strings.TrimSpace(reason)
 	}
+	if callID != "" {
+		b.callSession[callID] = sid
+	}
 	b.mu.Unlock()
 }
 
-// NewBatchResetHook 返回在每次模型请求前重置同回复短路态的钩子，确保下一模型步可以恢复操作。
-func NewBatchResetHook(sc *BatchShortCircuit) agent.Hook {
+// NewBatchResetHook 返回在每次模型请求前仅清理当前会话短路态的钩子，确保多会话并发时互不误清。
+func NewBatchResetHook(sc *BatchShortCircuit, resolvers ...func(context.Context) string) agent.Hook {
 	return agent.Hook{
 		Name: "plume.browser.batch-reset",
-		BeforeModel: func(_ context.Context, history []llm.Message) []llm.Message {
-			if sc != nil {
+		BeforeModel: func(ctx context.Context, history []llm.Message) []llm.Message {
+			if sc == nil {
+				return history
+			}
+			sid := resolveHookSessionID(ctx, resolvers)
+			if sid != "" {
+				sc.ResetTurn(sid, "")
+				return history
+			}
+			// 若调用上下文未显式绑定 sessionID，则按最近一条 tool_result 的 CallID 反查所属会话精准清理。
+			if len(history) > 0 {
+				last := history[len(history)-1]
+				var matched []string
 				sc.mu.Lock()
-				clear(sc.failed)
+				for _, c := range last.Content {
+					if c.Type == "tool_result" && c.ToolUseID != "" {
+						if owner := sc.callSession[c.ToolUseID]; owner != "" {
+							matched = append(matched, owner)
+						}
+					}
+				}
 				sc.mu.Unlock()
+				for _, owner := range matched {
+					sc.ResetTurn(owner, "")
+				}
 			}
 			return history
 		},
 	}
+}
+
+func resolveHookSessionID(ctx context.Context, resolvers []func(context.Context) string) string {
+	for _, fn := range resolvers {
+		if fn != nil {
+			if sid := strings.TrimSpace(fn(ctx)); sid != "" {
+				return sid
+			}
+		}
+	}
+	return SessionIDFromContext(ctx)
 }
 
 func openToolDef() llm.ToolDefinition {

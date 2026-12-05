@@ -125,9 +125,12 @@ func (r *darwinChromeReader) ReadCookies(ctx context.Context, profile string) ([
 		}
 	}
 
-	now := time.Now()
+	return parseChromeCookieRows(rows.Values, withPartitionCols, key, keyErr, time.Now())
+}
+
+func parseChromeCookieRows(rows [][]any, withPartitionCols bool, key []byte, keyErr error, now time.Time) ([]SyncCookie, error) {
 	var out []SyncCookie
-	for _, row := range rows.Values {
+	for _, row := range rows {
 		if len(row) < 9 {
 			continue
 		}
@@ -145,12 +148,16 @@ func (r *darwinChromeReader) ReadCookies(ctx context.Context, profile string) ([
 			partitioned = strings.TrimSpace(sqlStr(row[9])) != "" || sqlInt64(row[10]) != 0
 		}
 		val := plainVal
-		if val == "" && len(encVal) > 0 && keyErr == nil && len(key) == chromeKeyLen {
-			if dec, ok := decryptChromeCookieValue(key, host, encVal); ok {
-				val = dec
-			} else {
+		if val == "" && len(encVal) > 0 {
+			// Keychain 解密失败时绝不写入空值 Cookie 覆写已有登录态，立即返回脱敏错误。
+			if keyErr != nil || len(key) != chromeKeyLen {
+				return nil, ErrKeychainUnavailable
+			}
+			dec, ok := decryptChromeCookieValue(key, host, encVal)
+			if !ok {
 				continue
 			}
+			val = dec
 		}
 		exp := chromeExpiresToTime(expiresUTC)
 		if !exp.IsZero() && exp.Before(now) {
@@ -216,7 +223,7 @@ func (r *darwinChromeReader) deriveKey(ctx context.Context) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "security", "find-generic-password", "-w", "-s", "Chrome Safe Storage", "-a", "Chrome")
 	rawSecret, err := cmd.Output()
 	if err != nil {
-		return nil, errors.New("browser: keychain unavailable")
+		return nil, ErrKeychainUnavailable
 	}
 	pass := bytes.TrimSpace(rawSecret)
 	derived := pbkdf2.Key(pass, []byte(chromeSalt), chromePBKDF2Iterations, chromeKeyLen, sha1.New)

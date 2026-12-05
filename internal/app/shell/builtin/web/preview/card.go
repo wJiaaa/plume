@@ -37,6 +37,7 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	if c == nil || !p.enabled.Load() {
 		return
 	}
+	p.RefreshSessionStatesOnMain()
 	cardKey := fmt.Sprintf("preview-card-%s-%s", req.PaneID, req.CallID)
 
 	// 1. 流式参数生成期：展示无脚本静态草稿，绝不执行任何脚本或拉起 WebView。
@@ -206,7 +207,7 @@ func (p *Plugin) buildCardStage(
 	snap domain.Snapshot,
 	cardH float32,
 	movedToPanel, blurred, activeInChat bool,
-	chatWV *mygo.WebView,
+	chatWV wvHandle,
 	posterBmp *ui.Bitmap,
 ) {
 	if movedToPanel {
@@ -227,8 +228,24 @@ func (p *Plugin) buildCardStage(
 	}
 
 	if activeInChat && !blurred && chatWV != nil && !chatWV.IsDestroyed() {
-		ui.WebView(c.Key(cardKey+"-wv"), chatWV).FillWidth().Height(cardH)
-		return
+		if nativeWV := chatWV.WebView(); nativeWV != nil {
+			hostBox := ui.Column(c.Key(cardKey + "-wv-wrap")).FillWidth().Height(cardH)
+			hostBox.ObserveInput(func(ev ui.InputEvent) {
+				if isRealGestureEvent(ev) {
+					p.hostMgr.MarkUserGesture(snap.ID)
+				}
+			})
+			if hostBox.PressedInside() || hostBox.Pressed() || hostBox.Clicked() {
+				p.hostMgr.MarkUserGesture(snap.ID)
+			}
+			hostBox.Children(func() {
+				wvEl := ui.WebView(c.Key(cardKey+"-wv"), nativeWV).FillWidth().Height(cardH)
+				if wvEl.PressedInside() || wvEl.Pressed() || wvEl.Clicked() {
+					p.hostMgr.MarkUserGesture(snap.ID)
+				}
+			})
+			return
+		}
 	}
 
 	// 未激活、窗口失焦或无原生 WebView：展示静帧 Bitmap 或简洁静态卡片，点击即激活实时交互。
@@ -254,9 +271,21 @@ func (p *Plugin) buildCardStage(
 		})
 	})
 	stage.OnClick(func() {
+		p.hostMgr.MarkUserGesture(snap.ID)
 		p.hostMgr.ActivateInChat(snap.ID)
 		c.Invalidate()
 	})
+}
+
+func isRealGestureEvent(ev ui.InputEvent) bool {
+	switch ev.Kind {
+	case ui.InputPointerDown, ui.InputKeyDown:
+		return true
+	case ui.InputPointerUp:
+		return !ev.Canceled
+	default:
+		return false
+	}
 }
 
 func (p *Plugin) buildFallbackSummaryCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey, title, summary string, isErr bool) {

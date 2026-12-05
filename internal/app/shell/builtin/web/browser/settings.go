@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
@@ -210,10 +211,9 @@ func (p *Plugin) buildChromeSyncSettingsCard(c *ui.Context, pal theme.Palette, m
 			if runtime.GOOS == "darwin" {
 				form.Switch(c, pal, "browser-set-chrome-switch", m.BrowserSettingsChromeSyncTitle(), st.ChromeCookieSync, reduced, func(on bool) {
 					_, _ = p.settings.Update(func(s *domain.Settings) { s.ChromeCookieSync = on })
-					go func() {
-						_ = p.syncer.Configure(p.lifeCtx(), on, st.ChromeProfile)
-						p.requestRepaint()
-					}()
+					p.runAsyncIfEnabled(func(runCtx context.Context) {
+						_ = p.syncer.Configure(runCtx, on, st.ChromeProfile)
+					})
 					c.Invalidate()
 				})
 			} else {
@@ -232,11 +232,12 @@ func (p *Plugin) buildChromeSyncSettingsCard(c *ui.Context, pal theme.Palette, m
 						Tone: action.ToneOutline, Size: action.SizeXS,
 						OnClick: func() {
 							// permissionflow.Guide 绝不可在主线程阻塞调用，放后台协程引导。
-							go func() {
-								_, _ = permissionflow.Guide(p.lifeCtx(), permissionflow.FullDiskAccess, permissionflow.GuideOptions{})
-								_ = p.syncer.SyncOnce(p.lifeCtx())
-								p.requestRepaint()
-							}()
+							p.runAsyncIfEnabled(func(runCtx context.Context) {
+								_, _ = permissionflow.Guide(runCtx, permissionflow.FullDiskAccess, permissionflow.GuideOptions{})
+								if p.enabled.Load() && runCtx.Err() == nil {
+									_ = p.syncer.SyncOnce(runCtx)
+								}
+							})
 						},
 					})
 				})
@@ -247,10 +248,9 @@ func (p *Plugin) buildChromeSyncSettingsCard(c *ui.Context, pal theme.Palette, m
 						Key: "browser-chrome-sync-now", Label: m.BrowserSettingsChromeSyncNow(),
 						Icon: icons.RefreshCw, Tone: action.ToneOutline, Size: action.SizeXS,
 						OnClick: func() {
-							go func() {
-								_ = p.syncer.SyncOnce(p.lifeCtx())
-								p.requestRepaint()
-							}()
+							p.runAsyncIfEnabled(func(runCtx context.Context) {
+								_ = p.syncer.SyncOnce(runCtx)
+							})
 						},
 					})
 				})
@@ -370,6 +370,17 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 			},
 		})
 	}
+}
+
+func (p *Plugin) runAsyncIfEnabled(fn func(context.Context)) {
+	runCtx := p.lifeCtx()
+	go func() {
+		if !p.enabled.Load() || runCtx.Err() != nil {
+			return
+		}
+		fn(runCtx)
+		p.requestRepaint()
+	}()
 }
 
 func searchEngineLabel(id string) string {

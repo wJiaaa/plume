@@ -1,9 +1,10 @@
-// wall.go 实现登录墙（可见密码/OTP 输入框含同源 iframe）与验证墙（reCAPTCHA/hCaptcha/Turnstile/极验/阿里/腾讯，
-// 显式排除 reCAPTCHA v3 徽章与隐藏挂件）的纯 Go 判定与人工接管指引生成。
+// wall.go 实现登录墙/验证墙检测、Agent 跨源导航与私网拦截、外链白名单与 URL 规范化。
 package browser
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"strings"
 )
 
@@ -202,4 +203,144 @@ func matchVerificationProvider(w WallWidgetSignal) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// NormalizeOrigin 提取并规范化 http/https URL 的 origin（小写 scheme+host，去除默认端口 :80/:443）与纯主机名。
+func NormalizeOrigin(rawURL string) (scheme, origin, host string, ok bool) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", "", "", false
+	}
+	s := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if s != "http" && s != "https" {
+		return "", "", "", false
+	}
+	h := strings.ToLower(strings.TrimSpace(parsed.Host))
+	if h == "" {
+		return "", "", "", false
+	}
+	if (s == "http" && strings.HasSuffix(h, ":80")) || (s == "https" && strings.HasSuffix(h, ":443")) {
+		h = h[:strings.LastIndex(h, ":")]
+	}
+	return s, s + "://" + h, strings.ToLower(strings.TrimSpace(parsed.Hostname())), true
+}
+
+// IsPrivateOrLoopbackHost 判断主机名或 IP 是否属于回环、内网私网、链路本地或未指定地址。
+func IsPrivateOrLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.Trim(host, "[]")))
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		addr = addr.Unmap()
+		return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified()
+	}
+	return false
+}
+
+// CheckAgentNavigation 校验 Agent 模式下的页面导航是否被允许：
+// 同 origin 放行；跨源（含重定向与 JS 跳转）必须目标 origin 已在会话获批站点集合中，
+// 且禁止未获批跨源跳往私网/回环地址或任意非 http(s) 协议。
+func CheckAgentNavigation(currentURL, nextURL string, isApproved func(origin string) bool) (bool, string) {
+	trimmed := strings.TrimSpace(nextURL)
+	lower := strings.ToLower(trimmed)
+	if trimmed == "" || lower == "about:blank" || lower == "about:srcdoc" {
+		return true, ""
+	}
+	if strings.HasPrefix(lower, LocalScheme+"://") {
+		curLower := strings.ToLower(strings.TrimSpace(currentURL))
+		if strings.HasPrefix(curLower, LocalScheme+"://") {
+			curU, err1 := url.Parse(curLower)
+			nextU, err2 := url.Parse(lower)
+			if err1 == nil && err2 == nil && curU.Host != "" && curU.Host == nextU.Host {
+				return true, ""
+			}
+		}
+		return false, "跨源跳转至本地受控协议已被拦截，请通过 browser_open 重新审批后访问"
+	}
+	_, nextOrigin, nextHost, ok := NormalizeOrigin(trimmed)
+	if !ok {
+		return false, fmt.Sprintf("Agent 模式下禁止跳转至非 http/https 地址 %q，请通过 browser_open 重新审批", trimmed)
+	}
+	if _, curOrigin, _, curOK := NormalizeOrigin(currentURL); curOK && curOrigin == nextOrigin {
+		return true, ""
+	}
+	if isApproved != nil && isApproved(nextOrigin) {
+		return true, ""
+	}
+	if IsPrivateOrLoopbackHost(nextHost) {
+		return false, fmt.Sprintf("已拦截跨源跳转至私网/回环地址 %s：该站点未获审批，请先通过 browser_open 向用户重新审批", nextOrigin)
+	}
+	return false, fmt.Sprintf("已拦截未获批的跨源跳转至 %s，请先通过 browser_open 向用户重新审批后再访问", nextOrigin)
+}
+
+// ValidateOpenURLScheme 校验外链路由（a.Bus.OpenURL）的协议白名单：
+// 仅放行 http/https 外链，以及可交由内置浏览器进一步做本地单 .html 策略校验的本地候选；
+// 严禁把 file://、smb://、UNC \\host\share、javascript:、data: 等交给系统 OpenExternal。
+func ValidateOpenURLScheme(rawURL string) (scheme string, isLocalCandidate bool, err error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", false, ErrEmptyTarget
+	}
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "//") {
+		return "unc", false, &SchemeBlockedError{Scheme: "unc", RawURL: trimmed}
+	}
+	if looksLikeLocalHTMLInput(trimmed) {
+		return "file", true, nil
+	}
+	parsed, pErr := url.Parse(trimmed)
+	if pErr != nil {
+		return "", false, fmt.Errorf("browser: invalid url: %w", pErr)
+	}
+	s := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	switch s {
+	case "http", "https":
+		if strings.TrimSpace(parsed.Host) == "" {
+			return s, false, fmt.Errorf("browser: url %q missing host", trimmed)
+		}
+		return s, false, nil
+	default:
+		return s, false, &SchemeBlockedError{Scheme: s, RawURL: trimmed}
+	}
+}
+
+// ShouldRouteExternalLinkInApp 判断应用内点击的外部链接是否应走内置浏览器。
+// forceExternal（如按住 Shift 点击）始终强制交由系统浏览器。
+func ShouldRouteExternalLinkInApp(rawURL string, st Settings, forceExternal bool) bool {
+	if forceExternal || !st.DefaultOpenLinks {
+		return false
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	return (scheme == "http" || scheme == "https") && strings.TrimSpace(parsed.Host) != ""
+}
+
+// CanonicalURLKey 返回用于单会话同页去重的规范化键（去掉末尾斜杠差异与默认端口，保留路径、查询与片段）。
+func CanonicalURLKey(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(parsed.Host)
+	if (scheme == "http" && strings.HasSuffix(host, ":80")) ||
+		(scheme == "https" && strings.HasSuffix(host, ":443")) {
+		host = host[:strings.LastIndex(host, ":")]
+	}
+	parsed.Scheme = scheme
+	parsed.Host = host
+	if parsed.Path == "/" {
+		parsed.Path = ""
+	}
+	return parsed.String()
 }

@@ -126,6 +126,7 @@ func (p *Plugin) startNewBlankTab(c *ui.Context, sessionID string) {
 	p.uiMu.Lock()
 	p.addrDrafts[sid] = ""
 	p.addrFocused[sid] = true
+	p.pendingNewTab[sid] = true
 	p.uiMu.Unlock()
 	if c != nil {
 		c.Invalidate()

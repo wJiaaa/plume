@@ -1,5 +1,6 @@
 // protocol.go 注册 plume-preview 自定义 WebView 协议（供 shellbuiltin.RegisterProtocols 在 mygo.NewWindow 前调用）：
-// 附严格 CSP（零磁盘/零 Node）提供快照 HTML/虚拟文件，并通过受限 /__plume_bridge 端点校验 state/tweak/send。
+// 强校验快照 ID 合法性（防 CSP 注入）与 mygo.CallerPage 归属（防跨页访问），废弃前端可伪造的 trusted 字段，
+// 并通过受限 /__plume_bridge 端点将 state/tweak/send 交给 Go 原生宿主校验。
 package preview
 
 import (
@@ -20,11 +21,12 @@ const maxBridgeRequestBytes = 32 * 1024
 
 // BridgeReceiver 由当前激活的 preview.Plugin 注册，用于处理来自 Untrusted 沙箱页面的桥接调用。
 type BridgeReceiver interface {
+	AuthorizeCallerPage(snapshotID string, caller *mygo.Page, forSend bool) bool
 	ResolveSnapshot(id string) (domain.Snapshot, bool)
 	ResolveEntryHTML(snap domain.Snapshot) (string, error)
 	OnBridgeState(snapshotID string, raw json.RawMessage) error
 	OnBridgeTweak(snapshotID string, schema domain.TweakSchema) error
-	OnBridgeSend(snapshotID, text string, trusted bool) error
+	OnBridgeSend(snapshotID, text string) error
 	OnBridgeError(snapshotID, msg string)
 }
 
@@ -32,6 +34,8 @@ var (
 	protoOnce    sync.Once
 	receiverMu   sync.RWMutex
 	activeBridge BridgeReceiver
+	// callerPageFn 默认使用 mygo.CallerPage，允许同包无头测试注入受控页面身份。
+	callerPageFn = mygo.CallerPage
 )
 
 // SetBridgeReceiver 绑定或清空当前处理 plume-preview:// 请求的插件实例。
@@ -71,7 +75,7 @@ func PreviewHTTPHandler() http.Handler {
 			return
 		}
 		snapID := strings.TrimSpace(r.URL.Host)
-		if snapID == "" {
+		if domain.ValidateSnapshotID(snapID) != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -80,9 +84,16 @@ func PreviewHTTPHandler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store, max-age=0")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
+		// 强校验请求来源 Page 必须属于该 snapID 绑定的 WebView 页面，阻断跨页/浏览器页面跨域窥探或桥接调用。
+		caller := callerPageFn(r.Context())
+		if !recv.AuthorizeCallerPage(snapID, caller, false) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
 		reqPath := strings.TrimPrefix(r.URL.Path, "/")
 		if reqPath == "__plume_bridge" {
-			handleBridgePost(w, r, recv, snapID)
+			handleBridgePost(w, r, recv, snapID, caller)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -141,11 +152,10 @@ type bridgeMessage struct {
 	State   json.RawMessage     `json:"state,omitempty"`
 	Schema  *domain.TweakSchema `json:"schema,omitempty"`
 	Text    string              `json:"text,omitempty"`
-	Trusted bool                `json:"trusted,omitempty"`
 	Message string              `json:"message,omitempty"`
 }
 
-func handleBridgePost(w http.ResponseWriter, r *http.Request, recv BridgeReceiver, snapID string) {
+func handleBridgePost(w http.ResponseWriter, r *http.Request, recv BridgeReceiver, snapID string, caller *mygo.Page) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -176,7 +186,11 @@ func handleBridgePost(w http.ResponseWriter, r *http.Request, recv BridgeReceive
 			return
 		}
 	case "send":
-		if err := recv.OnBridgeSend(snapID, msg.Text, msg.Trusted); err != nil {
+		if !recv.AuthorizeCallerPage(snapID, caller, true) {
+			http.Error(w, domain.ErrSendUntrusted.Error(), http.StatusForbidden)
+			return
+		}
+		if err := recv.OnBridgeSend(snapID, msg.Text); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}

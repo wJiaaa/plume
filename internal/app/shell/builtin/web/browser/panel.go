@@ -87,9 +87,28 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		return
 	}
 	sid := strings.TrimSpace(req.SessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(req.OwnerSessionID)
+	}
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
 	}
+
+	// 绑定当前渲染窗口的 WebView 工厂，并检测「弹出独立窗 / 收回主面板」或窗口工厂切换：
+	// 一旦变化立即销毁该会话全部已加载标签句柄，随后按新工厂重建，杜绝跨窗口句柄失效。
+	factoryChanged := p.driver.BindSessionFactory(sid, req.Popout, req.NewWebView)
+	popoutChanged := false
+	p.uiMu.Lock()
+	prevPopout, seenPopout := p.popoutState[req.TabID]
+	if seenPopout && prevPopout != req.Popout {
+		popoutChanged = true
+	}
+	p.popoutState[req.TabID] = req.Popout
+	p.uiMu.Unlock()
+	if popoutChanged || factoryChanged {
+		p.mgr.UnloadSessionHandles(sid)
+	}
+
 	tabs := p.mgr.ListTabs(sid)
 	var activeTab *domain.TabInfo
 	for i := range tabs {
@@ -104,27 +123,12 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		activeTab = &t
 	}
 
-	// 检测「弹出独立窗 / 收回主面板」变化：按原地址重建 WebView 重载，避免跨窗口宿主句柄失效。
-	popoutChanged := false
-	p.uiMu.Lock()
-	prevPopout, seenPopout := p.popoutState[req.TabID]
-	if seenPopout && prevPopout != req.Popout {
-		popoutChanged = true
-	}
-	p.popoutState[req.TabID] = req.Popout
-	p.uiMu.Unlock()
-	if popoutChanged && activeTab != nil {
-		if updated, _, err := p.mgr.ReloadTabHandle(p.lifeCtx(), sid, activeTab.ID); err == nil {
-			activeTab = &updated
-		}
-	}
-
 	var handle domain.PageHandle
 	if activeTab != nil {
 		if activeTab.Loaded {
 			handle = p.mgr.HandleByID(sid, activeTab.ID)
 		} else if req.Shown {
-			// 被 LRU 卸载的会话切回来时按原目标自动重载。
+			// 被 LRU 卸载或因弹出窗切换而卸载的标签切回来时按新工厂自动重载。
 			if updated, h, err := p.mgr.ResolveHandle(p.lifeCtx(), sid, activeTab.ID, false); err == nil {
 				activeTab = &updated
 				handle = h
@@ -200,6 +204,7 @@ func (p *Plugin) buildInnerTabStrip(
 				_, _ = p.mgr.SwitchTab(sessionID, t.ID, false)
 				p.uiMu.Lock()
 				p.addrDrafts[sessionID] = t.URL
+				delete(p.pendingNewTab, sessionID)
 				p.uiMu.Unlock()
 				c.Invalidate()
 			})
@@ -221,6 +226,16 @@ func (p *Plugin) buildTopLoadingBar(c *ui.Context, pal theme.Palette, sessionID 
 func (p *Plugin) buildEmptyStartView(c *ui.Context, pal theme.Palette, m locales.Messages, sessionID, cwd string) {
 	p.uiMu.Lock()
 	draft := p.addrDrafts[sessionID]
+	wantFocus := p.addrFocused[sessionID]
+	if wantFocus {
+		p.addrFocused[sessionID] = false
+	}
+	emptyHandle := p.emptyAddrHandles[sessionID]
+	if emptyHandle == nil {
+		h := ui.Handle{}
+		emptyHandle = &h
+		p.emptyAddrHandles[sessionID] = emptyHandle
+	}
 	p.uiMu.Unlock()
 	bookmarks := p.settings.MatchBookmarks(draft, 8)
 
@@ -241,8 +256,10 @@ func (p *Plugin) buildEmptyStartView(c *ui.Context, pal theme.Palette, m locales
 				PrefixIcon:  icons.Search,
 				Height:      theme.HeightLG,
 				CardBg:      true,
+				Handle:      emptyHandle,
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
+						p.consumePendingNewTab(sessionID)
 						p.navigateFromOmnibox(c, m, sessionID, cwd, draftCopy, true)
 						return true
 					}
@@ -250,6 +267,9 @@ func (p *Plugin) buildEmptyStartView(c *ui.Context, pal theme.Palette, m locales
 				},
 			})
 		})
+		if wantFocus && emptyHandle != nil {
+			emptyHandle.Focus(c)
+		}
 		if draftCopy != draft {
 			p.uiMu.Lock()
 			p.addrDrafts[sessionID] = draftCopy
