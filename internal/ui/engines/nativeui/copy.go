@@ -72,13 +72,14 @@ func RenderMarkdownForCopy(md string, stateForBlock func(blockIdx int) *BlockSta
 			out = append(out, rawLines[i:]...)
 			break
 		}
+		curIdx := blockIdx
+		blockIdx++
 		if lang == "ui" {
 			body := strings.Join(rawLines[i+1:closeIdx], "\n")
 			var st *BlockState
 			if stateForBlock != nil {
-				st = stateForBlock(blockIdx)
+				st = stateForBlock(curIdx)
 			}
-			blockIdx++
 			out = append(out, RenderBlockForCopy(body, st))
 			i = closeIdx + 1
 			continue

@@ -10,7 +10,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func canShowGhostSuggestion(doc *richtext.Document, value *string, opts Options) bool {
+func canShowGhostSuggestion(doc *richtext.Document, value *string, opts Options, composing bool) bool {
+	if composing {
+		return false
+	}
 	if strings.TrimSpace(opts.GhostSuggestion) == "" {
 		return false
 	}
@@ -53,4 +56,29 @@ func acceptGhostSuggestion(st *State, value *string, opts Options, availW, fontS
 	st.ReplaceMarkdownWithChips(sug, value, opts.Chips, availW, fontSize, lineHeight)
 	st.SetCaretEnd()
 	return true
+}
+
+func updateIMEComposingFromEvent(mod *pointerModState, ev ui.InputEvent, svc ui.Services) {
+	switch ev.Kind {
+	case ui.InputCompose:
+		if next := ev.Text != ""; mod.composing != next {
+			mod.composing = next
+			svc.Invalidate()
+		}
+	case ui.InputText:
+		if mod.composing {
+			mod.composing = false
+			svc.Invalidate()
+		}
+	}
+}
+
+func syncIMEComposingFromEmptyDoc(mod *pointerModState, paraIndex int, doc *richtext.Document, text string, svc ui.Services) {
+	if paraIndex != 0 || doc.Text().Len() != 0 {
+		return
+	}
+	if next := text != ""; mod.composing != next {
+		mod.composing = next
+		svc.Invalidate()
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -72,36 +73,63 @@ type windowsCapturer struct{}
 
 func nativeCapturer() Capturer { return windowsCapturer{} }
 
-func (windowsCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
-	var out []WindowRect
-	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
-		vis, _, _ := procIsWindowVisible.Call(hwnd)
-		if vis == 0 {
-			return 1
-		}
-		var wr winRect
-		ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
-		if ok == 0 {
-			return 1
-		}
-		w := int(wr.Right - wr.Left)
-		h := int(wr.Bottom - wr.Top)
-		if w < 16 || h < 16 {
-			return 1
-		}
-		var titleBuf [256]uint16
-		n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
-		title := ""
-		if n > 0 {
-			title = windows.UTF16ToString(titleBuf[:n])
-		}
-		out = append(out, WindowRect{
-			ID:     uint64(hwnd),
-			Title:  title,
-			Bounds: image.Rect(int(wr.Left), int(wr.Top), int(wr.Right), int(wr.Bottom)),
-		})
-		return 1
+// Windows syscall.NewCallback 槽位上限为 2000 且永不释放，必须通过 sync.Once 仅注册 1 个静态回调复用。
+var (
+	enumWindowsOnce sync.Once
+	enumWindowsCB   uintptr
+	enumWindowsMu   sync.Mutex
+	enumWindowsOut  *[]WindowRect
+)
+
+func initEnumWindowsCallback() uintptr {
+	enumWindowsOnce.Do(func() {
+		enumWindowsCB = syscall.NewCallback(enumWindowsCallback)
 	})
+	return enumWindowsCB
+}
+
+func enumWindowsCallback(hwnd uintptr, _ uintptr) uintptr {
+	out := enumWindowsOut
+	if out == nil {
+		return 1
+	}
+	vis, _, _ := procIsWindowVisible.Call(hwnd)
+	if vis == 0 {
+		return 1
+	}
+	var wr winRect
+	ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+	if ok == 0 {
+		return 1
+	}
+	w := int(wr.Right - wr.Left)
+	h := int(wr.Bottom - wr.Top)
+	if w < 16 || h < 16 {
+		return 1
+	}
+	var titleBuf [256]uint16
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
+	title := ""
+	if n > 0 {
+		title = windows.UTF16ToString(titleBuf[:n])
+	}
+	*out = append(*out, WindowRect{
+		ID:     uint64(hwnd),
+		Title:  title,
+		Bounds: image.Rect(int(wr.Left), int(wr.Top), int(wr.Right), int(wr.Bottom)),
+	})
+	return 1
+}
+
+func (windowsCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
+	cb := initEnumWindowsCallback()
+	var out []WindowRect
+	enumWindowsMu.Lock()
+	enumWindowsOut = &out
+	defer func() {
+		enumWindowsOut = nil
+		enumWindowsMu.Unlock()
+	}()
 	_, _, _ = procEnumWindows.Call(cb, 0)
 	return out, nil
 }

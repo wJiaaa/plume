@@ -4,6 +4,7 @@ package nativeui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -22,21 +23,36 @@ func ResolveAndValidate(src string, values map[string]any) ([]*ResolvedNode, *Di
 		scope[k] = v
 	}
 	nodeCount := 0
-	roots, err := expandNodes(blk.Roots, scope, &nodeCount, 0)
+	roots, err := expandNodes(blk.Roots, scope, blk.Data, nil, &nodeCount, 0, "", "")
 	if err != nil {
 		return nil, &Diagnostic{Code: "validation_error", Message: err.Error()}, err
 	}
 	return roots, nil, nil
 }
 
-func expandNodes(nodes []*Node, scope map[string]any, count *int, depth int) ([]*ResolvedNode, error) {
+func cloneScopeMap(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func expandNodes(nodes []*Node, scope, dataScope, localScope map[string]any, count *int, depth int, pathPrefix, eachPath string) ([]*ResolvedNode, error) {
 	if depth > MaxNestDepth {
 		return nil, fmt.Errorf("max_depth: nesting exceeds %d", MaxNestDepth)
 	}
 	out := make([]*ResolvedNode, 0, len(nodes))
-	for _, n := range nodes {
+	for idx, n := range nodes {
+		nodePath := fmt.Sprintf("%d", idx)
+		if pathPrefix != "" {
+			nodePath = fmt.Sprintf("%s.%d", pathPrefix, idx)
+		}
 		if n.Type == CompEach {
-			expanded, err := expandEachNode(n, scope, count, depth)
+			expanded, err := expandEachNode(n, scope, dataScope, localScope, count, depth, nodePath, eachPath)
 			if err != nil {
 				return nil, err
 			}
@@ -52,9 +68,15 @@ func expandNodes(nodes []*Node, scope map[string]any, count *int, depth int) ([]
 			return nil, fmt.Errorf("eval_error on <%s> text: %w", n.Type, err)
 		}
 		rn := &ResolvedNode{
-			Type:  n.Type,
-			Props: make(map[string]any, len(n.Props)),
-			Text:  txt,
+			Type:     n.Type,
+			Props:    make(map[string]any, len(n.Props)),
+			Text:     txt,
+			Path:     nodePath,
+			EachPath: eachPath,
+		}
+		if n.Type == CompButton {
+			rn.DataScope = dataScope
+			rn.LocalScope = cloneScopeMap(localScope)
 		}
 		for k, pv := range n.Props {
 			if k == "send" {
@@ -71,7 +93,7 @@ func expandNodes(nodes []*Node, scope map[string]any, count *int, depth int) ([]
 			return nil, err
 		}
 		if len(n.Children) > 0 {
-			kids, err := expandNodes(n.Children, scope, count, depth+1)
+			kids, err := expandNodes(n.Children, scope, dataScope, localScope, count, depth+1, nodePath, eachPath)
 			if err != nil {
 				return nil, err
 			}
@@ -82,7 +104,7 @@ func expandNodes(nodes []*Node, scope map[string]any, count *int, depth int) ([]
 	return out, nil
 }
 
-func expandEachNode(n *Node, scope map[string]any, count *int, depth int) ([]*ResolvedNode, error) {
+func expandEachNode(n *Node, scope, dataScope, localScope map[string]any, count *int, depth int, nodePath, eachPath string) ([]*ResolvedNode, error) {
 	itemsProp, ok := n.Props["items"]
 	if !ok {
 		itemsProp, ok = n.Props["of"]
@@ -112,13 +134,31 @@ func expandEachNode(n *Node, scope map[string]any, count *int, depth int) ([]*Re
 	}
 	var out []*ResolvedNode
 	for i, it := range items {
+		// 每次循环迭代扣减总预算，封堵多层空体 <Each> 指数级循环卡死。
+		*count++
+		if *count > MaxTotalNodes {
+			return nil, fmt.Errorf("limit_nodes: expanded block exceeds hard limit of %d nodes", MaxTotalNodes)
+		}
 		childScope := make(map[string]any, len(scope)+2)
 		for k, v := range scope {
 			childScope[k] = v
 		}
 		childScope[alias] = it
 		childScope[idxName] = float64(i)
-		kids, err := expandNodes(n.Children, childScope, count, depth+1)
+
+		childLocal := make(map[string]any, len(localScope)+2)
+		for k, v := range localScope {
+			childLocal[k] = v
+		}
+		childLocal[alias] = it
+		childLocal[idxName] = float64(i)
+
+		iterEach := fmt.Sprintf("e%d", i)
+		if eachPath != "" {
+			iterEach = fmt.Sprintf("%s.%d", eachPath, i)
+		}
+		iterPath := fmt.Sprintf("%s[%d]", nodePath, i)
+		kids, err := expandNodes(n.Children, childScope, dataScope, childLocal, count, depth+1, iterPath, iterEach)
 		if err != nil {
 			return nil, err
 		}
@@ -154,6 +194,10 @@ func validateComponentLimits(n *ResolvedNode) error {
 		series := extractSeriesKeys(n.Props["y"])
 		if len(series) > MaxChartSeries {
 			return fmt.Errorf("limit_chart_series: chart has %d series, exceeds hard limit of %d", len(series), MaxChartSeries)
+		}
+	case CompSelect, CompChoice:
+		if opts := toSlice(n.Props["options"]); len(opts) > MaxEachItems {
+			return fmt.Errorf("limit_options: <%s> has %d options, exceeds hard limit of %d", n.Type, len(opts), MaxEachItems)
 		}
 	}
 	return nil
@@ -220,7 +264,11 @@ func interpolateStrict(tpl string, scope map[string]any) (string, error) {
 			return "", err
 		}
 		if val != nil {
-			out.WriteString(formatAny(val))
+			s := formatAny(val)
+			if out.Len()+len(s) > maxExprStringBytes {
+				return "", fmt.Errorf("expr_string_limit: interpolated text exceeds %d bytes", maxExprStringBytes)
+			}
+			out.WriteString(s)
 		}
 		i += end + 2
 	}
@@ -284,4 +332,61 @@ func scanBalanced(src string, pos int, openCh, closeCh byte) (string, int, error
 		pos++
 	}
 	return "", pos, fmt.Errorf("unclosed %c", openCh)
+}
+
+func applyWhitelistFunc(fn string, args []any) (any, error) {
+	var a0 any
+	if len(args) > 0 {
+		a0 = args[0]
+	}
+	switch fn {
+	case "len":
+		if len(args) != 1 {
+			return 0.0, nil
+		}
+		switch v := a0.(type) {
+		case []any:
+			return float64(len(v)), nil
+		case string:
+			return float64(len([]rune(v))), nil
+		case map[string]any:
+			return float64(len(v)), nil
+		default:
+			return 0.0, nil
+		}
+	case "sum":
+		total := 0.0
+		for _, a := range args {
+			if arr, ok := a.([]any); ok {
+				for _, x := range arr {
+					total += toFloat(x)
+				}
+			} else {
+				total += toFloat(a)
+			}
+		}
+		return total, nil
+	case "min", "max":
+		if len(args) == 0 {
+			return 0.0, nil
+		}
+		best := toFloat(a0)
+		for _, a := range args[1:] {
+			v := toFloat(a)
+			if (fn == "min" && v < best) || (fn == "max" && v > best) {
+				best = v
+			}
+		}
+		return best, nil
+	case "round":
+		return math.Round(toFloat(a0)), nil
+	case "abs":
+		return math.Abs(toFloat(a0)), nil
+	case "upper":
+		return strings.ToUpper(formatAny(a0)), nil
+	case "lower":
+		return strings.ToLower(formatAny(a0)), nil
+	default:
+		return nil, fmt.Errorf("forbidden_call: function %q is not allowed", fn)
+	}
 }

@@ -8,6 +8,10 @@ import (
 )
 
 func (p *mathParser) parseCommand() (*mathNode, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	name := p.readCommandName()
 	if name == "" {
 		return nil, errors.New("dangling backslash")
@@ -25,7 +29,7 @@ func (p *mathParser) parseCommand() (*mathNode, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &mathNode{kind: nodeFrac, num: num, den: den}, nil
+		return p.allocNode(&mathNode{kind: nodeFrac, num: num, den: den})
 	case "binom", "dbinom", "tbinom":
 		num, err := p.parseArg()
 		if err != nil {
@@ -35,8 +39,11 @@ func (p *mathParser) parseCommand() (*mathNode, error) {
 		if err != nil {
 			return nil, err
 		}
-		inner := &mathNode{kind: nodeFrac, num: num, den: den, text: "binom"}
-		return &mathNode{kind: nodeDelim, left: "(", right: ")", base: inner}, nil
+		inner, err := p.allocNode(&mathNode{kind: nodeFrac, num: num, den: den, text: "binom"})
+		if err != nil {
+			return nil, err
+		}
+		return p.allocNode(&mathNode{kind: nodeDelim, left: "(", right: ")", base: inner})
 	case "sqrt":
 		return p.parseSqrt()
 	case "left":
@@ -56,7 +63,7 @@ func (p *mathParser) parseCommand() (*mathNode, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &mathNode{kind: nodeOp, text: raw}, nil
+		return p.allocNode(&mathNode{kind: nodeOp, text: raw})
 	case "mathbf", "boldsymbol", "bm", "bf":
 		return p.parseStyledArg(fontBold)
 	case "mathbb":
@@ -76,27 +83,27 @@ func (p *mathParser) parseCommand() (*mathNode, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &mathNode{kind: nodeAccent, accent: name, base: arg}, nil
+		return p.allocNode(&mathNode{kind: nodeAccent, accent: name, base: arg})
 	case "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr":
 		d, err := p.readDelimiter()
 		if err != nil {
 			return nil, err
 		}
-		return &mathNode{kind: nodeAtom, text: d, style: fontRoman}, nil
+		return p.allocNode(&mathNode{kind: nodeAtom, text: d, style: fontRoman})
 	case "displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle", "notag", "nonumber":
 		return nil, nil
 	}
 	if sp, ok := mathSpacing[name]; ok {
-		return &mathNode{kind: nodeSpace, spaceEm: sp}, nil
+		return p.allocNode(&mathNode{kind: nodeSpace, spaceEm: sp})
 	}
 	if op, ok := mathBigOps[name]; ok {
-		return &mathNode{kind: nodeOp, text: op, isBigOp: true, limits: mathLimitsOps[name]}, nil
+		return p.allocNode(&mathNode{kind: nodeOp, text: op, isBigOp: true, limits: mathLimitsOps[name]})
 	}
 	if mathNamedOps[name] {
-		return &mathNode{kind: nodeOp, text: name, limits: mathLimitsOps[name]}, nil
+		return p.allocNode(&mathNode{kind: nodeOp, text: name, limits: mathLimitsOps[name]})
 	}
 	if sym, ok := mathSymbols[name]; ok {
-		return &mathNode{kind: nodeAtom, text: sym, style: fontRoman}, nil
+		return p.allocNode(&mathNode{kind: nodeAtom, text: sym, style: fontRoman})
 	}
 	return nil, fmt.Errorf("unsupported LaTeX command \\%s", name)
 }
@@ -120,7 +127,7 @@ func (p *mathParser) parseSqrt() (*mathNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mathNode{kind: nodeSqrt, index: idx, base: body}, nil
+	return p.allocNode(&mathNode{kind: nodeSqrt, index: idx, base: body})
 }
 
 func (p *mathParser) parseLeftRight() (*mathNode, error) {
@@ -128,11 +135,11 @@ func (p *mathParser) parseLeftRight() (*mathNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := p.parseSeq(func() bool { return strings.HasPrefix(p.src[p.pos:], `\right`) })
+	body, err := p.parseSeq(func() bool { return p.pos < len(p.src) && strings.HasPrefix(p.src[p.pos:], `\right`) })
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(p.src[p.pos:], `\right`) {
+	if p.pos >= len(p.src) || !strings.HasPrefix(p.src[p.pos:], `\right`) {
 		return nil, errors.New("missing matching \\right")
 	}
 	p.pos += len(`\right`)
@@ -140,7 +147,7 @@ func (p *mathParser) parseLeftRight() (*mathNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mathNode{kind: nodeDelim, left: leftDelim, right: rightDelim, base: body}, nil
+	return p.allocNode(&mathNode{kind: nodeDelim, left: leftDelim, right: rightDelim, base: body})
 }
 
 func (p *mathParser) parseRawTextNode(st mathFontStyle) (*mathNode, error) {
@@ -148,7 +155,7 @@ func (p *mathParser) parseRawTextNode(st mathFontStyle) (*mathNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mathNode{kind: nodeAtom, text: raw, style: st, isText: true}, nil
+	return p.allocNode(&mathNode{kind: nodeAtom, text: raw, style: st, isText: true})
 }
 
 func (p *mathParser) parseStyledArg(st mathFontStyle) (*mathNode, error) {
@@ -189,7 +196,11 @@ func (p *mathParser) readRawBraceText() (string, error) {
 	for p.pos < len(p.src) && depth > 0 {
 		switch p.src[p.pos] {
 		case '\\':
-			p.pos += 2
+			if p.pos+1 < len(p.src) {
+				p.pos += 2
+			} else {
+				p.pos = len(p.src)
+			}
 			continue
 		case '{':
 			depth++
@@ -202,6 +213,9 @@ func (p *mathParser) readRawBraceText() (string, error) {
 			}
 		}
 		p.pos++
+	}
+	if p.pos > len(p.src) {
+		p.pos = len(p.src)
 	}
 	return "", errors.New("unclosed '{' in text command")
 }
@@ -244,7 +258,9 @@ func (p *mathParser) parseEnvironment() (*mathNode, error) {
 	if env == "array" {
 		p.skipSpaces()
 		if p.pos < len(p.src) && p.src[p.pos] == '{' {
-			_, _ = p.readRawBraceText()
+			if _, err := p.readRawBraceText(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	endTag := `\end{` + env + `}`
@@ -252,14 +268,14 @@ func (p *mathParser) parseEnvironment() (*mathNode, error) {
 	var curRow []*mathNode
 	for {
 		cell, err := p.parseSeq(func() bool {
-			return strings.HasPrefix(p.src[p.pos:], endTag) || p.src[p.pos] == '&' || strings.HasPrefix(p.src[p.pos:], `\\`)
+			return p.pos < len(p.src) && (strings.HasPrefix(p.src[p.pos:], endTag) || p.src[p.pos] == '&' || strings.HasPrefix(p.src[p.pos:], `\\`))
 		})
 		if err != nil {
 			return nil, err
 		}
 		curRow = append(curRow, cell)
 		p.skipSpaces()
-		if strings.HasPrefix(p.src[p.pos:], endTag) {
+		if p.pos < len(p.src) && strings.HasPrefix(p.src[p.pos:], endTag) {
 			p.pos += len(endTag)
 			rows = append(rows, curRow)
 			break
@@ -268,7 +284,7 @@ func (p *mathParser) parseEnvironment() (*mathNode, error) {
 			p.pos++
 			continue
 		}
-		if strings.HasPrefix(p.src[p.pos:], `\\`) {
+		if p.pos < len(p.src) && strings.HasPrefix(p.src[p.pos:], `\\`) {
 			p.pos += 2
 			p.skipSpaces()
 			if p.pos < len(p.src) && p.src[p.pos] == '[' {
@@ -285,10 +301,13 @@ func (p *mathParser) parseEnvironment() (*mathNode, error) {
 		}
 		return nil, fmt.Errorf("missing %s", endTag)
 	}
-	mat := &mathNode{kind: nodeMatrix, env: env, rows: rows}
+	mat, err := p.allocNode(&mathNode{kind: nodeMatrix, env: env, rows: rows})
+	if err != nil {
+		return nil, err
+	}
 	left, right := mathDelimiterPair(env)
 	if left != "" || right != "" {
-		return &mathNode{kind: nodeDelim, left: left, right: right, base: mat}, nil
+		return p.allocNode(&mathNode{kind: nodeDelim, left: left, right: right, base: mat})
 	}
 	return mat, nil
 }

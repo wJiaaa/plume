@@ -46,9 +46,6 @@ func (b *mathBox) addShifted(child *mathBox, dx, dy float64) {
 			it.x2 += dx
 			it.y2 += dy
 		}
-		if it.kind == drawPath && (dx != 0 || dy != 0) {
-			it.pathD = translateSVGPath(it.pathD, dx, dy)
-		}
 		b.items = append(b.items, it)
 	}
 }
@@ -110,7 +107,7 @@ func renderMathBuiltin(tex string, display bool, fontSize float32) (MathResult, 
 			fmt.Fprintf(&sb, `<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="currentColor" stroke-width="%s" stroke-linecap="round"/>`,
 				fmtF(padX+it.x), fmtF(asc+it.y), fmtF(padX+it.x2), fmtF(asc+it.y2), fmtF(it.strokeW))
 		case drawPath:
-			d := translateSVGPath(it.pathD, padX, asc)
+			d := translateSVGPath(it.pathD, padX+it.x, asc+it.y)
 			fmt.Fprintf(&sb, `<path d="%s" fill="none" stroke="currentColor" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round"/>`,
 				d, fmtF(it.strokeW))
 		}

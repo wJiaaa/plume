@@ -105,10 +105,14 @@ type Node struct {
 
 // ResolvedNode 表示完成安全表达式求值、Each 展开与 4 大硬门限校验后的静态可渲染节点树。
 type ResolvedNode struct {
-	Type     string
-	Props    map[string]any
-	Text     string
-	Children []*ResolvedNode
+	Type       string
+	Props      map[string]any
+	Text       string
+	Children   []*ResolvedNode
+	Path       string         // 确定性展开路径，消除无 id 按钮碰撞
+	EachPath   string         // 位于 <Each> 内部时的循环索引路径
+	DataScope  map[string]any // Button 保留的块级 data 作用域
+	LocalScope map[string]any // Button 保留的 <Each> 循环局部变量作用域
 }
 
 // Block 表示校验通过的完整 ```ui 原生界面块。

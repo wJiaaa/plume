@@ -45,6 +45,9 @@ var (
 	macCGOnce sync.Once
 	macCGOK   bool
 
+	fnCGMainDisplayID                        func() uint32
+	fnCGDisplayPixelsWide                    func(display uint32) uintptr
+	fnCGDisplayPixelsHigh                    func(display uint32) uintptr
 	fnCGWindowListCopyWindowInfo             func(option uint32, relativeTo uint32) uintptr
 	fnCGRectMakeWithDictionaryRepresentation func(dict uintptr, rect *cgRect) bool
 	fnCFArrayGetCount                        func(arr uintptr) int64
@@ -63,6 +66,9 @@ func initMacCoreGraphics() bool {
 		if err1 != nil || err2 != nil {
 			return
 		}
+		purego.RegisterLibFunc(&fnCGMainDisplayID, cg, "CGMainDisplayID")
+		purego.RegisterLibFunc(&fnCGDisplayPixelsWide, cg, "CGDisplayPixelsWide")
+		purego.RegisterLibFunc(&fnCGDisplayPixelsHigh, cg, "CGDisplayPixelsHigh")
 		purego.RegisterLibFunc(&fnCGWindowListCopyWindowInfo, cg, "CGWindowListCopyWindowInfo")
 		purego.RegisterLibFunc(&fnCGRectMakeWithDictionaryRepresentation, cg, "CGRectMakeWithDictionaryRepresentation")
 		purego.RegisterLibFunc(&fnCFArrayGetCount, cf, "CFArrayGetCount")
@@ -160,12 +166,25 @@ func (d darwinCapturer) CaptureScreen(ctx context.Context) (*CaptureResult, erro
 	}
 	nrgba := toNRGBA(decoded)
 	wins, _ := d.ListWindows(ctx)
+	logW, logH := mainDisplayLogicalSize()
+	scale, scaledWins := ScaleWindowsToPixels(wins, logW, logH, nrgba.Bounds().Dx(), nrgba.Bounds().Dy())
 	return &CaptureResult{
 		Image:   nrgba,
 		Bounds:  nrgba.Bounds(),
-		Scale:   1,
-		Windows: wins,
+		Scale:   scale,
+		Windows: scaledWins,
 	}, nil
+}
+
+func mainDisplayLogicalSize() (int, int) {
+	if !initMacCoreGraphics() {
+		return 0, 0
+	}
+	disp := fnCGMainDisplayID()
+	if disp == 0 {
+		return 0, 0
+	}
+	return int(fnCGDisplayPixelsWide(disp)), int(fnCGDisplayPixelsHigh(disp))
 }
 
 func makeCFString(s string) uintptr {

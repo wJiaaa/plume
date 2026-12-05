@@ -4,6 +4,7 @@ package background
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,11 @@ import (
 	"time"
 )
 
-var fileSeq atomic.Uint64
+var (
+	fileSeq atomic.Uint64
+	// ErrUnsafePath 表示背景文件路径存在软链、目录穿越或非常规文件风险。
+	ErrUnsafePath = errors.New("background: unsafe file path or symlink")
+)
 
 // Dir 返回全局背景图存储目录 <dataDir>/backgrounds。
 func Dir(dataDir string) string {
@@ -64,20 +69,77 @@ func SaveGlobalImage(dataDir string, raw []byte) (string, error) {
 	return name, nil
 }
 
-// SaveGlobalImageFromFile 读取用户选定的本地图片文件（先检体积 ≤ 20 MiB 防 OOM）并写入背景目录。
+// ReadGlobalImageFile 安全读取 <dataDir>/backgrounds 下的本地全局背景图文件：
+// 通过 os.Lstat 禁止软链与非常规文件、校验路径严格位于根目录内，并以 io.LimitReader(MaxGlobalFileBytes+1) 防大文件 OOM。
+func ReadGlobalImageFile(dataDir, filePath string) ([]byte, error) {
+	dir := Dir(dataDir)
+	if dir == "" || strings.TrimSpace(filePath) == "" {
+		return nil, ErrUnsafePath
+	}
+	cleanRoot := filepath.Clean(dir)
+	cleanPath := filepath.Clean(filePath)
+	rel, err := filepath.Rel(cleanRoot, cleanPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
+		return nil, ErrUnsafePath
+	}
+	if !IsValidFileName(rel) {
+		return nil, ErrInvalidFileName
+	}
+	// 校验父目录未通过软链逃逸出 backgrounds 根目录。
+	if realRoot, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		if realParent, err := filepath.EvalSymlinks(filepath.Dir(cleanPath)); err != nil || filepath.Clean(realParent) != filepath.Clean(realRoot) {
+			return nil, ErrUnsafePath
+		}
+	}
+	return readRegularFileBounded(cleanPath, MaxGlobalFileBytes)
+}
+
+func readRegularFileBounded(cleanPath string, maxBytes int64) ([]byte, error) {
+	linfo, err := os.Lstat(cleanPath)
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, ErrUnsafePath
+	}
+	if linfo.Size() <= 0 {
+		return nil, ErrUnsupportedFormat
+	}
+	if linfo.Size() > maxBytes {
+		return nil, ErrFileTooLarge
+	}
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // 只读句柄关闭错误无需覆盖读取结果
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() {
+		return nil, ErrUnsafePath
+	}
+	if finfo.Size() > maxBytes {
+		return nil, ErrFileTooLarge
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, ErrFileTooLarge
+	}
+	if len(raw) == 0 {
+		return nil, ErrUnsupportedFormat
+	}
+	return raw, nil
+}
+
+// SaveGlobalImageFromFile 读取用户选定的本地图片文件（禁止软链、限制 ≤ 20 MiB 防 OOM）并写入背景目录。
 func SaveGlobalImageFromFile(dataDir, srcPath string) (string, error) {
 	clean := filepath.Clean(srcPath)
-	info, err := os.Stat(clean)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 {
-		return "", ErrUnsupportedFormat
-	}
-	if info.Size() > MaxGlobalFileBytes {
-		return "", ErrFileTooLarge
-	}
-	raw, err := os.ReadFile(clean)
+	raw, err := readRegularFileBounded(clean, MaxGlobalFileBytes)
 	if err != nil {
 		return "", err
 	}

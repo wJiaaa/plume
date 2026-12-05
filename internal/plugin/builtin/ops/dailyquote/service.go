@@ -90,10 +90,11 @@ type Options struct {
 	Clock             func() time.Time
 }
 
-// Service 管理每日一句的内存缓存、按语言隔离的单飞异步刷新与超时回退。
+// Service 管理每日一句的内存缓存、按语言与本地日期隔离的单飞异步刷新与超时回退。
 type Service struct {
 	mu                sync.Mutex
 	opts              Options
+	gen               uint64 // Reset 世代守卫，防止在途 Refresh 在 Reset 后回写脏缓存
 	ready             map[string]bool
 	quotes            map[string]string
 	inflight          map[string]bool
@@ -128,33 +129,41 @@ func normalizeLocaleKey(locale string) string {
 	return "en"
 }
 
-// Current 查询给定语言当前是否已完成准备并返回对应语录。
-// 尚未刷新完成时返回 ("", false)，让欢迎页先保留 1 行空占位防止输入框跳动。
+func (s *Service) cacheKeyLocked(locale string) (localeKey, dayKey string, now time.Time) {
+	localeKey = normalizeLocaleKey(locale)
+	now = s.opts.Clock()
+	dayKey = localeKey + "|" + now.Format("2006-01-02")
+	return localeKey, dayKey, now
+}
+
+// Current 查询给定语言在当前本地日期下是否已完成准备并返回对应语录。
+// 尚未刷新完成或已跨零点进入新日期时返回 ("", false)，让欢迎页触发刷新并保留占位防抖。
 func (s *Service) Current(locale string) (text string, ready bool) {
 	if s == nil {
 		return "", true
 	}
-	key := normalizeLocaleKey(locale)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, key, _ := s.cacheKeyLocked(locale)
 	if !s.ready[key] {
 		return "", false
 	}
 	return s.quotes[key], true
 }
 
-// Refresh 同步或异步刷新目标语言的语录（带单飞去重与超时守卫）；onDone 在状态就绪后调用。
+// Refresh 同步或异步刷新目标语言当日的语录（带世代守卫、单飞去重与超时兜底）；onDone 在有效状态就绪后调用。
 func (s *Service) Refresh(ctx context.Context, locale string, onDone func()) {
 	if s == nil {
 		return
 	}
-	key := normalizeLocaleKey(locale)
 	s.mu.Lock()
+	localeKey, key, now := s.cacheKeyLocked(locale)
 	if s.ready[key] || s.inflight[key] {
 		s.mu.Unlock()
 		return
 	}
 	s.inflight[key] = true
+	myGen := s.gen
 	opts := s.opts
 	fb := s.fallbackToBuiltin
 	s.mu.Unlock()
@@ -172,18 +181,30 @@ func (s *Service) Refresh(ctx context.Context, locale string, onDone func()) {
 			fetcher = defaultHTTPFetcher(opts.RemoteURL)
 		}
 		if fetcher != nil {
-			if got, err := fetcher(rctx, key); err == nil {
+			if got, err := fetcher(rctx, localeKey); err == nil {
 				text = sanitizeQuote(got)
 			}
 			if text == "" && fb {
-				text = PickBuiltin(key, opts.Clock())
+				text = PickBuiltin(localeKey, now)
 			}
 		} else {
-			text = PickBuiltin(key, opts.Clock())
+			text = PickBuiltin(localeKey, now)
 		}
 
 		s.mu.Lock()
+		if s.gen != myGen {
+			s.mu.Unlock()
+			return
+		}
 		delete(s.inflight, key)
+		// 清理同语言历史日期条目，避免常驻进程随跨日累计增长。
+		prefix := localeKey + "|"
+		for k := range s.ready {
+			if k != key && strings.HasPrefix(k, prefix) {
+				delete(s.ready, k)
+				delete(s.quotes, k)
+			}
+		}
 		s.quotes[key] = text
 		s.ready[key] = true
 		s.mu.Unlock()
@@ -194,12 +215,13 @@ func (s *Service) Refresh(ctx context.Context, locale string, onDone func()) {
 	}()
 }
 
-// Reset 清空已缓存语录（用于热停用或重新激活）。
+// Reset 清空已缓存语录并递增世代号（阻止 Reset 前的在途 Refresh 回写污染新状态）。
 func (s *Service) Reset() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
+	s.gen++
 	clear(s.ready)
 	clear(s.quotes)
 	clear(s.inflight)

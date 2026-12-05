@@ -2,8 +2,12 @@ package diagram
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -176,5 +180,123 @@ func TestExternalRendererHookFallback(t *testing.T) {
 	}
 	if stub.mathCalls != 1 {
 		t.Fatalf("expected external renderer called once, got %d", stub.mathCalls)
+	}
+}
+
+func TestMathEdgeCasesNoPanicAndDepthBudget(t *testing.T) {
+	ClearCaches()
+	// L3-01: 悬挂反斜杠 + array 残缺参数 + 非法 UTF-8 字节不得越界 panic
+	malformed := []string{
+		`\text{abc\`,
+		`\begin{array}{c\`,
+		`\begin{array}{c`,
+		"a + \xff",
+		"\\\xff",
+		`\text{ok}` + "\xfe\xff",
+	}
+	for _, expr := range malformed {
+		_, _ = RenderMath(expr, false, 14)
+	}
+	// array 未闭合列定义必须报错而非吞掉错误
+	if _, err := parseMathAST(`\begin{array}{c\`); err == nil {
+		t.Fatal("expected unclosed array column spec to fail")
+	}
+
+	// L3-05: 无花括号深递归 \sqrt\sqrt...\sqrt x 必须触发深度上限而非栈溢出或 O(depth^2) 卡顿
+	deepSqrt := strings.Repeat(`\sqrt`, 60) + "x"
+	if _, err := RenderMath(deepSqrt, true, 14); err == nil {
+		t.Fatal("expected deep brace-less \\sqrt recursion to fail depth guard")
+	}
+
+	// 节点总数上限守卫
+	manyAtoms := strings.Repeat("x+", maxMathASTNodes) + "x"
+	if _, err := parseMathAST(manyAtoms); err == nil {
+		t.Fatal("expected excessive AST node count to fail")
+	}
+}
+
+func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
+	ClearCaches()
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+
+	// L3-01: 大规模有环图不得出现 O(N^2) 层数切片 OOM
+	var sb strings.Builder
+	sb.WriteString("flowchart TD\n")
+	const ringSize = 180
+	for i := 0; i < ringSize; i++ {
+		fmt.Fprintf(&sb, "N%d --> N%d\n", i, (i+1)%ringSize)
+	}
+	doc, err := ParseMermaid(sb.String())
+	if err != nil {
+		t.Fatalf("ParseMermaid ring failed: %v", err)
+	}
+	layers := assignFlowLayers(doc.Flow)
+	if len(layers) > ringSize {
+		t.Fatalf("cyclic layers = %d, must be <= %d", len(layers), ringSize)
+	}
+	if _, err := RenderMermaid(sb.String(), p); err != nil {
+		t.Fatalf("RenderMermaid ring failed: %v", err)
+	}
+
+	// 节点数硬上限校验
+	var huge strings.Builder
+	huge.WriteString("flowchart TD\n")
+	for i := 0; i < maxMermaidFlowNodes+10; i++ {
+		fmt.Fprintf(&huge, "A%d --> A%d\n", i, i+1)
+	}
+	if _, err := ParseMermaid(huge.String()); err == nil {
+		t.Fatal("expected flowchart exceeding node limit to fail")
+	}
+
+	// L3-15: 顶层 subgraph 边框与标题 y 坐标不得为负（不被 viewBox 裁切）
+	subRes, err := RenderMermaid("flowchart TD\n  subgraph Core[核心链路]\n    A --> B\n  end", p)
+	if err != nil {
+		t.Fatalf("subgraph render failed: %v", err)
+	}
+	reY := regexp.MustCompile(`\by="(-?[0-9]+(?:\.[0-9]+)?)"`)
+	for _, m := range reY.FindAllStringSubmatch(subRes.RawSVG, -1) {
+		v, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("invalid y attr %q: %v", m[1], err)
+		}
+		if v < 0 {
+			t.Fatalf("found negative y=%v in subgraph SVG:\n%s", v, subRes.RawSVG)
+		}
+	}
+
+	// L3-15: Pie / Gantt 过滤 NaN / Inf
+	pieRes, err := RenderMermaid("pie\n  \"A\" : NaN\n  \"B\" : Inf\n  \"C\" : 10", p)
+	if err != nil {
+		t.Fatalf("pie with NaN/Inf failed: %v", err)
+	}
+	if strings.Contains(pieRes.RawSVG, "NaN") || strings.Contains(pieRes.RawSVG, "Inf") {
+		t.Fatalf("pie SVG contains NaN/Inf:\n%s", pieRes.RawSVG)
+	}
+	ganttRes, err := RenderMermaid("gantt\n  T1 :a1, 2026-01-01, NaNd\n  T2 :a2, after a1, Infd", p)
+	if err != nil {
+		t.Fatalf("gantt with NaN/Inf failed: %v", err)
+	}
+	if strings.Contains(ganttRes.RawSVG, "NaN") || strings.Contains(ganttRes.RawSVG, "Inf") {
+		t.Fatalf("gantt SVG contains NaN/Inf:\n%s", ganttRes.RawSVG)
+	}
+
+	// L3-15: Mermaid 缓存键包含 Surface/Card/Border/Series[1..4]
+	ClearCaches()
+	src := "flowchart TD\n  A --> B --> C"
+	p1 := theme.Compute(false, theme.AccentBlue, 0.5)
+	p2 := p1
+	p2.Ok = ui.Hex("#11aa22")
+	p2.Card = ui.Hex("#f5f0e8")
+	p2.Line = ui.Hex("#445566")
+	r1, err := RenderMermaid(src, p1)
+	if err != nil {
+		t.Fatalf("render p1 failed: %v", err)
+	}
+	r2, err := RenderMermaid(src, p2)
+	if err != nil {
+		t.Fatalf("render p2 failed: %v", err)
+	}
+	if r1.RawSVG == r2.RawSVG {
+		t.Fatal("expected Mermaid cache key to distinguish Card/Line/Series[1..4] changes")
 	}
 }

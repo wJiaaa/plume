@@ -5,6 +5,7 @@ package background
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -358,9 +359,10 @@ func ResolveEffective(dataDir, skinKey string, skinBG *SkinBackground, global *G
 		if scope == ScopeInChat && !skinBG.ShowInChat() {
 			return EffectiveLayer{}, false
 		}
+		sum := sha256.Sum256([]byte(strings.TrimSpace(skinBG.DataURL)))
 		return EffectiveLayer{
 			FromSkin: true,
-			CacheKey: "skin:" + skinKey,
+			CacheKey: fmt.Sprintf("skin:%s:%x", skinKey, sum[:8]),
 			DataURL:  skinBG.DataURL,
 			Fit:      NormalizeFit(skinBG.Fit),
 			Strength: NormalizeStrength(skinBG.Strength),

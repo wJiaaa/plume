@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -17,16 +18,40 @@ const (
 	interfaceValuesClose = "</interface-values>"
 )
 
+// PaneTransient 保存单个窗格内不落盘的瞬态交互状态，避免多窗格共用 BlockState 时互相串扰。
+type PaneTransient struct {
+	OpenSelect  string
+	SliderDrag  string
+	SliderStart float32
+	SliderAccX  float32
+}
+
 // BlockState 持久化单个 ```ui 块的表单值、激活 Tab 与按钮已发送状态快照（值指纹变化自动解锁）。
 type BlockState struct {
-	Values      map[string]any    `json:"values,omitempty"`
-	Tabs        map[string]string `json:"tabs,omitempty"`
-	Sent        map[string]string `json:"sent,omitempty"` // btnKey -> 发送时的 ValuesFingerprint
-	Dirty       bool              `json:"-"`              // 是否已发生用户真实交互（区分 EnsureDefault 默认填充）
-	OpenSelect  string            `json:"-"`              // 瞬态展开的 Select 键，不落盘
-	SliderDrag  string            `json:"-"`              // 瞬态拖拽中的滑杆键，不落盘
-	SliderStart float32           `json:"-"`
-	SliderAccX  float32           `json:"-"`
+	Values map[string]any    `json:"values,omitempty"`
+	Tabs   map[string]string `json:"tabs,omitempty"`
+	Sent   map[string]string `json:"sent,omitempty"` // btnKey -> 发送时的 ValuesFingerprint
+	Dirty  bool              `json:"-"`              // 是否已发生用户真实交互（区分 EnsureDefault 默认填充）
+	mu     sync.Mutex
+	panes  map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
+}
+
+// Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。
+func (s *BlockState) Transient(paneKey string) *PaneTransient {
+	if s == nil {
+		return &PaneTransient{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.panes == nil {
+		s.panes = map[string]*PaneTransient{}
+	}
+	tr, ok := s.panes[paneKey]
+	if !ok {
+		tr = &PaneTransient{}
+		s.panes[paneKey] = tr
+	}
+	return tr
 }
 
 // NewBlockState 创建初始化完毕的块级状态。
@@ -146,17 +171,21 @@ func UnmarshalState(raw json.RawMessage) *BlockState {
 // - displayText：仅用于聊天流用户气泡显示的干净文本（插值后的可读发送语）；
 // - modelText：实际发给模型的文本，在 displayText 后附带结构化 <interface-values>…</interface-values>。
 func BuildSendPayload(sendTemplate, buttonLabel string, values map[string]any) (displayText, modelText string) {
-	displayText = strings.TrimSpace(Interpolate(sendTemplate, values))
+	return buildSendPayloadWithScope(sendTemplate, buttonLabel, values, values)
+}
+
+func buildSendPayloadWithScope(sendTemplate, buttonLabel string, interpScope, formValues map[string]any) (displayText, modelText string) {
+	displayText = strings.TrimSpace(Interpolate(sendTemplate, interpScope))
 	if displayText == "" {
 		displayText = strings.TrimSpace(buttonLabel)
 	}
 	if displayText == "" {
 		return "", ""
 	}
-	if len(values) == 0 {
+	if len(formValues) == 0 {
 		return displayText, displayText
 	}
-	rawJSON, err := json.Marshal(values)
+	rawJSON, err := json.Marshal(formValues)
 	if err != nil || string(rawJSON) == "{}" {
 		return displayText, displayText
 	}

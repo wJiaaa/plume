@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -186,5 +187,69 @@ func TestImagesEditsMultipartAndNoFallbackOnAuthQuotaPolicy(t *testing.T) {
 				t.Fatalf("expected zero fallback/retry for %s, got %d requests", tc.kind, hits.Load())
 			}
 		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
+	// L3-18: 默认仅允许 http/https 公网目标，拒绝 file/ftp/回环/私网/链路本地及向内网重定向
+	cli := NewClient(nil)
+	blocked := []string{
+		"file:///etc/passwd",
+		"ftp://8.8.8.8/a.png",
+		"http://127.0.0.1:8080/secret.png",
+		"http://[::1]:8080/secret.png",
+		"http://localhost/secret.png",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/internal.png",
+		"http://192.168.1.1/internal.png",
+		"http://100.64.0.1/cgnat.png",
+	}
+	for _, u := range blocked {
+		if _, _, err := cli.downloadImageURL(context.Background(), u); err == nil {
+			t.Fatalf("expected SSRF target %q to be rejected", u)
+		}
+	}
+
+	// 公网 URL 返回 302 重定向到回环地址时，CheckRedirect 必须实时拦截且不访问内网
+	loopbackReached := false
+	redirectCli := NewClient(&http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Hostname() == "127.0.0.1" {
+				loopbackReached = true
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("leaked"))}, nil
+			}
+			h := make(http.Header)
+			h.Set("Location", "http://127.0.0.1:9999/internal.png")
+			return &http.Response{StatusCode: http.StatusFound, Header: h, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}),
+	})
+	if _, _, err := redirectCli.downloadImageURL(context.Background(), "https://8.8.8.8/image.png"); err == nil {
+		t.Fatal("expected redirect to loopback to be blocked")
+	}
+	if loopbackReached {
+		t.Fatal("redirect to 127.0.0.1 should never have executed")
+	}
+
+	// 显式测试开关允许本地 httptest 服务器图片下载
+	pngRaw, _ := tinyPNGBase64(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngRaw)
+	}))
+	defer srv.Close()
+
+	// 未开开关前拒绝 httptest 回环 URL
+	if _, _, err := cli.downloadImageURL(context.Background(), srv.URL+"/ok.png"); err == nil {
+		t.Fatal("expected httptest loopback URL to be blocked by default")
+	}
+	// 开启显式测试开关后正常下载
+	cli.SetAllowPrivateDownloadForTest(true)
+	got, mt, err := cli.downloadImageURL(context.Background(), srv.URL+"/ok.png")
+	if err != nil || mt != "image/png" || !bytes.Equal(got, pngRaw) {
+		t.Fatalf("expected allowed test download to succeed: err=%v mt=%q len=%d", err, mt, len(got))
 	}
 }

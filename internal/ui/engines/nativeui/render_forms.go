@@ -89,7 +89,8 @@ func (r *renderCtx) renderSelect(c *ui.Context, n *ResolvedNode) {
 	cur := formatAny(r.state.EnsureDefault(name, def))
 	disabled := !r.opts.Interactive || propBool(n.Props, "disabled")
 	key := r.nextKey("select")
-	open := !disabled && r.state.OpenSelect == key
+	tr := r.transient()
+	open := !disabled && tr.OpenSelect == key
 
 	displayText := cur
 	for _, opt := range opts {
@@ -112,9 +113,9 @@ func (r *renderCtx) renderSelect(c *ui.Context, n *ResolvedNode) {
 			Disabled:    disabled,
 			OnClick: func() {
 				if open {
-					r.state.OpenSelect = ""
+					tr.OpenSelect = ""
 				} else {
-					r.state.OpenSelect = key
+					tr.OpenSelect = key
 				}
 			},
 		})
@@ -142,7 +143,7 @@ func (r *renderCtx) renderSelect(c *ui.Context, n *ResolvedNode) {
 						})
 					})
 					row.OnClick(func() {
-						r.state.OpenSelect = ""
+						tr.OpenSelect = ""
 						if r.state.SetValue(name, item.Value) {
 							r.persist()
 						}

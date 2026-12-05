@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"math"
 	"sync"
 )
 
@@ -145,4 +146,45 @@ func toNRGBA(src image.Image) *image.NRGBA {
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
 	return dst
+}
+
+// ScaleWindowsToPixels 按屏幕逻辑点尺寸与截图物理像素尺寸算出真实缩放比（如 Retina 2.0），
+// 并将窗口逻辑矩形统一换算为图内物理像素坐标（裁剪到图像边界内）。
+func ScaleWindowsToPixels(wins []WindowRect, logicalW, logicalH, imgW, imgH int) (float64, []WindowRect) {
+	scaleX, scaleY := 1.0, 1.0
+	if logicalW > 0 && imgW > 0 {
+		scaleX = float64(imgW) / float64(logicalW)
+	}
+	if logicalH > 0 && imgH > 0 {
+		scaleY = float64(imgH) / float64(logicalH)
+	}
+	if scaleX <= 0 || math.IsNaN(scaleX) || math.IsInf(scaleX, 0) {
+		scaleX = 1.0
+	}
+	if scaleY <= 0 || math.IsNaN(scaleY) || math.IsInf(scaleY, 0) {
+		scaleY = 1.0
+	}
+	scale := (scaleX + scaleY) / 2.0
+	if len(wins) == 0 {
+		return scale, nil
+	}
+	imgBounds := image.Rect(0, 0, max(0, imgW), max(0, imgH))
+	out := make([]WindowRect, 0, len(wins))
+	for _, w := range wins {
+		scaled := image.Rect(
+			int(math.Round(float64(w.Bounds.Min.X)*scaleX)),
+			int(math.Round(float64(w.Bounds.Min.Y)*scaleY)),
+			int(math.Round(float64(w.Bounds.Max.X)*scaleX)),
+			int(math.Round(float64(w.Bounds.Max.Y)*scaleY)),
+		)
+		if imgW > 0 && imgH > 0 {
+			scaled = scaled.Intersect(imgBounds)
+		}
+		if scaled.Dx() < 16 || scaled.Dy() < 16 {
+			continue
+		}
+		w.Bounds = scaled
+		out = append(out, w)
+	}
+	return scale, out
 }

@@ -3,6 +3,8 @@ package dailyquote
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -72,5 +74,92 @@ func TestServiceRefreshSuccessTimeoutAndFallback(t *testing.T) {
 	}
 	if txt, ready := failSvc.Current("en"); !ready || txt != "" {
 		t.Fatalf("expected ready=true empty text on failed fetch without fallback, got ready=%v txt=%q", ready, txt)
+	}
+}
+
+func TestServiceResetGenerationGuardAndMidnightRollover(t *testing.T) {
+	// L3-17: Reset() 后，此前在途的 Refresh 完成时不得回写缓存，也不得调用 onDone
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var callNum atomic.Int32
+	var staleDone atomic.Int32
+
+	svc := NewService(Options{
+		Fetcher: func(ctx context.Context, _ string) (string, error) {
+			if callNum.Add(1) == 1 {
+				close(started)
+				<-release
+				return "stale quote from old generation", nil
+			}
+			return "fresh quote after reset", nil
+		},
+	})
+	svc.Refresh(context.Background(), "zh-Hans", func() { staleDone.Add(1) })
+	<-started
+	svc.Reset()
+	close(release)
+
+	freshDone := make(chan struct{}, 1)
+	svc.Refresh(context.Background(), "zh-Hans", func() { freshDone <- struct{}{} })
+	select {
+	case <-freshDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for fresh refresh after Reset")
+	}
+	// 等待旧 goroutine 若想回写也已完成（通过加锁串行化观测），确保旧世代绝不覆盖新世代也不触发 staleDone
+	if txt, ready := svc.Current("zh-Hans"); !ready || txt != "fresh quote after reset" {
+		t.Fatalf("expected fresh quote after Reset, got ready=%v txt=%q", ready, txt)
+	}
+	if staleDone.Load() != 0 {
+		t.Fatalf("stale Refresh after Reset must not invoke onDone, count=%d", staleDone.Load())
+	}
+
+	// L3-17: 跨零点（本地日期键变更）后自动失效并刷新次日语录
+	var clkMu sync.Mutex
+	curTime := time.Date(2026, 12, 5, 23, 59, 50, 0, time.Local)
+	var fetchCalls atomic.Int32
+	daySvc := NewService(Options{
+		Clock: func() time.Time {
+			clkMu.Lock()
+			defer clkMu.Unlock()
+			return curTime
+		},
+		Fetcher: func(context.Context, string) (string, error) {
+			n := fetchCalls.Add(1)
+			if n == 1 {
+				return "day-1 quote", nil
+			}
+			return "day-2 quote", nil
+		},
+	})
+
+	done1 := make(chan struct{}, 1)
+	daySvc.Refresh(context.Background(), "zh-Hans", func() { done1 <- struct{}{} })
+	select {
+	case <-done1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for day-1 refresh")
+	}
+	if txt, ready := daySvc.Current("zh-Hans"); !ready || txt != "day-1 quote" {
+		t.Fatalf("day-1 Current = (%q, %v), want (day-1 quote, true)", txt, ready)
+	}
+
+	// 推进时钟跨过零点进入次日
+	clkMu.Lock()
+	curTime = time.Date(2026, 12, 6, 0, 0, 5, 0, time.Local)
+	clkMu.Unlock()
+
+	if txt, ready := daySvc.Current("zh-Hans"); ready || txt != "" {
+		t.Fatalf("after midnight rollover Current must miss cache, got (%q, %v)", txt, ready)
+	}
+	done2 := make(chan struct{}, 1)
+	daySvc.Refresh(context.Background(), "zh-Hans", func() { done2 <- struct{}{} })
+	select {
+	case <-done2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for day-2 refresh")
+	}
+	if txt, ready := daySvc.Current("zh-Hans"); !ready || txt != "day-2 quote" {
+		t.Fatalf("day-2 Current = (%q, %v), want (day-2 quote, true)", txt, ready)
 	}
 }

@@ -4,7 +4,6 @@ package nativeui
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -28,10 +27,24 @@ func EvalExpr(expr string, scope map[string]any) (any, error) {
 	return val, nil
 }
 
+const (
+	maxExprDepth       = 64
+	maxExprStringBytes = 64 * 1024
+)
+
 type exprParser struct {
 	src   string
 	pos   int
+	depth int
 	scope map[string]any
+}
+
+func (e *exprParser) enter() error {
+	e.depth++
+	if e.depth > maxExprDepth {
+		return fmt.Errorf("expr_depth: expression nesting exceeds %d", maxExprDepth)
+	}
+	return nil
 }
 
 func (e *exprParser) skipWS() {
@@ -50,6 +63,10 @@ func (e *exprParser) match(tok string) bool {
 }
 
 func (e *exprParser) parseTernary() (any, error) {
+	if err := e.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { e.depth-- }()
 	cond, err := e.parseOr()
 	if err != nil || !e.match("?") {
 		return cond, err
@@ -139,7 +156,11 @@ func (e *exprParser) parseAdd() (any, error) {
 			_, s1 := left.(string)
 			_, s2 := right.(string)
 			if s1 || s2 {
-				left = formatAny(left) + formatAny(right)
+				a, b := formatAny(left), formatAny(right)
+				if len(a)+len(b) > maxExprStringBytes {
+					return nil, fmt.Errorf("expr_string_limit: concatenated string exceeds %d bytes", maxExprStringBytes)
+				}
+				left = a + b
 			} else {
 				left = toFloat(left) + toFloat(right)
 			}
@@ -188,6 +209,10 @@ func (e *exprParser) parseMul() (any, error) {
 }
 
 func (e *exprParser) parseUnary() (any, error) {
+	if err := e.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { e.depth-- }()
 	if e.match("!") {
 		v, err := e.parseUnary()
 		return !isTruthy(v), err
@@ -333,66 +358,5 @@ func (e *exprParser) evalWhitelistCall(fn string) (any, error) {
 			break
 		}
 	}
-	switch fn {
-	case "len":
-		if len(args) != 1 {
-			return 0.0, nil
-		}
-		switch v := args[0].(type) {
-		case []any:
-			return float64(len(v)), nil
-		case string:
-			return float64(len([]rune(v))), nil
-		case map[string]any:
-			return float64(len(v)), nil
-		default:
-			return 0.0, nil
-		}
-	case "sum":
-		total := 0.0
-		for _, a := range args {
-			if arr, ok := a.([]any); ok {
-				for _, x := range arr {
-					total += toFloat(x)
-				}
-			} else {
-				total += toFloat(a)
-			}
-		}
-		return total, nil
-	case "min", "max":
-		if len(args) == 0 {
-			return 0.0, nil
-		}
-		best := toFloat(args[0])
-		for _, a := range args[1:] {
-			v := toFloat(a)
-			if (fn == "min" && v < best) || (fn == "max" && v > best) {
-				best = v
-			}
-		}
-		return best, nil
-	case "round":
-		if len(args) == 0 {
-			return 0.0, nil
-		}
-		return math.Round(toFloat(args[0])), nil
-	case "abs":
-		if len(args) == 0 {
-			return 0.0, nil
-		}
-		return math.Abs(toFloat(args[0])), nil
-	case "upper":
-		if len(args) == 0 {
-			return "", nil
-		}
-		return strings.ToUpper(formatAny(args[0])), nil
-	case "lower":
-		if len(args) == 0 {
-			return "", nil
-		}
-		return strings.ToLower(formatAny(args[0])), nil
-	default:
-		return nil, fmt.Errorf("forbidden_call: function %q is not allowed", fn)
-	}
+	return applyWhitelistFunc(fn, args)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,21 +140,40 @@ func (t *Tool) resolveInputImages(ctx context.Context, tc *agent.ToolContext, re
 				return nil, "", true, nil
 			}
 		}
-		info, err := os.Stat(resolved)
+		data, err := readBoundedRegularFile(resolved, maxRefImageBytes)
 		if err != nil {
-			return nil, "", false, err
+			return nil, "", false, fmt.Errorf("invalid image file %q: %w", ref, err)
 		}
-		if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxRefImageBytes {
-			return nil, "", false, fmt.Errorf("invalid image file %q", ref)
-		}
-		data, err := os.ReadFile(resolved)
+		mt, _, err := validateImageBytes(data)
 		if err != nil {
-			return nil, "", false, err
+			return nil, "", false, fmt.Errorf("reference %q is not a valid image: %w", ref, err)
 		}
-		mt, _ := normalizeMediaTypeAndExt(data, "")
 		out = append(out, imgclient.InputImage{Name: filepath.Base(resolved), MediaType: mt, Data: data})
 	}
 	return out, parentID, false, nil
+}
+
+func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // 只读文件关闭错误不覆盖主体返回
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBytes {
+		return nil, fmt.Errorf("file must be a regular non-empty file <= %d bytes", maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file size out of bounds (max %d bytes)", maxBytes)
+	}
+	return data, nil
 }
 
 func (t *Tool) readCandidateBytes(cand sessionImageCandidate) ([]byte, string, error) {
@@ -162,18 +182,24 @@ func (t *Tool) readCandidateBytes(cand sessionImageCandidate) ([]byte, string, e
 		if err != nil {
 			return nil, "", err
 		}
-		mt, _ := normalizeMediaTypeAndExt(raw, cand.MediaType)
+		mt, _, err := validateImageBytes(raw)
+		if err != nil {
+			return nil, "", err
+		}
 		return raw, mt, nil
 	}
 	full := cand.Path
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(MediaDir(t.host.DataDir), filepath.Base(full))
 	}
-	raw, err := os.ReadFile(full)
+	raw, err := readBoundedRegularFile(full, maxRefImageBytes)
 	if err != nil {
 		return nil, "", err
 	}
-	mt, _ := normalizeMediaTypeAndExt(raw, cand.MediaType)
+	mt, _, err := validateImageBytes(raw)
+	if err != nil {
+		return nil, "", err
+	}
 	return raw, mt, nil
 }
 

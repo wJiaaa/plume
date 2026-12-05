@@ -145,3 +145,133 @@ func TestAnnotateCanvasAndToolbarRender(t *testing.T) {
 	}, 640, 480)
 	tester.Frame()
 }
+
+func TestAnnotateMoveClampNoSquashUndoCancelAndTextSync(t *testing.T) {
+	// L3-12: HandleMove 整体钳制包围盒，拖到边缘不得压扁矩形或画笔路径
+	doc := NewDocument(200, 160)
+	rectIt := doc.AddItem(Item{Kind: ToolRect, Start: Point{20, 30}, End: Point{100, 80}})
+	origRect := doc.FindItem(rectIt.ID).Clone()
+	doc.ApplyDrag(rectIt.ID, HandleMove, origRect, -100, -100)
+	b := doc.FindItem(rectIt.ID).Bounds()
+	if b.X != 0 || b.Y != 0 || b.W != 80 || b.H != 50 {
+		t.Fatalf("rect squashed on left-top edge clamp: %+v", b)
+	}
+	doc.ApplyDrag(rectIt.ID, HandleMove, origRect, 500, 500)
+	b = doc.FindItem(rectIt.ID).Bounds()
+	if b.X != 120 || b.Y != 110 || b.W != 80 || b.H != 50 {
+		t.Fatalf("rect squashed on right-bottom edge clamp: %+v", b)
+	}
+
+	penIt := doc.AddItem(Item{Kind: ToolPen, Points: []Point{{10, 10}, {40, 25}, {60, 50}}})
+	origPen := doc.FindItem(penIt.ID).Clone()
+	doc.ApplyDrag(penIt.ID, HandleMove, origPen, -200, 300)
+	pb := doc.FindItem(penIt.ID).Bounds()
+	if pb.W != 50 || pb.H != 40 {
+		t.Fatalf("pen stroke squashed on edge clamp: %+v", pb)
+	}
+
+	// L3-12: CancelDrag 回滚已修改图形并弹出未完成撤销点
+	beforeCancel := doc.FindItem(rectIt.ID).Clone()
+	st := &CanvasState{
+		Dragging:       true,
+		DragMode:       dragEdit,
+		DragItemID:     rectIt.ID,
+		DragHandle:     HandleMove,
+		DragOrig:       beforeCancel,
+		DragUndoPushed: false,
+	}
+	undoBefore := len(doc.undoStack)
+	doc.PushUndo()
+	st.DragUndoPushed = true
+	doc.ApplyDrag(rectIt.ID, HandleMove, beforeCancel, -30, -20)
+	st.CancelDrag(doc)
+	if len(doc.undoStack) != undoBefore {
+		t.Fatalf("CancelDrag must pop uncommitted undo snapshot: got %d want %d", len(doc.undoStack), undoBefore)
+	}
+	if got := doc.FindItem(rectIt.ID).Bounds(); got != beforeCancel.Bounds() {
+		t.Fatalf("CancelDrag must restore orig bounds: got %+v want %+v", got, beforeCancel.Bounds())
+	}
+
+	// L3-12: 文本编辑压入撤销栈，且 Undo 后 SyncTextSelection 自动回刷 TextDraft
+	txtIt := doc.AddItem(Item{Kind: ToolText, Start: Point{20, 20}, Text: "初始", TextWidth: 100})
+	doc.SelectedID = txtIt.ID
+	sel := st.SyncTextSelection(doc)
+	if sel == nil || st.TextDraft != "初始" {
+		t.Fatalf("expected synced draft '初始', got %q", st.TextDraft)
+	}
+	st.TextDraft = "修改后中文"
+	st.ApplyTextDraftChange(doc, sel)
+	if doc.FindItem(txtIt.ID).Text != "修改后中文" {
+		t.Fatalf("text change not applied")
+	}
+	if !doc.Undo() {
+		t.Fatal("expected text edit to be undoable")
+	}
+	if doc.FindItem(txtIt.ID).Text != "初始" {
+		t.Fatalf("expected text restored to '初始', got %q", doc.FindItem(txtIt.ID).Text)
+	}
+	st.SyncTextSelection(doc)
+	if st.TextDraft != "初始" {
+		t.Fatalf("TextDraft must sync after Undo, got %q", st.TextDraft)
+	}
+}
+
+func TestAnnotateCJKExportAndPreviewText(t *testing.T) {
+	// L3-12: 导出中文与常见符号绝不画成相同实心方块，且不同汉字渲染结果可区分
+	makeBlank := func() *image.NRGBA {
+		img := image.NewNRGBA(image.Rect(0, 0, 160, 80))
+		for y := range 80 {
+			for x := range 160 {
+				img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+			}
+		}
+		return img
+	}
+	doc1 := NewDocument(160, 80)
+	doc1.AddItem(Item{Kind: ToolText, Color: PresetColors[0], FontSize: 24, Start: Point{12, 16}, Text: "一二三", TextWidth: 140})
+	out1 := Composite(makeBlank(), doc1)
+
+	doc2 := NewDocument(160, 80)
+	doc2.AddItem(Item{Kind: ToolText, Color: PresetColors[0], FontSize: 24, Start: Point{12, 16}, Text: "中文标注!", TextWidth: 140})
+	out2 := Composite(makeBlank(), doc2)
+
+	nonWhite1, nonWhite2 := 0, 0
+	for i := 0; i < len(out1.Pix); i += 4 {
+		if out1.Pix[i] < 250 || out1.Pix[i+1] < 250 || out1.Pix[i+2] < 250 {
+			nonWhite1++
+		}
+		if out2.Pix[i] < 250 || out2.Pix[i+1] < 250 || out2.Pix[i+2] < 250 {
+			nonWhite2++
+		}
+	}
+	if nonWhite1 == 0 || nonWhite2 == 0 {
+		t.Fatalf("expected visible CJK pixels: out1=%d out2=%d", nonWhite1, nonWhite2)
+	}
+	if bytes.Equal(out1.Pix, out2.Pix) {
+		t.Fatal("distinct CJK strings rendered identical pixels (likely tofu/solid boxes)")
+	}
+
+	// 验证预览画布对 ToolStep 步骤号与非选中态 ToolText 正常渲染不 panic
+	src := makeBlank()
+	bmp := ui.NewBitmap(src)
+	pDoc := NewDocument(160, 80)
+	pDoc.AddItem(Item{Kind: ToolStep, Color: PresetColors[0], FontSize: 20, Start: Point{40, 40}})
+	pDoc.AddItem(Item{Kind: ToolText, Color: PresetColors[3], FontSize: 18, Start: Point{70, 20}, Text: "预览中文", TextWidth: 80})
+	pDoc.SelectedID = 0 // 非选中态触发 painter.Text 预览渲染
+	st := &CanvasState{}
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.5)
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildCanvas(c, "ann-preview-cjk", bmp, pDoc, st, p, "输入")
+	}, 320, 200)
+	tester.Frame()
+
+	// 验证单击选中不产生位移时绝不污染撤销栈
+	undoCount := len(pDoc.undoStack)
+	st.ResetDrag()
+	// 验证点击步骤圆心（在 320x200 中 160x80 Contain 映射后 scale=2, 40*2=80, y=20+40*2=100）
+	tester.ClickAt(80, 100)
+	tester.Frame()
+	if len(pDoc.undoStack) != undoCount {
+		t.Fatalf("0px click select must not push undo snapshot: before=%d after=%d", undoCount, len(pDoc.undoStack))
+	}
+}

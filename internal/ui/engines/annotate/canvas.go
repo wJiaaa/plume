@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,19 +15,22 @@ import (
 
 // CanvasState 保存标注画布的瞬态拖拽交互状态（由调用方跨帧持久化持有）。
 type CanvasState struct {
-	Dragging    bool
-	DragMode    dragMode
-	DragItemID  int
-	DragHandle  HandleKind
-	DragOrig    Item
-	DragStartPt Point
-	DragAccumX  float32
-	DragAccumY  float32
-	Draft       *Item
+	Dragging       bool
+	DragMode       dragMode
+	DragItemID     int
+	DragHandle     HandleKind
+	DragOrig       Item
+	DragStartPt    Point
+	DragAccumX     float32
+	DragAccumY     float32
+	DragUndoPushed bool
+	Draft          *Item
 
-	EditingTextID int
-	TextDraft     string
-	TextHandle    ui.Handle
+	EditingTextID  int
+	TextDraft      string
+	TextSynced     string
+	TextUndoPushed bool
+	TextHandle     ui.Handle
 }
 
 type dragMode int
@@ -47,7 +52,57 @@ func (s *CanvasState) ResetDrag() {
 	s.DragHandle = HandleNone
 	s.DragAccumX = 0
 	s.DragAccumY = 0
+	s.DragUndoPushed = false
 	s.Draft = nil
+}
+
+// CancelDrag 在 PressCanceled 等中断路径下安全回滚拖拽编辑前的图形快照并清态。
+func (s *CanvasState) CancelDrag(doc *Document) {
+	if s == nil {
+		return
+	}
+	if s.Dragging && s.DragMode == dragEdit && doc != nil {
+		if s.DragUndoPushed {
+			doc.Undo()
+		} else if found := doc.FindItem(s.DragItemID); found != nil {
+			*found = s.DragOrig.Clone()
+		}
+	}
+	s.ResetDrag()
+}
+
+// SyncTextSelection 将画布文本草稿与当前选中的 ToolText 项保持双向同步（Undo 后自动刷新 TextDraft）。
+func (s *CanvasState) SyncTextSelection(doc *Document) *Item {
+	if s == nil || doc == nil {
+		return nil
+	}
+	sel := doc.FindItem(doc.SelectedID)
+	if sel == nil || sel.Kind != ToolText {
+		s.EditingTextID = 0
+		s.TextSynced = ""
+		s.TextUndoPushed = false
+		return nil
+	}
+	if s.EditingTextID != sel.ID || sel.Text != s.TextSynced {
+		s.EditingTextID = sel.ID
+		s.TextDraft = sel.Text
+		s.TextSynced = sel.Text
+		s.TextUndoPushed = false
+	}
+	return sel
+}
+
+// ApplyTextDraftChange 将用户输入的文本变化压入撤销栈（每次编辑会话首次变更入栈）并写入模型。
+func (s *CanvasState) ApplyTextDraftChange(doc *Document, sel *Item) {
+	if s == nil || doc == nil || sel == nil || s.TextDraft == sel.Text {
+		return
+	}
+	if !s.TextUndoPushed {
+		doc.PushUndo()
+		s.TextUndoPushed = true
+	}
+	sel.Text = s.TextDraft
+	s.TextSynced = s.TextDraft
 }
 
 // ViewportMapping 描述原图像素与屏幕画布矩形的等比映射关系。
@@ -110,7 +165,7 @@ func BuildCanvas(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st
 	// MyGo 拖拽契约：必须累计位移、结合 PointerPosition 局部坐标映射原图像素，并在 !held 与 PressCanceled 必经清态。
 	dx, dy, held := canvas.Dragged()
 	if canvas.PressCanceled() {
-		st.ResetDrag()
+		st.CancelDrag(doc)
 	} else if held {
 		px, py, _ := canvas.PointerPosition()
 		imgPt := mapping.ScreenToImage(bounds.X+px, bounds.Y+py, doc.Width, doc.Height)
@@ -118,11 +173,11 @@ func BuildCanvas(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st
 			st.Dragging = true
 			st.DragAccumX, st.DragAccumY = 0, 0
 			st.DragStartPt = imgPt
+			st.DragUndoPushed = false
 			hitRadius := max(8.0, 10.0/max(0.1, mapping.Scale))
 			if id, h := doc.HitTest(imgPt.X, imgPt.Y, hitRadius); id != 0 {
 				doc.SelectedID = id
 				if found := doc.FindItem(id); found != nil {
-					doc.PushUndo()
 					st.DragMode = dragEdit
 					st.DragItemID = id
 					st.DragHandle = h
@@ -142,7 +197,13 @@ func BuildCanvas(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st
 				Y: min(float64(doc.Height), max(0, st.DragStartPt.Y+imgDY)),
 			}
 			if st.DragMode == dragEdit {
-				doc.ApplyDrag(st.DragItemID, st.DragHandle, st.DragOrig, imgDX, imgDY)
+				if math.Hypot(imgDX, imgDY) >= 0.5 || st.DragUndoPushed {
+					if !st.DragUndoPushed {
+						doc.PushUndo()
+						st.DragUndoPushed = true
+					}
+					doc.ApplyDrag(st.DragItemID, st.DragHandle, st.DragOrig, imgDX, imgDY)
+				}
 			} else if st.DragMode == dragCreate && st.Draft != nil {
 				updateDraftItem(st.Draft, curImgPt)
 			}
@@ -170,12 +231,8 @@ func BuildCanvas(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st
 		})
 	})
 
-	// 选中文本项时在图片坐标旁挂载轻量输入框，输入立即同步到原图像素标注模型。
-	if sel := doc.FindItem(doc.SelectedID); sel != nil && sel.Kind == ToolText && mapping.ImgRect.W > 0 {
-		if st.EditingTextID != sel.ID {
-			st.EditingTextID = sel.ID
-			st.TextDraft = sel.Text
-		}
+	// 选中文本项时在图片坐标旁挂载轻量输入框，输入压入撤销栈并支持 Undo 后自动同步 TextDraft。
+	if sel := st.SyncTextSelection(doc); sel != nil && mapping.ImgRect.W > 0 {
 		sx, sy := mapping.ImageToScreen(sel.Start)
 		boxW := max(float32(140), float32(sel.TextWidth*mapping.Scale))
 		canvas.Children(func() {
@@ -186,11 +243,9 @@ func BuildCanvas(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st
 				Padding(4, 8).Radius(p.RBtn).Background(p.Float).Border(1, p.Accent).
 				TextColor(p.Ink).FontSize(13).Placeholder(textPlaceholder).Bind(&st.TextHandle)
 			if inp.Changed() {
-				sel.Text = st.TextDraft
+				st.ApplyTextDraftChange(doc, sel)
 			}
 		})
-	} else {
-		st.EditingTextID = 0
 	}
 }
 
@@ -303,6 +358,10 @@ func paintPreviewItem(painter *ui.Painter, m ViewportMapping, it Item, selected 
 		r := max(float32(9), float32(it.FontSize*0.75*m.Scale))
 		painter.Fill(ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}, col, r)
 		painter.Stroke(ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}, ui.RGB(255, 255, 255), r, 1.5)
+		lbl := strconv.Itoa(max(1, it.StepNumber))
+		fs := max(float32(10), r*1.15)
+		tw := float32(len(lbl)) * fs * 0.56
+		painter.Text(cx-tw/2, cy-fs*0.62, lbl, fs, ui.RGB(255, 255, 255))
 	case ToolMosaic:
 		b := it.Bounds()
 		x, y := m.ImageToScreen(Point{X: b.X, Y: b.Y})
@@ -313,7 +372,18 @@ func paintPreviewItem(painter *ui.Painter, m ViewportMapping, it Item, selected 
 		b := it.Bounds()
 		x, y := m.ImageToScreen(Point{X: b.X, Y: b.Y})
 		w, h := float32(b.W*m.Scale), float32(b.H*m.Scale)
-		painter.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, col.Alpha(0.7), 3, 1)
+		if selected {
+			painter.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, col.Alpha(0.7), 3, 1)
+		} else {
+			painter.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, col.Alpha(0.28), 3, 1)
+			if strings.TrimSpace(it.Text) != "" {
+				fs := max(float32(10), float32(it.FontSize*m.Scale))
+				lh := max(float32(12), fs*1.35)
+				for idx, line := range wrapTextLines(it.Text, it.FontSize, max(60.0, it.TextWidth)) {
+					painter.Text(x+4, y+float32(idx)*lh+2, line, fs, col)
+				}
+			}
+		}
 	}
 
 	if selected {

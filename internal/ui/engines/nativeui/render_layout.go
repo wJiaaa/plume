@@ -25,6 +25,10 @@ func (r *renderCtx) nextKey(tag string) string {
 	return fmt.Sprintf("%s-%s-%d", r.opts.Key, tag, r.seq)
 }
 
+func (r *renderCtx) transient() *PaneTransient {
+	return r.state.Transient(r.opts.PaneKey)
+}
+
 func (r *renderCtx) persist() {
 	if r.opts.OnStateChange != nil && r.state != nil {
 		if raw := r.state.MarshalState(); len(raw) > 0 {
@@ -257,9 +261,14 @@ func (r *renderCtx) renderTabs(c *ui.Context, n *ResolvedNode) {
 					ui.Text(c, lbl).FontSize(theme.FontControl).FontWeight(weight).TextColor(fg).SingleLine()
 				})
 				btn.OnClick(func() {
+					if r.state.Tabs[tabsID] == id {
+						return
+					}
 					r.state.Tabs[tabsID] = id
-					r.state.Dirty = true
-					r.persist()
+					if r.opts.Interactive {
+						r.state.Dirty = true
+						r.persist()
+					}
 				})
 			}
 		})
@@ -293,7 +302,7 @@ func (r *renderCtx) renderDivider(c *ui.Context, n *ResolvedNode) {
 }
 
 func clampGap(v float64) float32 {
-	if v < 0 || v > 48 {
+	if !(v >= 0 && v <= 48) {
 		return theme.Space8
 	}
 	return float32(v)

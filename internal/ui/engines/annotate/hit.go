@@ -40,12 +40,14 @@ func (d *Document) ApplyDrag(itemID int, handle HandleKind, orig Item, dx, dy fl
 	}
 	switch handle {
 	case HandleMove:
-		it.Start = clampPt(Point{X: orig.Start.X + dx, Y: orig.Start.Y + dy})
-		it.End = clampPt(Point{X: orig.End.X + dx, Y: orig.End.Y + dy})
+		// 按图形包围盒整体钳制偏移量，确保拖到画布边缘时保持刚性平移而非逐顶点压扁图形。
+		cdx, cdy := clampMoveDelta(orig.Bounds(), dx, dy, float64(d.Width), float64(d.Height))
+		it.Start = Point{X: orig.Start.X + cdx, Y: orig.Start.Y + cdy}
+		it.End = Point{X: orig.End.X + cdx, Y: orig.End.Y + cdy}
 		if len(orig.Points) > 0 {
 			it.Points = make([]Point, len(orig.Points))
 			for i, pt := range orig.Points {
-				it.Points[i] = clampPt(Point{X: pt.X + dx, Y: pt.Y + dy})
+				it.Points[i] = Point{X: pt.X + cdx, Y: pt.Y + cdy}
 			}
 		}
 	case HandleStart:
@@ -109,4 +111,16 @@ func distPointToSegment(px, py float64, a, b Point) float64 {
 	t = min(1.0, max(0.0, t))
 	projX, projY := a.X+t*vx, a.Y+t*vy
 	return math.Hypot(px-projX, py-projY)
+}
+
+func clampMoveDelta(b RectF, dx, dy, canvasW, canvasH float64) (float64, float64) {
+	clampAxis := func(pos, size, delta, limit float64) float64 {
+		minD := -pos
+		maxD := limit - (pos + size)
+		if minD > maxD {
+			return 0
+		}
+		return min(maxD, max(minD, delta))
+	}
+	return clampAxis(b.X, b.W, dx, canvasW), clampAxis(b.Y, b.H, dy, canvasH)
 }

@@ -9,13 +9,22 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
-const maxDownloadImageBytes = 25 * 1024 * 1024
+const (
+	maxDownloadImageBytes = 25 * 1024 * 1024
+	maxDownloadRedirects  = 5
+)
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 
 func (c *Client) generateViaImages(ctx context.Context, req Request) (Result, error) {
 	if len(req.Images) > 0 {
@@ -169,11 +178,16 @@ func (c *Client) downloadImageURL(ctx context.Context, rawURL string) ([]byte, s
 		}
 		return b, sniffImageMIME(b), nil
 	}
+	allowPrivate := c.privateDownloadAllowed()
+	if err := validateDownloadTargetURL(ctx, rawURL, allowPrivate); err != nil {
+		return nil, "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", err
 	}
-	resp, err := c.httpClient.Do(req)
+	dlClient := c.buildDownloadHTTPClient(allowPrivate)
+	resp, err := dlClient.Do(req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -189,6 +203,104 @@ func (c *Client) downloadImageURL(ctx context.Context, rawURL string) ([]byte, s
 		return nil, "", &APIError{Kind: ErrUpstream, Message: "downloaded image empty or too large"}
 	}
 	return data, sniffImageMIME(data), nil
+}
+
+func (c *Client) buildDownloadHTTPClient(allowPrivate bool) *http.Client {
+	base := c.httpClient
+	if base == nil {
+		base = &http.Client{Timeout: DefaultTimeout}
+	}
+	cp := *base
+	if !allowPrivate && cp.Transport == nil {
+		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+		cp.Transport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				host, port, err := net.SplitHostPort(addr)
+				if err != nil {
+					return nil, err
+				}
+				ip, err := resolveAndVerifyPublicIP(ctx, host)
+				if err != nil {
+					return nil, err
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			},
+		}
+	}
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxDownloadRedirects {
+			return &APIError{Kind: ErrInvalid, Message: "too many image download redirects"}
+		}
+		return validateDownloadTargetURL(req.Context(), req.URL.String(), allowPrivate)
+	}
+	return &cp
+}
+
+func validateDownloadTargetURL(ctx context.Context, rawURL string, allowPrivate bool) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return &APIError{Kind: ErrInvalid, Message: "invalid image download url: " + err.Error()}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return &APIError{Kind: ErrInvalid, Message: "image download url scheme must be http or https"}
+	}
+	host := strings.TrimSpace(u.Hostname())
+	if host == "" {
+		return &APIError{Kind: ErrInvalid, Message: "image download url missing host"}
+	}
+	if allowPrivate {
+		return nil
+	}
+	lowHost := strings.ToLower(strings.TrimSuffix(host, "."))
+	if lowHost == "localhost" || strings.HasSuffix(lowHost, ".localhost") || strings.HasSuffix(lowHost, ".local") {
+		return &APIError{Kind: ErrInvalid, Message: "blocked private/loopback image download host"}
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if isBlockedDownloadAddr(addr) {
+			return &APIError{Kind: ErrInvalid, Message: "blocked private/loopback image download IP"}
+		}
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, err = resolveAndVerifyPublicIP(ctx, host)
+	return err
+}
+
+func resolveAndVerifyPublicIP(ctx context.Context, host string) (netip.Addr, error) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if isBlockedDownloadAddr(addr) {
+			return netip.Addr{}, &APIError{Kind: ErrInvalid, Message: "blocked private/loopback image download IP"}
+		}
+		return addr.Unmap(), nil
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return netip.Addr{}, &APIError{Kind: ErrUpstream, Message: "resolve image download host failed"}
+	}
+	for _, ip := range ips {
+		if isBlockedDownloadAddr(ip) {
+			return netip.Addr{}, &APIError{Kind: ErrInvalid, Message: "blocked private/loopback image download IP"}
+		}
+	}
+	return ips[0].Unmap(), nil
+}
+
+func isBlockedDownloadAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		cgnatPrefix.Contains(addr)
 }
 
 func mapImagesQuality(q Quality) string {

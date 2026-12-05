@@ -80,3 +80,51 @@ func TestActiveMarkdownSyntaxHintPreservesChineseIME(t *testing.T) {
 		t.Fatalf("expected markdown syntax token spans, got %+v", spans)
 	}
 }
+
+func TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition(t *testing.T) {
+	// L3-10: IME 组字（preedit）期间必须隐藏幽灵提示且忽略 Tab 接受建议
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	st := &State{}
+	val := ""
+	var handle ui.Handle
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, st, &val, p, Options{
+			Key:             "ghost-ime-test",
+			Placeholder:     "默认占位",
+			GhostSuggestion: "后续建议内容",
+			GhostHint:       "Tab 填入",
+			Handle:          &handle,
+			AutoFocus:       true,
+			PadTop:          12,
+			PadLeft:         16,
+			PadRight:        16,
+			PadBottom:       12,
+		})
+	}, 600, 200)
+	tt.Frame()
+	if !tt.HasText("后续建议内容") {
+		t.Fatalf("expected ghost suggestion before IME compose, got %q", tt.Texts())
+	}
+
+	// 进入中文拼音 IME 预编辑态
+	tt.Compose("zhongwen", 8)
+	tt.Frame()
+	if tt.HasText("后续建议内容") || tt.HasText("Tab 填入") {
+		t.Fatalf("ghost suggestion must hide during IME composition, got %q", tt.Texts())
+	}
+
+	// 组字期间按 Tab 不得吞掉输入并填入建议
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if val != "" {
+		t.Fatalf("Tab during IME composition must not accept ghost suggestion, got val=%q", val)
+	}
+
+	// 退出预编辑态后幽灵提示恢复可见
+	tt.Compose("", 0)
+	tt.Frame()
+	if !tt.HasText("后续建议内容") {
+		t.Fatalf("ghost suggestion should reappear after IME composition ends, got %q", tt.Texts())
+	}
+}

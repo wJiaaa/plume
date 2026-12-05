@@ -139,3 +139,42 @@ func TestCachePrepareGIFAndRenderOverlay(t *testing.T) {
 	}, 320, 200)
 	tester.Frame()
 }
+
+func TestTinyBitmapTileGuardPreventsMillionDraws(t *testing.T) {
+	// L3-11: 1×1 图平铺在 1920×1080 与超大 16384×16384 视口均须保持瓦片 >= 32px 且总绘制数 <= maxTileDrawCount
+	tw, th, total := computeSafeTileSize(1, 1, ui.Rect{W: 1920, H: 1080})
+	if tw < minTileSize || th < minTileSize {
+		t.Fatalf("1x1 tile must be clamped to >= %.0fpx, got %.1fx%.1f", minTileSize, tw, th)
+	}
+	if total > maxTileDrawCount {
+		t.Fatalf("1920x1080 tile draw count %d exceeds cap %d", total, maxTileDrawCount)
+	}
+	twBig, thBig, totalBig := computeSafeTileSize(1, 1, ui.Rect{W: 16384, H: 16384})
+	if twBig < minTileSize || thBig < minTileSize || totalBig > maxTileDrawCount {
+		t.Fatalf("huge viewport tile unsafe: %.1fx%.1f count=%d", twBig, thBig, totalBig)
+	}
+
+	// 无头渲染 1×1 PNG FitTile 验证快速完成无卡死
+	tiny := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	tiny.SetNRGBA(0, 0, color.NRGBA{R: 120, G: 140, B: 200, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, tiny); err != nil {
+		t.Fatalf("encode 1x1 png: %v", err)
+	}
+	cache := NewCache(2)
+	src, bmp, err := cache.Prepare("tiny-1x1", EffectNone, buf.Bytes())
+	if err != nil {
+		t.Fatalf("prepare 1x1 png: %v", err)
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c.Key("stage")).Size(1280, 720).Children(func() {
+			BuildBackdropOverlay(c, "bd-tiny-tile", src, bmp, LayerSpec{
+				Key:      "tiny-1x1",
+				Fit:      FitTile,
+				Strength: 0.3,
+				Effect:   EffectNone,
+			}, 0)
+		})
+	}, 1280, 720)
+	tester.Frame()
+}

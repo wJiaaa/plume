@@ -8,8 +8,23 @@ import (
 	"strings"
 )
 
+const (
+	maxMermaidFlowNodes = 256
+	maxMermaidFlowEdges = 1024
+)
+
 func newFlowGraph(dir string) *flowGraph {
 	return &flowGraph{dir: dir, nodeMap: map[string]*flowNode{}}
+}
+
+func (g *flowGraph) checkLimits() error {
+	if len(g.nodes) > maxMermaidFlowNodes {
+		return fmt.Errorf("flowchart node count exceeds limit %d", maxMermaidFlowNodes)
+	}
+	if len(g.edges) > maxMermaidFlowEdges {
+		return fmt.Errorf("flowchart edge count exceeds limit %d", maxMermaidFlowEdges)
+	}
+	return nil
 }
 
 func (g *flowGraph) ensureNode(id, label string, shape flowShape, sub string) *flowNode {
@@ -181,7 +196,7 @@ func parseFlowStatement(g *flowGraph, stmt, sub string) error {
 		e.from, e.to = ids[i], ids[i+1]
 		g.edges = append(g.edges, e)
 	}
-	return nil
+	return g.checkLimits()
 }
 
 func splitFlowChain(stmt string) ([]string, []flowEdge) {
@@ -345,16 +360,25 @@ func parseStateDiagram(lines []string) (*flowGraph, error) {
 				g.ensureNode(toID, sanitizeMermaidLabel(toID), shapeRound, "")
 			}
 			g.edges = append(g.edges, flowEdge{from: fromID, to: toID, label: lbl})
+			if err := g.checkLimits(); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if colIdx := strings.IndexByte(t, ':'); colIdx > 0 {
 			if id := strings.TrimSpace(t[:colIdx]); id != "" {
 				g.ensureNode(id, id+": "+sanitizeMermaidLabel(t[colIdx+1:]), shapeRound, "")
+				if err := g.checkLimits(); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
 	if len(g.nodes) == 0 {
 		return nil, errors.New("stateDiagram has no states")
+	}
+	if err := g.checkLimits(); err != nil {
+		return nil, err
 	}
 	return g, nil
 }

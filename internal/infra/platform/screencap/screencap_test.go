@@ -65,3 +65,31 @@ func TestFakeCapturerWindowPickCropAndColorSample(t *testing.T) {
 		t.Fatalf("encode png failed: err=%v len=%d", err, len(pngBytes))
 	}
 }
+
+func TestScaleWindowsToPixelsRetinaAlignment(t *testing.T) {
+	// L3-14: macOS Retina (逻辑 1440x900 vs 物理 2880x1800) 必须算出 Scale=2.0 并换算窗口矩形为图内像素坐标
+	logicalWins := []WindowRect{
+		{ID: 10, Title: "Editor", Bounds: image.Rect(100, 50, 700, 550)},
+		{ID: 11, Title: "EdgeOverlap", Bounds: image.Rect(-20, 0, 1500, 920)},
+	}
+	scale, scaled := ScaleWindowsToPixels(logicalWins, 1440, 900, 2880, 1800)
+	if scale != 2.0 {
+		t.Fatalf("expected Retina scale 2.0, got %v", scale)
+	}
+	if len(scaled) != 2 {
+		t.Fatalf("expected 2 scaled windows, got %d", len(scaled))
+	}
+	wantFirst := image.Rect(200, 100, 1400, 1100)
+	if scaled[0].Bounds != wantFirst {
+		t.Fatalf("scaled[0].Bounds = %v, want %v", scaled[0].Bounds, wantFirst)
+	}
+	wantClamped := image.Rect(0, 0, 2880, 1800)
+	if scaled[1].Bounds != wantClamped {
+		t.Fatalf("scaled[1].Bounds = %v, want clamped %v", scaled[1].Bounds, wantClamped)
+	}
+	// 图内物理像素点 (1200, 900) 在逻辑坐标下超出 (700, 550)，但在 Retina 像素坐标下应命中 Editor
+	w, ok := PickWindowAt(scaled, 1200, 900)
+	if !ok || w.ID != 10 {
+		t.Fatalf("expected Retina pixel pick to hit window 10, got ok=%v w=%+v", ok, w)
+	}
+}

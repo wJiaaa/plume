@@ -169,6 +169,68 @@ func TestImageToolHashEditLineageOutsideApprovalAndGalleryFiltering(t *testing.T
 	}
 }
 
+func TestReferenceImageStrictFormatValidationBlocksSecrets(t *testing.T) {
+	// L3-03: 严禁把非图片文本文件或伪造魔数头静默当成 image/png 上传给上游模型
+	dir := t.TempDir()
+	wsDir := t.TempDir()
+
+	secretFile := filepath.Join(wsDir, ".env")
+	if err := os.WriteFile(secretFile, []byte("OPENAI_API_KEY=sk-secret-value\n"), 0o600); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
+	fakePNG := filepath.Join(wsDir, "fake.png")
+	if err := os.WriteFile(fakePNG, []byte("not really a png"), 0o600); err != nil {
+		t.Fatalf("write fake.png: %v", err)
+	}
+	spoofMagic := filepath.Join(wsDir, "spoof.png")
+	if err := os.WriteFile(spoofMagic, append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("PRIVATE KEY DATA")...), 0o600); err != nil {
+		t.Fatalf("write spoof.png: %v", err)
+	}
+	validPNG := filepath.Join(wsDir, "valid.png")
+	if err := os.WriteFile(validPNG, makeTestPNGBytes(t, 10, 20, 30), 0o600); err != nil {
+		t.Fatalf("write valid.png: %v", err)
+	}
+
+	upstreamHits := 0
+	imgB64 := base64.StdEncoding.EncodeToString(makeTestPNGBytes(t, 50, 150, 250))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"b64_json": imgB64}}})
+	}))
+	defer srv.Close()
+
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	tool := NewTool(ToolHost{
+		DataDir: dir,
+		Store:   st,
+		Client:  imgclient.NewClient(nil),
+		ResolveModel: func(context.Context, string) (ModelEndpoint, error) {
+			return ModelEndpoint{BaseURL: srv.URL, ModelID: "gpt-image-1"}, nil
+		},
+	})
+	tc := &agent.ToolContext{SessionID: "sec-sess", CallID: "c1", Scope: workspace.Scope{CWD: wsDir}}
+
+	for _, bad := range []string{".env", "fake.png", "spoof.png"} {
+		out := tool.Execute(context.Background(), tc, json.RawMessage(`{"prompt":"edit","images":[`+strconvQuote(bad)+`]}`))
+		if !out.IsError {
+			t.Fatalf("expected non-image reference %q to be rejected", bad)
+		}
+	}
+	if upstreamHits != 0 {
+		t.Fatalf("rejected non-image files must never reach upstream API, hits=%d", upstreamHits)
+	}
+
+	// 合法工作区图片必须正常放行
+	okOut := tool.Execute(context.Background(), tc, json.RawMessage(`{"prompt":"edit","images":["valid.png"]}`))
+	if okOut.IsError || upstreamHits != 1 {
+		t.Fatalf("valid workspace PNG should succeed: out=%+v hits=%d", okOut, upstreamHits)
+	}
+}
+
 func strconvQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

@@ -67,7 +67,7 @@ func renderFlowSVG(g *flowGraph, pal MermaidPalette) (string, float64, float64) 
 
 	layers := assignFlowLayers(g)
 	horiz := g.dir == "LR" || g.dir == "RL"
-	totalW, totalH := positionFlowLayers(layers, horiz)
+	totalW, totalH := positionFlowLayers(layers, horiz, len(g.subgraphs) > 0)
 
 	var sb strings.Builder
 	sb.Grow(2048)
@@ -92,36 +92,68 @@ func renderFlowSVG(g *flowGraph, pal MermaidPalette) (string, float64, float64) 
 }
 
 func assignFlowLayers(g *flowGraph) [][]*flowNode {
-	adj := map[string][]string{}
-	inDeg := map[string]int{}
+	nNodes := len(g.nodes)
+	if nNodes == 0 {
+		return nil
+	}
+	adj := make(map[string][]string, nNodes)
+	inDeg := make(map[string]int, nNodes)
 	for _, n := range g.nodes {
+		n.layer = 0
 		inDeg[n.id] = 0
 	}
 	for _, e := range g.edges {
+		if e.from == e.to || g.nodeMap[e.from] == nil || g.nodeMap[e.to] == nil {
+			continue
+		}
 		adj[e.from] = append(adj[e.from], e.to)
 		inDeg[e.to]++
 	}
-	queue := make([]string, 0, len(g.nodes))
+	// 三色 DFS 剥离环回边，避免有环图反复推高层级导致 O(N^2) 切片 OOM。
+	state := make(map[string]uint8, nNodes) // 0=未访问, 1=递归栈中, 2=已完成
+	dagAdj := make(map[string][]string, nNodes)
+	dagInDeg := make(map[string]int, nNodes)
+	var dfs func(u string)
+	dfs = func(u string) {
+		state[u] = 1
+		for _, v := range adj[u] {
+			if state[v] == 1 {
+				continue // 回边不参与层高推升
+			}
+			dagAdj[u] = append(dagAdj[u], v)
+			dagInDeg[v]++
+			if state[v] == 0 {
+				dfs(v)
+			}
+		}
+		state[u] = 2
+	}
 	for _, n := range g.nodes {
-		if inDeg[n.id] == 0 {
+		if inDeg[n.id] == 0 && state[n.id] == 0 {
+			dfs(n.id)
+		}
+	}
+	for _, n := range g.nodes {
+		if state[n.id] == 0 {
+			dfs(n.id)
+		}
+	}
+	queue := make([]string, 0, nNodes)
+	for _, n := range g.nodes {
+		if dagInDeg[n.id] == 0 {
 			queue = append(queue, n.id)
 		}
 	}
-	if len(queue) == 0 && len(g.nodes) > 0 {
-		queue = append(queue, g.nodes[0].id)
-	}
-	visited := map[string]int{}
 	for head := 0; head < len(queue); head++ {
 		u := queue[head]
 		un := g.nodeMap[u]
-		for _, v := range adj[u] {
+		for _, v := range dagAdj[u] {
 			vn := g.nodeMap[v]
-			if vn == nil || v == u {
-				continue
-			}
-			if vn.layer < un.layer+1 && visited[v] < len(g.nodes) {
+			if vn != nil && un.layer+1 < nNodes && vn.layer < un.layer+1 {
 				vn.layer = un.layer + 1
-				visited[v]++
+			}
+			dagInDeg[v]--
+			if dagInDeg[v] == 0 {
 				queue = append(queue, v)
 			}
 		}
@@ -143,8 +175,13 @@ func assignFlowLayers(g *flowGraph) [][]*flowNode {
 	return layers
 }
 
-func positionFlowLayers(layers [][]*flowNode, horiz bool) (float64, float64) {
+func positionFlowLayers(layers [][]*flowNode, horiz, hasSubgraph bool) (float64, float64) {
 	const pad, layerGap, nodeGap = 28.0, 56.0, 28.0
+	topPad := pad
+	if hasSubgraph {
+		// 为顶层 subgraph 边框与标题（sgPad=14 + titleH=20）预留顶部空间，避免 y<0 被裁切。
+		topPad = pad + 24.0
+	}
 	if !horiz {
 		layerW, layerH := make([]float64, len(layers)), make([]float64, len(layers))
 		maxW := 0.0
@@ -158,7 +195,7 @@ func positionFlowLayers(layers [][]*flowNode, horiz bool) (float64, float64) {
 			}
 			maxW = max(maxW, layerW[l])
 		}
-		curY := pad
+		curY := topPad
 		for l, row := range layers {
 			curX := pad + (maxW-layerW[l])/2
 			for _, n := range row {
@@ -183,14 +220,14 @@ func positionFlowLayers(layers [][]*flowNode, horiz bool) (float64, float64) {
 	}
 	curX := pad
 	for l, col := range layers {
-		curY := pad + (maxH-colH[l])/2
+		curY := topPad + (maxH-colH[l])/2
 		for _, n := range col {
 			n.x, n.y = curX+(colW[l]-n.w)/2, curY
 			curY += n.h + nodeGap
 		}
 		curX += colW[l] + layerGap
 	}
-	return curX - layerGap + pad, maxH + pad*2
+	return curX - layerGap + pad, maxH + topPad + pad
 }
 
 func drawFlowSubgraphSVG(sb *strings.Builder, g *flowGraph, sg *flowSubgraph, stroke string, pal MermaidPalette) {

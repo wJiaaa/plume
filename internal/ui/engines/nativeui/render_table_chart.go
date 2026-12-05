@@ -198,7 +198,7 @@ func (r *renderCtx) renderChart(c *ui.Context, n *ResolvedNode) {
 	unit := propString(n.Props, "unit")
 	title := propString(n.Props, "title")
 	height := float32(propFloat(n.Props, 196, "height"))
-	if height < 120 || height > 420 {
+	if !(height >= 120 && height <= 420) {
 		height = 196
 	}
 
@@ -212,13 +212,16 @@ func (r *renderCtx) renderChart(c *ui.Context, n *ResolvedNode) {
 		xLabels[i] = extractCellText(item, xKey, 0)
 		for si, yk := range yKeys {
 			v := toFloat(extractCellRaw(item, yk, si+1))
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				v = 0
+			}
 			seriesVals[si][i] = v
 			minVal = min(minVal, v)
 			maxVal = max(maxVal, v)
 		}
 	}
-	if maxVal == minVal {
-		maxVal = minVal + 1
+	if maxVal == minVal || math.IsNaN(minVal) || math.IsInf(minVal, 0) || math.IsNaN(maxVal) || math.IsInf(maxVal, 0) {
+		minVal, maxVal = 0, 1
 	}
 
 	colors := chartSeriesColors(p)
@@ -329,14 +332,16 @@ func renderCartesianChartNative(c *ui.Context, p theme.Palette, key, kind string
 }
 
 func renderPieChartNative(c *ui.Context, p theme.Palette, key string, labels []string, values []float64, unit string, colors [6]ui.Color, height float32) {
-	slices := chart.Pie(values, 0.025)
+	safeVals := make([]float64, len(values))
 	total := 0.0
-	for _, v := range values {
-		if v > 0 {
+	for i, v := range values {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			safeVals[i] = v
 			total += v
 		}
 	}
-	if total <= 0 {
+	slices := chart.Pie(safeVals, 0.025)
+	if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
 		total = 1
 	}
 	ringDim := min(height, 180)
@@ -351,11 +356,11 @@ func renderPieChartNative(c *ui.Context, p theme.Palette, key string, labels []s
 		})
 		ui.Column(c).Grow(1).MinWidth(120).Gap(theme.Space6).Children(func() {
 			for i, lbl := range labels {
-				pct := int(math.Round(max(0.0, values[i]) / total * 100))
+				pct := int(math.Round(max(0.0, safeVals[i]) / total * 100))
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 					ui.Box(c).Size(9, 9).Radius(2).Background(colors[i%len(colors)]).Shrink(0)
 					ui.Text(c, lbl).FontSize(theme.FontSmall).TextColor(p.Ink).Grow(1).MinWidth(0).SingleLine()
-					ui.Text(c, fmt.Sprintf("%s%s (%d%%)", formatAny(values[i]), unit, pct)).
+					ui.Text(c, fmt.Sprintf("%s%s (%d%%)", formatAny(safeVals[i]), unit, pct)).
 						FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkMuted).SingleLine()
 				})
 			}

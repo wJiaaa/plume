@@ -268,3 +268,171 @@ func TestFollowupExtractAndHide(t *testing.T) {
 		t.Fatalf("StripStreamingFollowup = %q, want %q", got, "回答结束。")
 	}
 }
+
+func TestDoSGuardsNestedEmptyEachOptionsExprDepthAndStringLimit(t *testing.T) {
+	// L3-04: 4 层空体 <Each> (200^4 = 16 亿次) 必须在预算内快速失败
+	items200 := make([]string, MaxEachItems)
+	for i := range items200 {
+		items200[i] = fmt.Sprintf("%d", i)
+	}
+	arr := "[" + strings.Join(items200, ",") + "]"
+	nestedEach := fmt.Sprintf(`<Stack><Each items='%s'><Each items='%s'><Each items='%s'><Each items='%s'></Each></Each></Each></Each></Stack>`, arr, arr, arr, arr)
+	if _, diag, err := ResolveAndValidate(nestedEach, nil); err == nil || diag == nil {
+		t.Fatal("expected 4-level empty <Each> to exceed node/iteration budget")
+	}
+
+	// L3-06: Select / Choice options > MaxEachItems 报错
+	opts201 := make([]string, MaxEachItems+1)
+	for i := range opts201 {
+		opts201[i] = fmt.Sprintf(`"o%d"`, i)
+	}
+	optJSON := "[" + strings.Join(opts201, ",") + "]"
+	if _, _, err := ResolveAndValidate(fmt.Sprintf(`<Select name="s" options='%s' />`, optJSON), nil); err == nil {
+		t.Fatal("expected Select options > 200 to fail")
+	}
+	if _, _, err := ResolveAndValidate(fmt.Sprintf(`<Choice name="c" options='%s' />`, optJSON), nil); err == nil {
+		t.Fatal("expected Choice options > 200 to fail")
+	}
+
+	// L3-06: exprParser 深度上限与字符串拼接 64 KiB 上限
+	deepParens := strings.Repeat("(", maxExprDepth+10) + "1" + strings.Repeat(")", maxExprDepth+10)
+	if _, err := EvalExpr(deepParens, nil); err == nil {
+		t.Fatal("expected deep nested parens expr to fail depth limit")
+	}
+	deepUnary := strings.Repeat("!", maxExprDepth+10) + "true"
+	if _, err := EvalExpr(deepUnary, nil); err == nil {
+		t.Fatal("expected deep unary expr to fail depth limit")
+	}
+	big := strings.Repeat("a", 40*1024)
+	if _, err := EvalExpr("s + s", map[string]any{"s": big}); err == nil {
+		t.Fatal("expected string concat > 64KiB to fail")
+	}
+}
+
+func TestEachButtonPreservesScopeDataAndUniqueIDs(t *testing.T) {
+	// L3-07: <Each> 内 <Button send=...> 保留循环变量、blk.Data 与表单值，且按钮 ID 互不碰撞
+	src := `{
+  "data": {"project": "Plume", "items": ["Alpha", "Beta"]},
+  "children": [
+    {"type": "Stack", "children": [
+      {"type": "Input", "props": {"name": "env", "default": "prod"}},
+      {"type": "Each", "props": {"items": "{items}", "as": "it", "index": "idx"}, "children": [
+        {"type": "Button", "props": {"id": "run-item", "send": "运行 {project}:{it}#{idx}@{env}"}, "text": "执行 {it}"}
+      ]}
+    ]}
+  ]
+}`
+
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	st := NewBlockState()
+	var sent []string
+	tt := ui.NewTester(func(c *ui.Context) {
+		if _, err := Render(c, p, src, st, RenderOptions{
+			Key:         "each-btn",
+			Interactive: true,
+			OnSend: func(disp, _ string) bool {
+				sent = append(sent, disp)
+				return true
+			},
+		}); err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+	}, 600, 400)
+	tt.Frame()
+
+	clickByText(t, tt, "执行 Alpha")
+	tt.Frame()
+	if len(sent) != 1 || sent[0] != "运行 Plume:Alpha#0@prod" {
+		t.Fatalf("first button send mismatch: %v", sent)
+	}
+	// 第一个锁定，第二个（同 id="run-item"）仍必须可点击发送
+	clickByText(t, tt, "执行 Beta")
+	tt.Frame()
+	if len(sent) != 2 || sent[1] != "运行 Plume:Beta#1@prod" {
+		t.Fatalf("second button collided or lost scope: %v", sent)
+	}
+}
+
+func TestRenderMarkdownForCopyAlignsGlobalCodeBlockIndex(t *testing.T) {
+	// L3-08: 前置普通代码块后，ui 块的 blockIdx 必须与 markdown.Parse 的全局代码块序号严格对齐
+	md := "说明\n\n```go\nfmt.Println(1)\n```\n\n```json\n{}\n```\n\n```ui\n<Input name=\"env\" label=\"环境\" default=\"dev\" />\n```"
+	var seenIdx []int
+	got := RenderMarkdownForCopy(md, func(idx int) *BlockState {
+		seenIdx = append(seenIdx, idx)
+		st := NewBlockState()
+		st.Values["env"] = "prod-aligned"
+		return st
+	})
+	if len(seenIdx) != 1 || seenIdx[0] != 2 {
+		t.Fatalf("expected ui block index 2 after 2 regular fenced blocks, got %v", seenIdx)
+	}
+	if !strings.Contains(got, "环境: prod-aligned") {
+		t.Fatalf("expected aligned state value in copy output:\n%s", got)
+	}
+}
+
+func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+
+	// L3-16: Chart 过滤 NaN / Inf + Tabs 非交互态不标脏不落盘
+	src := `<Stack>
+  <Chart kind="bar" x="k" y="v" data='[{"k":"a","v":"NaN"},{"k":"b","v":"Inf"},{"k":"c","v":10}]' />
+  <Chart kind="pie" x="k" y="v" data='[{"k":"a","v":"NaN"},{"k":"b","v":20}]' />
+  <Tabs id="t1" default="a">
+    <Tab id="a" label="标签A"><Text>A内容</Text></Tab>
+    <Tab id="b" label="标签B"><Text>B内容</Text></Tab>
+  </Tabs>
+</Stack>`
+	st := NewBlockState()
+	persistCalls := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		if _, err := Render(c, p, src, st, RenderOptions{
+			Key:         "ro-tabs",
+			Interactive: false,
+			OnStateChange: func(json.RawMessage) {
+				persistCalls++
+			},
+		}); err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+	}, 700, 600)
+	tt.Frame()
+	clickByText(t, tt, "标签B")
+	tt.Frame()
+	if st.Dirty || persistCalls > 0 {
+		t.Fatalf("non-interactive Tabs must not set Dirty or persist: dirty=%v persistCalls=%d", st.Dirty, persistCalls)
+	}
+
+	// L4-16: 多窗格 PaneKey 隔离 OpenSelect 与 SliderDrag 瞬态态
+	shared := NewBlockState()
+	selectSrc := `<Select name="region" label="区域" options='["ap-east","us-west"]' default="ap-east" />`
+	tMain := ui.NewTester(func(c *ui.Context) {
+		if _, err := Render(c, p, selectSrc, shared, RenderOptions{
+			Key:         "blk-1",
+			PaneKey:     "pane-main",
+			Interactive: true,
+		}); err != nil {
+			t.Fatalf("pane-main render failed: %v", err)
+		}
+	}, 400, 300)
+	tSplit := ui.NewTester(func(c *ui.Context) {
+		if _, err := Render(c, p, selectSrc, shared, RenderOptions{
+			Key:         "blk-1",
+			PaneKey:     "pane-split",
+			Interactive: true,
+		}); err != nil {
+			t.Fatalf("pane-split render failed: %v", err)
+		}
+	}, 400, 300)
+	tMain.Frame()
+	tSplit.Frame()
+	clickByText(t, tMain, "ap-east")
+	tMain.Frame()
+	tSplit.Frame()
+	if !tMain.HasText("us-west") {
+		t.Fatalf("pane-main select should open and show us-west, got %q", tMain.Texts())
+	}
+	if tSplit.HasText("us-west") {
+		t.Fatalf("pane-split select must remain isolated and closed, got %q", tSplit.Texts())
+	}
+}

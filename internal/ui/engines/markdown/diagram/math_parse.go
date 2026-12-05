@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type mathFontStyle uint8
@@ -55,12 +56,32 @@ type mathNode struct {
 	accent      string
 }
 
-const maxMathParseDepth = 48
+const (
+	maxMathParseDepth = 48
+	maxMathASTNodes   = 2048
+)
 
 type mathParser struct {
 	src   string
 	pos   int
 	depth int
+	nodes int
+}
+
+func (p *mathParser) enterDepth() error {
+	p.depth++
+	if p.depth > maxMathParseDepth {
+		return errors.New("math nesting too deep")
+	}
+	return nil
+}
+
+func (p *mathParser) allocNode(n *mathNode) (*mathNode, error) {
+	p.nodes++
+	if p.nodes > maxMathASTNodes {
+		return nil, errors.New("math expression exceeds node limit")
+	}
+	return n, nil
 }
 
 // parseMathAST 解析 LaTeX 数学表达式并返回 AST；不安全命令（trust:false）或严重语法破损返回错误。
@@ -101,13 +122,15 @@ func (p *mathParser) skipSpaces() {
 }
 
 func (p *mathParser) parseSeq(stop func() bool) (*mathNode, error) {
-	p.depth++
-	if p.depth > maxMathParseDepth {
-		return nil, errors.New("math nesting too deep")
+	if err := p.enterDepth(); err != nil {
+		return nil, err
 	}
 	defer func() { p.depth-- }()
 
-	row := &mathNode{kind: nodeRow}
+	row, err := p.allocNode(&mathNode{kind: nodeRow})
+	if err != nil {
+		return nil, err
+	}
 	for {
 		p.skipSpaces()
 		if p.pos >= len(p.src) {
@@ -179,10 +202,17 @@ func (p *mathParser) parseScripted() (*mathNode, error) {
 				cnt++
 			}
 			primeText := strings.Repeat("′", cnt)
+			primeNode, err := p.allocNode(&mathNode{kind: nodeAtom, text: primeText, style: fontRoman})
+			if err != nil {
+				return nil, err
+			}
 			if sup == nil {
-				sup = &mathNode{kind: nodeAtom, text: primeText, style: fontRoman}
+				sup = primeNode
 			} else {
-				sup = &mathNode{kind: nodeRow, children: []*mathNode{sup, {kind: nodeAtom, text: primeText, style: fontRoman}}}
+				sup, err = p.allocNode(&mathNode{kind: nodeRow, children: []*mathNode{sup, primeNode}})
+				if err != nil {
+					return nil, err
+				}
 			}
 			continue
 		}
@@ -191,10 +221,14 @@ func (p *mathParser) parseScripted() (*mathNode, error) {
 	if sub == nil && sup == nil {
 		return base, nil
 	}
-	return &mathNode{kind: nodeScripts, base: base, sub: sub, sup: sup, limits: limits}, nil
+	return p.allocNode(&mathNode{kind: nodeScripts, base: base, sub: sub, sup: sup, limits: limits})
 }
 
 func (p *mathParser) parseArg() (*mathNode, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	p.skipSpaces()
 	if p.pos >= len(p.src) {
 		return nil, errors.New("unexpected end of math argument")
@@ -226,36 +260,39 @@ func (p *mathParser) parseAtom() (*mathNode, error) {
 	case '\\':
 		return p.parseCommand()
 	case '^', '_':
-		return &mathNode{kind: nodeAtom, text: ""}, nil
+		return p.allocNode(&mathNode{kind: nodeAtom, text: ""})
 	case '-':
 		p.pos++
-		return &mathNode{kind: nodeAtom, text: "−", style: fontRoman}, nil
+		return p.allocNode(&mathNode{kind: nodeAtom, text: "−", style: fontRoman})
 	case '~':
 		p.pos++
-		return &mathNode{kind: nodeSpace, spaceEm: 0.33}, nil
+		return p.allocNode(&mathNode{kind: nodeSpace, spaceEm: 0.33})
 	default:
 		if ch >= '0' && ch <= '9' {
 			start := p.pos
 			for p.pos < len(p.src) && ((p.src[p.pos] >= '0' && p.src[p.pos] <= '9') || p.src[p.pos] == '.') {
 				p.pos++
 			}
-			return &mathNode{kind: nodeAtom, text: p.src[start:p.pos], style: fontRoman}, nil
+			return p.allocNode(&mathNode{kind: nodeAtom, text: p.src[start:p.pos], style: fontRoman})
 		}
 		r, size := decodeRuneAt(p.src, p.pos)
+		if size <= 0 {
+			return nil, errors.New("unexpected end of math expression")
+		}
 		p.pos += size
 		style := fontRoman
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
 			style = fontItalic
 		}
-		return &mathNode{kind: nodeAtom, text: string(r), style: style}, nil
+		return p.allocNode(&mathNode{kind: nodeAtom, text: string(r), style: style})
 	}
 }
 
 func decodeRuneAt(s string, pos int) (rune, int) {
-	for _, r := range s[pos:] {
-		return r, len(string(r))
+	if pos < 0 || pos >= len(s) {
+		return 0, 0
 	}
-	return 0, 0
+	return utf8.DecodeRuneInString(s[pos:])
 }
 
 func (p *mathParser) readCommandName() string {

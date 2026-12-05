@@ -3,12 +3,18 @@ package backdrop
 
 import (
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
 )
 
-const defaultMaxCacheEntries = 12
+const (
+	defaultMaxCacheEntries         = 12
+	minTileSize            float32 = 32
+	maxTileSize            float32 = 512
+	maxTileDrawCount               = 4096
+)
 
 // LayerSpec 描述一次背景层渲染所需的完整参数。
 type LayerSpec struct {
@@ -201,27 +207,58 @@ func BuildBackdropOverlay(c *ui.Context, key string, src ui.ImageSource, bmp *ui
 	})
 }
 
+func computeSafeTileSize(bw, bh int, r ui.Rect) (tw, th float32, total int) {
+	if bw <= 0 || bh <= 0 || r.W <= 0 || r.H <= 0 {
+		return 0, 0, 0
+	}
+	tw, th = float32(bw), float32(bh)
+	// 超大图先按上限等比缩小。
+	if tw > maxTileSize || th > maxTileSize {
+		scale := maxTileSize / max(tw, th)
+		tw *= scale
+		th *= scale
+	}
+	// 超小图（如 1×1）先等比放大到安全下限，并强制双边均不低于 minTileSize（32px）。
+	if tw < minTileSize && th < minTileSize {
+		scale := minTileSize / max(tw, th)
+		tw *= scale
+		th *= scale
+	}
+	tw = max(minTileSize, tw)
+	th = max(minTileSize, th)
+
+	cols := int(math.Ceil(float64(r.W) / float64(tw)))
+	rows := int(math.Ceil(float64(r.H) / float64(th)))
+	if cols*rows > maxTileDrawCount {
+		factor := float32(math.Sqrt(float64(cols*rows) / float64(maxTileDrawCount)))
+		tw = max(minTileSize, float32(math.Ceil(float64(tw*factor))))
+		th = max(minTileSize, float32(math.Ceil(float64(th*factor))))
+		cols = int(math.Ceil(float64(r.W) / float64(tw)))
+		rows = int(math.Ceil(float64(r.H) / float64(th)))
+	}
+	return tw, th, min(cols*rows, maxTileDrawCount)
+}
+
 func drawTiledBitmap(painter *ui.Painter, r ui.Rect, bmp *ui.Bitmap, opacity float32) {
 	if painter == nil || bmp == nil || r.W <= 0 || r.H <= 0 {
 		return
 	}
 	bw, bh := bmp.Size()
-	tw, th := float32(bw), float32(bh)
+	tw, th, _ := computeSafeTileSize(bw, bh, r)
 	if tw <= 0 || th <= 0 {
 		return
-	}
-	// 防止超小 1px 图或超大高分图平铺过多图元：按合理视觉瓦片尺寸归一化。
-	if tw > 512 || th > 512 {
-		scale := 512 / max(tw, th)
-		tw = max(float32(32), tw*scale)
-		th = max(float32(32), th*scale)
 	}
 	srcRect := ui.Rect{W: float32(bw), H: float32(bh)}
 	tint := ui.RGBA(255, 255, 255, opacity)
 	painter.Clip(r, 0, func() {
+		drawn := 0
 		for y := r.Y; y < r.Y+r.H; y += th {
 			for x := r.X; x < r.X+r.W; x += tw {
+				if drawn >= maxTileDrawCount {
+					return
+				}
 				painter.ImageRegion(bmp, srcRect, ui.Rect{X: x, Y: y, W: tw, H: th}, ui.ImageOptions{Tint: tint})
+				drawn++
 			}
 		}
 	})

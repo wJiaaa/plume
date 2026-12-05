@@ -172,3 +172,71 @@ func TestSkinBackgroundValidationAndPriority(t *testing.T) {
 		t.Fatalf("expected global bg restored after removing skin, got ok=%v eff=%+v", ok, effGlobal)
 	}
 }
+
+func TestSkinCacheKeyChangesWithDataURLAndSafeReadGuards(t *testing.T) {
+	// L3-11: 同 ID 皮肤更换 DataURL 必须产生不同 CacheKey
+	png1 := makeTinyPNG(t)
+	img2 := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img2.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 10, B: 10, A: 255})
+	var buf2 bytes.Buffer
+	if err := png.Encode(&buf2, img2); err != nil {
+		t.Fatalf("encode png2: %v", err)
+	}
+	url1 := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png1)
+	url2 := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf2.Bytes())
+	dir := t.TempDir()
+	eff1, ok1 := ResolveEffective(dir, "same-skin", &SkinBackground{DataURL: url1}, nil, ScopeNewChat)
+	eff2, ok2 := ResolveEffective(dir, "same-skin", &SkinBackground{DataURL: url2}, nil, ScopeNewChat)
+	if !ok1 || !ok2 || eff1.CacheKey == eff2.CacheKey {
+		t.Fatalf("same skin ID with changed DataURL must produce distinct CacheKey: %q vs %q", eff1.CacheKey, eff2.CacheKey)
+	}
+
+	// L3-11: ReadGlobalImageFile 校验根目录边界、禁软链并限制文件体积
+	saved, err := SaveGlobalImage(dir, png1)
+	if err != nil {
+		t.Fatalf("save global: %v", err)
+	}
+	validPath, err := ResolveGlobalFilePath(dir, saved)
+	if err != nil {
+		t.Fatalf("resolve path: %v", err)
+	}
+	got, err := ReadGlobalImageFile(dir, validPath)
+	if err != nil || !bytes.Equal(got, png1) {
+		t.Fatalf("ReadGlobalImageFile valid failed: err=%v len=%d", err, len(got))
+	}
+
+	// 根目录外路径必须拒绝
+	outside := filepath.Join(dir, "chat-999.png")
+	if err := os.WriteFile(outside, png1, 0o600); err != nil {
+		t.Fatalf("write outside: %v", err)
+	}
+	if _, err := ReadGlobalImageFile(dir, outside); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("expected ErrUnsafePath for outside file, got %v", err)
+	}
+
+	// 软链文件必须拒绝
+	linkPath := filepath.Join(Dir(dir), "chat-888.png")
+	if err := os.Symlink(outside, linkPath); err == nil {
+		if _, err := ReadGlobalImageFile(dir, linkPath); !errors.Is(err, ErrUnsafePath) {
+			t.Fatalf("expected ErrUnsafePath for symlink in backgrounds dir, got %v", err)
+		}
+		if _, err := SaveGlobalImageFromFile(dir, linkPath); !errors.Is(err, ErrUnsafePath) {
+			t.Fatalf("expected ErrUnsafePath for symlink import, got %v", err)
+		}
+	}
+
+	// 超出 MaxGlobalFileBytes 的文件必须被拒绝
+	bigPath := filepath.Join(Dir(dir), "chat-777.png")
+	f, err := os.Create(bigPath)
+	if err != nil {
+		t.Fatalf("create big file: %v", err)
+	}
+	if err := f.Truncate(MaxGlobalFileBytes + 10); err != nil {
+		_ = f.Close()
+		t.Fatalf("truncate big file: %v", err)
+	}
+	_ = f.Close()
+	if _, err := ReadGlobalImageFile(dir, bigPath); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("expected ErrFileTooLarge for oversized file, got %v", err)
+	}
+}

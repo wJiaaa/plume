@@ -209,7 +209,11 @@ func ParseMermaid(src string) (*MermaidDoc, error) {
 // RenderMermaid 执行「先 Parse 后 Render」离线矢量排版并经 400 条 LRU 缓存（含负缓存）输出 ui.ParseSVG 结果。
 func RenderMermaid(src string, p theme.Palette) (MermaidResult, error) {
 	pal := PaletteFromTheme(p)
-	cacheKey := fmt.Sprintf("m:%d:%s:%s:%s", pal.DarkKey, pal.Series[0], pal.Text, src)
+	cacheKey := fmt.Sprintf("m:%d:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s",
+		pal.DarkKey,
+		pal.Surface, pal.Card, pal.Subtle, pal.Text, pal.Muted, pal.Border, pal.Edge,
+		pal.Series[0], pal.Series[1], pal.Series[2], pal.Series[3], pal.Series[4],
+		src)
 	if val, err, hit := defaultMermaidCache.Get(cacheKey); hit {
 		return val, err
 	}

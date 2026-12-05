@@ -36,7 +36,7 @@ func parsePieChart(header string, lines []string) (*pieChart, error) {
 		}
 		lbl := sanitizeMermaidLabel(t[:col])
 		val, err := strconv.ParseFloat(strings.TrimSpace(t[col+1:]), 64)
-		if err != nil || val < 0 || lbl == "" {
+		if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 || val > 1e15 || lbl == "" {
 			continue
 		}
 		pc.slices = append(pc.slices, pieSlice{label: lbl, value: val})
@@ -56,9 +56,11 @@ func renderPieSVG(pc *pieChart, pal MermaidPalette) (string, float64, float64) {
 	cx, cy := pad+r, pad+titleH+r
 	legendX, maxLegendW, total := cx+r+32, 110.0, 0.0
 	for _, s := range pc.slices {
-		total += s.value
+		if !math.IsNaN(s.value) && !math.IsInf(s.value, 0) && s.value > 0 {
+			total += s.value
+		}
 	}
-	if total <= 0 {
+	if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
 		total = 1
 	}
 	for _, s := range pc.slices {
@@ -140,7 +142,7 @@ func parseGanttChart(lines []string) (*ganttChart, error) {
 			for _, part := range strings.Split(t[col+1:], ",") {
 				p := strings.TrimSpace(part)
 				if strings.HasSuffix(p, "d") || strings.HasSuffix(p, "h") || strings.HasSuffix(p, "w") {
-					if v, err := strconv.ParseFloat(strings.TrimSpace(p[:len(p)-1]), 64); err == nil && v > 0 {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(p[:len(p)-1]), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 && v <= 1e6 {
 						dur = v
 					}
 				}
@@ -163,7 +165,10 @@ func renderGanttSVG(gc *ganttChart, pal MermaidPalette) (string, float64, float6
 	}
 	maxEnd := 1.0
 	for _, t := range gc.tasks {
-		maxEnd = max(maxEnd, t.start+t.dur)
+		end := t.start + t.dur
+		if !math.IsNaN(end) && !math.IsInf(end, 0) {
+			maxEnd = max(maxEnd, end)
+		}
 	}
 	totalW := pad*2 + labelW + barAreaW
 	totalH := pad*2 + titleH + float64(len(gc.tasks))*rowH + 16

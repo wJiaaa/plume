@@ -51,41 +51,42 @@ func (r *renderCtx) renderSlider(c *ui.Context, n *ResolvedNode) {
 		}
 
 		if !disabled {
+			tr := r.transient()
 			dx, _, held := track.Dragged()
 			if track.PressCanceled() {
-				if r.state.SliderDrag == key {
-					r.state.SliderDrag = ""
-					r.state.SliderAccX = 0
+				if tr.SliderDrag == key {
+					tr.SliderDrag = ""
+					tr.SliderAccX = 0
 				}
 			} else if held {
 				b := track.Bounds()
 				usableW := max(float32(1), b.W-theme.Space16)
-				if r.state.SliderDrag != key {
-					r.state.SliderDrag = key
-					r.state.SliderAccX = 0
+				if tr.SliderDrag != key {
+					tr.SliderDrag = key
+					tr.SliderAccX = 0
 					if px, _, ok := track.PointerPosition(); ok && b.W > 0 {
 						ratio := float64(max(float32(0), min(usableW, px-theme.Space8)) / usableW)
 						next := clampStep(minV+ratio*(maxV-minV), minV, maxV, step)
-						r.state.SliderStart = float32((next - minV) / (maxV - minV))
+						tr.SliderStart = float32((next - minV) / (maxV - minV))
 						cur = next
 						if r.state.SetValue(name, next) {
 							r.persist()
 						}
 					} else {
-						r.state.SliderStart = float32((cur - minV) / (maxV - minV))
+						tr.SliderStart = float32((cur - minV) / (maxV - minV))
 					}
 				} else if dx != 0 {
-					r.state.SliderAccX += dx
-					ratio := float64(r.state.SliderStart) + float64(r.state.SliderAccX/usableW)
+					tr.SliderAccX += dx
+					ratio := float64(tr.SliderStart) + float64(tr.SliderAccX/usableW)
 					next := clampStep(minV+ratio*(maxV-minV), minV, maxV, step)
 					cur = next
 					if r.state.SetValue(name, next) {
 						r.persist()
 					}
 				}
-			} else if r.state.SliderDrag == key {
-				r.state.SliderDrag = ""
-				r.state.SliderAccX = 0
+			} else if tr.SliderDrag == key {
+				tr.SliderDrag = ""
+				tr.SliderAccX = 0
 			}
 			if track.Shortcut(0, ui.KeyLeft) {
 				next := clampStep(cur-step, minV, maxV, step)
@@ -114,8 +115,11 @@ func (r *renderCtx) renderSlider(c *ui.Context, n *ResolvedNode) {
 }
 
 func clampStep(val, minV, maxV, step float64) float64 {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		val = minV
+	}
 	val = max(minV, min(maxV, val))
-	if step > 0 {
+	if step > 0 && !math.IsNaN(step) && !math.IsInf(step, 0) {
 		val = math.Round((minV+math.Round((val-minV)/step)*step)*1e6) / 1e6
 		val = max(minV, min(maxV, val))
 	}
@@ -136,6 +140,11 @@ func (r *renderCtx) renderButton(c *ui.Context, n *ResolvedNode) {
 	btnID := propString(n.Props, "id", "name")
 	if btnID == "" {
 		btnID = fmt.Sprintf("%s:%s", lbl, sendTpl)
+		if n.Path != "" {
+			btnID += "@" + n.Path
+		}
+	} else if n.EachPath != "" {
+		btnID += "@" + n.EachPath
 	}
 	sent := r.state.IsButtonSent(btnID)
 	disabled := !r.opts.Interactive || propBool(n.Props, "disabled") || sent || strings.TrimSpace(sendTpl) == ""
@@ -164,7 +173,17 @@ func (r *renderCtx) renderButton(c *ui.Context, n *ResolvedNode) {
 			if disabled || r.opts.OnSend == nil {
 				return
 			}
-			disp, model := BuildSendPayload(sendTpl, lbl, r.state.Values)
+			evalScope := make(map[string]any, len(n.DataScope)+len(r.state.Values)+len(n.LocalScope))
+			for k, v := range n.DataScope {
+				evalScope[k] = v
+			}
+			for k, v := range r.state.Values {
+				evalScope[k] = v
+			}
+			for k, v := range n.LocalScope {
+				evalScope[k] = v
+			}
+			disp, model := buildSendPayloadWithScope(sendTpl, lbl, evalScope, r.state.Values)
 			if disp == "" {
 				return
 			}

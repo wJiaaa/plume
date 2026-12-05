@@ -13,11 +13,31 @@ import (
 
 // Client 封装多协议 AI 生图客户端，支持并发安全路由记忆与 5 分钟超时保护。
 type Client struct {
-	httpClient *http.Client
-	timeout    time.Duration
+	httpClient           *http.Client
+	timeout              time.Duration
+	allowPrivateDownload bool
 
 	mu     sync.RWMutex
 	routes map[string]Protocol
+}
+
+// SetAllowPrivateDownloadForTest 仅用于本地 httptest 单测放行回环地址图片下载；生产默认严格禁止私网/回环 SSRF。
+func (c *Client) SetAllowPrivateDownloadForTest(allow bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.allowPrivateDownload = allow
+	c.mu.Unlock()
+}
+
+func (c *Client) privateDownloadAllowed() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.allowPrivateDownload
 }
 
 // NewClient 构造双协议生图客户端（httpClient 为 nil 时使用默认超时 5 分钟的客户端）。
