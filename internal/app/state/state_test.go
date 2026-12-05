@@ -71,3 +71,21 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 		t.Fatalf("LeavePluginRailPage 应清空 ActivePluginRailPage，实际=%q", a.ActivePluginRailPage)
 	}
 }
+
+func TestPreviewCleanupMediaReleasesDocMemoryBytes(t *testing.T) {
+	st := &PreviewPanelState{
+		DocMemoryID:    "doc-1",
+		DocMemoryName:  "report.xlsx",
+		DocMemoryBytes: []byte("spreadsheet-payload"),
+	}
+	// ClearMediaResources 供内存文档重载前清理旧渲染态，必须保留 DocMemoryBytes。
+	st.ClearMediaResources()
+	if len(st.DocMemoryBytes) == 0 {
+		t.Fatal("ClearMediaResources 不应提前清空仍在加载中的 DocMemoryBytes")
+	}
+	// CleanupMedia 在关闭标签页或切换文件时释放内存字节。
+	st.CleanupMedia()
+	if st.DocMemoryBytes != nil {
+		t.Fatalf("CleanupMedia 必须释放 DocMemoryBytes，actual len=%d", len(st.DocMemoryBytes))
+	}
+}

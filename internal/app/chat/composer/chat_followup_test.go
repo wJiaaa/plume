@@ -10,6 +10,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 type stubNativeUIPlugin struct{}
@@ -108,5 +109,16 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	pcAfter := v.composerBinding(cp)
 	if got := v.activeFollowupSuggestionFor(sv, &pcAfter, false); got != "" {
 		t.Fatalf("插件停用后不应展示 :followup，got=%q", got)
+	}
+}
+
+func TestQueueItemPreviewStripsInterfaceValues(t *testing.T) {
+	q := session.QueueItem{
+		ID:   "q1",
+		Text: "确认上线\n\n<interface-values>\n{\"env\":\"prod\"}\n</interface-values>",
+	}
+	got := queueItemPreview(q, locales.In("zh-Hans"))
+	if got != "确认上线" {
+		t.Fatalf("队列预览回落 q.Text 时必须剥离 <interface-values>，实际=%q", got)
 	}
 }

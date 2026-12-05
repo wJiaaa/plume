@@ -127,6 +127,13 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 			})
 		})
 	}
+	if bw, ok := win.(interface{ OnBlur(func()) func() }); ok {
+		bw.OnBlur(func() {
+			if a.Update != nil {
+				a.Update(func() { a.ShiftHeld = false })
+			}
+		})
+	}
 	win.OnClosed(func() {
 		a.Update(func() {
 			a.drainPopoutToasts(&pw.PendingToasts)
@@ -283,11 +290,16 @@ func isSingletonPanelKind(kind state.PanelTabKind) bool {
 }
 
 func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) {
+	prevPanelPopout := a.RenderPanelPopout
+	a.RenderPanelPopout = pw
+	defer func() { a.RenderPanelPopout = prevPanelPopout }()
+
 	p, uiFont := a.resolvedWindowPaletteAndFont(c)
 	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
 	c.Root().Background(p.Shell).ObserveInput(func(ev ui.InputEvent) {
 		a.ShiftHeld = ev.Mods&ui.Shift != 0
 	})
+	a.dispatchPanelWindowShortcuts(c, pw)
 
 	headerH := float32(32)
 	leftPad := float32(12)
@@ -334,6 +346,7 @@ func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) 
 			a.Bus.BuildSinglePanelTabContent(c, pw.Tab, p, 0)
 		})
 	})
+	a.buildPanelWindowExtras(c, pw, p, m)
 	if len(pw.PendingToasts) > 0 {
 		for _, t := range pw.PendingToasts {
 			c.AddToast(t)
@@ -378,19 +391,4 @@ func (a *view) closeAllPopoutWindows() {
 	for len(a.PanelWindows) > 0 {
 		a.closePanelWindow(a.PanelWindows[0], true)
 	}
-}
-
-// resetPreviewPopoutState 在预览标签跨窗口弹出或收回时释放 WebView 句柄并重置瞬态交互状态。
-func resetPreviewPopoutState(st *state.PreviewPanelState) {
-	st.TreePopoverOpen = false
-	if st.TreeState != nil {
-		st.TreeState.TreeGen++
-		st.TreeState.StopSearch()
-	}
-	st.ImgView.Dragging, st.ImgView.Gliding = false, false
-	st.ImgView.LastViewW, st.ImgView.LastViewH = 0, 0
-	if st.PdfWebView != nil && !st.PdfWebView.IsDestroyed() {
-		st.PdfWebView.Destroy()
-	}
-	st.PdfWebView, st.NewWebView = nil, nil
 }

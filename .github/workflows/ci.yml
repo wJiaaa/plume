@@ -26,7 +26,7 @@ jobs:
         run: bash scripts/ci/check.sh
 
   macos-race:
-    name: macOS race tests (pkg & core/plugin/theme packages)
+    name: macOS race tests (pkg & all non-shell-root packages)
     runs-on: macos-latest
     env:
       GOWORK: "off"

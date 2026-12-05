@@ -188,13 +188,6 @@ func (a *app) view(c *ui.Context) {
 					if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, narrowDrawer)) {
 						chatContent()
 					}
-					if a.Bus.BuildBackdropLayer != nil {
-						scope := "new_chat"
-						if v := a.CurrentView(); v != nil && len(v.Messages) > 0 {
-							scope = "in_chat"
-						}
-						a.Bus.BuildBackdropLayer(c, p, scope)
-					}
 					a.ChatSplit.StageW = 0
 				})
 			}
@@ -256,6 +249,11 @@ func (a *app) view(c *ui.Context) {
 		singleStacked := isSingleStacked(headerH, openProgress, splitOwnsPanels)
 
 		root.Children(func() {
+			if a.Bus.BuildBackdropLayer != nil {
+				ui.Box(c.Key("backdrop-host-outer")).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
+					a.Bus.BuildBackdropLayer(c, p, "outer")
+				})
+			}
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
 				sidebarrail.BuildTopToolbarControlsForPage(&a.App, c, p, !inStandalonePage, pageToolbarFn)
@@ -275,7 +273,7 @@ func (a *app) view(c *ui.Context) {
 					}
 					buildUnifiedFrame(headerH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, splitOwnsPanels, singleStacked, func() {
 						showTitle := a.hasActiveChatTitle()
-						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Children(func() {
+						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 							topRow := ui.Row(c.Key("chat-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(6).
 								Padding(0, chatPadRight, 0, 10)
 							if showTitle {
@@ -299,9 +297,6 @@ func (a *app) view(c *ui.Context) {
 			if !inStandalonePage && !splitOwnsPanels {
 				panelframe.BuildPanelToggle(&a.App, c, p, headerH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8)
 			}
-			if a.Bus.BuildBackdropLayer != nil {
-				a.Bus.BuildBackdropLayer(c, p, "outer")
-			}
 		})
 	} else {
 		topBarH := max(bar.Height, kit.MainToolbarHeight)
@@ -319,6 +314,11 @@ func (a *app) view(c *ui.Context) {
 		stageH := max(float32(1), winH-topBarH-kit.CardInset-2)
 
 		root.Children(func() {
+			if a.Bus.BuildBackdropLayer != nil {
+				ui.Box(c.Key("backdrop-host-outer")).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
+					a.Bus.BuildBackdropLayer(c, p, "outer")
+				})
+			}
 			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelProgress, splitOwnsPanels, singleStacked)
 			sidebarrail.BuildRail(&a.App, c, p, topBarH)
 
@@ -383,9 +383,6 @@ func (a *app) view(c *ui.Context) {
 			sidebarrail.BuildTopToolbarForPage(&a.App, c, p, navStartX, topBarH, !inStandalonePage, pageToolbarFn)
 			if !inStandalonePage && !splitOwnsPanels {
 				panelframe.BuildPanelToggle(&a.App, c, p, (topBarH-28)/2, panelToggleRight)
-			}
-			if a.Bus.BuildBackdropLayer != nil {
-				a.Bus.BuildBackdropLayer(c, p, "outer")
 			}
 		})
 	}

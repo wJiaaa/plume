@@ -3,6 +3,9 @@ package shell
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -10,8 +13,10 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 )
 
@@ -226,4 +231,165 @@ func (a *app) tryPasteClipboardImageFor(cp *state.ChatPane) bool {
 		a.Bus.NotifyPopoutWindows()
 	}
 	return true
+}
+
+// validateSafeExternalURL 严格校验外链协议，仅放行具备有效 Host 的 http:// 与 https://，拦截 file://、smb://、UNC 与脚本协议。
+func validateSafeExternalURL(rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", errors.New("empty external url")
+	}
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "//") {
+		return "", fmt.Errorf("blocked unsafe external url: %q", trimmed)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid external url: %w", err)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("blocked unsafe url scheme %q: only http/https allowed", u.Scheme)
+	}
+	if strings.TrimSpace(u.Host) == "" {
+		return "", fmt.Errorf("invalid external url without host: %q", trimmed)
+	}
+	return trimmed, nil
+}
+
+// defaultOpenExternalURL 是 Bus.OpenURL 的安全兜底实现，放行前强制校验 http/https。
+func (a *app) defaultOpenExternalURL(rawURL, _ string, _ bool) error {
+	cleanURL, err := validateSafeExternalURL(rawURL)
+	if err != nil {
+		return err
+	}
+	if a.OpenExternalURL != nil {
+		return a.OpenExternalURL(cleanURL)
+	}
+	if a.Bus.MainWindow != nil && a.Bus.MainWindow() != nil {
+		return mygo.Shell.OpenExternal(cleanURL)
+	}
+	return nil
+}
+
+// hasAnyWindowFocused 判断主窗口或任意独立会话窗/面板弹出窗是否正处于前台焦点。
+func (a *app) hasAnyWindowFocused() bool {
+	if a.IsWindowFocused != nil && a.IsWindowFocused() {
+		return true
+	}
+	return deskwin.HasFocusedPopoutWindow(&a.App)
+}
+
+func mergeComposerDraftText(existing, incoming string, appendMode bool) string {
+	if incoming == "" {
+		return existing
+	}
+	if !appendMode || strings.TrimSpace(existing) == "" {
+		return incoming
+	}
+	if strings.HasSuffix(existing, "\n") || strings.HasPrefix(incoming, "\n") {
+		return existing + incoming
+	}
+	return existing + "\n" + incoming
+}
+
+// applyComposerDraft 精准定位目标会话的主屏、双分屏副屏、独立会话窗或离线草稿槽，写入文本与附件并聚焦输入框。
+func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attachPaths []string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(a.ActiveSessionID())
+	}
+	shouldSetText := !(text == "" && (appendMode || len(attachPaths) > 0))
+	applyText := func(dst *pane.ComposerDraftState) {
+		if !shouldSetText {
+			return
+		}
+		next := mergeComposerDraftText(dst.Input, text, appendMode)
+		dst.Input = next
+		dst.PendingDraft = next
+		dst.PendingDraftSet = true
+	}
+
+	if sid != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[sid]; sw != nil && !sw.Closing {
+			cp := sw.EnsurePane()
+			applyText(&cp.Composer.ComposerDraftState)
+			cp.Composer.PendingFocus = true
+			cp.Composer.PendingFocusEnd = true
+			if len(attachPaths) > 0 {
+				a.attachFilePathsFor(cp, attachPaths)
+			}
+			sw.InputDirty = true
+			deskwin.SyncSessionWindowDraftByID(&a.App, sid)
+			if sw.Win != nil {
+				sw.Win.Focus()
+				sw.Win.Update(func() {})
+			}
+			return
+		}
+	}
+
+	var targetPane *state.ChatPane
+	for _, vp := range a.VisiblePanes() {
+		if vp != nil && strings.TrimSpace(vp.SessionID) == sid {
+			targetPane = vp
+			break
+		}
+	}
+	if targetPane == nil && sid == strings.TrimSpace(a.CurrentID) {
+		if active := a.ActivePane(); active != nil && (!a.Panes.IsSplit() || strings.TrimSpace(active.SessionID) == sid) {
+			targetPane = active
+		}
+	}
+	if targetPane != nil {
+		dst := &targetPane.Composer.ComposerDraftState
+		if a.IsLegacyPrimaryPane(targetPane) {
+			dst = &a.ComposerDraftState
+		}
+		applyText(dst)
+		dst.PendingFocus = true
+		dst.PendingFocusEnd = true
+		if len(attachPaths) > 0 {
+			a.attachFilePathsFor(targetPane, attachPaths)
+		}
+		if a.Panes.IsSplit() {
+			a.Panes.SetActive(targetPane.ID)
+		}
+		if sid != "" {
+			if a.Drafts == nil {
+				a.Drafts = map[string]state.SessionDraft{}
+			}
+			snap := state.SessionDraft{
+				Text:        dst.Input,
+				Attachments: append([]state.PendingAttachment(nil), dst.Attachments...),
+				Quotes:      append([]state.DraftQuote(nil), dst.Quotes...),
+			}
+			a.Drafts[sid] = snap
+			a.SessionUIEntryFor(sid).Draft = snap
+		}
+		if a.Update != nil {
+			a.Update(func() {})
+		}
+		return
+	}
+
+	if a.Drafts == nil {
+		a.Drafts = map[string]state.SessionDraft{}
+	}
+	d := a.Drafts[sid]
+	if shouldSetText {
+		d.Text = mergeComposerDraftText(d.Text, text, appendMode)
+	}
+	for _, p := range attachPaths {
+		att, err := deskmedia.LoadFileAttachment(&a.App, p)
+		if err != nil {
+			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			continue
+		}
+		d.Attachments = append(d.Attachments, att)
+	}
+	a.Drafts[sid] = d
+	a.SessionUIEntryFor(sid).Draft = d
+	if a.Update != nil {
+		a.Update(func() {})
+	}
 }

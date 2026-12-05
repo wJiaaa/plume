@@ -65,6 +65,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.SettingsOpen = false
 							a.CmdKOpen = false
 							a.CloseTransientPopovers()
+							a.AgentRuntime.LeaveExtensions()
+							a.LeavePluginRailPage()
 							a.Bus.OpenSession("")
 							showMain()
 						})
@@ -137,6 +139,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								return
 							}
 							a.CloseTransientPopovers()
+							a.AgentRuntime.LeaveExtensions()
+							a.LeavePluginRailPage()
 							a.Bus.TogglePanelKindShortcut(nil, state.PanelTerminal)
 							showMain()
 						})
@@ -152,6 +156,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								return
 							}
 							a.CloseTransientPopovers()
+							a.AgentRuntime.LeaveExtensions()
+							a.LeavePluginRailPage()
 							a.Bus.TogglePanelKindShortcut(nil, state.PanelFiles)
 							showMain()
 						})
@@ -167,6 +173,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								return
 							}
 							a.CloseTransientPopovers()
+							a.AgentRuntime.LeaveExtensions()
+							a.LeavePluginRailPage()
 							a.Bus.TogglePanelKindShortcut(nil, state.PanelGit)
 							showMain()
 						})

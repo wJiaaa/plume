@@ -332,6 +332,7 @@ func (st *PreviewPanelState) CleanupMedia() {
 		st.TreeState = nil
 	}
 	st.ClearMediaResources()
+	st.DocMemoryBytes = nil
 }
 
 // ClosePreviewTreePopovers 关闭主窗口与所有独立弹出面板窗内已打开的预览顶栏文件树浮层。

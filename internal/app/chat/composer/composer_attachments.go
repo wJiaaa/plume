@@ -326,7 +326,7 @@ func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAtta
 		if item.Id == att.Id {
 			targetIdx = len(lbImages)
 		}
-		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath})
+		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
 	}
 	if targetIdx >= 0 && len(lbImages) > 0 {
 		a.OpenImageLightboxFor(paneID, lbImages, targetIdx)

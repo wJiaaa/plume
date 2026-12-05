@@ -327,8 +327,12 @@ func (a *app) wireBus() {
 	a.Bus.OpenMemoryFilePreview = bind2(s, turnhost.OpenMemoryFilePreview)
 	a.Bus.HasExtensionsModalOpen = bind0R(s, turnhost.HasExtensionsModalOpen)
 	a.Bus.RefreshPendingHooks = bind1(s, turnhost.RefreshPendingHooksForWorkspace)
-	a.Bus.ClaimSteward = func(string) error { return errors.New("plugin runtime unavailable") }
-	a.Bus.StopSteward = func() { a.AgentRuntime.Steward = state.StewardBannerState{} }
+	if a.Bus.ClaimSteward == nil {
+		a.Bus.ClaimSteward = func(string) error { return errors.New("plugin runtime unavailable") }
+	}
+	if a.Bus.StopSteward == nil {
+		a.Bus.StopSteward = func() { a.AgentRuntime.Steward = state.StewardBannerState{} }
+	}
 	a.Bus.ApplyCompactionProgress = chattranscript.ApplyCompactionProgressToView
 	a.Bus.TriggerEndpointDiscovery = bind1(s, panelframe.TriggerEndpointDiscoveryForSession)
 	a.Bus.OpenScriptEditor = bind2(s, setdialog.OpenScriptEditor)
@@ -338,16 +342,12 @@ func (a *app) wireBus() {
 	a.Bus.OpenUpdateDialog = bind0(s, deskupdater.OpenUpdateDialog)
 	a.Bus.BuildUpdateDialog = func(c *ui.Context, p theme.Palette) { deskupdater.BuildUpdateDialog(s, c, p) }
 	a.Bus.IsUpdateDialogOpen = bind0R(s, deskupdater.IsUpdateDialogOpen)
-	a.Bus.MainWindow = func() *mygo.Window { return nil }
-	a.Bus.HasAnyWindowFocused = func() bool { return a.IsWindowFocused() }
-	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
-		if a.OpenExternalURL != nil {
-			return a.OpenExternalURL(rawURL)
-		}
-		if a.Bus.MainWindow != nil && a.Bus.MainWindow() != nil {
-			return mygo.Shell.OpenExternal(rawURL)
-		}
-		return nil
+	if a.Bus.MainWindow == nil {
+		a.Bus.MainWindow = func() *mygo.Window { return nil }
+	}
+	a.Bus.HasAnyWindowFocused = a.hasAnyWindowFocused
+	if a.Bus.OpenURL == nil {
+		a.Bus.OpenURL = a.defaultOpenExternalURL
 	}
 	a.Bus.SessionWorktreeMark = func(string) (string, bool, bool, bool) { return "", false, false, false }
 	a.Bus.WorktreeDeleteWarning = func(string) ([]string, int, string, bool) { return nil, 0, "", false }
@@ -355,7 +355,7 @@ func (a *app) wireBus() {
 	a.Bus.RestoreSessionWorktreeIfNeeded = func(string) (string, error) { return "", nil }
 	a.Bus.BuildWorktreeComposerBar = func(*ui.Context, theme.Palette, string) {}
 	a.Bus.SendDiffCommentsToAgent = func(string, string, bool) {}
-	a.Bus.ApplyComposerDraft = func(string, string, bool, []string) {}
+	a.Bus.ApplyComposerDraft = a.applyComposerDraft
 	a.Bus.OpenGlobalScreenshot = func() {}
 	a.Bus.RecordNativeUIDiagnostic = func(string, string, string) {}
 	a.Bus.OpenMemoryDocumentPreview = func(c *ui.Context, sessionID, docID, name string, data []byte) error {

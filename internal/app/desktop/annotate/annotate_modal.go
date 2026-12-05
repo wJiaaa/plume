@@ -117,12 +117,10 @@ func CommitInsertToComposer(a *state.App, m locales.Messages) error {
 	if strings.TrimSpace(outName) == "" {
 		outName = "标注图.png"
 	}
-	att, err := media.SaveImageAttachment(a, outName, raw, "image/png")
-	if err != nil {
+	if err := attachAnnotatedPNGToTarget(a, sess.SessionID, outName, raw); err != nil {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
 	}
-	attachToTargetSession(a, sess.SessionID, att)
 	Close(a)
 	a.PushToast(ui.Toast{Title: m.AnnotateInsertedToast(), Type: "success"})
 	return nil
@@ -175,7 +173,6 @@ func CommitSaveAs(a *state.App, m locales.Messages) error {
 		}
 	}
 	update := a.Update
-	Close(a)
 	go func() {
 		dst, dlgErr := saveDlg(mygo.SaveDialogOptions{
 			Title:       m.AnnotateSaveAs(),
@@ -196,6 +193,9 @@ func CommitSaveAs(a *state.App, m locales.Messages) error {
 			return
 		}
 		notify := func() {
+			if Active(a) == sess {
+				Close(a)
+			}
 			a.PushToast(ui.Toast{Title: m.AnnotateSavedToast(filepath.Base(dst)), Type: "success"})
 		}
 		if update != nil {
@@ -237,12 +237,13 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 			Close(a)
 			return
 		}
-		if backdrop.OverlayShortcut(ui.Cmd, ui.KeyZ) {
+		textInputFocused := sess.Canvas.EditingTextID != 0 && sess.Canvas.TextHandle.Focused(c)
+		if !textInputFocused && backdrop.OverlayShortcut(ui.Cmd, ui.KeyZ) {
 			sess.Doc.Undo()
 		}
-		if backdrop.OverlayShortcut(0, ui.KeyDelete) || backdrop.OverlayShortcut(0, ui.KeyBackspace) {
-			if sess.Canvas.EditingTextID == 0 {
-				sess.Doc.DeleteSelected()
+		if !textInputFocused && (backdrop.OverlayShortcut(0, ui.KeyDelete) || backdrop.OverlayShortcut(0, ui.KeyBackspace)) {
+			if sess.Doc.DeleteSelected() && sess.Doc.FindItem(sess.Canvas.EditingTextID) == nil {
+				sess.Canvas.EditingTextID = 0
 			}
 		}
 
@@ -331,18 +332,51 @@ func readSourceImage(a *state.App, srcPath string) ([]byte, string, error) {
 	return raw, full, err
 }
 
+func attachAnnotatedPNGToTarget(a *state.App, sessionID, outName string, raw []byte) error {
+	if a == nil {
+		return nil
+	}
+	if a.Bus.ApplyComposerDraft != nil {
+		tmpDir, err := os.MkdirTemp("", "plume-annotate-*")
+		if err == nil {
+			defer func() { _ = os.RemoveAll(tmpDir) }()
+			tmpPath := filepath.Join(tmpDir, filepath.Base(outName))
+			if wErr := os.WriteFile(tmpPath, raw, 0o600); wErr == nil {
+				a.Bus.ApplyComposerDraft(sessionID, "", true, []string{tmpPath})
+				return nil
+			}
+		}
+	}
+	att, err := media.SaveImageAttachment(a, outName, raw, "image/png")
+	if err != nil {
+		return err
+	}
+	attachToTargetSession(a, sessionID, att)
+	return nil
+}
+
 func attachToTargetSession(a *state.App, sessionID string, att state.PendingAttachment) {
 	if a == nil {
 		return
 	}
-	if sessionID != "" && sessionID != a.CurrentID {
-		if a.Drafts == nil {
-			a.Drafts = map[string]state.SessionDraft{}
+	sid := strings.TrimSpace(sessionID)
+	if sid != "" {
+		for _, vp := range a.VisiblePanes() {
+			if vp != nil && strings.TrimSpace(vp.SessionID) == sid && !a.IsLegacyPrimaryPane(vp) {
+				vp.Composer.Attachments = append(vp.Composer.Attachments, att)
+				vp.Composer.PendingFocus = true
+				return
+			}
 		}
-		d := a.Drafts[sessionID]
-		d.Attachments = append(d.Attachments, att)
-		a.Drafts[sessionID] = d
-		return
+		if sid != a.CurrentID {
+			if a.Drafts == nil {
+				a.Drafts = map[string]state.SessionDraft{}
+			}
+			d := a.Drafts[sid]
+			d.Attachments = append(d.Attachments, att)
+			a.Drafts[sid] = d
+			return
+		}
 	}
 	a.Attachments = append(a.Attachments, att)
 	a.PendingFocus = true

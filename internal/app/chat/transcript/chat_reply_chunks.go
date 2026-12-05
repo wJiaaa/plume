@@ -3,7 +3,6 @@ package transcript
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -96,13 +95,13 @@ func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bo
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false, false)
 }
 
-// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态与插件启用态返回按签名缓存的对话流条目列表。
-func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态、子窗格标记与插件启用态返回按签名缓存的对话流条目列表。
+func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []state.TranscriptItem {
 	blockingBg := false
 	stripFollowup := false
 	if a != nil && v != nil {
 		blockingBg = cards.HasBlockingBackgroundWork(a, v.Id)
-		stripFollowup = a.IsNativeUIPluginEnabled()
+		stripFollowup = !isChild && a.IsNativeUIPluginEnabled()
 		if stripFollowup && v.Id != "" {
 			if sum, ok := a.FindSession(v.Id); ok && (sum.IsSubsession() || sum.IsChild()) {
 				stripFollowup = false
@@ -276,8 +275,8 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 	})
 }
 
-func (a *view) shouldHideFollowupFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
-	if m == nil || m.Mine || len(m.ToolCalls) > 0 || !a.IsNativeUIPluginEnabled() {
+func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+	if m == nil || m.Mine || !a.IsNativeUIPluginEnabled() {
 		return false
 	}
 	if cp != nil && cp.IsChild() {
@@ -292,8 +291,13 @@ func (a *view) shouldHideFollowupFor(view *state.SessionView, cp *pane.ChatPane,
 	return true
 }
 
+func (a *view) shouldHideFollowupFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+	return a.canUseNativeUIFor(view, cp, m) && len(m.ToolCalls) == 0
+}
+
 // formatMessageForCopy 生成消息复制文本：用户气泡返回干净 SpokenText；
-// 顶层助手回复在插件启用时剥离 :followup[…] 并将 ```ui 原生界面块转为可读文字与标准 Markdown 表格。
+// 顶层助手回复在插件启用时按全代码块索引转换 ```ui 块为可读文字与 Markdown 表格（不受 ToolCalls 阻塞），
+// 并在无工具调用回复中剥离 :followup[…] 建议。
 func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) string {
 	if m == nil {
 		return ""
@@ -304,55 +308,58 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 	text := m.Text
 	if a.shouldHideFollowupFor(view, cp, m) {
 		text = nativeui.StripFollowup(text)
-		states := orderedNativeUIStatesForMessage(view, m)
+	}
+	if a.canUseNativeUIFor(view, cp, m) {
+		states := nativeUIStatesByIndexForMessage(view, m)
 		text = nativeui.RenderMarkdownForCopy(text, func(blockIdx int) *nativeui.BlockState {
-			if blockIdx >= 0 && blockIdx < len(states) {
-				return states[blockIdx]
+			if states == nil {
+				return nil
 			}
-			return nil
+			return states[blockIdx]
 		})
 	}
 	return workflow.RenderChoicesForCopy(text)
 }
 
-func orderedNativeUIStatesForMessage(view *state.SessionView, m *state.ChatMessage) []*nativeui.BlockState {
+func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessage) map[int]*nativeui.BlockState {
 	if view == nil || m == nil {
 		return nil
 	}
-	prefix := fmt.Sprintf("msg:%d:idx:", m.Id)
+	msgPrefix := fmt.Sprintf("msg:%d:idx:", m.Id)
+	seqPrefix := ""
 	if m.Seq >= 0 {
-		prefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
+		seqPrefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
 	}
-	type keyed struct {
-		idx int
-		st  *nativeui.BlockState
+	matchPrefix := func(k string) (int, bool) {
+		if seqPrefix != "" {
+			if idx, ok := parseNativeUIKeyIndex(k, seqPrefix); ok {
+				return idx, true
+			}
+		}
+		if m.Id > 0 {
+			if idx, ok := parseNativeUIKeyIndex(k, msgPrefix); ok {
+				return idx, true
+			}
+		}
+		return 0, false
 	}
-	seen := map[int]*nativeui.BlockState{}
+	states := map[int]*nativeui.BlockState{}
 	for k, raw := range view.NativeUI.Raw {
-		if idx, ok := parseNativeUIKeyIndex(k, prefix); ok && len(raw) > 0 {
-			seen[idx] = nativeui.UnmarshalState(raw)
+		if idx, ok := matchPrefix(k); ok && len(raw) > 0 {
+			states[idx] = nativeui.UnmarshalState(raw)
 		}
 	}
 	for k, raw := range view.NativeUI.Live {
-		if idx, ok := parseNativeUIKeyIndex(k, prefix); ok {
+		if idx, ok := matchPrefix(k); ok {
 			if st, ok := raw.(*nativeui.BlockState); ok && st != nil {
-				seen[idx] = st
+				states[idx] = st
 			}
 		}
 	}
-	if len(seen) == 0 {
+	if len(states) == 0 {
 		return nil
 	}
-	items := make([]keyed, 0, len(seen))
-	for idx, st := range seen {
-		items = append(items, keyed{idx: idx, st: st})
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].idx < items[j].idx })
-	out := make([]*nativeui.BlockState, len(items))
-	for i, it := range items {
-		out[i] = it.st
-	}
-	return out
+	return states
 }
 
 func parseNativeUIKeyIndex(key, prefix string) (int, bool) {

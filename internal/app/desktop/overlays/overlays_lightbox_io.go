@@ -117,7 +117,7 @@ func (a *view) openContentImagesLightboxFor(c *ui.Context, paneID string, imgs [
 				title = fallback
 			}
 		}
-		lbImages = append(lbImages, state.LightboxImage{Title: title, Path: p, Data: d})
+		lbImages = append(lbImages, state.LightboxImage{Title: title, Path: p, Data: d, FromBubble: true})
 	}
 	if paneID != "" {
 		a.OpenImageLightboxFor(paneID, lbImages, index)

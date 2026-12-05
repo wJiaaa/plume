@@ -310,3 +310,71 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 		t.Fatalf("应从 SQLite 恢复 seq:204:idx:1 的持久化值 v-204，实际=%v", got)
 	}
 }
+
+func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
+	// 1. 行内公式 SVG 在浅色/深色/思考块下生成独立着色缓存条目，不再复用默认黑色 currentColor SVG。
+	raw := `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="14" viewBox="0 0 20 14"><text x="0" y="11" fill="currentColor">x</text></svg>`
+	fallback, err := ui.ParseSVG([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lightPal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	darkPal := kit.PlumePalette(true, ui.RGB(51, 156, 255), 0.5)
+	midPal := lightPal
+	midPal.DarkMix = 0.5
+	midPal.Ink = ui.RGBA(123, 125, 127, 1)
+
+	svgLight := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(lightPal, KindReply))
+	svgDark := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindReply))
+	svgThink := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindThinking))
+	svgMid := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(midPal, KindReply))
+
+	if svgLight == nil || svgDark == nil || svgThink == nil || svgMid == nil {
+		t.Fatal("着色后的行内公式 SVG 不应为 nil")
+	}
+	if svgLight == fallback || svgDark == fallback {
+		t.Fatal("包含 currentColor 的行内公式 SVG 必须生成替换色后的新实例")
+	}
+	if svgLight == svgDark {
+		t.Fatal("浅色与深色行内公式必须命中不同色值缓存条目")
+	}
+	if svgDark == svgThink {
+		t.Fatal("正文 Ink 与思考块 InkFaint 必须区分缓存条目")
+	}
+	// 同色再次调用命中 LRU 缓存返回同一指针。
+	if again := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindReply)); again != svgDark {
+		t.Fatal("同公式同色阶应命中 LRU 缓存")
+	}
+
+	// 2. 坏块在流式结束 Seq=-1 与落盘回填 Seq=9 两帧间使用稳定 msg:<id>:idx:<idx> 诊断键，杜绝双次不同键上报。
+	msg := &state.ChatMessage{
+		Id:   77,
+		Seq:  -1,
+		Mine: false,
+		Done: true,
+		Text: "```ui\n<Card><UnknownBadTag /></Card>\n```",
+	}
+	sv := &state.SessionView{Id: "s-diag", Messages: []*state.ChatMessage{msg}}
+	seenKeys := map[string]int{}
+	app := &state.App{
+		CurrentID: "s-diag",
+		Sessions:  []session.Summary{{ID: "s-diag"}},
+		Views:     map[string]*state.SessionView{"s-diag": sv},
+		Bus: state.Bus{
+			RecordNativeUIDiagnostic: func(_, blockKey, _ string) {
+				seenKeys[blockKey]++
+			},
+		},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		opts := OptionsForSession(app, c, lightPal, "", "s-diag", msg.Id, KindReply)
+		uimd.View(c.Key("diag-dedup"), msg.Text, opts)
+	}, 720, 320)
+	tt.Frame()
+	msg.Seq = 9
+	tt.Frame()
+
+	if len(seenKeys) != 1 || seenKeys["msg:77:idx:1"] == 0 {
+		t.Fatalf("Seq 回填前后坏块诊断键必须稳定归一化为 msg:77:idx:1，实际 keys=%v", seenKeys)
+	}
+}

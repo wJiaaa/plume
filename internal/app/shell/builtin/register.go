@@ -193,6 +193,7 @@ func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
 		if p, ok := reg.Plugin(pluginID); ok {
 			syncPluginAgentContribution(a, reg, p)
 		}
+		wireRegisteredPluginBuses(a, reg)
 	}
 	return nil
 }
@@ -228,6 +229,20 @@ func wireRegisteredPluginBuses(a *state.App, reg *stateplugins.Registry) {
 	if p, ok := reg.Plugin(vcsworktree.PluginID); ok {
 		if wtPlugin, ok := p.(*vcsworktree.Plugin); ok {
 			wtPlugin.WireBus(a)
+		}
+	}
+	if p, ok := reg.Plugin("plume.screenshot"); ok && reg.IsEnabled("plume.screenshot") {
+		if sp, ok := p.(*screenshot.Plugin); ok {
+			a.Bus.OpenGlobalScreenshot = sp.TriggerCapture
+		}
+	}
+	if p, ok := reg.Plugin("plume.native-ui"); ok && reg.IsEnabled("plume.native-ui") {
+		if np, ok := p.(*opsnativeui.Plugin); ok {
+			a.Bus.RecordNativeUIDiagnostic = func(sessionID, blockKey, message string) {
+				if reg.IsEnabled("plume.native-ui") && np.Diagnostics() != nil {
+					np.Diagnostics().Record(sessionID, blockKey, message)
+				}
+			}
 		}
 	}
 }

@@ -98,7 +98,7 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 			continue
 		}
 		imageAtts = append(imageAtts, item)
-		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath})
+		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
 	}
 	if len(imageAtts) == 0 {
 		return
@@ -322,6 +322,28 @@ func (a *view) buildConnectMagpieButtonFor(c *ui.Context, pc paneComposer, p the
 			if a.FocusMainWindow != nil {
 				a.FocusMainWindow()
 			}
+		}
+	})
+}
+
+func (a *view) showScreenshotInComposer(isChild bool) bool {
+	return !isChild && a.Prefs.ShowScreenshotInComposer() && a.Bus.OpenGlobalScreenshot != nil &&
+		(a.AgentRuntime.Plugins == nil || a.AgentRuntime.Plugins.IsEnabled("plume.screenshot"))
+}
+
+func (a *view) buildComposerScreenshotButtonFor(c *ui.Context, pc paneComposer, p theme.Palette, m locales.Messages) {
+	shotBtn := ui.ButtonBase(pc.key(c, "composer-screenshot")).Size(28, 28).Radius(p.RBtn).Center().
+		Cursor(ui.CursorPointer).Label(m.SettingsNavScreenshot()).Tooltip(m.ShotTriggerNow())
+	p.Hover(shotBtn)
+	if shotBtn.Hovered() {
+		shotBtn.Background(p.CardHover)
+	}
+	shotBtn.Children(func() {
+		ui.Icon(c, icons.Camera).Size(16, 16).TextColor(p.Ink)
+	})
+	shotBtn.OnClick(func() {
+		if a.Bus.OpenGlobalScreenshot != nil {
+			a.Bus.OpenGlobalScreenshot()
 		}
 	})
 }

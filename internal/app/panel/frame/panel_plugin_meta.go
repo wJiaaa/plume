@@ -4,6 +4,7 @@ package frame
 import (
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -158,4 +159,112 @@ func (a *view) pruneDisabledSessionPanelTabs() {
 			st.ActiveTabID = st.Tabs[0].Id
 		}
 	}
+}
+
+func wrapWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
+	if fn == nil {
+		return nil
+	}
+	return func(opts mygo.WebViewOptions) *mygo.WebView {
+		wv, err := fn(opts)
+		if err != nil {
+			return nil
+		}
+		return wv
+	}
+}
+
+func extractPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
+	if win == nil {
+		return nil
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) *mygo.WebView
+	}); ok {
+		return f.NewWebView
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+	}); ok {
+		return wrapWebViewFactory(f.NewWebView)
+	}
+	return nil
+}
+
+func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, ownerSessionID string, popout bool, newWebView func(mygo.WebViewOptions) *mygo.WebView) {
+	var matchedPW *state.PanelPopoutWindow
+	if a.RenderPanelPopout != nil && a.RenderPanelPopout.Tab == tab {
+		matchedPW = a.RenderPanelPopout
+	} else {
+		for _, pw := range a.PanelWindows {
+			if pw != nil && pw.Tab == tab {
+				matchedPW = pw
+				break
+			}
+		}
+	}
+	if matchedPW != nil {
+		popout = true
+		ownerSessionID = matchedPW.OwnerSessionID
+		sessionID = matchedPW.OwnerSessionID
+		newWebView = extractPopoutWebViewFactory(matchedPW.Win)
+	}
+	if sessionID == "" && a.RenderPane != nil && a.RenderPane.SessionID != "" {
+		sessionID = a.RenderPane.SessionID
+	}
+	if sessionID == "" && a.AgentRuntime.Plugins != nil {
+		sessionID = a.AgentRuntime.Plugins.ActiveStageSessionID()
+	}
+	if sessionID == "" {
+		sessionID = a.ActiveSessionID()
+	}
+	if !popout {
+		ownerSessionID = sessionID
+		newWebView = wrapWebViewFactory(a.NewWebView)
+	}
+	return sessionID, ownerSessionID, popout, newWebView
+}
+
+// pruneDisabledPopoutPanelWindows 遍历关闭已停用插件对应的独立弹出面板窗并清理其句柄与标签资源。
+func (a *view) pruneDisabledPopoutPanelWindows(c *ui.Context) bool {
+	if a == nil || a.App == nil || len(a.PanelWindows) == 0 {
+		return false
+	}
+	var stale []*state.PanelPopoutWindow
+	for _, pw := range a.PanelWindows {
+		if pw == nil || pw.Closing || pw.Tab == nil || isBuiltinPanelKind(pw.Tab.Kind) {
+			continue
+		}
+		if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.PanelTabContributorFor(string(pw.Tab.Kind), locales.Messages{}) != nil {
+			continue
+		}
+		stale = append(stale, pw)
+	}
+	if len(stale) == 0 {
+		return false
+	}
+	for _, pw := range stale {
+		if c != nil && pw.Tab != nil {
+			pw.Tab.Handle.CancelFocus(c)
+		}
+		if a.Bus.ClosePanelWindow != nil {
+			a.Bus.ClosePanelWindow(pw, true)
+			continue
+		}
+		next := a.PanelWindows[:0]
+		for _, cur := range a.PanelWindows {
+			if cur != pw {
+				next = append(next, cur)
+			}
+		}
+		a.PanelWindows = next
+		pw.Closing = true
+		if pw.Win != nil {
+			pw.Win.Close()
+		}
+		if a.Bus.CleanupPanelTab != nil {
+			a.Bus.CleanupPanelTab(pw.Tab)
+		}
+	}
+	return true
 }

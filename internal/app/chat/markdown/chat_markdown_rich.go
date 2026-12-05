@@ -2,10 +2,13 @@
 package markdown
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -18,6 +21,109 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+const inlineMathCacheCap = 400
+
+type inlineMathSVGEntry struct {
+	key string
+	svg *ui.SVG
+}
+
+type inlineMathLRU struct {
+	mu    sync.Mutex
+	ll    *list.List
+	items map[string]*list.Element
+}
+
+var coloredInlineMathCache = &inlineMathLRU{
+	ll:    list.New(),
+	items: make(map[string]*list.Element, inlineMathCacheCap),
+}
+
+func (c *inlineMathLRU) get(key string) (*ui.SVG, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		c.ll.MoveToFront(el)
+		return el.Value.(*inlineMathSVGEntry).svg, true
+	}
+	return nil, false
+}
+
+func (c *inlineMathLRU) put(key string, svg *ui.SVG) {
+	if svg == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		el.Value.(*inlineMathSVGEntry).svg = svg
+		c.ll.MoveToFront(el)
+		return
+	}
+	el := c.ll.PushFront(&inlineMathSVGEntry{key: key, svg: svg})
+	c.items[key] = el
+	for c.ll.Len() > inlineMathCacheCap {
+		tail := c.ll.Back()
+		if tail == nil {
+			break
+		}
+		delete(c.items, tail.Value.(*inlineMathSVGEntry).key)
+		c.ll.Remove(tail)
+	}
+}
+
+func quantizeChannel(v uint8) uint8 {
+	if v == 255 {
+		return 255
+	}
+	q := ((int(v) + 4) / 8) * 8
+	if q > 255 {
+		return 255
+	}
+	return uint8(q)
+}
+
+func inlineMathTargetColor(p theme.Palette, kind OptionKind) ui.Color {
+	col := p.Ink
+	if kind == KindThinking {
+		col = p.InkFaint
+	}
+	// 明暗过渡中间帧量化色阶，避免 60fps 逐帧插值撑爆 SVG LRU 缓存；稳态保留精确色值。
+	if p.DarkMix > 0.01 && p.DarkMix < 0.99 {
+		col = ui.RGBA(quantizeChannel(col.R), quantizeChannel(col.G), quantizeChannel(col.B), float32(quantizeChannel(col.A))/255.0)
+	}
+	return col
+}
+
+func cssRGBA(col ui.Color) string {
+	if col.A == 255 {
+		return fmt.Sprintf("rgb(%d,%d,%d)", col.R, col.G, col.B)
+	}
+	a := math.Round(float64(col.A)/255.0*100) / 100
+	s := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", a), "0"), ".")
+	if s == "" {
+		s = "0"
+	}
+	return fmt.Sprintf("rgba(%d,%d,%d,%s)", col.R, col.G, col.B, s)
+}
+
+func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col ui.Color) *ui.SVG {
+	if rawSVG == "" || !strings.Contains(rawSVG, "currentColor") {
+		return fallback
+	}
+	key := fmt.Sprintf("%s|%.1f|%02x%02x%02x%02x", tex, size, col.R, col.G, col.B, col.A)
+	if cached, ok := coloredInlineMathCache.get(key); ok {
+		return cached
+	}
+	coloredRaw := strings.ReplaceAll(rawSVG, "currentColor", cssRGBA(col))
+	parsed, err := ui.ParseSVG([]byte(coloredRaw))
+	if err != nil || parsed == nil {
+		return fallback
+	}
+	coloredInlineMathCache.put(key, parsed)
+	return parsed
+}
+
 // bindRichMarkdownOptions 启用 ExtDollarMath 并注册行内/块级公式、Mermaid 图表与 ```ui 原生界面块渲染回调。
 func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOptionBinding, kind OptionKind, allowNativeUI bool) {
 	opts.Extensions = parser.Default | parser.ExtDollarMath
@@ -26,14 +132,18 @@ func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOption
 		if err != nil || res.SVG == nil {
 			return markdown.InlineObject{}, false
 		}
-		svg := res.SVG
+		rawSVG := res.RawSVG
+		fallbackSVG := res.SVG
+		_ = coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(b.P, kind))
 		return markdown.InlineObject{
 			Width:  res.Width,
 			Height: res.Ascent,
 			Depth:  res.Descent,
 			Draw: func(painter *ui.Painter, r ui.Rect) {
 				// 必须走 Painter.Image（drawSVG 管线）而非 Painter.Icon：
-				// MyGo 的 drawIcon 经 text.System.Mask 持锁后再调 svgFonts.Shape 会死锁含 <text> 的 SVG。
+				// MyGo 的 drawIcon 经 text.System.Mask 持锁后再调 svgFonts.Shape 会死锁含 <text> 的 SVG；
+				// 绘制前按当前 Palette（含 DarkMix 插值）替换 currentColor 并走量化 LRU 缓存，确保深色与过渡态可读。
+				svg := coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(b.P, kind))
 				painter.Image(svg, r, ui.Contain)
 			},
 		}, true
@@ -151,11 +261,31 @@ func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *
 	// 异步加载该会话已持久化的原生界面块状态（最多 200 块）。
 	a.ensureSessionNativeUIStatesLoaded(view, resolvedSID)
 
-	persistKey := fmt.Sprintf("msg:%d:idx:%d", b.MsgID, cb.Index)
+	msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", b.MsgID, cb.Index)
+	persistKey := msgPersistKey
 	if ownerMsg != nil && ownerMsg.Seq >= 0 {
 		persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, cb.Index)
+		if view != nil && view.NativeUI.Live != nil && b.MsgID > 0 {
+			if prev, ok := view.NativeUI.Live[msgPersistKey]; ok {
+				if _, exists := view.NativeUI.Live[persistKey]; !exists {
+					view.NativeUI.Live[persistKey] = prev
+				}
+				delete(view.NativeUI.Live, msgPersistKey)
+			}
+		}
+	}
+	diagKey := persistKey
+	if b.MsgID > 0 {
+		diagKey = msgPersistKey
 	}
 	blockState := resolveBlockState(view, persistKey)
+	paneKey := strings.TrimSpace(b.PaneID)
+	if paneKey == "" && a.RenderPopout != nil {
+		paneKey = "popout:" + a.RenderPopout.SessionID
+	}
+	if paneKey == "" {
+		paneKey = "primary"
+	}
 
 	// 仅顶层助手完整回复允许交互；用户气泡、子会话、流式未完与中断/失败后一律禁用。
 	interactive := kind == KindReply && !isSubsession && !streaming &&
@@ -163,6 +293,7 @@ func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *
 
 	opts := nativeui.RenderOptions{
 		Key:           renderKey,
+		PaneKey:       paneKey,
 		Interactive:   interactive,
 		ReducedMotion: a.ReduceMotion(c),
 		Labels:        labels,
@@ -190,7 +321,7 @@ func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *
 
 	if diag, err := nativeui.Render(c, b.P, cb.Code(), blockState, opts); err != nil {
 		if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.Bus.RecordNativeUIDiagnostic != nil {
-			a.Bus.RecordNativeUIDiagnostic(resolvedSID, persistKey, diag.Message)
+			a.Bus.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
 		}
 		a.buildCodeBlock(c, cb, b.P, b.MsgID, b.SessionID, b.PaneID)
 	}

@@ -46,3 +46,63 @@ func TestApplicationMenuGitShortcutIsRAndCmdBIgnoredInStandalonePages(t *testing
 		t.Fatalf("侧栏切换菜单项异常：%+v", sidebarItem)
 	}
 }
+
+type fakeFocusWin struct {
+	nativeFocused bool
+	onFocusFn     func()
+	onBlurFn      func()
+	updates       int
+	invalidates   int
+}
+
+func (w *fakeFocusWin) IsFocused() bool { return w.nativeFocused }
+func (w *fakeFocusWin) OnFocus(fn func()) func() {
+	w.onFocusFn = fn
+	return func() { w.onFocusFn = nil }
+}
+func (w *fakeFocusWin) OnBlur(fn func()) func() { w.onBlurFn = fn; return func() { w.onBlurFn = nil } }
+func (w *fakeFocusWin) Update(fn func()) {
+	w.updates++
+	if fn != nil {
+		fn()
+	}
+}
+func (w *fakeFocusWin) Invalidate() { w.invalidates++ }
+
+func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
+	popoutNotified := 0
+	focusCallback := 0
+	a := &state.App{
+		OverlayUIState: state.OverlayUIState{ShiftHeld: true},
+		Bus: state.Bus{
+			OnMainWindowFocused: func() { focusCallback++ },
+			NotifyPopoutWindows: func() { popoutNotified++ },
+		},
+	}
+	win := &fakeFocusWin{nativeFocused: true}
+	offFocus, offBlur := bindMainWindowFocusBridge(a, win)
+	defer offFocus()
+	defer offBlur()
+
+	if !a.IsWindowFocused() {
+		t.Fatal("初始聚焦窗口应返回 true")
+	}
+
+	// 即使系统原生 win.IsFocused() 延迟一帧尚未变成 false，OnBlur 当帧仍必须立刻返回 false 并触发 Invalidate。
+	win.onBlurFn()
+	if a.IsWindowFocused() {
+		t.Fatal("OnBlur 触发后 IsWindowFocused 必须立即返回 false")
+	}
+	if a.ShiftHeld {
+		t.Fatal("OnBlur 触发后应清零 ShiftHeld")
+	}
+	if win.invalidates == 0 || popoutNotified == 0 {
+		t.Fatalf("OnBlur 应立即触发 Invalidate 与弹出窗刷新：inv=%d pop=%d", win.invalidates, popoutNotified)
+	}
+
+	// 重新获焦后立即恢复为 true 并通知 OnMainWindowFocused。
+	win.onFocusFn()
+	if !a.IsWindowFocused() || focusCallback != 1 {
+		t.Fatalf("OnFocus 后应恢复聚焦态并调用 OnMainWindowFocused：focused=%v cb=%d", a.IsWindowFocused(), focusCallback)
+	}
+}

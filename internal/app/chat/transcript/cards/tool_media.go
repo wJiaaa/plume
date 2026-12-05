@@ -176,7 +176,7 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 func buildToolImageThumbRow(a *state.App, c *ui.Context, paneID, keyPrefix string, images []toolMediaImage, p theme.Palette) {
 	lbImages := make([]state.LightboxImage, len(images))
 	for i, img := range images {
-		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path}
+		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, FromBubble: true}
 	}
 	ui.Row(c.Key(keyPrefix + "-imgs")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		for idx, item := range images {

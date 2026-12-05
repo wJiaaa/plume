@@ -48,6 +48,7 @@ type ComposerFitMetrics struct {
 	PermIconW           float32
 	ShowPlanChip        bool
 	HideSkinStudio      bool
+	ShowScreenshot      bool
 	PlanChipFullW       float32
 	PlanChipIconW       float32
 	HasMeter            bool
@@ -87,8 +88,11 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 }
 
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
-	// 左侧组：附件按钮 + 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
+	// 左侧组：附件按钮 + 截图快捷（Level 2 收起）+ 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
 	leftW := ComposerBarButtonSize
+	if m.ShowScreenshot && level < ComposerFitNoMeter {
+		leftW += composerBarGap + ComposerBarButtonSize
+	}
 	if !m.HideSkinStudio && level < ComposerFitNoMeter {
 		leftW += composerBarGap + ComposerBarButtonSize
 	}
@@ -172,6 +176,7 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		PermIconW:           ComposerBarButtonSize,
 		ShowPlanChip:        showPlan,
 		HideSkinStudio:      isChild,
+		ShowScreenshot:      a.showScreenshotInComposer(isChild),
 		PlanChipFullW:       34 + planTextW,
 		PlanChipIconW:       ComposerBarButtonSize,
 		HasMeter:            hasCtx,
@@ -223,6 +228,10 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 			attBtn.OnClick(func() {
 				a.openAttachmentsDialogFor(pc)
 			})
+
+			if showMeterAndStudio && a.showScreenshotInComposer(isChild) {
+				a.buildComposerScreenshotButtonFor(c, pc, p, m)
+			}
 
 			if showMeterAndStudio && !isChild {
 				studioBtn := ui.ButtonBase(pc.key(c, "composer-skin-studio")).Size(28, 28).Radius(p.RBtn).Center().

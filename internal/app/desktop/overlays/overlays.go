@@ -60,10 +60,18 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		}
 	}
 
+	leaveStandalonePages := func() {
+		a.AgentRuntime.LeaveExtensions()
+		a.LeavePluginRailPage()
+	}
+
 	// 常用动作
 	add(CmdKEntry{
 		ID: "act-new", Group: m.CmdKGroupAction(), Title: m.MenuNewChat(), Subtitle: kit.ShortcutLabel("N"), Icon: icons.SquarePen,
-		Run: func(_ *ui.Context) { a.Bus.OpenSession("") },
+		Run: func(_ *ui.Context) {
+			leaveStandalonePages()
+			a.Bus.OpenSession("")
+		},
 	}, "new chat")
 	if cur, ok := a.FindSession(a.CurrentID); ok && !cur.Archived {
 		pinLabel := m.CmdKPinCurrent()
@@ -119,25 +127,37 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	}
 	add(CmdKEntry{
 		ID: "act-panel", Group: m.CmdKGroupPanel(), Title: panelLabel, Subtitle: kit.CtrlShortcutLabel("`"), Icon: icons.SquareTerminal,
-		Run: func(c *ui.Context) { a.Bus.TogglePanelKindShortcut(c, state.PanelTerminal) },
+		Run: func(c *ui.Context) {
+			leaveStandalonePages()
+			a.Bus.TogglePanelKindShortcut(c, state.PanelTerminal)
+		},
 	}, "terminal")
 	hasSession := strings.TrimSpace(a.ActiveSessionID()) != ""
 	hasCWD := strings.TrimSpace(a.CurrentSessionCWD()) != ""
 	if hasSession && hasCWD {
 		add(CmdKEntry{
 			ID: "act-files-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenFiles(), Subtitle: kit.ShortcutLabel("P"), Icon: icons.FolderOpen,
-			Run: func(c *ui.Context) { a.Bus.OpenFilesPanel(c) },
+			Run: func(c *ui.Context) {
+				leaveStandalonePages()
+				a.Bus.OpenFilesPanel(c)
+			},
 		}, "files", "tree", "explorer")
 	}
 	if hasCWD {
 		add(CmdKEntry{
 			ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("R"), Icon: icons.GitBranch,
-			Run: func(c *ui.Context) { a.Bus.OpenGitPanel(c) },
+			Run: func(c *ui.Context) {
+				leaveStandalonePages()
+				a.Bus.OpenGitPanel(c)
+			},
 		}, "git", "diff", "commit")
 	}
 	add(CmdKEntry{
 		ID: "act-skin-studio", Group: m.CmdKGroupPanel(), Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
-		Run: func(c *ui.Context) { a.Bus.OpenSkinStudioPanel(c) },
+		Run: func(c *ui.Context) {
+			leaveStandalonePages()
+			a.Bus.OpenSkinStudioPanel(c)
+		},
 	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
 
 	// 去处：独立页面与设置总入口

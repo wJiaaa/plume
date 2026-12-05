@@ -77,6 +77,7 @@ type OverlayUIState struct {
 	TargetSessionID      string
 	RenderPane           *ChatPane
 	RenderPopout         *SessionPopoutWindow
+	RenderPanelPopout    *PanelPopoutWindow
 	ActivePluginRailPage string
 }
 
@@ -88,6 +89,9 @@ type LightboxImage struct {
 	Root string
 	// Data 为可选的 base64 内联图片数据（如仅携带 Data 的工具结果图片）。
 	Data string
+	// FromBubble 显式标记该图是否来自聊天消息气泡或输入框附件（标注完成后回填输入框），
+	// 避免生图画廊或本地文件图片因 Root 为空被误判。
+	FromBubble bool
 }
 
 type ImageLightboxState struct {

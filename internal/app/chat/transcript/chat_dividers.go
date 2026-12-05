@@ -188,3 +188,37 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
 	})
 }
+
+// spliceTranscriptPlanItem 当当前会话队首为计划审批卡时，将其插入消息流末尾并置于运行行（ItemTail）之前。
+func spliceTranscriptPlanItem(items []state.TranscriptItem, pa *state.PendingApproval) []state.TranscriptItem {
+	if pa == nil {
+		return items
+	}
+	planItem := state.TranscriptItem{
+		Kind: state.ItemPlanApproval,
+		Key:  "plan-approval-" + pa.Req.ID,
+	}
+	out := make([]state.TranscriptItem, 0, len(items)+2)
+	out = append(out, items...)
+	if len(out) > 0 {
+		last := &out[len(out)-1]
+		if last.Kind == state.ItemTail {
+			tail := *last
+			out[len(out)-1] = planItem
+			return append(out, tail)
+		}
+		if last.HasTail {
+			tail := state.TranscriptItem{
+				Kind:          state.ItemTail,
+				Key:           "transcript-tail",
+				TopGap:        6,
+				TurnMessages:  last.TurnMessages,
+				LastReplyMsg:  last.LastReplyMsg,
+				SessionActive: last.SessionActive,
+			}
+			last.HasTail = false
+			return append(out, planItem, tail)
+		}
+	}
+	return append(out, planItem)
+}

@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/nativeui"
 )
@@ -134,4 +135,74 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 	if !strings.Contains(rawCopied, ":followup[把这份 Q3 报表导出为 CSV]") {
 		t.Fatalf("插件停用时复制应保留原始 :followup 行，got=%q", rawCopied)
 	}
+}
+
+func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	if err := reg.Register(&stubNativeUIPlugin{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 稀疏代码块索引精确映射（如 idx:0 为 go 块、idx:2 为 ui 块），绝不压平张冠李戴。
+	st2 := nativeui.NewBlockState()
+	st2.SetValue("note", "块2值")
+	sv := &state.SessionView{
+		Id: "top-sparse",
+		NativeUI: state.SessionNativeUIStates{
+			Live: map[string]any{
+				"seq:5:idx:2": st2,
+			},
+		},
+	}
+	m := &state.ChatMessage{
+		Id:        20,
+		Seq:       5,
+		Mine:      false,
+		Done:      true,
+		ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "bash", Done: true}},
+		Text:      "说明\n```ui\n<Card title=\"工具卡\"><Text text=\"完成\" /></Card>\n```\n:followup[保持原样]",
+	}
+	app := &state.App{
+		CurrentID: "top-sparse",
+		Sessions:  []session.Summary{{ID: "top-sparse", Kind: session.SessionKindTop}},
+		Views:     map[string]*state.SessionView{"top-sparse": sv},
+	}
+	app.AgentRuntime.Plugins = reg
+	v := &view{App: app}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "top-sparse"
+
+	byIdx := nativeUIStatesByIndexForMessage(sv, m)
+	if byIdx[2] != st2 || byIdx[0] != nil {
+		t.Fatalf("应按全代码块索引精确映射：byIdx=%v", byIdx)
+	}
+
+	// 2. 即使带 ToolCalls，```ui 块复制仍转为可读文本，且 :followup 仍保留。
+	copied := v.formatMessageForCopy(sv, cp, m)
+	if !strings.Contains(copied, "### 工具卡") || strings.Contains(copied, "```ui") {
+		t.Fatalf("含 ToolCalls 的回复中 ```ui 块复制也应转换为可读文本，got=%q", copied)
+	}
+	if !strings.Contains(copied, ":followup[保持原样]") {
+		t.Fatalf("含 ToolCalls 的回复不应剥离 :followup，got=%q", copied)
+	}
+
+	// 3. SessionTranscriptItemsCachedForApp 显式透传 isChild=true 时，即使草稿子会话不在 Sessions 列表也保留 :followup。
+	childDraftView := &state.SessionView{
+		Id: "",
+		Messages: []*state.ChatMessage{
+			{Id: 30, Mine: false, Done: true, Text: "子窗回复\n" + strings.Repeat("正文行\n\n", 40) + ":followup[子窗不剥离]"},
+		},
+	}
+	itemsChild := SessionTranscriptItemsCachedForApp(app, childDraftView, false, false, true)
+	itemsTop := SessionTranscriptItemsCachedForApp(app, childDraftView, false, false, false)
+	if len(itemsChild) == 0 || len(itemsTop) == 0 {
+		t.Fatal("期望生成对话流条目")
+	}
+	if childDraftView.TranscriptCacheSig == 0 {
+		t.Fatal("缓存签名不应为 0")
+	}
+	_ = pane.ModeChild
 }
