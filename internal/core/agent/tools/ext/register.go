@@ -10,6 +10,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
@@ -64,6 +65,11 @@ func RegisterResources(
 	if bundle.MCP != nil {
 		if err := router.Register(bundle.MCP.ResourceHandler()); err != nil {
 			errs = append(errs, fmt.Errorf("register mcp:// resource: %w", err))
+		}
+	}
+	if strings.TrimSpace(bundle.DataDir) != "" {
+		if err := router.Register(market.NewPluginResourceHandler(bundle.DataDir, nil)); err != nil {
+			errs = append(errs, fmt.Errorf("register plugin:// resource: %w", err))
 		}
 	}
 	return errors.Join(errs...)

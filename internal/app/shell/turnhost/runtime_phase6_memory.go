@@ -326,3 +326,25 @@ func commitDecodedMarketIcons(s *state.App, decoded map[string]*ui.Bitmap) {
 		}
 	})
 }
+
+func runMarketUpdateAllAsync(s *state.App) {
+	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil {
+		return
+	}
+	if s.AgentRuntime.MarketAutoUpdater == nil {
+		s.AgentRuntime.MarketAutoUpdater = coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{
+			Client: s.AgentRuntime.MarketClient,
+			Store:  s.AgentRuntime.MarketStore,
+		})
+	}
+	upd, pctx := s.AgentRuntime.MarketAutoUpdater, lifeCtxOrBg(s)
+	go func() {
+		sum := upd.RunOnce(pctx, true)
+		postUI(s, func() {
+			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+			if len(sum.Updated) > 0 {
+				refreshAfterMarketMutation(s, fmt.Sprintf("已更新 %d 项扩展", len(sum.Updated)))
+			}
+		})
+	}()
+}

@@ -229,6 +229,7 @@ type Host struct {
 	launcher SandboxLauncher
 	clock    Clock
 	uiBatch  *UIBatch
+	steward  *stewardController
 
 	closed atomic.Bool
 
@@ -271,7 +272,7 @@ func New(cfg Config) *Host {
 		cfg.Clock = uibatch.RealClock{}
 	}
 	if cfg.HostAPI.Major == 0 {
-		cfg.HostAPI = pluginapi.V1Range
+		cfg.HostAPI = pluginapi.V1_1Range
 	}
 	if cfg.Target == "" {
 		cfg.Target = CurrentPlatform()
@@ -316,6 +317,7 @@ func New(cfg Config) *Host {
 		launcher:      cfg.Launcher,
 		clock:         cfg.Clock,
 		uiBatch:       cfg.UIBatch,
+		steward:       newStewardController(),
 		builtins:      make(map[string]*builtinEntry),
 		externals:     make(map[string]*externalPlugin),
 		allInsts:      make(map[*runningInstance]struct{}),

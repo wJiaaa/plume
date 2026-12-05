@@ -12,7 +12,6 @@ import (
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -63,21 +62,17 @@ func BuildDetailView(
 				})
 			})
 
-			// 2. 普通插件当前阶段提示条。
-			if !entry.CanDirectInstall() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key: "market-detail-p10-note", Tone: feedback.BannerInfo, Icon: icons.Info,
-					Detail: "当前版本已支持直接一键安装「技能合集」与「连接器」；原生外部插件的 OS 沙箱执行与一键安装将在 Phase 10 正式开放。",
-				})
-			}
-
-			// 3. 已安装合集/连接器的「前往已安装管理」快捷卡片。
+			// 2. 已安装条目的「前往已安装管理」快捷卡片。
 			if installed && entry.CanDirectInstall() {
 				targetTab := stateext.TabSkills
 				targetLabel := "前往 技能 › 已安装 管理"
-				if entry.Kind == coremarket.KindConnector {
+				switch entry.Kind {
+				case coremarket.KindConnector:
 					targetTab = stateext.TabConnectors
 					targetLabel = "前往 连接器 › 已安装 配置密钥与工具"
+				case coremarket.KindPlugin:
+					targetTab = stateext.TabPlugins
+					targetLabel = "前往 插件 › 已安装 管理"
 				}
 				ui.Row(c.Key("market-detail-manage-bar")).FillWidth().Padding(theme.Space10, theme.Space12).
 					Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).

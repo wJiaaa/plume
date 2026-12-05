@@ -316,5 +316,6 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}
 		stopWG.Wait()
 	}
+	h.reconcileStewardAfterRefresh()
 	return cat, nil
 }

@@ -36,6 +36,9 @@ type KindHeaderSpec struct {
 	ShowProject    bool
 	ShowAddSkill   bool
 	ShowAddConn    bool
+	ShowNewPlugin  bool
+	OutdatedCount  int
+	AutoUpdateOn   bool
 
 	OnSelectTab     func(tab stateext.HubTab)
 	OnRefresh       func()
@@ -43,6 +46,9 @@ type KindHeaderSpec struct {
 	OnWriteSkill    func()
 	OnOpenSkillDir  func()
 	OnAddConnector  func()
+	OnCreatePlugin  func()
+	OnUpdateAll     func()
+	OnToggleAutoUpd func()
 }
 
 // BuildBreadcrumbs 绘制窗口顶行（或无顶栏兜底）面包屑：「插件市场 › 分类 [› 名称]」。
@@ -153,6 +159,20 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 						st.Market.CloseMenu()
 						spec.OnAddConnector()
 					},
+				})
+			}
+			if spec.OutdatedCount > 0 && spec.OnUpdateAll != nil {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "market-update-all", Label: "全部更新", Icon: icons.Download,
+					Tone: action.ToneAccent, Size: action.SizeMD,
+					OnClick: spec.OnUpdateAll,
+				})
+			}
+			if spec.ShowNewPlugin && spec.OnCreatePlugin != nil {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "market-create-plugin", Label: "新建插件", Icon: icons.Plus,
+					Tone: action.TonePrimary, Size: action.SizeMD,
+					OnClick: spec.OnCreatePlugin,
 				})
 			}
 		})

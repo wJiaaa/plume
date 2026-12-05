@@ -10,6 +10,7 @@ import (
 
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/theme"
@@ -58,11 +59,20 @@ func buildPluginsReserveTab(c *ui.Context, p theme.Palette, st *stateext.HubStat
 			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 					ui.Text(c, lbl.PluginsPhaseTitle).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-					display.Badge(c, p, display.BadgeSpec{Key: "ext-plugins-p10-badge", Text: "Phase 10", Tone: display.BadgeInfo})
+					display.Badge(c, p, display.BadgeSpec{Key: "ext-plugins-p10-badge", Text: "OS 沙箱已就绪", Tone: display.BadgeSuccess})
 				})
 				ui.Text(c, lbl.PluginsPhaseDetail).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
 			})
 		})
+
+		if len(host.PluginSources) > 0 {
+			ui.Column(c.Key("ext-plugins-sources-sec")).FillWidth().Children(func() {
+				extmarket.BuildShelfHeader(c, p, "ext-plugins-src-hd", "已安装原生插件", len(host.PluginSources), "", false, nil)
+				extmarket.BuildCardGrid(c, "ext-plugins-src-grid", cols, len(host.PluginSources), func(idx int) {
+					buildInstalledPluginSourceCard(c, p, st, host.PluginSources[idx])
+				})
+			})
+		}
 
 		entries := stateext.FilterPlugins(host.Plugins, st.PluginsQuery)
 		ui.Column(c.Key("ext-plugins-reserved-sec")).FillWidth().Children(func() {
@@ -114,6 +124,39 @@ func buildPluginReserveCard(c *ui.Context, p theme.Palette, st *stateext.HubStat
 				display.Badge(c, p, display.BadgeSpec{Text: statusText, Tone: tone, Dot: true})
 			})
 			ui.Text(c, meta).FontSize(theme.FontCaption).TextColor(p.InkFaint).MaxLines(2)
+		})
+	})
+}
+
+func buildInstalledPluginSourceCard(c *ui.Context, p theme.Palette, st *stateext.HubState, src coremarket.ResolvedPluginSource) {
+	originText := "市场"
+	switch src.Origin {
+	case coremarket.OriginLocal:
+		originText = "本地"
+	case coremarket.OriginEnvPath:
+		originText = "开发路径"
+	case coremarket.OriginBuiltin:
+		originText = "内置"
+	}
+	card := ui.Row(c.Key("ext-plugin-src-"+src.ID)).FillWidth().FillHeight().MinHeight(84).
+		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).Radius(p.RCard).AlignItems(ui.Start)
+	bg, border := extmarket.CardSurfaceColors(p, card.Hovered(), false)
+	p.Hover(card.Background(bg).Border(1, border))
+	card.Children(func() {
+		extmarket.BuildEntryIcon(c, p, src.ID, st.Market.IconForEntryOrID(src.ID, src.Dir, ""), 40, p.RBtn, false)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Text(c, src.ID).Font("monospace").FontSize(theme.FontControl).
+					FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+				display.Badge(c, p, display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
+			})
+			detail := src.Dir
+			if src.SDKCompat.Notice != "" {
+				detail = src.SDKCompat.Notice
+			}
+			if detail != "" {
+				ui.Text(c, detail).FontSize(theme.FontCaption).TextColor(p.InkFaint).MaxLines(2)
+			}
 		})
 	})
 }

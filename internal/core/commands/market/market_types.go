@@ -66,9 +66,9 @@ func (e Entry) EffectiveCategory() string {
 	return UnfiledCategory
 }
 
-// CanDirectInstall 报告该条目是否属于不依赖 Node.js 的纯配置/Markdown 跨端条目，可在当前版本直接安装。
+// CanDirectInstall 报告该条目是否可由市场直接下载、校验并解包安装到本地（涵盖技能合集、连接器与原生插件）。
 func (e Entry) CanDirectInstall() bool {
-	return e.Kind == KindSkill || e.Kind == KindConnector
+	return e.Kind == KindSkill || e.Kind == KindConnector || e.Kind == KindPlugin
 }
 
 // InstalledItem 记录已通过 Plume 市场安装到本机的技能合集或连接器元数据。

@@ -45,11 +45,14 @@ const (
 	// MaxToolsPerManifest / MaxHooksPerManifest / MaxCapabilitiesPerManifest 是清单数组上限。
 	MaxToolsPerManifest        = 32
 	MaxHooksPerManifest        = 3
-	MaxCapabilitiesPerManifest = 5
+	MaxCapabilitiesPerManifest = 7
 )
 
 // V1Range 是 Plume v1.0 宿主与 SDK 共同支持的 API 版本区间 [1.0, 1.0]。
 var V1Range = VersionRange{Major: 1, MinMinor: 0, MaxMinor: 0}
+
+// V1_1Range 是 Plume v1.1 宿主向后兼容支持的 API 版本区间 [1.0, 1.1]（兼容 v1.0 插件并新增 Steward 会话代管能力）。
+var V1_1Range = VersionRange{Major: 1, MinMinor: 0, MaxMinor: 1}
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -203,17 +206,19 @@ func (e HookEvent) Validate() error {
 type Capability string
 
 const (
-	CapUIPublish       Capability = "ui.publish"
-	CapWorkspaceRead   Capability = "workspace.read"
-	CapWorkspaceWrite  Capability = "workspace.write"
-	CapProcessExec     Capability = "process.exec"
-	CapApprovalRequest Capability = "approval.request"
+	CapUIPublish         Capability = "ui.publish"
+	CapWorkspaceRead     Capability = "workspace.read"
+	CapWorkspaceWrite    Capability = "workspace.write"
+	CapProcessExec       Capability = "process.exec"
+	CapApprovalRequest   Capability = "approval.request"
+	CapSessionObserveAll Capability = "session.observe.all"
+	CapSessionManage     Capability = "session.manage"
 )
 
-// ValidCapability 报告 c 是否为 v1 支持的受控能力名称。
+// ValidCapability 报告 c 是否为 v1.x 支持的受控能力名称。
 func ValidCapability(c Capability) bool {
 	switch c {
-	case CapUIPublish, CapWorkspaceRead, CapWorkspaceWrite, CapProcessExec, CapApprovalRequest:
+	case CapUIPublish, CapWorkspaceRead, CapWorkspaceWrite, CapProcessExec, CapApprovalRequest, CapSessionObserveAll, CapSessionManage:
 		return true
 	default:
 		return false

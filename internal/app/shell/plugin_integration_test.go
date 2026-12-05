@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -73,6 +75,59 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	for _, want := range []string{"原生 AI 工作台 · MyGo", "版本与更新"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("expected about page text %q in %q", want, h.tester.Texts())
+		}
+	}
+}
+
+func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.settle()
+
+	stopped := false
+	h.app.Bus.StopSteward = func() {
+		stopped = true
+		h.app.AgentRuntime.Steward = state.StewardBannerState{}
+	}
+	h.app.AgentRuntime.Steward = state.StewardBannerState{
+		Active:      true,
+		PluginID:    "com.plume.steward",
+		DisplayName: "Steward Probe",
+		RelayNotice: "由「Steward Probe」代管转话（来源未经本机用户核实；已禁止「以后不再问」）",
+	}
+	h.app.Approvals = []*state.PendingApproval{{
+		Req: agent.ApprovalRequest{
+			ID:          "req-steward-1",
+			SessionID:   h.app.CurrentID,
+			ToolName:    "bash",
+			Title:       "运行命令",
+			Detail:      "echo hi",
+			AllowAlways: true,
+			Subject:     "bash:echo",
+		},
+	}}
+	h.settle()
+
+	if !h.tester.HasText("Steward Probe") || !h.tester.HasText("停止代管") {
+		t.Fatalf("Steward 代管横幅未渲染：%q", h.tester.Texts())
+	}
+	if _, foundAlways := h.tester.Find("总是允许"); foundAlways {
+		t.Fatalf("Steward 代管期间审批卡严禁出现「总是允许」按钮：%q", h.tester.Texts())
+	}
+	if _, foundAlwaysAlt := h.tester.Find("以后不再问"); foundAlwaysAlt {
+		t.Fatalf("Steward 代管期间审批卡严禁出现「以后不再问」按钮：%q", h.tester.Texts())
+	}
+	if err := h.tester.Click("停止代管"); err != nil {
+		t.Fatalf("点击停止代管失败：%v", err)
+	}
+	h.settle()
+	if !stopped || h.app.AgentRuntime.Steward.Active {
+		t.Fatal("点击停止代管后应立即收回代管权并关闭横幅")
+	}
+	// 停止代管后，带 AllowAlways=true 的审批卡应恢复展示永久授权选项。
+	if _, okAllow := h.tester.Find("总是允许"); !okAllow {
+		if _, okAlt := h.tester.Find("以后不再问"); !okAlt {
+			t.Fatalf("停止代管后应恢复审批卡的「总是允许/以后不再问」选项：%q", h.tester.Texts())
 		}
 	}
 }

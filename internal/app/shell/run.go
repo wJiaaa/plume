@@ -16,7 +16,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskbridge "plume/internal/app/desktop/bridge"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/commands/market"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -72,6 +74,23 @@ func Run() {
 	pluginRT := pluginruntime.New(dataDir, update)
 	a.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.PluginSurfaces.SetSurfaces)
+	pluginRT.SetStewardSummaryCallback(func(active bool, pluginID, displayName, relayNotice string) {
+		update(func() {
+			a.AgentRuntime.Steward = state.StewardBannerState{
+				Active:      active,
+				PluginID:    pluginID,
+				DisplayName: displayName,
+				RelayNotice: relayNotice,
+			}
+		})
+	})
+	a.Bus.ClaimSteward = func(pluginID string) error {
+		_, err := pluginRT.ClaimSteward(pluginID)
+		return err
+	}
+	a.Bus.StopSteward = func() {
+		pluginRT.StopSteward()
+	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -161,6 +180,52 @@ func Run() {
 		deskmedia.GarbageCollectMediaAsync(&a.App)
 		deskmedia.PruneOrphanScratchAsync(&a.App)
 		pluginRT.StartAsync(appCtx)
+		watchDirs := append([]string{
+			filepath.Join(dataDir, "plugins"),
+			filepath.Join(dataDir, "local-plugins"),
+		}, filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...)
+		pluginRT.WatchPluginDirs(appCtx, watchDirs, func() {
+			update(func() {
+				turnhost.InvalidateExtensionsHubCache(&a.App)
+			})
+		})
+		if a.AgentRuntime.MarketClient != nil && a.AgentRuntime.MarketStore != nil {
+			autoUpd := market.NewAutoUpdater(market.AutoUpdaterConfig{
+				Client:   a.AgentRuntime.MarketClient,
+				Store:    a.AgentRuntime.MarketStore,
+				Interval: market.DefaultAutoUpdateInterval,
+				Enabled:  true,
+				IsIdle: func() bool {
+					resCh := make(chan bool, 1)
+					update(func() {
+						idle := true
+						for _, v := range a.Views {
+							if v != nil && v.Cancel != nil {
+								idle = false
+								break
+							}
+						}
+						resCh <- idle
+					})
+					select {
+					case idle := <-resCh:
+						return idle
+					case <-appCtx.Done():
+						return false
+					case <-time.After(2 * time.Second):
+						return false
+					}
+				},
+				OnUpdated: func(sum market.UpdateAllSummary) {
+					update(func() {
+						a.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = a.AgentRuntime.MarketStore.ListInstalled()
+						turnhost.InvalidateExtensionsHubCache(&a.App)
+					})
+				},
+			})
+			a.AgentRuntime.MarketAutoUpdater = autoUpd
+			autoUpd.Start(appCtx)
+		}
 		go watchGateway(appCtx, dataDir, win.Update, a)
 		setproviders.StartModelCatalogSync(&a.App, appCtx)
 	})

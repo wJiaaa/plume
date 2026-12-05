@@ -117,6 +117,30 @@ func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
 				dismiss.OnClick(func() { a.ErrorText = "" })
 			})
 		}
+		if a.AgentRuntime.Steward.Active {
+			notice := a.AgentRuntime.Steward.RelayNotice
+			if notice == "" {
+				notice = "当前会话由插件「" + a.AgentRuntime.Steward.DisplayName + "」代管/代答（已禁用「以后不再问」）"
+			}
+			p.Motion(
+				ui.Row(c.Key("steward-active-banner")).FillWidth().Padding(8, 16).Gap(8).
+					AlignItems(ui.Center).Background(p.Accent.Alpha(0.11)).BorderWidth(0, 0, 1, 0).BorderColor(p.Accent.Alpha(0.28)),
+				motion.Collapse(),
+			).Children(func() {
+				ui.Icon(c, icons.ShieldCheck).Size(14, 14).TextColor(p.Accent).Shrink(0)
+				ui.Text(c, notice).FontSize(12.5).TextColor(p.Ink).Grow(1).MinWidth(0)
+				stopBtn := ui.ButtonBase(c.Key("steward-stop-btn")).Height(24).Padding(0, 10).Radius(p.RSM).
+					Background(p.Card).Border(1, p.Line).Cursor(ui.CursorPointer).Label("停止代管")
+				stopBtn.OnClick(func() {
+					if a.Bus.StopSteward != nil {
+						a.Bus.StopSteward()
+					}
+				})
+				stopBtn.Children(func() {
+					ui.Text(c, "停止代管").FontSize(12).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+				})
+			})
+		}
 		switch {
 		case view != nil && view.Loading:
 			// 冷会话加载记录期间保留消息区占位与底部输入框，避免从欢迎页切入时整页空白闪一下。

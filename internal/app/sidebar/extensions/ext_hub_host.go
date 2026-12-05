@@ -85,6 +85,9 @@ type HubHost struct {
 	OnUninstallMarketEntry func(entry coremarket.Entry)
 	OnLoadMarketReadme     func(entry coremarket.Entry)
 	OnTryMarketPrompt      func(prompt string)
+	OnCreatePluginWithAI   func()
+	OnUpdateAllMarket      func()
+	PluginSources          []coremarket.ResolvedPluginSource
 
 	OnToggleSkill      func(skillPath string, enabled bool) error
 	OnToggleCollection func(collectionID string, enabled bool) error
@@ -236,6 +239,8 @@ func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState
 		ShowProject:        tab == stateext.TabSkills && installed,
 		ShowAddSkill:       tab == stateext.TabSkills && (host.OnWriteSkillWithAgent != nil || host.OnOpenPersonalSkillsDir != nil),
 		ShowAddConn:        tab == stateext.TabConnectors,
+		ShowNewPlugin:      tab == stateext.TabPlugins && host.OnCreatePluginWithAI != nil,
+		OutdatedCount:      countOutdatedMarketEntries(st.Market.Catalog),
 		OnRefresh: func() {
 			if host.OnRefresh != nil {
 				host.OnRefresh()
@@ -247,6 +252,8 @@ func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState
 		OnSelectProject: host.OnSelectProject,
 		OnWriteSkill:    host.OnWriteSkillWithAgent,
 		OnOpenSkillDir:  host.OnOpenPersonalSkillsDir,
+		OnCreatePlugin:  host.OnCreatePluginWithAI,
+		OnUpdateAll:     host.OnUpdateAllMarket,
 		OnAddConnector: func() {
 			st.ActionError = ""
 			st.Market.SetFilter(stateext.TabConnectors, stateext.FilterInstalled)
@@ -346,4 +353,14 @@ func resolveBreadcrumbLeaf(st *stateext.HubState, host HubHost) string {
 		return st.DrillCollectionID
 	}
 	return ""
+}
+
+func countOutdatedMarketEntries(snap coremarket.CatalogSnapshot) int {
+	n := 0
+	for _, e := range snap.Entries {
+		if snap.IsOutdated(e) {
+			n++
+		}
+	}
+	return n
 }

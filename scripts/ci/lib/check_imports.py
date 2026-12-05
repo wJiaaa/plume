@@ -517,6 +517,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/prompt",
         "plume/internal/core/agent/tools",
         "plume/internal/core/commands",
+        "plume/internal/core/commands/market",
         "plume/internal/core/llm",
         "plume/internal/core/llm/anthropic",
         "plume/internal/core/llm/ops",
@@ -824,6 +825,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/runtime/lsp",
         "plume/internal/core/agent/runtime/mcp",
         "plume/internal/core/agent/runtime/websearch",
+        "plume/internal/core/commands/market",
         "plume/internal/core/commands/memory",
         "plume/internal/core/commands/skills",
         "plume/internal/core/commands/symbols",
@@ -855,6 +857,7 @@ ALLOWED_MATRIX = {
     "plume/internal/core/commands/market": {
         "plume/internal/core/agent/runtime/mcp/store",
         "plume/internal/core/commands/skills",
+        "plume/internal/core/workspace/resources",
     },
     "plume/internal/core/commands/memory": {
         "plume/internal/infra/redact",

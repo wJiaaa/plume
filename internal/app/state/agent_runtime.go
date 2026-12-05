@@ -43,6 +43,14 @@ type RepoScriptsCacheState struct {
 	Scripts []corescripts.ProjectScript
 }
 
+// StewardBannerState 保存主会话顶部展示的插件代管会话（Steward）只读快照（零 pluginhost 依赖）。
+type StewardBannerState struct {
+	Active      bool
+	PluginID    string
+	DisplayName string
+	RelayNotice string
+}
+
 // AgentRuntimeState 汇聚 Prompt 预设存储、临时区管理器、项目告警缓存、Phase 4 工作流运行态与 Phase 5 诊断/脚本运行态。
 type AgentRuntimeState struct {
 	PromptPresets     *prompt.PresetStore
@@ -66,10 +74,12 @@ type AgentRuntimeState struct {
 	RunningScripts   map[string]*envreg.RunningScriptInfo
 	RepoScriptsCache RepoScriptsCacheState
 
-	// Phase 6 扩展生态运行时与界面状态
+	// Phase 6 / Phase 10 扩展生态运行时与界面状态
 	ExtBundle         *toolsext.Bundle
 	MarketClient      *market.Client
 	MarketStore       *market.Store
+	MarketAutoUpdater *market.AutoUpdater
+	Steward           StewardBannerState
 	ExtHubCache       any
 	SidebarNav        stateext.SidebarNavState
 	ExtensionsHub     stateext.HubState

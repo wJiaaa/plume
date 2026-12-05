@@ -95,6 +95,9 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 		OnUninstallMarketEntry: func(entry coremarket.Entry) { uninstallMarketEntry(s, entry) },
 		OnLoadMarketReadme:     func(entry coremarket.Entry) { loadMarketReadmeAsync(s, entry) },
 		OnTryMarketPrompt:      func(prompt string) { startPromptInNewChat(s, prompt) },
+		OnCreatePluginWithAI:   func() { startPromptInNewChat(s, "$plume-plugin ") },
+		OnUpdateAllMarket:      func() { runMarketUpdateAllAsync(s) },
+		PluginSources:          coremarket.ResolvePluginSources(s.DataDir, os.Getenv("PLUME_PLUGIN_PATHS"), nil, coremarket.DefaultHostSDKVersion),
 		OnCopyText: func(text string) {
 			if c != nil {
 				c.WriteClipboard(text)

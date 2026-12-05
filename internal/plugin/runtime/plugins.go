@@ -33,7 +33,7 @@ func New(dataDir string, update func(fn func())) *Runtime {
 		DataDir:     dataDir,
 		Launcher:    pluginsandbox.DefaultLauncher(),
 		TrustPolicy: pluginhost.ReleaseTrustPolicy(),
-		HostAPI:     pluginapi.V1Range,
+		HostAPI:     pluginapi.V1_1Range,
 	}, update)
 }
 

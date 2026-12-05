@@ -1,4 +1,4 @@
-// 声明式插件 UI 动作路由与实例代际防串投校验（DispatchAction*）。
+// 声明式插件 UI 动作路由、实例代际防串投校验（DispatchAction*）与独占 Steward 会话代管控制状态机。
 package pluginhost
 
 import (
@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -178,4 +180,135 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 	slotReleased = true
 	ext.releaseSlot(inst, true)
 	return nil
+}
+
+type stewardController struct {
+	mu       sync.RWMutex
+	state    pluginapi.StewardControlState
+	onChange func(pluginapi.StewardControlState)
+}
+
+func newStewardController() *stewardController {
+	return &stewardController{}
+}
+
+func (sc *stewardController) get() pluginapi.StewardControlState {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	return sc.state
+}
+
+func (sc *stewardController) setCallback(fn func(pluginapi.StewardControlState)) {
+	sc.mu.Lock()
+	sc.onChange = fn
+	sc.mu.Unlock()
+}
+
+func (sc *stewardController) setState(next pluginapi.StewardControlState) pluginapi.StewardControlState {
+	sc.mu.Lock()
+	changed := sc.state != next
+	sc.state = next
+	cb := sc.onChange
+	sc.mu.Unlock()
+	if changed && cb != nil {
+		cb(next)
+	}
+	return next
+}
+
+func (sc *stewardController) clear() pluginapi.StewardControlState {
+	return sc.setState(pluginapi.StewardControlState{})
+}
+
+// StewardState 返回宿主当前的独占代管会话状态快照（线程安全）。
+func (h *Host) StewardState() pluginapi.StewardControlState {
+	if h == nil || h.steward == nil {
+		return pluginapi.StewardControlState{}
+	}
+	return h.steward.get()
+}
+
+// IsStewardActive 报告当前是否处于插件代管会话状态（激活期间强制禁用「以后不再问」）。
+func (h *Host) IsStewardActive() bool {
+	return h.StewardState().Active
+}
+
+// SetStewardCallback 注册代管状态变更回调（例如向 UI 主线程推送横幅状态与开关同步）。
+func (h *Host) SetStewardCallback(fn func(pluginapi.StewardControlState)) {
+	if h == nil || h.steward == nil {
+		return
+	}
+	h.steward.setCallback(fn)
+}
+
+// ClaimSteward 独占授权指定插件接管会话管理（manage: "sessions"）。
+// 仅允许当前已发现、处于 StatusEnabled 且声明了 CapSessionManage 的插件接管；
+// 若宿主正在由另一插件代管，本次调用将原子撤销原插件的代管权并切换为新插件。
+func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, error) {
+	if h == nil || h.steward == nil || h.closed.Load() {
+		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+	entry, ok := h.findCatalogPlugin(id)
+	if !ok {
+		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeNotFound, "plugin not found in catalog")
+	}
+	if entry.Status != StatusEnabled {
+		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "disabled or untrusted plugin cannot manage sessions")
+	}
+	if !slices.Contains(entry.Capabilities, pluginapi.CapSessionManage) {
+		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare session.manage capability")
+	}
+
+	observe := pluginapi.StewardObserveNone
+	if slices.Contains(entry.Capabilities, pluginapi.CapSessionObserveAll) {
+		observe = pluginapi.StewardObserveAll
+	}
+	displayName := strings.TrimSpace(entry.DisplayName)
+	if displayName == "" {
+		displayName = entry.ID
+	}
+	next := pluginapi.StewardControlState{
+		Active:         true,
+		PluginID:       entry.ID,
+		DisplayName:    displayName,
+		ObserveScope:   observe,
+		ManageScope:    pluginapi.StewardManageSessions,
+		StartedAtUnix:  h.clock.Now().Unix(),
+		ForbidAlwaysOK: true,
+	}
+	return h.steward.setState(next), nil
+}
+
+// StopSteward 立即收回当前所有插件的会话代管权。
+func (h *Host) StopSteward() pluginapi.StewardControlState {
+	if h == nil || h.steward == nil {
+		return pluginapi.StewardControlState{}
+	}
+	return h.steward.setState(pluginapi.StewardControlState{})
+}
+
+func (h *Host) findCatalogPlugin(id string) (PluginEntry, bool) {
+	cat := h.List()
+	for _, p := range cat.Plugins {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return PluginEntry{}, false
+}
+
+// reconcileStewardAfterRefresh 在目录刷新后核验当前代管插件是否仍然启用且保有 session.manage 权限，否则立即收回代管权。
+func (h *Host) reconcileStewardAfterRefresh() {
+	cur := h.StewardState()
+	if !cur.Active {
+		return
+	}
+	entry, ok := h.findCatalogPlugin(cur.PluginID)
+	if !ok || entry.Status != StatusEnabled || !slices.Contains(entry.Capabilities, pluginapi.CapSessionManage) {
+		h.StopSteward()
+	}
 }

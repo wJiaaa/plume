@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -227,10 +226,10 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 		t.Fatalf("连接器解析异常：%+v", resConn.MCPServers)
 	}
 
-	// 3. 普通插件当前阶段应返回明确提示错误。
+	// 3. 原生插件同样可直装解包至 <DataDir>/plugins/<id>。
 	pluginEntry, _ := snap.FindEntry("native-demo")
-	if _, err := st.Install(context.Background(), client, pluginEntry); !errors.Is(err, ErrUnsupportedInstallKind) {
-		t.Fatalf("普通插件应返回 ErrUnsupportedInstallKind，got=%v", err)
+	if resPlug, err := st.Install(context.Background(), client, pluginEntry); err != nil || resPlug.Item.Kind != KindPlugin {
+		t.Fatalf("原生插件应正常安装至 plugins/<id>，err=%v res=%+v", err, resPlug)
 	}
 
 	// 4. 卸载技能合集清理磁盘与登记。

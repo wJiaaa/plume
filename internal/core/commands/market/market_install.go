@@ -158,6 +158,8 @@ func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (Insta
 		return s.commitSkillInstall(entry, staging)
 	case KindConnector:
 		return s.commitConnectorInstall(entry, staging)
+	case KindPlugin:
+		return s.commitPluginInstall(entry, staging)
 	default:
 		return InstallResult{}, ErrUnsupportedInstallKind
 	}
@@ -256,9 +258,12 @@ func (s *Store) Uninstall(id string) (InstalledItem, error) {
 	if !ok {
 		return InstalledItem{}, os.ErrNotExist
 	}
-	if it.Kind == KindSkill && strings.TrimSpace(it.Dir) != "" {
+	if (it.Kind == KindSkill || it.Kind == KindPlugin) && strings.TrimSpace(it.Dir) != "" {
 		cleanDir := filepath.Clean(it.Dir)
 		expectedRoot := filepath.Clean(filepath.Join(s.rootDir, "skills"))
+		if it.Kind == KindPlugin {
+			expectedRoot = filepath.Clean(s.pluginsDir())
+		}
 		if rel, err := filepath.Rel(expectedRoot, cleanDir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 			if err := os.RemoveAll(cleanDir); err != nil {
 				return InstalledItem{}, err

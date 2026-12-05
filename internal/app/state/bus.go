@@ -105,6 +105,8 @@ type Bus struct {
 	CheckForUpdates                   func(manual bool)
 	InstallPendingUpdate              func()
 	RelaunchForUpdate                 func()
+	ClaimSteward                      func(pluginID string) error
+	StopSteward                       func()
 
 	// 桌面宿主、浮层编排与多窗口协同
 	HandleFilesDropCopy          func(st *FilesPanelState, paths []string) bool

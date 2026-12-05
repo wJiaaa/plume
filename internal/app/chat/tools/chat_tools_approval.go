@@ -331,7 +331,8 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 					}
 				})
 				ui.Spacer(c)
-				if req.AllowAlways {
+				// 插件代管会话（Steward）期间严禁沉淀永久白名单（「以后不再问」）。
+				if req.AllowAlways && !a.AgentRuntime.Steward.Active {
 					alwaysTip := m.ApprovalAllowAlwaysTooltip()
 					if req.Subject != "" {
 						alwaysTip = m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)

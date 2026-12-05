@@ -69,6 +69,9 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 	}
 	h.closed.Store(true)
 	h.closeStarted = true
+	if h.steward != nil {
+		h.steward.clear()
+	}
 	doneCh := make(chan struct{})
 	h.closeDone = doneCh
 

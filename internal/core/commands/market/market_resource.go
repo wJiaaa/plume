@@ -1,0 +1,143 @@
+// market_resource.go 实现只读 plugin://<name>[/<relPath>] 资源协议处理器，
+// 按优先级安全列出已安装插件并读取插件目录内的只读文件，严格防路径穿越与软链逃逸。
+package market
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"plume/internal/core/workspace/resources"
+)
+
+const maxPluginResourceBytes int64 = 512 * 1024
+
+// NewPluginResourceHandler 返回只读的 plugin:// 资源处理器，支持列出已安装插件与读取其目录内文本文件。
+func NewPluginResourceHandler(dataDir string, envPathsFn func() string) resources.Handler {
+	getEnv := func() string {
+		if envPathsFn != nil {
+			return envPathsFn()
+		}
+		return os.Getenv("PLUME_PLUGIN_PATHS")
+	}
+	return resources.ReadOnly(&resources.FuncHandler{
+		SchemeName: resources.SchemePlugin,
+		Desc:       "只读访问已安装插件根目录及文档/资源文件（plugin://<name>/<path>）",
+		ListFn: func(_ context.Context, _ resources.Scope) ([]resources.Entry, error) {
+			sources := ResolvePluginSources(dataDir, getEnv(), nil, DefaultHostSDKVersion)
+			out := make([]resources.Entry, 0, len(sources))
+			for _, src := range sources {
+				if src.Dir == "" {
+					continue
+				}
+				desc := fmt.Sprintf("来源：%s", src.Origin)
+				if src.SDKCompat.Notice != "" {
+					desc += " · " + src.SDKCompat.Notice
+				}
+				out = append(out, resources.Entry{
+					Value:       "plugin://" + src.ID,
+					Description: desc,
+				})
+			}
+			return out, nil
+		},
+		ResolveFn: func(_ context.Context, parsed resources.ParsedURL, _ resources.Scope) (resources.Resource, error) {
+			if len(parsed.Segments) == 0 {
+				return resources.Resource{}, resources.ErrInvalidURL
+			}
+			pluginID := parsed.Segments[0]
+			sources := ResolvePluginSources(dataDir, getEnv(), nil, DefaultHostSDKVersion)
+			var matched *ResolvedPluginSource
+			for i := range sources {
+				if sources[i].ID == pluginID {
+					matched = &sources[i]
+					break
+				}
+			}
+			if matched == nil || matched.Dir == "" {
+				return resources.Resource{}, resources.ErrNotFound
+			}
+			if len(parsed.Segments) == 1 {
+				return listPluginRootResource(matched.ID, matched.Dir)
+			}
+			relPath := strings.Join(parsed.Segments[1:], "/")
+			return readPluginSubfileResource(matched.ID, matched.Dir, relPath)
+		},
+	})
+}
+
+func listPluginRootResource(pluginID, root string) (resources.Resource, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return resources.Resource{}, resources.ErrNotFound
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# plugin://%s\n\n", pluginID)
+	for _, de := range entries {
+		name := de.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		if de.IsDir() {
+			fmt.Fprintf(&b, "- plugin://%s/%s/\n", pluginID, name)
+		} else {
+			fmt.Fprintf(&b, "- plugin://%s/%s\n", pluginID, name)
+		}
+	}
+	return resources.Resource{
+		URL:         "plugin://" + pluginID,
+		Content:     b.String(),
+		ContentType: "text/markdown",
+		Label:       "插件 " + pluginID,
+		Origin:      resources.OriginPlugin(pluginID),
+	}, nil
+}
+
+func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resource, error) {
+	if strings.ContainsRune(relPath, '\x00') {
+		return resources.Resource{}, resources.ErrInvalidURL
+	}
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return resources.Resource{}, resources.ErrNotFound
+	}
+	clean := filepath.Clean(filepath.Join(rootReal, filepath.FromSlash(relPath)))
+	rel, err := filepath.Rel(rootReal, clean)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return resources.Resource{}, resources.ErrInvalidURL
+	}
+	linfo, err := os.Lstat(clean)
+	if err != nil || !linfo.Mode().IsRegular() || linfo.Mode()&os.ModeSymlink != 0 {
+		return resources.Resource{}, resources.ErrNotFound
+	}
+	targetReal, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return resources.Resource{}, resources.ErrNotFound
+	}
+	if r2, err := filepath.Rel(rootReal, targetReal); err != nil || strings.HasPrefix(r2, "..") {
+		return resources.Resource{}, resources.ErrInvalidURL
+	}
+	f, err := os.Open(targetReal)
+	if err != nil {
+		return resources.Resource{}, resources.ErrNotFound
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxPluginResourceBytes+1))
+	if err != nil {
+		return resources.Resource{}, err
+	}
+	content := string(raw)
+	if int64(len(raw)) > maxPluginResourceBytes {
+		content = string(raw[:maxPluginResourceBytes]) + "\n[… 资源超过 512 KiB 已截断 …]"
+	}
+	return resources.Resource{
+		URL:         "plugin://" + pluginID + "/" + filepath.ToSlash(rel),
+		Content:     content,
+		ContentType: "text/plain",
+		Label:       pluginID + "/" + filepath.ToSlash(rel),
+		Origin:      resources.OriginPlugin(pluginID),
+	}, nil
+}
