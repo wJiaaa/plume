@@ -51,6 +51,7 @@ type TurnRequest struct {
 	OnPlanApproved      func(enableAuto bool)
 	MaxSteps            int
 	DisableTools        bool
+	ToolFilter          SessionToolFilter
 	ProviderID          string
 	ModelID             string
 	Pricing             *llm.ModelPricing
@@ -99,6 +100,7 @@ type Agent struct {
 	resources   *resources.Router
 	fileChanges *filechanges.Manager
 	deliveryBus *delivery.Bus
+	toolFilter  SessionToolFilter
 	rt          runtimeHandles
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
@@ -170,14 +172,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	if maxSteps <= 0 {
 		maxSteps = defaultMaxSteps
 	}
-	var toolDefs []llm.ToolDefinition
-	var toolMetas []prompt.ToolMeta
-	var hooks []Hook
-	if a.registry != nil && !req.DisableTools {
-		toolDefs = a.registry.DefinitionsFor(turn.isTopLevel)
-		toolMetas = a.registry.ToolMetasFor(turn.isTopLevel)
-		hooks = a.registry.Hooks()
-	}
+	toolDefs, toolMetas, hooks := a.resolveTurnTools(req, turn.isTopLevel)
 
 	effReadOnly := workflow.EffectiveReadOnly(ctx, a.store, req.SessionID, req.Prompt.ReadOnly)
 	req.Prompt.ReadOnly = effReadOnly

@@ -257,7 +257,9 @@ func (a *Agent) prepareStepContext(
 		ScratchDir:          req.Prompt.ScratchDir,
 		Persona:             persona,
 	})
+	pctx := buildPromptHookContext(req)
 	freshSections = appendHookPromptSections(freshSections, req.Scope.CWD, req.Scope.ExtraRoots, hooks)
+	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, false)
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
 	if isTopLevel {
 		freshSections = append(freshSections, prompt.Section{ID: "choices", Text: workflow.ChoicesPrompt})
@@ -269,6 +271,7 @@ func (a *Agent) prepareStepContext(
 		}
 		freshSections = append(freshSections, prompt.Section{ID: "planMode", Text: workflow.PlanSectionPrompt(plansDir)})
 	}
+	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, true)
 
 	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel 钩子 -> 最后结算首冻或新轮增量。
 	prep, msgs := prompt.Prepare(stored, history)
@@ -323,6 +326,7 @@ func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *
 		alwaysStore:       alwaysStore,
 		alwaysMu:          &a.alwaysMu,
 		alwaysAllow:       a.sessionAlwaysMap(req.SessionID),
+		toolFilter:        a.effectiveToolFilter(req.ToolFilter),
 	}
 	a.populateRuntimeToolContext(tc, req, isTopLevel)
 	tc.OnPlanApproved = func(enableAuto bool) {

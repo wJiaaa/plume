@@ -7,6 +7,7 @@ import (
 	statediag "plume/internal/app/state/diagnostics"
 	envreg "plume/internal/app/state/environment/registry"
 	stateext "plume/internal/app/state/extensions"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/prompt"
@@ -78,6 +79,12 @@ type AgentRuntimeState struct {
 	SettingsWebSearch any
 	SettingsIndex     any
 	SettingsMemory    any
+
+	// 内置插件微内核与设置页运行态
+	Plugins               *stateplugins.Registry
+	SettingsPlugins       any // 惰性持有 *settings/dialog/plugins.State，经 StateFor 强类型访问
+	SettingsPluginsActive bool
+	PluginToggleFn        func(id string, enabled bool) error // 由 shell/builtin 装配的热启停入口
 }
 
 // LeaveExtensions 若当前处于活动栏「扩展」页则切回「对话」页。

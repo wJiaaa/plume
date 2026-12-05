@@ -126,6 +126,10 @@ type Preferences struct {
 	CollapseProjectOnArchive bool `json:"collapseProjectOnArchive,omitempty"`
 	// EnvironmentCard 记住会话右上角环境卡片的开合、隐藏分区与收起分组。
 	EnvironmentCard *envview.Prefs `json:"environmentCard,omitempty"`
+	// Plugins 保存内置插件的启停状态与专属 JSON 设置。
+	Plugins map[string]PluginPref `json:"plugins,omitempty"`
+	// ChatSplitRatio 记住双会话分屏的左右宽度比例（默认 0.5，合法区间 [0.2, 0.8]）。
+	ChatSplitRatio float32 `json:"chatSplitRatio,omitempty"`
 }
 
 // savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。

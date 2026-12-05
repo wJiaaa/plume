@@ -110,7 +110,7 @@ func (a *Agent) executeToolBatch(
 	skipRep := make([]bool, len(calls))
 	allReadOnly := len(calls) > 0
 	for _, call := range calls {
-		tool, ok := a.registry.Lookup(call.Name)
+		tool, ok := a.lookupToolFor(tc, call.Name)
 		if !ok || !toolReadOnlyForCall(tool, call.Input) {
 			allReadOnly = false
 			break
@@ -118,7 +118,7 @@ func (a *Agent) executeToolBatch(
 	}
 	var cbMu sync.Mutex
 	var terminate string
-	soloCall := len(calls) == 1 && a.registry != nil && len(a.registry.Definitions()) > 1
+	soloCall := len(calls) == 1 && a.registry != nil && len(a.definitionsFor(tc)) > 1
 	runOne := func(i int) {
 		call := calls[i]
 		if cb.OnToolStart != nil {
@@ -182,12 +182,12 @@ func (a *Agent) executeToolBatch(
 
 	i := 0
 	for i < len(calls) {
-		tool, ok := a.registry.Lookup(calls[i].Name)
+		tool, ok := a.lookupToolFor(tc, calls[i].Name)
 		if ok && toolReadOnlyForCall(tool, calls[i].Input) {
 			// 把相邻的只读工具打成一个并发组同时跑。
 			j := i + 1
 			for j < len(calls) {
-				nextTool, nextOK := a.registry.Lookup(calls[j].Name)
+				nextTool, nextOK := a.lookupToolFor(tc, calls[j].Name)
 				if !nextOK || !toolReadOnlyForCall(nextTool, calls[j].Input) {
 					break
 				}
@@ -226,7 +226,7 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 			}
 		}
 	}
-	tool, ok := a.registry.Lookup(call.Name)
+	tool, ok := a.lookupToolFor(tc, call.Name)
 	if !ok {
 		return ToolOutput{
 			Content: fmt.Sprintf("未注册的工具：%s", call.Name),

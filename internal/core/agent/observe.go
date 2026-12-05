@@ -243,7 +243,7 @@ func (a *Agent) populateRuntimeToolContext(tc *ToolContext, req *TurnRequest, is
 	if a.registry != nil {
 		reg := a.registry
 		tc.HasTool = func(name string) bool {
-			t, ok := reg.Lookup(name)
+			t, ok := reg.LookupFor(tc.SessionID, name, tc.toolFilter)
 			if !ok {
 				return false
 			}

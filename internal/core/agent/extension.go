@@ -117,6 +117,7 @@ type ToolContext struct {
 	alwaysStore       *AlwaysAllowStore
 	alwaysMu          *sync.Mutex
 	alwaysAllow       map[string]bool
+	toolFilter        SessionToolFilter
 	observer          diagnostics.Observer
 }
 
@@ -235,34 +236,32 @@ type Tool interface {
 type Hook struct {
 	Name         string
 	SystemPrompt func(cwd string, extraRoots []string) string
+	PromptHook   SessionPromptHook
 	BeforeModel  func(ctx context.Context, history []llm.Message) []llm.Message
 	BeforeTool   func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
 	AfterTool    func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
 }
 
-// Registry 保存已注册的工具与钩子，线程安全。
+// Registry 保存已注册的工具与钩子，线程安全，支持按插件启停与按会话过滤。
 type Registry struct {
-	mu    sync.RWMutex
-	order []string
-	tools map[string]Tool
-	hooks []Hook
+	mu            sync.RWMutex
+	order         []string
+	tools         map[string]Tool
+	toolPlugin    map[string]string
+	hooks         []hookEntry
+	pluginEnabled map[string]bool
 }
 
 func NewRegistry() *Registry {
-	return &Registry{tools: map[string]Tool{}}
+	return &Registry{
+		tools:         map[string]Tool{},
+		toolPlugin:    map[string]string{},
+		pluginEnabled: map[string]bool{},
+	}
 }
 
 func (r *Registry) RegisterTool(t Tool) {
-	if t == nil {
-		return
-	}
-	name := t.Definition().Name
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.tools[name]; !exists {
-		r.order = append(r.order, name)
-	}
-	r.tools[name] = t
+	r.RegisterPluginTool("", t)
 }
 
 // SyncPrefixedTools 原子替换所有指定前缀的已注册工具：先移除全部旧前缀工具，再按顺序注册新工具。
@@ -273,10 +272,17 @@ func (r *Registry) SyncPrefixedTools(prefix string, tools []Tool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = map[string]Tool{}
+	}
+	if r.toolPlugin == nil {
+		r.toolPlugin = map[string]string{}
+	}
 	kept := make([]string, 0, len(r.order)+len(tools))
 	for _, name := range r.order {
 		if strings.HasPrefix(name, prefix) {
 			delete(r.tools, name)
+			delete(r.toolPlugin, name)
 			continue
 		}
 		kept = append(kept, name)
@@ -294,76 +300,36 @@ func (r *Registry) SyncPrefixedTools(prefix string, tools []Tool) {
 			r.order = append(r.order, name)
 		}
 		r.tools[name] = t
+		r.toolPlugin[name] = ""
 	}
 }
 
 func (r *Registry) RegisterHook(h Hook) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.hooks = append(r.hooks, h)
+	r.RegisterPluginHook("", h)
 }
 
 // Definitions 返回经 4 组确定性规则排序后的工具定义列表，以保证多轮之间工具表顺序与前缀缓存稳定。
-func (r *Registry) Definitions() []llm.ToolDefinition { return r.DefinitionsFor(true) }
+func (r *Registry) Definitions() []llm.ToolDefinition { return r.DefinitionsForSession("", true, nil) }
 
 // DefinitionsFor 按顶层会话资格过滤并返回确定性排序后的工具定义列表（非顶层隐藏 TopLevelOnly 工具）。
 func (r *Registry) DefinitionsFor(isTopLevel bool) []llm.ToolDefinition {
-	sorted, _ := r.sortedFiltered(isTopLevel)
-	return sorted
+	return r.DefinitionsForSession("", isTopLevel, nil)
 }
 
 // ToolMetas 返回按当前确定性顺序排列的全部工具元数据，供系统提示词动态点名写文件与命令工具。
-func (r *Registry) ToolMetas() []prompt.ToolMeta { return r.ToolMetasFor(true) }
+func (r *Registry) ToolMetas() []prompt.ToolMeta { return r.ToolMetasForSession("", true, nil) }
 
 // ToolMetasFor 按顶层会话资格过滤并返回与 DefinitionsFor 顺序一致的工具元数据列表。
 func (r *Registry) ToolMetasFor(isTopLevel bool) []prompt.ToolMeta {
-	sorted, metas := r.sortedFiltered(isTopLevel)
-	out := make([]prompt.ToolMeta, 0, len(sorted))
-	for _, d := range sorted {
-		out = append(out, metas[d.Name])
-	}
-	return out
-}
-
-func (r *Registry) sortedFiltered(isTopLevel bool) ([]llm.ToolDefinition, map[string]prompt.ToolMeta) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	defs := make([]llm.ToolDefinition, 0, len(r.order))
-	metas := make(map[string]prompt.ToolMeta, len(r.order))
-	for _, name := range r.order {
-		t := r.tools[name]
-		if !isTopLevel {
-			if tl, ok := t.(TopLevelOnlyTool); ok && tl.TopLevelOnly() {
-				continue
-			}
-		}
-		def := t.Definition()
-		defs = append(defs, def)
-		m := prompt.ToolMeta{Name: def.Name}
-		if mp, ok := t.(ToolMetadataProvider); ok {
-			m = mp.Meta()
-			if m.Name == "" {
-				m.Name = def.Name
-			}
-		}
-		metas[def.Name] = m
-	}
-	return prompt.SortTools(defs, metas), metas
+	return r.ToolMetasForSession("", isTopLevel, nil)
 }
 
 func (r *Registry) Lookup(name string) (Tool, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	t, ok := r.tools[name]
-	return t, ok
+	return r.LookupFor("", name, nil)
 }
 
 func (r *Registry) Hooks() []Hook {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]Hook, len(r.hooks))
-	copy(out, r.hooks)
-	return out
+	return r.enabledHooks()
 }
 
 func newApprovalID() string {

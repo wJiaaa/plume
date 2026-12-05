@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -23,6 +24,10 @@ type Runtime struct {
 	mu          sync.RWMutex
 	setSurfaces func([]pluginsurface.Surface)
 	onError     func(error)
+
+	hookSeq  atomic.Uint64
+	hookOnce sync.Once
+	hookCh   chan pluginapi.HookEvent
 }
 
 // New 构造默认拒绝型桌面插件运行时：在无 OS 隔离后端时拒绝启动任何外部二进制。
