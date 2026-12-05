@@ -55,6 +55,10 @@ func (a *view) openLocalPathChecked(p string) {
 
 // buildFileRefPreviewTooltip 渲染文件签悬停出口条：展示完整相对路径（含行号）与直达操作提示。
 func (a *view) buildFileRefPreviewTooltip(c *ui.Context, p theme.Palette, dest, cwd string) func(tip ui.Element) {
+	return a.buildFileRefPreviewTooltipFor(c, p, dest, cwd, a.ActiveSessionID())
+}
+
+func (a *view) buildFileRefPreviewTooltipFor(c *ui.Context, p theme.Palette, dest, cwd, sessionID string) func(tip ui.Element) {
 	m := locales.In(c.Locale())
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
 		shown := markdown.FormatPathWithLine(raw, line, 0)
@@ -69,8 +73,8 @@ func (a *view) buildFileRefPreviewTooltip(c *ui.Context, p theme.Palette, dest, 
 			})
 		}
 	}
-	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRef 与非阻塞 preferredEditorCached，严禁同步磁盘 I/O。
-	ref := a.resolveWorkspaceFileRef(cwd, dest, c.Services())
+	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRefFor 与非阻塞 preferredEditorCached，严禁同步磁盘 I/O。
+	ref := a.resolveWorkspaceFileRefFor(cwd, sessionID, dest, c.Services())
 	if !ref.Ok {
 		return nil
 	}
@@ -97,6 +101,10 @@ func (a *view) buildFileRefPreviewTooltip(c *ui.Context, p theme.Palette, dest, 
 
 // handleMarkdownLinkClick 处理对话内文件签、同名候选签与外链点击，所有系统调用均检查错误。
 func (a *view) handleMarkdownLinkClick(c *ui.Context, dest, cwd string) {
+	a.handleMarkdownLinkClickFor(c, dest, cwd, a.ActiveSessionID())
+}
+
+func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID string) {
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
 		safe := a.filterSafeCandidatePaths(cands)
 		if len(safe) == 0 {
@@ -110,7 +118,7 @@ func (a *view) handleMarkdownLinkClick(c *ui.Context, dest, cwd string) {
 		}
 		return
 	}
-	if ref := a.parseWorkspaceFileRef(cwd, dest); ref.Ok {
+	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
 		if IsAppBundlePath(ref.AbsPath) {
 			mygo.Shell.ShowItemInFolder(ref.AbsPath)
 			return
@@ -129,6 +137,10 @@ func (a *view) handleMarkdownLinkClick(c *ui.Context, dest, cwd string) {
 
 // buildMarkdownLinkContextMenu 渲染文件签右键菜单（含「所选编辑器打开」「打开方式▸」与复制路径 Toast）及外链动态浏览器名菜单。
 func (a *view) buildMarkdownLinkContextMenu(c *ui.Context, m *ui.Menu, dest, cwd string) {
+	a.buildMarkdownLinkContextMenuFor(c, m, dest, cwd, a.ActiveSessionID())
+}
+
+func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, cwd, sessionID string) {
 	msgs := locales.In(c.Locale())
 	svc := c.Services()
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
@@ -148,7 +160,7 @@ func (a *view) buildMarkdownLinkContextMenu(c *ui.Context, m *ui.Menu, dest, cwd
 		m.EditItems()
 		return
 	}
-	if ref := a.parseWorkspaceFileRef(cwd, dest); ref.Ok {
+	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
 		relText := markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine)
 		absText := markdown.FormatPathWithLine(ref.AbsPath, ref.Line, ref.EndLine)
 		isBundle := IsAppBundlePath(ref.AbsPath)

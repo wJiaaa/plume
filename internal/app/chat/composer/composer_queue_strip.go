@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -18,10 +19,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildQueueStrip 对齐旧 Plume QueuedMessages.tsx：
-// 外圈单层轻描边卡片（rounded-xl bg-card/40 border-line-soft），无多余标题和每行套娃边框；
-// Steered 插话项显示「插话」徽标并禁止拖动；非插话项运行中可点击「插进这一轮」在下一步边界汇入当前轮。
-func (a *view) buildQueueStrip(c *ui.Context, view *state.SessionView, p theme.Palette) {
+// buildQueueStripFor 为指定 ChatPane 渲染待发送队列条并接入插件 QueueActions 扩展槽。
+func (a *view) buildQueueStripFor(c *ui.Context, view *state.SessionView, pc paneComposer, p theme.Palette) {
 	m := locales.In(c.Locale())
 	running := view.Cancel != nil
 	statusText := m.ChatQueuePausedStatus()
@@ -36,12 +35,12 @@ func (a *view) buildQueueStrip(c *ui.Context, view *state.SessionView, p theme.P
 		resetQueueDrag(view)
 	}
 	p.Motion(
-		ui.Column(c.Key("queue-strip")).FillWidth().Radius(p.RCard).Background(p.Card.Alpha(0.65)).
+		ui.Column(pc.key(c, "queue-strip")).FillWidth().Radius(p.RCard).Background(p.Card.Alpha(0.65)).
 			Border(1, p.LineSoft).Clip().Role(ui.RoleList).Label(m.ChatQueueListLabel()),
 		motion.Collapse(),
 	).Children(func() {
 		for idx, item := range view.Queue {
-			a.buildQueueItemRow(c, view, idx, item, steeredCount, normalSortable, running, statusText, nowTip, m, p)
+			a.buildQueueItemRow(c, view, pc, idx, item, steeredCount, normalSortable, running, statusText, nowTip, m, p)
 		}
 	})
 }
@@ -93,14 +92,14 @@ func queueRowDragOffset(view *state.SessionView, idx int, steered bool, rowH flo
 	}
 }
 
-func (a *view) buildQueueItemRow(c *ui.Context, view *state.SessionView, idx int, q session.QueueItem, steeredCount int, normalSortable, running bool, statusText, nowTip string, m locales.Messages, p theme.Palette) {
+func (a *view) buildQueueItemRow(c *ui.Context, view *state.SessionView, pc paneComposer, idx int, q session.QueueItem, steeredCount int, normalSortable, running bool, statusText, nowTip string, m locales.Messages, p theme.Palette) {
 	const rowH float32 = 32
 	rowSortable := normalSortable && !q.Steered
 	preview := queueItemPreview(q, m)
 	offsetY := queueRowDragOffset(view, idx, q.Steered, rowH)
 	draggingThis := view.QueueDragging && view.QueueDragID == q.ID
 
-	row := ui.Row(c.Key("qitem-"+q.ID)).FillWidth().Height(rowH).Padding(0, 8).AlignItems(ui.Center).Gap(8)
+	row := ui.Row(pc.key(c, "qitem-"+q.ID)).FillWidth().Height(rowH).Padding(0, 8).AlignItems(ui.Center).Gap(8)
 	p.Hover(row)
 	if draggingThis {
 		row.Background(p.CardHover).ZIndex(2)
@@ -117,21 +116,21 @@ func (a *view) buildQueueItemRow(c *ui.Context, view *state.SessionView, idx int
 	}
 
 	row.Children(func() {
-		a.buildQueueGrip(c, view, idx, q, steeredCount, rowSortable, rowH, m, p)
+		a.buildQueueGrip(c, view, pc, idx, q, steeredCount, rowSortable, rowH, m, p)
 		if q.Steered {
-			ui.Row(c.Key("qsteer-badge-"+q.ID)).Shrink(0).Padding(2, 6).Radius(p.RSM).
+			ui.Row(pc.key(c, "qsteer-badge-"+q.ID)).Shrink(0).Padding(2, 6).Radius(p.RSM).
 				Background(p.Accent.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, m.QueueSteerBadge()).FontSize(11).FontWeight(theme.WeightMedium).TextColor(p.Accent).SingleLine()
 			})
 		}
 		ui.Text(c, preview).FontSize(13.5).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0).
 			Tooltip(preview + "\n\n" + statusText)
-		a.buildQueueRowActions(c, view, q, running, nowTip, m, p)
+		a.buildQueueRowActions(c, view, pc, q, running, nowTip, m, p)
 	})
 }
 
-func (a *view) buildQueueGrip(c *ui.Context, view *state.SessionView, idx int, q session.QueueItem, steeredCount int, rowSortable bool, rowH float32, m locales.Messages, p theme.Palette) {
-	grip := ui.ButtonBase(c.Key("qgrip-"+q.ID)).Size(16, 24).Center().Disabled(!rowSortable).
+func (a *view) buildQueueGrip(c *ui.Context, view *state.SessionView, pc paneComposer, idx int, q session.QueueItem, steeredCount int, rowSortable bool, rowH float32, m locales.Messages, p theme.Palette) {
+	grip := ui.ButtonBase(pc.key(c, "qgrip-"+q.ID)).Size(16, 24).Center().Disabled(!rowSortable).
 		Label(m.ChatQueueDragTooltip())
 	if rowSortable {
 		grip.Cursor(ui.CursorGrab).Tooltip(m.ChatQueueDragTooltip())
@@ -183,26 +182,67 @@ func (a *view) handleQueueGripDrag(grip ui.Element, view *state.SessionView, idx
 	}
 }
 
-func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, q session.QueueItem, running bool, nowTip string, m locales.Messages, p theme.Palette) {
+func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc paneComposer, q session.QueueItem, running bool, nowTip string, m locales.Messages, p theme.Palette) {
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+		if reg := a.AgentRuntime.Plugins; reg != nil {
+			acts := reg.QueueActions(stateplugins.QueueActionReq{
+				PaneID:    pc.cp.ID,
+				SessionID: pc.sid,
+				ItemID:    q.ID,
+				ItemText:  q.Text,
+				IsChild:   pc.cp.IsChild(),
+			}, m)
+			for _, item := range acts {
+				act := item
+				actKey := pc.scoped("qplug-" + q.ID + "-" + act.Key)
+				if act.Icon != nil {
+					a.queueIconButton(c, actKey, act.Icon, act.Label, act.Label, false, act.Disabled, p, func() {
+						if act.OnClick != nil {
+							act.OnClick(c)
+						}
+					})
+				} else {
+					btn := ui.ButtonBase(c.Key(actKey)).Height(22).Padding(0, 6).Radius(p.RSM).Center().
+						Cursor(ui.CursorPointer).Disabled(act.Disabled).Label(act.Label).Tooltip(act.Label)
+					p.Hover(btn)
+					if btn.Hovered() && !act.Disabled {
+						btn.Background(p.CardHover)
+					}
+					btn.Children(func() {
+						ui.Text(c, act.Label).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
+					})
+					btn.OnClick(func() {
+						if act.OnClick != nil {
+							act.OnClick(c)
+						}
+					})
+				}
+			}
+		}
 		if running && !q.Steered && a.Bus.PromoteQueueItemToSteer != nil {
-			a.queueIconButton(c, "qsteer-"+q.ID, icons.CornerUpRight, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, p, func() {
+			a.queueIconButton(c, pc.scoped("qsteer-"+q.ID), icons.CornerUpRight, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, false, p, func() {
 				a.Bus.PromoteQueueItemToSteer(view, q.ID)
 			})
 		}
-		a.queueIconButton(c, "qnow-"+q.ID, icons.CornerDownLeft, m.ChatQueueSendNow(), nowTip, false, p, func() {
-			a.Bus.SendQueueItemNow(view, q.ID)
+		a.queueIconButton(c, pc.scoped("qnow-"+q.ID), icons.CornerDownLeft, m.ChatQueueSendNow(), nowTip, false, false, p, func() {
+			if a.Bus.SendQueueItemNow != nil {
+				a.Bus.SendQueueItemNow(view, q.ID)
+			}
 		})
-		a.queueIconButton(c, "qdel-"+q.ID, icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, p, func() {
-			a.Bus.RemoveQueueItem(view, q.ID)
+		a.queueIconButton(c, pc.scoped("qdel-"+q.ID), icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, false, p, func() {
+			if a.Bus.RemoveQueueItem != nil {
+				a.Bus.RemoveQueueItem(view, q.ID)
+			}
 		})
-		a.queueIconButton(c, "qedit-"+q.ID, icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, p, func() {
-			a.Bus.EditQueueItem(c, view, q.ID)
+		a.queueIconButton(c, pc.scoped("qedit-"+q.ID), icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, false, p, func() {
+			if a.Bus.EditQueueItem != nil {
+				a.Bus.EditQueueItem(c, view, q.ID)
+			}
 		})
 	})
 }
 
-func (a *view) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, danger bool, p theme.Palette, onClick func()) {
+func (a *view) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, danger, disabled bool, p theme.Palette, onClick func()) {
 	tone := kit.IconToneGhost
 	if danger {
 		tone = kit.IconToneDangerHover
@@ -216,6 +256,7 @@ func (a *view) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, t
 		IconSize: 13.5,
 		Radius:   p.RSM,
 		Tone:     tone,
+		Disabled: disabled,
 		OnClick:  onClick,
 	})
 }

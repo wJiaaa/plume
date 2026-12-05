@@ -4,21 +4,21 @@ package shell
 import (
 	"context"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskwin "plume/internal/app/desktop/windows"
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-
-	deskwin "plume/internal/app/desktop/windows"
-	"plume/internal/app/shell/turnhost"
-	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 )
 
 // disposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。
@@ -26,6 +26,7 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 	if view == nil {
 		return
 	}
+	wasDisposed := view.Disposed
 	view.Disposed = true
 	view.PendingSendNow = nil
 	view.PendingResend = nil
@@ -35,6 +36,7 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 	}
 	a.DismissApprovalsForSession(view.Id)
 	a.AgentRuntime.Workflow.CleanupSession(view.Id, view.UiKey())
+	sessionops.ClearSessionPermissionOverride(&a.App, view.Id)
 	if view.Cancel != nil {
 		view.Cancel()
 		view.Cancel = nil
@@ -43,6 +45,25 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 		view.TitleCancel()
 		view.TitleCancel = nil
 	}
+	if !wasDisposed && view.Id != "" {
+		shellbuiltin.PublishSessionClosed(&a.App, view.Id)
+	}
+}
+
+func (a *app) clearSessionConfirmModals(targetID string) {
+	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != targetID {
+		a.RevertConfirm = nil
+	}
+	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != targetID {
+		a.AgentRuntime.Workflow.RevertModal = nil
+	}
+	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != targetID {
+		a.AgentRuntime.Workflow.UndoConfirm = nil
+	}
+}
+
+func (a *app) notifySessionSwitched(prevID, nextID string) {
+	shellbuiltin.PublishSessionSwitch(&a.App, prevID, nextID)
 }
 
 // startAutoTitleAsync 启动首轮后台智能标题生成：正常首轮结束不取消它，但删除/弃置会话或退出应用时立即取消。
@@ -149,6 +170,7 @@ func (a *app) adoptDraft(view *state.SessionView, summary session.Summary) {
 		// 后退不回到一个已经发出去的空白新对话。
 		a.History[a.HistoryIdx] = summary.ID
 	}
+	shellbuiltin.PublishSessionOpened(&a.App, summary.ID)
 	if a.RefreshTray != nil {
 		a.RefreshTray()
 	}
@@ -199,6 +221,15 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		view.Cancel = nil
 	}
 	a.SyncKeepAwake()
+	if view.Id != "" {
+		outcome := "completed"
+		if reply.Stopped {
+			outcome = "cancelled"
+		} else if err != nil || stored.StopReason == llm.StopError {
+			outcome = "failed"
+		}
+		shellbuiltin.PublishTurnFinished(&a.App, view.Id, outcome)
+	}
 
 	// 若会话在运行期间已被删除或草稿已被切项目弃置，仅完成清理即止步，绝不在孤儿视图上续发或弹完成通知。
 	orphaned := view.Disposed ||
@@ -261,12 +292,15 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		a.scheduleIdleCompactionForView(view)
 	}
 
-	// 人没看着的会话跑完或出错时在侧栏标上未查看结果，弹 Toast 并在窗口失焦时发系统通知。
+	// 人没看着的顶层会话跑完或出错时在侧栏标上未查看结果并弹 Toast；
+	// 隐藏子会话（sidechat / subagent）不弹应用内 Toast、不标侧栏未读结果，窗口失焦时的桌面通知折回顶层父会话。
 	if view.Id != "" && !reply.Stopped {
 		sessionID := view.Id
-		title := a.sessionTitleByID(sessionID)
 		failed := err != nil || stored.StopReason == llm.StopError
-		if !deskwin.IsSessionVisible(&a.App, sessionID) {
+		summary, found := a.FindSession(sessionID)
+		hiddenSub := found && sessionops.IsHiddenSubsession(summary)
+		if !hiddenSub && !deskwin.IsSessionVisible(&a.App, sessionID) {
+			title := a.sessionTitleByID(sessionID)
 			if failed {
 				sidebarsess.SetSessionActivity(&a.App, sessionID, state.ActivityFailed)
 				a.PushToast(ui.Toast{
@@ -288,11 +322,13 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 			}
 		}
 		if a.Prefs.NotificationsEnabled() && a.NotifyDesktop != nil {
-			body := locales.AppNotifyReplyDone()
-			if failed {
-				body = locales.NotifyStatusFailed()
+			if target, ok := sessionops.ResolveDesktopNotifyTarget(&a.App, sessionID); ok {
+				body := locales.AppNotifyReplyDone()
+				if failed {
+					body = locales.NotifyStatusFailed()
+				}
+				a.NotifyDesktop(target.ID, a.sessionTitleByID(target.ID), body)
 			}
-			a.NotifyDesktop(sessionID, title, body)
 		}
 	}
 	deskwin.NotifyPopoutWindows(&a.App)
@@ -315,10 +351,7 @@ func (a *app) stopCurrent() {
 }
 
 func (a *app) stopSession(sessionID string) {
-	view := a.CurrentView()
-	if sessionID != "" && sessionID != a.CurrentID {
-		view = a.Views[sessionID]
-	}
+	view := sessionops.ResolveSessionView(&a.App, sessionID)
 	if view == nil || view.Cancel == nil {
 		return
 	}
@@ -336,62 +369,13 @@ func (a *app) stopSession(sessionID string) {
 }
 
 func recordRetryWaiting(m *state.ChatMessage, notice llm.RetryNotice, now time.Time) {
-	if m == nil {
-		return
-	}
-	delay := notice.Delay
-	if delay < time.Second {
-		delay = time.Second
-	}
-	if n := len(m.Retries); n > 0 && m.Retries[n-1].Outcome == "waiting" {
-		prev := m.Retries[n-1]
-		if strings.TrimSpace(prev.Reason) == strings.TrimSpace(notice.Reason) {
-			prev.Repeated++
-		} else {
-			prev.Repeated = 1
-		}
-		prev.Attempt = notice.Attempt
-		prev.MaxTries = notice.MaxAttempts
-		prev.Reason = notice.Reason
-		prev.Detail = notice.Detail
-		prev.Hint = classifyFailureHint(notice.Reason + " " + notice.Detail)
-		prev.Deadline = now.Add(delay)
-		return
-	}
-	m.Retries = append(m.Retries, &state.RetryEntry{
-		Outcome:  "waiting",
-		Attempt:  notice.Attempt,
-		MaxTries: notice.MaxAttempts,
-		Reason:   notice.Reason,
-		Detail:   notice.Detail,
-		Hint:     classifyFailureHint(notice.Reason + " " + notice.Detail),
-		Repeated: 1,
-		Deadline: now.Add(delay),
-	})
+	sessionops.RecordRetryWaiting(m, notice, now)
 }
 
 func markWaitingRetries(m *state.ChatMessage, outcome string) {
-	if m == nil {
-		return
-	}
-	for _, r := range m.Retries {
-		if r.Outcome == "waiting" {
-			r.Outcome = outcome
-		}
-	}
+	sessionops.MarkWaitingRetries(m, outcome)
 }
 
 func classifyFailureHint(msg string) string {
-	lower := strings.ToLower(msg)
-	switch {
-	case strings.Contains(lower, "401") || strings.Contains(lower, "403") ||
-		strings.Contains(lower, "api key") || strings.Contains(lower, "unauthorized") ||
-		strings.Contains(lower, "authentication") || strings.Contains(lower, "disconnected") ||
-		strings.Contains(lower, "密钥") || strings.Contains(lower, "鉴权") || strings.Contains(lower, "未连接"):
-		return "check-key"
-	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") || strings.Contains(lower, "invalid") || strings.Contains(lower, "不支持") || strings.Contains(lower, "不存在")):
-		return "check-model"
-	default:
-		return ""
-	}
+	return sessionops.ClassifyFailureHint(msg)
 }

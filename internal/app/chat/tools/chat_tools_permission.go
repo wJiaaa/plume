@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -53,12 +54,11 @@ func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
 	}
 }
 
-// buildPermissionTrigger 对齐旧 Plume PermissionChip（PermissionPicker.tsx）：
-// 14px 字号 + 下拉箭头；项目收紧用 FolderLock，其余用 CircleAlert；完全访问用红色 danger。
-// iconOnly 为 true 时（窄栏退让 Level 1+）收起文字与下拉箭头，仅留 28×28 图标与完整悬停提示。
-func (a *view) buildPermissionTrigger(c *ui.Context, p theme.Palette, iconOnly bool) {
+// buildPermissionTriggerFor 为指定 ChatPane 渲染按会话工作区生效的权限切换触发器（对齐 PermissionChip）。
+func (a *view) buildPermissionTriggerFor(c *ui.Context, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
 	m := locales.In(c.Locale())
-	eff, tightened, _ := a.Bus.EffectivePermission()
+	sid := paneSessionID(a.App, cp)
+	eff, tightened, _ := effectivePermissionForCWD(a.App, a.SessionCWD(sid))
 	label := PermissionModeLabelFor(m, eff)
 	tip := label
 	icon := icons.CircleAlert
@@ -66,26 +66,32 @@ func (a *view) buildPermissionTrigger(c *ui.Context, p theme.Palette, iconOnly b
 		icon = icons.FolderLock
 		tip = m.PermRestrictedTooltip(label)
 	}
-	btn := ui.ButtonBase(c.Key("composer-perm-btn")).Radius(p.RBtn).
+	btn := ui.ButtonBase(paneKey(cp, c, "composer-perm-btn")).Radius(p.RBtn).
 		Cursor(ui.CursorPointer).
-		Label(m.PermTriggerLabel(label)).Tooltip(tip).
-		Bind(&a.PermBtnHandle)
+		Label(m.PermTriggerLabel(label)).Tooltip(tip)
+	if cp != nil {
+		btn.Bind(&cp.PermBtnHandle)
+	}
+	if cp == nil || a.IsLegacyPrimaryPane(cp) {
+		btn.Bind(&a.PermBtnHandle)
+	}
 	if iconOnly {
 		btn.Size(28, 28).Center()
 	} else {
 		btn.Height(28).Padding(0, 8).Gap(5).AlignItems(ui.Center)
 	}
 	p.Hover(btn)
+	menuOpenHere := a.PermMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
 	fg := p.InkMuted
-	if a.PermMenuOpen || btn.Hovered() {
+	if menuOpenHere || btn.Hovered() {
 		fg = p.Ink
 	}
 	if eff == agent.PermissionFull {
 		fg = p.Danger
-		if a.PermMenuOpen || btn.Hovered() {
+		if menuOpenHere || btn.Hovered() {
 			btn.Background(p.Danger.Alpha(0.10))
 		}
-	} else if a.PermMenuOpen || btn.Hovered() {
+	} else if menuOpenHere || btn.Hovered() {
 		btn.Background(p.CardHover)
 	}
 	btn.Children(func() {
@@ -100,33 +106,44 @@ func (a *view) buildPermissionTrigger(c *ui.Context, p theme.Palette, iconOnly b
 		}
 	})
 	btn.OnClick(func() {
-		open := !a.PermMenuOpen
+		open := !menuOpenHere
 		a.CloseTransientPopovers()
 		a.PermMenuOpen = open
+		if open {
+			a.SetAnchorPane(cp)
+		} else {
+			a.ClearAnchorPane()
+		}
 	})
 }
 
-// buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单。
+// buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单，按来源窗格锚定列宽与按钮句柄。
 func (a *view) buildPermissionMenu(c *ui.Context, p theme.Palette) {
 	if !a.PermMenuOpen {
 		return
 	}
 	m := locales.In(c.Locale())
-	eff, tightened, warnings := a.Bus.EffectivePermission()
+	sid := state.AnchorSessionID(a.App)
+	eff, tightened, warnings := effectivePermissionForCWD(a.App, a.SessionCWD(sid))
 	globalMode := a.Prefs.ResolvedPermissionMode()
 	opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 	rowRadius := kit.PopoverRowRadius(p)
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.PermBtnHandle }, a.PermBtnHandle)
+	anchorPaneID := a.AnchorPaneID
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "permission-menu",
-		AnchorHandle: a.PermBtnHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: anchorBtn,
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthWide,
 		Role:         ui.RoleMenu,
 		Label:        m.PermMenuLabel(),
-		OnClose:      func() { a.PermMenuOpen = false },
+		OnClose: func() {
+			a.PermMenuOpen = false
+			a.ClearAnchorPane()
+		},
 		Body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				kit.PopoverMenuSectionLabel(c, "", m.PermSectionTitle(), 4, p)
@@ -152,6 +169,10 @@ func (a *view) buildPermissionMenu(c *ui.Context, p theme.Palette) {
 						Danger:            mode == agent.PermissionFull,
 						OnClick: func() {
 							a.PermMenuOpen = false
+							a.ClearAnchorPane()
+							if mode == agent.PermissionFull {
+								a.SetConfirmTarget(anchorPaneID, sid)
+							}
 							a.requestPermissionModeChange(mode)
 						},
 					})
@@ -208,7 +229,61 @@ func (a *view) buildFullAccessConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "fullaccess-ok",
 		ConfirmLabel: m.PermFullConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.FullAccessConfirm = false },
-		OnConfirm:    a.confirmEnableFullAccess,
+		OnCancel: func() {
+			a.FullAccessConfirm = false
+			a.ClearConfirmTarget()
+		},
+		OnConfirm: a.confirmEnableFullAccess,
 	})
+}
+
+func permissionModeRank(mode agent.PermissionMode) int {
+	switch agent.NormalizePermissionMode(mode) {
+	case agent.PermissionFull:
+		return 2
+	case agent.PermissionAuto:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
+	mode = agent.NormalizePermissionMode(mode)
+	cur := a.Prefs.ResolvedPermissionMode()
+	if mode == cur {
+		return
+	}
+	if a.IsStewardActiveNow() && permissionModeRank(mode) > permissionModeRank(cur) {
+		a.PushToast(ui.Toast{Title: "远程代管期间仅允许收紧权限，禁止提升为自动或完全访问", Type: "warning"})
+		return
+	}
+	if mode == agent.PermissionFull {
+		a.FullAccessConfirm = true
+		return
+	}
+	a.Prefs.PermissionMode = string(mode)
+	a.SavePreferences()
+	if cwd := a.CurrentSessionCWD(); cwd != "" {
+		a.Bus.RefreshProjectConfigFor(cwd)
+	}
+}
+
+func (a *view) confirmEnableFullAccess() {
+	sid := a.TargetSessionID
+	if sid == "" {
+		sid = a.ActiveSessionID()
+	}
+	a.FullAccessConfirm = false
+	a.ClearConfirmTarget()
+	if a.IsStewardActiveNow() {
+		a.PushToast(ui.Toast{Title: "远程代管期间禁止启用完全访问权限", Type: "warning"})
+		return
+	}
+	a.Prefs.PermissionMode = string(agent.PermissionFull)
+	a.SavePreferences()
+	if cwd := a.SessionCWD(sid); cwd != "" && a.Bus.RefreshProjectConfigFor != nil {
+		a.Bus.RefreshProjectConfigFor(cwd)
+	}
+	a.PushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
 }

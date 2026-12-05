@@ -1,0 +1,312 @@
+// Package review 提供 plume.review 代码审阅内置插件的 L1 纯领域逻辑：
+// 解析 /review 命令参数、动态按 ToolMeta.Kind=="delegate" 发现派发工具、生成三档审阅编排提示词，
+// 以及实现仅限顶层会话的 review_brief 原生工具将审阅简报落盘至 <scratchDir>/review/intent.md。
+// 本包严禁依赖任何 GUI、动效或应用层包。
+//
+// parse.go 负责 /review 斜杠命令词法与参数解析、审阅力度规范化以及目标类型识别。
+package review
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"plume/internal/core/agent/prompt"
+)
+
+const (
+	// PluginID 是代码审阅内置插件的保留插件标识。
+	PluginID = "plume.review"
+	// BriefToolName 是沉淀审阅意图简报的原生工具名。
+	BriefToolName = "review_brief"
+	// DelegateToolKind 是用于动态发现子智能体派发工具的语义类别，禁止硬编码具体工具名。
+	DelegateToolKind prompt.ToolKind = "delegate"
+)
+
+// Effort 表示代码审阅的投入力度档位。
+type Effort string
+
+const (
+	EffortLow    Effort = "low"
+	EffortMedium Effort = "medium"
+	EffortHigh   Effort = "high"
+
+	// DefaultEffort 是未配置或未显式指定时的默认审阅力度。
+	DefaultEffort Effort = EffortMedium
+)
+
+// TargetKind 标识 /review 解析出的审阅目标类别。
+type TargetKind string
+
+const (
+	TargetLocal  TargetKind = "local"
+	TargetPR     TargetKind = "pr"
+	TargetRef    TargetKind = "ref"
+	TargetFiles  TargetKind = "files"
+	TargetCustom TargetKind = "custom"
+)
+
+var (
+	// ErrInvalidEffort 表示 --effort 缺失或取值不在 low/medium/high 范围内。
+	ErrInvalidEffort = errors.New("review: invalid effort (expected low, medium, or high)")
+	// ErrInvalidFlag 表示遇到无法识别或格式错误的选项标志。
+	ErrInvalidFlag = errors.New("review: unknown or invalid flag")
+	// ErrUnclosedQuote 表示命令参数中存在未闭合的引号。
+	ErrUnclosedQuote = errors.New("review: unclosed quote in arguments")
+)
+
+var (
+	prNumberRe = regexp.MustCompile(`^(?:#\d+|(?:pr|PR)[/#]\d+)$`)
+	prURLRe    = regexp.MustCompile(`^https?://[^/\s]+/.+/(?:pull|pulls|merge_requests)/\d+(?:[/?#].*)?$`)
+	shaHexRe   = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+)
+
+// ReviewRequest 描述 /review 命令解析后的规范化审阅请求。
+type ReviewRequest struct {
+	RawArgs        string
+	Target         string
+	TargetKind     TargetKind
+	Files          []string
+	Effort         Effort
+	EffortExplicit bool
+	PostComment    bool
+}
+
+// ParseEffort 严格解析审阅力度字符串，仅接受 low / medium / high（不区分大小写）。
+func ParseEffort(raw string) (Effort, bool) {
+	switch Effort(strings.ToLower(strings.TrimSpace(raw))) {
+	case EffortLow:
+		return EffortLow, true
+	case EffortMedium:
+		return EffortMedium, true
+	case EffortHigh:
+		return EffortHigh, true
+	default:
+		return "", false
+	}
+}
+
+// NormalizeEffort 规范化审阅力度，空值或未知值回退默认 medium。
+func NormalizeEffort(raw string) Effort {
+	if eff, ok := ParseEffort(raw); ok {
+		return eff
+	}
+	return DefaultEffort
+}
+
+// IsValidEffort 报告 raw 是否为合法的审阅力度取值。
+func IsValidEffort(raw string) bool {
+	_, ok := ParseEffort(raw)
+	return ok
+}
+
+// ParseCommand 解析 `/review [目标] [--effort low|medium|high] [--comment]` 的参数部分。
+// 若未显式指定 `--effort`，则采用经规范化的 defaultEffort（缺省为 medium）。
+func ParseCommand(rawArgs string, defaultEffort Effort) (ReviewRequest, error) {
+	trimmed := strings.TrimSpace(rawArgs)
+	req := ReviewRequest{
+		RawArgs:    trimmed,
+		TargetKind: TargetLocal,
+		Effort:     NormalizeEffort(string(defaultEffort)),
+	}
+	if trimmed == "" {
+		return req, nil
+	}
+
+	tokens, err := tokenizeArgs(trimmed)
+	if err != nil {
+		return ReviewRequest{}, err
+	}
+
+	var targetTokens []string
+	literalOnly := false
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if literalOnly {
+			targetTokens = append(targetTokens, tok)
+			continue
+		}
+		if tok == "--" {
+			literalOnly = true
+			continue
+		}
+		if tok == "--effort" {
+			if i+1 >= len(tokens) {
+				return ReviewRequest{}, fmt.Errorf("%w: missing value after --effort", ErrInvalidEffort)
+			}
+			i++
+			eff, ok := ParseEffort(tokens[i])
+			if !ok {
+				return ReviewRequest{}, fmt.Errorf("%w: %q", ErrInvalidEffort, tokens[i])
+			}
+			req.Effort = eff
+			req.EffortExplicit = true
+			continue
+		}
+		if strings.HasPrefix(tok, "--effort=") {
+			val := strings.TrimPrefix(tok, "--effort=")
+			eff, ok := ParseEffort(val)
+			if !ok {
+				return ReviewRequest{}, fmt.Errorf("%w: %q", ErrInvalidEffort, val)
+			}
+			req.Effort = eff
+			req.EffortExplicit = true
+			continue
+		}
+		if tok == "--comment" {
+			req.PostComment = true
+			continue
+		}
+		if strings.HasPrefix(tok, "--comment=") {
+			val := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(tok, "--comment=")))
+			switch val {
+			case "true", "1", "yes":
+				req.PostComment = true
+			case "false", "0", "no":
+				req.PostComment = false
+			default:
+				return ReviewRequest{}, fmt.Errorf("%w: %q", ErrInvalidFlag, tok)
+			}
+			continue
+		}
+		if strings.HasPrefix(tok, "--") {
+			return ReviewRequest{}, fmt.Errorf("%w: %q", ErrInvalidFlag, tok)
+		}
+		targetTokens = append(targetTokens, tok)
+	}
+
+	if len(targetTokens) == 0 {
+		return req, nil
+	}
+	req.Target = strings.Join(targetTokens, " ")
+	req.TargetKind, req.Files = classifyTarget(targetTokens)
+	return req, nil
+}
+
+func tokenizeArgs(input string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	inQuote := byte(0)
+	hasToken := false
+
+	for i := 0; i < len(input); i++ {
+		ch := input[i]
+		if inQuote != 0 {
+			if ch == '\\' && inQuote == '"' && i+1 < len(input) {
+				i++
+				cur.WriteByte(input[i])
+				continue
+			}
+			if ch == inQuote {
+				inQuote = 0
+				continue
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		switch ch {
+		case ' ', '\t', '\r', '\n':
+			if hasToken {
+				out = append(out, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+		case '"', '\'':
+			inQuote = ch
+			hasToken = true
+		default:
+			cur.WriteByte(ch)
+			hasToken = true
+		}
+	}
+	if inQuote != 0 {
+		return nil, ErrUnclosedQuote
+	}
+	if hasToken {
+		out = append(out, cur.String())
+	}
+	return out, nil
+}
+
+func classifyTarget(tokens []string) (TargetKind, []string) {
+	if len(tokens) == 0 {
+		return TargetLocal, nil
+	}
+	joined := strings.Join(tokens, " ")
+	if len(tokens) == 1 {
+		tok := tokens[0]
+		if prNumberRe.MatchString(tok) || prURLRe.MatchString(tok) {
+			return TargetPR, nil
+		}
+		if looksLikeGitRef(tok) {
+			return TargetRef, nil
+		}
+		if looksLikeFilePath(tok) {
+			return TargetFiles, []string{tok}
+		}
+		return TargetRef, nil
+	}
+	if len(tokens) == 2 && strings.EqualFold(tokens[0], "pr") && prNumberRe.MatchString("#"+strings.TrimPrefix(tokens[1], "#")) {
+		return TargetPR, nil
+	}
+	allFiles := true
+	for _, tok := range tokens {
+		if !looksLikeFilePath(tok) {
+			allFiles = false
+			break
+		}
+	}
+	if allFiles {
+		files := append([]string(nil), tokens...)
+		return TargetFiles, files
+	}
+	if prURLRe.MatchString(joined) {
+		return TargetPR, nil
+	}
+	return TargetCustom, nil
+}
+
+func looksLikeGitRef(tok string) bool {
+	if strings.Contains(tok, "..") {
+		return !strings.HasPrefix(tok, "../") && !strings.HasPrefix(tok, `..\`)
+	}
+	if tok == "HEAD" || strings.HasPrefix(tok, "HEAD~") || strings.HasPrefix(tok, "HEAD^") {
+		return true
+	}
+	if strings.HasPrefix(tok, "origin/") || strings.HasPrefix(tok, "refs/") {
+		return true
+	}
+	return shaHexRe.MatchString(tok)
+}
+
+func looksLikeFilePath(tok string) bool {
+	if tok == "" || strings.HasPrefix(tok, "http://") || strings.HasPrefix(tok, "https://") {
+		return false
+	}
+	if strings.Contains(tok, "..") && !strings.HasPrefix(tok, "../") && !strings.HasPrefix(tok, `..\`) {
+		return false
+	}
+	if strings.HasPrefix(tok, "./") || strings.HasPrefix(tok, "../") || strings.HasPrefix(tok, "/") || strings.HasPrefix(tok, `.\`) || strings.HasPrefix(tok, `..\`) {
+		return true
+	}
+	if strings.HasSuffix(tok, "/") || strings.HasSuffix(tok, `\`) {
+		return true
+	}
+	ext := filepath.Ext(tok)
+	hasFileExt := len(ext) >= 2 && len(ext) <= 8 && !strings.ContainsAny(ext[1:], `0123456789`)
+	if strings.ContainsAny(tok, `/\`) {
+		if hasFileExt {
+			return true
+		}
+		lower := strings.ToLower(tok)
+		for _, branchPref := range []string{"origin/", "refs/", "feat/", "fix/", "chore/", "refactor/", "docs/", "test/", "ci/", "release/", "hotfix/", "bugfix/"} {
+			if strings.HasPrefix(lower, branchPref) {
+				return false
+			}
+		}
+		return true
+	}
+	return hasFileExt
+}

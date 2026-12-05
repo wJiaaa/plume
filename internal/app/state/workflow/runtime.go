@@ -20,6 +20,15 @@ type ApprovedPlansCacheEntry struct {
 	Items     []ApprovedPlanEntry
 }
 
+// ChoicePickState 记录选择卡点击后的瞬时已选过渡态，对齐 Electron ChoiceCard 的 picking + SETTLE_MS(1000ms) 逻辑。
+type ChoicePickState struct {
+	Label     string
+	Send      string
+	StartedAt int64 // 点击时的 UI 时钟（UnixMilli）
+	SeenRun   bool  // 是否观察到会话进入运行态（对应 Electron ran.current）
+	SettleAt  int64 // 停跑且无队列时起算 1000ms 结算窗的起点（UnixMilli）
+}
+
 // Runtime 挂载在 AgentRuntimeState 上，供各垂直业务原子包经 state 读取并经 state.Bus 协同。
 type Runtime struct {
 	FileChanges        *filechanges.Manager
@@ -33,7 +42,7 @@ type Runtime struct {
 	PlanModeBySess     map[string]bool                    // sessionID -> 计划模式开关内存缓存
 	PlanReviews        map[string]*PlanReviewState        // requestID -> 等批计划评论与修订草稿
 	ChoiceDismissed    map[string]string                  // sessionID -> 已关闭隐藏的选择卡集合（逗号分隔稳定键）
-	ChoicePicking      map[string]int64                   // cardKey -> 发送中乐观锁时间戳（UnixMilli）
+	ChoicePicking      map[string]ChoicePickState         // cardKey -> 点击后的即时已选过渡态与 1000ms 结算计时
 	ChoiceError        map[string]string                  // cardKey -> 发送失败恢复提示
 }
 
@@ -61,10 +70,21 @@ func (r *Runtime) EnsureInit() {
 		r.ChoiceDismissed = map[string]string{}
 	}
 	if r.ChoicePicking == nil {
-		r.ChoicePicking = map[string]int64{}
+		r.ChoicePicking = map[string]ChoicePickState{}
 	}
 	if r.ChoiceError == nil {
 		r.ChoiceError = map[string]string{}
+	}
+}
+
+// PrimeChoicePickLabel 在 UI 点击选项前预填展示标签（StartedAt 保持 0），待发送校验通过后由 turnhost 激活瞬时已选态。
+func (r *Runtime) PrimeChoicePickLabel(cardKey, label string) {
+	if r == nil || cardKey == "" {
+		return
+	}
+	r.EnsureInit()
+	if cur, exists := r.ChoicePicking[cardKey]; !exists || cur.StartedAt == 0 {
+		r.ChoicePicking[cardKey] = ChoicePickState{Label: label}
 	}
 }
 

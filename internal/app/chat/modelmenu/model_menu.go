@@ -117,9 +117,10 @@ func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []i
 	return rows
 }
 
-func (a *view) openModelMenu(c *ui.Context) {
+func (a *view) openModelMenuFor(c *ui.Context, cp *state.ChatPane) {
 	a.CloseTransientPopovers()
 	a.ModelMenuOpen = true
+	a.SetAnchorPane(cp)
 	a.ModelMenuQuery = ""
 	a.ModelMenuPrevQuery = ""
 	a.ModelMenuPick = state.RailPickAll
@@ -139,16 +140,25 @@ func (a *view) closeModelMenu(c *ui.Context) {
 		return
 	}
 	a.ModelMenuOpen = false
+	a.ClearAnchorPane()
 	if c != nil {
 		a.ModelSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }
 
-// composerModelTriggerLabel 返回当前输入框生效模型及其展示名称（重名时带供应商前缀）。
+// composerModelTriggerLabel 返回当前激活窗格生效模型及其展示名称（重名时带供应商前缀）。
 func (a *view) composerModelTriggerLabel() (state.ComposerModel, string) {
+	return a.composerModelTriggerLabelFor(a.ActivePane())
+}
+
+// composerModelTriggerLabelFor 返回目标 ChatPane 生效模型及其展示名称（重名时带供应商前缀）。
+func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerModel, string) {
 	cache := a.ensureModelMenuCache()
-	model := a.CurrentComposerModel(a.ModelIdx)
+	model, ok := a.modelForPane(cp)
+	if !ok {
+		model = a.CurrentComposerModel(a.ModelIdx)
+	}
 	label := model.Name
 	if cache.Clashes[modelLowerName(model)] {
 		label = model.Provider + " · " + model.Name
@@ -156,24 +166,36 @@ func (a *view) composerModelTriggerLabel() (state.ComposerModel, string) {
 	return model, label
 }
 
-// buildModelTrigger 对齐 Plume ModelTrigger：一个厂商标、一个名字、一个下拉箭头，其余在悬停提示里。
-// 不带边框：输入框本身已经有一圈了。换模型时厂商标和名字一起翻落：新的从上面落下，旧的往下淡出。
-func (a *view) buildModelTrigger(c *ui.Context, p theme.Palette, compact bool) {
+// buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点句柄。
+func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool, cp *state.ChatPane) {
 	m := locales.In(c.Locale())
-	model, label := a.composerModelTriggerLabel()
+	model, label := a.composerModelTriggerLabelFor(cp)
 	brand := modelBrandOf(model)
 	tip := m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+	keyCtx := func(name string) *ui.Context {
+		if cp != nil {
+			return cp.Key(c, name)
+		}
+		return c.Key(name)
+	}
 
 	// ButtonBase 默认 Shrink(0)；输入框变窄时由模型名先截断让位，并设 MinWidth(0)+Clip() 防止极窄时挤出发送按钮或图标叠绘。
-	btn := ui.ButtonBase(c.Key("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Clip().Radius(p.RBtn).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Bind(&a.ModelBtnHandle)
+	btn := ui.ButtonBase(keyCtx("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Clip().Radius(p.RBtn).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+	if cp != nil {
+		btn.Bind(&cp.ModelBtnHandle)
+	}
+	if cp == nil || a.IsLegacyPrimaryPane(cp) {
+		btn.Bind(&a.ModelBtnHandle)
+	}
 	if compact {
 		btn.Padding(0, 4, 0, 4).Gap(3)
 	} else {
 		btn.Padding(0, 6, 0, 8).Gap(4)
 	}
+	menuOpenHere := a.ModelMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
 	background := ui.Transparent
-	if a.ModelMenuOpen || btn.Hovered() {
+	if menuOpenHere || btn.Hovered() {
 		background = p.CardHover
 	}
 	p.Hover(btn.Background(background))
@@ -185,17 +207,17 @@ func (a *view) buildModelTrigger(c *ui.Context, p theme.Palette, compact bool) {
 		innerGap = 3
 	}
 	btn.Children(func() {
-		p.Motion(ui.Row(c.Key("composer-model-"+model.Id)).Gap(innerGap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip(), roll).Children(func() {
+		p.Motion(ui.Row(keyCtx("composer-model-"+model.Id)).Gap(innerGap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip(), roll).Children(func() {
 			kit.BuildModelBrandIcon(c, brand, 13, p)
 			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 		})
 		ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
 	})
 	if btn.Clicked() {
-		if a.ModelMenuOpen {
+		if menuOpenHere {
 			a.closeModelMenu(c)
 		} else {
-			a.openModelMenu(c)
+			a.openModelMenuFor(c, cp)
 		}
 	}
 }

@@ -31,6 +31,11 @@ func DispatchFileDrop(a *state.App, paths []string, x, y float32) {
 	(&view{App: a}).dispatchFileDrop(paths, x, y)
 }
 
+// ResolveFileDropPane 返回拖放坐标 (x, y) 命中的可见聊天窗格；未命中时回落当前激活窗格。
+func ResolveFileDropPane(a *state.App, x, y float32) *state.ChatPane {
+	return (&view{App: a}).resolveFileDropPane(x, y)
+}
+
 func HasBlockingNavModal(a *state.App, allowSettings, allowCmdK bool) bool {
 	return (&view{App: a}).hasBlockingNavModal(allowSettings, allowCmdK)
 }

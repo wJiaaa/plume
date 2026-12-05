@@ -1,4 +1,4 @@
-// projects_bar.go 渲染输入框下方的工作区项目、Git 分支与未提交改动状态栏及菜单控制。
+// projects_bar.go 渲染输入框下方的工作区项目、Git 分支与未提交改动状态栏及菜单控制（支持多窗格按 CWD 隔离状态）。
 package projects
 
 import (
@@ -15,11 +15,12 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) openProjectPicker(c *ui.Context) {
+func (a *view) openProjectPickerFor(c *ui.Context, cp *state.ChatPane) {
 	a.CloseTransientPopovers()
 	a.ProjectPickerOpen = true
 	a.ProjectPickerQuery = ""
 	a.ProjectPickerScroll = ui.ScrollState{}
+	a.SetAnchorPane(cp)
 	a.ProjectSearchHandle.Focus(c)
 	if c != nil {
 		c.Invalidate()
@@ -32,17 +33,19 @@ func (a *view) closeProjectPicker(c *ui.Context) {
 	}
 	a.ProjectPickerOpen = false
 	a.ProjectPickerQuery = ""
+	a.ClearAnchorPane()
 	if c != nil {
 		a.ProjectSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }
 
-func (a *view) openBranchMenu(c *ui.Context, cwd string) {
+func (a *view) openBranchMenuFor(c *ui.Context, cp *state.ChatPane, cwd string) {
 	a.CloseTransientPopovers()
 	a.BranchMenuOpen = true
 	a.BranchMenuQuery = ""
 	a.BranchMenuScroll = ui.ScrollState{}
+	a.SetAnchorPane(cp)
 	a.BranchSearchHandle.Focus(c)
 	a.loadBranchesFor(cwd)
 	if c != nil {
@@ -56,6 +59,7 @@ func (a *view) closeBranchMenu(c *ui.Context) {
 	}
 	a.BranchMenuOpen = false
 	a.BranchMenuQuery = ""
+	a.ClearAnchorPane()
 	if c != nil {
 		a.BranchSearchHandle.CancelFocus(c)
 		c.Invalidate()
@@ -121,29 +125,37 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			}
 			a.refreshGitStatusFor(cwd, true)
 			a.loadBranchesFor(cwd)
-			a.Bus.SyncOpenPanelsWorkspace(true)
+			if a.Bus.SyncOpenPanelsWorkspace != nil {
+				a.Bus.SyncOpenPanelsWorkspace(true)
+			}
 		})
 	}()
 }
 
-// buildComposerWorkspaceBar 画在输入框灰色外层托盘顶部的工作区状态条（对齐旧 Plume ProjectPicker + BranchChip + ChangeBar）：
-// 左侧为项目切换签（悬停可一键清除项目）与 Git 分支切换签，右侧有未提交改动时显示 +N −M 行数统计与打开 Git 面板按钮。
-func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
+// buildComposerWorkspaceBarFor 画在指定窗格输入框外层托盘顶部的工作区状态条：
+// 按目标会话 CWD 读取 WorkspaceCache[cwd]，避免双分屏不同项目互相覆写 Git 分支与项目配置状态。
+func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	if cp == nil {
+		cp = a.ActivePane()
+	}
 	m := locales.In(c.Locale())
-	curProj := a.CurrentProject()
-	cwd := a.CurrentSessionCWD()
-	// 自动保持 Git 分支与项目配置同步。
-	if cwd != "" && a.GitStatusPath != cwd && !a.GitStatusBusy {
-		a.refreshGitStatusFor(cwd, false)
+	isLegacy := a.IsLegacyPrimaryPane(cp)
+	sid := a.CurrentID
+	if cp != nil {
+		sid = cp.SessionID
 	}
-	if cwd != "" && a.ProjectCfgCWD != cwd {
-		a.refreshProjectConfigFor(cwd)
-	}
+	curProj := a.ProjectForSession(sid)
+	cwd := a.SessionCWD(sid)
+	a.ensureWorkspaceGitStatusFor(cwd)
+	a.ensureWorkspaceConfigFor(cwd)
+	gitSt := a.gitStatusForCWD(cwd)
 
 	uiSize := a.Prefs.FontSizeValue()
+	pickerOpenHere := a.ProjectPickerOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
+	branchOpenHere := a.BranchMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
 
-	ui.Row(c.Key("composer-workspace-bar")).FillWidth().AlignItems(ui.Center).Padding(6).Gap(2).Children(func() {
-		// 1. 项目切换签（未选项目显示「聊天」与对话气泡图标；已选项目显示闭合文件夹与项目名，悬停时右侧下拉箭头切换为 × 清除按钮）
+	ui.Row(paneKey(cp, c, "composer-workspace-bar")).FillWidth().AlignItems(ui.Center).Padding(6).Gap(2).Children(func() {
+		// 1. 项目切换签
 		projLabel := m.SidebarSectionChats()
 		projIcon := icons.MessageSquare
 		projTip := projLabel
@@ -153,17 +165,23 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 			projTip = curProj.Name
 		}
 
-		projWrap := ui.Box(c.Key("workspace-project-wrap")).MinWidth(0).Shrink(1)
+		projWrap := ui.Box(paneKey(cp, c, "workspace-project-wrap")).MinWidth(0).Shrink(1)
 		wrapHovered := projWrap.Hovered()
 		showClear := curProj != nil && wrapHovered
 
 		projWrap.Children(func() {
-			pBtn := ui.ButtonBase(c.Key("workspace-project-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.RBtn).
+			pBtn := ui.ButtonBase(paneKey(cp, c, "workspace-project-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.WorkspaceProjectLabel(projLabel)).
-				Tooltip(projTip).Bind(&a.ProjectPickerHandle)
+				Tooltip(projTip)
+			if cp != nil {
+				pBtn.Bind(&cp.ProjectPickerHandle)
+			}
+			if isLegacy || cp == nil {
+				pBtn.Bind(&a.ProjectPickerHandle)
+			}
 			p.Hover(pBtn)
 			bg := ui.Transparent
-			if a.ProjectPickerOpen || wrapHovered {
+			if pickerOpenHere || wrapHovered {
 				bg = p.CardHover
 			}
 			pBtn.Background(bg)
@@ -178,16 +196,16 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 				})
 			})
 			pBtn.OnClick(func() {
-				if a.ProjectPickerOpen {
+				if pickerOpenHere {
 					a.closeProjectPicker(c)
 				} else {
-					a.openProjectPicker(c)
+					a.openProjectPickerFor(c, cp)
 				}
 			})
 
 			if showClear {
 				kit.IconButton(c, p, kit.IconButtonSpec{
-					Key:      "workspace-project-clear",
+					Key:      paneScopedKey(cp, "workspace-project-clear"),
 					Icon:     icons.Close,
 					Label:    m.WorkspaceNoProject(),
 					Size:     22,
@@ -201,29 +219,34 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 			}
 		})
 
-		// 2. Git 分支切换签（当前目录在 Git 仓库内时显示，点击弹出分支切换菜单）
-		if cwd != "" && a.GitStatus != nil && a.GitStatus.IsRepo {
-			branch := a.GitStatus.Branch
+		// 2. Git 分支切换签（读取目标目录的 WorkspaceCache[cwd]）
+		if cwd != "" && gitSt != nil && gitSt.IsRepo {
+			branch := gitSt.Branch
 			if branch == "" {
 				branch = "HEAD"
 			}
 			gitTip := branch
 			if a.BranchSwitching {
 				gitTip = m.WorkspaceSwitchingBranch()
-			} else if a.GitStatus.Upstream != "" {
-				if a.GitStatus.Ahead > 0 || a.GitStatus.Behind > 0 {
-					gitTip = m.WorkspaceBranchAheadBehind(
-						branch, a.GitStatus.Upstream, a.GitStatus.Ahead, a.GitStatus.Behind)
+			} else if gitSt.Upstream != "" {
+				if gitSt.Ahead > 0 || gitSt.Behind > 0 {
+					gitTip = m.WorkspaceBranchAheadBehind(branch, gitSt.Upstream, gitSt.Ahead, gitSt.Behind)
 				} else {
-					gitTip = m.WorkspaceBranchUpToDate(branch, a.GitStatus.Upstream)
+					gitTip = m.WorkspaceBranchUpToDate(branch, gitSt.Upstream)
 				}
 			}
 
-			gBtn := ui.ButtonBase(c.Key("workspace-git-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.RBtn).
+			gBtn := ui.ButtonBase(paneKey(cp, c, "workspace-git-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.WorkspaceGitBranchLabel(branch)).
-				Tooltip(gitTip).Bind(&a.BranchChipHandle)
+				Tooltip(gitTip)
+			if cp != nil {
+				gBtn.Bind(&cp.BranchChipHandle)
+			}
+			if isLegacy || cp == nil {
+				gBtn.Bind(&a.BranchChipHandle)
+			}
 			p.Hover(gBtn)
-			if a.BranchMenuOpen || gBtn.Hovered() {
+			if branchOpenHere || gBtn.Hovered() {
 				gBtn.Background(p.CardHover)
 			}
 			if a.BranchSwitching {
@@ -233,14 +256,14 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 				ui.Row(c).AlignItems(ui.Center).Gap(4).MinWidth(0).Children(func() {
 					ui.Icon(c, icons.GitBranch).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
 					ui.Text(c, branch).FontSize(uiSize).FontWeight(400).TextColor(p.Ink).MaxWidth(180).SingleLine().MinWidth(0)
-					if a.GitStatus.Ahead > 0 || a.GitStatus.Behind > 0 {
+					if gitSt.Ahead > 0 || gitSt.Behind > 0 {
 						markSize := max(float32(11), uiSize-2)
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-							if a.GitStatus.Ahead > 0 {
-								ui.Text(c, fmt.Sprintf("↑%d", a.GitStatus.Ahead)).FontSize(markSize).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
+							if gitSt.Ahead > 0 {
+								ui.Text(c, fmt.Sprintf("↑%d", gitSt.Ahead)).FontSize(markSize).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
 							}
-							if a.GitStatus.Behind > 0 {
-								ui.Text(c, fmt.Sprintf("↓%d", a.GitStatus.Behind)).FontSize(markSize).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
+							if gitSt.Behind > 0 {
+								ui.Text(c, fmt.Sprintf("↓%d", gitSt.Behind)).FontSize(markSize).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
 							}
 						})
 					}
@@ -249,33 +272,39 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 			})
 			targetCWD := cwd
 			gBtn.OnClick(func() {
-				if a.BranchMenuOpen {
+				if branchOpenHere {
 					a.closeBranchMenu(c)
 				} else {
-					a.openBranchMenu(c, targetCWD)
+					a.openBranchMenuFor(c, cp, targetCWD)
 				}
 			})
-		} else if cwd != "" && a.GitStatus != nil && a.GitStatus.ErrReason != "" {
-			// 存在 .git 但 Git 不可读或受损时明确提示原因，不静默隐藏。
-			warnTip := m.WorkspaceGitUnreadable(a.GitStatus.ErrReason)
-			ui.Row(c.Key("workspace-git-unreadable")).Height(28).Padding(0, 8).Radius(p.RBtn).
+		} else if cwd != "" && gitSt != nil && gitSt.ErrReason != "" {
+			warnTip := m.WorkspaceGitUnreadable(gitSt.ErrReason)
+			ui.Row(paneKey(cp, c, "workspace-git-unreadable")).Height(28).Padding(0, 8).Radius(p.RBtn).
 				AlignItems(ui.Center).Gap(4).Tooltip(warnTip).Label(warnTip).Children(func() {
 				ui.Icon(c, icons.TriangleAlert).Size(14, 14).TextColor(p.Warning).Shrink(0)
 				ui.Text(c, "Git").FontSize(max(float32(11.5), uiSize-1)).TextColor(p.Warning).SingleLine()
 			})
 		}
 
-		// 中间弹性空白（min-w-2 flex-1）
 		ui.Box(c).Grow(1).MinWidth(8)
 
-		// 3. 右侧未提交改动行数与打开 Git 面板图标按钮（仅在存在未提交改动时显示，对齐旧 Plume ChangeBar）
-		if cwd != "" && a.GitStatus != nil && a.GitStatus.IsRepo && len(a.GitStatus.Changes) > 0 {
-			fileCount := len(a.GitStatus.Changes)
-			addedText := "+" + FormatGroupedInt(a.GitStatus.Added)
-			removedText := "−" + FormatGroupedInt(a.GitStatus.Removed)
+		// 3. 右侧未提交改动行数与打开 Git 面板图标按钮
+		if cwd != "" && gitSt != nil && gitSt.IsRepo && len(gitSt.Changes) > 0 {
+			fileCount := len(gitSt.Changes)
+			addedText := "+" + FormatGroupedInt(gitSt.Added)
+			removedText := "−" + FormatGroupedInt(gitSt.Removed)
 			statSize := max(float32(12), uiSize-1)
+			targetCWD := cwd
+			openGit := func() {
+				if targetCWD != "" && a.Bus.OpenGitPanelFor != nil {
+					a.Bus.OpenGitPanelFor(c, targetCWD)
+				} else if a.Bus.OpenGitPanel != nil {
+					a.Bus.OpenGitPanel(c)
+				}
+			}
 
-			cBtn := ui.ButtonBase(c.Key("workspace-git-changes")).Height(28).Padding(0, 8).Radius(p.RBtn).
+			cBtn := ui.ButtonBase(paneKey(cp, c, "workspace-git-changes")).Height(28).Padding(0, 8).Radius(p.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 				Label(m.WorkspaceUncommittedLabel(addedText, removedText)).
 				Tooltip(m.WorkspaceUncommittedTooltip(fileCount))
@@ -284,12 +313,12 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 				cBtn.Background(p.CardHover)
 			}
 			cBtn.Children(func() {
-				kit.DiffStat(c, p, a.GitStatus.Added, a.GitStatus.Removed, statSize, 6, true, true)
+				kit.DiffStat(c, p, gitSt.Added, gitSt.Removed, statSize, 6, true, true)
 			})
-			cBtn.OnClick(func() { a.Bus.OpenGitPanel(c) })
+			cBtn.OnClick(openGit)
 
 			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        "workspace-git-open",
+				Key:        paneScopedKey(cp, "workspace-git-open"),
 				Icon:       icons.GitCommitVertical,
 				Label:      m.WorkspaceOpenGitPanel(),
 				Tooltip:    m.WorkspaceOpenGitPanelTooltip(kit.ShiftShortcutLabel("G")),
@@ -297,7 +326,7 @@ func (a *view) buildComposerWorkspaceBar(c *ui.Context, p theme.Palette) {
 				IconSize:   14,
 				Radius:     p.RBtn,
 				ShrinkZero: true,
-				OnClick:    func() { a.Bus.OpenGitPanel(c) },
+				OnClick:    openGit,
 			})
 		}
 	})

@@ -1,5 +1,4 @@
-// chat_reply_chunks.go 管理已完成长助手回复的 Markdown 块级虚拟化切分与渲染，
-// 将长回复拆为多个 ui.List 行，使滚动和列宽变化仅排版视口附近的少量分块。
+// chat_reply_chunks.go 管理已完成长助手回复的 Markdown 块级虚拟化切分、列表签名缓存与跨元素选区拼接。
 package transcript
 
 import (
@@ -9,11 +8,92 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
-
-	"plume/internal/app/state"
 )
+
+func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) uint64 {
+	messages := v.Messages
+	h := uint64(14695981039346656037)
+	h = kit.FnvMixBool(h, running)
+	h = kit.FnvMixBool(h, showThinking)
+	if v.LastStop != nil {
+		h = kit.FnvMixString(h, string(v.LastStop.Reason))
+		h = kit.FnvMixString(h, v.LastStop.Error)
+	}
+	h = kit.FnvMixUint64(h, uint64(len(v.CompactionRuns)))
+	for _, r := range v.CompactionRuns {
+		h = kit.FnvMixString(h, r.ID)
+		h = kit.FnvMixString(h, r.Status)
+		h = kit.FnvMixString(h, r.Via)
+		h = kit.FnvMixString(h, r.Note)
+		h = kit.FnvMixString(h, r.Error)
+		h = kit.FnvMixUint64(h, uint64(r.BeforeMsgs))
+		h = kit.FnvMixUint64(h, uint64(r.AfterMsgs))
+		h = kit.FnvMixUint64(h, uint64(r.AfterSeq))
+	}
+	h = kit.FnvMixUint64(h, uint64(len(messages)))
+	for _, m := range messages {
+		h = kit.FnvMixUint64(h, uint64(m.Id))
+		h = kit.FnvMixUint64(h, uint64(m.Seq))
+		h = kit.FnvMixBool(h, m.Mine)
+		h = kit.FnvMixBool(h, m.Steered)
+		h = kit.FnvMixString(h, m.ModelID)
+		h = kit.FnvMixBool(h, m.Done)
+		h = kit.FnvMixBool(h, m.ReplyChunkReady())
+		h = kit.FnvMixBool(h, m.Stopped)
+		h = kit.FnvMixBool(h, m.Failed != "")
+		h = kit.FnvMixUint64(h, uint64(len(m.Text)))
+		h = kit.FnvMixUint64(h, uint64(len(m.DisplayText)))
+		h = kit.FnvMixUint64(h, uint64(len(m.FileRefs)))
+		h = kit.FnvMixUint64(h, uint64(len(m.Images)))
+		h = kit.FnvMixBool(h, strings.TrimSpace(m.Text) != "")
+		h = kit.FnvMixBool(h, m.Thinking != "")
+		h = kit.FnvMixBool(h, hasVisibleRetryRows(m))
+		h = kit.FnvMixUint64(h, uint64(m.CreatedAt.UnixNano()))
+		h = kit.FnvMixUint64(h, uint64(m.StartedAt.UnixNano()))
+		h = kit.FnvMixUint64(h, uint64(m.FirstWordAt.UnixNano()))
+		h = kit.FnvMixUint64(h, uint64(m.FinishedAt.UnixNano()))
+		h = kit.FnvMixUint64(h, uint64(m.OutputTokens))
+		h = kit.FnvMixUint64(h, uint64(len(m.ToolCalls)))
+		for _, tc := range m.ToolCalls {
+			h = kit.FnvMixString(h, tc.Id)
+			h = kit.FnvMixString(h, tc.Name)
+			h = kit.FnvMixBool(h, tc.Pending)
+			h = kit.FnvMixBool(h, tc.Done)
+			h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
+			h = kit.FnvMixString(h, tc.Category())
+			if tc.Changes != nil {
+				h = kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs)))
+				h = kit.FnvMixString(h, tc.Changes.Warning)
+			}
+		}
+	}
+	return h
+}
+
+// SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
+func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+	sig := transcriptItemsSignature(v, running, showThinking)
+	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
+		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
+	}
+	items := BuildTranscriptItemsForView(v, running, showThinking)
+	v.TranscriptCacheItems = items
+	v.TranscriptCacheSig = sig
+	v.TranscriptCacheCount = len(v.Messages)
+	v.TranscriptCacheValid = true
+	return items[:len(items):len(items)]
+}
+
+func joinSelectedTexts(parts []ui.SelectedText) string {
+	return display.FormatSelectedTexts(parts, nil)
+}
 
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
 func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, topGap float32, turn int, showActions, isTurnTail bool, stats *state.TurnFooterStats) []state.TranscriptItem {
@@ -57,14 +137,15 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 	})
 }
 
-// buildReplyChunkSegment 渲染已拆块长回复中的单个分块，并在末尾分块下方挂载操作栏。
-func (a *view) buildReplyChunkSegment(c *ui.Context, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, showActions, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
-	col := ui.Column(c.Key(fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).FillWidth().Gap(4)
+// buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并挂载操作栏。
+func (a *view) buildReplyChunkSegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, showActions, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
+	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).FillWidth().Gap(4)
+	cwd := a.paneCWD(cp, view)
 	col.Children(func() {
-		chatmd.ConfigureMarkdownOptions(a.App, c, &a.Md, p, a.CurrentSessionCWD(), m.Id)
-		markdown.ViewChunk(c.Key(fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)), doc, chunkIdx, &a.Md)
+		chatmd.ConfigureMarkdownOptionsForPane(a.App, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+		markdown.ViewChunk(paneKey(cp, c, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)), doc, chunkIdx, mdOpts)
 		if showActions && strings.TrimSpace(m.Text) != "" {
-			a.buildReplyActions(c, m, col, turnHovered, stats, sessionRunning, p)
+			a.buildReplyActionsFor(c, view, cp, m, col, turnHovered, stats, sessionRunning, p)
 		}
 	})
 }

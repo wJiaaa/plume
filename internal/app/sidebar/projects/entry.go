@@ -7,6 +7,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
@@ -38,7 +39,27 @@ func BuildBranchMenuPopover(a *state.App, c *ui.Context, p theme.Palette) {
 }
 
 func BuildComposerWorkspaceBar(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildComposerWorkspaceBar(c, p)
+	(&view{App: a}).buildComposerWorkspaceBarFor(c, p, a.RenderPane)
+}
+
+// BuildComposerWorkspaceBarFor 为指定 ChatPane 渲染会话隔离的工作区项目与 Git 状态条。
+func BuildComposerWorkspaceBarFor(a *state.App, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a}).buildComposerWorkspaceBarFor(c, p, cp)
+}
+
+// GitStatusForCWD 按目标工作目录读取 WorkspaceCache 隔离的 Git 状态快照（不覆盖激活窗格状态）。
+func GitStatusForCWD(a *state.App, cwd string) *gitutil.Status {
+	return (&view{App: a}).gitStatusForCWD(cwd)
+}
+
+// EnsureWorkspaceGitStatusFor 按目标工作目录懒加载 Git 状态到 WorkspaceCache[cwd]，避免双分屏不同项目互相覆写。
+func EnsureWorkspaceGitStatusFor(a *state.App, cwd string) {
+	(&view{App: a}).ensureWorkspaceGitStatusFor(cwd)
+}
+
+// EnsureWorkspaceConfigFor 按目标工作目录懒加载项目配置到 WorkspaceCache[cwd]，避免双分屏不同项目互相覆写。
+func EnsureWorkspaceConfigFor(a *state.App, cwd string) {
+	(&view{App: a}).ensureWorkspaceConfigFor(cwd)
 }
 
 func BuildProjectCreateDialog(a *state.App, c *ui.Context, p theme.Palette) {

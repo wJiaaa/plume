@@ -68,6 +68,8 @@ type ToolCallEntry struct {
 	CopiedUntil    time.Time
 	OutCopiedUntil time.Time
 	ParsedArgs     ParsedToolArgs
+	// AnsweredBy 记录由父会话或守护代理代答时的归属标签（为空时不展示注脚）。
+	AnsweredBy string
 }
 
 // toolGroupMember 是聚合工具组内的单个成员：一次工具调用或穿插在其中的思考块。

@@ -9,13 +9,15 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/chat/composer"
+	chatrun "plume/internal/app/chat/running"
+	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
-
-	chatrun "plume/internal/app/chat/running"
-	"plume/internal/app/state"
 )
 
 const (
@@ -93,43 +95,61 @@ func updateSessionFollowAnimation(v *state.SessionView, now time.Time) *ui.Anima
 // 和输入框（含无套娃排队条、多引文签、56px 图片/32px 文件附件条、拖放蒙版、上下文圆环、思考档位）。
 // 欢迎页在 welcome.go，工具组与审批/权限在 chat_tools.go。
 
-// buildChatPane 画右边的对话卡片：没有消息时是欢迎页，有了是消息流加底部输入框，整区支持文件拖放蒙版。
-func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
-	m := locales.In(c.Locale())
-	view := a.CurrentView()
-	pane := ui.Column(c.Key("chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Bind(&a.ChatPaneHandle)
-	if files := pane.DroppedFiles(); len(files) > 0 {
-		a.Bus.AttachFilePaths(files)
+// buildChatPaneFor 为目标 ChatPane 渲染对话卡片：单/双屏空态进欢迎页，子会话模式跳过欢迎大卡直接进对话与输入框。
+func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
+	if cp == nil {
+		cp = a.ActivePane()
 	}
-	dragOver := pane.FileDragOver()
+	if cp == nil {
+		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	}
+	m := locales.In(c.Locale())
+	isLegacy := a.IsLegacyPrimaryPane(cp)
+	isChild := cp.Mode == pane.ModeChild
+	sv := a.ViewForPane(cp)
 
-	pane.Children(func() {
-		if a.ErrorText != "" {
+	paneEl := ui.Column(paneKey(cp, c, "chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Bind(&cp.PaneHandle)
+	if isLegacy {
+		paneEl.Bind(&a.ChatPaneHandle)
+	}
+	cp.PaneRect = paneEl.Bounds()
+	if files := paneEl.DroppedFiles(); len(files) > 0 {
+		if !isChild && a.Panes.PaneByID(cp.ID) != nil {
+			a.Panes.SetActive(cp.ID)
+		}
+		if a.Bus.AttachFilePaths != nil {
+			a.Bus.AttachFilePaths(files)
+		}
+	}
+	dragOver := paneEl.FileDragOver()
+
+	paneEl.Children(func() {
+		if a.ErrorText != "" && !isChild {
 			p.Motion(
-				ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)),
+				ui.Row(paneKey(cp, c, "error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)),
 				motion.Collapse(),
 			).Children(func() {
 				ui.Text(c, a.ErrorText).FontSize(12.5).TextColor(p.Danger).Selectable().Grow(1).MinWidth(0)
-				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
+				dismiss := ui.ButtonBase(paneKey(cp, c, "error-dismiss")).Size(22, 22).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
 				dismiss.Children(func() {
 					ui.Icon(c, icons.Close).Size(12, 12).TextColor(p.Danger)
 				})
 				dismiss.OnClick(func() { a.ErrorText = "" })
 			})
 		}
-		if a.AgentRuntime.Steward.Active {
+		if a.AgentRuntime.Steward.Active && !isChild {
 			notice := a.AgentRuntime.Steward.RelayNotice
 			if notice == "" {
 				notice = "当前会话由插件「" + a.AgentRuntime.Steward.DisplayName + "」代管/代答（已禁用「以后不再问」）"
 			}
 			p.Motion(
-				ui.Row(c.Key("steward-active-banner")).FillWidth().Padding(8, 16).Gap(8).
+				ui.Row(paneKey(cp, c, "steward-active-banner")).FillWidth().Padding(8, 16).Gap(8).
 					AlignItems(ui.Center).Background(p.Accent.Alpha(0.11)).BorderWidth(0, 0, 1, 0).BorderColor(p.Accent.Alpha(0.28)),
 				motion.Collapse(),
 			).Children(func() {
 				ui.Icon(c, icons.ShieldCheck).Size(14, 14).TextColor(p.Accent).Shrink(0)
 				ui.Text(c, notice).FontSize(12.5).TextColor(p.Ink).Grow(1).MinWidth(0)
-				stopBtn := ui.ButtonBase(c.Key("steward-stop-btn")).Height(24).Padding(0, 10).Radius(p.RSM).
+				stopBtn := ui.ButtonBase(paneKey(cp, c, "steward-stop-btn")).Height(24).Padding(0, 10).Radius(p.RSM).
 					Cursor(ui.CursorPointer).Label("停止代管")
 				stopBg := p.Card
 				if stopBtn.Hovered() {
@@ -147,15 +167,107 @@ func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
 			})
 		}
 		switch {
-		case view != nil && view.Loading:
+		case sv != nil && sv.Loading:
 			// 冷会话加载记录期间保留消息区占位与底部输入框，避免从欢迎页切入时整页空白闪一下。
-			ui.Box(c.Key("transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
-			composer.BuildComposer(a.App, c, p, false)
-		case view == nil || len(view.Messages) == 0:
-			chatrun.BuildWelcome(a.App, c, p)
+			ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+			composer.BuildComposerFor(a.App, c, p, cp)
+		case sv == nil || len(sv.Messages) == 0:
+			if isChild {
+				ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+				composer.BuildComposerFor(a.App, c, p, cp)
+			} else {
+				chatrun.BuildWelcomeFor(a.App, c, p, cp, func() {
+					composer.BuildComposerCenteredFor(a.App, c, p, true, cp)
+				})
+			}
 		default:
-			a.buildTranscript(c, view, p)
-			composer.BuildComposer(a.App, c, p, false)
+			rawPaneW := cp.StageW
+			if rawPaneW <= 0 && isLegacy {
+				rawPaneW = a.ChatSplit.StageW
+			}
+			if rawPaneW <= 0 {
+				rawPaneW = cp.PaneRect.W
+			}
+			if rawPaneW <= 0 && isLegacy {
+				rawPaneW = a.ChatPaneHandle.Bounds(c).W
+			}
+			canDock := false
+			dockWant := false
+			if !isChild {
+				canDock = a.EnvCard.SyncStageWidth(rawPaneW)
+				dockWant = canDock && a.Prefs.EnvironmentCardPrefs().Open
+			}
+			// 始终保留稳定的 chat-stage-row -> chat-main-col 容器树，避免切换并排态时消息流与输入框重挂载丢焦点；
+			// 通过与侧栏/面板一致的平滑弹簧驱动右栏宽度，让中间会话窗与输入框随右栏顺滑推开/舒展。
+			stageRow := ui.Row(paneKey(cp, c, "chat-stage-row")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch)
+			dockTarget := float32(0)
+			if dockWant {
+				dockTarget = 1
+			}
+			// 窄屏下用户主动弹开悬浮卡片时立即收清右栏残余进度，避免悬浮卡与正在退场的右栏同帧重叠。
+			instantDock := a.ReduceMotion(c) || (!canDock && a.EnvCard.OverlayOpen)
+			dockSlideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}
+			dockProgress := anim.AnimateToOrJump(stageRow, "env-dock-open", dockTarget, dockSlideAnim, instantDock)
+			if dockWant && dockProgress > 0.995 {
+				dockProgress = 1
+			} else if !dockWant && dockProgress < 0.005 {
+				dockProgress = 0
+			}
+			fullDockW := a.EnvCard.DockLaneWidth()
+			curDockW := kit.SplitShellWidth(fullDockW, dockProgress)
+			dockShown := !isChild && (dockWant || curDockW >= 0.5)
+			if !isChild {
+				a.EnvCard.DockedActive = dockShown
+			}
+			stageRow.Children(func() {
+				ui.Column(paneKey(cp, c, "chat-main-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
+					prevPaneW, prevSplitW := cp.StageW, a.ChatSplit.StageW
+					if curDockW > 0 && rawPaneW > 0 {
+						mainW := max(float32(240), rawPaneW-curDockW)
+						cp.StageW = mainW
+						if isLegacy {
+							a.ChatSplit.StageW = mainW
+						}
+					}
+					a.buildTranscriptFor(c, sv, cp, p)
+					composer.BuildComposerFor(a.App, c, p, cp)
+					cp.StageW = prevPaneW
+					a.ChatSplit.StageW = prevSplitW
+				})
+				if dockShown {
+					stageH := cp.PaneRect.H
+					if stageH <= 0 && isLegacy {
+						stageH = a.ChatPaneHandle.Bounds(c).H
+					}
+					dockShell := ui.Row(paneKey(cp, c, "env-dock-shell")).Width(curDockW).Shrink(0).FillHeight().AlignItems(ui.Stretch)
+					// 滑行过渡期裁切超出当前宽度的右半侧，完全落定稳态释放 Clip 让卡片柔和阴影完整铺展。
+					if dockProgress < 0.999 {
+						dockShell.Clip()
+					}
+					dockShell.Children(func() {
+						dockBody := ui.Column(paneKey(cp, c, "env-dock-col")).Width(fullDockW).Shrink(0).FillHeight().
+							Padding(12, 12, 12, 0).Gap(8)
+						if dockProgress < 0.999 {
+							scrim := p.Shell.Alpha(1 - dockProgress)
+							dockBody.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+								painter.Fill(r, scrim, 0)
+							})
+						}
+						if !dockWant {
+							dockBody.IgnoreInput(true)
+						}
+						dockBody.Children(func() {
+							if a.Bus.BuildEnvironmentCard != nil {
+								prev := a.RenderPane
+								a.RenderPane = cp
+								a.Bus.BuildEnvironmentCard(c, sv, rawPaneW, p)
+								a.RenderPane = prev
+							}
+							cards.BuildDockedTodoCard(a.App, c, sv, stageH, p)
+						})
+					})
+				}
+			})
 		}
 
 		// 拖放文件悬停在整个对话区上时的柔和蒙版（对齐旧 Plume .plume-drop-overlay）。
@@ -163,7 +275,7 @@ func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
 			overlayBg := ui.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)
 			pillBg := p.Accent.Mix(ui.RGB(0, 0, 0), 0.28)
 			p.Motion(
-				ui.Box(c.Key("chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
+				ui.Box(paneKey(cp, c, "chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
 					Background(overlayBg).IgnoreInput(true),
 				motion.BackdropFade(),
 			).Children(func() {

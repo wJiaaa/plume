@@ -3,9 +3,7 @@ package shell
 
 import (
 	"context"
-	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -14,6 +12,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
@@ -32,10 +31,16 @@ func (a *app) submitComposer(raw string, later bool, setText func(string)) {
 		a.sendFromComposerCore(raw, later, setText)
 		return
 	}
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' &&
+		a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.HasSlashCommand(inv.Name) {
+		a.sendFromComposerCore(raw, later, setText)
+		return
+	}
 	view := a.CurrentView()
 	loading := view != nil && view.Loading
 	_, hasModel := a.ActiveModel()
-	if loading || !hasModel || a.Agent == nil || (trimmed == "" && len(a.Attachments) == 0 && len(a.Quotes) == 0) {
+	draft, _ := a.activeDraftStorage()
+	if loading || !hasModel || a.Agent == nil || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
 		return
 	}
 	a.sendFromComposerCore(raw, later, setText)
@@ -65,28 +70,35 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 				a.sendFromComposerCore(task, later, setText)
 			})
 			return
+		default:
+			if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ExecuteSlashCommand(a.ActiveSessionID(), inv.Name, inv.Rest) {
+				chatcomposer.ClearComposerDraft(&a.App, setText)
+				return
+			}
 		}
 	}
 	if note, ok := turnhost.ParseAtCompactCommand(strings.TrimSpace(text)); ok {
 		a.executeBuiltinCompact(note, setText)
 		return
 	}
-	if a.Ac.Expanding {
+	ac := a.activeAc()
+	if ac.Expanding {
 		return
 	}
-	atts := make([]state.PendingAttachment, len(a.Attachments))
-	copy(atts, a.Attachments)
-	qs := make([]state.DraftQuote, len(a.Quotes))
-	copy(qs, a.Quotes)
+	draft, _ := a.activeDraftStorage()
+	atts := make([]state.PendingAttachment, len(draft.Attachments))
+	copy(atts, draft.Attachments)
+	qs := make([]state.DraftQuote, len(draft.Quotes))
+	copy(qs, draft.Quotes)
 
 	if text != "" {
 		snap, needsIO := chatcomposer.CaptureComposerExpandSnapshot(&a.App, text)
 		if needsIO && a.Update != nil {
-			a.Ac.Expanding = true
+			ac.Expanding = true
 			update := a.Update
 			targetID := a.CurrentID
 			targetView := a.CurrentView()
-			initialInput := a.Input
+			initialInput := draft.Input
 			savedRaw := text
 			go func() {
 				res := chatcomposer.ExpandComposerTextWithSnapshot(savedRaw, snap)
@@ -112,14 +124,6 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 	a.sendMessageToViewWithDelivery(a.CurrentView(), true, "", atts, qs, commands.DeliveryDefault, later)
 }
 
-func (a *app) sendMessage(rawText string, atts []state.PendingAttachment, quote string) {
-	var qs []state.DraftQuote
-	if q := strings.TrimSpace(quote); q != "" {
-		qs = []state.DraftQuote{{Text: q}}
-	}
-	a.sendMessageWithQuotes(rawText, atts, qs)
-}
-
 func (a *app) sendMessageWithQuotes(rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
 	a.sendMessageToView(a.CurrentView(), true, rawText, atts, quotes)
 }
@@ -128,7 +132,19 @@ func (a *app) sendMessageToView(view *state.SessionView, allowCreateDraft bool, 
 	a.sendMessageToViewWithDelivery(view, allowCreateDraft, rawText, atts, quotes, commands.DeliveryDefault, false)
 }
 
+func (a *app) deliverBackgroundMessageToView(view *state.SessionView, payload string) {
+	if view == nil {
+		return
+	}
+	sessionops.MarkBackgroundWakeCause(&a.App, view.Id)
+	a.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false)
+}
+
 func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool) {
+	a.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true)
+}
+
+func (a *app) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool, isHuman bool) {
 	outText, images := deskmedia.ComposeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
 		return
@@ -165,6 +181,9 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 	// 若已有 PendingSendNow 在等旧轮收尾，新 steer 插到队首（所有 followUp 之前）。
 	if view.Cancel != nil {
 		if deliver == commands.DeliverySteer && !later {
+			if isHuman {
+				sessionops.MarkHumanSteer(&a.App, targetSessionID)
+			}
 			item := newQueueItem(outText, images, fileRefs...)
 			if view.PendingSendNow == nil {
 				view.PendingSendNow = &item
@@ -176,6 +195,10 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 		}
 		a.enqueueToView(view, outText, images, fileRefs...)
 		return
+	}
+
+	if isHuman {
+		sessionops.MarkHumanTurnStart(&a.App, targetSessionID)
 	}
 
 	// 停机状态且队列非空时：非 steer（或 ⌘+Enter）必须先排到队尾并弹出队首启动，绝不越队抢发，并清 DeliveryBus 防重复投递。
@@ -194,24 +217,8 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 	a.startTurn(view, outText, images, false, model, fileRefs...)
 }
 
-var nextQueueSeq atomic.Uint64
-
 func newQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachment) session.QueueItem {
-	seq := nextQueueSeq.Add(1)
-	display := ""
-	if len(fileRefs) > 0 {
-		if stripped := deskmedia.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
-			display = stripped
-		}
-	}
-	return session.QueueItem{
-		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
-		Text:        text,
-		DisplayText: display,
-		Attachments: images,
-		FileRefs:    append([]llm.FileAttachment(nil), fileRefs...),
-		CreatedAt:   time.Now().UnixMilli(),
-	}
+	return sessionops.NewQueueItem(text, images, fileRefs...)
 }
 
 func (a *app) enqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
@@ -254,15 +261,7 @@ func (a *app) prependToQueue(view *state.SessionView, item session.QueueItem) {
 }
 
 func (a *app) removeQueueItemMemory(view *state.SessionView, itemID string) {
-	if view == nil || itemID == "" {
-		return
-	}
-	for i := range view.Queue {
-		if view.Queue[i].ID == itemID {
-			view.Queue = append(view.Queue[:i], view.Queue[i+1:]...)
-			return
-		}
-	}
+	sessionops.RemoveQueueItemMemory(view, itemID)
 }
 
 func (a *app) takeQueueItem(view *state.SessionView, itemID string) (session.QueueItem, bool) {
@@ -293,14 +292,7 @@ func (a *app) editQueueItem(c *ui.Context, view *state.SessionView, itemID strin
 	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(&a.App, &state.ChatMessage{
 		Mine: true, Text: picked.Text, DisplayText: picked.DisplayText, Images: picked.Attachments, FileRefs: picked.FileRefs,
 	})
-	a.PendingDraft, a.PendingDraftSet, a.PendingFocusEnd = draft, true, true
-	a.AttachmentChips.Reset()
-	a.Attachments = restoredAtts
-	if c != nil {
-		a.InputHandle.Focus(c)
-	} else {
-		a.PendingFocus = true
-	}
+	sessionops.RestoreSessionDraft(&a.App, c, view.Id, draft, restoredAtts, true)
 }
 
 func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {
@@ -350,6 +342,7 @@ func (a *app) promoteQueueItemToSteer(view *state.SessionView, itemID string) {
 	if a.Agent != nil && view.Id != "" {
 		a.Agent.DeliveryBus().PushSteered(view.Id, promoted)
 	}
+	sessionops.MarkHumanSteer(&a.App, view.Id)
 	if view.Id != "" && a.Store != nil {
 		store, update, sid := a.Store, a.Update, view.Id
 		a.submitQueueDB(func() {
@@ -387,10 +380,12 @@ func (a *app) sendQueueItemNow(view *state.SessionView, itemID string) {
 	}
 	a.removeQueueItemDB(view.Id, picked.ID)
 	if view.Cancel != nil {
+		sessionops.MarkHumanSteer(&a.App, view.Id)
 		cp := picked
 		view.PendingSendNow = &cp
 		view.Cancel()
 	} else {
+		sessionops.MarkHumanTurnStart(&a.App, view.Id)
 		a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
 	}
 	a.notifyQueueChanged()

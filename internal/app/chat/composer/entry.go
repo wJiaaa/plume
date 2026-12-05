@@ -2,12 +2,16 @@
 package composer
 
 import (
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -15,6 +19,109 @@ import (
 
 type view struct {
 	*state.App
+}
+
+// paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与锚点句柄视图。
+type paneComposer struct {
+	cp          *pane.ChatPane
+	sid         string
+	cwd         string
+	isLegacy    bool
+	draft       *pane.ComposerDraftState
+	ac          *pane.ComposerAutocompleteState
+	histCursor  *int
+	paneHandle  *ui.Handle
+	compHandle  *ui.Handle
+	inputHandle *ui.Handle
+}
+
+func (pc paneComposer) key(c *ui.Context, name string) *ui.Context {
+	if pc.cp != nil {
+		return pc.cp.Key(c, name)
+	}
+	return c.Key(name)
+}
+
+func (pc paneComposer) scoped(name string) string {
+	if pc.cp != nil {
+		return pc.cp.ScopedKey(name)
+	}
+	return name
+}
+
+func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	}
+	sid := cp.SessionID
+	cwd := a.SessionCWD(sid)
+	if a.IsLegacyPrimaryPane(cp) {
+		return paneComposer{
+			cp:          cp,
+			sid:         sid,
+			cwd:         cwd,
+			isLegacy:    true,
+			draft:       &a.ComposerDraftState,
+			ac:          &a.Ac,
+			histCursor:  &a.InputHistoryCursor,
+			paneHandle:  &a.ChatPaneHandle,
+			compHandle:  &a.ComposerHandle,
+			inputHandle: &a.InputHandle,
+		}
+	}
+	return paneComposer{
+		cp:          cp,
+		sid:         sid,
+		cwd:         cwd,
+		isLegacy:    false,
+		draft:       &cp.Composer.ComposerDraftState,
+		ac:          &cp.Composer.Ac,
+		histCursor:  &cp.Composer.InputHistoryCursor,
+		paneHandle:  &cp.PaneHandle,
+		compHandle:  &cp.Composer.ComposerHandle,
+		inputHandle: &cp.Composer.InputHandle,
+	}
+}
+
+func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionView, later bool) {
+	if !pc.cp.IsChild() {
+		if a.Panes.IsSplit() && pc.cp != nil && a.Panes.ActiveID != pc.cp.ID {
+			a.Panes.SetActive(pc.cp.ID)
+			a.CurrentID = pc.cp.SessionID
+		}
+		if a.Bus.SubmitComposer != nil {
+			a.Bus.SubmitComposer(pc.draft.Input, later, func(s string) {
+				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
+			})
+		}
+		return
+	}
+	raw := pc.draft.Input
+	if strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 {
+		return
+	}
+	atts := append([]state.PendingAttachment(nil), pc.draft.Attachments...)
+	qs := append([]state.DraftQuote(nil), pc.draft.Quotes...)
+	pc.draft.ComposerField.SetMarkdown("", &pc.draft.Input)
+	pc.draft.Attachments = nil
+	pc.draft.AttachmentChips.Reset()
+	pc.draft.Quotes = nil
+	pc.draft.QuotePreviewID = ""
+	pc.ac.Open = false
+	pc.ac.Items = nil
+	pc.ac.SlashWasActive = false
+	*pc.histCursor = -1
+	pc.draft.InputHistoryBackup = ""
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && inv.Trigger == '/' &&
+		a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest) {
+		return
+	}
+	if a.Bus.SendMessageToViewWithDelivery != nil {
+		a.Bus.SendMessageToViewWithDelivery(targetView, true, raw, atts, qs, "", later)
+	}
 }
 
 // ApplyScannedLocalExtensions 将后台扫描得到的本地命令与技能写回当前上下文缓存。
@@ -28,11 +135,22 @@ func ApplySessionProjectForClear(a *state.App, sessionID string) {
 }
 
 func BuildAutocompleteItems(a *state.App, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
-	return (&view{App: a}).buildAutocompleteItems(m, trig, now)
+	v := &view{App: a}
+	return v.buildAutocompleteItemsFor(v.composerBinding(a.ActivePane()), m, trig, now)
 }
 
 func BuildComposer(a *state.App, c *ui.Context, p theme.Palette, centered bool) {
-	(&view{App: a}).buildComposer(c, p, centered)
+	(&view{App: a}).buildComposerFor(c, p, centered, a.ActivePane())
+}
+
+// BuildComposerFor 为指定 ChatPane 渲染会话与键隔离的底部输入框卡片（含插件扩展槽与子窗格精简）。
+func BuildComposerFor(a *state.App, c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
+	(&view{App: a}).buildComposerFor(c, p, false, cp)
+}
+
+// BuildComposerCenteredFor 为指定 ChatPane 渲染居中欢迎页或底部停靠形态的输入框卡片。
+func BuildComposerCenteredFor(a *state.App, c *ui.Context, p theme.Palette, centered bool, cp *pane.ChatPane) {
+	(&view{App: a}).buildComposerFor(c, p, centered, cp)
 }
 
 func BuildComposerAutocompletePopover(a *state.App, c *ui.Context, p theme.Palette) {
@@ -126,12 +244,79 @@ func AttachPendingAttachments(a *state.App, added []state.PendingAttachment, loc
 	(&view{App: a}).attachPendingAttachments(added, locale)
 }
 
-// OpenSentAttachmentTarget 执行已发消息内联附件芯片的左键打开或预览动作。
+// OpenSentAttachmentTarget 执行已发消息内联附件芯片的左键打开或预览动作（默认当前会话工作区）。
 func OpenSentAttachmentTarget(a *state.App, c *ui.Context, target kit.SentAttachment, onPreviewImage func()) {
-	(&view{App: a}).openSentAttachmentTarget(c, target, onPreviewImage)
+	(&view{App: a}).openSentAttachmentTargetFor(c, a.CurrentID, target, onPreviewImage)
+}
+
+// OpenSentAttachmentTargetFor 执行指定会话已发消息内联附件芯片的左键打开或预览动作。
+func OpenSentAttachmentTargetFor(a *state.App, c *ui.Context, sessionID string, target kit.SentAttachment, onPreviewImage func()) {
+	(&view{App: a}).openSentAttachmentTargetFor(c, sessionID, target, onPreviewImage)
 }
 
 // BuildSentAttachmentContextMenu 构建已发消息附件芯片的只读右键菜单（与输入框同源，无剪切/移除项）。
 func BuildSentAttachmentContextMenu(a *state.App, c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
 	(&view{App: a}).buildSentAttachmentContextMenu(c, target, onPreviewImage, nil, menu)
+}
+
+func quoteHoverExcerpt(text string) string {
+	t := strings.TrimSpace(text)
+	if r := []rune(t); len(r) > 600 {
+		return string(r[:600]) + "…"
+	}
+	return t
+}
+
+func (a *view) isPathInWorkspaceFor(sid, target string) bool {
+	if target == "" {
+		return false
+	}
+	if cwd := a.SessionCWD(sid); cwd != "" && pathWithinDir(target, cwd) {
+		return true
+	}
+	if proj := a.ProjectForSession(sid); proj != nil {
+		for _, extra := range proj.ExtraFolders() {
+			if pathWithinDir(target, extra) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pathWithinDir(target, dir string) bool {
+	absDir, err1 := filepath.Abs(dir)
+	absTarget, err2 := filepath.Abs(target)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if realDir, err := filepath.EvalSymlinks(absDir); err == nil && realDir != "" {
+		absDir = realDir
+	}
+	if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil && realTarget != "" {
+		absTarget = realTarget
+	}
+	rel, err := filepath.Rel(filepath.Clean(absDir), filepath.Clean(absTarget))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
+	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
+		return
+	}
+	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+	if !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+		if ed, ok := kit.PreferredEditorFor(pref); ok {
+			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
+		}
+	}
+	if err := mygo.Shell.OpenPath(target.Path); err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	}
 }

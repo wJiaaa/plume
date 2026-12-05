@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"plume/internal/infra/locales"
 )
 
 // MinStreamMS 为计入有效吐字速度（stream_ms）的最小流式时长阈值（毫秒）。
@@ -217,6 +219,35 @@ func (s *Store) UsageHourly(ctx context.Context, fromMs, toMs int64) ([]HourlyUs
 		})
 	}
 	return out, nil
+}
+
+// RootSessionID 沿 sessions.parent_id 向上归约到顶层会话 ID，用于将真子会话计费归入顶层会话；
+// 顶层 SpawnedFrom 与普通 ForkedFrom 会话均返回自身 ID。
+func (s *Store) RootSessionID(ctx context.Context, id string) (string, error) {
+	cur := strings.TrimSpace(id)
+	if cur == "" {
+		return "", nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	visited := map[string]bool{cur: true}
+	for depth := 0; depth < 16; depth++ {
+		rows, err := s.db.Query(ctx, "SELECT parent_id FROM sessions WHERE id = ?", cur)
+		if err != nil {
+			return "", locales.Wrap(locales.SessionErrRead(cur, err.Error()), err)
+		}
+		if len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
+			return cur, nil
+		}
+		parent, _ := rows.Values[0][0].(string)
+		parent = strings.TrimSpace(parent)
+		if parent == "" || visited[parent] {
+			return cur, nil
+		}
+		visited[parent] = true
+		cur = parent
+	}
+	return cur, nil
 }
 
 func spendArgs(rec SpendRecord) []any {

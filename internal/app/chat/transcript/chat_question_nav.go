@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -129,7 +130,10 @@ func questionWindowBounds(total, center int) (start, end int) {
 // - 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、垂直居中、宽 28px；
 // - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
 // - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
-func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []state.TranscriptItem, paneW float32, p theme.Palette) {
+func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem, paneW float32, p theme.Palette) {
+	if cp != nil && cp.Mode == pane.ModeChild {
+		return
+	}
 	userCount := 0
 	for _, it := range items {
 		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
@@ -171,11 +175,11 @@ func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []
 	if paneW >= 520 {
 		left = 12
 	}
-	nav := ui.Box(c.Key("question-nav-rail")).Absolute().Left(left).Top(12).Bottom(12).
+	nav := ui.Box(paneKey(cp, c, "question-nav-rail")).Absolute().Left(left).Top(12).Bottom(12).
 		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label(m.ChatQuestionNavLabel())
 
 	nav.Children(func() {
-		rail := ui.Column(c.Key("qnav-rail")).FillWidth().AlignItems(ui.Start)
+		rail := ui.Column(paneKey(cp, c, "qnav-rail")).FillWidth().AlignItems(ui.Start)
 		railHovered := rail.Hovered()
 		railFocus := rail.FocusWithin()
 		if !railFocus {
@@ -219,7 +223,7 @@ func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []
 		hoveredThisFrame := -1
 		rail.Children(func() {
 			if start > 0 && (railHovered || keyboardActive) {
-				upBtn := ui.ButtonBase(c.Key("qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
+				upBtn := ui.ButtonBase(paneKey(cp, c, "qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavEarlier())
 				upBtn.Children(func() {
 					ui.Icon(c, icons.ChevronUp).Size(10, 10).TextColor(p.InkFaint)
@@ -233,7 +237,7 @@ func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []
 			for slot := 0; slot < end-start; slot++ {
 				at := start + slot
 				q := questions[at]
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("qnav-mark-%d", q.itemIdx))).Size(28, 12).
+				btn := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("qnav-mark-%d", q.itemIdx))).Size(28, 12).
 					Padding(0, 0, 0, 6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 					Label(m.ChatQuestionNavJump(at+1, q.text))
 				if btn.Hovered() {
@@ -262,7 +266,7 @@ func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []
 
 				btn.Children(func() {
 					navAnim := ui.Animation{Duration: 150 * time.Millisecond, Ease: anim.EasePlumeOut}
-					bar := ui.Box(c.Key(fmt.Sprintf("qnav-bar-%d", q.itemIdx))).Height(2).Radius(1).Background(barCol)
+					bar := ui.Box(paneKey(cp, c, fmt.Sprintf("qnav-bar-%d", q.itemIdx))).Height(2).Radius(1).Background(barCol)
 					w := anim.AnimateToOrJump(bar, "qnav-w", targetW, navAnim, a.ReduceMotion(c) || view.QnavDismissed)
 					bar.Width(w)
 				})
@@ -278,7 +282,7 @@ func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []
 			}
 
 			if end < len(questions) && (railHovered || keyboardActive) {
-				dnBtn := ui.ButtonBase(c.Key("qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
+				dnBtn := ui.ButtonBase(paneKey(cp, c, "qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavLater())
 				dnBtn.Children(func() {
 					ui.Icon(c, icons.ChevronDown).Size(10, 10).TextColor(p.InkFaint)
@@ -309,7 +313,7 @@ func (a *view) buildQuestionNav(c *ui.Context, view *state.SessionView, items []
 				slot := view.QnavHovered - start
 				previewY := max(float32(-24), min(float32((end-start)*12-80), float32(slot*12-24)))
 				cardW := min(float32(320), max(float32(180), paneW-60))
-				card := ui.Column(c.Key("qnav-preview")).Absolute().Left(36).Top(previewY).Width(cardW).
+				card := ui.Column(paneKey(cp, c, "qnav-preview")).Absolute().Left(36).Top(previewY).Width(cardW).
 					Padding(12).Gap(4).Radius(p.RCard).Background(p.Float).Border(1, p.Line).
 					IgnoreInput(true).ZIndex(30)
 				p.Motion(card, motion.Popover())

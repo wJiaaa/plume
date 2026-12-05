@@ -2,6 +2,7 @@
 package sessions
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -9,8 +10,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
 )
 
 // 会话列表分组、活动记号、操作动作与浮层（会话菜单、重命名、删除确认），
@@ -19,12 +22,27 @@ import (
 type GroupActivityMark string
 
 const (
-	groupMarkNone     GroupActivityMark = ""
+	GroupMarkNone     GroupActivityMark = ""
 	GroupMarkApproval GroupActivityMark = "approval"
-	groupMarkRunning  GroupActivityMark = "running"
-	groupMarkFailed   GroupActivityMark = "failed"
-	groupMarkDone     GroupActivityMark = "done"
+	GroupMarkRunning  GroupActivityMark = "running"
+	GroupMarkFailed   GroupActivityMark = "failed"
+	GroupMarkDone     GroupActivityMark = "done"
+
+	groupMarkNone    = GroupMarkNone
+	groupMarkRunning = GroupMarkRunning
+	groupMarkFailed  = GroupMarkFailed
+	groupMarkDone    = GroupMarkDone
 )
+
+// SessionRollupStatus 汇总单个顶层会话及其隐藏子会话树的聚合状态，
+// 优先级严格遵循：waiting（待审批） > running（运行中/后台任务） > failed > done。
+type SessionRollupStatus struct {
+	Mark         GroupActivityMark
+	WaitingCount int
+	RunningCount int
+	HasFailed    bool
+	HasDone      bool
+}
 
 const (
 	SessionMenuWidth                 = kit.PopoverWidthCompact // MENU_WIDTH.compact
@@ -84,11 +102,119 @@ func (a *view) toggleSectionCollapsed(key string) {
 	a.SavePreferences()
 }
 
+// IsHiddenSubsession 判断会话是否为应从侧栏隐藏的真子会话（subagent / sidechat / 具名子会话），
+// 同时保留顶层 SpawnedFrom 派生会话（Kind 为 "" 或 "top"）在同分组内嵌套展示。
+func IsHiddenSubsession(s session.Summary) bool {
+	kind := strings.ToLower(strings.TrimSpace(s.Kind))
+	if kind == "subagent" || kind == "sidechat" {
+		return true
+	}
+	if !s.IsSubsession() {
+		return false
+	}
+	// 兼容 M2 会话模型收敛前：若 IsSubsession 仅由顶层 SpawnedFrom 触发，保留为顶层派生会话。
+	return strings.TrimSpace(s.SpawnedFrom) == ""
+}
+
+func (a *view) hasPendingApproval(id string) bool {
+	if id == "" {
+		return false
+	}
+	if a.Bus.HasPendingApprovalForSession != nil {
+		return a.Bus.HasPendingApprovalForSession(id)
+	}
+	for _, pa := range a.Approvals {
+		if pa != nil && pa.Req.SessionID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *view) hasRunningBackground(id string) bool {
+	if id == "" || a.AgentRuntime.BgJobs == nil {
+		return false
+	}
+	return a.AgentRuntime.BgJobs.PendingCount(id) > 0 || a.AgentRuntime.BgJobs.RunningMonitorsCount(id) > 0
+}
+
+func (a *view) isSessionRunningOrBackground(id string) bool {
+	if id == "" {
+		return false
+	}
+	return a.IsRunning(id) || a.hasRunningBackground(id)
+}
+
 func (a *view) sessionIsActivelyRunningOrWaiting(id string) bool {
 	if id == "" {
 		return false
 	}
-	return a.IsRunning(id) || a.Bus.HasPendingApprovalForSession(id)
+	return a.isSessionRunningOrBackground(id) || a.hasPendingApproval(id)
+}
+
+// rootTopLevelParent 沿 ParentID 向上解析隐藏子会话归属的最近顶层祖先会话 ID（带环保护）。
+func (a *view) rootTopLevelParent(s session.Summary) string {
+	cur := s
+	visited := map[string]bool{s.ID: true}
+	for {
+		pid := strings.TrimSpace(cur.ParentID())
+		if pid == "" || visited[pid] {
+			return ""
+		}
+		visited[pid] = true
+		parent, ok := a.FindSession(pid)
+		if !ok {
+			return pid
+		}
+		if !IsHiddenSubsession(parent) {
+			return parent.ID
+		}
+		cur = parent
+	}
+}
+
+// sessionStatusRollup 汇总目标会话及其全部未归档隐藏子会话的状态并按 waiting > running > failed > done 定级。
+func (a *view) sessionStatusRollup(id string) SessionRollupStatus {
+	var st SessionRollupStatus
+	if id == "" {
+		return st
+	}
+	accumulate := func(sid string) {
+		if a.hasPendingApproval(sid) {
+			st.WaitingCount++
+		}
+		if a.isSessionRunningOrBackground(sid) {
+			st.RunningCount++
+		}
+		switch a.SessionActivity(sid) {
+		case state.ActivityFailed:
+			st.HasFailed = true
+		case state.ActivityDone:
+			st.HasDone = true
+		}
+	}
+	accumulate(id)
+	for _, s := range a.Sessions {
+		if s.Archived || s.ID == id || !IsHiddenSubsession(s) {
+			continue
+		}
+		if a.rootTopLevelParent(s) == id {
+			accumulate(s.ID)
+		}
+	}
+	switch {
+	case st.WaitingCount > 0:
+		st.Mark = GroupMarkApproval
+	case st.RunningCount > 0:
+		st.Mark = GroupMarkRunning
+	case st.HasFailed:
+		st.Mark = GroupMarkFailed
+	case st.HasDone:
+		st.Mark = GroupMarkDone
+	default:
+		st.Mark = GroupMarkNone
+	}
+	return st
 }
 
 func (a *view) projectNameForSession(s session.Summary) string {
@@ -105,9 +231,120 @@ func (a *view) projectNameForSession(s session.Summary) string {
 	return ""
 }
 
-// shouldShowSessionInSidebar 过滤掉 0 消息且无标题的孤儿空壳会话（已命名、有消息、置顶、当前、运行中或有草稿的会话保留显示）。
+// SidebarSessionReq 构造侧栏行角标与上下文菜单共用的插件请求快照。
+func SidebarSessionReq(a *state.App, s session.Summary, inTitleBar bool) stateplugins.SidebarSessionReq {
+	parentID := s.ParentID()
+	return stateplugins.SidebarSessionReq{
+		SessionID:  s.ID,
+		ParentID:   parentID,
+		ProjectID:  s.ProjectID,
+		Title:      s.Title,
+		Archived:   s.Archived,
+		Pinned:     s.Pinned,
+		Running:    a != nil && a.IsRunning(s.ID),
+		IsChild:    parentID != "" || s.Kind == "subagent" || s.Kind == "sidechat",
+		InTitleBar: inTitleBar,
+	}
+}
+
+func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, id string, deleted, archived bool) {
+	if a.AgentRuntime.Plugins == nil || id == "" {
+		return
+	}
+	ev := stateplugins.SessionEvent{
+		Kind:      kind,
+		SessionID: id,
+		CWD:       a.SessionCWD(id),
+		Deleted:   deleted,
+		Archived:  archived,
+	}
+	if s, ok := a.FindSession(id); ok {
+		ev.ParentID = s.ParentID()
+		ev.ProjectID = s.ProjectID
+	}
+	a.AgentRuntime.Plugins.PublishEvent(ev)
+}
+
+func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
+	if a.Bus.OnSessionArchivedOrDeleted != nil {
+		a.Bus.OnSessionArchivedOrDeleted(id, deleted, wasArchived)
+		return
+	}
+	if deleted {
+		a.publishSessionLifecycleEvent(stateplugins.EventSessionDeleted, id, true, false)
+	} else if !wasArchived {
+		a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, true)
+	}
+}
+
+func (a *view) notifySessionUnarchivedIfUnwired(id string) {
+	if a.Bus.OnSessionArchivedOrDeleted == nil {
+		a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, false)
+	}
+}
+
+func (a *view) clearActivePaneIfMatch(id string) {
+	if ap := a.Panes.Active(); ap != nil && ap.SessionID == id {
+		ap.SessionID = ""
+	}
+}
+
+// BuildSidebarBadges 在侧栏会话行右侧渲染插件贡献的紧凑语义角标；无角标时零额外节点。
+func BuildSidebarBadges(c *ui.Context, rowKey string, badges []stateplugins.SidebarBadge, p theme.Palette) {
+	for idx, b := range badges {
+		if b.Label == "" && b.Icon == nil {
+			continue
+		}
+		key := b.Key
+		if key == "" {
+			key = fmt.Sprintf("b%d", idx)
+		}
+		fg := b.Color
+		if fg == (ui.Color{}) {
+			fg = p.InkMuted
+			if b.Muted {
+				fg = p.InkFaint
+			}
+		}
+		bg := p.Ink.Alpha(0.08)
+		if !b.Muted && b.Color != (ui.Color{}) {
+			bg = b.Color.Alpha(0.14)
+		}
+		pill := ui.Row(c.Key(rowKey+"-badge-"+key)).Height(16).MinWidth(16).Padding(0, 5).Radius(4).Shrink(0).
+			AlignItems(ui.Center).Gap(3).Background(bg)
+		if b.Tooltip != "" {
+			pill.Tooltip(b.Tooltip)
+		}
+		pill.Children(func() {
+			if b.Icon != nil {
+				ui.Icon(c, b.Icon).Size(10, 10).TextColor(fg).Shrink(0)
+			}
+			if b.Label != "" {
+				ui.Text(c, b.Label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+			}
+		})
+	}
+}
+
+func (a *view) isSessionVisibleInStage(id string) bool {
+	if id == "" {
+		return false
+	}
+	if id == a.CurrentID || slices.Contains(a.Panes.VisibleSessionIDs(), id) {
+		return true
+	}
+	return a.AgentRuntime.Plugins != nil && slices.Contains(a.AgentRuntime.Plugins.VisibleStageSessionIDs(), id)
+}
+
+// shouldShowSessionInSidebar 过滤掉隐藏子会话与 0 消息无标题空壳会话（保留顶层 SpawnedFrom 会话及有事/有草稿会话）。
 func (a *view) shouldShowSessionInSidebar(s session.Summary) bool {
-	if s.MessageCount > 0 || s.TitleEdited || strings.TrimSpace(s.Title) != "" || s.Pinned || s.ID == a.CurrentID || a.sessionIsActivelyRunningOrWaiting(s.ID) {
+	if IsHiddenSubsession(s) {
+		return false
+	}
+	if s.MessageCount > 0 || s.TitleEdited || strings.TrimSpace(s.Title) != "" || s.Pinned || a.isSessionVisibleInStage(s.ID) {
+		return true
+	}
+	if st := a.sessionStatusRollup(s.ID); st.WaitingCount > 0 || st.RunningCount > 0 {
 		return true
 	}
 	if d, ok := a.Drafts[s.ID]; ok && (strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0) {

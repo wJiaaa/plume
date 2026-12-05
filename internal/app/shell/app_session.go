@@ -1,4 +1,4 @@
-// app_session.go 负责当前会话状态查询、标题栏控制、草稿存取、历史导航与会话加载。
+// app_session.go 负责当前会话标题栏、草稿存取、双分屏焦点对调与收起、历史导航与会话加载。
 package shell
 
 import (
@@ -11,10 +11,14 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	deskwin "plume/internal/app/desktop/windows"
+	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -22,40 +26,42 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) currentTitle(m locales.Messages) string {
-	for _, summary := range a.Sessions {
-		if summary.ID == a.CurrentID && summary.Title != "" {
-			return summary.Title
-		}
+func (a *app) sessionTitleOrFallback(sessionID string, m locales.Messages) string {
+	if t := a.sessionTitleByID(sessionID); t != "" {
+		return t
 	}
 	return m.TrayNewSessionFallback()
 }
 
-// buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）：
-// 左侧 15×15 文件夹图标 + 常规字重纯文本标题（不响应点击、保留顶行拖窗与长标题截断让位）+ 右侧 28×28 的「⋯」会话操作按钮。
+func (a *app) currentTitle(m locales.Messages) string {
+	return a.sessionTitleOrFallback(a.CurrentID, m)
+}
+
+// buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）。
 func (a *app) buildChatTitleControl(c *ui.Context, p theme.Palette) {
+	a.buildChatTitleControlFor(c, p, a.CurrentID, "", &a.ChatTitleMenuHandle)
+}
+
+// buildChatTitleControlFor 为指定会话与窗格句柄画顶行标题与「更多」会话菜单（单屏与双分屏共用）。
+func (a *app) buildChatTitleControlFor(c *ui.Context, p theme.Palette, sessionID, keySuffix string, handle *ui.Handle) {
 	m := locales.In(c.Locale())
-	title := a.currentTitle(m)
-	ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
-	ui.Text(c, title).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-	if a.CurrentID == "" {
+	if sessionID != "" {
+		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
+	}
+	ui.Text(c, a.sessionTitleOrFallback(sessionID, m)).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+	if sessionID == "" {
 		return
 	}
-	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == a.CurrentID && a.SessionList.Menu.BelowAnchor
-	sessionID := a.CurrentID
+	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor
+	btnKey := "chat-title-menu"
+	if keySuffix != "" {
+		btnKey = "chat-title-menu-" + keySuffix
+	}
 	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:         "chat-title-menu",
-		Icon:        icons.MoreHorizontal,
-		Label:       m.SidebarSessionActions(),
-		Tooltip:     m.SidebarSessionActions(),
-		NoTooltip:   menuOpen,
-		Size:        28,
-		IconSize:    15,
-		Radius:      p.RBtn,
-		Active:      menuOpen,
-		Expanded:    menuOpen,
-		HasExpanded: true,
-		Handle:      &a.ChatTitleMenuHandle,
+		Key: btnKey, Icon: icons.MoreHorizontal,
+		Label: m.SidebarSessionActions(), Tooltip: m.SidebarSessionActions(), NoTooltip: menuOpen,
+		Size: 28, IconSize: 15, Radius: p.RBtn,
+		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Handle: handle,
 		OnClick: func() {
 			if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor {
 				a.CloseSessionMenu()
@@ -68,41 +74,45 @@ func (a *app) buildChatTitleControl(c *ui.Context, p theme.Palette) {
 
 // hasActiveChatTitle 说明顶行是否应显示对话标题：欢迎页无标题（对齐旧 Plume TitleBar）。
 func (a *app) hasActiveChatTitle() bool {
-	if a.CurrentID != "" {
-		return true
+	return a.CurrentID != "" || (a.Draft != nil && len(a.Draft.Messages) > 0)
+}
+
+func (a *app) activeDraftStorage() (*pane.ComposerDraftState, *int) {
+	if a.Panes.IsSplit() {
+		if ap := a.Panes.Active(); ap != nil {
+			return &ap.Composer.ComposerDraftState, &ap.Composer.InputHistoryCursor
+		}
 	}
-	return a.Draft != nil && len(a.Draft.Messages) > 0
+	return &a.ComposerDraftState, &a.InputHistoryCursor
 }
 
 func (a *app) saveCurrentDraft() {
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
-	if a.Input == "" && len(a.Attachments) == 0 && len(a.Quotes) == 0 {
+	src, _ := a.activeDraftStorage()
+	if src.Input == "" && len(src.Attachments) == 0 && len(src.Quotes) == 0 {
 		delete(a.Drafts, a.CurrentID)
 		if entry := a.SessionUIStore[a.CurrentID]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 		return
 	}
-	atts := make([]state.PendingAttachment, len(a.Attachments))
-	copy(atts, a.Attachments)
-	qs := make([]state.DraftQuote, len(a.Quotes))
-	copy(qs, a.Quotes)
 	draft := state.SessionDraft{
-		Text:        a.Input,
-		Attachments: atts,
-		Quotes:      qs,
+		Text:        src.Input,
+		Attachments: append([]state.PendingAttachment(nil), src.Attachments...),
+		Quotes:      append([]state.DraftQuote(nil), src.Quotes...),
 	}
 	a.Drafts[a.CurrentID] = draft
 	a.SessionUIEntryFor(a.CurrentID).Draft = draft
 }
 
 func (a *app) restoreDraft(sessionID string) {
-	a.InputHistoryCursor = -1
-	a.InputHistoryBackup = ""
-	a.QuotePreviewID = ""
-	a.AttachmentChips.Reset()
+	dst, histCursor := a.activeDraftStorage()
+	*histCursor = -1
+	dst.InputHistoryBackup = ""
+	dst.QuotePreviewID = ""
+	dst.AttachmentChips.Reset()
 	d, ok := a.Drafts[sessionID]
 	if !ok && a.SessionUIStore != nil {
 		if entry := a.SessionUIStore[sessionID]; entry != nil &&
@@ -112,35 +122,94 @@ func (a *app) restoreDraft(sessionID string) {
 		}
 	}
 	if ok {
-		a.Input = d.Text
-		a.Attachments = make([]state.PendingAttachment, len(d.Attachments))
-		copy(a.Attachments, d.Attachments)
-		a.Quotes = make([]state.DraftQuote, len(d.Quotes))
-		copy(a.Quotes, d.Quotes)
+		dst.Input = d.Text
+		dst.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
+		dst.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
 		return
 	}
-	a.Input = ""
-	a.Attachments = nil
-	a.Quotes = nil
+	dst.Input, dst.Attachments, dst.Quotes = "", nil, nil
 }
 
 func (a *app) prepareSessionSwitch(sessionID string) {
-	a.AgentRuntime.LeaveExtensions()
-	a.CloseTransientPopovers()
-	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
-	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {
-		a.RevertConfirm = nil
+	sessionops.PrepareSessionSwitch(&a.App, sessionID)
+}
+
+func (a *app) publishSessionMetaEvent(kind stateplugins.SessionEventKind, sessionID, paneID string) {
+	if a.AgentRuntime.Plugins == nil || sessionID == "" {
+		return
 	}
-	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID {
-		a.AgentRuntime.Workflow.RevertModal = nil
+	ev := stateplugins.SessionEvent{
+		Kind:      kind,
+		SessionID: sessionID,
+		PaneID:    paneID,
+		CWD:       a.SessionCWD(sessionID),
 	}
-	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID {
-		a.AgentRuntime.Workflow.UndoConfirm = nil
+	if s, ok := a.FindSession(sessionID); ok {
+		ev.ParentID = s.ParentID()
+		ev.ProjectID = s.ProjectID
+	}
+	a.AgentRuntime.Plugins.PublishEvent(ev)
+}
+
+func (a *app) otherSplitPaneFor(sessionID string) *pane.ChatPane {
+	if !a.Panes.IsSplit() || sessionID == "" {
+		return nil
+	}
+	other := a.Panes.PaneForSession(sessionID)
+	active := a.Panes.Active()
+	if other == nil || (active != nil && other.ID == active.ID) {
+		return nil
+	}
+	return other
+}
+
+// focusOtherSplitPane 在双分屏下将焦点原地切到已打开目标会话的另一窗格，同步面板状态并发布 pane.focus_changed 事件。
+func (a *app) focusOtherSplitPane(target *pane.ChatPane, sessionID string) {
+	keepFocus := a.ComposerFocusedLast
+	a.saveCurrentDraft()
+	deskwin.SaveCurrentSessionPanelState(&a.App)
+	a.Panes.SetActive(target.ID)
+	a.CurrentID = sessionID
+	deskwin.RestoreSessionPanelState(&a.App, sessionID)
+	panelframe.SyncOpenPanelsWorkspace(&a.App, false)
+	if keepFocus {
+		target.Composer.PendingFocus = true
+	}
+	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App)
+	sidebarproj.OnWorkspaceChanged(&a.App)
+	a.publishSessionMetaEvent(stateplugins.EventPaneFocusChanged, sessionID, target.ID)
+}
+
+func (a *app) commitSessionSwitch(prevID, sessionID string, keepFocus bool) {
+	a.saveCurrentDraft()
+	deskwin.SaveCurrentSessionPanelState(&a.App)
+	a.CurrentID = sessionID
+	if a.Panes.IsSplit() {
+		if ap := a.Panes.Active(); ap != nil {
+			ap.SessionID = sessionID
+		}
+	}
+	a.restoreDraft(sessionID)
+	deskwin.RestoreSessionPanelState(&a.App, sessionID)
+	if keepFocus {
+		dst, _ := a.activeDraftStorage()
+		dst.PendingFocus = true
+	}
+	a.showSession(sessionID)
+	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App)
+	sidebarproj.OnWorkspaceChanged(&a.App)
+	if prevID != sessionID {
+		a.publishSessionMetaEvent(stateplugins.EventSessionClosed, prevID, "")
+		a.publishSessionMetaEvent(stateplugins.EventSessionOpened, sessionID, "")
 	}
 }
 
-// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进、各会话草稿与面板状态跟着走。
+// openSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。
 func (a *app) openSession(sessionID string) {
+	sessionID, ok := sessionops.ResolveMainStageSessionID(&a.App, sessionID)
+	if !ok {
+		return
+	}
 	a.prepareSessionSwitch(sessionID)
 	if sessionID != "" {
 		sidebarsess.ExpandParentForSession(&a.App, sessionID)
@@ -148,27 +217,28 @@ func (a *app) openSession(sessionID string) {
 	}
 	if a.CurrentID == sessionID {
 		if sessionID == "" {
-			a.PendingFocus = true
+			dst, _ := a.activeDraftStorage()
+			dst.PendingFocus = true
 		}
 		return
 	}
-	keepFocus := sessionID == "" || a.ComposerFocusedLast
-	a.saveCurrentDraft()
-	deskwin.SaveCurrentSessionPanelState(&a.App)
-	a.CurrentID = sessionID
-	a.restoreDraft(sessionID)
-	deskwin.RestoreSessionPanelState(&a.App, sessionID)
-	if keepFocus {
-		a.PendingFocus = true
+	if other := a.otherSplitPaneFor(sessionID); other != nil {
+		a.focusOtherSplitPane(other, sessionID)
+		return
 	}
+	// 当前激活分屏为空白页且切往两屏之外的会话时，先保存当前空白草稿再自动收起分屏回到单屏打开。
+	if a.Panes.IsSplit() && a.CurrentID == "" {
+		a.saveCurrentDraft()
+		a.Panes.ClosePane(a.Panes.OtherPaneID(a.Panes.ActiveID))
+	}
+	prevID := a.CurrentID
+	keepFocus := sessionID == "" || a.ComposerFocusedLast
 	if a.HistoryIdx < len(a.History)-1 {
 		a.History = a.History[:a.HistoryIdx+1]
 	}
 	a.History = append(a.History, sessionID)
 	a.HistoryIdx = len(a.History) - 1
-	a.showSession(sessionID)
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App)
-	sidebarproj.OnWorkspaceChanged(&a.App)
+	a.commitSessionSwitch(prevID, sessionID, keepFocus)
 }
 
 func (a *app) stepHistory(delta int) {
@@ -176,24 +246,18 @@ func (a *app) stepHistory(delta int) {
 	if !ok {
 		return
 	}
-	keepFocus := a.History[next] == "" || a.ComposerFocusedLast
-	a.prepareSessionSwitch(a.History[next])
-	a.saveCurrentDraft()
-	deskwin.SaveCurrentSessionPanelState(&a.App)
+	targetID := a.History[next]
+	a.prepareSessionSwitch(targetID)
 	a.HistoryIdx = next
-	a.CurrentID = a.History[next]
-	a.restoreDraft(a.CurrentID)
-	deskwin.RestoreSessionPanelState(&a.App, a.CurrentID)
-	if keepFocus {
-		a.PendingFocus = true
+	if targetID != "" {
+		sidebarsess.ExpandParentForSession(&a.App, targetID)
+		sidebarsess.MarkSessionViewed(&a.App, targetID)
 	}
-	if a.CurrentID != "" {
-		sidebarsess.ExpandParentForSession(&a.App, a.CurrentID)
-		sidebarsess.MarkSessionViewed(&a.App, a.CurrentID)
+	if other := a.otherSplitPaneFor(targetID); other != nil {
+		a.focusOtherSplitPane(other, targetID)
+		return
 	}
-	a.showSession(a.CurrentID)
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App)
-	sidebarproj.OnWorkspaceChanged(&a.App)
+	a.commitSessionSwitch(a.CurrentID, targetID, targetID == "" || a.ComposerFocusedLast)
 }
 
 // showSession 准备好要显示的会话：新对话重播欢迎页，没打开过的会话去会话库里读记录与排队消息。
@@ -233,7 +297,6 @@ func (a *app) showSession(sessionID string) {
 		update(func() {
 			view.Loading = false
 			if err != nil {
-				// 下次点开时再读一次。
 				delete(a.Views, sessionID)
 				a.ErrorText = err.Error()
 				return
@@ -253,11 +316,9 @@ func (a *app) showSession(sessionID string) {
 			}
 			for i := 0; i < len(records); i++ {
 				rec := records[i]
-				// 内部合成指令消息（如续写提示、系统提醒等）仅留给模型，不在聊天界面展示气泡。
 				if rec.Message.Synthetic {
 					continue
 				}
-				// 纯 tool_result 的用户记录已经配对到前一条助手消息的 toolCalls 中，不在对话流里画成用户气泡。
 				if rec.Message.IsToolResultOnly() {
 					if n := len(view.Messages); n > 0 {
 						for _, rb := range rec.Message.ToolResults() {
@@ -279,16 +340,12 @@ func (a *app) showSession(sessionID string) {
 					}
 					for _, tc := range m.ToolCalls {
 						if rb, ok := resByID[tc.Id]; ok {
-							tc.Summary = rb.Summary
-							tc.Result = rb.Result
-							tc.IsError = rb.IsError
-							tc.Status = rb.Status
-							tc.DurationMs = rb.DurationMs
-							tc.DiffPath = rb.DiffPath
-							tc.DiffOld = rb.DiffOld
-							tc.DiffNew = rb.DiffNew
-							tc.Changes = rb.Changes
-							tc.Details = rb.Details
+							tc.Summary, tc.Result, tc.IsError, tc.Status = rb.Summary, rb.Result, rb.IsError, rb.Status
+							tc.DurationMs, tc.DiffPath, tc.DiffOld, tc.DiffNew = rb.DurationMs, rb.DiffPath, rb.DiffOld, rb.DiffNew
+							tc.Changes, tc.Details = rb.Changes, rb.Details
+							if records[i+1].AnsweredBy != "" {
+								tc.AnsweredBy = records[i+1].AnsweredBy
+							}
 							if rb.DiffPath != "" && (rb.DiffOld != "" || rb.DiffNew != "") {
 								tc.DiffAdded, tc.DiffRemoved = chattools.ComputeDiffCounts(rb.DiffOld, rb.DiffNew)
 							}
@@ -300,7 +357,6 @@ func (a *app) showSession(sessionID string) {
 				view.Messages = append(view.Messages, m)
 			}
 			view.Queue = queue
-			// 若崩溃前最后一条助手回复带有未配对的 tool_use 且无显式停机记录，标为中断恢复态。
 			if view.LastStop == nil && len(view.Messages) > 0 {
 				last := view.Messages[len(view.Messages)-1]
 				if !last.Mine && !last.Stopped && last.Failed == "" {
@@ -325,70 +381,10 @@ func (a *app) newMessage(mine bool, text string, at time.Time) *state.ChatMessag
 }
 
 func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
-	msg := rec.Message
-	var createdAt time.Time
-	if msg.Timestamp > 0 {
-		createdAt = time.UnixMilli(msg.Timestamp)
-	}
-	m := a.newMessage(msg.Role == llm.RoleUser, msg.Text(), createdAt)
-	m.DisplayText = msg.DisplayText
-	m.Seq = rec.Seq
-	m.Steered = msg.Steered
-	m.ModelID = msg.Model
-	m.Thinking = msg.ThinkingText()
-	m.Images = msg.Images()
-	if len(msg.Attachments) > 0 {
-		m.FileRefs = append([]llm.FileAttachment(nil), msg.Attachments...)
-	}
-	for _, tu := range msg.ToolUses() {
-		m.ToolCalls = append(m.ToolCalls, &state.ToolCallEntry{
-			Id:    tu.ID,
-			Name:  tu.Name,
-			Input: tu.Input,
-			Done:  true,
-		})
-	}
-	m.Done = true
-	m.Stopped = msg.StopReason == llm.StopAborted
-	m.Failed = msg.ErrorMessage
-	if m.Failed != "" {
-		m.FailedHint = classifyFailureHint(m.Failed)
-	}
-	if msg.StartedAt > 0 {
-		m.StartedAt = time.UnixMilli(msg.StartedAt)
-	}
-	if msg.FirstWordAt > 0 {
-		m.FirstWordAt = time.UnixMilli(msg.FirstWordAt)
-	}
-	if msg.FinishedAt > 0 {
-		m.FinishedAt = time.UnixMilli(msg.FinishedAt)
-	}
-	if msg.Usage != nil {
-		u := *msg.Usage
-		m.Usage = &u
-		m.OutputTokens = msg.Usage.Output
-	}
-	return m
+	return sessionops.StoredMessage(&a.App, rec)
 }
 
 // reloadSessions 重读侧栏的会话列表：新建会话、一轮结束后标题和顺序会变。
 func (a *app) reloadSessions() {
-	if a.Store == nil {
-		return
-	}
-	store, update := a.Store, a.Update
-	go func() {
-		list, err := store.List(context.Background())
-		update(func() {
-			if err != nil {
-				a.ErrorText = err.Error()
-				return
-			}
-			a.Sessions = list
-			if a.RefreshTray != nil {
-				a.RefreshTray()
-			}
-			deskwin.NotifyPopoutWindows(&a.App)
-		})
-	}()
+	sessionops.ReloadSessions(&a.App)
 }

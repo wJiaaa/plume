@@ -12,6 +12,7 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/state/kit/pane"
 )
 
 const (
@@ -44,6 +45,7 @@ type ComposerFitMetrics struct {
 	PermFullW           float32
 	PermIconW           float32
 	ShowPlanChip        bool
+	HideSkinStudio      bool
 	PlanChipFullW       float32
 	PlanChipIconW       float32
 	HasMeter            bool
@@ -85,7 +87,7 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 	// 左侧组：附件按钮 + 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
 	leftW := ComposerBarButtonSize
-	if level < ComposerFitNoMeter {
+	if !m.HideSkinStudio && level < ComposerFitNoMeter {
 		leftW += composerBarGap + ComposerBarButtonSize
 	}
 	permW := m.PermFullW
@@ -141,15 +143,21 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 	return leftW + composerBarGap + rightW
 }
 
-// measureComposerFitLevel 根据当前帧卡片宽度与各按钮文案实测宽度同步计算退让级别。
-func (a *view) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, hasModel bool) int {
+// measureComposerFitLevelFor 根据当前帧目标窗格卡片宽度与各按钮文案实测宽度同步计算退让级别。
+func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool) int {
 	if cardW <= 0 {
 		return ComposerFitAll
 	}
 	m := locales.In(c.Locale())
-	eff, _, _ := a.Bus.EffectivePermission()
+	eff := a.Prefs.ResolvedPermissionMode()
+	if a.Bus.EffectivePermissionFor != nil {
+		eff, _, _ = a.Bus.EffectivePermissionFor(pc.cwd)
+	} else if a.Bus.EffectivePermission != nil {
+		eff, _, _ = a.Bus.EffectivePermission()
+	}
 	permTextW, _ := c.MeasureText(0, ui.Span{Text: chattools.PermissionModeLabelFor(m, eff), Size: 14})
-	showPlan := a.isTopLevelSessionForPlan()
+	isChild := pc.cp.Mode == pane.ModeChild
+	showPlan := !isChild && a.isTopLevelSessionForPlan(pc.sid)
 	var planTextW float32
 	if showPlan {
 		planTextW, _ = c.MeasureText(0, ui.Span{Text: m.PlanChipLabel(), Size: 13})
@@ -161,6 +169,7 @@ func (a *view) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, has
 		PermFullW:           56 + permTextW, // padX(16) + icon(16) + 2*gap(10) + chevron(14)
 		PermIconW:           ComposerBarButtonSize,
 		ShowPlanChip:        showPlan,
+		HideSkinStudio:      isChild,
 		PlanChipFullW:       34 + planTextW,
 		PlanChipIconW:       ComposerBarButtonSize,
 		HasMeter:            hasCtx,
@@ -170,10 +179,10 @@ func (a *view) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, has
 		ThinkingIconW:       ComposerBarButtonSize,
 	}
 	if hasModel {
-		model, modelLabel := modelmenu.ComposerModelTriggerLabel(a.App)
+		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, pc.cp)
 		metrics.ModelNameW, _ = c.MeasureText(0, ui.Span{Text: modelLabel, Size: 14})
 		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-		opt := options[kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options)]
+		opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, pc.cp), options)]
 		thinkTextW, _ := c.MeasureText(0, ui.Span{Text: opt.Label(m), Size: 14})
 		metrics.ThinkingW = 50 + thinkTextW // padX(12) + icon(16) + 2*gap(8) + chevron(14)
 	} else {
@@ -183,23 +192,24 @@ func (a *view) measureComposerFitLevel(c *ui.Context, cardW float32, hasCtx, has
 	return ComposerFitSettle(metrics)
 }
 
-// buildComposerToolbar 渲染输入框底部工具栏：左右分组防溢出，按 fitLevel 逐级退让。
-func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float32, hasModel, running, canSend bool, submit func()) {
+// buildComposerToolbarFor 为目标 ChatPane 渲染输入框底部工具栏：左右分组防溢出，按 fitLevel 逐级退让，子窗格隐藏 Plan 与换肤工坊按钮。
+func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneComposer, cardW float32, hasModel, running, canSend bool, submit func()) {
 	m := locales.In(c.Locale())
-	ctxInfo, hasCtx := a.currentContextUsage()
-	fitLevel := a.measureComposerFitLevel(c, cardW, hasCtx, hasModel)
+	isChild := pc.cp.Mode == pane.ModeChild
+	ctxInfo, hasCtx := a.contextUsageForPane(pc)
+	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel)
 	permIconOnly := fitLevel >= ComposerFitNoPermLabel
 	showMeterAndStudio := fitLevel < ComposerFitNoMeter
 	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
-	if !showMeterAndStudio && a.ContextMenuOpen {
+	if !showMeterAndStudio && a.ContextMenuOpen && (a.AnchorPaneID == "" || a.AnchorPaneID == pc.cp.ID) {
 		a.ContextMenuOpen = false
 	}
 
-	ui.Row(c.Key("composer-bar")).FillWidth().Padding(0, 16, 12, 12).
+	ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(0, 16, 12, 12).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap).Children(func() {
 		// 左侧工具栏：固定不收缩（对齐 ComposerShell.tsx left shrink-0）。
-		ui.Row(c.Key("composer-bar-left")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
-			attBtn := ui.ButtonBase(c.Key("composer-attach")).Size(28, 28).Radius(p.RBtn).Center().
+		ui.Row(pc.key(c, "composer-bar-left")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
+			attBtn := ui.ButtonBase(pc.key(c, "composer-attach")).Size(28, 28).Radius(p.RBtn).Center().
 				Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
 			p.Hover(attBtn)
 			if attBtn.Hovered() {
@@ -208,10 +218,14 @@ func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float3
 			attBtn.Children(func() {
 				ui.Icon(c, icons.Plus).Size(16, 16).TextColor(p.Ink)
 			})
-			attBtn.OnClick(a.Bus.AddAttachmentsFromDialog)
+			attBtn.OnClick(func() {
+				if a.Bus.AddAttachmentsFromDialog != nil {
+					a.Bus.AddAttachmentsFromDialog()
+				}
+			})
 
-			if showMeterAndStudio {
-				studioBtn := ui.ButtonBase(c.Key("composer-skin-studio")).Size(28, 28).Radius(p.RBtn).Center().
+			if showMeterAndStudio && !isChild {
+				studioBtn := ui.ButtonBase(pc.key(c, "composer-skin-studio")).Size(28, 28).Radius(p.RBtn).Center().
 					Cursor(ui.CursorPointer).Label(m.SkinStudioTitle()).Tooltip(m.SkinStudioTitle())
 				p.Hover(studioBtn)
 				if studioBtn.Hovered() {
@@ -220,28 +234,32 @@ func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float3
 				studioBtn.Children(func() {
 					ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Ink)
 				})
-				studioBtn.OnClick(func() { a.Bus.OpenSkinStudioPanel(c) })
+				studioBtn.OnClick(func() {
+					if a.Bus.OpenSkinStudioPanel != nil {
+						a.Bus.OpenSkinStudioPanel(c)
+					}
+				})
 			}
-			chattools.BuildPermissionTrigger(a.App, c, p, permIconOnly)
-			if a.isTopLevelSessionForPlan() {
-				a.buildPlanModeChip(c, p, permIconOnly, m)
+			chattools.BuildPermissionTriggerFor(a.App, c, p, permIconOnly, pc.cp)
+			if !isChild && a.isTopLevelSessionForPlan(pc.sid) {
+				a.buildPlanModeChipFor(c, p, pc, permIconOnly, m)
 			}
 		})
 
 		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
-		ui.Row(c.Key("composer-bar-right")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
+		ui.Row(pc.key(c, "composer-bar-right")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
 			if hasCtx && showMeterAndStudio {
-				a.buildContextRingTrigger(c, ctxInfo, p)
+				a.buildContextRingTriggerFor(c, pc, ctxInfo, p)
 			}
 			if hasModel {
-				modelmenu.BuildModelTrigger(a.App, c, p, thinkIconOnly)
-				chatrun.BuildThinkingTrigger(a.App, c, p, thinkIconOnly)
+				modelmenu.BuildModelTriggerFor(a.App, c, p, thinkIconOnly, pc.cp)
+				chatrun.BuildThinkingTriggerFor(a.App, c, p, thinkIconOnly, pc.cp)
 			} else {
-				a.buildConnectMagpieButton(c, p)
+				a.buildConnectMagpieButtonFor(c, pc, p)
 			}
 
 			// 发送与停止始终是同一枚 28×28 按钮（对齐 ComposerSend，不在旁边另冒药丸按钮）。
-			action := ui.ButtonBase(c.Key("send-stop")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center()
+			action := ui.ButtonBase(pc.key(c, "send-stop")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center()
 			icon, iconSize, iconColor := icons.Send, float32(15), p.Shell
 			switch {
 			case running:
@@ -251,7 +269,13 @@ func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float3
 				}
 				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
 				icon, iconSize, iconColor = icons.Stop, 18, p.Ink
-				action.OnClick(a.Bus.StopCurrent)
+				action.OnClick(func() {
+					if pc.sid != "" && a.Bus.StopSession != nil {
+						a.Bus.StopSession(pc.sid)
+					} else if a.Bus.StopCurrent != nil {
+						a.Bus.StopCurrent()
+					}
+				})
 			case canSend:
 				bg := p.Ink
 				if action.Hovered() {
@@ -269,27 +293,27 @@ func (a *view) buildComposerToolbar(c *ui.Context, p theme.Palette, cardW float3
 	})
 }
 
-func (a *view) isTopLevelSessionForPlan() bool {
-	if a.CurrentID == "" {
+func (a *view) isTopLevelSessionForPlan(sid string) bool {
+	if sid == "" {
 		return true
 	}
-	if sum, ok := a.FindSession(a.CurrentID); ok && sum.IsSubsession() {
+	if sum, ok := a.FindSession(sid); ok && sum.IsSubsession() {
 		return false
 	}
 	return true
 }
 
-func (a *view) buildPlanModeChip(c *ui.Context, p theme.Palette, iconOnly bool, m locales.Messages) {
+func (a *view) buildPlanModeChipFor(c *ui.Context, p theme.Palette, pc paneComposer, iconOnly bool, m locales.Messages) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	active := a.AgentRuntime.Workflow.PlanDraftMode
-	if a.CurrentID != "" {
-		active = a.AgentRuntime.Workflow.PlanModeBySess[a.CurrentID]
+	if pc.sid != "" {
+		active = a.AgentRuntime.Workflow.PlanModeBySess[pc.sid]
 	}
 	tip := m.PlanChipTooltipOff()
 	if active {
 		tip = m.PlanChipTooltipOn()
 	}
-	btn := ui.ButtonBase(c.Key("composer-plan-chip")).Height(28).Radius(p.RBtn).Center().
+	btn := ui.ButtonBase(pc.key(c, "composer-plan-chip")).Height(28).Radius(p.RBtn).Center().
 		Cursor(ui.CursorPointer).Label(m.PlanChipLabel()).Tooltip(tip)
 	if iconOnly {
 		btn.Width(28)
@@ -315,7 +339,9 @@ func (a *view) buildPlanModeChip(c *ui.Context, p theme.Palette, iconOnly bool, 
 		})
 	})
 	btn.OnClick(func() {
-		if a.Bus.TogglePlanMode != nil {
+		if a.Bus.TogglePlanModeFor != nil {
+			a.Bus.TogglePlanModeFor(c, pc.sid)
+		} else if a.Bus.TogglePlanMode != nil {
 			a.Bus.TogglePlanMode(c)
 		}
 	})

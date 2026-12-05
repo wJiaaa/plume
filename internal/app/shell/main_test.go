@@ -947,6 +947,16 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 
 func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h := newHarness(t)
+	projDir := t.TempDir()
+	h.app.addProjectPath(projDir)
+	projID := ""
+	if len(h.app.Projects) > 0 {
+		projID = h.app.Projects[len(h.app.Projects)-1].ID
+	}
+	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-add-menu", Title: "菜单测试会话", ProjectID: projID, CWD: projDir})
+	h.app.CurrentID = "s-add-menu"
+	h.app.Panes.EnsureInit()
+	h.app.Panes.Primary.SessionID = "s-add-menu"
 	h.settle()
 
 	// 打开面板进入开始页，点击 + 弹出菜单并校验锚点几何与二次点击关闭。

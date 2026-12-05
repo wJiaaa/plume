@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -25,6 +26,10 @@ type Runtime struct {
 	mu          sync.RWMutex
 	setSurfaces func([]pluginsurface.Surface)
 	onError     func(error)
+
+	hookSeq  atomic.Uint64
+	hookOnce sync.Once
+	hookCh   chan pluginapi.HookEvent
 }
 
 // New 构造生产桌面插件运行时：接入跨平台 OS 沙箱后端与官方 Ed25519 发行公钥表，缺失隔离后端时严格拒绝启动。

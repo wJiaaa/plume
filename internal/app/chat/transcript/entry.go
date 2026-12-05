@@ -1,9 +1,15 @@
-// entry.go 定义 transcript 原子业务包的控制器视图壳与对外公开入口。
+// entry.go 定义 transcript 原子业务包的控制器视图壳、窗格参数化入口与键作用域辅助。
 package transcript
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -11,18 +17,130 @@ type view struct {
 	*state.App
 }
 
+// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, c, p, a.ActivePane())）。
 func BuildChatPane(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildChatPane(c, p)
+	(&view{App: a}).buildChatPaneFor(c, p, a.ActivePane())
 }
 
+// BuildChatPaneFor 为指定 ChatPane 渲染会话与键完全隔离的对话主窗格（供单屏、M1 双分屏与 M2 子会话复用）。
+func BuildChatPaneFor(a *state.App, c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
+	(&view{App: a}).buildChatPaneFor(c, p, cp)
+}
+
+// BuildThinkingBlock 为当前渲染窗格（优先 a.RenderPane，回落 ActivePane）绘制思考过程块。
 func BuildThinkingBlock(a *state.App, c *ui.Context, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
-	(&view{App: a}).buildThinkingBlock(c, sv, m, live, p)
+	cp := a.RenderPane
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	(&view{App: a}).buildThinkingBlockFor(c, sv, cp, m, live, p)
 }
 
+// BuildThinkingBlockFor 为指定 ChatPane 绘制可折叠思考过程块。
+func BuildThinkingBlockFor(a *state.App, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
+	(&view{App: a}).buildThinkingBlockFor(c, sv, cp, m, live, p)
+}
+
+// BuildTranscript 为当前激活窗格渲染消息流列表。
 func BuildTranscript(a *state.App, c *ui.Context, sv *state.SessionView, p theme.Palette) {
-	(&view{App: a}).buildTranscript(c, sv, p)
+	(&view{App: a}).buildTranscriptFor(c, sv, a.ActivePane(), p)
 }
 
+// BuildTranscriptFor 为指定 ChatPane 渲染会话与键隔离的消息流列表。
+func BuildTranscriptFor(a *state.App, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
+	(&view{App: a}).buildTranscriptFor(c, sv, cp, p)
+}
+
+// ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。
 func ObserveSelectionQuoteRootInput(a *state.App, ev ui.InputEvent) {
 	(&view{App: a}).observeSelectionQuoteRootInput(ev)
+}
+
+func paneID(cp *pane.ChatPane) string {
+	if cp != nil {
+		return cp.ID
+	}
+	return ""
+}
+
+func paneKey(cp *pane.ChatPane, c *ui.Context, name string) *ui.Context {
+	if cp != nil {
+		return cp.Key(c, name)
+	}
+	return c.Key(name)
+}
+
+func paneScopedKey(cp *pane.ChatPane, name string) string {
+	if cp != nil {
+		return cp.ScopedKey(name)
+	}
+	return name
+}
+
+func paneSessionID(cp *pane.ChatPane, sv *state.SessionView) string {
+	if cp != nil && cp.SessionID != "" {
+		return cp.SessionID
+	}
+	if sv != nil && sv.Id != "" {
+		return sv.Id
+	}
+	return ""
+}
+
+func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
+	sid := paneSessionID(cp, sv)
+	if sid != "" {
+		return a.SessionCWD(sid)
+	}
+	return a.CurrentSessionCWD()
+}
+
+func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from string) {
+	if cp == nil || a.IsLegacyPrimaryPane(cp) {
+		if a.Bus.AddQuote != nil {
+			a.Bus.AddQuote(c, rawText, from)
+		}
+		return
+	}
+	text := strings.TrimSpace(rawText)
+	if text == "" {
+		return
+	}
+	cp.Composer.NextQuoteID++
+	cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{
+		Id:   fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID),
+		Text: text,
+		From: from,
+	})
+	if c != nil {
+		cp.Composer.InputHandle.Focus(c)
+	}
+}
+
+// syncLegacyMarkdownOptions 仅在单屏主窗格兼容路径下把窗格级 Markdown 选项的公开字段镜像到 a.Md，
+// 避免拷贝内部 atomic 字段，同时确保双分屏与子会话绝不写入全局 a.Md。
+func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
+	if dst == nil || src == nil || dst == src {
+		return
+	}
+	dst.Theme = src.Theme
+	dst.Reveal = src.Reveal
+	dst.WrapCode = src.WrapCode
+	dst.ShareSelection = src.ShareSelection
+	dst.StripEmoji = src.StripEmoji
+	dst.OnLink = src.OnLink
+	dst.LinkMenu = src.LinkMenu
+	dst.LinkIcon = src.LinkIcon
+	dst.LinkIconRevision = src.LinkIconRevision
+	dst.CodeLink = src.CodeLink
+	dst.FileLink = src.FileLink
+	dst.LoadImage = src.LoadImage
+	dst.OnImageClick = src.OnImageClick
+	dst.OpenImage = src.OpenImage
+	dst.ImageScope = src.ImageScope
+	dst.ResolveRevision = src.ResolveRevision
+	dst.ResolveScope = src.ResolveScope
+	dst.CodeBlock = src.CodeBlock
+	dst.Block = src.Block
+	dst.BlockKinds = src.BlockKinds
 }

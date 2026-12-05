@@ -492,3 +492,99 @@ func TestOpenInEmptyCWDCatalogAndBodyScrollOverflow(t *testing.T) {
 		t.Fatalf("超长 body 分区应在 260px 高舞台内触发自滚动（MaxY>0），实际 MaxY=%v", st.BodyScroll.MaxY)
 	}
 }
+
+func TestResponsiveCardModeOverlayDismissAndSyncStageWidth(t *testing.T) {
+	m := testMessages()
+	p := theme.Compute(false, theme.AccentBlue, 0.6)
+	p.Reduced = true
+
+	st := &State{}
+	prefs := Prefs{Open: true}
+	mode := ModeOverlay
+	host := Host{
+		SessionID: "sess-responsive",
+		CWD:       "/work/plume",
+		Reduced:   true,
+		Prefs:     prefs,
+		OnSavePrefs: func(next Prefs) {
+			prefs = next
+		},
+	}
+	sections := []SectionSnapshot{
+		{
+			ID:         SectionReferences,
+			Place:      PlaceOutput,
+			Order:      90,
+			Label:      "引用",
+			HasContent: true,
+			Render: func(c *ui.Context, p theme.Palette) {
+				ui.Text(c, "card-item").FontSize(theme.FontSmall).TextColor(p.Ink)
+			},
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		host.Prefs = prefs
+		host.Mode = mode
+		c.Root().Background(p.Shell)
+		ui.Column(c.Key("root")).Fill().Children(func() {
+			ui.Row(c.Key("bar")).Height(40).FillWidth().Padding(6, 12).Children(func() {
+				ui.Box(c.Key("outside-area")).Size(120, 28)
+				ui.Spacer(c)
+				BuildToggle(c, p, m, st, host, sections)
+			})
+			ui.Box(c.Key("stage")).Grow(1).FillWidth().Children(func() {
+				BuildCard(c, p, m, st, host, 800, sections)
+			})
+		})
+	}, 800, 400)
+
+	// 1. 窄屏初始收起（即使 Prefs.Open == true）。
+	tester.Frame()
+	if tester.HasText("card-item") {
+		t.Fatalf("窄屏 ModeOverlay 初始 OverlayOpen=false 时不应显示卡片")
+	}
+
+	// 2. 点击顶栏按钮展开悬浮态，不改写 Prefs.Open。
+	if err := tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("点击顶栏开关失败: %v", err)
+	}
+	tester.Frame()
+	if !st.OverlayOpen || !tester.HasText("card-item") {
+		t.Fatalf("窄屏点击开关后应打开悬浮卡片")
+	}
+
+	// 3. 再次点击顶栏按钮直接关闭（不被 PressedOutside 抢关重开）。
+	if err := tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("再次点击顶栏开关失败: %v", err)
+	}
+	tester.Frame()
+	if st.OverlayOpen || tester.HasText("card-item") {
+		t.Fatalf("再次点击顶栏开关应直接关闭悬浮卡片")
+	}
+
+	// 4. 再次打开后点击卡片外部自动关闭，且保留 Prefs.Open=true。
+	if err := tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("第三次点击顶栏开关失败: %v", err)
+	}
+	tester.Frame()
+	tester.ClickAt(40, 200)
+	tester.Frame()
+	if st.OverlayOpen || tester.HasText("card-item") {
+		t.Fatalf("点击卡片外部应自动关闭悬浮卡片")
+	}
+	if !prefs.Open {
+		t.Fatalf("窄屏悬浮开关与外部关闭不得污染宽屏偏好 Prefs.Open")
+	}
+
+	// 5. SyncStageWidth 跨阈值清理 OverlayOpen 与子菜单。
+	st.SyncStageWidth(1120)
+	st.OverlayOpen = true
+	st.OpenInMenu = true
+	if canDock := st.SyncStageWidth(920); canDock {
+		t.Fatalf("920px 不应满足 CanDock")
+	}
+	if st.OverlayOpen || st.OpenInMenu {
+		t.Fatalf("从宽屏跌破阈值到窄屏时应清理 OverlayOpen 与子菜单")
+	}
+}

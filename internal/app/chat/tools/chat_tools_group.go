@@ -3,7 +3,6 @@ package tools
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -16,16 +15,22 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildToolGroup 对齐旧 Plume ToolGroup.tsx：
+// buildToolGroupFor 对齐旧 Plume ToolGroup.tsx，按目标 ChatPane 隔离所有控件 key 与会话 CWD：
 // - 支持工作流聚合（连续 explore/files/terminal 及穿插在其中的思考合为一段 Step）；
 // - 标题无框按字宽，pending 单调用不显箭头不可点开；展开/收起走 Collapse 过渡；
 // - 多调用汇总句支持「思考 N 次」、末尾正在思考时尾部紧跟 LiveThought；
 // - 单条已返回但仍在后台运行的 bash/monitor 同样叠加运行态徽标/摘要与任务面板跳转入口。
-func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
+func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
 	if len(members) == 0 {
 		return
 	}
-	cwd := a.CurrentSessionCWD()
+	sid := ""
+	if view != nil && view.Id != "" {
+		sid = view.Id
+	} else {
+		sid = paneSessionID(a.App, cp)
+	}
+	cwd := a.SessionCWD(sid)
 	var calls []*state.ToolCallEntry
 	var tailLiveThink *state.ChatMessage
 	completedThoughts := 0
@@ -41,8 +46,11 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 		}
 	}
 	if len(calls) == 0 {
-		if tailLiveThink != nil {
+		if tailLiveThink != nil && a.Bus.BuildThinkingBlock != nil {
+			prev := a.RenderPane
+			a.RenderPane = cp
 			a.Bus.BuildThinkingBlock(c, view, tailLiveThink, true, p)
+			a.RenderPane = prev
 		}
 		return
 	}
@@ -76,7 +84,7 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 	if single || (isLive && len(calls) == 1) {
 		want = "call:" + calls[0].Id
 	}
-	wrap := ui.Column(c.Key("toolgrp-" + groupKey)).FillWidth()
+	wrap := ui.Column(paneKey(cp, c, "toolgrp-"+groupKey)).FillWidth()
 	if arriving := ui.Local(wrap, "arriving", func() bool { return isLive && !reduced }); *arriving {
 		anim.AnimateArrivalFade(c, wrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
 	}
@@ -121,7 +129,7 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 	wrap.Children(func() {
 		var hdr ui.Element
 		renderHead := func() {
-			hdr = ui.ButtonBase(c.Key("toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
+			hdr = ui.ButtonBase(paneKey(cp, c, "toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
 				Padding(2, 0).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
 			if expandable {
 				hdr.Cursor(ui.CursorPointer).Expanded(open)
@@ -153,19 +161,19 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 							words = []ui.Span{{Text: shownHeadline, Size: 13.5, Color: baseFg}}
 						}
 					}
-					toolWordsSwap(c, "grp-swap-"+groupKey, swapKey, shownHeadline, headGlide, words,
+					toolWordsSwap(c, paneScopedKey(cp, "grp-swap-"+groupKey), swapKey, shownHeadline, headGlide, words,
 						toolMarkSpans(m, marks, 13.5, p), 13.5, p, reduced)
 					if tailLiveThink != nil && runningCount == 0 {
-						a.buildTailLiveThought(c, groupKey, tailLiveThink, p, reduced)
+						a.buildTailLiveThought(c, cp, groupKey, tailLiveThink, p, reduced)
 					}
-					anim.ToolChevron(c, "toolgrp-chev-"+groupKey, open, expandable, baseFg, reduced)
+					anim.ToolChevron(c, paneScopedKey(cp, "toolgrp-chev-"+groupKey), open, expandable, baseFg, reduced)
 				})
 			})
 		}
 		if singleBgLive {
-			ui.Row(c.Key("toolgrp-bgrow-" + groupKey)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(paneKey(cp, c, "toolgrp-bgrow-"+groupKey)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				renderHead()
-				a.buildSingleBgJobBadge(c, groupKey, singleBgJob, calls[0].StartedAt, p)
+				a.buildSingleBgJobBadge(c, cp, groupKey, singleBgJob, calls[0].StartedAt, p)
 			})
 		} else {
 			renderHead()
@@ -184,15 +192,15 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 					calls[0].Expanded = next
 				}
 			})
-			cardShown = anim.PlumeCollapse(c, "toolgrp-body-"+groupKey, open, reduced, func() {
+			cardShown = anim.PlumeCollapse(c, paneScopedKey(cp, "toolgrp-body-"+groupKey), open, reduced, func() {
 				ui.Box(c).FillWidth().Padding(6, 0, 0, 0).Children(func() {
-					card := ui.Column(c.Key("toolgrp-card-"+groupKey)).FillWidth().Radius(p.RCard).Border(1, p.Line).Clip()
+					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Radius(p.RCard).Border(1, p.Line).Clip()
 					card.Children(func() {
 						if single {
-							ui.Box(c).FillWidth().Padding(8).Children(func() { a.buildToolCallDetail(c, groupKey+"-single", calls[0], cwd, p) })
+							ui.Box(c).FillWidth().Padding(8).Children(func() { a.buildToolCallDetail(c, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
 							return
 						}
-						a.buildToolGroupRows(c, view, card, groupKey, members, open && isLive, cwd, p, reduced)
+						a.buildToolGroupRows(c, view, cp, card, groupKey, members, open && isLive, cwd, p, reduced)
 					})
 				})
 			})
@@ -200,7 +208,7 @@ func (a *view) buildToolGroup(c *ui.Context, view *state.SessionView, groupKey s
 	})
 }
 
-func (a *view) buildTailLiveThought(c *ui.Context, groupKey string, liveThink *state.ChatMessage, p theme.Palette, reduced bool) {
+func (a *view) buildTailLiveThought(c *ui.Context, cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, p theme.Palette, reduced bool) {
 	var elapsed time.Duration
 	if !liveThink.ThinkingStartedAt.IsZero() {
 		elapsed = max(time.Duration(0), c.Now().Sub(liveThink.ThinkingStartedAt))
@@ -208,13 +216,13 @@ func (a *view) buildTailLiveThought(c *ui.Context, groupKey string, liveThink *s
 	}
 	word := kit.LiveThinkingWord(elapsed)
 	ui.Box(c).Size(2, 2).Radius(1).Background(p.InkFaint.Alpha(0.45)).Shrink(0)
-	anim.PlumeRollText(c, "grp-think-"+groupKey, word, word, 12.5, p.InkFaint, p.Ink, true, reduced)
+	anim.PlumeRollText(c, paneScopedKey(cp, "grp-think-"+groupKey), word, word, 12.5, p.InkFaint, p.Ink, true, reduced)
 	if elapsed >= time.Second {
 		ui.Text(c, kit.FormatElapsed(elapsed)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 	}
 }
 
-func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, card ui.Element, groupKey string, members []state.ToolGroupMember, revealLive bool, cwd string, p theme.Palette, reduced bool) {
+func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, cp *state.ChatPane, card ui.Element, groupKey string, members []state.ToolGroupMember, revealLive bool, cwd string, p theme.Palette, reduced bool) {
 	rowsAtOpen := ui.Local(card, "rows-at-open", func() int { return -1 })
 	visible := make([]state.ToolGroupMember, 0, len(members))
 	for _, mb := range members {
@@ -222,17 +230,17 @@ func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, card u
 			visible = append(visible, mb)
 		}
 	}
-	anim.PlumeRevealRows(c, "toolgrp-rows-"+groupKey, len(visible), revealLive, reduced, func() {
+	anim.PlumeRevealRows(c, paneScopedKey(cp, "toolgrp-rows-"+groupKey), len(visible), revealLive, reduced, func() {
 		for idx, mb := range visible {
-			rowWrap := ui.Column(c.Key(fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
+			rowWrap := ui.Column(paneKey(cp, c, fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
 			if revealLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen {
 				anim.AnimateArrivalFade(c, rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
 			}
 			rowWrap.Children(func() {
 				if mb.Call != nil {
-					a.buildToolCallRow(c, view, groupKey, idx, mb.Call, cwd, p)
+					a.buildToolCallRow(c, view, cp, groupKey, idx, mb.Call, cwd, p)
 				} else {
-					a.buildInlineGroupThought(c, view, groupKey, idx, mb.ThinkingMsg, mb.ThinkingLive, p)
+					a.buildInlineGroupThought(c, view, cp, groupKey, idx, mb.ThinkingMsg, mb.ThinkingLive, p)
 				}
 			})
 		}
@@ -242,67 +250,23 @@ func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, card u
 	}
 }
 
-func (a *view) buildInlineGroupThought(c *ui.Context, view *state.SessionView, groupKey string, idx int, m *state.ChatMessage, live bool, p theme.Palette) {
-	box := ui.Box(c.Key(fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.Id))).FillWidth().Padding(4, 10)
+func (a *view) buildInlineGroupThought(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool, p theme.Palette) {
+	box := ui.Box(paneKey(cp, c, fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.Id))).FillWidth().Padding(4, 10)
 	if idx > 0 {
 		box.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 	}
-	box.Children(func() { a.Bus.BuildThinkingBlock(c, view, m, live, p) })
-}
-
-func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil || (tc.Name != "bash" && tc.Name != "monitor") {
-		return bgjobs.JobSnapshot{}, false
-	}
-	snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id)
-	if !ok || (snap.Status != bgjobs.StatusRunning && snap.Status != bgjobs.StatusStopping) {
-		return bgjobs.JobSnapshot{}, false
-	}
-	return snap, true
-}
-
-func (a *view) buildSingleBgJobBadge(c *ui.Context, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
-	label, fg, bg := "后台运行中", p.Accent, p.AccentDim
-	if snap.Status == bgjobs.StatusStopping {
-		label, fg, bg = "正在停止", p.Warning, p.Warning.Alpha(0.14)
-	}
-	if sum := strings.TrimSpace(snap.Description); sum != "" {
-		label += " · " + sum
-	} else if snap.PID > 0 {
-		label += fmt.Sprintf(" · PID %d", snap.PID)
-	}
-	startAt := snap.StartedAt
-	if startAt.IsZero() {
-		startAt = fallbackStart
-	}
-	elapsedText := ""
-	if !startAt.IsZero() {
-		elapsed := max(time.Duration(0), c.Now().Sub(startAt))
-		c.After(time.Second - elapsed%time.Second)
-		elapsedText = kit.FormatElapsed(elapsed)
-	}
-	btn := ui.ButtonBase(c.Key("toolgrp-bgbadge-"+groupKey)).Height(20).Padding(0, 7).Radius(p.RSM).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
-	if btn.Hovered() {
-		bg = bg.Alpha(0.85)
-	}
-	p.Hover(btn.Background(bg)).Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
-			if elapsedText != "" {
-				ui.Text(c, elapsedText).FontSize(11).FontFeatures("tnum").TextColor(fg.Alpha(0.85)).SingleLine()
-			}
-		})
-	})
-	btn.OnClick(func() {
-		if a.Bus.OpenTasksPanel != nil {
-			a.Bus.OpenTasksPanel(c, snap.ID)
+	box.Children(func() {
+		if a.Bus.BuildThinkingBlock != nil {
+			prev := a.RenderPane
+			a.RenderPane = cp
+			a.Bus.BuildThinkingBlock(c, view, m, live, p)
+			a.RenderPane = prev
 		}
 	})
 }
 
-func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
-	itemKey := fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.Id)
+func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
+	itemKey := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.Id))
 	live := !tc.Done
 	bgLiveJobID := ""
 	if snap, ok := a.activeBgJobForCall(view.Id, tc); ok {

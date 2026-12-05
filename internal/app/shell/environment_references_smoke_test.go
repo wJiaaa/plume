@@ -93,6 +93,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
 
@@ -190,6 +191,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
 
@@ -279,7 +281,11 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	})
 	h.settle()
 
-	// 点击第 3 张缩略图打开全屏灯箱并定位 index == 2。
+	// 右侧文件预览面板展开后对话区跌破并排阈值会自动收起环境卡片；点顶栏开关浮出环境卡片后继续点击第 3 张缩略图打开全屏灯箱。
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("窄屏重新浮出环境卡片失败: %v", err)
+	}
+	h.settle()
 	if err := h.tester.Click(m.EnvSectionReferences() + " 3"); err != nil {
 		t.Fatalf("点击第 3 张缩略图失败: %v", err)
 	}
@@ -298,6 +304,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
 
@@ -369,6 +376,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
 

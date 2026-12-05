@@ -10,6 +10,44 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// CardMode 定义环境卡片当前的展示与交互形态。
+type CardMode uint8
+
+const (
+	// ModeFloating 表示非响应式的默认悬浮模式（用于独立组件测试或未启用响应式布局时，直接按 Prefs.Open 悬浮渲染）。
+	ModeFloating CardMode = iota
+	// ModeDocked 表示宽屏并排停靠态：在对话窗格右侧独立栏位流式排布，不遮挡消息流，点击外部不关闭，开关持久化 Prefs.Open。
+	ModeDocked
+	// ModeOverlay 表示窄屏按需悬浮态：不占布局宽度，仅在 OverlayOpen 为真时以浮层弹出，点击外部或按 Esc 自动收起。
+	ModeOverlay
+)
+
+const (
+	// DockMinStageWidth 是对话窗格允许环境卡片并排停靠在右侧独立栏位的最小净宽。
+	// 小于该宽度时环境卡片切换为按需悬浮浮层，避免挤压消息流或遮挡正文。
+	DockMinStageWidth float32 = 1000
+	// DockLaneWidth 是宽屏并排停靠态下右侧环境卡片栏占用的净宽（280px 卡宽 + 12px 右侧外距）。
+	DockLaneWidth float32 = cardLaneMaxWidth + cardLaneInset
+)
+
+// CanDock 报告对话窗格净宽是否足以容纳右侧独立并排环境卡片栏。
+func CanDock(stageWidth float32) bool {
+	return stageWidth >= DockMinStageWidth
+}
+
+// DockLaneWidth 返回宽屏并排停靠态下右侧环境卡片栏占用的净宽，供跨包经 State 直接读取而无需额外导入。
+func (s *State) DockLaneWidth() float32 {
+	return DockLaneWidth
+}
+
+// ResolveCardMode 根据对话窗格净宽返回响应式的环境卡片形态（宽屏并排 / 窄屏按需悬浮）。
+func ResolveCardMode(stageWidth float32) CardMode {
+	if CanDock(stageWidth) {
+		return ModeDocked
+	}
+	return ModeOverlay
+}
+
 // GitActionKind 标识环境卡片 Git 快捷操作可执行的具体动作类型。
 type GitActionKind string
 
@@ -119,10 +157,57 @@ type State struct {
 
 	GitWork GitWorkState
 
-	AllReferences   bool
-	ActiveSessionID string
-	ActiveCWD       string
-	LastCardHeight  float32
+	AllReferences       bool
+	ActiveSessionID     string
+	ActiveCWD           string
+	LastCardHeight      float32
+	OverlayOpen         bool
+	DockedActive        bool
+	OverlayVisible      bool
+	TogglePressedInside bool
+	LastStageWidth      float32
+	lastCanDockKnown    bool
+	lastCanDock         bool
+}
+
+// CloseTransient 同时关闭环境卡片内全部子菜单与窄屏瞬态悬浮展开态（不影响宽屏持久化偏好）。
+func (s *State) CloseTransient() {
+	if s == nil {
+		return
+	}
+	s.CloseMenus()
+	s.OverlayOpen = false
+}
+
+// IsEffectiveOpen 返回当前展示形态下环境卡片是否应处于展开态。
+func (s *State) IsEffectiveOpen(mode CardMode, prefs Prefs) bool {
+	if mode == ModeOverlay {
+		return s != nil && s.OverlayOpen
+	}
+	return prefs.Open
+}
+
+// SyncStageWidth 记录当前帧对话窗格原始净宽，并在跨越宽/窄屏并排阈值时清理瞬态浮层与退场残影。
+func (s *State) SyncStageWidth(stageWidth float32) bool {
+	if s == nil {
+		return false
+	}
+	if stageWidth > 0 {
+		s.LastStageWidth = stageWidth
+	}
+	canDock := CanDock(s.LastStageWidth)
+	if s.lastCanDockKnown && s.lastCanDock != canDock {
+		s.OverlayOpen = false
+		s.CloseMenus()
+		if !canDock {
+			// 宽屏切窄屏时清零悬浮开合动效轨迹，让右栏经由平滑弹簧收起而非跳出悬浮残影。
+			s.Motion = theme.DialogMotionTrack{}
+			s.OverlayVisible = false
+		}
+	}
+	s.lastCanDockKnown = true
+	s.lastCanDock = canDock
+	return canDock
 }
 
 // HasOpenMenu 报告当前是否有任一环境卡片子浮层菜单处于打开状态。
@@ -164,6 +249,9 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	}
 	if s.ActiveSessionID != sessionID {
 		s.CloseMenus()
+		s.OverlayOpen = false
+		s.DockedActive = false
+		s.OverlayVisible = false
 		s.BodyScroll.Y = 0
 		s.AllReferences = false
 		s.BranchQuery = ""
@@ -193,6 +281,10 @@ type Host struct {
 
 	Prefs       Prefs
 	OnSavePrefs func(Prefs)
+
+	Mode            CardMode
+	HasOpenSubMenu  bool
+	OnCloseSubMenus func()
 
 	OpenTargets        []OpenTarget
 	SelectedOpenID     string

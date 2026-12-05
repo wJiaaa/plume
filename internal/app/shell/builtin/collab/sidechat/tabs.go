@@ -1,0 +1,264 @@
+// tabs.go 管理顶层侧边聊天 PanelTab 与真子会话的 1:1 绑定、认领、关闭、面板开关与审批认领同步。
+package sidechat
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/infra/locales"
+	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
+)
+
+// openNewSideBinding 为父会话创建新的侧边聊天绑定与真子会话并写入 bindings.json。
+func (p *Plugin) openNewSideBinding(parentID string) (tabID, sideID string, err error) {
+	pid := p.resolveTopParentID(parentID)
+	if pid == "" {
+		return "", "", errors.New("sidechat: no active main session")
+	}
+	p.mu.RLock()
+	bs := p.bindings
+	p.mu.RUnlock()
+	if bs == nil {
+		return "", "", errors.New("sidechat: binding store unavailable")
+	}
+
+	tabID = p.nextTabID(pid)
+	child, err := p.createSideChatSession(pid)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := bs.Bind(tabID, pid, child.ID); err != nil {
+		p.deleteSideChatSession(child.ID)
+		return "", "", err
+	}
+	return tabID, child.ID, nil
+}
+
+func (p *Plugin) sideIDForPanelTab(panelTabID int) string {
+	_, _, sideID := p.bindingInfoForPanelTab(panelTabID)
+	return sideID
+}
+
+func (p *Plugin) bindingInfoForPanelTab(panelTabID int) (bindingTabID, parentID, sideID string) {
+	p.mu.RLock()
+	bindingTabID = p.panelTabBindings[panelTabID]
+	bs := p.bindings
+	p.mu.RUnlock()
+	if bindingTabID == "" || bs == nil {
+		return "", "", ""
+	}
+	b, ok := bs.Get(bindingTabID)
+	if !ok {
+		return "", "", ""
+	}
+	return bindingTabID, b.Parent, b.SideID()
+}
+
+// ensureBindingForPanelTab 为指定顶层 PanelTab 绑定 1:1 侧边子会话：优先复用已绑定项，其次认领未认领的最新绑定，否则新建。
+func (p *Plugin) ensureBindingForPanelTab(panelTabID int, parentID string) (bindingTabID, sideID string) {
+	pid := p.resolveTopParentID(parentID)
+	if pid == "" {
+		return "", ""
+	}
+	p.mu.RLock()
+	bs := p.bindings
+	existingTabID := p.panelTabBindings[panelTabID]
+	claimed := make(map[string]bool, len(p.panelTabBindings))
+	for id, tid := range p.panelTabBindings {
+		if id != panelTabID && tid != "" {
+			claimed[tid] = true
+		}
+	}
+	p.mu.RUnlock()
+	if bs == nil {
+		return "", ""
+	}
+
+	if existingTabID != "" {
+		if b, ok := bs.Get(existingTabID); ok && b.Parent == pid && b.SideID() != "" {
+			return existingTabID, b.SideID()
+		}
+	}
+
+	// 新开标签优先认领该会话尚未被其他顶层标签认领的最新侧边聊天（对齐 Electron ui.tsx）。
+	tabs := bs.TabsForParent(pid)
+	for i := len(tabs) - 1; i >= 0; i-- {
+		entry := tabs[i]
+		if !claimed[entry.TabID] && entry.Binding.SideID() != "" {
+			p.mu.Lock()
+			p.panelTabBindings[panelTabID] = entry.TabID
+			p.mu.Unlock()
+			return entry.TabID, entry.Binding.SideID()
+		}
+	}
+
+	tid, sid, err := p.openNewSideBinding(pid)
+	if err != nil {
+		return "", ""
+	}
+	p.mu.Lock()
+	p.panelTabBindings[panelTabID] = tid
+	p.mu.Unlock()
+	return tid, sid
+}
+
+// closeBoundSideTab 立即关闭绑定、记入 bindings.closed 防止迟到复活，并调用 DeleteTree 永久删除子会话。
+func (p *Plugin) closeBoundSideTab(panelTabID int, bindingTabID, fallbackSideID string) {
+	p.childPane.Release(sideChatPaneID(panelTabID))
+	p.mu.Lock()
+	bs := p.bindings
+	delete(p.panelTabBindings, panelTabID)
+	p.mu.Unlock()
+
+	sideID := strings.TrimSpace(fallbackSideID)
+	if bs != nil && bindingTabID != "" {
+		removed, _, _ := bs.Close(bindingTabID)
+		if removed.SideID() != "" {
+			sideID = removed.SideID()
+		}
+	}
+	if sideID != "" {
+		p.deleteSideChatSession(sideID)
+	}
+	p.SyncApprovalClaims()
+}
+
+// openNewSidePanelTab 在右侧面板顶栏新增一个独立 side-chat 标签页并立即绑定全新真子会话。
+func (p *Plugin) openNewSidePanelTab(c *ui.Context, parentID string, m sideMessages) (*state.PanelTab, string, error) {
+	a := p.app
+	if a == nil {
+		return nil, "", errors.New("sidechat: app unavailable")
+	}
+	pid := p.resolveTopParentID(parentID)
+	if pid == "" {
+		return nil, "", errors.New("sidechat: no active main session")
+	}
+	bindingTabID, sideID, err := p.openNewSideBinding(pid)
+	if err != nil {
+		return nil, "", err
+	}
+
+	a.NextPanelTabID++
+	tab := &state.PanelTab{
+		Id:    a.NextPanelTabID,
+		Kind:  state.PanelTabKind(sidechatdomain.PanelKind),
+		Title: m.PanelTitle(),
+	}
+	p.mu.Lock()
+	p.panelTabBindings[tab.Id] = bindingTabID
+	delete(p.unreadSideIDs, sideID)
+	p.mu.Unlock()
+
+	a.PanelOpen = true
+	a.InsertPanelTab(tab)
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+		a.Bus.SyncCurrentSessionPanelPersistence()
+	}
+	if c != nil {
+		c.Invalidate()
+	}
+	return tab, sideID, nil
+}
+
+// activateSidePanelTab 聚焦已有的顶层 side-chat 标签页（preferActive=true 优先当前激活标签，否则取最早标签）；不存在时新建。
+func (p *Plugin) activateSidePanelTab(c *ui.Context, parentID string, preferActive, allowReuse bool, m sideMessages) (*state.PanelTab, string, error) {
+	a := p.app
+	if a == nil {
+		return nil, "", errors.New("sidechat: app unavailable")
+	}
+	pid := p.resolveTopParentID(parentID)
+	if pid == "" {
+		return nil, "", errors.New("sidechat: no active main session")
+	}
+	kind := state.PanelTabKind(sidechatdomain.PanelKind)
+	var picked *state.PanelTab
+	if allowReuse {
+		if preferActive {
+			if cur := a.ActivePanelTab(); cur != nil && cur.Kind == kind {
+				picked = cur
+			}
+		}
+		if picked == nil {
+			picked = a.FindPanelTabByKind(kind)
+		}
+	}
+	if picked == nil {
+		return p.openNewSidePanelTab(c, pid, m)
+	}
+	_, sideID := p.ensureBindingForPanelTab(picked.Id, pid)
+	a.DropActiveStartTab()
+	a.PanelOpen = true
+	a.ActivePanelTabID = picked.Id
+	if sideID != "" {
+		p.mu.Lock()
+		delete(p.unreadSideIDs, sideID)
+		p.mu.Unlock()
+	}
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+		a.Bus.SyncCurrentSessionPanelPersistence()
+	}
+	if c != nil {
+		c.Invalidate()
+	}
+	return picked, sideID, nil
+}
+
+// ToggleSideChatPanel 响应 ⌥⌘S 与 Cmd+K 开关侧边聊天面板；收起时立即释放审批认领退回主输入框上方。
+func (p *Plugin) ToggleSideChatPanel(c *ui.Context, activeSessionID string) {
+	a := p.app
+	if a == nil || !p.enabled.Load() {
+		return
+	}
+	kind := state.PanelTabKind(sidechatdomain.PanelKind)
+	if a.PanelOpen {
+		if cur := a.ActivePanelTab(); cur != nil && cur.Kind == kind {
+			a.PanelOpen = false
+			p.childPane.ReleaseAll()
+			if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+				a.Bus.SyncCurrentSessionPanelPersistence()
+			}
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
+	}
+	pid := p.resolveTopParentID(activeSessionID)
+	if pid == "" && a.FindPanelTabByKind(kind) == nil {
+		return
+	}
+	m := msgFor(c, locales.Messages{})
+	tab, _, err := p.activateSidePanelTab(c, pid, true, true, m)
+	if err == nil && c != nil && tab != nil {
+		p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
+	}
+}
+
+// SyncApprovalClaims 在面板收起或切到非侧边聊天标签时释放全部审批认领，使审批卡立即退回主输入框上方。
+func (p *Plugin) SyncApprovalClaims() {
+	if !p.isSideChatPanelShowing() {
+		p.childPane.ReleaseAll()
+	}
+}
+
+func (p *Plugin) isSideChatPanelShowing() bool {
+	if !p.enabled.Load() || p.app == nil || !p.app.PanelOpen {
+		return false
+	}
+	cur := p.app.ActivePanelTab()
+	return cur != nil && cur.Kind == state.PanelTabKind(sidechatdomain.PanelKind)
+}
+
+func (p *Plugin) isSideSessionVisibleOnScreen(parentID, sideID string) bool {
+	if !p.isSideChatPanelShowing() || p.app == nil {
+		return false
+	}
+	if p.resolveTopParentID(p.app.ActiveSessionID()) != parentID {
+		return false
+	}
+	cur := p.app.ActivePanelTab()
+	return cur != nil && p.sideIDForPanelTab(cur.Id) == sideID
+}

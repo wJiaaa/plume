@@ -46,7 +46,8 @@ type ComposerExpandResult struct {
 }
 
 func (a *view) finishAsyncComposerSend(extKey, targetID string, targetView *state.SessionView, initialInput string, atts []state.PendingAttachment, qs []state.DraftQuote, later bool, res ComposerExpandResult) {
-	a.Ac.Expanding = false
+	pc := a.composerBinding(a.ActivePane())
+	pc.ac.Expanding = false
 	if res.Scanned {
 		a.applyScannedLocalExtensions(extKey, res.Cmds, res.Skills)
 	}
@@ -56,7 +57,7 @@ func (a *view) finishAsyncComposerSend(extKey, targetID string, targetView *stat
 	}
 	sameSession := a.CurrentID == targetID ||
 		(targetID == "" && targetView != nil && targetView.Id != "" && a.CurrentID == targetView.Id && a.Views[targetView.Id] == targetView)
-	if !sameSession || a.Input != initialInput {
+	if !sameSession || pc.draft.Input != initialInput {
 		return
 	}
 	a.clearComposerDraft(nil)
@@ -306,7 +307,8 @@ func (a *view) applySessionProjectForClear(sessionID string) {
 
 func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
 	m := locales.In(i18n.Locale())
-	if len(a.Attachments) > 0 || len(a.Quotes) > 0 {
+	pc := a.composerBinding(a.ActivePane())
+	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
 		a.PushToast(ui.Toast{Title: m.CmdNoFiles(), Type: "warning"})
 		return false
 	}

@@ -1,0 +1,447 @@
+// subagents_ui_test.go 使用 ui.NewTester 无头渲染与 -race 测试覆盖 AgentsPanel、AgentsBar、TaskCard、
+// agentDelivery 行、@<agent> 提及、环境分区、设置页表单、草稿续跑（绝不自动发送）、热停用退场与明暗双主题。
+package subagents
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/environment"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/collab/subagents"
+	"plume/internal/ui/tokens/theme"
+)
+
+type uiTestHarness struct {
+	app            *state.App
+	reg            *stateplugins.Registry
+	plugin         *Plugin
+	wsDir          string
+	startTurnCalls int
+	submitCalls    int
+	pendingApprove map[string]bool
+}
+
+func newUITestHarness(t *testing.T) *uiTestHarness {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	reg := stateplugins.NewRegistry()
+	a := &state.App{
+		DataDir:   dataDir,
+		CurrentID: "parent-1",
+		Prefs:     state.DefaultPreferences(),
+		Projects:  []project.Project{{ID: "proj-1", Name: "DemoRepo", Path: wsDir}},
+		Models: []state.ComposerModel{
+			{Id: "claude-sonnet", Name: "Claude Sonnet", Provider: "Anthropic", ContextTokens: 200000, SupportsThinking: true},
+			{Id: "gpt-5", Name: "GPT-5", Provider: "OpenAI", ContextTokens: 200000},
+		},
+		Sessions: []session.Summary{
+			{ID: "parent-1", Title: "主任务会话", CWD: wsDir, UpdatedAt: 100},
+			{ID: "child-run", Title: "@explore · 梳理调用链", ParentSessionID: "parent-1", Owner: domain.PluginID, CWD: wsDir, Kind: "subagent"},
+			{ID: "child-stop", Title: "@review · 审阅并发锁", ParentSessionID: "parent-1", Owner: domain.PluginID, CWD: wsDir, Kind: "subagent"},
+		},
+		Views: map[string]*state.SessionView{
+			"parent-1": {Id: "parent-1"},
+			"child-run": {
+				Id: "child-run",
+				Messages: []*state.ChatMessage{
+					{Id: 1, Seq: 0, Mine: true, Text: "请查找注册表调用链", Done: true},
+					{Id: 2, Seq: 1, Mine: false, Text: "正在扫描 internal/app/shell/builtin/register.go", Done: false},
+				},
+			},
+			"child-stop": {
+				Id: "child-stop",
+				Messages: []*state.ChatMessage{
+					{Id: 3, Seq: 0, Mine: true, Text: "审阅并发锁边界", Done: true},
+					{Id: 4, Seq: 1, Mine: false, Text: "已完成初步扫描，发现 1 处高危竞态。", Done: true},
+				},
+			},
+		},
+		Drafts: map[string]state.SessionDraft{},
+		AgentRuntime: state.AgentRuntimeState{
+			Plugins: reg,
+		},
+	}
+	a.Prefs.ReduceMotion = "on"
+	a.EnsurePanes()
+
+	h := &uiTestHarness{
+		app:            a,
+		reg:            reg,
+		wsDir:          wsDir,
+		pendingApprove: map[string]bool{},
+	}
+	a.Bus.StartTurn = func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+		h.startTurnCalls++
+	}
+	a.Bus.SubmitComposer = func(_ string, _ bool, _ func(string)) {
+		h.submitCalls++
+	}
+	a.Bus.HasPendingApprovalForSession = func(sid string) bool {
+		return h.pendingApprove[sid]
+	}
+
+	plg := New(a)
+	h.plugin = plg
+	if err := reg.Register(plg); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = reg.ShutdownAll(context.Background())
+	})
+	return h
+}
+
+func seedPanelTasks(t *testing.T, h *uiTestHarness) (runningTask, stoppedTask domain.TaskRecord) {
+	t.Helper()
+	st := h.plugin.Registry().Store()
+	runningTask = domain.TaskRecord{
+		ID:          "sa-run1",
+		ParentID:    "parent-1",
+		SessionID:   "child-run",
+		ToolCallID:  "call-run1",
+		Agent:       "explore",
+		Description: "梳理调用链",
+		Prompt:      "请梳理插件注册与调度调用链",
+		CWD:         h.wsDir,
+		Model:       "claude-sonnet",
+		State:       domain.TaskRunning,
+		PinModel:    true,
+		Resumable:   true,
+	}
+	stoppedTask = domain.TaskRecord{
+		ID:          "sa-stop1",
+		ParentID:    "parent-1",
+		SessionID:   "child-stop",
+		ToolCallID:  "call-stop1",
+		Agent:       "review",
+		Description: "审阅并发锁",
+		Prompt:      "请检查锁顺序与跨线程回调",
+		CWD:         h.wsDir,
+		Model:       "gpt-5",
+		Thinking:    "high",
+		State:       domain.TaskStopped,
+		StopReason:  domain.StopInterrupted,
+		PinModel:    true,
+		Resumable:   true,
+		Yielded: json.RawMessage(`{
+			"conclusion": "发现 1 处高危锁顺序倒置，须优先修复。",
+			"findings": [
+				{"severity": "low", "title": "日志措辞不统一", "location": "a.go:10"},
+				{"severity": "critical", "title": "双锁死锁风险", "location": "registry.go:88", "detail": "先持 store 锁再取 mu 锁"}
+			]
+		}`),
+	}
+	if err := st.SaveTask(runningTask); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveTask(stoppedTask); err != nil {
+		t.Fatal(err)
+	}
+	return runningTask, stoppedTask
+}
+
+func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
+	h := newUITestHarness(t)
+	_, stoppedTask := seedPanelTasks(t, h)
+	h.plugin.OpenPanelForTask(nil, "parent-1", stoppedTask.ID)
+
+	dark := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
+		pal.Reduced = true
+		w, hh := c.Size()
+		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
+			TabID:     1,
+			Kind:      domain.PanelKind,
+			SessionID: "parent-1",
+			CWD:       h.wsDir,
+			PanelW:    w,
+			PanelH:    hh,
+		})
+	}, 380, 720)
+	tester.SetLocale("zh-Hans")
+
+	// 1. 浅色模式渲染：包含结论优先报告、按严重度排序发现、来源卡与未完成草稿按钮。
+	tester.Frame()
+	tester.Frame()
+	for _, want := range []string{"@review", "审阅并发锁", "发现 1 处高危锁顺序倒置", "CRITICAL", "双锁死锁风险", "接着跑", "重新派发"} {
+		if !tester.HasText(want) {
+			t.Fatalf("panel missing expected text %q; actual=%q", want, tester.Texts())
+		}
+	}
+	// 确认 CRITICAL 排在 LOW 之前。
+	joined := strings.Join(tester.Texts(), "\n")
+	if strings.Index(joined, "双锁死锁风险") > strings.Index(joined, "日志措辞不统一") {
+		t.Fatalf("expected critical finding before low finding in rendered order: %q", joined)
+	}
+
+	// 2. 点击展开可折叠来源卡，显示原始 Prompt。
+	if err := tester.Click("任务来源与指令"); err != nil {
+		t.Fatalf("click source card toggle failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("请检查锁顺序与跨线程回调") {
+		t.Fatalf("expanded source card should reveal prompt text; texts=%q", tester.Texts())
+	}
+
+	// 3. 点击「接着跑」：严格仅写入父会话草稿，绝不自动发送（startTurnCalls==0 && submitCalls==0）。
+	if err := tester.Click("接着跑"); err != nil {
+		t.Fatalf("click continue button failed: %v", err)
+	}
+	tester.Frame()
+	if h.startTurnCalls != 0 || h.submitCalls != 0 {
+		t.Fatalf("continue button must NEVER auto-send: startTurn=%d submit=%d", h.startTurnCalls, h.submitCalls)
+	}
+	if !h.app.PendingDraftSet || !strings.Contains(h.app.PendingDraft, stoppedTask.ID) {
+		t.Fatalf("expected continue draft placed into parent composer: set=%v draft=%q", h.app.PendingDraftSet, h.app.PendingDraft)
+	}
+
+	// 4. 点击「重新派发」：同样仅写草稿、绝不自动发送。
+	if err := tester.Click("重新派发"); err != nil {
+		t.Fatalf("click redispatch button failed: %v", err)
+	}
+	tester.Frame()
+	if h.startTurnCalls != 0 || h.submitCalls != 0 {
+		t.Fatalf("redispatch button must NEVER auto-send: startTurn=%d submit=%d", h.startTurnCalls, h.submitCalls)
+	}
+	if !strings.Contains(h.app.PendingDraft, "重新派发") {
+		t.Fatalf("expected redispatch draft text, got %q", h.app.PendingDraft)
+	}
+
+	// 5. 切换顶部头像到运行中任务并切换暗色主题验证双主题零 panic 与审批认领。
+	if err := tester.Click("@explore 梳理调用链"); err != nil {
+		t.Fatalf("switch to running task failed: %v", err)
+	}
+	dark = true
+	tester.Frame()
+	tester.Frame()
+	if !tester.HasText("正在扫描 internal/app/shell/builtin/register.go") {
+		t.Fatalf("expected embedded ChildPane live message in dark theme; texts=%q", tester.Texts())
+	}
+	if !h.app.AgentRuntime.ApprovalClaims.IsClaimed("child-run") {
+		t.Fatal("expected ChildPane to claim approvals for visible subagent child session")
+	}
+
+	// 关闭面板标签页释放审批认领。
+	h.plugin.CleanupPanelTab(1, domain.PanelKind)
+	if h.app.AgentRuntime.ApprovalClaims.IsClaimed("child-run") {
+		t.Fatal("expected CleanupPanelTab to release ChildPane approval claim")
+	}
+}
+
+func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
+	h := newUITestHarness(t)
+	runningTask, stoppedTask := seedPanelTasks(t, h)
+	h.pendingApprove[runningTask.SessionID] = true
+
+	// 写入一个项目级 Markdown 角色，验证设置页与 @提及同时识别。
+	wsAgents := filepath.Join(h.wsDir, ".plume", "agents")
+	if err := os.MkdirAll(wsAgents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsAgents, "sec-scan.md"), []byte("---\nname: sec-scan\ndescription: Security scanner\ncolor: rose\n---\nScan security."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mZH := locales.In("zh-Hans")
+
+	// 1. 验证 @<agent> 提及补全与禁用过滤。
+	mentions := h.plugin.MentionItems(stateplugins.MentionQuery{SessionID: "parent-1", CWD: h.wsDir, Query: "sec"}, mZH)
+	if len(mentions) != 1 || mentions[0].InsertText != "@sec-scan " {
+		t.Fatalf("expected @sec-scan mention, got %+v", mentions)
+	}
+
+	// 2. 验证环境卡片分区（order=20 + Attention 等待审批提示）。
+	envSecs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "parent-1", CWD: h.wsDir}, mZH)
+	if len(envSecs) != 1 || envSecs[0].ID != environment.SectionID("subagents") || envSecs[0].Order != 20 || !envSecs[0].Running || envSecs[0].Attention == "" {
+		t.Fatalf("unexpected environment section: %+v", envSecs)
+	}
+
+	// 3. 在同一无头画布中同时渲染 TaskCard、agentDelivery 行、AgentsBar、环境分区正文与设置页表单（浅色 + 暗色）。
+	taskDetails, _ := json.Marshal(cardTaskMeta{
+		TaskID: runningTask.ID, SessionID: runningTask.SessionID, Agent: runningTask.Agent, Description: runningTask.Description, State: string(runningTask.State),
+	})
+	delivDetails, _ := json.Marshal(cardTaskMeta{
+		TaskID: stoppedTask.ID, SessionID: stoppedTask.SessionID, Agent: stoppedTask.Agent, Description: stoppedTask.Description, State: string(stoppedTask.State),
+	})
+
+	dark := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
+		pal.Reduced = true
+		m := locales.In(c.Locale())
+		ui.Column(c.Key("all-slots")).FillWidth().Padding(8).Gap(8).Background(pal.Shell).Children(func() {
+			h.plugin.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+				SessionID: "parent-1", CallID: runningTask.ToolCallID, ToolName: "task", Details: taskDetails, Done: true,
+			})
+			h.plugin.BuildDeliveryRow(c, pal, m, stateplugins.DeliveryRowReq{
+				SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
+			})
+			h.plugin.BuildComposerAbove(c, pal, m, stateplugins.ComposerAboveReq{
+				SessionID: "parent-1", CWD: h.wsDir, Width: 600,
+			})
+			envSecs[0].Render(c, pal)
+			h.plugin.BuildSettingsBody(c, pal, m)
+		})
+		if h.plugin.HasSettingsOverlay() {
+			h.plugin.BuildSettingsOverlays(c, pal, m)
+		}
+	}, 920, 1200)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	for _, want := range []string{
+		"梳理调用链",
+		"消息来自 @review · 审阅并发锁",
+		"1 个子 Agent 运行中",
+		"等待审批",
+		"智能体",
+		"内置智能体",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("expected UI text %q in slots; actual=%q", want, tester.Texts())
+		}
+	}
+
+	// 点击送回行打开子 Agent 面板并定位到 stoppedTask。
+	if err := tester.Click("消息来自 @review · 审阅并发锁"); err != nil {
+		t.Fatalf("click delivery row failed: %v", err)
+	}
+	if !h.app.PanelOpen || h.app.FindPanelTabByKind(state.PanelTabKind(domain.PanelKind)) == nil {
+		t.Fatal("clicking delivery row should open subagents panel tab")
+	}
+
+	// 切换到项目作用域后可见项目级角色 sec-scan。
+	if err := tester.Click("查看的项目"); err != nil {
+		t.Fatalf("open scope popover failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("DemoRepo"); err != nil {
+		t.Fatalf("select project scope failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("sec-scan") {
+		t.Fatalf("expected project role sec-scan after switching scope; texts=%q", tester.Texts())
+	}
+
+	// 在设置页点击模型下拉选择 GPT-5，验证持久化至 Store.Choices。
+	if err := tester.Click("general 跟随主会话 · Claude Sonnet"); err != nil {
+		t.Fatalf("open model popover failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("GPT-5"); err != nil {
+		t.Fatalf("select GPT-5 model failed: %v", err)
+	}
+	tester.Frame()
+	if ch, ok := h.plugin.Registry().Store().Choice("general"); !ok || ch.Model != "gpt-5" {
+		t.Fatalf("expected general model choice persisted as gpt-5, got ok=%v ch=%+v", ok, ch)
+	}
+
+	// 切换暗色主题渲染验证零 panic。
+	dark = true
+	tester.Frame()
+	tester.Frame()
+
+	// 4. 热停用（Deactivate）优雅退场：所有扩展槽立即返回空/false，不再暴露面板、卡片与提及。
+	if err := h.reg.SetEnabled(domain.PluginID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.plugin.PanelSpecs(mZH)) != 0 || h.plugin.MatchToolCard(stateplugins.ToolCardReq{ToolName: "task"}) ||
+		h.plugin.MatchDeliveryRow(stateplugins.DeliveryRowReq{DeliveryKind: domain.PluginID}) ||
+		len(h.plugin.MentionItems(stateplugins.MentionQuery{CWD: h.wsDir}, mZH)) != 0 ||
+		len(h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "parent-1"}, mZH)) != 0 {
+		t.Fatal("disabled plugin must not expose panel specs, cards, mentions, or environment sections")
+	}
+	// 热停用后在途任务已停止且审批认领已全部释放。
+	gotRun, _ := h.plugin.Registry().Store().GetTask(runningTask.ID)
+	if gotRun.State != domain.TaskStopped {
+		t.Fatalf("expected running task stopped on Deactivate, got %s", gotRun.State)
+	}
+}
+
+func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
+	h := newUITestHarness(t)
+	mEN := locales.In("en")
+
+	// 1. 空态面板在亮暗双主题下正常渲染（含英文文案验证）。
+	dark := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
+		pal.Reduced = true
+		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
+			TabID: 2, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600,
+		})
+	}, 360, 600)
+	tester.SetLocale("en")
+	tester.Frame()
+	if !tester.HasText("No subagents yet") {
+		t.Fatalf("expected English empty state text, got %q", tester.Texts())
+	}
+	dark = true
+	tester.Frame()
+
+	// 2. Cmd+K 条目包含开关子 Agent 面板。
+	entries := h.plugin.CmdKEntries("parent-1", mEN)
+	if len(entries) == 0 || entries[0].ID != "subagents-toggle-panel" {
+		t.Fatalf("expected toggle panel Cmd+K entry, got %+v", entries)
+	}
+	entries[0].Run(nil)
+	if !h.app.PanelOpen {
+		t.Fatal("Cmd+K toggle entry should open subagents panel")
+	}
+
+	// 3. 派发真实子任务并验证 OnSessionEvent(turn.finished / session.archived / session.deleted)。
+	dispatched, err := h.plugin.Registry().Dispatch(context.Background(), domain.DispatchRequest{
+		ParentID: "parent-1", IsTopLevel: true, CWD: h.wsDir, Agent: "general", Description: "event test", Prompt: "check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.plugin.OnSessionEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: dispatched.SessionID,
+		Outcome:   "completed",
+	})
+	gotDone, _ := h.plugin.Registry().Store().GetTask(dispatched.ID)
+	if gotDone.State != domain.TaskDone {
+		t.Fatalf("expected task done after EventTurnFinished, got %s", gotDone.State)
+	}
+
+	// 禁用角色后 @提及立即可见隐藏。
+	if err := h.plugin.Registry().Store().SetDisabled("explore", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range h.plugin.MentionItems(stateplugins.MentionQuery{CWD: h.wsDir}, mEN) {
+		if it.Title == "@explore" {
+			t.Fatal("disabled role @explore must be excluded from MentionItems")
+		}
+	}
+
+	// 删除父会话后自动清扫关联任务。
+	h.plugin.OnSessionEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventSessionDeleted,
+		SessionID: "parent-1",
+		Deleted:   true,
+	})
+	if rem := h.plugin.Registry().Store().ListTasks("parent-1"); len(rem) != 0 {
+		t.Fatalf("expected all tasks deleted on EventSessionDeleted, got %d", len(rem))
+	}
+}

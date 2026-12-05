@@ -100,6 +100,23 @@ func (a *view) invalidateFileExistCache() {
 	a.FileExistCWD = ""
 	a.ExtFileExistCache = nil
 	a.FileRefCache.Reset()
+	a.invalidateWorkspaceIndexes()
+}
+
+func (a *view) invalidateFileExistCacheForCWD(cwd string) {
+	if cwd == "" {
+		a.invalidateFileExistCache()
+		return
+	}
+	if a.FileExistCWD == cwd {
+		a.FileExistCache = nil
+		a.FileExistCWD = ""
+	}
+	a.FileRefCache.ResetForCWD(cwd)
+	a.invalidateWorkspaceIndexes()
+}
+
+func (a *view) invalidateWorkspaceIndexes() {
 	var onRefresh func()
 	if update := a.Update; update != nil {
 		app := a.App

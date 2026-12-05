@@ -19,9 +19,18 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 	if !a.ContextMenuOpen {
 		return
 	}
-	info, ok := a.Bus.CurrentContextUsage()
+	cp := state.AnchorPane(a.App)
+	sid := state.AnchorSessionID(a.App)
+	var info state.ContextUsageInfo
+	var ok bool
+	if sid != "" && a.Bus.ContextUsageForSession != nil {
+		info, ok = a.Bus.ContextUsageForSession(sid)
+	} else if a.Bus.CurrentContextUsage != nil {
+		info, ok = a.Bus.CurrentContextUsage()
+	}
 	if !ok {
 		a.ContextMenuOpen = false
+		a.ClearAnchorPane()
 		return
 	}
 	m := locales.In(c.Locale())
@@ -31,12 +40,12 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 		barCol = p.Danger
 	}
 	remaining := max(0, info.WindowTotal-info.UsedTokens)
-	curView := a.CurrentView()
+	curView := a.ViewForPane(cp)
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "context-popover",
-		AnchorHandle: a.ContextBtnHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: state.AnchorButtonHandle(a.App, func(p *state.ChatPane) ui.Handle { return p.ContextBtnHandle }, a.ContextBtnHandle),
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignCenter,
 		Width:        kit.PopoverWidthPanel,
@@ -44,7 +53,10 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 		Surface:      kit.PopoverSurfacePanel,
 		Role:         ui.RoleDialog,
 		Label:        m.ContextMenuLabel(),
-		OnClose:      func() { a.ContextMenuOpen = false },
+		OnClose: func() {
+			a.ContextMenuOpen = false
+			a.ClearAnchorPane()
+		},
 		Body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(theme.Space12).Gap(theme.Space10).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {

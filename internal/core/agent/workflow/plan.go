@@ -47,6 +47,7 @@ type PlanDetails struct {
 // PlanHandoffRequest 描述用户选择「在新会话中执行」时宿主需要创建并启动的新会话参数。
 type PlanHandoffRequest struct {
 	SourceSessionID string
+	ToolCallID      string
 	Title           string
 	Plan            string
 	File            string
@@ -79,7 +80,8 @@ Follow this 4-phase workflow:
 4. Submit: Call ` + "`submit_plan`" + ` with a concise ` + "`title`" + ` and the full Markdown ` + "`plan`" + `, then wait for the user's approval. Do not ask the user to approve a plan in plain text without calling ` + "`submit_plan`" + `.` + dirLine
 }
 
-// EffectiveReadOnly 计算会话是否处于有效只读态：自身开启计划模式，或沿 SpawnedFrom 派生祖先链任一父会话处于计划模式（防环；不锁普通分叉会话）。
+// EffectiveReadOnly 计算会话是否处于有效只读态：自身开启计划模式，
+// 或仅当为真子会话（IsChild()）时沿 ParentID() 继承父会话的计划只读锁（防环；顶层 SpawnedFrom 与普通 ForkedFrom 会话均拥有独立计划态）。
 func EffectiveReadOnly(ctx context.Context, store *session.Store, sessionID string, selfPlanMode bool) bool {
 	if selfPlanMode {
 		return true
@@ -95,10 +97,10 @@ func EffectiveReadOnly(ctx context.Context, store *session.Store, sessionID stri
 			return true
 		}
 		sum, err := store.Get(ctx, cur)
-		if err != nil {
+		if err != nil || !sum.IsChild() {
 			return false
 		}
-		parent := strings.TrimSpace(sum.SpawnedFrom)
+		parent := strings.TrimSpace(sum.ParentID())
 		if parent == "" || visited[parent] {
 			return false
 		}

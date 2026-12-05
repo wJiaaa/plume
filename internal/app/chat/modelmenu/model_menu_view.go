@@ -31,6 +31,8 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	}
 
 	cache := a.ensureModelMenuCache()
+	targetPane := state.AnchorPane(a.App)
+	selectedIdx := a.modelIndexForPane(targetPane)
 	groups := cache.Groups
 	clashes := cache.Clashes
 	total := len(a.Models)
@@ -38,7 +40,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	houses := cache.Houses
 	starred := a.Prefs.StarredModels
 	if a.Bus.EffectiveProjectConfigFor != nil {
-		if cwd := a.CurrentSessionCWD(); cwd != "" {
+		if cwd := a.SessionCWD(state.AnchorSessionID(a.App)); cwd != "" {
 			if eff := a.Bus.EffectiveProjectConfigFor(cwd).Effective; eff.HasFavoriteModels {
 				starred = eff.FavoriteModels
 			}
@@ -115,10 +117,11 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	}
 	rowRadius := kit.PopoverRowRadius(p)
 
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ModelBtnHandle }, a.ModelBtnHandle)
 	spec := kit.PopoverSpec{
 		Key:          "model-pop-card",
-		AnchorHandle: a.ModelBtnHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: anchorBtn,
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignEnd,
 		Width:        menuW,
@@ -130,7 +133,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	}
 	if searchable {
 		spec.Height = modelMenuMaxHeight
-		spec.Header = func() { a.buildModelMenuSearch(c, p, layout, viewH) }
+		spec.Header = func() { a.buildModelMenuSearch(c, p, layout, viewH, targetPane) }
 	} else {
 		spec.MaxHeight = modelMenuMaxHeight
 	}
@@ -174,7 +177,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 			if card.OverlayShortcut(0, ui.KeyEnter) {
 				cur := clampModelMenuActive(a.ModelMenuActive, len(reachable))
 				if cur >= 0 && cur < len(reachable) {
-					a.chooseModel(reachable[cur])
+					a.chooseModelForPane(targetPane, reachable[cur])
 					a.closeModelMenu(c)
 				}
 			}
@@ -182,7 +185,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 				digitKeys := [...]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
 				for idx, dk := range digitKeys {
 					if idx < len(reachable) && card.OverlayShortcut(0, dk) {
-						a.chooseModel(reachable[idx])
+						a.chooseModelForPane(targetPane, reachable[idx])
 						a.closeModelMenu(c)
 						break
 					}
@@ -236,8 +239,8 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 			if !searchable && a.ModelMenuQuery == "" && item.flatIdx < modelMenuShortcuts {
 				shortcut = item.flatIdx + 1
 			}
-			if a.buildModelMenuRow(c, section.key, item.modelIndex, item.flatIdx, active, topGap, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
-				a.chooseModel(item.modelIndex)
+			if a.buildModelMenuRow(c, section.key, item.modelIndex, selectedIdx, item.flatIdx, active, topGap, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
+				a.chooseModelForPane(targetPane, item.modelIndex)
 				a.closeModelMenu(c)
 			}
 		}
@@ -251,7 +254,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 
 // buildModelMenuSearch 对齐 Plume MenuSearch：复用 buildPopoverSearchBarEx 并接管 ↑↓/回车/Esc 键。
 // 下方的分隔线由 buildPopover 的 header 槽位统一绘制。
-func (a *view) buildModelMenuSearch(c *ui.Context, p theme.Palette, layout modelMenuLayout, viewH float32) {
+func (a *view) buildModelMenuSearch(c *ui.Context, p theme.Palette, layout modelMenuLayout, viewH float32, targetPane *state.ChatPane) {
 	m := locales.In(c.Locale())
 	reachable := layout.reachable
 	resetList := func() {
@@ -292,7 +295,7 @@ func (a *view) buildModelMenuSearch(c *ui.Context, p theme.Palette, layout model
 				return true
 			case ui.KeyEnter:
 				if cur >= 0 && cur < len(reachable) {
-					a.chooseModel(reachable[cur])
+					a.chooseModelForPane(targetPane, reachable[cur])
 					a.closeModelMenu(c)
 				}
 				return true

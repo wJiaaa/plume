@@ -1,18 +1,19 @@
-// chat_user_bubble.go 渲染用户消息气泡及其原位行内编辑器。
+// chat_user_bubble.go 渲染面向指定 ChatPane 的用户消息气泡及其原位行内编辑器。
 package transcript
 
 import (
 	"fmt"
 	"math"
-	"plume/internal/app/state"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -21,19 +22,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildUserBubble 对齐旧 Plume UserBubble.tsx + BubbleText.tsx + MessageEditor.tsx：
+// buildUserBubbleFor 为目标 ChatPane 渲染用户消息气泡：
 // - 上方 80×80 正方形缩略图（点击进看图器、右键弹出只读附件菜单）；
-// - 正文使用 SpokenText（绝不泄露发给模型的附件提示块）：命中【label】时走行内富文本交互芯片，未命中时走 Markdown；
-// - 超过 14 行自动折叠至 10 行并化开底部 3 行；点击编辑直接在气泡原地切换内嵌编辑框；
-// - 底部操作行按钮常驻不消失（顺序：时间、复制、撤回、编辑、分叉），不可用时置灰并悬停说明原因。
-func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.ChatMessage, isLastUser, sessionRunning, freshMount bool, colW float32, p theme.Palette, chipCopyMap map[uint64]map[int]string) {
+// - 正文使用 SpokenText（绝不泄露发给模型的附件提示块）：命中【label】时走行内富文本交互芯片，未命中时使用目标窗格独占 Markdown 槽位；
+// - 超过 14 行自动折叠至 10 行并化开底部 3 行；点击编辑直接在气泡原地切换内嵌编辑框，并优先派发到目标会话的 SubmitInlineEditFor。
+func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, isLastUser, sessionRunning, freshMount bool, colW float32, p theme.Palette, chipCopyMap map[uint64]map[int]string) {
 	msgs := locales.In(c.Locale())
-	row := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.Id))).FillWidth().AlignItems(ui.End)
+	cwd := a.paneCWD(cp, view)
+	row := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d", m.Id))).FillWidth().AlignItems(ui.End)
 
 	// 原地编辑模式（对齐 MessageEditor.tsx，编辑框不播气泡入场动画）。
 	if m.InlineEditing {
 		row.Children(func() {
-			a.buildInlineMessageEditor(c, m, p)
+			a.buildInlineMessageEditorFor(c, view, cp, m, p)
 		})
 		return
 	}
@@ -75,8 +76,13 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 						sentImg = sentFiles[idx]
 					}
 					previewImg := func() { a.OpenImageLightbox(lbImages, imgIdx) }
-					if bmp, imgLoading := a.Bus.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax); bmp != nil || imgLoading {
-						tile := ui.ButtonBase(c.Key(fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Size(80, 80).Radius(p.RBtn).
+					var bmp *ui.Bitmap
+					var imgLoading bool
+					if a.Bus.MediaThumbBitmapState != nil {
+						bmp, imgLoading = a.Bus.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax)
+					}
+					if bmp != nil || imgLoading {
+						tile := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Size(80, 80).Radius(p.RBtn).
 							Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
 							Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title).
 							ContextMenu(func(menu *ui.Menu) {
@@ -125,13 +131,14 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 			folded := foldable && !m.BubbleExpanded
 
 			ui.Column(c).MaxWidth(bubbleMaxW).Padding(10, 16).Radius(min(2*p.RBtn, 16)).Background(p.BubbleUserBg).Children(func() {
-				bodyBox := ui.Box(c.Key(fmt.Sprintf("ubody-%d", m.Id)))
+				bodyBox := ui.Box(paneKey(cp, c, fmt.Sprintf("ubody-%d", m.Id)))
 				foldH := float32(bubbleFoldTo) * lineH
 				if folded {
 					bodyBox.MaxHeight(foldH).Clip()
 				}
 				bodyBox.Children(func() {
 					if hasChips {
+						sid := paneSessionID(cp, view)
 						chipSegs := make([]display.InlineChipSegment, 0, len(segs))
 						for segIdx, seg := range segs {
 							if seg.File == nil {
@@ -151,14 +158,14 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 							}
 							chipSegs = append(chipSegs, display.InlineChipSegment{
 								Chip: &display.InlineChipItem{
-									Key:       fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx),
+									Key:       paneScopedKey(cp, fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx)),
 									Label:     file.Label,
 									Tooltip:   tip,
 									Icon:      ic,
 									IconColor: icCol,
 									Muted:     file.Bodiless,
 									OnClick: func() {
-										composer.OpenSentAttachmentTarget(a.App, c, file, previewFn)
+										composer.OpenSentAttachmentTargetFor(a.App, c, sid, file, previewFn)
 									},
 									ContextMenu: func(menu *ui.Menu) {
 										composer.BuildSentAttachmentContextMenu(a.App, c, file, previewFn, menu)
@@ -167,7 +174,7 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 							})
 						}
 						paraEl, copyMap := display.InlineChipParagraph(c, p, display.InlineChipParagraphSpec{
-							Key:          fmt.Sprintf("ubchips-%d", m.Id),
+							Key:          paneScopedKey(cp, fmt.Sprintf("ubchips-%d", m.Id)),
 							FontSize:     bodySize,
 							LineHeight:   24.0 / 14.0,
 							MaxChipW:     min(float32(240), max(float32(96), innerTextW-8)),
@@ -179,16 +186,13 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 							chipCopyMap[paraEl.ID()] = copyMap
 						}
 					} else {
-						a.BubbleMD.Theme = chatmd.BubbleMarkdownTheme(a.App, p)
-						a.BubbleMD.WrapCode = true
-						a.BubbleMD.ShareSelection = true
-						chatmd.ConfigureMarkdownOptions(a.App, c, &a.BubbleMD, p, a.CurrentSessionCWD(), m.Id)
-						markdown.View(c.Key(fmt.Sprintf("ubmd-%d", m.Id)), spoken, &a.BubbleMD)
+						bubbleMD := chatmd.OptionsForPane(a.App, c, cp, p, cwd, m.Id, chatmd.KindBubble)
+						markdown.View(paneKey(cp, c, fmt.Sprintf("ubmd-%d", m.Id)), spoken, bubbleMD)
 					}
 					// 合成实际气泡底色绘制纯 GPU 底部渐隐条，避免 MaskLinearGradient 触发 CPU ClipMask。
 					if folded {
 						fadeBg := p.BubbleUserBg.Over(p.Shell)
-						ui.Box(c.Key(fmt.Sprintf("ubfade-%d", m.Id))).
+						ui.Box(paneKey(cp, c, fmt.Sprintf("ubfade-%d", m.Id))).
 							Absolute().Left(0).Right(0).Bottom(0).Height(foldH * 0.30).
 							IgnoreInput(true).ZIndex(10).
 							Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -202,7 +206,7 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 					if m.BubbleExpanded {
 						toggleLabel = msgs.ChatCollapse()
 					}
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("ubfold-%d", m.Id))).AlignSelf(ui.Start).
+					btn := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("ubfold-%d", m.Id))).AlignSelf(ui.Start).
 						Margin(6, 0, 0, -6).Height(22).Padding(0, 6).Radius(p.RSM).
 						Center().Cursor(ui.CursorPointer).Label(toggleLabel)
 					p.Hover(btn)
@@ -215,7 +219,6 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 						ui.Text(c, toggleLabel).FontSize(12).FontWeight(500).TextColor(fg)
 					})
 					btn.OnClick(func() {
-						// 收起时最多收短整段正文那么高，先垫上，按住结束再修剪到用得着的那截。
 						shrinking := float32(0)
 						if m.BubbleExpanded {
 							shrinking = bodyBox.Bounds().H
@@ -228,18 +231,32 @@ func (a *view) buildUserBubble(c *ui.Context, view *state.SessionView, m *state.
 		}
 
 		ui.Box(c).Padding(4, 4, 0, 0).Children(func() {
-			a.buildUserMessageActions(c, m, row, isLastUser, sessionRunning, p)
+			a.buildUserMessageActionsFor(c, view, cp, m, row, isLastUser, sessionRunning, p)
 		})
 	})
 }
 
-// buildInlineMessageEditor 对齐旧 Plume MessageEditor.tsx：在用户气泡原地展开与主输入框同源的编辑框。
-func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p theme.Palette) {
+// buildInlineMessageEditorFor 在用户气泡原地展开编辑框，提交时优先调用会话级 SubmitInlineEditFor。
+func (a *view) buildInlineMessageEditorFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
 	msgs := locales.In(c.Locale())
-	box := ui.Column(c.Key(fmt.Sprintf("msgedit-%d", m.Id))).FillWidth().Radius(min(2*p.RBtn, 16)).
+	sid := paneSessionID(cp, view)
+	submitEdit := func() {
+		if sid != "" && a.Bus.SubmitInlineEditFor != nil {
+			a.Bus.SubmitInlineEditFor(sid, m)
+		} else if a.Bus.SubmitInlineEdit != nil {
+			a.Bus.SubmitInlineEdit(m)
+		}
+	}
+	cancelEdit := func() {
+		if a.Bus.CancelInlineEdit != nil {
+			a.Bus.CancelInlineEdit(m)
+		}
+	}
+
+	box := ui.Column(paneKey(cp, c, fmt.Sprintf("msgedit-%d", m.Id))).FillWidth().Radius(min(2*p.RBtn, 16)).
 		Border(1, p.LineSoft).Background(ui.Transparent).Padding(12, 16).Gap(8)
 	box.Children(func() {
-		in := ui.TextAreaBase(c.Key(fmt.Sprintf("msgedit-in-%d", m.Id)), &m.InlineEditDraft).
+		in := ui.TextAreaBase(paneKey(cp, c, fmt.Sprintf("msgedit-in-%d", m.Id)), &m.InlineEditDraft).
 			Label(msgs.ChatEditMessageLabel()).FontSize(a.Prefs.FontSizeValue()).LineHeight(1.6).
 			TextColor(p.Ink).CaretColor(p.Ink).Lines(1, 12).AutoFocus().
 			Bind(&m.InlineEditHandle).
@@ -250,15 +267,15 @@ func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p t
 			m.InlineEditHandle.Focus(c)
 		}
 		if box.Shortcut(0, ui.KeyEscape) {
-			a.Bus.CancelInlineEdit(m)
+			cancelEdit()
 		}
 		in.OnTextKey(func(key ui.TextKey) bool {
 			if key.Key == ui.KeyEscape && key.Mods == 0 {
-				a.Bus.CancelInlineEdit(m)
+				cancelEdit()
 				return true
 			}
 			if key.Key == ui.KeyEnter && key.Mods == 0 {
-				a.Bus.SubmitInlineEdit(m)
+				submitEdit()
 				return true
 			}
 			return false
@@ -267,7 +284,7 @@ func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p t
 		canSubmit := strings.TrimSpace(m.InlineEditDraft) != "" || len(m.Images) > 0 || len(m.FileRefs) > 0
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
 			action.Button(c, p, action.ButtonSpec{
-				Key:        fmt.Sprintf("msgedit-cancel-%d", m.Id),
+				Key:        paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)),
 				Label:      msgs.CommonCancel(),
 				Tooltip:    msgs.ChatCancelShortcut(),
 				Icon:       icons.Close,
@@ -275,10 +292,10 @@ func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p t
 				Tone:       action.ToneGhost,
 				Size:       action.SizeMD,
 				FontWeight: 500,
-				OnClick:    func() { a.Bus.CancelInlineEdit(m) },
+				OnClick:    cancelEdit,
 			})
 			action.Button(c, p, action.ButtonSpec{
-				Key:        fmt.Sprintf("msgedit-ok-%d", m.Id),
+				Key:        paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)),
 				Label:      msgs.CommonSend(),
 				Tooltip:    msgs.ChatSendShortcut(),
 				Icon:       icons.Check,
@@ -287,7 +304,7 @@ func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p t
 				Size:       action.SizeMD,
 				FontWeight: 500,
 				Disabled:   !canSubmit,
-				OnClick:    func() { a.Bus.SubmitInlineEdit(m) },
+				OnClick:    submitEdit,
 			})
 		})
 	})

@@ -85,14 +85,17 @@ func codeBlockHasRunnableShell(b *markdown.CodeBlockView) bool {
 // buildCodeBlock 对齐 Plume .markdown-code + growing-width.ts：没有标题栏、默认自动换行、流式未闭合也允许复制；
 // 流式写入期间平滑缓动代码框宽度增长（不超过父栏宽），结束后放开为自然自适应宽；
 // 右上角提供复制按钮，可执行 shell 代码块在复制左侧增加「在终端运行」▶ 按钮。
-func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int) {
-	if a.tryBuildChoicesBlock(c, b, p, msgID) {
+func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
+	if a.tryBuildChoicesBlock(c, b, p, msgID, sessionID, paneID) {
 		return
 	}
 	m := locales.In(c.Locale())
 	th := a.replyMarkdownTheme(p)
 	codeSize := a.Prefs.CodeFontSizeValue()
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
+	if paneID != "" {
+		copyKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Index)
+	}
 	runnable := codeBlockHasRunnableShell(b)
 	reduced := a.ReduceMotion(c)
 

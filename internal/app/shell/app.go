@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"log"
 	"plume/internal/app/state"
 	"sync"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/tools"
-	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/ops"
@@ -32,6 +32,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	setproviders "plume/internal/app/settings/providers"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -116,6 +117,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a.AgentRuntime.ScratchMgr = scratch.NewManager(dataDir)
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.FileChanges = filechanges.NewManager(dataDir)
+	a.AgentRuntime.EnsureCollabRuntime()
 	a.wireBus()
 	panelskinstudio.InitSkinStudio(&a.App)
 	if store != nil {
@@ -131,7 +133,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			if a.Update != nil && sid != "" && payload != "" {
 				a.Update(func() {
 					if v := a.Views[sid]; v != nil && !v.Disposed {
-						a.sendMessageToViewWithDelivery(v, false, payload, nil, nil, commands.DeliveryFollowUp, false)
+						a.deliverBackgroundMessageToView(v, payload)
 					}
 				})
 			}
@@ -195,7 +197,17 @@ func (a *app) close() {
 		case <-turnsDone:
 		case <-time.After(2 * time.Second):
 		}
+		if a.AgentRuntime.Plugins != nil {
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if err := shellbuiltin.Shutdown(shutCtx, &a.App); err != nil {
+				log.Printf("builtin plugins shutdown warning: %v", err)
+			}
+			shutCancel()
+		}
 		deskwin.CloseAllSessionTerminals(&a.App)
+		if a.AgentRuntime.CollabHub != nil {
+			a.AgentRuntime.CollabHub.Close()
+		}
 		turnhost.ClosePhase5Runtime(&a.App)
 		turnhost.ClosePhase6Runtime(&a.App)
 		a.closeQueueDBWriter()

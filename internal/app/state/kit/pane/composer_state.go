@@ -1,0 +1,246 @@
+// composer_state.go 定义单个聊天窗格的输入框、附件、引文、自动补全与跨窗格共享缓存状态模型。
+// 本包为 internal/app/state 的纯下沉子包，严禁反向导入 plume/internal/app/state。
+package pane
+
+import (
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
+	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/richinput"
+	"plume/internal/ui/tokens/theme"
+)
+
+// ComposerDraftState 封装单个聊天窗格的输入正文、附件、引文、待写草稿与欢迎区滚动状态。
+type ComposerDraftState struct {
+	Input              string
+	ComposerField      richinput.State
+	InputHandle        ui.Handle
+	ComposerHandle     ui.Handle
+	Attachments        []PendingAttachment
+	AttachmentChips    AttachmentChipSessionState
+	NextAttachmentID   int
+	Quotes             []DraftQuote
+	NextQuoteID        int
+	QuotePreviewID     string
+	InputHistoryBackup string
+	// PendingDraft、PendingDraftSet、PendingFocusEnd、PendingFocus 在下一次构建输入框时写入草稿并调整光标和焦点。
+	PendingDraft           string
+	PendingDraftSet        bool
+	PendingDraftFromPopout bool
+	PendingFocusEnd        bool
+	PendingFocus           bool
+	WelcomeShown           int
+	WelcomeScroll          ui.ScrollState
+	ComposerArriveAt       time.Time
+	DraftModelID           string
+	DraftThinkingEffort    string
+}
+
+// ComposerUIState 封装单个聊天窗格的输入框、附件、引文、历史翻阅、自动补全及窗格级 Markdown 选项绑定。
+type ComposerUIState struct {
+	ComposerDraftState
+	PaneMarkdownState
+	InputHistoryCursor  int
+	Ac                  ComposerAutocompleteState
+	PlaceholderOverride string
+}
+
+// NewComposerUIState 返回带有默认游标初值的窗格级输入框状态。
+func NewComposerUIState() ComposerUIState {
+	return ComposerUIState{
+		InputHistoryCursor: -1,
+		Ac:                 ComposerAutocompleteState{PendingCursor: -1},
+	}
+}
+
+// SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图缓存、Markdown 主题缓存、
+// 多槽文件引用解析缓存与媒体垃圾回收协调态，避免被按窗格重复实例化。
+type SharedComposerCaches struct {
+	MediaBitmaps           MediaBitmapCache
+	MarkdownImages         MarkdownImageCache
+	MdTheme                *markdown.Theme
+	BubbleMDTheme          *markdown.Theme
+	ThinkingMDTheme        *markdown.Theme
+	MdThemeKey             MdThemeKey
+	MdAnimPalKey           MdAnimPaletteKey
+	MdAnimPal              theme.Palette
+	MdAnimPalValid         bool
+	MdTableWrap            map[string]bool
+	FileExistCache         map[string]WorkspacePathKind
+	FileExistCWD           string
+	FileRefCache           WorkspaceFileRefCache
+	ExtFileExistCache      map[string]WorkspacePathKind
+	MediaGCMu              sync.Mutex
+	MediaGCRunning         bool
+	MediaGCPending         bool
+	MediaGCKeep            map[string]bool
+	SessionModelPersistGen map[string]int
+}
+
+// PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或仅传名/路径的 bodiless 文件）。
+type PendingAttachment struct {
+	Id        string
+	Name      string
+	Kind      kit.AttachmentKind
+	Label     string
+	IsImage   bool
+	IsFolder  bool
+	Bodiless  bool
+	MediaType string
+	// 图片已内容寻址落盘在 <dataDir>/session-media/<mediaPath>
+	MediaPath string
+	// 本地磁盘原路径（文件/目录/磁盘图片点击或右键直达预览、外部打开或访达，且供模型工具免审读取）
+	SourcePath string
+	// 文本或文档抽取后的正文（超长撤回后置空仅留路径）
+	TextBody   string
+	Truncated  bool
+	TotalChars int
+	ImageOnly  bool
+}
+
+// AttachmentChipSessionState 维护当前草稿内联芯片的撤销暂存池、已落位集合与顶部图片条滚动状态。
+type AttachmentChipSessionState struct {
+	Detached    map[string]PendingAttachment
+	Inserted    map[string]bool
+	LastLocale  string
+	StripScroll ui.ScrollState
+	Version     int
+}
+
+// Reset 清空当前草稿内联芯片会话态（切会话或发送清空时调用）。
+func (s *AttachmentChipSessionState) Reset() {
+	s.Detached = nil
+	s.Inserted = nil
+	s.StripScroll = ui.ScrollState{}
+	s.Version++
+}
+
+// DraftQuote 是输入框上方挂着的一条对话引用（对齐旧 Plume DraftQuote）。
+type DraftQuote struct {
+	Id     string
+	Text   string
+	From   string // "user" | "assistant"
+	Handle ui.Handle
+}
+
+// ComposerTriggerKind 标识输入框自动补全的触发前缀类型。
+type ComposerTriggerKind uint8
+
+const (
+	TriggerNone ComposerTriggerKind = iota
+	TriggerSlash
+	TriggerAt
+	TriggerDollar
+)
+
+// ComposerTrigger 描述输入框中当前识别到的自动补全触发片段范围与查询词。
+type ComposerTrigger struct {
+	Kind      ComposerTriggerKind
+	StartRune int
+	EndRune   int
+	Query     string
+}
+
+// AcItemKind 标识输入框自动补全候选项的语义类别。
+type AcItemKind uint8
+
+const (
+	AcKindCommand AcItemKind = iota
+	AcKindClear
+	AcKindManage
+	AcKindFile
+	AcKindDir
+	AcKindSession
+	AcKindPickFile
+	AcKindSkill
+)
+
+// AcItem 表示输入框自动补全浮层中的单个可选项。
+type AcItem struct {
+	Id          string
+	GroupKey    string
+	Group       string
+	Kind        AcItemKind
+	Title       string
+	Subtitle    string
+	Badge       string
+	Insert      string
+	CommandName string
+	SessionID   string
+	CommandPath string
+	SkillPath   string
+	Icon        *ui.SVG
+}
+
+// AcFileEntry 缓存异步扫描得到的工作区文件/目录补全条目。
+type AcFileEntry struct {
+	Rel       string
+	Abs       string
+	IsDir     bool
+	RootLabel string
+}
+
+// LocalSkill 描述已发现的本地可引用技能元数据。
+type LocalSkill struct {
+	Name        string
+	Description string
+	Path        string
+	SourceKind  string
+}
+
+// AcItemsCacheKey 作为帧间自动补全候选项列表缓存的复合键。
+type AcItemsCacheKey struct {
+	Trig          ComposerTrigger
+	FileCacheGen  int
+	ExtCacheGen   int
+	Locale        string
+	CurrentID     string
+	SessionsSig   uint64
+	TouchedSig    uint64
+	MCPPromptsSig uint64
+	NowMin        int64
+	FilesLen      int
+	CommandsLen   int
+	SkillsLen     int
+}
+
+// ComposerAutocompleteState 维护输入框自动补全浮层的开关、高亮项、帧间缓存与异步扫描快照。
+type ComposerAutocompleteState struct {
+	Open           bool
+	SlashWasActive bool
+	Expanding      bool
+	Trigger        ComposerTrigger
+	Dismissed      ComposerTrigger
+	Items          []AcItem
+	Active         int
+	LastTriggerKey string
+	Scroll         ui.ScrollState
+	PendingCursor  int
+
+	// 帧间触发词与候选列表缓存：输入、光标与数据源版本号不变时直接复用，避免每帧对 2500 文件重排。
+	CachedTrigValid  bool
+	CachedTrigInput  string
+	CachedTrigCursor int
+	CachedTrig       ComposerTrigger
+	CachedItemsValid bool
+	CachedItemsKey   AcItemsCacheKey
+
+	// 异步扫描缓存：按工作区和额外源目录键缓存，避免每帧触碰磁盘。
+	FileCacheKey     string
+	FileCacheAt      time.Time
+	FileCacheLoading bool
+	FileCacheGen     int
+	Files            []AcFileEntry
+
+	ExtCacheKey     string
+	ExtCacheAt      time.Time
+	ExtCacheLoading bool
+	ExtCacheGen     int
+	Commands        []commands.DiskCommand
+	Skills          []LocalSkill
+}

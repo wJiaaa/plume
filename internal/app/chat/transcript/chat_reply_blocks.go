@@ -12,25 +12,26 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
-
-	"plume/internal/app/state"
 )
 
-// buildReplySegment 画一段回复正文与操作栏，返回流式 Markdown 是否已经完全淡入。
-func (a *view) buildReplySegment(c *ui.Context, view *state.SessionView, m *state.ChatMessage, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) bool {
-	col := ui.Column(c.Key(fmt.Sprintf("msg-%d", m.Id))).FillWidth().Gap(4)
+// buildReplySegmentFor 为目标 ChatPane 渲染一段回复正文与操作栏，返回流式 Markdown 是否已经完全淡入。
+func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) bool {
+	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d", m.Id))).FillWidth().Gap(4)
+	cwd := a.paneCWD(cp, view)
 	revealed := true
 	col.Children(func() {
 		if m.Text != "" {
 			if !m.Done || m.Pace != nil {
 				m.Streamed = true
 			}
-			chatmd.ConfigureMarkdownOptions(a.App, c, &a.Md, p, a.CurrentSessionCWD(), m.Id)
+			chatmd.ConfigureMarkdownOptionsForPane(a.App, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 			now := c.Now()
 			shown, wake := m.ReplyPrefix(now, a.ReduceMotion(c))
 			paced := shown < len(m.Text)
@@ -46,13 +47,13 @@ func (a *view) buildReplySegment(c *ui.Context, view *state.SessionView, m *stat
 			}
 			var body ui.Element
 			// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
-			caughtUp := a.buildGrowingReply(c, view, fmt.Sprintf("grow-%d", m.Id), !m.Done || paced, func() ui.Element {
+			caughtUp := a.buildGrowingReply(c, view, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), !m.Done || paced, func() ui.Element {
 				// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
-				key := c.Key(fmt.Sprintf("md-%d", m.Id))
+				key := paneKey(cp, c, fmt.Sprintf("md-%d", m.Id))
 				if m.Done && !paced {
-					body = markdown.View(key, m.Text, &a.Md)
+					body = markdown.View(key, m.Text, mdOpts)
 				} else {
-					body = markdown.Stream(key, m.Text[:shown], &a.Md)
+					body = markdown.Stream(key, m.Text[:shown], mdOpts)
 				}
 				return body
 			})
@@ -65,21 +66,20 @@ func (a *view) buildReplySegment(c *ui.Context, view *state.SessionView, m *stat
 		}
 		if showActions && strings.TrimSpace(m.Text) != "" {
 			if revealed {
-				a.buildReplyActions(c, m, col, false, stats, sessionRunning, p)
+				a.buildReplyActionsFor(c, view, cp, m, col, false, stats, sessionRunning, p)
 			} else {
 				// 流式淡入收尾期间先占住与操作栏等高的透明槽，避免淡入完成后突然撑高 30dp 把对话往上顶。
-				ui.Box(c.Key(fmt.Sprintf("actions-slot-%d", m.Id))).Height(26)
+				ui.Box(paneKey(cp, c, fmt.Sprintf("actions-slot-%d", m.Id))).Height(26)
 			}
 		}
 	})
 	return revealed
 }
 
-// buildThinkingBlock 对齐旧 Plume ThinkingBlock.tsx + LiveThought.tsx + FlowRow.tsx：
-// - 极简无框 24px 流水行：Brain 图标 + 阶梯扫光词与秒数（进行中）/ 「思考了 N 秒」（完成后）+ 紧跟箭头；
-// - 默认收起，展开后是左侧 2px 细竖线缩进 + 限高滚动 + Markdown 渲染。
-func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
+// buildThinkingBlockFor 对齐旧 Plume ThinkingBlock.tsx + LiveThought.tsx + FlowRow.tsx，并严格绑定目标窗格键与 Markdown 槽位。
+func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
 	msgs := locales.In(c.Locale())
+	cwd := a.paneCWD(cp, view)
 	stateKey := fmt.Sprintf("think-%d", m.Id)
 	open := view.IsGroupOpen(stateKey) || m.ThinkingOpen
 
@@ -98,15 +98,15 @@ func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *sta
 	}
 
 	reduced := a.ReduceMotion(c)
-	ui.Column(c.Key("think-wrap-" + stateKey)).FillWidth().Children(func() {
-		hdr := ui.ButtonBase(c.Key("think-hdr-" + stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
+	ui.Column(paneKey(cp, c, "think-wrap-"+stateKey)).FillWidth().Children(func() {
+		hdr := ui.ButtonBase(paneKey(cp, c, "think-hdr-"+stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
 			Padding(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(msgs.ChatThinkingLabel(summaryText)).Expanded(open)
 		fg := anim.ChevronHoverColor(p, hdr, "think-hdr-fg", hdr.Hovered(), p.InkFaint, p.InkMuted)
 		p.Hover(hdr).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 				ui.Icon(c, icons.Brain).Size(13, 13).TextColor(fg).Shrink(0)
 				if live {
-					anim.PlumeRollText(c, "think-word-"+stateKey, summaryText, summaryText, 13.5, p.InkFaint, p.Ink, true, reduced)
+					anim.PlumeRollText(c, paneScopedKey(cp, "think-word-"+stateKey), summaryText, summaryText, 13.5, p.InkFaint, p.Ink, true, reduced)
 					if elapsedText != "" {
 						ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
 						ui.Text(c, elapsedText).FontSize(13).TextColor(fg).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -138,11 +138,10 @@ func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *sta
 		if winH > 0 {
 			maxH = min(float32(320), max(float32(140), winH*0.40))
 		}
-		bodyShown = anim.PlumeCollapse(c, "think-body-"+stateKey, open, reduced, func() {
+		bodyShown = anim.PlumeCollapse(c, paneScopedKey(cp, "think-body-"+stateKey), open, reduced, func() {
 			ui.Box(c).FillWidth().Margin(6, 0, 0, 0).
 				BorderWidth(0, 0, 0, 2).BorderColor(p.Line).Padding(0, 0, 0, 12).Children(func() {
 				if live {
-					// 用户手动往上翻离底部超过 24px 时解除贴底锁定，回到底部重新贴底（对齐 ThinkingBlock pinned）。
 					if m.ThinkingScroll.MaxY > 0 {
 						dist := m.ThinkingScroll.MaxY - m.ThinkingScroll.Y
 						if m.ThinkingPinned && dist > 24 && !m.ThinkingScroll.Scrolling() {
@@ -159,7 +158,7 @@ func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *sta
 						}
 					}
 				}
-				anim.NativeScroll(c, p, "think-scroll-"+stateKey, &m.ThinkingScroll, anim.NativeScrollOptions{
+				anim.NativeScroll(c, p, paneScopedKey(cp, "think-scroll-"+stateKey), &m.ThinkingScroll, anim.NativeScrollOptions{
 					MaxHeight:   maxH,
 					GuardNested: true,
 					Reduced:     a.ReduceMotion(c),
@@ -177,11 +176,8 @@ func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *sta
 								LineHeight(1.5).TextColor(p.InkFaint).Selectable()
 						})
 					} else {
-						chatmd.ConfigureMarkdownOptions(a.App, c, &a.ThinkingMD, p, a.CurrentSessionCWD(), m.Id)
-						a.ThinkingMD.Theme = chatmd.ThinkingMarkdownTheme(a.App, p)
-						a.ThinkingMD.WrapCode = true
-						a.ThinkingMD.ShareSelection = true
-						markdown.View(c.Key("think-md-"+stateKey), m.Thinking, &a.ThinkingMD)
+						thinkMD := chatmd.OptionsForPane(a.App, c, cp, p, cwd, m.Id, chatmd.KindThinking)
+						markdown.View(paneKey(cp, c, "think-md-"+stateKey), m.Thinking, thinkMD)
 					}
 				})
 			})
@@ -225,9 +221,8 @@ func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitt
 	return string(runes[cut:]), cut
 }
 
-// buildRetryRow 对齐旧 Plume HiccupRow.tsx：
-// 持久保留 waiting（每秒实时倒计时+重复提示）/ recovered / stopped 留痕，无框安静灰字行，带展开详情箭头。
-func (a *view) buildRetryRow(c *ui.Context, view *state.SessionView, m *state.ChatMessage, p theme.Palette) {
+// buildRetryRowFor 对齐旧 Plume HiccupRow.tsx，按目标 ChatPane 隔离状态行键名。
+func (a *view) buildRetryRowFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
 	msgs := locales.In(c.Locale())
 	entries := m.Retries
 	// 兼容直接设置 m.retry 而未走 recordRetryWaiting 的调用路径（如旧单测）。
@@ -249,7 +244,7 @@ func (a *view) buildRetryRow(c *ui.Context, view *state.SessionView, m *state.Ch
 	}
 
 	reduced := a.ReduceMotion(c)
-	retryCol := ui.Column(c.Key(fmt.Sprintf("retry-%d", m.Id))).FillWidth().Gap(4)
+	retryCol := ui.Column(paneKey(cp, c, fmt.Sprintf("retry-%d", m.Id))).FillWidth().Gap(4)
 	retryCol.Children(func() {
 		for idx, item := range entries {
 			entry := item
@@ -297,7 +292,7 @@ func (a *view) buildRetryRow(c *ui.Context, view *state.SessionView, m *state.Ch
 
 			var detailShown float32
 			if expandable {
-				btn := ui.ButtonBase(c.Key(rowKey+"-hdr")).AlignSelf(ui.Start).MaxWidthPercent(100).
+				btn := ui.ButtonBase(paneKey(cp, c, rowKey+"-hdr")).AlignSelf(ui.Start).MaxWidthPercent(100).
 					Padding(2, 2).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary).Expanded(entry.Expanded)
 				arrowCol := anim.ChevronHoverColor(p, btn, "retry-row-chev-col", btn.Hovered(), p.InkFaint, p.InkMuted)
 				btn.Children(func() {
@@ -324,8 +319,8 @@ func (a *view) buildRetryRow(c *ui.Context, view *state.SessionView, m *state.Ch
 			}
 
 			if expandable {
-				detailShown = anim.PlumeCollapse(c, rowKey+"-detail-collapse", entry.Expanded, reduced, func() {
-					anim.NativeScroll(c, p, rowKey+"-detail", nil, anim.NativeScrollOptions{
+				detailShown = anim.PlumeCollapse(c, paneScopedKey(cp, rowKey+"-detail-collapse"), entry.Expanded, reduced, func() {
+					anim.NativeScroll(c, p, paneScopedKey(cp, rowKey+"-detail"), nil, anim.NativeScrollOptions{
 						MaxHeight:   160,
 						GuardNested: true,
 						Reduced:     reduced,

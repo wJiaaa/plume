@@ -2,11 +2,18 @@
 package tools
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -104,4 +111,130 @@ func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 		key += ":note"
 	}
 	return key
+}
+
+func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
+	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil || (tc.Name != "bash" && tc.Name != "monitor") {
+		return bgjobs.JobSnapshot{}, false
+	}
+	snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id)
+	if !ok || (snap.Status != bgjobs.StatusRunning && snap.Status != bgjobs.StatusStopping) {
+		return bgjobs.JobSnapshot{}, false
+	}
+	return snap, true
+}
+
+func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
+	label, fg, bg := "后台运行中", p.Accent, p.AccentDim
+	if snap.Status == bgjobs.StatusStopping {
+		label, fg, bg = "正在停止", p.Warning, p.Warning.Alpha(0.14)
+	}
+	if sum := strings.TrimSpace(snap.Description); sum != "" {
+		label += " · " + sum
+	} else if snap.PID > 0 {
+		label += fmt.Sprintf(" · PID %d", snap.PID)
+	}
+	startAt := snap.StartedAt
+	if startAt.IsZero() {
+		startAt = fallbackStart
+	}
+	elapsedText := ""
+	if !startAt.IsZero() {
+		elapsed := max(time.Duration(0), c.Now().Sub(startAt))
+		c.After(time.Second - elapsed%time.Second)
+		elapsedText = kit.FormatElapsed(elapsed)
+	}
+	btn := ui.ButtonBase(paneKey(cp, c, "toolgrp-bgbadge-"+groupKey)).Height(20).Padding(0, 7).Radius(p.RSM).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
+	if btn.Hovered() {
+		bg = bg.Alpha(0.85)
+	}
+	p.Hover(btn.Background(bg)).Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			if elapsedText != "" {
+				ui.Text(c, elapsedText).FontSize(11).FontFeatures("tnum").TextColor(fg.Alpha(0.85)).SingleLine()
+			}
+		})
+	})
+	btn.OnClick(func() {
+		if a.Bus.OpenTasksPanel != nil {
+			a.Bus.OpenTasksPanel(c, snap.ID)
+		}
+	})
+}
+
+func approvalClaimed(a *state.App, sessionID string) bool {
+	return a != nil && sessionID != "" && a.AgentRuntime.ApprovalClaims != nil && a.AgentRuntime.ApprovalClaims.IsClaimed(sessionID)
+}
+
+func isUnclaimedDirectChildApproval(a *state.App, parentSID, reqSID string) bool {
+	if a == nil || parentSID == "" || reqSID == "" || parentSID == reqSID || approvalClaimed(a, reqSID) {
+		return false
+	}
+	child, ok := a.FindSession(reqSID)
+	return ok && child.IsSubsession() && child.ParentID() == parentSID
+}
+
+func approvalJumpTarget(a *state.App, reqSID string) string {
+	if a == nil || reqSID == "" {
+		return reqSID
+	}
+	if s, ok := a.FindSession(reqSID); ok && s.IsSubsession() && s.ParentID() != "" {
+		return s.ParentID()
+	}
+	return reqSID
+}
+
+func approvalSourceLabel(a *state.App, paneSID, reqSID string) string {
+	if reqSID == "" || reqSID == paneSID {
+		return ""
+	}
+	if a != nil {
+		if s, ok := a.FindSession(reqSID); ok {
+			if title := strings.TrimSpace(s.Title); title != "" {
+				return title
+			}
+		}
+	}
+	return reqSID
+}
+
+func buildApprovalSourceBadge(c *ui.Context, key, label string, p theme.Palette) {
+	label = strings.TrimSpace(label)
+	if c == nil || label == "" {
+		return
+	}
+	prefix := "来自 "
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en") {
+		prefix = "From "
+	}
+	ui.Box(c.Key(key)).Height(18).Padding(0, 6).Radius(p.RSM).Shrink(0).Center().
+		Background(p.AccentDim).Children(func() {
+		ui.Text(c, prefix+label).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+	})
+}
+
+// collectPaneApprovals 按窗格归属收集当前应展示的审批请求（父窗格自动冒泡未被认领的直接子会话审批），
+// 并过滤已被 ChildPane 认领或已在其他可见分屏中展示的审批以避免误报「其他会话待审批」。
+func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
+	isChild := cp != nil && cp.IsChild()
+	visibleIDs := a.Panes.VisibleSessionIDs()
+	for _, pa := range a.Approvals {
+		reqSID := pa.Req.SessionID
+		switch {
+		case reqSID == "" && (!a.Panes.IsSplit() || isActive):
+			current = append(current, pa)
+		case reqSID != "" && reqSID == sid:
+			current = append(current, pa)
+		case !isChild && isUnclaimedDirectChildApproval(a, sid, reqSID):
+			current = append(current, pa)
+		case !isChild && other == nil && reqSID != "" && reqSID != sid &&
+			!approvalClaimed(a, reqSID) &&
+			!slices.Contains(visibleIDs, reqSID) &&
+			!slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):
+			other = pa
+		}
+	}
+	return current, other
 }

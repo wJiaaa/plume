@@ -56,6 +56,7 @@ func (a *view) buildModelMenuRow(
 	c *ui.Context,
 	sectionKey string,
 	modelIndex int,
+	selectedIdx int,
 	flatIdx int,
 	activeIdx int,
 	topGap float32,
@@ -68,7 +69,7 @@ func (a *view) buildModelMenuRow(
 ) bool {
 	m := locales.In(c.Locale())
 	model := a.Models[modelIndex]
-	selected := a.ModelIdx == modelIndex
+	selected := selectedIdx == modelIndex
 	key := fmt.Sprintf("model-row-%s-%d", sectionKey, modelIndex)
 
 	row := ui.Row(c.Key(key)).FillWidth().Height(modelMenuRowHeight).Radius(rowRadius).AlignItems(ui.Center).Cursor(ui.CursorPointer)

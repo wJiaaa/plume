@@ -111,6 +111,12 @@ type ChatMessage struct {
 	RunStartedAt time.Time
 	// progressAt 记录本条流式消息最近一次收到文本或思考增量的时间，供文件签 300ms 停等窗使用。
 	ProgressAt time.Time
+	// M2 协作扩展元数据（普通人类/助手消息均保持零值）。
+	Origin     string
+	FromPlugin string
+	AnsweredBy string
+	Delivery   *session.RecordDeliveryMeta
+	Peer       *session.RecordPeerMeta
 }
 
 func (m *ChatMessage) ReplyPrefix(now time.Time, reduced bool) (int, time.Time) {
@@ -133,14 +139,6 @@ type TurnRunMetrics struct {
 	Arrivals     []anim.TextArrival
 	TraceMsgID   int
 	TraceChars   int
-}
-
-// draftQuote 是输入框上方挂着的一条对话引用（对齐旧 Plume DraftQuote）。
-type DraftQuote struct {
-	Id     string
-	Text   string
-	From   string // "user" | "assistant"
-	Handle ui.Handle
 }
 
 // retryEntry 记录一次请求波动的完整生命周期（对齐旧 Plume HiccupRow）。

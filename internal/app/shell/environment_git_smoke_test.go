@@ -99,6 +99,7 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 
 	cwd := t.TempDir()
@@ -144,6 +145,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.Models = nil
 	if _, ok := h.app.ActiveModel(); ok {
@@ -215,6 +217,7 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
 	const wantMsg = "feat(env): auto generated commit"
@@ -259,6 +262,7 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 
 	bareDir := t.TempDir()
@@ -335,6 +339,7 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 
 	cwd := initEnvTestRepo(t, "main")
@@ -390,6 +395,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 
 	cwd := initEnvTestRepo(t, "main")

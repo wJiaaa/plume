@@ -31,6 +31,7 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/state"
 )
 
@@ -80,6 +81,10 @@ func Run() {
 	pluginRT := pluginruntime.New(dataDir, update)
 	a.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.PluginSurfaces.SetSurfaces)
+	if err := shellbuiltin.Init(&a.App, pluginRT); err != nil {
+		log.Printf("builtin plugins init warning: %v", err)
+	}
+	shellbuiltin.WirePluginBus(&a.App)
 	pluginRT.SetStewardSummaryCallback(func(active bool, pluginID, displayName, relayNotice string) {
 		update(func() {
 			a.AgentRuntime.Steward = state.StewardBannerState{

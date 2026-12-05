@@ -1,4 +1,4 @@
-// risk.go 委托 internal/core/workspace/approval 提供命令风险评估、只读与复合命令判定，保持包内既有 API 兼容。
+// risk.go 委托 internal/core/workspace/approval 提供命令风险评估、写目标提取、只读与复合命令判定，保持包内既有 API 兼容。
 package agent
 
 import (
@@ -31,4 +31,14 @@ func IsReadOnlyCommand(command string) bool {
 
 func expandShellHomePrefix(tok, homeDir string) string {
 	return approval.ExpandShellHomePrefix(tok, homeDir)
+}
+
+// CommandWriteTargets 提取 shell 命令中明确声明的写目标绝对路径。
+func CommandWriteTargets(command, cwd string) []string {
+	return approval.CommandWriteTargets(command, cwd)
+}
+
+// CommandWritesDataDir 判断命令行是否明确向 Plume 数据目录执行写/改/删操作。
+func CommandWritesDataDir(command string, scope workspace.Scope) bool {
+	return approval.CommandWritesDataDir(command, scope)
 }

@@ -2,6 +2,7 @@
 package overlays
 
 import (
+	"fmt"
 	"plume/internal/app/state"
 	"sort"
 	"strings"
@@ -78,6 +79,40 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			Run: func(_ *ui.Context) { a.Bus.SetSessionArchived(cur.ID, true) },
 		}, "archive")
 	}
+	if a.AgentRuntime.Plugins != nil {
+		for idx, pe := range a.AgentRuntime.Plugins.CmdKEntries(a.ActiveSessionID(), m) {
+			if pe.Title == "" {
+				continue
+			}
+			id := pe.ID
+			if id == "" {
+				id = fmt.Sprintf("plugin-%d", idx)
+			} else {
+				id = "plugin-" + id
+			}
+			group := pe.Group
+			if group == "" {
+				group = m.CmdKGroupAction()
+			}
+			icon := pe.Icon
+			if icon == nil {
+				icon = icons.Box
+			}
+			run := pe.Run
+			add(CmdKEntry{
+				ID:       id,
+				Group:    group,
+				Title:    pe.Title,
+				Subtitle: pe.Subtitle,
+				Icon:     icon,
+				Run: func(c *ui.Context) {
+					if run != nil {
+						run(c)
+					}
+				},
+			}, pe.Keywords...)
+		}
+	}
 	panelLabel := m.CmdKOpenTerminal()
 	if cur := a.ActivePanelTab(); a.PanelOpen && cur != nil && cur.Kind == state.PanelTerminal {
 		panelLabel = m.CmdKCloseTerminal()
@@ -86,14 +121,20 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		ID: "act-panel", Group: m.CmdKGroupPanel(), Title: panelLabel, Subtitle: kit.CtrlShortcutLabel("`"), Icon: icons.SquareTerminal,
 		Run: func(c *ui.Context) { a.Bus.TogglePanelKindShortcut(c, state.PanelTerminal) },
 	}, "terminal")
-	add(CmdKEntry{
-		ID: "act-files-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenFiles(), Subtitle: kit.ShortcutLabel("P"), Icon: icons.FolderOpen,
-		Run: func(c *ui.Context) { a.Bus.OpenFilesPanel(c) },
-	}, "files", "tree", "explorer")
-	add(CmdKEntry{
-		ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("G"), Icon: icons.GitBranch,
-		Run: func(c *ui.Context) { a.Bus.OpenGitPanel(c) },
-	}, "git", "diff", "commit")
+	hasSession := strings.TrimSpace(a.ActiveSessionID()) != ""
+	hasCWD := strings.TrimSpace(a.CurrentSessionCWD()) != ""
+	if hasSession && hasCWD {
+		add(CmdKEntry{
+			ID: "act-files-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenFiles(), Subtitle: kit.ShortcutLabel("P"), Icon: icons.FolderOpen,
+			Run: func(c *ui.Context) { a.Bus.OpenFilesPanel(c) },
+		}, "files", "tree", "explorer")
+	}
+	if hasCWD {
+		add(CmdKEntry{
+			ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("G"), Icon: icons.GitBranch,
+			Run: func(c *ui.Context) { a.Bus.OpenGitPanel(c) },
+		}, "git", "diff", "commit")
+	}
 	add(CmdKEntry{
 		ID: "act-skin-studio", Group: m.CmdKGroupPanel(), Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
 		Run: func(c *ui.Context) { a.Bus.OpenSkinStudioPanel(c) },

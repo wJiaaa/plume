@@ -119,6 +119,7 @@ type Bus struct {
 	AttachFilePaths              func(paths []string)
 	ConfirmRevertMessage         func(c *ui.Context)
 	RetryLastTurn                func()
+	RetryLastTurnFor             func(sessionID string)
 	CurrentContextUsage          func() (ContextUsageInfo, bool)
 	HasPendingApprovalForSession func(sessionID string) bool
 	NewChatInProject             func(projectID string)
@@ -200,6 +201,7 @@ type Bus struct {
 	EffectiveDarkTarget           func(c *ui.Context) bool
 	HasModalBackdropOpen          func() bool
 	HasUpdateIndicator            func() bool
+	IsSessionVisible              func(sessionID string) bool
 	IsSessionHighlightedInSidebar func(sessionID string) bool
 	UnreadNotificationCount       func() int
 	StepHistory                   func(delta int)
@@ -208,6 +210,7 @@ type Bus struct {
 	BuildComposerWorkspaceBar       func(c *ui.Context, p theme.Palette)
 	CurrentScope                    func() workspace.Scope
 	EffectivePermission             func() (mode agent.PermissionMode, tightened bool, warnings []string)
+	EffectivePermissionFor          func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	RefreshProjectConfigFor         func(cwd string)
 	MediaThumbBitmapState           func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
 	OpenMarkdownImageLightbox       func(cwd string, msgID int, clickedDest, clickedAlt string)
@@ -232,10 +235,14 @@ type Bus struct {
 	ContinueSession                 func(sessionID string)
 	ContextUsageForSession          func(sessionID string) (ContextUsageInfo, bool)
 	BeginInlineEdit                 func(c *ui.Context, msg *ChatMessage)
+	BeginInlineEditFor              func(c *ui.Context, sessionID string, msg *ChatMessage)
 	CancelInlineEdit                func(msg *ChatMessage)
 	SubmitInlineEdit                func(msg *ChatMessage)
+	SubmitInlineEditFor             func(sessionID string, msg *ChatMessage)
 	RequestRevertMessage            func(c *ui.Context, msg *ChatMessage, isLastUser bool)
+	RequestRevertMessageFor         func(c *ui.Context, sessionID string, msg *ChatMessage, isLastUser bool)
 	ForkAtMessage                   func(msg *ChatMessage)
+	ForkAtMessageFor                func(sessionID string, msg *ChatMessage)
 	AddQuote                        func(c *ui.Context, rawText, from string)
 	RemoveQuote                     func(id string)
 	BuildComposer                   func(c *ui.Context, p theme.Palette, centered bool)
@@ -266,18 +273,20 @@ type Bus struct {
 	ResolveComposerModelPricing func(model ComposerModel) *llm.ModelPricing
 
 	// Phase 4：文件交付审核、连文件撤回、待办/ask_user/选择卡与计划模式协同
-	OpenReviewPanel        func(c *ui.Context, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
-	RequestDeliveryUndo    func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
-	ExecuteDeliveryUndo    func(c *ui.Context)
-	ExecuteRevertWithFiles func(c *ui.Context, undoFiles bool)
-	OpenPlanPanel          func(c *ui.Context, sessionID, reqID, title, filePath, md string)
-	TogglePlanMode         func(c *ui.Context)
-	SendChoiceCardMessage  func(c *ui.Context, cardKey, text string)
-	DismissChoiceCard      func(sessionID, cardKey string)
-	ResolveAskUser         func(id string, reply statewf.AskUserReply)
-	ResolvePlanApproval    func(id string, reply statewf.PlanReply)
-	RetryTurnFromTodo      func(c *ui.Context)
-	PanelFocusWithin       func(c *ui.Context) bool
+	OpenReviewPanel          func(c *ui.Context, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
+	RequestDeliveryUndo      func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
+	ExecuteDeliveryUndo      func(c *ui.Context)
+	ExecuteRevertWithFiles   func(c *ui.Context, undoFiles bool)
+	OpenPlanPanel            func(c *ui.Context, sessionID, reqID, title, filePath, md string)
+	TogglePlanMode           func(c *ui.Context)
+	TogglePlanModeFor        func(c *ui.Context, sessionID string)
+	SendChoiceCardMessage    func(c *ui.Context, cardKey, text string)
+	SendChoiceCardMessageFor func(c *ui.Context, sessionID, cardKey, text string)
+	DismissChoiceCard        func(sessionID, cardKey string)
+	ResolveAskUser           func(id string, reply statewf.AskUserReply)
+	ResolvePlanApproval      func(id string, reply statewf.PlanReply)
+	RetryTurnFromTodo        func(c *ui.Context)
+	PanelFocusWithin         func(c *ui.Context) bool
 
 	// Phase 5：后台任务、调用轨迹、项目脚本与工作树等待条协同
 	OpenTasksPanel               func(c *ui.Context, locateJobID string)

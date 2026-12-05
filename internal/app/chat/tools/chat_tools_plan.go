@@ -28,6 +28,7 @@ const (
 )
 
 type planCardState struct {
+	cp                                *state.ChatPane
 	pa                                *state.PendingApproval
 	rev                               *statewf.PlanReviewState
 	reqID, subject, expiryText        string
@@ -38,7 +39,7 @@ type planCardState struct {
 	m                                 locales.Messages
 }
 
-func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func (a *view) buildPlanApprovalCardFor(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	pp := pa.PlanPayload
 	if pp == nil {
 		return
@@ -52,19 +53,15 @@ func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, e
 		a.AgentRuntime.Workflow.PlanReviews[reqID] = rev
 	}
 
-	effMode := a.Prefs.ResolvedPermissionMode()
-	tightened := false
-	if a.Bus.EffectivePermission != nil {
-		effMode, tightened, _ = a.Bus.EffectivePermission()
+	sid := pa.Req.SessionID
+	if sid == "" {
+		sid = paneSessionID(a.App, cp)
 	}
-	winW, winH := c.Size()
-	compact := winW > 0 && winW < kit.CompactWindowWidth
-	maxCardH := planCardMaxHeight
-	if winH > 0 {
-		maxCardH = min(planCardMaxHeight, max(float32(240), winH-planCardViewportMargin))
-	}
+	effMode, tightened, _ := effectivePermissionForCWD(a.App, a.SessionCWD(sid))
+	compact, maxCardH, stageW := planCardViewportCompactAndHeight(a.App, c, cp)
 
 	st := planCardState{
+		cp:             cp,
 		pa:             pa,
 		rev:            rev,
 		reqID:          reqID,
@@ -79,34 +76,23 @@ func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, e
 
 	// 对齐 Electron .plume-plan-card：非浮层内联卡（无毛玻璃、无投影），左对齐于消息正文列，最宽 600px；
 	// 外层设 Unselectable 防止标题与评论混入消息流跨行框选而被当成助手回复引用。
-	card := ui.Column(c.Key("plan-card-"+reqID)).FillWidth().MaxWidth(planCardMaxWidth).MaxHeight(maxCardH).
+	card := ui.Column(paneKey(cp, c, "plan-card-"+reqID)).FillWidth().MaxWidth(planCardMaxWidth).MaxHeight(maxCardH).
 		AlignSelf(ui.Start).Radius(p.RCard).Border(1, p.Line).Background(p.Card.Alpha(0.30)).Clip().
 		Unselectable().Role(ui.RoleDialog).Label(m.PlanApprovalHeading())
 	p.Motion(card, anim.PlumeCollapseTransition())
-
-	cardW := card.Bounds().W
-	if cardW <= 0 && a.ChatSplit.StageW > 0 {
-		pl, pr := kit.ChatColumnInsets(a.ChatSplit.StageW, a.ChatMaxWidth())
-		cardW = min(planCardMaxWidth, max(0, a.ChatSplit.StageW-pl-pr))
-	} else if cardW <= 0 && winW > 0 {
-		cardW = min(planCardMaxWidth, max(0, winW-96))
-	}
-	if cardW > 0 {
-		st.actionsW = max(0, cardW-2*planCardMainPadX)
-	}
-	st.showKeys = cardW <= 0 || st.actionsW > planCardHideKeysWidth
+	st.actionsW, st.showKeys = planCardActionMetrics(a.App, c, cp, card, stageW)
 
 	card.Children(func() {
 		a.buildPlanCardHeader(c, &st, p)
-		ui.Column(c.Key("plan-main-"+reqID)).FillWidth().Shrink(1).MinHeight(0).
+		ui.Column(paneKey(cp, c, "plan-main-"+reqID)).FillWidth().Shrink(1).MinHeight(0).
 			Padding(10, planCardMainPadX, 12, planCardMainPadX).Gap(10).Children(func() {
 			if compact {
-				anim.NativeScroll(c, p, "plan-body-"+reqID, nil, anim.NativeScrollOptions{MaxHeight: 260, Shrink: true, GuardNested: true, Reduced: a.ReduceMotion(c), TopInset: 2, BottomInset: 2}, func() {
+				anim.NativeScroll(c, p, paneScopedKey(cp, "plan-body-"+reqID), nil, anim.NativeScrollOptions{MaxHeight: 260, Shrink: true, GuardNested: true, Reduced: a.ReduceMotion(c), TopInset: 2, BottomInset: 2}, func() {
 					docDir := ""
 					if pp.File != "" {
 						docDir = filepath.Dir(pp.File)
 					}
-					chatmd.BuildDocumentMarkdown(a.App, c, "plan-md-"+reqID, pp.Plan, docDir, p)
+					chatmd.BuildDocumentMarkdown(a.App, c, paneScopedKey(cp, "plan-md-"+reqID), pp.Plan, docDir, p)
 				})
 			}
 			if len(rev.Comments) > 0 {
@@ -121,8 +107,8 @@ func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, e
 
 	fbFocused := ui.FocusedValue(c, &rev.FeedbackFocus) == "feedback" || rev.FeedbackInputHandle.Focused(c)
 	inRevision := st.editing || fbFocused
-	// 快捷键受焦点守卫与 IME 组合态保护，且先完成当帧渲染防闪空；存在评论或修订态时 ⌘↵ 一律提交修订，绝不误批准。
-	if !st.fbComposing && a.canConsumeHumanCardShortcut(c) {
+	// 快捷键受激活窗格/焦点守卫与 IME 组合态保护，且先完成当帧渲染防闪空；存在评论或修订态时 ⌘↵ 一律提交修订，绝不误批准。
+	if !st.fbComposing && a.canConsumeHumanCardShortcutForPane(c, cp) {
 		if inRevision && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 			a.submitPlanRevision(&st)
 		} else if !inRevision && st.showAutoAccept && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter) {
@@ -174,7 +160,7 @@ func (a *view) submitPlanRevision(st *planCardState) {
 
 func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Palette) {
 	pp := st.pa.PlanPayload
-	ui.Row(c.Key("plan-head-"+st.reqID)).FillWidth().Shrink(0).Padding(10, planCardMainPadX).Gap(10).AlignItems(ui.Center).
+	ui.Row(paneKey(st.cp, c, "plan-head-"+st.reqID)).FillWidth().Shrink(0).Padding(10, planCardMainPadX).Gap(10).AlignItems(ui.Center).
 		Background(p.Card).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
 		ui.Icon(c, icons.ListOrdered).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -190,7 +176,7 @@ func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Pal
 			ui.Text(c, fmt.Sprintf("+%d", st.extraCount)).FontSize(theme.FontCaption).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		if a.Bus.OpenPlanPanel != nil {
-			openBtn := ui.ButtonBase(c.Key("plan-open-panel-"+st.reqID)).Shrink(0).Padding(2, 4).Radius(p.RSM).
+			openBtn := ui.ButtonBase(paneKey(st.cp, c, "plan-open-panel-"+st.reqID)).Shrink(0).Padding(2, 4).Radius(p.RSM).
 				Cursor(ui.CursorPointer).Label(st.m.PlanOpenPanelButton())
 			openBg := ui.Transparent
 			if openBtn.Hovered() {
@@ -207,7 +193,7 @@ func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Pal
 }
 
 func (a *view) buildPlanCommentsList(c *ui.Context, st *planCardState, p theme.Palette) {
-	anim.NativeScroll(c, p, "plan-comments-"+st.reqID, nil, anim.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, Reduced: a.ReduceMotion(c), TopInset: 2, BottomInset: 2}, func() {
+	anim.NativeScroll(c, p, paneScopedKey(st.cp, "plan-comments-"+st.reqID), nil, anim.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, Reduced: a.ReduceMotion(c), TopInset: 2, BottomInset: 2}, func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			for idx, cm := range st.rev.Comments {
 				cIdx, cmID := idx, cm.ID
@@ -215,7 +201,7 @@ func (a *view) buildPlanCommentsList(c *ui.Context, st *planCardState, p theme.P
 				if cmKey == "" {
 					cmKey = fmt.Sprintf("i%d", cIdx)
 				}
-				ui.Row(c.Key("plan-cm-"+st.reqID+"-"+cmKey)).FillWidth().Padding(8, 6, 8, 10).Gap(10).
+				ui.Row(paneKey(st.cp, c, "plan-cm-"+st.reqID+"-"+cmKey)).FillWidth().Padding(8, 6, 8, 10).Gap(10).
 					Radius(p.RBtn).Background(p.Card).AlignItems(ui.Start).Children(func() {
 					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() { kit.MarkNumber(c, p, cIdx+1) })
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -228,7 +214,7 @@ func (a *view) buildPlanCommentsList(c *ui.Context, st *planCardState, p theme.P
 						ui.Text(c, cm.Note).FontSize(theme.FontControl).LineHeight(1.45).TextColor(p.Ink)
 					})
 					kit.IconButton(c, p, kit.IconButtonSpec{
-						Key: "plan-cm-rm-" + st.reqID + "-" + cmKey, Icon: icons.Close,
+						Key: paneScopedKey(st.cp, "plan-cm-rm-"+st.reqID+"-"+cmKey), Icon: icons.Close,
 						Label: st.m.PlanDeleteCommentTip(), Tooltip: st.m.PlanDeleteCommentTip(),
 						Size: 22, IconSize: 13, Radius: p.RBtn,
 						OnClick: func() { st.rev.RemoveComment(cmID, cIdx) },
@@ -244,8 +230,8 @@ func (a *view) buildPlanReviseInput(c *ui.Context, st *planCardState, p theme.Pa
 	if len(st.rev.Comments) > 0 {
 		ph = st.m.PlanAddMorePlaceholder()
 	}
-	ui.Box(c.Key("plan-fb-wrap-"+st.reqID)).FillWidth().Shrink(0).Padding(8, 12).Radius(p.RBtn).Background(p.Card).Children(func() {
-		ta := ui.TextAreaBase(c.Key("plan-fb-in-"+st.reqID), &st.rev.Feedback).Bind(&st.rev.FeedbackInputHandle).
+	ui.Box(paneKey(st.cp, c, "plan-fb-wrap-"+st.reqID)).FillWidth().Shrink(0).Padding(8, 12).Radius(p.RBtn).Background(p.Card).Children(func() {
+		ta := ui.TextAreaBase(paneKey(st.cp, c, "plan-fb-in-"+st.reqID), &st.rev.Feedback).Bind(&st.rev.FeedbackInputHandle).
 			FocusBind(&st.rev.FeedbackFocus, "feedback").FillWidth().Lines(2, 6).
 			FontSize(theme.FontBody).LineHeight(1.5).TextColor(p.Ink).CaretColor(p.Ink).
 			Placeholder(ph).PlaceholderColor(p.InkFaint).Label(st.m.PlanReviseButton()).Disabled(st.pa.Answering).
@@ -275,13 +261,13 @@ func (a *view) buildPlanActions(c *ui.Context, st *planCardState, p theme.Palett
 			tone, weight = kit.ActionTonePrimary, theme.WeightMedium
 		}
 		kit.ActionButton(c, p, kit.ActionButtonSpec{
-			Key: key, Label: label, Tooltip: tip, Tone: tone, Size: kit.ActionSizeLG,
+			Key: paneScopedKey(st.cp, key), Label: label, Tooltip: tip, Tone: tone, Size: kit.ActionSizeLG,
 			FontWeight: weight, MaxWidth: maxW, Keycaps: kit.ShortcutKeycaps(st.showKeys, keyKind), Disabled: disabled, OnClick: onClick,
 		})
 	}
 
 	// Justify(ui.End) 配合左组后的 Spacer：单行时左组靠左、交接与主动作靠右；换到第二行时主动作组自动靠右不落单。
-	ui.Row(c.Key("plan-actions-" + st.reqID)).FillWidth().Shrink(0).Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+	ui.Row(paneKey(st.cp, c, "plan-actions-"+st.reqID)).FillWidth().Shrink(0).Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if st.editing && len(st.rev.Comments) == 0 {
 				planBtn("plan-cancel-revise-"+st.reqID, st.m.CommonCancel(), "", false, st.pa.Answering, "esc", 0, func() { st.rev.CancelRevise() })
@@ -296,7 +282,7 @@ func (a *view) buildPlanActions(c *ui.Context, st *planCardState, p theme.Palett
 		})
 		ui.Spacer(c).MinWidth(0)
 		a.buildPlanHandoffSplit(c, st, p, planBtn)
-		ui.Row(c.Key("plan-main-actions-" + st.reqID)).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(paneKey(st.cp, c, "plan-main-actions-"+st.reqID)).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if st.editing {
 				notesTip := ""
 				if len(st.rev.Comments) > 0 {
@@ -333,7 +319,7 @@ func (a *view) buildPlanHandoffSplit(
 	if st.actionsW > 0 {
 		labelMaxW = max(float32(140), st.actionsW-34)
 	}
-	ui.Row(c.Key("plan-handoff-wrap-" + st.reqID)).Shrink(0).MaxWidthPercent(100).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row(paneKey(st.cp, c, "plan-handoff-wrap-"+st.reqID)).Shrink(0).MaxWidthPercent(100).Gap(2).AlignItems(ui.Center).Children(func() {
 		planBtn("plan-handoff-"+st.reqID, handoffLabel, st.m.PlanHandoffTip(), false, st.pa.Answering, "", labelMaxW, func() {
 			a.acceptPlanApproval(st, false, true)
 		})
@@ -346,7 +332,7 @@ func (a *view) buildPlanHandoffSplit(
 		} else if def, ok := a.ActiveModel(); ok {
 			tip = def.Provider + " · " + def.Name + " · " + st.m.PlanHandoffModelDetail()
 		}
-		mBtn := ui.ButtonBase(c.Key("plan-model-btn-"+st.reqID)).Bind(&st.rev.ModelBtnHandle).Shrink(0).
+		mBtn := ui.ButtonBase(paneKey(st.cp, c, "plan-model-btn-"+st.reqID)).Bind(&st.rev.ModelBtnHandle).Shrink(0).
 			Height(theme.HeightDefault).Padding(0, 6).Radius(p.RBtn).Center().
 			Disabled(st.pa.Answering).Label(st.m.PlanHandoffModelAria()).Tooltip(tip)
 		mBg := p.Card
@@ -371,7 +357,7 @@ func (a *view) buildPlanHandoffSplit(
 
 func (a *view) buildPlanHandoffModelMenu(c *ui.Context, st *planCardState, p theme.Palette) {
 	kit.Popover(c, p, kit.PopoverSpec{
-		Key: "plan-handoff-model-menu-" + st.reqID, AnchorHandle: st.rev.ModelBtnHandle, ColumnHandle: a.ChatPaneHandle,
+		Key: paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID), AnchorHandle: st.rev.ModelBtnHandle, ColumnHandle: paneColumnHandle(a.App, st.cp),
 		Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, MaxHeight: 320,
 		Role: ui.RoleMenu, Label: st.m.PlanHandoffModelAria(),
 		OnClose: func() { st.rev.ModelMenuOpen = false },

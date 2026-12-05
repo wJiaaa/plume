@@ -1,0 +1,524 @@
+// builtin_test.go 验证内置插件总装初始化、热启停双向同步 Agent 注册表与偏好持久化、外部目录合并及 Hook 异步转发与竞态安全。
+package builtin
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	prefstore "plume/internal/infra/storage/prefs"
+	pluginhost "plume/internal/plugin/host"
+	pluginruntime "plume/internal/plugin/runtime"
+)
+
+type stubTool struct {
+	name string
+}
+
+func (t stubTool) Definition() llm.ToolDefinition { return llm.ToolDefinition{Name: t.name} }
+func (t stubTool) ReadOnly() bool                 { return true }
+func (t stubTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+	return agent.ToolOutput{Content: t.name}
+}
+
+type testBuiltinPlugin struct {
+	manifest      stateplugins.BuiltinManifest
+	priority      int
+	tools         []agent.Tool
+	hooks         []agent.Hook
+	blockedSessID string
+	onActivate    func(ctx stateplugins.HostContext)
+	onDeactivate  func(id string)
+
+	mu        sync.Mutex
+	events    []stateplugins.SessionEvent
+	activates atomic.Int32
+}
+
+func (p *testBuiltinPlugin) Manifest() stateplugins.BuiltinManifest { return p.manifest }
+func (p *testBuiltinPlugin) Priority() int                          { return p.priority }
+
+func (p *testBuiltinPlugin) Activate(ctx stateplugins.HostContext) error {
+	p.activates.Add(1)
+	if p.onActivate != nil {
+		p.onActivate(ctx)
+	}
+	return nil
+}
+
+func (p *testBuiltinPlugin) Deactivate(_ context.Context) error {
+	if p.onDeactivate != nil {
+		p.onDeactivate(p.manifest.ID)
+	}
+	return nil
+}
+
+func (p *testBuiltinPlugin) AgentTools() []agent.Tool { return p.tools }
+func (p *testBuiltinPlugin) AgentHooks() []agent.Hook { return p.hooks }
+func (p *testBuiltinPlugin) AllowToolForSession(sessionID, _ string) bool {
+	return p.blockedSessID == "" || sessionID != p.blockedSessID
+}
+
+func (p *testBuiltinPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
+	p.mu.Lock()
+	p.events = append(p.events, ev)
+	p.mu.Unlock()
+}
+
+type hookCaptureAdapter struct {
+	ch chan pluginapi.HookEvent
+}
+
+func (a *hookCaptureAdapter) Invoke(_ context.Context, _ pluginapi.ToolCall) (pluginapi.ToolResult, error) {
+	return pluginapi.ToolResult{}, nil
+}
+func (a *hookCaptureAdapter) OnHook(_ context.Context, ev pluginapi.HookEvent) error {
+	select {
+	case a.ch <- ev:
+	default:
+	}
+	return nil
+}
+func (a *hookCaptureAdapter) OnAction(_ context.Context, _ uischema.ActionEvent) error { return nil }
+
+func newTestApp(t *testing.T) (*state.App, string) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := session.Open(context.Background(), filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	reg := agent.NewRegistry()
+	ag := agent.NewWithRegistry(store, reg)
+	writer := prefstore.NewWriter(dir, nil)
+	t.Cleanup(func() { writer.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	return &state.App{
+		DataDir:    dir,
+		LifeCtx:    ctx,
+		LifeCancel: cancel,
+		Store:      store,
+		Agent:      ag,
+		HostBridgeState: state.HostBridgeState{
+			PrefsWriter: writer,
+		},
+	}, dir
+}
+
+func writeSignedExternalManifest(t *testing.T, pluginsDir, id, displayName string, priv ed25519.PrivateKey) {
+	t.Helper()
+	target := pluginhost.CurrentPlatform()
+	artPath := "bin/" + target + "/plugin"
+	dir := filepath.Join(pluginsDir, id)
+	fullArt := filepath.Join(dir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(fullArt), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fullArt, []byte("stub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{
+  "manifestVersion": 1,
+  "id": "` + id + `",
+  "version": "1.0.0",
+  "displayName": "` + displayName + `",
+  "api": {"major": 1, "minMinor": 0, "maxMinor": 0},
+  "artifacts": {
+    "` + target + `": {
+      "path": "` + artPath + `",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  },
+  "tools": [
+    {
+      "name": "ext_ping",
+      "title": "Ping",
+      "description": "ping",
+      "timeoutMs": 5000,
+      "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "outputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
+    }
+  ],
+  "hooks": [],
+  "capabilities": []
+}`)
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if priv != nil {
+		sig, err := pluginhost.SignManifest(raw, "k1", priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.sig"), sig, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
+	a, dir := newTestApp(t)
+	// 预先在偏好里停用 plume.second，验证 Init 加载偏好后不激活它且其工具在 agent.Registry 不可见。
+	a.Prefs.SetPluginEnabled("plume.second", false)
+
+	var openedSessions []string
+	a.Bus.OpenSession = func(id string) { openedSessions = append(openedSessions, id) }
+
+	var deactOrder []string
+	var deactMu sync.Mutex
+	recordDeact := func(id string) {
+		deactMu.Lock()
+		deactOrder = append(deactOrder, id)
+		deactMu.Unlock()
+	}
+
+	var firstCtx stateplugins.HostContext
+	pFirst := &testBuiltinPlugin{
+		manifest: stateplugins.BuiltinManifest{
+			ID:             "plume.first",
+			Version:        "1.0.0",
+			Name:           func(locales.Messages) string { return "First" },
+			Category:       stateplugins.CategoryWorkspace,
+			DefaultEnabled: true,
+			CanDisable:     true,
+		},
+		priority:      1,
+		tools:         []agent.Tool{stubTool{name: "first_tool"}},
+		hooks:         []agent.Hook{{Name: "first_hook"}},
+		blockedSessID: "child-blocked",
+		onActivate: func(ctx stateplugins.HostContext) {
+			firstCtx = ctx
+			ctx.RegisterAgentHook(agent.Hook{Name: "first_hook"}) // 具名钩子去重
+		},
+		onDeactivate: recordDeact,
+	}
+	pSecond := &testBuiltinPlugin{
+		manifest: stateplugins.BuiltinManifest{
+			ID:             "plume.second",
+			Version:        "1.0.0",
+			Name:           func(locales.Messages) string { return "Second" },
+			Category:       stateplugins.CategoryWorkflow,
+			DefaultEnabled: true,
+			CanDisable:     true,
+		},
+		priority:     2,
+		tools:        []agent.Tool{stubTool{name: "second_tool"}},
+		onDeactivate: recordDeact,
+	}
+
+	if err := InitWithPlugins(a, nil, pSecond, pFirst); err != nil {
+		t.Fatalf("InitWithPlugins failed: %v", err)
+	}
+	WirePluginBus(a)
+
+	reg := a.AgentRuntime.Plugins
+	agentReg := a.Agent.Registry()
+	if !reg.IsEnabled("plume.first") || reg.IsEnabled("plume.second") {
+		t.Fatalf("unexpected initial states: first=%v second=%v", reg.IsEnabled("plume.first"), reg.IsEnabled("plume.second"))
+	}
+	if !agentReg.IsPluginEnabled("plume.first") || agentReg.IsPluginEnabled("plume.second") {
+		t.Fatalf("agent.Registry initial states mismatch: first=%v second=%v",
+			agentReg.IsPluginEnabled("plume.first"), agentReg.IsPluginEnabled("plume.second"))
+	}
+	if _, ok := agentReg.LookupFor("top-1", "first_tool", reg.SessionToolFilter()); !ok {
+		t.Fatal("expected first_tool visible for top-1")
+	}
+	if _, ok := agentReg.LookupFor("child-blocked", "first_tool", reg.SessionToolFilter()); ok {
+		t.Fatal("expected first_tool filtered out for child-blocked")
+	}
+	if _, ok := agentReg.LookupFor("top-1", "second_tool", reg.SessionToolFilter()); ok {
+		t.Fatal("expected disabled second_tool hidden initially")
+	}
+
+	// 验证 HostContext 能力：DataDir、Prefs Save/Load、Toast、OpenSession、Subscribe。
+	hc, ok := firstCtx.(*HostContext)
+	if !ok || hc.DataDir() != dir || hc.Store() != a.Store || hc.AgentRegistry() != agentReg {
+		t.Fatalf("HostContext metadata mismatch: hc=%+v", hc)
+	}
+	type cfg struct {
+		Ratio float64 `json:"ratio"`
+	}
+	if err := hc.Prefs().Save(cfg{Ratio: 0.65}); err != nil {
+		t.Fatalf("Prefs.Save failed: %v", err)
+	}
+	var loaded cfg
+	if err := hc.Prefs().Load(&loaded); err != nil || loaded.Ratio != 0.65 {
+		t.Fatalf("Prefs.Load mismatch: loaded=%+v err=%v", loaded, err)
+	}
+	hc.NotifyToast("hello plugin", false)
+	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Title != "hello plugin" {
+		t.Fatalf("expected toast queued, got %+v", a.PendingToasts)
+	}
+	hc.OpenSession("sess-open-1", stateplugins.OpenSessionOptions{})
+	if !slices.Equal(openedSessions, []string{"sess-open-1"}) {
+		t.Fatalf("expected OpenSession dispatched, got %v", openedSessions)
+	}
+
+	// 热停用 plume.first 并热启用 plume.second，校验 agent.Registry 与 Prefs 同步落盘。
+	if err := SetPluginEnabled(a, "plume.first", false); err != nil {
+		t.Fatalf("disable first failed: %v", err)
+	}
+	if agentReg.IsPluginEnabled("plume.first") || a.Prefs.PluginEnabled("plume.first", true) {
+		t.Fatal("disabling first must update agent.Registry and Prefs")
+	}
+	if err := a.AgentRuntime.PluginToggleFn("plume.second", true); err != nil {
+		t.Fatalf("enable second via PluginToggleFn failed: %v", err)
+	}
+	if !agentReg.IsPluginEnabled("plume.second") || !a.Prefs.PluginEnabled("plume.second", false) {
+		t.Fatal("enabling second must update agent.Registry and Prefs")
+	}
+	if _, ok := agentReg.LookupFor("top-1", "second_tool", reg.SessionToolFilter()); !ok {
+		t.Fatal("second_tool should become visible immediately after hot enable")
+	}
+	if err := SetPluginEnabled(a, "plume.first", true); err != nil {
+		t.Fatalf("re-enable first failed: %v", err)
+	}
+
+	// 验证落盘到 preferences.json。
+	a.PrefsWriter.Close()
+	rawPrefs, err := os.ReadFile(prefstore.Path(dir))
+	if err != nil {
+		t.Fatalf("read persisted preferences failed: %v", err)
+	}
+	if !strings.Contains(string(rawPrefs), `"plume.second"`) || !strings.Contains(string(rawPrefs), `"ratio": 0.65`) {
+		t.Fatalf("persisted preferences missing expected plugin fields: %s", string(rawPrefs))
+	}
+
+	// 验证 Shutdown 按注册逆序停用（plume.second 在 plume.first 之前）。
+	deactOrder = nil
+	if err := Shutdown(context.Background(), a); err != nil {
+		t.Fatalf("Shutdown failed: %v", err)
+	}
+	if !slices.Equal(deactOrder, []string{"plume.second", "plume.first"}) {
+		t.Fatalf("expected reverse shutdown order [plume.second plume.first], got %v", deactOrder)
+	}
+}
+
+func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, dir := newTestApp(t)
+	writeSignedExternalManifest(t, filepath.Join(dir, "plugins"), "vendor.signed", "Signed Ext", priv)
+
+	rt := pluginruntime.NewWithConfig(pluginhost.Config{
+		DataDir:  dir,
+		Launcher: pluginhost.DenySandboxLauncher{},
+		TrustPolicy: pluginhost.TrustPolicy{
+			Keys: []pluginhost.TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
+		},
+	}, nil)
+	defer rt.Close(context.Background())
+
+	adapter := &hookCaptureAdapter{ch: make(chan pluginapi.HookEvent, 8)}
+	if err := rt.Host().RegisterBuiltin(pluginapi.Manifest{
+		ManifestVersion: 1,
+		ID:              "plume.hook-sink",
+		Version:         "1.0.0",
+		DisplayName:     "Hook Sink",
+		API:             pluginapi.V1Range,
+		Hooks:           []pluginapi.Hook{pluginapi.HookSessionOpened, pluginapi.HookSessionClosed, pluginapi.HookTurnFinished},
+	}, adapter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Host().Refresh(context.Background()); err != nil {
+		t.Fatalf("external refresh failed: %v", err)
+	}
+
+	pBuiltin := &testBuiltinPlugin{
+		manifest: stateplugins.BuiltinManifest{
+			ID:             "plume.builtin-demo",
+			Version:        "1.0.0",
+			Name:           func(locales.Messages) string { return "Builtin Demo" },
+			Category:       stateplugins.CategoryWorkspace,
+			DefaultEnabled: true,
+			CanDisable:     true,
+		},
+	}
+	if err := InitWithPlugins(a, rt, pBuiltin); err != nil {
+		t.Fatalf("InitWithPlugins failed: %v", err)
+	}
+	defer Shutdown(context.Background(), a)
+
+	// 1. 验证 Catalog 合并内置与外部条目，且外部条目带 unavailable + isolation_unavailable。
+	cat := a.AgentRuntime.Plugins.Catalog(locales.In("zh-Hans"))
+	if len(cat) != 2 {
+		t.Fatalf("expected 2 merged catalog entries (1 builtin + 1 external), got %+v", cat)
+	}
+	if cat[0].Source != stateplugins.SourceBuiltin || cat[0].ID != "plume.builtin-demo" {
+		t.Fatalf("unexpected builtin entry: %+v", cat[0])
+	}
+	if cat[1].Source != stateplugins.SourceExternal || cat[1].ID != "vendor.signed" ||
+		cat[1].Status != stateplugins.StatusUnavailable || !strings.Contains(cat[1].Reason, "isolation_unavailable") {
+		t.Fatalf("unexpected external entry: %+v", cat[1])
+	}
+
+	// 2. 验证 PublishEvent 将 session.opened / session.closed / turn.finished 转发至 pluginruntime.Runtime。
+	PublishEvent(a, stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged, SessionID: "s-ignore"})
+	PublishEvent(a, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventSessionOpened,
+		SessionID: "s-1",
+		Metadata:  map[string]string{"eventId": "ev-1"},
+	})
+	PublishEvent(a, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventSessionClosed,
+		SessionID: "s-1",
+		Metadata:  map[string]string{"eventId": "ev-2"},
+	})
+	PublishEvent(a, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: "s-1",
+		TurnID:    "t-9",
+		Outcome:   "cancelled",
+		Metadata:  map[string]string{"eventId": "ev-3"},
+	})
+
+	waitHook := func() pluginapi.HookEvent {
+		t.Helper()
+		select {
+		case ev := <-adapter.ch:
+			return ev
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for forwarded external hook")
+			return pluginapi.HookEvent{}
+		}
+	}
+
+	ev1 := waitHook()
+	ev2 := waitHook()
+	ev3 := waitHook()
+	if ev1.Name != pluginapi.HookSessionOpened || ev1.SessionRef != "s-1" || ev1.EventID != "ev-1" {
+		t.Fatalf("unexpected opened hook: %+v", ev1)
+	}
+	if ev2.Name != pluginapi.HookSessionClosed || ev2.SessionRef != "s-1" || ev2.EventID != "ev-2" {
+		t.Fatalf("unexpected closed hook: %+v", ev2)
+	}
+	if ev3.Name != pluginapi.HookTurnFinished || ev3.SessionRef != "s-1" || ev3.TurnRef != "t-9" || ev3.Outcome != pluginapi.OutcomeCancelled {
+		t.Fatalf("unexpected turn finished hook: %+v", ev3)
+	}
+}
+
+func TestBuiltinConcurrentRaceSafety(t *testing.T) {
+	a, _ := newTestApp(t)
+	rt := pluginruntime.New(t.TempDir(), nil)
+	defer rt.Close(context.Background())
+
+	p := &testBuiltinPlugin{
+		manifest: stateplugins.BuiltinManifest{
+			ID:             "plume.race-target",
+			Version:        "1.0.0",
+			Name:           func(locales.Messages) string { return "Race Target" },
+			DefaultEnabled: true,
+			CanDisable:     true,
+		},
+		tools: []agent.Tool{stubTool{name: "race_tool"}},
+	}
+	if err := InitWithPlugins(a, rt, p); err != nil {
+		t.Fatal(err)
+	}
+	defer Shutdown(context.Background(), a)
+
+	hc := newHostContextWithSync(a, a.AgentRuntime.Plugins, p.manifest.ID, syncerFor(a.AgentRuntime.Plugins))
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				_ = SetPluginEnabled(a, p.manifest.ID, (i+idx)%2 == 0)
+				_ = a.AgentRuntime.Plugins.Catalog(locales.Messages{})
+				_ = hc.Prefs().Save(map[string]int{"n": i})
+				var dst map[string]int
+				_ = hc.Prefs().Load(&dst)
+				unsub := hc.Subscribe(func(stateplugins.SessionEvent) {})
+				PublishTurnFinished(a, "sess-race", "completed")
+				unsub()
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
+	a, _ := newTestApp(t)
+	if err := Init(a, nil); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	defer Shutdown(context.Background(), a)
+
+	reg := a.AgentRuntime.Plugins
+	if reg == nil {
+		t.Fatal("expected plugin registry initialized")
+	}
+	if !reg.IsEnabled("plume.split-view") {
+		t.Fatal("expected plume.split-view registered and enabled by default")
+	}
+	if reg.SettingsContributorFor("plume.split-view") != nil {
+		t.Fatal("plume.split-view must not expose a SettingsContributor card (aligned with Electron)")
+	}
+	if len(reg.StageLayoutContributors()) == 0 || len(reg.SidebarContributors()) == 0 {
+		t.Fatal("expected plume.split-view stage/sidebar contributors enabled")
+	}
+
+	// 热停用后应立即注销并可重新启用。
+	if err := SetPluginEnabled(a, "plume.split-view", false); err != nil {
+		t.Fatalf("disable plume.split-view failed: %v", err)
+	}
+	if reg.IsEnabled("plume.split-view") || len(reg.StageLayoutContributors()) != 0 {
+		t.Fatal("expected plume.split-view contributors removed after hot disable")
+	}
+	if err := SetPluginEnabled(a, "plume.split-view", true); err != nil {
+		t.Fatalf("re-enable plume.split-view failed: %v", err)
+	}
+	if !reg.IsEnabled("plume.split-view") {
+		t.Fatal("expected plume.split-view enabled after re-enable")
+	}
+
+	// 验证 M1+M3+M4+M5 默认注册的全部 7 个进程内原生内置插件均已激活就绪（其中 6 个带设置表单，split-view 无设置卡片）。
+	wantIDs := []string{
+		"plume.split-view",
+		"plume.subagents",
+		"plume.side-chat",
+		"plume.spawn-session",
+		"plume.sessions",
+		"plume.review",
+		"plume.scheduled",
+	}
+	if got := len(reg.Catalog(locales.In("zh-Hans"))); got != len(wantIDs) {
+		t.Fatalf("expected %d default builtin plugins in catalog, got %d", len(wantIDs), got)
+	}
+	for _, id := range wantIDs {
+		if !reg.IsEnabled(id) {
+			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
+		}
+		if id != "plume.split-view" && reg.SettingsContributorFor(id) == nil {
+			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
+		}
+	}
+	if len(reg.RailPageContributors()) != 1 {
+		t.Fatalf("expected 1 RailPageContributor (plume.scheduled), got %d", len(reg.RailPageContributors()))
+	}
+}

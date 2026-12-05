@@ -73,6 +73,7 @@ func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 		a.deactivatePersonalizationSettings()
 		a.deactivateScriptsSettings()
 		a.deactivateExtSettings()
+		a.deactivatePluginsSettings()
 		a.ColorPickerKey = ""
 		return
 	}
@@ -103,6 +104,9 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 	}
 	if leaving || (a.SettingsSection != state.SecHooks && a.SettingsSection != state.SecWebSearch && a.SettingsSection != state.SecIndex && a.SettingsSection != state.SecMemory) {
 		a.deactivateExtSettings()
+	}
+	if leaving || (a.SettingsSection != state.SecPlugins && a.SettingsSection != state.SecAgents) {
+		a.deactivatePluginsSettings()
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
 		storage.RefreshStorageInfo(a.App)
@@ -250,8 +254,12 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									a.buildGeneralPage(c, p, m)
 								case state.SecPersonalization:
 									a.buildPersonalizationSettingsPage(c, p, m)
+								case state.SecAgents:
+									a.buildAgentsSettingsPage(c, p, m)
 								case state.SecCommands:
 									a.buildCommandsSettingsPage(c, p, m)
+								case state.SecPlugins:
+									a.buildPluginsSettingsPage(c, p, m)
 								case state.SecHooks:
 									a.buildHooksSettingsPage(c, p)
 								case state.SecWebSearch:

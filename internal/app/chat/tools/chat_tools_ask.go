@@ -72,7 +72,7 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	return false
 }
 
-func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	m := locales.In(c.Locale())
 	req := pa.Req
 	ap := pa.AskPayload
@@ -80,12 +80,13 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 		return
 	}
 	reqID := req.ID
-	collapsed := a.CollapsedApprovalID == reqID
+	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
+	collapsed := *collapsedPtr == reqID
 	reduced := a.ReduceMotion(c)
 
 	expiryText := approvalExpiryText(c, m, pa.ExpiresAt)
 
-	card := ui.Column(c.Key("ask-card-"+reqID)).FillWidth().Radius(p.RCard).
+	card := ui.Column(paneKey(cp, c, "ask-card-"+reqID)).FillWidth().Radius(p.RCard).
 		Border(1, p.Line).Clip().Role(ui.RoleDialog).Label(ap.Question)
 	p.Motion(card, anim.PlumeCollapseTransition())
 	d := p.DarkMix
@@ -136,8 +137,8 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 		}
 	}
 
-	// 键盘快捷导航：仅当卡片展开、无阻塞模态/浮层、主输入框与右侧面板/终端均未聚焦时响应 1–9/0/Enter/Esc，触发后仍正常渲染当帧防闪空。
-	if !collapsed && a.canConsumeHumanCardShortcut(c) {
+	// 键盘快捷导航：仅当卡片展开、所属窗格处于激活态、无阻塞模态/浮层、主输入框与右侧面板/终端均未聚焦时响应 1–9/0/Enter/Esc，防止双屏互相吞键。
+	if !collapsed && a.canConsumeHumanCardShortcutForPane(c, cp) {
 		customFocused := ui.FocusedValue(c, &st.focusTarget) == "custom" || st.customInput.Focused(c)
 		if !customFocused {
 			digitKeys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
@@ -177,7 +178,7 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 
 	canSubmit := hasAskSelection(ap, st)
 	card.Children(func() {
-		hdr := ui.ButtonBase(c.Key("ask-head-"+reqID)).FillWidth().Padding(10, 16).
+		hdr := ui.ButtonBase(paneKey(cp, c, "ask-head-"+reqID)).FillWidth().Padding(10, 16).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(ap.Question).Expanded(!collapsed)
 		caretCol := anim.ChevronHoverColor(p, hdr, "ask-chev-col", hdr.Hovered(), p.InkFaint, p.Ink)
 		hdr.Children(func() {
@@ -196,20 +197,20 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 			})
 		})
 		hdr.OnClick(func() {
-			if a.CollapsedApprovalID == reqID {
-				a.CollapsedApprovalID = ""
+			if *collapsedPtr == reqID {
+				*collapsedPtr = ""
 			} else {
-				a.CollapsedApprovalID = reqID
+				*collapsedPtr = reqID
 			}
 		})
 
-		anim.PlumeCollapsibleBlock(c, "ask-collapse-"+reqID, !collapsed, reduced, func() {
+		anim.PlumeCollapsibleBlock(c, paneScopedKey(cp, "ask-collapse-"+reqID), !collapsed, reduced, func() {
 			ui.Column(c).FillWidth().Padding(2, 16, 10, 16).Gap(6).Children(func() {
 				for idx, opt := range ap.Options {
 					i := idx
 					o := opt
 					picked := st.selected[i]
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("ask-opt-%s-%d", reqID, i))).FillWidth().
+					row := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("ask-opt-%s-%d", reqID, i))).FillWidth().
 						Padding(8, 10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(o.Label)
 					bg := p.Card
 					bd := p.LineSoft
@@ -255,13 +256,13 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 				}
 
 				if ap.AllowCustomInput {
-					customRow := ui.Row(c.Key("ask-custom-"+reqID)).FillWidth().Padding(6, 10).Gap(8).
+					customRow := ui.Row(paneKey(cp, c, "ask-custom-"+reqID)).FillWidth().Padding(6, 10).Gap(8).
 						Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center)
 					customRow.Children(func() {
 						ui.Box(c).Size(18, 18).Radius(4).Background(p.Shell).Border(1, p.Line).Center().Shrink(0).Children(func() {
 							ui.Text(c, "0").FontSize(11).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
 						})
-						inp := ui.TextInputBase(c.Key("ask-custom-in-"+reqID), &st.customText).Bind(&st.customInput).
+						inp := ui.TextInputBase(paneKey(cp, c, "ask-custom-in-"+reqID), &st.customText).Bind(&st.customInput).
 							FocusBind(&st.focusTarget, "custom").
 							Grow(1).MinWidth(0).FontSize(13).TextColor(p.Ink).Placeholder(m.AskUserCustomPlaceholder()).PlaceholderColor(p.InkFaint).
 							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
@@ -283,7 +284,7 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 			})
 
 			ui.Row(c).FillWidth().Padding(4, 16, 12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-				a.approvalButton(c, "ask-decline-"+reqID, icons.Close, m.AskUserDismissButton(), "", false, pa.Answering, p, func() {
+				a.approvalButton(c, paneScopedKey(cp, "ask-decline-"+reqID), icons.Close, m.AskUserDismissButton(), "", false, pa.Answering, p, func() {
 					if a.Bus.ResolveAskUser != nil {
 						a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
 					}
@@ -293,14 +294,14 @@ func (a *view) buildAskUserCard(c *ui.Context, pa *state.PendingApproval, extraC
 					if ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
 						skipLbl = m.AskUserSkipWithDefault(ap.Options[*ap.DefaultOptionIndex].Label)
 					}
-					a.approvalButton(c, "ask-skip-"+reqID, nil, skipLbl, "", false, pa.Answering, p, func() {
+					a.approvalButton(c, paneScopedKey(cp, "ask-skip-"+reqID), nil, skipLbl, "", false, pa.Answering, p, func() {
 						if a.Bus.ResolveAskUser != nil {
 							a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
 						}
 					})
 				}
 				ui.Spacer(c)
-				a.approvalButton(c, "ask-submit-"+reqID, icons.Check, m.AskUserSubmitButton(), "", true, pa.Answering || !canSubmit, p, submitAnswer)
+				a.approvalButton(c, paneScopedKey(cp, "ask-submit-"+reqID), icons.Check, m.AskUserSubmitButton(), "", true, pa.Answering || !canSubmit, p, submitAnswer)
 			})
 		})
 	})
@@ -339,16 +340,29 @@ func (a *view) hasAnyBlockingModalForAsk() bool {
 	return a.Bus.HasModalBackdropOpen != nil && a.Bus.HasModalBackdropOpen()
 }
 
-// canConsumeHumanCardShortcut 焦点守卫：防止问答/计划卡在模态、任意非模态 Popover（模型/项目/分支/补全菜单）、
-// 主输入框或右侧面板/终端聚焦时抢先拦截按键。
-func (a *view) canConsumeHumanCardShortcut(c *ui.Context) bool {
+func (a *view) isHumanCardPaneActive(c *ui.Context, cp *state.ChatPane) bool {
+	if cp == nil {
+		return true
+	}
+	if cp.IsChild() {
+		return cp.PaneHandle.FocusWithin(c)
+	}
+	return a.IsActivePane(cp)
+}
+
+// canConsumeHumanCardShortcutForPane 焦点与激活窗格守卫：双分屏同时存在卡片时仅激活屏消费快捷键，
+// 同时避免模态、非模态 Popover、输入框或右侧面板/终端聚焦时抢键。
+func (a *view) canConsumeHumanCardShortcutForPane(c *ui.Context, cp *state.ChatPane) bool {
+	if !a.isHumanCardPaneActive(c, cp) {
+		return false
+	}
 	if a.hasAnyBlockingModalForAsk() {
 		return false
 	}
 	if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
 		return false
 	}
-	if a.InputHandle.Focused(c) {
+	if a.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) {
 		return false
 	}
 	if a.Bus.PanelFocusWithin != nil && a.Bus.PanelFocusWithin(c) {

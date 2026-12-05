@@ -1,0 +1,192 @@
+// session_ops.go 管理侧边聊天真子会话的创建、消息检查、永久删除（DeleteTree）、跳转打开与消息投递。
+package sidechat
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/commands"
+	"plume/internal/core/session"
+	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
+)
+
+func (p *Plugin) resolveTopParentID(rawID string) string {
+	sid := strings.TrimSpace(rawID)
+	if sid == "" && p.app != nil {
+		sid = p.app.ActiveSessionID()
+	}
+	if sid == "" {
+		return ""
+	}
+	if sum, ok := p.lookupSessionSync(sid); ok && sum.IsChild() {
+		return strings.TrimSpace(sum.ParentSessionID)
+	}
+	return sid
+}
+
+func (p *Plugin) resolvedDefaultModelFor(parent session.Summary) string {
+	p.mu.RLock()
+	prefModel := strings.TrimSpace(p.prefs.DefaultModelID)
+	p.mu.RUnlock()
+	if prefModel != "" {
+		return prefModel
+	}
+	if strings.TrimSpace(parent.Model) != "" {
+		return parent.Model
+	}
+	if p.app != nil {
+		if m, ok := p.app.ActiveModel(); ok {
+			return m.Id
+		}
+	}
+	return ""
+}
+
+// createSideChatSession 为指定顶层主会话立即创建真子会话（Owner == "plume.side-chat"），同步入库与内存视图。
+func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error) {
+	pid := strings.TrimSpace(parentID)
+	if pid == "" {
+		return session.Summary{}, errors.New("sidechat: parent session required")
+	}
+	parent, _ := p.lookupSessionSync(pid)
+	modelID := p.resolvedDefaultModelFor(parent)
+
+	var created session.Summary
+	if p.app != nil && p.app.Store != nil {
+		sum, err := p.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+			ProjectID:      parent.ProjectID,
+			CWD:            parent.CWD,
+			ParentID:       pid,
+			Owner:          sidechatdomain.OwnerID,
+			Model:          modelID,
+			ThinkingEffort: parent.ThinkingEffort,
+			Kind:           "sidechat",
+		})
+		if err != nil {
+			return session.Summary{}, err
+		}
+		created = sum
+	} else {
+		now := time.Now().UnixMilli()
+		created = session.Summary{
+			ID:              newUIID("side"),
+			ProjectID:       parent.ProjectID,
+			CWD:             parent.CWD,
+			ParentSessionID: pid,
+			Owner:           sidechatdomain.OwnerID,
+			Model:           modelID,
+			ThinkingEffort:  parent.ThinkingEffort,
+			Kind:            "sidechat",
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+	}
+
+	if p.app != nil {
+		p.app.Sessions = append(p.app.Sessions, created)
+		p.ensureSessionView(created.ID)
+	}
+	return created, nil
+}
+
+func (p *Plugin) sideSessionHasMessages(sideID string) bool {
+	sid := strings.TrimSpace(sideID)
+	if sid == "" || p.app == nil {
+		return false
+	}
+	if v := p.app.Views[sid]; v != nil && len(v.Messages) > 0 {
+		return true
+	}
+	if sum, ok := p.lookupSessionSync(sid); ok && sum.MessageCount > 0 {
+		return true
+	}
+	if p.app.Store != nil {
+		if msgs, err := p.app.Store.Messages(context.Background(), sid); err == nil && len(msgs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Plugin) deleteSideChatSession(sideID string) {
+	sid := strings.TrimSpace(sideID)
+	if sid == "" {
+		return
+	}
+	a := p.app
+	if a != nil {
+		if a.Bus.StopSession != nil {
+			a.Bus.StopSession(sid)
+		} else if v := a.Views[sid]; v != nil && v.Cancel != nil {
+			v.Cancel()
+			v.Cancel = nil
+		}
+		a.DismissApprovalsForSession(sid)
+		a.AgentRuntime.OnSessionDeleted(sid)
+		if a.Store != nil {
+			_, _ = a.Store.DeleteTree(context.Background(), sid)
+		}
+		delete(a.Views, sid)
+		kept := a.Sessions[:0]
+		for _, s := range a.Sessions {
+			if s.ID != sid {
+				kept = append(kept, s)
+			}
+		}
+		a.Sessions = kept
+	}
+	p.mu.Lock()
+	ms, ch := p.marks, p.changes
+	delete(p.unreadSideIDs, sid)
+	p.mu.Unlock()
+	if ms != nil {
+		_ = ms.ForgetSession(sid)
+	}
+	if ch != nil {
+		ch.ForgetSession(sid)
+	}
+}
+
+func (p *Plugin) openSession(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil {
+		host.OpenSession(sid, stateplugins.OpenSessionOptions{
+			Target:   stateplugins.OpenTargetDefault,
+			Focus:    true,
+			MarkRead: true,
+		})
+		return
+	}
+	if p.app != nil && p.app.Bus.OpenSession != nil {
+		p.app.Bus.OpenSession(sid)
+	}
+}
+
+func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
+	a := p.app
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	v := p.ensureSessionView(sessionID)
+	if a.Bus.SendMessageToViewWithDelivery != nil {
+		a.Bus.SendMessageToViewWithDelivery(v, false, text, atts, quotes, commands.DeliveryDefault, false)
+		return
+	}
+	v.Queue = append(v.Queue, session.QueueItem{
+		ID:          newUIID("q"),
+		Text:        text,
+		Preview:     text,
+		DisplayText: text,
+		CreatedAt:   time.Now().UnixMilli(),
+	})
+}

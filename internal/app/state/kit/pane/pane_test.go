@@ -1,0 +1,207 @@
+package pane
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestWorkspaceFileRefCacheMultiSlotZeroEviction(t *testing.T) {
+	var cache WorkspaceFileRefCache
+	refA := WorkspaceFileRef{AbsPath: "/ws/a/main.go", RelPath: "main.go", Cwd: "/ws/a", Ok: true}
+	refB := WorkspaceFileRef{AbsPath: "/ws/b/main.go", RelPath: "main.go", Cwd: "/ws/b", Ok: true}
+
+	cache.Store("/ws/a", 1, "sess-a", 2, "main.go", refA)
+	cache.Store("/ws/b", 1, "sess-b", 5, "main.go", refB)
+
+	for i := 0; i < 100; i++ {
+		gotA, okA := cache.Lookup("/ws/a", 1, "sess-a", 2, "main.go")
+		if !okA || gotA.AbsPath != refA.AbsPath {
+			t.Fatalf("第 %d 轮 sess-a 缓存未命中或串位：ok=%v ref=%+v", i, okA, gotA)
+		}
+		gotB, okB := cache.Lookup("/ws/b", 1, "sess-b", 5, "main.go")
+		if !okB || gotB.AbsPath != refB.AbsPath {
+			t.Fatalf("第 %d 轮 sess-b 缓存未命中或串位：ok=%v ref=%+v", i, okB, gotB)
+		}
+	}
+
+	if got := cache.SlotCount(); got != 2 {
+		t.Fatalf("双会话应保留 2 个槽位，got=%d", got)
+	}
+	if got := cache.SlotEvictions(); got != 0 {
+		t.Fatalf("双会话同帧交替查询不应发生任何驱逐，evictions=%d", got)
+	}
+	if len(cache.Entries) == 0 {
+		t.Fatal("Entries 镜像应保持非空以兼容既有诊断检查")
+	}
+
+	// 仅清理 /ws/a 不应影响 /ws/b 槽位。
+	cache.ResetForCWD("/ws/a")
+	if _, ok := cache.Lookup("/ws/a", 1, "sess-a", 2, "main.go"); ok {
+		t.Fatal("ResetForCWD 后 /ws/a 槽位应失效")
+	}
+	if gotB, ok := cache.Lookup("/ws/b", 1, "sess-b", 5, "main.go"); !ok || gotB.AbsPath != refB.AbsPath {
+		t.Fatalf("ResetForCWD(/ws/a) 不应清除 /ws/b 槽位：ok=%v ref=%+v", ok, gotB)
+	}
+
+	// 全量 Reset 应清空全部槽位与兼容镜像。
+	cache.Reset()
+	if cache.Entries != nil || cache.SlotCount() != 0 {
+		t.Fatalf("Reset 后应彻底清空槽位与 Entries：slots=%d entries=%v", cache.SlotCount(), cache.Entries)
+	}
+}
+
+func TestWorkspaceFileRefCacheLRUEvictionAndPerSlotLimit(t *testing.T) {
+	var cache WorkspaceFileRefCache
+	for i := 0; i < FileRefCacheSlotLimit; i++ {
+		cwd := fmt.Sprintf("/ws/%d", i)
+		sid := fmt.Sprintf("s-%d", i)
+		cache.Store(cwd, 1, sid, 0, "a.go", WorkspaceFileRef{AbsPath: cwd + "/a.go", Ok: true})
+	}
+	if cache.SlotCount() != FileRefCacheSlotLimit || cache.SlotEvictions() != 0 {
+		t.Fatalf("填满 %d 槽不应提前淘汰：slots=%d evictions=%d", FileRefCacheSlotLimit, cache.SlotCount(), cache.SlotEvictions())
+	}
+
+	// 访问最老的槽 0 刷新其 LRU 热度，随后插入第 9 个槽应淘汰槽 1 而保留槽 0。
+	if _, ok := cache.Lookup("/ws/0", 1, "s-0", 0, "a.go"); !ok {
+		t.Fatal("刷新槽 0 应命中")
+	}
+	cache.Store("/ws/new", 1, "s-new", 0, "a.go", WorkspaceFileRef{AbsPath: "/ws/new/a.go", Ok: true})
+	if cache.SlotCount() != FileRefCacheSlotLimit || cache.SlotEvictions() != 1 {
+		t.Fatalf("插入第 9 槽应仅淘汰 1 个最久未用槽位：slots=%d evictions=%d", cache.SlotCount(), cache.SlotEvictions())
+	}
+	if _, ok := cache.Lookup("/ws/0", 1, "s-0", 0, "a.go"); !ok {
+		t.Fatal("刚访问过的槽 0 不应被 LRU 淘汰")
+	}
+	if _, ok := cache.Lookup("/ws/1", 1, "s-1", 0, "a.go"); ok {
+		t.Fatal("最久未用的槽 1 应被 LRU 淘汰")
+	}
+
+	// 单槽超过 FileRefCacheLimit 时只清空该槽，不波及其他槽位（槽 0 已有 1 条 "a.go"，再写 512 条在第 512 次写入前触发清空）。
+	for i := 0; i < FileRefCacheLimit; i++ {
+		cache.Store("/ws/0", 1, "s-0", 0, fmt.Sprintf("f%d.go", i), WorkspaceFileRef{AbsPath: fmt.Sprintf("/ws/0/f%d.go", i), Ok: true})
+	}
+	if got := cache.SlotEntries("/ws/0", "s-0"); got != 1 {
+		t.Fatalf("超限单槽清空后应仅保留最新写入的 1 条，got=%d", got)
+	}
+	if _, ok := cache.Lookup("/ws/new", 1, "s-new", 0, "a.go"); !ok {
+		t.Fatal("单槽超限清空不应波及兄弟槽位")
+	}
+}
+
+func TestManagerMutualExclusionFocusAndLifecycle(t *testing.T) {
+	var m Manager
+	m.EnsureInit()
+	if m.IsSplit() {
+		t.Fatal("初始化默认应为单屏模式")
+	}
+	if active := m.Active(); active == nil || active.ID != PrimaryID || active.Mode != ModeFull {
+		t.Fatalf("默认激活窗格应为 Primary ModeFull，got=%+v", active)
+	}
+	if !m.AssignSession(PrimaryID, "sess-1") {
+		t.Fatal("应允许为主窗格绑定 sess-1")
+	}
+
+	// 同窗口互斥：副窗格严禁打开与主窗格相同的非空会话。
+	if existing, ok := m.OpenSecondary("sess-1"); ok || existing != m.Primary || m.IsSplit() {
+		t.Fatalf("同会话禁止双开：ok=%v existing=%v split=%v", ok, existing, m.IsSplit())
+	}
+
+	// 打开不同会话到副窗格并自动切换焦点。
+	sec, ok := m.OpenSecondary("sess-2")
+	if !ok || sec == nil || sec.ID != SecondaryID || !m.IsSplit() {
+		t.Fatalf("打开不同会话副窗格失败：ok=%v sec=%+v", ok, sec)
+	}
+	if m.Active() != sec {
+		t.Fatalf("OpenSecondary 后焦点应切到副窗格，got=%v", m.Active())
+	}
+	if !m.HasSession("sess-1") || !m.HasSession("sess-2") || m.HasSession("") || m.HasSession("sess-3") {
+		t.Fatal("HasSession 判定异常")
+	}
+	if m.PaneForSession("sess-1") != m.Primary || m.PaneForSession("sess-2") != m.Secondary {
+		t.Fatal("PaneForSession 映射异常")
+	}
+	if m.OtherPaneID(PrimaryID) != SecondaryID || m.OtherPaneID(SecondaryID) != PrimaryID || m.OtherPaneID("unknown") != "" {
+		t.Fatal("OtherPaneID 返回异常")
+	}
+
+	// 尝试把主窗格改为副窗格已打开的 sess-2 必须被互斥校验拦截。
+	if m.CanAssignSession(PrimaryID, "sess-2") || m.AssignSession(PrimaryID, "sess-2") {
+		t.Fatal("AssignSession 必须禁止跨窗格绑定同一会话")
+	}
+	// OpenOrFocusSession 在目标会话已存在于另一窗格时应直接聚焦已有窗格。
+	if got, focusedExisting := m.OpenOrFocusSession(PrimaryID, "sess-2"); !focusedExisting || got != m.Secondary || m.Active() != m.Secondary {
+		t.Fatalf("OpenOrFocusSession 应聚焦已有副窗格：got=%v focusedExisting=%v active=%v", got, focusedExisting, m.Active())
+	}
+
+	// 焦点切换与左右互换（互换后焦点跟随原激活会话）。
+	if !m.SetActive(PrimaryID) || m.Active() != m.Primary {
+		t.Fatal("SetActive(PrimaryID) 失败")
+	}
+	if m.SetActive("ghost") {
+		t.Fatal("SetActive 不应接受未知窗格 ID")
+	}
+	if !m.Swap() {
+		t.Fatal("Swap 应成功")
+	}
+	if m.Primary.SessionID != "sess-2" || m.Secondary.SessionID != "sess-1" {
+		t.Fatalf("Swap 后会话归属异常：primary=%q secondary=%q", m.Primary.SessionID, m.Secondary.SessionID)
+	}
+	if m.Active() != m.Secondary || m.Active().SessionID != "sess-1" {
+		t.Fatalf("Swap 后焦点应继续跟随原激活会话 sess-1，got=%+v", m.Active())
+	}
+
+	// 关闭 Primary 时应把 Secondary 晋升为 Primary 并回退单屏。
+	if !m.ClosePane(PrimaryID) || m.IsSplit() {
+		t.Fatal("ClosePane(PrimaryID) 应回退到单屏")
+	}
+	if m.Primary == nil || m.Primary.ID != PrimaryID || m.Primary.SessionID != "sess-1" || m.Active() != m.Primary {
+		t.Fatalf("关闭 Primary 后应晋升 Secondary：primary=%+v active=%+v", m.Primary, m.Active())
+	}
+}
+
+func TestChatPaneScopedKeyAndWidgetIsolation(t *testing.T) {
+	p1 := NewChatPane(PrimaryID, ModeFull)
+	p2 := NewChatPane(SecondaryID, ModeFull)
+	child := NewChatPane("side-1", ModeChild)
+
+	if p1.ScopedKey("popover") == p2.ScopedKey("popover") {
+		t.Fatalf("主副窗格同类浮层键必须隔离：%q == %q", p1.ScopedKey("popover"), p2.ScopedKey("popover"))
+	}
+	if child.ScopedKey("popover") == p1.ScopedKey("popover") || !child.IsChild() {
+		t.Fatalf("子窗格键与模式异常：key=%q isChild=%v", child.ScopedKey("popover"), child.IsChild())
+	}
+
+	// 通过真实 MyGo Tester 在同一帧内用相同局部名 "counter" 挂载两个窗格控件，验证本地状态 100% 隔离。
+	var countA, countB int
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Fill().Children(func() {
+			btnA := ui.ButtonBase(p1.Key(c, "counter")).Size(120, 32).Label("PaneA")
+			localA := ui.Local(btnA, "clicks", func() int { return 0 })
+			btnA.OnClick(func() { *localA++ })
+			countA = *localA
+
+			btnB := ui.ButtonBase(p2.Key(c, "counter")).Size(120, 32).Label("PaneB")
+			localB := ui.Local(btnB, "clicks", func() int { return 0 })
+			btnB.OnClick(func() { *localB++ })
+			countB = *localB
+		})
+	}, 400, 120)
+
+	tester.Frame()
+	if err := tester.Click("PaneA"); err != nil {
+		t.Fatalf("点击 PaneA 失败：%v", err)
+	}
+	tester.Frame()
+	if countA != 1 || countB != 0 {
+		t.Fatalf("点击 PaneA 后仅 PaneA 状态应递增，got countA=%d countB=%d", countA, countB)
+	}
+	if err := tester.Click("PaneB"); err != nil {
+		t.Fatalf("点击 PaneB 失败：%v", err)
+	}
+	tester.Frame()
+	if countA != 1 || countB != 1 {
+		t.Fatalf("点击 PaneB 后应保持双方独立计数，got countA=%d countB=%d", countA, countB)
+	}
+}

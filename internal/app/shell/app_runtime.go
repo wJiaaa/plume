@@ -42,7 +42,7 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return deskbridge.HasModalBackdropOpen(&a.App) || a.HasSessionOverlay() || a.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.ProjectPickerOpen || a.BranchMenuOpen || a.PermMenuOpen || a.ModelMenuOpen ||
 		a.NotifyMenuOpen || a.ContextMenuOpen || a.ThinkingMenuOpen || a.PanelAddMenuOpen ||
-		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.AgentRuntime.Workflow.HasOpenPopover() ||
+		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.EnvCard.OverlayOpen || a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
 		(a.Bus.HasDiagnosticsPopoverOpen != nil && a.Bus.HasDiagnosticsPopoverOpen()) ||
 		(a.Bus.HasDiagnosticsModalOpen != nil && a.Bus.HasDiagnosticsModalOpen())
@@ -78,24 +78,42 @@ func (a *app) onMainWindowFocused() {
 	}
 }
 
-// resolveTurnProjectConfig 根据会话工作区加载完整项目级覆写，返回收紧后的权限模式、Prompt 个性化配置与动态重试策略源。
-func (a *app) resolveTurnProjectConfig(
-	sessionID string,
-	parentID string,
-	cwd string,
-	modelName string,
+// effectivePermissionFor 按目标工作目录解析项目分层收紧后的实际权限档位，避免后台/分屏会话串读 CurrentID 权限。
+func (a *app) effectivePermissionFor(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string) {
+	global := a.Prefs.ResolvedPermissionMode()
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return global, false, nil
+	}
+	cfg := sidebarproj.EffectiveProjectConfigFor(&a.App, cwd)
+	eff, tight := project.EffectivePermission(string(global), cfg.PermissionMode)
+	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
+}
+
+// resolveTurnProjectConfigWithTightened 检测目标目录的项目配置是否收紧了权限（含全局 ask 下项目显式锁定 ask，阻止计划批准提权至 auto）。
+func (a *app) resolveTurnProjectConfigWithTightened(
+	sessionID, parentID, cwd, modelName string,
 	globalSnap project.GlobalSnapshot,
-	globalPerm agent.PermissionMode,
-) (agent.PermissionMode, agent.PromptConfig, func() llm.RetryPolicy) {
-	effPerm := globalPerm
+	basePerm agent.PermissionMode,
+) (agent.PermissionMode, bool, agent.PromptConfig, func() llm.RetryPolicy) {
+	effPerm := basePerm
+	tightened := false
 	inst := globalSnap.CustomInstructions
 	tone := prompt.NormalizeTone(globalSnap.Tone)
 	var retryOverride *project.RetryPolicyConfig
 
-	if cwd != "" {
+	if cwd = strings.TrimSpace(cwd); cwd != "" {
 		cfg := project.LoadProjectConfigWithGlobal(cwd, globalSnap)
-		eff, _ := project.EffectivePermission(string(globalPerm), cfg.PermissionMode)
+		eff, tight := project.EffectivePermission(string(basePerm), cfg.PermissionMode)
 		effPerm = agent.NormalizePermissionMode(agent.PermissionMode(eff))
+		tightened = tight
+		if !tightened && basePerm == agent.PermissionAsk {
+			probeSnap := globalSnap
+			probeSnap.PermissionMode = project.PermAuto
+			if _, autoTight := project.EffectivePermission(project.PermAuto, project.LoadProjectConfigWithGlobal(cwd, probeSnap).PermissionMode); autoTight {
+				tightened = true
+			}
+		}
 		if p := cfg.Effective.Personalization; p != nil {
 			if p.CustomInstructions != nil {
 				inst = *p.CustomInstructions
@@ -128,7 +146,17 @@ func (a *app) resolveTurnProjectConfig(
 			return state.ApplyProjectRetryPolicy(baseFn(), ov)
 		}
 	}
-	return effPerm, promptCfg, retrySource
+	return effPerm, tightened, promptCfg, retrySource
+}
+
+// resolveTurnProjectConfig 根据会话工作区加载完整项目级覆写，返回收紧后的权限模式、Prompt 个性化配置与动态重试策略源。
+func (a *app) resolveTurnProjectConfig(
+	sessionID, parentID, cwd, modelName string,
+	globalSnap project.GlobalSnapshot,
+	globalPerm agent.PermissionMode,
+) (agent.PermissionMode, agent.PromptConfig, func() llm.RetryPolicy) {
+	effPerm, _, promptCfg, retrySrc := a.resolveTurnProjectConfigWithTightened(sessionID, parentID, cwd, modelName, globalSnap, globalPerm)
+	return effPerm, promptCfg, retrySrc
 }
 
 // resolveAutoTitleTarget 按独立 TitleModel 偏好解析标题生成目标模型；
@@ -164,35 +192,9 @@ func (a *app) executeBuiltinCompact(note string, setText func(string)) {
 }
 
 func (a *app) executeCompactForSession(sessionID, note string, clearDraft func(), pushToast func(ui.Toast)) {
-	var view *state.SessionView
-	if sessionID != "" {
-		view = a.Views[sessionID]
-	} else {
-		view = a.CurrentView()
-	}
-	var turnModel agent.Model
-	windowTokens := 128_000
-	if view != nil && view.Id != "" {
-		if mdl, ok := chatmodelmenu.ModelForSession(&a.App, view.Id); ok {
-			turnModel = setproviders.CreateTurnModel(&a.App, mdl)
-			if mdl.ContextTokens > 0 {
-				windowTokens = mdl.ContextTokens
-			}
-		}
-	}
-	hasAtt := view != nil && view.Id == a.CurrentID && (len(a.Attachments) > 0 || len(a.Quotes) > 0)
-	turnhost.RunManualCompaction(turnhost.ManualCompactDeps{
-		App:            &a.App,
-		View:           view,
-		Agent:          a.Agent,
-		Model:          turnModel,
-		WindowTokens:   windowTokens,
-		Note:           note,
-		HasAttachments: hasAtt,
-		ClearDraft:     clearDraft,
-		PushToast:      pushToast,
-		Update:         a.Update,
-	})
+	turnhost.ExecuteCompactForSession(&a.App, sessionID, note, func(mdl state.ComposerModel) agent.Model {
+		return setproviders.CreateTurnModel(&a.App, mdl)
+	}, clearDraft, pushToast)
 }
 
 // setGateway 换上 Magpie 写进来的网关，挑出输入框用的模型：

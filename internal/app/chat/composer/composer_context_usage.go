@@ -1,8 +1,9 @@
-// composer_context_usage.go 计算当前或指定会话的上下文窗口用量、实测增量累加与多色分段明细。
+// composer_context_usage.go 计算当前或指定会话的上下文窗口用量、历史输入翻阅与命令参数提示。
 package composer
 
 import (
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,6 +18,13 @@ import (
 
 func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
 	return a.contextUsageForSession(a.CurrentID)
+}
+
+func (a *view) contextUsageForPane(pc paneComposer) (state.ContextUsageInfo, bool) {
+	if pc.sid == "" && !pc.isLegacy {
+		return state.ContextUsageInfo{}, false
+	}
+	return a.contextUsageForSession(pc.sid)
 }
 
 func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo, bool) {
@@ -65,7 +73,7 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 
 // contextTargetModel 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
 func (a *view) contextTargetModel(sessionID string) (state.ComposerModel, bool) {
-	if sessionID != "" && sessionID != a.CurrentID && a.Bus.ModelForSession != nil {
+	if sessionID != "" && a.Bus.ModelForSession != nil {
 		if m, ok := a.Bus.ModelForSession(sessionID); ok {
 			return m, true
 		}
@@ -133,16 +141,20 @@ func mergePostUsageDelta(segments []state.ContextSegment, extra int) []state.Con
 	return append(segments, state.ContextSegment{Key: "messages", Tokens: extra})
 }
 
-// buildContextRingTrigger 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
-func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInfo, p theme.Palette) {
+// buildContextRingTriggerFor 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
+func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info state.ContextUsageInfo, p theme.Palette) {
 	m := locales.In(c.Locale())
 	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
 	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
-	btn := ui.ButtonBase(c.Key("ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
+	btn := ui.ButtonBase(pc.key(c, "ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
 		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
-		Bind(&a.ContextBtnHandle)
+		Bind(&pc.cp.ContextBtnHandle)
+	if pc.isLegacy {
+		btn.Bind(&a.ContextBtnHandle)
+	}
 	p.Hover(btn)
-	if a.ContextMenuOpen || btn.Hovered() {
+	menuOpenHere := a.ContextMenuOpen && (a.AnchorPaneID == "" || a.AnchorPaneID == pc.cp.ID)
+	if menuOpenHere || btn.Hovered() {
 		btn.Opacity(1.0)
 	} else {
 		btn.Opacity(0.80)
@@ -185,8 +197,105 @@ func (a *view) buildContextRingTrigger(c *ui.Context, info state.ContextUsageInf
 		}
 	})
 	btn.OnClick(func() {
-		open := !a.ContextMenuOpen
+		open := !menuOpenHere
 		a.CloseTransientPopovers()
 		a.ContextMenuOpen = open
+		if open {
+			a.SetAnchorPane(pc.cp)
+		} else {
+			a.ClearAnchorPane()
+		}
 	})
+}
+
+// userInputHistoryFor 收集指定会话视图中用户发过的历史文案（最新在前），供空输入框 ↑/↓ 翻阅。
+func (a *view) userInputHistoryFor(view *state.SessionView) []string {
+	if view == nil {
+		return nil
+	}
+	var out []string
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		if view.Messages[i].Mine {
+			if t := strings.TrimSpace(view.Messages[i].SpokenText()); t != "" {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// activeCommandArgHint 在输入行首已构成无参数 /命令且该命令声明了 argument-hint 时返回提示内容。
+func (a *view) activeCommandArgHint(m locales.Messages) (string, string, bool) {
+	return a.activeCommandArgHintFor(m, a.composerBinding(a.ActivePane()))
+}
+
+func (a *view) activeCommandArgHintFor(m locales.Messages, pc paneComposer) (string, string, bool) {
+	invName, cmdName, argHint, hasHint := kit.ResolveCommandArgHint(m, pc.draft.Input, pc.ac.Commands)
+	if invName == "" {
+		return "", "", false
+	}
+	wantKey := pc.cwd + "\x00" + a.DataDir
+	if invName != "clear" && invName != "commands" && invName != "compact" && invName != "plan" && (pc.ac.ExtCacheKey != wantKey || pc.ac.ExtCacheAt.IsZero()) {
+		a.ensureLocalExtensionsLoadedFor(pc)
+	}
+	if !hasHint {
+		return "", "", false
+	}
+	return cmdName, argHint, true
+}
+
+// handleComposerHistoryKeyFor 处理空框 ↑/↓/Esc 翻阅历史用户消息，统一读写目标窗格 ComposerField 并同步到独立窗。
+func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.SessionView, key ui.Key, mods ui.Modifiers) bool {
+	curText := pc.draft.ComposerField.Markdown()
+	if *pc.histCursor >= 0 {
+		hist := a.userInputHistoryFor(targetView)
+		if *pc.histCursor >= len(hist) || curText != hist[*pc.histCursor] {
+			*pc.histCursor = -1
+			pc.draft.InputHistoryBackup = ""
+		}
+	}
+	setHistoryText := func(text string) {
+		pc.draft.ComposerField.SetMarkdown(text, &pc.draft.Input)
+		if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
+			a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+		}
+	}
+	if key == ui.KeyUp && mods == 0 && len(pc.draft.Attachments) == 0 && (strings.TrimSpace(curText) == "" || *pc.histCursor >= 0) {
+		hist := a.userInputHistoryFor(targetView)
+		if len(hist) > 0 {
+			if *pc.histCursor < 0 {
+				pc.draft.InputHistoryBackup = curText
+				*pc.histCursor = 0
+			} else if *pc.histCursor+1 < len(hist) {
+				*pc.histCursor++
+			} else if *pc.histCursor >= len(hist) {
+				*pc.histCursor = len(hist) - 1
+			}
+			setHistoryText(hist[*pc.histCursor])
+			return true
+		}
+		*pc.histCursor = -1
+	}
+	if key == ui.KeyDown && mods == 0 && *pc.histCursor >= 0 {
+		hist := a.userInputHistoryFor(targetView)
+		if *pc.histCursor >= len(hist) {
+			*pc.histCursor = len(hist) - 1
+		}
+		*pc.histCursor--
+		if *pc.histCursor < 0 {
+			setHistoryText(pc.draft.InputHistoryBackup)
+			pc.draft.InputHistoryBackup = ""
+		} else {
+			setHistoryText(hist[*pc.histCursor])
+		}
+		return true
+	}
+	if key == ui.KeyEscape && mods == 0 && *pc.histCursor >= 0 {
+		backup := pc.draft.InputHistoryBackup
+		*pc.histCursor = -1
+		pc.draft.InputHistoryBackup = ""
+		setHistoryText(backup)
+		return true
+	}
+	return false
 }

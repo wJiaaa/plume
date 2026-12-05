@@ -48,7 +48,11 @@ func decodeWorkspaceFileQuery(raw string) (string, bool) {
 }
 
 func (a *view) touchedWorkspacePaths(cwd, written string) []state.WorkspacePathMatch {
-	view := a.CurrentView()
+	return a.touchedWorkspacePathsFor(cwd, a.ActiveSessionID(), written)
+}
+
+func (a *view) touchedWorkspacePathsFor(cwd, sessionID, written string) []state.WorkspacePathMatch {
+	view := a.sessionViewFor(sessionID)
 	query, ok := workspaceRelativePath(cwd, written)
 	if !ok || view == nil || len(view.TouchedFiles) == 0 {
 		return nil
@@ -68,12 +72,43 @@ func (a *view) touchedWorkspacePaths(cwd, written string) []state.WorkspacePathM
 	return matches
 }
 
+func (a *view) extraFoldersFor(sessionID, cwd string) []string {
+	if sessionID != "" {
+		if _, ok := a.FindSession(sessionID); ok {
+			if p := a.ProjectForSession(sessionID); p != nil {
+				return p.ExtraFolders()
+			}
+			if cwd != "" {
+				if p, _ := a.FindProjectByPath(cwd); p != nil {
+					return p.ExtraFolders()
+				}
+			}
+			return nil
+		}
+	}
+	if cwd != "" {
+		if p, _ := a.FindProjectByPath(cwd); p != nil {
+			return p.ExtraFolders()
+		}
+	}
+	if sessionID == "" {
+		if p := a.CurrentProject(); p != nil {
+			return p.ExtraFolders()
+		}
+	}
+	return nil
+}
+
 // parseWorkspaceFileRef 供同步逻辑与单元测试解析可达路径；界面渲染热路径使用后台索引版本 resolveWorkspaceFileRef。
 func (a *view) parseWorkspaceFileRef(cwd, raw string) state.WorkspaceFileRef {
-	return a.parseWorkspaceFileRefFor(cwd, raw, true)
+	return a.parseWorkspaceFileRefForSession(cwd, a.ActiveSessionID(), raw, true)
 }
 
 func (a *view) parseWorkspaceFileRefFor(cwd, raw string, allowFuzzy bool) state.WorkspaceFileRef {
+	return a.parseWorkspaceFileRefForSession(cwd, a.ActiveSessionID(), raw, allowFuzzy)
+}
+
+func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allowFuzzy bool) state.WorkspaceFileRef {
 	trimmed := strings.TrimSpace(raw)
 	// 内部已鉴权工作区外文件签：仅接受本进程 CodeLink 用随机 Nonce 签发的令牌，彻底阻止恶意 Markdown 伪造。
 	if strings.HasPrefix(trimmed, LocalLinkScheme) {
@@ -111,12 +146,10 @@ func (a *view) parseWorkspaceFileRefFor(cwd, raw string, allowFuzzy bool) state.
 			canonAbs := workspace.Canonical(ref.AbsPath)
 			inWorkspace := workspace.WithinOrIs(canonCWD, canonAbs)
 			if !inWorkspace {
-				if p := a.CurrentProject(); p != nil {
-					for _, extra := range p.ExtraFolders() {
-						if workspace.WithinOrIs(extra, canonAbs) {
-							inWorkspace = true
-							break
-						}
+				for _, extra := range a.extraFoldersFor(sessionID, cwd) {
+					if workspace.WithinOrIs(extra, canonAbs) {
+						inWorkspace = true
+						break
 					}
 				}
 			}
@@ -218,6 +251,10 @@ func (a *view) parseWorkspaceFileRefFor(cwd, raw string, allowFuzzy bool) state.
 }
 
 func (a *view) resolveWorkspaceFileRefUncached(cwd, raw string, services ui.Services) (state.WorkspaceFileRef, bool) {
+	return a.resolveWorkspaceFileRefUncachedFor(cwd, a.ActiveSessionID(), raw, services)
+}
+
+func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, services ui.Services) (state.WorkspaceFileRef, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, LocalLinkScheme) {
 		ref, ok := decodeLocalFileLinkDest(trimmed)
@@ -247,7 +284,7 @@ func (a *view) resolveWorkspaceFileRefUncached(cwd, raw string, services ui.Serv
 	}
 	if len(matches) == 0 {
 		if safe, indexed := MarkdownWorkspaceIndexes.PathSafe(cwd, query); indexed && safe {
-			matches = a.touchedWorkspacePaths(cwd, query)
+			matches = a.touchedWorkspacePathsFor(cwd, sessionID, query)
 		}
 	}
 	if len(matches) > 0 {

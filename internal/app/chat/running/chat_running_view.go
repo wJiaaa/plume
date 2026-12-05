@@ -27,10 +27,13 @@ import (
 // - 正在流式输出正文时占 24px 透明槽不晃动，断流满 2 秒重新浮现；
 // - 思考与流式工具参数均驱动进展、心电图、估算 token 与速率，不再满 15s 误报静候回音；
 // - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + CountUp 缓走。
-func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, turnMsgs []*state.ChatMessage, m *state.ChatMessage, p theme.Palette) {
+func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, m *state.ChatMessage, p theme.Palette) {
 	msgs := locales.In(c.Locale())
 	reduced := a.ReduceMotion(c)
 	sid := a.CurrentID
+	if cp != nil {
+		sid = cp.SessionID
+	}
 	if view != nil && view.Id != "" {
 		sid = view.Id
 	}
@@ -41,7 +44,7 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 		} else if reqKind == statewf.RequestKindPlan {
 			waitText = msgs.ChatWaitingPlan()
 		}
-		ui.Row(c.Key("run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(paneKey(cp, c, "run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 			anim.DrawStatusSpinner(c, 14, p.InkMuted, reduced)
 			ui.Text(c, waitText).FontSize(13).TextColor(p.InkMuted).SingleLine()
 		})
@@ -79,7 +82,7 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 		if !m.Done {
 			c.After(runningRowStall - proseQuiet)
 		}
-		ui.Box(c.Key(fmt.Sprintf("run-slot-%d", turnKey))).Height(24)
+		ui.Box(paneKey(cp, c, fmt.Sprintf("run-slot-%d", turnKey))).Height(24)
 		return
 	}
 
@@ -118,7 +121,7 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 	idlePhrase := runningPhraseForMood(mood, elapsed)
 	factKey, factText := "idle", ""
 	if !retrying && toolsBusy {
-		factText = chattools.DescribeRunningCallsFor(msgs, activeCalls, a.CurrentSessionCWD())
+		factText = chattools.DescribeRunningCallsFor(msgs, activeCalls, a.SessionCWD(sid))
 		if len(activeCalls) == 1 && activeCalls[0].Id != "" {
 			factKey = activeCalls[0].Id
 		} else if len(activeCalls) > 1 {
@@ -142,7 +145,7 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 	}
 
 	// 按回合首条消息建 key：跨多步工具调用不卸载重挂，思考球、650ms 保持与读数缓走全程连贯。
-	row := ui.Row(c.Key(fmt.Sprintf("run-%d", turnKey))).Height(24).AlignItems(ui.Center).Clip()
+	row := ui.Row(paneKey(cp, c, fmt.Sprintf("run-%d", turnKey))).Height(24).AlignItems(ui.Center).Clip()
 	anim.AnimateArrivalFade(c, row, motion.DurationSmall, motion.EaseOut, reduced)
 
 	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
@@ -191,7 +194,7 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 	sep := anim.PlumeReadoutSeparator(c, p)
 
 	row.Children(func() {
-		anim.DrawThinkingOrbForMood(c.Key("run-orb"), 20, mood, p, reduced)
+		anim.DrawThinkingOrbForMood(paneKey(cp, c, "run-orb"), 20, mood, p, reduced)
 		if shownPhrase != "" {
 			// 有调用在跑时那一句扫光（faint→ink，对齐 .plume-glide）；闲话是这一行的 muted 色，不扫。
 			baseCol := p.InkMuted
@@ -199,15 +202,15 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 				baseCol = p.InkFaint
 			}
 			ui.Box(c).Width(8).Shrink(0)
-			anim.PlumeSwapText(c, fmt.Sprintf("run-swap-%d", turnKey), phraseKey, shownPhrase, 13, baseCol, p.Ink, phraseGlide, reduced)
+			anim.PlumeSwapText(c, paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), phraseKey, shownPhrase, 13, baseCol, p.Ink, phraseGlide, reduced)
 		}
-		anim.PlumeReadout(c, p, "run-elapsed", true, shownPhrase != "", sep, reduced, readoutText(kit.FormatElapsed(elapsed)))
-		anim.PlumeReadout(c, p, "run-tokens", shownTokens > 0, true, sep, reduced, readoutText("↓ "+kit.FormatTokens(shownTokens)+" tokens"))
-		anim.PlumeReadout(c, p, "run-rate", (streaming || inToolStage) && shownRate >= 0.05, true, sep, reduced, readoutText(fmt.Sprintf("%.1f tok/s", shownRate)))
-		anim.PlumeReadout(c, p, "run-trace", streaming && run.SeenProgress && len(run.Arrivals) > 0, true, sep, reduced, func() {
+		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-elapsed"), true, shownPhrase != "", sep, reduced, readoutText(kit.FormatElapsed(elapsed)))
+		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-tokens"), shownTokens > 0, true, sep, reduced, readoutText("↓ "+kit.FormatTokens(shownTokens)+" tokens"))
+		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-rate"), (streaming || inToolStage) && shownRate >= 0.05, true, sep, reduced, readoutText(fmt.Sprintf("%.1f tok/s", shownRate)))
+		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-trace"), streaming && run.SeenProgress && len(run.Arrivals) > 0, true, sep, reduced, func() {
 			anim.DrawStreamTrace(c, run.Arrivals, p.Accent, reduced)
 		})
-		anim.PlumeReadout(c, p, "run-stage", statusText != "", true, sep, reduced, func() {
+		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-stage"), statusText != "", true, sep, reduced, func() {
 			if shownStatus.text == "" {
 				return
 			}
@@ -217,7 +220,7 @@ func (a *view) buildRunningIndicator(c *ui.Context, view *state.SessionView, tur
 				litCol = p.Warning.Mix(p.Ink, 0.45)
 			}
 			// 换了一种状态才滚；停住时秒数在走只缓宽度（对齐 RollWords rollKey）。
-			anim.PlumeRollText(c, fmt.Sprintf("run-stage-%d", turnKey), shownStatus.key, shownStatus.text, 13, baseCol, litCol, true, reduced)
+			anim.PlumeRollText(c, paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)), shownStatus.key, shownStatus.text, 13, baseCol, litCol, true, reduced)
 		})
 	})
 }

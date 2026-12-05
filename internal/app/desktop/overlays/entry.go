@@ -28,6 +28,11 @@ func BuildEnvironmentToggle(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildEnvironmentToggle(c, p)
 }
 
+// BuildEnvironmentToggleFor 为指定分屏会话渲染带窗格键隔离的环境卡片开关按钮。
+func BuildEnvironmentToggleFor(a *state.App, c *ui.Context, p theme.Palette, sessionID, keyPrefix string, focused bool) {
+	(&view{App: a}).buildEnvironmentToggleFor(c, p, sessionID, keyPrefix, focused)
+}
+
 func BuildGlobalOverlays(a *state.App, c *ui.Context, p theme.Palette, drawerTop float32) {
 	(&view{App: a}).buildGlobalOverlays(c, p, drawerTop)
 }

@@ -44,11 +44,24 @@ func (a *view) measureMarkdownTable(
 	cwd string,
 	imageRev uint64,
 ) *TableMeasureCache {
+	return a.measureMarkdownTableFor(c, wrapBox, d, tableIdx, th, padX, minCellW, cwd, a.ActiveSessionID(), imageRev)
+}
+
+func (a *view) measureMarkdownTableFor(
+	c *ui.Context,
+	wrapBox ui.Element,
+	d *parser.Document,
+	tableIdx int,
+	th *markdown.Theme,
+	padX, minCellW float32,
+	cwd, sessionID string,
+	imageRev uint64,
+) *TableMeasureCache {
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
 	mc := ui.Local(wrapBox, "mdtbl-measure", func() TableMeasureCache { return TableMeasureCache{} })
 	src := d.Source()[b.Start:b.End]
-	resolveRev := filelink.WorkspaceResolveRevision(a.App)
+	resolveRev := filelink.WorkspaceResolveRevisionFor(a.App, sessionID)
 	linkIconRev := filelink.MarkdownWorkspaceIndexes.Revision.Load()
 	if mc.valid &&
 		mc.tableIdx == tableIdx &&

@@ -40,34 +40,46 @@ func BuildSections(c *ui.Context, p theme.Palette, m locales.Messages, st *State
 	return sections
 }
 
-// BuildCard 在转录区右上角渲染实底环境卡片（空处点击穿透至下方消息流）：
-// 负责会话/目录切换重置、150ms/120ms 右上角锚点缩放淡变、卡片任意位置右键唤起显隐菜单、五段分区排布与空态恢复按钮。
+// BuildCard 渲染实底环境卡片：
+// 宽屏并排态（ModeDocked 且展开）直接以流式子元素落位在右侧独立槽位中，不遮挡消息流；
+// 窄屏悬浮态（ModeOverlay）与兼容悬浮态（ModeFloating）或宽屏退场过渡期以右上角浮层渲染（空处点击穿透），
+// 两态统一施加随明暗平滑过渡的轻盈双层阴影，并在窄屏悬浮态下支持点击外部或按 Esc 自动收起。
 func BuildCard(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, stageWidth float32, sections []SectionSnapshot) {
 	if st == nil {
 		return
 	}
 	st.ResetForSession(host.SessionID, host.CWD)
 
+	wantOpen := st.IsEffectiveOpen(host.Mode, host.Prefs)
+	// 右侧并排栏在展开/稳态/滑出收起期间均由外壳的弹簧宽度 + 淡入遮罩驱动动效，
+	// 此处不再叠第二层离屏缩放，确保滑出过程卡片内容完整不闪空。
+	dockedFlow := st.DockedActive
+	var progress float32
+	var moving bool
+	if dockedFlow {
+		progress = 1
+		st.OverlayVisible = false
+	} else {
+		reduced := host.Reduced || p.Reduced
+		var remaining time.Duration
+		progress, moving, remaining = st.Motion.SyncWithDuration(
+			c.Now(),
+			wantOpen,
+			reduced,
+			theme.CardEnterDuration,
+			theme.CardExitDuration,
+		)
+		if !wantOpen && !moving && progress <= cardUnmountEpsilon {
+			st.LastCardHeight = 0
+			st.OverlayVisible = false
+			return
+		}
+		if moving && remaining > 0 {
+			c.After(remaining)
+		}
+		st.OverlayVisible = wantOpen
+	}
 	reduced := host.Reduced || p.Reduced
-	progress, moving, remaining := st.Motion.SyncWithDuration(
-		c.Now(),
-		host.Prefs.Open,
-		reduced,
-		theme.CardEnterDuration,
-		theme.CardExitDuration,
-	)
-	if !host.Prefs.Open && !moving && progress <= cardUnmountEpsilon {
-		st.LastCardHeight = 0
-		return
-	}
-	if moving && remaining > 0 {
-		c.After(remaining)
-	}
-
-	laneW := cardLaneMaxWidth
-	if stageWidth > 0 {
-		laneW = min(cardLaneMaxWidth, max(cardLaneMinWidth, stageWidth-cardLaneInset*2))
-	}
 
 	headSections := VisibleSectionsByPlace(host.Prefs, sections, PlaceHead)
 	vcsSections := VisibleSectionsByPlace(host.Prefs, sections, PlaceVCS)
@@ -79,22 +91,33 @@ func BuildCard(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 	footSections := VisibleSectionsByPlace(host.Prefs, sections, PlaceFoot)
 	hasAny := HasAnyVisibleContent(host.Prefs, sections)
 
-	lane := ui.Column(c.Key("env-card-lane")).Absolute().
-		Top(cardLaneInset).Right(cardLaneInset).Bottom(cardLaneInset).
-		Width(laneW).PassThrough().ZIndex(cardLaneZIndex)
-	lane.Children(func() {
+	renderCard := func() {
 		card := ui.Column(c.Key("env-card")).FillWidth().MaxHeightPercent(100).
 			Radius(p.RCard).Border(1, p.LineFloat).Background(CardSurfaceColor(p)).Clip()
+		if dockedFlow {
+			card.Shrink(1).MinHeight(0)
+		}
+		p.ApplyPopoverShadow(card)
 		cardHandle := ui.Local(card, "env-card-handle", func() ui.Handle { return ui.Handle{} })
 		card.Bind(cardHandle)
 
-		// 仅在开合动效期间挂载离屏缩放淡变效果，完全展开稳态零离屏纹理开销。
-		if moving || progress < cardSettledEpsilon {
+		// 仅在悬浮开合动效期间挂载离屏缩放淡变效果，完全展开稳态与并排滑行态零离屏纹理开销。
+		if !dockedFlow && (moving || progress < cardSettledEpsilon) {
 			card.Effect(theme.DialogScaleFadeEffectAt(&st.Motion, 1, 0, ui.Point{X: 2, Y: 2}))
 		}
-		if !host.Prefs.Open {
+		if !wantOpen || (dockedFlow && host.Mode != ModeDocked) {
 			card.IgnoreInput(true)
 		} else {
+			if host.Mode == ModeOverlay {
+				hasSubOverlay := st.HasOpenOverlay() || host.HasOpenSubMenu
+				if !hasSubOverlay && !st.TogglePressedInside && (card.PressedOutside() || c.Shortcut(0, ui.KeyEscape)) {
+					st.OverlayOpen = false
+					st.CloseMenus()
+					if host.OnCloseSubMenus != nil {
+						host.OnCloseSubMenus()
+					}
+				}
+			}
 			// 通过捕获阶段的 ObserveInput 监听右键按下，确保点击卡片内子按钮或空白内衬均稳定弹出显隐菜单。
 			card.ObserveInput(func(ev ui.InputEvent) {
 				if ev.Kind != ui.InputPointerDown || ev.Button != 1 || st.SectionsMenu {
@@ -130,14 +153,28 @@ func BuildCard(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 				buildCardBand(c, p, "env-card-foot", footSections, hasBefore)
 			}
 		})
-		if host.Prefs.Open {
+		if wantOpen {
 			if b := cardHandle.Bounds(c); b.H > 0 {
 				st.LastCardHeight = b.H
 			}
 		} else {
 			st.LastCardHeight = 0
 		}
-	})
+	}
+
+	if dockedFlow {
+		renderCard()
+		return
+	}
+
+	laneW := cardLaneMaxWidth
+	if stageWidth > 0 {
+		laneW = min(cardLaneMaxWidth, max(cardLaneMinWidth, stageWidth-cardLaneInset*2))
+	}
+	lane := ui.Column(c.Key("env-card-lane")).Absolute().
+		Top(cardLaneInset).Right(cardLaneInset).Bottom(cardLaneInset).
+		Width(laneW).PassThrough().ZIndex(cardLaneZIndex)
+	lane.Children(renderCard)
 }
 
 func buildCardBand(c *ui.Context, p theme.Palette, key string, sections []SectionSnapshot, withTopBorder bool) {

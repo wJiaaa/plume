@@ -4,21 +4,19 @@ package turnhost
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/commands"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -82,8 +80,9 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 					RequestID: reqCopy.ID,
 				}
 				// 宽窗口下提交计划等批时自动展开/刷新右侧「计划面板」方便阅读与划线留评；
-				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板。
-				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || reqCopy.SessionID == a.CurrentID) {
+				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板；
+				// 可见性统一走 deskwin.IsSessionVisible，兼容双会话分屏与独立会话窗。
+				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
 					a.Bus.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
 			}
@@ -137,11 +136,7 @@ func removePendingHumanRequest(a *state.App, id string) {
 // ResolveAskUser 将用户在 ask_user 卡片上的作答送回等待中的工具协程。
 func ResolveAskUser(a *state.App, id string, reply statewf.AskUserReply) {
 	raw, _ := json.Marshal(reply)
-	settleHumanRequest(a, id, workflow.HumanResponse{
-		Payload:  raw,
-		Declined: reply.Declined,
-		Expired:  reply.Expired,
-	})
+	settleHumanRequest(a, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
 }
 
 // ResolvePlanApproval 将用户在计划审批卡上的决策（接受/自动/新会话/修订/拒绝）送回等待中的 submit_plan。
@@ -154,11 +149,7 @@ func ResolvePlanApproval(a *state.App, id string, reply statewf.PlanReply) {
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
 	}
 	raw, _ := json.Marshal(reply)
-	settleHumanRequest(a, id, workflow.HumanResponse{
-		Payload:  raw,
-		Declined: reply.Declined,
-		Expired:  reply.Expired,
-	})
+	settleHumanRequest(a, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
 }
 
 func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
@@ -192,125 +183,18 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 	}
 }
 
-// BuildPlanSessionLauncher 构造「在新会话中执行计划」启动器；任一步失败均返回 error 且绝不在原会话续跑。
-func BuildPlanSessionLauncher(
-	a *state.App,
-	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
-) workflow.PlanSessionLauncher {
-	return func(ctx context.Context, req workflow.PlanHandoffRequest) (string, error) {
-		if a == nil || a.Store == nil || a.Update == nil || startTurn == nil {
-			return "", fmt.Errorf("plan handoff host unavailable")
-		}
-		src, err := a.Store.Get(ctx, req.SourceSessionID)
-		if err != nil {
-			return "", err
-		}
-		created, err := a.Store.CreateInProject(ctx, src.ProjectID, src.CWD)
-		if err != nil {
-			return "", err
-		}
-		if title := strings.TrimSpace(req.Title); title != "" {
-			if renamed, rErr := a.Store.Rename(ctx, created.ID, title); rErr == nil {
-				created = renamed
-			}
-		}
-		chosenModelID := strings.TrimSpace(req.ModelID)
-		if chosenModelID == "" {
-			chosenModelID = src.Model
-		}
-		if chosenModelID != "" {
-			if updated, mErr := a.Store.SetModelAndThinking(ctx, created.ID, chosenModelID, src.ThinkingEffort); mErr == nil {
-				created = updated
-			}
-		}
-		doneCh := make(chan error, 1)
-		var committed atomic.Bool
-		a.Update(func() {
-			// 若回调排队期间 ctx 已取消，绝不插回已删会话或启动幽灵回合。
-			if ctx.Err() != nil {
-				doneCh <- ctx.Err()
-				return
-			}
-			// 解析目标模型：优先完整模型 ID，兼容裸 ModelID，并归一化写回新会话记录。
-			model, ok := resolveHandoffModel(a, chosenModelID)
-			if ok && model.Id != "" && created.Model != model.Id {
-				created.Model = model.Id
-				store, sid, mid, eff := a.Store, created.ID, model.Id, src.ThinkingEffort
-				a.TurnWG.Add(1)
-				go func() {
-					defer a.TurnWG.Done()
-					_, _ = store.SetModelAndThinking(context.Background(), sid, mid, eff)
-				}()
-			}
-			// 先预建并注册视图，再入列 Sessions 并切窗，避免 showSession 误发后台读盘与 startTurn 并发产生重复气泡。
-			view := &state.SessionView{
-				Id:            created.ID,
-				GroupExpanded: map[string]bool{},
-				QnavHovered:   -1,
-			}
-			a.Views[created.ID] = view
-			a.Sessions = append([]session.Summary{created}, a.Sessions...)
-			if !ok {
-				model, ok = chatmodelmenu.ModelForSession(a, created.ID)
-			}
-			if !ok {
-				model, ok = a.ActiveModel()
-			}
-			if !ok {
-				delete(a.Views, created.ID)
-				if len(a.Sessions) > 0 && a.Sessions[0].ID == created.ID {
-					a.Sessions = a.Sessions[1:]
-				}
-				doneCh <- fmt.Errorf("no available model for handoff session")
-				return
-			}
-			// 优先经标准 OpenSession 切换会话（保存旧草稿/面板、更新导航历史、清浮层）。
-			if a.Bus.OpenSession != nil {
-				a.Bus.OpenSession(created.ID)
-			} else {
-				a.CurrentID = created.ID
-			}
-			view.Loading = false
-			committed.Store(true)
-			startTurn(view, req.Prompt, nil, false, model)
-			deskwin.NotifyPopoutWindows(a)
-			doneCh <- nil
-		})
-		var handoffErr error
-		select {
-		case handoffErr = <-doneCh:
-		case <-ctx.Done():
-			handoffErr = ctx.Err()
-		}
-		if handoffErr != nil {
-			// 仅当主线程尚未提交并启动新会话时才回滚删库，避免极窄窗口误删已在跑的新会话。
-			if !committed.Load() {
-				_ = a.Store.Delete(context.WithoutCancel(ctx), created.ID)
-			}
-			return "", handoffErr
-		}
-		return created.ID, nil
-	}
-}
-
-func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) {
-	want = strings.TrimSpace(want)
-	if a == nil || want == "" || len(a.Models) == 0 {
-		return state.ComposerModel{}, false
-	}
-	if idx := a.ModelIndexByID(want); idx >= 0 {
-		return a.Models[idx], true
-	}
-	for _, mdl := range a.Models {
-		if mdl.ModelID == want {
-			return mdl, true
-		}
-	}
-	return state.ComposerModel{}, false
-}
-
-// SendChoiceCardMessage 处理决策选择卡点击发送：1000ms 乐观锁防连点，发送前严格校验运行态与 Agent 可用性。
+// SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
 func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
+	if a == nil {
+		return
+	}
+	SendChoiceCardMessageFor(a, c, a.CurrentID, cardKey, text)
+}
+
+// SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
+// 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
+// 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。
+func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, text string) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -319,20 +203,34 @@ func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
 	if c != nil {
 		nowMs = c.Now().UnixMilli()
 	}
-	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && nowMs-prev < 1000 {
+	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && prev.StartedAt > 0 && nowMs-prev.StartedAt < 1000 && prev.Send == text {
 		return
 	}
-	view := a.CurrentView()
-	if view == nil || a.Agent == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+	view := sessionops.ResolveSessionView(a, sessionID)
+	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
 		return
 	}
-	if _, ok := a.ActiveModel(); !ok {
+	targetSID := strings.TrimSpace(sessionID)
+	if targetSID == "" {
+		targetSID = view.Id
+	}
+	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
 		return
 	}
 	delete(a.AgentRuntime.Workflow.ChoiceError, cardKey)
-	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = nowMs
+	pick := a.AgentRuntime.Workflow.ChoicePicking[cardKey]
+	if pick.Label == "" {
+		pick.Label = strings.TrimSpace(text)
+	}
+	pick.Send = text
+	pick.StartedAt = nowMs
+	pick.SeenRun = view.Cancel != nil
+	pick.SettleAt = 0
+	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
 	a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
 }
 

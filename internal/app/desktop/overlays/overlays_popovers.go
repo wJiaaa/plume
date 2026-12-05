@@ -2,7 +2,10 @@
 package overlays
 
 import (
+	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,32 +17,105 @@ import (
 )
 
 type NotificationEntry struct {
+	ID        string
 	SessionID string
 	Title     string
 	Status    string
 	Color     ui.Color
 	Priority  int
+	Unread    bool
+	OnClick   func(c *ui.Context)
+}
+
+// isSessionVisibleOnScreen 判断会话是否正在主窗单屏、双分屏或独立会话窗中可见，避免对当前可见会话误报未读结果。
+func (a *view) isSessionVisibleOnScreen(sid string) bool {
+	if sid == "" {
+		return false
+	}
+	if a.Bus.IsSessionVisible != nil && a.Bus.IsSessionVisible(sid) {
+		return true
+	}
+	if a.CurrentID == sid {
+		return true
+	}
+	if a.AgentRuntime.Plugins != nil {
+		if sl := a.AgentRuntime.Plugins.ActiveStageLayout(); sl != nil {
+			return slices.Contains(sl.VisibleSessionIDs(), sid)
+		}
+	}
+	return !a.IsCompactWindow() && a.Panes.HasSession(sid)
 }
 
 func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []NotificationEntry {
 	var out []NotificationEntry
+	bySession := map[string]int{}
 	for _, s := range a.Sessions {
 		if s.Archived {
 			continue
 		}
-		title := s.Title
+		target, ok := a.resolveNotificationTarget(s)
+		if !ok {
+			continue
+		}
+		title := target.Title
 		if title == "" {
 			title = m.TrayNewSessionFallback()
 		}
+		visible := a.isSessionVisibleOnScreen(target.ID)
+		var cand NotificationEntry
+		hasCand := false
 		switch {
-		case a.Bus.HasPendingApprovalForSession(s.ID):
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1})
-		case a.SessionActivity(s.ID) == state.ActivityFailed:
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0})
-		case a.SessionActivity(s.ID) == state.ActivityDone:
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1})
+		case a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID):
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1, Unread: true}
+			hasCand = true
+		case !visible && a.SessionActivity(s.ID) == state.ActivityFailed:
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0, Unread: true}
+			hasCand = true
+		case !visible && a.SessionActivity(s.ID) == state.ActivityDone:
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1, Unread: true}
+			hasCand = true
 		case a.IsRunning(s.ID):
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusRunning(), Color: p.Accent, Priority: 2})
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusRunning(), Color: p.Accent, Priority: 2}
+			hasCand = true
+		}
+		if !hasCand {
+			continue
+		}
+		if idx, exists := bySession[target.ID]; exists {
+			if cand.Priority < out[idx].Priority {
+				out[idx] = cand
+			}
+		} else {
+			bySession[target.ID] = len(out)
+			out = append(out, cand)
+		}
+	}
+	if a.AgentRuntime.Plugins != nil {
+		for _, item := range a.AgentRuntime.Plugins.NotificationItems(p, m) {
+			targetSID := strings.TrimSpace(item.SessionID)
+			if targetSID != "" {
+				if sum, ok := a.FindSession(targetSID); ok && isHiddenSubsessionSummary(sum) {
+					if parent, ok := a.resolveNotificationTarget(sum); ok {
+						targetSID = parent.ID
+					} else if item.OnClick == nil {
+						targetSID = ""
+					}
+				}
+			}
+			col := item.Color
+			if col == (ui.Color{}) {
+				col = p.Accent
+			}
+			out = append(out, NotificationEntry{
+				ID:        item.ID,
+				SessionID: targetSID,
+				Title:     item.Title,
+				Status:    item.Status,
+				Color:     col,
+				Priority:  item.Priority,
+				Unread:    item.Unread,
+				OnClick:   item.OnClick,
+			})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Priority < out[j].Priority })
@@ -47,17 +123,45 @@ func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []Notifi
 }
 
 func (a *view) unreadNotificationCount() int {
-	n := 0
+	seenSessions := map[string]bool{}
 	for _, s := range a.Sessions {
 		if s.Archived {
 			continue
 		}
-		if a.Bus.HasPendingApprovalForSession(s.ID) {
-			n++
+		target, ok := a.resolveNotificationTarget(s)
+		if !ok || seenSessions[target.ID] {
+			continue
+		}
+		if a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID) {
+			seenSessions[target.ID] = true
+			continue
+		}
+		if a.isSessionVisibleOnScreen(target.ID) {
 			continue
 		}
 		if act := a.SessionActivity(s.ID); act == state.ActivityDone || act == state.ActivityFailed {
-			n++
+			seenSessions[target.ID] = true
+		}
+	}
+	n := len(seenSessions)
+	if a.AgentRuntime.Plugins != nil {
+		loc := ""
+		if a.ChosenLocale != nil {
+			loc = a.ChosenLocale()
+		}
+		seenPlugin := map[string]bool{}
+		for i, item := range a.AgentRuntime.Plugins.NotificationItems(theme.Palette{}, locales.In(loc)) {
+			if !item.Unread {
+				continue
+			}
+			key := item.ID
+			if key == "" {
+				key = fmt.Sprintf("idx:%d", i)
+			}
+			if !seenPlugin[key] {
+				seenPlugin[key] = true
+				n++
+			}
 		}
 	}
 	return n
@@ -94,9 +198,10 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 					kit.PopoverMenuEmpty(c, m.NotifyEmpty(), p)
 					return
 				}
-				for _, item := range entries {
+				for idx, item := range entries {
 					e := item
-					row := ui.ButtonBase(c.Key("notif-"+e.SessionID)).FillWidth().Padding(8, 8).Radius(rowRadius).
+					rowKey := fmt.Sprintf("notif-%d-%s-%s", idx, e.ID, e.SessionID)
+					row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(rowRadius).
 						Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(e.Title + " · " + e.Status)
 					if row.Hovered() {
 						row.Background(p.CardHover)
@@ -113,7 +218,13 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 					})
 					row.OnClick(func() {
 						a.NotifyMenuOpen = false
-						a.Bus.OpenSession(e.SessionID)
+						if e.OnClick != nil {
+							e.OnClick(c)
+							return
+						}
+						if e.SessionID != "" && a.Bus.OpenSession != nil {
+							a.Bus.OpenSession(e.SessionID)
+						}
 					})
 				}
 			})
@@ -137,8 +248,16 @@ func (a *view) buildRevertConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "revert-ok",
 		ConfirmLabel: m.RevertConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.RevertConfirm = nil },
-		OnConfirm:    func() { a.Bus.ConfirmRevertMessage(c) },
+		OnCancel: func() {
+			a.RevertConfirm = nil
+			a.ClearConfirmTarget()
+		},
+		OnConfirm: func() {
+			a.ClearConfirmTarget()
+			if a.Bus.ConfirmRevertMessage != nil {
+				a.Bus.ConfirmRevertMessage(c)
+			}
+		},
 	})
 }
 
@@ -159,28 +278,43 @@ func (a *view) buildRetryConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "retry-ok",
 		ConfirmLabel: m.RetryConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.RetryConfirm = false },
-		OnConfirm: func() {
+		OnCancel: func() {
 			a.RetryConfirm = false
-			a.Bus.RetryLastTurn()
+			a.ClearConfirmTarget()
+		},
+		OnConfirm: func() {
+			targetSID := a.TargetSessionID
+			a.RetryConfirm = false
+			a.ClearConfirmTarget()
+			if targetSID != "" && a.Bus.RetryLastTurnFor != nil {
+				a.Bus.RetryLastTurnFor(targetSID)
+			} else if a.Bus.RetryLastTurn != nil {
+				a.Bus.RetryLastTurn()
+			}
 		},
 	})
 }
 
 // buildQuotePreviewPopover 对齐旧 Plume QuoteChip.tsx：点开引用签后弹出 6 行完整引文和来源说明。
 func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
-	if a.QuotePreviewID == "" {
+	cp := state.AnchorPane(a.App)
+	draft := &a.ComposerDraftState
+	if cp != nil && !a.IsLegacyPrimaryPane(cp) && cp.Composer.QuotePreviewID != "" {
+		draft = &cp.Composer.ComposerDraftState
+	}
+	if draft.QuotePreviewID == "" {
 		return
 	}
 	var current *state.DraftQuote
-	for i := range a.Quotes {
-		if a.Quotes[i].Id == a.QuotePreviewID {
-			current = &a.Quotes[i]
+	for i := range draft.Quotes {
+		if draft.Quotes[i].Id == draft.QuotePreviewID {
+			current = &draft.Quotes[i]
 			break
 		}
 	}
 	if current == nil {
-		a.QuotePreviewID = ""
+		draft.QuotePreviewID = ""
+		a.ClearAnchorPane()
 		return
 	}
 	m := locales.In(c.Locale())
@@ -192,7 +326,7 @@ func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "quote-preview-popover",
 		AnchorHandle: current.Handle,
-		ColumnHandle: a.ChatPaneHandle,
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthPanel,
@@ -200,7 +334,10 @@ func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 		Surface:      kit.PopoverSurfacePanel,
 		Role:         ui.RoleDialog,
 		Label:        m.QuotePopoverLabel(),
-		OnClose:      func() { a.QuotePreviewID = "" },
+		OnClose: func() {
+			draft.QuotePreviewID = ""
+			a.ClearAnchorPane()
+		},
 		Body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Children(func() {
 				ui.Text(c, current.Text).FontSize(13).LineHeight(1.5).TextColor(p.Ink).MaxLines(6).Selectable()

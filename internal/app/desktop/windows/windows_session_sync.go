@@ -3,6 +3,7 @@ package windows
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
@@ -317,14 +318,58 @@ func (a *view) sessionWindowCommandArgHint(sw *state.SessionPopoutWindow, m loca
 
 // --- 会话可见性与侧栏高亮 ---
 
+var (
+	extraVisibilityMu     sync.RWMutex
+	extraVisibilityChecks = map[*state.App]func(string) bool{}
+)
+
+// SetExtraSessionVisibilityCheck 为指定应用实例注册附加会话可见性判定钩子（如双会话分屏插件），传入 nil 解除注册。
+func SetExtraSessionVisibilityCheck(a *state.App, check func(sessionID string) bool) {
+	if a == nil {
+		return
+	}
+	extraVisibilityMu.Lock()
+	if check == nil {
+		delete(extraVisibilityChecks, a)
+	} else {
+		extraVisibilityChecks[a] = check
+	}
+	extraVisibilityMu.Unlock()
+}
+
+// IsSessionVisibleWith 判断会话是否在主窗当前会话、独立会话窗、已注册双屏检查钩子或给定附加可见集合中可见。
+func IsSessionVisibleWith(a *state.App, sessionID string, extraVisible ...string) bool {
+	return (&view{App: a}).isSessionVisibleWith(sessionID, extraVisible...)
+}
+
+// IsSessionHighlightedInSidebarWith 判断会话在侧栏是否应高亮展示（支持双屏检查钩子与附加可见集合）。
+func IsSessionHighlightedInSidebarWith(a *state.App, sessionID string, extraVisible ...string) bool {
+	return (&view{App: a}).isSessionVisibleWith(sessionID, extraVisible...)
+}
+
 func (a *view) isSessionVisible(sessionID string) bool {
-	if sessionID == "" {
+	return a.isSessionVisibleWith(sessionID)
+}
+
+func (a *view) isSessionVisibleWith(sessionID string, extraVisible ...string) bool {
+	if a == nil || a.App == nil || sessionID == "" {
 		return false
 	}
 	if a.CurrentID == sessionID {
 		return true
 	}
 	if a.SessionWindows != nil && a.SessionWindows[sessionID] != nil {
+		return true
+	}
+	for _, id := range extraVisible {
+		if id == sessionID {
+			return true
+		}
+	}
+	extraVisibilityMu.RLock()
+	check := extraVisibilityChecks[a.App]
+	extraVisibilityMu.RUnlock()
+	if check != nil && check(sessionID) {
 		return true
 	}
 	return false

@@ -1,4 +1,4 @@
-// agent_runtime.go 集中承载 Phase 3 Agent 认知内核共享运行态（身份预设、临时目录、项目配置告警去重与上下文分段模型）。
+// agent_runtime.go 集中承载 Phase 3 Agent 认知内核共享运行态、审批认领管理器与多会话协作运行时句柄。
 package state
 
 import (
@@ -7,8 +7,11 @@ import (
 	statediag "plume/internal/app/state/diagnostics"
 	envreg "plume/internal/app/state/environment/registry"
 	stateext "plume/internal/app/state/extensions"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
@@ -92,7 +95,113 @@ type AgentRuntimeState struct {
 	SettingsWebSearch any
 	SettingsIndex     any
 	SettingsMemory    any
+
+	// 内置插件微内核与设置页运行态
+	Plugins               *stateplugins.Registry
+	SettingsPlugins       any // 惰性持有 *settings/dialog/plugins.State，经 StateFor 强类型访问
+	SettingsPluginsActive bool
+	PluginToggleFn        func(id string, enabled bool) error // 由 shell/builtin 装配的热启停入口
+
+	// M2 多会话协作运行时句柄（惰性经 EnsureCollabRuntime 初始化）
+	ApprovalClaims *ApprovalClaims
+	CollabHub      *delivery.CollabHub
+	TurnCauses     *delivery.CauseTracker
+	LetterLedger   *delivery.LetterLedger
+	SpawnedReports *delivery.SpawnedReportTracker
+	ChildTasks     *delivery.ChildTaskTracker
+	PeerPacer      *guard.PeerPacer
+	Waiters        guard.PendingWaiters
 }
+
+// EnsureCollabRuntime 惰性初始化多会话协作运行时的全部线程安全核心句柄，已装配字段保持不变。
+func (r *AgentRuntimeState) EnsureCollabRuntime() {
+	if r == nil {
+		return
+	}
+	if r.ApprovalClaims == nil {
+		r.ApprovalClaims = NewApprovalClaims()
+	}
+	if r.TurnCauses == nil {
+		r.TurnCauses = delivery.NewCauseTracker()
+	}
+	if r.LetterLedger == nil {
+		r.LetterLedger = delivery.NewLetterLedger()
+	}
+	if r.SpawnedReports == nil {
+		r.SpawnedReports = delivery.NewSpawnedReportTracker()
+	}
+	if r.ChildTasks == nil {
+		r.ChildTasks = delivery.NewChildTaskTracker()
+	}
+	if r.CollabHub == nil {
+		r.CollabHub = delivery.NewCollabHub(delivery.CollabHubOptions{Ledger: r.LetterLedger})
+	}
+	if r.PeerPacer == nil {
+		r.PeerPacer = guard.NewPeerPacer()
+	}
+	if r.Waiters == nil {
+		r.Waiters = r.ChildTasks
+	}
+}
+
+// OnSessionStopped 在会话主动停止时切换 CollabHub 停止态（保信至 held）并取消该父会话的未终结子任务。
+func (r *AgentRuntimeState) OnSessionStopped(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	if r.CollabHub != nil {
+		r.CollabHub.SetStopped(sessionID, true)
+	}
+	if r.ChildTasks != nil {
+		r.ChildTasks.CancelByParentStop(sessionID)
+	}
+}
+
+// OnSessionArchived 在会话归档时结清协作中枢在途投递与未读来信（不杀活跃轮次）。
+func (r *AgentRuntimeState) OnSessionArchived(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	if r.CollabHub != nil {
+		r.CollabHub.CancelSession(sessionID, delivery.CancelClosed)
+	}
+	if r.LetterLedger != nil {
+		r.LetterLedger.CloseForSession(sessionID, "session_archived")
+	}
+}
+
+// OnSessionDeleted 在会话删除时彻底结清协作中枢、未读来信、子任务、互通限流器、审批认领与轮次来源状态。
+func (r *AgentRuntimeState) OnSessionDeleted(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	if r.CollabHub != nil {
+		r.CollabHub.CancelSession(sessionID, delivery.CancelClosed)
+	}
+	if r.LetterLedger != nil {
+		r.LetterLedger.CloseForSession(sessionID, "session_deleted")
+	}
+	if r.ChildTasks != nil {
+		r.ChildTasks.ForgetSession(sessionID)
+	}
+	if r.PeerPacer != nil {
+		r.PeerPacer.ForgetSession(sessionID)
+	}
+	if r.ApprovalClaims != nil {
+		r.ApprovalClaims.ForgetSession(sessionID)
+	}
+	if r.TurnCauses != nil {
+		r.TurnCauses.Clear(sessionID)
+	}
+	if r.SpawnedReports != nil {
+		r.SpawnedReports.ForgetSession(sessionID)
+	}
+}
+
+// ApprovalClaims 与 NewApprovalClaims 转发自 state/workflow，保持跨包调用签名零改动。
+type ApprovalClaims = statewf.ApprovalClaims
+
+var NewApprovalClaims = statewf.NewApprovalClaims
 
 // LeaveExtensions 若当前处于活动栏「扩展」页则切回「对话」页。
 func (r *AgentRuntimeState) LeaveExtensions() {

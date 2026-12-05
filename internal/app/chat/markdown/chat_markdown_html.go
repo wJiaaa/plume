@@ -16,7 +16,7 @@ import (
 
 // buildMarkdownDetails 对单块完整闭合的 <details>...</details> HTMLBlock 渲染轻量折叠卡片
 // （对齐旧 Plume Disclosure variant="framed"）。被空行拆分成多块的片段返回 false 交由默认渲染。
-func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options, p theme.Palette, msgID int) bool {
+func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options, p theme.Palette, msgID int, sessionID, paneID string) bool {
 	b := d.Block(blockIdx)
 	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
 	summary, body, defaultOpen, ok := ParseDetailsHTML(raw)
@@ -29,6 +29,9 @@ func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx 
 	reduced := a.ReduceMotion(c)
 	now := c.Now()
 	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
+	if paneID != "" {
+		detailsKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Start)
+	}
 
 	card := ui.Column(c.Key("mddetails-"+detailsKey)).FillWidth().Margin(2, 0).
 		Radius(p.RBtn).Border(1, p.LineSoft).Clip()
@@ -51,7 +54,7 @@ func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx 
 				shrinking = bodyShown
 			}
 			if msgID > 0 {
-				if view := a.CurrentView(); view != nil {
+				if view := a.resolveSessionView(sessionID); view != nil {
 					view.HoldTranscript(now, shrinking)
 				}
 			}

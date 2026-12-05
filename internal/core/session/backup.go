@@ -254,9 +254,22 @@ func collectMemoryExportStatements(ctx context.Context, db *sqlite.DB) ([]sqlite
 		}
 		return nil
 	}
-	if err := copyTable("sessions", "SELECT id, updated_at, summary, context FROM sessions",
-		"INSERT INTO sessions (id, updated_at, summary, context) VALUES (?, ?, ?, ?)", 4); err != nil {
-		return nil, err
+	if hasTable["sessions"] {
+		hasParent, err := tableHasColumn(ctx, db, "sessions", "parent_id")
+		if err != nil {
+			return nil, err
+		}
+		if hasParent {
+			if err := copyTable("sessions", "SELECT id, updated_at, summary, context, parent_id FROM sessions",
+				"INSERT INTO sessions (id, updated_at, summary, context, parent_id) VALUES (?, ?, ?, ?, ?)", 5); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := copyTable("sessions", "SELECT id, updated_at, summary, context FROM sessions",
+				"INSERT INTO sessions (id, updated_at, summary, context) VALUES (?, ?, ?, ?)", 4); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := copyTable("records", "SELECT session_id, seq, body FROM records",
 		"INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", 3); err != nil {

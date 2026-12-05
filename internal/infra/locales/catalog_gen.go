@@ -18197,21 +18197,21 @@ func (msgs Messages) ChoiceCardDefaultTitle() string {
 	return Catalog.Format(msgs.locale, "choiceCardDefaultTitle", nil)
 }
 
-// ChoiceCardDismissTip says "隐藏选择卡片"
+// ChoiceCardDismissTip says "关闭"
 // in the language the app shows.
 func ChoiceCardDismissTip() string { return In(i18n.Locale()).ChoiceCardDismissTip() }
 
-// ChoiceCardDismissTip says "隐藏选择卡片"
+// ChoiceCardDismissTip says "关闭"
 // in the language of msgs.
 func (msgs Messages) ChoiceCardDismissTip() string {
 	return Catalog.Format(msgs.locale, "choiceCardDismissTip", nil)
 }
 
-// ChoiceCardSendFailed says "发送失败，请重试或直接在输入框发送"
+// ChoiceCardSendFailed says "没发出去，请再选一次"
 // in the language the app shows.
 func ChoiceCardSendFailed() string { return In(i18n.Locale()).ChoiceCardSendFailed() }
 
-// ChoiceCardSendFailed says "发送失败，请重试或直接在输入框发送"
+// ChoiceCardSendFailed says "没发出去，请再选一次"
 // in the language of msgs.
 func (msgs Messages) ChoiceCardSendFailed() string {
 	return Catalog.Format(msgs.locale, "choiceCardSendFailed", nil)
@@ -19145,4 +19145,616 @@ func ToolGroupBashOutput(count int) string { return In(i18n.Locale()).ToolGroupB
 // in the language of msgs.
 func (msgs Messages) ToolGroupBashOutput(count int) string {
 	return Catalog.Format(msgs.locale, "toolGroupBashOutput", map[string]any{"count": count})
+}
+
+// SettingsNavPlugins says "插件"
+// in the language the app shows.
+func SettingsNavPlugins() string { return In(i18n.Locale()).SettingsNavPlugins() }
+
+// SettingsNavPlugins says "插件"
+// in the language of msgs.
+func (msgs Messages) SettingsNavPlugins() string {
+	return Catalog.Format(msgs.locale, "settingsNavPlugins", nil)
+}
+
+// SettingsPluginsTitle says "插件"
+// in the language the app shows.
+func SettingsPluginsTitle() string { return In(i18n.Locale()).SettingsPluginsTitle() }
+
+// SettingsPluginsTitle says "插件"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsTitle() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsTitle", nil)
+}
+
+// SettingsPluginsSubtitle says "管理内置能力与外部扩展，启停变更立即生效。"
+// in the language the app shows.
+func SettingsPluginsSubtitle() string { return In(i18n.Locale()).SettingsPluginsSubtitle() }
+
+// SettingsPluginsSubtitle says "管理内置能力与外部扩展，启停变更立即生效。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsSubtitle() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsSubtitle", nil)
+}
+
+// SettingsPluginsSectionBuiltin says "内置插件"
+// in the language the app shows.
+func SettingsPluginsSectionBuiltin() string { return In(i18n.Locale()).SettingsPluginsSectionBuiltin() }
+
+// SettingsPluginsSectionBuiltin says "内置插件"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsSectionBuiltin() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsSectionBuiltin", nil)
+}
+
+// SettingsPluginsSectionExternal says "外部插件"
+// in the language the app shows.
+func SettingsPluginsSectionExternal() string {
+	return In(i18n.Locale()).SettingsPluginsSectionExternal()
+}
+
+// SettingsPluginsSectionExternal says "外部插件"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsSectionExternal() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsSectionExternal", nil)
+}
+
+// SettingsPluginsEmptyBuiltin says "当前没有已注册的内置插件。"
+// in the language the app shows.
+func SettingsPluginsEmptyBuiltin() string { return In(i18n.Locale()).SettingsPluginsEmptyBuiltin() }
+
+// SettingsPluginsEmptyBuiltin says "当前没有已注册的内置插件。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEmptyBuiltin() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEmptyBuiltin", nil)
+}
+
+// SettingsPluginsEmptyExternal says "未发现外部插件。外部扩展放置于应用数据目录的 plugins …"
+// in the language the app shows.
+func SettingsPluginsEmptyExternal() string { return In(i18n.Locale()).SettingsPluginsEmptyExternal() }
+
+// SettingsPluginsEmptyExternal says "未发现外部插件。外部扩展放置于应用数据目录的 plugins …"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEmptyExternal() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEmptyExternal", nil)
+}
+
+// SettingsPluginsStatusEnabled says "已启用"
+// in the language the app shows.
+func SettingsPluginsStatusEnabled() string { return In(i18n.Locale()).SettingsPluginsStatusEnabled() }
+
+// SettingsPluginsStatusEnabled says "已启用"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsStatusEnabled() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsStatusEnabled", nil)
+}
+
+// SettingsPluginsStatusDisabled says "已停用"
+// in the language the app shows.
+func SettingsPluginsStatusDisabled() string { return In(i18n.Locale()).SettingsPluginsStatusDisabled() }
+
+// SettingsPluginsStatusDisabled says "已停用"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsStatusDisabled() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsStatusDisabled", nil)
+}
+
+// SettingsPluginsStatusUnavailable says "不可用"
+// in the language the app shows.
+func SettingsPluginsStatusUnavailable() string {
+	return In(i18n.Locale()).SettingsPluginsStatusUnavailable()
+}
+
+// SettingsPluginsStatusUnavailable says "不可用"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsStatusUnavailable() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsStatusUnavailable", nil)
+}
+
+// SettingsPluginsAlwaysOn says "核心内置"
+// in the language the app shows.
+func SettingsPluginsAlwaysOn() string { return In(i18n.Locale()).SettingsPluginsAlwaysOn() }
+
+// SettingsPluginsAlwaysOn says "核心内置"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAlwaysOn() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAlwaysOn", nil)
+}
+
+// SettingsPluginsReadOnly says "只读"
+// in the language the app shows.
+func SettingsPluginsReadOnly() string { return In(i18n.Locale()).SettingsPluginsReadOnly() }
+
+// SettingsPluginsReadOnly says "只读"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReadOnly() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReadOnly", nil)
+}
+
+// SettingsPluginsToolCount says "{count} 个工具"
+// in the language the app shows.
+//
+// Plugin tool count badge.
+func SettingsPluginsToolCount(count int) string {
+	return In(i18n.Locale()).SettingsPluginsToolCount(count)
+}
+
+// SettingsPluginsToolCount says "{count} 个工具"
+// in the language of msgs.
+//
+// Plugin tool count badge.
+func (msgs Messages) SettingsPluginsToolCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsToolCount", map[string]any{"count": count})
+}
+
+// SettingsPluginsConfigure says "配置"
+// in the language the app shows.
+func SettingsPluginsConfigure() string { return In(i18n.Locale()).SettingsPluginsConfigure() }
+
+// SettingsPluginsConfigure says "配置"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsConfigure() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsConfigure", nil)
+}
+
+// SettingsPluginsHideConfig says "收起配置"
+// in the language the app shows.
+func SettingsPluginsHideConfig() string { return In(i18n.Locale()).SettingsPluginsHideConfig() }
+
+// SettingsPluginsHideConfig says "收起配置"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsHideConfig() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsHideConfig", nil)
+}
+
+// SettingsPluginsConfigTitle says "插件配置"
+// in the language the app shows.
+func SettingsPluginsConfigTitle() string { return In(i18n.Locale()).SettingsPluginsConfigTitle() }
+
+// SettingsPluginsConfigTitle says "插件配置"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsConfigTitle() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsConfigTitle", nil)
+}
+
+// SettingsPluginsToggleFailed says "切换插件状态失败：{reason}"
+// in the language the app shows.
+//
+// Inline error message when toggling a built-in plugin fails.
+func SettingsPluginsToggleFailed(reason string) string {
+	return In(i18n.Locale()).SettingsPluginsToggleFailed(reason)
+}
+
+// SettingsPluginsToggleFailed says "切换插件状态失败：{reason}"
+// in the language of msgs.
+//
+// Inline error message when toggling a built-in plugin fails.
+func (msgs Messages) SettingsPluginsToggleFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsToggleFailed", map[string]any{"reason": reason})
+}
+
+// SettingsPluginsReasonIsolation says "当前环境缺少可用的 OS 沙箱隔离后端，外部插件已被安全禁用。"
+// in the language the app shows.
+func SettingsPluginsReasonIsolation() string {
+	return In(i18n.Locale()).SettingsPluginsReasonIsolation()
+}
+
+// SettingsPluginsReasonIsolation says "当前环境缺少可用的 OS 沙箱隔离后端，外部插件已被安全禁用。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReasonIsolation() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReasonIsolation", nil)
+}
+
+// SettingsPluginsReasonUntrusted says "插件未通过签名或信任策略校验。"
+// in the language the app shows.
+func SettingsPluginsReasonUntrusted() string {
+	return In(i18n.Locale()).SettingsPluginsReasonUntrusted()
+}
+
+// SettingsPluginsReasonUntrusted says "插件未通过签名或信任策略校验。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReasonUntrusted() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReasonUntrusted", nil)
+}
+
+// SettingsPluginsCategoryWorkspace says "工作区"
+// in the language the app shows.
+func SettingsPluginsCategoryWorkspace() string {
+	return In(i18n.Locale()).SettingsPluginsCategoryWorkspace()
+}
+
+// SettingsPluginsCategoryWorkspace says "工作区"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsCategoryWorkspace() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsCategoryWorkspace", nil)
+}
+
+// SettingsPluginsCategoryCollaboration says "协作"
+// in the language the app shows.
+func SettingsPluginsCategoryCollaboration() string {
+	return In(i18n.Locale()).SettingsPluginsCategoryCollaboration()
+}
+
+// SettingsPluginsCategoryCollaboration says "协作"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsCategoryCollaboration() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsCategoryCollaboration", nil)
+}
+
+// SettingsPluginsCategoryWorkflow says "工作流"
+// in the language the app shows.
+func SettingsPluginsCategoryWorkflow() string {
+	return In(i18n.Locale()).SettingsPluginsCategoryWorkflow()
+}
+
+// SettingsPluginsCategoryWorkflow says "工作流"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsCategoryWorkflow() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsCategoryWorkflow", nil)
+}
+
+// SettingsPluginsCategoryAppearance says "外观"
+// in the language the app shows.
+func SettingsPluginsCategoryAppearance() string {
+	return In(i18n.Locale()).SettingsPluginsCategoryAppearance()
+}
+
+// SettingsPluginsCategoryAppearance says "外观"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsCategoryAppearance() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsCategoryAppearance", nil)
+}
+
+// SettingsPluginsCategoryExtension says "扩展"
+// in the language the app shows.
+func SettingsPluginsCategoryExtension() string {
+	return In(i18n.Locale()).SettingsPluginsCategoryExtension()
+}
+
+// SettingsPluginsCategoryExtension says "扩展"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsCategoryExtension() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsCategoryExtension", nil)
+}
+
+// SettingsPluginsToggleLabel says "启用或停用 {name}"
+// in the language the app shows.
+//
+// Accessible label for toggling a built-in plugin.
+func SettingsPluginsToggleLabel(name string) string {
+	return In(i18n.Locale()).SettingsPluginsToggleLabel(name)
+}
+
+// SettingsPluginsToggleLabel says "启用或停用 {name}"
+// in the language of msgs.
+//
+// Accessible label for toggling a built-in plugin.
+func (msgs Messages) SettingsPluginsToggleLabel(name string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsToggleLabel", map[string]any{"name": name})
+}
+
+// SplitPluginName says "双会话分屏"
+// in the language the app shows.
+func SplitPluginName() string { return In(i18n.Locale()).SplitPluginName() }
+
+// SplitPluginName says "双会话分屏"
+// in the language of msgs.
+func (msgs Messages) SplitPluginName() string {
+	return Catalog.Format(msgs.locale, "splitPluginName", nil)
+}
+
+// SplitPluginDesc says "在主窗口并排打开两个独立会话，支持自由拖拽比例与一键切焦。"
+// in the language the app shows.
+func SplitPluginDesc() string { return In(i18n.Locale()).SplitPluginDesc() }
+
+// SplitPluginDesc says "在主窗口并排打开两个独立会话，支持自由拖拽比例与一键切焦。"
+// in the language of msgs.
+func (msgs Messages) SplitPluginDesc() string {
+	return Catalog.Format(msgs.locale, "splitPluginDesc", nil)
+}
+
+// SplitMenuOpenIn says "分屏"
+// in the language the app shows.
+func SplitMenuOpenIn() string { return In(i18n.Locale()).SplitMenuOpenIn() }
+
+// SplitMenuOpenIn says "分屏"
+// in the language of msgs.
+func (msgs Messages) SplitMenuOpenIn() string {
+	return Catalog.Format(msgs.locale, "splitMenuOpenIn", nil)
+}
+
+// SplitBadgeLeft says "左"
+// in the language the app shows.
+func SplitBadgeLeft() string { return In(i18n.Locale()).SplitBadgeLeft() }
+
+// SplitBadgeLeft says "左"
+// in the language of msgs.
+func (msgs Messages) SplitBadgeLeft() string {
+	return Catalog.Format(msgs.locale, "splitBadgeLeft", nil)
+}
+
+// SplitBadgeRight says "右"
+// in the language the app shows.
+func SplitBadgeRight() string { return In(i18n.Locale()).SplitBadgeRight() }
+
+// SplitBadgeRight says "右"
+// in the language of msgs.
+func (msgs Messages) SplitBadgeRight() string {
+	return Catalog.Format(msgs.locale, "splitBadgeRight", nil)
+}
+
+// SplitBadgeLeftTooltip says "已在左侧分屏打开"
+// in the language the app shows.
+func SplitBadgeLeftTooltip() string { return In(i18n.Locale()).SplitBadgeLeftTooltip() }
+
+// SplitBadgeLeftTooltip says "已在左侧分屏打开"
+// in the language of msgs.
+func (msgs Messages) SplitBadgeLeftTooltip() string {
+	return Catalog.Format(msgs.locale, "splitBadgeLeftTooltip", nil)
+}
+
+// SplitBadgeRightTooltip says "已在右侧分屏打开"
+// in the language the app shows.
+func SplitBadgeRightTooltip() string { return In(i18n.Locale()).SplitBadgeRightTooltip() }
+
+// SplitBadgeRightTooltip says "已在右侧分屏打开"
+// in the language of msgs.
+func (msgs Messages) SplitBadgeRightTooltip() string {
+	return Catalog.Format(msgs.locale, "splitBadgeRightTooltip", nil)
+}
+
+// SplitClosePane says "关闭这一屏"
+// in the language the app shows.
+func SplitClosePane() string { return In(i18n.Locale()).SplitClosePane() }
+
+// SplitClosePane says "关闭这一屏"
+// in the language of msgs.
+func (msgs Messages) SplitClosePane() string {
+	return Catalog.Format(msgs.locale, "splitClosePane", nil)
+}
+
+// SplitDividerLabel says "调整分屏比例"
+// in the language the app shows.
+func SplitDividerLabel() string { return In(i18n.Locale()).SplitDividerLabel() }
+
+// SplitDividerLabel says "调整分屏比例"
+// in the language of msgs.
+func (msgs Messages) SplitDividerLabel() string {
+	return Catalog.Format(msgs.locale, "splitDividerLabel", nil)
+}
+
+// SplitDividerTooltip says "拖拽调整宽度，双击重置为 50/50"
+// in the language the app shows.
+func SplitDividerTooltip() string { return In(i18n.Locale()).SplitDividerTooltip() }
+
+// SplitDividerTooltip says "拖拽调整宽度，双击重置为 50/50"
+// in the language of msgs.
+func (msgs Messages) SplitDividerTooltip() string {
+	return Catalog.Format(msgs.locale, "splitDividerTooltip", nil)
+}
+
+// SplitTooNarrow says "窗口太窄，放不下左右两屏"
+// in the language the app shows.
+func SplitTooNarrow() string { return In(i18n.Locale()).SplitTooNarrow() }
+
+// SplitTooNarrow says "窗口太窄，放不下左右两屏"
+// in the language of msgs.
+func (msgs Messages) SplitTooNarrow() string {
+	return Catalog.Format(msgs.locale, "splitTooNarrow", nil)
+}
+
+// SplitNoOtherSession says "暂无可并排打开的其他会话"
+// in the language the app shows.
+func SplitNoOtherSession() string { return In(i18n.Locale()).SplitNoOtherSession() }
+
+// SplitNoOtherSession says "暂无可并排打开的其他会话"
+// in the language of msgs.
+func (msgs Messages) SplitNoOtherSession() string {
+	return Catalog.Format(msgs.locale, "splitNoOtherSession", nil)
+}
+
+// SplitCmdToggle says "开关分屏"
+// in the language the app shows.
+func SplitCmdToggle() string { return In(i18n.Locale()).SplitCmdToggle() }
+
+// SplitCmdToggle says "开关分屏"
+// in the language of msgs.
+func (msgs Messages) SplitCmdToggle() string {
+	return Catalog.Format(msgs.locale, "splitCmdToggle", nil)
+}
+
+// SplitCmdOpen says "开启分屏"
+// in the language the app shows.
+func SplitCmdOpen() string { return In(i18n.Locale()).SplitCmdOpen() }
+
+// SplitCmdOpen says "开启分屏"
+// in the language of msgs.
+func (msgs Messages) SplitCmdOpen() string {
+	return Catalog.Format(msgs.locale, "splitCmdOpen", nil)
+}
+
+// SplitCmdCloseOther says "退出分屏"
+// in the language the app shows.
+func SplitCmdCloseOther() string { return In(i18n.Locale()).SplitCmdCloseOther() }
+
+// SplitCmdCloseOther says "退出分屏"
+// in the language of msgs.
+func (msgs Messages) SplitCmdCloseOther() string {
+	return Catalog.Format(msgs.locale, "splitCmdCloseOther", nil)
+}
+
+// SplitCmdFocusOther says "切换分屏焦点"
+// in the language the app shows.
+func SplitCmdFocusOther() string { return In(i18n.Locale()).SplitCmdFocusOther() }
+
+// SplitCmdFocusOther says "切换分屏焦点"
+// in the language of msgs.
+func (msgs Messages) SplitCmdFocusOther() string {
+	return Catalog.Format(msgs.locale, "splitCmdFocusOther", nil)
+}
+
+// SplitCmdCloseCurrent says "关闭当前分屏"
+// in the language the app shows.
+func SplitCmdCloseCurrent() string { return In(i18n.Locale()).SplitCmdCloseCurrent() }
+
+// SplitCmdCloseCurrent says "关闭当前分屏"
+// in the language of msgs.
+func (msgs Messages) SplitCmdCloseCurrent() string {
+	return Catalog.Format(msgs.locale, "splitCmdCloseCurrent", nil)
+}
+
+// SplitCmdResetRatio says "重置分屏比例"
+// in the language the app shows.
+func SplitCmdResetRatio() string { return In(i18n.Locale()).SplitCmdResetRatio() }
+
+// SplitCmdResetRatio says "重置分屏比例"
+// in the language of msgs.
+func (msgs Messages) SplitCmdResetRatio() string {
+	return Catalog.Format(msgs.locale, "splitCmdResetRatio", nil)
+}
+
+// SplitSettingsRatioLabel says "默认分屏比例"
+// in the language the app shows.
+func SplitSettingsRatioLabel() string { return In(i18n.Locale()).SplitSettingsRatioLabel() }
+
+// SplitSettingsRatioLabel says "默认分屏比例"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsRatioLabel() string {
+	return Catalog.Format(msgs.locale, "splitSettingsRatioLabel", nil)
+}
+
+// SplitSettingsRatioValue says "{left}% / {right}%"
+// in the language the app shows.
+//
+// Formatted left and right split ratio percentages.
+func SplitSettingsRatioValue(left int, right int) string {
+	return In(i18n.Locale()).SplitSettingsRatioValue(left, right)
+}
+
+// SplitSettingsRatioValue says "{left}% / {right}%"
+// in the language of msgs.
+//
+// Formatted left and right split ratio percentages.
+func (msgs Messages) SplitSettingsRatioValue(left int, right int) string {
+	return Catalog.Format(msgs.locale, "splitSettingsRatioValue", map[string]any{"left": left, "right": right})
+}
+
+// SplitSettingsPreset4060 says "40 / 60"
+// in the language the app shows.
+func SplitSettingsPreset4060() string { return In(i18n.Locale()).SplitSettingsPreset4060() }
+
+// SplitSettingsPreset4060 says "40 / 60"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsPreset4060() string {
+	return Catalog.Format(msgs.locale, "splitSettingsPreset4060", nil)
+}
+
+// SplitSettingsPreset5050 says "50 / 50"
+// in the language the app shows.
+func SplitSettingsPreset5050() string { return In(i18n.Locale()).SplitSettingsPreset5050() }
+
+// SplitSettingsPreset5050 says "50 / 50"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsPreset5050() string {
+	return Catalog.Format(msgs.locale, "splitSettingsPreset5050", nil)
+}
+
+// SplitSettingsPreset6040 says "60 / 40"
+// in the language the app shows.
+func SplitSettingsPreset6040() string { return In(i18n.Locale()).SplitSettingsPreset6040() }
+
+// SplitSettingsPreset6040 says "60 / 40"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsPreset6040() string {
+	return Catalog.Format(msgs.locale, "splitSettingsPreset6040", nil)
+}
+
+// SplitSettingsReset says "重置为 50/50"
+// in the language the app shows.
+func SplitSettingsReset() string { return In(i18n.Locale()).SplitSettingsReset() }
+
+// SplitSettingsReset says "重置为 50/50"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsReset() string {
+	return Catalog.Format(msgs.locale, "splitSettingsReset", nil)
+}
+
+// SplitSettingsShortcutsLabel says "快捷键"
+// in the language the app shows.
+func SplitSettingsShortcutsLabel() string { return In(i18n.Locale()).SplitSettingsShortcutsLabel() }
+
+// SplitSettingsShortcutsLabel says "快捷键"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsShortcutsLabel() string {
+	return Catalog.Format(msgs.locale, "splitSettingsShortcutsLabel", nil)
+}
+
+// SplitSettingsShortcutToggle says "开关分屏"
+// in the language the app shows.
+func SplitSettingsShortcutToggle() string { return In(i18n.Locale()).SplitSettingsShortcutToggle() }
+
+// SplitSettingsShortcutToggle says "开关分屏"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsShortcutToggle() string {
+	return Catalog.Format(msgs.locale, "splitSettingsShortcutToggle", nil)
+}
+
+// SplitSettingsShortcutFocus says "切换焦点"
+// in the language the app shows.
+func SplitSettingsShortcutFocus() string { return In(i18n.Locale()).SplitSettingsShortcutFocus() }
+
+// SplitSettingsShortcutFocus says "切换焦点"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsShortcutFocus() string {
+	return Catalog.Format(msgs.locale, "splitSettingsShortcutFocus", nil)
+}
+
+// SplitSettingsShortcutClick says "侧栏按住 ⌘ 或 ⌥ 点击会话可直接分屏打开"
+// in the language the app shows.
+func SplitSettingsShortcutClick() string { return In(i18n.Locale()).SplitSettingsShortcutClick() }
+
+// SplitSettingsShortcutClick says "侧栏按住 ⌘ 或 ⌥ 点击会话可直接分屏打开"
+// in the language of msgs.
+func (msgs Messages) SplitSettingsShortcutClick() string {
+	return Catalog.Format(msgs.locale, "splitSettingsShortcutClick", nil)
+}
+
+// SettingsNavAgents says "智能体"
+// in the language the app shows.
+func SettingsNavAgents() string { return In(i18n.Locale()).SettingsNavAgents() }
+
+// SettingsNavAgents says "智能体"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAgents() string {
+	return Catalog.Format(msgs.locale, "settingsNavAgents", nil)
+}
+
+// SettingsAgentsIntro says "管理子智能体的指令、可用工具、外观与模型偏好。"
+// in the language the app shows.
+func SettingsAgentsIntro() string { return In(i18n.Locale()).SettingsAgentsIntro() }
+
+// SettingsAgentsIntro says "管理子智能体的指令、可用工具、外观与模型偏好。"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsIntro() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsIntro", nil)
+}
+
+// SettingsAgentsPluginDisabled says "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。"
+// in the language the app shows.
+func SettingsAgentsPluginDisabled() string { return In(i18n.Locale()).SettingsAgentsPluginDisabled() }
+
+// SettingsAgentsPluginDisabled says "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsPluginDisabled() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsPluginDisabled", nil)
+}
+
+// SettingsAgentsOpenPlugins says "前往插件设置"
+// in the language the app shows.
+func SettingsAgentsOpenPlugins() string { return In(i18n.Locale()).SettingsAgentsOpenPlugins() }
+
+// SettingsAgentsOpenPlugins says "前往插件设置"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsOpenPlugins() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsOpenPlugins", nil)
 }

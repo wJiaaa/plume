@@ -12,11 +12,12 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
-	chattools "plume/internal/app/chat/tools"
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -146,14 +147,13 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			}
 		}
 	}
-	if sessionID != "" && a.AgentRuntime.ScratchMgr != nil {
-		if dir, err := a.AgentRuntime.ScratchMgr.SessionDir(sessionID); err == nil && dir != "" {
-			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, dir)
-		}
-	}
-	globalPermSnap := a.Prefs.ResolvedPermissionMode()
-	_, permTightenedSnap, _ := a.Bus.EffectivePermission()
+	a.AgentRuntime.EnsureCollabRuntime()
+	waitersSnap := a.AgentRuntime.Waiters
+	sessionsSnap := append([]session.Summary(nil), a.Sessions...)
+	basePermSnap := sessionops.ResolveSessionBasePermission(&a.App, sessionID)
+	_, permTightenedSnap, _ := a.effectivePermissionFor(scopeSnap.CWD)
 	globalProjectSnap := a.GlobalProjectSnapshot()
+	globalProjectSnap.PermissionMode = string(basePermSnap)
 	parentIDSnap := ""
 	isSubsessionSnap := false
 	if sessionID != "" {
@@ -215,19 +215,20 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			a.startAutoTitleAsync(view, turnAgent, titleModel, sessionID, titleText, titleProv, titleModID, titlePricing, updateAndNotify)
 		}
 
-		// 发送前实时按当前目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
-		effPerm, promptCfg, retrySrc := a.resolveTurnProjectConfig(sessionID, parentIDSnap, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, globalPermSnap)
+		// 发送前实时按目标会话目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
+		effPerm, projTightened, promptCfg, retrySrc := a.resolveTurnProjectConfigWithTightened(sessionID, parentIDSnap, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, basePermSnap)
 		promptCfg.ReadOnly = planModeSnap
 		promptCfg.IsSubsession = isSubsessionSnap
-		if promptCfg.ScratchDir != "" {
-			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, promptCfg.ScratchDir)
-		}
+		sessionops.PopulateLineageScratchDirs(a.AgentRuntime.ScratchMgr, store, sessionsSnap, &scopeSnap, sessionID, promptCfg.ScratchDir)
+		sessionops.EnsureTurnCauseForStart(&a.App, sessionID)
 		streamOpts.RetrySource = retrySrc
+		shellbuiltin.PublishTurnStarted(&a.App, sessionID, parentIDSnap, scopeSnap.CWD)
 		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 		var endOnce sync.Once
 		finishBusTurn := func() {
 			endOnce.Do(func() {
 				endTurn()
+				sessionops.MarkTurnFinishedCause(&a.App, sessionID)
 				if a.AgentRuntime.Wakeups != nil && sessionID != "" {
 					a.AgentRuntime.Wakeups.MarkTurnEnded(sessionID, "")
 				}
@@ -263,9 +264,10 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			Options:             streamOpts,
 			Scope:               scopeSnap,
 			Permission:          effPerm,
-			PermissionTightened: permTightenedSnap || effPerm != globalPermSnap,
+			PermissionTightened: permTightenedSnap || projTightened || effPerm != basePermSnap,
 			Prompt:              promptCfg,
 			WindowTokens:        modelSnap.ContextTokens,
+			Waiters:             waitersSnap,
 			Approver:            turnhost.WrapPhase6Approver(&a.App, sessionID, scopeSnap, effPerm, planModeSnap, turnhost.BuildApprover(deps)),
 			HumanRequester:      turnhost.BuildHumanRequester(&a.App, sessionID),
 			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(&a.App, a.startTurn),
@@ -273,10 +275,13 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				updateAndNotify(func() {
 					a.AgentRuntime.Workflow.EnsureInit()
 					a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = false
-					effMode, tightened, _ := a.Bus.EffectivePermission()
-					if enableAuto && !tightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow() {
-						a.Prefs.PermissionMode = string(agent.PermissionAuto)
-						a.SavePreferences()
+					targetCWD := a.SessionCWD(sessionID)
+					if targetCWD == "" {
+						targetCWD = scopeSnap.CWD
+					}
+					effMode, tightened, _ := a.effectivePermissionFor(targetCWD)
+					if enableAuto && !tightened && !projTightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow() {
+						sessionops.SetSessionPermissionOverride(&a.App, sessionID, agent.PermissionAuto)
 					}
 				})
 			},
@@ -310,22 +315,8 @@ func (a *app) unsteerSessionQueue(view *state.SessionView, moveToTail bool) {
 	if a.Agent != nil && view.Id != "" {
 		a.Agent.DeliveryBus().ClearSteered(view.Id)
 	}
-	var demoted, normal []session.QueueItem
-	for _, it := range view.Queue {
-		if it.Steered {
-			it.Steered = false
-			demoted = append(demoted, it)
-		} else {
-			normal = append(normal, it)
-		}
-	}
-	if len(demoted) == 0 {
+	if !sessionops.UnsteerSessionQueueSlice(view, moveToTail) {
 		return
-	}
-	if moveToTail {
-		view.Queue = append(normal, demoted...)
-	} else {
-		view.Queue = append(demoted, normal...)
 	}
 	if view.Id == "" || a.Store == nil {
 		return
@@ -372,26 +363,5 @@ func (a *app) scheduleIdleCompactionForView(view *state.SessionView) {
 }
 
 func (a *app) recordTouchedFile(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
-	if view == nil {
-		return
-	}
-	raw := diffPath
-	if raw == "" && (toolName == "read" || toolName == "write" || toolName == "edit") {
-		raw = chattools.ExtractToolJSONString(input, "path")
-	}
-	if raw == "" {
-		return
-	}
-	abs := raw
-	if !filepath.IsAbs(abs) {
-		if cwd == "" {
-			return
-		}
-		abs = filepath.Join(cwd, filepath.FromSlash(raw))
-	}
-	abs = filepath.Clean(abs)
-	if view.TouchedFiles == nil {
-		view.TouchedFiles = map[string]bool{}
-	}
-	view.TouchedFiles[abs] = true
+	sessionops.RecordTouchedFile(view, cwd, toolName, input, diffPath)
 }

@@ -1,0 +1,249 @@
+package display
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestParseAndFormatAvatar(t *testing.T) {
+	validCases := []struct {
+		raw  string
+		want Avatar
+		fmt  string
+	}{
+		{"cloud-violet", Avatar{Shape: "cloud", Color: "violet"}, "cloud-violet"},
+		{"  Circle-Blue \n", Avatar{Shape: "circle", Color: "blue"}, "circle-blue"},
+		{"BURST-PLUM", Avatar{Shape: "burst", Color: "plum"}, "burst-plum"},
+	}
+	for _, tc := range validCases {
+		got, ok := ParseAvatar(tc.raw)
+		if !ok || got != tc.want {
+			t.Fatalf("ParseAvatar(%q) = (%+v, %v), want (%+v, true)", tc.raw, got, ok, tc.want)
+		}
+		if formatted := FormatAvatar(got); formatted != tc.fmt {
+			t.Fatalf("FormatAvatar(%+v) = %q, want %q", got, formatted, tc.fmt)
+		}
+	}
+
+	invalidCases := []string{
+		"",
+		"circle",
+		"circle-blue-extra",
+		"unknown-blue",
+		"circle-unknown",
+		"-blue",
+		"circle-",
+		"circle_blue",
+	}
+	for _, raw := range invalidCases {
+		if got, ok := ParseAvatar(raw); ok {
+			t.Fatalf("ParseAvatar(%q) = (%+v, true), want invalid", raw, got)
+		}
+	}
+}
+
+func TestHashedAvatarAndAssignAvatarsDeterminismAndNoCollision(t *testing.T) {
+	builtinFallbacks := map[string]string{
+		"general":     "circle-blue",
+		"explore":     "drop-green",
+		"review":      "squircle-pink",
+		"verify":      "blob-teal",
+		"plan":        "cloud-violet",
+		"plan-review": "hexagon-indigo",
+		"simple":      "pill-brown",
+		"reason":      "triangle-orange",
+	}
+	fallback := func(name string) string { return builtinFallbacks[name] }
+
+	orderA := []AvatarSeed{
+		{Name: "general"},
+		{Name: "explore"},
+		{Name: "review"},
+		{Name: "verify"},
+		{Name: "plan"},
+		{Name: "plan-review"},
+		{Name: "simple"},
+		{Name: "reason"},
+		{Name: "boss"},
+		{Name: "architect"},
+		{Name: "qa-bot"},
+		{Name: "docs-writer"},
+		{Name: "explicit-custom", Avatar: "heart-rose"},
+	}
+	orderB := slices.Clone(orderA)
+	slices.Reverse(orderB)
+
+	assignedA := AssignAvatars(orderA, fallback)
+	assignedB := AssignAvatars(orderB, fallback)
+	if len(assignedA) != len(orderA) {
+		t.Fatalf("AssignAvatars count = %d, want %d", len(assignedA), len(orderA))
+	}
+
+	seen := make(map[Avatar]string, len(assignedA))
+	for _, seed := range orderA {
+		faceA, okA := assignedA[seed.Name]
+		faceB, okB := assignedB[seed.Name]
+		if !okA || !okB {
+			t.Fatalf("agent %q missing from assignment", seed.Name)
+		}
+		if faceA != faceB {
+			t.Fatalf("order-dependent avatar for %q: A=%+v B=%+v", seed.Name, faceA, faceB)
+		}
+		if prev, dup := seen[faceA]; dup {
+			t.Fatalf("avatar collision %+v between %q and %q", faceA, prev, seed.Name)
+		}
+		seen[faceA] = seed.Name
+	}
+
+	// 内置与自定义优先避免与已占用形状/颜色重叠。
+	if got := assignedA["general"]; got != (Avatar{Shape: "circle", Color: "blue"}) {
+		t.Fatalf("general fallback = %+v, want circle-blue", got)
+	}
+	if got := assignedA["explicit-custom"]; got != (Avatar{Shape: "heart", Color: "rose"}) {
+		t.Fatalf("explicit-custom = %+v, want heart-rose", got)
+	}
+
+	// 校验无占用时 FNV-1a 哈希结果与 Electron 版 agent-avatar.ts 逐项一致（含非 ASCII 名称）。
+	parityCases := []struct {
+		name string
+		want string
+	}{
+		{"boss", "arch-blue"},
+		{"architect", "cloud-brown"},
+		{"qa-bot", "burst-orange"},
+		{"助手", "diamond-brown"},
+	}
+	for _, tc := range parityCases {
+		if got := FormatAvatar(HashedAvatar(tc.name, nil)); got != tc.want {
+			t.Fatalf("HashedAvatar(%q, nil) = %q, want %q (Electron parity)", tc.name, got, tc.want)
+		}
+	}
+
+	// 单个 HashedAvatar 在传入 taken 后应避开已占用形状和颜色。
+	taken := []Avatar{
+		{Shape: "circle", Color: "blue"},
+		{Shape: "drop", Color: "green"},
+	}
+	picked := HashedAvatar("boss", taken)
+	if picked.Shape == "circle" || picked.Shape == "drop" || picked.Color == "blue" || picked.Color == "green" {
+		t.Fatalf("HashedAvatar should avoid taken shapes & colors when unused exist, got %+v", picked)
+	}
+	if again := HashedAvatar("boss", taken); again != picked {
+		t.Fatalf("HashedAvatar not deterministic: %+v vs %+v", picked, again)
+	}
+}
+
+func TestFreshAvatarPrefersUnusedShapeAndColor(t *testing.T) {
+	taken := []Avatar{
+		{Shape: "circle", Color: "blue"},
+		{Shape: "drop", Color: "green"},
+		{Shape: "squircle", Color: "pink"},
+	}
+	got := FreshAvatarRand(taken, func(n int) int { return 0 })
+	for _, used := range taken {
+		if got.Shape == used.Shape {
+			t.Fatalf("FreshAvatarRand reused shape %q from taken: %+v", used.Shape, got)
+		}
+		if got.Color == used.Color {
+			t.Fatalf("FreshAvatarRand reused color %q from taken: %+v", used.Color, got)
+		}
+	}
+
+	// 随机入口也应返回合法且未冲突的形象。
+	randGot := FreshAvatar(taken)
+	if _, ok := ParseAvatar(FormatAvatar(randGot)); !ok {
+		t.Fatalf("FreshAvatar returned invalid avatar: %+v", randGot)
+	}
+	for _, used := range taken {
+		if randGot.Shape == used.Shape || randGot.Color == used.Color {
+			t.Fatalf("FreshAvatar reused shape or color when fresh ones exist: %+v", randGot)
+		}
+	}
+}
+
+func TestAgentAvatarSVGAllShapesColorsAndMoods(t *testing.T) {
+	moods := []AvatarMood{
+		AvatarMoodIdle,
+		AvatarMoodWorking,
+		AvatarMoodWaiting,
+		AvatarMoodDone,
+		AvatarMoodFailed,
+		AvatarMoodStopped,
+	}
+
+	// 验证全部 16 形状 × 16 颜色 × 6 表情均可被 MyGo 解析且无不支持特性。
+	for _, shape := range AvatarShapes {
+		for _, color := range AvatarColors {
+			if hex := AvatarColorHex(color); hex == "" || hex[0] != '#' {
+				t.Fatalf("AvatarColorHex(%q) = %q, want hex color", color, hex)
+			}
+			_ = AvatarColorUI(color)
+			for _, mood := range moods {
+				raw := buildAgentAvatarSVGBytes(shape, color, mood, 1)
+				parsed, err := ui.ParseSVG(raw)
+				if err != nil {
+					t.Fatalf("ParseSVG(%s-%s, %s) failed: %v", shape, color, mood, err)
+				}
+				if parsed == nil {
+					t.Fatalf("ParseSVG(%s-%s, %s) returned nil", shape, color, mood)
+				}
+				if unsupported := parsed.Unsupported(); len(unsupported) > 0 {
+					t.Fatalf("SVG(%s-%s, %s) has unsupported features: %v", shape, color, mood, unsupported)
+				}
+			}
+		}
+	}
+
+	// 验证 AgentAvatarSVG 缓存命中与零值回退，并覆盖所有 16 形状 × 6 表情。
+	for _, shape := range AvatarShapes {
+		for _, mood := range moods {
+			av := Avatar{Shape: shape, Color: AvatarColors[0]}
+			svg1 := AgentAvatarSVG(av, mood)
+			svg2 := AgentAvatarSVG(av, mood)
+			if svg1 == nil || svg1 != svg2 {
+				t.Fatalf("AgentAvatarSVG(%+v, %s) cache mismatch or nil", av, mood)
+			}
+		}
+	}
+	if fallbackSVG := AgentAvatarSVG(Avatar{}, AvatarMood("unknown")); fallbackSVG == nil {
+		t.Fatal("AgentAvatarSVG fallback returned nil")
+	}
+
+	// 验证新增图标 Bot 与 Shuffle 解析有效。
+	if icons.Bot == nil || len(icons.Bot.Unsupported()) > 0 {
+		t.Fatalf("icons.Bot invalid: nil=%v unsupported=%v", icons.Bot == nil, icons.Bot.Unsupported())
+	}
+	if icons.Shuffle == nil || len(icons.Shuffle.Unsupported()) > 0 {
+		t.Fatalf("icons.Shuffle invalid: nil=%v unsupported=%v", icons.Shuffle == nil, icons.Shuffle.Unsupported())
+	}
+}
+
+func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
+	moods := []AvatarMood{
+		AvatarMoodIdle,
+		AvatarMoodWorking,
+		AvatarMoodWaiting,
+		AvatarMoodDone,
+		AvatarMoodFailed,
+		AvatarMoodStopped,
+	}
+	for _, dark := range []bool{false, true} {
+		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
+		tester := ui.NewTester(func(c *ui.Context) {
+			c.Root().Background(p.Shell)
+			ui.Row(c).Padding(12).Gap(8).Children(func() {
+				for i, mood := range moods {
+					av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
+					size := float32(16 + i*4)
+					AgentAvatar(c, av, size, mood)
+				}
+			})
+		}, 480, 120)
+		tester.Frame()
+	}
+}

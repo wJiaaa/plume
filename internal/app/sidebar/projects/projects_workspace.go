@@ -219,6 +219,11 @@ func (a *view) onWorkspaceChanged() {
 	a.Md.ClearImages()
 	a.BubbleMD.ClearImages()
 	a.ThinkingMD.ClearImages()
+	for _, cp := range a.VisiblePanes() {
+		cp.Composer.Md.ClearImages()
+		cp.Composer.BubbleMD.ClearImages()
+		cp.Composer.ThinkingMD.ClearImages()
+	}
 	a.refreshGitStatusFor(cwd, false)
 	a.refreshProjectConfigFor(cwd)
 	a.Bus.SyncOpenPanelsWorkspace(false)
@@ -253,6 +258,21 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 	go func() {
 		st, err := gitutil.Inspect(context.Background(), cwd)
 		update(func() {
+			if err == nil {
+				if a.GitStatusCache == nil {
+					a.GitStatusCache = map[string]gitutil.Status{}
+				}
+				a.GitStatusCache[cwd] = st
+				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+					e.GitStatus = st
+					e.HasGit = true
+				}
+			} else if st.ErrReason != "" {
+				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+					e.GitStatus = st
+					e.HasGit = true
+				}
+			}
 			if a.GitStatusGen != gen || a.GitStatusPath != cwd {
 				return
 			}
@@ -262,10 +282,6 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 				if st.ErrReason != "" {
 					cp := st
 					a.GitStatus = &cp
-					if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-						e.GitStatus = st
-						e.HasGit = true
-					}
 					return
 				}
 				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
@@ -273,14 +289,6 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 				}
 				a.GitStatus = nil
 				return
-			}
-			if a.GitStatusCache == nil {
-				a.GitStatusCache = map[string]gitutil.Status{}
-			}
-			a.GitStatusCache[cwd] = st
-			if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-				e.GitStatus = st
-				e.HasGit = true
 			}
 			cp := st
 			a.GitStatus = &cp

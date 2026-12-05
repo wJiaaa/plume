@@ -25,17 +25,6 @@ func (a *view) buildGitPane(c *ui.Context, tab *state.PanelTab, p theme.Palette)
 	st.EnsureMaps()
 
 	if strings.TrimSpace(st.Cwd) == "" {
-		kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("git-nocwd-%d", tab.Id),
-			Icon:      icons.GitBranch,
-			IconSize:  30,
-			IconColor: p.InkFaint,
-			Title:     "Git",
-			Subtitle:  m.GitNeedProject(),
-			Actions: func() {
-				kit.PanelActionButton(c, fmt.Sprintf("git-add-proj-%d", tab.Id), m.CmdKAddProject(), p, a.Bus.AddProjectFromDialog)
-			},
-		})
 		return
 	}
 	if st.BrokenRepo && st.ErrText != "" {

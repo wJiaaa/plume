@@ -362,7 +362,7 @@ func (a *App) CloseTransientPopovers() {
 	a.QuotePreviewID = ""
 	a.FileCandidatesMenu = nil
 	a.Ac.Open = false
-	a.EnvCard.CloseMenus()
+	a.EnvCard.CloseTransient()
 	a.AgentRuntime.Workflow.ClosePopovers()
 	if v := a.CurrentView(); v != nil {
 		v.SelQuote.Dismiss()

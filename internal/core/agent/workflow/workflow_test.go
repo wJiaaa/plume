@@ -120,22 +120,31 @@ func TestAskUserValidationAndReplyChecks(t *testing.T) {
 }
 
 func TestChoicesParseOutcomeAndCopyText(t *testing.T) {
-	raw := `{"question":"下一步？","choices":[{"label":"执行重构","description":"按模块拆","send":"开始重构","recommended":true},{"label":"先补测试","send":"先补测试","recommended":true}]}`
+	raw := `{"summary":"两条路都查过了，还没有改文件。","question":"下一步？","options":[{"label":"执行重构","send":"开始重构","recommended":true},{"label":"先补测试","send":"先补测试","recommended":true}]}`
 	block, ok := ParseChoicesBlock(raw)
-	if !ok || len(block.Items) != 2 {
+	if !ok || len(block.Items) != 2 || block.Summary != "两条路都查过了，还没有改文件。" {
 		t.Fatalf("ParseChoicesBlock failed: ok=%v block=%+v", ok, block)
 	}
 	// 至多首个推荐。
 	if !block.Items[0].Recommended || block.Items[1].Recommended {
 		t.Fatalf("only first item may be recommended: %+v", block.Items)
 	}
+	// 兼容历史 choices 键名。
+	legacyRaw := `{"question":"下一步？","choices":[{"label":"A","send":"a"},{"label":"B","send":"b"}]}`
+	if legacy, ok := ParseChoicesBlock(legacyRaw); !ok || len(legacy.Items) != 2 {
+		t.Fatalf("expected legacy choices key to parse: ok=%v block=%+v", ok, legacy)
+	}
+	// 空 question 必须拒收（对齐 Electron readChoices）。
+	if _, ok := ParseChoicesBlock(`{"options":[{"label":"A","send":"a"},{"label":"B","send":"b"}]}`); ok {
+		t.Fatalf("expected empty question to fail")
+	}
 	// send 重复必须拒收。
-	dupRaw := `{"choices":[{"label":"A","send":"same"},{"label":"B","send":"same"}]}`
+	dupRaw := `{"question":"选哪个？","options":[{"label":"A","send":"same"},{"label":"B","send":"same"}]}`
 	if _, ok := ParseChoicesBlock(dupRaw); ok {
 		t.Fatalf("expected duplicate send to fail")
 	}
 	// 少于 2 项必须拒收。
-	if _, ok := ParseChoicesBlock(`{"choices":[{"label":"A","send":"a"}]}`); ok {
+	if _, ok := ParseChoicesBlock(`{"question":"选哪个？","options":[{"label":"A","send":"a"}]}`); ok {
 		t.Fatalf("expected <2 items to fail")
 	}
 
@@ -148,10 +157,15 @@ func TestChoicesParseOutcomeAndCopyText(t *testing.T) {
 	if out, _ := OutcomeOf(block, []string{"我改主意了"}); out != ChoiceSuperseded {
 		t.Fatalf("expected superseded, got %v", out)
 	}
+	// 对齐 Electron outcomeOf：只看回复后的第一条非空人类消息，第一条不是选项则已取代，即使更后面凑巧出现相同文案。
+	if out, _ := OutcomeOf(block, []string{"我改主意了", "先补测试"}); out != ChoiceSuperseded {
+		t.Fatalf("expected superseded when first human reply differs, got %v", out)
+	}
 
 	copied := RenderChoicesForCopy("说明如下：\n```choices\n" + raw + "\n```")
-	if strings.Contains(copied, "```choices") || !strings.Contains(copied, "1. 执行重构") {
-		t.Fatalf("RenderChoicesForCopy unexpected: %q", copied)
+	wantCopy := "说明如下：\n两条路都查过了，还没有改文件。\n\n下一步？\n- 执行重构\n- 先补测试"
+	if copied != wantCopy {
+		t.Fatalf("RenderChoicesForCopy unexpected:\ngot:  %q\nwant: %q", copied, wantCopy)
 	}
 }
 
@@ -217,5 +231,84 @@ func TestPlanWriteEffectiveReadOnlyAndCompactionExtract(t *testing.T) {
 	blk := FormatApprovedPlanBlock(gotPlan)
 	if !strings.Contains(blk, "<approved-plan>") || !strings.Contains(blk, "## Goal") {
 		t.Fatalf("FormatApprovedPlanBlock unexpected: %q", blk)
+	}
+}
+
+func TestEffectiveReadOnlyTrueChildInheritsButTopLevelSpawnedIsIndependent(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "plan-ro.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	parent, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	if err := store.UpdateContext(ctx, parent.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = true
+	}); err != nil {
+		t.Fatalf("enable parent plan mode: %v", err)
+	}
+
+	// 1. 真子会话（ParentID + Owner）必须继承父会话 Plan 只读锁。
+	trueChild, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parent.ID,
+		Owner:    "subagents",
+		Title:    "explore-child",
+	})
+	if err != nil {
+		t.Fatalf("create true child: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, trueChild.ID, false) {
+		t.Fatal("真子会话（IsChild()）应继承父会话的 Plan 只读锁")
+	}
+
+	// 2. 顶层 SpawnedFrom 派生会话拥有独立 Plan 状态，绝不得被父会话误锁！
+	spawnedTop, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		SpawnedFrom: &session.SpawnedFromInfo{
+			SessionID:  parent.ID,
+			ToolCallID: "call-spawn-1",
+			Name:       "worker-1",
+			ReportBack: true,
+		},
+		Title: "independent-worker",
+	})
+	if err != nil {
+		t.Fatalf("create spawned top session: %v", err)
+	}
+	if EffectiveReadOnly(ctx, store, spawnedTop.ID, false) {
+		t.Fatal("顶层 SpawnedFrom 派生会话不应继承来源会话的 Plan 只读锁")
+	}
+
+	// 3. 顶层派生会话自身开启 PlanMode 时生效，且仅影响其自身及它的直接真子会话。
+	if err := store.UpdateContext(ctx, spawnedTop.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = true
+	}); err != nil {
+		t.Fatalf("enable spawned plan mode: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, spawnedTop.ID, false) {
+		t.Fatal("顶层派生会话自身开启 PlanMode 后应返回只读")
+	}
+	spawnedChild, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: spawnedTop.ID,
+		Owner:    "side-chat",
+	})
+	if err != nil {
+		t.Fatalf("create child of spawned top: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, spawnedChild.ID, false) {
+		t.Fatal("顶层派生会话的直接真子会话应继承其 PlanMode 只读锁")
+	}
+
+	// 4. 父会话关闭 PlanMode 后，真子会话同步解除继承只读态。
+	if err := store.UpdateContext(ctx, parent.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = false
+	}); err != nil {
+		t.Fatalf("disable parent plan mode: %v", err)
+	}
+	if EffectiveReadOnly(ctx, store, trueChild.ID, false) {
+		t.Fatal("父会话关闭 PlanMode 后，真子会话不应继续保持只读态")
 	}
 }

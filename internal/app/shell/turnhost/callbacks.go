@@ -8,10 +8,8 @@ import (
 	"errors"
 	"time"
 
-	chatfilelink "plume/internal/app/chat/filelink"
 	chattools "plume/internal/app/chat/tools"
-	panelframe "plume/internal/app/panel/frame"
-	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -108,6 +106,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
+		sessionops.MarkHumanSteer(d.App, d.SessionID)
 		copied := item
 		done := make(chan struct{})
 		d.UpdateAndNotify(func() {
@@ -301,11 +300,11 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
 
 	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash") {
-		chatfilelink.InvalidateFileExistCache(d.App)
-		if d.ScopeCWD != "" {
-			sidebarproj.RefreshGitStatusFor(d.App, d.ScopeCWD, true)
+		touchedPath := tr.DiffPath
+		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {
+			touchedPath = chattools.ExtractToolJSONString(call.Input, "path")
 		}
-		panelframe.SyncOpenPanelsWorkspace(d.App, true)
+		RefreshWorkspaceAfterDiskChange(d.App, d.ScopeCWD, touchedPath)
 	}
 }
 

@@ -18,160 +18,146 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-func (a *view) syncComposerAutocomplete(c *ui.Context) {
-	if !a.InputHandle.Focused(c) {
+func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
+	ac := pc.ac
+	if !pc.inputHandle.Focused(c) {
 		// 点击补全弹层条目时指针按下会让输入框先失焦；保留已打开的弹层让本次 OnClick 完成，
 		// 点击弹层与输入框外部时由 Popover 自身的 PressedOutside 关闭。
-		if !a.Ac.Open {
-			a.Ac.Items = nil
-			a.Ac.SlashWasActive = false
+		if !ac.Open {
+			ac.Items = nil
+			ac.SlashWasActive = false
 		}
 		return
 	}
-	anchor, caret := a.ComposerField.Selection()
+	anchor, caret := pc.draft.ComposerField.Selection()
 	if anchor != caret {
-		a.Ac.Open = false
-		a.Ac.Items = nil
-		a.Ac.SlashWasActive = false
+		ac.Open = false
+		ac.Items = nil
+		ac.SlashWasActive = false
 		return
 	}
-	if a.ComposerField.CaretInCode() {
-		a.Ac.Open = false
-		a.Ac.Items = nil
-		a.Ac.SlashWasActive = false
-		a.Ac.Dismissed = state.ComposerTrigger{}
-		a.Ac.LastTriggerKey = ""
-		a.Ac.CachedItemsValid = false
+	if pc.draft.ComposerField.CaretInCode() {
+		ac.Open = false
+		ac.Items = nil
+		ac.SlashWasActive = false
+		ac.Dismissed = state.ComposerTrigger{}
+		ac.LastTriggerKey = ""
+		ac.CachedItemsValid = false
 		return
 	}
-	plain := a.ComposerField.PlainText()
+	plain := pc.draft.ComposerField.PlainText()
 	totalRunes := utf8.RuneCountInString(plain)
 	cursor := caret
 	if cursor < 0 || cursor > totalRunes {
 		cursor = totalRunes
 	}
 	var trig state.ComposerTrigger
-	if a.Ac.CachedTrigValid && a.Ac.CachedTrigInput == plain && a.Ac.CachedTrigCursor == cursor {
-		trig = a.Ac.CachedTrig
+	if ac.CachedTrigValid && ac.CachedTrigInput == plain && ac.CachedTrigCursor == cursor {
+		trig = ac.CachedTrig
 	} else {
 		trig = ParseComposerTrigger(plain, cursor)
-		a.Ac.CachedTrigValid = true
-		a.Ac.CachedTrigInput = plain
-		a.Ac.CachedTrigCursor = cursor
-		a.Ac.CachedTrig = trig
+		ac.CachedTrigValid = true
+		ac.CachedTrigInput = plain
+		ac.CachedTrigCursor = cursor
+		ac.CachedTrig = trig
 	}
-	if trig.Kind == state.TriggerSlash && !a.ComposerField.CaretInPlainFirstPara() {
+	if trig.Kind == state.TriggerSlash && !pc.draft.ComposerField.CaretInPlainFirstPara() {
 		trig = state.ComposerTrigger{}
 	}
 	if trig.Kind == state.TriggerNone {
-		a.Ac.Open = false
-		a.Ac.Items = nil
-		a.Ac.SlashWasActive = false
-		a.Ac.Dismissed = state.ComposerTrigger{}
-		a.Ac.LastTriggerKey = ""
-		a.Ac.CachedItemsValid = false
+		ac.Open = false
+		ac.Items = nil
+		ac.SlashWasActive = false
+		ac.Dismissed = state.ComposerTrigger{}
+		ac.LastTriggerKey = ""
+		ac.CachedItemsValid = false
 		return
 	}
-	if a.Ac.Dismissed == trig {
-		a.Ac.Open = false
-		a.Ac.SlashWasActive = false
+	if ac.Dismissed == trig {
+		ac.Open = false
+		ac.SlashWasActive = false
 		return
 	}
-	a.Ac.Dismissed = state.ComposerTrigger{}
+	ac.Dismissed = state.ComposerTrigger{}
 
 	switch trig.Kind {
 	case state.TriggerSlash:
-		if !a.Ac.SlashWasActive {
-			a.Ac.SlashWasActive = true
-			a.refreshLocalExtensions(true)
+		if !ac.SlashWasActive {
+			ac.SlashWasActive = true
+			a.refreshLocalExtensionsFor(pc, true)
 		} else {
-			a.ensureLocalExtensionsLoaded()
+			a.ensureLocalExtensionsLoadedFor(pc)
 		}
 	case state.TriggerAt:
-		a.Ac.SlashWasActive = false
-		a.ensureWorkspaceFilesLoaded()
-		a.ensureLocalExtensionsLoaded()
+		ac.SlashWasActive = false
+		a.ensureWorkspaceFilesLoadedFor(pc)
+		a.ensureLocalExtensionsLoadedFor(pc)
 	case state.TriggerDollar:
-		a.Ac.SlashWasActive = false
-		a.ensureLocalExtensionsLoaded()
+		ac.SlashWasActive = false
+		a.ensureLocalExtensionsLoadedFor(pc)
 	}
 
 	var sessionsSig, touchedSig uint64
 	var nowMin int64
 	if trig.Kind == state.TriggerAt {
-		sessionsSig = 14695981039346656037
-		for _, s := range a.Sessions {
-			if s.Archived || s.ID == a.CurrentID {
-				continue
-			}
-			sessionsSig = kit.FnvMixString(sessionsSig, s.ID)
-			sessionsSig = kit.FnvMixString(sessionsSig, s.Title)
-			sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(s.UpdatedAt))
-		}
-		if view := a.CurrentView(); view != nil {
-			for p := range view.TouchedFiles {
-				touchedSig ^= kit.FnvMixString(14695981039346656037, p)
-			}
-		}
+		sessionsSig, touchedSig = a.computeAtAutocompleteSigs(pc)
 		nowMin = c.Now().Unix() / 60
 	}
 	cacheKey := state.AcItemsCacheKey{
 		Trig:          trig,
-		FileCacheGen:  a.Ac.FileCacheGen,
-		ExtCacheGen:   a.Ac.ExtCacheGen,
+		FileCacheGen:  ac.FileCacheGen,
+		ExtCacheGen:   ac.ExtCacheGen,
 		Locale:        c.Locale(),
-		CurrentID:     a.CurrentID,
+		CurrentID:     pc.sid,
 		SessionsSig:   sessionsSig,
 		TouchedSig:    touchedSig,
 		MCPPromptsSig: a.mcpPromptsSignature(trig.Kind),
 		NowMin:        nowMin,
-		FilesLen:      len(a.Ac.Files),
-		CommandsLen:   len(a.Ac.Commands),
-		SkillsLen:     len(a.Ac.Skills),
+		FilesLen:      len(ac.Files),
+		CommandsLen:   len(ac.Commands),
+		SkillsLen:     len(ac.Skills),
 	}
 	var items []state.AcItem
-	if a.Ac.CachedItemsValid && a.Ac.CachedItemsKey == cacheKey {
-		items = a.Ac.Items
+	hasDynamicPlugins := a.AgentRuntime.Plugins != nil &&
+		((trig.Kind == state.TriggerAt && len(a.AgentRuntime.Plugins.MentionContributors()) > 0) ||
+			(trig.Kind == state.TriggerSlash && len(a.AgentRuntime.Plugins.CommandContributors()) > 0))
+	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
+		items = ac.Items
 	} else {
-		items = a.buildAutocompleteItems(locales.In(c.Locale()), trig, c.Now())
-		a.Ac.CachedItemsKey = cacheKey
-		a.Ac.CachedItemsValid = true
+		items = a.buildAutocompleteItemsFor(pc, locales.In(c.Locale()), trig, c.Now())
+		ac.CachedItemsKey = cacheKey
+		ac.CachedItemsValid = true
 	}
 	trigKey := fmt.Sprintf("%d:%d:%s", trig.Kind, trig.StartRune, trig.Query)
-	if a.Ac.LastTriggerKey != trigKey {
-		a.Ac.LastTriggerKey = trigKey
-		a.Ac.Active = 0
-		a.Ac.Scroll = ui.ScrollState{}
+	if ac.LastTriggerKey != trigKey {
+		ac.LastTriggerKey = trigKey
+		ac.Active = 0
+		ac.Scroll = ui.ScrollState{}
 	}
-	a.Ac.Trigger = trig
-	a.Ac.Items = items
+	ac.Trigger = trig
+	ac.Items = items
 	if trig.Kind == state.TriggerSlash && len(items) == 0 {
-		a.Ac.Open = false
-		a.Ac.Active = 0
+		ac.Open = false
+		ac.Active = 0
 		return
 	}
 	if len(items) == 0 {
-		a.Ac.Active = 0
-	} else if a.Ac.Active >= len(items) {
-		a.Ac.Active = len(items) - 1
-	} else if a.Ac.Active < 0 {
-		a.Ac.Active = 0
+		ac.Active = 0
+	} else if ac.Active >= len(items) {
+		ac.Active = len(items) - 1
+	} else if ac.Active < 0 {
+		ac.Active = 0
 	}
-	a.Ac.Open = true
+	ac.Open = true
+	a.SetAnchorPane(pc.cp)
 }
 
-func acSourceLabel(m locales.Messages, sourceKind string) string {
-	if sourceKind == acSourceProject {
-		return m.SidebarSectionProjects()
-	}
-	return m.AcSourcePersonal()
-}
-
-func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
+func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
+	ac := pc.ac
 	q := trig.Query
 	switch trig.Kind {
 	case state.TriggerSlash:
-		all := kit.SlashCommandEntries(m, a.Ac.Commands)
+		all := a.slashCommandEntries(m, ac.Commands)
 		ranked := commands.RankEntries(all, q)
 		out := make([]state.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
@@ -262,7 +248,7 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 
 	case state.TriggerDollar:
 		var out []state.AcItem
-		for _, sk := range a.Ac.Skills {
+		for _, sk := range ac.Skills {
 			sourceLabel := acSourceLabel(m, sk.SourceKind)
 			desc := sk.Description
 			if desc == "" {
@@ -293,9 +279,9 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 			idx   int
 			score int
 		}
-		fileHits := make([]scoredFile, 0, min(len(a.Ac.Files), 64))
-		view := a.CurrentView()
-		for idx, f := range a.Ac.Files {
+		fileHits := make([]scoredFile, 0, min(len(ac.Files), 64))
+		view := a.ViewForPane(pc.cp)
+		for idx, f := range ac.Files {
 			sc, ok := acMatchScore(q, f.Rel)
 			if !ok {
 				continue
@@ -312,13 +298,14 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 			if fileHits[i].score != fileHits[j].score {
 				return fileHits[i].score > fileHits[j].score
 			}
-			return a.Ac.Files[fileHits[i].idx].Rel < a.Ac.Files[fileHits[j].idx].Rel
+			return ac.Files[fileHits[i].idx].Rel < ac.Files[fileHits[j].idx].Rel
 		})
 		limit := min(len(fileHits), 28)
 		out := make([]state.AcItem, 0, limit+10)
+		out = a.appendPluginMentionItems(pc, m, q, out)
 		groupLabel := m.AcGroupFilesDirs()
 		for i := 0; i < limit; i++ {
-			f := a.Ac.Files[fileHits[i].idx]
+			f := ac.Files[fileHits[i].idx]
 			kind := state.AcKindFile
 			base := filepath.Base(f.Rel)
 			icon := kit.FileIconForName(base)
@@ -344,10 +331,10 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 			})
 		}
 
-		// 历史会话引用（排除归档与当前会话）。
+		// 历史会话引用（排除归档与当前窗格会话）。
 		sessCount := 0
 		for _, s := range a.Sessions {
-			if s.Archived || s.ID == a.CurrentID {
+			if s.Archived || s.ID == pc.sid {
 				continue
 			}
 			title := s.Title
@@ -391,7 +378,7 @@ func (a *view) buildAutocompleteItems(m locales.Messages, trig state.ComposerTri
 				Icon:     icons.Paperclip,
 			})
 		}
-		out = a.appendAtSkillAcItems(out, m, q)
+		out = a.appendAtSkillAcItems(ac, out, m, q)
 		return out
 	}
 	return nil
