@@ -128,6 +128,8 @@ type ConnectOptions struct {
 	AcceptUnknown func(addr, keyType, fingerprint string) bool
 	DialTimeout   time.Duration
 	SkipPTY       bool
+	// Ephemeral 为 true 时不将新建连接注册进全局可见连接池（供批量临时执行隔离使用）。
+	Ephemeral bool
 }
 
 // Connect 根据 hostID 建立严格 TOFU 认证的 SSH 连接及可选 PTY 通道，并在成功后更新最近连接时间。
@@ -164,7 +166,7 @@ func (p *Pool) connectHost(ctx context.Context, h Host, opts ConnectOptions) (*L
 			return nil
 		}
 		if opts.AcceptUnknown != nil && opts.AcceptUnknown(endpoint, keyType, fp) {
-			if err := p.store.TrustHostKey(endpoint, keyType, fp); err != nil {
+			if err := p.store.TrustHostKeyIfAbsent(endpoint, keyType, fp); err != nil {
 				cbErr = err
 				return err
 			}
@@ -184,16 +186,21 @@ func (p *Pool) connectHost(ctx context.Context, h Host, opts ConnectOptions) (*L
 	if timeout <= 0 {
 		timeout = p.timeout
 	}
+	kbdUsed := false
 	cfg := &ssh.ClientConfig{
 		User: h.User,
 		Auth: []ssh.AuthMethod{
 			ssh.Password(pwd),
-			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
-				ans := make([]string, len(questions))
-				for i := range questions {
-					ans[i] = pwd
+			ssh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
+				if len(questions) == 0 {
+					return []string{}, nil
 				}
-				return ans, nil
+				// 严禁盲发密码：仅允许单轮且唯一非回显提问时回复密码。
+				if kbdUsed || len(questions) != 1 || len(echos) != 1 || echos[0] {
+					return nil, errors.New("ssh: keyboard-interactive challenge rejected")
+				}
+				kbdUsed = true
+				return []string{pwd}, nil
 			}),
 		},
 		HostKeyCallback: hostKeyCB,
@@ -245,12 +252,13 @@ func (p *Pool) connectHost(ctx context.Context, h Host, opts ConnectOptions) (*L
 		connected:   true,
 	}
 
-	p.mu.Lock()
-	p.sessions[ls.ID] = ls
-	p.order = append(p.order, ls.ID)
-	p.mu.Unlock()
-
-	_ = p.store.TouchConnected(h.ID)
+	if !opts.Ephemeral {
+		p.mu.Lock()
+		p.sessions[ls.ID] = ls
+		p.order = append(p.order, ls.ID)
+		p.mu.Unlock()
+		_ = p.store.TouchConnected(h.ID)
+	}
 	return ls, nil
 }
 

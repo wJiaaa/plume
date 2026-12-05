@@ -29,12 +29,13 @@ const (
 )
 
 var (
-	_ stateplugins.BuiltinPlugin           = (*Plugin)(nil)
-	_ stateplugins.Prioritized             = (*Plugin)(nil)
-	_ stateplugins.RailPageContributor     = (*Plugin)(nil)
-	_ stateplugins.NotificationContributor = (*Plugin)(nil)
-	_ stateplugins.AgentContributor        = (*Plugin)(nil)
-	_ stateplugins.SessionEventSubscriber  = (*Plugin)(nil)
+	_ stateplugins.BuiltinPlugin              = (*Plugin)(nil)
+	_ stateplugins.Prioritized                = (*Plugin)(nil)
+	_ stateplugins.RailPageContributor        = (*Plugin)(nil)
+	_ stateplugins.RailPageOverlayContributor = (*Plugin)(nil)
+	_ stateplugins.NotificationContributor    = (*Plugin)(nil)
+	_ stateplugins.AgentContributor           = (*Plugin)(nil)
+	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 
 // Plugin 是 plume.ssh SSH/SFTP 三栏运维台与 AI 运维助手的 L3 原生宿主适配器。
@@ -50,6 +51,7 @@ type Plugin struct {
 	runCtx      context.Context
 	runCancel   context.CancelFunc
 	enabled     atomic.Bool
+	onSSHPage   atomic.Bool
 	assistantID string // 本插件独立运维助手会话 ID，仅对该会话放行 ssh_sessions / ssh_run
 
 	// 三栏界面与会话交互态（仅主线程访问）
@@ -75,6 +77,7 @@ type Plugin struct {
 	hostModal   *hostFormModal
 	tofuModal   *tofuConfirmModal
 	importModal *importPreviewModal
+	importGen   uint64
 	batchModal  *batchExecModal
 }
 
@@ -125,6 +128,12 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	poller := domain.NewMetricsPoller(domain.MetricsInterval, func(sessionID string, snap domain.MetricsSnapshot) {
 		p.onMetricsUpdate(sessionID, snap)
 	})
+	poller.SetActiveProbe(func() bool {
+		if !p.enabled.Load() || !p.onSSHPage.Load() {
+			return false
+		}
+		return p.isWindowFocused()
+	})
 
 	p.mu.Lock()
 	oldCancel, oldPoller, oldPool, oldGate := p.runCancel, p.poller, p.pool, p.gate
@@ -151,6 +160,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	}
 
 	p.enabled.Store(true)
+	p.syncMetricsActive()
 	poller.Start(runCtx)
 	if st.RecoveredFrom() != "" && ctx != nil {
 		ctx.NotifyToast(locales.SshHostsVaultRecovered(), true)
@@ -161,9 +171,10 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	return nil
 }
 
-// Deactivate 停用 SSH 运维台插件：拒绝滞留审批、停止监控、关闭所有 SSH/SFTP 连接并释放子会话面板。
+// Deactivate 停用 SSH 运维台插件：拒绝滞留审批、停止监控、关闭所有 SSH/SFTP 连接并完整清空全部界面与弹窗态。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
+	p.onSSHPage.Store(false)
 
 	p.mu.Lock()
 	cancel, poller, pool, gate, host := p.runCancel, p.poller, p.pool, p.gate, p.host
@@ -174,12 +185,20 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		gate.DenyAll("ssh plugin deactivated")
 	}
 	if poller != nil {
+		poller.SetActive(false)
 		poller.Stop()
 	}
 	if cancel != nil {
 		cancel()
 	}
 	p.closeAllTabs()
+	p.sftpOpen = false
+	p.hostModal = nil
+	p.tofuModal = nil
+	p.importGen++
+	p.importModal = nil
+	p.batchModal = nil
+	p.approvalDrafts = map[string]string{}
 	if pool != nil {
 		pool.CloseAll()
 	}
@@ -220,6 +239,8 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 	if !p.enabled.Load() {
 		return nil
 	}
+	// 每帧活动栏渲染均同步一次页面可见与焦点态，确保切离 SSH 页时立即暂停 5s 监控轮询。
+	p.syncMetricsActive()
 	badge := 0
 	if g := p.Gate(); g != nil {
 		badge = g.PendingCount()
@@ -232,6 +253,11 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 		BadgeCount: badge,
 		Order:      sshRailOrder,
 	}}
+}
+
+// HasRailPageOverlay 报告 SSH 独立页内是否打开模态弹窗，阻止宿主 Escape 绕过页内弹窗直接离开 SSH 页。
+func (p *Plugin) HasRailPageOverlay() bool {
+	return p.HasAnyModal()
 }
 
 // --- NotificationContributor ---
@@ -325,7 +351,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 	switch ev.Kind {
 	case stateplugins.EventPaneFocusChanged:
-		p.syncMetricsActive()
+		p.dispatchUI(p.syncMetricsActive)
 	case stateplugins.EventSessionDeleted:
 		if p.isAssistantSession(ev.SessionID) {
 			p.mu.Lock()
@@ -335,63 +361,4 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 			p.mu.Unlock()
 		}
 	}
-}
-
-func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
-	if ctx != nil && strings.TrimSpace(ctx.DataDir()) != "" {
-		return ctx.DataDir()
-	}
-	if p.app != nil && strings.TrimSpace(p.app.DataDir) != "" {
-		return p.app.DataDir
-	}
-	return "."
-}
-
-func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.RequestRepaint()
-		return
-	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
-	}
-}
-
-func (p *Plugin) dispatchUI(fn func()) {
-	if fn == nil {
-		return
-	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
-		return
-	}
-	fn()
-}
-
-func (p *Plugin) notifyToast(text string, isError bool) {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.NotifyToast(text, isError)
-		return
-	}
-	if p.app != nil {
-		kind := ""
-		if isError {
-			kind = "error"
-		}
-		p.app.PushToast(ui.Toast{Title: text, Type: kind})
-	}
-}
-
-func clipRunes(s string, maxLen int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= maxLen {
-		return string(r)
-	}
-	return string(r[:maxLen]) + "…"
 }

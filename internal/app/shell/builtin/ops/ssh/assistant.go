@@ -66,16 +66,16 @@ func (p *Plugin) isAssistantSession(sessionID string) bool {
 	if cur != "" && cur == sid {
 		return true
 	}
-	if p.app != nil {
-		for _, s := range p.app.Sessions {
-			if s.ID == sid && s.Owner == domain.AssistantOwnerID {
-				return true
+	// AllowToolForSession 可能在后台 Agent 协程并发调用，严禁无锁遍历主线程切片 p.app.Sessions，
+	// 仅允许通过线程安全的 Store.Get 校验归属并缓存至受 p.mu 保护的 p.assistantID。
+	if p.app != nil && p.app.Store != nil {
+		if sum, err := p.app.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
+			p.mu.Lock()
+			if p.assistantID == "" {
+				p.assistantID = sid
 			}
-		}
-		if p.app.Store != nil {
-			if sum, err := p.app.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
-				return true
-			}
+			p.mu.Unlock()
+			return true
 		}
 	}
 	return false

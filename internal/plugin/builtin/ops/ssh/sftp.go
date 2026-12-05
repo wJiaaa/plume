@@ -163,7 +163,7 @@ func (c *SFTPClient) ListDir(ctx context.Context, dir string) ([]SFTPEntry, erro
 	return entries, nil
 }
 
-// UploadFile 上传单个本地文件至远端目录（覆盖同名远端文件，严格拒绝上传文件夹，支持 ctx 取消）。
+// UploadFile 上传单个本地常规文件至远端目录（覆盖同名远端文件，严格拒绝目录及 FIFO/设备等非常规文件，支持 ctx 取消）。
 func (c *SFTPClient) UploadFile(ctx context.Context, localPath, remoteDir string, onProgress func(written, total int64)) (string, error) {
 	info, err := os.Stat(localPath)
 	if err != nil {
@@ -172,13 +172,25 @@ func (c *SFTPClient) UploadFile(ctx context.Context, localPath, remoteDir string
 	if info.IsDir() {
 		return "", ErrFolderUploadBlocked
 	}
+	if !info.Mode().IsRegular() {
+		return "", ErrNonRegularUploadBlocked
+	}
+	baseName := filepath.Base(localPath)
+	if !IsSafeEntryName(baseName) {
+		return "", fmt.Errorf("%w: %q", ErrUnsafePath, baseName)
+	}
 	src, err := os.Open(localPath)
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
+	if finfo, ferr := src.Stat(); ferr != nil {
+		return "", ferr
+	} else if !finfo.Mode().IsRegular() {
+		return "", ErrNonRegularUploadBlocked
+	}
 
-	remotePath := path.Join(cleanRemotePath(remoteDir), filepath.Base(localPath))
+	remotePath := path.Join(cleanRemotePath(remoteDir), baseName)
 	body := appendStr(nil, remotePath)
 	body = binary.BigEndian.AppendUint32(body, fxfWrite|fxfCreat|fxfTrunc)
 	body = binary.BigEndian.AppendUint32(body, 0)
@@ -226,12 +238,18 @@ func (c *SFTPClient) UploadFile(ctx context.Context, localPath, remoteDir string
 	return remotePath, nil
 }
 
-// DownloadFile 下载远端文件至本地目录（重名自动追加 (1)/(2) 序号不覆盖，支持 ctx 取消）。
+// DownloadFile 下载远端文件至本地目录（重名在 O_EXCL 遇 ErrExist 时原子递增 (1)/(2) 序号重试不覆盖，严防路径穿越）。
 func (c *SFTPClient) DownloadFile(ctx context.Context, remotePath, localDir string, onProgress func(read int64)) (string, error) {
+	if err := validateRemotePath(remotePath); err != nil {
+		return "", err
+	}
+	rawBase := path.Base(strings.TrimRight(strings.TrimSpace(remotePath), "/"))
+	if !IsSafeEntryName(rawBase) {
+		return "", fmt.Errorf("%w: %q", ErrUnsafePath, remotePath)
+	}
 	if err := os.MkdirAll(localDir, 0o755); err != nil {
 		return "", err
 	}
-	dstPath := UniqueLocalPath(localDir, path.Base(remotePath))
 	body := appendStr(nil, cleanRemotePath(remotePath))
 	body = binary.BigEndian.AppendUint32(body, fxfRead)
 	body = binary.BigEndian.AppendUint32(body, 0)
@@ -242,7 +260,7 @@ func (c *SFTPClient) DownloadFile(ctx context.Context, remotePath, localDir stri
 	}
 	defer c.closeHandle(context.Background(), handle)
 
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	dst, dstPath, err := openUniqueLocalFile(localDir, rawBase)
 	if err != nil {
 		return "", err
 	}
@@ -325,23 +343,56 @@ func (c *SFTPClient) Delete(ctx context.Context, remotePath string, isDir bool) 
 	return parseStatusErr(resp, isDir)
 }
 
-// UniqueLocalPath 为本地下载目录生成不重名的目标路径，冲突时自动追加 " (1)"、" (2)" 序号。
-func UniqueLocalPath(dir, filename string) string {
-	base := filepath.Base(strings.TrimSpace(filename))
-	if base == "" || base == "." || base == "/" {
-		base = "download"
+// UniqueLocalPath 为本地下载目录生成不重名的目标路径，严拒 ..、/、\ 及控制字符，冲突时自动追加 " (1)"、" (2)" 序号。
+func UniqueLocalPath(dir, filename string) (string, error) {
+	base := strings.TrimSpace(filename)
+	if !IsSafeEntryName(base) {
+		return "", fmt.Errorf("%w: %q", ErrUnsafePath, filename)
 	}
 	candidate := filepath.Join(dir, base)
 	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
-		return candidate
+		return candidate, nil
 	}
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	for i := 1; i < 10000; i++ {
 		next := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
 		if _, err := os.Stat(next); errors.Is(err, os.ErrNotExist) {
-			return next
+			return next, nil
 		}
 	}
-	return filepath.Join(dir, fmt.Sprintf("%s-%s%s", stem, randomShortHex(), ext))
+	return filepath.Join(dir, fmt.Sprintf("%s-%s%s", stem, randomShortHex(), ext)), nil
+}
+
+func openUniqueLocalFile(dir, filename string) (*os.File, string, error) {
+	base := strings.TrimSpace(filename)
+	if !IsSafeEntryName(base) {
+		return nil, "", fmt.Errorf("%w: %q", ErrUnsafePath, filename)
+	}
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	tryOpen := func(name string) (*os.File, string, error) {
+		candidate := filepath.Join(dir, name)
+		f, err := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		return f, candidate, err
+	}
+	for i := 0; i < 10000; i++ {
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		}
+		if f, p, err := tryOpen(name); err == nil {
+			return f, p, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+	}
+	for i := 0; i < 8; i++ {
+		if f, p, err := tryOpen(fmt.Sprintf("%s-%s%s", stem, randomShortHex(), ext)); err == nil {
+			return f, p, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+	}
+	return nil, "", errors.New("sftp: failed to allocate unique local file")
 }

@@ -104,7 +104,7 @@ func (a *Agent) GenerateCommitMessage(
 		if spendModel == "" {
 			spendModel = reply.Model
 		}
-		a.recordStepSpend(ctx, sessionID, spendProvider, spendModel, pricing, reply, 0, 0, 0, 0)
+		a.recordStepSpend(ctx, sessionID, spendProvider, spendModel, pricing, reply, 0, 0, 0, 0, nil)
 	}
 
 	if err != nil {

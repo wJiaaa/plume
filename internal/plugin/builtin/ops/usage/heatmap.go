@@ -34,7 +34,7 @@ func buildHeatmap(rows []session.SpendRecord, now time.Time, loc *time.Location)
 			byDay[d] = agg
 		}
 		agg.tokens += EffectiveTokens(r)
-		agg.cost += r.Cost
+		agg.cost += safeCost(r.Cost)
 		agg.requests++
 	}
 

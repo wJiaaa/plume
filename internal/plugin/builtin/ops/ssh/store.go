@@ -88,7 +88,13 @@ func (s *Store) load() error {
 		return s.quarantineCorruptLocked()
 	}
 	plain, ok, uerr := s.pluginVault.Unseal(sealed)
-	if uerr != nil || !ok {
+	if uerr != nil {
+		if errors.Is(uerr, vault.ErrKeyInvalid) {
+			return s.quarantineCorruptLocked()
+		}
+		return fmt.Errorf("ssh: unseal hosts vault: %w", uerr)
+	}
+	if !ok {
 		return s.quarantineCorruptLocked()
 	}
 	var payload hostDBPayload

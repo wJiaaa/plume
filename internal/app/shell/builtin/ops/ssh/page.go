@@ -3,10 +3,12 @@ package ssh
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/childchat"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
@@ -153,4 +155,63 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 			})
 		})
 	})
+}
+
+func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
+	if ctx != nil && strings.TrimSpace(ctx.DataDir()) != "" {
+		return ctx.DataDir()
+	}
+	if p.app != nil && strings.TrimSpace(p.app.DataDir) != "" {
+		return p.app.DataDir
+	}
+	return "."
+}
+
+func (p *Plugin) requestRepaint() {
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil {
+		host.RequestRepaint()
+		return
+	}
+	if p.app != nil && p.app.Update != nil {
+		p.app.Update(func() {})
+	}
+}
+
+func (p *Plugin) dispatchUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if p.app != nil && p.app.Update != nil {
+		p.app.Update(fn)
+		return
+	}
+	fn()
+}
+
+func (p *Plugin) notifyToast(text string, isError bool) {
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil {
+		host.NotifyToast(text, isError)
+		return
+	}
+	if p.app != nil {
+		kind := ""
+		if isError {
+			kind = "error"
+		}
+		p.app.PushToast(ui.Toast{Title: text, Type: kind})
+	}
+}
+
+func clipRunes(s string, maxLen int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxLen {
+		return string(r)
+	}
+	return string(r[:maxLen]) + "…"
 }

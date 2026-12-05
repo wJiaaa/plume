@@ -47,6 +47,12 @@ var (
 	ErrIdentityChanged = errors.New("ssh: target identity changed after confirmation")
 	// ErrFolderUploadBlocked 表示 SFTP 上传拒绝目录。
 	ErrFolderUploadBlocked = errors.New("ssh: uploading directories is not allowed")
+	// ErrNonRegularUploadBlocked 表示 SFTP 上传拒绝 FIFO、设备文件等非常规文件。
+	ErrNonRegularUploadBlocked = errors.New("ssh: uploading non-regular files is not allowed")
+	// ErrUnsafePath 表示 SFTP 文件名或路径包含 ..、路径分隔符或控制字符。
+	ErrUnsafePath = errors.New("ssh: unsafe sftp path or filename")
+	// ErrSFTPReqIDMismatch 表示 SFTP 响应包的 reqID 与请求 ID 不匹配。
+	ErrSFTPReqIDMismatch = errors.New("sftp: response request id mismatch")
 	// ErrNotEmptyDir 表示 SFTP 仅允许删除文件或空目录。
 	ErrNotEmptyDir = errors.New("ssh: directory is not empty")
 	// ErrApprovalUnavailable 表示强制审批通道不可用，拒绝绕过直接执行。
@@ -99,13 +105,21 @@ type Host struct {
 	UpdatedAt       int64    `json:"updatedAt"`
 }
 
-// Endpoint 返回规范化 host:port 地址。
-func (h Host) Endpoint() string {
-	port := h.Port
+// JoinEndpoint 规范化拼装 host:port，兼容 IPv4、域名与带/不带方括号的 IPv6 地址。
+func JoinEndpoint(address string, port int) string {
 	if port <= 0 {
 		port = DefaultSSHPort
 	}
-	return net.JoinHostPort(strings.TrimSpace(h.Address), strconv.Itoa(port))
+	addr := strings.TrimSpace(address)
+	if strings.HasPrefix(addr, "[") && strings.HasSuffix(addr, "]") {
+		addr = addr[1 : len(addr)-1]
+	}
+	return net.JoinHostPort(addr, strconv.Itoa(port))
+}
+
+// Endpoint 返回规范化 host:port 地址。
+func (h Host) Endpoint() string {
+	return JoinEndpoint(h.Address, h.Port)
 }
 
 // PublicHost 是面向界面展示与 AI 工具的脱敏主机视图，结构上彻底不含 Password 字段。
@@ -122,6 +136,11 @@ type PublicHost struct {
 	Notes           string   `json:"notes,omitempty"`
 	LastConnectedAt int64    `json:"lastConnectedAt,omitempty"`
 	Fingerprint     string   `json:"fingerprint,omitempty"`
+}
+
+// Endpoint 返回脱敏主机的规范化 host:port 地址（兼容 IPv6 方括号格式）。
+func (h PublicHost) Endpoint() string {
+	return JoinEndpoint(h.Address, h.Port)
 }
 
 // KnownHost 记录经 TOFU 核验信任的远端主机公钥指纹。

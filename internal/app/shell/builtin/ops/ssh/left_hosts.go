@@ -3,12 +3,9 @@ package ssh
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -237,7 +234,7 @@ func (p *Plugin) buildHostRow(c *ui.Context, pal theme.Palette, m locales.Messag
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s@%s:%d", item.User, item.Address, item.Port)).
+			ui.Text(c, fmt.Sprintf("%s@%s", item.User, item.Endpoint())).
 				FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).NoWrap().Clip()
 			action.Button(c, pal, action.ButtonSpec{
 				Key:   "ssh-conn-" + item.ID,
@@ -353,45 +350,4 @@ func (p *Plugin) buildHostFormModal(c *ui.Context, pal theme.Palette, m locales.
 			})
 		},
 	})
-}
-
-func (p *Plugin) exportTemplateToDownloads(m locales.Messages) {
-	dst := filepath.Join(domain.DefaultDownloadsDir(), fmt.Sprintf("plume-ssh-hosts-template-%s.xlsx", time.Now().Format("20060102")))
-	if err := domain.ExportTemplate(dst); err != nil {
-		p.notifyToast(err.Error(), true)
-		return
-	}
-	p.notifyToast(m.SshHostsExportTemplate()+": "+dst, false)
-}
-
-func (p *Plugin) openImportDialog(c *ui.Context, m locales.Messages) {
-	p.importModal = &importPreviewModal{}
-	if p.app != nil && p.app.OpenFileDialog != nil {
-		openFn := p.app.OpenFileDialog
-		go func() {
-			paths, err := openFn(mygo.OpenDialogOptions{
-				Title:   m.SshImportPickFile(),
-				Filters: []mygo.FileFilter{{Name: "Excel (.xlsx)", Extensions: []string{"xlsx"}}},
-			})
-			if err != nil || len(paths) == 0 {
-				return
-			}
-			prev, perr := domain.ParseImportXLSX(paths[0], p.Store())
-			p.dispatchUI(func() {
-				if p.importModal == nil {
-					p.importModal = &importPreviewModal{}
-				}
-				if perr != nil {
-					p.importModal.ErrText = perr.Error()
-					return
-				}
-				p.importModal.Preview = prev
-				p.importModal.Loaded = true
-				p.importModal.ErrText = ""
-			})
-		}()
-	}
-	if c != nil {
-		c.Invalidate()
-	}
 }

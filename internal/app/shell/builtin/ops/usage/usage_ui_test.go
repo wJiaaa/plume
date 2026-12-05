@@ -3,12 +3,14 @@ package usage
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/usage"
@@ -110,5 +112,58 @@ func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 	testerOff.Frame()
 	if testerOff.HasText("有效 Token") {
 		t.Fatal("停用插件后不应再渲染使用统计设置页主体")
+	}
+}
+
+func TestUsageAutoRefreshVisibleSyncNoDataRace(t *testing.T) {
+	app := &state.App{DataDir: t.TempDir()}
+	plug := New(app)
+	if err := plug.Activate(nil); err != nil {
+		t.Fatalf("Activate 失败: %v", err)
+	}
+	defer func() { _ = plug.Deactivate(context.Background()) }()
+	plug.refreshSec.Store(1)
+
+	// 模拟后台并发读可见态与主线程高频切换设置页状态，验证 -race 下无数据竞争。
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = plug.isUsagePageVisible()
+				plug.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventTurnFinished})
+			}
+		}
+	}()
+
+	for i := 0; i < 60; i++ {
+		app.SettingsOpen = i%2 == 0
+		if i%3 == 0 {
+			app.SettingsSection = state.SecUsage
+		} else {
+			app.SettingsSection = state.SecGeneral
+		}
+		_ = plug.HasSettingsOverlay()
+		if !app.SettingsOpen {
+			plug.ResetSettingsOverlays()
+		}
+	}
+	close(stop)
+	wg.Wait()
+
+	app.SettingsOpen = true
+	app.SettingsSection = state.SecUsage
+	_ = plug.HasSettingsOverlay()
+	if !plug.isUsagePageVisible() {
+		t.Fatal("同步后可见态应为 true")
+	}
+	plug.ResetSettingsOverlays()
+	if plug.isUsagePageVisible() {
+		t.Fatal("ResetSettingsOverlays 后可见态应为 false")
 	}
 }

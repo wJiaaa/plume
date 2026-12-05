@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -83,8 +84,9 @@ func (c *SFTPClient) roundTrip(ctx context.Context, pktType byte, body []byte, w
 	}
 
 	var payload []byte
+	var reqID uint32
 	if withID {
-		reqID := c.nextID.Add(1)
+		reqID = c.nextID.Add(1)
 		payload = make([]byte, 1+4+len(body))
 		payload[0] = pktType
 		binary.BigEndian.PutUint32(payload[1:5], reqID)
@@ -131,6 +133,11 @@ func (c *SFTPClient) roundTrip(ctx context.Context, pktType byte, body []byte, w
 				ch <- readRes{err: errors.New("sftp: truncated response packet")}
 				return
 			}
+			gotID := binary.BigEndian.Uint32(pkt[1:5])
+			if gotID != reqID {
+				ch <- readRes{err: fmt.Errorf("%w: want %d got %d", ErrSFTPReqIDMismatch, reqID, gotID)}
+				return
+			}
 			ch <- readRes{typ: pkt[0], data: pkt[5:]}
 			return
 		}
@@ -139,6 +146,9 @@ func (c *SFTPClient) roundTrip(ctx context.Context, pktType byte, body []byte, w
 
 	select {
 	case res := <-ch:
+		if errors.Is(res.err, ErrSFTPReqIDMismatch) {
+			_ = c.Close()
+		}
 		return res.typ, res.data, res.err
 	case <-ctx.Done():
 		_ = c.Close()
@@ -204,6 +214,35 @@ func parseStatusErr(resp []byte, isDirDelete bool) error {
 	return fmt.Errorf("sftp: %s (code %d)", msg, code)
 }
 
+// IsSafeEntryName 校验单个文件/目录名是否安全，严拒空串、.、..、/、\ 以及任何控制字符。
+func IsSafeEntryName(name string) bool {
+	if name == "" || name == "." || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	return !hasControlChar(name)
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateRemotePath(p string) error {
+	if strings.Contains(p, `\`) || hasControlChar(p) {
+		return fmt.Errorf("%w: %q", ErrUnsafePath, p)
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return fmt.Errorf("%w: %q", ErrUnsafePath, p)
+		}
+	}
+	return nil
+}
+
 func parseNamePacket(resp []byte, dir string) ([]SFTPEntry, error) {
 	if len(resp) < 4 {
 		return nil, io.ErrUnexpectedEOF
@@ -226,13 +265,30 @@ func parseNamePacket(resp []byte, dir string) ([]SFTPEntry, error) {
 		}
 		off = nextOff
 		name := string(nameB)
-		full := name
-		if dir != "" && dir != "." && !strings.HasPrefix(name, "/") {
-			full = path.Join(dir, name)
+		if dir != "" {
+			if name == "." || name == ".." {
+				continue
+			}
+			if !IsSafeEntryName(name) {
+				return nil, fmt.Errorf("%w: unsafe remote entry %q", ErrUnsafePath, name)
+			}
+			out = append(out, SFTPEntry{
+				Name:    name,
+				Path:    path.Join(dir, name),
+				Size:    size,
+				Mode:    mode,
+				IsDir:   (mode & 0o170000) == 0o040000,
+				ModTime: time.Unix(int64(mtime), 0),
+			})
+			continue
+		}
+		// dir == "" 对应 SSH_FXP_REALPATH 响应，仅允许不含 \、控制字符或 .. 段的规范路径。
+		if err := validateRemotePath(name); err != nil {
+			return nil, err
 		}
 		out = append(out, SFTPEntry{
 			Name:    name,
-			Path:    full,
+			Path:    name,
 			Size:    size,
 			Mode:    mode,
 			IsDir:   (mode & 0o170000) == 0o040000,

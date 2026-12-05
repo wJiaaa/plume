@@ -124,7 +124,7 @@ func buildStackedChart(rows []session.SpendRecord, f Filter, fromMs, toMs int64,
 		b := &buckets[bi]
 		b.Requests++
 		b.Tokens += EffectiveTokens(r)
-		b.Cost += r.Cost
+		b.Cost += safeCost(r.Cost)
 		if !r.Priced {
 			b.HasUnprice = true
 		}
@@ -171,7 +171,7 @@ func buildStackedChart(rows []session.SpendRecord, f Filter, fromMs, toMs int64,
 
 func addRecordToAcc(acc *seriesAcc, r session.SpendRecord) {
 	acc.tokens += EffectiveTokens(r)
-	acc.cost += r.Cost
+	acc.cost += safeCost(r.Cost)
 	acc.requests++
 	if r.StreamMS != nil && *r.StreamMS >= session.MinStreamMS && r.Output > 0 {
 		acc.speedOut += int64(r.Output)

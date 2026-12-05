@@ -22,6 +22,7 @@ type SpendPrefixSnapshot struct {
 	PromptTokens, CompactionsCount         int
 	ViewsAt                                int64
 	WithheldCount                          int
+	CacheSeen                              bool
 }
 
 // SpendStepContext 承载单步主请求用于填充 spend 账本扩展列的输入上下文。
@@ -36,50 +37,25 @@ type SpendStepContext struct {
 	DiscardedOutput  int
 }
 
-// SpendPrefixTracker 线程安全地维护各会话最近一次主请求的缓存前缀快照与待消费步骤上下文。
+// SpendPrefixTracker 线程安全地维护各会话最近一次主请求的缓存前缀快照。
 type SpendPrefixTracker struct {
-	mu      sync.Mutex
-	pending map[string]*SpendStepContext
-	last    map[string]*SpendPrefixSnapshot
+	mu   sync.Mutex
+	last map[string]*SpendPrefixSnapshot
 }
 
 // NewSpendPrefixTracker 构造会话级 spend 扩展元数据与缓存前缀跟踪器。
 func NewSpendPrefixTracker() *SpendPrefixTracker {
 	return &SpendPrefixTracker{
-		pending: map[string]*SpendStepContext{},
-		last:    map[string]*SpendPrefixSnapshot{},
+		last: map[string]*SpendPrefixSnapshot{},
 	}
 }
 
-// CaptureStep 记录当前步主请求的输入上下文，供随后的 recordStepSpend 消费一次。
-func (t *SpendPrefixTracker) CaptureStep(sessionID string, step *SpendStepContext) {
-	if t == nil || sessionID == "" || step == nil {
-		return
-	}
-	t.mu.Lock()
-	t.pending[sessionID] = step
-	t.mu.Unlock()
-}
-
-// TakePending 取出并清空指定会话的待消费主请求上下文（避免标题等辅助调用误用）。
-func (t *SpendPrefixTracker) TakePending(sessionID string) *SpendStepContext {
-	if t == nil || sessionID == "" {
-		return nil
-	}
-	t.mu.Lock()
-	step := t.pending[sessionID]
-	delete(t.pending, sessionID)
-	t.mu.Unlock()
-	return step
-}
-
-// Forget 清理已关闭或遗忘会话的缓存前缀快照与暂存上下文。
+// Forget 清理已关闭或遗忘会话的缓存前缀快照。
 func (t *SpendPrefixTracker) Forget(sessionID string) {
 	if t == nil || sessionID == "" {
 		return
 	}
 	t.mu.Lock()
-	delete(t.pending, sessionID)
 	delete(t.last, sessionID)
 	t.mu.Unlock()
 }
@@ -287,15 +263,23 @@ func (t *SpendPrefixTracker) applyCacheMiss(rec *session.SpendRecord, step *Spen
 	if t == nil || rec.SessionID == "" || promptTotal <= 0 {
 		return
 	}
-	cur := buildPrefixSnapshot(rec.Provider, rec.Model, step, promptTotal)
+	curHasCache := rec.CacheRead > 0 || rec.CacheWrite > 0
+	cur := buildPrefixSnapshot(rec.Provider, rec.Model, step, promptTotal, curHasCache)
 	t.mu.Lock()
 	prev := t.last[rec.SessionID]
+	if prev != nil && sameModelEndpoint(prev, cur) && prev.CacheSeen {
+		cur.CacheSeen = true
+	}
 	t.last[rec.SessionID] = cur
 	t.mu.Unlock()
 	if prev == nil || prev.PromptTokens < CacheMissNoiseFloor {
 		return
 	}
-	missed := prev.PromptTokens - max(0, rec.CacheRead)
+	// 全程无缓存能力模型（连续未见 CacheRead/CacheWrite）跳过缓存未命中归因，避免伪报漏命。
+	if !prev.CacheSeen && !curHasCache {
+		return
+	}
+	missed := max(0, min(prev.PromptTokens, promptTotal)-max(0, rec.CacheRead))
 	if missed < CacheMissNoiseFloor {
 		return
 	}
@@ -311,16 +295,35 @@ func (t *SpendPrefixTracker) applyCacheMiss(rec *session.SpendRecord, step *Spen
 	}
 }
 
-func buildPrefixSnapshot(provider, model string, step *SpendStepContext, promptTotal int) *SpendPrefixSnapshot {
+func sameModelEndpoint(a, b *SpendPrefixSnapshot) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a.Model != b.Model {
+		return false
+	}
+	return a.Provider == "" || b.Provider == "" || a.Provider == b.Provider
+}
+
+func buildPrefixSnapshot(provider, model string, step *SpendStepContext, promptTotal int, cacheSeen bool) *SpendPrefixSnapshot {
 	msgHashes := make([]string, len(step.Messages))
 	for i, m := range step.Messages {
 		msgHashes[i] = hashJSON(m)
 	}
+	sysHash := ""
+	if step.System != "" {
+		sysHash = hashString(step.System)
+	}
+	toolsHash := ""
+	if len(step.Tools) > 0 {
+		toolsHash = hashJSON(step.Tools)
+	}
 	return &SpendPrefixSnapshot{
 		Provider: strings.TrimSpace(provider), Model: strings.TrimSpace(model),
-		SystemHash: hashString(step.System), ToolsHash: hashJSON(step.Tools),
+		SystemHash: sysHash, ToolsHash: toolsHash,
 		MsgHashes: msgHashes, PromptTokens: promptTotal,
 		CompactionsCount: step.CompactionsCount, ViewsAt: step.ViewsAt, WithheldCount: step.WithheldCount,
+		CacheSeen: cacheSeen,
 	}
 }
 
@@ -332,6 +335,8 @@ func classifyCacheMissCause(prev, cur *SpendPrefixSnapshot) session.CacheMissCau
 		return session.MissCauseModel
 	case cur.CompactionsCount > prev.CompactionsCount:
 		return session.MissCauseCompaction
+	case len(prev.MsgHashes) == 0 && prev.SystemHash == "" && prev.ToolsHash == "":
+		return session.MissCauseUnknown
 	case len(cur.MsgHashes) < len(prev.MsgHashes):
 		return session.MissCauseRewind
 	case prev.ToolsHash != cur.ToolsHash:
@@ -340,8 +345,6 @@ func classifyCacheMissCause(prev, cur *SpendPrefixSnapshot) session.CacheMissCau
 		return session.MissCausePrompt
 	case cur.ViewsAt != prev.ViewsAt || cur.WithheldCount != prev.WithheldCount || hasPrefixDiff(prev.MsgHashes, cur.MsgHashes):
 		return session.MissCauseRewrite
-	case len(prev.MsgHashes) == 0 && prev.SystemHash == "" && prev.ToolsHash == "":
-		return session.MissCauseUnknown
 	default:
 		return session.MissCauseProvider
 	}

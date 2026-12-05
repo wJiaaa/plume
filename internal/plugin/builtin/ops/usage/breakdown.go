@@ -2,6 +2,7 @@
 package usage
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -30,7 +31,7 @@ func computeTokenBreakdown(rows []session.SpendRecord) TokenBreakdown {
 	var promptTot, cacheRead int64
 
 	add := func(idx int, p *float64) {
-		if p != nil && *p > 0 {
+		if p != nil && !math.IsNaN(*p) && !math.IsInf(*p, 0) && *p > 0 {
 			sums[idx] += *p
 		}
 	}
@@ -189,8 +190,8 @@ func computeCacheMiss(rows []session.SpendRecord) CacheMissSummary {
 		}
 		mt := int64(*r.MissTokens)
 		mc := 0.0
-		if r.MissCost != nil && *r.MissCost > 0 {
-			mc = *r.MissCost
+		if r.MissCost != nil {
+			mc = safeCost(*r.MissCost)
 		}
 		summary.MissCount++
 		summary.TotalMissTokens += mt

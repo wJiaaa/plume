@@ -4,9 +4,11 @@ package ssh
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -29,6 +31,7 @@ type tofuConfirmModal struct {
 }
 
 type importPreviewModal struct {
+	Gen     uint64
 	Loaded  bool
 	Preview domain.ImportPreview
 	Scroll  ui.ScrollState
@@ -86,8 +89,10 @@ func (p *Plugin) buildTofuModal(c *ui.Context, pal theme.Palette, m locales.Mess
 		OnConfirm: func() {
 			st := p.Store()
 			if st != nil {
-				if err := st.TrustHostKey(d.Addr, d.KeyType, d.Fingerprint); err != nil {
+				if err := st.TrustHostKeyIfAbsent(d.Addr, d.KeyType, d.Fingerprint); err != nil {
 					p.notifyToast(err.Error(), true)
+					p.tofuModal = nil
+					c.Invalidate()
 					return
 				}
 			}
@@ -106,6 +111,7 @@ func (p *Plugin) buildImportModal(c *ui.Context, pal theme.Palette, m locales.Me
 	}
 	reduced := p.app != nil && p.app.ReduceMotion(c)
 	closeFn := func() {
+		p.importGen++
 		p.importModal = nil
 		c.Invalidate()
 	}
@@ -158,6 +164,7 @@ func (p *Plugin) buildImportModal(c *ui.Context, pal theme.Palette, m locales.Me
 								return
 							}
 							p.notifyToast(fmt.Sprintf("%s: %d", m.SshImportConfirm(), n), false)
+							p.importGen++
 							p.importModal = nil
 							c.Invalidate()
 						})
@@ -193,7 +200,7 @@ func (p *Plugin) buildImportPreviewRow(c *ui.Context, pal theme.Palette, idx int
 				}
 			},
 		})
-		ui.Text(c, fmt.Sprintf("#%d %s (%s@%s:%d)", row.RowNum, row.Name, row.User, row.Address, row.Port)).
+		ui.Text(c, fmt.Sprintf("#%d %s (%s@%s)", row.RowNum, row.Name, row.User, domain.JoinEndpoint(row.Address, row.Port))).
 			FontSize(theme.FontCaption).TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
 		if row.Reason != "" {
 			tone := display.BadgeDanger
@@ -308,15 +315,17 @@ func (p *Plugin) buildBatchModal(c *ui.Context, pal theme.Palette, m locales.Mes
 							snap := *d.Snapshot
 							d.Running = true
 							st, pool := p.Store(), p.Pool()
+							baseCtx := p.pluginBaseCtx()
 							go func() {
-								ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+								ctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
 								defer cancel()
 								res := domain.ExecuteBatch(ctx, st, pool, snap, 30*time.Second)
 								p.dispatchUI(func() {
-									if p.batchModal != nil {
-										p.batchModal.Results = res
-										p.batchModal.Running = false
+									if !p.enabled.Load() || p.batchModal == nil {
+										return
 									}
+									p.batchModal.Results = res
+									p.batchModal.Running = false
 								})
 							}()
 						})
@@ -328,7 +337,8 @@ func (p *Plugin) buildBatchModal(c *ui.Context, pal theme.Palette, m locales.Mes
 }
 
 func (p *Plugin) SetTestImportPreview(prev domain.ImportPreview) {
-	p.importModal = &importPreviewModal{Loaded: true, Preview: prev}
+	p.importGen++
+	p.importModal = &importPreviewModal{Gen: p.importGen, Loaded: true, Preview: prev}
 }
 
 func (p *Plugin) HasAnyModal() bool {
@@ -337,4 +347,48 @@ func (p *Plugin) HasAnyModal() bool {
 
 func (p *Plugin) TestBatchModalOpen() bool {
 	return p.batchModal != nil && strings.TrimSpace(p.batchModal.Command) >= ""
+}
+
+func (p *Plugin) exportTemplateToDownloads(m locales.Messages) {
+	dst := filepath.Join(domain.DefaultDownloadsDir(), fmt.Sprintf("plume-ssh-hosts-template-%s.xlsx", time.Now().Format("20060102")))
+	if err := domain.ExportTemplate(dst); err != nil {
+		p.notifyToast(err.Error(), true)
+		return
+	}
+	p.notifyToast(m.SshHostsExportTemplate()+": "+dst, false)
+}
+
+func (p *Plugin) openImportDialog(c *ui.Context, m locales.Messages) {
+	p.importGen++
+	gen := p.importGen
+	p.importModal = &importPreviewModal{Gen: gen}
+	if p.app != nil && p.app.OpenFileDialog != nil {
+		openFn := p.app.OpenFileDialog
+		go func() {
+			paths, err := openFn(mygo.OpenDialogOptions{
+				Title:   m.SshImportPickFile(),
+				Filters: []mygo.FileFilter{{Name: "Excel (.xlsx)", Extensions: []string{"xlsx"}}},
+			})
+			if err != nil || len(paths) == 0 {
+				return
+			}
+			prev, perr := domain.ParseImportXLSX(paths[0], p.Store())
+			p.dispatchUI(func() {
+				// 校验插件仍在启用态且弹窗世代号匹配，严防关闭弹窗后后台回调复活模态框。
+				if !p.enabled.Load() || p.importModal == nil || p.importModal.Gen != gen {
+					return
+				}
+				if perr != nil {
+					p.importModal.ErrText = perr.Error()
+					return
+				}
+				p.importModal.Preview = prev
+				p.importModal.Loaded = true
+				p.importModal.ErrText = ""
+			})
+		}()
+	}
+	if c != nil {
+		c.Invalidate()
+	}
 }

@@ -33,6 +33,7 @@ type liveMetricsTarget struct {
 }
 
 func (t liveMetricsTarget) SessionID() string { return t.ls.ID }
+func (t liveMetricsTarget) IsConnected() bool { return t.ls != nil && t.ls.Snapshot().Connected }
 func (t liveMetricsTarget) Sample(ctx context.Context, cmd string) (string, error) {
 	out := t.ls.Exec(ctx, cmd, 16*1024)
 	if out.Err != nil {
@@ -52,11 +53,12 @@ type MetricsPoller struct {
 	active   atomic.Bool
 	onUpdate func(sessionID string, snap MetricsSnapshot)
 
-	mu     sync.Mutex
-	target MetricsExecutor
-	prev   map[string]rawSample
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu          sync.Mutex
+	target      MetricsExecutor
+	activeProbe func() bool
+	prev        map[string]rawSample
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 // NewMetricsPoller 创建可按焦点暂停的 5s 资源监控轮询器。
@@ -76,15 +78,44 @@ func (m *MetricsPoller) SetActive(active bool) {
 	m.active.Store(active)
 }
 
+// SetActiveProbe 注入实时活跃探针回调；每次采样与状态查询时实时评估，返回 false 时零发包暂停。
+func (m *MetricsPoller) SetActiveProbe(fn func() bool) {
+	m.mu.Lock()
+	m.activeProbe = fn
+	m.mu.Unlock()
+}
+
 // IsActive 返回当前是否允许发送监控采样包。
 func (m *MetricsPoller) IsActive() bool {
-	return m.active.Load()
+	if !m.active.Load() {
+		return false
+	}
+	m.mu.Lock()
+	probe := m.activeProbe
+	m.mu.Unlock()
+	if probe != nil && !probe() {
+		return false
+	}
+	return true
 }
 
 // SetTarget 切换当前需要采集的活跃会话目标（传 nil 表示无活跃连接）。
 func (m *MetricsPoller) SetTarget(target MetricsExecutor) {
 	m.mu.Lock()
 	m.target = target
+	m.mu.Unlock()
+}
+
+// ForgetSession 清理已断开或关闭会话的历史采样基线，并在其为当前监控目标时同步清零。
+func (m *MetricsPoller) ForgetSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	m.mu.Lock()
+	delete(m.prev, sessionID)
+	if m.target != nil && m.target.SessionID() == sessionID {
+		m.target = nil
+	}
 	m.mu.Unlock()
 }
 
@@ -132,15 +163,19 @@ func (m *MetricsPoller) Stop() {
 	}
 }
 
-// PollOnce 执行单次采样；若未聚焦（!IsActive）或无目标则零发包直接返回。
+// PollOnce 执行单次采样；若未聚焦/离页（!IsActive）、无目标或目标已断开则零发包直接返回。
 func (m *MetricsPoller) PollOnce(ctx context.Context) bool {
-	if !m.active.Load() {
+	if !m.IsActive() {
 		return false
 	}
 	m.mu.Lock()
 	target := m.target
 	m.mu.Unlock()
 	if target == nil {
+		return false
+	}
+	if alive, ok := target.(interface{ IsConnected() bool }); ok && !alive.IsConnected() {
+		m.ForgetSession(target.SessionID())
 		return false
 	}
 	sampleCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -159,7 +194,9 @@ func (m *MetricsPoller) PollOnce(ctx context.Context) bool {
 	m.mu.Lock()
 	prev, hasPrev := m.prev[sid]
 	snap, nextRaw := ParseMetricsOutput(raw, prev, hasPrev, now)
-	m.prev[sid] = nextRaw
+	if m.target != nil && m.target.SessionID() == sid {
+		m.prev[sid] = nextRaw
+	}
 	m.mu.Unlock()
 
 	if m.onUpdate != nil {

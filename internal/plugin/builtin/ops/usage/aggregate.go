@@ -2,12 +2,20 @@
 package usage
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"plume/internal/core/session"
 )
+
+func safeCost(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	return v
+}
 
 // ResolveRange 根据 Filter 解析闭区间 [fromMs, toMs]（0 表示不限）与是否按小时分桶。
 func ResolveRange(f Filter) (fromMs, toMs int64, hourly bool, ok bool) {
@@ -153,7 +161,7 @@ func computeKPI(rows []session.SpendRecord) KPIStats {
 		k.CacheReadTokens += crT
 		k.TotalTokens += inT + outT + cwT
 		k.RequestCount++
-		k.TotalCost += r.Cost
+		k.TotalCost += safeCost(r.Cost)
 		if !r.Priced {
 			k.HasUnpriced = true
 			k.UnpricedCount++

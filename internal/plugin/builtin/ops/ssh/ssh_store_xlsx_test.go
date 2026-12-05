@@ -5,11 +5,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"plume/internal/infra/storage/vault"
 )
 
 func TestStoreEncryptedCRUDCorruptQuarantineAndSecretIsolation(t *testing.T) {
@@ -195,4 +199,166 @@ func writeFormulaTestXLSX(path string) error {
 		return err
 	}
 	return os.WriteFile(path, out.Bytes(), 0o600)
+}
+
+func TestStoreKeyUnreadablePreservesVaultAndKeyInvalidQuarantines(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 权限测试仅在非 root Unix 上执行")
+	}
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore 失败: %v", err)
+	}
+	if _, err := st.Upsert(HostInput{Name: "keep-me", Address: "10.0.0.7", Port: 22, User: "ops", Password: "secret"}); err != nil {
+		t.Fatalf("Upsert 失败: %v", err)
+	}
+
+	vaultPath := filepath.Join(dir, hostsVaultFilename)
+	keyPath := filepath.Join(dir, "vault.key")
+	origVault, err := os.ReadFile(vaultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. vault.key 临时不可读 -> OpenStore 必须直接返回 ErrKeyUnreadable，绝不挪旁或破坏原 ssh-hosts.vault！
+	if err := os.Chmod(keyPath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) })
+
+	if _, err := OpenStore(dir); !errors.Is(err, vault.ErrKeyUnreadable) {
+		t.Fatalf("临时不可读必须返回 vault.ErrKeyUnreadable，got=%v", err)
+	}
+	afterVault, err := os.ReadFile(vaultPath)
+	if err != nil || !bytes.Equal(origVault, afterVault) {
+		t.Fatalf("ErrKeyUnreadable 不得挪旁或修改原主机库文件: err=%v", err)
+	}
+	matches, _ := filepath.Glob(vaultPath + ".bad-*")
+	if len(matches) != 0 {
+		t.Fatalf("ErrKeyUnreadable 不得生成 .bad 备份: %v", matches)
+	}
+
+	// 恢复权限后原主机库应完好可读。
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	okStore, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("恢复权限后应正常加载主机库: %v", err)
+	}
+	if list := okStore.ListPublic("", ""); len(list) != 1 || list[0].Name != "keep-me" {
+		t.Fatalf("恢复权限后原主机应完整存在: %+v", list)
+	}
+
+	// 2. vault.key 长度非法（ErrKeyInvalid）才触发 .bad-<ts> 隔离重开空库。
+	if err := os.WriteFile(keyPath, []byte("bad-short-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recStore, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("ErrKeyInvalid 应隔离旧库重开空库: %v", err)
+	}
+	if !strings.Contains(recStore.RecoveredFrom(), ".bad-") {
+		t.Fatalf("ErrKeyInvalid 应生成 .bad 隔离文件，got=%q", recStore.RecoveredFrom())
+	}
+}
+
+func TestXLSXFormulaControlCharsPasswordRiskAndZipBombLimits(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 直接验证公式风险检测覆盖原始前导 \t/\r/\n 及 \v/\f/空白后的 =/+/-/@。
+	for _, risky := range []string{" =1", "\tabc", "\rabc", "\nabc", "\v=1", "\f+1", "\v-1", "\f@SUM(1,2)", " -1+1"} {
+		if !isFormulaRiskCell(risky) {
+			t.Fatalf("isFormulaRiskCell(%q) 应返回 true", risky)
+		}
+	}
+
+	// 2. 端到端 .xlsx 解析覆盖前导空白/控制符后的 = + - @、原始前导 \t \r \n 及密码列触发公式风险均必须阻断勾选。
+	rows := [][]string{
+		{"名称", "主机地址", "端口", "用户名", "密码", "分组", "标签", "备注"},
+		{" =SUM(1,2)", "10.0.1.1", "22", "ops", "okpass", "g1", "", ""},
+		{"node-plus", "10.0.1.2", "22", "ops", "okpass", " +1+1", "", ""},
+		{"node-minus", "10.0.1.3", "22", "ops", "okpass", "g1", "", " -1+2"},
+		{"node-at", "10.0.1.4", "22", "ops", "okpass", "g1", "", "\v@CMD"},
+		{"node-ff", "10.0.1.5", "22", "ops", "okpass", "g1", "", "\f=HYPERLINK()"},
+		{"\tnode-tab", "10.0.1.6", "22", "ops", "okpass", "g1", "", ""},
+		{"\rnode-cr", "10.0.1.7", "22", "ops", "okpass", "g1", "", ""},
+		{"\nnode-lf", "10.0.1.8", "22", "ops", "okpass", "g1", "", ""},
+		{"node-pwd-risk", "10.0.1.9", "22", "ops", "=secret-formula-pwd", "g1", "", ""},
+		{"node-safe", "10.0.1.10", "22", "ops", "safe-pass-123", "g1", "web", "normal note"},
+	}
+	raw, err := BuildXLSXBytes(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "injections.xlsx")
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := ParseImportXLSX(p, st)
+	if err != nil {
+		t.Fatalf("ParseImportXLSX 失败: %v", err)
+	}
+	if prev.ValidCount != 1 || prev.FormulaCount != 9 {
+		t.Fatalf("期望 1 条安全 + 9 条公式风险拦截，got=%+v", prev)
+	}
+	for _, r := range prev.Rows {
+		if r.Name == "node-pwd-risk" {
+			if !r.HasFormula || r.Selectable || r.Selected {
+				t.Fatalf("密码列含公式前缀必须禁用勾选: %+v", r)
+			}
+			if strings.Contains(r.Reason, "secret-formula-pwd") {
+				t.Fatalf("错误原因绝不得回显明文密码: %q", r.Reason)
+			}
+		}
+	}
+
+	// 2. ZIP Bomb（解压后 > 16 MiB）必须在限流读取阶段直接拒绝。
+	bombPath := filepath.Join(dir, "bomb.xlsx")
+	var bombBuf bytes.Buffer
+	zw := zip.NewWriter(&bombBuf)
+	w, err := zw.Create("xl/worksheets/sheet1.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte(`<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>`))
+	chunk := bytes.Repeat([]byte("A"), 1024*1024)
+	for i := 0; i < 17; i++ {
+		_, _ = w.Write(chunk)
+	}
+	_, _ = w.Write([]byte(`</t></is></c></row></sheetData></worksheet>`))
+	_ = zw.Close()
+	if err := os.WriteFile(bombPath, bombBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseImportXLSX(bombPath, st); !errors.Is(err, ErrXLSXLimitExceeded) {
+		t.Fatalf("超过 16 MiB 的 ZIP Bomb 应返回 ErrXLSXLimitExceeded，got=%v", err)
+	}
+
+	// 3. 超出最大行数上限（> 10000 行）必须拒绝。
+	rowBombPath := filepath.Join(dir, "row-bomb.xlsx")
+	var rowBuf bytes.Buffer
+	zw2 := zip.NewWriter(&rowBuf)
+	w2, err := zw2.Create("xl/worksheets/sheet1.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w2.Write([]byte(`<worksheet><sheetData>`))
+	oneRow := []byte(`<row><c r="A1"><v>x</v></c></row>`)
+	for i := 0; i < MaxXLSXRows+1; i++ {
+		_, _ = w2.Write(oneRow)
+	}
+	_, _ = w2.Write([]byte(`</sheetData></worksheet>`))
+	_ = zw2.Close()
+	if err := os.WriteFile(rowBombPath, rowBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseImportXLSX(rowBombPath, st); !errors.Is(err, ErrXLSXLimitExceeded) {
+		t.Fatalf("超过最大行数上限应返回 ErrXLSXLimitExceeded，got=%v", err)
+	}
 }

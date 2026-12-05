@@ -350,17 +350,12 @@ func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *
 
 // handleAbnormalReply 处理输出截断（纯文本续写/工具调用截断拆小）与完全空回复自愈。
 func (a *Agent) handleAbnormalReply(
-	ctx context.Context,
-	req TurnRequest,
-	reply llm.Message,
-	calls []llm.Content,
-	thinkingMS int64,
-	cb TurnCallbacks,
-	recovery *guard.RecoveryTracker,
-	nextNote *string,
+	ctx context.Context, req TurnRequest, reply llm.Message, calls []llm.Content,
+	thinkingMS int64, stepSpend *compaction.SpendStepContext, cb TurnCallbacks,
+	recovery *guard.RecoveryTracker, nextNote *string,
 ) (handled, cont bool, stopReason session.TurnStopReason, stopErr string, err error) {
 	if reply.StopReason == llm.StopLength {
-		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 		if len(calls) > 0 {
 			note, exhausted, reason := recovery.OnTruncatedToolCalls()
 			errRes := rejectedBatchResults(calls, "Tool call arguments were truncated at max_tokens.")
@@ -382,7 +377,7 @@ func (a *Agent) handleAbnormalReply(
 		return true, true, "", "", nil
 	}
 	if !hasDeliverableContent(reply) {
-		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+		a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 		note, exhausted, reason := recovery.OnEmptyReply(guard.EmptyReplyHint(req.SessionID, req.Waiters))
 		if exhausted {
 			return true, false, session.StopReasonError, reason, nil

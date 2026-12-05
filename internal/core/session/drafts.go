@@ -4,6 +4,8 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -56,19 +58,11 @@ func (m *draftManager) dropMem(sessionID string) {
 	m.mu.Unlock()
 }
 
-func (m *draftManager) markClosing() {
-	m.mu.Lock()
-	m.closed = true
-	for _, d := range m.entries {
-		if d.timer != nil {
-			d.timer.Stop()
-			d.timer = nil
-		}
-	}
-	m.mu.Unlock()
-}
+func (m *draftManager) markClosing() { m.stopTimers(false) }
 
-func (m *draftManager) stopAll() {
+func (m *draftManager) stopAll() { m.stopTimers(true) }
+
+func (m *draftManager) stopTimers(clearEntries bool) {
 	m.mu.Lock()
 	m.closed = true
 	for id, d := range m.entries {
@@ -76,7 +70,9 @@ func (m *draftManager) stopAll() {
 			d.timer.Stop()
 			d.timer = nil
 		}
-		delete(m.entries, id)
+		if clearEntries {
+			delete(m.entries, id)
+		}
 	}
 	m.mu.Unlock()
 }
@@ -305,16 +301,15 @@ func (s *Store) restorePending(sessionID string, target *sessionDraft, inflight 
 	s.drafts.mu.Unlock()
 }
 
-func isForeignKeyErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "foreign key") || strings.Contains(msg, "constraint failed")
-}
+const (
+	// MaxNativeUIStatesPerSession 限制单会话持久化的原生界面块状态最大条目数（按最近更新淘汰）。
+	MaxNativeUIStatesPerSession = 200
+	// MaxNativeUIStateBytes 限制单块原生界面状态 JSON 载荷的最大字节数（512 KiB）。
+	MaxNativeUIStateBytes = 512 * 1024
+)
 
-// MaxNativeUIStatesPerSession 限制单会话持久化的原生界面块状态最大条目数（按最近更新淘汰）。
-const MaxNativeUIStatesPerSession = 200
+// ErrNativeUIStateTooLarge 在单块原生界面状态载荷超过 MaxNativeUIStateBytes 时返回。
+var ErrNativeUIStateTooLarge = errors.New("session: native ui state payload too large")
 
 // LoadNativeUIStates 读取指定会话已保存的全部原生界面块状态快照（key -> JSON）。
 func (s *Store) LoadNativeUIStates(ctx context.Context, sessionID string) (map[string]json.RawMessage, error) {
@@ -323,43 +318,62 @@ func (s *Store) LoadNativeUIStates(ctx context.Context, sessionID string) (map[s
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "SELECT block_key, state_json FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC LIMIT ?", sessionID, MaxNativeUIStatesPerSession)
+	if s.closed {
+		return nil, errors.New("session: store is closed")
+	}
+	items, err := s.readRawNativeUIStatesLocked(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]json.RawMessage, len(rows.Values))
-	for _, r := range rows.Values {
-		if len(r) < 2 {
-			continue
-		}
-		k, _ := r[0].(string)
-		v, _ := r[1].(string)
-		if k != "" && v != "" {
-			out[k] = json.RawMessage(v)
-		}
+	if len(items) > MaxNativeUIStatesPerSession {
+		items = items[:MaxNativeUIStatesPerSession]
+	}
+	out := make(map[string]json.RawMessage, len(items))
+	for _, item := range items {
+		out[item.blockKey] = json.RawMessage(item.stateJSON)
 	}
 	return out, nil
 }
 
-// SaveNativeUIState 原子写入单块原生界面状态并保持单会话最新 200 条上限。
+// SaveNativeUIState 原子写入单块原生界面状态并保持单会话最新 200 条上限（带体积限制、单调时间戳保护与稳定淘汰）。
 func (s *Store) SaveNativeUIState(ctx context.Context, sessionID, blockKey string, stateJSON json.RawMessage) error {
+	return s.saveNativeUIStateAt(ctx, sessionID, blockKey, stateJSON, time.Now().UnixMilli())
+}
+
+func (s *Store) saveNativeUIStateAt(ctx context.Context, sessionID, blockKey string, stateJSON json.RawMessage, now int64) error {
 	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
 		return nil
 	}
-	now := time.Now().UnixMilli()
+	if len(stateJSON) > MaxNativeUIStateBytes {
+		return fmt.Errorf("%w: %d > %d", ErrNativeUIStateTooLarge, len(stateJSON), MaxNativeUIStateBytes)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stmts := []sqlite.Statement{
-		{
-			SQL:  "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(session_id, block_key) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at",
-			Args: []any{sessionID, blockKey, string(stateJSON), now},
-		},
-		{
-			SQL:  "DELETE FROM native_ui_states WHERE session_id = ? AND block_key NOT IN (SELECT block_key FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC LIMIT ?)",
-			Args: []any{sessionID, sessionID, MaxNativeUIStatesPerSession},
-		},
+	if s.closed {
+		return errors.New("session: store is closed")
 	}
-	_, err := s.db.Transaction(ctx, stmts)
+	cntRows, err := s.db.Query(ctx, "SELECT COUNT(*) FROM native_ui_states WHERE session_id = ?", sessionID)
+	if err != nil {
+		return err
+	}
+	curCount := 0
+	if len(cntRows.Values) > 0 && len(cntRows.Values[0]) > 0 {
+		curCount = asInt(cntRows.Values[0][0])
+	}
+	stmts := []sqlite.Statement{{
+		SQL: "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?) " +
+			"ON CONFLICT(session_id, block_key) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at " +
+			"WHERE excluded.updated_at >= native_ui_states.updated_at",
+		Args: []any{sessionID, blockKey, string(stateJSON), now},
+	}}
+	if curCount >= MaxNativeUIStatesPerSession {
+		stmts = append(stmts, sqlite.Statement{
+			SQL: "DELETE FROM native_ui_states WHERE session_id = ? AND (SELECT COUNT(*) FROM native_ui_states WHERE session_id = ?) > ? " +
+				"AND rowid NOT IN (SELECT rowid FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?)",
+			Args: []any{sessionID, sessionID, MaxNativeUIStatesPerSession, sessionID, MaxNativeUIStatesPerSession},
+		})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
 	return err
 }
 
@@ -370,6 +384,9 @@ func (s *Store) ClearNativeUIStates(ctx context.Context, sessionID string) error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("session: store is closed")
+	}
 	_, err := s.db.Execute(ctx, "DELETE FROM native_ui_states WHERE session_id = ?", sessionID)
 	return err
 }

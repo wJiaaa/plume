@@ -47,6 +47,7 @@ type Plugin struct {
 	enabled     atomic.Bool
 	loading     atomic.Bool
 	dirty       atomic.Bool
+	pageVisible atomic.Bool
 	rawRecords  []session.SpendRecord
 	rawSessions []session.Summary
 	loadedOnce  bool
@@ -144,6 +145,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用使用统计插件：停止后台定时刷新并收起设置浮层（底层账本照常由 Agent 写入）。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
+	p.pageVisible.Store(false)
 	p.ResetSettingsOverlays()
 
 	p.mu.Lock()
@@ -176,11 +178,14 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 }
 
+// syncPageVisible 仅在主线程 UI 帧同步设置页可见态到原子量，供后台自动刷新与事件回调无锁安全读取。
+func (p *Plugin) syncPageVisible() {
+	vis := p.app != nil && p.app.SettingsOpen && p.app.SettingsSection == state.SecUsage
+	p.pageVisible.Store(vis)
+}
+
 func (p *Plugin) isUsagePageVisible() bool {
-	if p.app == nil {
-		return false
-	}
-	return p.app.SettingsOpen && p.app.SettingsSection == state.SecUsage
+	return p.pageVisible.Load()
 }
 
 func (p *Plugin) autoRefreshLoop(ctx context.Context) {
@@ -347,6 +352,7 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 
 // BuildSettingsBody 在「设置 › 使用统计」渲染完整工具条、KPI、堆叠柱状图、双环图、缓存未命中分析与 53 周热力图。
 func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	p.syncPageVisible()
 	if c == nil || !p.enabled.Load() {
 		return
 	}

@@ -78,9 +78,15 @@ func (p *Plugin) connectHostAsync(hostID string, pal theme.Palette) {
 		defer cancel()
 		ls, err := pool.Connect(dialCtx, hostID, domain.ConnectOptions{Cols: 100, Rows: 30})
 		if err != nil {
+			if !p.enabled.Load() {
+				return
+			}
 			var unk *domain.HostKeyUnknownError
 			if errors.As(err, &unk) {
 				p.dispatchUI(func() {
+					if !p.enabled.Load() {
+						return
+					}
 					p.tofuModal = &tofuConfirmModal{
 						HostID:      hostID,
 						Addr:        unk.Addr,
@@ -94,7 +100,17 @@ func (p *Plugin) connectHostAsync(hostID string, pal theme.Palette) {
 			p.notifyToast(err.Error(), true)
 			return
 		}
+		if !p.enabled.Load() || p.Pool() != pool {
+			_ = pool.Disconnect(ls.ID)
+			_ = ls.Close()
+			return
+		}
 		p.dispatchUI(func() {
+			if !p.enabled.Load() || p.Pool() != pool {
+				_ = pool.Disconnect(ls.ID)
+				_ = ls.Close()
+				return
+			}
 			p.attachLiveSessionTab(ls, initTheme, fontFam, fontSize)
 		})
 	}()
@@ -136,6 +152,11 @@ func (p *Plugin) attachLiveSessionTab(ls *domain.LiveSession, initTheme *termina
 							cur.ExitCode = code
 						}
 					}
+					if g := p.Gate(); g != nil {
+						g.DenyForTargetSession(sid, "target SSH session disconnected")
+					}
+					p.forgetMetricsSession(sid)
+					p.syncMetricsTarget()
 				})
 			},
 		})
@@ -171,6 +192,11 @@ func (p *Plugin) closeTab(sessionID string) {
 		_ = target.Term.Close()
 		target.Term = nil
 	}
+	if g := p.Gate(); g != nil {
+		g.DenyForTargetSession(sessionID, "target SSH session closed")
+		p.pruneApprovalDrafts(g)
+	}
+	p.forgetMetricsSession(sessionID)
 	if pool := p.Pool(); pool != nil {
 		_ = pool.Disconnect(sessionID)
 	}
@@ -186,6 +212,30 @@ func (p *Plugin) closeTab(sessionID string) {
 		}
 	}
 	p.syncMetricsTarget()
+}
+
+func (p *Plugin) forgetMetricsSession(sessionID string) {
+	p.mu.RLock()
+	poller := p.poller
+	p.mu.RUnlock()
+	if poller != nil {
+		poller.ForgetSession(sessionID)
+	}
+}
+
+func (p *Plugin) pruneApprovalDrafts(g *domain.ApprovalGate) {
+	if len(p.approvalDrafts) == 0 || g == nil {
+		return
+	}
+	alive := map[string]bool{}
+	for _, req := range g.Pending() {
+		alive[req.ID] = true
+	}
+	for id := range p.approvalDrafts {
+		if !alive[id] {
+			delete(p.approvalDrafts, id)
+		}
+	}
 }
 
 func (p *Plugin) closeAllTabs() {
@@ -248,19 +298,29 @@ func (p *Plugin) syncMetricsTarget() {
 	poller.SetTarget(domain.NewLiveMetricsTarget(tab.Live))
 }
 
+func (p *Plugin) isWindowFocused() bool {
+	if p.app == nil {
+		return true
+	}
+	if p.app.Bus.HasAnyWindowFocused != nil {
+		return p.app.Bus.HasAnyWindowFocused()
+	}
+	if p.app.IsWindowFocused != nil {
+		return p.app.IsWindowFocused()
+	}
+	return true
+}
+
 func (p *Plugin) syncMetricsActive() {
+	onPage := p.app == nil || p.app.ActivePluginRailPage == domain.RailPageID
+	p.onSSHPage.Store(onPage)
 	p.mu.RLock()
 	poller := p.poller
 	p.mu.RUnlock()
 	if poller == nil {
 		return
 	}
-	onPage := p.app == nil || p.app.ActivePluginRailPage == domain.RailPageID
-	winFocused := true
-	if p.app != nil && p.app.IsWindowFocused != nil {
-		winFocused = p.app.IsWindowFocused()
-	}
-	poller.SetActive(p.enabled.Load() && onPage && winFocused)
+	poller.SetActive(p.enabled.Load() && onPage && p.isWindowFocused())
 }
 
 func (p *Plugin) onMetricsUpdate(sessionID string, snap domain.MetricsSnapshot) {

@@ -18,18 +18,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-type rawDraftRow struct {
-	head      string
-	updatedAt int64
-	chunks    []rawDraftChunk
-}
-
-type rawDraftChunk struct {
-	n    int
-	body string
-}
-
-// ExportSessionSQLite 将单个会话及其消息、排队、活跃草稿（drafts/draft_chunks）、媒体引用与 spend 账本原子导出到独立 SQLite 文件。
+// ExportSessionSQLite 将单个会话及其消息、排队、活跃草稿（drafts/draft_chunks）、媒体引用、原生界面块状态与 spend 账本原子导出到独立 SQLite 文件。
 func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath string) error {
 	if err := protectSourceDB(s.path, dstPath); err != nil {
 		return err
@@ -41,6 +30,7 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		queue    []QueueItem
 		draftRow *rawDraftRow
 		spends   []SpendRecord
+		uiStates []rawNativeUIStateRow
 	)
 	err := func() error {
 		s.mu.Lock()
@@ -66,6 +56,9 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		if draftRow, rerr = s.readRawDraftLocked(ctx, sessionID); rerr != nil {
 			return rerr
 		}
+		if uiStates, rerr = s.readRawNativeUIStatesLocked(ctx, sessionID); rerr != nil {
+			return rerr
+		}
 		spends, rerr = s.ListSpend(ctx, sessionID)
 		return rerr
 	}()
@@ -73,7 +66,7 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		return err
 	}
 
-	return writeSingleSessionSQLite(ctx, dstPath, summary, records, queue, draftRow, spends)
+	return writeSingleSessionSQLite(ctx, dstPath, summary, records, queue, draftRow, spends, uiStates)
 }
 
 // ExportAllSQLite 将整个会话库（含 sessions/records/queue/media_refs/drafts/draft_chunks/spend 及已删会话账本）
@@ -93,28 +86,6 @@ func (s *Store) ExportAllSQLite(ctx context.Context, dstPath string) error {
 	return vacuumIntoAtomic(ctx, s.db, s.path, dstPath)
 }
 
-func (s *Store) readRawDraftLocked(ctx context.Context, sessionID string) (*rawDraftRow, error) {
-	rows, err := s.db.Query(ctx, "SELECT head, updated_at FROM drafts WHERE session_id = ?", sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows.Values) == 0 {
-		return nil, nil
-	}
-	head, _ := rows.Values[0][0].(string)
-	updatedAt := asInt64(rows.Values[0][1])
-	cRows, err := s.db.Query(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", sessionID)
-	if err != nil {
-		return nil, err
-	}
-	chunks := make([]rawDraftChunk, 0, len(cRows.Values))
-	for _, r := range cRows.Values {
-		body, _ := r[1].(string)
-		chunks = append(chunks, rawDraftChunk{n: asInt(r[0]), body: body})
-	}
-	return &rawDraftRow{head: head, updatedAt: updatedAt, chunks: chunks}, nil
-}
-
 func writeSingleSessionSQLite(
 	ctx context.Context,
 	dstPath string,
@@ -123,6 +94,7 @@ func writeSingleSessionSQLite(
 	queue []QueueItem,
 	draft *rawDraftRow,
 	spends []SpendRecord,
+	uiStates []rawNativeUIStateRow,
 ) error {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
 		return err
@@ -148,7 +120,7 @@ func writeSingleSessionSQLite(
 	if err != nil {
 		return failOut(err)
 	}
-	stmts := make([]sqlite.Statement, 0, 1+len(records)+len(queue)+len(spends)+4)
+	stmts := make([]sqlite.Statement, 0, 1+len(records)+len(queue)+len(spends)+len(uiStates)+4)
 	stmts = append(stmts, sqlite.Statement{
 		SQL:  "INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES (?, ?, ?, ?)",
 		Args: []any{summary.ID, summary.UpdatedAt, string(summaryBody), storedParentID(summary)},
@@ -195,6 +167,12 @@ func writeSingleSessionSQLite(
 		stmts = append(stmts, sqlite.Statement{
 			SQL:  insertSpendSQL,
 			Args: spendArgs(sp),
+		})
+	}
+	for _, st := range uiStates {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?)",
+			Args: []any{summary.ID, st.blockKey, st.stateJSON, st.updatedAt},
 		})
 	}
 

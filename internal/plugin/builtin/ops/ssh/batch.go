@@ -35,7 +35,7 @@ func PrepareBatchSnapshot(store *Store, pool *Pool, hostIDs []string, command st
 		if !ok {
 			return BatchSnapshot{}, fmt.Errorf("%w: %s", ErrHostNotFound, id)
 		}
-		addr := fmt.Sprintf("%s:%d", pub.Address, pub.Port)
+		addr := pub.Endpoint()
 		fp := pub.Fingerprint
 		if pool != nil {
 			if ls, found := pool.FindByHostID(id); found {
@@ -70,7 +70,7 @@ func VerifyBatchTarget(store *Store, pool *Pool, target BatchTargetSnapshot) (*L
 	if !ok {
 		return nil, fmt.Errorf("%w: host %s removed", ErrIdentityChanged, target.HostID)
 	}
-	curAddr := fmt.Sprintf("%s:%d", pub.Address, pub.Port)
+	curAddr := pub.Endpoint()
 	if pub.User != target.User || curAddr != target.Addr {
 		return nil, fmt.Errorf("%w: %s@%s changed to %s@%s", ErrIdentityChanged, target.User, target.Addr, pub.User, curAddr)
 	}
@@ -136,14 +136,15 @@ func runSingleBatchTarget(ctx context.Context, store *Store, pool *Pool, tgt Bat
 			res.Err = ErrIdentityChanged.Error()
 			return res
 		}
-		tmp, cerr := pool.Connect(ctx, tgt.HostID, ConnectOptions{SkipPTY: true})
+		tmp, cerr := pool.Connect(ctx, tgt.HostID, ConnectOptions{SkipPTY: true, Ephemeral: true})
 		if cerr != nil {
 			res.Status = "error"
 			res.Err = cerr.Error()
 			return res
 		}
-		if tmp.Snapshot().Fingerprint != tgt.Fingerprint {
-			_ = pool.Disconnect(tmp.ID)
+		tmpSnap := tmp.Snapshot()
+		if tmpSnap.User != tgt.User || tmpSnap.Addr != tgt.Addr || tmpSnap.Fingerprint != tgt.Fingerprint {
+			_ = tmp.Close()
 			res.Status = "aborted"
 			res.Err = ErrIdentityChanged.Error()
 			return res
@@ -156,7 +157,7 @@ func runSingleBatchTarget(ctx context.Context, store *Store, pool *Pool, tgt Bat
 		return res
 	}
 	if ephemeral {
-		defer func() { _ = pool.Disconnect(ls.ID) }()
+		defer func() { _ = ls.Close() }()
 	}
 
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -193,7 +194,7 @@ func verifyStoreOnly(store *Store, tgt BatchTargetSnapshot) error {
 	if !ok {
 		return ErrIdentityChanged
 	}
-	curAddr := fmt.Sprintf("%s:%d", pub.Address, pub.Port)
+	curAddr := pub.Endpoint()
 	if pub.User != tgt.User || curAddr != tgt.Addr || pub.Fingerprint != tgt.Fingerprint {
 		return ErrIdentityChanged
 	}

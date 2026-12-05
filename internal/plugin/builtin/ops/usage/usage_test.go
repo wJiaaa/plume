@@ -192,4 +192,46 @@ func TestUsageExportCSVFormulaProtectionAndRFC4180(t *testing.T) {
 	if SanitizeCSVCell("-1+2") != "'-1+2" {
 		t.Fatalf("危险减号公式应加单引号: %q", SanitizeCSVCell("-1+2"))
 	}
+	// 前导空白/控制符（\t \r \n \v \f）与 -Inf/-NaN 必须全部加前导单引号防护。
+	for _, payload := range []string{
+		" =CMD()", " +1+1", " -1+2", " -12.5", " @SUM(1,2)",
+		"\tfoo", "\rfoo", "\nfoo", "\n=1+1", "\v=1+1", "\f-1", "-Inf", "-NaN",
+	} {
+		got := SanitizeCSVCell(payload)
+		if !strings.HasPrefix(got, "'") {
+			t.Fatalf("载荷 %q 未被加单引号防护，got=%q", payload, got)
+		}
+	}
+}
+
+func TestUsageAggregateFiltersNaNInfAndNegativeCosts(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, loc)
+	nanV := math.NaN()
+	infV := math.Inf(1)
+	negV := -5.0
+	rows := []session.SpendRecord{
+		{ID: 1, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: 1.25, Priced: true, MissTokens: iPtr(2000), MissCost: &nanV},
+		{ID: 2, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: math.NaN(), Priced: true, MissTokens: iPtr(2000), MissCost: &infV},
+		{ID: 3, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: math.Inf(1), Priced: true, MissTokens: iPtr(2000), MissCost: &negV},
+		{ID: 4, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: math.Inf(-1), Priced: true},
+		{ID: 5, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: -10.0, Priced: true},
+	}
+	rep := Aggregate(rows, nil, Filter{Range: Range7D, Metric: MetricCost, GroupBy: GroupModel, Now: now, Location: loc})
+	if math.IsNaN(rep.KPI.TotalCost) || math.IsInf(rep.KPI.TotalCost, 0) || math.Abs(rep.KPI.TotalCost-1.25) > 1e-9 {
+		t.Fatalf("KPI.TotalCost 应过滤 NaN/Inf/负值并等于 1.25，got=%v", rep.KPI.TotalCost)
+	}
+	if math.IsNaN(rep.Stacked.Totals["m1"]) || math.Abs(rep.Stacked.Totals["m1"]-1.25) > 1e-9 {
+		t.Fatalf("Stacked.Totals 应过滤异常费用并等于 1.25，got=%v", rep.Stacked.Totals["m1"])
+	}
+	if math.IsNaN(rep.CacheMiss.TotalMissCost) || rep.CacheMiss.TotalMissCost != 0 {
+		t.Fatalf("CacheMiss.TotalMissCost 应过滤异常值，got=%v", rep.CacheMiss.TotalMissCost)
+	}
+	raw, err := ExportCSV(rows, loc)
+	if err != nil {
+		t.Fatalf("ExportCSV 失败：%v", err)
+	}
+	if bytes.Contains(raw, []byte("NaN")) || bytes.Contains(raw, []byte("Inf")) {
+		t.Fatalf("ExportCSV 不应输出 NaN 或 Inf：%s", string(raw))
+	}
 }

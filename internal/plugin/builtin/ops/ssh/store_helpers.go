@@ -46,6 +46,40 @@ func (s *Store) TrustHostKey(addr, keyType, fingerprint string) error {
 	return nil
 }
 
+// TrustHostKeyIfAbsent 仅在目标地址尚无 KnownHost 记录（或已有指纹完全一致）时写入信任指纹；
+// 若已存在且指纹不同则返回 *HostKeyMismatchError 拒绝覆写，防止 TOFU 确认链路竞态覆盖。
+func (s *Store) TrustHostKeyIfAbsent(addr, keyType, fingerprint string) error {
+	key := strings.TrimSpace(addr)
+	fp := strings.TrimSpace(fingerprint)
+	if key == "" || fp == "" {
+		return errors.New("ssh: addr and fingerprint required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.knownHosts[key]; ok {
+		if existing.Fingerprint != fp {
+			return &HostKeyMismatchError{
+				Addr:       key,
+				KeyType:    strings.TrimSpace(keyType),
+				ExpectedFP: existing.Fingerprint,
+				ActualFP:   fp,
+			}
+		}
+		return nil
+	}
+	s.knownHosts[key] = KnownHost{
+		Addr:        key,
+		KeyType:     strings.TrimSpace(keyType),
+		Fingerprint: fp,
+		AddedAt:     s.nowFn().UnixMilli(),
+	}
+	if err := s.persistLocked(); err != nil {
+		delete(s.knownHosts, key)
+		return err
+	}
+	return nil
+}
+
 // HasDuplicateEndpoint 检查是否存在相同 user@address:port 主机。
 func (s *Store) HasDuplicateEndpoint(user, address string, port int) bool {
 	s.mu.RLock()
@@ -81,10 +115,7 @@ func (s *Store) toPublicLocked(h Host) PublicHost {
 }
 
 func duplicateKey(user, addr string, port int) string {
-	if port <= 0 {
-		port = DefaultSSHPort
-	}
-	return fmt.Sprintf("%s@%s:%d", strings.ToLower(strings.TrimSpace(user)), strings.ToLower(strings.TrimSpace(addr)), port)
+	return fmt.Sprintf("%s@%s", strings.ToLower(strings.TrimSpace(user)), strings.ToLower(JoinEndpoint(addr, port)))
 }
 
 func matchHostQuery(h Host, q string) bool {

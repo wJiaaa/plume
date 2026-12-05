@@ -12,26 +12,50 @@ import (
 	"plume/internal/core/session"
 )
 
-// SanitizeCSVCell 对可能被电子表格当作公式执行的单元格前缀（= + - @ \t \r）添加前导单引号，防止 CSV 公式注入。
+// SanitizeCSVCell 对可能被电子表格当作公式执行的单元格（前导空白/控制符后以 = + - @ 开头，或原始首字符为 \t \r \n）添加前导单引号，防止 CSV 公式注入。
 func SanitizeCSVCell(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	// 纯数值（含负号数字，如 -12.34）不应误加引号；仅对潜在公式或非常规前导符号做防护。
-	if raw[0] == '-' {
-		if _, err := strconv.ParseFloat(raw, 64); err == nil {
-			return raw
-		}
-	}
 	switch raw[0] {
-	case '=', '+', '-', '@', '\t', '\r':
+	case '\t', '\r', '\n':
 		return "'" + raw
 	}
-	trimmed := strings.TrimLeft(raw, " ")
-	if trimmed != "" && (trimmed[0] == '=' || trimmed[0] == '@' || trimmed[0] == '+') {
+	trimmed := strings.TrimLeft(raw, " \t\r\n\v\f")
+	if trimmed == "" {
+		return raw
+	}
+	switch trimmed[0] {
+	case '=', '+', '@':
+		return "'" + raw
+	case '-':
+		// 纯十进制有限负数（无前导空白，如 -12.5）不是公式，其余一律加前导单引号防护。
+		if raw == trimmed && isFiniteNegativeDecimal(raw) {
+			return raw
+		}
 		return "'" + raw
 	}
 	return raw
+}
+
+func isFiniteNegativeDecimal(s string) bool {
+	if len(s) < 2 || s[0] != '-' {
+		return false
+	}
+	dotSeen, digitSeen := false, false
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digitSeen = true
+			continue
+		}
+		if c == '.' && !dotSeen {
+			dotSeen = true
+			continue
+		}
+		return false
+	}
+	return digitSeen
 }
 
 // ExportCSV 将当前筛选后的账本明细按 RFC4180 规范（CRLF 换行、双引号转义、UTF-8 BOM、防公式注入）编码为 CSV 字节。
@@ -73,7 +97,7 @@ func ExportCSV(rows []session.SpendRecord, loc *time.Location) ([]byte, error) {
 		if p == nil {
 			return ""
 		}
-		return strconv.FormatFloat(*p, 'f', 6, 64)
+		return strconv.FormatFloat(safeCost(*p), 'f', 6, 64)
 	}
 	optCauseStr := func(p *session.CacheMissCause) string {
 		if p == nil {
@@ -99,7 +123,7 @@ func ExportCSV(rows []session.SpendRecord, loc *time.Location) ([]byte, error) {
 			strconv.Itoa(r.Output),
 			strconv.Itoa(r.CacheRead),
 			strconv.Itoa(r.CacheWrite),
-			fmt.Sprintf("%.6f", r.Cost),
+			fmt.Sprintf("%.6f", safeCost(r.Cost)),
 			priced,
 			optInt64Str(r.DurationMS),
 			optInt64Str(r.FirstTokenMS),

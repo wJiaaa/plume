@@ -126,17 +126,34 @@ func (g *ApprovalGate) Resolve(id string, dec ApprovalDecision) bool {
 	return true
 }
 
-// DenyAll 在插件停用或会话关闭时拒绝所有滞留的审批请求，避免后台工具协程泄漏。
+// DenyAll 在插件停用或重激活时拒绝所有滞留的审批请求，避免后台工具协程泄漏。
 func (g *ApprovalGate) DenyAll(reason string) {
+	g.denyMatching(func(*pendingApproval) bool { return true }, reason)
+}
+
+// DenyForTargetSession 在指定目标 SSH 会话断开或关闭标签时拒绝指向该会话的所有滞留审批单。
+func (g *ApprovalGate) DenyForTargetSession(targetSessionID, reason string) int {
+	sid := strings.TrimSpace(targetSessionID)
+	if sid == "" {
+		return 0
+	}
+	return g.denyMatching(func(e *pendingApproval) bool { return e.req.TargetSessionID == sid }, reason)
+}
+
+func (g *ApprovalGate) denyMatching(match func(*pendingApproval) bool, reason string) int {
 	g.mu.Lock()
-	entries := make([]*pendingApproval, 0, len(g.pending))
+	var entries []*pendingApproval
+	kept := make([]string, 0, len(g.order))
 	for _, id := range g.order {
-		if e := g.pending[id]; e != nil {
+		e := g.pending[id]
+		if e != nil && match(e) {
 			entries = append(entries, e)
+			delete(g.pending, id)
+		} else if e != nil {
+			kept = append(kept, id)
 		}
 	}
-	g.pending = map[string]*pendingApproval{}
-	g.order = nil
+	g.order = kept
 	notify := g.onChange
 	g.mu.Unlock()
 
@@ -146,9 +163,10 @@ func (g *ApprovalGate) DenyAll(reason string) {
 		default:
 		}
 	}
-	if notify != nil {
+	if len(entries) > 0 && notify != nil {
 		notify()
 	}
+	return len(entries)
 }
 
 // NewSessionsTool 构造 ssh_sessions 只读工具：向 AI 运维助手暴露已连接会话与脱敏主机列表（绝不含密码）。
@@ -329,7 +347,7 @@ func verifyApprovedTarget(store *Store, pool *Pool, snap SessionSnapshot) error 
 		if !exists {
 			return fmt.Errorf("%w: host removed from store", ErrIdentityChanged)
 		}
-		storeAddr := fmt.Sprintf("%s:%d", pub.Address, pub.Port)
+		storeAddr := pub.Endpoint()
 		if pub.User != snap.User || storeAddr != snap.Addr {
 			return fmt.Errorf("%w: host credentials target changed", ErrIdentityChanged)
 		}

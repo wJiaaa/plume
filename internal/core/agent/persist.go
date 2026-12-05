@@ -65,15 +65,12 @@ func (a *Agent) spendTracker() *compaction.SpendPrefixTracker {
 	return a.spendTrack
 }
 
-func (a *Agent) captureStepSpendMeta(sessionID string, prepared preparedStepContext, ctxRec session.ContextRecord, discardedOut int) {
-	if sessionID == "" {
-		return
-	}
+func buildStepSpendContext(prepared preparedStepContext, ctxRec session.ContextRecord, discardedOut int) *compaction.SpendStepContext {
 	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
 	for _, s := range prepared.Sections {
 		secs = append(secs, compaction.SectionInput{ID: s.ID, Text: s.Text})
 	}
-	a.spendTracker().CaptureStep(sessionID, &compaction.SpendStepContext{
+	return &compaction.SpendStepContext{
 		System:           prepared.System,
 		Sections:         secs,
 		Tools:            prepared.Tools,
@@ -82,7 +79,7 @@ func (a *Agent) captureStepSpendMeta(sessionID string, prepared preparedStepCont
 		ViewsAt:          ctxRec.ViewsAt,
 		WithheldCount:    len(ctxRec.Withheld),
 		DiscardedOutput:  discardedOut,
-	})
+	}
 }
 
 func (a *Agent) finishTurnStop(ctx context.Context, sessionID string, reason session.TurnStopReason, errMsg string) session.TurnStop {
@@ -179,15 +176,13 @@ func computeSpendCost(u llm.Usage, pricing *llm.ModelPricing) (float64, bool) {
 
 func (a *Agent) recordStepSpend(
 	ctx context.Context,
-	sessionID string,
-	fallbackProvider string,
-	fallbackModel string,
+	sessionID, fallbackProvider, fallbackModel string,
 	pricing *llm.ModelPricing,
 	reply llm.Message,
 	thinkingMS int64,
-	toolsCount int,
-	toolErrors int,
+	toolsCount, toolErrors int,
 	toolMS int64,
+	stepCtx *compaction.SpendStepContext,
 ) {
 	if a.store == nil || reply.Usage == nil {
 		return
@@ -260,8 +255,7 @@ func (a *Agent) recordStepSpend(
 		rec.ToolErrors = &te
 		rec.ToolMS = &tm
 	}
-	tracker := a.spendTracker()
-	tracker.PopulateSpendRecord(&rec, tracker.TakePending(sessionID), reply, effPricing)
+	a.spendTracker().PopulateSpendRecord(&rec, stepCtx, reply, effPricing)
 	// 账本落盘为辅助计量，不覆盖主对话返回错误。
 	_, _ = a.store.RecordSpend(context.WithoutCancel(ctx), rec)
 }
