@@ -57,6 +57,11 @@ func ResolvedThemePalette(a *state.App, c *ui.Context) theme.Palette {
 	return (&view{App: a}).resolvedThemePalette(c)
 }
 
+// BuildBackdropLayer 按作用域（"outer" | "new_chat" | "in_chat"）渲染首页背景图与无偏色磨砂层。
+func BuildBackdropLayer(a *state.App, c *ui.Context, p theme.Palette, scope string) {
+	(&view{App: a}).buildBackdropLayer(c, p, scope)
+}
+
 // SyncNativeAppearance 将当前激活皮肤（或无皮肤时的用户主题偏好）同步到宿主原生外观（NSAppearance）。
 func SyncNativeAppearance(a *state.App) {
 	(&view{App: a}).syncNativeAppearance()

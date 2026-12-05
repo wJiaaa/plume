@@ -169,6 +169,16 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 				if copied {
 					cpIcon, cpCol = icons.Check, p.Ok
 				}
+				if a.Bus.OpenLightboxAnnotate != nil {
+					glassIconBtn("lightbox-annotate", icons.Pencil, m.AnnotateButton(), m.AnnotateButtonTooltip(), ui.RGB(255, 255, 255), func() {
+						src := cur.Path
+						if src == "" && cur.Data != "" {
+							src = "data:image/png;base64," + cur.Data
+						}
+						fromBubble := cur.Root == ""
+						a.Bus.OpenLightboxAnnotate(src, fromBubble, a.ActiveSessionID())
+					})
+				}
 				glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
 					raw, err := a.readLightboxImageBytes(cur)
 					if err != nil {

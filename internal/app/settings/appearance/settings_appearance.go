@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/core/skinstudio/background"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
@@ -157,6 +158,11 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.resetCodeAppearanceDefaults()
 				a.Prefs.RunningIndicator = ""
 				a.Prefs.ReduceMotion = ""
+				a.Prefs.ChatBackground = nil
+				a.Prefs.Grain = ""
+				if dir := a.DataDir; dir != "" {
+					go func() { _, _ = background.PruneOrphans(dir) }()
+				}
 				a.Prefs.Vibrancy = nil
 				if a.SetVibrancy != nil {
 					a.SetVibrancy(true)

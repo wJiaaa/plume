@@ -3,6 +3,7 @@ package overlays
 
 import (
 	"github.com/egoist/mygo/ui"
+	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
@@ -138,6 +139,9 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	}
 	if a.Lightbox != nil && len(a.Lightbox.Images) > 0 && !a.IsPopoutPaneID(a.Lightbox.PaneID) {
 		a.buildImageLightbox(c, p)
+	}
+	if deskannotate.HasOpen(a.App) {
+		deskannotate.BuildOverlay(a.App, c, p)
 	}
 	a.Bus.BuildSidebarHoverCard(c, p, drawerTop)
 	a.Bus.BuildSidebarCarriedPill(c, p)

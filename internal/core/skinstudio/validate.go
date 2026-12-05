@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"plume/internal/core/skinstudio/background"
 )
 
 // Contrast 计算两个 #RRGGBB 颜色之间的 WCAG 2.1 对比度（范围 1.0–21.0）。
@@ -101,12 +103,22 @@ func ParseSkinMap(raw map[string]any) (Skin, error) {
 		tokens = parsed
 	}
 
+	var skinBG *background.SkinBackground
+	if bgVal, exists := raw["background"]; exists && bgVal != nil {
+		parsedBG, err := background.ParseSkinBackgroundMap(bgVal)
+		if err != nil {
+			return Skin{}, newCodeError(ErrInvalidBackground, err)
+		}
+		skinBG = parsedBG
+	}
+
 	return ValidateSkin(Skin{
-		Name:     name,
-		Base:     base,
-		Colors:   colors,
-		Backdrop: backdrop,
-		Tokens:   tokens,
+		Name:       name,
+		Base:       base,
+		Colors:     colors,
+		Backdrop:   backdrop,
+		Tokens:     tokens,
+		Background: skinBG,
 	})
 }
 
@@ -197,6 +209,15 @@ func ValidateSkin(in Skin) (Skin, error) {
 		tokens = parsed
 	}
 
+	var skinBG *background.SkinBackground
+	if in.Background != nil {
+		parsedBG, err := background.ValidateSkinBackground(in.Background)
+		if err != nil {
+			return Skin{}, newCodeError(ErrInvalidBackground, err)
+		}
+		skinBG = parsedBG
+	}
+
 	backgrounds := []string{c.BgRoot, c.BgMain, c.BgSidebar, c.BgElevated, c.BgHover, c.BgActive}
 	if bd != nil {
 		backgrounds = append(backgrounds, bd.From, bd.To)
@@ -208,10 +229,11 @@ func ValidateSkin(in Skin) (Skin, error) {
 	}
 
 	return Skin{
-		Name:     name,
-		Base:     in.Base,
-		Colors:   c,
-		Backdrop: bd,
-		Tokens:   tokens,
+		Name:       name,
+		Base:       in.Base,
+		Colors:     c,
+		Backdrop:   bd,
+		Tokens:     tokens,
+		Background: skinBG,
 	}, nil
 }

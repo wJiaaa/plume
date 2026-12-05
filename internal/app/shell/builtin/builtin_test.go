@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证默认注册的全部 13 个进程内原生内置插件均已激活就绪。
+	// 验证默认注册的全部 16 个进程内原生内置插件均已激活就绪。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -512,6 +512,15 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.usage",
 		"plume.browser",
 		"plume.preview",
+		"plume.daily-quote",
+		"plume.image",
+		"plume.screenshot",
+	}
+	noSettingsIDs := map[string]bool{
+		"plume.split-view":  true,
+		"plume.preview":     true,
+		"plume.daily-quote": true,
+		"plume.image":       true,
 	}
 	if got := len(reg.Catalog(locales.In("zh-Hans"))); got != len(wantIDs) {
 		t.Fatalf("expected %d default builtin plugins in catalog, got %d", len(wantIDs), got)
@@ -520,7 +529,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		if !reg.IsEnabled(id) {
 			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
 		}
-		if id != "plume.split-view" && id != "plume.preview" && reg.SettingsContributorFor(id) == nil {
+		if !noSettingsIDs[id] && reg.SettingsContributorFor(id) == nil {
 			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
 		}
 	}
@@ -541,7 +550,10 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	if a.Bus.SessionWorktreeMark == nil || a.Bus.PrepareSessionWorktreeBeforeSend == nil || a.Bus.SendDiffCommentsToAgent == nil {
 		t.Fatal("expected plume.worktree Bus callbacks wired after Init")
 	}
-	if len(reg.RailPageContributors()) != 3 {
-		t.Fatalf("expected 3 RailPageContributors (plume.scheduled + plume.pull-requests + plume.ssh), got %d", len(reg.RailPageContributors()))
+	if len(reg.RailPageContributors()) != 4 {
+		t.Fatalf("expected 4 RailPageContributors (plume.scheduled + plume.pull-requests + plume.ssh + plume.image), got %d", len(reg.RailPageContributors()))
+	}
+	if reg.ActiveWelcomeLineContributor() == nil {
+		t.Fatal("expected ActiveWelcomeLineContributor (plume.daily-quote) enabled after Init")
 	}
 }

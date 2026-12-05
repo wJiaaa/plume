@@ -188,6 +188,13 @@ func (a *app) view(c *ui.Context) {
 					if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, narrowDrawer)) {
 						chatContent()
 					}
+					if a.Bus.BuildBackdropLayer != nil {
+						scope := "new_chat"
+						if v := a.CurrentView(); v != nil && len(v.Messages) > 0 {
+							scope = "in_chat"
+						}
+						a.Bus.BuildBackdropLayer(c, p, scope)
+					}
 					a.ChatSplit.StageW = 0
 				})
 			}
@@ -292,6 +299,9 @@ func (a *app) view(c *ui.Context) {
 			if !inStandalonePage && !splitOwnsPanels {
 				panelframe.BuildPanelToggle(&a.App, c, p, headerH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8)
 			}
+			if a.Bus.BuildBackdropLayer != nil {
+				a.Bus.BuildBackdropLayer(c, p, "outer")
+			}
 		})
 	} else {
 		topBarH := max(bar.Height, kit.MainToolbarHeight)
@@ -373,6 +383,9 @@ func (a *app) view(c *ui.Context) {
 			sidebarrail.BuildTopToolbarForPage(&a.App, c, p, navStartX, topBarH, !inStandalonePage, pageToolbarFn)
 			if !inStandalonePage && !splitOwnsPanels {
 				panelframe.BuildPanelToggle(&a.App, c, p, (topBarH-28)/2, panelToggleRight)
+			}
+			if a.Bus.BuildBackdropLayer != nil {
+				a.Bus.BuildBackdropLayer(c, p, "outer")
 			}
 		})
 	}

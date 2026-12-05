@@ -13,6 +13,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
+	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
 	deskoverlays "plume/internal/app/desktop/overlays"
@@ -120,6 +121,8 @@ func (a *app) wireBus() {
 	a.Bus.OpenSkinStudioPanel = bind1(s, panelskinstudio.OpenSkinStudioPanel)
 	a.Bus.HasSkinStudioDialog = bind0R(s, panelskinstudio.HasSkinStudioDialog)
 	a.Bus.SkinStudioDisplayName = panelskinstudio.SkinStudioDisplayName
+	a.Bus.BuildBackdropLayer = bind3(s, panelskinstudio.BuildBackdropLayer)
+	a.Bus.OpenLightboxAnnotate = bind3(s, deskannotate.Open)
 	a.Bus.SetWindowVibrancy = a.setWindowVibrancy
 	a.Bus.SetFontSmoothingPreference = a.setFontSmoothingPreference
 	a.Bus.SetGateway = a.setGateway

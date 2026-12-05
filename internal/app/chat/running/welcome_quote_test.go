@@ -1,0 +1,118 @@
+package running
+
+import (
+	"context"
+	"math"
+	"sync"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+type stubWelcomePlugin struct {
+	mu           sync.Mutex
+	has          bool
+	text         string
+	ready        bool
+	refreshCalls int
+}
+
+func (p *stubWelcomePlugin) Manifest() stateplugins.BuiltinManifest {
+	return stateplugins.BuiltinManifest{
+		ID:             "plume.test-welcome",
+		Version:        "1.0.0",
+		DefaultEnabled: true,
+		CanDisable:     true,
+	}
+}
+func (p *stubWelcomePlugin) Activate(stateplugins.HostContext) error { return nil }
+func (p *stubWelcomePlugin) Deactivate(context.Context) error        { return nil }
+func (p *stubWelcomePlugin) HasWelcomeLine() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.has
+}
+func (p *stubWelcomePlugin) CurrentWelcomeLine(string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.text, p.ready
+}
+func (p *stubWelcomePlugin) RefreshWelcomeLine(context.Context, string) {
+	p.mu.Lock()
+	p.refreshCalls++
+	p.mu.Unlock()
+}
+
+func TestWelcomeQuotePlaceholderFadeInAndFallback(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	stub := &stubWelcomePlugin{has: true, ready: false}
+	if err := reg.Register(stub); err != nil {
+		t.Fatalf("register stub: %v", err)
+	}
+	if err := reg.ActivateAll(nil); err != nil {
+		t.Fatalf("activate stub: %v", err)
+	}
+
+	app := &state.App{
+		Models:   []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
+		ModelIdx: 0,
+	}
+	app.AgentRuntime.Plugins = reg
+
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	var composerY float32
+	var composerHandle ui.Handle
+	app.Bus.BuildComposer = func(c *ui.Context, _ theme.Palette, _ bool) {
+		ui.Box(c.Key("test-composer")).FillWidth().Height(80).Bind(&composerHandle)
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildWelcome(app, c, p)
+		composerY = composerHandle.Bounds(c).Y
+	}, 900, 680)
+
+	// 1. 未就绪态：留 1 行空占位（不渲染默认副标题），触发 RefreshWelcomeLine
+	tester.Frame()
+	tester.Frame()
+	yLoading := composerY
+	stub.mu.Lock()
+	calls := stub.refreshCalls
+	stub.mu.Unlock()
+	if calls == 0 {
+		t.Fatal("expected RefreshWelcomeLine called when not ready")
+	}
+
+	// 2. 语录就绪：原地淡入展示语录，输入框垂直坐标保持不变（零跳动）
+	stub.mu.Lock()
+	stub.text = "Keep the surface calm."
+	stub.ready = true
+	stub.mu.Unlock()
+
+	tester.Frame()
+	tester.Frame()
+	yReady := composerY
+	if math.Abs(float64(yReady-yLoading)) > 1.0 {
+		t.Fatalf("composer jumped vertically on quote arrival: loadingY=%.2f readyY=%.2f", yLoading, yReady)
+	}
+
+	// 3. 失败或空值：回退到默认副标题
+	stub.mu.Lock()
+	stub.text = "   "
+	stub.ready = true
+	stub.mu.Unlock()
+
+	v := &view{App: app}
+	m := locales.In("zh-Hans")
+	tester2 := ui.NewTester(func(c *ui.Context) {
+		st := v.resolveWelcomeLine(c, m, "")
+		if st.loading || st.text != m.WelcomeSubtitleDefault() {
+			t.Fatalf("expected fallback default subtitle %q, got %+v", m.WelcomeSubtitleDefault(), st)
+		}
+	}, 600, 400)
+	tester2.Frame()
+}

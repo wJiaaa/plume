@@ -103,9 +103,18 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	}
 
 	// 4. 点击整页底部的「恢复默认」（页面上方代码区也有同名按钮，故选取最底部按钮），
-	// 验证所有独立外观项复位且 FontSmoothing 恢复为 false 并调用 SetFontSmoothing(false)。
+	// 验证所有独立外观项复位（含背景图与磨砂）且 FontSmoothing 恢复为 false 并调用 SetFontSmoothing(false)。
 	a.Prefs.CodeLetterSpacing = 0.06
 	a.Prefs.FontSmoothing = state.BoolPtr(true)
+	a.Prefs.Grain = "grain"
+	a.Prefs.ChatBackground = &state.ChatBackgroundPrefs{
+		File:      "chat-123.png",
+		Fit:       "tile",
+		Strength:  0.38,
+		Effect:    "dither",
+		OnNewChat: state.BoolPtr(true),
+		InChat:    state.BoolPtr(true),
+	}
 	tester.Frame()
 	var resetRect ui.Rect
 	foundReset := false
@@ -124,6 +133,9 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	tester.Frame()
 	if a.Prefs.LightAccentColor != "" || a.Prefs.DarkAccentColor != "" || a.Prefs.CodeLetterSpacing != 0 || a.Prefs.InlineCodeBorderEnabled() || a.Prefs.UsePointerCursorEnabled() {
 		t.Fatalf("恢复默认后新增外观偏好未清空：%+v", a.Prefs)
+	}
+	if a.Prefs.GrainEnabled() || a.Prefs.ChatBackground != nil {
+		t.Fatalf("恢复默认后应同步清空磨砂与首页背景：grain=%v bg=%+v", a.Prefs.GrainEnabled(), a.Prefs.ChatBackground)
 	}
 	if a.Prefs.FontSmoothing == nil || *a.Prefs.FontSmoothing != false || a.Prefs.FontSmoothingEnabled() {
 		t.Fatalf("恢复默认后 FontSmoothing 应对齐 Electron 置为 false：got=%v", a.Prefs.FontSmoothing)

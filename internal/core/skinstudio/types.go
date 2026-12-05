@@ -3,7 +3,11 @@
 // 本包零 GUI/动效依赖，与主窗口渲染层严格解耦。
 package skinstudio
 
-import "fmt"
+import (
+	"fmt"
+
+	"plume/internal/core/skinstudio/background"
+)
 
 // ColorKeys 固定定义一套 Plume 数据皮肤所需的 12 个基础颜色角色顺序。
 var ColorKeys = []string{
@@ -45,30 +49,46 @@ type Backdrop struct {
 
 // Skin 是可共享、可校验的声明式皮肤数据（不包含内部 ID 与 builtin 标记）。
 type Skin struct {
-	Name     string            `json:"name"`
-	Base     string            `json:"base"`
-	Colors   SkinColors        `json:"colors"`
-	Backdrop *Backdrop         `json:"backdrop,omitempty"`
-	Tokens   map[string]string `json:"tokens,omitempty"`
+	Name       string                     `json:"name"`
+	Base       string                     `json:"base"`
+	Colors     SkinColors                 `json:"colors"`
+	Backdrop   *Backdrop                  `json:"backdrop,omitempty"`
+	Tokens     map[string]string          `json:"tokens,omitempty"`
+	Background *background.SkinBackground `json:"background,omitempty"`
 }
 
 // StudioSkin 是皮肤库内保存的完整作品条目（内置预设或用户自定义作品）。
 type StudioSkin struct {
-	ID       string            `json:"id"`
-	Builtin  bool              `json:"builtin"`
-	Name     string            `json:"name"`
-	Base     string            `json:"base"`
-	Colors   SkinColors        `json:"colors"`
-	Backdrop *Backdrop         `json:"backdrop,omitempty"`
-	Tokens   map[string]string `json:"tokens,omitempty"`
+	ID         string                     `json:"id"`
+	Builtin    bool                       `json:"builtin"`
+	Name       string                     `json:"name"`
+	Base       string                     `json:"base"`
+	Colors     SkinColors                 `json:"colors"`
+	Backdrop   *Backdrop                  `json:"backdrop,omitempty"`
+	Tokens     map[string]string          `json:"tokens,omitempty"`
+	Background *background.SkinBackground `json:"background,omitempty"`
+}
+
+func newCustomStudioSkin(id string, skin Skin) StudioSkin {
+	return StudioSkin{
+		ID:         id,
+		Builtin:    false,
+		Name:       skin.Name,
+		Base:       skin.Base,
+		Colors:     skin.Colors,
+		Backdrop:   skin.Backdrop,
+		Tokens:     skin.Tokens,
+		Background: skin.Background.Clone(),
+	}
 }
 
 // ToSkin 剥离内部 id/builtin 字段，导出用于分享或复验的纯数据 Skin 副本。
 func (s StudioSkin) ToSkin() Skin {
 	out := Skin{
-		Name:   s.Name,
-		Base:   s.Base,
-		Colors: s.Colors,
+		Name:       s.Name,
+		Base:       s.Base,
+		Colors:     s.Colors,
+		Background: s.Background.Clone(),
 	}
 	if s.Backdrop != nil {
 		cp := *s.Backdrop
@@ -86,6 +106,7 @@ func (s StudioSkin) ToSkin() Skin {
 // Clone 返回 StudioSkin 的深拷贝，确保外部调用方无法意外改写库内状态。
 func (s StudioSkin) Clone() StudioSkin {
 	out := s
+	out.Background = s.Background.Clone()
 	if s.Backdrop != nil {
 		cp := *s.Backdrop
 		out.Backdrop = &cp
@@ -122,18 +143,19 @@ func (v View) ActiveSkin() (StudioSkin, bool) {
 type ErrorCode string
 
 const (
-	ErrInvalidSkin     ErrorCode = "invalidSkin"
-	ErrInvalidName     ErrorCode = "invalidName"
-	ErrInvalidBase     ErrorCode = "invalidBase"
-	ErrInvalidColors   ErrorCode = "invalidColors"
-	ErrInvalidTokens   ErrorCode = "invalidTokens"
-	ErrInvalidBackdrop ErrorCode = "invalidBackdrop"
-	ErrLowContrast     ErrorCode = "lowContrast"
-	ErrMissingSkin     ErrorCode = "missingSkin"
-	ErrNoCurrent       ErrorCode = "noCurrent"
-	ErrBuiltinSkin     ErrorCode = "builtinSkin"
-	ErrTooMany         ErrorCode = "tooMany"
-	ErrInvalidLibrary  ErrorCode = "invalidLibrary"
+	ErrInvalidSkin       ErrorCode = "invalidSkin"
+	ErrInvalidName       ErrorCode = "invalidName"
+	ErrInvalidBase       ErrorCode = "invalidBase"
+	ErrInvalidColors     ErrorCode = "invalidColors"
+	ErrInvalidTokens     ErrorCode = "invalidTokens"
+	ErrInvalidBackdrop   ErrorCode = "invalidBackdrop"
+	ErrInvalidBackground ErrorCode = "invalidBackground"
+	ErrLowContrast       ErrorCode = "lowContrast"
+	ErrMissingSkin       ErrorCode = "missingSkin"
+	ErrNoCurrent         ErrorCode = "noCurrent"
+	ErrBuiltinSkin       ErrorCode = "builtinSkin"
+	ErrTooMany           ErrorCode = "tooMany"
+	ErrInvalidLibrary    ErrorCode = "invalidLibrary"
 )
 
 // StudioError 包装稳定错误码，便于调用方精准映射到多语言文案。
@@ -180,6 +202,8 @@ func EnglishErrorText(code ErrorCode) string {
 		return "Optional tokens must use supported Plume SkinToken names with safe color, numeric, radius, or font values."
 	case ErrInvalidBackdrop:
 		return "The backdrop needs from and to colors in #RRGGBB format."
+	case ErrInvalidBackground:
+		return "The background image slot must be a valid base64 image data URL up to 5 MiB with valid fit, strength and effect."
 	case ErrLowContrast:
 		return "Text contrast must be at least 4.5:1 for primary and secondary text, and 3:1 for tertiary text on every surface."
 	case ErrMissingSkin:

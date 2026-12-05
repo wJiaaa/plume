@@ -203,10 +203,11 @@ type PanelPopoutWindow struct {
 
 // 透明转导出 state/prefs 偏好模型与辅助入口，确保各垂直包统一通过 state 引用。
 type (
-	Preferences     = stateprefs.Preferences
-	SavedPanelTab   = stateprefs.SavedPanelTab
-	SavedPanelState = stateprefs.SavedPanelState
-	AccentPreset    = stateprefs.AccentPreset
+	Preferences         = stateprefs.Preferences
+	ChatBackgroundPrefs = stateprefs.ChatBackgroundPrefs
+	SavedPanelTab       = stateprefs.SavedPanelTab
+	SavedPanelState     = stateprefs.SavedPanelState
+	AccentPreset        = stateprefs.AccentPreset
 )
 
 const (

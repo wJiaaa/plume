@@ -5983,5 +5983,198 @@
   "prSettingsDisabled": "已停用",
   "prSettingsVaultWarning": "当前 Vault 密钥不可读，已保护已有密文不被清空；修复后刷新即可恢复。",
   "prCmdOpenTitle": "打开拉取请求",
-  "prCmdOpenSub": "浏览与审查已连接代码托管平台的拉取请求"
+  "prCmdOpenSub": "浏览与审查已连接代码托管平台的拉取请求",
+  "backdropCardTitle": "首页背景与质感",
+  "backdropImageLabel": "背景图片",
+  "backdropUpload": "选择图片",
+  "backdropClear": "清除",
+  "backdropSkinOverrideHint": "当前皮肤自带背景图，优先显示且不覆盖全局图。",
+  "backdropFitLabel": "铺放方式",
+  "backdropFitCover": "铺满",
+  "backdropFitTile": "平铺",
+  "backdropStrengthLabel": "浓度",
+  "backdropEffectLabel": "滤镜",
+  "backdropEffectNone": "原图",
+  "backdropEffectDither": "抖动",
+  "backdropEffectAscii": "字符",
+  "backdropEffectHalftone": "网点",
+  "backdropEffectScanlines": "扫描线",
+  "backdropEffectGrid": "网格",
+  "backdropEffectHaze": "柔雾",
+  "backdropPlacementLabel": "显示位置",
+  "backdropShowNewChat": "新对话",
+  "backdropShowInChat": "对话中",
+  "backdropGrainLabel": "微噪点磨砂",
+  "backdropGrainDetail": "在外圈与对话区叠加无偏色细微质感",
+  "backdropUploadFailed": "背景图导入失败：{err}",
+  "@backdropUploadFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "file too large"
+      }
+    }
+  },
+  "backdropSavedToast": "已应用全局背景图",
+  "backdropClearedToast": "已清除全局背景图",
+  "backdropDialogTitle": "选择首页背景图",
+  "dailyQuotePluginName": "每日一句",
+  "dailyQuotePluginDesc": "在新对话欢迎页问候下方展示温和的每日灵感语录。",
+  "annotateTitle": "标注图片",
+  "annotateButton": "标注",
+  "annotateButtonTooltip": "在图片上绘制标注",
+  "annotateToolPen": "画笔",
+  "annotateToolArrow": "箭头",
+  "annotateToolLine": "直线",
+  "annotateToolRect": "矩形",
+  "annotateToolEllipse": "椭圆",
+  "annotateToolStep": "序号",
+  "annotateToolText": "文字",
+  "annotateToolMosaic": "马赛克",
+  "annotateUndo": "撤销",
+  "annotateClear": "清空",
+  "annotateCancel": "取消",
+  "annotateDoneInsert": "完成并插入",
+  "annotateSaveOriginal": "保存原图",
+  "annotateSaveAs": "另存为",
+  "annotateOutputName": "标注图.png",
+  "annotateInsertedToast": "已将标注图回填到输入框",
+  "annotateSavedToast": "已保存标注图片：{name}",
+  "@annotateSavedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "annotated.png"
+      }
+    }
+  },
+  "annotateFailedToast": "导出标注图片失败：{err}",
+  "@annotateFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "io error"
+      }
+    }
+  },
+  "annotateTextPlaceholder": "输入标注文字…",
+  "imgGenPluginName": "AI 生图与画廊",
+  "imgGenPluginDesc": "在对话中生成或编辑图片，并在活动栏画廊按天浏览全部作品与衍生谱系。",
+  "imgGenGenerating": "正在生成图片…",
+  "imgGenGeneratingCount": "正在生成 {count} 张图片…",
+  "@imgGenGeneratingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "imgGenFailedTitle": "图片生成失败",
+  "imgGenHoverEdit": "基于此图继续编辑",
+  "imgGenHoverDownload": "下载原图",
+  "imgGenMenuView": "查看大图",
+  "imgGenMenuCopy": "复制图片",
+  "imgGenMenuDownload": "下载图片",
+  "imgGenMenuEdit": "基于此图继续编辑",
+  "imgGenMenuGallery": "在画廊中查看",
+  "imgGenCopiedToast": "已复制图片到剪贴板",
+  "imgGenSavedToast": "已保存图片：{name}",
+  "@imgGenSavedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "image.png"
+      }
+    }
+  },
+  "imgGenEditDraftSent": "已将改图草稿带入对话",
+  "galleryPageTitle": "画廊",
+  "galleryPageTooltip": "生图画廊",
+  "galleryEmptyTitle": "还没有生成的图片",
+  "galleryEmptyBody": "在任意对话中让助手生成图片，所有主会话作品会自动按天归档于此。",
+  "gallerySearchPlaceholder": "搜索提示词或模型…",
+  "galleryCountLabel": "共 {count} 张",
+  "@galleryCountLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "galleryDetailTitle": "作品详情",
+  "galleryDetailPrompt": "提示词",
+  "galleryDetailModel": "模型",
+  "galleryDetailParams": "参数",
+  "galleryDetailLineage": "衍生谱系",
+  "galleryDetailParent": "基于来源图",
+  "galleryDetailChildren": "衍生作品",
+  "galleryEditPlaceholder": "输入改图说明，将自动回送至所属会话…",
+  "galleryEditSend": "回送改图草稿",
+  "galleryStopTurn": "停止所属会话当前轮",
+  "galleryLocateChat": "跳回对话定位",
+  "galleryCloseDetail": "关闭详情",
+  "shotPluginName": "全局截屏",
+  "shotPluginDesc": "系统级热键定格截屏、自动选窗、放大镜取色、标注与桌面置顶钉图。",
+  "shotShortcutTitle": "全局截屏快捷键",
+  "shotShortcutDetail": "在任意应用中按下即可定格屏幕进入选区截屏（默认 Alt+A）",
+  "shotShortcutConflict": "快捷键冲突：{err}",
+  "@shotShortcutConflict": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "hotkey already registered"
+      }
+    }
+  },
+  "shotShortcutReset": "恢复默认",
+  "shotShortcutApply": "应用",
+  "shotComposerBtnTitle": "输入框显示截图按钮",
+  "shotComposerBtnDetail": "在聊天输入框底部显示快捷相机图标一键截屏",
+  "shotAutoSaveTitle": "截屏后自动保存文件",
+  "shotAutoSaveDetail": "完成截屏写入剪贴板的同时额外保存 PNG 到本地目录",
+  "shotSaveDirTitle": "默认保存目录",
+  "shotSaveDirDefault": "系统桌面（默认）",
+  "shotSaveDirChoose": "选择目录",
+  "shotSaveDirClear": "恢复默认",
+  "shotPermissionTitle": "屏幕录制权限",
+  "shotPermissionGranted": "已授权",
+  "shotPermissionDenied": "未授权，macOS 上需开启屏幕录制权限才能截取其他应用窗口",
+  "shotPermissionGuide": "打开权限引导",
+  "shotTriggerNow": "立即截屏",
+  "shotColorCopied": "已复制色值 {hex}",
+  "@shotColorCopied": {
+    "placeholders": {
+      "hex": {
+        "type": "String",
+        "example": "#1A2B3C"
+      }
+    }
+  },
+  "shotCopiedToast": "截屏已复制到剪贴板",
+  "shotSavedToast": "截屏已保存到 {path}",
+  "@shotSavedToast": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "Desktop/screenshot.png"
+      }
+    }
+  },
+  "shotActionDone": "完成",
+  "shotActionDownload": "保存",
+  "shotActionPin": "钉在桌面",
+  "shotActionCancel": "取消",
+  "shotHintPick": "拖拽框选或单击选窗 · ⌘C 复制色值 · Esc 取消",
+  "shotPinTooltip": "拖动移动 · Esc 关闭",
+  "shotFailedToast": "截屏失败：{err}",
+  "@shotFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  }
 }
