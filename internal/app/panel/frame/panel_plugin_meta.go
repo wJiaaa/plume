@@ -128,3 +128,34 @@ func (a *view) focusActivePaneComposer(c *ui.Context) {
 	}
 	a.InputHandle.Focus(c)
 }
+
+// pruneDisabledSessionPanelTabs 同步清理全部历史会话持久化面板态中已停用插件的残余标签，防止切回会话时幽灵标签复现。
+func (a *view) pruneDisabledSessionPanelTabs() {
+	if a == nil || a.App == nil || len(a.SessionPanels) == 0 {
+		return
+	}
+	for _, st := range a.SessionPanels {
+		if st == nil || len(st.Tabs) == 0 {
+			continue
+		}
+		kept := st.Tabs[:0]
+		removedActive := false
+		for _, tab := range st.Tabs {
+			if tab == nil || isBuiltinPanelKind(tab.Kind) ||
+				(a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil) {
+				kept = append(kept, tab)
+				continue
+			}
+			if tab.Id == st.ActiveTabID {
+				removedActive = true
+			}
+		}
+		st.Tabs = kept
+		if len(st.Tabs) == 0 {
+			st.ActiveTabID = 0
+			st.Open = false
+		} else if removedActive {
+			st.ActiveTabID = st.Tabs[0].Id
+		}
+	}
+}

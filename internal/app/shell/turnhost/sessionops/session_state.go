@@ -63,6 +63,20 @@ func ClearSessionPermissionOverride(a *state.App, sessionID string) {
 	sessionPermMu.Unlock()
 }
 
+// CleanupApp 在应用实例关闭时清理该 App 下的全部会话级权限覆写条目，杜绝包级 map 泄漏。
+func CleanupApp(a *state.App) {
+	if a == nil {
+		return
+	}
+	sessionPermMu.Lock()
+	for k := range sessionPermOverrides {
+		if k.app == a {
+			delete(sessionPermOverrides, k)
+		}
+	}
+	sessionPermMu.Unlock()
+}
+
 // ResolveSessionBasePermission 计算目标会话的基础权限档位：默认取全局偏好；若本会话经计划批准升至 auto 且全局仍为 ask，则仅对本会话生效。
 func ResolveSessionBasePermission(a *state.App, sessionID string) agent.PermissionMode {
 	if a == nil {

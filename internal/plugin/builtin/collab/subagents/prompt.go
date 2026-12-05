@@ -36,8 +36,10 @@ var (
 	readOnlyAllowedNames = map[string]bool{
 		"read":            true,
 		"read_file":       true,
+		"ls":              true,
 		"list":            true,
 		"list_dir":        true,
+		"glob":            true,
 		"find":            true,
 		"find_files":      true,
 		"grep":            true,
@@ -204,9 +206,7 @@ func (h *PromptHook) resolveChildRole(pctx agent.PromptHookContext) (RoleSpec, b
 	if role, found := h.reg.ResolveRole(cwd, task.Agent); found {
 		return role, false, true
 	}
-	fallback := BuiltinRoles()[0]
-	fallback.Name = task.Agent
-	return fallback, false, true
+	return fallbackReadOnlyRole(task.Agent), false, true
 }
 
 func (h *PromptHook) parentStaticSections(cwd string) []prompt.Section {
@@ -283,15 +283,16 @@ func (r *Registry) AllowToolForSession(sessionID, toolName string) bool {
 			return false
 		}
 	}
+	// 只读硬约束优先于白名单且 fail-closed：阻断写工具、MCP 副作用工具与跨会话写操作绕过。
+	if role.ReadOnly && !readOnlyAllowedNames[name] {
+		return false
+	}
 	if !role.AllTools && (role.Tools != nil || len(role.ToolKinds) > 0) {
 		for _, allowed := range role.Tools {
 			if strings.ToLower(strings.TrimSpace(allowed)) == name {
 				return true
 			}
 		}
-		return false
-	}
-	if role.ReadOnly && readOnlyBlockedTools[name] {
 		return false
 	}
 	return true
@@ -311,7 +312,42 @@ func (r *Registry) lookupRoleForSession(sessionID string) (RoleSpec, bool, bool)
 	if role, found := r.ResolveRole(task.CWD, task.Agent); found {
 		return role, false, true
 	}
-	fallback := BuiltinRoles()[0]
-	fallback.Name = task.Agent
-	return fallback, false, true
+	return fallbackReadOnlyRole(task.Agent), false, true
+}
+
+func (r *Registry) effectiveRoleModel(role RoleSpec) (string, string) {
+	modelID, thinking := role.Model, role.Thinking
+	if ch, ok := r.store.Choice(role.Name); ok {
+		modelID, thinking = firstNonEmpty(ch.Model, modelID), firstNonEmpty(ch.Thinking, thinking)
+	}
+	return modelID, thinking
+}
+
+func firstSummaryLine(text string, maxRunes int) string {
+	line := strings.TrimSpace(strings.Split(text, "\n")[0])
+	if runes := []rune(line); len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	return line
+}
+
+// FormatSubagentResult 将子智能体完成结果包裹为 <subagent_result> 块供父会话消费。
+func FormatSubagentResult(t TaskRecord) string {
+	body := firstNonEmpty(strings.TrimSpace(string(t.Yielded)), strings.TrimSpace(t.ResultText))
+	if body == "" && t.Error != "" {
+		body = "Error: " + t.Error
+	}
+	if body == "" {
+		body = "(no textual output)"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<subagent_result id=%q agent=%q status=%q>\n", t.ID, t.Agent, string(t.State))
+	if t.Description != "" {
+		fmt.Fprintf(&b, "Description: %s\n", t.Description)
+	}
+	if len(t.YieldWarnings) > 0 {
+		fmt.Fprintf(&b, "Warnings: %s\n", strings.Join(t.YieldWarnings, "; "))
+	}
+	b.WriteString(body + "\n</subagent_result>")
+	return b.String()
 }

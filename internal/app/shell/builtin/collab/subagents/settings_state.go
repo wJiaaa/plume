@@ -47,6 +47,7 @@ type agentEditorState struct {
 	scopeBtn         ui.Handle
 	nameHandle       ui.Handle
 	descHandle       ui.Handle
+	scroll           ui.ScrollState
 	owners           map[string]string
 	taken            []display.Avatar
 }

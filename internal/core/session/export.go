@@ -263,93 +263,121 @@ func (s *Store) PurgeBefore(ctx context.Context, cutoffMs int64) (int, error) {
 	return len(ids), err
 }
 
-// PurgeBeforeIDs 删除 updated_at 早于 cutoffMs 的会话，并返回被删会话的 ID 列表供界面清理状态。
-func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at < ?", cutoffMs)
-	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
-	}
-	if len(rows.Values) == 0 {
+// deleteSessionsWithChildrenLocked 在持锁状态下收集 roots 及其直接子会话并单事务级联删除，返回全部被删 ID。
+func (s *Store) deleteSessionsWithChildrenLocked(ctx context.Context, roots []string) ([]string, error) {
+	if len(roots) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, 0, len(rows.Values))
-	for _, r := range rows.Values {
-		if id, ok := r[0].(string); ok {
-			ids = append(ids, id)
+	seen := make(map[string]bool, len(roots)*2)
+	var all, children []string
+	for _, raw := range roots {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		all = append(all, id)
+	}
+	for _, pid := range all {
+		rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE parent_id = ?", pid)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows.Values {
+			if cid, ok := r[0].(string); ok && cid != "" && !seen[cid] {
+				seen[cid] = true
+				children = append(children, cid)
+			}
 		}
 	}
+	ordered := append(children, all...)
 	if s.drafts != nil {
-		for _, id := range ids {
+		for _, id := range ordered {
 			s.drafts.dropMem(id)
 		}
 	}
-	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE updated_at < ?", cutoffMs); err != nil {
-		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
-	}
-	s.reclaimAfterDeleteLocked(ctx)
-	return ids, nil
-}
-
-// PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的会话，并返回被删 ID 列表。
-func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs)
-	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
-	}
-	if len(rows.Values) == 0 {
-		return nil, nil
-	}
-	ids := make([]string, 0, len(rows.Values))
-	for _, row := range rows.Values {
-		if id, ok := row[0].(string); ok && id != "" {
-			ids = append(ids, id)
-		}
-	}
-	if s.drafts != nil {
-		for _, id := range ids {
-			s.drafts.dropMem(id)
-		}
-	}
-	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs); err != nil {
-		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
-	}
-	s.reclaimAfterDeleteLocked(ctx)
-	return ids, nil
-}
-
-// DeleteAllArchived 删除全部已归档会话，返回删除的会话 ID 列表。
-func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	summaries, err := s.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for _, item := range summaries {
-		if item.Archived {
-			ids = append(ids, item.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	if s.drafts != nil {
-		for _, id := range ids {
-			s.drafts.dropMem(id)
-		}
-	}
-	stmts := make([]sqlite.Statement, len(ids))
-	for i, id := range ids {
+	stmts := make([]sqlite.Statement, len(ordered))
+	for i, id := range ordered {
 		stmts[i] = sqlite.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}}
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
-		return nil, locales.Wrap(locales.SessionErrClearArchived(err.Error()), err)
+		return nil, err
 	}
 	s.reclaimAfterDeleteLocked(ctx)
+	return ordered, nil
+}
+
+// PurgeBeforeIDs 删除 updated_at 早于 cutoffMs 的会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
+func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, error) {
+	s.mu.Lock()
+	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at < ?", cutoffMs)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
+	}
+	roots := make([]string, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		if id, ok := r[0].(string); ok && id != "" {
+			roots = append(roots, id)
+		}
+	}
+	ids, err := s.deleteSessionsWithChildrenLocked(ctx, roots)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+	}
+	for _, id := range ids {
+		s.fireDeleted(id)
+	}
+	return ids, nil
+}
+
+// PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的会话及其子会话，返回被删 ID 列表并触发 OnDeleted。
+func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
+	s.mu.Lock()
+	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+	}
+	roots := make([]string, 0, len(rows.Values))
+	for _, row := range rows.Values {
+		if id, ok := row[0].(string); ok && id != "" {
+			roots = append(roots, id)
+		}
+	}
+	ids, err := s.deleteSessionsWithChildrenLocked(ctx, roots)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+	}
+	for _, id := range ids {
+		s.fireDeleted(id)
+	}
+	return ids, nil
+}
+
+// DeleteAllArchived 删除全部已归档会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
+func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
+	s.mu.Lock()
+	summaries, err := s.listLocked(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	var roots []string
+	for _, item := range summaries {
+		if item.Archived {
+			roots = append(roots, item.ID)
+		}
+	}
+	ids, err := s.deleteSessionsWithChildrenLocked(ctx, roots)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrClearArchived(err.Error()), err)
+	}
+	for _, id := range ids {
+		s.fireDeleted(id)
+	}
 	return ids, nil
 }

@@ -243,7 +243,11 @@ func (r *Registry) ResourceHandler() resources.Handler {
 		SchemeName: resources.SchemeAgent,
 		Desc:       "Subagent task records and structured yield outputs (agent://<id>[/<field.path>])",
 		ListFn: func(_ context.Context, scope resources.Scope) ([]resources.Entry, error) {
-			tasks := r.store.ListTasks(strings.TrimSpace(scope.SessionID))
+			sid := strings.TrimSpace(scope.SessionID)
+			if sid == "" {
+				return nil, nil
+			}
+			tasks := r.store.ListTasks(sid)
 			entries := make([]resources.Entry, 0, len(tasks))
 			for _, t := range tasks {
 				entries = append(entries, resources.Entry{
@@ -269,6 +273,9 @@ func (r *Registry) ReadResource(parentSessionID, rawURI string) (resources.Resou
 		return resources.Resource{}, fmt.Errorf("%w: %s", resources.ErrUnknownScheme, parsed.Scheme)
 	}
 	scope := resources.Scope{SessionID: strings.TrimSpace(parentSessionID)}
+	if scope.SessionID == "" {
+		return resources.Resource{}, fmt.Errorf("%w: %s", resources.ErrNotFound, parsed.Raw)
+	}
 	if len(parsed.Segments) == 0 {
 		tasks := r.store.ListTasks(scope.SessionID)
 		var lines []string
@@ -293,12 +300,12 @@ func (r *Registry) resolveResource(parentSessionID string, parsed resources.Pars
 	if len(parsed.Segments) == 0 {
 		return resources.Resource{}, resources.ErrInvalidURL
 	}
-	taskID := parsed.Segments[0]
-	t, ok := r.store.GetTask(taskID)
-	if !ok {
+	if strings.TrimSpace(parentSessionID) == "" {
 		return resources.Resource{}, fmt.Errorf("%w: %s", resources.ErrNotFound, parsed.Raw)
 	}
-	if parentSessionID != "" && t.ParentID != parentSessionID {
+	taskID := parsed.Segments[0]
+	t, ok := r.store.GetTask(taskID)
+	if !ok || t.ParentID != parentSessionID {
 		return resources.Resource{}, fmt.Errorf("%w: %s", resources.ErrNotFound, parsed.Raw)
 	}
 

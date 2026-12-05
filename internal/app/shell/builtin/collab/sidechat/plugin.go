@@ -35,6 +35,7 @@ var (
 	_ stateplugins.SelectionActionContributor = (*Plugin)(nil)
 	_ stateplugins.QueueActionContributor     = (*Plugin)(nil)
 	_ stateplugins.SettingsContributor        = (*Plugin)(nil)
+	_ stateplugins.SettingsOverlayContributor = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 

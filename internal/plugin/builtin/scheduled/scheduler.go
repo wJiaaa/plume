@@ -10,7 +10,7 @@ import (
 
 // Host 抽象调度器触发任务与查询会话活跃态所需的最小宿主契约，保持 L1 领域层零 UI 依赖。
 type Host interface {
-	IsSessionRunning(sessionID string) bool
+	IsSessionRunning(ctx context.Context, sessionID string) bool
 	LaunchTask(ctx context.Context, task Task) (sessionID string, err error)
 	OnStateChanged()
 }
@@ -187,6 +187,11 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 // Stop 取消调度器后台循环并阻塞等待其完全退出，确保无 goroutine 泄漏。
 func (s *Scheduler) Stop() {
+	s.StopContext(context.Background())
+}
+
+// StopContext 取消调度器后台循环并在给定 ctx 截止前等待其退出，避免关机或热停用阻塞 UI 主线程。
+func (s *Scheduler) StopContext(ctx context.Context) {
 	if s == nil {
 		return
 	}
@@ -198,8 +203,16 @@ func (s *Scheduler) Stop() {
 	if cancel != nil {
 		cancel()
 	}
-	if done != nil {
+	if done == nil {
+		return
+	}
+	if ctx == nil {
 		<-done
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
@@ -295,7 +308,7 @@ func (s *Scheduler) triggerTask(ctx context.Context, id string, now time.Time) (
 		return Task{}, ErrTaskNotFound
 	}
 	// 不叠跑守卫：上次触发的会话仍在运行则跳过本轮，绝不叠加开新会话。
-	if task.LastSessionID != "" && s.host.IsSessionRunning(task.LastSessionID) {
+	if task.LastSessionID != "" && s.host.IsSessionRunning(ctx, task.LastSessionID) {
 		return Task{}, ErrTaskAlreadyRunning
 	}
 
@@ -312,6 +325,13 @@ func (s *Scheduler) triggerTask(ctx context.Context, id string, now time.Time) (
 		return updated, err
 	}
 
+	// 若宿主已在启动 Turn 前原子预登记该会话，避免覆写快失败已结算的状态。
+	if cur, exists := s.store.Get(task.ID); exists && cur.LastSessionID == sessionID {
+		if s.host != nil {
+			s.host.OnStateChanged()
+		}
+		return cur, nil
+	}
 	updated, recErr := s.store.RecordRunStarted(task.ID, sessionID, now)
 	if recErr != nil {
 		return Task{}, recErr

@@ -79,7 +79,11 @@ func (s *Service) LaunchNewSession(ctx context.Context, params LaunchParams) (La
 	}
 	cleanupWorktree := func() {
 		if wtPath != "" && origin.CWD != "" {
-			_ = gitutil.RemoveWorktree(context.WithoutCancel(ctx), origin.CWD, wtPath, true)
+			bg := context.WithoutCancel(ctx)
+			_ = gitutil.RemoveWorktree(bg, origin.CWD, wtPath, true)
+			if wtBranch != "" {
+				_ = gitutil.DeleteWorktreeBranch(bg, origin.CWD, wtBranch)
+			}
 		}
 	}
 

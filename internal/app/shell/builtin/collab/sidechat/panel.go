@@ -53,7 +53,7 @@ func (p *Plugin) PanelTabMeta(tabID int, kind string, _ locales.Messages) (state
 	meta := stateplugins.PanelTabMeta{
 		Unread: p.IsUnread(sideID),
 	}
-	if sum, ok := p.lookupSessionSync(sideID); ok {
+	if sum, ok := p.lookupSessionUI(sideID); ok {
 		meta.Title = strings.TrimSpace(sum.Title)
 	}
 	return meta, true
@@ -79,7 +79,7 @@ func (p *Plugin) InterceptClosePanelTab(_ *ui.Context, tabID int, kind string, c
 
 	title := ""
 	if sideID != "" {
-		if sum, ok := p.lookupSessionSync(sideID); ok {
+		if sum, ok := p.lookupSessionUI(sideID); ok {
 			title = strings.TrimSpace(sum.Title)
 		}
 	}

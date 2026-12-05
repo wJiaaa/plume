@@ -72,72 +72,78 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	}
 	waiting := meta.SessionID != "" && p.hasPendingApproval(meta.SessionID)
 
-	cardKey := "subagents-toolcard-" + req.CallID
+	panePfx := ""
+	if pid := strings.TrimSpace(req.PaneID); pid != "" {
+		panePfx = pid + "-"
+	}
+	cardKey := "subagents-toolcard-" + panePfx + req.CallID
 	if req.CallID == "" {
-		cardKey = "subagents-toolcard-" + meta.TaskID
+		cardKey = "subagents-toolcard-" + panePfx + meta.TaskID
 	}
 
-	row := ui.ButtonBase(c.Key(cardKey)).FillWidth().Padding(theme.Space8, theme.Space10).
-		Radius(pal.RCard).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Label(fmt.Sprintf("@%s %s", meta.Agent, meta.Description))
-	bg := pal.Card
-	if row.Hovered() {
-		bg = pal.CardHover
-	}
-	pal.Hover(row.Background(bg).Border(1, pal.LineSoft))
-
-	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			buildRoleAvatar(c, av, taskAvatarMood(st, waiting), 22)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-				title := meta.Description
-				if req.ToolName == "stop_subagent" && title == "" {
-					title = msg.StoppedActionTitle
-				}
-				ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-					TextColor(pal.Ink).SingleLine()
-				sub := "@" + meta.Agent
-				if meta.TaskID != "" {
-					sub += " · " + meta.TaskID
-				}
-				ui.Text(c, sub).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine()
-			})
-
-			statusLabel := msg.statusLabel(st)
-			if waiting {
-				statusLabel = msg.StatusWaitingApproval
-			}
-			display.Badge(c, pal, display.BadgeSpec{
-				Key:  cardKey + "-status",
-				Text: statusLabel,
-				Tone: taskStatusTone(st, waiting),
-				Dot:  true,
-			})
-
-			if st.IsActive() && meta.TaskID != "" {
-				tid := meta.TaskID
-				action.IconButton(c, pal, action.IconSpec{
-					Key:        cardKey + "-stop",
-					Icon:       icons.Stop,
-					Label:      msg.StopBtn,
-					Tooltip:    msg.StopBtn,
-					Size:       theme.HeightXS,
-					IconSize:   10,
-					Tone:       action.IconToneDangerHover,
-					ShrinkZero: true,
-					OnClick: func() {
-						_, _ = p.Registry().StopTask("", tid)
-						c.Invalidate()
-					},
+	// 外层为平级 Row，主点击区与停止按钮严格分离，杜绝点击停止穿透触发打开子 Agent 面板。
+	shell := ui.Row(c.Key(cardKey)).FillWidth().Radius(pal.RCard).AlignItems(ui.Center).
+		Background(pal.Card).Border(1, pal.LineSoft).Padding(theme.Space4, theme.Space6).Gap(theme.Space6)
+	shell.Children(func() {
+		openBtn := ui.ButtonBase(c.Key(cardKey+"-open")).Grow(1).MinWidth(0).
+			Padding(theme.Space4, theme.Space4).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Label(fmt.Sprintf("@%s %s", meta.Agent, meta.Description))
+		bg := ui.Transparent
+		if openBtn.Hovered() {
+			bg = pal.CardHover
+		}
+		pal.Hover(openBtn.Background(bg))
+		openBtn.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+				buildRoleAvatar(c, av, taskAvatarMood(st, waiting), 22)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+					title := meta.Description
+					if req.ToolName == "stop_subagent" && title == "" {
+						title = msg.StoppedActionTitle
+					}
+					ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
+						TextColor(pal.Ink).SingleLine()
+					sub := "@" + meta.Agent
+					if meta.TaskID != "" {
+						sub += " · " + meta.TaskID
+					}
+					ui.Text(c, sub).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine()
 				})
-			}
 
-			ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
+				statusLabel := msg.statusLabel(st)
+				if waiting {
+					statusLabel = msg.StatusWaitingApproval
+				}
+				display.Badge(c, pal, display.BadgeSpec{
+					Key:  cardKey + "-status",
+					Text: statusLabel,
+					Tone: taskStatusTone(st, waiting),
+					Dot:  true,
+				})
+				ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
+			})
 		})
-	})
+		openBtn.OnClick(func() {
+			p.OpenPanelForTask(c, req.SessionID, meta.TaskID)
+		})
 
-	row.OnClick(func() {
-		p.OpenPanelForTask(c, req.SessionID, meta.TaskID)
+		if st.IsActive() && meta.TaskID != "" {
+			tid := meta.TaskID
+			action.IconButton(c, pal, action.IconSpec{
+				Key:        cardKey + "-stop",
+				Icon:       icons.Stop,
+				Label:      msg.StopBtn,
+				Tooltip:    msg.StopBtn,
+				Size:       theme.HeightXS,
+				IconSize:   10,
+				Tone:       action.IconToneDangerHover,
+				ShrinkZero: true,
+				OnClick: func() {
+					_, _ = p.Registry().StopTask("", tid)
+					c.Invalidate()
+				},
+			})
+		}
 	})
 }
 
@@ -183,7 +189,7 @@ func (p *Plugin) BuildDeliveryRow(c *ui.Context, pal theme.Palette, m locales.Me
 		st = domain.TaskDone
 	}
 
-	rowKey := fmt.Sprintf("subagents-deliv-%s-%d-%s", req.SessionID, req.MessageSeq, meta.TaskID)
+	rowKey := fmt.Sprintf("subagents-deliv-%s-%s-%d-%s", strings.TrimSpace(req.PaneID), req.SessionID, req.MessageSeq, meta.TaskID)
 	btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(theme.HeightDefault).
 		Padding(0, theme.Space10).Radius(pal.RBtn).AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).Label(headline)
@@ -240,7 +246,8 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 	summary := msg.barSummary(running, queued)
 	firstTask := active[0]
 
-	bar := ui.ButtonBase(c.Key("subagents-agents-bar-"+req.SessionID)).FillWidth().
+	barKey := "subagents-agents-bar-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
+	bar := ui.ButtonBase(c.Key(barKey)).FillWidth().
 		Height(theme.HeightForm).Padding(0, theme.Space10).Radius(pal.RBtn).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
 	bg := pal.Card
@@ -266,7 +273,7 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 				TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
 			if anyWaiting {
 				display.Badge(c, pal, display.BadgeSpec{
-					Key:  "subagents-bar-wait-" + req.SessionID,
+					Key:  barKey + "-wait",
 					Text: msg.StatusWaitingApproval,
 					Tone: display.BadgeWarning,
 					Dot:  true,

@@ -34,6 +34,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -210,6 +211,7 @@ func (a *app) close() {
 		}
 		turnhost.ClosePhase5Runtime(&a.App)
 		turnhost.ClosePhase6Runtime(&a.App)
+		sessionops.CleanupApp(&a.App)
 		a.closeQueueDBWriter()
 		a.PrefsWriter.Close()
 		sidebarproj.CloseProjectWriter(&a.App)

@@ -34,6 +34,7 @@ type Options struct {
 
 type paneEntry struct {
 	pane         *pane.ChatPane
+	app          *state.App
 	claimedSID   string
 	claimRelease func()
 }
@@ -123,12 +124,17 @@ func (cp *ChildPane) Release(paneID string) {
 	entry := cp.panes[id]
 	delete(cp.panes, id)
 	var release func()
+	var appRef *state.App
 	if entry != nil {
 		release = entry.claimRelease
+		appRef = entry.app
 		entry.claimRelease = nil
 		entry.claimedSID = ""
 	}
 	cp.mu.Unlock()
+	if appRef != nil && appRef.AnchorPaneID == id {
+		appRef.ClearAnchorPane()
+	}
 	if release != nil {
 		release()
 	}
@@ -141,15 +147,24 @@ func (cp *ChildPane) ReleaseAll() {
 	}
 	cp.mu.Lock()
 	var releases []func()
+	var anchorClears []*state.App
 	for id, entry := range cp.panes {
-		if entry != nil && entry.claimRelease != nil {
-			releases = append(releases, entry.claimRelease)
-			entry.claimRelease = nil
-			entry.claimedSID = ""
+		if entry != nil {
+			if entry.app != nil && entry.app.AnchorPaneID == id {
+				anchorClears = append(anchorClears, entry.app)
+			}
+			if entry.claimRelease != nil {
+				releases = append(releases, entry.claimRelease)
+				entry.claimRelease = nil
+				entry.claimedSID = ""
+			}
 		}
 		delete(cp.panes, id)
 	}
 	cp.mu.Unlock()
+	for _, a := range anchorClears {
+		a.ClearAnchorPane()
+	}
 	for _, fn := range releases {
 		fn()
 	}
@@ -204,6 +219,9 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 	}
 	id := normalizePaneID(opts.PaneID)
 	entry := cp.ensureEntry(id)
+	cp.mu.Lock()
+	entry.app = a
+	cp.mu.Unlock()
 	chatPane := entry.pane
 	chatPane.Mode = pane.ModeChild
 	chatPane.SessionID = opts.SessionID

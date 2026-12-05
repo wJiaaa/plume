@@ -286,7 +286,36 @@ func (a *Agent) lookupToolFor(tc *ToolContext, name string) (Tool, bool) {
 	if tc == nil {
 		return a.registry.Lookup(name)
 	}
-	return a.registry.LookupFor(tc.SessionID, name, tc.toolFilter)
+	t, ok := a.registry.LookupFor(tc.SessionID, name, tc.toolFilter)
+	if !ok {
+		return nil, false
+	}
+	if !tc.IsTopLevel {
+		if tl, isTL := t.(TopLevelOnlyTool); isTL && tl.TopLevelOnly() {
+			return nil, false
+		}
+	}
+	return t, true
+}
+
+// rejectTopLevelOnlyCall 在 BeforeTool 钩子与工具执行前于内核层强制拦截子会话调用 TopLevelOnlyTool。
+func (a *Agent) rejectTopLevelOnlyCall(tc *ToolContext, name string) (ToolOutput, bool) {
+	if a.registry == nil || tc == nil || tc.IsTopLevel {
+		return ToolOutput{}, false
+	}
+	t, ok := a.registry.Lookup(name)
+	if !ok {
+		return ToolOutput{}, false
+	}
+	if tl, isTL := t.(TopLevelOnlyTool); isTL && tl.TopLevelOnly() {
+		return ToolOutput{
+			Content: fmt.Sprintf("Tool %s is only available in top-level sessions.", name),
+			IsError: true,
+			Status:  "denied",
+			Summary: fmt.Sprintf("%s: top-level only", name),
+		}, true
+	}
+	return ToolOutput{}, false
 }
 
 func (a *Agent) definitionsFor(tc *ToolContext) []llm.ToolDefinition {

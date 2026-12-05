@@ -3,8 +3,6 @@ package subagents
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,13 +60,13 @@ type RegistryOptions struct {
 }
 
 type taskRunState struct {
-	taskID, parentID, sessionID, prompt string
-	role                                RoleSpec
-	epoch                               uint64
-	guard                               *guard.CheckpointGuard
-	salvageMode, yielded, cancelled     bool
-	yieldRaw                            json.RawMessage
-	warnings                            []string
+	taskID, parentID, sessionID, prompt      string
+	role                                     RoleSpec
+	epoch                                    uint64
+	guard                                    *guard.CheckpointGuard
+	started, salvageMode, yielded, cancelled bool
+	yieldRaw                                 json.RawMessage
+	warnings                                 []string
 }
 
 type launchJob struct {
@@ -256,27 +254,46 @@ func (r *Registry) Dispatch(ctx context.Context, req DispatchRequest) (TaskRecor
 	if err := r.store.SaveTask(rec); err != nil {
 		return TaskRecord{}, err
 	}
-	return r.enqueueAndPump(rec, role, epoch, promptText)
+	return r.enqueueAndPump(rec, role, epoch, promptText, nil)
 }
 
 func (r *Registry) dispatchResume(parentID string, req DispatchRequest) (TaskRecord, error) {
-	rec, ok := r.store.GetTask(strings.TrimSpace(req.ResumeID))
+	id := strings.TrimSpace(req.ResumeID)
+	r.mu.Lock()
+	if existing := r.runs[id]; existing != nil && !existing.cancelled {
+		r.mu.Unlock()
+		return TaskRecord{}, fmt.Errorf("subagents: task %q is already active", id)
+	}
+	rec, ok := r.store.GetTask(id)
 	if !ok {
+		r.mu.Unlock()
 		return TaskRecord{}, fmt.Errorf("subagents: task %q not found", req.ResumeID)
 	}
-	if rec.ParentID != parentID {
-		return TaskRecord{}, fmt.Errorf("subagents: task %q belongs to another session", rec.ID)
-	}
-	if rec.State.IsActive() {
-		return TaskRecord{}, fmt.Errorf("subagents: task %q is already %s", rec.ID, rec.State)
-	}
-	if !rec.Resumable || strings.TrimSpace(rec.SessionID) == "" {
+	if rec.ParentID != parentID || rec.State.IsActive() || !rec.Resumable || strings.TrimSpace(rec.SessionID) == "" {
+		r.mu.Unlock()
+		if rec.ParentID != parentID {
+			return TaskRecord{}, fmt.Errorf("subagents: task %q belongs to another session", rec.ID)
+		}
+		if rec.State.IsActive() {
+			return TaskRecord{}, fmt.Errorf("subagents: task %q is already %s", rec.ID, rec.State)
+		}
 		return TaskRecord{}, fmt.Errorf("subagents: task %q is not resumable", rec.ID)
 	}
+	placeholder := &taskRunState{taskID: rec.ID, parentID: parentID, sessionID: rec.SessionID}
+	r.runs[rec.ID] = placeholder
+	epoch := r.epochs[parentID]
+	r.mu.Unlock()
+	releasePlaceholder := func() {
+		r.mu.Lock()
+		if r.runs[rec.ID] == placeholder {
+			delete(r.runs, rec.ID)
+		}
+		r.mu.Unlock()
+	}
+
 	role, ok := r.ResolveRole(firstNonEmpty(rec.CWD, req.CWD), rec.Agent)
 	if !ok {
-		role = BuiltinRoles()[0]
-		role.Name = rec.Agent
+		role = fallbackReadOnlyRole(rec.Agent)
 	}
 	if desc := strings.TrimSpace(req.Description); desc != "" {
 		rec.Description = desc
@@ -288,22 +305,31 @@ func (r *Registry) dispatchResume(parentID string, req DispatchRequest) (TaskRec
 	rec.State, rec.StopReason, rec.Error, rec.FinishedAt, rec.PinModel = TaskQueued, StopNone, "", 0, true
 	rec.ResumedCount++
 	if err := r.store.SaveTask(rec); err != nil {
+		releasePlaceholder()
 		return TaskRecord{}, err
 	}
-	r.mu.Lock()
-	epoch := r.epochs[parentID]
-	r.mu.Unlock()
-	return r.enqueueAndPump(rec, role, epoch, rec.Prompt)
+	return r.enqueueAndPump(rec, role, epoch, rec.Prompt, placeholder)
 }
 
-func (r *Registry) enqueueAndPump(rec TaskRecord, role RoleSpec, epoch uint64, promptText string) (TaskRecord, error) {
-	if r.childTasks != nil {
-		r.childTasks.Enqueue(delivery.ChildTask{
-			ID: rec.ID, ParentID: rec.ParentID, ChildID: rec.SessionID,
-			Title: fmt.Sprintf("@%s · %s", rec.Agent, rec.Description), Instruction: promptText, Status: delivery.ChildTaskQueued,
-		})
-	}
+func (r *Registry) enqueueAndPump(rec TaskRecord, role RoleSpec, epoch uint64, promptText string, placeholder *taskRunState) (TaskRecord, error) {
 	r.mu.Lock()
+	aborted := r.epochs[rec.ParentID] != epoch || (placeholder != nil && (placeholder.cancelled || r.runs[rec.ID] != placeholder))
+	cur, ok := r.store.GetTask(rec.ID)
+	if aborted || !ok || cur.State != TaskQueued {
+		if placeholder != nil && r.runs[rec.ID] == placeholder {
+			delete(r.runs, rec.ID)
+		}
+		r.mu.Unlock()
+		if ok && cur.State == TaskQueued {
+			now := r.clock().UnixMilli()
+			cur.State, cur.StopReason, cur.FinishedAt, cur.UpdatedAt = TaskStopped, StopAborted, now, now
+			_ = r.store.SaveTask(cur)
+		}
+		if latest, exists := r.store.GetTask(rec.ID); exists {
+			return latest, nil
+		}
+		return rec, nil
+	}
 	run := &taskRunState{
 		taskID: rec.ID, parentID: rec.ParentID, sessionID: rec.SessionID, role: role,
 		epoch: epoch, guard: guard.NewCheckpointGuard(role.EffectiveCheckpointTurns()), prompt: promptText,
@@ -314,6 +340,12 @@ func (r *Registry) enqueueAndPump(rec TaskRecord, role RoleSpec, epoch uint64, p
 	toStart := r.popStartableLocked()
 	r.mu.Unlock()
 
+	if r.childTasks != nil {
+		r.childTasks.Enqueue(delivery.ChildTask{
+			ID: rec.ID, ParentID: rec.ParentID, ChildID: rec.SessionID,
+			Title: fmt.Sprintf("@%s · %s", rec.Agent, rec.Description), Instruction: promptText, Status: delivery.ChildTaskQueued,
+		})
+	}
 	r.launchTasks(toStart)
 	r.notifyChanged()
 	if latest, ok := r.store.GetTask(rec.ID); ok {
@@ -336,6 +368,8 @@ func (r *Registry) popStartableLocked() []launchJob {
 		}
 		rec, ok := r.store.GetTask(id)
 		if !ok || rec.State != TaskQueued {
+			delete(r.runs, id)
+			delete(r.runBySession, run.sessionID)
 			continue
 		}
 		now := r.clock().UnixMilli()
@@ -344,6 +378,7 @@ func (r *Registry) popStartableLocked() []launchJob {
 			rec.StartedAt = now
 		}
 		_ = r.store.SaveTask(rec)
+		run.started = true
 		r.runningByPar[run.parentID]++
 		jobs = append(jobs, launchJob{
 			rec: rec, run: run, exec: r.runner,
@@ -355,39 +390,4 @@ func (r *Registry) popStartableLocked() []launchJob {
 	}
 	r.queue = kept
 	return jobs
-}
-
-func (r *Registry) launchTasks(jobs []launchJob) {
-	for _, job := range jobs {
-		if r.childTasks != nil {
-			r.childTasks.MarkRunning(job.rec.ID)
-		}
-		if job.exec != nil {
-			if err := job.exec.StartChildTurn(context.Background(), job.req); err != nil {
-				r.OnChildTurnFinished(job.rec.SessionID, "failed", err.Error())
-			}
-		}
-	}
-}
-
-func (r *Registry) effectiveRoleModel(role RoleSpec) (string, string) {
-	modelID, thinking := role.Model, role.Thinking
-	if ch, ok := r.store.Choice(role.Name); ok {
-		modelID, thinking = firstNonEmpty(ch.Model, modelID), firstNonEmpty(ch.Thinking, thinking)
-	}
-	return modelID, thinking
-}
-
-func firstSummaryLine(text string, maxRunes int) string {
-	line := strings.TrimSpace(strings.Split(text, "\n")[0])
-	if runes := []rune(line); len(runes) > maxRunes {
-		return string(runes[:maxRunes]) + "…"
-	}
-	return line
-}
-
-func randomHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

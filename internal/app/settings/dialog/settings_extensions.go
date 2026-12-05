@@ -65,7 +65,7 @@ func (a *view) hasPluginSettingsChildOverlay() bool {
 	if a.AgentRuntime.Plugins == nil {
 		return false
 	}
-	for _, soc := range a.AgentRuntime.Plugins.SettingsOverlayContributors() {
+	for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
 		if soc.HasSettingsOverlay() {
 			return true
 		}
@@ -219,7 +219,7 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 	case state.SecAgents, state.SecPlugins:
 		if a.AgentRuntime.Plugins != nil {
 			m := locales.In(c.Locale())
-			for _, soc := range a.AgentRuntime.Plugins.SettingsOverlayContributors() {
+			for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
 				if soc.HasSettingsOverlay() {
 					soc.BuildSettingsOverlays(c, p, m)
 				}
@@ -253,7 +253,7 @@ func (a *view) deactivatePluginsSettings() {
 	a.AgentRuntime.SettingsPluginsActive = false
 	a.pluginsState().ResetTransient()
 	if a.AgentRuntime.Plugins != nil {
-		for _, soc := range a.AgentRuntime.Plugins.SettingsOverlayContributors() {
+		for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
 			soc.ResetSettingsOverlays()
 		}
 	}

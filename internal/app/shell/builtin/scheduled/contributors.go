@@ -70,8 +70,12 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 	first := unseen[0]
 	detail := clipRunes(first.LastError, 140)
 
+	panePfx := ""
+	if pid := strings.TrimSpace(req.PaneID); pid != "" {
+		panePfx = pid + "-"
+	}
 	feedback.Banner(c, pal, feedback.BannerSpec{
-		Key:    "scheduled-alert-banner",
+		Key:    panePfx + "scheduled-alert-banner",
 		Tone:   feedback.BannerDanger,
 		Icon:   icons.CircleAlert,
 		Title:  formatAlertTitle(t, unseen),
@@ -79,7 +83,7 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 		Actions: func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
 				action.Button(c, pal, action.ButtonSpec{
-					Key:   "scheduled-alert-view",
+					Key:   panePfx + "scheduled-alert-view",
 					Label: t.AlertViewBtn,
 					Tone:  action.ToneOutline,
 					Size:  action.SizeSM,
@@ -95,7 +99,7 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 					},
 				})
 				action.Button(c, pal, action.ButtonSpec{
-					Key:   "scheduled-alert-dismiss",
+					Key:   panePfx + "scheduled-alert-dismiss",
 					Label: t.AlertDismissBtn,
 					Tone:  action.ToneGhost,
 					Size:  action.SizeSM,

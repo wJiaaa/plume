@@ -65,6 +65,39 @@ func runGitMutation(ctx context.Context, dir string, args ...string) (string, er
 	return runGitExec(ctx, dir, 0, false, prefix, args...)
 }
 
+// runGitWorktreeMutation 以 hook/fsmonitor/动态外部过滤器强隔离配置执行 worktree 与临时分支写操作，
+// 防止不可信仓库内的 .git/hooks、filter.lfs 或自定义 [filter "*"] 在建/删/清理 worktree 期间逃逸执行任意代码。
+func runGitWorktreeMutation(ctx context.Context, dir string, args ...string) (string, error) {
+	prefix := []string{
+		"-c", "core.quotepath=false",
+		"-c", "gc.auto=0",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.process=",
+	}
+	dyn, err := dynamicDriverDisableArgs(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	prefix = append(prefix, dyn...)
+	return runGitExec(ctx, dir, 0, true, prefix, args...)
+}
+
+// DeleteWorktreeBranch 使用强隔离配置强制删除指定本地分支（用于 worktree 建仓回滚回收临时分支）。
+func DeleteWorktreeBranch(ctx context.Context, repoCWD, branchName string) error {
+	branch := strings.TrimSpace(branchName)
+	if branch == "" || !IsValidBranchName(branch) {
+		return fmt.Errorf("%w: %q", ErrInvalidWorktreeBranch, branchName)
+	}
+	repoRoot, err := resolveRepoRoot(ctx, repoCWD)
+	if err != nil {
+		return err
+	}
+	_, err = runGitWorktreeMutation(ctx, repoRoot, "branch", "-D", "--", branch)
+	return err
+}
+
 func runGitExec(ctx context.Context, dir string, maxStdout int64, strictRead bool, prefix []string, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())

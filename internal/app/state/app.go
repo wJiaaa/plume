@@ -364,6 +364,7 @@ func (a *App) CloseTransientPopovers() {
 	a.Ac.Open = false
 	a.EnvCard.CloseTransient()
 	a.AgentRuntime.Workflow.ClosePopovers()
+	a.ClearAnchorPane()
 	if v := a.CurrentView(); v != nil {
 		v.SelQuote.Dismiss()
 	}

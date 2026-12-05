@@ -36,11 +36,20 @@ type HandedOffItem struct {
 
 // BuildHandedOffStrip 在主输入框上方渲染在跑或等审批的关联会话进度条与当前步，点击可跳转对应会话。
 func BuildHandedOffStrip(c *ui.Context, p theme.Palette, m locales.Messages, items []HandedOffItem, onOpen func(sessionID string)) {
+	BuildHandedOffStripScoped(c, p, m, "", items, onOpen)
+}
+
+// BuildHandedOffStripScoped 按 keyPrefix 隔离多窗格键命名渲染已交出关联会话进度条。
+func BuildHandedOffStripScoped(c *ui.Context, p theme.Palette, m locales.Messages, keyPrefix string, items []HandedOffItem, onOpen func(sessionID string)) {
 	if c == nil || len(items) == 0 {
 		return
 	}
+	pfx := ""
+	if trimmed := strings.TrimSpace(keyPrefix); trimmed != "" {
+		pfx = trimmed + "-"
+	}
 	en := isEnglishUI(c)
-	ui.Column(c.Key("handed-off-strip")).FillWidth().Radius(p.RCard).
+	ui.Column(c.Key(pfx+"handed-off-strip")).FillWidth().Radius(p.RCard).
 		Background(p.Card).Border(1, p.LineSoft).Clip().Children(func() {
 		for idx, item := range items {
 			it := item
@@ -70,7 +79,7 @@ func BuildHandedOffStrip(c *ui.Context, p theme.Palette, m locales.Messages, ite
 				}
 			}
 
-			rowKey := fmt.Sprintf("handed-off-row-%d-%s", idx, sid)
+			rowKey := fmt.Sprintf("%shanded-off-row-%d-%s", pfx, idx, sid)
 			clickable := onOpen != nil && sid != ""
 			row := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinHeight(30).Padding(5, 10).
 				AlignItems(ui.Center).Label(title).Disabled(!clickable).DimDisabled(false)

@@ -50,7 +50,7 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		s.mu.Unlock()
 		return err
 	}
-	records, err := s.Records(ctx, sessionID)
+	records, err := s.recordsLocked(ctx, sessionID)
 	if err != nil {
 		s.mu.Unlock()
 		return err
@@ -226,13 +226,20 @@ func writeSingleSessionSQLite(
 
 // ExportMarkdown 将单个会话格式化为可读的 Markdown 文档（不含思考块，保留正文与附件名称）。
 func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, error) {
+	s.mu.Lock()
 	summary, _, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	recs, err := s.recordsLocked(ctx, sessionID)
+	s.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	messages, err := s.Messages(ctx, sessionID)
-	if err != nil {
-		return "", err
+	messages := make([]llm.Message, len(recs))
+	for i, r := range recs {
+		messages[i] = r.Message
 	}
 	title := strings.TrimSpace(summary.Title)
 	if title == "" {

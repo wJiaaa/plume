@@ -44,27 +44,28 @@ type ToolOption struct {
 
 // RoleSpec 描述单个子智能体角色的身份、展示样式、工具权限边界、模型/思考默认配置与可选结构化输出约束。
 type RoleSpec struct {
-	Name            string            `json:"name"`
-	Label           string            `json:"label"`
-	LabelZH         string            `json:"labelZh"`
-	Description     string            `json:"description"`
-	DescriptionZH   string            `json:"descriptionZh"`
-	Color           string            `json:"color"` // 语义色键：blue/emerald/amber/rose/violet/cyan/slate/indigo 或自定义 #rrggbb
-	Avatar          string            `json:"avatar,omitempty"`
-	Tag             string            `json:"tag"`
-	AllTools        bool              `json:"allTools,omitempty"`
-	Tools           []string          `json:"tools,omitempty"`
-	ToolKinds       []prompt.ToolKind `json:"toolKinds,omitempty"`
-	DisallowedTools []string          `json:"disallowedTools,omitempty"`
-	ReadOnly        bool              `json:"readOnly,omitempty"`
-	Model           string            `json:"model,omitempty"`
-	Thinking        string            `json:"thinking,omitempty"`
-	CheckpointTurns int               `json:"checkpointTurns,omitempty"`
-	OutputSchema    json.RawMessage   `json:"outputSchema,omitempty"`
-	YieldMode       guard.YieldMode   `json:"yieldMode,omitempty"`
-	Prompt          string            `json:"prompt"`
-	Source          RoleSource        `json:"source"`
-	SourcePath      string            `json:"sourcePath,omitempty"`
+	Name                                                                string            `json:"name"`
+	Label                                                               string            `json:"label"`
+	LabelZH                                                             string            `json:"labelZh"`
+	Description                                                         string            `json:"description"`
+	DescriptionZH                                                       string            `json:"descriptionZh"`
+	Color                                                               string            `json:"color"` // 语义色键：blue/emerald/amber/rose/violet/cyan/slate/indigo 或自定义 #rrggbb
+	Avatar                                                              string            `json:"avatar,omitempty"`
+	Tag                                                                 string            `json:"tag"`
+	AllTools                                                            bool              `json:"allTools,omitempty"`
+	Tools                                                               []string          `json:"tools,omitempty"`
+	ToolKinds                                                           []prompt.ToolKind `json:"toolKinds,omitempty"`
+	DisallowedTools                                                     []string          `json:"disallowedTools,omitempty"`
+	ReadOnly                                                            bool              `json:"readOnly,omitempty"`
+	Model                                                               string            `json:"model,omitempty"`
+	Thinking                                                            string            `json:"thinking,omitempty"`
+	CheckpointTurns                                                     int               `json:"checkpointTurns,omitempty"`
+	OutputSchema                                                        json.RawMessage   `json:"outputSchema,omitempty"`
+	YieldMode                                                           guard.YieldMode   `json:"yieldMode,omitempty"`
+	Prompt                                                              string            `json:"prompt"`
+	Source                                                              RoleSource        `json:"source"`
+	SourcePath                                                          string            `json:"sourcePath,omitempty"`
+	hasToolsField, hasReadOnlyField, hasDisallowedField, hasOutputField bool
 }
 
 // EffectiveCheckpointTurns 返回经 guard.ClampTurnSteps 规范化后的分段步数上限（默认 60，顶限 200）。
@@ -144,36 +145,6 @@ func LoadRolesForTools(workspaceDir, userHomeDir string, tools []ToolOption) ([]
 		}
 	}
 	return out, sum
-}
-
-func mergeRoleOverride(base, ov RoleSpec) RoleSpec {
-	if base.Name == "" {
-		return ov
-	}
-	merged := ov
-	merged.Label = firstNonEmpty(merged.Label, base.Label)
-	merged.LabelZH = firstNonEmpty(merged.LabelZH, base.LabelZH)
-	if strings.TrimSpace(merged.Description) == "" && strings.TrimSpace(merged.DescriptionZH) == "" {
-		merged.Description = base.Description
-		merged.DescriptionZH = base.DescriptionZH
-	}
-	merged.Color = firstNonEmpty(merged.Color, base.Color)
-	merged.Avatar = firstNonEmpty(merged.Avatar, base.Avatar)
-	merged.Tag = firstNonEmpty(merged.Tag, base.Tag)
-	merged.Prompt = firstNonEmpty(merged.Prompt, base.Prompt)
-	return merged
-}
-
-func finalizeRoleDefaults(r *RoleSpec) {
-	if strings.TrimSpace(r.Label) == "" {
-		r.Label = r.Name
-	}
-	if strings.TrimSpace(r.Color) == "" {
-		r.Color = "blue"
-	}
-	if strings.TrimSpace(r.Tag) == "" {
-		r.Tag = defaultRoleTag(r.Name)
-	}
 }
 
 func loadRoleDir(dir string, source RoleSource) []RoleSpec {
@@ -262,24 +233,28 @@ func ParseRoleMarkdown(filename, raw string, source RoleSource, fullPath string)
 
 	allTools, tools := resolveParsedTools(hasKey["tools"], lowerStr["tools"], listByLower["tools"])
 	spec := RoleSpec{
-		Name:            name,
-		Label:           strExact("label"),
-		LabelZH:         strExact("label_zh"),
-		Description:     strExact("description"),
-		DescriptionZH:   strExact("description_zh"),
-		Color:           strExact("color"),
-		Avatar:          strExact("avatar"),
-		Tag:             strExact("tag"),
-		AllTools:        allTools,
-		Tools:           tools,
-		DisallowedTools: resolveStringSliceField(lowerStr["disallowed_tools"], listByLower["disallowed_tools"]),
-		ReadOnly:        parseBoolField(strExact("readonly", "read_only")),
-		Model:           strExact("model"),
-		Thinking:        strExact("thinking", "thinking_effort"),
-		Prompt:          strings.TrimSpace(body),
-		Source:          source,
-		SourcePath:      fullPath,
-		YieldMode:       guard.YieldPermissive,
+		Name:               name,
+		Label:              strExact("label"),
+		LabelZH:            strExact("label_zh"),
+		Description:        strExact("description"),
+		DescriptionZH:      strExact("description_zh"),
+		Color:              strExact("color"),
+		Avatar:             strExact("avatar"),
+		Tag:                strExact("tag"),
+		AllTools:           allTools,
+		Tools:              tools,
+		DisallowedTools:    resolveStringSliceField(lowerStr["disallowed_tools"], listByLower["disallowed_tools"]),
+		ReadOnly:           parseBoolField(strExact("readonly", "read_only")),
+		Model:              strExact("model"),
+		Thinking:           strExact("thinking", "thinking_effort"),
+		Prompt:             strings.TrimSpace(body),
+		Source:             source,
+		SourcePath:         fullPath,
+		YieldMode:          guard.YieldPermissive,
+		hasToolsField:      hasKey["tools"],
+		hasReadOnlyField:   hasKey["readonly"] || hasKey["read_only"],
+		hasDisallowedField: hasKey["disallowed_tools"],
+		hasOutputField:     hasKey["output"] || hasKey["output_schema"],
 	}
 	if turnsRaw := strExact("max-turns", "maxTurns", "checkpoint_turns", "checkpoint-turns"); positiveIntRE.MatchString(turnsRaw) {
 		if n, err := strconv.Atoi(turnsRaw); err == nil && n > 0 {
@@ -298,83 +273,4 @@ func ParseRoleMarkdown(filename, raw string, source RoleSource, fullPath string)
 		spec.OutputSchema = parseSchemaEntry(e)
 	}
 	return spec, nil
-}
-
-func resolveParsedTools(present bool, strVal string, listVal []string) (allTools bool, tools []string) {
-	if !present {
-		return true, nil
-	}
-	if listVal != nil {
-		return false, listVal
-	}
-	trimmed := strings.TrimSpace(strVal)
-	if trimmed == "" || trimmed == "*" {
-		return true, nil
-	}
-	// 兼容逗号分隔写法（如 tools: read, grep）。
-	items := make([]string, 0)
-	for _, part := range splitFlowTopLevel(trimmed, ',') {
-		if item := unquoteFrontmatter(part); item != "" {
-			items = append(items, item)
-		}
-	}
-	if len(items) == 0 {
-		return true, nil
-	}
-	return false, items
-}
-
-func resolveStringSliceField(strVal string, listVal []string) []string {
-	if len(listVal) > 0 {
-		return listVal
-	}
-	trimmed := strings.TrimSpace(strVal)
-	if trimmed == "" {
-		return nil
-	}
-	items := make([]string, 0)
-	for _, part := range splitFlowTopLevel(trimmed, ',') {
-		if item := unquoteFrontmatter(part); item != "" {
-			items = append(items, item)
-		}
-	}
-	return items
-}
-
-func parseBoolField(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "true", "yes", "1", "on":
-		return true
-	default:
-		return false
-	}
-}
-
-func normalizeRoleName(raw string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else if r == ' ' {
-			b.WriteByte('-')
-		}
-	}
-	return strings.Trim(b.String(), "-_")
-}
-
-func defaultRoleTag(name string) string {
-	upper := strings.ToUpper(strings.ReplaceAll(name, "-", ""))
-	if len(upper) > 3 {
-		return upper[:3]
-	}
-	return firstNonEmpty(upper, "AGT")
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }

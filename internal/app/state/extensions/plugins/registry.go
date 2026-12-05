@@ -285,6 +285,7 @@ func (r *Registry) ShutdownAll(ctx context.Context) error {
 	var active []*pluginEntry
 	for i := len(r.sorted) - 1; i >= 0; i-- {
 		e := r.sorted[i]
+		e.enabled = false
 		if e.active {
 			e.active = false
 			active = append(active, e)

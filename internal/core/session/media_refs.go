@@ -240,6 +240,12 @@ func (s *Store) fireTruncated(sessionID string, removedCallIDs []string) {
 
 // List 按最近更新在前返回全部会话（含已归档），并附带实际消息数。
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listLocked(ctx)
+}
+
+func (s *Store) listLocked(ctx context.Context) ([]Summary, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
 		FROM sessions s

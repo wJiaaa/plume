@@ -110,7 +110,7 @@ func BuildCard(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 		} else {
 			if host.Mode == ModeOverlay {
 				hasSubOverlay := st.HasOpenOverlay() || host.HasOpenSubMenu
-				if !hasSubOverlay && !st.TogglePressedInside && (card.PressedOutside() || c.Shortcut(0, ui.KeyEscape)) {
+				if !hasSubOverlay && !st.TogglePressedInside && (card.PressedOutside() || card.OverlayShortcut(0, ui.KeyEscape)) {
 					st.OverlayOpen = false
 					st.CloseMenus()
 					if host.OnCloseSubMenus != nil {

@@ -114,7 +114,8 @@ func (t *spawnSessionTool) execOwnInitiative(ctx context.Context, tc *agent.Tool
 	if err := t.svc.reserveOwnInitiativeSlot(ctx, tc.SessionID, tc.TurnID); err != nil {
 		return toolErr("At most 3 own_initiative session proposals are allowed per turn.", false)
 	}
-	pid := firstNonEmpty(in.ProposalID, tc.CallID, newShortID("prop"))
+	// 绝不信任模型传入的 proposal_id 作为新建议卡主键，防跨会话 ID 碰撞与远程撤回。
+	pid := firstNonEmpty(tc.CallID, newShortID("prop"))
 	detRaw, _ := json.Marshal(SpawnToolDetails{
 		ProposalID: pid, Initiation: InitiationOwnInitiative, Title: in.Title, Prompt: in.Prompt,
 		Background: in.Background, Summary: in.Summary, Context: in.Context, Name: in.Name,
@@ -135,7 +136,7 @@ func (t *spawnSessionTool) execUserAsked(ctx context.Context, tc *agent.ToolCont
 		return toolErr("prompt is required when initiation='user_asked'", true)
 	}
 	model, effort, useWT := "", "", in.UseWorktree
-	if acc, ok := t.svc.consumeAcceptedOffer(in.ProposalID); ok {
+	if acc, ok := t.svc.consumeAcceptedOffer(tc.SessionID, in.ProposalID); ok {
 		model, effort = acc.Model, acc.ThinkingEffort
 		if acc.HasWorktreeSet {
 			useWT = acc.UseWorktree
@@ -149,7 +150,7 @@ func (t *spawnSessionTool) execOffer(ctx context.Context, tc *agent.ToolContext,
 		return toolErr("Cannot open an offer dialog outside a direct human-initiated turn. Use initiation='own_initiative' instead.", false)
 	}
 	if in.ProposalID != "" && in.Prompt != "" {
-		if acc, ok := t.svc.consumeAcceptedOffer(in.ProposalID); ok {
+		if acc, ok := t.svc.consumeAcceptedOffer(tc.SessionID, in.ProposalID); ok {
 			useWT := in.UseWorktree
 			if acc.HasWorktreeSet {
 				useWT = acc.UseWorktree
@@ -157,7 +158,8 @@ func (t *spawnSessionTool) execOffer(ctx context.Context, tc *agent.ToolContext,
 			return t.launchAndFormat(ctx, tc, in, acc.Model, acc.ThinkingEffort, useWT)
 		}
 	}
-	offerID := firstNonEmpty(in.ProposalID, tc.CallID, newShortID("offer"))
+	// 创建新挂起 Offer 时绝不采用模型指定的 proposal_id，防覆盖其他会话的 pending/accepted Offer。
+	offerID := firstNonEmpty(tc.CallID, newShortID("offer"))
 	if t.svc.host != nil && !t.svc.host.OffersEnabled() {
 		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(), "User disabled session-spawn offers. Handle this task in the current session.", "已关闭另开会话询问")
 	}
@@ -341,17 +343,8 @@ func (t *dismissTaskTool) Execute(ctx context.Context, tc *agent.ToolContext, ra
 	if pid == "" {
 		return toolErr("proposal_id is required", true)
 	}
-	if t.svc.StartedSessionForProposal(pid) != "" {
-		return toolErr(ErrProposalStarted.Error(), false)
-	}
-	if t.svc.host != nil && t.svc.host.Store() != nil {
-		if all, err := t.svc.host.Store().List(ctx); err == nil {
-			for _, sum := range all {
-				if sum.SpawnedFromMeta != nil && strings.TrimSpace(sum.SpawnedFromMeta.ToolCallID) == pid {
-					return toolErr(ErrProposalStarted.Error(), false)
-				}
-			}
-		}
+	if err := t.svc.verifyDismissOwnership(ctx, tc.SessionID, pid); err != nil {
+		return toolErr(err.Error(), false)
 	}
 	t.svc.Dismissed().Add(pid)
 	if t.svc.host != nil {

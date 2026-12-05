@@ -271,7 +271,7 @@ func parseContextRecord(raw string) ContextRecord {
 func (s *Store) AppendCompactionAtomic(ctx context.Context, sessionID string, baseCount int, baseLastAt int64, entry CompactionEntry, run CompactionRun, est *ContextEstimate) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	recs, err := s.Records(ctx, sessionID)
+	recs, err := s.recordsLocked(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}

@@ -22,13 +22,13 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 	if c == nil || !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
-	p.buildHandedOffStripFor(c, pal, m, req.SessionID)
+	p.buildHandedOffStripFor(c, pal, m, req.PaneID, req.SessionID)
 	if offer, ok := p.svc.PendingOfferFor(req.SessionID); ok {
-		p.buildOfferBar(c, pal, m, offer)
+		p.buildOfferBar(c, pal, m, req.PaneID, offer)
 	}
 }
 
-func (p *Plugin) buildHandedOffStripFor(c *ui.Context, pal theme.Palette, m locales.Messages, sessionID string) {
+func (p *Plugin) buildHandedOffStripFor(c *ui.Context, pal theme.Palette, m locales.Messages, paneID, sessionID string) {
 	children := p.spawnedChildrenOf(sessionID)
 	if len(children) == 0 {
 		return
@@ -64,17 +64,21 @@ func (p *Plugin) buildHandedOffStripFor(c *ui.Context, pal theme.Palette, m loca
 	if len(items) == 0 {
 		return
 	}
-	cards.BuildHandedOffStrip(c, pal, m, items, p.openSession)
+	cards.BuildHandedOffStripScoped(c, pal, m, paneID, items, p.openSession)
 }
 
-func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messages, offer domain.PendingOffer) {
+func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messages, paneID string, offer domain.PendingOffer) {
 	txt := stringsFor(c, m)
 	draft := p.ensureOfferDraft(offer)
 	reduced := pal.Reduced
 	if p.app != nil {
 		reduced = reduced || p.app.ReduceMotion(c)
 	}
-	barKey := "spawn-offer-bar-" + offer.ID
+	panePfx := ""
+	if pid := strings.TrimSpace(paneID); pid != "" {
+		panePfx = pid + "-"
+	}
+	barKey := "spawn-offer-bar-" + panePfx + offer.ID
 
 	ui.Column(c.Key(barKey)).FillWidth().Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
 		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {

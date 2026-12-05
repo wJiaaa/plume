@@ -216,6 +216,9 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	if ctx.Err() != nil {
 		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
 	}
+	if out, blocked := a.rejectTopLevelOnlyCall(tc, call.Name); blocked {
+		return out
+	}
 	if tc != nil && len(tc.CurrentToolInput) == 0 {
 		tc.CurrentToolInput = call.Input
 	}
@@ -228,11 +231,7 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	}
 	tool, ok := a.lookupToolFor(tc, call.Name)
 	if !ok {
-		return ToolOutput{
-			Content: fmt.Sprintf("未注册的工具：%s", call.Name),
-			IsError: true,
-			Summary: locales.AgentUnknownToolSummary(call.Name),
-		}
+		return ToolOutput{Content: fmt.Sprintf("未注册的工具：%s", call.Name), IsError: true, Summary: locales.AgentUnknownToolSummary(call.Name)}
 	}
 	if call.InputMalformed {
 		return ToolOutput{

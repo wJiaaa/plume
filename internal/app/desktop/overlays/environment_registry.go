@@ -66,8 +66,10 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		runInfo = a.AgentRuntime.RunningScripts[sid]
 	}
 	compCount := 0
-	if sv := a.CurrentView(); sv != nil {
-		compCount = len(sv.CompactionRuns)
+	if a.Views != nil {
+		if sv := a.Views[sid]; sv != nil {
+			compCount = len(sv.CompactionRuns)
+		}
 	}
 	openExt := func(rawURL string) error {
 		err := mygo.Shell.OpenExternal(rawURL)
@@ -151,7 +153,11 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	ctx.OnCancelWakeup = func(targetSID, wakeID string) {
 		if a.AgentRuntime.Wakeups != nil {
 			if _, ok := a.AgentRuntime.Wakeups.Delete(targetSID, wakeID); !ok {
-				a.PushToast(ui.Toast{Title: "取消定时唤醒失败：任务不存在或已结束", Type: "error"})
+				msg := "Failed to cancel scheduled wakeup: task not found or already finished"
+				if strings.HasPrefix(strings.ToLower(c.Locale()), "zh") {
+					msg = "取消定时唤醒失败：任务不存在或已结束"
+				}
+				a.PushToast(ui.Toast{Title: msg, Type: "error"})
 			}
 		}
 	}

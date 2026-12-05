@@ -42,7 +42,10 @@ func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 }
 
 // CleanupPanelTab 在关闭子 Agent 标签页时释放对应 ChildPane 审批认领与窗格状态。
-func (p *Plugin) CleanupPanelTab(tabID int, _ string) {
+func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
+	if kind != domain.PanelKind {
+		return
+	}
 	if p.childPane != nil {
 		p.childPane.Release(panelPaneID(tabID))
 	}
@@ -72,7 +75,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 	root.Children(func() {
 		if len(tasks) == 0 {
 			feedback.EmptyState(c, pal, feedback.EmptySpec{
-				Key:      "subagents-panel-empty",
+				Key:      fmt.Sprintf("subagents-panel-empty-%d", req.TabID),
 				Icon:     icons.Layers,
 				Title:    msg.EmptyTitle,
 				Subtitle: msg.EmptySubtitle,
@@ -90,7 +93,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 
 		// 2. 选中任务元信息头、可折叠来源卡与结构化汇报作为 ChildPane 顶部插槽。
 		headerSlot := func(hc *ui.Context, hp theme.Palette) {
-			ui.Column(hc.Key("subagents-detail-hdr-"+selected.ID)).FillWidth().
+			ui.Column(hc.Key(fmt.Sprintf("subagents-detail-hdr-%d-%s", req.TabID, selected.ID))).FillWidth().
 				Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
 				BorderWidth(0, 0, 1, 0).BorderColor(hp.LineSoft).Children(func() {
 				p.buildTaskMetaRow(hc, hp, msg, selected, selectedAvatar, waiting)

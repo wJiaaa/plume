@@ -19,7 +19,7 @@ func PeerVisibilityCheck(ctx context.Context, src, dst session.Summary) (bool, s
 	if srcID == "" || dstID == "" || srcID == dstID {
 		return false, "target must be a different session"
 	}
-	if dst.SessionKind() != session.SessionKindTop {
+	if dst.SessionKind() != session.SessionKindTop || dst.IsChild() || dst.IsSubsession() {
 		return false, "target must be a top-level session"
 	}
 	if dst.Archived {
@@ -73,45 +73,30 @@ func ListVisiblePeers(ctx context.Context, all []session.Summary, parent session
 	return out
 }
 
-// ResolveVisiblePeer 按 ID、SpawnedFromMeta.Name 或标题解析目标顶层会话，并强制执行可见性隔离校验。
+// ResolveVisiblePeer 先过滤可见顶层会话再按 ID、SpawnedFromMeta.Name 或标题解析，
+// 防止跨项目存在性探测（Oracle）与不可见同名会话遮蔽本项目合法会话。
 func ResolveVisiblePeer(ctx context.Context, all []session.Summary, parent session.Summary, targetQuery string) (session.Summary, error) {
 	q := strings.TrimSpace(targetQuery)
 	if q == "" {
 		return session.Summary{}, errors.New("target session is required")
 	}
-	var matched *session.Summary
-	for i := range all {
-		cand := all[i]
-		if cand.ID == q {
-			matched = &cand
-			break
+	visible := ListVisiblePeers(ctx, all, parent)
+	for i := range visible {
+		if visible[i].ID == q {
+			return visible[i], nil
 		}
 	}
-	if matched == nil {
-		for i := range all {
-			cand := all[i]
-			if cand.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(cand.SpawnedFromMeta.Name), q) {
-				matched = &cand
-				break
-			}
+	for i := range visible {
+		if visible[i].SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(visible[i].SpawnedFromMeta.Name), q) {
+			return visible[i], nil
 		}
 	}
-	if matched == nil {
-		for i := range all {
-			cand := all[i]
-			if cand.SessionKind() == session.SessionKindTop && strings.EqualFold(strings.TrimSpace(cand.Title), q) {
-				matched = &cand
-				break
-			}
+	for i := range visible {
+		if strings.EqualFold(strings.TrimSpace(visible[i].Title), q) {
+			return visible[i], nil
 		}
 	}
-	if matched == nil {
-		return session.Summary{}, fmt.Errorf("target session %q not found", q)
-	}
-	if ok, reason := PeerVisibilityCheck(ctx, parent, *matched); !ok {
-		return session.Summary{}, fmt.Errorf("session %q is not accessible: %s", matched.ID, reason)
-	}
-	return *matched, nil
+	return session.Summary{}, fmt.Errorf("target session %q not found", q)
 }
 
 // FormatSideChatSenderLabel 生成侧边聊天向外寄信时的发件人显示标签：「主会话名（侧边聊天）」。

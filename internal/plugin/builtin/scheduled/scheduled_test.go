@@ -91,7 +91,7 @@ func newMockHost() *mockHost {
 	return &mockHost{running: map[string]bool{}}
 }
 
-func (h *mockHost) IsSessionRunning(sessionID string) bool {
+func (h *mockHost) IsSessionRunning(_ context.Context, sessionID string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.running[sessionID]

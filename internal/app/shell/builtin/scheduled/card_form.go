@@ -9,6 +9,7 @@ import (
 
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
@@ -153,6 +154,7 @@ func (p *Plugin) buildDraftPromptAndSchedule(
 				TextColor(pal.Ink).Placeholder(t.PromptPlaceholder).
 				Bind(&draft.promptHandle).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			layout.ProtectInnerScroll(c, ta)
 			if ta.Changed() || draft.prompt != prevPrompt {
 				draft.dirty = true
 				draft.errText = ""

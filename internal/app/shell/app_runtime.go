@@ -52,6 +52,12 @@ func (a *app) hasAnyOverlayOpen() bool {
 func (a *app) onMainWindowFocused() {
 	a.Ac.ExtCacheAt = time.Time{}
 	a.Ac.CachedItemsValid = false
+	for _, cp := range [2]*state.ChatPane{a.Panes.Primary, a.Panes.Secondary} {
+		if cp != nil {
+			cp.Composer.Ac.ExtCacheAt = time.Time{}
+			cp.Composer.Ac.CachedItemsValid = false
+		}
+	}
 	if cwd := a.CurrentSessionCWD(); cwd != "" {
 		sidebarproj.RefreshProjectConfigFor(&a.App, cwd)
 	}

@@ -6,18 +6,15 @@ package scheduled
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/core/agent/delivery"
-	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/tokens/icons"
@@ -123,7 +120,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		oldCancel()
 	}
 	if oldSched != nil {
-		oldSched.Stop()
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		oldSched.StopContext(stopCtx)
+		stopCancel()
 	}
 
 	p.enabled.Store(true)
@@ -134,8 +133,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	return nil
 }
 
-// Deactivate 热停用定时任务插件：取消调度器子 context、等待后台协程完全退出并清理临时编辑草稿。
-func (p *Plugin) Deactivate(_ context.Context) error {
+// Deactivate 热停用定时任务插件：先取消调度器子 context 再按超时等待后台协程退出，杜绝 UI 主线程死锁。
+func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.enabled.Store(false)
 
 	p.mu.Lock()
@@ -143,7 +142,6 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	cancel := p.schedCancel
 	host := p.host
 	p.scheduler = nil
-	p.schedCtx = nil
 	p.schedCancel = nil
 	p.host = nil
 	clear(p.runningSessions)
@@ -153,8 +151,11 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		cancel()
 	}
 	if sched != nil {
-		sched.Stop()
+		sched.StopContext(ctx)
 	}
+	p.mu.Lock()
+	p.schedCtx = nil
+	p.mu.Unlock()
 
 	p.uiMu.Lock()
 	p.creatingNew = false
@@ -257,134 +258,5 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		if sched := p.Scheduler(); sched != nil {
 			_, _ = sched.OnSessionDeleted(sid)
 		}
-	}
-}
-
-// --- domain.Host 适配 ---
-
-type schedHost struct {
-	p *Plugin
-}
-
-func (h schedHost) IsSessionRunning(sessionID string) bool {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || h.p == nil {
-		return false
-	}
-	if h.p.isSessionTrackedRunning(sid) {
-		return true
-	}
-	a := h.p.app
-	if a == nil {
-		return false
-	}
-	var running bool
-	done := make(chan struct{})
-	h.p.dispatchUI(func() {
-		running = a.IsRunning(sid)
-		close(done)
-	})
-	select {
-	case <-done:
-		return running
-	case <-h.p.activeRunCtx().Done():
-		return false
-	}
-}
-
-func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, error) {
-	if h.p == nil || h.p.app == nil || h.p.app.Store == nil {
-		return "", domain.ErrHostUnavailable
-	}
-	a := h.p.app
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	// 1. 在 UI 线程读取项目路径与可用模型（避免跨 goroutine 竞态读取 App 字段）。
-	var (
-		projectID string
-		cwd       string
-		model     state.ComposerModel
-		hasModel  bool
-		hasTurnFn bool
-	)
-	prepDone := make(chan struct{})
-	h.p.dispatchUI(func() {
-		projectID, cwd = resolveTaskWorkspace(a, task.ProjectID, task.CWD)
-		model, hasModel = resolveScheduledModel(a)
-		hasTurnFn = a.Bus.StartTurn != nil
-		close(prepDone)
-	})
-	select {
-	case <-prepDone:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	if hasTurnFn && !hasModel {
-		return "", errors.New("no available model configured")
-	}
-
-	// 2. 通过 Store.CreateWithOptions 在绑定项目/目录下创建全新顶层会话。
-	sum, err := a.Store.CreateWithOptions(ctx, session.CreateOptions{
-		ProjectID:   projectID,
-		CWD:         cwd,
-		Title:       task.Name,
-		TitleEdited: true,
-		Model:       model.Id,
-	})
-	if err != nil {
-		return "", fmt.Errorf("create scheduled session: %w", err)
-	}
-
-	// 3. 记录本轮来源为 CauseRuntime，防止定时任务自发链式开会话提权。
-	a.AgentRuntime.EnsureCollabRuntime()
-	if a.AgentRuntime.TurnCauses != nil {
-		a.AgentRuntime.TurnCauses.SetCause(sum.ID, delivery.TurnCause{
-			By:       delivery.CauseRuntime,
-			SourceID: task.ID,
-			PluginID: domain.PluginID,
-		})
-	}
-
-	// 4. 在 UI 线程挂载视图并经 Bus.StartTurn 发出任务提示词。
-	startDone := make(chan error, 1)
-	h.p.dispatchUI(func() {
-		if ctx.Err() != nil {
-			startDone <- ctx.Err()
-			return
-		}
-		if a.Views == nil {
-			a.Views = map[string]*state.SessionView{}
-		}
-		view := a.Views[sum.ID]
-		if view == nil {
-			view = &state.SessionView{
-				Id:            sum.ID,
-				GroupExpanded: map[string]bool{},
-				QnavHovered:   -1,
-			}
-			a.Views[sum.ID] = view
-		}
-		upsertSessionSummary(a, sum)
-		if a.Bus.StartTurn != nil {
-			a.Bus.StartTurn(view, task.Prompt, nil, false, model)
-		}
-		startDone <- nil
-	})
-	select {
-	case err := <-startDone:
-		if err != nil {
-			return "", err
-		}
-		return sum.ID, nil
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-}
-
-func (h schedHost) OnStateChanged() {
-	if h.p != nil {
-		h.p.requestRepaint()
 	}
 }

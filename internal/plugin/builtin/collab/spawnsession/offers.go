@@ -4,6 +4,7 @@ package spawnsession
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"plume/internal/core/llm"
@@ -66,6 +67,10 @@ func (s *Service) AwaitOffer(ctx context.Context, offer PendingOffer) (OfferDeci
 			}
 		}
 		delete(s.pendingOffers, prevID)
+	}
+	if prev := s.pendingOffers[offer.ID]; prev != nil && prev.offer.SessionID != offer.SessionID {
+		offer.ID = newShortID("offer")
+		waiter.offer.ID = offer.ID
 	}
 	s.pendingOffers[offer.ID] = waiter
 	s.sessionOfferID[offer.SessionID] = offer.ID
@@ -173,22 +178,61 @@ func (s *Service) CancelOffersForSession(sessionID string) {
 
 func (s *Service) saveAcceptedOffer(proposalID string, acc acceptedOffer) {
 	s.mu.Lock()
-	s.acceptedOffers[proposalID] = acc
+	if prev, exists := s.acceptedOffers[proposalID]; !exists || prev.SessionID == acc.SessionID {
+		s.acceptedOffers[proposalID] = acc
+	}
 	s.mu.Unlock()
 }
 
-func (s *Service) consumeAcceptedOffer(proposalID string) (acceptedOffer, bool) {
+func (s *Service) consumeAcceptedOffer(sessionID, proposalID string) (acceptedOffer, bool) {
 	pid := strings.TrimSpace(proposalID)
+	sid := strings.TrimSpace(sessionID)
 	if pid == "" {
 		return acceptedOffer{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acc, ok := s.acceptedOffers[pid]
-	if ok {
-		delete(s.acceptedOffers, pid)
+	if !ok {
+		return acceptedOffer{}, false
 	}
-	return acc, ok
+	if sid != "" && strings.TrimSpace(acc.SessionID) != "" && strings.TrimSpace(acc.SessionID) != sid {
+		return acceptedOffer{}, false
+	}
+	delete(s.acceptedOffers, pid)
+	return acc, true
+}
+
+// verifyDismissOwnership 校验 proposal_id 归属当前顶层会话且处于可撤回状态，防止跨会话撤回与伪造 ID 灌满 FIFO。
+func (s *Service) verifyDismissOwnership(ctx context.Context, sessionID, pid string) error {
+	if s.StartedSessionForProposal(pid) != "" {
+		return ErrProposalStarted
+	}
+	if s.host == nil || s.host.Store() == nil {
+		return nil
+	}
+	store := s.host.Store()
+	curSum, err := store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	recs, err := store.Records(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	all, _ := store.List(ctx)
+	states := DeriveProposalStates(curSum, recs, all, s.Dismissed(), s.Now())
+	prop, ok := states[pid]
+	if !ok || (prop.OriginSessionID != "" && prop.OriginSessionID != sessionID) {
+		return errors.New("spawnsession: proposal not found in current session")
+	}
+	if prop.Status == ProposalStarted {
+		return ErrProposalStarted
+	}
+	if prop.Status == ProposalInherited {
+		return ErrProposalNotStartable
+	}
+	return nil
 }
 
 func (s *Service) reserveOwnInitiativeSlot(ctx context.Context, sessionID, turnID string) error {

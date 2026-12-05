@@ -217,25 +217,37 @@ func AddWorktree(ctx context.Context, repoCWD, branchName, targetDir string) (Wo
 		return WorktreeInfo{}, err
 	}
 
+	createdBranch := false
 	if _, refErr := runGitSafe(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); refErr == nil {
-		if _, err := runGitMutation(ctx, repoRoot, "worktree", "add", targetAbs, branch); err != nil {
+		if _, err := runGitWorktreeMutation(ctx, repoRoot, "worktree", "add", "--", targetAbs, branch); err != nil {
 			return WorktreeInfo{}, err
 		}
 	} else {
-		if _, err := runGitMutation(ctx, repoRoot, "worktree", "add", "-b", branch, targetAbs); err != nil {
+		if _, err := runGitWorktreeMutation(ctx, repoRoot, "worktree", "add", "-b", branch, "--", targetAbs); err != nil {
 			return WorktreeInfo{}, err
 		}
+		createdBranch = true
 	}
 
 	canonPath := canonicalDirKey(targetAbs)
 	defaultCommonDirCache.invalidate(targetDir, targetAbs, canonPath)
+	rollback := func() {
+		bg := context.WithoutCancel(ctx)
+		_, _ = runGitWorktreeMutation(bg, repoRoot, "worktree", "remove", "--force", "--", targetAbs)
+		if createdBranch {
+			_, _ = runGitWorktreeMutation(bg, repoRoot, "branch", "-D", "--", branch)
+		}
+		defaultCommonDirCache.invalidate(targetDir, targetAbs, canonPath)
+	}
 
 	headOut, err := runGitSafe(ctx, canonPath, "rev-parse", "HEAD")
 	if err != nil {
+		rollback()
 		return WorktreeInfo{}, err
 	}
 	commonDir, err := CommonDir(ctx, canonPath)
 	if err != nil {
+		rollback()
 		return WorktreeInfo{}, err
 	}
 	return WorktreeInfo{Path: canonPath, Branch: branch, Head: strings.TrimSpace(headOut), CommonDir: commonDir}, nil
@@ -255,13 +267,18 @@ func RemoveWorktree(ctx context.Context, repoCWD, worktreePath string, force boo
 	if samePathFoldLocal(canonicalDirKey(repoRoot), wtCanon) {
 		return fmt.Errorf("%w: cannot remove main repository root", ErrInvalidWorktreePath)
 	}
+	if commonDir, cerr := CommonDir(ctx, repoRoot); cerr == nil && commonDir != "" && strings.EqualFold(filepath.Base(commonDir), ".git") {
+		if samePathFoldLocal(canonicalDirKey(filepath.Dir(commonDir)), wtCanon) {
+			return fmt.Errorf("%w: cannot remove main repository root", ErrInvalidWorktreePath)
+		}
+	}
 
 	args := []string{"worktree", "remove"}
 	if force {
 		args = append(args, "--force")
 	}
-	args = append(args, wtAbs)
-	if _, err := runGitMutation(ctx, repoRoot, args...); err != nil {
+	args = append(args, "--", wtAbs)
+	if _, err := runGitWorktreeMutation(ctx, repoRoot, args...); err != nil {
 		return err
 	}
 	defaultCommonDirCache.invalidate(worktreePath, wtAbs, wtCanon)
@@ -274,7 +291,7 @@ func PruneWorktrees(ctx context.Context, repoCWD string) error {
 	if err != nil {
 		return err
 	}
-	_, err = runGitMutation(ctx, repoRoot, "worktree", "prune")
+	_, err = runGitWorktreeMutation(ctx, repoRoot, "worktree", "prune")
 	return err
 }
 
@@ -313,13 +330,10 @@ func resolveWorktreeBranch(ctx context.Context, repoRoot, branchName string) (st
 
 func parseSafeAbsPath(rawPath string) (string, error) {
 	raw := strings.TrimSpace(rawPath)
-	if raw == "" || strings.ContainsRune(raw, '\x00') || hasDotDotSegment(raw) {
+	if raw == "" || !filepath.IsAbs(raw) || strings.ContainsRune(raw, '\x00') || hasDotDotSegment(raw) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidWorktreePath, rawPath)
 	}
-	abs, err := filepath.Abs(raw)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidWorktreePath, err)
-	}
+	abs := filepath.Clean(raw)
 	if filepath.Dir(abs) == abs {
 		return "", fmt.Errorf("%w: filesystem root is not allowed", ErrInvalidWorktreePath)
 	}

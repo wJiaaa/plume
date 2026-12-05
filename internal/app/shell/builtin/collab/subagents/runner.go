@@ -30,7 +30,14 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 	}
 	projectID := ""
 	cwd := strings.TrimSpace(req.CWD)
-	if parent, ok := a.FindSession(req.ParentID); ok {
+	if a.Store != nil {
+		if parent, err := a.Store.Get(ctx, req.ParentID); err == nil {
+			projectID = parent.ProjectID
+			if cwd == "" {
+				cwd = parent.CWD
+			}
+		}
+	} else if parent, ok := a.FindSession(req.ParentID); ok {
 		projectID = parent.ProjectID
 		if cwd == "" {
 			cwd = parent.CWD
@@ -71,11 +78,21 @@ func (r *appRunner) StartChildTurn(_ context.Context, req domain.StartChildTurnR
 	if a == nil || a.Bus.StartTurn == nil {
 		return nil
 	}
-	model, ok := r.resolveChildModel(req.Model, req.ParentID)
-	if !ok {
-		return errors.New("subagents: no model configured to run subagent")
-	}
+	syncMode := a.Update == nil
+	var syncErr error
 	r.plugin.dispatchUI(func() {
+		model, ok := r.resolveChildModel(req.Model, req.ParentID)
+		if !ok {
+			err := errors.New("subagents: no model configured to run subagent")
+			if syncMode {
+				syncErr = err
+				return
+			}
+			if reg := r.plugin.Registry(); reg != nil {
+				reg.OnChildTurnFinished(req.SessionID, "failed", err.Error())
+			}
+			return
+		}
 		if a.Views == nil {
 			a.Views = map[string]*state.SessionView{}
 		}
@@ -86,7 +103,7 @@ func (r *appRunner) StartChildTurn(_ context.Context, req domain.StartChildTurnR
 		}
 		a.Bus.StartTurn(view, req.Prompt, nil, req.IsContinue && strings.TrimSpace(req.Prompt) == "", model)
 	})
-	return nil
+	return syncErr
 }
 
 func (r *appRunner) StopChildSession(sessionID string) {
@@ -119,7 +136,7 @@ func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgr
 			}
 		}
 	}
-	if replyText == "" {
+	if replyText == "" && a.Store == nil {
 		if v := a.Views[sessionID]; v != nil {
 			for i := len(v.Messages) - 1; i >= 0; i-- {
 				if v.Messages[i] != nil && !v.Messages[i].Mine {

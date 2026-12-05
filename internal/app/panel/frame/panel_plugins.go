@@ -334,7 +334,11 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 
 // pruneDisabledPluginTabs 在插件热停用后平滑退场对应动态标签页，避免残余空标签或错误回落终端。
 func (a *view) pruneDisabledPluginTabs(c *ui.Context) {
-	if a == nil || a.App == nil || len(a.PanelTabs) == 0 {
+	if a == nil || a.App == nil {
+		return
+	}
+	a.pruneDisabledSessionPanelTabs()
+	if len(a.PanelTabs) == 0 {
 		return
 	}
 	var kept []*state.PanelTab

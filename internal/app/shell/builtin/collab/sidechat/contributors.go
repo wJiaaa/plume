@@ -313,6 +313,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 					p.mu.Lock()
 					p.settingsModelOpen = !p.settingsModelOpen
 					p.mu.Unlock()
+					c.Invalidate()
 				},
 			})
 		})
@@ -341,20 +342,44 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 			buildKeycapHint(c, pal, tr.SettingsShortcutBtw(), "/btw")
 		})
 	})
+}
 
-	if menuOpen {
-		p.buildModelPickerPopover(c, pal, "sidechat-settings-model-pop", p.settingsModelBtn, curModel, tr.SettingsModelFollowMain(), func(id string) {
-			p.mu.Lock()
-			p.prefs.DefaultModelID = id
-			p.settingsModelOpen = false
-			p.savePrefsLocked()
-			p.mu.Unlock()
-		}, func() {
-			p.mu.Lock()
-			p.settingsModelOpen = false
-			p.mu.Unlock()
-		})
+// HasSettingsOverlay 报告侧边聊天设置页默认模型下拉框当前是否展开（用于宿主 Esc 拦截与外侧点击屏蔽）。
+func (p *Plugin) HasSettingsOverlay() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.settingsModelOpen
+}
+
+// BuildSettingsOverlays 在设置模态框顶层 Overlay 渲染侧边聊天默认模型选择器弹层。
+func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	if c == nil || !p.HasSettingsOverlay() {
+		return
 	}
+	tr := msgFor(c, m)
+	p.mu.RLock()
+	curModel := p.prefs.DefaultModelID
+	p.mu.RUnlock()
+	p.buildModelPickerPopover(c, pal, "sidechat-settings-model-pop", p.settingsModelBtn, curModel, tr.SettingsModelFollowMain(), func(id string) {
+		p.mu.Lock()
+		p.prefs.DefaultModelID = id
+		p.settingsModelOpen = false
+		p.savePrefsLocked()
+		p.mu.Unlock()
+		c.Invalidate()
+	}, func() {
+		p.mu.Lock()
+		p.settingsModelOpen = false
+		p.mu.Unlock()
+		c.Invalidate()
+	})
+}
+
+// ResetSettingsOverlays 在设置窗关闭或切换页签时收起侧边聊天设置页全部瞬态浮层。
+func (p *Plugin) ResetSettingsOverlays() {
+	p.mu.Lock()
+	p.settingsModelOpen = false
+	p.mu.Unlock()
 }
 
 func buildKeycapHint(c *ui.Context, pal theme.Palette, label, keys string) {

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
@@ -47,9 +46,11 @@ func (p *Plugin) allSessions(ctx context.Context) []session.Summary {
 		return nil
 	}
 	if p.app.Store != nil {
-		if listed, err := p.app.Store.List(ctx); err == nil && len(listed) > 0 {
-			return listed
+		listed, err := p.app.Store.List(ctx)
+		if err != nil {
+			return nil
 		}
+		return listed
 	}
 	out := make([]session.Summary, len(p.app.Sessions))
 	copy(out, p.app.Sessions)
@@ -74,7 +75,7 @@ func (p *Plugin) savePrefsLocked() {
 	p.mu.Lock()
 }
 
-func (p *Plugin) lookupSessionSync(sessionID string) (session.Summary, bool) {
+func (p *Plugin) lookupSessionUI(sessionID string) (session.Summary, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" || p.app == nil {
 		return session.Summary{}, false
@@ -90,19 +91,36 @@ func (p *Plugin) lookupSessionSync(sessionID string) (session.Summary, bool) {
 	return session.Summary{}, false
 }
 
+func (p *Plugin) lookupSessionSync(sessionID string) (session.Summary, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || p.app == nil {
+		return session.Summary{}, false
+	}
+	if p.app.Store != nil {
+		if s, err := p.app.Store.Get(context.Background(), sid); err == nil {
+			return s, true
+		}
+		return session.Summary{}, false
+	}
+	return p.app.FindSession(sid)
+}
+
 func (p *Plugin) isSessionPlanMode(sessionID string) bool {
 	if p.app == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	if p.app.AgentRuntime.Workflow.PlanModeBySess != nil && p.app.AgentRuntime.Workflow.PlanModeBySess[sessionID] {
-		return true
-	}
 	if p.app.Store != nil {
-		if rec, err := p.app.Store.Context(context.Background(), sessionID); err == nil && rec.PlanMode {
-			return true
+		if rec, err := p.app.Store.Context(context.Background(), sessionID); err == nil {
+			return rec.PlanMode
 		}
 	}
-	return false
+	ch := make(chan bool, 1)
+	if !p.runOnUISync(context.Background(), func() {
+		ch <- p.app.AgentRuntime.Workflow.PlanModeBySess != nil && p.app.AgentRuntime.Workflow.PlanModeBySess[sessionID]
+	}) {
+		return false
+	}
+	return <-ch
 }
 
 func (p *Plugin) runOnUI(fn func()) {
@@ -114,6 +132,39 @@ func (p *Plugin) runOnUI(fn func()) {
 		return
 	}
 	fn()
+}
+
+func (p *Plugin) runOnUISync(ctx context.Context, fn func()) bool {
+	if fn == nil {
+		return true
+	}
+	if p.app == nil || p.app.Update == nil {
+		fn()
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	life := p.app.LifeCtx
+	if life == nil {
+		life = context.Background()
+	}
+	if ctx.Err() != nil || life.Err() != nil {
+		return false
+	}
+	done := make(chan struct{})
+	p.app.Update(func() {
+		fn()
+		close(done)
+	})
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-life.Done():
+		return false
+	}
 }
 
 func newUIID(prefix string) string {
@@ -131,20 +182,35 @@ func (c *appParentController) Status(parentID string) sidechatdomain.ParentStatu
 	if a == nil {
 		return sidechatdomain.ParentStatus{}
 	}
-	st := sidechatdomain.ParentStatus{
-		Running:  a.IsRunning(parentID),
-		PlanMode: c.plugin.isSessionPlanMode(parentID),
-	}
+	st := sidechatdomain.ParentStatus{PlanMode: c.plugin.isSessionPlanMode(parentID)}
 	if s, ok := c.plugin.lookupSessionSync(parentID); ok {
 		st.Title = s.Title
 	}
-	if v := a.Views[parentID]; v != nil {
-		st.QueuedCount = len(v.Queue)
+	type uiSnap struct {
+		running, plan bool
+		queued, apps  int
 	}
-	for _, pa := range a.Approvals {
-		if pa != nil && pa.Req.SessionID == parentID {
-			st.PendingApprovals++
+	ch := make(chan uiSnap, 1)
+	if c.plugin.runOnUISync(context.Background(), func() {
+		snap := uiSnap{running: a.IsRunning(parentID)}
+		if a.AgentRuntime.Workflow.PlanModeBySess != nil {
+			snap.plan = a.AgentRuntime.Workflow.PlanModeBySess[parentID]
 		}
+		if v := a.Views[parentID]; v != nil {
+			snap.queued = len(v.Queue)
+		}
+		for _, pa := range a.Approvals {
+			if pa != nil && pa.Req.SessionID == parentID {
+				snap.apps++
+			}
+		}
+		ch <- snap
+	}) {
+		snap := <-ch
+		st.Running = snap.running
+		st.PlanMode = st.PlanMode || snap.plan
+		st.QueuedCount = snap.queued
+		st.PendingApprovals = snap.apps
 	}
 	return st
 }
@@ -224,25 +290,27 @@ func (c *appParentController) ClearChildQueue(ctx context.Context, parentID stri
 			}
 		}
 	}
-	c.plugin.runOnUI(func() {
+	ch := make(chan int, 1)
+	if c.plugin.runOnUISync(ctx, func() {
 		v := a.Views[parentID]
 		if v == nil || len(v.Queue) == 0 {
+			ch <- 0
 			return
 		}
 		kept := make([]session.QueueItem, 0, len(v.Queue))
-		memCleared := 0
+		n := 0
 		for _, it := range v.Queue {
 			if it.Origin == "child" {
-				memCleared++
+				n++
 				continue
 			}
 			kept = append(kept, it)
 		}
 		v.Queue = kept
-		if cleared == 0 {
-			cleared = memCleared
-		}
-	})
+		ch <- n
+	}) && cleared == 0 {
+		cleared = <-ch
+	}
 	return cleared, nil
 }
 
@@ -262,115 +330,4 @@ func (c *appParentController) AppendSyntheticNote(ctx context.Context, parentID,
 		},
 	})
 	return err
-}
-
-func (p *Plugin) ensureSessionView(sessionID string) *state.SessionView {
-	a := p.app
-	if a == nil || strings.TrimSpace(sessionID) == "" {
-		return nil
-	}
-	if a.Views == nil {
-		a.Views = map[string]*state.SessionView{}
-	}
-	if v := a.Views[sessionID]; v != nil {
-		return v
-	}
-	v := &state.SessionView{
-		Id:            sessionID,
-		GroupExpanded: map[string]bool{},
-		QnavHovered:   -1,
-	}
-	a.Views[sessionID] = v
-	return v
-}
-
-func (p *Plugin) reconcileLiveSessions() {
-	if p.app == nil {
-		return
-	}
-	live := map[string]bool{}
-	if p.app.Store != nil {
-		if all, err := p.app.Store.List(context.Background()); err == nil {
-			for _, s := range all {
-				live[s.ID] = true
-			}
-		}
-	}
-	for _, s := range p.app.Sessions {
-		if s.ID != "" {
-			live[s.ID] = true
-		}
-	}
-	if len(live) == 0 {
-		return
-	}
-	p.mu.RLock()
-	bs, ms := p.bindings, p.marks
-	p.mu.RUnlock()
-	if bs != nil {
-		_, _ = bs.KeepOnly(live)
-	}
-	if ms != nil {
-		_, _ = ms.KeepOnly(live)
-	}
-}
-
-func (p *Plugin) hookStoreTruncation() {
-	if p.app == nil || p.app.Store == nil {
-		return
-	}
-	p.mu.Lock()
-	if p.truncHooked {
-		p.mu.Unlock()
-		return
-	}
-	p.truncHooked = true
-	p.mu.Unlock()
-
-	store := p.app.Store
-	store.OnTruncated(func(sessionID string, _ []string) {
-		sum, err := store.Get(context.Background(), sessionID)
-		if err != nil {
-			return
-		}
-		p.mu.RLock()
-		ms, ch := p.marks, p.changes
-		p.mu.RUnlock()
-		if sum.IsChild() && sum.Owner == sidechatdomain.OwnerID {
-			if ch != nil {
-				ch.OnSideTruncated(sum.ParentSessionID, sum.ID)
-			}
-			return
-		}
-		if ms != nil {
-			if recs, rErr := store.Records(context.Background(), sessionID); rErr == nil {
-				_ = ms.OnParentTruncated(sessionID, recs)
-			}
-		}
-	})
-}
-
-func (p *Plugin) pruneOwnPanelTabs() {
-	a := p.app
-	if a == nil || len(a.PanelTabs) == 0 {
-		return
-	}
-	kept := make([]*state.PanelTab, 0, len(a.PanelTabs))
-	removedActive := false
-	for _, tab := range a.PanelTabs {
-		if tab != nil && tab.Kind == state.PanelTabKind(sidechatdomain.PanelKind) {
-			if tab.Id == a.ActivePanelTabID {
-				removedActive = true
-			}
-			continue
-		}
-		kept = append(kept, tab)
-	}
-	a.PanelTabs = kept
-	if len(a.PanelTabs) == 0 {
-		a.ActivePanelTabID = 0
-		a.PanelOpen = false
-	} else if removedActive {
-		a.ActivePanelTabID = a.PanelTabs[0].Id
-	}
 }

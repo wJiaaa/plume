@@ -72,7 +72,11 @@ func (p *Plugin) buildSpawnCard(c *ui.Context, pal theme.Palette, txt uiStrings,
 		}
 	}
 
-	cardKey := "spawn-card-" + req.SessionID + "-" + req.CallID
+	panePfx := ""
+	if pid := strings.TrimSpace(req.PaneID); pid != "" {
+		panePfx = pid + "-"
+	}
+	cardKey := "spawn-card-" + panePfx + req.SessionID + "-" + req.CallID
 	title := strings.TrimSpace(prop.Title)
 	if title == "" {
 		title = txt.cardBadgeProposal
@@ -259,7 +263,11 @@ func (p *Plugin) buildHandOffCard(c *ui.Context, pal theme.Palette, txt uiString
 	}
 
 	statusText, statusTone := p.statusLabelAndTone(targetID, txt)
-	cardKey := "handoff-card-" + req.SessionID + "-" + req.CallID
+	panePfx := ""
+	if pid := strings.TrimSpace(req.PaneID); pid != "" {
+		panePfx = pid + "-"
+	}
+	cardKey := "handoff-card-" + panePfx + req.SessionID + "-" + req.CallID
 	row := ui.ButtonBase(c.Key(cardKey)).FillWidth().MinHeight(38).Padding(theme.Space8, theme.Space12).
 		Radius(pal.RCard).Border(1, pal.LineSoft).AlignItems(ui.Center).
 		Label(det.Title).Disabled(targetID == "").DimDisabled(false)

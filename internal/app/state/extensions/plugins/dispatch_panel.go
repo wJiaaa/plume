@@ -46,9 +46,21 @@ func (r *Registry) PanelTabContributorFor(kind string, m locales.Messages) Panel
 	return nil
 }
 
-// CleanupPanelTab 通知声明了目标面板类型的贡献者回收对应标签页运行态资源。
+// CleanupPanelTab 通知所有实现 PanelTabContributor 的已注册插件（含已热停用插件）按 kind 回收目标标签页运行态资源。
+// 不依赖禁用后返回 nil 的 PanelSpecs，由各插件在 CleanupPanelTab 内按 kind 过滤归属。
 func (r *Registry) CleanupPanelTab(tabID int, kind string) {
-	if pc := r.PanelTabContributorFor(kind, locales.Messages{}); pc != nil {
+	if r == nil || kind == "" {
+		return
+	}
+	r.mu.RLock()
+	all := make([]PanelTabContributor, 0, len(r.sorted))
+	for _, e := range r.sorted {
+		if pc, ok := e.plugin.(PanelTabContributor); ok {
+			all = append(all, pc)
+		}
+	}
+	r.mu.RUnlock()
+	for _, pc := range all {
 		pc.CleanupPanelTab(tabID, kind)
 	}
 }

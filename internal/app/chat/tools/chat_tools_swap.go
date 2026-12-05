@@ -125,9 +125,16 @@ func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bg
 }
 
 func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
+	en := !strings.HasPrefix(strings.ToLower(c.Locale()), "zh")
 	label, fg, bg := "后台运行中", p.Accent, p.AccentDim
+	if en {
+		label = "Running in background"
+	}
 	if snap.Status == bgjobs.StatusStopping {
 		label, fg, bg = "正在停止", p.Warning, p.Warning.Alpha(0.14)
+		if en {
+			label = "Stopping"
+		}
 	}
 	if sum := strings.TrimSpace(snap.Description); sum != "" {
 		label += " · " + sum

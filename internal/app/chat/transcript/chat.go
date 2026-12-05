@@ -191,9 +191,11 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 			if rawPaneW <= 0 && isLegacy {
 				rawPaneW = a.ChatPaneHandle.Bounds(c).W
 			}
+			activePane := a.ActivePane()
+			ownsEnvCard := !isChild && (!a.Panes.IsSplit() || activePane == nil || activePane.ID == cp.ID)
 			canDock := false
 			dockWant := false
-			if !isChild {
+			if ownsEnvCard {
 				canDock = a.EnvCard.SyncStageWidth(rawPaneW)
 				dockWant = canDock && a.Prefs.EnvironmentCardPrefs().Open
 			}
@@ -205,7 +207,7 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 				dockTarget = 1
 			}
 			// 窄屏下用户主动弹开悬浮卡片时立即收清右栏残余进度，避免悬浮卡与正在退场的右栏同帧重叠。
-			instantDock := a.ReduceMotion(c) || (!canDock && a.EnvCard.OverlayOpen)
+			instantDock := a.ReduceMotion(c) || !ownsEnvCard || (!canDock && a.EnvCard.OverlayOpen)
 			dockSlideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}
 			dockProgress := anim.AnimateToOrJump(stageRow, "env-dock-open", dockTarget, dockSlideAnim, instantDock)
 			if dockWant && dockProgress > 0.995 {
@@ -215,8 +217,8 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 			}
 			fullDockW := a.EnvCard.DockLaneWidth()
 			curDockW := kit.SplitShellWidth(fullDockW, dockProgress)
-			dockShown := !isChild && (dockWant || curDockW >= 0.5)
-			if !isChild {
+			dockShown := ownsEnvCard && (dockWant || curDockW >= 0.5)
+			if ownsEnvCard {
 				a.EnvCard.DockedActive = dockShown
 			}
 			stageRow.Children(func() {

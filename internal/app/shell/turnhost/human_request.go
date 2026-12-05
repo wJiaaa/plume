@@ -87,11 +87,13 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 				}
 			}
 			if a.NotifyDesktop != nil {
-				title := locales.NotifyDesktopQuestionTitle()
-				if kind == statewf.RequestKindPlan {
-					title = locales.NotifyDesktopPlanTitle()
+				if targetID, ok := a.ResolveDesktopNotifySessionID(reqCopy.SessionID); ok {
+					title := locales.NotifyDesktopQuestionTitle()
+					if kind == statewf.RequestKindPlan {
+						title = locales.NotifyDesktopPlanTitle()
+					}
+					a.NotifyDesktop(targetID, title, strings.TrimSpace(reqCopy.Title))
 				}
-				a.NotifyDesktop(reqCopy.SessionID, title, strings.TrimSpace(reqCopy.Title))
 			}
 			deskwin.NotifyPopoutWindows(a)
 		})

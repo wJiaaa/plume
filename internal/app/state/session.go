@@ -11,6 +11,7 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
+	"strings"
 	"time"
 )
 
@@ -360,4 +361,38 @@ func CloseThinkingTimer(msg *ChatMessage) {
 	if msg != nil && !msg.ThinkingStartedAt.IsZero() && msg.ThinkingDurationMs == 0 {
 		msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
 	}
+}
+
+// ResolveDesktopNotifySessionID 将系统桌面通知会话折回到未归档顶层父会话；独立插件会话或找不到有效父会话时返回 false。
+func (a *App) ResolveDesktopNotifySessionID(sessionID string) (string, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || a == nil {
+		return "", false
+	}
+	s, ok := a.FindSession(sid)
+	if !ok {
+		return sid, true
+	}
+	target := s
+	if s.IsChild() || s.IsSubsession() {
+		seen := map[string]bool{s.ID: true}
+		cur := s
+		for cur.IsChild() || cur.IsSubsession() {
+			pid := strings.TrimSpace(cur.ParentSessionID)
+			if pid == "" || seen[pid] {
+				return "", false
+			}
+			seen[pid] = true
+			parent, found := a.FindSession(pid)
+			if !found {
+				return "", false
+			}
+			cur = parent
+		}
+		target = cur
+	}
+	if target.Archived || strings.TrimSpace(target.Owner) != "" {
+		return "", false
+	}
+	return target.ID, true
 }

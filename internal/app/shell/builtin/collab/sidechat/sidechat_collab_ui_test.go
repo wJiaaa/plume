@@ -221,7 +221,9 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	settingsTester := ui.NewTester(func(c *ui.Context) {
 		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
 		p.Reduced = true
-		h.plugin.BuildSettingsBody(c, p, locales.In("en"))
+		mEn := locales.In("en")
+		h.plugin.BuildSettingsBody(c, p, mEn)
+		h.plugin.BuildSettingsOverlays(c, p, mEn)
 	}, 600, 320)
 	settingsTester.SetLocale("en")
 	settingsTester.Frame()
@@ -232,10 +234,16 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 		t.Fatalf("click settings model dropdown failed: %v", err)
 	}
 	settingsTester.Frame()
+	if !h.plugin.HasSettingsOverlay() {
+		t.Fatal("expected HasSettingsOverlay()=true while model picker popover is open")
+	}
 	if err := settingsTester.Click("GPT-5"); err != nil {
 		t.Fatalf("select GPT-5 in settings failed: %v", err)
 	}
 	settingsTester.Frame()
+	if h.plugin.HasSettingsOverlay() {
+		t.Fatal("expected HasSettingsOverlay()=false after selecting model")
+	}
 	if !strings.Contains(string(h.host.prefs.raw), `"defaultModelId":"gpt-5"`) {
 		t.Fatalf("expected defaultModelId=gpt-5 persisted, raw=%s", string(h.host.prefs.raw))
 	}

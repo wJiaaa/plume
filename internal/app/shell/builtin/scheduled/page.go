@@ -121,9 +121,12 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 			return
 		}
 
-		// 3. 可滚动任务卡片列表。
-		ui.Scroll(c.Key("scheduled-page-scroll")).FillWidth().Grow(1).MinHeight(0).
-			TrackScroll(&p.pageScroll).ScrollbarStyle(layout.SubtleScrollbarStyle(pal, 8)).Children(func() {
+		// 3. 可滚动任务卡片列表（接入全站统一 macOS 原生滚动物理与 Overlay 滚动块）。
+		layout.NativeScroll(c, pal, "scheduled-page-scroll", &p.pageScroll, layout.NativeScrollOptions{
+			Reduced:     reduced,
+			TopInset:    6,
+			BottomInset: 6,
+		}, func() {
 			ui.Column(c.Key("scheduled-page-body")).FillWidth().MaxWidth(860).
 				Padding(theme.Space16, theme.Space20, theme.Space24, theme.Space20).
 				Gap(theme.Space12).Children(func() {
@@ -160,7 +163,9 @@ func (p *Plugin) activeRunCtx() context.Context {
 	if ctx != nil {
 		return ctx
 	}
-	return context.Background()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	return canceled
 }
 
 func (p *Plugin) now() time.Time {

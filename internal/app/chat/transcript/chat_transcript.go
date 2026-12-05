@@ -332,8 +332,10 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			})
 		})
 
-		if !isChild && !a.EnvCard.DockedActive {
-			if a.Bus.BuildEnvironmentCard != nil {
+		activePane := a.ActivePane()
+		ownsEnvCard := !isChild && (!a.Panes.IsSplit() || activePane == nil || activePane.ID == cp.ID)
+		if !isChild && !(ownsEnvCard && a.EnvCard.DockedActive) {
+			if ownsEnvCard && a.Bus.BuildEnvironmentCard != nil {
 				prev := a.RenderPane
 				a.RenderPane = cp
 				a.Bus.BuildEnvironmentCard(c, view, width, p)

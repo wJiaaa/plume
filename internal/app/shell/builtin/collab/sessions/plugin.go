@@ -363,6 +363,7 @@ func (p *Plugin) findSessionSafe(sessionID string) (session.Summary, bool) {
 		if s, err := p.app.Store.Get(context.Background(), sessionID); err == nil {
 			return s, true
 		}
+		return session.Summary{}, false
 	}
 	return p.app.FindSession(sessionID)
 }

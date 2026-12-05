@@ -103,24 +103,40 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	if strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 {
 		return
 	}
-	atts := append([]state.PendingAttachment(nil), pc.draft.Attachments...)
-	qs := append([]state.DraftQuote(nil), pc.draft.Quotes...)
-	pc.draft.ComposerField.SetMarkdown("", &pc.draft.Input)
-	pc.draft.Attachments = nil
-	pc.draft.AttachmentChips.Reset()
-	pc.draft.Quotes = nil
-	pc.draft.QuotePreviewID = ""
-	pc.ac.Open = false
-	pc.ac.Items = nil
-	pc.ac.SlashWasActive = false
-	*pc.histCursor = -1
-	pc.draft.InputHistoryBackup = ""
+	clearDraft := func() {
+		pc.draft.ComposerField.SetMarkdown("", &pc.draft.Input)
+		pc.draft.Attachments = nil
+		pc.draft.AttachmentChips.Reset()
+		pc.draft.Quotes = nil
+		pc.draft.QuotePreviewID = ""
+		pc.ac.Open = false
+		pc.ac.Items = nil
+		pc.ac.SlashWasActive = false
+		*pc.histCursor = -1
+		pc.draft.InputHistoryBackup = ""
+	}
+	// 仅在命中并成功执行已注册插件斜杠命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && inv.Trigger == '/' &&
 		a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest) {
+		clearDraft()
 		return
 	}
+	if targetView == nil || targetView.Loading || targetView.Compacting || targetView.Disposed || targetView.Truncating {
+		return
+	}
+	hasModel := len(a.Models) > 0
+	if !hasModel && a.Bus.ModelForSession != nil && pc.sid != "" {
+		_, hasModel = a.Bus.ModelForSession(pc.sid)
+	}
+	if !hasModel {
+		return
+	}
+	atts := append([]state.PendingAttachment(nil), pc.draft.Attachments...)
+	qs := append([]state.DraftQuote(nil), pc.draft.Quotes...)
+	clearDraft()
 	if a.Bus.SendMessageToViewWithDelivery != nil {
-		a.Bus.SendMessageToViewWithDelivery(targetView, true, raw, atts, qs, "", later)
+		// 子会话绝不允许退化为新建顶层草稿会话（allowCreateDraft=false）。
+		a.Bus.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, "", later)
 	}
 }
 

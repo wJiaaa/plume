@@ -40,9 +40,13 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		p.recordSessionBrief(req.SessionID, det)
 	}
 
-	cardKey := "review-brief-card-" + strings.TrimSpace(req.CallID)
+	panePfx := ""
+	if pid := strings.TrimSpace(req.PaneID); pid != "" {
+		panePfx = pid + "-"
+	}
+	cardKey := "review-brief-card-" + panePfx + strings.TrimSpace(req.CallID)
 	if strings.TrimSpace(req.CallID) == "" {
-		cardKey = "review-brief-card-" + strings.TrimSpace(req.SessionID)
+		cardKey = "review-brief-card-" + panePfx + strings.TrimSpace(req.SessionID)
 	}
 
 	canPreview := !req.IsError && strings.TrimSpace(det.Path) != ""

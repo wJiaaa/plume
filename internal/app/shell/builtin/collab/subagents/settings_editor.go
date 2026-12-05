@@ -15,6 +15,7 @@ import (
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -76,7 +77,9 @@ func (p *Plugin) buildAgentEditorDialog(c *ui.Context, pal theme.Palette, _ loca
 					ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
 					ui.Text(c, subtitle).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.InkMuted)
 				})
-				ui.Scroll(c.Key("subagents-ed-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				layout.NativeScroll(c, pal, "subagents-ed-scroll", &ed.scroll, layout.NativeScrollOptions{
+					Reduced: p.app != nil && p.app.ReduceMotion(c), TopInset: 4, BottomInset: 4,
+				}, func() {
 					p.buildEditorFields(c, pal, sm, ed, editing, tools)
 				})
 				p.buildEditorFooter(c, pal, sm, ed, editing, submit)
@@ -153,8 +156,9 @@ func (p *Plugin) buildEditorFields(c *ui.Context, pal theme.Palette, sm settings
 				ta := ui.TextAreaBase(c.Key("subagents-ed-prompt-in"), &ed.draft.Prompt).
 					FillWidth().MinHeight(132).MaxHeight(220).
 					Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
-					TextColor(pal.Ink).Placeholder(sm.instructionsPlaceholder).
+					TextColor(pal.Ink).Label(sm.instructionsLabel).Placeholder(sm.instructionsPlaceholder).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				layout.ProtectInnerScroll(c, ta)
 				focused = ta.Focused()
 				if ta.Changed() {
 					ed.errText, ed.leaving = "", false

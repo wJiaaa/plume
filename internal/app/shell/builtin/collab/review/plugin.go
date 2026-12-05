@@ -243,7 +243,17 @@ func (p *Plugin) isTopLevelSession(sessionID string) bool {
 	if sid == "" || p.app == nil {
 		return true
 	}
-	s, ok := p.app.FindSession(sid)
+	var (
+		s  session.Summary
+		ok bool
+	)
+	if p.app.Store != nil {
+		if got, err := p.app.Store.Get(context.Background(), sid); err == nil {
+			s, ok = got, true
+		}
+	} else {
+		s, ok = p.app.FindSession(sid)
+	}
 	if !ok {
 		return true
 	}

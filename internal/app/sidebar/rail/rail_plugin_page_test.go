@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -96,8 +97,9 @@ func TestRailPluginPagesEmptyContributionNoChange(t *testing.T) {
 		if _, ok := tester.Find("对话"); !ok {
 			t.Fatal("空贡献下应保留活动栏「对话」入口")
 		}
-		if _, ok := tester.Find("扩展"); !ok {
-			t.Fatal("空贡献下应保留活动栏「扩展」入口")
+		extLabel := (sidebarext.Labels{}).Resolve().RailExtensions
+		if _, ok := tester.Find(extLabel); !ok {
+			t.Fatalf("空贡献下应保留活动栏「%s」入口", extLabel)
 		}
 		n := 0
 		for _, info := range tester.AccessAll() {
@@ -213,9 +215,10 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 		t.Fatalf("打开插件页应同步离开扩展中心页：active=%q ext=%v", a.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
 
-	// 5. 在插件页点击「扩展」入口应清空 ActivePluginRailPage 并进入扩展页。
-	if err := tester.Click("扩展"); err != nil {
-		t.Fatalf("点击「扩展」失败: %v", err)
+	// 5. 在插件页点击「插件市场」入口应清空 ActivePluginRailPage 并进入扩展页。
+	extLabel := (sidebarext.Labels{}).Resolve().RailExtensions
+	if err := tester.Click(extLabel); err != nil {
+		t.Fatalf("点击「%s」失败: %v", extLabel, err)
 	}
 	tester.Frame()
 	if a.ActivePluginRailPage != "" || !a.AgentRuntime.SidebarNav.IsExtensions() {

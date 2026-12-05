@@ -347,6 +347,22 @@ func (r *Registry) SettingsOverlayContributors() []SettingsOverlayContributor {
 	return collectContributors[SettingsOverlayContributor](r)
 }
 
+// AllSettingsOverlayContributors 返回全部已注册（含已禁用）实现 SettingsOverlayContributor 的插件，供关闭/切换设置页时彻底清态。
+func (r *Registry) AllSettingsOverlayContributors() []SettingsOverlayContributor {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []SettingsOverlayContributor
+	for _, e := range r.sorted {
+		if soc, ok := e.plugin.(SettingsOverlayContributor); ok {
+			out = append(out, soc)
+		}
+	}
+	return out
+}
+
 // SettingsOverlayContributorFor 返回指定插件的设置浮层贡献者。
 func (r *Registry) SettingsOverlayContributorFor(pluginID string) SettingsOverlayContributor {
 	p, ok := r.Plugin(pluginID)

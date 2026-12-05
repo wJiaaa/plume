@@ -247,8 +247,10 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	parentID := strings.TrimSpace(opts.ParentID)
-	owner := strings.TrimSpace(opts.Owner)
+	parentID, owner, kind := strings.TrimSpace(opts.ParentID), strings.TrimSpace(opts.Owner), strings.TrimSpace(opts.Kind)
+	if kl := strings.ToLower(kind); (kl == "subagent" || kl == "sidechat") && ((parentID == "" && owner == "") || opts.SpawnedFrom != nil) {
+		return Summary{}, errors.New("session: subagent/sidechat kind requires parentId or owner without spawnedFrom")
+	}
 	if parentID != "" {
 		if owner == "" {
 			return Summary{}, errors.New("session: child session requires non-empty owner")
@@ -287,6 +289,9 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 		if err != nil {
 			return Summary{}, err
 		}
+		if originSum.IsChild() || originSum.IsSubsession() {
+			return Summary{}, fmt.Errorf("%w: origin %s is a child session", ErrNestedChild, originID)
+		}
 		if originSum.Archived {
 			return Summary{}, fmt.Errorf("%w: origin %s", ErrArchivedSender, originID)
 		}
@@ -307,10 +312,8 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 			}
 			info.CallIn = callInID
 		}
-		info.SessionID = originID
-		info.ToolCallID = toolCallID
-		spawnMeta = &info
-		spawnOrigin = originID
+		info.SessionID, info.ToolCallID = originID, toolCallID
+		spawnMeta, spawnOrigin = &info, originID
 	}
 
 	now := time.Now().UnixMilli()

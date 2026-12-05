@@ -31,8 +31,15 @@ func (r *Registry) StopTask(parentID, taskID string) (TaskRecord, error) {
 	}
 
 	r.mu.Lock()
+	if latest, exists := r.store.GetTask(id); exists {
+		rec = latest
+	}
+	if !rec.State.IsActive() {
+		r.mu.Unlock()
+		return rec, nil
+	}
 	run := r.runs[id]
-	wasRunning := rec.State == TaskRunning
+	wasRunning := rec.State == TaskRunning || (run != nil && run.started)
 	if run != nil {
 		run.cancelled = true
 		delete(r.runs, id)
@@ -85,7 +92,7 @@ func (r *Registry) OnChildTurnFinished(sessionID, outcome, errMsg string) {
 		r.mu.Unlock()
 		return
 	}
-	runner, taskID, parentID, epoch := r.runner, run.taskID, run.parentID, run.epoch
+	runner, taskID, parentID, epoch, yielded := r.runner, run.taskID, run.parentID, run.epoch, run.yielded
 	r.mu.Unlock()
 
 	var replyText string
@@ -94,7 +101,7 @@ func (r *Registry) OnChildTurnFinished(sessionID, outcome, errMsg string) {
 		replyText, todos = runner.LatestChildOutput(sid)
 	}
 
-	if outcome == "max_turns" && !run.yielded {
+	if outcome == "max_turns" && !yielded {
 		if r.tryCheckpointContinuation(run, runner, taskID, parentID, sid, epoch, todos) {
 			return
 		}
@@ -371,23 +378,15 @@ func (r *Registry) ParentEpoch(parentID string) uint64 {
 	return r.epochs[strings.TrimSpace(parentID)]
 }
 
-// FormatSubagentResult 将子智能体完成结果包裹为 <subagent_result> 块供父会话消费。
-func FormatSubagentResult(t TaskRecord) string {
-	body := firstNonEmpty(strings.TrimSpace(string(t.Yielded)), strings.TrimSpace(t.ResultText))
-	if body == "" && t.Error != "" {
-		body = "Error: " + t.Error
+func (r *Registry) launchTasks(jobs []launchJob) {
+	for _, job := range jobs {
+		if r.childTasks != nil {
+			r.childTasks.MarkRunning(job.rec.ID)
+		}
+		if job.exec != nil {
+			if err := job.exec.StartChildTurn(context.Background(), job.req); err != nil {
+				r.OnChildTurnFinished(job.rec.SessionID, "failed", err.Error())
+			}
+		}
 	}
-	if body == "" {
-		body = "(no textual output)"
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "<subagent_result id=%q agent=%q status=%q>\n", t.ID, t.Agent, string(t.State))
-	if t.Description != "" {
-		fmt.Fprintf(&b, "Description: %s\n", t.Description)
-	}
-	if len(t.YieldWarnings) > 0 {
-		fmt.Fprintf(&b, "Warnings: %s\n", strings.Join(t.YieldWarnings, "; "))
-	}
-	b.WriteString(body + "\n</subagent_result>")
-	return b.String()
 }

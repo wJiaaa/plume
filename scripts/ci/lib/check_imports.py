@@ -675,6 +675,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
+        "plume/internal/ui/atoms/layout",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",

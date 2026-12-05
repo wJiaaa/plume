@@ -88,8 +88,12 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	if payload.ParentID == "" {
 		payload.ParentID = p.resolveTopParentID(req.SessionID)
 	}
-	cardKey := "dispatch-" + req.SessionID + "-" + req.CallID
-	st := p.dispatchCardState(cardKey, payload)
+	stateKey := "dispatch-" + req.SessionID + "-" + req.CallID
+	cardKey := stateKey
+	if pid := strings.TrimSpace(req.PaneID); pid != "" {
+		cardKey = "dispatch-" + pid + "-" + req.SessionID + "-" + req.CallID
+	}
+	st := p.dispatchCardState(stateKey, payload)
 
 	title := payload.Title
 	if title == "" {

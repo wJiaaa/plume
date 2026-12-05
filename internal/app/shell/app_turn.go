@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,7 +33,11 @@ var approvalTimeout = 5 * time.Minute
 
 func (a *app) startTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
 	if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Lock.IsUndoing() {
-		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast("正在退回文件变更，请稍候完成后再试"), Type: "error"})
+		reason := "正在退回文件变更，请稍候完成后再试"
+		if strings.HasPrefix(strings.ToLower(locales.AppToastJump()), "jump") {
+			reason = "Reverting file changes, please wait and try again"
+		}
+		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(reason), Type: "error"})
 		return
 	}
 	if view != nil && view.Id != "" && a.Agent != nil {
@@ -216,13 +221,19 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		}
 
 		// 发送前实时按目标会话目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
-		effPerm, projTightened, promptCfg, retrySrc := a.resolveTurnProjectConfigWithTightened(sessionID, parentIDSnap, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, basePermSnap)
+		promptParentID := ""
+		if isSubsessionSnap {
+			promptParentID = parentIDSnap
+		}
+		effPerm, projTightened, promptCfg, retrySrc := a.resolveTurnProjectConfigWithTightened(sessionID, promptParentID, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, basePermSnap)
 		promptCfg.ReadOnly = planModeSnap
 		promptCfg.IsSubsession = isSubsessionSnap
 		sessionops.PopulateLineageScratchDirs(a.AgentRuntime.ScratchMgr, store, sessionsSnap, &scopeSnap, sessionID, promptCfg.ScratchDir)
 		sessionops.EnsureTurnCauseForStart(&a.App, sessionID)
 		streamOpts.RetrySource = retrySrc
-		shellbuiltin.PublishTurnStarted(&a.App, sessionID, parentIDSnap, scopeSnap.CWD)
+		updateAndNotify(func() {
+			shellbuiltin.PublishTurnStarted(&a.App, sessionID, parentIDSnap, scopeSnap.CWD)
+		})
 		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 		var endOnce sync.Once
 		finishBusTurn := func() {

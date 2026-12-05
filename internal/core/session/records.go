@@ -36,6 +36,12 @@ func marshalRecordBody(rec Record) ([]byte, error) {
 
 // Records 按顺序返回会话的全部消息记录及序号；单条 JSON 损坏时降级为可读单行提示，不中断整段会话加载。
 func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recordsLocked(ctx, sessionID)
+}
+
+func (s *Store) recordsLocked(ctx context.Context, sessionID string) ([]Record, error) {
 	rows, err := s.db.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
@@ -46,21 +52,13 @@ func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error)
 		var stored storedRecordBody
 		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
 			stored.Message = llm.Message{
-				Role: llm.RoleAssistant,
-				Content: []llm.Content{{
-					Type: "text",
-					Text: locales.SessionRecordCorrupted(),
-				}},
+				Role:    llm.RoleAssistant,
+				Content: []llm.Content{{Type: "text", Text: locales.SessionRecordCorrupted()}},
 			}
 		}
 		records = append(records, Record{
-			Seq:        asInt(row[0]),
-			Message:    stored.Message,
-			Origin:     stored.Origin,
-			FromPlugin: stored.FromPlugin,
-			AnsweredBy: stored.AnsweredBy,
-			Delivery:   stored.Delivery,
-			Peer:       stored.Peer,
+			Seq: asInt(row[0]), Message: stored.Message, Origin: stored.Origin,
+			FromPlugin: stored.FromPlugin, AnsweredBy: stored.AnsweredBy, Delivery: stored.Delivery, Peer: stored.Peer,
 		})
 	}
 	return records, nil
@@ -162,15 +160,30 @@ func (s *Store) AppendRecord(ctx context.Context, sessionID string, rec Record) 
 	return seq, nil
 }
 
-// UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入）。
+// UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入），保留已有协作扩展元数据。
 func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, message llm.Message) error {
-	return s.UpdateRecordEntry(ctx, sessionID, Record{Seq: seq, Message: message})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := Record{Seq: seq, Message: message}
+	if rows, err := s.db.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = ?", sessionID, seq); err == nil && len(rows.Values) > 0 {
+		if raw, _ := rows.Values[0][0].(string); raw != "" {
+			var prev storedRecordBody
+			if json.Unmarshal([]byte(raw), &prev) == nil {
+				rec.Origin, rec.FromPlugin, rec.AnsweredBy, rec.Delivery, rec.Peer = prev.Origin, prev.FromPlugin, prev.AnsweredBy, prev.Delivery, prev.Peer
+			}
+		}
+	}
+	return s.updateRecordEntryLocked(ctx, sessionID, rec)
 }
 
 // UpdateRecordEntry 原地更新指定 seq 的消息体及其可选协作扩展元数据。
 func (s *Store) UpdateRecordEntry(ctx context.Context, sessionID string, rec Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.updateRecordEntryLocked(ctx, sessionID, rec)
+}
+
+func (s *Store) updateRecordEntryLocked(ctx context.Context, sessionID string, rec Record) error {
 	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return err
@@ -277,7 +290,7 @@ func (s *Store) keptContextArgLocked(ctx context.Context, sessionID string, from
 	}
 	var keptRecs []Record
 	if remain > 0 {
-		recs, err := s.Records(ctx, sessionID)
+		recs, err := s.recordsLocked(ctx, sessionID)
 		if err != nil {
 			return nil
 		}
@@ -307,7 +320,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 	if err != nil {
 		return Summary{}, err
 	}
-	records, err := s.Records(ctx, sessionID)
+	records, err := s.recordsLocked(ctx, sessionID)
 	if err != nil {
 		return Summary{}, err
 	}

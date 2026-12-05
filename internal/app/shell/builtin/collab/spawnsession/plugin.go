@@ -234,6 +234,12 @@ func (p *Plugin) AllowToolForSession(sessionID, toolName string) bool {
 	if p.app == nil || strings.TrimSpace(sessionID) == "" {
 		return true
 	}
+	if p.app.Store != nil {
+		if sum, err := p.app.Store.Get(context.Background(), sessionID); err == nil {
+			return !sum.IsChild() && !sum.IsSubsession()
+		}
+		return true
+	}
 	if sum, ok := p.app.FindSession(sessionID); ok {
 		return !sum.IsChild() && !sum.IsSubsession()
 	}

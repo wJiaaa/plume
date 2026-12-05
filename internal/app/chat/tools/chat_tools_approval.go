@@ -32,11 +32,13 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 	}
 	a.Approvals = append(a.Approvals, pa)
 	if a.NotifyDesktop != nil {
-		body := strings.TrimSpace(req.Title)
-		if body == "" {
-			body = strings.TrimSpace(req.Summary)
+		if targetID, ok := a.ResolveDesktopNotifySessionID(req.SessionID); ok {
+			body := strings.TrimSpace(req.Title)
+			if body == "" {
+				body = strings.TrimSpace(req.Summary)
+			}
+			a.NotifyDesktop(targetID, locales.NotifyDesktopApprovalTitle(), body)
 		}
-		a.NotifyDesktop(req.SessionID, locales.NotifyDesktopApprovalTitle(), body)
 	}
 }
 

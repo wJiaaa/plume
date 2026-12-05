@@ -190,3 +190,114 @@ func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingA
 		CreatedAt:   time.Now().UnixMilli(),
 	})
 }
+
+func (p *Plugin) ensureSessionView(sessionID string) *state.SessionView {
+	a := p.app
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	if a.Views == nil {
+		a.Views = map[string]*state.SessionView{}
+	}
+	if v := a.Views[sessionID]; v != nil {
+		return v
+	}
+	v := &state.SessionView{
+		Id:            sessionID,
+		GroupExpanded: map[string]bool{},
+		QnavHovered:   -1,
+	}
+	a.Views[sessionID] = v
+	return v
+}
+
+func (p *Plugin) reconcileLiveSessions() {
+	if p.app == nil {
+		return
+	}
+	live := map[string]bool{}
+	if p.app.Store != nil {
+		if all, err := p.app.Store.List(context.Background()); err == nil {
+			for _, s := range all {
+				live[s.ID] = true
+			}
+		}
+	}
+	for _, s := range p.app.Sessions {
+		if s.ID != "" {
+			live[s.ID] = true
+		}
+	}
+	if len(live) == 0 {
+		return
+	}
+	p.mu.RLock()
+	bs, ms := p.bindings, p.marks
+	p.mu.RUnlock()
+	if bs != nil {
+		_, _ = bs.KeepOnly(live)
+	}
+	if ms != nil {
+		_, _ = ms.KeepOnly(live)
+	}
+}
+
+func (p *Plugin) hookStoreTruncation() {
+	if p.app == nil || p.app.Store == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.truncHooked {
+		p.mu.Unlock()
+		return
+	}
+	p.truncHooked = true
+	p.mu.Unlock()
+
+	store := p.app.Store
+	store.OnTruncated(func(sessionID string, _ []string) {
+		sum, err := store.Get(context.Background(), sessionID)
+		if err != nil {
+			return
+		}
+		p.mu.RLock()
+		ms, ch := p.marks, p.changes
+		p.mu.RUnlock()
+		if sum.IsChild() && sum.Owner == sidechatdomain.OwnerID {
+			if ch != nil {
+				ch.OnSideTruncated(sum.ParentSessionID, sum.ID)
+			}
+			return
+		}
+		if ms != nil {
+			if recs, rErr := store.Records(context.Background(), sessionID); rErr == nil {
+				_ = ms.OnParentTruncated(sessionID, recs)
+			}
+		}
+	})
+}
+
+func (p *Plugin) pruneOwnPanelTabs() {
+	a := p.app
+	if a == nil || len(a.PanelTabs) == 0 {
+		return
+	}
+	kept := make([]*state.PanelTab, 0, len(a.PanelTabs))
+	removedActive := false
+	for _, tab := range a.PanelTabs {
+		if tab != nil && tab.Kind == state.PanelTabKind(sidechatdomain.PanelKind) {
+			if tab.Id == a.ActivePanelTabID {
+				removedActive = true
+			}
+			continue
+		}
+		kept = append(kept, tab)
+	}
+	a.PanelTabs = kept
+	if len(a.PanelTabs) == 0 {
+		a.ActivePanelTabID = 0
+		a.PanelOpen = false
+	} else if removedActive {
+		a.ActivePanelTabID = a.PanelTabs[0].Id
+	}
+}
