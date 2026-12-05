@@ -24,6 +24,8 @@ const (
 	TokenMention
 	// TokenURL 表示正文中的裸 HTTP/HTTPS URL。
 	TokenURL
+	// TokenSyntax 表示未转换的原始 Markdown 语法标记字符（柔和次级着色）。
+	TokenSyntax
 )
 
 // TokenSpan 描述段落在 UTF-8 字节坐标系中的词元高亮区间 [StartByte, EndByte)。
@@ -320,5 +322,7 @@ func applyTokenStyle(s *ui.Span, kind TokenKind, p theme.Palette) {
 	case TokenURL:
 		s.Color = p.Accent
 		s.Weight = 500
+	case TokenSyntax:
+		s.Color = p.InkFaint
 	}
 }

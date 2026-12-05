@@ -1,0 +1,213 @@
+package annotate
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/infra/locales"
+	eng "plume/internal/ui/engines/annotate"
+	"plume/internal/ui/tokens/theme"
+)
+
+func writeSamplePNGFile(t *testing.T, path string) {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 48))
+	for y := range 48 {
+		for x := range 64 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 220, G: 225, B: 235, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write png: %v", err)
+	}
+}
+
+func TestBubbleImageAnnotateInsertsIntoComposer(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "bubble.png")
+	writeSamplePNGFile(t, imgPath)
+
+	app := &state.App{DataDir: dir, CurrentID: "sess-1"}
+	Open(app, imgPath, true, "sess-1")
+	if !HasOpen(app) {
+		t.Fatal("expected annotate modal open")
+	}
+	sess := Active(app)
+	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
+
+	// 验证真渲染不 panic
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildOverlay(app, c, p)
+	}, 900, 640)
+	tester.Frame()
+
+	// 提交气泡内标注 -> 必须以「标注图.png」回填至输入框附件
+	m := locales.In("zh-Hans")
+	if err := CommitInsertToComposer(app, m); err != nil {
+		t.Fatalf("commit insert failed: %v", err)
+	}
+	if HasOpen(app) {
+		t.Fatal("expected annotate modal closed after commit")
+	}
+	if len(app.Attachments) != 1 || app.Attachments[0].Name != "标注图.png" || !app.Attachments[0].IsImage {
+		t.Fatalf("expected 标注图.png attachment in composer, got %+v", app.Attachments)
+	}
+}
+
+func TestExternalImageAnnotateSavesOriginal(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "doc.png")
+	writeSamplePNGFile(t, imgPath)
+	before, _ := os.ReadFile(imgPath)
+
+	app := &state.App{DataDir: dir}
+	Open(app, imgPath, false, "")
+	sess := Active(app)
+	sess.Doc.AddItem(eng.Item{Kind: eng.ToolLine, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 2, Y: 2}, End: eng.Point{X: 60, Y: 40}})
+
+	if err := CommitSaveOriginal(app, locales.In("zh-Hans")); err != nil {
+		t.Fatalf("commit save original failed: %v", err)
+	}
+	after, err := os.ReadFile(imgPath)
+	if err != nil {
+		t.Fatalf("read saved original: %v", err)
+	}
+	if bytes.Equal(before, after) {
+		t.Fatal("expected saved original PNG to reflect annotations")
+	}
+}
+
+func TestAnnotateSaveAsCancelKeepsModalAndSuccessCloses(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "src.png")
+	writeSamplePNGFile(t, imgPath)
+
+	// 1. 系统保存框点取消：不得关闭标注弹窗，保留标注内容。
+	canceled := make(chan struct{})
+	app := &state.App{
+		DataDir: dir,
+		SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
+			close(canceled)
+			return "", nil
+		},
+	}
+	Open(app, imgPath, false, "")
+	sess := Active(app)
+	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 2, Y: 2}, End: eng.Point{X: 30, Y: 20}})
+
+	if err := CommitSaveAs(app, locales.In("zh-Hans")); err != nil {
+		t.Fatalf("CommitSaveAs cancel err: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待保存对话框超时")
+	}
+	if !HasOpen(app) || len(Active(app).Doc.Items) != 1 {
+		t.Fatal("保存框取消后必须保持标注弹窗打开且不丢标注")
+	}
+
+	// 2. 系统保存框确认且写盘成功：写入文件并关闭弹窗。
+	outPath := filepath.Join(dir, "out.png")
+	done := make(chan struct{})
+	app.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
+		return outPath, nil
+	}
+	app.Update = func(fn func()) {
+		fn()
+		close(done)
+	}
+	if err := CommitSaveAs(app, locales.In("zh-Hans")); err != nil {
+		t.Fatalf("CommitSaveAs confirm err: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待另存为完成回调超时")
+	}
+	if HasOpen(app) {
+		t.Fatal("另存为写盘成功后应自动关闭标注弹窗")
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("另存为目标文件应已落盘: %v", err)
+	}
+}
+
+func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "bubble.png")
+	writeSamplePNGFile(t, imgPath)
+
+	var draftSID string
+	var draftAttachName string
+	app := &state.App{
+		DataDir:   dir,
+		CurrentID: "sess-left",
+		Bus: state.Bus{
+			ApplyComposerDraft: func(sid, _ string, _ bool, attachPaths []string) {
+				draftSID = sid
+				if len(attachPaths) > 0 {
+					draftAttachName = filepath.Base(attachPaths[0])
+				}
+			},
+		},
+	}
+	Open(app, imgPath, true, "sess-right")
+	sess := Active(app)
+	added := sess.Doc.AddItem(eng.Item{Kind: eng.ToolText, Text: "标注文字", TextWidth: 120, Start: eng.Point{X: 10, Y: 10}})
+	sess.Doc.SelectedID = added.ID
+
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	focusInput := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildOverlay(app, c, p)
+		if focusInput {
+			focusInput = false
+			sess.Canvas.TextHandle.Focus(c)
+		}
+	}, 900, 640)
+	tester.Frame()
+
+	// 1. 聚焦文字输入框（编字态）：Cmd+Z 必须放行给输入框，不得触发 Doc.Undo() 误删整个文字框。
+	focusInput = true
+	tester.Frame()
+	tester.Frame()
+	tester.Key(ui.Cmd, ui.KeyZ)
+	tester.Frame()
+	if len(sess.Doc.Items) != 1 {
+		t.Fatalf("编字态按 Cmd+Z 不得撤销删除画布文字框，items=%d", len(sess.Doc.Items))
+	}
+
+	// 2. 非聚焦输入框态选中文字框：按 Delete 应删除该文字框并清理 EditingTextID。
+	sess.Canvas.TextHandle.CancelFocus(nil)
+	tester.ClickAt(4, 4)
+	tester.Frame()
+	tester.KeyDown(ui.KeyDelete)
+	tester.Frame()
+	if len(sess.Doc.Items) != 0 || sess.Canvas.EditingTextID != 0 {
+		t.Fatalf("选中文字框且未聚焦输入框时按 Delete 应删除文字框：items=%d editing=%d", len(sess.Doc.Items), sess.Canvas.EditingTextID)
+	}
+
+	// 3. 提交回填应走 Bus.ApplyComposerDraft 并携带目标分屏会话 ID 与「标注图.png」。
+	if err := CommitInsertToComposer(app, locales.In("zh-Hans")); err != nil {
+		t.Fatalf("CommitInsertToComposer failed: %v", err)
+	}
+	if draftSID != "sess-right" || draftAttachName != "标注图.png" {
+		t.Fatalf("应走 ApplyComposerDraft 同步目标会话附件：sid=%q name=%q", draftSID, draftAttachName)
+	}
+}

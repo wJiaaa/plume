@@ -18,7 +18,7 @@ import (
 )
 
 // CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本。
-const CurrentSchemaVersion = 4
+const CurrentSchemaVersion = 5
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = errors.New("session schema version is newer than supported")
@@ -108,6 +108,14 @@ var setup = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_spend_session_id ON spend(session_id)`,
 	`CREATE INDEX IF NOT EXISTS idx_spend_ts ON spend(ts)`,
+	`CREATE TABLE IF NOT EXISTS native_ui_states (
+		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		block_key TEXT NOT NULL,
+		state_json TEXT NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (session_id, block_key)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_native_ui_states_session ON native_ui_states(session_id, updated_at DESC)`,
 }
 
 // Open 打开 path 的会话库并执行 PRAGMA user_version 校验、升级前热备份、建表迁移与崩溃草稿恢复；

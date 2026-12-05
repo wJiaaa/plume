@@ -4,6 +4,7 @@ package shell
 import (
 	"errors"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
@@ -12,6 +13,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
+	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
 	deskoverlays "plume/internal/app/desktop/overlays"
@@ -41,40 +43,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 	"time"
 )
-
-func bind0(s *state.App, fn func(*state.App)) func()             { return func() { fn(s) } }
-func bind0R[R any](s *state.App, fn func(*state.App) R) func() R { return func() R { return fn(s) } }
-func bind0R2[R1, R2 any](s *state.App, fn func(*state.App) (R1, R2)) func() (R1, R2) {
-	return func() (R1, R2) { return fn(s) }
-}
-func bind0R3[R1, R2, R3 any](s *state.App, fn func(*state.App) (R1, R2, R3)) func() (R1, R2, R3) {
-	return func() (R1, R2, R3) { return fn(s) }
-}
-func bind1[A any](s *state.App, fn func(*state.App, A)) func(A) { return func(x A) { fn(s, x) } }
-func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
-	return func(x A) R { return fn(s, x) }
-}
-func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
-	return func(x A) (R1, R2) { return fn(s, x) }
-}
-func bind2[A, B any](s *state.App, fn func(*state.App, A, B)) func(A, B) {
-	return func(x A, y B) { fn(s, x, y) }
-}
-func bind2R[A, B, R any](s *state.App, fn func(*state.App, A, B) R) func(A, B) R {
-	return func(x A, y B) R { return fn(s, x, y) }
-}
-func bind2R2[A, B, R1, R2 any](s *state.App, fn func(*state.App, A, B) (R1, R2)) func(A, B) (R1, R2) {
-	return func(x A, y B) (R1, R2) { return fn(s, x, y) }
-}
-func bind3[A, B, C any](s *state.App, fn func(*state.App, A, B, C)) func(A, B, C) {
-	return func(x A, y B, z C) { fn(s, x, y, z) }
-}
-func bind4[A, B, C, D any](s *state.App, fn func(*state.App, A, B, C, D)) func(A, B, C, D) {
-	return func(x A, y B, z C, w D) { fn(s, x, y, z, w) }
-}
-func bindVar1[A any](s *state.App, fn func(*state.App, ...A)) func(...A) {
-	return func(xs ...A) { fn(s, xs...) }
-}
 
 // ensureBus 确保状态总线已完成接线（含跳过 newApp 直接构造 &app{} 的测试场景）。
 func (a *app) ensureBus() {
@@ -119,6 +87,8 @@ func (a *app) wireBus() {
 	a.Bus.OpenSkinStudioPanel = bind1(s, panelskinstudio.OpenSkinStudioPanel)
 	a.Bus.HasSkinStudioDialog = bind0R(s, panelskinstudio.HasSkinStudioDialog)
 	a.Bus.SkinStudioDisplayName = panelskinstudio.SkinStudioDisplayName
+	a.Bus.BuildBackdropLayer = bind3(s, panelskinstudio.BuildBackdropLayer)
+	a.Bus.OpenLightboxAnnotate = bind3(s, deskannotate.Open)
 	a.Bus.SetWindowVibrancy = a.setWindowVibrancy
 	a.Bus.SetFontSmoothingPreference = a.setFontSmoothingPreference
 	a.Bus.SetGateway = a.setGateway
@@ -357,8 +327,12 @@ func (a *app) wireBus() {
 	a.Bus.OpenMemoryFilePreview = bind2(s, turnhost.OpenMemoryFilePreview)
 	a.Bus.HasExtensionsModalOpen = bind0R(s, turnhost.HasExtensionsModalOpen)
 	a.Bus.RefreshPendingHooks = bind1(s, turnhost.RefreshPendingHooksForWorkspace)
-	a.Bus.ClaimSteward = func(string) error { return errors.New("plugin runtime unavailable") }
-	a.Bus.StopSteward = func() { a.AgentRuntime.Steward = state.StewardBannerState{} }
+	if a.Bus.ClaimSteward == nil {
+		a.Bus.ClaimSteward = func(string) error { return errors.New("plugin runtime unavailable") }
+	}
+	if a.Bus.StopSteward == nil {
+		a.Bus.StopSteward = func() { a.AgentRuntime.Steward = state.StewardBannerState{} }
+	}
 	a.Bus.ApplyCompactionProgress = chattranscript.ApplyCompactionProgressToView
 	a.Bus.TriggerEndpointDiscovery = bind1(s, panelframe.TriggerEndpointDiscoveryForSession)
 	a.Bus.OpenScriptEditor = bind2(s, setdialog.OpenScriptEditor)
@@ -368,6 +342,25 @@ func (a *app) wireBus() {
 	a.Bus.OpenUpdateDialog = bind0(s, deskupdater.OpenUpdateDialog)
 	a.Bus.BuildUpdateDialog = func(c *ui.Context, p theme.Palette) { deskupdater.BuildUpdateDialog(s, c, p) }
 	a.Bus.IsUpdateDialogOpen = bind0R(s, deskupdater.IsUpdateDialogOpen)
+	if a.Bus.MainWindow == nil {
+		a.Bus.MainWindow = func() *mygo.Window { return nil }
+	}
+	a.Bus.HasAnyWindowFocused = a.hasAnyWindowFocused
+	if a.Bus.OpenURL == nil {
+		a.Bus.OpenURL = a.defaultOpenExternalURL
+	}
+	a.Bus.SessionWorktreeMark = func(string) (string, bool, bool, bool) { return "", false, false, false }
+	a.Bus.WorktreeDeleteWarning = func(string) ([]string, int, string, bool) { return nil, 0, "", false }
+	a.Bus.PrepareSessionWorktreeBeforeSend = func(_, _, cwd string) (string, error) { return cwd, nil }
+	a.Bus.RestoreSessionWorktreeIfNeeded = func(string) (string, error) { return "", nil }
+	a.Bus.BuildWorktreeComposerBar = func(*ui.Context, theme.Palette, string) {}
+	a.Bus.SendDiffCommentsToAgent = func(string, string, bool) {}
+	a.Bus.ApplyComposerDraft = a.applyComposerDraft
+	a.Bus.OpenGlobalScreenshot = func() {}
+	a.Bus.RecordNativeUIDiagnostic = func(string, string, string) {}
+	a.Bus.OpenMemoryDocumentPreview = func(c *ui.Context, sessionID, docID, name string, data []byte) error {
+		return panelpreview.OpenMemoryDocumentPreview(s, c, sessionID, docID, name, data)
+	}
 	sessionops.WireBus(s, sessionops.BusDeps{
 		StartTurn:              a.startTurn,
 		TruncateAndRun:         a.truncateAndRunTurn,
@@ -380,5 +373,9 @@ func (a *app) wireBus() {
 		TogglePlanModeFor:        bind2(s, turnhost.TogglePlanModeFor),
 		SendChoiceCardMessageFor: bind4(s, turnhost.SendChoiceCardMessageFor),
 	})
+	a.Bus.SendNativeUIMessage = func(c *ui.Context, sid, key, disp, model string) bool {
+		return turnhost.SendNativeUIMessage(s, c, sid, key, disp, model)
+	}
+	a.Bus.SaveNativeUIState = bind3(s, turnhost.SaveNativeUIState)
 	shellbuiltin.WirePluginBus(s)
 }

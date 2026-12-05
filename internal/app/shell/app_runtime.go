@@ -20,6 +20,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
@@ -39,6 +40,13 @@ func (a *app) buildPluginSurfaces(c *ui.Context, p theme.Palette) {
 }
 
 func (a *app) hasAnyOverlayOpen() bool {
+	if a.ActivePluginRailPage != "" && a.AgentRuntime.Plugins != nil {
+		if rc := a.AgentRuntime.Plugins.RailPageContributorFor(a.ActivePluginRailPage, locales.Messages{}); rc != nil {
+			if oc, ok := rc.(stateplugins.RailPageOverlayContributor); ok && oc.HasRailPageOverlay() {
+				return true
+			}
+		}
+	}
 	return deskbridge.HasModalBackdropOpen(&a.App) || a.HasSessionOverlay() || a.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.ProjectPickerOpen || a.BranchMenuOpen || a.PermMenuOpen || a.ModelMenuOpen ||
 		a.NotifyMenuOpen || a.ContextMenuOpen || a.ThinkingMenuOpen || a.PanelAddMenuOpen ||

@@ -1,6 +1,10 @@
 package trust
 
-import "testing"
+import (
+	"crypto/ed25519"
+	"os"
+	"testing"
+)
 
 func TestSignatureTrailingJunkAndPrefixBoundary(t *testing.T) {
 	junk := []byte(`{"alg":"Ed25519","keyId":"k1","sig":"AAAA"} JUNK`)
@@ -14,5 +18,21 @@ func TestSignatureTrailingJunkAndPrefixBoundary(t *testing.T) {
 	}
 	if key.allowsPluginID("com.acmeevil.plugin") {
 		t.Fatal("com.acme 不应越权匹配 com.acmeevil.plugin")
+	}
+}
+
+func TestL115_IsPolicyTrustingManifestRejectsKnownInsecureTestKeys(t *testing.T) {
+	_ = os.Setenv(DevAllowUnsignedEnv, "0")
+	for idx, badPub := range knownInsecureTestPublicKeys {
+		policy := TrustPolicy{
+			Keys: []TrustedKey{{
+				KeyID:      "test-key",
+				PublicKey:  ed25519.PublicKey(badPub),
+				AllowedIDs: []string{"com.acme.demo"},
+			}},
+		}
+		if IsPolicyTrustingManifest(policy, "test-key", "com.acme.demo", false) {
+			t.Fatalf("knownInsecureTestPublicKeys[%d] 绝不可被 IsPolicyTrustingManifest 信任", idx)
+		}
 	}
 }

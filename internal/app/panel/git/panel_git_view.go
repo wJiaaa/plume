@@ -51,6 +51,19 @@ func (a *view) buildGitPane(c *ui.Context, tab *state.PanelTab, p theme.Palette)
 	ui.Column(c.Key(fmt.Sprintf("git-pane-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Background(p.Shell).Children(func() {
 		a.buildGitHeader(c, tab.Id, st, plan, len(staged), len(unstaged), p, m)
 
+		if st.RiskyRepoKind != gitutil.RiskyRepoNone {
+			warnMsg := m.GitP8RiskyHomeRepo()
+			if st.RiskyRepoKind == gitutil.RiskyRepoDotfiles {
+				warnMsg = m.GitP8RiskyDotfilesRepo()
+			}
+			ui.Row(c.Key(fmt.Sprintf("git-risky-banner-%d", tab.Id))).Shrink(0).FillWidth().
+				Padding(6, 12).Gap(6).AlignItems(ui.Center).Background(p.Warning.Alpha(0.10)).
+				BorderWidth(0, 0, 1, 0).BorderColor(p.Warning.Alpha(0.28)).Children(func() {
+				ui.Icon(c, icons.TriangleAlert).Size(13, 13).TextColor(p.Warning).Shrink(0)
+				ui.Text(c, warnMsg).FontSize(11.5).LineHeight(1.4).TextColor(p.Warning).Grow(1).MinWidth(0)
+			})
+		}
+
 		if st.ErrText != "" {
 			ui.Row(c).Shrink(0).FillWidth().Padding(6, 12).Background(p.Danger.Alpha(0.10)).
 				BorderWidth(0, 0, 1, 0).BorderColor(p.Danger.Alpha(0.24)).Children(func() {
@@ -132,10 +145,14 @@ func (a *view) buildGitHeader(c *ui.Context, tabID int, st *state.GitPanelState,
 			}
 
 			fetchRunning := st.SyncKind == "fetch"
+			silentRunning := !fetchRunning && st.SilentFetching
 			fetchTip := m.GitRefreshRemote()
 			fetchIcon := icons.RefreshCw
 			if fetchRunning {
 				fetchTip = m.GitCancelRefresh()
+				fetchIcon = icons.Close
+			} else if silentRunning {
+				fetchTip = m.GitP8CancelSilentFetch()
 				fetchIcon = icons.Close
 			}
 			kit.IconButton(c, p, kit.IconButtonSpec{
@@ -146,10 +163,14 @@ func (a *view) buildGitHeader(c *ui.Context, tabID int, st *state.GitPanelState,
 				Size:       22,
 				IconSize:   12,
 				Radius:     p.RBtn,
-				Active:     fetchRunning,
+				Active:     fetchRunning || silentRunning,
 				Disabled:   st.Busy || (st.SyncKind != "" && !fetchRunning),
 				ShrinkZero: true,
 				OnClick: func() {
+					if silentRunning {
+						a.cancelSilentGitFetch(st)
+						return
+					}
 					a.runGitRemoteSync(st, "fetch", m.GitRefreshLabel(), gitutil.Fetch)
 				},
 			})

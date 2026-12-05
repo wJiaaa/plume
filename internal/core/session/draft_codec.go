@@ -351,3 +351,44 @@ func asFloat64(v any) float64 {
 		return 0
 	}
 }
+
+type rawDraftRow struct {
+	head      string
+	updatedAt int64
+	chunks    []rawDraftChunk
+}
+
+type rawDraftChunk struct {
+	n    int
+	body string
+}
+
+func (s *Store) readRawDraftLocked(ctx context.Context, sessionID string) (*rawDraftRow, error) {
+	rows, err := s.db.Query(ctx, "SELECT head, updated_at FROM drafts WHERE session_id = ?", sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows.Values) == 0 {
+		return nil, nil
+	}
+	head, _ := rows.Values[0][0].(string)
+	updatedAt := asInt64(rows.Values[0][1])
+	cRows, err := s.db.Query(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", sessionID)
+	if err != nil {
+		return nil, err
+	}
+	chunks := make([]rawDraftChunk, 0, len(cRows.Values))
+	for _, r := range cRows.Values {
+		body, _ := r[1].(string)
+		chunks = append(chunks, rawDraftChunk{n: asInt(r[0]), body: body})
+	}
+	return &rawDraftRow{head: head, updatedAt: updatedAt, chunks: chunks}, nil
+}
+
+func isForeignKeyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "foreign key") || strings.Contains(msg, "constraint failed")
+}

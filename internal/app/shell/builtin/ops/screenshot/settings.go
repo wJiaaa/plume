@@ -1,0 +1,230 @@
+// settings.go 实现 SettingsContributor 与 SettingsOverlayContributor，
+// 渲染「设置 › 截图」（state.SecScreenshot）原生配置表单：热键、冲突状态、输入框按钮开关、自动存盘与录屏权限引导。
+package screenshot
+
+import (
+	"runtime"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/ops/screenshot"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/tokens/theme"
+)
+
+// HasSettingsOverlay 返回当前设置页是否打开了子浮层（截屏设置页使用原生内联控件，无额外子模态）。
+func (p *Plugin) HasSettingsOverlay() bool { return false }
+
+// BuildSettingsOverlays 为空实现，满足 SettingsOverlayContributor 契约。
+func (p *Plugin) BuildSettingsOverlays(*ui.Context, theme.Palette, locales.Messages) {}
+
+// ResetSettingsOverlays 清空设置页瞬态草稿。
+func (p *Plugin) ResetSettingsOverlays() {
+	p.mu.RLock()
+	cur := p.settings.Shortcut
+	p.mu.RUnlock()
+	p.uiMu.Lock()
+	p.shortcutDraft = cur
+	p.uiMu.Unlock()
+}
+
+// BuildSettingsBody 在「设置 › 截图」中渲染全局截屏配置表单。
+func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	if p == nil || !p.enabled.Load() {
+		return
+	}
+	reduced := p.app != nil && p.app.ReduceMotion(c)
+
+	p.mu.RLock()
+	cfg := p.settings
+	p.mu.RUnlock()
+	status := p.HotkeyStatus()
+
+	p.uiMu.Lock()
+	if p.shortcutDraft == "" {
+		p.shortcutDraft = cfg.Shortcut
+	}
+	draft := p.shortcutDraft
+	p.uiMu.Unlock()
+
+	kit.SettingsSectionBlock(c, m.ShotPluginName(), pal, func() {
+		// 1. 全局截屏快捷键（默认 Alt+A）与冲突内联告警
+		kit.SettingsRow(c, m.ShotShortcutTitle(), m.ShotShortcutDetail(), pal, func() {
+			ui.Column(c.Key("shot-hk-col")).AlignItems(ui.End).Gap(6).Children(func() {
+				ui.Row(c.Key("shot-hk-row")).AlignItems(ui.Center).Gap(6).Children(func() {
+					inp := ui.TextInput(c.Key("shot-hk-input"), &draft).Width(148).Height(30).
+						Padding(0, 8).Radius(pal.RBtn).Background(pal.Input).Border(1, pal.Line).
+						TextColor(pal.Ink).FontSize(theme.FontCaption).Bind(&p.shortcutH)
+					if inp.Changed() {
+						p.uiMu.Lock()
+						p.shortcutDraft = draft
+						p.uiMu.Unlock()
+					}
+					action.Button(c, pal, action.ButtonSpec{
+						Key:   "shot-hk-apply",
+						Label: m.ShotShortcutApply(),
+						Tone:  action.ToneAccent,
+						Size:  action.SizeXS,
+						OnClick: func() {
+							p.applyShortcut(draft)
+						},
+					})
+					action.Button(c, pal, action.ButtonSpec{
+						Key:   "shot-hk-reset",
+						Label: m.ShotShortcutReset(),
+						Tone:  action.ToneOutline,
+						Size:  action.SizeXS,
+						OnClick: func() {
+							p.applyShortcut(domain.DefaultShortcut)
+						},
+					})
+				})
+				if status.Conflict {
+					ui.Text(c, m.ShotShortcutConflict(status.ConflictError)).FontSize(theme.FontCaption).TextColor(pal.Danger)
+				}
+			})
+		})
+
+		// 2. 在输入框底部显示截图快捷按钮（联动 Wave 0 Prefs.ScreenshotInComposer）
+		showInComposer := cfg.ShowInComposer
+		if p.app != nil {
+			showInComposer = p.app.Prefs.ShowScreenshotInComposer()
+		}
+		kit.SettingsRow(c, m.ShotComposerBtnTitle(), m.ShotComposerBtnDetail(), pal, func() {
+			kit.SettingsSwitch(c, "shot-in-composer", m.ShotComposerBtnTitle(), showInComposer, reduced, pal, func(on bool) {
+				p.mu.Lock()
+				p.settings.ShowInComposer = on
+				updated := p.settings
+				p.mu.Unlock()
+				if p.app != nil {
+					p.app.Prefs.ScreenshotInComposer = state.BoolPtr(on)
+					p.app.SavePreferences()
+					if p.app.Bus.NotifyPopoutWindows != nil {
+						p.app.Bus.NotifyPopoutWindows()
+					}
+				}
+				p.saveSettings(updated)
+			})
+		})
+
+		// 3. 截屏后自动保存文件
+		kit.SettingsRow(c, m.ShotAutoSaveTitle(), m.ShotAutoSaveDetail(), pal, func() {
+			kit.SettingsSwitch(c, "shot-autosave", m.ShotAutoSaveTitle(), cfg.AutoSave, reduced, pal, func(on bool) {
+				p.mu.Lock()
+				p.settings.AutoSave = on
+				updated := p.settings
+				p.mu.Unlock()
+				p.saveSettings(updated)
+			})
+		})
+
+		// 4. 默认保存目录
+		saveDirDisplay := cfg.SaveDir
+		if saveDirDisplay == "" {
+			saveDirDisplay = m.ShotSaveDirDefault()
+		}
+		kit.SettingsRow(c, m.ShotSaveDirTitle(), saveDirDisplay, pal, func() {
+			ui.Row(c.Key("shot-dir-row")).AlignItems(ui.Center).Gap(6).Children(func() {
+				action.Button(c, pal, action.ButtonSpec{
+					Key:     "shot-dir-pick",
+					Label:   m.ShotSaveDirChoose(),
+					Tone:    action.ToneOutline,
+					Size:    action.SizeXS,
+					OnClick: func() { p.pickSaveDir(m) },
+				})
+				if cfg.SaveDir != "" {
+					action.Button(c, pal, action.ButtonSpec{
+						Key:   "shot-dir-clear",
+						Label: m.ShotSaveDirClear(),
+						Tone:  action.ToneOutline,
+						Size:  action.SizeXS,
+						OnClick: func() {
+							p.mu.Lock()
+							p.settings.SaveDir = ""
+							updated := p.settings
+							p.mu.Unlock()
+							p.saveSettings(updated)
+						},
+					})
+				}
+			})
+		})
+
+		// 5. macOS 屏幕录制权限状态与后台引导（绝不在主线程调 permissionflow）
+		if runtime.GOOS == "darwin" {
+			permText := m.ShotPermissionDenied()
+			if p.permGranted.Load() {
+				permText = m.ShotPermissionGranted()
+			}
+			kit.SettingsRow(c, m.ShotPermissionTitle(), permText, pal, func() {
+				action.Button(c, pal, action.ButtonSpec{
+					Key:     "shot-perm-guide",
+					Label:   m.ShotPermissionGuide(),
+					Tone:    action.ToneOutline,
+					Size:    action.SizeXS,
+					OnClick: func() { p.openPermissionGuideAsync() },
+				})
+			})
+		}
+
+		// 6. 立即截屏快捷触发按钮
+		kit.SettingsRow(c, m.ShotTriggerNow(), m.ShotHintPick(), pal, func() {
+			action.Button(c, pal, action.ButtonSpec{
+				Key:     "shot-trigger-now",
+				Label:   m.ShotTriggerNow(),
+				Tone:    action.ToneAccent,
+				Size:    action.SizeXS,
+				OnClick: func() { p.TriggerCapture() },
+			})
+		})
+	})
+}
+
+func (p *Plugin) applyShortcut(raw string) {
+	norm := domain.NormalizeShortcut(raw)
+	p.mu.Lock()
+	p.settings.Shortcut = norm
+	ctrl := p.hotkeys
+	updated := p.settings
+	p.mu.Unlock()
+
+	p.uiMu.Lock()
+	p.shortcutDraft = norm
+	p.uiMu.Unlock()
+
+	if ctrl != nil {
+		st, _ := ctrl.Bind(norm, func() { p.TriggerCapture() })
+		if st.Conflict {
+			p.notifyToast(locales.ShotShortcutConflict(st.ConflictError), true)
+		}
+	}
+	p.saveSettings(updated)
+	p.requestRepaint()
+}
+
+func (p *Plugin) pickSaveDir(m locales.Messages) {
+	openDir := mygo.Dialog.Open
+	if p.app != nil && p.app.OpenDirDialog != nil {
+		openDir = p.app.OpenDirDialog
+	}
+	go func() {
+		dirs, err := openDir(mygo.OpenDialogOptions{
+			Title:     m.ShotSaveDirChoose(),
+			Directory: true,
+		})
+		if err != nil || len(dirs) == 0 {
+			return
+		}
+		p.dispatch(func() {
+			p.mu.Lock()
+			p.settings.SaveDir = dirs[0]
+			updated := p.settings
+			p.mu.Unlock()
+			p.saveSettings(updated)
+		})
+	}()
+}

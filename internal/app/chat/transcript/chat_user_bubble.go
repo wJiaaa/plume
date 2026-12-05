@@ -61,7 +61,7 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 			if name == "" {
 				name = msgs.ChatImageAttachmentFallback()
 			}
-			lbImages = append(lbImages, state.LightboxImage{Title: name, Path: img.Path})
+			lbImages = append(lbImages, state.LightboxImage{Title: name, Path: img.Path, FromBubble: true})
 		}
 	}
 

@@ -241,11 +241,21 @@ func ensureDirWriteDeny(target string, sid *windows.SID, inherit uint32) {
 
 func denyProtectedSubdirsForSID(wsRoot, dataDir string, scratchDirs []string, wsSID *windows.SID) {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		for _, sub := range []string{".ssh", ".aws", ".gnupg"} {
+		dirTargets := []string{
+			".ssh", ".aws", ".gnupg",
+			filepath.Join(".config", "git"),
+			filepath.Join("Documents", "PowerShell"),
+			filepath.Join("Documents", "WindowsPowerShell"),
+		}
+		for _, sub := range dirTargets {
 			p := filepath.Join(home, sub)
 			if workspace.WithinOrIs(wsRoot, p) {
-				ensureDirWriteDeny(p, wsSID, winContainerObjectInh)
+				denyPathOrNearestParent(wsRoot, p, wsSID, winContainerObjectInh)
 			}
+		}
+		gitCfg := filepath.Join(home, ".gitconfig")
+		if workspace.WithinOrIs(wsRoot, gitCfg) {
+			denyPathOrNearestParent(wsRoot, gitCfg, wsSID, windows.NO_INHERITANCE)
 		}
 	}
 	if strings.TrimSpace(dataDir) == "" || !workspace.WithinOrIs(wsRoot, dataDir) {
@@ -270,6 +280,30 @@ func denyProtectedSubdirsForSID(wsRoot, dataDir string, scratchDirs []string, ws
 			continue
 		}
 		ensureDirWriteDeny(child, wsSID, winContainerObjectInh)
+	}
+}
+
+// denyPathOrNearestParent 对已存在的保护目标施加指定继承模式的 DENY ACE；
+// 若目标尚不存在，则沿父链定位位于 wsRoot 内的最近已存在祖先目录并施加非继承 DENY，防止受限进程凭空创建敏感文件/配置目录。
+func denyPathOrNearestParent(wsRoot, target string, wsSID *windows.SID, existInherit uint32) {
+	if _, err := os.Stat(target); err == nil {
+		ensureDirWriteDeny(target, wsSID, existInherit)
+		return
+	}
+	cur := filepath.Dir(filepath.Clean(target))
+	for {
+		if cur == "" || !workspace.WithinOrIs(wsRoot, cur) {
+			return
+		}
+		if info, err := os.Stat(cur); err == nil && info.IsDir() {
+			ensureDirWriteDeny(cur, wsSID, windows.NO_INHERITANCE)
+			return
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return
+		}
+		cur = parent
 	}
 }
 

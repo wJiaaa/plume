@@ -36,9 +36,23 @@ func (m *Manager) CaptureBeforeToolWrite(absPath, dataDir string) (release func(
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
-	canon := workspace.Canonical(absPath)
-	if workspace.IsSecretPath(canon) || (dataDir != "" && workspace.IsDataDirPath(dataDir, canon)) {
+	cleanPath := filepath.Clean(absPath)
+	// 必须在 Canonical（会解引用软链）之前先执行 os.Lstat，否则目标软链会被解析为真实文件导致绕过检测。
+	preInfo, preErr := os.Lstat(cleanPath)
+	if preErr == nil {
+		if preInfo.Mode()&os.ModeSymlink != 0 || !preInfo.Mode().IsRegular() {
+			return release, nil, nil, "目标为符号链接或非普通文件，未保存快照", nil
+		}
+	} else if !os.IsNotExist(preErr) {
+		return release, nil, nil, "读取原文件状态失败，未保存快照", nil
+	}
+	canon := workspace.Canonical(cleanPath)
+	if workspace.IsSecretPath(cleanPath) || workspace.IsSecretPath(canon) ||
+		(dataDir != "" && (workspace.IsDataDirPath(dataDir, cleanPath) || workspace.IsDataDirPath(dataDir, canon))) {
 		return release, nil, nil, "涉及敏感凭据文件，未保存可自动撤销快照", nil
+	}
+	if preErr != nil && os.IsNotExist(preErr) {
+		return release, nil, nil, "", nil
 	}
 	info, serr := os.Lstat(canon)
 	if serr != nil {
@@ -54,6 +68,9 @@ func (m *Manager) CaptureBeforeToolWrite(absPath, dataDir string) (release func(
 		return release, nil, nil, "原文件超过 2 MiB，未保存快照", nil
 	}
 	id, _ := statFileIdentity(canon)
+	if id != nil && id.Nlink > 1 {
+		return release, nil, nil, "目标包含硬链接，未保存可自动撤销快照", nil
+	}
 	raw, rerr := os.ReadFile(canon)
 	if rerr != nil {
 		return release, nil, nil, "读取原文件内容失败，未保存快照", nil

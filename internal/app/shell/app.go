@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"plume/internal/app/state"
 	"sync"
@@ -233,4 +234,56 @@ func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
 	}
 	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，默认走 Messages 协议。
 	return anthropic.NewAnthropic(anthropic.AnthropicConfig{BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Model: modelID, Provider: "magpie"})
+}
+
+func (a *app) recordTouchedFile(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
+	sessionops.RecordTouchedFile(view, cwd, toolName, input, diffPath)
+}
+
+func (a *app) newMessage(mine bool, text string, at time.Time) *state.ChatMessage {
+	a.NextMsgID++
+	return &state.ChatMessage{Id: a.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
+}
+
+func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
+	return sessionops.StoredMessage(&a.App, rec)
+}
+
+// reloadSessions 重读侧栏的会话列表：新建会话、一轮结束后标题和顺序会变。
+func (a *app) reloadSessions() {
+	sessionops.ReloadSessions(&a.App)
+}
+
+func bind0(s *state.App, fn func(*state.App)) func()             { return func() { fn(s) } }
+func bind0R[R any](s *state.App, fn func(*state.App) R) func() R { return func() R { return fn(s) } }
+func bind0R2[R1, R2 any](s *state.App, fn func(*state.App) (R1, R2)) func() (R1, R2) {
+	return func() (R1, R2) { return fn(s) }
+}
+func bind0R3[R1, R2, R3 any](s *state.App, fn func(*state.App) (R1, R2, R3)) func() (R1, R2, R3) {
+	return func() (R1, R2, R3) { return fn(s) }
+}
+func bind1[A any](s *state.App, fn func(*state.App, A)) func(A) { return func(x A) { fn(s, x) } }
+func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
+	return func(x A) R { return fn(s, x) }
+}
+func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
+	return func(x A) (R1, R2) { return fn(s, x) }
+}
+func bind2[A, B any](s *state.App, fn func(*state.App, A, B)) func(A, B) {
+	return func(x A, y B) { fn(s, x, y) }
+}
+func bind2R[A, B, R any](s *state.App, fn func(*state.App, A, B) R) func(A, B) R {
+	return func(x A, y B) R { return fn(s, x, y) }
+}
+func bind2R2[A, B, R1, R2 any](s *state.App, fn func(*state.App, A, B) (R1, R2)) func(A, B) (R1, R2) {
+	return func(x A, y B) (R1, R2) { return fn(s, x, y) }
+}
+func bind3[A, B, C any](s *state.App, fn func(*state.App, A, B, C)) func(A, B, C) {
+	return func(x A, y B, z C) { fn(s, x, y, z) }
+}
+func bind4[A, B, C, D any](s *state.App, fn func(*state.App, A, B, C, D)) func(A, B, C, D) {
+	return func(x A, y B, z C, w D) { fn(s, x, y, z, w) }
+}
+func bindVar1[A any](s *state.App, fn func(*state.App, ...A)) func(...A) {
+	return func(xs ...A) { fn(s, xs...) }
 }

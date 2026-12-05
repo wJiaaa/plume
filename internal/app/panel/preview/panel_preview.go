@@ -164,28 +164,32 @@ func (a *view) loadFilePreview(st *state.PreviewPanelState) {
 }
 
 func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts previewLoadOpts) {
-	if st == nil || st.Path == "" {
+	if st == nil {
+		return
+	}
+	if st.Path == "" {
+		if st.DocMemoryID != "" {
+			a.loadMemoryDocumentPreview(st, "")
+		}
 		return
 	}
 	st.StopLoad()
 	ctx, cancel := context.WithCancel(context.Background())
 	st.LoadCtx, st.LoadCancel = ctx, cancel
 	st.LoadGen++
-	gen := st.LoadGen
+	gen, reqSlice, reqForceFull := st.LoadGen, st.TextSlice, st.TextForceFull
 	st.Loading = true
 	if !opts.keepTextSlice {
-		st.TextSlice = state.PreviewSliceFull
-		st.TextForceFull = false
+		st.TextSlice, st.TextForceFull = state.PreviewSliceFull, false
+		reqSlice, reqForceFull = state.PreviewSliceFull, false
 	}
-	reqSlice := st.TextSlice
-	reqForceFull := st.TextForceFull
 	if !opts.keepContent {
 		st.CleanupMedia()
 		clearPreviewPayload(st)
 		st.Mode = state.PreviewLoading
 		st.ContentGen++
 	}
-	filePath := st.Path
+	filePath, ownerSID := st.Path, a.ownerSessionForPreviewState(st)
 	wsRoots := a.currentWorkspaceRoots()
 	if err := workspace.IsSafeLocalPreviewPath(filePath, wsRoots); err != nil {
 		st.Loading = false
@@ -329,6 +333,11 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 				st.ModTime = modTime
 				st.Mode = state.PreviewPDF
 			})
+			return
+		}
+		// 办公文档与 SQLite 只读预览（XLSX/XLSB/XLS/ODS/SQLite 走 docgrid，DOCX/PPTX 走受限只读 WebView）。
+		if isPreviewDocumentExt(ext) {
+			a.loadDiskDocumentPreview(ctx, st, ownerSID, filePath, size, modTime, commit, commitError)
 			return
 		}
 

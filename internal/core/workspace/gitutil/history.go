@@ -210,6 +210,17 @@ func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChang
 }
 
 func diffTreeFileDetail(ctx context.Context, root, base, head string, ch RefFileChange) (FileDiffDetail, error) {
+	if IsDiffImagePath(ch.Path) {
+		img, err := LoadRefImageDiff(ctx, root, base, head, ch)
+		if err != nil {
+			return FileDiffDetail{}, err
+		}
+		sz := img.NewSize
+		if sz <= 0 {
+			sz = img.OldSize
+		}
+		return FileDiffDetail{Binary: true, SizeBytes: sz, IsImage: true, ImageData: &img}, nil
+	}
 	if ch.Binary {
 		return FileDiffDetail{Binary: true}, nil
 	}

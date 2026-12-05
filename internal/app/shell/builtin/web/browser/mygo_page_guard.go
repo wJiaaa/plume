@@ -1,0 +1,155 @@
+// mygo_page_guard.go 实现内置浏览器的导航安全校验与带尺寸真弹窗守卫：
+// 强制 Untrusted:true、仅放行 http/https、挂全拒权限与导航拦截，以及 Agent 模式跨源与私网跳转阻断。
+package browser
+
+import (
+	"net/url"
+	"strings"
+
+	"github.com/egoist/mygo"
+
+	domain "plume/internal/plugin/builtin/web/browser"
+)
+
+// popupPageAdapter 抽象 *mygo.Page 的安全守卫挂接面，便于无头回归测试验证真弹窗全拒权限与导航拦截。
+type popupPageAdapter interface {
+	SetPermissionHandler(fn func(req mygo.PermissionRequest) bool)
+	SetWindowOpenHandler(fn func(req mygo.WindowOpenRequest) *mygo.WindowOptions)
+	OnWillNavigate(fn func(e *mygo.NavigateEvent)) (off func())
+}
+
+// buildPopupWindowOptions 构造带尺寸真弹窗的安全 WindowOptions（显式 Untrusted:true）。
+// 仅在 URL 已通过 ResolveTarget 校验为 http/https 后允许创建，绝不放行 file://、javascript: 或 plume-preview://。
+func buildPopupWindowOptions(req mygo.WindowOpenRequest, parent *mygo.Window, sess *mygo.Session) *mygo.WindowOptions {
+	target, err := domain.ResolveTarget(req.URL, domain.PolicyOptions{})
+	if err != nil || target.Kind != domain.TargetHTTP {
+		return nil
+	}
+	w, h := max(req.Width, 360), max(req.Height, 260)
+	return &mygo.WindowOptions{
+		Title:  target.DisplayLabel,
+		Width:  w,
+		Height: h,
+		Parent: parent,
+		Page: mygo.PageOptions{
+			Session:   sess,
+			Untrusted: true,
+			DevTools:  mygo.DevToolsEnabled,
+		},
+	}
+}
+
+// isAllowedPopupNavURL 判断真弹窗内允许导航的 URL：仅放行 http/https 与 about:blank。
+func isAllowedPopupNavURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	lower := strings.ToLower(trimmed)
+	if lower == "about:blank" {
+		return true
+	}
+	_, _, _, ok := domain.NormalizeOrigin(trimmed)
+	return ok
+}
+
+// configurePopupPage 为真弹窗页面强制挂载全拒权限、禁止二次弹窗与仅放行 http/https 的 OnWillNavigate 守卫。
+func configurePopupPage(pg popupPageAdapter) {
+	if pg == nil {
+		return
+	}
+	pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
+	pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+	pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		if e == nil {
+			return
+		}
+		if !isAllowedPopupNavURL(e.URL) {
+			e.PreventDefault()
+		}
+	})
+}
+
+// handleWindowOpen 统一处理页面 window.open 分流：带尺寸真弹窗仅放行 http/https 且强制 Untrusted:true；
+// 无尺寸或 target=_blank 走后台标签分流（禁止本地 HTML 且以 fromAgent:false 打开）。
+func (p *mygoPage) handleWindowOpen(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+	if req.Width > 0 || req.Height > 0 {
+		var parent *mygo.Window
+		if p.driver != nil && p.driver.app != nil && p.driver.app.Bus.MainWindow != nil {
+			parent = p.driver.app.Bus.MainWindow()
+		}
+		var sess *mygo.Session
+		if p.driver != nil {
+			sess = p.driver.Session()
+		}
+		opts := buildPopupWindowOptions(req, parent, sess)
+		if opts == nil {
+			return nil
+		}
+		if p.driver != nil {
+			p.driver.markPendingPopup()
+		}
+		return opts
+	}
+	rawURL := strings.TrimSpace(req.URL)
+	if rawURL == "" {
+		return nil
+	}
+	p.mu.Lock()
+	agentMode := p.agentMode
+	p.mu.Unlock()
+	if agentMode {
+		allowed, reason := p.shouldAllowNavigation(rawURL)
+		if !allowed {
+			if reason == "" {
+				reason = "Agent 模式下已拦截未获批的 window.open 跳转，请先通过 browser_open 审批"
+			}
+			p.mu.Lock()
+			p.lastBlockedNav = reason
+			p.mu.Unlock()
+			p.notifyUI()
+			return nil
+		}
+	}
+	if p.driver != nil && p.driver.onBgOpen != nil {
+		go p.driver.onBgOpen(p.sessionID, rawURL)
+	}
+	return nil
+}
+
+// shouldAllowNavigation 校验主标签页的 OnWillNavigate 目标地址：
+//  1. 非 Agent 模式：仅放行 http/https、about:blank/srcdoc 与本页专属 plume-local 令牌（严禁跨令牌或 file:///plume-preview://）；
+//  2. Agent 模式：额外经 domain.CheckAgentNavigation 拦截未获批跨源跳转及私网/回环跳转。
+func (p *mygoPage) shouldAllowNavigation(rawURL string) (bool, string) {
+	trimmed := strings.TrimSpace(rawURL)
+	lower := strings.ToLower(trimmed)
+
+	p.mu.Lock()
+	agentMode := p.agentMode
+	curURL := p.lastURL
+	localTok := p.localToken
+	p.mu.Unlock()
+
+	if lower == "about:blank" || lower == "about:srcdoc" {
+		return true, ""
+	}
+	if strings.HasPrefix(lower, domain.LocalScheme+"://") {
+		u, err := url.Parse(lower)
+		if err == nil && localTok != "" && strings.EqualFold(u.Host, localTok) {
+			return true, ""
+		}
+		return false, "跨页或未授权的 plume-local 跳转已被拦截"
+	}
+	if _, _, _, isHTTP := domain.NormalizeOrigin(trimmed); !isHTTP {
+		return false, "已拦截非 http/https 协议跳转"
+	}
+	if !agentMode {
+		return true, ""
+	}
+	if localTok != "" && curURL == "" {
+		curURL = domain.LocalScheme + "://" + localTok + "/index.html"
+	}
+	return domain.CheckAgentNavigation(curURL, trimmed, func(origin string) bool {
+		if p.driver == nil {
+			return false
+		}
+		return p.driver.isOriginApproved(p.sessionID, origin)
+	})
+}

@@ -109,6 +109,7 @@ type Agent struct {
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
 	repWatch    map[string]*guard.RepetitionWatch
+	spendTrack  *compaction.SpendPrefixTracker
 }
 
 func New(store *session.Store) *Agent {
@@ -191,10 +192,8 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	recovery := guard.NewRecoveryTracker()
 	awaitWatch := guard.NewAwaitWatch()
 	var nextSyntheticNote string
-	pendingContinue := req.Continue
-	steeredInTurn := false
+	pendingContinue, steeredInTurn, retryingStep := req.Continue, false, false
 	var overflow compaction.OverflowState
-	retryingStep := false
 	var lastReqAt time.Time
 
 	for step := 0; step < maxSteps; step++ {
@@ -245,7 +244,8 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		head := session.DraftHead{Provider: req.ProviderID, Model: req.ModelID, Timestamp: startedAt}
 		stepCB := a.wrapStepCallbacks(turn, step, cb)
-		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
+		reply, thinkingMS, discardedOut, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
+		stepSpend := buildStepSpendContext(prepared, ctxRec, discardedOut)
 		a.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if a.tryRecoverContextOverflow(ctx, model, req, cb, turn, step, history, &ctxRec, modelErr, &overflow) {
 			if lc.OnStepRetry != nil {
@@ -271,7 +271,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息（清理失败不影响本次中止返回）。
 			result.Reply.StopReason = llm.StopAborted
 			_ = a.store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
-			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
 			return result, nil
 		}
@@ -301,12 +301,12 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			if lc.OnStopFailure != nil {
 				lc.OnStopFailure(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), errText)
 			}
-			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 			return result, modelErr
 		}
 
 		calls := reply.ToolUses()
-		if handled, cont, stopReason, stopErr, hErr := a.handleAbnormalReply(ctx, req, reply, calls, thinkingMS, cb, recovery, &nextSyntheticNote); handled {
+		if handled, cont, stopReason, stopErr, hErr := a.handleAbnormalReply(ctx, req, reply, calls, thinkingMS, stepSpend, cb, recovery, &nextSyntheticNote); handled {
 			if hErr != nil {
 				result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, hErr.Error())
 				return result, hErr
@@ -324,7 +324,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 
 		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || a.registry == nil {
-			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 			if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
 				recovery.ResetNormalProgress()
 				repWatch.ResetForNewUserTurn()
@@ -352,7 +352,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 
 		// 自愈 4：批量 ≥2 个工具同时缺失 required 必填参数时整批拦截不执行，并回调 OnToolDone 避免界面卡死。
 		if guard.IsArgumentsLost(calls, a.toolSchemaOf) {
-			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0)
+			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 			note, exhausted, reason := recovery.OnArgumentsLost()
 			errRes := rejectedBatchResults(calls, "Missing required tool arguments; batch skipped.")
 			emitRejectedToolBatch(calls, errRes, cb)
@@ -367,7 +367,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			continue
 		}
 		recovery.ResetNormalProgress()
-		stalledReason, stepNote, term, err := a.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, repWatch, awaitWatch, recovery, wfTrack)
+		stalledReason, stepNote, term, err := a.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, stepSpend, repWatch, awaitWatch, recovery, wfTrack)
 		if err != nil {
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
 			return result, err

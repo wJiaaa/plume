@@ -201,8 +201,14 @@ func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiS
 			ui.Text(c, desc).FontSize(theme.FontSmall).LineHeight(1.45).TextColor(pal.InkMuted)
 		}
 
-		// 3. 控制行：Git Worktree 开关 + 模型选择 + 思考档位选择。
-		p.buildLaunchOptionsRow(c, pal, txt, cardKey, draft, reduced)
+		// 3. 控制行：Git Worktree 开关（仅 Git 项目展示）+ 模型选择 + 思考档位选择。
+		showWT := p.canShowWorktreeOption(sessionID)
+		if !showWT {
+			p.uiMu.Lock()
+			draft.useWorktree = false
+			p.uiMu.Unlock()
+		}
+		p.buildLaunchOptionsRow(c, pal, txt, cardKey, draft, showWT, reduced)
 
 		// 4. 内联启动错误提示（绝不静默吞错）。
 		p.uiMu.Lock()
@@ -327,7 +333,7 @@ func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Propo
 	}
 	draft.starting = true
 	draft.errText = ""
-	modelID, effort, useWT := draft.modelID, draft.thinkingEffort, draft.useWorktree
+	modelID, effort, useWT := draft.modelID, draft.thinkingEffort, draft.useWorktree && p.canShowWorktreeOption(originSessionID)
 	p.uiMu.Unlock()
 
 	run := func() {

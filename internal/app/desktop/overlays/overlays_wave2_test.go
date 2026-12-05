@@ -1,8 +1,14 @@
 package overlays
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -186,5 +192,119 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	}
 	if strings.Contains(a.Input, "secret_token_1234567890") || strings.Contains(a.Input, "sk-abcdefghijklmno") || strings.Contains(a.Input, "alice:pass123") {
 		t.Fatalf("排查草稿必须脱敏凭据信息，got=%q", a.Input)
+	}
+}
+
+func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
+	dir := t.TempDir()
+	called := map[string]bool{}
+	a := &state.App{
+		CurrentID: "s1",
+		Sessions:  []session.Summary{{ID: "s1", CWD: dir}},
+		Bus: state.Bus{
+			TogglePanelKindShortcut: func(_ *ui.Context, kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
+			OpenFilesPanel:          func(*ui.Context) { called["files"] = true },
+			OpenGitPanel:            func(*ui.Context) { called["git"] = true },
+			OpenSkinStudioPanel:     func(*ui.Context) { called["skin"] = true },
+			ProjectNameForSession:   func(session.Summary) string { return "" },
+		},
+	}
+	v := &view{App: a}
+	entries := v.cmdKEntries(locales.In("zh-Hans"), "")
+	byID := map[string]CmdKEntry{}
+	for _, e := range entries {
+		byID[e.ID] = e
+	}
+
+	for _, id := range []string{"act-panel", "act-files-panel", "act-git-panel", "act-skin-studio"} {
+		e, ok := byID[id]
+		if !ok {
+			t.Fatalf("Cmd+K 缺少预期动作 %q", id)
+		}
+		a.AgentRuntime.SidebarNav.SwitchTo("extensions")
+		a.ActivePluginRailPage = "usage"
+		e.Run(nil)
+		if a.AgentRuntime.SidebarNav.IsExtensions() || a.ActivePluginRailPage != "" {
+			t.Fatalf("执行 Cmd+K 动作 %q 后必须离开扩展页与插件独立页：ext=%v rail=%q",
+				id, a.AgentRuntime.SidebarNav.IsExtensions(), a.ActivePluginRailPage)
+		}
+	}
+	for _, k := range []string{"term", "files", "git", "skin"} {
+		if !called[k] {
+			t.Fatalf("Cmd+K 动作 %q 未触发对应面板回调", k)
+		}
+	}
+}
+
+func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	insideImg := filepath.Join(root, "inside.png")
+	outsideImg := filepath.Join(outside, "escape.png")
+
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 120, G: 180, B: 240, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(insideImg, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsideImg, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotSrc string
+	var gotFromBubble bool
+	annotateCalls := 0
+	a := &state.App{
+		CurrentID: "s1",
+		Bus: state.Bus{
+			OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
+				annotateCalls++
+				gotSrc = src
+				gotFromBubble = fromBubble
+			},
+		},
+	}
+	p := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	tester := ui.NewTester(func(c *ui.Context) {
+		(&view{App: a}).buildImageLightbox(c, p)
+	}, 900, 640)
+	tester.SetLocale("zh-Hans")
+
+	// 1. 生图画廊图片（Root == "" 且 FromBubble == false）：不得再因 Root == "" 误判为气泡图。
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "gallery.png", Path: insideImg, FromBubble: false}}, 0)
+	tester.Frame()
+	if err := tester.Click("标注"); err != nil {
+		t.Fatalf("点击标注按钮失败: %v", err)
+	}
+	tester.Frame()
+	if annotateCalls != 1 || gotFromBubble {
+		t.Fatalf("画廊图不应误判为气泡图：calls=%d fromBubble=%v", annotateCalls, gotFromBubble)
+	}
+
+	// 2. 气泡图片（FromBubble == true）：正确透传 fromBubble=true。
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "bubble.png", Path: insideImg, FromBubble: true}}, 0)
+	tester.Frame()
+	if err := tester.Click("标注"); err != nil {
+		t.Fatalf("点击气泡图标注失败: %v", err)
+	}
+	tester.Frame()
+	if annotateCalls != 2 || !gotFromBubble {
+		t.Fatalf("气泡图应透传 fromBubble=true：calls=%d fromBubble=%v", annotateCalls, gotFromBubble)
+	}
+
+	// 3. 携带 Root 的图片若 Path 越界出 Root：必须拦截并弹错，绝不调用 OpenLightboxAnnotate。
+	a.PendingToasts = nil
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "escape.png", Path: outsideImg, Root: root, FromBubble: false}}, 0)
+	tester.Frame()
+	if err := tester.Click("标注"); err != nil {
+		t.Fatalf("点击越界图标注按钮失败: %v", err)
+	}
+	tester.Frame()
+	if annotateCalls != 2 || len(a.PendingToasts) == 0 || a.PendingToasts[0].Type != "error" {
+		t.Fatalf("越界 Root 路径必须被校验拦截并报错：calls=%d toasts=%+v gotSrc=%q", annotateCalls, a.PendingToasts, gotSrc)
 	}
 }

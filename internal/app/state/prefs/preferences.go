@@ -147,6 +147,14 @@ type Preferences struct {
 	Plugins map[string]PluginPref `json:"plugins,omitempty"`
 	// ChatSplitRatio 记住双会话分屏的左右宽度比例（默认 0.5，合法区间 [0.2, 0.8]）。
 	ChatSplitRatio float32 `json:"chatSplitRatio,omitempty"`
+	// Grain 控制全局微噪点磨砂质感（"" 关闭，"grain" 开启），与首页背景图解耦。
+	Grain string `json:"grain,omitempty"`
+	// ChatBackground 持久化全局首页/对话区背景图及滤镜、铺放、浓度与显示位置。
+	ChatBackground *ChatBackgroundPrefs `json:"chatBackground,omitempty"`
+	// WorktreeByProject 按项目 ID 记忆新对话是否默认开启 Git Worktree 隔离。
+	WorktreeByProject map[string]bool `json:"worktreeByProject,omitempty"`
+	// ScreenshotInComposer 控制输入框底部是否显示全局截图快捷相机按钮（缺省 nil 表示关闭）。
+	ScreenshotInComposer *bool `json:"screenshotInComposer,omitempty"`
 }
 
 // savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。

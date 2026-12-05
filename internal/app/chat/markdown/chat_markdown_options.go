@@ -179,6 +179,7 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 
 	if !b.Bound {
 		b.Bound = true
+		a.bindRichMarkdownOptions(opts, b, kind, true)
 		hoverAnim := anim.HoverFadeAnimation()
 		opts.FileActionBar = func(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
 			return filelink.MarkdownFileActionBar(c, link, actions, start, lineH, b.P, a.ReduceMotion(c))

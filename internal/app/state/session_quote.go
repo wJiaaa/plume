@@ -2,6 +2,7 @@
 package state
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"time"
@@ -150,14 +151,38 @@ func (m *ChatMessage) ReplyChunkReady() bool {
 	return !m.Streamed || m.ReplyRevealedOnce
 }
 
-// settledReplyDoc 返回或惰性构建缓存的 PreparedDocument；不足切分阈值时返回 nil。
+// SessionNativeUIStates 缓存单个会话从 SQLite 加载的原生界面块持久状态与运行期内存态。
+type SessionNativeUIStates struct {
+	Raw     map[string]json.RawMessage
+	Live    map[string]any // blockKey -> *nativeui.BlockState（由渲染层惰性解码，保持 state 包零耦合）
+	Loaded  bool
+	Loading bool
+}
+
+// IsNativeUIPluginEnabled 判断内置插件 plume.native-ui 当前是否启用；未挂载插件注册表时默认启用。
+func (a *App) IsNativeUIPluginEnabled() bool {
+	if a == nil || a.AgentRuntime.Plugins == nil {
+		return true
+	}
+	if _, exists := a.AgentRuntime.Plugins.Plugin("plume.native-ui"); !exists {
+		return true
+	}
+	return a.AgentRuntime.Plugins.IsEnabled("plume.native-ui")
+}
+
+// SettledReplyDoc 返回或惰性构建缓存的 PreparedDocument；不足切分阈值时返回 nil。
 func (m *ChatMessage) SettledReplyDoc() *markdown.PreparedDocument {
-	if !m.ReplyChunkReady() || len(m.Text) < ReplyChunkMinBytes {
+	return m.SettledReplyDocFor(m.Text)
+}
+
+// SettledReplyDocFor 针对指定展示文本（如已剥离 :followup 后的正文）返回或惰性构建缓存的 PreparedDocument。
+func (m *ChatMessage) SettledReplyDocFor(src string) *markdown.PreparedDocument {
+	if !m.ReplyChunkReady() || len(src) < ReplyChunkMinBytes {
 		return nil
 	}
-	if m.ReplyChunks == nil || m.ReplyChunksText != m.Text {
-		m.ReplyChunks = markdown.PrepareDocument(m.Text, parser.Default, ReplyChunkMinBytes, ReplyChunkMinBlocks, ReplyChunkTargetWeight)
-		m.ReplyChunksText = m.Text
+	if m.ReplyChunks == nil || m.ReplyChunksText != src {
+		m.ReplyChunks = markdown.PrepareDocument(src, parser.Default|parser.ExtDollarMath, ReplyChunkMinBytes, ReplyChunkMinBlocks, ReplyChunkTargetWeight)
+		m.ReplyChunksText = src
 	}
 	if m.ReplyChunks.ChunkCount() <= 1 {
 		return nil

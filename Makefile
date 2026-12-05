@@ -91,7 +91,7 @@ race: ## L3/CI 全仓竞态校验（并发执行，本地默认启用 Go 缓存�
 	@rflags=""; \
 	if [ "$${PLUME_NO_CACHE:-0}" = "1" ] || [ -n "$${CI:-}" ]; then rflags="-count=1"; fi; \
 	(cd pkg && go test -race $$rflags ./...) & p1=$$!; \
-	go test -race $$rflags ./internal/infra/... ./internal/core/... ./internal/plugin/... ./internal/ui/... ./internal/app/state/... ./internal/app/panel/... ./internal/app/settings/... ./internal/app/desktop/... ./internal/app/sidebar/... ./internal/app/chat/... & p2=$$!; \
+	go test -race $$rflags $$(GOWORK=off go list ./... | grep -v -E '^plume(/internal/app/shell)?$$') & p2=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 build: ## 构建当前平台原生桌面安装包（跳过 DMG）

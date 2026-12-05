@@ -118,3 +118,60 @@ func (p Preferences) ResolvedChatSplitRatio() float32 {
 	}
 	return min(max(p.ChatSplitRatio, MinChatSplitRatio), MaxChatSplitRatio)
 }
+
+// ChatBackgroundPrefs 持久化全局背景图配置（文件存于 <dataDir>/backgrounds/）。
+type ChatBackgroundPrefs struct {
+	File      string  `json:"file,omitempty"`
+	Fit       string  `json:"fit,omitempty"`      // "cover" | "tile"
+	Strength  float64 `json:"strength,omitempty"` // [0.05, 0.65]，默认 0.24
+	Effect    string  `json:"effect,omitempty"`   // none|dither|ascii|halftone|scanlines|grid|haze
+	OnNewChat *bool   `json:"onNewChat,omitempty"`
+	InChat    *bool   `json:"inChat,omitempty"`
+}
+
+// GrainEnabled 返回是否开启全局磨砂质感层。
+func (p Preferences) GrainEnabled() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Grain), "grain")
+}
+
+// ChatBackgroundShowOnNewChat 返回背景图是否在新对话欢迎页显示（缺省开启）。
+func (p Preferences) ChatBackgroundShowOnNewChat() bool {
+	return p.ChatBackground == nil || p.ChatBackground.OnNewChat == nil || *p.ChatBackground.OnNewChat
+}
+
+// ChatBackgroundShowInChat 返回背景图是否在已有对话区显示（缺省开启）。
+func (p Preferences) ChatBackgroundShowInChat() bool {
+	return p.ChatBackground == nil || p.ChatBackground.InChat == nil || *p.ChatBackground.InChat
+}
+
+// WorktreeEnabledForProject 返回指定项目是否记忆了新对话默认开启工作树。
+func (p Preferences) WorktreeEnabledForProject(projectID string) bool {
+	if len(p.WorktreeByProject) == 0 || strings.TrimSpace(projectID) == "" {
+		return false
+	}
+	return p.WorktreeByProject[strings.TrimSpace(projectID)]
+}
+
+// SetWorktreeForProject 记住或清除指定项目的新对话工作树开关偏好。
+func (p *Preferences) SetWorktreeForProject(projectID string, enabled bool) {
+	if p == nil {
+		return
+	}
+	id := strings.TrimSpace(projectID)
+	if id == "" {
+		return
+	}
+	if !enabled {
+		delete(p.WorktreeByProject, id)
+		return
+	}
+	if p.WorktreeByProject == nil {
+		p.WorktreeByProject = map[string]bool{}
+	}
+	p.WorktreeByProject[id] = true
+}
+
+// ShowScreenshotInComposer 返回输入框底部是否展示截图快捷按钮。
+func (p Preferences) ShowScreenshotInComposer() bool {
+	return p.ScreenshotInComposer != nil && *p.ScreenshotInComposer
+}

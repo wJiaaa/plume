@@ -14,19 +14,13 @@ func DefaultPopoutWindowFactory(opts mygo.WindowOptions) state.PopoutWindow {
 	return mygo.NewWindow(opts)
 }
 
-// hasFocusedPopoutWindow 判定当前是否有任一独立会话窗或独立面板窗正处于前台焦点，避免用户正在看独立窗口时误发系统通知。
+// hasFocusedPopoutWindow 通过原子态判定当前是否有任一独立会话窗或独立面板窗正处于前台焦点，
+// 跨线程安全，严禁无锁迭代 SessionWindows map 或 PanelWindows slice。
 func (a *view) hasFocusedPopoutWindow() bool {
-	for _, sw := range a.SessionWindows {
-		if sw != nil && !sw.Closing && sw.Win != nil && sw.Win.IsFocused() {
-			return true
-		}
+	if a == nil || a.App == nil {
+		return false
 	}
-	for _, pw := range a.PanelWindows {
-		if pw != nil && !pw.Closing && pw.Win != nil && pw.Win.IsFocused() {
-			return true
-		}
-	}
-	return false
+	return a.HasFocusedPopoutAtomic()
 }
 
 // --- 按会话保存与重启恢复面板状态 ---

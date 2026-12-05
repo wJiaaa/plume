@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证 M1+M3+M4+M5 默认注册的全部 7 个进程内原生内置插件均已激活就绪（其中 6 个带设置表单，split-view 无设置卡片）。
+	// 验证默认注册的全部 17 个进程内原生内置插件均已激活就绪。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -506,6 +506,22 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.sessions",
 		"plume.review",
 		"plume.scheduled",
+		"plume.worktree",
+		"plume.pull-requests",
+		"plume.native-ui",
+		"plume.ssh",
+		"plume.usage",
+		"plume.browser",
+		"plume.preview",
+		"plume.daily-quote",
+		"plume.image",
+		"plume.screenshot",
+	}
+	noSettingsIDs := map[string]bool{
+		"plume.split-view":  true,
+		"plume.preview":     true,
+		"plume.daily-quote": true,
+		"plume.image":       true,
 	}
 	if got := len(reg.Catalog(locales.In("zh-Hans"))); got != len(wantIDs) {
 		t.Fatalf("expected %d default builtin plugins in catalog, got %d", len(wantIDs), got)
@@ -514,11 +530,31 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		if !reg.IsEnabled(id) {
 			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
 		}
-		if id != "plume.split-view" && reg.SettingsContributorFor(id) == nil {
+		if !noSettingsIDs[id] && reg.SettingsContributorFor(id) == nil {
 			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
 		}
 	}
-	if len(reg.RailPageContributors()) != 1 {
-		t.Fatalf("expected 1 RailPageContributor (plume.scheduled), got %d", len(reg.RailPageContributors()))
+	// plume.browser 不可停用（CanDisable: false）。
+	if err := SetPluginEnabled(a, "plume.browser", false); err == nil {
+		t.Fatal("expected plume.browser to reject disabling (CanDisable=false)")
+	}
+	// plume.preview 可热停用并重新启用。
+	if err := SetPluginEnabled(a, "plume.preview", false); err != nil {
+		t.Fatalf("disable plume.preview failed: %v", err)
+	}
+	if reg.IsEnabled("plume.preview") {
+		t.Fatal("expected plume.preview disabled")
+	}
+	if err := SetPluginEnabled(a, "plume.preview", true); err != nil {
+		t.Fatalf("re-enable plume.preview failed: %v", err)
+	}
+	if a.Bus.SessionWorktreeMark == nil || a.Bus.PrepareSessionWorktreeBeforeSend == nil || a.Bus.SendDiffCommentsToAgent == nil {
+		t.Fatal("expected plume.worktree Bus callbacks wired after Init")
+	}
+	if len(reg.RailPageContributors()) != 4 {
+		t.Fatalf("expected 4 RailPageContributors (plume.scheduled + plume.pull-requests + plume.ssh + plume.image), got %d", len(reg.RailPageContributors()))
+	}
+	if reg.ActiveWelcomeLineContributor() == nil {
+		t.Fatal("expected ActiveWelcomeLineContributor (plume.daily-quote) enabled after Init")
 	}
 }

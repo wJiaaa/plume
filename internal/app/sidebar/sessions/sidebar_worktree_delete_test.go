@@ -1,0 +1,86 @@
+// sidebar_worktree_delete_test.go 验证删对话确认弹窗的 Worktree 未提交/未合并警告以及取消归档事件广播。
+package sessions
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
+)
+
+type spyArchivePlugin struct {
+	events []stateplugins.SessionEvent
+}
+
+func (s *spyArchivePlugin) Manifest() stateplugins.BuiltinManifest {
+	return stateplugins.BuiltinManifest{ID: "plume.spy-wt", DefaultEnabled: true}
+}
+func (s *spyArchivePlugin) Activate(stateplugins.HostContext) error { return nil }
+func (s *spyArchivePlugin) Deactivate(context.Context) error        { return nil }
+func (s *spyArchivePlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
+	s.events = append(s.events, ev)
+}
+
+func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testing.T) {
+	spy := &spyArchivePlugin{}
+	reg := stateplugins.NewRegistry()
+	if err := reg.Register(spy); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.ActivateAll(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &state.App{
+		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", Archived: true, MessageCount: 3}},
+	}
+	a.AgentRuntime.Plugins = reg
+	a.Bus.SessionDescendants = func(string) []string { return nil }
+	a.Bus.OnSessionArchivedOrDeleted = func(string, bool, bool) {}
+	a.Bus.WorktreeDeleteWarning = func(sid string) ([]string, int, string, bool) {
+		if sid == "s-wt" {
+			return []string{"src/app.go", "README.md"}, 2, "plume/session-aabbccdd", true
+		}
+		return nil, 0, "", false
+	}
+
+	v := &view{App: a}
+	// 1. 删除确认前应拉取并渲染未提交路径与未合并分支警告。
+	v.openSessionDeleteConfirm(a.Sessions[0])
+	if a.SessionList.ConfirmDelete == nil || !a.SessionList.ConfirmDelete.HasWorktree {
+		t.Fatal("打开删除确认框应填充 WorktreeDeleteWarning 警告信息")
+	}
+
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		v.buildSessionDeleteDialog(c, p)
+	}, 600, 480)
+	tester.Frame()
+	joined := strings.Join(tester.Texts(), "\n")
+	for _, want := range []string{"plume/session-aabbccdd", "src/app.go", "README.md", "2"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("删除确认弹窗应包含 %q，实际文本：\n%s", want, joined)
+		}
+	}
+
+	// 2. 即使 OnSessionArchivedOrDeleted 已绑定，取消归档也必须向插件广播 Archived=false 事件。
+	v.setSessionArchived("s-wt", false)
+	foundUnarchive := false
+	for _, ev := range spy.events {
+		if ev.Kind == stateplugins.EventSessionArchived && ev.SessionID == "s-wt" && !ev.Archived {
+			foundUnarchive = true
+			break
+		}
+	}
+	if !foundUnarchive {
+		t.Fatalf("取消归档应向插件广播 EventSessionArchived(Archived=false)，实际事件=%+v", spy.events)
+	}
+}

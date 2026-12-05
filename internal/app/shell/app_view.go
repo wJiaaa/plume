@@ -249,6 +249,11 @@ func (a *app) view(c *ui.Context) {
 		singleStacked := isSingleStacked(headerH, openProgress, splitOwnsPanels)
 
 		root.Children(func() {
+			if a.Bus.BuildBackdropLayer != nil {
+				ui.Box(c.Key("backdrop-host-outer")).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
+					a.Bus.BuildBackdropLayer(c, p, "outer")
+				})
+			}
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
 				sidebarrail.BuildTopToolbarControlsForPage(&a.App, c, p, !inStandalonePage, pageToolbarFn)
@@ -268,7 +273,7 @@ func (a *app) view(c *ui.Context) {
 					}
 					buildUnifiedFrame(headerH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, splitOwnsPanels, singleStacked, func() {
 						showTitle := a.hasActiveChatTitle()
-						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Children(func() {
+						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 							topRow := ui.Row(c.Key("chat-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(6).
 								Padding(0, chatPadRight, 0, 10)
 							if showTitle {
@@ -309,6 +314,11 @@ func (a *app) view(c *ui.Context) {
 		stageH := max(float32(1), winH-topBarH-kit.CardInset-2)
 
 		root.Children(func() {
+			if a.Bus.BuildBackdropLayer != nil {
+				ui.Box(c.Key("backdrop-host-outer")).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
+					a.Bus.BuildBackdropLayer(c, p, "outer")
+				})
+			}
 			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelProgress, splitOwnsPanels, singleStacked)
 			sidebarrail.BuildRail(&a.App, c, p, topBarH)
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
@@ -96,10 +97,52 @@ func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, c
 	})
 }
 
-func buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
+func wrapToolCardWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
+	if fn == nil {
+		return nil
+	}
+	return func(opts mygo.WebViewOptions) *mygo.WebView {
+		wv, err := fn(opts)
+		if err != nil {
+			return nil
+		}
+		return wv
+	}
+}
+
+func extractSessionPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
+	if win == nil {
+		return nil
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) *mygo.WebView
+	}); ok {
+		return f.NewWebView
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+	}); ok {
+		return wrapToolCardWebViewFactory(f.NewWebView)
+	}
+	return nil
+}
+
+func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
 	paneID := ""
 	if cp != nil {
 		paneID = cp.ID
+	}
+	popout := false
+	windowID := "main"
+	var newWebView func(mygo.WebViewOptions) *mygo.WebView
+	if a != nil && a.App != nil {
+		if a.RenderPopout != nil {
+			popout = true
+			windowID = fmt.Sprintf("session-%s", a.RenderPopout.SessionID)
+			newWebView = extractSessionPopoutWebViewFactory(a.RenderPopout.Win)
+		} else {
+			newWebView = wrapToolCardWebViewFactory(a.NewWebView)
+		}
 	}
 	return stateplugins.ToolCardReq{
 		PaneID:     paneID,
@@ -117,6 +160,9 @@ func buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry,
 		IsError:    tc.IsError,
 		DurationMs: tc.DurationMs,
 		Width:      width,
+		Popout:     popout,
+		WindowID:   windowID,
+		NewWebView: newWebView,
 	}
 }
 
@@ -134,7 +180,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 			hasAnsweredBy = true
 		}
 		if !hasPlugin && a.AgentRuntime.Plugins != nil {
-			if a.AgentRuntime.Plugins.FindToolCardContributor(buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
+			if a.AgentRuntime.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
 				hasPlugin = true
 			}
 		}
@@ -169,7 +215,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 
 		for idx, mb := range members {
 			if mb.Call != nil && a.AgentRuntime.Plugins != nil {
-				req := buildToolCardReqFor(cp, sid, mb.Call, width)
+				req := a.buildToolCardReqFor(cp, sid, mb.Call, width)
 				if a.AgentRuntime.Plugins.FindToolCardContributor(req) != nil {
 					flushPending(false)
 					cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
@@ -187,4 +233,31 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 		flushPending(tailLive)
 		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
 	})
+}
+
+// spliceTranscriptBeforeTail 将单张末尾流式卡片（计划审批卡或嵌入消息流末尾的待办清单）插入消息流末尾并置于运行行（ItemTail）之前。
+func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.TranscriptItem) []state.TranscriptItem {
+	out := make([]state.TranscriptItem, 0, len(items)+2)
+	out = append(out, items...)
+	if len(out) > 0 {
+		last := &out[len(out)-1]
+		if last.Kind == state.ItemTail {
+			tail := *last
+			out[len(out)-1] = card
+			return append(out, tail)
+		}
+		if last.HasTail {
+			tail := state.TranscriptItem{
+				Kind:          state.ItemTail,
+				Key:           "transcript-tail",
+				TopGap:        6,
+				TurnMessages:  last.TurnMessages,
+				LastReplyMsg:  last.LastReplyMsg,
+				SessionActive: last.SessionActive,
+			}
+			last.HasTail = false
+			return append(out, card, tail)
+		}
+	}
+	return append(out, card)
 }

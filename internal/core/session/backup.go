@@ -291,6 +291,10 @@ func collectMemoryExportStatements(ctx context.Context, db *sqlite.DB) ([]sqlite
 		"INSERT INTO draft_chunks (session_id, n, body) VALUES (?, ?, ?)", 3); err != nil {
 		return nil, err
 	}
+	if err := copyTable("native_ui_states", "SELECT session_id, block_key, state_json, updated_at FROM native_ui_states",
+		"INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?)", 4); err != nil {
+		return nil, err
+	}
 	if hasTable["spend"] {
 		spRows, err := db.Query(ctx, "SELECT "+selectSpendColumns+" FROM spend ORDER BY id ASC")
 		if err != nil {
@@ -344,4 +348,29 @@ func samePathFold(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+type rawNativeUIStateRow struct {
+	blockKey  string
+	stateJSON string
+	updatedAt int64
+}
+
+func (s *Store) readRawNativeUIStatesLocked(ctx context.Context, sessionID string) ([]rawNativeUIStateRow, error) {
+	rows, err := s.db.Query(ctx, "SELECT block_key, state_json, updated_at FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC", sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]rawNativeUIStateRow, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		if len(r) < 3 {
+			continue
+		}
+		k, _ := r[0].(string)
+		v, _ := r[1].(string)
+		if k != "" && v != "" {
+			out = append(out, rawNativeUIStateRow{blockKey: k, stateJSON: v, updatedAt: asInt64(r[2])})
+		}
+	}
+	return out, nil
 }

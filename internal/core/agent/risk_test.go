@@ -115,12 +115,24 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 }
 
 func TestAssessCommandForFullAccessDistinguishesDataDirReadVsWrite(t *testing.T) {
-	scope := workspace.Scope{CWD: "/tmp/ws", DataDir: "/tmp/plume-data"}
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "ws")
+	dataDir := filepath.Join(tmp, "plume-data")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "projects.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scope := workspace.Scope{CWD: wsDir, DataDir: dataDir}
 	// 完全访问下纯读取非密钥 DataDir 文件不误拦。
 	for _, cmd := range []string{
-		"ls /tmp/plume-data",
-		"cat /tmp/plume-data/projects.json",
-		"cp /tmp/plume-data/projects.json /tmp/ws/backup.json",
+		"ls " + dataDir,
+		"cat " + filepath.Join(dataDir, "projects.json"),
+		"cp " + filepath.Join(dataDir, "projects.json") + " " + filepath.Join(wsDir, "backup.json"),
 	} {
 		r := AssessCommandFor(cmd, scope, PermissionFull)
 		if r.MustAskHuman || r.Risky {
@@ -129,21 +141,21 @@ func TestAssessCommandForFullAccessDistinguishesDataDirReadVsWrite(t *testing.T)
 	}
 	// 完全访问下写 DataDir 或读 DataDir 密钥文件（含 &>、裸重定向、包装器选项、子 shell、cd 与解释器绕过）必须强制人工确认且禁始终允许。
 	for _, cmd := range []string{
-		"echo x > /tmp/plume-data/projects.json",
-		"echo x &> /tmp/plume-data/sessions.db",
-		"> /tmp/plume-data/sessions.db",
-		"echo x>/tmp/plume-data/projects.json",
-		"env -i rm /tmp/plume-data/sessions.db",
-		"(rm /tmp/plume-data/sessions.db)",
-		"cd /tmp/plume-data && rm sessions.db",
-		"python3 -c 'open(\"/tmp/plume-data/sessions.db\", \"w\")'",
-		"sqlite3 /tmp/plume-data/sessions.db 'DROP TABLE sessions'",
-		"cp -t /tmp/plume-data /tmp/ws/a.json",
+		"echo x > " + filepath.Join(dataDir, "projects.json"),
+		"echo x &> " + filepath.Join(dataDir, "sessions.db"),
+		"> " + filepath.Join(dataDir, "sessions.db"),
+		"echo x>" + filepath.Join(dataDir, "projects.json"),
+		"env -i rm " + filepath.Join(dataDir, "sessions.db"),
+		"(rm " + filepath.Join(dataDir, "sessions.db") + ")",
+		"cd " + dataDir + " && rm sessions.db",
+		"python3 -c 'open(\"" + filepath.Join(dataDir, "sessions.db") + "\", \"w\")'",
+		"sqlite3 " + filepath.Join(dataDir, "sessions.db") + " 'DROP TABLE sessions'",
+		"cp -t " + dataDir + " " + filepath.Join(wsDir, "a.json"),
 		"rm $PLUME_MYGO_HOME/sessions.db",
-		"rm /tmp/plume-data/projects.json",
-		"cp /tmp/ws/a.json /tmp/plume-data/projects.json",
-		"sed -i '' 's/a/b/' /tmp/plume-data/projects.json",
-		"cat /tmp/plume-data/credentials.json",
+		"rm " + filepath.Join(dataDir, "projects.json"),
+		"cp " + filepath.Join(wsDir, "a.json") + " " + filepath.Join(dataDir, "projects.json"),
+		"sed -i '' 's/a/b/' " + filepath.Join(dataDir, "projects.json"),
+		"cat " + filepath.Join(dataDir, "credentials.json"),
 	} {
 		r := AssessCommandFor(cmd, scope, PermissionFull)
 		if !r.Risky || !r.MustAskHuman || r.AllowAlways {

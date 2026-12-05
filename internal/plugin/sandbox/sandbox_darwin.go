@@ -15,7 +15,12 @@ import (
 	pluginhost "plume/internal/plugin/host"
 )
 
-const defaultDarwinSeatbeltPath = "/usr/bin/sandbox-exec"
+const (
+	defaultDarwinSeatbeltPath = "/usr/bin/sandbox-exec"
+	defaultDarwinMaxOpenFiles = 256
+	minDarwinMaxOpenFiles     = 32
+	defaultDarwinMaxMemBytes  = 512 * 1024 * 1024
+)
 
 type darwinSeatbeltLauncher struct {
 	seatbeltPath string
@@ -61,9 +66,9 @@ func (l *darwinSeatbeltLauncher) Launch(ctx context.Context, img pluginhost.Veri
 		return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, err.Error())
 	}
 
-	cmd := exec.Command(l.seatbeltPath, "-p", profile, stagedReal)
+	cmd := buildDarwinSandboxedCmd(l.seatbeltPath, profile, stagedReal, policy)
 	cmd.Dir = tempReal
-	cmd.Env = buildMinimalEnv(img, tempReal, l.extraEnv)
+	cmd.Env = appendDarwinResourceEnv(buildMinimalEnv(img, tempReal, l.extraEnv), policy)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	killPG := func(pid int) error {
@@ -118,8 +123,22 @@ func buildDarwinSBPLProfile(stagedReal, tempReal string, policy pluginhost.Launc
 	b.WriteString("  (global-name-prefix \"com.apple.runningboard\"))\n")
 	b.WriteString("(deny ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n")
 	b.WriteString("(deny file-read* (literal \"/private/etc/passwd\") (literal \"/etc/passwd\"))\n")
-	b.WriteString("(deny file-read* (subpath \"/Users\") (subpath \"/private/var/folders\"))\n")
-	b.WriteString("(deny file-read-metadata (subpath \"/Users\") (subpath \"/private/var/folders\"))\n")
+	b.WriteString("(deny file-read*\n")
+	b.WriteString("  (subpath \"/Users\")\n")
+	b.WriteString("  (subpath \"/private/var/folders\")\n")
+	b.WriteString("  (subpath \"/private/tmp\")\n")
+	b.WriteString("  (subpath \"/tmp\")\n")
+	b.WriteString("  (subpath \"/private/var/tmp\")\n")
+	b.WriteString("  (subpath \"/var/tmp\")\n")
+	b.WriteString("  (subpath \"/Volumes\"))\n")
+	b.WriteString("(deny file-read-metadata\n")
+	b.WriteString("  (subpath \"/Users\")\n")
+	b.WriteString("  (subpath \"/private/var/folders\")\n")
+	b.WriteString("  (subpath \"/private/tmp\")\n")
+	b.WriteString("  (subpath \"/tmp\")\n")
+	b.WriteString("  (subpath \"/private/var/tmp\")\n")
+	b.WriteString("  (subpath \"/var/tmp\")\n")
+	b.WriteString("  (subpath \"/Volumes\"))\n")
 	b.WriteString("(deny file-write*)\n")
 	b.WriteString("(deny network*)\n")
 	b.WriteString("(deny process-fork)\n")
@@ -155,6 +174,41 @@ func buildDarwinSBPLProfile(stagedReal, tempReal string, policy pluginhost.Launc
 		b.WriteString("(allow file-read* (literal \"/private/etc/resolv.conf\") (literal \"/private/etc/hosts\"))\n")
 	}
 	return b.String(), nil
+}
+
+// buildDarwinSandboxedCmd 在进入 sandbox-exec 前通过 /bin/sh 原地 exec 施加 RLIMIT_NOFILE 硬上限（全参数经 "$@" 透传，零 shell 拼接）。
+func buildDarwinSandboxedCmd(seatbeltPath, profile, stagedReal string, policy pluginhost.LaunchPolicy) *exec.Cmd {
+	limit := resolveDarwinMaxOpenFiles(policy.MaxOpenFiles)
+	if limit > 0 {
+		if info, err := os.Stat("/bin/sh"); err == nil && !info.IsDir() {
+			script := fmt.Sprintf("ulimit -n %d && exec \"$@\"", limit)
+			return exec.Command("/bin/sh", "-c", script, "--", seatbeltPath, "-p", profile, stagedReal)
+		}
+	}
+	return exec.Command(seatbeltPath, "-p", profile, stagedReal)
+}
+
+func resolveDarwinMaxOpenFiles(requested int) uint64 {
+	target := uint64(defaultDarwinMaxOpenFiles)
+	if requested > 0 {
+		target = uint64(requested)
+		if target < minDarwinMaxOpenFiles {
+			target = minDarwinMaxOpenFiles
+		}
+	}
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err == nil && rl.Max > 0 && target > rl.Max {
+		target = rl.Max
+	}
+	return target
+}
+
+func appendDarwinResourceEnv(env []string, policy pluginhost.LaunchPolicy) []string {
+	memLimit := policy.MaxMemoryBytes
+	if memLimit <= 0 {
+		memLimit = defaultDarwinMaxMemBytes
+	}
+	return append(env, fmt.Sprintf("GOMEMLIMIT=%dB", memLimit))
 }
 
 func escapeSBPLString(raw string) (string, error) {

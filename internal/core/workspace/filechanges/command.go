@@ -77,7 +77,7 @@ func (m *Manager) BeginCommandObservation(ctx context.Context, sessionID, cwd, d
 	var total int64
 	for _, rel := range paths {
 		abs := filepath.Join(obs.repoRoot, filepath.FromSlash(rel))
-		entry, bytesRead, warn := sampleFileForObservation(abs, dataDir)
+		entry, bytesRead, warn := sampleFileForObservation(obs.repoRoot, abs, dataDir)
 		entry.warn = warn
 		total += bytesRead
 		if total > MaxObservedTotalBytes {
@@ -130,7 +130,7 @@ func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 	for rel := range allRel {
 		abs := filepath.Join(o.repoRoot, filepath.FromSlash(rel))
 		beforeEnt, hadBefore := o.before[rel]
-		afterEnt, afterBytes, afterWarn := sampleFileForObservation(abs, o.dataDir)
+		afterEnt, afterBytes, afterWarn := sampleFileForObservation(o.repoRoot, abs, o.dataDir)
 		if hadBefore && beforeEnt.skipped != "" {
 			// 启动前即已脏的跳过文件（如 .env/大文件/二进制）：仅在磁盘身份发生变化时才报告未完整记录警告。
 			if beforeEnt.skipped != afterEnt.skipped || !sameIdentity(beforeEnt.stat, afterEnt.stat) {
@@ -229,9 +229,14 @@ func listDirtyGitPaths(ctx context.Context, repoRoot, cwd string) ([]string, boo
 	return out, true
 }
 
-func sampleFileForObservation(abs, dataDir string) (snapshotEntry, int64, string) {
+func sampleFileForObservation(repoRoot, abs, dataDir string) (snapshotEntry, int64, string) {
+	if repoRoot != "" && !verifyNoSymlinkAncestors(repoRoot, abs) {
+		return snapshotEntry{skipped: "nonregular"}, 0, "涉及符号链接或非普通文件，未保存快照"
+	}
 	id, _ := statFileIdentity(abs)
-	if workspace.IsSecretPath(abs) || (dataDir != "" && workspace.IsDataDirPath(dataDir, abs)) {
+	canon := workspace.Canonical(abs)
+	if workspace.IsSecretPath(abs) || workspace.IsSecretPath(canon) ||
+		(dataDir != "" && (workspace.IsDataDirPath(dataDir, abs) || workspace.IsDataDirPath(dataDir, canon))) {
 		return snapshotEntry{skipped: "secret", stat: id}, 0, "涉及敏感凭据文件，未保存快照"
 	}
 	info, err := os.Lstat(abs)

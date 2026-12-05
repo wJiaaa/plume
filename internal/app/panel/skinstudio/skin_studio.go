@@ -64,8 +64,8 @@ func (a *view) syncNativeAppearance() {
 func (a *view) commitSkinStudioView(view skinstudio.View, syncAppearance bool) {
 	prevSrc := a.desiredNativeThemeSource()
 	a.SkinStudio.View = view
-	a.SkinStudio.OverrideKey = ""
-	a.SkinStudio.OverrideVal = nil
+	a.SkinStudio.OverrideKey, a.SkinStudio.OverrideVal = "", nil
+	ClearBackdropCache(a.App)
 	if syncAppearance && a.desiredNativeThemeSource() != prevSrc {
 		a.syncNativeAppearance()
 	}
@@ -155,6 +155,9 @@ func (a *view) applySkinStudioID(id *string) bool {
 }
 
 func (a *view) applySkinStudioIDWithSync(id *string, syncAppearance bool) bool {
+	if id == nil {
+		ClearBackdropCache(a.App)
+	}
 	if a.SkinStudio.Store == nil {
 		return false
 	}

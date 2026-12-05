@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -65,7 +66,8 @@ func queueItemPreview(q session.QueueItem, m locales.Messages) string {
 		preview = strings.TrimSpace(q.DisplayText)
 	}
 	if preview == "" {
-		preview = strings.TrimSpace(q.Text)
+		clean, _ := nativeui.StripInterfaceValues(q.Text)
+		preview = strings.TrimSpace(clean)
 	}
 	if nl := strings.IndexAny(preview, "\r\n"); nl >= 0 {
 		preview = preview[:nl]

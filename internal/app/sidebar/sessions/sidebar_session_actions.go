@@ -89,12 +89,21 @@ func (a *view) openSessionDeleteConfirmFor(s session.Summary, popoutPaneID strin
 	if view := a.Views[s.ID]; view != nil && len(view.Messages) > count {
 		count = len(view.Messages)
 	}
-	a.SessionList.ConfirmDelete = &state.SessionDeleteState{
+	delState := &state.SessionDeleteState{
 		SessionID:   s.ID,
 		Title:       title,
 		Messages:    count,
 		Descendants: a.Bus.SessionDescendants(s.ID),
 	}
+	if a.Bus.WorktreeDeleteWarning != nil {
+		if files, unmerged, branch, ok := a.Bus.WorktreeDeleteWarning(s.ID); ok {
+			delState.HasWorktree = true
+			delState.WorktreeBranch = branch
+			delState.WorktreeUncommitted = append([]string(nil), files...)
+			delState.WorktreeUnmerged = unmerged
+		}
+	}
+	a.SessionList.ConfirmDelete = delState
 }
 
 func (a *view) setSessionPinned(id string, pinned bool) {

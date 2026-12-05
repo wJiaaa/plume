@@ -123,15 +123,7 @@ func (s *Store) Save(skin Skin, applyNow bool) (View, error) {
 		if len(custom) >= MaxCustomSkins {
 			return nil, nil, newCodeError(ErrTooMany, nil)
 		}
-		entry := StudioSkin{
-			ID:       newCustomSkinID(),
-			Builtin:  false,
-			Name:     validated.Name,
-			Base:     validated.Base,
-			Colors:   validated.Colors,
-			Backdrop: validated.Backdrop,
-			Tokens:   validated.Tokens,
-		}
+		entry := newCustomStudioSkin(newCustomSkinID(), validated)
 		next := append(cloneSkinSlice(custom), entry)
 		nextActive := active
 		if applyNow {
@@ -165,15 +157,7 @@ func (s *Store) SaveCurrent(name string, applyNow bool) (View, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		entry := StudioSkin{
-			ID:       newCustomSkinID(),
-			Builtin:  false,
-			Name:     validated.Name,
-			Base:     validated.Base,
-			Colors:   validated.Colors,
-			Backdrop: validated.Backdrop,
-			Tokens:   validated.Tokens,
-		}
+		entry := newCustomStudioSkin(newCustomSkinID(), validated)
 		next := append(cloneSkinSlice(custom), entry)
 		nextActive := active
 		if applyNow {
@@ -308,15 +292,7 @@ func readLibraryFile(filePath string) ([]StudioSkin, *string, error) {
 		if err != nil {
 			return nil, nil, newCodeError(ErrInvalidLibrary, err)
 		}
-		custom = append(custom, StudioSkin{
-			ID:       id,
-			Builtin:  false,
-			Name:     parsed.Name,
-			Base:     parsed.Base,
-			Colors:   parsed.Colors,
-			Backdrop: parsed.Backdrop,
-			Tokens:   parsed.Tokens,
-		})
+		custom = append(custom, newCustomStudioSkin(id, parsed))
 	}
 	if activeID != nil && !hasSkinID(custom, *activeID) {
 		return nil, nil, newCodeError(ErrInvalidLibrary, nil)

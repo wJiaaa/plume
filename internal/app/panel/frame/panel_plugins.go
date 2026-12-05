@@ -258,29 +258,9 @@ func (a *view) launchPluginPanelKind(c *ui.Context, kind state.PanelTabKind) {
 	}
 }
 
-func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID string, popout bool) {
-	for _, pw := range a.PanelWindows {
-		if pw != nil && pw.Tab == tab {
-			popout = true
-			sessionID = pw.OwnerSessionID
-			break
-		}
-	}
-	if sessionID == "" && a.RenderPane != nil && a.RenderPane.SessionID != "" {
-		sessionID = a.RenderPane.SessionID
-	}
-	if sessionID == "" && a.AgentRuntime.Plugins != nil {
-		sessionID = a.AgentRuntime.Plugins.ActiveStageSessionID()
-	}
-	if sessionID == "" {
-		sessionID = a.ActiveSessionID()
-	}
-	return sessionID, popout
-}
-
 func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
 	m := locales.In(c.Locale())
-	sessionID, popout := a.resolvePanelSessionContext(tab)
+	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
 
 	host := ui.Column(c.Key(fmt.Sprintf("panel-plugin-host-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().MinWidth(0)
@@ -320,25 +300,32 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 			tab.Title = title
 		}
 		contrib.BuildPanelBody(c, p, m, stateplugins.PanelBodyReq{
-			TabID:     tab.Id,
-			Kind:      string(tab.Kind),
-			SessionID: sessionID,
-			CWD:       cwd,
-			PanelW:    panelW,
-			PanelH:    panelH,
-			Popout:    popout,
-			Shown:     popout || a.PanelOpen || a.RenderPane != nil,
+			TabID:          tab.Id,
+			Kind:           string(tab.Kind),
+			SessionID:      sessionID,
+			OwnerSessionID: ownerSessionID,
+			CWD:            cwd,
+			PanelW:         panelW,
+			PanelH:         panelH,
+			Popout:         popout,
+			Shown:          popout || a.PanelOpen || a.RenderPane != nil,
+			WindowID:       windowID,
+			NewWebView:     newWebView,
 		})
 	})
 }
 
-// pruneDisabledPluginTabs 在插件热停用后平滑退场对应动态标签页，避免残余空标签或错误回落终端。
+// pruneDisabledPluginTabs 在插件热停用后平滑退场对应动态标签页与独立弹出窗，避免残余空标签、孤儿窗口或错误回落终端。
 func (a *view) pruneDisabledPluginTabs(c *ui.Context) {
 	if a == nil || a.App == nil {
 		return
 	}
 	a.pruneDisabledSessionPanelTabs()
+	closedPopout := a.pruneDisabledPopoutPanelWindows(c)
 	if len(a.PanelTabs) == 0 {
+		if closedPopout && c != nil {
+			c.Invalidate()
+		}
 		return
 	}
 	var kept []*state.PanelTab

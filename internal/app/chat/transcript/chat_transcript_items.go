@@ -16,7 +16,7 @@ import (
 
 // BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、逐轮交付卡与末尾状态槽）。
 func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
-	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false, false, false)
+	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false, false, false, false)
 }
 
 // BuildTranscriptItemsForView 在保留原分组规则的同时感知会话持久化的停机状态与压缩分隔行。
@@ -26,15 +26,19 @@ func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking 
 
 // BuildTranscriptItemsForViewWithOptions 额外感知阻塞性后台任务（未返回子 Agent / 运行中一次性后台命令）以控制末轮交付卡延后挂出。
 func BuildTranscriptItemsForViewWithOptions(view *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
+	return buildTranscriptItemsForViewEx(view, running, showThinking, blockingBg, false)
+}
+
+func buildTranscriptItemsForViewEx(view *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) []state.TranscriptItem {
 	if view == nil {
 		return nil
 	}
 	hasStop := view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
 	hasIncompleteTodos := !running && cards.CountIncompleteTodos(view) > 0
-	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop, blockingBg, hasIncompleteTodos)
+	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop, blockingBg, hasIncompleteTodos, stripFollowup)
 }
 
-func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail, blockingBg, hasIncompleteTodos bool) []state.TranscriptItem {
+func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail, blockingBg, hasIncompleteTodos, stripFollowup bool) []state.TranscriptItem {
 	isRegularUser := func(m *state.ChatMessage) bool {
 		return m != nil && m.Mine && !m.Steered && !cards.IsBackgroundCommandDelivery(m)
 	}
@@ -162,7 +166,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				if isFooter {
 					itemStats = stats
 				}
-				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, isFooter && !trailer, isNewest, itemStats)
+				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, isFooter && !trailer, isNewest, stripFollowup, itemStats)
 			}
 			if len(m.ToolCalls) > 0 {
 				appendToolCalls(m.Id, m.ToolCalls)

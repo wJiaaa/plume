@@ -68,7 +68,7 @@ func (a *Agent) GenerateTitleWithMeta(ctx context.Context, model Model, sessionI
 	if spendModel == "" {
 		spendModel = reply.Model
 	}
-	a.recordStepSpend(ctx, sessionID, spendProvider, spendModel, pricing, reply, 0, 0, 0, 0)
+	a.recordStepSpend(ctx, sessionID, spendProvider, spendModel, pricing, reply, 0, 0, 0, 0, nil)
 	// RequireComplete：只接受正常完成的标题回复，拒绝 length/error/aborted 并返回诊断错误供上层记日志。
 	if err != nil {
 		return session.Summary{}, false, err
@@ -303,7 +303,7 @@ func (a *Agent) callCompactionModel(ctx context.Context, model Model, opt compac
 		out, err = model.Stream(ctx, msgs, func(string) {})
 	}
 	// 无论摘要结果是否被采纳，只要模型返回了 Usage 均准确记入会话费用账本。
-	a.recordStepSpend(ctx, opt.sessionID, opt.providerID, opt.modelID, opt.pricing, out, 0, 0, 0, 0)
+	a.recordStepSpend(ctx, opt.sessionID, opt.providerID, opt.modelID, opt.pricing, out, 0, 0, 0, 0, nil)
 	if err != nil {
 		return "", err
 	}

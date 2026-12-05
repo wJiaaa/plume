@@ -113,9 +113,21 @@ func (a *view) loadGitDiffCacheEntry(st *state.GitPanelState, key, displayPath s
 	go func() {
 		detail, err := loader(context.Background(), root)
 		var ds *editor.DiffState
+		var oldBmp, newBmp *ui.Bitmap
+		var oldW, oldH, newW, newH int
+		var oldSz, newSz int64
+		var imgTooLarge bool
 		fit := true
 		if err == nil {
-			ds, fit = buildGitEditorDiff(displayPath, detail)
+			if detail.IsImage && detail.ImageData != nil {
+				img := detail.ImageData
+				oldSz, newSz = img.OldSize, img.NewSize
+				imgTooLarge = img.OldTooLarge || img.NewTooLarge
+				oldBmp, oldW, oldH = decodeGitDiffBitmap(img.OldBytes)
+				newBmp, newW, newH = decodeGitDiffBitmap(img.NewBytes)
+			} else {
+				ds, fit = buildGitEditorDiff(displayPath, detail)
+			}
 		}
 		update(func() {
 			if entry.Gen != gen {
@@ -127,14 +139,24 @@ func (a *view) loadGitDiffCacheEntry(st *state.GitPanelState, key, displayPath s
 				entry.DiffState = nil
 				return
 			}
-			entry.Binary = detail.Binary
-			entry.SizeBytes = detail.SizeBytes
-			entry.IsDir = detail.IsDir
-			entry.OldEmpty = detail.OldText == ""
-			entry.NewEmpty = detail.NewText == ""
-			entry.DiffState = ds
-			entry.Fit = fit
-			a.Bus.NotifyPopoutWindows()
+			entry.Binary, entry.SizeBytes, entry.IsDir = detail.Binary, detail.SizeBytes, detail.IsDir
+			entry.IsImage, entry.ImageTooLarge = detail.IsImage, imgTooLarge
+			entry.OldImage, entry.OldImgW, entry.OldImgH, entry.OldSizeBytes = oldBmp, oldW, oldH, oldSz
+			entry.NewImage, entry.NewImgW, entry.NewImgH, entry.NewSizeBytes = newBmp, newW, newH, newSz
+			entry.OldText, entry.NewText = detail.OldText, detail.NewText
+			entry.OldEmpty, entry.NewEmpty = detail.OldText == "", detail.NewText == ""
+			entry.DiffState, entry.Fit = ds, fit
+			if !detail.IsImage && !detail.Binary && (strings.HasPrefix(key, "s:") || strings.HasPrefix(key, "u:")) {
+				oldLines, newLines := splitDiffTextLines(detail.OldText), splitDiffTextLines(detail.NewText)
+				scopedPath := scopedDiffCommentPath(key, displayPath)
+				gitDiffComments.ReconcileFile(root, scopedPath, oldLines, newLines)
+				if strings.HasPrefix(key, "u:") {
+					gitDiffComments.ReconcileFile(root, displayPath, oldLines, newLines)
+				}
+			}
+			if a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	}()
 }
@@ -195,55 +217,6 @@ func (a *view) cancelGitRemoteSync(st *state.GitPanelState) {
 		st.SyncCancel()
 		st.SyncCancel = nil
 	}
-}
-
-// triggerSilentGitFetch 在面板打开或刷新后异步静默拉取远端跟踪计数，仅更新 ahead/behind，失败完全静默。
-func (a *view) triggerSilentGitFetch(st *state.GitPanelState, root string) {
-	if st == nil || strings.TrimSpace(root) == "" {
-		return
-	}
-	baseCtx := a.LifeCtx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	if baseCtx.Err() != nil {
-		return
-	}
-	cleanRoot := filepath.Clean(root)
-	update := a.Update
-	go func() {
-		dist, ok := gitutil.SilentFetch(baseCtx, cleanRoot)
-		if !ok || baseCtx.Err() != nil {
-			return
-		}
-		apply := func() {
-			if !st.Status.IsRepo || filepath.Clean(st.Status.Root) != cleanRoot {
-				return
-			}
-			if dist.Upstream != "" {
-				st.Status.Upstream = dist.Upstream
-				st.Status.Ahead = dist.Ahead
-				st.Status.Behind = dist.Behind
-				if st.Status.Unpushed != nil {
-					v := dist.Ahead
-					st.Status.Unpushed = &v
-				}
-				st.StatusRev++
-				if a.GitStatus != nil && filepath.Clean(a.GitStatus.Root) == cleanRoot {
-					cp := st.Status
-					a.GitStatus = &cp
-				}
-				if a.Bus.NotifyPopoutWindows != nil {
-					a.Bus.NotifyPopoutWindows()
-				}
-			}
-		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
-		}
-	}()
 }
 
 func (a *view) initGitRepoInPanel(st *state.GitPanelState) {

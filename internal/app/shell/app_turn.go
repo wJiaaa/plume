@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -52,6 +52,9 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 	if !isContinue {
 		if len(fileRefs) > 0 {
 			displayText = deskmedia.StripInlineAttachmentBlocks(text)
+		}
+		if stripped := kit.StripTrailingInterfaceValues(text); displayText == "" && stripped != text {
+			displayText = stripped
 		}
 		user = a.newMessage(true, text, now)
 		user.DisplayText = displayText
@@ -127,6 +130,13 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			newProjectID = curProj.ID
 			newCWD = curProj.Path
 		}
+		if a.AgentRuntime.Plugins != nil {
+			if plug, ok := a.AgentRuntime.Plugins.Plugin("plume.worktree"); ok {
+				if syncer, ok := plug.(interface{ SyncProjectSnapshotsOnUI() }); ok {
+					syncer.SyncProjectSnapshotsOnUI()
+				}
+			}
+		}
 	}
 	scopeSnap := sidebarproj.ScopeForSession(&a.App, sessionID)
 	// 收集本会话已附带和本轮附带的本地文件路径，加入只读 AllowedPaths 白名单（不放宽写入）。
@@ -201,6 +211,9 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				summary = updated
 			}
 			sessionID = summary.ID
+			if wtCWD := sessionops.PrepareTurnWorktree(&a.App, sessionID, newProjectID, newCWD, true, &scopeSnap.CWD); wtCWD != "" {
+				summary.CWD = wtCWD
+			}
 			if planModeSnap {
 				_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 					cur.PlanMode = true
@@ -214,6 +227,8 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 					a.AgentRuntime.Workflow.PlanDraftMode = false
 				}
 			})
+		} else {
+			sessionops.PrepareTurnWorktree(&a.App, sessionID, "", scopeSnap.CWD, false, &scopeSnap.CWD)
 		}
 
 		if ctx.Err() == nil && wantAutoTitle && titleModel != nil {
@@ -371,22 +386,4 @@ func (a *app) scheduleIdleCompactionForView(view *state.SessionView) {
 		App: &a.App, View: view, Agent: a.Agent, Model: setproviders.CreateTurnModel(&a.App, mdl),
 		WindowTokens: mdl.ContextTokens, UsedTokens: used, Update: a.Update,
 	})
-}
-
-func (a *app) recordTouchedFile(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
-	sessionops.RecordTouchedFile(view, cwd, toolName, input, diffPath)
-}
-
-func (a *app) newMessage(mine bool, text string, at time.Time) *state.ChatMessage {
-	a.NextMsgID++
-	return &state.ChatMessage{Id: a.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
-}
-
-func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
-	return sessionops.StoredMessage(&a.App, rec)
-}
-
-// reloadSessions 重读侧栏的会话列表：新建会话、一轮结束后标题和顺序会变。
-func (a *app) reloadSessions() {
-	sessionops.ReloadSessions(&a.App)
 }

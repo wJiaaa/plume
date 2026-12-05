@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -45,6 +46,7 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 					c.After(wait)
 				}
 			}
+			hideFollowup := a.shouldHideFollowupFor(view, cp, m)
 			var body ui.Element
 			vp := a.TranscriptViewportFor(cp, view)
 			// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
@@ -52,9 +54,17 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 				// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
 				key := paneKey(cp, c, fmt.Sprintf("md-%d", m.Id))
 				if m.Done && !paced {
-					body = markdown.View(key, m.Text, mdOpts)
+					rendered := m.Text
+					if hideFollowup {
+						rendered = nativeui.StripFollowup(rendered)
+					}
+					body = markdown.View(key, rendered, mdOpts)
 				} else {
-					body = markdown.Stream(key, m.Text[:shown], mdOpts)
+					rendered := m.Text[:shown]
+					if hideFollowup {
+						rendered = nativeui.StripStreamingFollowup(rendered)
+					}
+					body = markdown.Stream(key, rendered, mdOpts)
 				}
 				return body
 			})

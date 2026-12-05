@@ -91,7 +91,7 @@
 |---|---|---|---|---|
 | **L1 日常任务收尾（AI 默认档）** | 单模块/单功能实现、UI 微调、常规 Bug 修复 | `make check-fast`<br>改并发/插件/状态时补 `make race-changed`（或 `bash scripts/ci/check-fast.sh --race`） | **5–15s** | 全部静态门禁（含 1 次全仓 `mygo vet .` 与 `i18n`）+ 按需真渲染冒烟 + 改动子包增量单测**全并行执行**，复用 Go 缓存 |
 | **L2 跨大域 / 改共享底座** | 改动 `pkg/`、`internal/infra/`、`internal/core/`、`internal/app/state/`、`internal/ui/tokens/` | `make check-fast` + `make test` + `make race-changed`<br>触及 `pkg/`、`internal/plugin/`、`scripts/ci/` 时补 `make check-sdk` | **10–30s** | `make test` 并发且启用 Go 缓存，未受影响包直接 `(cached)` 秒过 |
-| **L3 合并分支 / 推送 PR 前** | 最终合入、提 PR、发布前收口 | `make check` + `make merge-parity` | **25–40s** | `check.sh` 阶段 1 全部静态门禁并行，阶段 2 双模块测试 + `shell` 多进程分片 + 一次性 Windows 交叉编译并行；全仓 154 包 `make race` 仅大重构本地跑，常规交由 GitHub CI `macos-race` 兜底 |
+| **L3 合并分支 / 推送 PR 前** | 最终合入、提 PR、发布前收口 | `make check` + `make merge-parity` | **25–40s** | `check.sh` 阶段 1 全部静态门禁并行，阶段 2 双模块测试 + `shell` 多进程分片 + 一次性 Windows 交叉编译并行；全仓 185 包 `make race`（含全部 22 个 `shell/*` 子包）仅大重构本地跑，常规交由 GitHub CI `macos-race` 兜底 |
 
 > **关键约束**：日常做完一个子任务时，**只跑 L1（必要时 L2）即可交付**，不要习惯性串联执行 `make check-fast` → `make check` → 全仓 `make race`；真正需要与 CI 100% 等价的无缓存严检时，使用 `make check-full`（或 `PLUME_NO_CACHE=1 make race`）。
 
@@ -107,7 +107,7 @@ make race-changed
 # L2：双模块并发无头单测（默认启用 Go 缓存，未改包秒过）
 make test
 
-# 按需：仅跑 internal/app/shell 全部 405 测试（多进程分片并发，~20-28s）
+# 按需：仅跑 internal/app/shell 全部 417 测试（多进程分片并发，~20-35s）
 make test-shell
 
 # 按需：离线 Go module proxy 冷构建 + 12 项依赖反例并发门禁（~4s）

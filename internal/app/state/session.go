@@ -242,6 +242,7 @@ type SessionView struct {
 	TranscriptCacheSig   uint64
 	TranscriptCacheCount int
 	TranscriptCacheItems []TranscriptItem
+	NativeUI             SessionNativeUIStates
 }
 
 // uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：

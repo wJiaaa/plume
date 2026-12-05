@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -13,17 +14,20 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/theme"
 )
 
-func transcriptItemsSignature(v *state.SessionView, running, showThinking, blockingBg bool) uint64 {
+func transcriptItemsSignature(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) uint64 {
 	messages := v.Messages
 	h := uint64(14695981039346656037)
 	h = kit.FnvMixBool(h, running)
 	h = kit.FnvMixBool(h, showThinking)
 	h = kit.FnvMixBool(h, blockingBg)
+	h = kit.FnvMixBool(h, stripFollowup)
 	if !running {
 		h = kit.FnvMixUint64(h, uint64(cards.CountIncompleteTodos(v)))
 	}
@@ -88,24 +92,31 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking, block
 
 // SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
 func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
-	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false)
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false, false)
 }
 
-// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态返回按签名缓存的对话流条目列表。
-func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态、子窗格标记与插件启用态返回按签名缓存的对话流条目列表。
+func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []state.TranscriptItem {
 	blockingBg := false
+	stripFollowup := false
 	if a != nil && v != nil {
 		blockingBg = cards.HasBlockingBackgroundWork(a, v.Id)
+		stripFollowup = !isChild && a.IsNativeUIPluginEnabled()
+		if stripFollowup && v.Id != "" {
+			if sum, ok := a.FindSession(v.Id); ok && (sum.IsSubsession() || sum.IsChild()) {
+				stripFollowup = false
+			}
+		}
 	}
-	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg)
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup)
 }
 
-func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
-	sig := transcriptItemsSignature(v, running, showThinking, blockingBg)
+func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) []state.TranscriptItem {
+	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup)
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
 	}
-	items := BuildTranscriptItemsForViewWithOptions(v, running, showThinking, blockingBg)
+	items := buildTranscriptItemsForViewEx(v, running, showThinking, blockingBg, stripFollowup)
 	v.TranscriptCacheItems = items
 	v.TranscriptCacheSig = sig
 	v.TranscriptCacheCount = len(v.Messages)
@@ -118,8 +129,12 @@ func joinSelectedTexts(parts []ui.SelectedText) string {
 }
 
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
-func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, topGap float32, turn int, showActions, isTurnTail bool, stats *state.TurnFooterStats) []state.TranscriptItem {
-	if doc := m.SettledReplyDoc(); doc != nil {
+func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, topGap float32, turn int, showActions, isTurnTail, stripFollowup bool, stats *state.TurnFooterStats) []state.TranscriptItem {
+	src := m.Text
+	if stripFollowup && len(m.ToolCalls) == 0 {
+		src = nativeui.StripFollowup(src)
+	}
+	if doc := m.SettledReplyDocFor(src); doc != nil {
 		n := doc.ChunkCount()
 		for idx := 0; idx < n; idx++ {
 			rowGap := float32(0)
@@ -258,4 +273,102 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 		LastReplyMsg:  lastReply,
 		SessionActive: running,
 	})
+}
+
+func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+	if m == nil || m.Mine || !a.IsNativeUIPluginEnabled() {
+		return false
+	}
+	if cp != nil && cp.IsChild() {
+		return false
+	}
+	sid := paneSessionID(cp, view)
+	if sid != "" {
+		if sum, ok := a.FindSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *view) shouldHideFollowupFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+	return a.canUseNativeUIFor(view, cp, m) && len(m.ToolCalls) == 0
+}
+
+// formatMessageForCopy 生成消息复制文本：用户气泡返回干净 SpokenText；
+// 顶层助手回复在插件启用时按全代码块索引转换 ```ui 块为可读文字与 Markdown 表格（不受 ToolCalls 阻塞），
+// 并在无工具调用回复中剥离 :followup[…] 建议。
+func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) string {
+	if m == nil {
+		return ""
+	}
+	if m.Mine {
+		return m.SpokenText()
+	}
+	text := m.Text
+	if a.shouldHideFollowupFor(view, cp, m) {
+		text = nativeui.StripFollowup(text)
+	}
+	if a.canUseNativeUIFor(view, cp, m) {
+		states := nativeUIStatesByIndexForMessage(view, m)
+		text = nativeui.RenderMarkdownForCopy(text, func(blockIdx int) *nativeui.BlockState {
+			if states == nil {
+				return nil
+			}
+			return states[blockIdx]
+		})
+	}
+	return workflow.RenderChoicesForCopy(text)
+}
+
+func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessage) map[int]*nativeui.BlockState {
+	if view == nil || m == nil {
+		return nil
+	}
+	msgPrefix := fmt.Sprintf("msg:%d:idx:", m.Id)
+	seqPrefix := ""
+	if m.Seq >= 0 {
+		seqPrefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
+	}
+	matchPrefix := func(k string) (int, bool) {
+		if seqPrefix != "" {
+			if idx, ok := parseNativeUIKeyIndex(k, seqPrefix); ok {
+				return idx, true
+			}
+		}
+		if m.Id > 0 {
+			if idx, ok := parseNativeUIKeyIndex(k, msgPrefix); ok {
+				return idx, true
+			}
+		}
+		return 0, false
+	}
+	states := map[int]*nativeui.BlockState{}
+	for k, raw := range view.NativeUI.Raw {
+		if idx, ok := matchPrefix(k); ok && len(raw) > 0 {
+			states[idx] = nativeui.UnmarshalState(raw)
+		}
+	}
+	for k, raw := range view.NativeUI.Live {
+		if idx, ok := matchPrefix(k); ok {
+			if st, ok := raw.(*nativeui.BlockState); ok && st != nil {
+				states[idx] = st
+			}
+		}
+	}
+	if len(states) == 0 {
+		return nil
+	}
+	return states
+}
+
+func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
+	if !strings.HasPrefix(key, prefix) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(key, prefix))
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }

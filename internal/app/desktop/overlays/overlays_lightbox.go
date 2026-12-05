@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -168,6 +169,27 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 				cpIcon, cpCol := icons.Copy, ui.RGB(255, 255, 255)
 				if copied {
 					cpIcon, cpCol = icons.Check, p.Ok
+				}
+				if a.Bus.OpenLightboxAnnotate != nil {
+					glassIconBtn("lightbox-annotate", icons.Pencil, m.AnnotateButton(), m.AnnotateButtonTooltip(), ui.RGB(255, 255, 255), func() {
+						src := cur.Path
+						if src == "" && cur.Data != "" {
+							src = "data:image/png;base64," + cur.Data
+						} else if cur.Root != "" {
+							rel, err := filepath.Rel(cur.Root, cur.Path)
+							if err != nil {
+								a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+								return
+							}
+							validated, err := markdown.FileImagePath(cur.Root, rel)
+							if err != nil {
+								a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+								return
+							}
+							src = validated
+						}
+						a.Bus.OpenLightboxAnnotate(src, cur.FromBubble, a.ActiveSessionID())
+					})
 				}
 				glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
 					raw, err := a.readLightboxImageBytes(cur)

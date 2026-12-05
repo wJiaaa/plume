@@ -5,6 +5,7 @@ package plugins
 import (
 	"encoding/json"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -139,6 +140,9 @@ type ToolCardReq struct {
 	IsError    bool
 	DurationMs int64
 	Width      float32
+	Popout     bool
+	WindowID   string
+	NewWebView func(mygo.WebViewOptions) *mygo.WebView
 }
 
 // DeliveryRowReq 描述对话流内渲染后台投递、汇报或会话互通行时的纯值上下文。
@@ -302,6 +306,12 @@ type RailPageSpec struct {
 type RailPageContributor interface {
 	RailPages(m locales.Messages) []RailPageSpec
 	BuildRailPage(c *ui.Context, p theme.Palette, m locales.Messages, pageID string, width, height float32)
+}
+
+// RailPageOverlayContributor 可由 RailPageContributor 按需实现，报告独立主舞台页面内是否正展示模态弹窗或下拉菜单，
+// 以便宿主 Escape 快捷键优先交由页内弹窗消费，而非直接退出独立页。
+type RailPageOverlayContributor interface {
+	HasRailPageOverlay() bool
 }
 
 // NotificationItem 描述插件向活动栏通知菜单贡献的单条状态或提醒项。

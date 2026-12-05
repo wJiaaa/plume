@@ -5246,5 +5246,1005 @@
   "settingsTodoPositionTitle": "待办清单位置",
   "settingsTodoPositionDetail": "右上角模式宽屏浮于右上角、窄屏自动回落到输入框上方；会话末尾模式直接嵌在消息流最下方。",
   "settingsTodoPositionCorner": "右上角",
-  "settingsTodoPositionTranscript": "会话末尾"
+  "settingsTodoPositionTranscript": "会话末尾",
+  "settingsNavWorktree": "工作树",
+  "settingsWorktreeIntro": "配置 Git 工作树目录、创建前自动获取与自动清理策略，并管理各项目已有工作树。",
+  "settingsNavHosting": "代码托管",
+  "settingsHostingIntro": "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号以浏览与审查拉取请求。",
+  "settingsNavBrowser": "浏览器",
+  "settingsBrowserIntro": "配置内置浏览器链接分流、搜索引擎、书签与登录状态同步。",
+  "settingsNavUsage": "使用统计",
+  "settingsUsageIntro": "按区间与服务商分析 Token 构成、费用、缓存命中率、耗时与年度热力图。",
+  "settingsNavScreenshot": "截图",
+  "settingsScreenshotIntro": "配置全局区域截图快捷键、输入框快捷入口与保存偏好。",
+  "settingsPluginDisabledGeneric": "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。",
+  "sshPluginName": "SSH 运维台",
+  "sshPluginDesc": "内置 SSH/SFTP 三栏运维台、加密主机库、实时监控、批量二次确认与独立 AI 运维助手。",
+  "sshRailTitle": "SSH 主机",
+  "sshRailTooltip": "打开 SSH/SFTP 运维台",
+  "sshHostsTitle": "主机库",
+  "sshHostsSearchPlaceholder": "搜索名称、地址、分组或标签…",
+  "sshHostsAllGroups": "全部分组",
+  "sshHostsAdd": "新建主机",
+  "sshHostsImport": "导入 Excel",
+  "sshHostsExportTemplate": "导出模板",
+  "sshHostsBatch": "批量命令",
+  "sshHostsEmpty": "暂无主机，点击「新建主机」或导入 Excel 模板开始连接。",
+  "sshHostsVaultRecovered": "检测到旧主机库密钥失效，已挪旁备份并重开空库。",
+  "sshHostEditTitle": "编辑主机",
+  "sshHostNewTitle": "新建主机",
+  "sshHostFieldName": "名称",
+  "sshHostFieldGroup": "分组",
+  "sshHostFieldAddress": "主机地址",
+  "sshHostFieldPort": "端口",
+  "sshHostFieldUser": "用户名",
+  "sshHostFieldPassword": "密码（仅密码登录）",
+  "sshHostPasswordKeepHint": "留空表示保持已加密保存的密码不变",
+  "sshHostFieldTags": "标签（逗号分隔）",
+  "sshHostFieldNotes": "备注",
+  "sshHostConnect": "连接",
+  "sshHostDisconnect": "断开",
+  "sshHostReconnect": "重连",
+  "sshHostSave": "保存主机",
+  "sshHostDelete": "删除",
+  "sshTermEmpty": "从左侧主机库选择一台服务器以打开交互终端。",
+  "sshTermAskAI": "问 AI",
+  "sshTermSFTP": "SFTP",
+  "sshTermAssistant": "AI 助手",
+  "sshTermToggleHosts": "收起/展开主机库",
+  "sshMetricsPaused": "监控已暂停（失焦）",
+  "sshSftpTitle": "SFTP 文件传输",
+  "sshSftpHome": "家目录",
+  "sshSftpUp": "上级目录",
+  "sshSftpRefresh": "刷新",
+  "sshSftpUpload": "上传文件",
+  "sshSftpDownload": "下载",
+  "sshSftpRename": "重命名 (F2)",
+  "sshSftpDelete": "删除 (Del)",
+  "sshSftpEmpty": "当前目录为空，可拖入本地文件直接上传（不支持文件夹）。",
+  "sshSftpDropHint": "松手上传文件至当前远端目录（覆盖同名文件，不支持文件夹）",
+  "sshAssistantTitle": "AI 运维助手",
+  "sshAssistantPlaceholder": "向运维助手提问或排查终端报错（ssh_run 每条必弹审批）…",
+  "sshAssistantEmpty": "点击终端栏「问 AI」可将脱敏终端日志带入此处，由独立运维助手协助定位故障。",
+  "sshApprovalTitle": "远程命令强制审批",
+  "sshApprovalNotice": "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。",
+  "sshApprovalCommandLabel": "将执行的命令（可编辑）",
+  "sshApprovalApprove": "批准执行",
+  "sshApprovalReject": "拒绝",
+  "sshNotifyPendingStatus": "等待 SSH 命令审批",
+  "sshTofuTitle": "核对首次连接主机指纹",
+  "sshTofuDetail": "首次连接该主机，请核对下方 SHA256 公钥指纹与目标服务器一致后再信任连接。",
+  "sshTofuTrust": "信任并连接",
+  "sshImportTitle": "Excel 主机批量导入预览",
+  "sshImportPickFile": "选择 .xlsx 文件",
+  "sshImportConfirm": "确认导入已勾选行",
+  "sshImportFormulaWarn": "含公式单元格行已强制禁用勾选，请先在表格中转为纯文本值。",
+  "sshBatchTitle": "批量多机执行（二次身份核验）",
+  "sshBatchCommandLabel": "待执行命令",
+  "sshBatchPreview": "生成核验快照",
+  "sshBatchConfirm": "确认在已核验主机上执行",
+  "sshBatchHint": "执行前将再次核对每台主机的账号、地址与指纹，变更即中止；批量结果不进入 AI 对话。",
+  "usagePluginName": "使用统计",
+  "usagePluginDesc": "按区间、供应商与模型多维分析 Token、费用、缓存命中率、吐字速度、耗时构成与 53 周热力图。",
+  "usageRangeToday": "今天",
+  "usageRange7D": "7 天",
+  "usageRange30D": "30 天",
+  "usageRangeAll": "全部",
+  "usageRangeCustom": "自定义",
+  "usageProviderAll": "全部供应商",
+  "usageSearchPlaceholder": "搜索模型或供应商…",
+  "usageAutoRefreshOff": "手刷",
+  "usageRefreshNow": "刷新",
+  "usageExportCSV": "导出 CSV",
+  "usageExportSuccess": "使用统计 CSV 已导出。",
+  "usageKpiTokens": "有效 Token",
+  "usageKpiTokensSub": "输入+输出+缓存写（不含缓存读）",
+  "usageKpiRequests": "请求次数",
+  "usageKpiCost": "累计费用",
+  "usageKpiUnpricedHint": "含未定价记录，费用为下限",
+  "usageKpiCacheHit": "缓存命中率",
+  "usageKpiSpeed": "输出速度",
+  "usageMetricTokens": "Token",
+  "usageMetricCost": "费用",
+  "usageMetricRequests": "请求数",
+  "usageMetricSpeed": "速度",
+  "usageGroupModel": "按模型",
+  "usageGroupModelProvider": "模型 · 供应商",
+  "usageGroupProvider": "按供应商",
+  "usageOtherSeries": "其他",
+  "usageStackedTitle": "用量趋势",
+  "usageTokenPartsTitle": "Token 构成（10 类）",
+  "usageCacheInputShare": "输入缓存占比",
+  "usageTimingTitle": "耗时构成（4 段）",
+  "usageTimingWaitFirst": "等待首字",
+  "usageTimingThinking": "模型思考",
+  "usageTimingReply": "模型回复",
+  "usageTimingTools": "工具执行",
+  "usageStatSessions": "会话（含归档）",
+  "usageStatTurns": "轮次",
+  "usageStatTools": "工具调用",
+  "usagePartSystem": "系统提示词",
+  "usagePartInstructions": "项目说明与记忆",
+  "usagePartSkills": "技能与智能体",
+  "usagePartToolDefs": "工具定义",
+  "usagePartUser": "用户消息",
+  "usagePartInjected": "注入内容",
+  "usagePartAssistant": "助手消息",
+  "usagePartToolResults": "工具结果",
+  "usagePartOutputThinking": "输出思考",
+  "usagePartOutputReply": "输出回复",
+  "usageMissTitle": "缓存未命中分析（≥ 1024 Token）",
+  "usageMissEmpty": "当前筛选区间内暂无达到 1024 Token 阈值的缓存未命中记录。",
+  "usageMissCauseTools": "工具列表变更",
+  "usageMissCausePrompt": "系统提示词变更",
+  "usageMissCauseRewrite": "历史消息改写",
+  "usageMissCauseProvider": "服务商缓存驱逐",
+  "usageMissCauseCompaction": "上下文压缩",
+  "usageMissCauseRewind": "消息回退截断",
+  "usageMissCauseModel": "切换模型/供应商",
+  "usageMissCauseUnknown": "其他原因",
+  "usageHeatmapTitle": "年度活动热力图（近 53 周）",
+  "usageHeatmapNote": "热力图不受时间区间限制，仅随供应商与搜索条件联动。",
+  "usageEmpty": "当前筛选条件下暂无用量账本记录。",
+  "browserPluginName": "内置浏览器",
+  "browserPluginDesc": "在右侧面板内直接浏览网页、调试元素，并为 Agent 提供受控网页交互工具。",
+  "browserPanelTitle": "浏览器",
+  "browserPanelDesc": "在工作区旁打开网页与本地 HTML 文档",
+  "browserNewTab": "新建标签页",
+  "browserCloseTab": "关闭标签页",
+  "browserBack": "后退",
+  "browserForward": "前进",
+  "browserReload": "刷新",
+  "browserAddressPlaceholder": "输入网址、本地 .html 路径或搜索关键词…",
+  "browserEmptyTitle": "内置浏览器",
+  "browserEmptySubtitle": "输入网址开始浏览，或点选下方已收藏书签",
+  "browserBookmarksTitle": "书签",
+  "browserBookmarkAdd": "收藏当前页",
+  "browserBookmarkRemove": "取消收藏",
+  "browserBookmarkEmpty": "尚未添加任何书签",
+  "browserBookmarkTitlePlaceholder": "书签名称",
+  "browserBookmarkUrlPlaceholder": "https://example.com",
+  "browserViewportLabel": "视口与缩放",
+  "browserViewportResponsive": "自适应",
+  "browserViewportDesktop": "桌面 1280×800",
+  "browserViewportTablet": "平板 768×1024",
+  "browserViewportMobile": "手机 390×844",
+  "browserZoomLabel": "缩放",
+  "browserDevTools": "开发者工具",
+  "browserInspect": "检查元素",
+  "browserInspectActive": "点击页面中的元素以捕获选择器与样式…",
+  "browserInspectTitle": "已选元素",
+  "browserInspectSendToAgent": "交给 Agent",
+  "browserInspectSentToast": "已将元素上下文与截图填入输入框草稿",
+  "browserInspectCancel": "取消检查",
+  "browserOpenExternal": "在系统浏览器中打开",
+  "browserSchemeBlocked": "该链接协议不受内置浏览器支持，请交由系统浏览器打开。",
+  "browserWebViewUnavailable": "当前运行环境未启用原生 WebView，浏览器视图已降级为只读状态。",
+  "browserCrashTitle": "页面渲染进程意外中断",
+  "browserCrashReload": "重新加载页面",
+  "browserCmdOpen": "打开内置浏览器",
+  "browserCmdNewTab": "新建浏览器标签页",
+  "browserCmdToggleDevTools": "切换浏览器开发者工具",
+  "browserCmdOpenSettings": "打开浏览器设置",
+  "browserSettingsDefaultOpenTitle": "默认在内置浏览器打开链接",
+  "browserSettingsDefaultOpenDesc": "开启后，应用内点击 http/https 链接将优先在内置浏览器打开；按住 Shift 点击始终使用系统浏览器。",
+  "browserSettingsSearchEngineTitle": "默认搜索引擎",
+  "browserSettingsSearchEngineDesc": "在地址栏输入普通关键词时使用的搜索引擎。",
+  "browserSettingsCustomSearchPlaceholder": "https://example.com/search?q=%s",
+  "browserSettingsBookmarksTitle": "书签管理",
+  "browserSettingsBookmarksDesc": "在地址栏联想与空标签页快速访问的常用网址。",
+  "browserSettingsChromeSyncTitle": "同步 macOS Chrome 登录状态",
+  "browserSettingsChromeSyncDesc": "每 15 秒单向同步未分区 Chrome Cookie 至内置浏览器（仅 macOS，关闭即清除已同步项，保留仅在 Plume 登录的站点）。",
+  "browserSettingsChromeSyncUnsupported": "Chrome 登录态同步仅在 macOS 上可用。",
+  "browserSettingsChromeFdaNeeded": "需要授予 macOS「完全磁盘访问权限」以读取 Chrome Cookies。",
+  "browserSettingsChromeFdaGuide": "前往系统设置授权",
+  "browserSettingsChromeSyncNow": "立即同步",
+  "browserSettingsClearDataBtn": "清除内置浏览器站点数据",
+  "browserSettingsClearDataConfirmTitle": "清除内置浏览器数据？",
+  "browserSettingsClearDataConfirmBody": "将清除独立分区内的全部 Cookie、缓存与本地存储，不会影响系统浏览器。",
+  "browserSettingsClearDataConfirmOk": "确认清除",
+  "browserSettingsClearDataDone": "已清除内置浏览器站点数据",
+  "previewWebPluginName": "交互网页预览",
+  "previewWebPluginDesc": "在回复内直接渲染沙箱隔离的交互式 HTML/JS/CSS 卡片、旋钮调参与整页截图。",
+  "previewWebPanelTitle": "交互预览",
+  "previewWebPanelDesc": "在右侧面板查看并交互式调试回复内的网页",
+  "previewWebDraftBadge": "正在生成无脚本草稿…",
+  "previewWebClickToActivate": "点击激活交互",
+  "previewWebMoveToPanel": "移入右侧面板",
+  "previewWebMovedToPanelNotice": "已在右侧面板打开实时交互视图",
+  "previewWebReturnToChat": "切回对话流",
+  "previewWebCopyFullPage": "复制整页",
+  "previewWebCopySuccess": "已将整页截图复制到剪贴板",
+  "previewWebCopyTooTall": "页面高度超过 32767 px，无法拼接为单张 PNG",
+  "previewWebReload": "重新加载",
+  "previewWebTweakToggle": "参数旋钮",
+  "previewWebTweakSend": "发送修改",
+  "previewWebTweakSent": "已将参数修改发送给模型",
+  "previewWebTweakReset": "重置",
+  "previewWebCheckPassed": "离屏预检通过",
+  "previewWebCheckFailed": "离屏预检发现错误",
+  "previewWebUnavailable": "当前运行环境未启用原生 WebView，已显示静态预览摘要。",
+  "previewWebPausedBlur": "窗口未聚焦，已暂停实时渲染",
+  "gitP8CommitGenerating": "正在生成提交说明…",
+  "gitP8CommitGeneratingShort": "正在生成…",
+  "gitP8CommitLangTitle": "提交说明语言",
+  "gitP8CommitLangAuto": "跟随界面",
+  "gitP8CommitLangZh": "中文",
+  "gitP8CommitLangEn": "English",
+  "gitP8ImageBefore": "改动前",
+  "gitP8ImageAfter": "改动后",
+  "gitP8ImageEmpty": "无此版本",
+  "gitP8ImageTooLarge": "图片超过 4 MB，无法内联对比",
+  "gitP8RenameFrom": "重命名自 {old}",
+  "@gitP8RenameFrom": {
+    "placeholders": {
+      "old": {
+        "type": "String",
+        "example": "old.go"
+      }
+    }
+  },
+  "gitP8CommentAddTip": "添加行评论",
+  "gitP8CommentPlaceholder": "写下对此处改动的意见或修改要求…",
+  "gitP8CommentSave": "保存评论",
+  "gitP8CommentCancel": "取消",
+  "gitP8CommentEdit": "编辑评论",
+  "gitP8CommentDelete": "删除评论",
+  "gitP8CommentStale": "原行已变动",
+  "gitP8CommentsCount": "{count} 条评论",
+  "@gitP8CommentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "gitP8CommentsClear": "清除",
+  "gitP8CommentsSend": "发给 Agent",
+  "gitP8CommentsSentToast": "已将 {count} 条 Diff 评论发送给 Agent",
+  "@gitP8CommentsSentToast": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "gitP8CommentsAppendedToast": "已将 {count} 条 Diff 评论追加到输入框",
+  "@gitP8CommentsAppendedToast": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "gitP8RiskyHomeRepo": "检测到当前 Git 仓库根目录为用户家目录（$HOME），已跳过自动静默获取以避免扫描隐私文件。",
+  "gitP8RiskyDotfilesRepo": "检测到 dotfiles 配置仓库，已跳过自动静默获取；如需同步请手动点击刷新。",
+  "gitP8CancelSilentFetch": "正在后台获取远端更新，点击停止",
+  "wtPluginName": "Git 工作树",
+  "wtPluginDesc": "为对话创建隔离的 Git 工作树，支持归档收回、无检出合并、从基分支同步与自动清理。",
+  "wtToggleLabel": "工作树",
+  "wtToggleTipOn": "已开启：首条消息将在独立 Git 工作树分支中开始",
+  "wtToggleTipOff": "开启后，新对话首条消息将自动创建隔离 Git 工作树",
+  "wtChipTooltip": "工作树分支 {branch}（基分支 {base}）",
+  "@wtChipTooltip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtChipDetachedTip": "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）",
+  "@wtChipDetachedTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtChipConflictTip": "工作树存在合并冲突，点击查看或处理",
+  "wtChipRunningDisabled": "对话运行中，暂不可执行工作树合并或同步",
+  "wtMenuTitle": "工作树操作",
+  "wtMenuMergeToBase": "合并到基分支（{base}）",
+  "@wtMenuMergeToBase": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMenuMergeAndArchive": "合并到基分支并归档",
+  "wtMenuSyncFromBase": "从基分支同步（{base}）",
+  "@wtMenuSyncFromBase": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMenuReveal": "在访达中显示",
+  "wtMenuResolveConflict": "交给这个对话解决",
+  "wtMenuAbortSync": "放弃这次同步",
+  "wtCreateFailedBanner": "工作树创建失败，已在原目录继续（点击查看详情）",
+  "wtCreateFailedDialogTitle": "工作树创建失败",
+  "wtCreateFailedDismiss": "我知道了",
+  "wtConflictBanner": "从 {base} 同步时有 {count} 个文件冲突",
+  "@wtConflictBanner": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtConflictPrompt": "当前工作树从基分支 `{base}` 同步时产生合并冲突，请检查并解决以下冲突文件，确认无误后完成合并提交：\n{files}",
+  "@wtConflictPrompt": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "files": {
+        "type": "String",
+        "example": "- a.go"
+      }
+    }
+  },
+  "wtMergeSuccessToast": "已将 {branch} 合并到 {base}",
+  "@wtMergeSuccessToast": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMergeUpToDateToast": "{branch} 已全部并入 {base}，无需合并",
+  "@wtMergeUpToDateToast": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMergeFailedToast": "合并到基分支失败：{err}",
+  "@wtMergeFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "conflict"
+      }
+    }
+  },
+  "wtSyncSuccessToast": "已从 {base} 同步最新提交",
+  "@wtSyncSuccessToast": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtSyncUpToDateToast": "当前工作树已是 {base} 最新状态",
+  "@wtSyncUpToDateToast": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtSyncConflictToast": "从 {base} 同步发生冲突，共 {count} 个文件待解决",
+  "@wtSyncConflictToast": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtSyncAbortToast": "已放弃同步并恢复工作树",
+  "wtSyncFailedToast": "从基分支同步失败：{err}",
+  "@wtSyncFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "dirty"
+      }
+    }
+  },
+  "wtSidebarTip": "工作树：{branch}",
+  "@wtSidebarTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSidebarDetachedTip": "工作树已收回：{branch}",
+  "@wtSidebarDetachedTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSidebarConflictTip": "工作树冲突：{branch}",
+  "@wtSidebarConflictTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtDeleteWarnTitle": "关联工作树（{branch}）有未保存改动：",
+  "@wtDeleteWarnTitle": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtDeleteWarnUncommitted": "{count} 个未提交文件将被强制删除：",
+  "@wtDeleteWarnUncommitted": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtDeleteWarnUnmerged": "分支 {branch} 上有 {count} 个尚未合并到基分支的提交将被删除。",
+  "@wtDeleteWarnUnmerged": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "wtDeleteWarnMore": "…以及其他 {count} 个文件",
+  "@wtDeleteWarnMore": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "wtSettingsRootLabel": "工作树存放目录",
+  "wtSettingsRootDesc": "支持绝对路径或相对用户家目录的路径（留空则使用应用数据目录）。",
+  "wtSettingsRootPlaceholder": ".plume-mygo/worktrees",
+  "wtSettingsRootChoose": "选择目录",
+  "wtSettingsRootResolved": "实际路径：{path}",
+  "@wtSettingsRootResolved": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/.plume-mygo/worktrees"
+      }
+    }
+  },
+  "wtSettingsFetchLabel": "创建前先获取远端更新",
+  "wtSettingsFetchDesc": "创建工作树前先执行 git fetch（20 秒超时，可取消）。默认关闭以加速启动。",
+  "wtSettingsAutoCleanLabel": "自动清理已归档工作树",
+  "wtSettingsAutoCleanDesc": "自动收回干净且无未归档对话占用的工作树目录，分支仍会保留。",
+  "wtSettingsKeepLimitLabel": "保留工作树上限",
+  "wtSettingsKeepLimitDesc": "允许保留的干净工作树目录上限（1–100，默认 15）。",
+  "wtSettingsCleanNow": "立即清理",
+  "wtSettingsCleanedToast": "已清理 {count} 个闲置工作树目录",
+  "@wtSettingsCleanedToast": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtSettingsListTitle": "各项目工作树",
+  "wtSettingsListEmpty": "当前没有由 Plume 管理的工作树。",
+  "wtSettingsRefresh": "刷新",
+  "wtSettingsStatusClean": "干净",
+  "wtSettingsStatusDirty": "{count} 处改动",
+  "@wtSettingsStatusDirty": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "wtSettingsStatusConflict": "冲突",
+  "wtSettingsStatusDetached": "已收回",
+  "wtSettingsStatusUnmerged": "{count} 未合并",
+  "@wtSettingsStatusUnmerged": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtSettingsDeleteConfirmTitle": "删除工作树",
+  "wtSettingsDeleteConfirmDetail": "确定删除工作树目录「{path}」及分支 {branch} 吗？",
+  "@wtSettingsDeleteConfirmDetail": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/worktrees/demo"
+      },
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSettingsDeleteSuccessToast": "已删除工作树 {branch}",
+  "@wtSettingsDeleteSuccessToast": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSettingsDeleteFailedToast": "删除工作树失败：{err}",
+  "@wtSettingsDeleteFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  },
+  "docPrevEmptySheet": "此工作表为空",
+  "docPrevEmptyTable": "此表暂无数据",
+  "docPrevNoTables": "未找到可展示的工作表或数据表",
+  "docPrevRowCount": "{count} 行",
+  "@docPrevRowCount": {
+    "description": "Row count footer for document preview grid.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "docPrevRowCountPartial": "显示 {shown} / {total} 行",
+  "@docPrevRowCountPartial": {
+    "description": "Truncated row count footer for document preview grid.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "2000"
+      },
+      "total": {
+        "type": "int",
+        "example": "5400"
+      }
+    }
+  },
+  "docPrevColTruncated": "仅展示前 {shown} 列（共 {total} 列）",
+  "@docPrevColTruncated": {
+    "description": "Notice when columns are truncated in document preview grid.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "64"
+      },
+      "total": {
+        "type": "int",
+        "example": "80"
+      }
+    }
+  },
+  "docPrevTableTruncated": "仅展示前 {shown} 个表（共 {total} 个）",
+  "@docPrevTableTruncated": {
+    "description": "Notice when sheets or tables are truncated in document preview.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "32"
+      },
+      "total": {
+        "type": "int",
+        "example": "48"
+      }
+    }
+  },
+  "docPrevReadOnlyBadge": "只读预览",
+  "docPrevMemoryBadge": "只读内存文档",
+  "docPrevWebViewFallback": "当前环境无法加载内嵌文档视图，请使用系统默认应用查看。",
+  "docPrevMemoryFallback": "当前环境无法加载内嵌文档视图。",
+  "docPrevSlideCount": "{count} 页幻灯片",
+  "@docPrevSlideCount": {
+    "description": "Slide count label for presentation preview.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "prPluginName": "拉取请求",
+  "prPluginDesc": "连接 GitHub、GitLab、Gitee 与 Gitea/Forgejo，聚合浏览、代码审查并与 Agent 协作处理拉取请求。",
+  "prPageTitle": "拉取请求",
+  "prRefresh": "刷新",
+  "prRefreshing": "刷新中…",
+  "prBack": "返回列表",
+  "prAllAccounts": "全部账号",
+  "prSearchPlaceholder": "筛选标题、仓库、分支或 #编号…",
+  "prGroupWaitingReview": "等你审查",
+  "prGroupAuthored": "由我创建",
+  "prGroupReviewed": "之前已审查",
+  "prEmptyNoAccountsTitle": "尚未连接代码托管账号",
+  "prEmptyNoAccountsSub": "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号即可在此查看与审查拉取请求。",
+  "prOpenHostingSettings": "前往代码托管设置",
+  "prEmptyListTitle": "暂无匹配的拉取请求",
+  "prEmptyListSub": "当前筛选条件下没有打开中的拉取请求，可切换账号筛选或点击刷新。",
+  "prSelectHintTitle": "选择一个拉取请求",
+  "prSelectHintSub": "从左侧列表点击任意条目查看摘要、检查状态、活动与代码变更。",
+  "prSectionSummary": "摘要",
+  "prSectionChecks": "检查",
+  "prSectionActivity": "活动",
+  "prSectionDiff": "文件变更",
+  "prNoDescription": "作者未填写描述。",
+  "prNoChecks": "暂无状态检查记录。",
+  "prNoActivity": "暂无评论或审查活动。",
+  "prNoDiff": "暂无可展示的代码变更。",
+  "prDiffTruncatedFiles": "变更文件数过多，仅展示前 {shown} 个（共 {total} 个）。",
+  "@prDiffTruncatedFiles": {
+    "description": "Notice when PR diff file list exceeds the 300-file limit.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "300"
+      },
+      "total": {
+        "type": "int",
+        "example": "420"
+      }
+    }
+  },
+  "prDiffTruncatedLines": "该文件 Diff 过长，已截断至前 4000 行。",
+  "prOpenExternal": "在浏览器中打开",
+  "prAskAgent": "询问 Agent",
+  "prReviewWithAgent": "让 Agent 审查",
+  "prActionComment": "评论",
+  "prActionApprove": "批准",
+  "prActionRequestChanges": "请求修改",
+  "prReviewPlaceholder": "输入评论或审查意见…",
+  "prReviewReasonRequired": "请求修改时必须填写具体修改理由。",
+  "prReviewCommentRequired": "请输入评论正文后再提交。",
+  "prConfirmTitleComment": "确认提交评论",
+  "prConfirmTitleApprove": "确认批准拉取请求",
+  "prConfirmTitleRequestChanges": "确认请求修改",
+  "prConfirmSubmit": "确认提交",
+  "prConfirmCancel": "取消",
+  "prConfirmMeta": "账号：{account} · 仓库：{repo} · 编号：#{number}",
+  "@prConfirmMeta": {
+    "description": "Target summary shown inside PR review confirmation dialog.",
+    "placeholders": {
+      "account": {
+        "type": "String",
+        "example": "GitHub"
+      },
+      "repo": {
+        "type": "String",
+        "example": "org/repo"
+      },
+      "number": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "prConfirmBodyEmpty": "（无附加正文）",
+  "prSubmitSuccess": "已提交至 #{number}",
+  "@prSubmitSuccess": {
+    "description": "Toast shown after PR review submission succeeds.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "prSubmitFailed": "提交失败：{reason}",
+  "@prSubmitFailed": {
+    "description": "Error shown when PR review submission fails.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "403 Forbidden"
+      }
+    }
+  },
+  "prDraftFilledToast": "已将拉取请求上下文填入对话输入框，请确认后发送。",
+  "prEnvSectionTitle": "拉取请求",
+  "prEnvCheckSuccess": "检查通过",
+  "prEnvCheckFailure": "检查失败",
+  "prEnvCheckPending": "检查进行中",
+  "prEnvCheckNone": "无检查",
+  "prSettingsAddAccount": "添加托管账号",
+  "prSettingsEditAccount": "编辑账号",
+  "prSettingsNoAccounts": "暂未添加任何代码托管账号。点击上方「添加托管账号」开始配置。",
+  "prSettingsPlatform": "托管平台",
+  "prSettingsBaseURL": "实例地址",
+  "prSettingsToken": "个人访问令牌（PAT）",
+  "prSettingsTokenHint": "令牌使用本地 Vault 加密保存，保存后不再回显明文。",
+  "prSettingsTokenSaved": "已加密存储",
+  "prSettingsTokenMissing": "未检测到可用令牌",
+  "prSettingsLabel": "账号标签（可选）",
+  "prSettingsScopesLabel": "所需令牌权限",
+  "prSettingsCreateTokenLink": "前往创建令牌",
+  "prSettingsVerifyAndSave": "验证并保存",
+  "prSettingsVerifying": "正在验证凭据…",
+  "prSettingsVerifiedSaved": "已验证并保存账号：{name}",
+  "@prSettingsVerifiedSaved": {
+    "description": "Toast shown after hosting account is verified and saved.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "octocat"
+      }
+    }
+  },
+  "prSettingsDeleteTitle": "删除托管账号",
+  "prSettingsDeleteDetail": "将移除「{name}」并同步清除 Vault 中加密保存的访问令牌。",
+  "@prSettingsDeleteDetail": {
+    "description": "Confirmation detail when deleting a code hosting account.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "GitHub"
+      }
+    }
+  },
+  "prSettingsDeleteBtn": "删除",
+  "prSettingsEnabled": "已启用",
+  "prSettingsDisabled": "已停用",
+  "prSettingsVaultWarning": "当前 Vault 密钥不可读，已保护已有密文不被清空；修复后刷新即可恢复。",
+  "prCmdOpenTitle": "打开拉取请求",
+  "prCmdOpenSub": "浏览与审查已连接代码托管平台的拉取请求",
+  "backdropCardTitle": "首页背景与质感",
+  "backdropImageLabel": "背景图片",
+  "backdropUpload": "选择图片",
+  "backdropClear": "清除",
+  "backdropSkinOverrideHint": "当前皮肤自带背景图，优先显示且不覆盖全局图。",
+  "backdropFitLabel": "铺放方式",
+  "backdropFitCover": "铺满",
+  "backdropFitTile": "平铺",
+  "backdropStrengthLabel": "浓度",
+  "backdropEffectLabel": "滤镜",
+  "backdropEffectNone": "原图",
+  "backdropEffectDither": "抖动",
+  "backdropEffectAscii": "字符",
+  "backdropEffectHalftone": "网点",
+  "backdropEffectScanlines": "扫描线",
+  "backdropEffectGrid": "网格",
+  "backdropEffectHaze": "柔雾",
+  "backdropPlacementLabel": "显示位置",
+  "backdropShowNewChat": "新对话",
+  "backdropShowInChat": "对话中",
+  "backdropGrainLabel": "微噪点磨砂",
+  "backdropGrainDetail": "在外圈与对话区叠加无偏色细微质感",
+  "backdropUploadFailed": "背景图导入失败：{err}",
+  "@backdropUploadFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "file too large"
+      }
+    }
+  },
+  "backdropSavedToast": "已应用全局背景图",
+  "backdropClearedToast": "已清除全局背景图",
+  "backdropDialogTitle": "选择首页背景图",
+  "dailyQuotePluginName": "每日一句",
+  "dailyQuotePluginDesc": "在新对话欢迎页问候下方展示温和的每日灵感语录。",
+  "annotateTitle": "标注图片",
+  "annotateButton": "标注",
+  "annotateButtonTooltip": "在图片上绘制标注",
+  "annotateToolPen": "画笔",
+  "annotateToolArrow": "箭头",
+  "annotateToolLine": "直线",
+  "annotateToolRect": "矩形",
+  "annotateToolEllipse": "椭圆",
+  "annotateToolStep": "序号",
+  "annotateToolText": "文字",
+  "annotateToolMosaic": "马赛克",
+  "annotateUndo": "撤销",
+  "annotateClear": "清空",
+  "annotateCancel": "取消",
+  "annotateDoneInsert": "完成并插入",
+  "annotateSaveOriginal": "保存原图",
+  "annotateSaveAs": "另存为",
+  "annotateOutputName": "标注图.png",
+  "annotateInsertedToast": "已将标注图回填到输入框",
+  "annotateSavedToast": "已保存标注图片：{name}",
+  "@annotateSavedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "annotated.png"
+      }
+    }
+  },
+  "annotateFailedToast": "导出标注图片失败：{err}",
+  "@annotateFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "io error"
+      }
+    }
+  },
+  "annotateTextPlaceholder": "输入标注文字…",
+  "imgGenPluginName": "AI 生图与画廊",
+  "imgGenPluginDesc": "在对话中生成或编辑图片，并在活动栏画廊按天浏览全部作品与衍生谱系。",
+  "imgGenGenerating": "正在生成图片…",
+  "imgGenGeneratingCount": "正在生成 {count} 张图片…",
+  "@imgGenGeneratingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "imgGenFailedTitle": "图片生成失败",
+  "imgGenHoverEdit": "基于此图继续编辑",
+  "imgGenHoverDownload": "下载原图",
+  "imgGenMenuView": "查看大图",
+  "imgGenMenuCopy": "复制图片",
+  "imgGenMenuDownload": "下载图片",
+  "imgGenMenuEdit": "基于此图继续编辑",
+  "imgGenMenuGallery": "在画廊中查看",
+  "imgGenCopiedToast": "已复制图片到剪贴板",
+  "imgGenSavedToast": "已保存图片：{name}",
+  "@imgGenSavedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "image.png"
+      }
+    }
+  },
+  "imgGenEditDraftSent": "已将改图草稿带入对话",
+  "galleryPageTitle": "画廊",
+  "galleryPageTooltip": "生图画廊",
+  "galleryEmptyTitle": "还没有生成的图片",
+  "galleryEmptyBody": "在任意对话中让助手生成图片，所有主会话作品会自动按天归档于此。",
+  "gallerySearchPlaceholder": "搜索提示词或模型…",
+  "galleryCountLabel": "共 {count} 张",
+  "@galleryCountLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "galleryDetailTitle": "作品详情",
+  "galleryDetailPrompt": "提示词",
+  "galleryDetailModel": "模型",
+  "galleryDetailParams": "参数",
+  "galleryDetailLineage": "衍生谱系",
+  "galleryDetailParent": "基于来源图",
+  "galleryDetailChildren": "衍生作品",
+  "galleryEditPlaceholder": "输入改图说明，将自动回送至所属会话…",
+  "galleryEditSend": "回送改图草稿",
+  "galleryStopTurn": "停止所属会话当前轮",
+  "galleryLocateChat": "跳回对话定位",
+  "galleryCloseDetail": "关闭详情",
+  "shotPluginName": "全局截屏",
+  "shotPluginDesc": "系统级热键定格截屏、自动选窗、放大镜取色、标注与桌面置顶钉图。",
+  "shotShortcutTitle": "全局截屏快捷键",
+  "shotShortcutDetail": "在任意应用中按下即可定格屏幕进入选区截屏（默认 Alt+A）",
+  "shotShortcutConflict": "快捷键冲突：{err}",
+  "@shotShortcutConflict": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "hotkey already registered"
+      }
+    }
+  },
+  "shotShortcutReset": "恢复默认",
+  "shotShortcutApply": "应用",
+  "shotComposerBtnTitle": "输入框显示截图按钮",
+  "shotComposerBtnDetail": "在聊天输入框底部显示快捷相机图标一键截屏",
+  "shotAutoSaveTitle": "截屏后自动保存文件",
+  "shotAutoSaveDetail": "完成截屏写入剪贴板的同时额外保存 PNG 到本地目录",
+  "shotSaveDirTitle": "默认保存目录",
+  "shotSaveDirDefault": "系统桌面（默认）",
+  "shotSaveDirChoose": "选择目录",
+  "shotSaveDirClear": "恢复默认",
+  "shotPermissionTitle": "屏幕录制权限",
+  "shotPermissionGranted": "已授权",
+  "shotPermissionDenied": "未授权，macOS 上需开启屏幕录制权限才能截取其他应用窗口",
+  "shotPermissionGuide": "打开权限引导",
+  "shotTriggerNow": "立即截屏",
+  "shotColorCopied": "已复制色值 {hex}",
+  "@shotColorCopied": {
+    "placeholders": {
+      "hex": {
+        "type": "String",
+        "example": "#1A2B3C"
+      }
+    }
+  },
+  "shotCopiedToast": "截屏已复制到剪贴板",
+  "shotSavedToast": "截屏已保存到 {path}",
+  "@shotSavedToast": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "Desktop/screenshot.png"
+      }
+    }
+  },
+  "shotActionDone": "完成",
+  "shotActionDownload": "保存",
+  "shotActionPin": "钉在桌面",
+  "shotActionCancel": "取消",
+  "shotHintPick": "拖拽框选或单击选窗 · ⌘C 复制色值 · Esc 取消",
+  "shotPinTooltip": "拖动移动 · Esc 关闭",
+  "shotFailedToast": "截屏失败：{err}",
+  "@shotFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  },
+  "richUiPluginName": "原生界面块与下一步建议",
+  "richUiPluginDesc": "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :followup 下一步建议。",
+  "richUiSettingsSummary": "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab 一键填入的下一步建议；停用后所有 ```ui 块立即退回源码展示，:followup 指令原样显示。",
+  "richUiSettingsLimits": "安全红线：零脚本/HTML 执行；Each ≤ 200 项、总节点 ≤ 4000、表格 ≤ 500×30、图表 ≤ 500 点×6 系列，超限整块退源码不截断。",
+  "richUiStreaming": "正在构建原生界面…",
+  "richUiSent": "已发送",
+  "richUiSend": "发送",
+  "richUiEmptyTable": "暂无数据",
+  "richUiSelectPlaceholder": "请选择",
+  "richUiOn": "开启",
+  "richUiOff": "关闭",
+  "followupTabHint": "Tab 填入"
 }

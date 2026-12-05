@@ -133,7 +133,9 @@ func (a *view) openSessionWindow(sessionID string) {
 	}
 	sw.Win = win
 	a.SessionWindows[sessionID] = sw
+	attachPopoutFocusRefresh(a.App, sw, win)
 	win.OnClosed(func() {
+		a.SetPopoutWindowFocused(sw, false)
 		a.Update(func() {
 			if sw.InputDirty {
 				a.syncSessionWindowDraft(sw)
@@ -154,7 +156,12 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 
 	p, uiFont := a.resolvedWindowPaletteAndFont(c)
 	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
-	c.Root().Background(p.Shell)
+	c.Root().Background(p.Shell).ObserveInput(func(ev ui.InputEvent) {
+		a.ShiftHeld = ev.Mods&ui.Shift != 0
+		if a.Bus.ObserveSelectionQuotePopoutInput != nil {
+			a.Bus.ObserveSelectionQuotePopoutInput(sw, ev)
+		}
+	})
 
 	cp := sw.EnsurePane()
 	if winW, _ := c.Size(); winW > 0 {
@@ -175,12 +182,12 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 
 	m := locales.In(c.Locale())
 	root := ui.Column(c.Key("sw-root-" + sw.SessionID)).Fill().Background(p.Shell)
-	root.ObserveInput(func(ev ui.InputEvent) {
-		if a.Bus.ObserveSelectionQuotePopoutInput != nil {
-			a.Bus.ObserveSelectionQuotePopoutInput(sw, ev)
-		}
-	})
 	root.Children(func() {
+		if a.Bus.BuildBackdropLayer != nil {
+			ui.Box(c.Key("sw-backdrop-host-outer-" + sw.SessionID)).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
+				a.Bus.BuildBackdropLayer(c, p, "outer")
+			})
+		}
 		ui.Row(c.Key("sw-header-"+sw.SessionID)).Height(headerH).Shrink(0).FillWidth().
 			Padding(0, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).DragWindow().Children(func() {
@@ -241,6 +248,15 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 				a.Bus.BuildChatPaneFor(c, p, cp)
 			} else if a.Bus.BuildComposerFor != nil {
 				ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+					if a.Bus.BuildBackdropLayer != nil {
+						scope := "new_chat"
+						if sv := a.ViewForPane(cp); sv != nil && len(sv.Messages) > 0 {
+							scope = "in_chat"
+						}
+						ui.Box(c.Key("sw-backdrop-host-" + scope + "-" + sw.SessionID)).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
+							a.Bus.BuildBackdropLayer(c, p, scope)
+						})
+					}
 					ui.Spacer(c)
 					a.Bus.BuildComposerFor(c, p, cp)
 				})

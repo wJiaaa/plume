@@ -71,37 +71,62 @@ func matchesDataDirAlias(tok, dataDir string) bool {
 	return normData != "" && strings.Contains(normTok, normData)
 }
 
-// CommandWriteTargets 提取 shell 命令中明确声明的写目标绝对路径（递归展开包装器，支持 POSIX 与 PowerShell）。
+// CommandWriteTargets 提取 shell 命令中明确声明的写目标绝对路径（逐段追踪 cd、递归展开包装器，支持 POSIX 与 PowerShell）。
 func CommandWriteTargets(command, cwd string) []string {
+	targets, _ := commandWriteTargetsChecked(command, cwd)
+	return targets
+}
+
+// commandWriteTargetsChecked 逐段追踪 cd 提取写目标；若经历未知目录（如 cd $VAR / cd - / popd）后发生相对路径写入则 fail-closed 标记。
+func commandWriteTargetsChecked(command, cwd string) ([]string, bool) {
 	homeDir, _ := os.UserHomeDir()
 	seen := map[string]bool{}
 	var out []string
-	addTarget := func(raw string) {
-		tok := cleanWord(raw)
-		if tok == "" || tok == "/dev/null" || len(tok) > 400 {
-			return
-		}
-		expanded := expandShellHomePrefix(tok, homeDir)
-		if idx := strings.IndexAny(expanded, "*?["); idx >= 0 {
-			expanded = filepath.Dir(expanded[:idx])
-		}
-		abs := workspace.ExpandAndAbs(cwd, expanded)
-		if abs != "" && !seen[abs] {
-			seen[abs] = true
-			out = append(out, abs)
-		}
-	}
+	unknownDirWrite := false
 
 	for _, dialect := range []Dialect{DialectPOSIX, DialectPowerShell} {
 		for _, expandedCmd := range UnwrapCommands(command, dialect) {
+			curDir := cwd
+			unknownDir := false
 			for _, piece := range SplitPieces(expandedCmd, dialect) {
 				for _, stage := range SplitPipeline(piece, dialect) {
+					words := SplitWords(stage, dialect)
+					prog, args := extractStageCommand(words)
+					if isChangeDirCmd(prog) || prog == "popd" {
+						if prog == "popd" {
+							curDir, unknownDir = "", true
+						} else if nextDir, known := advanceTrackedCWD(curDir, args, homeDir); known {
+							curDir, unknownDir = nextDir, false
+						} else {
+							curDir, unknownDir = "", true
+						}
+						continue
+					}
+					addTarget := func(raw string) {
+						tok := cleanWord(raw)
+						if tok == "" || tok == "/dev/null" || len(tok) > 400 {
+							return
+						}
+						expanded := expandShellHomePrefix(tok, homeDir)
+						if idx := strings.IndexAny(expanded, "*?["); idx >= 0 {
+							expanded = filepath.Dir(expanded[:idx])
+						}
+						if unknownDir && !filepath.IsAbs(expanded) && !strings.HasPrefix(expanded, "~") {
+							unknownDirWrite = true
+							return
+						}
+						abs := workspace.ExpandAndAbs(curDir, expanded)
+						if abs != "" && !seen[abs] {
+							seen[abs] = true
+							out = append(out, abs)
+						}
+					}
 					collectStageWriteTargets(stage, dialect, addTarget)
 				}
 			}
 		}
 	}
-	return out
+	return out, unknownDirWrite
 }
 
 func collectStageWriteTargets(stage string, dialect Dialect, addTarget func(string)) {
@@ -269,46 +294,6 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 	return false
 }
 
-// IsSafeDataDirCopyOut 仅放行单段简单 `cp <dataDir>/non-secret <outside>` 只读备份。
-func IsSafeDataDirCopyOut(command string, scope workspace.Scope) bool {
-	if scope.DataDir == "" || IsCompoundCommand(command) || CommandWritesDataDir(command, scope) {
-		return false
-	}
-	words := SplitWords(strings.TrimSpace(command), DialectPOSIX)
-	if len(words) < 3 {
-		return false
-	}
-	prog := normalizeProgName(words[0].Text)
-	if prog != "cp" && prog != "copy" && prog != "copy-item" {
-		return false
-	}
-	var operands []string
-	endOpts := false
-	for _, w := range words[1:] {
-		clean := cleanWord(w.Text)
-		if !endOpts && clean == "--" {
-			endOpts = true
-			continue
-		}
-		if !endOpts && strings.HasPrefix(clean, "-") {
-			if !isSafeCopyOutFlag(clean) {
-				return false
-			}
-			continue
-		}
-		operands = append(operands, clean)
-	}
-	if len(operands) < 2 {
-		return false
-	}
-	homeDir, _ := os.UserHomeDir()
-	dst := workspace.ExpandAndAbs(scope.CWD, expandShellHomePrefix(operands[len(operands)-1], homeDir))
-	if dst == "" || workspace.IsDataDirPath(scope.DataDir, dst) || matchesDataDirAlias(dst, scope.DataDir) {
-		return false
-	}
-	return true
-}
-
 func extractTargetDirOption(opt string, args []string, idx int) (string, bool) {
 	lower := strings.ToLower(opt)
 	if lower == "--target-directory" {
@@ -332,20 +317,6 @@ func extractTargetDirOption(opt string, args []string, idx int) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func isSafeCopyOutFlag(opt string) bool {
-	if len(opt) < 2 || strings.HasPrefix(opt, "--") {
-		return false
-	}
-	for i := 1; i < len(opt); i++ {
-		switch opt[i] {
-		case 'a', 'f', 'i', 'L', 'n', 'p', 'P', 'r', 'R', 'v', 'H', 'c':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 func isFDTarget(s string) bool {

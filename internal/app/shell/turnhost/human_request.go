@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -263,4 +264,111 @@ func appendDismissedChoiceKey(existing, key string) string {
 		}
 	}
 	return existing + "," + key
+}
+
+// SendNativeUIMessage 将 ```ui 原生界面块按钮触发的文本发送到目标会话：
+// 发给模型的 modelText 附带 <interface-values>，用户气泡展示由 startTurn / NewQueueItem 自动剥离为干净 displayText。
+func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displayText, modelText string) bool {
+	if a == nil {
+		return false
+	}
+	payload := strings.TrimSpace(modelText)
+	if payload == "" {
+		payload = strings.TrimSpace(displayText)
+	}
+	if payload == "" {
+		return false
+	}
+	view := sessionops.ResolveSessionView(a, sessionID)
+	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+		a.PushToast(ui.Toast{Title: locales.ChoiceCardSendFailed(), Type: "warning"})
+		return false
+	}
+	targetSID := strings.TrimSpace(sessionID)
+	if targetSID == "" {
+		targetSID = view.Id
+	}
+	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+		a.PushToast(ui.Toast{Title: locales.ChoiceCardNoModel(), Type: "warning"})
+		return false
+	}
+	a.Bus.SendMessageToViewWithDelivery(view, false, payload, nil, nil, commands.DeliveryDefault, false)
+	return true
+}
+
+type nativeUIWriteKey struct {
+	store     *session.Store
+	sessionID string
+	blockKey  string
+}
+
+type nativeUIWriteSlot struct {
+	mu      sync.Mutex
+	latest  json.RawMessage
+	seq     uint64
+	running bool
+}
+
+var (
+	nativeUIWritersMu sync.Mutex
+	nativeUIWriters   = map[nativeUIWriteKey]*nativeUIWriteSlot{}
+)
+
+// SaveNativeUIState 按 (sessionID, blockKey) 单调串行落盘 ```ui 交互状态，
+// 防止快速连续交互时旧写盘协程后发先至覆写新状态，并纳入 TurnWG 退出回收。
+func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.RawMessage) {
+	if a == nil || a.Store == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
+		return
+	}
+	store := a.Store
+	sid := strings.TrimSpace(sessionID)
+	key := strings.TrimSpace(blockKey)
+	copied := append(json.RawMessage(nil), stateJSON...)
+	wk := nativeUIWriteKey{store: store, sessionID: sid, blockKey: key}
+
+	nativeUIWritersMu.Lock()
+	slot := nativeUIWriters[wk]
+	if slot == nil {
+		slot = &nativeUIWriteSlot{}
+		nativeUIWriters[wk] = slot
+	}
+	slot.mu.Lock()
+	slot.latest = copied
+	slot.seq++
+	if slot.running {
+		slot.mu.Unlock()
+		nativeUIWritersMu.Unlock()
+		return
+	}
+	slot.running = true
+	slot.mu.Unlock()
+	nativeUIWritersMu.Unlock()
+
+	a.TurnWG.Add(1)
+	go func() {
+		defer a.TurnWG.Done()
+		for {
+			slot.mu.Lock()
+			seq := slot.seq
+			raw := append(json.RawMessage(nil), slot.latest...)
+			slot.mu.Unlock()
+
+			// 后台落盘失败时保留内存状态，下次状态变更或重开会话自动重试。
+			_ = store.SaveNativeUIState(context.Background(), sid, key, raw)
+
+			nativeUIWritersMu.Lock()
+			slot.mu.Lock()
+			if slot.seq == seq {
+				slot.running = false
+				if nativeUIWriters[wk] == slot {
+					delete(nativeUIWriters, wk)
+				}
+				slot.mu.Unlock()
+				nativeUIWritersMu.Unlock()
+				return
+			}
+			slot.mu.Unlock()
+			nativeUIWritersMu.Unlock()
+		}
+	}()
 }

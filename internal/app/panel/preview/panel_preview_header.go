@@ -173,35 +173,20 @@ func (a *view) buildPreviewHeader(c *ui.Context, tab *state.PanelTab, st *state.
 			})
 		}
 
-		openTip := a.previewExternalOpenTooltip(m, st.Mode)
-		kit.IconButton(c, p, kit.IconButtonSpec{
-			Key:        fmt.Sprintf("prev-open-%d", tab.Id),
-			Icon:       icons.ExternalLink,
-			Label:      openTip,
-			Tooltip:    openTip,
-			Size:       20,
-			IconSize:   12,
-			Radius:     p.RSM,
-			ShrinkZero: true,
-			OnClick: func() {
-				a.openPreviewExternally(st)
-			},
-		})
-
-		revealLabel := kit.PreferredEditorRevealLabel(m)
-		kit.IconButton(c, p, kit.IconButtonSpec{
-			Key:        fmt.Sprintf("prev-reveal-%d", tab.Id),
-			Icon:       icons.FolderOpen,
-			Label:      revealLabel,
-			Tooltip:    revealLabel,
-			Size:       20,
-			IconSize:   12,
-			Radius:     p.RSM,
-			ShrinkZero: true,
-			OnClick: func() {
-				mygo.Shell.ShowItemInFolder(st.Path)
-			},
-		})
+		if st.Path != "" {
+			openTip := a.previewExternalOpenTooltip(m, st.Mode)
+			kit.IconButton(c, p, kit.IconButtonSpec{
+				Key: fmt.Sprintf("prev-open-%d", tab.Id), Icon: icons.ExternalLink, Label: openTip, Tooltip: openTip,
+				Size: 20, IconSize: 12, Radius: p.RSM, ShrinkZero: true,
+				OnClick: func() { a.openPreviewExternally(st) },
+			})
+			revealLabel := kit.PreferredEditorRevealLabel(m)
+			kit.IconButton(c, p, kit.IconButtonSpec{
+				Key: fmt.Sprintf("prev-reveal-%d", tab.Id), Icon: icons.FolderOpen, Label: revealLabel, Tooltip: revealLabel,
+				Size: 20, IconSize: 12, Radius: p.RSM, ShrinkZero: true,
+				OnClick: func() { mygo.Shell.ShowItemInFolder(st.Path) },
+			})
+		}
 
 		kit.IconButton(c, p, kit.IconButtonSpec{
 			Key:        fmt.Sprintf("prev-reload-%d", tab.Id),

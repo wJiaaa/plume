@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -40,15 +41,44 @@ func (a *Agent) sessionRepetitionWatch(sessionID string, reset bool) *guard.Repe
 	return w
 }
 
-// ForgetSession 释放指定会话在内存中的重复检测、投递总线与会话级授权状态。
+// ForgetSession 释放指定会话在内存中的重复检测、投递总线、缓存前缀追踪与会话级授权状态。
 func (a *Agent) ForgetSession(sessionID string) {
 	a.alwaysMu.Lock()
 	delete(a.alwaysAllow, sessionID)
 	delete(a.repWatch, sessionID)
-	bus := a.deliveryBus
+	bus, tracker := a.deliveryBus, a.spendTrack
 	a.alwaysMu.Unlock()
 	if bus != nil {
 		bus.ForgetSession(sessionID)
+	}
+	if tracker != nil {
+		tracker.Forget(sessionID)
+	}
+}
+
+func (a *Agent) spendTracker() *compaction.SpendPrefixTracker {
+	a.alwaysMu.Lock()
+	defer a.alwaysMu.Unlock()
+	if a.spendTrack == nil {
+		a.spendTrack = compaction.NewSpendPrefixTracker()
+	}
+	return a.spendTrack
+}
+
+func buildStepSpendContext(prepared preparedStepContext, ctxRec session.ContextRecord, discardedOut int) *compaction.SpendStepContext {
+	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
+	for _, s := range prepared.Sections {
+		secs = append(secs, compaction.SectionInput{ID: s.ID, Text: s.Text})
+	}
+	return &compaction.SpendStepContext{
+		System:           prepared.System,
+		Sections:         secs,
+		Tools:            prepared.Tools,
+		Messages:         prepared.Messages,
+		CompactionsCount: len(ctxRec.Compactions),
+		ViewsAt:          ctxRec.ViewsAt,
+		WithheldCount:    len(ctxRec.Withheld),
+		DiscardedOutput:  discardedOut,
 	}
 }
 
@@ -141,69 +171,18 @@ func hasReplyContent(m llm.Message) bool {
 }
 
 func computeSpendCost(u llm.Usage, pricing *llm.ModelPricing) (float64, bool) {
-	if pricing == nil {
-		return 0, false
-	}
-	inRate := pricing.Input
-	outRate := pricing.Output
-	cacheRead := pricing.Input
-	if pricing.CacheRead != nil {
-		cacheRead = *pricing.CacheRead
-	}
-	cacheWrite := pricing.Input
-	if pricing.CacheWrite != nil {
-		cacheWrite = *pricing.CacheWrite
-	}
-	inTokens := max(0, u.Input)
-	outTokens := max(0, u.Output)
-	crTokens := max(0, u.CacheRead)
-	cwTokens := max(0, u.CacheWrite)
-	ctxTokens := float64(inTokens + crTokens + cwTokens)
-	if len(pricing.Tiers) > 0 && ctxTokens > 0 {
-		bestAbove := -1.0
-		for _, tier := range pricing.Tiers {
-			if ctxTokens > tier.AboveTokens && tier.AboveTokens > bestAbove {
-				bestAbove = tier.AboveTokens
-				inRate = tier.Input
-				outRate = tier.Output
-				if tier.CacheRead != nil {
-					cacheRead = *tier.CacheRead
-				} else if pricing.CacheRead != nil {
-					cacheRead = *pricing.CacheRead
-				} else {
-					cacheRead = tier.Input
-				}
-				if tier.CacheWrite != nil {
-					cacheWrite = *tier.CacheWrite
-				} else if pricing.CacheWrite != nil {
-					cacheWrite = *pricing.CacheWrite
-				} else {
-					cacheWrite = tier.Input
-				}
-			}
-		}
-	}
-	perMillion := func(tokens int, rate float64) float64 {
-		return (float64(tokens) * rate) / 1_000_000.0
-	}
-	cost := perMillion(inTokens, inRate) +
-		perMillion(outTokens, outRate) +
-		perMillion(crTokens, cacheRead) +
-		perMillion(cwTokens, cacheWrite)
-	return cost, true
+	return compaction.ComputeSpendCost(u, pricing)
 }
 
 func (a *Agent) recordStepSpend(
 	ctx context.Context,
-	sessionID string,
-	fallbackProvider string,
-	fallbackModel string,
+	sessionID, fallbackProvider, fallbackModel string,
 	pricing *llm.ModelPricing,
 	reply llm.Message,
 	thinkingMS int64,
-	toolsCount int,
-	toolErrors int,
+	toolsCount, toolErrors int,
 	toolMS int64,
+	stepCtx *compaction.SpendStepContext,
 ) {
 	if a.store == nil || reply.Usage == nil {
 		return
@@ -276,6 +255,7 @@ func (a *Agent) recordStepSpend(
 		rec.ToolErrors = &te
 		rec.ToolMS = &tm
 	}
+	a.spendTracker().PopulateSpendRecord(&rec, stepCtx, reply, effPricing)
 	// 账本落盘为辅助计量，不覆盖主对话返回错误。
 	_, _ = a.store.RecordSpend(context.WithoutCancel(ctx), rec)
 }
@@ -289,7 +269,7 @@ func (a *Agent) streamStep(
 	history []llm.Message,
 	opts llm.StreamOptions,
 	cb TurnCallbacks,
-) (llm.Message, int64, error) {
+) (llm.Message, int64, int, error) {
 	var (
 		mu                sync.Mutex
 		partialText       strings.Builder
@@ -297,6 +277,7 @@ func (a *Agent) streamStep(
 		firstWordAt       int64
 		thinkingStartedAt time.Time
 		thinkingMS        int64
+		discardedOut      int
 	)
 	updateDraft := func() {
 		mu.Lock()
@@ -341,6 +322,7 @@ func (a *Agent) streamStep(
 	}
 	onReset := func() {
 		mu.Lock()
+		discardedOut += compaction.EstimateTextTokens(partialText.String()) + compaction.EstimateTextTokens(partialThink.String())
 		partialText.Reset()
 		partialThink.Reset()
 		firstWordAt = 0
@@ -370,8 +352,7 @@ func (a *Agent) streamStep(
 	}
 	mu.Lock()
 	closeThink()
-	finalThinkingMS := thinkingMS
-	finalFirstWord := firstWordAt
+	finalThinkingMS, finalFirstWord, finalDiscarded := thinkingMS, firstWordAt, discardedOut
 	mu.Unlock()
 	if reply.StartedAt == 0 {
 		reply.StartedAt = startedAt
@@ -385,7 +366,7 @@ func (a *Agent) streamStep(
 	if reply.Timestamp == 0 {
 		reply.Timestamp = reply.FinishedAt
 	}
-	return reply, finalThinkingMS, modelErr
+	return reply, finalThinkingMS, finalDiscarded, modelErr
 }
 
 func ensureTurnID(id string) string {

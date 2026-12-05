@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -49,9 +50,57 @@ type DesktopBridge struct {
 	stopOnce         sync.Once
 	offLocaleChanged func()
 	offFocus         func()
+	offBlur          func()
 
 	awakeMu      sync.Mutex
 	awakeRelease func()
+}
+
+type windowFocusTarget interface {
+	IsFocused() bool
+	OnFocus(func()) func()
+	OnBlur(func()) func()
+	Update(func())
+	Invalidate()
+}
+
+// bindMainWindowFocusBridge 同步维护主窗口聚焦状态，并在获焦/失焦瞬间立即触发主窗与弹出窗重绘，
+// 确保 ops/ssh、web/preview 等后台状态消费者在失焦当帧立刻感知。
+func bindMainWindowFocusBridge(a *state.App, win windowFocusTarget) (offFocus, offBlur func()) {
+	var focusState atomic.Int32 // 0: 跟随原生 IsFocused, 1: 已获焦, -1: 已失焦
+	a.IsWindowFocused = func() bool {
+		switch focusState.Load() {
+		case 1:
+			return true
+		case -1:
+			return false
+		default:
+			return win.IsFocused()
+		}
+	}
+	offFocus = win.OnFocus(func() {
+		focusState.Store(1)
+		win.Update(func() {
+			if a.Bus.OnMainWindowFocused != nil {
+				a.Bus.OnMainWindowFocused()
+			}
+			if a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
+		})
+		win.Invalidate()
+	})
+	offBlur = win.OnBlur(func() {
+		focusState.Store(-1)
+		win.Update(func() {
+			a.ShiftHeld = false
+			if a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
+		})
+		win.Invalidate()
+	})
+	return offFocus, offBlur
 }
 
 // currentChosenLocale 返回用户手动选定的界面语言标签，跟随系统时返回 ""。
@@ -94,7 +143,6 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 		window.Update(func() { a.Bus.NotifyPopoutWindows() })
 	})
 	a.OpenAtLogin = mygo.App.OpenAtLogin
-	a.IsWindowFocused = window.IsFocused
 	a.SetOpenAtLogin = mygo.App.SetOpenAtLogin
 	a.ChosenLocale = mygo.App.ChosenLocale
 	a.SetLocale = mygo.App.SetLocale
@@ -127,10 +175,8 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 		x, y := float32(e.X), float32(e.Y)
 		window.Update(func() { v.dispatchFileDrop(paths, x, y) })
 	})
-	// 1b. 主窗口重新获焦时失效外部命令缓存，并在命令设置页打开时触发一次磁盘刷新。
-	b.offFocus = window.OnFocus(func() {
-		window.Update(func() { a.Bus.OnMainWindowFocused() })
-	})
+	// 1b. 订阅主窗口获焦/失焦事件：获焦时刷新外部命令与预览缓存，失焦时立即同步聚焦态并触发重绘。
+	b.offFocus, b.offBlur = bindMainWindowFocusBridge(a, window)
 
 	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。
 	a.NotifyDesktop = func(sessionID, title, body string) {
@@ -246,6 +292,9 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 		}
 		if b.offFocus != nil {
 			b.offFocus()
+		}
+		if b.offBlur != nil {
+			b.offBlur()
 		}
 		b.stopOnce.Do(func() { close(b.stopUpdate) })
 		a.SetKeepAwake(false)

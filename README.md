@@ -6,18 +6,18 @@ Plume 是一款基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的原
 
 ## 核心特性
 
-- **原生 GPU 渲染、原生滚动与丝滑主题体系**：基于 MyGo GPU 绘制与 Oklab 连续色彩插值实现全界面 `190ms` 零滞后明暗切换、浅/深色独立强调色与字体配置、9 种 Mood 单色点阵思考球、毛玻璃窗口缓冲与「减少动态效果」适配；全站竖向滚动与虚拟列表统一接入 `NativeScroll` / `AttachNativeListPhysics`（原生滚动中段直通、边界橡皮筋回弹、内嵌输入防穿透锁与独立统一 Overlay 滚动块，生产代码零裸 `ui.Scroll`）。
-- **原生双语国际化、Markdown 与富文本输入引擎**：内置 `internal/infra/locales/`（简体中文 / English 共 1,890 词条编译期强类型访问器，接入 `mygo i18n check` 门禁）、深度定制 `internal/ui/engines/markdown/`（流式尾部语法补全、表格与代码块平滑生长、本机/抗 SSRF 文档图片预览）与 `internal/ui/engines/richinput/`（实时 Markdown 富文本输入与内联附件芯片）。
-- **多步编程 Agent、计划/问答与工作区安全边界**：内置读写/搜索/命令/回忆/计划/提问工具集，支持 200 步自愈循环、Prompt 首轮冻结、运行中步骤边界插话（Steer）、90% 上下文自动/手动分段压缩与诊断轨迹记录；提供 `ask_user` 问答卡、计划模式与右侧计划面板（划线评论双向同步）、按回合文件交付回退（Undo/Revert）、符号链接防逃逸、Git Worktree 防恶意 filter/hook RCE、macOS Seatbelt fail-closed 沙箱及三档权限审批流。
-- **后台运行时、环境卡片与虚拟化多面板工作台**：支持一次性后台命令/长驻监控、定时唤醒（`schedule_wakeup`）、项目脚本管理与端口发现、右上角宽屏并排/窄屏悬浮环境卡片；右侧多标签面板涵盖原生终端、虚拟化项目文件树与搜索、代码/多媒体预览、虚拟化 Git Diff 与多子仓切换、计划面板、审核面板、任务/轨迹诊断与 AI 换肤工坊，支持按会话持久化、窄窗自动底部堆叠以及独立会话窗（完整复用主窗消息流、顶栏、环境卡与输入框）与弹出面板窗。
-- **多会话协作与七大内置插件（Phase 7）**：内置 `subagents`（多级 Markdown 角色与防提权收紧、角色头像、4 并发队列、`agent://` 资源协议与主框审批冒泡）、`side-chat`（侧边协作会话与交办卡）、`spawn-session`（Worktree 派生与提案确认）、`sessions`（跨会话浏览）、`review`（多维度代码审阅）、`scheduled`（定时任务独立页与防叠跑调度器）与 `split-view`（双会话分屏与模型/思考档位独立隔离），均支持热启停与自动清理。
+- **原生 GPU 渲染、原生滚动、首页背景与丝滑主题体系**：基于 MyGo GPU 绘制与 Oklab 连续色彩插值实现全界面 `190ms` 零滞后明暗切换、浅/深色独立强调色与字体配置、9 种 Mood 单色点阵思考球、换肤工坊与首页背景 7 滤镜/磨砂质感（`ZIndex(-1)` 底层挂载保 GIF 动效）、毛玻璃窗口缓冲与「减少动态效果」适配；全站竖向滚动与虚拟列表统一接入 `NativeScroll` / `AttachNativeListPhysics`（原生滚动中段直通、边界橡皮筋回弹、内嵌输入防穿透锁与独立统一 Overlay 滚动块，生产代码零裸 `ui.Scroll`）。
+- **原生双语国际化、Markdown 富排版与原生界面引擎**：内置 `internal/infra/locales/`（简体中文 / English 共 **2,883** 词条编译期强类型访问器，接入 `mygo i18n check` 门禁）、深度定制 `internal/ui/engines/markdown/`（流式尾部语法补全、纯 Go 离线矢量数学公式与 Mermaid 图表、本机/抗 SSRF 文档图片预览）、`internal/ui/engines/nativeui/`（```` ```ui ```` 22 原生交互组件与 SQLite Schema v5 持久化）与 `internal/ui/engines/richinput/`（实时 Markdown 富文本输入、`:followup` 幽灵建议与内联附件芯片）。
+- **多步编程 Agent、计划/问答与工作区安全边界**：内置读写/搜索/命令/回忆/计划/提问工具集，支持 200 步自愈循环、Prompt 首轮冻结、运行中步骤边界插话（Steer）、90% 上下文自动/手动分段压缩与诊断轨迹记录；提供 `ask_user` 问答卡、计划模式与右侧计划面板（划线评论双向同步）、按回合文件交付回退（Undo/Revert）、符号链接防逃逸、Git/Worktree 全套防恶意协议/合并驱动/filter/hook RCE 隔离、macOS Seatbelt fail-closed 沙箱及三档权限审批流。
+- **后台运行时、环境卡片与全能多面板工作台**：支持一次性后台命令/长驻监控、定时唤醒（`schedule_wakeup`）、项目脚本管理与端口发现、右上角宽屏并排/窄屏悬浮环境卡片；右侧多标签面板涵盖原生终端、虚拟化项目文件树与搜索、代码/多媒体与零 cgo Office（XLSX/XLS/ODS/DOCX/PPTX）/SQLite 只读预览、虚拟化 Git Diff（图片 Diff、行/段级评论、`$HOME` 风险防护与 Worktree 全生命周期）、内置浏览器、交互网页预览、计划/审核/诊断面板与 AI 换肤工坊，支持按会话持久化、窄窗自动底部堆叠以及独立会话窗与弹出面板窗。
+- **十七大内置可热启停插件（Phase 7–9 全量完结）**：内置协作与分屏 7 插件（`subagents`、`side-chat`、`spawn-session`、`sessions`、`review`、`scheduled`、`split-view`）+ 工程与运维 10 插件（`worktree`、`pull-requests` 4 平台拉取请求、`native-ui` 原生界面块、`browser` 内置浏览器与 Chrome Cookie 同步、`preview` 回复内交互网页、`ssh` 三栏 SSH/SFTP 运维台与 AI 助手、`usage` 使用统计与 `spend` 账本分析、`daily-quote` 每日一句、`image` 生图与画廊、`screenshot` 零 cgo 全局截屏与 8 工具看图标注），均支持热启停与自动清理。
 - **插件市场、MCP 连接器与原生插件生态（Phase 6 & Phase 10）**：统一「插件市场」支持在线目录（抗 SSRF、真实 PNG 图标并发流式解码与语义兜底）、本地插件上传与热重载、Skills / MCP 连接器（含 `.mcp.json` 启停、`${NAME}` 变量配置与可取消 OAuth 登录）/ Hooks / 长期记忆自动整理 / LSP / 符号索引；外部原生插件通过纯标准库 `pkg/`（`pluginapi` / `uischema` / `pluginsdk`）、Ed25519 验签、macOS Seatbelt / Linux `bwrap` / Windows fail-closed OS 沙箱、V1.1 Steward 代管与 `plume-plugin` CLI 接入；内置应用内独立更新模态弹窗（下载/暂停/继续/取消、多语日志与一键重启）。
 
 ---
 
 ## 目录结构与模块地图（ADR-0005 全仓原子化分层）
 
-全仓严格执行 **5 个顶层大域、任意目录扇出 ≤ 7、任意单包生产文件 ≤ 12、单文件 ≤ 400 行、零横向耦合**（双模块共 **154** 个生产包：根 `plume` 1 包 + `internal/` 150 包 + `pkg/` 3 包）：
+全仓严格执行 **5 个顶层大域、任意目录扇出 ≤ 7、任意单包生产文件 ≤ 12、单文件 ≤ 400 行、零横向耦合**（双模块共 **185** 个生产包：根 `plume` 1 包 + `internal/` 181 包 + `pkg/` 3 包）：
 
 ```text
 plume/
@@ -25,45 +25,45 @@ plume/
 ├── automation_e2e.go                唯一 -tags=e2e 自动化构建桩（干净发布版零引入）
 ├── resources/icon.png               应用安装包图标源（运行期 UI 资产一律在 internal/infra/assets）
 │
-├── internal/                        仅 5 个顶层大域（扇出 = 5 ≤ 7，共 150 个原子生产包）
-│   ├── infra/                       L0 基础设施底座（8 包，零业务、零 GUI）
+├── internal/                        仅 5 个顶层大域（扇出 = 5 ≤ 7，共 181 个原子生产包）
+│   ├── infra/                       L0 基础设施底座（9 包，零业务、零 GUI）
 │   │   ├── assets/                  //go:embed 运行期视觉资产（厂商 SVG、市场 PNG、M3 标志与托盘图标）
 │   │   ├── doctext/                 纯 Go 常见文档文本提取（PDF/Office 等附件预读）
-│   │   ├── locales/                 中/英双语词表（zh-Hans.json / en.json，1,890 词条）与生成访问器
-│   │   ├── platform/                跨平台 OS 原语（macOS 字体平滑、Windows/POSIX 终端环境）
+│   │   ├── locales/                 中/英双语词表（zh-Hans.json / en.json，2,883 词条）与生成访问器
+│   │   ├── platform/{.,screencap}   跨平台 OS 原语与零 cgo 逻辑 DIPs 截屏采集（macOS/Windows）
 │   │   ├── redact/                  统一敏感凭据与日志脱敏器
 │   │   └── storage/{applog,prefs,vault}  5MiB 轮转运行日志、0600 偏好队列与本机加密密钥库
 │   │
-│   ├── core/                        L1 核心业务领域（45 包，零 GUI）
-│   │   ├── llm/{.,catalog,transfer,anthropic,openai,ops}
+│   ├── core/                        L1 核心业务领域（48 包，零 GUI）
+│   │   ├── llm/{.,catalog,transfer,anthropic,openai,ops,images}
 │   │   ├── providers/{.,magpie}     多服务商配置、ChatGPT OAuth 与 Magpie 双向网关
-│   │   ├── workspace/{.,approval,filechanges,gitutil,project/{.,scripts},resources,sandbox,scratch}
-│   │   ├── session/                 SQLite 会话/记录/队列/草稿/上下文持久化、费用账本与导出
+│   │   ├── workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}
+│   │   ├── session/                 SQLite Schema v5 会话/草稿/native_ui_states 持久化、spend 账本与导出备份
 │   │   ├── agent/{.,compaction,delivery,guard,prompt,workflow,tools/{.,ext,runtime},runtime/{bgjobs,diagnostics,hooks,lsp/*,mcp/*,wakeups,websearch}}
 │   │   ├── commands/{.,market,memory,skills,symbols}  斜杠命令、插件市场客户端/存储、记忆、技能与符号索引
-│   │   └── skinstudio/              AI 皮肤工作室领域引擎与方案持久化
+│   │   └── skinstudio/{.,background}  AI 皮肤工作室引擎与首页背景图管理
 │   │
-│   ├── plugin/                      L1/L3 原生插件微内核与生态（15 包）
-│   │   ├── builtin/{collab/{review,sessions,sidechat,spawnsession,subagents},scheduled,splitview}  7 大内置协作/效率领域内核
+│   ├── plugin/                      L1/L3 原生插件微内核与生态（26 包）
+│   │   ├── builtin/{collab/*,documents,ops/*,scheduled,splitview,vcs/*,web/*}  17 大内置能力纯 Go 领域内核（零 GUI）
 │   │   ├── host/{.,uibatch,trust,transport}  纯标准库统一插件宿主（验签/staging/线协议/60Hz UI 合批）
 │   │   ├── sandbox/                 跨平台 OS 隔离启动器（macOS Seatbelt / Linux bwrap / Windows fail-closed）
 │   │   ├── runtime/                 桌面端插件运行时装配、目录热重载监听与安全沙箱注入
 │   │   └── cli/{.,plume-plugin}     纯 Go 零 cgo 外部插件开发者 CLI（init/check/test/build/sign/pack/install/dev/link）
 │   │
-│   ├── ui/                          L2 四级原子原生 UI 体系（18 包，零 *app、零业务，详见 internal/ui/README.md）
+│   ├── ui/                          L2 四级原子原生 UI 体系（23 包，零 *app、零业务，详见 internal/ui/README.md）
 │   │   ├── tokens/{theme,icons,codetheme}
 │   │   ├── atoms/{layout,action,feedback,display}
-│   │   ├── molecules/{form,table,overlay,diffstream}
-│   │   └── engines/{thinking,pluginsurface,richinput,markdown/{.,tail,syntax,spans}}
+│   │   ├── molecules/{form,table,overlay,diffstream,docgrid}
+│   │   └── engines/{annotate,backdrop,thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}
 │   │
-│   └── app/                         L3 垂直原子桌面业务层（7 大域 64 包，每包 ≤ 12 生产文件）
+│   └── app/                         L3 垂直原子桌面业务层（7 大域 75 包，每包 ≤ 12 生产文件）
 │       ├── state/{.,anim,diagnostics,environment/{.,registry},extensions/{.,plugins},kit/{.,modelpicker,pane},prefs,workflow}
 │       ├── panel/{terminal,files,preview,git,plan,skinstudio,frame/{.,diagnostics}}
 │       ├── settings/{providers,catalog,appearance,storage,commands,models,dialog/{.,hooks,memory,personalization,plugins,scripts,searchindex}}
-│       ├── desktop/{bridge,media,overlays,updater,windows}
+│       ├── desktop/{annotate,bridge,media,overlays,updater,windows}
 │       ├── sidebar/{sessions,projects,rail,extensions/{.,market}}
 │       ├── chat/{filelink,modelmenu,markdown,tools,running,composer,transcript/{.,cards}}
-│       └── shell/{.,turnhost/{.,marketops,sessionops},builtin/{.,childchat,collab/*,scheduled,splitview}}
+│       └── shell/{.,turnhost/{.,marketops,sessionops},builtin/{.,childchat,collab/*,ops/*,scheduled,splitview,vcs/*,web/*}}
 │
 ├── pkg/                             L0 独立纯标准库契约子模块（github.com/wJiaaa/plume/pkg，零三方/零 cgo，3 包）
 │   ├── pluginapi/                   插件清单、错误码、线协议帧与 Schema
@@ -131,7 +131,7 @@ make check-gates
 
 1. **薄根入口与原子目录硬红线（ADR-0005）**：仓库根目录仅允许 `main.go`（≤ 30 行）与 `automation_e2e.go`（≤ 15 行）、`resources/` 仅留安装包图标源、`internal/` 仅 5 个顶层大域、全仓任意目录扇出 ≤ 7、全仓任意单包手写生产文件上限 ≤ 12 个（零历史豁免基线，由 `scripts/ci/check-package-layout.sh` 强制守护）。
 2. **单文件规模红线（100% 达标）**：全仓库所有手写生产 Go 文件均严格控制在 **≤ 400 行**（由 `scripts/ci/check-file-size.sh` 强制守护，仅按 Go 官方约定豁免 `// Code generated ... DO NOT EDIT.` 机器生成文件，历史基线已清零）。
-3. **严格自底向上单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验双模块全部 **154** 个生产包白名单、领域/平台包零 GUI 依赖、UI 四级原子单向递增且零 `*app`/零业务/零 `plugin/host` 依赖、`internal/app` 五大垂直业务域零横向耦合、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
+3. **严格自底向上单向依赖边界**：由 `scripts/ci/check-imports.sh` 强制校验双模块全部 **185** 个生产包白名单、领域/平台包零 GUI 依赖、UI 四级原子单向递增且零 `*app`/零业务/零 `plugin/host` 依赖、`internal/app` 五大垂直业务域零横向耦合、`pkg/` 纯标准库零 cgo 以及 `-tags=e2e` 隔离。
 4. **主题过渡零撕裂与 MyGo 防坑门禁**：UI 生产代码（`internal/app/**` 与 `internal/ui/**`，除 `internal/ui/tokens/theme/`）禁止裸调 `Element.Transition(...)`、`Element.Cache()`、`Element.AnimateColor(...)` 或 `p.Dark` 布尔硬切，且严禁已实证 MyGo API 陷阱（由 `check-theme-transitions.sh` 与 `check-mygo-pitfalls.sh` 强制校验）。
 5. **多语言与离线 SDK 契约校验**：`mygo i18n check` 校验中英双语词表参数/复数完备性；`scripts/ci/check-plugin-sdk.sh` 在临时 `file://` Go module proxy 中做空缓存冷构建并并发验证 12 项违禁反例。
 
@@ -139,8 +139,8 @@ make check-gates
 
 ## 文档导航
 
-- [internal/ui/README.md](internal/ui/README.md)：UI 四级原子组件分录（18 包）、原生滚动体系、设计 Token 与新增准入清单
-- [ARCHITECTURE.md](ARCHITECTURE.md)：系统架构、154 包目录全景、双模块依赖图与核心能力清单
+- [internal/ui/README.md](internal/ui/README.md)：UI 四级原子组件分录（23 包）、原生滚动体系、设计 Token 与新增准入清单
+- [ARCHITECTURE.md](ARCHITECTURE.md)：系统架构、185 包目录全景、双模块依赖图与核心能力清单
 - [AGENTS.md](AGENTS.md)：面向开发者与 AI 代理的代码规范、封装约束与 L1/L2/L3 验证工作流红线
 - [CONTRIBUTING.md](CONTRIBUTING.md)：贡献指南、提交规范与 PR 自检清单
 - [docs/features/plugins-and-market.md](docs/features/plugins-and-market.md)：插件市场、跨平台 OS 沙箱、Steward 代管、CLI 与自动更新规范

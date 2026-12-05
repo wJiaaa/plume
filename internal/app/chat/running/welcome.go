@@ -213,16 +213,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 	if cp != nil {
 		sid = cp.SessionID
 	}
-	subtitleKey := "default"
-	subtitle := m.WelcomeSubtitleDefault()
-	if curProj := a.ProjectForSession(sid); curProj != nil {
-		subtitleKey = "project-" + curProj.ID
-		subtitle = m.WelcomeSubtitleProject(curProj.Name)
-	}
-	if _, ok := a.ActiveModel(); !ok {
-		subtitleKey = "connect"
-		subtitle = m.WelcomeSubtitleConnectMagpie()
-	}
+	lineState := a.resolveWelcomeLine(c, m, sid)
 
 	winW, winH := c.Size()
 	compact := winW > 0 && winW < kit.CompactWindowWidth
@@ -270,17 +261,8 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 				ui.Text(c, greetingFor(m, c.Now())).FontSize(heroSize).FontWeight(500).
 					LineHeight(heroLH).LetterSpacing(heroTracking).TextColor(p.Ink)
 
-				// 保留 1lh 最小高度，副标题切换时不把输入框往下推。
-				ui.Box(c).FillWidth().MinHeight(subSize * subLH).Children(func() {
-					line := ui.Text(paneKey(cp, c, "welcome-line-"+subtitleKey), subtitle).
-						FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).TextColor(p.InkMuted)
-					if !reduced {
-						anim.AnimateFrom(c, line, ui.Pose{Y: 6, Fade: 1}, ui.Pose{}, ui.Animation{
-							Duration: anim.PlumeDurationSlow,
-							Ease:     anim.EasePlumeOut,
-						})
-					}
-				})
+				// 保留 1lh 最小高度，副标题/每日一句占位与切换时不把输入框往下推。
+				a.buildWelcomeSubtitleLine(c, p, cp, lineState, subSize, subLH, subTracking, reduced)
 			})
 
 			ui.Box(c).FillWidth().Height(28).Shrink(0) // mt-7

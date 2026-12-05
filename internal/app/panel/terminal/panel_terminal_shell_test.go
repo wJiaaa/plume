@@ -109,3 +109,32 @@ func TestQuotePathsForShellKindAndDetectTabShellKind(t *testing.T) {
 		t.Fatalf("应识别 Git Bash 为 posix，got=%q", got)
 	}
 }
+
+func TestTerminalOpenLinkUsesPopoutOwnerSessionID(t *testing.T) {
+	tab := &state.PanelTab{Id: 31, Kind: state.PanelTerminal}
+	var gotURL, gotSID string
+	var gotForceExt bool
+
+	a := &state.App{
+		CurrentID: "sess-main",
+		OverlayUIState: state.OverlayUIState{
+			ShiftHeld: true,
+		},
+		PanelHostState: state.PanelHostState{
+			PanelWindows: []*state.PanelPopoutWindow{
+				{Id: 1, OwnerSessionID: "sess-popout-term", Tab: tab},
+			},
+		},
+	}
+	a.Bus.OpenURL = func(rawURL, sessionID string, forceExternal bool) error {
+		gotURL, gotSID, gotForceExt = rawURL, sessionID, forceExternal
+		return nil
+	}
+
+	if !(&view{App: a}).handleTerminalOpenLink(tab, "https://plume.dev/docs") {
+		t.Fatal("handleTerminalOpenLink 应消费合法 https 链接")
+	}
+	if gotURL != "https://plume.dev/docs" || gotSID != "sess-popout-term" || !gotForceExt {
+		t.Fatalf("弹出终端窗跳转外链必须优先传 OwnerSessionID 与 ShiftHeld：url=%q sid=%q forceExt=%v", gotURL, gotSID, gotForceExt)
+	}
+}

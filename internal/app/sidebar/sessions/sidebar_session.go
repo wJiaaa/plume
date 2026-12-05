@@ -315,9 +315,8 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 }
 
 func (a *view) notifySessionUnarchivedIfUnwired(id string) {
-	if a.Bus.OnSessionArchivedOrDeleted == nil {
-		a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, false)
-	}
+	// 无论 OnSessionArchivedOrDeleted 是否绑定，取消归档都必须通知插件订阅者（例如 Worktree 自动原处检出恢复目录）。
+	a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, false)
 }
 
 func (a *view) clearActivePaneIfMatch(id string) {

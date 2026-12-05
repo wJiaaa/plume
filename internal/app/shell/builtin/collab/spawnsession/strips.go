@@ -104,8 +104,14 @@ func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messa
 			ui.Text(c, desc).FontSize(theme.FontSmall).LineHeight(1.4).TextColor(pal.InkMuted)
 		}
 
-		// 3. 模型 / 思考档位 / Git Worktree 配置行。
-		p.buildLaunchOptionsRow(c, pal, txt, barKey, draft, reduced)
+		// 3. 模型 / 思考档位 / Git Worktree 配置行（仅 Git 项目展示 Worktree 开关）。
+		showWT := p.canShowWorktreeOption(offer.SessionID)
+		if !showWT {
+			p.uiMu.Lock()
+			draft.useWorktree = false
+			p.uiMu.Unlock()
+		}
+		p.buildLaunchOptionsRow(c, pal, txt, barKey, draft, showWT, reduced)
 
 		// 4. 三按钮操作行：「以后不再问 / 就在这里做 / 开新会话」。
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
@@ -135,7 +141,7 @@ func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messa
 				Size:  action.SizeSM,
 				OnClick: func() {
 					p.uiMu.Lock()
-					wt := draft.useWorktree
+					wtOn := draft.useWorktree && showWT
 					mid := draft.modelID
 					eff := draft.thinkingEffort
 					p.uiMu.Unlock()
@@ -143,7 +149,7 @@ func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messa
 						Action:         domain.OfferAccept,
 						Model:          mid,
 						ThinkingEffort: eff,
-						UseWorktree:    &wt,
+						UseWorktree:    &wtOn,
 					})
 				},
 			})
@@ -174,7 +180,7 @@ func (p *Plugin) ensureOfferDraft(offer domain.PendingOffer) *cardDraftState {
 	return st
 }
 
-func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiStrings, keyPrefix string, draft *cardDraftState, reduced bool) {
+func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiStrings, keyPrefix string, draft *cardDraftState, showWorktree, reduced bool) {
 	p.uiMu.Lock()
 	useWT := draft.useWorktree
 	modelID := draft.modelID
@@ -188,14 +194,16 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 
 	ui.Column(c.Key(keyPrefix + "-opts")).FillWidth().Gap(theme.Space6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
-				form.Switch(c, pal, keyPrefix+"-wt", txt.cardWorktreeLabel, useWT, reduced, func(on bool) {
-					p.uiMu.Lock()
-					draft.useWorktree = on
-					p.uiMu.Unlock()
+			if showWorktree {
+				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
+					form.Switch(c, pal, keyPrefix+"-wt", txt.cardWorktreeLabel, useWT, reduced, func(on bool) {
+						p.uiMu.Lock()
+						draft.useWorktree = on
+						p.uiMu.Unlock()
+					})
+					ui.Text(c, txt.cardWorktreeLabel).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
 				})
-				ui.Text(c, txt.cardWorktreeLabel).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
-			})
+			}
 
 			modelName := p.modelDisplayName(modelID, txt)
 			form.Select(c, pal, form.SelectSpec{

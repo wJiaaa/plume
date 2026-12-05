@@ -15,17 +15,19 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 // buildGitDiffFileItem 是改动、历史提交与分支对比三视图共用的手风琴文件行（对齐 Electron DiffFileItem）。
-func (a *view) buildGitDiffFileItem(c *ui.Context, tabID int, st *state.GitPanelState, item gitutil.DiffItem, open bool, indent float32, showDir, canSplit bool, onToggle func(), extraActions func(), p theme.Palette) {
+func (a *view) buildGitDiffFileItem(c *ui.Context, tabID int, st *state.GitPanelState, item gitutil.DiffItem, open bool, indent float32, showDir, canSplit, commentable bool, onToggle func(), extraActions func(), p theme.Palette) {
 	m := locales.In(c.Locale())
 	reduced := a.ReduceMotion(c)
 	dir, name := splitGitDisplayPath(item.Path)
 	isDir := strings.HasSuffix(item.Path, "/")
 	deleted := item.Status == 'D'
+	renamed := item.OldPath != "" && item.OldPath != item.Path
 	fileIcon, fileIconCol := gitFileLookFor(name, isDir, p)
 
 	borderCol := p.LineSoft
@@ -77,9 +79,13 @@ func (a *view) buildGitDiffFileItem(c *ui.Context, tabID int, st *state.GitPanel
 
 			head.Children(func() {
 				chevronCol := anim.ChevronHoverColor(p, head, "git-df-chev-col", hovered || open, p.InkFaint, p.InkMuted)
+				tip := item.Path
+				if renamed {
+					tip = item.OldPath + " → " + item.Path
+				}
 				toggle := ui.ButtonBase(c.Key(fmt.Sprintf("git-df-tg-%d-%s", tabID, item.Key))).Grow(1).MinWidth(0).
 					FillHeight().AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Expanded(open).Label(item.Path).Tooltip(item.Path)
+					Expanded(open).Label(item.Path).Tooltip(tip)
 				toggle.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 						anim.RotatingChevron(c, open, 12, chevronCol, 0, reduced)
@@ -92,9 +98,12 @@ func (a *view) buildGitDiffFileItem(c *ui.Context, tabID int, st *state.GitPanel
 						if deleted {
 							nameEl.Strikethrough()
 						}
-						if showDir && dir != "" {
+						switch {
+						case renamed:
+							ui.Text(c, item.OldPath+" → "+item.Path).FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+						case showDir && dir != "":
 							ui.Text(c, dir).FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
-						} else {
+						default:
 							ui.Spacer(c)
 						}
 					})
@@ -135,12 +144,12 @@ func (a *view) buildGitDiffFileItem(c *ui.Context, tabID int, st *state.GitPanel
 		})
 
 		if open {
-			a.buildGitDiffFileBody(c, tabID, st, item, canSplit, p, m)
+			a.buildGitDiffFileBody(c, tabID, st, item, canSplit, commentable, p, m)
 		}
 	})
 }
 
-func (a *view) buildGitDiffFileBody(c *ui.Context, tabID int, st *state.GitPanelState, item gitutil.DiffItem, canSplit bool, p theme.Palette, m locales.Messages) {
+func (a *view) buildGitDiffFileBody(c *ui.Context, tabID int, st *state.GitPanelState, item gitutil.DiffItem, canSplit, commentable bool, p theme.Palette, m locales.Messages) {
 	entry := st.DiffCache[item.Key]
 	ui.Column(c.Key(fmt.Sprintf("git-df-body-%d-%s", tabID, item.Key))).FillWidth().Background(p.CodeBg).Children(func() {
 		switch {
@@ -156,6 +165,8 @@ func (a *view) buildGitDiffFileBody(c *ui.Context, tabID int, st *state.GitPanel
 			ui.Box(c).FillWidth().Padding(14, 12).Center().Children(func() {
 				ui.Text(c, m.GitDiffUntrackedDir()).FontSize(12.5).TextColor(p.InkFaint)
 			})
+		case entry.IsImage:
+			a.buildGitImageDiffBody(c, tabID, item, entry, p, m)
 		case entry.Binary:
 			note := m.GitDiffBinary()
 			if entry.SizeBytes > 0 {
@@ -181,6 +192,15 @@ func (a *view) buildGitDiffFileBody(c *ui.Context, tabID int, st *state.GitPanel
 			entry.DiffState.Theme = a.Bus.PlumeEditorTheme(p, p.CodeBg)
 			entry.DiffState.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
 			entry.DiffState.LineHeight = a.Prefs.CodeLineHeightValue()
+			if commentable {
+				a.wireGitDiffComments(c, tabID, st, item, entry, entry.DiffState, p, m)
+			} else {
+				entry.DiffState.LineSelection = false
+				entry.DiffState.OnLineSelection = nil
+				entry.DiffState.OnGutterButton = nil
+				entry.DiffState.Annotations = nil
+				entry.DiffState.RenderAnnotation = nil
+			}
 			dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, item.Key, entry.Gen)
 			if entry.Fit {
 				editor.DiffView(c.Key(dvKey), entry.DiffState).FillWidth()
@@ -193,6 +213,46 @@ func (a *view) buildGitDiffFileBody(c *ui.Context, tabID int, st *state.GitPanel
 				})
 			}
 		}
+	})
+}
+
+func (a *view) buildGitImageDiffBody(c *ui.Context, tabID int, item gitutil.DiffItem, entry *state.GitDiffEntry, p theme.Palette, m locales.Messages) {
+	if entry.ImageTooLarge && entry.OldImage == nil && entry.NewImage == nil {
+		ui.Box(c).FillWidth().Padding(14, 12).Center().Children(func() {
+			ui.Text(c, m.GitP8ImageTooLarge()).FontSize(12.5).TextColor(p.InkFaint)
+		})
+		return
+	}
+	mode := diffstream.ImageDiffSideBySide
+	switch item.Status {
+	case 'A', '?':
+		mode = diffstream.ImageDiffAfterOnly
+	case 'D':
+		mode = diffstream.ImageDiffBeforeOnly
+	}
+	fallback := m.GitDiffBinary()
+	sz := entry.SizeBytes
+	if sz <= 0 {
+		sz = max(entry.NewSizeBytes, entry.OldSizeBytes)
+	}
+	if sz > 0 {
+		fallback = m.GitDiffBinarySized(kit.FormatByteSize(sz))
+	}
+	diffstream.ImageDiff(c, p, diffstream.ImageDiffSpec{
+		Key:                fmt.Sprintf("git-img-%d-%s-%d", tabID, item.Key, entry.Gen),
+		Mode:               mode,
+		OldBmp:             entry.OldImage,
+		OldWidth:           entry.OldImgW,
+		OldHeight:          entry.OldImgH,
+		OldSizeBytes:       entry.OldSizeBytes,
+		NewBmp:             entry.NewImage,
+		NewWidth:           entry.NewImgW,
+		NewHeight:          entry.NewImgH,
+		NewSizeBytes:       entry.NewSizeBytes,
+		BeforeLabel:        m.GitP8ImageBefore(),
+		AfterLabel:         m.GitP8ImageAfter(),
+		EmptyLabel:         m.GitP8ImageEmpty(),
+		BinaryFallbackText: fallback,
 	})
 }
 
@@ -261,13 +321,13 @@ func buildGitScrollFades(c *ui.Context, key string, sc *ui.ScrollState, viewH fl
 	}
 }
 
-func (a *view) buildGitDiffTreeNodes(c *ui.Context, tabID int, st *state.GitPanelState, scopeKey string, nodes []*gitutil.TreeNode, depth int, isOpen func(string) bool, onToggle func(gitutil.DiffItem), actionsFor func(gitutil.DiffItem), canSplit bool, p theme.Palette) {
+func (a *view) buildGitDiffTreeNodes(c *ui.Context, tabID int, st *state.GitPanelState, scopeKey string, nodes []*gitutil.TreeNode, depth int, isOpen func(string) bool, onToggle func(gitutil.DiffItem), actionsFor func(gitutil.DiffItem), canSplit, commentable bool, p theme.Palette) {
 	reduced := a.ReduceMotion(c)
 	indent := gitTreeIndentBase + float32(depth)*gitTreeIndentStep
 	for _, node := range nodes {
 		if node.IsFile && node.File != nil {
 			f := *node.File
-			a.buildGitDiffFileItem(c, tabID, st, f, isOpen(f.Path), indent, false, canSplit, func() { onToggle(f) }, func() { actionsFor(f) }, p)
+			a.buildGitDiffFileItem(c, tabID, st, f, isOpen(f.Path), indent, false, canSplit, commentable, func() { onToggle(f) }, func() { actionsFor(f) }, p)
 			continue
 		}
 		dirKey := scopeKey + ":" + node.Path
@@ -308,7 +368,7 @@ func (a *view) buildGitDiffTreeNodes(c *ui.Context, tabID int, st *state.GitPane
 			}
 		})
 		if expanded {
-			a.buildGitDiffTreeNodes(c, tabID, st, scopeKey, node.Children, depth+1, isOpen, onToggle, actionsFor, canSplit, p)
+			a.buildGitDiffTreeNodes(c, tabID, st, scopeKey, node.Children, depth+1, isOpen, onToggle, actionsFor, canSplit, commentable, p)
 		}
 	}
 }

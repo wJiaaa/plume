@@ -1,13 +1,20 @@
 package skinstudio
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"plume/internal/core/skinstudio/background"
 )
 
 func TestBuiltinPresetsAllValidAndHighContrast(t *testing.T) {
@@ -236,5 +243,54 @@ func TestStorePersistenceCorruptProtectionAndToolFlow(t *testing.T) {
 	gotRaw, _ := os.ReadFile(corruptPath)
 	if string(gotRaw) != corruptRaw {
 		t.Fatalf("corrupt file was overwritten: %q", string(gotRaw))
+	}
+}
+
+func TestSkinBackgroundSlotValidationAndPersistence(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 20, G: 80, B: 140, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+
+	base := BuiltinPresets()[0].ToSkin()
+	base.Name = "WithBG"
+	off := false
+	base.Background = &background.SkinBackground{
+		DataURL:   dataURL,
+		Fit:       background.FitTile,
+		Strength:  0.38,
+		Effect:    background.EffectDither,
+		OnNewChat: nil,
+		InChat:    &off,
+	}
+
+	dir := t.TempDir()
+	st := NewStore(dir, nil)
+	v, err := st.Save(base, true)
+	if err != nil {
+		t.Fatalf("save skin with background failed: %v", err)
+	}
+	act, ok := v.ActiveSkin()
+	if !ok || act.Background == nil || act.Background.Effect != background.EffectDither || act.Background.ShowInChat() {
+		t.Fatalf("unexpected active skin background: %+v", act.Background)
+	}
+
+	reloaded := NewStore(dir, nil)
+	rv, err := reloaded.View()
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+	rAct, ok := rv.ActiveSkin()
+	if !ok || rAct.Background == nil || rAct.Background.DataURL != dataURL || rAct.Background.Fit != background.FitTile {
+		t.Fatalf("reloaded background mismatch: %+v", rAct.Background)
+	}
+
+	bad := base
+	bad.Background = &background.SkinBackground{DataURL: "data:text/plain;base64,aGVsbG8="}
+	if _, err := ValidateSkin(bad); ErrorCodeOf(err) != ErrInvalidBackground {
+		t.Fatalf("expected ErrInvalidBackground, got %v", err)
 	}
 }

@@ -85,24 +85,21 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		}
 		return err
 	}
+	openRouted := func(rawURL, targetSession string) error {
+		if a.Bus.OpenURL == nil {
+			return openExt(rawURL)
+		}
+		if err := a.Bus.OpenURL(rawURL, targetSession, a.ShiftHeld); err != nil {
+			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			return err
+		}
+		return nil
+	}
 	ctx := envreg.ProviderContext{
-		Messages:          m,
-		EnvState:          envState,
-		Runtime:           envRt,
-		Host:              host,
-		ProjectID:         projectID,
-		Scripts:           scList,
-		PrimaryScript:     primary,
-		ImportableScripts: importable,
-		RunningScript:     runInfo,
-		Jobs:              jobs,
-		Endpoints:         a.AgentRuntime.JobsPanel.Endpoints,
-		Wakeups:           wakes,
-		CompactionCount:   compCount,
-		Opener: envreg.URLOpenerFunc{
-			Open:           func(rawURL, _ string) error { return openExt(rawURL) },
-			OpenExternalFn: openExt,
-		},
+		Messages: m, EnvState: envState, Runtime: envRt, Host: host, ProjectID: projectID,
+		Scripts: scList, PrimaryScript: primary, ImportableScripts: importable, RunningScript: runInfo,
+		Jobs: jobs, Endpoints: a.AgentRuntime.JobsPanel.Endpoints, Wakeups: wakes, CompactionCount: compCount,
+		Opener: envreg.URLOpenerFunc{Open: openRouted, OpenExternalFn: openExt},
 	}
 	if !includeDetails {
 		return ctx

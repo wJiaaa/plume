@@ -5,8 +5,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 
@@ -46,6 +48,7 @@ type ComposerFitMetrics struct {
 	PermIconW           float32
 	ShowPlanChip        bool
 	HideSkinStudio      bool
+	ShowScreenshot      bool
 	PlanChipFullW       float32
 	PlanChipIconW       float32
 	HasMeter            bool
@@ -85,8 +88,11 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 }
 
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
-	// 左侧组：附件按钮 + 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
+	// 左侧组：附件按钮 + 截图快捷（Level 2 收起）+ 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
 	leftW := ComposerBarButtonSize
+	if m.ShowScreenshot && level < ComposerFitNoMeter {
+		leftW += composerBarGap + ComposerBarButtonSize
+	}
 	if !m.HideSkinStudio && level < ComposerFitNoMeter {
 		leftW += composerBarGap + ComposerBarButtonSize
 	}
@@ -170,6 +176,7 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		PermIconW:           ComposerBarButtonSize,
 		ShowPlanChip:        showPlan,
 		HideSkinStudio:      isChild,
+		ShowScreenshot:      a.showScreenshotInComposer(isChild),
 		PlanChipFullW:       34 + planTextW,
 		PlanChipIconW:       ComposerBarButtonSize,
 		HasMeter:            hasCtx,
@@ -221,6 +228,10 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 			attBtn.OnClick(func() {
 				a.openAttachmentsDialogFor(pc)
 			})
+
+			if showMeterAndStudio && a.showScreenshotInComposer(isChild) {
+				a.buildComposerScreenshotButtonFor(c, pc, p, m)
+			}
 
 			if showMeterAndStudio && !isChild {
 				studioBtn := ui.ButtonBase(pc.key(c, "composer-skin-studio")).Size(28, 28).Radius(p.RBtn).Center().
@@ -351,4 +362,32 @@ func (a *view) buildPlanModeChipFor(c *ui.Context, p theme.Palette, pc paneCompo
 			a.Bus.TogglePlanMode(c)
 		}
 	})
+}
+
+// activeFollowupSuggestionFor 提取当前顶层会话末条已完成且非工具调用助手回复的 :followup[…] 幽灵建议；
+// 子会话、插件停用、生成中或输入框已有草稿/附件/引文时返回空串。
+func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComposer, running bool) string {
+	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() || !a.IsNativeUIPluginEnabled() {
+		return ""
+	}
+	if pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
+		return ""
+	}
+	if pc.sid != "" {
+		if sum, ok := a.FindSession(pc.sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+			return ""
+		}
+	}
+	if len(view.Messages) == 0 {
+		return ""
+	}
+	last := view.Messages[len(view.Messages)-1]
+	if last == nil || last.Mine || !last.Done || last.Stopped || last.Failed != "" || len(last.ToolCalls) > 0 {
+		return ""
+	}
+	_, sug, ok := nativeui.ExtractFollowup(last.Text)
+	if !ok {
+		return ""
+	}
+	return sug
 }

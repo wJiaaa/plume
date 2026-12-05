@@ -3,6 +3,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -331,4 +332,23 @@ type Bus struct {
 	OpenUpdateDialog         func()
 	BuildUpdateDialog        func(c *ui.Context, p theme.Palette)
 	IsUpdateDialogOpen       func() bool
+
+	// Phase 8 & 9：统一外链路由、办公文档内存预览、Worktree 生命周期、Diff 评论、背景磨砂、看图标注与全局截屏
+	MainWindow                       func() *mygo.Window
+	HasAnyWindowFocused              func() bool
+	OpenURL                          func(rawURL, sessionID string, forceExternal bool) error
+	OpenMemoryDocumentPreview        func(c *ui.Context, sessionID, docID, name string, data []byte) error
+	SessionWorktreeMark              func(sessionID string) (branch string, detached bool, conflict bool, ok bool)
+	WorktreeDeleteWarning            func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
+	PrepareSessionWorktreeBeforeSend func(sessionID, projectID, cwd string) (newCWD string, err error)
+	RestoreSessionWorktreeIfNeeded   func(sessionID string) (newCWD string, err error)
+	BuildWorktreeComposerBar         func(c *ui.Context, p theme.Palette, sessionID string)
+	SendDiffCommentsToAgent          func(sessionID, prompt string, fromPopout bool)
+	ApplyComposerDraft               func(sessionID, text string, appendMode bool, attachPaths []string)
+	OpenLightboxAnnotate             func(srcPath string, fromBubble bool, sessionID string)
+	OpenGlobalScreenshot             func()
+	BuildBackdropLayer               func(c *ui.Context, p theme.Palette, scope string)
+	SendNativeUIMessage              func(c *ui.Context, sessionID, blockKey, displayText, modelText string) bool
+	SaveNativeUIState                func(sessionID, blockKey string, stateJSON json.RawMessage)
+	RecordNativeUIDiagnostic         func(sessionID, blockKey, message string)
 }

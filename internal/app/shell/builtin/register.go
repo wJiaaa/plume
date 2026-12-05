@@ -12,8 +12,18 @@ import (
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/app/shell/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
+	"plume/internal/app/shell/builtin/ops/dailyquote"
+	opsimage "plume/internal/app/shell/builtin/ops/image"
+	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
+	"plume/internal/app/shell/builtin/ops/screenshot"
+	opsssh "plume/internal/app/shell/builtin/ops/ssh"
+	opsusage "plume/internal/app/shell/builtin/ops/usage"
 	"plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/shell/builtin/splitview"
+	vcspr "plume/internal/app/shell/builtin/vcs/pullrequests"
+	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
+	webbrowser "plume/internal/app/shell/builtin/web/browser"
+	webpreview "plume/internal/app/shell/builtin/web/preview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -48,7 +58,7 @@ func forgetSyncer(reg *stateplugins.Registry) {
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单。
-// 包含 M1 双会话分屏、M3+M4 多会话协作五插件（子智能体、侧边聊天、派生会话、会话互通、代码审阅）与 M5 定时任务。
+// 包含 Phase 7 协作/分屏/定时任务、Phase 8 工作树/拉取请求与 Phase 9 浏览器/交互网页/SSH/统计/每日一句/生图画廊/全局截屏。
 func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 	return []stateplugins.BuiltinPlugin{
 		splitview.New(a),
@@ -58,6 +68,16 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		collabsessions.New(a),
 		collabreview.New(a),
 		scheduled.New(a),
+		vcsworktree.New(a),
+		vcspr.New(a),
+		opsnativeui.New(a),
+		opsssh.New(a),
+		opsusage.New(a),
+		webbrowser.New(a),
+		webpreview.New(a),
+		dailyquote.New(a),
+		opsimage.New(a),
+		screenshot.New(a),
 	}
 }
 
@@ -108,6 +128,7 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugi
 	}
 
 	syncAgentContributions(a, reg, registered)
+	wireRegisteredPluginBuses(a, reg)
 
 	// 启动阶段完成激活后再开启偏好自动持久化，避免每次冷启动无改动覆盖 preferences.json。
 	persistReady.Store(true)
@@ -172,11 +193,18 @@ func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
 		if p, ok := reg.Plugin(pluginID); ok {
 			syncPluginAgentContribution(a, reg, p)
 		}
+		wireRegisteredPluginBuses(a, reg)
 	}
 	return nil
 }
 
-// WirePluginBus 预留给 M1/M3 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽已就绪。
+// RegisterProtocols 在主窗口创建前注册所有内置插件所需的自定义 WebView 协议（如 plume-local / plume-preview）。
+func RegisterProtocols() {
+	webbrowser.RegisterProtocol()
+	webpreview.RegisterProtocol()
+}
+
+// WirePluginBus 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽与外链分流已就绪。
 func WirePluginBus(a *state.App) {
 	if a == nil {
 		return
@@ -184,6 +212,37 @@ func WirePluginBus(a *state.App) {
 	if a.AgentRuntime.PluginToggleFn == nil && a.AgentRuntime.Plugins != nil {
 		a.AgentRuntime.PluginToggleFn = func(pluginID string, enabled bool) error {
 			return SetPluginEnabled(a, pluginID, enabled)
+		}
+	}
+	wireRegisteredPluginBuses(a, a.AgentRuntime.Plugins)
+}
+
+func wireRegisteredPluginBuses(a *state.App, reg *stateplugins.Registry) {
+	if a == nil || reg == nil {
+		return
+	}
+	if p, ok := reg.Plugin("plume.browser"); ok {
+		if bp, ok := p.(*webbrowser.Plugin); ok {
+			bp.WireOpenURL()
+		}
+	}
+	if p, ok := reg.Plugin(vcsworktree.PluginID); ok {
+		if wtPlugin, ok := p.(*vcsworktree.Plugin); ok {
+			wtPlugin.WireBus(a)
+		}
+	}
+	if p, ok := reg.Plugin("plume.screenshot"); ok && reg.IsEnabled("plume.screenshot") {
+		if sp, ok := p.(*screenshot.Plugin); ok {
+			a.Bus.OpenGlobalScreenshot = sp.TriggerCapture
+		}
+	}
+	if p, ok := reg.Plugin("plume.native-ui"); ok && reg.IsEnabled("plume.native-ui") {
+		if np, ok := p.(*opsnativeui.Plugin); ok {
+			a.Bus.RecordNativeUIDiagnostic = func(sessionID, blockKey, message string) {
+				if reg.IsEnabled("plume.native-ui") && np.Diagnostics() != nil {
+					np.Diagnostics().Record(sessionID, blockKey, message)
+				}
+			}
 		}
 	}
 }

@@ -50,7 +50,7 @@ func undoProblemReason(p UndoProblem) string {
 	case ProblemInterleaved:
 		return "期间穿插了其他修改，链条不连续"
 	case ProblemOutside:
-		return "路径位于工作区外或包含符号链接"
+		return "路径位于工作区外、包含符号链接或硬链接"
 	case ProblemModified:
 		return "磁盘内容在之后已被修改"
 	default:
@@ -65,6 +65,9 @@ func checkChainUndoProblem(cwd string, chain []*RecordedChange) UndoProblem {
 	for i, c := range chain {
 		if c.Source != SourceTool {
 			return ProblemCommand
+		}
+		if (c.BeforeStat != nil && c.BeforeStat.Nlink > 1) || (c.AfterStat != nil && c.AfterStat.Nlink > 1) {
+			return ProblemOutside
 		}
 		if i > 0 {
 			prev := chain[i-1]
@@ -96,6 +99,9 @@ func checkChainUndoProblem(cwd string, chain []*RecordedChange) UndoProblem {
 	curID, err := statFileIdentity(target)
 	if err != nil || !sameIdentity(curID, last.AfterStat) {
 		return ProblemModified
+	}
+	if curID.Nlink > 1 {
+		return ProblemOutside
 	}
 	raw, err := os.ReadFile(target)
 	if err != nil || string(raw) != *last.After {
@@ -313,10 +319,12 @@ func applySingleUndoOp(cwd string, op undoOp) error {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return errors.New(undoProblemReason(ProblemOutside))
 		}
-		if op.expectedID != nil {
-			if curID, serr := statFileIdentity(op.path); serr != nil || !sameIdentity(curID, op.expectedID) {
-				return errors.New(undoProblemReason(ProblemModified))
-			}
+		curID, serr := statFileIdentity(op.path)
+		if serr != nil || (op.expectedID != nil && !sameIdentity(curID, op.expectedID)) {
+			return errors.New(undoProblemReason(ProblemModified))
+		}
+		if curID.Nlink > 1 {
+			return errors.New(undoProblemReason(ProblemOutside))
 		}
 		raw, err := os.ReadFile(op.path)
 		if err != nil || string(raw) != *op.expected {

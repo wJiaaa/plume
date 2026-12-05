@@ -285,18 +285,11 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 
 // runAndRecordToolStep 执行整批工具、更新重复检测与防空转观察器，并持久化 tool_result 与 spend 账本。
 func (a *Agent) runAndRecordToolStep(
-	ctx context.Context,
-	req TurnRequest,
-	tc *ToolContext,
-	reply llm.Message,
-	calls []llm.Content,
-	hooks []Hook,
-	cb TurnCallbacks,
-	thinkingMS int64,
-	repWatch *guard.RepetitionWatch,
-	awaitWatch *guard.AwaitWatch,
-	recovery *guard.RecoveryTracker,
-	wfTrack *workflow.TurnTracker,
+	ctx context.Context, req TurnRequest, tc *ToolContext, reply llm.Message,
+	calls []llm.Content, hooks []Hook, cb TurnCallbacks,
+	thinkingMS int64, stepSpend *compaction.SpendStepContext,
+	repWatch *guard.RepetitionWatch, awaitWatch *guard.AwaitWatch,
+	recovery *guard.RecoveryTracker, wfTrack *workflow.TurnTracker,
 ) (stalledReason, nextNote, terminate string, err error) {
 	toolStart := time.Now()
 	results, effectiveInputs, skipRep, allReadOnly, term := a.executeToolBatch(ctx, tc, calls, hooks, cb)
@@ -316,7 +309,7 @@ func (a *Agent) runAndRecordToolStep(
 			}
 		}
 	}
-	a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, len(calls), toolErrors, toolMS)
+	a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, len(calls), toolErrors, toolMS, stepSpend)
 	if err := a.appendToolResults(ctx, req.SessionID, results); err != nil {
 		return "", "", "", err
 	}

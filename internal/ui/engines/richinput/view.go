@@ -46,11 +46,15 @@ type Options struct {
 	OnPasteImage      func() bool
 	OnSubmit          func(later bool)
 	Menu              func(m *ui.Menu)
+	GhostSuggestion   string
+	GhostHint         string
+	OnAcceptGhost     func(suggestion string)
 }
 
 type pointerModState struct {
-	down ui.Modifiers
-	up   ui.Modifiers
+	down      ui.Modifiers
+	up        ui.Modifiers
+	composing bool
 }
 
 // ComposerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
@@ -225,6 +229,8 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 			}
 		case ui.InputPointerUp:
 			modState.up = ev.Mods
+		case ui.InputCompose, ui.InputText:
+			updateIMEComposingFromEvent(modState, ev, svc)
 		}
 	})
 
@@ -245,15 +251,25 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		rtTheme.Padding = [2]float32{padX, padY}
 	}
 
+	var ed ui.Element
+	var composing bool
+	showGhost := canShowGhostSuggestion(doc, value, opts, modState.composing)
+	effectivePlaceholder := opts.Placeholder
+	if showGhost {
+		effectivePlaceholder = ""
+	}
 	editorOpts := richtext.EditorOptions{
 		Label:       opts.Label,
-		Placeholder: opts.Placeholder,
+		Placeholder: effectivePlaceholder,
 		Font:        ui.Font{Size: fontSize, LineHeight: lineHeight},
 		Theme:       rtTheme,
 		Menu:        resolvedMenu,
 		OnKey: func(k ui.Key, mods ui.Modifiers) bool {
 			if opts.OnKey != nil && opts.OnKey(k, mods) {
 				return true
+			}
+			if k == ui.KeyTab && mods == 0 && !composing && !modState.composing && canShowGhostSuggestion(doc, value, opts, false) {
+				return acceptGhostSuggestion(st, value, opts, availW, fontSize, lineHeight)
 			}
 			if (k == ui.KeyC || k == ui.KeyX) && mods == ui.Cmd && handleChipCopyOrCut(doc, svc, k == ui.KeyX) {
 				return true
@@ -293,6 +309,7 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		},
 		Spans: func(paraIndex int, style richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
 			if len(spans) == 0 {
+				syncIMEComposingFromEmptyDoc(modState, paraIndex, doc, "", svc)
 				return spans
 			}
 			spans = normalizeChipObjectSpans(spans)
@@ -310,6 +327,7 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 				sb.WriteString(s.Text)
 			}
 			text := sb.String()
+			syncIMEComposingFromEmptyDoc(modState, paraIndex, doc, text, svc)
 			if text == "" {
 				return spans
 			}
@@ -319,6 +337,7 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 			}
 			tokens = append(tokens, FindMentionByteRanges(text)...)
 			tokens = append(tokens, FindURLByteRanges(text)...)
+			tokens = append(tokens, FindMarkdownSyntaxByteRanges(text)...)
 			if len(tokens) == 0 {
 				return spans
 			}
@@ -327,7 +346,6 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		SpansVersion: opts.TokensVersion ^ (opts.ChipsVersion << 11) ^ (st.chipsLayoutGen << 3),
 	}
 
-	var ed ui.Element
 	wrap.Children(func() {
 		if useEditorPadding {
 			ed = richtext.Editor(c.Key(key), doc, editorOpts).
@@ -341,6 +359,17 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		}
 		if opts.Handle != nil {
 			ed.Bind(opts.Handle)
+		}
+		if !ed.Focused() && modState.composing {
+			modState.composing = false
+		}
+		composing = ed.Composing() || modState.composing
+		if canShowGhostSuggestion(doc, value, opts, composing) {
+			buildGhostSuggestionOverlay(c, key, p, opts, fontSize, lineHeight)
+		} else if !composing && ed.Focused() {
+			if hint := ActiveMarkdownSyntaxHint(doc); hint != "" {
+				buildActiveSyntaxBadge(c, key, hint, p, opts.PadRight, opts.PadBottom)
+			}
 		}
 	})
 	if wrap.Pressed() && !ed.Focused() && opts.Handle != nil {

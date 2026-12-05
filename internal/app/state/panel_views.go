@@ -24,16 +24,28 @@ const (
 )
 
 type GitDiffEntry struct {
-	Loading   bool
-	ErrText   string
-	Binary    bool
-	SizeBytes int64
-	IsDir     bool
-	OldEmpty  bool
-	NewEmpty  bool
-	DiffState *editor.DiffState
-	Fit       bool
-	Gen       int
+	Loading       bool
+	ErrText       string
+	Binary        bool
+	SizeBytes     int64
+	IsDir         bool
+	IsImage       bool
+	ImageTooLarge bool
+	OldImage      *ui.Bitmap
+	NewImage      *ui.Bitmap
+	OldImgW       int
+	OldImgH       int
+	NewImgW       int
+	NewImgH       int
+	OldSizeBytes  int64
+	NewSizeBytes  int64
+	OldText       string
+	NewText       string
+	OldEmpty      bool
+	NewEmpty      bool
+	DiffState     *editor.DiffState
+	Fit           bool
+	Gen           int
 }
 
 type GitPanelState struct {
@@ -51,8 +63,11 @@ type GitPanelState struct {
 	RepoMenuOpen   bool
 	RepoMenuAnchor ui.Handle
 
-	SyncKind   string // "", "pull", "push", "fetch"
-	SyncCancel context.CancelFunc
+	SyncKind          string // "", "pull", "push", "fetch"
+	SyncCancel        context.CancelFunc
+	SilentFetchCancel context.CancelFunc
+	SilentFetching    bool
+	RiskyRepoKind     gitutil.RiskyRepoKind
 
 	// 改动视图手风琴展开集、目录树折叠集与单文件 Diff 缓存。
 	OpenStaged    map[string]bool
@@ -156,6 +171,7 @@ const (
 	PreviewVideo
 	PreviewAudio
 	PreviewPDF
+	PreviewDocument
 	PreviewBinary
 	PreviewError
 )
@@ -223,6 +239,12 @@ type PreviewPanelState struct {
 	PdfWebView        *mygo.WebView
 	PdfWebViewFailed  bool
 	PdfFallbackTried  bool
+	DocWebView        *mygo.WebView
+	DocWebViewFailed  bool
+	DocState          any    // 办公文档/SQLite 只读预览解析结果与网格交互状态
+	DocMemoryID       string // 非空表示来自 MCP 内存只读文档源而非磁盘文件
+	DocMemoryName     string
+	DocMemoryBytes    []byte
 	NewWebView        func(mygo.WebViewOptions) (*mygo.WebView, error)
 	ErrText           string
 	LoadGen           int
@@ -290,6 +312,13 @@ func (st *PreviewPanelState) ClearMediaResources() {
 		}
 		st.PdfWebView = nil
 	}
+	if st.DocWebView != nil {
+		if !st.DocWebView.IsDestroyed() {
+			st.DocWebView.Destroy()
+		}
+		st.DocWebView = nil
+	}
+	st.DocState = nil
 }
 
 func (st *PreviewPanelState) CleanupMedia() {
@@ -303,6 +332,7 @@ func (st *PreviewPanelState) CleanupMedia() {
 		st.TreeState = nil
 	}
 	st.ClearMediaResources()
+	st.DocMemoryBytes = nil
 }
 
 // ClosePreviewTreePopovers 关闭主窗口与所有独立弹出面板窗内已打开的预览顶栏文件树浮层。
