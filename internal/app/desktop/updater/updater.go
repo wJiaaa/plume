@@ -48,7 +48,10 @@ func (a *view) appVersionString() string {
 }
 
 func (a *view) hasUpdateIndicator() bool {
-	return a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdateReady
+	return a.Upd.Status == state.UpdateAvailable ||
+		a.Upd.Status == state.UpdateDownloading ||
+		a.Upd.Status == state.UpdatePaused ||
+		a.Upd.Status == state.UpdateReady
 }
 
 func (a *view) updateProgressRatio() float32 {
@@ -133,17 +136,43 @@ func (a *view) checkForUpdates(manual bool) {
 	}()
 }
 
+func (a *view) pausePendingUpdate() {
+	if a.Upd.Status != state.UpdateDownloading {
+		return
+	}
+	a.Upd.Paused = true
+	if a.Upd.Cancel != nil {
+		a.Upd.Cancel()
+	}
+	a.Upd.Status = state.UpdatePaused
+}
+
+func (a *view) resumePendingUpdate() {
+	if a.Upd.Release == nil {
+		return
+	}
+	if a.Upd.Status != state.UpdatePaused && a.Upd.Status != state.UpdateAvailable {
+		return
+	}
+	a.Upd.Paused = false
+	a.installPendingUpdate()
+}
+
 func (a *view) installPendingUpdate() {
 	if a.Upd.Release == nil || a.Upd.Status == state.UpdateDownloading {
 		return
 	}
+	resuming := a.Upd.Status == state.UpdatePaused
 	rel := a.Upd.Release
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Upd.Cancel = cancel
+	a.Upd.Paused = false
 	a.Upd.Status = state.UpdateDownloading
 	a.Upd.ErrText = ""
-	a.Upd.Downloaded = 0
-	a.Upd.Total = 0
+	if !resuming {
+		a.Upd.Downloaded = 0
+		a.Upd.Total = 0
+	}
 	update := a.Update
 
 	go func() {
@@ -164,18 +193,25 @@ func (a *view) installPendingUpdate() {
 		update(func() {
 			a.Upd.Cancel = nil
 			if err != nil {
-				// 用户主动取消下载时退回可安装态，不误报下载失败错误。
+				// 用户主动暂停下载时保留断点进度并停留在 UpdatePaused；主动取消则退回可安装态，绝不误报下载失败。
 				if errors.Is(err, context.Canceled) {
+					if a.Upd.Paused {
+						a.Upd.Status = state.UpdatePaused
+						a.Upd.ErrText = ""
+						return
+					}
 					a.Upd.Status = state.UpdateAvailable
 					a.Upd.ErrText = ""
 					a.Upd.Downloaded = 0
 					return
 				}
+				a.Upd.Paused = false
 				a.Upd.Status = state.UpdateError
 				a.Upd.ErrText = err.Error()
 				a.PushToast(ui.Toast{Title: locales.UpdaterDownloadFailedToast(err.Error()), Type: "error"})
 				return
 			}
+			a.Upd.Paused = false
 			a.Upd.Status = state.UpdateReady
 			if a.Upd.Total > 0 {
 				a.Upd.Downloaded = a.Upd.Total

@@ -104,6 +104,9 @@ type Bus struct {
 	UpdateProgressRatio               func() float32
 	CheckForUpdates                   func(manual bool)
 	InstallPendingUpdate              func()
+	PausePendingUpdate                func()
+	ResumePendingUpdate               func()
+	LocalizedUpdateNotes              func(raw, locale string) string
 	RelaunchForUpdate                 func()
 	ClaimSteward                      func(pluginID string) error
 	StopSteward                       func()

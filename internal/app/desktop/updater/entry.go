@@ -25,6 +25,14 @@ func InstallPendingUpdate(a *state.App) {
 	(&view{App: a}).installPendingUpdate()
 }
 
+func PausePendingUpdate(a *state.App) {
+	(&view{App: a}).pausePendingUpdate()
+}
+
+func ResumePendingUpdate(a *state.App) {
+	(&view{App: a}).resumePendingUpdate()
+}
+
 func IsOpenAtLogin(a *state.App) bool {
 	return (&view{App: a}).isOpenAtLogin()
 }

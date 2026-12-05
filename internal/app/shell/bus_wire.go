@@ -32,7 +32,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/ui/tokens/theme"
@@ -183,6 +182,9 @@ func (a *app) wireBus() {
 	a.Bus.UpdateProgressRatio = bind0R(s, deskupdater.UpdateProgressRatio)
 	a.Bus.CheckForUpdates = bind1(s, deskupdater.CheckForUpdates)
 	a.Bus.InstallPendingUpdate = bind0(s, deskupdater.InstallPendingUpdate)
+	a.Bus.PausePendingUpdate = bind0(s, deskupdater.PausePendingUpdate)
+	a.Bus.ResumePendingUpdate = bind0(s, deskupdater.ResumePendingUpdate)
+	a.Bus.LocalizedUpdateNotes = deskupdater.SelectLocalizedNotes
 	a.Bus.RelaunchForUpdate = bind0(s, deskupdater.RelaunchForUpdate)
 	a.Bus.HandleFilesDropCopy = bind2R(s, panelfiles.HandleFilesDropCopy)
 	a.Bus.HasMainGitDialog = bind0R(s, panelgit.HasMainGitDialog)
@@ -357,21 +359,11 @@ func (a *app) wireBus() {
 	a.Bus.SendChoiceCardMessage = func(c *ui.Context, cardKey, text string) {
 		turnhost.SendChoiceCardMessage(s, c, cardKey, text)
 	}
-	a.Bus.DismissChoiceCard = func(sid, cardKey string) {
-		turnhost.DismissChoiceCard(s, sid, cardKey)
-	}
-	a.Bus.ResolveAskUser = func(id string, reply statewf.AskUserReply) {
-		turnhost.ResolveAskUser(s, id, reply)
-	}
-	a.Bus.ResolvePlanApproval = func(id string, reply statewf.PlanReply) {
-		turnhost.ResolvePlanApproval(s, id, reply)
-	}
-	a.Bus.RetryTurnFromTodo = func(_ *ui.Context) {
-		a.RetryConfirm = true
-	}
-	a.Bus.PanelFocusWithin = func(c *ui.Context) bool {
-		return panelframe.PanelFocusWithin(s, c)
-	}
+	a.Bus.DismissChoiceCard = bind2(s, turnhost.DismissChoiceCard)
+	a.Bus.ResolveAskUser = bind2(s, turnhost.ResolveAskUser)
+	a.Bus.ResolvePlanApproval = bind2(s, turnhost.ResolvePlanApproval)
+	a.Bus.RetryTurnFromTodo = func(_ *ui.Context) { a.RetryConfirm = true }
+	a.Bus.PanelFocusWithin = bind1R(s, panelframe.PanelFocusWithin)
 	a.Bus.OpenTasksPanel = bind2(s, panelframe.OpenTasksPanel)
 	a.Bus.OpenTracePanel = bind2(s, panelframe.OpenTracePanel)
 	a.Bus.OpenScriptsSettings = bind1(s, setdialog.OpenScriptsSettings)

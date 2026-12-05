@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-fast check-gates check-size check-layout merge-parity snapshots install-hooks test race build dev clean
+.PHONY: help fmt vet lint check check-fast check-gates check-size check-layout merge-parity snapshots install-hooks test race build build-plugin-cli dev clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -69,6 +69,9 @@ race: ## 运行契约模块、基础设施、领域核心、插件微内核、UI
 
 build: ## 构建当前平台原生桌面安装包（跳过 DMG）
 	GOFLAGS="" go tool mygo build -skip-dmg
+
+build-plugin-cli: ## 构建当前平台纯 Go 开发者命令行工具 plume-plugin
+	CGO_ENABLED=0 go build -ldflags="-s -w" -o build/plume-plugin ./internal/plugin/cli/plume-plugin
 
 dev: ## 启动本地开发模式桌面端
 	GOFLAGS="" go tool mygo dev

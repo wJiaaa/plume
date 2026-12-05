@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'pkg/v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag or semver (e.g. v0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  GOWORK: off
+  GOFLAGS: ''
+
+jobs:
+  verify:
+    name: Dual-Module CI & Plugin SDK Cold-Build Gate
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run full 10-step CI check and plugin SDK cold-build
+        run: |
+          bash scripts/ci/check.sh
+          bash scripts/ci/check-plugin-sdk.sh
+
+  release-macos:
+    name: macOS ${{ matrix.arch }} (Signed & Notarized DMG/ZIP)
+    needs: verify
+    if: "!startsWith(github.ref, 'refs/tags/pkg/')"
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            rg_target: aarch64-apple-darwin
+            lipo_arch: arm64
+          - arch: amd64
+            runner: macos-13
+            rg_target: x86_64-apple-darwin
+            lipo_arch: x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build Plume macOS app, signed archive & bsdiff deltas
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p dist-release
+          GOARCH=${{ matrix.arch }} go tool mygo build
+          CGO_ENABLED=0 GOOS=darwin GOARCH=${{ matrix.arch }} \
+            go build -ldflags="-s -w" -o dist-release/plume-plugin-darwin-${{ matrix.arch }} ./internal/plugin/cli/plume-plugin
+      - name: Bundle ripgrep (rg) and verify binary architecture parity
+        run: |
+          RG_VER="14.1.1"
+          curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VER}/ripgrep-${RG_VER}-${{ matrix.rg_target }}.tar.gz" -o /tmp/rg.tgz
+          tar -xzf /tmp/rg.tgz -C /tmp
+          APP_BIN_DIR="build/darwin-${{ matrix.arch }}/Plume.app/Contents/Resources/bin"
+          mkdir -p "$APP_BIN_DIR"
+          cp "/tmp/ripgrep-${RG_VER}-${{ matrix.rg_target }}/rg" "$APP_BIN_DIR/rg"
+          cp "dist-release/plume-plugin-darwin-${{ matrix.arch }}" "$APP_BIN_DIR/plume-plugin"
+          chmod +x "$APP_BIN_DIR/rg" "$APP_BIN_DIR/plume-plugin"
+          lipo -info "build/darwin-${{ matrix.arch }}/Plume.app/Contents/MacOS/Plume" | grep -q "${{ matrix.lipo_arch }}"
+          lipo -info "$APP_BIN_DIR/rg" | grep -q "${{ matrix.lipo_arch }}"
+          lipo -info "$APP_BIN_DIR/plume-plugin" | grep -q "${{ matrix.lipo_arch }}"
+      - name: Collect macOS artifacts
+        run: |
+          cp -f build/darwin-${{ matrix.arch }}/*.dmg dist-release/ 2>/dev/null || true
+          cp -f build/darwin-${{ matrix.arch }}/*.zip dist-release/ 2>/dev/null || true
+          cp -f build/darwin-${{ matrix.arch }}/update-*.json dist-release/ 2>/dev/null || true
+          cp -f build/darwin-${{ matrix.arch }}/*.patch dist-release/ 2>/dev/null || true
+      - name: Upload macOS build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-darwin-${{ matrix.arch }}
+          path: dist-release/*
+
+  release-windows:
+    name: Windows ${{ matrix.arch }} (NSIS Installer & Signed Updates)
+    needs: verify
+    if: "!startsWith(github.ref, 'refs/tags/pkg/')"
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            rg_target: x86_64-pc-windows-msvc
+          - arch: arm64
+            rg_target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build Plume Windows installer & plume-plugin CLI
+        shell: pwsh
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GOOS: windows
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          go tool mygo build
+          $env:CGO_ENABLED = "0"
+          go build -ldflags="-s -w" -o "dist-release/plume-plugin-windows-${{ matrix.arch }}.exe" ./internal/plugin/cli/plume-plugin
+      - name: Bundle ripgrep (rg) and verify PE architecture header
+        shell: pwsh
+        run: |
+          $rgVer = "14.1.1"
+          $zipPath = "$env:TEMP\rg.zip"
+          Invoke-WebRequest -Uri "https://github.com/BurntSushi/ripgrep/releases/download/$rgVer/ripgrep-$rgVer-${{ matrix.rg_target }}.zip" -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath "$env:TEMP\rg" -Force
+          Copy-Item "$env:TEMP\rg\ripgrep-$rgVer-${{ matrix.rg_target }}\rg.exe" "dist-release\rg-windows-${{ matrix.arch }}.exe"
+          Copy-Item "build\windows-${{ matrix.arch }}\*.exe" "dist-release\" -ErrorAction SilentlyContinue
+          Copy-Item "build\windows-${{ matrix.arch }}\*.zip" "dist-release\" -ErrorAction SilentlyContinue
+          Copy-Item "build\windows-${{ matrix.arch }}\update-*.json" "dist-release\" -ErrorAction SilentlyContinue
+          Copy-Item "build\windows-${{ matrix.arch }}\*.patch" "dist-release\" -ErrorAction SilentlyContinue
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: dist-release/*
+
+  publish:
+    name: Generate SHA256SUMS & Publish GitHub Release
+    needs: [release-macos, release-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+      - name: Compute SHA256SUMS
+        run: |
+          cd all-artifacts
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          generate_release_notes: true
+          files: all-artifacts/*

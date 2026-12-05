@@ -2,6 +2,7 @@
 package rail
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/egoist/mygo"
@@ -105,6 +106,10 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 	case state.UpdateDownloading:
 		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
 		tip = m.SettingsAboutStatusDownloading(a.Upd.Version, pct)
+	case state.UpdatePaused:
+		col = p.Warning
+		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
+		tip = fmt.Sprintf("更新 v%s 已暂停（%d%%）", a.Upd.Version, pct)
 	case state.UpdateReady:
 		col = p.Ok
 		tip = m.RailUpdateReadyTooltip(a.Upd.Version)

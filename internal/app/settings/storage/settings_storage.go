@@ -277,6 +277,9 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 	case state.UpdateDownloading:
 		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
 		statusDesc += " · " + m.SettingsAboutStatusDownloading(a.Upd.Version, pct)
+	case state.UpdatePaused:
+		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
+		statusDesc += fmt.Sprintf(" · 已暂停下载 v%s（%d%%）", a.Upd.Version, pct)
 	case state.UpdateReady:
 		statusDesc += " · " + m.SettingsAboutStatusReady(a.Upd.Version)
 	case state.UpdateUnsupported:
@@ -302,10 +305,27 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			case state.UpdateAvailable:
 				kit.SettingsButton(c, "update-install", m.SettingsAboutButtonInstall(), p, a.Bus.InstallPendingUpdate)
 			case state.UpdateDownloading:
-				kit.SettingsButton(c, "update-cancel", m.SettingsAboutButtonCancel(), p, func() {
-					if a.Upd.Cancel != nil {
-						a.Upd.Cancel()
+				ui.Row(c).Gap(6).Children(func() {
+					if a.Bus.PausePendingUpdate != nil {
+						kit.SettingsButton(c, "update-pause", "暂停", p, a.Bus.PausePendingUpdate)
 					}
+					kit.SettingsButton(c, "update-cancel", m.SettingsAboutButtonCancel(), p, func() {
+						a.Upd.Paused = false
+						if a.Upd.Cancel != nil {
+							a.Upd.Cancel()
+						}
+					})
+				})
+			case state.UpdatePaused:
+				ui.Row(c).Gap(6).Children(func() {
+					if a.Bus.ResumePendingUpdate != nil {
+						kit.SettingsButton(c, "update-resume", "继续", p, a.Bus.ResumePendingUpdate)
+					}
+					kit.SettingsButton(c, "update-cancel-paused", m.SettingsAboutButtonCancel(), p, func() {
+						a.Upd.Paused = false
+						a.Upd.Status = state.UpdateAvailable
+						a.Upd.Downloaded = 0
+					})
 				})
 			case state.UpdateReady:
 				kit.SettingsButton(c, "update-relaunch", m.SettingsAboutButtonRelaunch(), p, a.Bus.RelaunchForUpdate)
@@ -314,38 +334,42 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			}
 		})
 
-		if a.Upd.Status == state.UpdateDownloading {
+		if a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused {
 			ratio := a.Bus.UpdateProgressRatio()
+			barCol := p.Accent
+			if a.Upd.Status == state.UpdatePaused {
+				barCol = p.Warning
+			}
 			ui.Box(c.Key("update-progress-track")).FillWidth().Height(4).Draw(func(painter *ui.Painter, r ui.Rect) {
 				painter.Fill(r, p.LineSoft, 2)
 				if ratio > 0 {
-					painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, p.Accent, 2)
+					painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, barCol, 2)
 				}
 			})
 		}
 		if a.Upd.Status == state.UpdateError && a.Upd.ErrText != "" {
 			ui.Text(c, a.Upd.ErrText).FontSize(12).TextColor(p.Danger)
 		}
-		if a.Upd.Notes != "" && (a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdateReady) {
+		if a.Upd.Notes != "" && (a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused || a.Upd.Status == state.UpdateReady) {
+			notesText := a.Upd.Notes
+			if a.Bus.LocalizedUpdateNotes != nil {
+				notesText = a.Bus.LocalizedUpdateNotes(a.Upd.Notes, c.Locale())
+			}
 			ui.Column(c.Key("update-notes")).FillWidth().Padding(10, 12).Gap(4).Radius(p.RBtn).
 				Background(p.Card).Border(1, p.LineSoft).Children(func() {
 				ui.Text(c, m.SettingsAboutNotesTitle(a.Upd.Version)).FontSize(12.5).FontWeight(600).TextColor(p.Ink)
-				ui.Text(c, a.Upd.Notes).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted)
+				ui.Text(c, notesText).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted)
 			})
 		}
 
 		freqHours := []int{0, 1, 4, 6, 8, 12, 24}
 		freqLabels := []string{
-			m.SettingsAboutUpdateFreqManual(),
-			m.SettingsAboutUpdateFreqHours(1),
-			m.SettingsAboutUpdateFreqHours(4),
-			m.SettingsAboutUpdateFreqHours(6),
-			m.SettingsAboutUpdateFreqHours(8),
-			m.SettingsAboutUpdateFreqHours(12),
+			m.SettingsAboutUpdateFreqManual(), m.SettingsAboutUpdateFreqHours(1),
+			m.SettingsAboutUpdateFreqHours(4), m.SettingsAboutUpdateFreqHours(6),
+			m.SettingsAboutUpdateFreqHours(8), m.SettingsAboutUpdateFreqHours(12),
 			m.SettingsAboutUpdateFreqHours(24),
 		}
-		curHours := a.Prefs.ResolvedUpdateCheckHours()
-		freqIdx := 3
+		curHours, freqIdx := a.Prefs.ResolvedUpdateCheckHours(), 3
 		for i, h := range freqHours {
 			if h == curHours {
 				freqIdx = i
