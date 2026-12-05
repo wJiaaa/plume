@@ -72,11 +72,12 @@ type OverlayUIState struct {
 	EnvCard             envview.State
 
 	// 多窗格锚定弹层、确认弹窗目标归属与当前渲染窗格栈（双分屏/子窗格防串台）。
-	AnchorPaneID    string
-	AnchorPaneRef   *ChatPane
-	TargetPaneID    string
-	TargetSessionID string
-	RenderPane      *ChatPane
+	AnchorPaneID         string
+	AnchorPaneRef        *ChatPane
+	TargetPaneID         string
+	TargetSessionID      string
+	RenderPane           *ChatPane
+	ActivePluginRailPage string
 }
 
 // lightboxImage 是全屏看图器中的一张图片。

@@ -199,7 +199,7 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 
 // buildSidebarDrawer 在窄窗口（< compactWindowWidth）下把侧栏画成覆盖正文的浮层抽屉，不挤压对话列。
 func (a *view) buildSidebarDrawer(c *ui.Context, p theme.Palette, topInset float32) {
-	if a.AgentRuntime.SidebarNav.IsExtensions() {
+	if a.AgentRuntime.SidebarNav.IsExtensions() || a.ActivePluginRailPage != "" {
 		return
 	}
 	winW, winH := c.Size()

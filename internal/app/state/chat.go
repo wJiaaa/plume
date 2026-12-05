@@ -161,3 +161,25 @@ func (a *App) IsModelStarred(id string) bool {
 	}
 	return false
 }
+
+// OpenPluginRailPage 打开指定插件活动栏独立页，并同步收起扩展中心页、设置弹窗与临时浮层。
+func (a *App) OpenPluginRailPage(pageID string) {
+	if a == nil {
+		return
+	}
+	a.ActivePluginRailPage = pageID
+	if pageID == "" {
+		return
+	}
+	a.SettingsOpen = false
+	a.CmdKOpen = false
+	a.CloseTransientPopovers()
+	a.AgentRuntime.LeaveExtensions()
+}
+
+// LeavePluginRailPage 退出当前插件活动栏独立页并回到聊天视图。
+func (a *App) LeavePluginRailPage() {
+	if a != nil {
+		a.ActivePluginRailPage = ""
+	}
+}

@@ -120,6 +120,7 @@ func (a *app) restoreDraft(sessionID string) {
 
 func (a *app) prepareSessionSwitch(sessionID string) {
 	a.AgentRuntime.LeaveExtensions()
+	a.LeavePluginRailPage()
 	a.CloseTransientPopovers()
 	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
 	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {

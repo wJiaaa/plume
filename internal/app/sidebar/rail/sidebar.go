@@ -71,13 +71,15 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 		}
 		ui.Column(c.Key("rail-primary")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(4, 0).Gap(6).Children(func() {
 			sidebarext.BuildRailNavItems(c, p, &a.AgentRuntime.SidebarNav, sidebarext.RailNavHost{
-				SettingsOpen: a.SettingsOpen,
+				SettingsOpen: a.SettingsOpen || a.ActivePluginRailPage != "",
 				OnSelectPage: func(_ stateext.SidebarPage) {
+					a.LeavePluginRailPage()
 					a.SettingsOpen = false
 					a.CmdKOpen = false
 					a.CloseTransientPopovers()
 				},
 			})
+			a.buildRailPluginPages(c, p, m)
 		})
 		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {
 			a.railIconButton(c, "rail-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, a.CmdKOpen, p, func() {
@@ -222,4 +224,69 @@ func (a *view) railIconButton(c *ui.Context, key, label, tip string, icon *ui.SV
 		Active:   active,
 		OnClick:  onClick,
 	})
+}
+
+// buildRailPluginPages 在活动栏主区渲染已启用插件贡献的独立页入口按钮（按 Order 排序，支持未读红点徽标与再次点击切回聊天）。
+func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Messages) {
+	if a.AgentRuntime.Plugins == nil {
+		return
+	}
+	pages := a.AgentRuntime.Plugins.RailPages(m)
+	if len(pages) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(pages))
+	for _, spec := range pages {
+		pageID := spec.ID
+		if pageID == "" {
+			continue
+		}
+		if _, dup := seen[pageID]; dup {
+			continue
+		}
+		seen[pageID] = struct{}{}
+
+		label := spec.Title
+		if label == "" {
+			label = pageID
+		}
+		tip := spec.Tooltip
+		if tip == "" {
+			tip = label
+		}
+		ic := spec.Icon
+		if ic == nil {
+			ic = icons.Layers
+		}
+		active := !a.SettingsOpen && a.ActivePluginRailPage == pageID
+		btn := ui.ButtonBase(c.Key("rail-plugin-page-"+pageID)).Size(32, 32).Radius(p.RBtn).Center().
+			Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+		bg := ui.Transparent
+		fg := p.InkMuted
+		switch {
+		case btn.Pressed():
+			bg = p.Elevated
+			fg = p.Ink
+		case active || btn.Hovered():
+			bg = p.CardHover
+			fg = p.Ink
+		}
+		p.Hover(btn.Background(bg)).TextColor(fg)
+		btn.Children(func() {
+			ui.Icon(c, ic).Size(17, 17).TextColor(fg)
+			if spec.BadgeCount > 0 {
+				kit.StatusDot(c.Key("rail-plugin-badge-"+pageID), 7, p.Danger, false).
+					Absolute().Right(5).Top(5).IgnoreInput(true)
+			}
+		})
+		btn.OnClick(func() {
+			if active {
+				a.CmdKOpen = false
+				a.CloseTransientPopovers()
+				a.LeavePluginRailPage()
+				return
+			}
+			a.OpenPluginRailPage(pageID)
+		})
+	}
 }

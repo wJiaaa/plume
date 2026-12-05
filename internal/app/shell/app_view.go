@@ -18,6 +18,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -56,7 +57,13 @@ func (a *app) view(c *ui.Context) {
 	p := panelskinstudio.ResolvedThemePalette(&a.App, c)
 	anim.ApplyPlumeThemeContextWithFont(c, p, a.Prefs.UiFontStack())
 
+	m := locales.In(c.Locale())
+	railPage := a.resolveActiveRailPage(m)
+	prevRailPage := a.ActivePluginRailPage
 	a.handleGlobalShortcuts(c)
+	if a.ActivePluginRailPage != prevRailPage || a.AgentRuntime.SidebarNav.IsExtensions() {
+		railPage = a.resolveActiveRailPage(m)
+	}
 
 	// 窗口启用系统材质时外圈铺半透明 windowTint（过渡期柔和缓冲系统毛玻璃切换），避免在 app-root 上重复铺底把透明度叠深；
 	// 合体圆角卡片（sidebar + chat + panel）保持不透明。
@@ -93,6 +100,7 @@ func (a *app) view(c *ui.Context) {
 	panelToggleRight := max(kit.CardInset+8, bar.Right+8)
 	panelTogglePad := max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset)
 	inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
+	inStandalonePage := inExtensions || railPage != nil
 
 	// 合体圆角卡片（sidebar + chat + panel）：外框画 1px 描边和四角圆角，左中右三段之间用 1px 分隔线隔开。
 	buildUnifiedFrame := func(topInsetH, sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive bool, chatContent func()) {
@@ -104,11 +112,14 @@ func (a *app) view(c *ui.Context) {
 		innerPanelW := max(float32(0), panelWidth-1)
 		curSidebarW := kit.SplitShellWidth(innerSidebarW, inlineOpen)
 		curPanelW := kit.SplitShellWidth(innerPanelW, panelProgress)
-		var stageW, stageH float32
+		var frameInnerW, stageW, stageH float32
+		if winW > 0 {
+			frameInnerW = max(float32(1), winW-kit.RailWidth-kit.CardInset-2)
+		}
 		if !panelFull && winW > 0 {
-			frameInnerW := max(float32(0), winW-kit.RailWidth-kit.CardInset-2)
+			chatInnerW := max(float32(0), winW-kit.RailWidth-kit.CardInset-2)
 			if a.PluginSurfaces != nil && a.PluginSurfaces.HasSurfaces() {
-				frameInnerW = max(float32(0), frameInnerW-pluginSurfaceDockWidth)
+				chatInnerW = max(float32(0), chatInnerW-pluginSurfaceDockWidth)
 			}
 			actualSideW := curSidebarW
 			if actualSideW < 0.5 {
@@ -118,7 +129,7 @@ func (a *app) view(c *ui.Context) {
 			if actualPanelW < 0.5 && !a.PanelOpen {
 				actualPanelW = 0
 			}
-			stageW = max(float32(1), frameInnerW-actualSideW-actualPanelW)
+			stageW = max(float32(1), chatInnerW-actualSideW-actualPanelW)
 		}
 		if winH > 0 {
 			stageH = max(float32(1), winH-topInsetH-kit.CardInset-2)
@@ -163,6 +174,12 @@ func (a *app) view(c *ui.Context) {
 				a.Bus.BuildExtensionsHubPage(c, p)
 				return
 			}
+			if railPage != nil {
+				ui.Box(c.Key("plugin-rail-page-" + a.ActivePluginRailPage)).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Children(func() {
+					railPage.BuildRailPage(c, p, m, a.ActivePluginRailPage, frameInnerW, stageH)
+				})
+				return
+			}
 			sidebarrail.BuildSidebar(&a.App, c, p, innerSidebarW, inlineOpen)
 			if !panelFull {
 				a.ChatSplit.StageW = stageW
@@ -185,7 +202,7 @@ func (a *app) view(c *ui.Context) {
 		}
 		var minPanelW, maxPanelW float32
 		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-		if inExtensions {
+		if inStandalonePage {
 			return panelW, false, false
 		}
 		sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topInset)
@@ -209,7 +226,7 @@ func (a *app) view(c *ui.Context) {
 		root.Children(func() {
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
-				if !inExtensions {
+				if !inStandalonePage {
 					sidebarrail.BuildTopToolbarControls(&a.App, c, p)
 				}
 				if runtime.GOOS == "windows" {
@@ -245,7 +262,7 @@ func (a *app) view(c *ui.Context) {
 					})
 				})
 			})
-			if !inExtensions {
+			if !inStandalonePage {
 				panelframe.BuildPanelToggle(&a.App, c, p, headerH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8)
 			}
 		})
@@ -272,8 +289,8 @@ func (a *app) view(c *ui.Context) {
 				titlePadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
 					Padding(0, kit.CardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
-					if inExtensions {
-						// 扩展页隐藏旧对话标题、环境卡片开关与面板顶栏，仅保留窗口拖拽区。
+					if inStandalonePage {
+						// 扩展页与插件独立页隐藏旧对话标题、环境卡片开关与面板顶栏，仅保留窗口拖拽区。
 						ui.Box(c.Key("ext-top-drag")).Grow(1).FillHeight().DragWindow()
 						return
 					}
@@ -302,7 +319,7 @@ func (a *app) view(c *ui.Context) {
 					})
 				})
 			})
-			if !inExtensions {
+			if !inStandalonePage {
 				sidebarrail.BuildTopToolbar(&a.App, c, p, navStartX, topBarH)
 				panelframe.BuildPanelToggle(&a.App, c, p, (topBarH-28)/2, panelToggleRight)
 			}

@@ -3,6 +3,7 @@ package state
 import (
 	"testing"
 
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit/pane"
 )
 
@@ -40,5 +41,33 @@ func TestDefaultPreferencesAndCaches(t *testing.T) {
 	}
 	if a.ActiveSessionID() != "s3" || a.Pane(pane.PrimaryID).SessionID != "s2" || a.Pane(pane.SecondaryID).SessionID != "s3" {
 		t.Fatalf("双分屏会话归属异常：active=%q primary=%q secondary=%q", a.ActiveSessionID(), a.Pane(pane.PrimaryID).SessionID, a.Pane(pane.SecondaryID).SessionID)
+	}
+}
+
+func TestPluginRailPageStateTransitions(t *testing.T) {
+	var nilApp *App
+	nilApp.OpenPluginRailPage("scheduled")
+	nilApp.LeavePluginRailPage()
+
+	var a App
+	a.SettingsOpen = true
+	a.CmdKOpen = true
+	a.NotifyMenuOpen = true
+	a.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
+
+	a.OpenPluginRailPage("scheduled")
+	if a.ActivePluginRailPage != "scheduled" {
+		t.Fatalf("OpenPluginRailPage 应设置 ActivePluginRailPage，实际=%q", a.ActivePluginRailPage)
+	}
+	if a.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatal("OpenPluginRailPage 应同步离开扩展中心页")
+	}
+	if a.SettingsOpen || a.CmdKOpen || a.NotifyMenuOpen {
+		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.SettingsOpen, a.CmdKOpen, a.NotifyMenuOpen)
+	}
+
+	a.LeavePluginRailPage()
+	if a.ActivePluginRailPage != "" {
+		t.Fatalf("LeavePluginRailPage 应清空 ActivePluginRailPage，实际=%q", a.ActivePluginRailPage)
 	}
 }
