@@ -386,6 +386,7 @@ func (a *app) wireBus() {
 	a.Bus.RunWorktreeInit = bind2R2(s, turnhost.RunWorktreeInitForSession)
 	a.Bus.HasDiagnosticsModalOpen = bind0R(s, panelframe.HasDiagnosticsModalOpen)
 	a.Bus.HasDiagnosticsPopoverOpen = bind0R(s, panelframe.HasDiagnosticsPopoverOpen)
+	a.Bus.BuildExtensionsTopBar = bind2(s, turnhost.BuildExtensionsTopBar)
 	a.Bus.BuildExtensionsHubPage = bind2(s, turnhost.BuildExtensionsHubPage)
 	a.Bus.BuildExtensionsOverlays = bind2(s, turnhost.BuildExtensionsOverlays)
 	a.Bus.BuildComposerExtWidgets = bind2(s, turnhost.BuildComposerExtWidgets)

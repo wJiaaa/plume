@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	toolsext "plume/internal/core/agent/tools/ext"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 	"plume/internal/ui/tokens/theme"
@@ -25,8 +27,16 @@ import (
 
 func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	b := s.AgentRuntime.ExtBundle
+	projects := collectHubProjectOptions(s)
+	chosenProj := s.AgentRuntime.ExtensionsHub.Market.ResolveProject(projects)
+	skillCWD := ""
+	if chosenProj != nil {
+		skillCWD = chosenProj.Path
+	}
+	snap := loadExtensionsHubSnapshot(s, skillCWD)
 	cwd := s.CurrentSessionCWD()
-	snap := loadExtensionsHubSnapshot(s, cwd)
+	personalSkillsDir := skills.PersonalSkillsDir(s.DataDir)
+	hasTopHeader := true
 
 	notify := func() {
 		if s.Update != nil {
@@ -46,20 +56,45 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	}
 
 	h := sidebarext.HubHost{
-		WorkspaceDir: cwd,
-		Reduced:      s.ReduceMotion(c),
-		SkillResult:  snap.skillRes,
-		Connectors:   snap.connectors,
-		Magpie:       snap.magpieSum,
-		Plugins:      snap.plugins,
+		WorkspaceDir:       skillCWD,
+		PersonalSkillsDir:  personalSkillsDir,
+		HasTopWindowHeader: hasTopHeader,
+		Reduced:            s.ReduceMotion(c),
+		Projects:           projects,
+		SkillResult:        snap.skillRes,
+		Connectors:         snap.connectors,
+		Magpie:             snap.magpieSum,
+		Plugins:            snap.plugins,
 		OnRefresh: func() {
 			InvalidateExtensionsHubCache(s)
 			SyncMCPServersForApp(s, false)
 			invalidateSkills()
 		},
-		OnOpenPath: func(path string) error {
-			return mygo.Shell.OpenPath(path)
+		OnSelectProject:       func(_ string) { invalidateHub() },
+		OnWriteSkillWithAgent: func() { startPromptInNewChat(s, "请帮我创建一个新的自定义技能（SKILL.md）：") },
+		OnOpenPersonalSkillsDir: func() {
+			if personalSkillsDir == "" {
+				return
+			}
+			if err := os.MkdirAll(personalSkillsDir, 0o700); err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				return
+			}
+			if err := mygo.Shell.OpenPath(personalSkillsDir); err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+			}
 		},
+		OnOpenPath: func(path string) error { return mygo.Shell.OpenPath(path) },
+		OnOpenURL: func(rawURL string) {
+			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+			}
+		},
+		OnEnsureMarketCatalog:  func(force bool) { ensureMarketCatalogAsync(s, force) },
+		OnInstallMarketEntry:   func(entry coremarket.Entry) { installMarketEntryAsync(s, entry) },
+		OnUninstallMarketEntry: func(entry coremarket.Entry) { uninstallMarketEntry(s, entry) },
+		OnLoadMarketReadme:     func(entry coremarket.Entry) { loadMarketReadmeAsync(s, entry) },
+		OnTryMarketPrompt:      func(prompt string) { startPromptInNewChat(s, prompt) },
 		OnCopyText: func(text string) {
 			if c != nil {
 				c.WriteClipboard(text)
@@ -79,22 +114,22 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	}
 	if b != nil && b.Skills != nil {
 		h.OnToggleSkill = func(skillPath string, enabled bool) error {
-			err := b.Skills.SetEnabled(cwd, []string{skillPath}, enabled)
+			err := b.Skills.SetEnabled(skillCWD, []string{skillPath}, enabled)
 			invalidateSkills()
 			return err
 		}
 		h.OnToggleCollection = func(colID string, enabled bool) error {
-			err := b.Skills.SetCollectionEnabled(cwd, colID, enabled)
+			err := b.Skills.SetCollectionEnabled(skillCWD, colID, enabled)
 			invalidateSkills()
 			return err
 		}
 		h.OnSetPreferred = func(skillName, chosenPath string) error {
-			err := b.Skills.SetPreferred(cwd, skillName, chosenPath)
+			err := b.Skills.SetPreferred(skillCWD, skillName, chosenPath)
 			invalidateSkills()
 			return err
 		}
 		h.OnTrashSkill = func(skillPath string) error {
-			err := b.Skills.DeleteSkill(cwd, skillPath)
+			err := b.Skills.DeleteSkill(skillCWD, skillPath)
 			invalidateSkills()
 			return err
 		}
@@ -191,7 +226,15 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 	return st.TrashTarget != nil || st.SkillEditor.Open || st.ServerEditor.Open || st.DeleteServerTarget != nil
 }
 
-// BuildExtensionsHubPage 渲染活动栏切换到「扩展」页后的主工作区内容。
+// BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑。
+func BuildExtensionsTopBar(s *state.App, c *ui.Context, p theme.Palette) {
+	if s == nil {
+		return
+	}
+	sidebarext.BuildHubTopBar(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, c))
+}
+
+// BuildExtensionsHubPage 渲染活动栏切换到「插件市场」页后的主工作区内容。
 func BuildExtensionsHubPage(s *state.App, c *ui.Context, p theme.Palette) {
 	if s == nil {
 		return

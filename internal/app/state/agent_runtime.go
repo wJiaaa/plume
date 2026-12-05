@@ -14,6 +14,7 @@ import (
 	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/wakeups"
 	toolsext "plume/internal/core/agent/tools/ext"
+	"plume/internal/core/commands/market"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
@@ -67,6 +68,8 @@ type AgentRuntimeState struct {
 
 	// Phase 6 扩展生态运行时与界面状态
 	ExtBundle         *toolsext.Bundle
+	MarketClient      *market.Client
+	MarketStore       *market.Store
 	ExtHubCache       any
 	SidebarNav        stateext.SidebarNavState
 	ExtensionsHub     stateext.HubState

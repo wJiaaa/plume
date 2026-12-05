@@ -76,6 +76,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() { store.Close() })
 	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
 	h.app = newApp(dataDir, store, defaultPreferences(), func(fn func()) { h.updates <- fn })
+	h.app.AgentRuntime.MarketClient = nil
 	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model {
 		h.usedIDs = append(h.usedIDs, modelID)
 		return h.model

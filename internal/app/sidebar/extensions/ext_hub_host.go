@@ -1,22 +1,22 @@
-// ext_hub_host.go 提供活动栏多页面导航项（BuildRailNavItems）与「扩展 / 插件市场」中心页
-// 宿主契约 HubHost、主布局入口 BuildHubPage、顶部面包屑、三类分类切换标签及各自独立的 FocusBind 搜索框。
+// ext_hub_host.go 提供活动栏多页面导航项（BuildRailNavItems）、窗口顶行面包屑（BuildHubTopBar）
+// 以及对齐 Electron 原版「插件市场」的主工作区入口（BuildHubPage）：居中 1040px 容器、
+// 大标题字分类切换（插件 / 技能 / 连接器）、单行货架筛选条、三类独立搜索与详情页切换。
 package extensions
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/skills"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -29,7 +29,7 @@ type RailNavHost struct {
 	OnSelectPage    func(page stateext.SidebarPage)
 }
 
-// BuildRailNavItems 在 48px 左侧活动栏主区域渲染「对话」与「扩展」切换按钮，供 sidebar/rail 一行挂载。
+// BuildRailNavItems 在 48px 左侧活动栏主区域渲染「对话」与「插件市场」切换按钮，供 sidebar/rail 一行挂载。
 func BuildRailNavItems(c *ui.Context, p theme.Palette, nav *stateext.SidebarNavState, host RailNavHost) {
 	if nav == nil {
 		return
@@ -57,21 +57,34 @@ func BuildRailNavItems(c *ui.Context, p theme.Palette, nav *stateext.SidebarNavS
 	})
 }
 
-// HubHost 向「扩展 / 插件市场」中心页注入全部数据源与业务回调，完全解耦 *state.App。
+// HubHost 向「插件市场」中心页注入全部数据源与业务回调，完全解耦 *state.App。
 type HubHost struct {
-	WorkspaceDir string
-	Reduced      bool
-	Labels       Labels
-	Icons        Icons
+	WorkspaceDir       string
+	PersonalSkillsDir  string
+	HasTopWindowHeader bool
+	Reduced            bool
+	Labels             Labels
+	Icons              Icons
 
+	Projects    []stateext.ProjectOption
 	SkillResult skills.SkillLoadResult
 	Connectors  []stateext.ConnectorItem
 	Magpie      stateext.MagpieSummary
 	Plugins     []stateext.PluginReserveEntry
 
-	OnRefresh  func()
-	OnOpenPath func(path string) error
-	OnCopyText func(text string)
+	OnRefresh               func()
+	OnOpenPath              func(path string) error
+	OnOpenURL               func(rawURL string)
+	OnCopyText              func(text string)
+	OnSelectProject         func(path string)
+	OnWriteSkillWithAgent   func()
+	OnOpenPersonalSkillsDir func()
+
+	OnEnsureMarketCatalog  func(force bool)
+	OnInstallMarketEntry   func(entry coremarket.Entry)
+	OnUninstallMarketEntry func(entry coremarket.Entry)
+	OnLoadMarketReadme     func(entry coremarket.Entry)
+	OnTryMarketPrompt      func(prompt string)
 
 	OnToggleSkill      func(skillPath string, enabled bool) error
 	OnToggleCollection func(collectionID string, enabled bool) error
@@ -93,7 +106,18 @@ type HubHost struct {
 	OnOAuthLogout           func(serverID string) error
 }
 
-// BuildHubPage 渲染「扩展 / 插件市场」中心页主视图（顶部面包屑 + 三类标签 + 独立搜索框 + 分类主体）。
+// BuildHubTopBar 在窗口顶行（红绿灯右侧）绘制 Electron 风格面包屑「插件市场 › 分类 [› 详情名]」。
+func BuildHubTopBar(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost) {
+	if st == nil {
+		return
+	}
+	st.EnsureInit()
+	lbl := host.Labels.Resolve()
+	leaf := resolveBreadcrumbLeaf(st, host)
+	extmarket.BuildBreadcrumbs(c, p, st, lbl.HubRoot, hubTabLabel(st.ActiveTab, lbl), leaf)
+}
+
+// BuildHubPage 渲染对齐 Electron 原版的「插件市场」主工作区。
 func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost) {
 	if st == nil {
 		return
@@ -103,115 +127,87 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 	ic := host.Icons.Resolve()
 	reduced := host.Reduced || p.Reduced
 
-	ui.Column(c.Key("ext-hub-page")).Fill().MinWidth(0).MinHeight(0).Background(p.Shell).Children(func() {
-		buildHubHeader(c, p, st, host, lbl, ic)
-		buildHubToolbar(c, p, st, host, lbl, ic, reduced)
-		buildHubNotices(c, p, st, ic)
+	if host.OnEnsureMarketCatalog != nil && !st.Market.Catalog.Loaded && !st.Market.CatalogLoading && st.Market.Catalog.CatalogError == "" {
+		host.OnEnsureMarketCatalog(false)
+	}
+
+	page := ui.Column(c.Key("ext-hub-page")).Fill().MinWidth(0).MinHeight(0).Background(p.Shell)
+	if r := page.Bounds(); r.W > 0 {
+		st.Market.LastWidth = r.W
+	}
+	cols := extmarket.GridColsForWidth(st.Market.LastWidth - 48)
+
+	page.Children(func() {
+		if !host.HasTopWindowHeader {
+			ui.Row(c.Key("ext-hub-inline-crumbs")).FillWidth().Shrink(0).
+				Padding(theme.Space10, theme.Space24, theme.Space8, theme.Space24).
+				AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+				BuildHubTopBar(c, p, st, host)
+			})
+		}
 
 		ui.Scroll(c.Key("ext-hub-scroll")).FillWidth().Grow(1).MinHeight(0).
 			TrackScroll(&st.HubScroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
-			ui.Column(c.Key("ext-hub-body")).FillWidth().
-				Padding(theme.Space12, theme.Space20, theme.Space24, theme.Space20).
-				Gap(theme.Space16).Children(func() {
-				switch st.ActiveTab {
-				case stateext.TabConnectors:
-					buildConnectorsTab(c, p, st, host, lbl, ic, reduced)
-				case stateext.TabPlugins:
-					buildPluginsReserveTab(c, p, st, host, lbl, ic)
-				default:
-					buildSkillsTab(c, p, st, host, lbl, ic, reduced)
+			ui.Column(c.Key("ext-hub-center")).FillWidth().AlignItems(ui.Center).
+				Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24).Children(func() {
+				if focusedID := strings.TrimSpace(st.Market.FocusedEntryID); focusedID != "" {
+					if entry, ok := st.Market.Catalog.FindEntry(focusedID); ok {
+						buildHubNotices(c, p, st, ic)
+						readme := st.Market.Readmes[entry.ID+"@"+entry.Version]
+						extmarket.BuildDetailView(c, p, st, entry, readme, st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError, "其他", extmarket.DetailCallbacks{
+							OnBack:          st.Market.CloseDetail,
+							OnInstall:       host.OnInstallMarketEntry,
+							OnUninstall:     host.OnUninstallMarketEntry,
+							OnGoToInstalled: func(tab stateext.HubTab) { st.SetTab(tab); st.Market.SetFilter(tab, stateext.FilterInstalled) },
+							OnTryPrompt:     host.OnTryMarketPrompt,
+							OnOpenURL:       host.OnOpenURL,
+						})
+						return
+					}
+					st.Market.CloseDetail()
 				}
-			})
-		})
-	})
-}
 
-func buildHubHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons) {
-	crumbs := st.Breadcrumbs(lbl.HubRoot, hubTabLabel(st.ActiveTab, lbl), collectionLabelByID(host.SkillResult.Collections, st.DrillCollectionID))
-	ui.Row(c.Key("ext-hub-header")).FillWidth().Shrink(0).
-		Padding(theme.Space12, theme.Space20, theme.Space10, theme.Space20).
-		AlignItems(ui.Center).Gap(theme.Space8).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Row(c.Key("ext-hub-breadcrumbs")).AlignItems(ui.Center).Gap(theme.Space4).Grow(1).MinWidth(0).Children(func() {
-			for i, crumb := range crumbs {
-				if i > 0 {
-					ui.Icon(c, ic.Chevron).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
-				}
-				if i == len(crumbs)-1 {
-					ui.Text(c, crumb.Label).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
-					continue
-				}
-				item := crumb
-				btn := ui.ButtonBase(c.Key("ext-crumb-"+item.ID)).Height(theme.HeightSM).
-					Padding(0, theme.Space6).Radius(p.RSM).Cursor(ui.CursorPointer).Label(item.Label)
-				bg, fg := ui.Transparent, p.InkMuted
-				if btn.Hovered() {
-					bg, fg = p.CardHover, p.Ink
-				}
-				p.Hover(btn.Background(bg))
-				btn.OnClick(func() {
-					st.SetTab(item.TargetTab)
-					if item.DrillCollectionID == "" {
-						st.ExitCollection()
+				ui.Column(c.Key("ext-hub-container")).FillWidth().MaxWidth(1040).Children(func() {
+					buildMarketKindHeader(c, p, st, host, lbl)
+					buildMarketFilterBar(c, p, st)
+					buildHubNotices(c, p, st, ic)
+
+					switch st.ActiveTab {
+					case stateext.TabConnectors:
+						if st.Market.IsInstalledView(stateext.TabConnectors) {
+							buildConnectorsTab(c, p, st, host, cols, lbl, ic, reduced)
+						} else {
+							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindConnector)
+							extmarket.BuildCatalogView(c, p, st, stateext.TabConnectors, cols, entries, st.ConnectorsQuery, "其他", catalogCallbacks(st, host))
+						}
+					case stateext.TabPlugins:
+						if st.Market.IsInstalledView(stateext.TabPlugins) {
+							buildPluginsReserveTab(c, p, st, host, cols, lbl, ic)
+						} else {
+							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindPlugin)
+							if len(entries) == 0 && !st.Market.CatalogLoading {
+								buildPluginsReserveTab(c, p, st, host, cols, lbl, ic)
+							} else {
+								extmarket.BuildCatalogView(c, p, st, stateext.TabPlugins, cols, entries, st.PluginsQuery, "其他", catalogCallbacks(st, host))
+							}
+						}
+					default:
+						if st.Market.IsInstalledView(stateext.TabSkills) {
+							buildSkillsTab(c, p, st, host, cols, lbl, ic, reduced)
+						} else {
+							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindSkill)
+							extmarket.BuildCatalogView(c, p, st, stateext.TabSkills, cols, entries, st.SkillsQuery, "其他", catalogCallbacks(st, host))
+						}
 					}
 				})
-				btn.Children(func() {
-					ui.Text(c, item.Label).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
-				})
-			}
+			})
 		})
-
-		if host.OnRefresh != nil {
-			action.IconButton(c, p, action.IconSpec{
-				Key: "ext-hub-refresh", Icon: ic.Refresh, Label: lbl.Refresh, Tooltip: lbl.Refresh,
-				Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn,
-				OnClick: func() {
-					st.ActionError = ""
-					st.ActionNotice = ""
-					host.OnRefresh()
-				},
-			})
-		}
-		if st.ActiveTab == stateext.TabConnectors {
-			action.Button(c, p, action.ButtonSpec{
-				Key: "ext-hub-add-connector", Label: lbl.AddConnector, Icon: ic.Plus,
-				Tone: action.TonePrimary, Size: action.SizeMD,
-				OnClick: func() {
-					st.ActionError = ""
-					st.ServerEditor.OpenNew(store.ScopeUser)
-				},
-			})
-		}
 	})
 }
 
-func buildHubToolbar(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons, reduced bool) {
-	ui.Row(c.Key("ext-hub-toolbar")).FillWidth().Shrink(0).
-		Padding(theme.Space10, theme.Space20, theme.Space10, theme.Space20).
-		Gap(theme.Space12).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		sel := tabIndex(st.ActiveTab)
-		opts := []form.SegmentedOption{
-			{Label: fmt.Sprintf("%s (%d)", lbl.TabSkills, len(stateext.VisibleSkills(host.SkillResult, ""))), Icon: ic.Skills},
-			{Label: fmt.Sprintf("%s (%d)", lbl.TabConnectors, len(host.Connectors)), Icon: ic.Connectors},
-			{Label: fmt.Sprintf("%s (%d)", lbl.TabPlugins, len(host.Plugins)), Icon: ic.Plugins},
-		}
-		if form.SegmentedOptions(c, p, "ext-hub-tabs", &sel, opts, false, reduced) {
-			st.SetTab(indexToTab(sel))
-		}
-		ui.Spacer(c)
-		buildHubIndependentSearch(c, p, st, lbl, ic)
-	})
-}
-
-// buildHubIndependentSearch 渲染当前页签专属搜索框，绑定独立 Query/Handle/FocusField 并经 FocusBind 实现 Esc 真失焦。
-func buildHubIndependentSearch(c *ui.Context, p theme.Palette, st *stateext.HubState, lbl Labels, ic Icons) {
+func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels) {
 	tab := st.ActiveTab
-	queryPtr := st.QueryPtr(tab)
-	handle := st.SearchHandleFor(tab)
-	focusPtr := st.FocusFieldPtr(tab)
-	focusTag := stateext.SearchFocusTag(tab)
-
+	installed := st.Market.IsInstalledView(tab)
 	placeholder := lbl.SearchSkills
 	if tab == stateext.TabConnectors {
 		placeholder = lbl.SearchConnector
@@ -219,56 +215,91 @@ func buildHubIndependentSearch(c *ui.Context, p theme.Palette, st *stateext.HubS
 		placeholder = lbl.SearchPlugins
 	}
 
-	box := ui.Row(c.Key("ext-search-box-"+string(tab))).Width(280).MaxWidth(340).Height(theme.HeightDefault).
-		Padding(0, theme.Space8).Gap(theme.Space6).
-		Radius(p.RBtn).Background(p.Card).AlignItems(ui.Center)
-	border := p.LineSoft
-	if handle.Focused(c) {
-		border = p.Accent.Alpha(0.55)
-	} else if box.Hovered() {
-		border = p.Line
-	}
-	p.HoverWith(box.Border(1, border), motion.FieldFocus())
-
-	box.Children(func() {
-		ui.Icon(c, ic.Search).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key("ext-search-input-"+string(tab)), queryPtr).
-			Bind(handle).FocusBind(focusPtr, focusTag).
-			Label(placeholder).Placeholder(placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(theme.FontSmall).TextColor(p.Ink).Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				*focusPtr = ""
-				return true
+	extmarket.BuildKindHeader(c, p, st, extmarket.KindHeaderSpec{
+		TabPluginsLabel:    lbl.TabPlugins,
+		TabSkillsLabel:     lbl.TabSkills,
+		TabConnectorsLabel: lbl.TabConnectors,
+		SearchPlaceholder:  placeholder,
+		ClearSearchLabel:   lbl.ClearSearch,
+		RefreshLabel:       lbl.Refresh,
+		AddSkillLabel:      "添加技能",
+		AddConnectorLabel:  lbl.AddConnector,
+		PersonalLabel:      "个人技能",
+		ProjectsLabel:      "项目",
+		WriteSkillLabel:    "让 Agent 写一个",
+		WriteSkillDetail:   "新建对话并在输入框填入创建技能的引导语",
+		OpenSkillDirLabel:  "打开个人技能目录",
+		OpenSkillDirDetail: "在文件管理器中查看个人 SKILL.md 目录",
+		Projects:           host.Projects,
+		LoadingCatalog:     st.Market.CatalogLoading,
+		ShowRefresh:        host.OnRefresh != nil || host.OnEnsureMarketCatalog != nil,
+		ShowProject:        tab == stateext.TabSkills && installed,
+		ShowAddSkill:       tab == stateext.TabSkills && (host.OnWriteSkillWithAgent != nil || host.OnOpenPersonalSkillsDir != nil),
+		ShowAddConn:        tab == stateext.TabConnectors,
+		OnRefresh: func() {
+			if host.OnRefresh != nil {
+				host.OnRefresh()
 			}
-			return false
-		})
-		if *queryPtr != "" {
-			action.IconButton(c, p, action.IconSpec{
-				Key: "ext-search-clear-" + string(tab), Icon: ic.Close, Label: lbl.ClearSearch,
-				Size: 18, IconSize: 11, Radius: p.RSM,
-				OnClick: func() {
-					*queryPtr = ""
-					*focusPtr = focusTag
-				},
-			})
-		}
+			if host.OnEnsureMarketCatalog != nil {
+				host.OnEnsureMarketCatalog(true)
+			}
+		},
+		OnSelectProject: host.OnSelectProject,
+		OnWriteSkill:    host.OnWriteSkillWithAgent,
+		OnOpenSkillDir:  host.OnOpenPersonalSkillsDir,
+		OnAddConnector: func() {
+			st.ActionError = ""
+			st.Market.SetFilter(stateext.TabConnectors, stateext.FilterInstalled)
+			st.ServerEditor.OpenNew(store.ScopeUser)
+		},
 	})
+}
+
+func buildMarketFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState) {
+	kind := coremarket.KindSkill
+	if st.ActiveTab == stateext.TabConnectors {
+		kind = coremarket.KindConnector
+	} else if st.ActiveTab == stateext.TabPlugins {
+		kind = coremarket.KindPlugin
+	}
+	entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, kind)
+	shelves := coremarket.Shelves(entries)
+	names := make([]string, 0, len(shelves))
+	for _, s := range shelves {
+		names = append(names, s.Category)
+	}
+	maxInline := 6
+	if st.Market.LastWidth > 0 && st.Market.LastWidth < 760 {
+		maxInline = 3
+	}
+	extmarket.BuildFilterBar(c, p, st, st.ActiveTab, names, "已安装", "全部分类", "更多", "其他", maxInline)
+}
+
+func catalogCallbacks(st *stateext.HubState, host HubHost) extmarket.CatalogCallbacks {
+	return extmarket.CatalogCallbacks{
+		OnOpenDetail: func(entry coremarket.Entry) {
+			st.Market.OpenDetail(entry.ID)
+			if host.OnLoadMarketReadme != nil {
+				host.OnLoadMarketReadme(entry)
+			}
+		},
+		OnInstall: host.OnInstallMarketEntry,
+		OnBrowseAll: func() {
+			st.Market.SetFilter(st.ActiveTab, stateext.FilterAll)
+		},
+	}
 }
 
 func buildHubNotices(c *ui.Context, p theme.Palette, st *stateext.HubState, ic Icons) {
 	if errMsg := strings.TrimSpace(st.ActionError); errMsg != "" {
-		ui.Box(c.Key("ext-hub-err")).FillWidth().Shrink(0).
-			Padding(theme.Space8, theme.Space20, 0, theme.Space20).Children(func() {
+		ui.Box(c.Key("ext-hub-err")).FillWidth().Padding(theme.Space12, 0, 0, 0).Children(func() {
 			feedback.Banner(c, p, feedback.BannerSpec{
 				Key: "ext-hub-err-banner", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg,
 			})
 		})
 	}
 	if note := strings.TrimSpace(st.ActionNotice); note != "" {
-		ui.Box(c.Key("ext-hub-note")).FillWidth().Shrink(0).
-			Padding(theme.Space8, theme.Space20, 0, theme.Space20).Children(func() {
+		ui.Box(c.Key("ext-hub-note")).FillWidth().Padding(theme.Space12, 0, 0, 0).Children(func() {
 			feedback.Banner(c, p, feedback.BannerSpec{
 				Key: "ext-hub-note-banner", Tone: feedback.BannerInfo, Icon: ic.Check, Detail: note,
 			})
@@ -296,36 +327,23 @@ func hubTabLabel(tab stateext.HubTab, lbl Labels) string {
 	}
 }
 
-func tabIndex(tab stateext.HubTab) int {
-	switch tab {
-	case stateext.TabConnectors:
-		return 1
-	case stateext.TabPlugins:
-		return 2
-	default:
-		return 0
-	}
-}
-
-func indexToTab(idx int) stateext.HubTab {
-	switch idx {
-	case 1:
-		return stateext.TabConnectors
-	case 2:
-		return stateext.TabPlugins
-	default:
-		return stateext.TabSkills
-	}
-}
-
-func collectionLabelByID(cols []skills.CollectionSummary, id string) string {
-	for _, col := range cols {
-		if col.ID == id {
-			if strings.TrimSpace(col.Label) != "" {
-				return col.Label
-			}
-			return col.ID
+func resolveBreadcrumbLeaf(st *stateext.HubState, host HubHost) string {
+	if focused := strings.TrimSpace(st.Market.FocusedEntryID); focused != "" {
+		if entry, ok := st.Market.Catalog.FindEntry(focused); ok && entry.Name != "" {
+			return entry.Name
 		}
+		return focused
 	}
-	return id
+	if st.DrillCollectionID != "" {
+		for _, col := range host.SkillResult.Collections {
+			if col.ID == st.DrillCollectionID {
+				if strings.TrimSpace(col.Label) != "" {
+					return col.Label
+				}
+				return col.ID
+			}
+		}
+		return st.DrillCollectionID
+	}
+	return ""
 }

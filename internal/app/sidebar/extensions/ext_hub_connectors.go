@@ -1,6 +1,6 @@
-// ext_hub_connectors.go 渲染扩展中心「连接器（MCP）」子页：
-// 展示用户/项目/Magpie MCP 服务器卡片列表、连接状态圆点、重连与脱敏错误、
-// 「常驻（Pinned）」「每会话独立（PerSession）」开关、OAuth 2.0 登录/重授权与单工具审批折叠列表。
+// ext_hub_connectors.go 按 Electron 原版（mcp/src/ui.tsx + mcp.css）渲染「插件市场 › 连接器 › 已安装」：
+// 1/2/3 列响应式卡片网格，展开工具面板或出现缺失变量/连接错误时自动通栏占满整行，
+// 完整保留常驻（Pinned）、每会话独立（PerSession）、OAuth 登录/退出与单工具「始终允许」审批。
 package extensions
 
 import (
@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -19,55 +20,84 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildConnectorsTab(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons, reduced bool) {
-	if host.Magpie.Connected || host.Magpie.SkillCount > 0 || host.Magpie.GlobalInstructionPresent || host.Magpie.MCPServerCount > 0 {
-		buildMagpieSummaryCard(c, p, host.Magpie, lbl, ic)
-	}
-
-	filtered := stateext.FilterConnectors(host.Connectors, st.ConnectorsQuery)
-	if len(host.Connectors) == 0 {
-		feedback.EmptyState(c, p, feedback.EmptySpec{
-			Key: "ext-conn-empty", Icon: ic.Connectors, Title: "暂无 MCP 连接器", Subtitle: lbl.ConnectorsEmpty,
-			Actions: func() {
-				action.Button(c, p, action.ButtonSpec{
-					Key: "ext-conn-empty-add", Label: lbl.AddConnector, Icon: ic.Plus,
-					Tone: action.TonePrimary, Size: action.SizeMD,
-					OnClick: func() { st.ServerEditor.OpenNew(store.ScopeUser) },
-				})
-			},
-		})
-		return
-	}
-	if len(filtered) == 0 {
-		feedback.EmptyState(c, p, feedback.EmptySpec{
-			Key: "ext-conn-nomatch", Icon: ic.Search, Title: lbl.ConnectorsNoMatch,
-			Subtitle: fmt.Sprintf("搜索关键词：%q", strings.TrimSpace(st.ConnectorsQuery)),
-		})
-		return
-	}
-
-	ui.Column(c.Key("ext-conn-list")).FillWidth().Gap(theme.Space12).Children(func() {
-		for _, item := range filtered {
-			buildConnectorCard(c, p, st, host, item, lbl, ic, reduced)
+func buildConnectorsTab(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, cols int, lbl Labels, ic Icons, reduced bool) {
+	ui.Column(c.Key("ext-conn-installed")).FillWidth().Padding(theme.Space20, 0, 0, 0).Gap(theme.Space16).Children(func() {
+		if host.Magpie.Connected || host.Magpie.SkillCount > 0 || host.Magpie.GlobalInstructionPresent || host.Magpie.MCPServerCount > 0 {
+			buildMagpieSummaryCard(c, p, host.Magpie, lbl, ic)
 		}
+
+		filtered := stateext.FilterConnectors(host.Connectors, st.ConnectorsQuery)
+		if len(host.Connectors) == 0 {
+			feedback.EmptyState(c, p, feedback.EmptySpec{
+				Key: "ext-conn-empty", Icon: ic.Connectors, Title: "暂无已安装连接器", Subtitle: lbl.ConnectorsEmpty,
+				Actions: func() {
+					action.Button(c, p, action.ButtonSpec{
+						Key: "ext-conn-empty-add", Label: lbl.AddConnector, Icon: ic.Plus,
+						Tone: action.TonePrimary, Size: action.SizeMD,
+						OnClick: func() { st.ServerEditor.OpenNew(store.ScopeUser) },
+					})
+				},
+			})
+			return
+		}
+		if len(filtered) == 0 {
+			feedback.EmptyState(c, p, feedback.EmptySpec{
+				Key: "ext-conn-nomatch", Icon: ic.Search, Title: lbl.ConnectorsNoMatch,
+				Subtitle: fmt.Sprintf("搜索关键词：%q", strings.TrimSpace(st.ConnectorsQuery)),
+			})
+			return
+		}
+
+		// 对齐 Electron .mcp-grid + .mcp-card[data-wide]：紧凑卡片按 1/2/3 列排网格，展开工具或有异常的卡片通栏占满整行。
+		var compact []stateext.ConnectorItem
+		flushCompact := func(batchIdx int) {
+			if len(compact) == 0 {
+				return
+			}
+			batch := compact
+			compact = nil
+			extmarket.BuildCardGrid(c, fmt.Sprintf("ext-conn-grid-%d", batchIdx), cols, len(batch), func(idx int) {
+				buildConnectorCard(c, p, st, host, batch[idx], false, lbl, ic, reduced)
+			})
+		}
+		batchIdx := 0
+		for _, item := range filtered {
+			if connectorNeedsWideCard(st, item) {
+				flushCompact(batchIdx)
+				batchIdx++
+				buildConnectorCard(c, p, st, host, item, true, lbl, ic, reduced)
+			} else {
+				compact = append(compact, item)
+			}
+		}
+		flushCompact(batchIdx)
 	})
+}
+
+func connectorNeedsWideCard(st *stateext.HubState, item stateext.ConnectorItem) bool {
+	return st.ExpandedServerTools[item.Config.ID] ||
+		len(item.Status.Missing) > 0 ||
+		strings.TrimSpace(item.Status.Error) != "" ||
+		item.Status.State == mcp.StateNeedsLogin
 }
 
 func buildConnectorCard(
 	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
-	item stateext.ConnectorItem, lbl Labels, ic Icons, reduced bool,
+	item stateext.ConnectorItem, wide bool, lbl Labels, ic Icons, reduced bool,
 ) {
 	cfg, status := item.Config, item.Status
 	toolsOpen := st.ExpandedServerTools[cfg.ID]
 	oauthBusy := st.IsOAuthInFlight(cfg.ID)
-	borderCol := p.LineSoft
-	if st.SelectedServerID == cfg.ID {
-		borderCol = p.Accent.Alpha(0.55)
-	}
 
-	ui.Column(c.Key("ext-conn-card-"+cfg.ID)).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, borderCol).Clip().Children(func() {
-		ui.Column(c).FillWidth().Padding(theme.Space12).Gap(theme.Space8).Children(func() {
+	card := ui.Column(c.Key("ext-conn-card-" + cfg.ID)).FillWidth().Radius(p.RCard).Clip()
+	if !wide {
+		card.FillHeight().MinHeight(124)
+	}
+	bg, border := extmarket.CardSurfaceColors(p, card.Hovered(), st.SelectedServerID == cfg.ID)
+	p.Hover(card.Background(bg).Border(1, border))
+
+	card.Children(func() {
+		ui.Column(c).FillWidth().Padding(theme.Space12, theme.Space12+2).Gap(theme.Space8).Children(func() {
 			buildConnectorCardHeader(c, p, st, host, item, reduced)
 			if ep := connectorEndpointText(cfg); ep != "" {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
@@ -75,7 +105,7 @@ func buildConnectorCard(
 					if cfg.Transport != mcp.TransportStdio {
 						epIcon = ic.Globe
 					}
-					ui.Icon(c, epIcon).Size(12.5, 12.5).TextColor(p.InkFaint).Shrink(0)
+					ui.Icon(c, epIcon).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
 					ui.Text(c, ep).Font("monospace").FontSize(theme.FontLabel).
 						TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
 				})
@@ -91,18 +121,23 @@ func buildConnectorCard(
 
 func buildConnectorCardHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, item stateext.ConnectorItem, reduced bool) {
 	cfg, status := item.Config, item.Status
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-		feedback.StatusDot(c, 8, serverStateColor(p, status.State), status.State == mcp.StateDisabled)
-		titleBtn := ui.ButtonBase(c.Key("ext-conn-select-" + cfg.ID)).Cursor(ui.CursorPointer).Label(cfg.Name)
-		titleBtn.OnClick(func() { st.SelectedServerID = cfg.ID })
-		titleBtn.Children(func() {
-			ui.Text(c, cfg.Name).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
+		extmarket.BuildTintMark(c, p, cfg.Name, 36, p.RBtn, !cfg.Enabled)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				feedback.StatusDot(c, 7, serverStateColor(p, status.State), status.State == mcp.StateDisabled)
+				titleBtn := ui.ButtonBase(c.Key("ext-conn-select-" + cfg.ID)).Cursor(ui.CursorPointer).Label(cfg.Name).MinWidth(0).Shrink(1)
+				titleBtn.OnClick(func() { st.SelectedServerID = cfg.ID })
+				titleBtn.Children(func() {
+					ui.Text(c, cfg.Name).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
+				})
+			})
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
+				ui.Text(c, serverStateLabel(status)).FontSize(theme.FontLabel).TextColor(serverStateColor(p, status.State)).SingleLine()
+				ui.Text(c, "· "+connectorScopeLabel(item)).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+				ui.Text(c, fmt.Sprintf("· %d 工具", item.ToolCount())).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+			})
 		})
-		display.Badge(c, p, display.BadgeSpec{Text: strings.ToUpper(string(cfg.Transport)), Tone: display.BadgeNeutral})
-		display.Badge(c, p, display.BadgeSpec{Text: connectorScopeLabel(item), Tone: display.BadgeNeutral, Outlined: true})
-		display.Badge(c, p, display.BadgeSpec{Text: serverStateLabel(status), Tone: serverStateBadgeTone(status.State), Dot: true})
-		display.Badge(c, p, display.BadgeSpec{Text: fmt.Sprintf("%d 工具", item.ToolCount()), Tone: display.BadgeInfo})
-		ui.Spacer(c)
 		if item.ReadOnlyManaged() {
 			display.Badge(c, p, display.BadgeSpec{Text: "只读托管", Tone: display.BadgeNeutral, Outlined: true})
 		} else {
@@ -193,7 +228,7 @@ func buildConnectorControls(
 				OnClick: func() { applyHubErr(st, host.OnReconnectServer(cfg.ID)) },
 			})
 		}
-		if !item.ReadOnlyManaged() {
+		if !readOnly {
 			action.IconButton(c, p, action.IconSpec{
 				Key: "ext-conn-edit-" + cfg.ID, Icon: ic.Edit, Label: lbl.Edit + " " + cfg.Name, Tooltip: lbl.Edit,
 				Size: theme.HeightSM, IconSize: 13,
@@ -284,7 +319,7 @@ func buildConnectorToolsPanel(
 						}
 					})
 					if desc := strings.TrimSpace(t.Description); desc != "" {
-						ui.Text(c, desc).FontSize(theme.FontLabel).TextColor(p.InkMuted)
+						ui.Text(c, desc).FontSize(theme.FontLabel).TextColor(p.InkMuted).MaxLines(2)
 					}
 				})
 				form.Switch(c, p, "ext-conn-tool-allow-"+subject, lbl.ConnectorAlwaysAllow+" "+t.RawName, item.AlwaysAllowed[subject], reduced, func(next bool) {
@@ -326,21 +361,6 @@ func connectorScopeLabel(item stateext.ConnectorItem) string {
 			return "项目级"
 		}
 		return "用户级"
-	}
-}
-
-func serverStateBadgeTone(state mcp.ServerState) display.BadgeTone {
-	switch state {
-	case mcp.StateConnected:
-		return display.BadgeSuccess
-	case mcp.StateConnecting, mcp.StateReconnecting:
-		return display.BadgeInfo
-	case mcp.StateNeedsLogin:
-		return display.BadgeWarning
-	case mcp.StateFailed, mcp.StateMissing:
-		return display.BadgeDanger
-	default:
-		return display.BadgeNeutral
 	}
 }
 

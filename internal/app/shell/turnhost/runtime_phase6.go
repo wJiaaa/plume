@@ -14,10 +14,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	toolsext "plume/internal/core/agent/tools/ext"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 )
@@ -35,11 +37,18 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 	if s == nil {
 		return
 	}
+	mktStore := coremarket.NewStore(s.DataDir)
+	mktClient := coremarket.NewClient(coremarket.ClientOptions{})
+	s.AgentRuntime.MarketStore = mktStore
+	s.AgentRuntime.MarketClient = mktClient
+	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = mktStore.ListInstalled()
+
 	cfg := toolsext.BundleConfig{
 		DataDir:              s.DataDir,
 		Scratch:              s.AgentRuntime.ScratchMgr,
 		Diagnostics:          s.AgentRuntime.Diagnostics,
 		TrashFunc:            mygo.Shell.TrashItem,
+		PluginsFn:            mktStore.SkillPluginBundles,
 		AlwaysAllow:          s.AlwaysAllow,
 		WebFetchBlockPrivate: true,
 		SessionSource:        newStoreSessionSource(s),
@@ -279,4 +288,57 @@ func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResu
 		return skills.SkillLoadResult{}
 	}
 	return res
+}
+
+func collectHubProjectOptions(s *state.App) []stateext.ProjectOption {
+	if s == nil || len(s.Projects) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(s.Projects))
+	out := make([]stateext.ProjectOption, 0, len(s.Projects))
+	for _, pr := range s.Projects {
+		if len(pr.Folders) == 0 {
+			continue
+		}
+		dir := filepath.Clean(strings.TrimSpace(pr.Folders[0]))
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		name := strings.TrimSpace(pr.Name)
+		if name == "" {
+			name = filepath.Base(dir)
+		}
+		out = append(out, stateext.ProjectOption{ID: pr.ID, Name: name, Path: dir})
+	}
+	return out
+}
+
+func startPromptInNewChat(s *state.App, promptText string) {
+	if s == nil {
+		return
+	}
+	s.AgentRuntime.LeaveExtensions()
+	if s.Bus.OpenSession != nil {
+		s.Bus.OpenSession("")
+	}
+	s.PendingDraft = promptText
+	s.PendingDraftSet = true
+	s.PendingFocus = true
+	s.PendingFocusEnd = true
+}
+
+func lifeCtxOrBg(s *state.App) context.Context {
+	if s != nil && s.LifeCtx != nil {
+		return s.LifeCtx
+	}
+	return context.Background()
+}
+
+func refreshAfterMarketMutation(s *state.App, toast string) {
+	InvalidateExtensionsHubCache(s)
+	if s.Bus.InvalidateAutocompleteCaches != nil {
+		s.Bus.InvalidateAutocompleteCaches()
+	}
+	s.PushToast(ui.Toast{Title: toast, Type: "info"})
 }

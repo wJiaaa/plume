@@ -73,6 +73,7 @@ type HubState struct {
 	ActionError  string
 	ActionNotice string
 	HubScroll    ui.ScrollState
+	Market       HubMarketState
 }
 
 // EnsureInit 惰性初始化默认页签与内部映射表，避免空 map 写入。
@@ -81,6 +82,7 @@ func (s *HubState) EnsureInit() {
 		return
 	}
 	s.ActiveTab = NormalizeHubTab(s.ActiveTab)
+	s.Market.EnsureInit()
 	if s.ExpandedCollections == nil {
 		s.ExpandedCollections = map[string]bool{}
 	}
@@ -92,13 +94,15 @@ func (s *HubState) EnsureInit() {
 	}
 }
 
-// SetTab 切换扩展中心分类页签；离开技能页时退出合集下钻，但保留三类各自独立搜索词。
+// SetTab 切换扩展中心分类页签；离开技能页时退出合集下钻，退出详情页并保留三类各自独立搜索词与筛选态。
 func (s *HubState) SetTab(tab HubTab) {
 	if s == nil {
 		return
 	}
 	s.EnsureInit()
 	next := NormalizeHubTab(tab)
+	s.Market.CloseMenu()
+	s.Market.FocusedEntryID = ""
 	if s.ActiveTab == next {
 		return
 	}
@@ -184,20 +188,34 @@ func (s *HubState) BlurAllSearches() {
 	s.PluginsFocusField = ""
 }
 
-// Breadcrumbs 生成扩展中心顶部面包屑路径（扩展 › 分类 [› 合集名称]）。
-func (s *HubState) Breadcrumbs(rootLabel, tabLabel, collectionLabel string) []BreadcrumbItem {
+// Breadcrumbs 生成扩展中心顶部面包屑路径（插件市场 › 分类 [› 详情/合集名称]）。
+func (s *HubState) Breadcrumbs(rootLabel, tabLabel, leafLabel string) []BreadcrumbItem {
 	tab := TabSkills
 	drill := ""
+	focused := ""
 	if s != nil {
 		tab = NormalizeHubTab(s.ActiveTab)
 		drill = strings.TrimSpace(s.DrillCollectionID)
+		focused = strings.TrimSpace(s.Market.FocusedEntryID)
 	}
 	out := []BreadcrumbItem{
-		{ID: "root", Label: rootLabel, TargetTab: tab},
+		{ID: "root", Label: rootLabel, TargetTab: TabPlugins},
 		{ID: "tab-" + string(tab), Label: tabLabel, TargetTab: tab},
 	}
+	if focused != "" {
+		lbl := strings.TrimSpace(leafLabel)
+		if lbl == "" {
+			lbl = focused
+		}
+		out = append(out, BreadcrumbItem{
+			ID:        "detail-" + focused,
+			Label:     lbl,
+			TargetTab: tab,
+		})
+		return out
+	}
 	if tab == TabSkills && drill != "" {
-		lbl := strings.TrimSpace(collectionLabel)
+		lbl := strings.TrimSpace(leafLabel)
 		if lbl == "" {
 			lbl = drill
 		}

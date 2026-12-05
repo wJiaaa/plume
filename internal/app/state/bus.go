@@ -288,6 +288,7 @@ type Bus struct {
 	HasDiagnosticsPopoverOpen    func() bool
 
 	// Phase 6：扩展中心页、MCP Elicitation、钩子审核与运行记录、记忆只读预览与扩展设置子浮层
+	BuildExtensionsTopBar    func(c *ui.Context, p theme.Palette)
 	BuildExtensionsHubPage   func(c *ui.Context, p theme.Palette)
 	BuildExtensionsOverlays  func(c *ui.Context, p theme.Palette)
 	BuildComposerExtWidgets  func(c *ui.Context, p theme.Palette)

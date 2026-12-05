@@ -1,118 +1,287 @@
-// ext_hub_skills.go 渲染扩展中心「技能」子页主体：诊断横幅、按合集卡片分组、合集下钻、
-// 整组/单条启停开关、内置技能常驻隐藏以及单条编辑与移至废纸篓入口。
+// ext_hub_skills.go 按 Electron 原版（skills/src/ui.tsx + skills.css）1:1 渲染「插件市场 › 技能 › 已安装」：
+// 可展开「查看/收起」失败与规范告警条、无框语义分组头（项目/个人/来自插件/其他目录）、
+// 响应式 1/2/3 列等宽技能卡片网格（40px 6 色首字母标记、2 行说明截断、悬停淡入操作图标、禁用态淡化）与合集卡片。
 package extensions
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/commands/skills"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildSkillsTab(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons, reduced bool) {
-	buildSkillDiagnosticsBanner(c, p, host.SkillResult.Diagnostics, ic)
-
-	allVisible := stateext.VisibleSkills(host.SkillResult, "")
-	visible := stateext.VisibleSkills(host.SkillResult, st.SkillsQuery)
-	cols := stateext.VisibleCollections(host.SkillResult, st.SkillsQuery)
-	conflicts := stateext.VisibleConflicts(host.SkillResult.Conflicts, st.SkillsQuery)
-
-	if st.DrillCollectionID != "" {
-		buildSkillCollectionDrillView(c, p, st, host, cols, visible, lbl, ic, reduced)
-		return
-	}
-
-	if len(allVisible) == 0 && len(conflicts) == 0 {
-		feedback.EmptyState(c, p, feedback.EmptySpec{
-			Key: "ext-skills-empty", Icon: ic.Skills, Title: "暂无已安装技能", Subtitle: lbl.SkillsEmpty,
-		})
-		return
-	}
-	if len(visible) == 0 && len(conflicts) == 0 {
-		feedback.EmptyState(c, p, feedback.EmptySpec{
-			Key: "ext-skills-nomatch", Icon: ic.Search, Title: lbl.SkillsNoMatch,
-			Subtitle: fmt.Sprintf("搜索关键词：%q", strings.TrimSpace(st.SkillsQuery)),
-		})
-		return
-	}
-
-	renderedPaths := make(map[string]bool, len(visible))
-	for _, col := range cols {
-		colSkills := stateext.SkillsInCollection(visible, col.ID)
-		if len(colSkills) == 0 && strings.TrimSpace(st.SkillsQuery) != "" {
-			continue
-		}
-		for _, s := range colSkills {
-			renderedPaths[s.Path] = true
-		}
-		buildSkillCollectionCard(c, p, st, host, col, colSkills, lbl, ic, reduced)
-	}
-
-	var ungrouped []skills.Skill
-	for _, s := range visible {
-		if !renderedPaths[s.Path] {
-			ungrouped = append(ungrouped, s)
-		}
-	}
-	if len(ungrouped) > 0 {
-		enabledCnt := countEnabledSkills(ungrouped)
-		fallbackCol := skills.CollectionSummary{
-			ID: "ungrouped", Label: "其他已安装技能",
-			Total: len(ungrouped), EnabledCnt: enabledCnt, AllEnabled: enabledCnt == len(ungrouped),
-		}
-		buildSkillCollectionCard(c, p, st, host, fallbackCol, ungrouped, lbl, ic, reduced)
-	}
-
-	if len(conflicts) > 0 {
-		buildSkillConflictsSection(c, p, st, host, conflicts, lbl, ic)
-	}
+type skillDirGroup struct {
+	id    string
+	title string
+	root  string
+	items []skills.Skill
 }
 
-func buildSkillDiagnosticsBanner(c *ui.Context, p theme.Palette, diags []skills.SkillDiagnostic, ic Icons) {
-	errCnt, warnCnt := 0, 0
-	for _, d := range diags {
-		if d.Problem == skills.SkillProblemShadowed {
-			continue
+func buildSkillsTab(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, cols int, lbl Labels, ic Icons, reduced bool) {
+	ui.Column(c.Key("ext-skills-installed")).FillWidth().Padding(theme.Space20, 0, 0, 0).Gap(theme.Space24).Children(func() {
+		buildSkillDiagnosticNotices(c, p, st, host.SkillResult.Diagnostics, ic)
+
+		allVisible := stateext.VisibleSkills(host.SkillResult, "")
+		visible := stateext.VisibleSkills(host.SkillResult, st.SkillsQuery)
+		allCols := stateext.VisibleCollections(host.SkillResult, st.SkillsQuery)
+		conflicts := stateext.VisibleConflicts(host.SkillResult.Conflicts, st.SkillsQuery)
+
+		if st.DrillCollectionID != "" {
+			buildSkillCollectionDrillView(c, p, st, host, cols, allCols, visible, lbl, ic, reduced)
+			return
 		}
-		if d.Warning {
-			warnCnt++
-		} else {
-			errCnt++
+		if len(allVisible) == 0 && len(conflicts) == 0 {
+			buildSkillsEmptyBox(c, p, "暂无已安装技能", lbl.SkillsEmpty, host.PersonalSkillsDir)
+			return
+		}
+		if len(visible) == 0 && len(conflicts) == 0 {
+			buildSkillsEmptyBox(c, p, lbl.SkillsNoMatch, fmt.Sprintf("搜索关键词：%q", strings.TrimSpace(st.SkillsQuery)), "")
+			return
+		}
+
+		projectGroups, personalGroups, pluginBundles, otherGroups := partitionVisibleSkills(visible, host.PersonalSkillsDir)
+		warnedByPath := indexWarnedDiagnostics(host.SkillResult.Diagnostics)
+
+		for _, grp := range projectGroups {
+			buildSkillDirSection(c, p, st, host, cols, grp, warnedByPath, lbl, ic, reduced)
+		}
+		for _, grp := range personalGroups {
+			buildSkillDirSection(c, p, st, host, cols, grp, warnedByPath, lbl, ic, reduced)
+		}
+		if len(pluginBundles) > 0 {
+			buildSkillPluginBundlesSection(c, p, st, host, cols, pluginBundles, lbl, reduced)
+		}
+		for _, grp := range otherGroups {
+			buildSkillDirSection(c, p, st, host, cols, grp, warnedByPath, lbl, ic, reduced)
+		}
+		if len(conflicts) > 0 {
+			buildSkillConflictsSection(c, p, st, host, conflicts, lbl, ic)
+		}
+	})
+}
+
+func buildSkillDirSection(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, cols int,
+	grp skillDirGroup, warnedByPath map[string][]skills.SkillDiagnostic, lbl Labels, ic Icons, reduced bool,
+) {
+	anyOn := false
+	for _, sk := range grp.items {
+		if sk.Enabled {
+			anyOn = true
+			break
 		}
 	}
-	if errCnt == 0 && warnCnt == 0 {
-		return
+	colID := ""
+	if len(grp.items) > 0 {
+		colID = grp.items[0].Collection
 	}
-	tone, icon := feedback.BannerWarning, ic.Warning
-	if errCnt > 0 {
-		tone, icon = feedback.BannerDanger, ic.Alert
+	toggleText := "全部开启"
+	if anyOn {
+		toggleText = "全部关闭"
 	}
-	feedback.Banner(c, p, feedback.BannerSpec{
-		Key: "ext-skills-diag-banner", Tone: tone, Icon: icon,
-		Detail: fmt.Sprintf("检测到 %d 条技能加载错误、%d 条描述规范告警，请检查对应 SKILL.md。", errCnt, warnCnt),
+	ui.Column(c.Key("ext-skill-sec-" + grp.id)).FillWidth().Children(func() {
+		extmarket.BuildShelfHeader(c, p, "ext-skill-hd-"+grp.id, grp.title, len(grp.items), grp.root, true, func() {
+			if colID != "" && host.OnToggleCollection != nil {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "ext-skill-group-toggle-" + grp.id, Label: toggleText,
+					Tone: action.ToneGhost, Size: action.SizeSM,
+					OnClick: func() { toggleCollection(st, host, colID, !anyOn) },
+				})
+			}
+			if grp.root != "" && host.OnOpenPath != nil {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "ext-skill-group-dir-" + grp.id, Label: "打开目录",
+					Tone: action.ToneGhost, Size: action.SizeSM,
+					OnClick: func() { applyHubErr(st, host.OnOpenPath(grp.root)) },
+				})
+			}
+		})
+		extmarket.BuildCardGrid(c, "ext-skill-grid-"+grp.id, cols, len(grp.items), func(idx int) {
+			buildSkillCard(c, p, st, host, grp.items[idx], warnedByPath[grp.items[idx].Path], lbl, ic, reduced)
+		})
+	})
+}
+
+func buildSkillPluginBundlesSection(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, cols int,
+	bundles []skillDirGroup, lbl Labels, reduced bool,
+) {
+	ui.Column(c.Key("ext-skill-sec-plugins")).FillWidth().Children(func() {
+		extmarket.BuildShelfHeader(c, p, "ext-skill-hd-plugins", "来自插件", len(bundles), "", false, nil)
+		extmarket.BuildCardGrid(c, "ext-skill-grid-plugins", cols, len(bundles), func(idx int) {
+			buildSkillBundleCard(c, p, st, host, bundles[idx], lbl, reduced)
+		})
+	})
+}
+
+func buildSkillBundleCard(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	grp skillDirGroup, lbl Labels, reduced bool,
+) {
+	anyOn, colID, desc := false, grp.id, ""
+	names := make([]string, 0, len(grp.items))
+	for _, sk := range grp.items {
+		if sk.Enabled {
+			anyOn = true
+		}
+		names = append(names, sk.Name)
+		if sk.Collection != "" {
+			colID = sk.Collection
+		}
+		if desc == "" && sk.Plugin != nil && sk.Plugin.Description != "" {
+			desc = sk.Plugin.Description
+		}
+	}
+	if desc == "" {
+		desc = strings.Join(names, ", ")
+	}
+	dimmed := !anyOn
+	card := ui.Row(c.Key("ext-skill-bundle-"+grp.id)).FillWidth().FillHeight().MinHeight(92).
+		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).Radius(p.RCard).AlignItems(ui.Start)
+	bg, border := extmarket.CardSurfaceColors(p, card.Hovered(), false)
+	p.Hover(card.Background(bg).Border(1, border))
+
+	card.Children(func() {
+		extmarket.BuildTintMark(c, p, grp.title, 40, p.RBtn, dimmed)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).MinHeight(26).Children(func() {
+				openBtn := ui.ButtonBase(c.Key("ext-skill-bundle-open-" + grp.id)).Grow(1).MinWidth(0).
+					Cursor(ui.CursorPointer).Label(grp.title)
+				openBtn.OnClick(func() { st.EnterCollection(colID) })
+				titleCol := p.Ink
+				if dimmed {
+					titleCol = p.Ink.Alpha(0.55)
+				}
+				openBtn.Children(func() {
+					ui.Text(c, grp.title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+						TextColor(titleCol).SingleLine().FillWidth()
+				})
+				ui.Box(c).Padding(1, theme.Space6).Radius(p.RXS).Background(p.Violet.Alpha(0.14)).Shrink(0).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d 技能", len(grp.items))).FontSize(theme.FontLabel).TextColor(p.Violet).SingleLine()
+				})
+				form.Switch(c, p, "ext-skill-col-sw-"+colID, grp.title+" "+lbl.CollectionEnableAll, anyOn, reduced, func(next bool) {
+					toggleCollection(st, host, colID, next)
+				})
+			})
+			descCol := p.InkMuted
+			if dimmed {
+				descCol = p.InkMuted.Alpha(0.55)
+			}
+			ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.42).TextColor(descCol).MaxLines(2)
+		})
+	})
+}
+
+func buildSkillCard(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	sk skills.Skill, problems []skills.SkillDiagnostic, lbl Labels, ic Icons, reduced bool,
+) {
+	dimmed := !sk.Enabled
+	card := ui.Row(c.Key("ext-skill-card-"+sk.Path)).FillWidth().FillHeight().MinHeight(92).
+		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).Radius(p.RCard).AlignItems(ui.Start)
+	hovered := card.Hovered()
+	bg, border := extmarket.CardSurfaceColors(p, hovered, false)
+	p.Hover(card.Background(bg).Border(1, border))
+
+	card.Children(func() {
+		extmarket.BuildTintMark(c, p, sk.Name, 40, p.RBtn, dimmed)
+
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Gap(theme.Space4).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).MinHeight(26).Children(func() {
+				titleCol := p.Ink
+				if dimmed {
+					titleCol = p.Ink.Alpha(0.55)
+				}
+				ui.Text(c, sk.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+					TextColor(titleCol).SingleLine().Grow(1).MinWidth(0)
+
+				// 对齐 Electron .skl-card-actions：常态透明度 0 不吵眼，悬停平滑浮现且始终保留在焦点/可访问树中。
+				actRow := ui.Row(c.Key("ext-skill-acts-" + sk.Path)).AlignItems(ui.Center).Gap(2).Shrink(0)
+				actAlpha := float32(0)
+				if hovered {
+					actAlpha = 1
+				}
+				actRow.Opacity(actAlpha).Children(func() {
+					if !sk.ReadOnly && (host.OnReadSkillFile != nil || host.OnSaveSkillFile != nil) {
+						action.IconButton(c, p, action.IconSpec{
+							Key: "ext-skill-edit-" + sk.Path, Icon: ic.Edit, Label: lbl.Edit + " " + sk.Name, Tooltip: lbl.Edit,
+							Size: theme.HeightSM, IconSize: 13, Radius: p.RSM,
+							OnClick: func() { openSkillEditor(st, host, sk) },
+						})
+					} else if host.OnOpenPath != nil {
+						action.IconButton(c, p, action.IconSpec{
+							Key: "ext-skill-open-" + sk.Path, Icon: ic.ExternalLink, Label: lbl.OpenExternal + " " + sk.Name, Tooltip: lbl.OpenExternal,
+							Size: theme.HeightSM, IconSize: 13, Radius: p.RSM,
+							OnClick: func() { applyHubErr(st, host.OnOpenPath(sk.Path)) },
+						})
+					}
+					if !sk.ReadOnly && !sk.Builtin && sk.Scope != skills.SkillScopePlugin && sk.Scope != skills.SkillScopeMagpie {
+						action.IconButton(c, p, action.IconSpec{
+							Key: "ext-skill-trash-" + sk.Path, Icon: ic.Trash, Label: lbl.SkillTrashConfirm + " " + sk.Name,
+							Tooltip: lbl.SkillTrashConfirm, Tone: action.IconToneDangerHover, Size: theme.HeightSM, IconSize: 13, Radius: p.RSM,
+							OnClick: func() {
+								st.ActionError = ""
+								st.OpenTrashConfirm(sk)
+							},
+						})
+					}
+				})
+				form.Switch(c, p, "ext-skill-sw-"+sk.Path, "启用技能 "+sk.Name, sk.Enabled, reduced, func(next bool) {
+					if host.OnToggleSkill != nil {
+						applyHubErr(st, host.OnToggleSkill(sk.Path, next))
+					}
+				})
+			})
+
+			if desc := strings.TrimSpace(sk.Description); desc != "" {
+				descCol := p.InkMuted
+				if dimmed {
+					descCol = p.InkMuted.Alpha(0.55)
+				}
+				ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.42).TextColor(descCol).MaxLines(2)
+			}
+
+			if len(problems) > 0 || sk.ManualOnly {
+				ui.Spacer(c).MinHeight(theme.Space4)
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+					for _, prob := range problems {
+						ui.Row(c).AlignItems(ui.Center).Gap(3).Tooltip(skillProblemText(prob)).Children(func() {
+							ui.Icon(c, ic.Warning).Size(11.5, 11.5).TextColor(p.Warning).Shrink(0)
+							ui.Text(c, shortProblemLabel(prob.Problem)).FontSize(theme.FontLabel).TextColor(p.Warning).SingleLine()
+						})
+					}
+					if sk.ManualOnly {
+						display.Badge(c, p, display.BadgeSpec{Text: lbl.SkillManualOnly, Tone: display.BadgeInfo})
+					}
+				})
+			}
+		})
 	})
 }
 
 func buildSkillCollectionDrillView(
-	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
-	cols []skills.CollectionSummary, visible []skills.Skill, lbl Labels, ic Icons, reduced bool,
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, cols int,
+	allCols []skills.CollectionSummary, visible []skills.Skill, lbl Labels, ic Icons, reduced bool,
 ) {
 	var target *skills.CollectionSummary
-	for i := range cols {
-		if cols[i].ID == st.DrillCollectionID {
-			target = &cols[i]
+	for i := range allCols {
+		if allCols[i].ID == st.DrillCollectionID {
+			target = &allCols[i]
 			break
 		}
 	}
 	colSkills := stateext.SkillsInCollection(visible, st.DrillCollectionID)
+	warnedByPath := indexWarnedDiagnostics(host.SkillResult.Diagnostics)
+
 	ui.Row(c.Key("ext-skill-drill-bar")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 		action.Button(c, p, action.ButtonSpec{
 			Key: "ext-skill-drill-back", Label: lbl.Back, Icon: ic.ChevronLeft,
@@ -132,144 +301,75 @@ func buildSkillCollectionDrillView(
 		}
 	})
 	if len(colSkills) == 0 {
-		feedback.EmptyState(c, p, feedback.EmptySpec{
-			Key: "ext-skill-drill-empty", Icon: ic.Skills, Title: lbl.SkillsNoMatch, Subtitle: "该合集下暂无符合当前搜索条件的可见技能。",
-		})
+		buildSkillsEmptyBox(c, p, lbl.SkillsNoMatch, "该合集下暂无符合当前搜索条件的可见技能。", "")
 		return
 	}
-	ui.Column(c.Key("ext-skill-drill-list")).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, p.LineSoft).Clip().Children(func() {
-		for i, sk := range colSkills {
-			buildSkillRow(c, p, st, host, sk, i > 0, lbl, ic, reduced)
+	extmarket.BuildCardGrid(c, "ext-skill-drill-grid", cols, len(colSkills), func(idx int) {
+		buildSkillCard(c, p, st, host, colSkills[idx], warnedByPath[colSkills[idx].Path], lbl, ic, reduced)
+	})
+}
+
+func buildSkillsEmptyBox(c *ui.Context, p theme.Palette, title, subtitle, monoDir string) {
+	ui.Column(c.Key("ext-skills-empty-box")).FillWidth().Padding(theme.Space32, theme.Space24).
+		Gap(theme.Space8).AlignItems(ui.Center).Radius(p.RCard).Border(1, p.LineSoft).Children(func() {
+		ui.Text(c, title).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+		if subtitle != "" {
+			ui.Text(c, subtitle).FontSize(theme.FontSmall).TextColor(p.InkMuted)
+		}
+		if monoDir != "" {
+			ui.Text(c, monoDir).Font("monospace").FontSize(theme.FontCaption).TextColor(p.InkFaint)
 		}
 	})
 }
 
-func buildSkillCollectionCard(
-	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
-	col skills.CollectionSummary, items []skills.Skill, lbl Labels, ic Icons, reduced bool,
-) {
-	expanded := st.IsCollectionExpanded(col.ID)
-	enabledCnt, total := countEnabledSkills(items), len(items)
-	if total == 0 {
-		total, enabledCnt = col.Total, col.EnabledCnt
+func partitionVisibleSkills(list []skills.Skill, personalDir string) (proj, personal, plugins, others []skillDirGroup) {
+	cleanPersonal := ""
+	if strings.TrimSpace(personalDir) != "" {
+		cleanPersonal = filepath.Clean(personalDir)
 	}
-	allOn := total > 0 && enabledCnt == total
-	title := strings.TrimSpace(col.Label)
-	if title == "" {
-		title = col.ID
-	}
-
-	ui.Column(c.Key("ext-skill-col-"+col.ID)).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, p.LineSoft).Clip().Children(func() {
-		ui.Row(c.Key("ext-skill-col-head-"+col.ID)).FillWidth().
-			Padding(theme.Space10, theme.Space12).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			toggleBtn := ui.ButtonBase(c.Key("ext-skill-col-exp-"+col.ID)).Grow(1).MinWidth(0).
-				Padding(theme.Space2, theme.Space4).Radius(p.RSM).Cursor(ui.CursorPointer).
-				Label(title).Expanded(expanded)
-			bg := ui.Transparent
-			if toggleBtn.Hovered() {
-				bg = p.CardHover
-			}
-			p.Hover(toggleBtn.Background(bg))
-			toggleBtn.OnClick(func() { st.ToggleCollectionExpanded(col.ID) })
-			toggleBtn.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).MinWidth(0).Children(func() {
-					rot := float32(0)
-					if expanded {
-						rot = 90
-					}
-					ui.Icon(c, ic.Chevron).Size(13, 13).TextColor(p.InkMuted).Rotate(rot).Shrink(0)
-					ui.Text(c, title).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
-					display.Badge(c, p, display.BadgeSpec{Text: fmt.Sprintf("%d/%d", enabledCnt, total), Tone: display.BadgeNeutral})
-					if col.ReadOnly {
-						display.Badge(c, p, display.BadgeSpec{Text: lbl.ReadOnly, Tone: display.BadgeNeutral, Outlined: true})
-					}
-					if col.Root != "" {
-						ui.Text(c, shortPath(col.Root)).Font("monospace").FontSize(theme.FontCaption).
-							TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
-					}
-				})
-			})
-			action.Button(c, p, action.ButtonSpec{
-				Key: "ext-skill-col-drill-" + col.ID, Label: "详情", Tone: action.ToneGhost, Size: action.SizeSM,
-				OnClick: func() { st.EnterCollection(col.ID) },
-			})
-			form.Switch(c, p, "ext-skill-col-sw-"+col.ID, title+" "+lbl.CollectionEnableAll, allOn, reduced, func(next bool) {
-				toggleCollection(st, host, col.ID, next)
-			})
-		})
-
-		if expanded && len(items) > 0 {
-			ui.Column(c.Key("ext-skill-col-body-" + col.ID)).FillWidth().Children(func() {
-				for _, sk := range items {
-					buildSkillRow(c, p, st, host, sk, true, lbl, ic, reduced)
-				}
-			})
+	indexOf := map[string]int{}
+	add := func(dst *[]skillDirGroup, key, title, root string, sk skills.Skill) {
+		if idx, ok := indexOf[key]; ok {
+			(*dst)[idx].items = append((*dst)[idx].items, sk)
+			return
 		}
-	})
+		indexOf[key] = len(*dst)
+		*dst = append(*dst, skillDirGroup{id: key, title: title, root: root, items: []skills.Skill{sk}})
+	}
+	for _, sk := range list {
+		switch {
+		case sk.Scope == skills.SkillScopePlugin && sk.Plugin != nil:
+			label := strings.TrimSpace(sk.Plugin.Label)
+			if label == "" {
+				label = sk.Plugin.CollectionID()
+			}
+			add(&plugins, "plg:"+sk.Plugin.CollectionID(), label, sk.Root, sk)
+		case sk.Scope == skills.SkillScopeWorkspace:
+			add(&proj, "ws:"+sk.Root, "项目技能", sk.Root, sk)
+		case sk.Scope == skills.SkillScopeUser && (sk.Origin == skills.SkillOriginPlume || (cleanPersonal != "" && filepath.Clean(sk.Root) == cleanPersonal)):
+			add(&personal, "per:"+sk.Root, "个人技能", sk.Root, sk)
+		default:
+			title := "其他目录"
+			if sk.Scope == skills.SkillScopeMagpie {
+				title = "Magpie 资源库"
+			}
+			add(&others, "oth:"+sk.Root, title, sk.Root, sk)
+		}
+	}
+	return proj, personal, plugins, others
 }
 
-func buildSkillRow(
-	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
-	sk skills.Skill, topDivider bool, lbl Labels, ic Icons, reduced bool,
-) {
-	row := ui.Row(c.Key("ext-skill-row-"+sk.Path)).FillWidth().
-		Padding(theme.Space10, theme.Space12).AlignItems(ui.Center).Gap(theme.Space10)
-	if topDivider {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+func openSkillEditor(st *stateext.HubState, host HubHost, sk skills.Skill) {
+	content := sk.Content
+	if host.OnReadSkillFile != nil {
+		raw, err := host.OnReadSkillFile(sk.Path)
+		if !applyHubErr(st, err) {
+			return
+		}
+		content = raw
 	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, sk.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
-				display.Badge(c, p, display.BadgeSpec{Text: scopeLabelSkill(sk.Scope, sk.Origin), Tone: display.BadgeNeutral})
-				if sk.ManualOnly {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.SkillManualOnly, Tone: display.BadgeInfo})
-				}
-			})
-			if desc := strings.TrimSpace(sk.Description); desc != "" {
-				ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
-			}
-			ui.Text(c, sk.Path).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
-		})
-
-		if !sk.ReadOnly && (host.OnReadSkillFile != nil || host.OnSaveSkillFile != nil) {
-			action.IconButton(c, p, action.IconSpec{
-				Key: "ext-skill-edit-" + sk.Path, Icon: ic.Edit, Label: lbl.Edit + " " + sk.Name, Tooltip: lbl.Edit,
-				Size: theme.HeightMD, IconSize: 13.5,
-				OnClick: func() {
-					content := sk.Content
-					if host.OnReadSkillFile != nil {
-						raw, err := host.OnReadSkillFile(sk.Path)
-						if !applyHubErr(st, err) {
-							return
-						}
-						content = raw
-					}
-					st.ActionError = ""
-					st.OpenSkillEditor(sk, content)
-				},
-			})
-		}
-
-		if !sk.ReadOnly && !sk.Builtin && sk.Scope != skills.SkillScopePlugin && sk.Scope != skills.SkillScopeMagpie {
-			action.IconButton(c, p, action.IconSpec{
-				Key: "ext-skill-trash-" + sk.Path, Icon: ic.Trash, Label: lbl.SkillTrashConfirm + " " + sk.Name,
-				Tooltip: lbl.SkillTrashConfirm, Tone: action.IconToneDangerHover, Size: theme.HeightMD, IconSize: 13.5,
-				OnClick: func() {
-					st.ActionError = ""
-					st.OpenTrashConfirm(sk)
-				},
-			})
-		}
-
-		form.Switch(c, p, "ext-skill-sw-"+sk.Path, "启用技能 "+sk.Name, sk.Enabled, reduced, func(next bool) {
-			if host.OnToggleSkill != nil {
-				applyHubErr(st, host.OnToggleSkill(sk.Path, next))
-			}
-		})
-	})
+	st.ActionError = ""
+	st.OpenSkillEditor(sk, content)
 }
 
 func toggleCollection(st *stateext.HubState, host HubHost, collectionID string, enabled bool) {

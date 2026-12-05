@@ -346,3 +346,31 @@ func newMCPServerID() string {
 	_, _ = rand.Read(b[:])
 	return "mcp-" + hex.EncodeToString(b[:])
 }
+
+func upsertMarketMCPServers(s *state.App, srvs []store.ServerConfig) error {
+	p := userMCPConfigPath(s)
+	if p == "" {
+		return errors.New("无法定位用户 MCP 配置文件")
+	}
+	cfg, err := readUserMCPConfig(s, p)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]int, len(cfg.Servers))
+	for i, existing := range cfg.Servers {
+		byID[existing.ID] = i
+	}
+	for _, srv := range srvs {
+		if idx, ok := byID[srv.ID]; ok {
+			cfg.Servers[idx] = srv
+		} else {
+			byID[srv.ID] = len(cfg.Servers)
+			cfg.Servers = append(cfg.Servers, srv)
+		}
+	}
+	if err := writeUserMCPConfig(s, p, cfg); err != nil {
+		return err
+	}
+	SyncMCPServersForApp(s, false)
+	return nil
+}

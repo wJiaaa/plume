@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp/store"
 	toolsext "plume/internal/core/agent/tools/ext"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/skills"
 )
 
@@ -282,4 +284,105 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 		})
 	}()
 	return nil
+}
+
+func ensureMarketCatalogAsync(s *state.App, force bool) {
+	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.ExtensionsHub.Market.CatalogLoading {
+		return
+	}
+	if !force && !s.AgentRuntime.MarketClient.NeedsRefresh() {
+		snap := s.AgentRuntime.MarketClient.Cached()
+		if s.AgentRuntime.MarketStore != nil {
+			snap.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+		}
+		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+		return
+	}
+	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
+	client, mktStore, pctx := s.AgentRuntime.MarketClient, s.AgentRuntime.MarketStore, lifeCtxOrBg(s)
+	go func() {
+		snap, _ := client.FetchCatalog(pctx, force)
+		if mktStore != nil {
+			snap.Installed = mktStore.ListInstalled()
+		}
+		postUI(s, func() {
+			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
+			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+		})
+	}()
+}
+
+func loadMarketReadmeAsync(s *state.App, entry coremarket.Entry) {
+	if s == nil || s.AgentRuntime.MarketClient == nil || strings.TrimSpace(entry.ReadmeURL) == "" {
+		return
+	}
+	key := entry.ID + "@" + entry.Version
+	if _, ok := s.AgentRuntime.ExtensionsHub.Market.Readmes[key]; ok {
+		return
+	}
+	s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = entry.ID
+	s.AgentRuntime.ExtensionsHub.Market.ReadmeError = ""
+	client, pctx := s.AgentRuntime.MarketClient, lifeCtxOrBg(s)
+	go func() {
+		text, err := client.FetchReadme(pctx, entry)
+		postUI(s, func() {
+			if s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading == entry.ID {
+				s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = ""
+			}
+			if err != nil {
+				s.AgentRuntime.ExtensionsHub.Market.ReadmeError = err.Error()
+				return
+			}
+			s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
+			s.AgentRuntime.ExtensionsHub.Market.Readmes[key] = text
+		})
+	}()
+}
+
+func installMarketEntryAsync(s *state.App, entry coremarket.Entry) {
+	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
+		return
+	}
+	s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = entry.ID
+	s.AgentRuntime.ExtensionsHub.ActionError = ""
+	client, mktStore, pctx := s.AgentRuntime.MarketClient, s.AgentRuntime.MarketStore, lifeCtxOrBg(s)
+	go func() {
+		res, err := mktStore.Install(pctx, client, entry)
+		installed := mktStore.ListInstalled()
+		postUI(s, func() {
+			s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = ""
+			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = installed
+			if err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				return
+			}
+			if entry.Kind == coremarket.KindConnector && len(res.MCPServers) > 0 {
+				if err := upsertMarketMCPServers(s, res.MCPServers); err != nil {
+					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+					return
+				}
+			}
+			refreshAfterMarketMutation(s, "已安装："+entry.Name)
+		})
+	}()
+}
+
+func uninstallMarketEntry(s *state.App, entry coremarket.Entry) {
+	if s == nil || s.AgentRuntime.MarketStore == nil {
+		return
+	}
+	it, err := s.AgentRuntime.MarketStore.Uninstall(entry.ID)
+	if err != nil {
+		s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+		return
+	}
+	if it.Kind == coremarket.KindConnector {
+		for _, sid := range it.ServerIDs {
+			if delErr := deleteMCPServerByID(s, s.AgentRuntime.ExtBundle, sid); delErr != nil {
+				log.Printf("plume: uninstall market connector %q failed: %v", sid, delErr)
+			}
+		}
+	}
+	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+	refreshAfterMarketMutation(s, "已卸载："+entry.Name)
 }

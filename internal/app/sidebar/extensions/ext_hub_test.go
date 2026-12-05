@@ -76,17 +76,17 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		skillsSearchFocused = hub.SkillsSearchHandle.Focused(c)
 	}, 960, 700)
 
-	// 1. 活动栏切到「扩展」中心页。
+	// 1. 活动栏切到「插件市场」中心页。
 	tester.Frame()
 	if _, ok := tester.Find("对话工作台视图"); !ok {
 		t.Fatal("初始应停留在对话页")
 	}
-	if err := tester.Click("扩展"); err != nil {
-		t.Fatalf("点击活动栏扩展按钮失败：%v", err)
+	if err := tester.Click("插件市场"); err != nil {
+		t.Fatalf("点击活动栏插件市场按钮失败：%v", err)
 	}
 	tester.Frame()
 	if !nav.IsExtensions() || len(switchedPages) != 1 || switchedPages[0] != stateext.PageExtensions {
-		t.Fatalf("点击扩展按钮应切换到扩展中心页：page=%q switched=%v", nav.Page(), switchedPages)
+		t.Fatalf("点击插件市场按钮应切换到插件市场中心页：page=%q switched=%v", nav.Page(), switchedPages)
 	}
 
 	// 2. 技能页搜索框经 FocusBind 聚焦输入 "alpha"，按 Esc 真正失焦清空 FocusField。
@@ -109,7 +109,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	}
 
 	// 3. 切到连接器页输入 "postgres"，再切到插件页输入 "linear"，切回技能页验证三类搜索完全互不串扰。
-	if err := tester.Click("连接器 (2)"); err != nil {
+	if err := tester.Click("连接器"); err != nil {
 		t.Fatalf("切换到连接器标签失败：%v", err)
 	}
 	tester.Frame()
@@ -122,7 +122,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		t.Fatal("连接器搜索不应匹配 GitHub MCP")
 	}
 
-	if err := tester.Click("插件 (2)"); err != nil {
+	if err := tester.Click("插件"); err != nil {
 		t.Fatalf("切换到插件标签失败：%v", err)
 	}
 	tester.Frame()
@@ -139,7 +139,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	}
 
 	// 切回技能页，确认原有搜索词 "alpha" 完好无损。
-	if err := tester.Click("技能 (2)"); err != nil {
+	if err := tester.Click("技能"); err != nil {
 		t.Fatalf("切回技能标签失败：%v", err)
 	}
 	tester.Frame()
@@ -254,30 +254,27 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 		t.Fatalf("可见技能 clean-code 应渲染，texts=%v", tester.Texts())
 	}
 
-	// 2. 整组启停开关：关闭第一个合集。
+	// 2. 分组整组启停按钮：点击首个有可见技能的目录分组「全部关闭」。
 	if len(res.Collections) == 0 {
 		t.Fatal("应存在技能合集")
 	}
-	var targetCol skills.CollectionSummary
-	for _, col := range stateext.VisibleCollections(res, "") {
-		if len(stateext.SkillsInCollection(stateext.VisibleSkills(res, ""), col.ID)) > 0 {
-			targetCol = col
-			break
-		}
-	}
-	if err := tester.Click(targetCol.Label + " 整组开关"); err != nil {
-		t.Fatalf("点击合集整组开关失败：%v", err)
+	if err := tester.Click("全部关闭"); err != nil {
+		t.Fatalf("点击分组「全部关闭」按钮失败：%v", err)
 	}
 	tester.Frame()
-	if toggledColID != targetCol.ID || toggledColVal {
-		t.Fatalf("整组开关应关闭合集 %q：got id=%q enabled=%v", targetCol.ID, toggledColID, toggledColVal)
+	if toggledColID == "" || toggledColVal {
+		t.Fatalf("点击「全部关闭」应关闭对应分组：got id=%q enabled=%v", toggledColID, toggledColVal)
 	}
 
-	// 3. 同名遮蔽冲突：先点「对比内容」加载 diff，再点「改用那个」调用 skills.SetPreferred 覆写优胜者。
+	// 3. 同名遮蔽冲突：先展开底部虚线框遮蔽区，再点「对比内容」加载 diff，最后点「改用那个」覆写优胜者。
 	if len(res.Conflicts) != 1 {
 		t.Fatalf("应检测到 1 组 deploy 同名冲突，got=%d", len(res.Conflicts))
 	}
 	origShadowedPath := res.Conflicts[0].Shadowed[0].Path
+	if err := tester.Click("同名技能遮蔽对比"); err != nil {
+		t.Fatalf("展开同名技能遮蔽区失败：%v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("对比内容"); err != nil {
 		t.Fatalf("点击对比内容失败：%v", err)
 	}
@@ -491,6 +488,66 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 	tester.Frame()
 	if savedDraft == nil || savedDraft.Name != "Local SQLite" || !savedDraft.Pinned || len(savedDraft.Args) != 3 {
 		t.Fatalf("保存连接器草稿不符合预期：%+v", savedDraft)
+	}
+}
+
+func TestSkillsGridHidesCardAbsolutePathsAndExpandsDiagnostics(t *testing.T) {
+	p := testPalette()
+	hub := &stateext.HubState{ActiveTab: stateext.TabSkills}
+	hub.EnsureInit()
+
+	host := HubHost{
+		Reduced:           true,
+		PersonalSkillsDir: "/tmp/app/skills",
+		SkillResult: skills.SkillLoadResult{
+			Skills: []skills.Skill{
+				{Name: "skill-one", Description: "第一条技能说明", Path: "/u/.agents/skills/skill-one/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: true},
+				{Name: "skill-two", Description: "第二条技能说明", Path: "/u/.agents/skills/skill-two/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: true},
+				{Name: "skill-three", Description: "第三条技能说明", Path: "/u/.agents/skills/skill-three/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: false},
+			},
+			Diagnostics: []skills.SkillDiagnostic{
+				{Path: "/u/.agents/skills/broken-link/SKILL.md", Problem: skills.SkillProblemSymlink, Warning: false},
+			},
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildHubPage(c, p, hub, host)
+	}, 1180, 760)
+	tester.Frame()
+	// 第二帧消费首帧记录的容器宽度并渲染 3 列网格。
+	tester.Frame()
+
+	// 1. 卡片内绝不再每行重复打印完整 SKILL.md 绝对路径。
+	if _, ok := tester.Find("/u/.agents/skills/skill-one/SKILL.md"); ok {
+		t.Fatal("技能卡片内不应重复打印每条 SKILL.md 绝对路径")
+	}
+
+	// 2. 3 张卡片应处于同一水平行（3 列网格，而非单列垂直堆叠）。
+	r1, ok1 := tester.Find("skill-one")
+	r2, ok2 := tester.Find("skill-two")
+	r3, ok3 := tester.Find("skill-three")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("3 张技能卡应全部渲染：ok=(%v,%v,%v)", ok1, ok2, ok3)
+	}
+	if r1.Y != r2.Y || r2.Y != r3.Y || !(r1.X < r2.X && r2.X < r3.X) {
+		t.Fatalf("宽屏下 3 张技能卡应水平并排 3 列：r1=%+v r2=%+v r3=%+v", r1, r2, r3)
+	}
+
+	// 3. 诊断横幅默认折叠，点击「查看」后展开精确报错路径与安全跳过原因。
+	if _, ok := tester.Find("1 个技能加载失败，已跳过"); !ok {
+		t.Fatalf("应展示加载失败折叠提示条，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("/u/.agents/skills/broken-link/SKILL.md — 检测到符号链接，已出于安全原因跳过"); ok {
+		t.Fatal("诊断详情默认应折叠隐藏")
+	}
+	if err := tester.Click("查看"); err != nil {
+		t.Fatalf("点击诊断条「查看」按钮失败：%v", err)
+	}
+	tester.Frame()
+	if _, ok := tester.Find("/u/.agents/skills/broken-link/SKILL.md — 检测到符号链接，已出于安全原因跳过"); !ok {
+		t.Fatalf("展开后应展示精确出错路径与中文原因，texts=%v", tester.Texts())
 	}
 }
 

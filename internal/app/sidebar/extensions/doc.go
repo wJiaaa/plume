@@ -70,7 +70,7 @@ func (ic Icons) Resolve() Icons {
 	}
 	return Icons{
 		Chat:         pick(ic.Chat, icons.MessagesSquare),
-		Extensions:   pick(ic.Extensions, icons.Puzzle),
+		Extensions:   pick(ic.Extensions, icons.Store),
 		Skills:       pick(ic.Skills, icons.Sparkles),
 		Connectors:   pick(ic.Connectors, icons.Plug),
 		Plugins:      pick(ic.Plugins, icons.Layers),
@@ -194,16 +194,16 @@ func (l Labels) Resolve() Labels {
 	}
 	return Labels{
 		RailChat:             d(l.RailChat, "对话"),
-		RailExtensions:       d(l.RailExtensions, "扩展"),
-		HubRoot:              d(l.HubRoot, "扩展"),
+		RailExtensions:       d(l.RailExtensions, "插件市场"),
+		HubRoot:              d(l.HubRoot, "插件市场"),
 		TabSkills:            d(l.TabSkills, "技能"),
 		TabConnectors:        d(l.TabConnectors, "连接器"),
 		TabPlugins:           d(l.TabPlugins, "插件"),
 		Refresh:              d(l.Refresh, "刷新"),
 		AddConnector:         d(l.AddConnector, "添加连接器"),
-		SearchSkills:         d(l.SearchSkills, "搜索技能名称、说明或合集…"),
-		SearchConnector:      d(l.SearchConnector, "搜索连接器、工具或地址…"),
-		SearchPlugins:        d(l.SearchPlugins, "搜索已保留的插件配置…"),
+		SearchSkills:         d(l.SearchSkills, "搜索技能…"),
+		SearchConnector:      d(l.SearchConnector, "搜索连接器…"),
+		SearchPlugins:        d(l.SearchPlugins, "搜索插件…"),
 		ClearSearch:          d(l.ClearSearch, "清空搜索"),
 		Back:                 d(l.Back, "返回"),
 		Cancel:               d(l.Cancel, "取消"),

@@ -180,6 +180,8 @@ func (a *app) view(c *ui.Context) {
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
 				if !inExtensions {
 					sidebarrail.BuildTopToolbarControls(&a.App, c, p)
+				} else if a.Bus.BuildExtensionsTopBar != nil {
+					a.Bus.BuildExtensionsTopBar(c, p)
 				}
 				if runtime.GOOS == "windows" {
 					ui.Spacer(c)
@@ -270,8 +272,13 @@ func (a *app) view(c *ui.Context) {
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
 					Padding(0, kit.CardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
 					if inExtensions {
-						// 扩展页隐藏旧对话标题、环境卡片开关与面板顶栏，仅保留窗口拖拽区。
-						ui.Box(c.Key("ext-top-drag")).Grow(1).FillHeight().DragWindow()
+						padL := max(float32(12), navStartX-kit.RailWidth)
+						ui.Row(c.Key("ext-top-drag")).Grow(1).FillHeight().AlignItems(ui.Center).
+							Padding(0, 12, 0, padL).DragWindow().Children(func() {
+							if a.Bus.BuildExtensionsTopBar != nil {
+								a.Bus.BuildExtensionsTopBar(c, p)
+							}
+						})
 						return
 					}
 					showTitle := a.hasActiveChatTitle()
