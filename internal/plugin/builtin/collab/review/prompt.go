@@ -1,4 +1,4 @@
-// prompt.go 负责按 ToolMeta.Kind=="delegate" 动态发现派发工具并生成三档审阅编排提示词（含无子智能体单路降级）。
+// prompt.go 负责按 ToolMeta.Kind=="delegate" 动态发现派发工具、区分会话类型（主会话/侧边聊天/子智能体）并生成审阅编排提示词。
 package review
 
 import (
@@ -9,11 +9,27 @@ import (
 	"plume/internal/core/agent/prompt"
 )
 
+const (
+	// BlockReasonNoDelegate 表示主会话未启用可用的 delegate 子智能体工具。
+	BlockReasonNoDelegate = "no_delegate"
+	// BlockReasonSubagentSession 表示禁止在子智能体会话内执行 /review 审阅自身改动。
+	BlockReasonSubagentSession = "subagent_session"
+)
+
 // PromptOptions 是生成审阅编排提示词的输入参数。
 type PromptOptions struct {
-	Request    ReviewRequest
-	Tools      []prompt.ToolMeta
-	ScratchDir string
+	Request     ReviewRequest
+	Tools       []prompt.ToolMeta
+	ScratchDir  string
+	SessionRole SessionRole
+}
+
+// ReviewPlan 描述一次 /review 编排的结果：可投递提示词或明确拒绝/引导用户的阻断信息。
+type ReviewPlan struct {
+	Prompt  string
+	Blocked bool
+	Reason  string
+	Notice  string
 }
 
 // FindDelegateTools 从当前会话可用的工具元数据中动态发现全部 Kind=="delegate" 的子智能体派发工具名称。
@@ -50,12 +66,70 @@ func PrimaryDelegateTool(metas []prompt.ToolMeta) (string, bool) {
 	return names[0], true
 }
 
-// BuildReviewPrompt 按审阅目标、三档力度、--comment 选项及动态发现的 delegate 工具生成结构化审阅编排提示词。
-// 当会话未启用 delegate 工具时，自动降级为主会话内单路分档审阅流程。
+// PlanReview 按会话类型、目标类型、审阅力度及动态发现的 delegate 工具生成编排计划或阻断提示。
+func PlanReview(opts PromptOptions) ReviewPlan {
+	role := opts.SessionRole
+	if role == "" {
+		role = SessionRoleMain
+	}
+	if role == SessionRoleSubagent {
+		return ReviewPlan{
+			Blocked: true,
+			Reason:  BlockReasonSubagentSession,
+			Notice:  "子智能体会话不支持用 /review 审阅自身改动，请回到主对话后再发起审阅。",
+		}
+	}
+	if role == SessionRoleSideChat {
+		return ReviewPlan{
+			Prompt: buildSideChatReviewPrompt(opts.Request),
+		}
+	}
+
+	delegates := FindDelegateTools(opts.Tools)
+	if len(delegates) == 0 {
+		return ReviewPlan{
+			Blocked: true,
+			Reason:  BlockReasonNoDelegate,
+			Notice:  "当前会话未启用子智能体派发工具，无法发起代码审阅。请前往「设置 › 智能体」开启子智能体后再重试。",
+		}
+	}
+	return ReviewPlan{
+		Prompt: buildMainDelegatedPrompt(opts, delegates),
+	}
+}
+
+// BuildReviewPrompt 按审阅目标、三档力度、会话类型及动态发现的 delegate 工具生成结构化审阅编排提示词；
+// 当命中阻断规则（如无 delegate 工具或在子智能体会话内）时返回明确的引导/拒绝提示文本。
 func BuildReviewPrompt(opts PromptOptions) string {
+	plan := PlanReview(opts)
+	if plan.Blocked {
+		return plan.Notice
+	}
+	return plan.Prompt
+}
+
+func buildSideChatReviewPrompt(req ReviewRequest) string {
+	var b strings.Builder
+	b.WriteString("Perform a concise read-only code review of the main conversation's changes from this side-chat session.\n\n")
+	b.WriteString("## Review Parameters\n")
+	b.WriteString("- Session Mode: side-chat (reviewing main conversation changes directly)\n")
+	b.WriteString("- Scope: " + describeTarget(req) + "\n")
+	b.WriteString("- Effort: `low` (single self-read pass)\n")
+	b.WriteString("- Remediation: **report only — do NOT modify or fix files**.\n\n")
+	b.WriteString("## Instructions\n")
+	b.WriteString("1. Read the main conversation context (via `read_main_chat` if needed) and inspect the diff/changed files directly in a single focused `low`-effort pass.\n")
+	b.WriteString("2. Focus on clear bugs, broken invariants, edge cases, and regressions with exact `file:line` references.\n")
+	b.WriteString("3. Present a concise report ranked by severity (`Critical` / `High` / `Medium` / `Low`) and stop without editing any files.\n")
+	return b.String()
+}
+
+func buildMainDelegatedPrompt(opts PromptOptions, delegates []string) string {
 	req := opts.Request
 	eff := NormalizeEffort(string(req.Effort))
-	delegates := FindDelegateTools(opts.Tools)
+	if req.TargetKind == TargetPR && !req.EffortExplicit {
+		eff = EffortHigh
+	}
+	isPR := req.TargetKind == TargetPR
 
 	intentHint := "`<scratchDir>/review/intent.md`"
 	if sd := strings.TrimSpace(opts.ScratchDir); sd != "" {
@@ -71,26 +145,26 @@ func BuildReviewPrompt(opts PromptOptions) string {
 		b.WriteString("- Comment mode: enabled (`--comment`) — format verified findings as review-ready inline/summary comments (file, line range, severity, rationale, concrete fix) and ask for confirmation before posting externally.\n")
 	}
 
-	b.WriteString("\n## Phase 1: Establish Context & Write Review Brief\n")
+	b.WriteString("\n## Phase 1: Establish Context\n")
 	b.WriteString("1. Inspect the diff, changed files, surrounding callers, and relevant tests for the scope above.\n")
-	b.WriteString(fmt.Sprintf("2. Call `%s` before deep review to persist the review context to %s (covering `background`, `decisions`, `implementation`, `files`, `out_of_scope`, `unverified`, and `focus`). User utterances and any approved plan in this session are appended automatically.\n", BriefToolName, intentHint))
-
-	b.WriteString("\n## Phase 2: Execute Review (")
-	if len(delegates) > 0 {
-		primary := delegates[0]
-		b.WriteString(fmt.Sprintf("Delegated via `%s`", primary))
-		if len(delegates) > 1 {
-			b.WriteString(" / available: `" + strings.Join(delegates, "`, `") + "`")
-		}
-		b.WriteString(")\n")
-		b.WriteString(buildDelegatedGuidance(eff, primary, intentHint))
-	} else {
-		b.WriteString("Single-Session Fallback — no delegate tool available)\n")
-		b.WriteString(buildFallbackGuidance(eff, intentHint))
+	if !isPR {
+		b.WriteString(fmt.Sprintf("2. Call `%s` before deep review to persist the review context to %s (covering `background`, `decisions`, `implementation`, `files`, `out_of_scope`, `unverified`, and `focus`). User utterances and any approved plan in this session are appended automatically.\n", BriefToolName, intentHint))
 	}
 
+	primary := delegates[0]
+	b.WriteString(fmt.Sprintf("\n## Phase 2: Execute Review (Delegated via `%s`", primary))
+	if len(delegates) > 1 {
+		b.WriteString(" / available: `" + strings.Join(delegates, "`, `") + "`")
+	}
+	b.WriteString(")\n")
+	b.WriteString(buildDelegatedGuidance(eff, primary, intentHint, isPR))
+
 	b.WriteString("\n## Phase 3: Synthesize, Decide & Remediate\n")
-	b.WriteString("- Deduplicate findings, discard unverified claims or style nitpicks, and rank confirmed issues by severity (`Critical` / `High` / `Medium` / `Low`) with exact `file:line` references.\n")
+	if eff == EffortHigh {
+		b.WriteString("- Preserve the subagents' original findings verbatim (do not rewrite away their evidence), label every kept finding as `CONFIRMED` or `PLAUSIBLE` based on the rebuttal pass, and state an explicit disposition for each: **fix** (修), **won't fix** (不修), or **ask user** (问人).\n")
+	} else {
+		b.WriteString("- Deduplicate findings, discard unverified claims or style nitpicks, and rank confirmed issues by severity (`Critical` / `High` / `Medium` / `Low`) with exact `file:line` references.\n")
+	}
 	b.WriteString("- Summarize key architectural trade-offs and any remaining `unverified` verification gaps.\n")
 	if req.PostComment {
 		b.WriteString("- Produce ready-to-post review comments for each confirmed finding, and clearly separate optional suggestions from blocking defects.\n")
@@ -119,41 +193,31 @@ func describeTarget(req ReviewRequest) string {
 	}
 }
 
-func buildDelegatedGuidance(eff Effort, delegateTool, intentHint string) string {
-	switch eff {
-	case EffortLow:
-		return fmt.Sprintf(
-			"- Dispatch 1 `review` subagent using `%s`, instructing it to read %s first and run a fast, high-signal pass focused on clear bugs, broken invariants, and regressions.\n"+
-				"- Skip cross-rebuttal passes; verify any reported issue directly in code before reporting or fixing.\n",
-			delegateTool, intentHint,
-		)
-	case EffortHigh:
-		return fmt.Sprintf(
-			"- Dispatch multiple specialized `review` subagents in parallel using `%s` (each reading %s first): (1) correctness, edge cases & regressions; (2) concurrency, lifecycle & error handling; (3) security boundaries, path/input validation & contracts.\n"+
-				"- After initial findings return, dispatch a `verify` subagent (or cross-rebuttal pass) via `%s` to adversarially challenge each candidate issue against actual source code, callers, and targeted test execution so false positives are eliminated.\n",
-			delegateTool, intentHint, delegateTool,
-		)
-	default:
-		return fmt.Sprintf(
-			"- Dispatch 2 parallel `review` subagents using `%s` (each reading %s first): (1) functional correctness, edge cases & regressions; (2) architecture boundaries, error handling & test coverage.\n"+
-				"- Use a `verify` subagent pass via `%s` on the highest-severity findings to confirm reproducibility and filter out false positives.\n",
-			delegateTool, intentHint, delegateTool,
-		)
+func buildDelegatedGuidance(eff Effort, delegateTool, intentHint string, isPR bool) string {
+	briefClause := fmt.Sprintf(" (each reading %s first)", intentHint)
+	briefSingle := fmt.Sprintf(", instructing it to read %s first and", intentHint)
+	if isPR {
+		briefClause = " (anchored directly on the PR metadata, commits, and diff)"
+		briefSingle = " to"
 	}
-}
-
-func buildFallbackGuidance(eff Effort, intentHint string) string {
-	head := fmt.Sprintf("- Subagent delegation is not enabled in this session; execute the review directly in the main session while anchoring decisions on %s.\n", intentHint)
 	switch eff {
 	case EffortLow:
-		return head +
-			"- Run a concise single-pass review focused on functional bugs, nil/error mishandling, and obvious regressions.\n"
+		return fmt.Sprintf(
+			"- Dispatch 1 `review` subagent using `%s`%s run a fast, high-signal pass focused on clear bugs, broken invariants, and regressions.\n"+
+				"- Skip cross-rebuttal passes; verify any reported issue directly in code before reporting or fixing.\n",
+			delegateTool, briefSingle,
+		)
 	case EffortHigh:
-		return head +
-			"- Run a multi-pass self-review covering (1) correctness & edge cases, (2) concurrency/state lifecycle & error paths, and (3) security boundaries & contract regressions.\n" +
-			"- Perform an explicit adversarial self-challenge pass: attempt to disprove every candidate issue against callers and run targeted verification checks before keeping it.\n"
+		return fmt.Sprintf(
+			"- Dispatch multiple specialized `review` subagents in parallel using `%s`%s: (1) correctness, edge cases & regressions; (2) concurrency, lifecycle & error handling; (3) security boundaries, path/input validation & contracts.\n"+
+				"- After initial findings return, for **each** candidate finding dispatch a `review` subagent via `%s` to adversarially challenge and attempt to rebut it against actual source code, callers, and targeted checks; classify surviving findings as `CONFIRMED` or `PLAUSIBLE` and keep the subagents' original findings verbatim in the report with a clear disposition (fix / won't fix / ask user).\n",
+			delegateTool, briefClause, delegateTool,
+		)
 	default:
-		return head +
-			"- Run a structured two-pass self-review: Pass 1 for correctness, edge cases, and error handling; Pass 2 for architecture boundaries, callers, and test coverage, verifying each finding directly against source code.\n"
+		return fmt.Sprintf(
+			"- Dispatch 2 parallel `review` subagents using `%s`%s: (1) functional correctness, edge cases & regressions; (2) architecture boundaries, error handling & test coverage.\n"+
+				"- Use a `verify` subagent pass via `%s` on the highest-severity findings to confirm reproducibility and filter out false positives.\n",
+			delegateTool, briefClause, delegateTool,
+		)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -225,7 +226,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 		t.Fatalf("expected redispatch draft text, got %q", h.app.PendingDraft)
 	}
 
-	// 5. 切换顶部头像到运行中任务并切换暗色主题验证双主题零 panic 与审批认领。
+	// 5. 切换顶部头像到运行中任务并切换暗色主题验证双主题零 panic，且子智能体审批冒泡回主输入框上方（不认领）。
 	if err := tester.Click("@explore 梳理调用链"); err != nil {
 		t.Fatalf("switch to running task failed: %v", err)
 	}
@@ -235,15 +236,12 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if !tester.HasText("正在扫描 internal/app/shell/builtin/register.go") {
 		t.Fatalf("expected embedded ChildPane live message in dark theme; texts=%q", tester.Texts())
 	}
-	if !h.app.AgentRuntime.ApprovalClaims.IsClaimed("child-run") {
-		t.Fatal("expected ChildPane to claim approvals for visible subagent child session")
+	if h.app.AgentRuntime.ApprovalClaims.IsClaimed("child-run") {
+		t.Fatal("subagents panel must NOT claim approvals so they bubble above main composer")
 	}
 
-	// 关闭面板标签页释放审批认领。
+	// 关闭面板标签页无异常。
 	h.plugin.CleanupPanelTab(1, domain.PanelKind)
-	if h.app.AgentRuntime.ApprovalClaims.IsClaimed("child-run") {
-		t.Fatal("expected CleanupPanelTab to release ChildPane approval claim")
-	}
 }
 
 func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
@@ -443,5 +441,111 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 	})
 	if rem := h.plugin.Registry().Store().ListTasks("parent-1"); len(rem) != 0 {
 		t.Fatalf("expected all tasks deleted on EventSessionDeleted, got %d", len(rem))
+	}
+}
+
+func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testing.T) {
+	h := newUITestHarness(t)
+	store, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	parent, err := store.CreateWithOptions(context.Background(), session.CreateOptions{Title: "主会话", CWD: h.wsDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Store = store
+	h.app.CurrentID = parent.ID
+	h.app.Panes.Primary.SessionID = parent.ID
+	h.plugin.hookStoreTruncation()
+
+	runningTask, stoppedTask := seedPanelTasks(t, h)
+	runningTask.ParentID = parent.ID
+	runningTask.StartedAt = 1000
+	stoppedTask.ParentID = parent.ID
+	stoppedTask.StartedAt = 1000
+	stoppedTask.FinishedAt = 16000
+	_ = h.plugin.Registry().Store().SaveTask(runningTask)
+	_ = h.plugin.Registry().Store().SaveTask(stoppedTask)
+
+	// 1. PanelTabMeta 等待红点 + PanelSpecs 悬停说明展示具体待审批内容。
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Req: agent.ApprovalRequest{SessionID: runningTask.SessionID, ToolName: "bash", Title: "运行 go test"},
+	})
+	mZH := locales.In("zh-Hans")
+	meta, ok := h.plugin.PanelTabMeta(1, domain.PanelKind, mZH)
+	if !ok || !meta.Unread {
+		t.Fatalf("expected PanelTabMeta Unread=true when subagent awaits approval, got meta=%+v ok=%v", meta, ok)
+	}
+	specs := h.plugin.PanelSpecs(mZH)
+	if len(specs) == 0 || !strings.Contains(specs[0].Description, "运行 go test") {
+		t.Fatalf("expected PanelSpecs hover description to explain pending approval, got %+v", specs)
+	}
+
+	// 2. 指标展示（耗时、工具调用数、重连中、未完成的回报）与最终报告复制按钮。
+	h.app.Views[runningTask.SessionID].Messages = append(h.app.Views[runningTask.SessionID].Messages, &state.ChatMessage{
+		ToolCalls: []*state.ToolCallEntry{{Id: "tc1"}, {Id: "tc2"}},
+		Retry:     &llm.RetryNotice{Attempt: 2},
+	})
+	h.app.Views[stoppedTask.SessionID].Messages = append(h.app.Views[stoppedTask.SessionID].Messages, &state.ChatMessage{
+		ToolCalls: []*state.ToolCallEntry{{Id: "tc3"}},
+	})
+	h.plugin.OpenPanelForTask(nil, parent.ID, stoppedTask.ID)
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(false, theme.AccentBlue, 0.6)
+		pal.Reduced = true
+		ui.Column(c.Key("metrics-wrap")).FillWidth().Gap(8).Children(func() {
+			h.plugin.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+				SessionID: parent.ID, CallID: runningTask.ToolCallID, ToolName: "task", Done: false, Pending: true,
+			})
+			h.plugin.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+				TabID: 1, Kind: domain.PanelKind, SessionID: parent.ID, CWD: h.wsDir, PanelW: 380, PanelH: 520,
+			})
+		})
+	}, 420, 680)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	for _, want := range []string{"2 次工具", "重连中", "未完成的回报", "15s", "1 次工具"} {
+		if !tester.HasText(want) {
+			t.Fatalf("expected metrics/status text %q, actual=%q", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("复制报告"); err != nil {
+		t.Fatalf("click copy report button failed: %v", err)
+	}
+
+	// 3. 主会话截断（TruncateFrom）精准停止挂在被截断区间上的运行中子智能体，不误伤保留区间的子智能体。
+	keptTask := runningTask
+	keptTask.ID = "sa-kept"
+	keptTask.SessionID = "child-kept"
+	keptTask.ToolCallID = "call-kept"
+	_ = h.plugin.Registry().Store().SaveTask(keptTask)
+
+	_, _ = store.AppendRecord(context.Background(), parent.ID, session.Record{
+		Message: llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "tool_use", ID: "call-kept", Name: "task"}},
+		},
+	})
+	_, _ = store.AppendRecord(context.Background(), parent.ID, session.Record{
+		Message: llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "tool_use", ID: runningTask.ToolCallID, Name: "task"}},
+		},
+	})
+	if _, err := store.TruncateFrom(context.Background(), parent.ID, 1); err != nil {
+		t.Fatalf("TruncateFrom: %v", err)
+	}
+	gotTrunc, _ := h.plugin.Registry().Store().GetTask(runningTask.ID)
+	if gotTrunc.State != domain.TaskStopped {
+		t.Fatalf("truncated subagent task must be stopped, got %s", gotTrunc.State)
+	}
+	gotKept, _ := h.plugin.Registry().Store().GetTask(keptTask.ID)
+	if gotKept.State != domain.TaskRunning {
+		t.Fatalf("kept subagent task must remain running, got %s", gotKept.State)
 	}
 }

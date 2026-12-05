@@ -59,7 +59,7 @@ func DateRangePicker(c *ui.Context, p theme.Palette, spec DateRangeSpec) {
 	invalid := strings.TrimSpace(spec.ErrorText) != ""
 
 	ui.Column(c.Key(spec.Key)).FillWidth().Gap(theme.Space6).Children(func() {
-		ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Wrap().GapX(theme.Space8).GapY(theme.Space6).AlignItems(ui.Center).Children(func() {
 			prevStart, prevEnd := "", ""
 			if spec.Start != nil {
 				prevStart = *spec.Start

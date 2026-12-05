@@ -22,8 +22,8 @@ func buildBuiltinPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, s
 		entry.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 	}
 	entry.Children(func() {
-		row := ui.Row(c.Key("plugin-row-"+item.ID)).FillWidth().Padding(theme.Space12, theme.Space16).
-			AlignItems(ui.Center).Gap(theme.Space12)
+		row := ui.Row(c.Key("plugin-row-"+item.ID)).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
+			AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space8)
 		bg := ui.Transparent
 		if row.Hovered() {
 			bg = p.CardHover.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
@@ -31,15 +31,17 @@ func buildBuiltinPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, s
 		p.Hover(row.Background(bg))
 
 		row.Children(func() {
-			buildPluginLeadingIcon(c, p, item.Icon)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-				buildPluginTitleLine(c, p, m, item)
-				if desc := strings.TrimSpace(item.Desc); desc != "" {
-					ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
-				}
-				if reason := strings.TrimSpace(item.Reason); reason != "" {
-					ui.Text(c, reason).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
-				}
+			ui.Row(c).Grow(1).Basis(220).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(theme.Space12).Children(func() {
+				buildPluginLeadingIcon(c, p, item.Icon)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+					buildPluginTitleLine(c, p, m, item)
+					if desc := strings.TrimSpace(item.Desc); desc != "" {
+						ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+					}
+					if reason := strings.TrimSpace(item.Reason); reason != "" {
+						ui.Text(c, reason).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
+					}
+				})
 			})
 
 			ui.Row(c.Key("plugin-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space8).Shrink(0).Children(func() {

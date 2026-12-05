@@ -461,14 +461,15 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
 	swTester.Frame()
 
-	if err := swTester.Click(locales.In("zh-Hans").WindowInputLabel()); err != nil {
+	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v", err)
 	}
 	swTester.Frame()
 	typeComposerRunes(swTester, "**popout**")
 	swTester.Frame()
-	if sw.Input != "**popout**" {
-		t.Fatalf("独立窗键入粗体失败：got=%q", sw.Input)
+	swDraft := &sw.EnsurePane().Composer
+	if swDraft.Input != "**popout**" {
+		t.Fatalf("独立窗键入粗体失败：got=%q", swDraft.Input)
 	}
 	h.tester.Frame()
 	if h.app.Input != "**popout**" {
@@ -489,10 +490,10 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	h.app.PendingDraftSet = true
 	h.tester.Frame()
 	swTester.Frame()
-	if sw.Input != "# 主窗更新" {
-		t.Fatalf("主窗草稿应实时同步到独立窗：got=%q", sw.Input)
+	if swDraft.Input != "# 主窗更新" {
+		t.Fatalf("主窗草稿应实时同步到独立窗：got=%q", swDraft.Input)
 	}
-	if st := sw.ComposerField.EnsureDoc().Text().ParagraphStyleAt(0); st.Heading != 1 {
+	if st := swDraft.ComposerField.EnsureDoc().Text().ParagraphStyleAt(0); st.Heading != 1 {
 		t.Fatalf("独立窗同步后第 0 段应保留 Heading=1：style=%+v", st)
 	}
 
@@ -505,7 +506,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	if got := cm.promptsCopy()[0]; got != "# 主窗更新" {
 		t.Fatalf("独立窗发送内容不符：got=%q", got)
 	}
-	if sw.Input != "" || h.app.Input != "" {
-		t.Fatalf("独立窗发送后双窗输入均应清空：sw=%q main=%q", sw.Input, h.app.Input)
+	if swDraft.Input != "" || h.app.Input != "" {
+		t.Fatalf("独立窗发送后双窗输入均应清空：sw=%q main=%q", swDraft.Input, h.app.Input)
 	}
 }

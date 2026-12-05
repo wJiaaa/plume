@@ -1,0 +1,230 @@
+package sessions
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+)
+
+type stubNamedPlugin struct {
+	id   string
+	name string
+	icon *ui.SVG
+}
+
+func (p *stubNamedPlugin) Manifest() stateplugins.BuiltinManifest {
+	return stateplugins.BuiltinManifest{
+		ID:             p.id,
+		Version:        "1.0.0",
+		Name:           func(locales.Messages) string { return p.name },
+		Icon:           p.icon,
+		DefaultEnabled: true,
+		CanDisable:     true,
+	}
+}
+func (p *stubNamedPlugin) Activate(stateplugins.HostContext) error { return nil }
+func (p *stubNamedPlugin) Deactivate(context.Context) error        { return nil }
+
+func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	parent, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	if err := store.Append(ctx, parent.ID, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "主回复"}},
+		Usage:   &llm.Usage{Input: 1000, Output: 500},
+	}); err != nil {
+		t.Fatalf("append parent msg: %v", err)
+	}
+	subAgent, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title:    "子任务",
+		ParentID: parent.ID,
+		Owner:    "plume.subagents",
+		Kind:     "subagent",
+	})
+	if err != nil {
+		t.Fatalf("create subagent child: %v", err)
+	}
+	if _, err := store.RecordSpend(ctx, session.SpendRecord{
+		SessionID: subAgent.ID,
+		Provider:  "anthropic",
+		Model:     "claude-sonnet",
+		Input:     2000,
+		Output:    400,
+		Cost:      0.02,
+		Priced:    true,
+	}); err != nil {
+		t.Fatalf("record subagent spend: %v", err)
+	}
+	sideChat, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title:    "侧边讨论",
+		ParentID: parent.ID,
+		Owner:    "plume.side-chat",
+		Kind:     "sidechat",
+	})
+	if err != nil {
+		t.Fatalf("create sidechat child: %v", err)
+	}
+	if _, err := store.RecordSpend(ctx, session.SpendRecord{
+		SessionID: sideChat.ID,
+		Provider:  "anthropic",
+		Model:     "claude-sonnet",
+		Input:     3000,
+		Output:    200,
+		Cost:      0.03,
+		Priced:    true,
+	}); err != nil {
+		t.Fatalf("record sidechat spend: %v", err)
+	}
+
+	reg := stateplugins.NewRegistry()
+	_ = reg.Register(&stubNamedPlugin{id: "plume.subagents", name: "子智能体", icon: icons.Bot})
+	_ = reg.Register(&stubNamedPlugin{id: "plume.side-chat", name: "侧边聊天", icon: icons.MessagesSquare})
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("list sessions: %v", err)
+	}
+	var parentSum session.Summary
+	for _, s := range list {
+		if s.ID == parent.ID {
+			parentSum = s
+			break
+		}
+	}
+
+	doneCh := make(chan struct{}, 2)
+	updates := make(chan func(), 8)
+	a := &state.App{
+		Store:       store,
+		Sessions:    list,
+		SessionList: NewSessionListState(),
+		AgentRuntime: state.AgentRuntimeState{
+			Plugins: reg,
+		},
+		HostBridgeState: state.HostBridgeState{
+			Update: func(fn func()) {
+				updates <- fn
+				select {
+				case doneCh <- struct{}{}:
+				default:
+				}
+			},
+		},
+	}
+	a.Bus.HasAnyOverlayOpen = func() bool { return false }
+	a.Bus.AllDisplayProviders = func() []llm.ProviderConfig { return nil }
+	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
+	a.SessionList.HoverCard.ShownID = parentSum.ID
+	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
+
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		a.SessionList.HoverCard.SeenThisFrame = true
+		a.SessionList.HoverCard.HoverKind = state.HoverCardSession
+		a.SessionList.HoverCard.HoverID = parentSum.ID
+		a.SessionList.HoverCard.HoverRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
+		BuildSidebarHoverCard(a, c, p, 40)
+	}, 640, 480)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待悬停卡异步统计加载超时")
+	}
+	tester.Frame()
+
+	if !tester.HasText("主会话") || !tester.HasText("1.5k") {
+		t.Fatalf("悬停卡第二行应展示主会话用量 1.5k，texts=%q", tester.Texts())
+	}
+	if !tester.HasText("子智能体") || !tester.HasText("2.4k") {
+		t.Fatalf("悬停卡第二行应按创建插件分格展示「子智能体 2.4k」，texts=%q", tester.Texts())
+	}
+	if !tester.HasText("侧边聊天") || !tester.HasText("3.2k") {
+		t.Fatalf("悬停卡第二行应按创建插件分格展示「侧边聊天 3.2k」，texts=%q", tester.Texts())
+	}
+}
+
+func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *testing.T) {
+	now := time.Now().UnixMilli()
+	a := &state.App{
+		Views: map[string]*state.SessionView{
+			"sub-side": {Id: "sub-side", Cancel: func() {}},
+		},
+		Sessions: []session.Summary{
+			{ID: "parent-1", Title: "主会话", MessageCount: 2, CreatedAt: now - 2000, UpdatedAt: now - 2000},
+			{ID: "sub-side", Title: "侧边子会话", ParentSessionID: "parent-1", Owner: "plume.side-chat", Kind: "sidechat", CreatedAt: now - 1000, UpdatedAt: now - 1000},
+			{ID: "parent-2", Title: "带子任务主会话", MessageCount: 2, CreatedAt: now - 2000, UpdatedAt: now - 2000},
+		},
+		SessionList: NewSessionListState(),
+	}
+	a.AgentRuntime.EnsureCollabRuntime()
+	a.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID:       "task-1",
+		ParentID: "parent-2",
+		ChildID:  "sub-agent-2",
+		Status:   delivery.ChildTaskRunning,
+	})
+
+	if !HasRunningSessionOrSubsessions(a, "parent-1") {
+		t.Fatal("主会话空闲但隐藏侧边聊天子会话在跑时应判定为运行中")
+	}
+	if !HasRunningSessionOrSubsessions(a, "parent-2") {
+		t.Fatal("主会话空闲但存在活跃子 Agent 任务时应判定为运行中")
+	}
+
+	// 验证会话菜单中「项目」项因隐藏子会话在跑而被禁用。
+	a.SessionList.Menu = &state.SessionMenuState{
+		SessionID: "parent-1",
+		FromPoint: true,
+		Point:     ui.Point{X: 120, Y: 60},
+	}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildSessionMenu(a, c, p)
+	}, 480, 480)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	projTitle := locales.In("zh-Hans").SessionMenuProject()
+	acc, ok := tester.Access(projTitle)
+	if !ok {
+		t.Fatalf("会话菜单应渲染「%s」项，all=%+v", projTitle, tester.AccessAll())
+	}
+	if !acc.Disabled {
+		t.Fatalf("存在运行中隐藏子会话时「%s」菜单项必须禁用，got=%+v", projTitle, acc)
+	}
+
+	// 停止子会话后解除阻塞。
+	delete(a.Views, "sub-side")
+	if HasRunningSessionOrSubsessions(a, "parent-1") {
+		t.Fatal("隐藏子会话结束后不应再阻断移动项目")
+	}
+}

@@ -138,6 +138,7 @@ type HostBridgeState struct {
 	OpenDirDialog            func(opts mygo.OpenDialogOptions) ([]string, error)
 	SaveFileDialog           func(opts mygo.SaveDialogOptions) (string, error)
 	ReadClipboardImage       func() []byte
+	ReadClipboardFiles       func() ([]string, error)
 	WriteClipboardText       func(string)
 	WriteClipboardImage      func([]byte) error
 	OpenPathFn               func(path string) error
@@ -365,6 +366,7 @@ func (a *App) CloseTransientPopovers() {
 	a.EnvCard.CloseTransient()
 	a.AgentRuntime.Workflow.ClosePopovers()
 	a.ClearAnchorPane()
+	a.closePopoutTransientPopovers()
 	if v := a.CurrentView(); v != nil {
 		v.SelQuote.Dismiss()
 	}
@@ -379,18 +381,13 @@ func (a *App) ResolvedCodeFont() string {
 	return WithHanFallback(raw)
 }
 
-// OpenImageLightbox 打开全屏图片灯箱并关闭所有临时弹层。
+// OpenImageLightbox 打开全屏图片灯箱并关闭所有临时弹层（在独立会话窗帧内自动归属该窗格）。
 func (a *App) OpenImageLightbox(images []LightboxImage, index int) {
-	if len(images) == 0 {
-		return
+	paneID := ""
+	if a != nil && a.RenderPopout != nil && a.RenderPopout.Pane != nil {
+		paneID = a.RenderPopout.Pane.ID
 	}
-	if index < 0 || index >= len(images) {
-		index = 0
-	}
-	a.CloseTransientPopovers()
-	cp := make([]LightboxImage, len(images))
-	copy(cp, images)
-	a.Lightbox = &ImageLightboxState{Images: cp, Index: index, Scale: 1}
+	a.OpenImageLightboxFor(paneID, images, index)
 }
 
 // CloseImageLightbox 关闭当前图片灯箱。

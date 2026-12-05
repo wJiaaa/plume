@@ -14,8 +14,73 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
+
+type pageToolbarContributor interface {
+	BuildPageToolbar(c *ui.Context, p theme.Palette, m locales.Messages, pageID string)
+}
+
+type railPageToolbarContributor interface {
+	BuildRailPageToolbar(c *ui.Context, p theme.Palette, m locales.Messages, pageID string)
+}
+
+type sessionToolbarContributor interface {
+	BuildSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages, sessionID string)
+}
+
+// resolveWindowPaletteAndFont 消费浅/深独立外观访问器（强调色、对比度与 UI 字体栈），供主窗口根视图使用。
+func (a *app) resolveWindowPaletteAndFont(c *ui.Context) (theme.Palette, string) {
+	dark := a.Bus.ResolvedDarkTarget(c)
+	var skinOv *theme.SkinOverride
+	if a.Bus.ActiveSkinOverride != nil {
+		skinOv = a.Bus.ActiveSkinOverride()
+	}
+	p := kit.AnimatedPlumePaletteWithSkinAndColors(
+		c, dark,
+		a.Prefs.ResolvedAccentColorFor(dark),
+		a.Prefs.ContrastValueFor(dark),
+		a.Prefs.CustomBaseColors(),
+		skinOv,
+		a.ReduceMotion(c),
+	)
+	fontDark := dark
+	if a.Bus.EffectiveDarkTarget != nil {
+		fontDark = a.Bus.EffectiveDarkTarget(c)
+	}
+	return p, a.Prefs.UiFontStackFor(fontDark)
+}
+
+func (a *app) resolvePageToolbarFn(c *ui.Context, p theme.Palette, m locales.Messages, railPage stateplugins.RailPageContributor) func() {
+	if a.AgentRuntime.SidebarNav.IsExtensions() && a.Bus.BuildExtensionsTopBar != nil {
+		return func() { a.Bus.BuildExtensionsTopBar(c, p) }
+	}
+	if railPage == nil {
+		return nil
+	}
+	pageID := a.ActivePluginRailPage
+	switch tc := any(railPage).(type) {
+	case pageToolbarContributor:
+		return func() { tc.BuildPageToolbar(c, p, m, pageID) }
+	case railPageToolbarContributor:
+		return func() { tc.BuildRailPageToolbar(c, p, m, pageID) }
+	default:
+		return nil
+	}
+}
+
+func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages) {
+	if a.AgentRuntime.Plugins != nil && a.CurrentID != "" {
+		for _, plug := range a.AgentRuntime.Plugins.EnabledPlugins() {
+			if tc, ok := plug.(sessionToolbarContributor); ok {
+				tc.BuildSessionToolbar(c, p, m, a.CurrentID)
+			}
+		}
+	}
+	deskoverlays.BuildEnvironmentToggle(&a.App, c, p)
+}
 
 // resolveActiveRailPage 解析当前激活的插件活动栏独立页；若处于扩展中心页或对应插件已热停用，则自动清零回退聊天。
 func (a *app) resolveActiveRailPage(m locales.Messages) stateplugins.RailPageContributor {
@@ -76,8 +141,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		a.CmdKOpen = false
 		a.SettingsOpen = true
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.CmdKOpen {
-		leaveStandalonePages()
+	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.CmdKOpen && !a.SettingsOpen && !a.AgentRuntime.SidebarNav.IsExtensions() && !inPluginPage {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.CmdKOpen {
@@ -98,7 +162,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		leaveStandalonePages()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelFiles)
 	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG) && !a.CmdKOpen {
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
 		leaveStandalonePages()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelGit)

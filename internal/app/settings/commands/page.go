@@ -212,7 +212,7 @@ func buildInstalledRow(c *ui.Context, p theme.Palette, m locales.Messages, st *S
 
 	// 点击编辑区与行尾来源/删除区并列放置，避免嵌套按钮误触打开文件。
 	row.Children(func() {
-		editBtn := ui.ButtonBase(c.Key("cmd-edit-"+cmd.Path)).Grow(1).MinWidth(0).
+		editBtn := ui.ButtonBase(c.Key("cmd-edit-"+cmd.Path)).Grow(1).MinWidth(0).Clip().
 			Padding(theme.Space12, theme.Space12, theme.Space12, theme.Space16).
 			Cursor(ui.CursorPointer).Label(m.CmdEditNamed(cmd.Name))
 		editHovered = editBtn.Hovered()

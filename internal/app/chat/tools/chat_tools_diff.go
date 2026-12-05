@@ -9,6 +9,10 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/infra/locales"
 )
 
 // computeDiffCounts 计算旧新文本的增删行数，供工具行尾与工具组汇总的 +N −M 展示。
@@ -210,4 +214,181 @@ func formatDurationMs(ms int64) string {
 		return fmt.Sprintf("%dms", ms)
 	}
 	return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
+}
+
+func extractToolJSONBool(raw json.RawMessage, key string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	b, _ := m[key].(bool)
+	return b
+}
+
+func formatDelaySecondsZH(sec int) string {
+	if sec <= 0 {
+		return ""
+	}
+	if sec < 60 {
+		return fmt.Sprintf("%d 秒后", sec)
+	}
+	if sec%3600 == 0 {
+		return fmt.Sprintf("%d 小时后", sec/3600)
+	}
+	if sec%60 == 0 {
+		return fmt.Sprintf("%d 分钟后", sec/60)
+	}
+	return fmt.Sprintf("%d 分 %d 秒后", sec/60, sec%60)
+}
+
+func extractBgDeliveryCount(tc *state.ToolCallEntry) int {
+	if tc == nil {
+		return 1
+	}
+	if n, ok := extractToolJSONInt(tc.Details, "count"); ok && n > 0 {
+		return n
+	}
+	return 1
+}
+
+// formatSpecializedToolLabel 为 bash_output、后台送达、monitor、协作工具、定时唤醒与 MCP 工具生成专属中文标签。
+func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool, zh bool) (ToolCallLabel, bool) {
+	raw := tc.EffectiveInput()
+	switch tc.Name {
+	case "bg_delivery":
+		lbl := strings.TrimSpace(tc.Summary)
+		if lbl == "" {
+			if n := extractBgDeliveryCount(tc); n > 1 {
+				lbl = fmt.Sprintf("%d 个后台命令结束", n)
+			} else {
+				lbl = "后台命令结束"
+			}
+		}
+		return ToolCallLabel{Verb: lbl}, true
+	case "bash_output":
+		if n, ok := extractToolJSONInt(tc.Details, "mergedCount"); ok && n > 1 {
+			desc := strings.TrimSpace(ExtractToolJSONString(tc.Details, "jobDescription"))
+			if desc == "" {
+				desc = strings.TrimSpace(ExtractToolJSONString(tc.Details, "jobId"))
+			}
+			if desc != "" {
+				return ToolCallLabel{Verb: fmt.Sprintf("查看「%s」的输出（%d 次）", desc, n)}, true
+			}
+			return ToolCallLabel{Verb: fmt.Sprintf("查看后台输出（%d 次）", n)}, true
+		}
+		jobID := strings.TrimSpace(ExtractToolJSONString(raw, "job_id"))
+		if jobID == "" {
+			jobID = strings.TrimSpace(ExtractToolJSONString(raw, "id"))
+		}
+		if extractToolJSONBool(raw, "kill") {
+			return ToolCallLabel{Verb: "停止后台任务", Subject: jobID}, true
+		}
+		desc := strings.TrimSpace(ExtractToolJSONString(tc.Details, "command"))
+		if desc == "" {
+			desc = jobID
+		}
+		if desc != "" {
+			return ToolCallLabel{Verb: fmt.Sprintf("查看「%s」的输出", desc)}, true
+		}
+		return ToolCallLabel{Verb: m.ToolVerbBashOutput()}, true
+	case "monitor":
+		subj := strings.TrimSpace(tc.EnsureParsedArgs().Description)
+		if subj == "" {
+			subj = strings.TrimSpace(ExtractToolJSONString(raw, "command"))
+		}
+		verb := "已开始监视"
+		if running {
+			verb = "监视中"
+		}
+		return ToolCallLabel{Verb: verb, Subject: subj}, true
+	case "read_main_chat":
+		verb := "翻看主会话"
+		if running {
+			verb = "正在翻看主会话"
+		}
+		subj := strings.TrimSpace(ExtractToolJSONString(raw, "query"))
+		if subj == "" {
+			switch strings.ToLower(strings.TrimSpace(ExtractToolJSONString(raw, "start"))) {
+			case "oldest":
+				subj = "从最早开始"
+			case "latest":
+				subj = "最近消息"
+			}
+		}
+		return ToolCallLabel{Verb: verb, Subject: subj}, true
+	case "control_main":
+		act := strings.ToLower(strings.TrimSpace(ExtractToolJSONString(raw, "action")))
+		verb := "控制主会话"
+		switch act {
+		case "pause":
+			verb = "暂停主会话"
+		case "resume":
+			verb = "继续主会话"
+		case "status":
+			verb = "查看主会话"
+		}
+		note := ""
+		if act == "pause" && extractToolJSONBool(raw, "discardPlan") {
+			note = "（清理待执行计划）"
+		}
+		return ToolCallLabel{Verb: verb, Note: note}, true
+	case "send_to_session":
+		verb := "发给其他会话"
+		if running {
+			verb = "正在发给其他会话"
+		}
+		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "toTitle"))
+		if subj == "" {
+			subj = strings.TrimSpace(ExtractToolJSONString(raw, "to"))
+		}
+		return ToolCallLabel{Verb: verb, Subject: subj}, true
+	case "cron_create":
+		cronExpr := strings.TrimSpace(ExtractToolJSONString(raw, "cron"))
+		desc := wakeups.DescribeCron(cronExpr, zh)
+		if desc == "" {
+			desc = cronExpr
+		}
+		reason := strings.TrimSpace(ExtractToolJSONString(raw, "reason"))
+		subj := desc
+		if reason != "" && subj != "" {
+			subj = desc + " · " + reason
+		} else if reason != "" {
+			subj = reason
+		}
+		return ToolCallLabel{Verb: "创建定时任务", Subject: subj}, true
+	case "cron_list":
+		return ToolCallLabel{Verb: "查看定时任务", Subject: strings.TrimSpace(tc.Summary)}, true
+	case "cron_delete":
+		id := strings.TrimSpace(ExtractToolJSONString(raw, "id"))
+		return ToolCallLabel{Verb: "取消定时任务", Subject: id}, true
+	case "schedule_wakeup":
+		reason := strings.TrimSpace(ExtractToolJSONString(raw, "reason"))
+		delaySec, _ := extractToolJSONInt(raw, "delay_seconds")
+		return ToolCallLabel{Verb: "安排定时唤醒", Subject: reason, Note: formatDelaySecondsZH(delaySec)}, true
+	case "mcp_search":
+		q := strings.TrimSpace(ExtractToolJSONString(raw, "query"))
+		return ToolCallLabel{Verb: m.ToolVerbMCPSearch(), Subject: q}, true
+	case "mcp_call":
+		toolName := strings.TrimSpace(ExtractToolJSONString(raw, "tool"))
+		if srv := strings.TrimSpace(ExtractToolJSONString(tc.Details, "serverName")); srv != "" {
+			if rawName := strings.TrimSpace(ExtractToolJSONString(tc.Details, "toolName")); rawName != "" {
+				toolName = srv + " → " + rawName
+			}
+		}
+		return ToolCallLabel{Verb: m.ToolVerbMCPCall(), Subject: toolName}, true
+	default:
+		if strings.HasPrefix(tc.Name, "mcp__") {
+			subj := strings.TrimPrefix(tc.Name, "mcp__")
+			if srv := strings.TrimSpace(ExtractToolJSONString(tc.Details, "serverName")); srv != "" {
+				if rawName := strings.TrimSpace(ExtractToolJSONString(tc.Details, "toolName")); rawName != "" {
+					subj = srv + " → " + rawName
+				}
+			}
+			return ToolCallLabel{Verb: m.ToolVerbMCPCall(), Subject: subj}, true
+		}
+		return ToolCallLabel{}, false
+	}
 }

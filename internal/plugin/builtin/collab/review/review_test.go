@@ -38,19 +38,20 @@ func TestParseCommandTargetsFlagsAndErrors(t *testing.T) {
 
 	t.Run("pr refs and comment flag", func(t *testing.T) {
 		for _, tc := range []struct {
-			raw    string
-			target string
+			raw        string
+			target     string
+			wantEffort Effort
 		}{
-			{"#128 --comment --effort high", "#128"},
-			{"PR #42 --effort=low --comment", "PR #42"},
-			{"https://github.com/org/repo/pull/99 --comment", "https://github.com/org/repo/pull/99"},
+			{"#128 --comment --effort high", "#128", EffortHigh},
+			{"PR #42 --effort=low --comment", "PR #42", EffortLow},
+			{"https://github.com/org/repo/pull/99 --comment", "https://github.com/org/repo/pull/99", EffortHigh},
 		} {
 			req, err := ParseCommand(tc.raw, EffortMedium)
 			if err != nil {
 				t.Fatalf("ParseCommand(%q) failed: %v", tc.raw, err)
 			}
-			if req.TargetKind != TargetPR || req.Target != tc.target || !req.PostComment {
-				t.Fatalf("ParseCommand(%q) => %+v", tc.raw, req)
+			if req.TargetKind != TargetPR || req.Target != tc.target || !req.PostComment || req.Effort != tc.wantEffort {
+				t.Fatalf("ParseCommand(%q) => %+v wantEffort=%s", tc.raw, req, tc.wantEffort)
 			}
 		}
 	})
@@ -154,13 +155,21 @@ func TestDynamicDelegateDiscoveryAndThreeTierPrompts(t *testing.T) {
 		t.Fatalf("medium prompt missing balanced multi-angle + verify guidance:\n%s", pMed)
 	}
 
-	reqHigh, _ := ParseCommand("#77 --effort high --comment", EffortMedium)
+	reqHigh, _ := ParseCommand("#77 --comment", EffortMedium)
+	if reqHigh.Effort != EffortHigh {
+		t.Fatalf("PR review without explicit --effort must default to high, got %q", reqHigh.Effort)
+	}
 	pHigh := BuildReviewPrompt(PromptOptions{Request: reqHigh, Tools: metas})
-	if !strings.Contains(pHigh, "adversarially challenge") || !strings.Contains(pHigh, "Comment mode: enabled") || !strings.Contains(pHigh, "`#77`") {
-		t.Fatalf("high --comment prompt missing adversarial or comment guidance:\n%s", pHigh)
+	for _, want := range []string{"adversarially challenge", "rebut", "CONFIRMED", "PLAUSIBLE", "Comment mode: enabled", "`#77`", "修", "不修", "问人"} {
+		if !strings.Contains(pHigh, want) {
+			t.Fatalf("high PR prompt missing %q:\n%s", want, pHigh)
+		}
+	}
+	if strings.Contains(pHigh, "`review_brief`") {
+		t.Fatalf("PR review prompt must NOT ask to call review_brief:\n%s", pHigh)
 	}
 
-	// 无 delegate 工具时优雅降级为主会话单路审阅。
+	// 无 delegate 工具时不再单会话自己审，返回明确引导去「设置 › 智能体」开启子智能体的阻断计划。
 	noDelegate := []prompt.ToolMeta{
 		{Name: "read", Kind: prompt.ToolKindView, Builtin: true},
 		{Name: BriefToolName, Plugin: PluginID, Builtin: true},
@@ -170,10 +179,20 @@ func TestDynamicDelegateDiscoveryAndThreeTierPrompts(t *testing.T) {
 	}
 	for _, eff := range []Effort{EffortLow, EffortMedium, EffortHigh} {
 		req := ReviewRequest{TargetKind: TargetLocal, Effort: eff}
-		fb := BuildReviewPrompt(PromptOptions{Request: req, Tools: noDelegate})
-		if !strings.Contains(fb, "Single-Session Fallback") || !strings.Contains(fb, "not enabled") || !strings.Contains(fb, "`review_brief`") {
-			t.Fatalf("fallback prompt for %s missing degradation instructions:\n%s", eff, fb)
+		plan := PlanReview(PromptOptions{Request: req, Tools: noDelegate})
+		if !plan.Blocked || plan.Reason != BlockReasonNoDelegate || !strings.Contains(plan.Notice, "设置 › 智能体") {
+			t.Fatalf("missing delegate for %s must block with Settings › Agents notice, got %+v", eff, plan)
 		}
+	}
+
+	// 子智能体会话敲 /review 拒绝审自身改动；侧边聊天敲 /review 改审主对话改动、low 力度且只报告不修。
+	subPlan := PlanReview(PromptOptions{Request: ReviewRequest{TargetKind: TargetLocal, Effort: EffortHigh}, Tools: metas, SessionRole: SessionRoleSubagent})
+	if !subPlan.Blocked || subPlan.Reason != BlockReasonSubagentSession || !strings.Contains(subPlan.Notice, "主对话") {
+		t.Fatalf("subagent session must block /review, got %+v", subPlan)
+	}
+	sidePlan := PlanReview(PromptOptions{Request: ReviewRequest{TargetKind: TargetLocal, Effort: EffortHigh}, Tools: noDelegate, SessionRole: SessionRoleSideChat})
+	if sidePlan.Blocked || !strings.Contains(sidePlan.Prompt, "side-chat") || !strings.Contains(sidePlan.Prompt, "`low`") || !strings.Contains(sidePlan.Prompt, "report only") || strings.Contains(sidePlan.Prompt, "`review_brief`") {
+		t.Fatalf("side-chat /review must generate low-effort read-only main review prompt, got %+v", sidePlan)
 	}
 }
 

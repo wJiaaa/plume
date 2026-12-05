@@ -47,6 +47,39 @@ type SessionProvider interface {
 	LoadTranscript(ctx context.Context, sessionID string) ([]TranscriptMessage, error)
 }
 
+// SessionProviderFunc 以函数回调实现 SessionProvider，便于生产装配与单元测试轻量接线 session://。
+type SessionProviderFunc struct {
+	ListSessionsFn   func(ctx context.Context) ([]SessionSummary, error)
+	LoadTranscriptFn func(ctx context.Context, sessionID string) ([]TranscriptMessage, error)
+}
+
+// ListSessions 调用 ListSessionsFn 列举会话摘要。
+func (f *SessionProviderFunc) ListSessions(ctx context.Context) ([]SessionSummary, error) {
+	if f == nil || f.ListSessionsFn == nil {
+		return nil, nil
+	}
+	return f.ListSessionsFn(ctx)
+}
+
+// LoadTranscript 调用 LoadTranscriptFn 读取指定会话的脱敏消息列表。
+func (f *SessionProviderFunc) LoadTranscript(ctx context.Context, sessionID string) ([]TranscriptMessage, error) {
+	if f == nil || f.LoadTranscriptFn == nil {
+		return nil, ErrNotFound
+	}
+	return f.LoadTranscriptFn(ctx, sessionID)
+}
+
+// RegisterSessionProvider 向现有资源路由器注册内置只读 session:// 处理器，供生产路径一行接线。
+func RegisterSessionProvider(router *Router, provider SessionProvider) error {
+	if router == nil {
+		return fmt.Errorf("%w: nil router", ErrInvalidURL)
+	}
+	if provider == nil {
+		return fmt.Errorf("%w: nil session provider", ErrNotFound)
+	}
+	return router.Register(NewSessionHandler(provider))
+}
+
 type sessionHandler struct {
 	provider SessionProvider
 }

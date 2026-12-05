@@ -101,3 +101,69 @@ func TestFileImagesDirCreatedLaterAndRevealClockRollback(t *testing.T) {
 	}, 400, 300)
 	tt.Frame()
 }
+
+func TestLocalFileImagesAndRemotePolicySwitch(t *testing.T) {
+	base := t.TempDir()
+	outside := t.TempDir()
+	extFile := filepath.Join(outside, "ext.svg")
+	if err := os.WriteFile(extFile, []byte(tinySVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symFile := filepath.Join(base, "sym.svg")
+	_ = os.Symlink(extFile, symFile)
+
+	denyPath := filepath.Join(outside, "blocked.svg")
+	_ = os.WriteFile(denyPath, []byte(tinySVG), 0o644)
+	validate := func(p string) error {
+		if filepath.Base(p) == "blocked.svg" {
+			return os.ErrPermission
+		}
+		return nil
+	}
+
+	loader := LocalFileImages(base, validate)
+	if src, err := loader(extFile); err != nil || src == nil {
+		t.Fatalf("LocalFileImages 应允许通过校验的本机绝对路径：src=%v err=%v", src, err)
+	}
+	if src, err := loader("sym.svg"); err != nil || src == nil {
+		t.Fatalf("LocalFileImages 应允许通过校验的本机软链：src=%v err=%v", src, err)
+	}
+	if _, err := loader(denyPath); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("未通过 validate 的路径应返回 ErrPermission，got=%v", err)
+	}
+
+	// 验证远程图片策略：默认关闭（回复态保持链接胶囊、不触发 LoadImage），开启后 HTTPS 触发 LoadImage。
+	var remoteCalls atomic.Int32
+	called := make(chan struct{}, 2)
+	opts := &Options{
+		LoadImage: func(raw string) (ui.ImageSource, error) {
+			remoteCalls.Add(1)
+			select {
+			case called <- struct{}{}:
+			default:
+			}
+			return ui.ParseSVG([]byte(tinySVG))
+		},
+	}
+	ttReply := ui.NewTester(func(c *ui.Context) {
+		View(c, "![远程图](https://example.com/a.svg)", opts)
+	}, 400, 200)
+	ttReply.Frame()
+	if remoteCalls.Load() != 0 {
+		t.Fatalf("默认回复态远程图不应调用 LoadImage，actual=%d", remoteCalls.Load())
+	}
+	if !ttReply.HasText("远程图") {
+		t.Fatalf("回复态远程图应渲染链接胶囊文本，画面=%q", ttReply.Texts())
+	}
+
+	opts.SetAllowRemoteImages(true)
+	ttDoc := ui.NewTester(func(c *ui.Context) {
+		View(c, "![文档远图](https://example.com/b.svg)", opts)
+	}, 400, 200)
+	ttDoc.Frame()
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("开启 AllowRemoteImages 后 HTTPS 图片应触发 LoadImage")
+	}
+}

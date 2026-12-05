@@ -57,14 +57,15 @@ func IsSelfOrDescendant(src, dstDir string) bool {
 	return cSrc != "" && cDst != "" && WithinOrIs(cSrc, cDst)
 }
 
-// IsSafeLocalPreviewPath 允许只读预览本机普通文件，但拦截 UNC 网络共享、系统伪文件系统与 Windows 设备名。
+// IsSafeLocalPreviewPath 允许只读预览本机普通文件及位于工作区同 UNC 共享（同 server/share）内的文件，
+// 拦截跨共享/无匹配工作区根的 UNC 网络共享、系统伪文件系统与 Windows 设备名。
 func IsSafeLocalPreviewPath(rawPath string, roots []string) error {
 	p := strings.TrimSpace(rawPath)
 	if p == "" {
 		return errors.New(locales.PreviewUnsafePathError())
 	}
-	if strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//") {
-		return errors.New(locales.PreviewUnsafePathError())
+	if isUNCLikePath(p) {
+		return checkUNCPreviewPath(p, roots)
 	}
 	checkSlash := func(cand string) error {
 		slash := filepath.ToSlash(filepath.Clean(strings.ReplaceAll(cand, `\`, "/")))
@@ -76,15 +77,7 @@ func IsSafeLocalPreviewPath(rawPath string, roots []string) error {
 		if idx := strings.LastIndexByte(slash, '/'); idx >= 0 {
 			lastSeg = slash[idx+1:]
 		}
-		// Windows 设备名对多扩展名（如 CON.txt.bak）及尾点/尾空格同样生效，需取首个 '.' 前主干判断。
-		stem := strings.TrimRight(lastSeg, ". ")
-		if dot := strings.IndexByte(stem, '.'); dot >= 0 {
-			stem = stem[:dot]
-		}
-		switch strings.ToUpper(strings.TrimSpace(stem)) {
-		case "CON", "PRN", "AUX", "NUL",
-			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		if isWindowsReservedDeviceName(lastSeg) {
 			return errors.New(locales.PreviewUnsafePathError())
 		}
 		return nil
@@ -93,11 +86,96 @@ func IsSafeLocalPreviewPath(rawPath string, roots []string) error {
 		return err
 	}
 	if canon := Canonical(p); canon != "" {
+		if isUNCLikePath(canon) {
+			return checkUNCPreviewPath(canon, roots)
+		}
 		if err := checkSlash(canon); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func isUNCLikePath(p string) bool {
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
+}
+
+func checkUNCPreviewPath(rawPath string, roots []string) error {
+	server, share, relSegs, ok := parseUNCSharePath(rawPath)
+	if !ok {
+		return errors.New(locales.PreviewUnsafePathError())
+	}
+	for _, seg := range relSegs {
+		if isWindowsReservedDeviceName(seg) {
+			return errors.New(locales.PreviewUnsafePathError())
+		}
+	}
+	for _, r := range roots {
+		rServer, rShare, _, rOK := parseUNCSharePath(r)
+		if rOK && strings.EqualFold(server, rServer) && strings.EqualFold(share, rShare) {
+			return nil
+		}
+	}
+	return errors.New(locales.PreviewUnsafePathError())
+}
+
+// parseUNCSharePath 解析 \\server\share\...、//server/share/... 与 \\?\UNC\server\share\...；
+// 拒绝 Windows 设备命名空间（\\.\、\\?\ 非 UNC）及通过 ".." 越出共享根的路径。
+func parseUNCSharePath(raw string) (server, share string, cleanSegs []string, ok bool) {
+	p := strings.TrimSpace(raw)
+	if p == "" || strings.ContainsRune(p, '\x00') {
+		return "", "", nil, false
+	}
+	low := strings.ToLower(p)
+	if strings.HasPrefix(low, `\\?\unc\`) || strings.HasPrefix(low, `\\.\unc\`) {
+		p = `\\` + p[8:]
+	} else if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) {
+		return "", "", nil, false
+	}
+	if !isUNCLikePath(p) {
+		return "", "", nil, false
+	}
+	rest := strings.ReplaceAll(p[2:], `\`, "/")
+	if rest == "" || strings.HasPrefix(rest, "/") {
+		return "", "", nil, false
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 2 {
+		return "", "", nil, false
+	}
+	server, share = parts[0], parts[1]
+	if server == "" || share == "" || server == "." || server == ".." || server == "?" || share == "." || share == ".." {
+		return "", "", nil, false
+	}
+	for _, seg := range parts[2:] {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(cleanSegs) == 0 {
+				return "", "", nil, false
+			}
+			cleanSegs = cleanSegs[:len(cleanSegs)-1]
+			continue
+		}
+		cleanSegs = append(cleanSegs, seg)
+	}
+	return server, share, cleanSegs, true
+}
+
+func isWindowsReservedDeviceName(seg string) bool {
+	// Windows 设备名对多扩展名（如 CON.txt.bak）及尾点/尾空格同样生效，需取首个 '.' 前主干判断。
+	stem := strings.TrimRight(seg, ". ")
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	switch strings.ToUpper(strings.TrimSpace(stem)) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
 }
 
 // UniqueSiblingPath 在 dir 内生成不冲突的副本目标路径（如 foo copy.go、foo copy 2.go）。

@@ -296,8 +296,8 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 
 	ui.Column(c.Key("sidechat-settings")).FillWidth().Gap(theme.Space12).Children(func() {
 		// 1. 侧边聊天默认模型。
-		ui.Row(c.Key("sidechat-settings-model-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+		ui.Row(c.Key("sidechat-settings-model-row")).FillWidth().Wrap().AlignItems(ui.Center).GapX(theme.Space10).GapY(theme.Space8).Children(func() {
+			ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space2).Children(func() {
 				ui.Text(c, tr.SettingsModelLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
 				ui.Text(c, tr.SettingsModelHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
 			})

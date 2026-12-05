@@ -195,12 +195,13 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 	if hc.StatsCache == nil {
 		hc.StatsCache = map[string]state.CachedSessionStats{}
 	}
-	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt {
+	subSig, memChildren := a.collectHoverSubsessions(summary.ID, summary.UpdatedAt)
+	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt && hoverPluginPartsMatch(hc, summary.ID, subSig) {
 		return cached.Stats, cached.Spend, cached.HasSpend, true
 	}
 	if a.Store == nil {
+		var st session.Stats
 		if v := a.Views[summary.ID]; v != nil {
-			var st session.Stats
 			for _, msg := range v.Messages {
 				st.MessageCount++
 				if msg.Mine {
@@ -210,14 +211,17 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				}
 			}
 			hc.StatsCache[summary.ID] = state.CachedSessionStats{UpdatedAt: summary.UpdatedAt, Stats: st, Loaded: true}
+			setHoverPluginParts(hc, summary.ID, subSig, a.memoryPluginUsageParts(memChildren))
 			return st, session.SpendSummary{}, false, true
 		}
+		setHoverPluginParts(hc, summary.ID, subSig, a.memoryPluginUsageParts(memChildren))
 		return session.Stats{}, session.SpendSummary{}, false, false
 	}
 	if hc.StatsLoading == nil {
 		hc.StatsLoading = map[string]int64{}
 	}
-	if loadingAt, busy := hc.StatsLoading[summary.ID]; busy && loadingAt == summary.UpdatedAt {
+	loadStamp := int64(subSig)
+	if loadingAt, busy := hc.StatsLoading[summary.ID]; busy && loadingAt == loadStamp {
 		if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {
 			return cached.Stats, cached.Spend, cached.HasSpend, true
 		}
@@ -226,7 +230,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 	hc.CancelLoad()
 	ctx, cancel := context.WithCancel(context.Background())
 	hc.LoadCancel = cancel
-	hc.StatsLoading[summary.ID] = summary.UpdatedAt
+	hc.StatsLoading[summary.ID] = loadStamp
 
 	sid := summary.ID
 	updatedAt := summary.UpdatedAt
@@ -235,15 +239,17 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 		st, err := store.Stats(ctx, sid)
 		var spend session.SpendSummary
 		hasSpend := false
+		var parts []sessionPluginUsagePart
 		if err == nil && ctx.Err() == nil {
 			if sp, spErr := store.SessionSpend(ctx, sid); spErr == nil && sp.Entries > 0 {
 				spend = sp
 				hasSpend = true
 			}
+			parts = loadSubsessionPluginUsage(ctx, store, sid, memChildren)
 		}
 		canceled := ctx.Err() != nil
 		update(func() {
-			if a.SessionList.HoverCard.StatsLoading[sid] == updatedAt {
+			if a.SessionList.HoverCard.StatsLoading[sid] == loadStamp {
 				delete(a.SessionList.HoverCard.StatsLoading, sid)
 			}
 			if canceled || err != nil {
@@ -259,6 +265,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				HasSpend:  hasSpend,
 				Loaded:    true,
 			}
+			setHoverPluginParts(&a.SessionList.HoverCard, sid, subSig, parts)
 		})
 	}()
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {

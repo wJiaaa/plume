@@ -18113,6 +18113,26 @@ func (msgs Messages) ToolVerbSubmitPlan() string {
 	return Catalog.Format(msgs.locale, "toolVerbSubmitPlan", nil)
 }
 
+// AskUserCardTitle says "需要你的意见"
+// in the language the app shows.
+func AskUserCardTitle() string { return In(i18n.Locale()).AskUserCardTitle() }
+
+// AskUserCardTitle says "需要你的意见"
+// in the language of msgs.
+func (msgs Messages) AskUserCardTitle() string {
+	return Catalog.Format(msgs.locale, "askUserCardTitle", nil)
+}
+
+// AskUserFullAccessNote says "这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。"
+// in the language the app shows.
+func AskUserFullAccessNote() string { return In(i18n.Locale()).AskUserFullAccessNote() }
+
+// AskUserFullAccessNote says "这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。"
+// in the language of msgs.
+func (msgs Messages) AskUserFullAccessNote() string {
+	return Catalog.Format(msgs.locale, "askUserFullAccessNote", nil)
+}
+
 // AskUserRecommendedBadge says "推荐"
 // in the language the app shows.
 func AskUserRecommendedBadge() string { return In(i18n.Locale()).AskUserRecommendedBadge() }
@@ -18123,56 +18143,76 @@ func (msgs Messages) AskUserRecommendedBadge() string {
 	return Catalog.Format(msgs.locale, "askUserRecommendedBadge", nil)
 }
 
-// AskUserCustomPlaceholder says "输入其他回答…"
+// AskUserOtherLabel says "其他"
+// in the language the app shows.
+func AskUserOtherLabel() string { return In(i18n.Locale()).AskUserOtherLabel() }
+
+// AskUserOtherLabel says "其他"
+// in the language of msgs.
+func (msgs Messages) AskUserOtherLabel() string {
+	return Catalog.Format(msgs.locale, "askUserOtherLabel", nil)
+}
+
+// AskUserCustomPlaceholder says "说说你的想法"
 // in the language the app shows.
 func AskUserCustomPlaceholder() string { return In(i18n.Locale()).AskUserCustomPlaceholder() }
 
-// AskUserCustomPlaceholder says "输入其他回答…"
+// AskUserCustomPlaceholder says "说说你的想法"
 // in the language of msgs.
 func (msgs Messages) AskUserCustomPlaceholder() string {
 	return Catalog.Format(msgs.locale, "askUserCustomPlaceholder", nil)
 }
 
-// AskUserDismissButton says "暂不回答"
+// AskUserDismissButton says "取消"
 // in the language the app shows.
 func AskUserDismissButton() string { return In(i18n.Locale()).AskUserDismissButton() }
 
-// AskUserDismissButton says "暂不回答"
+// AskUserDismissButton says "取消"
 // in the language of msgs.
 func (msgs Messages) AskUserDismissButton() string {
 	return Catalog.Format(msgs.locale, "askUserDismissButton", nil)
 }
 
-// AskUserSkipButton says "跳过"
+// AskUserSkipButton says "跳过此步"
 // in the language the app shows.
 func AskUserSkipButton() string { return In(i18n.Locale()).AskUserSkipButton() }
 
-// AskUserSkipButton says "跳过"
+// AskUserSkipButton says "跳过此步"
 // in the language of msgs.
 func (msgs Messages) AskUserSkipButton() string {
 	return Catalog.Format(msgs.locale, "askUserSkipButton", nil)
 }
 
-// AskUserSkipWithDefault says "跳过（默认：{label}）"
+// AskUserSkipWithDefault says "跳过将采用：{label}"
 // in the language the app shows.
 func AskUserSkipWithDefault(label string) string {
 	return In(i18n.Locale()).AskUserSkipWithDefault(label)
 }
 
-// AskUserSkipWithDefault says "跳过（默认：{label}）"
+// AskUserSkipWithDefault says "跳过将采用：{label}"
 // in the language of msgs.
 func (msgs Messages) AskUserSkipWithDefault(label string) string {
 	return Catalog.Format(msgs.locale, "askUserSkipWithDefault", map[string]any{"label": label})
 }
 
-// AskUserSubmitButton says "提交回答"
+// AskUserSubmitButton says "确认选择"
 // in the language the app shows.
 func AskUserSubmitButton() string { return In(i18n.Locale()).AskUserSubmitButton() }
 
-// AskUserSubmitButton says "提交回答"
+// AskUserSubmitButton says "确认选择"
 // in the language of msgs.
 func (msgs Messages) AskUserSubmitButton() string {
 	return Catalog.Format(msgs.locale, "askUserSubmitButton", nil)
+}
+
+// AskUserSendButton says "发送回答"
+// in the language the app shows.
+func AskUserSendButton() string { return In(i18n.Locale()).AskUserSendButton() }
+
+// AskUserSendButton says "发送回答"
+// in the language of msgs.
+func (msgs Messages) AskUserSendButton() string {
+	return Catalog.Format(msgs.locale, "askUserSendButton", nil)
 }
 
 // ChoiceCardPickedLabel says "已选择：{label}"

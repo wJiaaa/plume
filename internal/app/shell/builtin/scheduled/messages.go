@@ -16,177 +16,180 @@ import (
 )
 
 type uiText struct {
-	PluginName          string
-	PluginDesc          string
-	PageTitle           string
-	PageSubtitleEmpty   string
-	NewTaskBtn          string
-	EmptyTitle          string
-	EmptySubtitle       string
-	NewCardTitle        string
-	CreateBtn           string
-	CancelBtn           string
-	SaveBtn             string
-	ResetBtn            string
-	RunNowBtn           string
-	DeleteTip           string
-	NamePlaceholder     string
-	PromptLabel         string
-	PromptPlaceholder   string
-	ProjectLabel        string
-	ProjectNone         string
-	ScheduleDaily       string
-	ScheduleInterval    string
-	DailyTimeLabel      string
-	IntervalUnit        string
-	EnabledLabel        string
-	StatusIdle          string
-	StatusRunning       string
-	StatusDone          string
-	StatusFailed        string
-	LastRunNever        string
-	LastRunPrefix       string
-	NextRunPrefix       string
-	OpenLastSessionBtn  string
-	AlertViewBtn        string
-	AlertDismissBtn     string
-	NotifyFailedStatus  string
-	CmdKGroupFallback   string
-	CmdKOpenTitle       string
-	CmdKCheckNowTitle   string
-	CmdKCheckNowSub     string
-	SettingsTotalLabel  string
-	SettingsEnabledLbl  string
-	SettingsUnseenLbl   string
-	SettingsPolicyTitle string
-	SettingsPolicyDesc  string
-	SettingsOpenPageBtn string
-	ToastAlreadyRunning string
-	ToastRunStarted     string
-	ToastRunFailed      string
-	ToastNoDueTasks     string
-	ErrEmptyName        string
-	ErrEmptyPrompt      string
-	ErrInvalidDailyTime string
-	ErrInvalidInterval  string
-	ErrGeneric          string
-	English             bool
+	PluginName            string
+	PluginDesc            string
+	PageTitle             string
+	PageSubtitleEmpty     string
+	NewTaskBtn            string
+	EmptyTitle            string
+	EmptySubtitle         string
+	NewCardTitle          string
+	CreateBtn             string
+	CancelBtn             string
+	SaveBtn               string
+	ResetBtn              string
+	RunNowBtn             string
+	DeleteTip             string
+	NamePlaceholder       string
+	PromptLabel           string
+	PromptPlaceholder     string
+	ProjectLabel          string
+	ProjectNone           string
+	ScheduleDaily         string
+	ScheduleInterval      string
+	DailyTimeLabel        string
+	IntervalUnit          string
+	EnabledLabel          string
+	StatusIdle            string
+	StatusRunning         string
+	StatusWaitingApproval string
+	StatusDone            string
+	StatusFailed          string
+	LastRunNever          string
+	LastRunPrefix         string
+	NextRunPrefix         string
+	OpenLastSessionBtn    string
+	AlertViewBtn          string
+	AlertDismissBtn       string
+	NotifyFailedStatus    string
+	CmdKGroupFallback     string
+	CmdKOpenTitle         string
+	CmdKCheckNowTitle     string
+	CmdKCheckNowSub       string
+	SettingsTotalLabel    string
+	SettingsEnabledLbl    string
+	SettingsUnseenLbl     string
+	SettingsPolicyTitle   string
+	SettingsPolicyDesc    string
+	SettingsOpenPageBtn   string
+	ToastAlreadyRunning   string
+	ToastRunStarted       string
+	ToastRunFailed        string
+	ToastNoDueTasks       string
+	ErrEmptyName          string
+	ErrEmptyPrompt        string
+	ErrInvalidDailyTime   string
+	ErrInvalidInterval    string
+	ErrGeneric            string
+	English               bool
 }
 
 var zhText = uiText{
-	PluginName:          "定时任务",
-	PluginDesc:          "按每日固定时刻或分钟间隔自动在绑定项目下开启新顶层会话执行提示词，支持不叠跑守卫、启动补跑与失败提醒。",
-	PageTitle:           "定时任务",
-	PageSubtitleEmpty:   "暂无定时任务",
-	NewTaskBtn:          "新建定时任务",
-	EmptyTitle:          "还没有定时任务",
-	EmptySubtitle:       "创建后会在设定时间自动开启新顶层会话执行提示词；应用关闭期间错过的任务会在下次启动 5 秒后补跑一次。",
-	NewCardTitle:        "新建定时任务",
-	CreateBtn:           "创建任务",
-	CancelBtn:           "取消",
-	SaveBtn:             "保存",
-	ResetBtn:            "撤销",
-	RunNowBtn:           "立即运行一次",
-	DeleteTip:           "删除定时任务",
-	NamePlaceholder:     "任务名称，例如：每日代码巡检",
-	PromptLabel:         "执行提示词",
-	PromptPlaceholder:   "输入到点后要发给新会话的提示词…",
-	ProjectLabel:        "绑定项目",
-	ProjectNone:         "未绑定项目（通用对话）",
-	ScheduleDaily:       "每天",
-	ScheduleInterval:    "每隔 N 分钟",
-	DailyTimeLabel:      "HH:MM",
-	IntervalUnit:        "分钟",
-	EnabledLabel:        "启用定时任务",
-	StatusIdle:          "待运行",
-	StatusRunning:       "运行中",
-	StatusDone:          "已完成",
-	StatusFailed:        "运行失败",
-	LastRunNever:        "从未运行",
-	LastRunPrefix:       "上次运行：",
-	NextRunPrefix:       "下次计划：",
-	OpenLastSessionBtn:  "查看上次会话",
-	AlertViewBtn:        "查看",
-	AlertDismissBtn:     "忽略",
-	NotifyFailedStatus:  "定时任务失败",
-	CmdKGroupFallback:   "操作",
-	CmdKOpenTitle:       "定时任务",
-	CmdKCheckNowTitle:   "立即检查定时任务",
-	CmdKCheckNowSub:     "扫描并触发已到期的启用任务",
-	SettingsTotalLabel:  "任务总数",
-	SettingsEnabledLbl:  "已启用",
-	SettingsUnseenLbl:   "未看失败",
-	SettingsPolicyTitle: "调度与补跑策略",
-	SettingsPolicyDesc:  "应用启动 5 秒后检查一次，对关闭期间错过周期的启用任务仅补跑一次；若上次触发的会话仍在运行则跳过本轮不叠跑；空闲等待时不占用系统防休眠。",
-	SettingsOpenPageBtn: "打开定时任务页",
-	ToastAlreadyRunning: "上次触发的会话仍在运行，已跳过重叠执行。",
-	ToastRunStarted:     "已启动定时任务：",
-	ToastRunFailed:      "定时任务启动失败：",
-	ToastNoDueTasks:     "当前没有到期的定时任务。",
-	ErrEmptyName:        "请填写任务名称。",
-	ErrEmptyPrompt:      "请填写执行提示词。",
-	ErrInvalidDailyTime: "每日时刻格式须为 24 小时制 HH:MM（00:00..23:59）。",
-	ErrInvalidInterval:  "间隔分钟数须为 ≥ 1 的整数。",
-	ErrGeneric:          "保存定时任务失败：",
-	English:             false,
+	PluginName:            "定时任务",
+	PluginDesc:            "按每日固定时刻或分钟间隔自动在绑定项目下开启新顶层会话执行提示词，支持不叠跑守卫、启动补跑与失败提醒。",
+	PageTitle:             "定时任务",
+	PageSubtitleEmpty:     "暂无定时任务",
+	NewTaskBtn:            "新建定时任务",
+	EmptyTitle:            "还没有定时任务",
+	EmptySubtitle:         "创建后会在设定时间自动开启新顶层会话执行提示词；应用关闭期间错过的任务会在下次启动 5 秒后补跑一次。",
+	NewCardTitle:          "新建定时任务",
+	CreateBtn:             "创建任务",
+	CancelBtn:             "取消",
+	SaveBtn:               "保存",
+	ResetBtn:              "撤销",
+	RunNowBtn:             "立即运行一次",
+	DeleteTip:             "删除定时任务",
+	NamePlaceholder:       "任务名称，例如：每日代码巡检",
+	PromptLabel:           "执行提示词",
+	PromptPlaceholder:     "输入到点后要发给新会话的提示词…",
+	ProjectLabel:          "绑定项目",
+	ProjectNone:           "未绑定项目（通用对话）",
+	ScheduleDaily:         "每天",
+	ScheduleInterval:      "每隔 N 分钟",
+	DailyTimeLabel:        "HH:MM",
+	IntervalUnit:          "分钟",
+	EnabledLabel:          "启用定时任务",
+	StatusIdle:            "待运行",
+	StatusRunning:         "运行中",
+	StatusWaitingApproval: "等待你的批准",
+	StatusDone:            "已完成",
+	StatusFailed:          "运行失败",
+	LastRunNever:          "从未运行",
+	LastRunPrefix:         "上次运行：",
+	NextRunPrefix:         "下次计划：",
+	OpenLastSessionBtn:    "查看上次会话",
+	AlertViewBtn:          "查看",
+	AlertDismissBtn:       "忽略",
+	NotifyFailedStatus:    "定时任务失败",
+	CmdKGroupFallback:     "操作",
+	CmdKOpenTitle:         "定时任务",
+	CmdKCheckNowTitle:     "立即检查定时任务",
+	CmdKCheckNowSub:       "扫描并触发已到期的启用任务",
+	SettingsTotalLabel:    "任务总数",
+	SettingsEnabledLbl:    "已启用",
+	SettingsUnseenLbl:     "未看失败",
+	SettingsPolicyTitle:   "调度与补跑策略",
+	SettingsPolicyDesc:    "应用启动 5 秒后检查一次，对关闭期间错过周期的启用任务仅补跑一次；若上次触发的会话仍在运行则跳过本轮不叠跑；空闲等待时不占用系统防休眠。",
+	SettingsOpenPageBtn:   "打开定时任务页",
+	ToastAlreadyRunning:   "上次触发的会话仍在运行，已跳过重叠执行。",
+	ToastRunStarted:       "已启动定时任务：",
+	ToastRunFailed:        "定时任务启动失败：",
+	ToastNoDueTasks:       "当前没有到期的定时任务。",
+	ErrEmptyName:          "请填写任务名称。",
+	ErrEmptyPrompt:        "请填写执行提示词。",
+	ErrInvalidDailyTime:   "每日时刻格式须为 24 小时制 HH:MM（00:00..23:59）。",
+	ErrInvalidInterval:    "间隔分钟数须为 ≥ 1 的整数。",
+	ErrGeneric:            "保存定时任务失败：",
+	English:               false,
 }
 
 var enText = uiText{
-	PluginName:          "Scheduled Tasks",
-	PluginDesc:          "Runs prompts in new top-level sessions daily or on minute intervals with overlap guard, startup catch-up, and failure alerts.",
-	PageTitle:           "Scheduled",
-	PageSubtitleEmpty:   "No scheduled tasks",
-	NewTaskBtn:          "New Scheduled Task",
-	EmptyTitle:          "No scheduled tasks yet",
-	EmptySubtitle:       "Tasks start a fresh top-level session on schedule. Missed runs while the app was closed catch up once 5s after launch.",
-	NewCardTitle:        "New Scheduled Task",
-	CreateBtn:           "Create",
-	CancelBtn:           "Cancel",
-	SaveBtn:             "Save",
-	ResetBtn:            "Reset",
-	RunNowBtn:           "Run now",
-	DeleteTip:           "Delete scheduled task",
-	NamePlaceholder:     "Task name, e.g. Daily repo check",
-	PromptLabel:         "Prompt",
-	PromptPlaceholder:   "Enter the prompt sent to the new session…",
-	ProjectLabel:        "Project",
-	ProjectNone:         "No project (general chat)",
-	ScheduleDaily:       "Daily",
-	ScheduleInterval:    "Every N min",
-	DailyTimeLabel:      "HH:MM",
-	IntervalUnit:        "min",
-	EnabledLabel:        "Enable scheduled task",
-	StatusIdle:          "Idle",
-	StatusRunning:       "Running",
-	StatusDone:          "Done",
-	StatusFailed:        "Failed",
-	LastRunNever:        "Never run",
-	LastRunPrefix:       "Last run: ",
-	NextRunPrefix:       "Next: ",
-	OpenLastSessionBtn:  "Open last session",
-	AlertViewBtn:        "View",
-	AlertDismissBtn:     "Dismiss",
-	NotifyFailedStatus:  "Scheduled task failed",
-	CmdKGroupFallback:   "Actions",
-	CmdKOpenTitle:       "Scheduled Tasks",
-	CmdKCheckNowTitle:   "Check Scheduled Tasks Now",
-	CmdKCheckNowSub:     "Scan and trigger any enabled due tasks",
-	SettingsTotalLabel:  "Total tasks",
-	SettingsEnabledLbl:  "Enabled",
-	SettingsUnseenLbl:   "Unseen failures",
-	SettingsPolicyTitle: "Scheduling & Catch-up Policy",
-	SettingsPolicyDesc:  "Checks 5 seconds after launch and catches up missed enabled tasks once (no burst). Skips overlapping runs while the previous session is still active, and never holds keep-awake while idle.",
-	SettingsOpenPageBtn: "Open Scheduled Tasks",
-	ToastAlreadyRunning: "Previous run is still active; overlapping execution skipped.",
-	ToastRunStarted:     "Started scheduled task: ",
-	ToastRunFailed:      "Failed to start scheduled task: ",
-	ToastNoDueTasks:     "No scheduled tasks are currently due.",
-	ErrEmptyName:        "Task name is required.",
-	ErrEmptyPrompt:      "Prompt is required.",
-	ErrInvalidDailyTime: "Daily time must use 24-hour HH:MM format (00:00..23:59).",
-	ErrInvalidInterval:  "Interval must be at least 1 minute.",
-	ErrGeneric:          "Failed to save task: ",
-	English:             true,
+	PluginName:            "Scheduled Tasks",
+	PluginDesc:            "Runs prompts in new top-level sessions daily or on minute intervals with overlap guard, startup catch-up, and failure alerts.",
+	PageTitle:             "Scheduled",
+	PageSubtitleEmpty:     "No scheduled tasks",
+	NewTaskBtn:            "New Scheduled Task",
+	EmptyTitle:            "No scheduled tasks yet",
+	EmptySubtitle:         "Tasks start a fresh top-level session on schedule. Missed runs while the app was closed catch up once 5s after launch.",
+	NewCardTitle:          "New Scheduled Task",
+	CreateBtn:             "Create",
+	CancelBtn:             "Cancel",
+	SaveBtn:               "Save",
+	ResetBtn:              "Reset",
+	RunNowBtn:             "Run now",
+	DeleteTip:             "Delete scheduled task",
+	NamePlaceholder:       "Task name, e.g. Daily repo check",
+	PromptLabel:           "Prompt",
+	PromptPlaceholder:     "Enter the prompt sent to the new session…",
+	ProjectLabel:          "Project",
+	ProjectNone:           "No project (general chat)",
+	ScheduleDaily:         "Daily",
+	ScheduleInterval:      "Every N min",
+	DailyTimeLabel:        "HH:MM",
+	IntervalUnit:          "min",
+	EnabledLabel:          "Enable scheduled task",
+	StatusIdle:            "Idle",
+	StatusRunning:         "Running",
+	StatusWaitingApproval: "Waiting for your approval",
+	StatusDone:            "Done",
+	StatusFailed:          "Failed",
+	LastRunNever:          "Never run",
+	LastRunPrefix:         "Last run: ",
+	NextRunPrefix:         "Next: ",
+	OpenLastSessionBtn:    "Open last session",
+	AlertViewBtn:          "View",
+	AlertDismissBtn:       "Dismiss",
+	NotifyFailedStatus:    "Scheduled task failed",
+	CmdKGroupFallback:     "Actions",
+	CmdKOpenTitle:         "Scheduled Tasks",
+	CmdKCheckNowTitle:     "Check Scheduled Tasks Now",
+	CmdKCheckNowSub:       "Scan and trigger any enabled due tasks",
+	SettingsTotalLabel:    "Total tasks",
+	SettingsEnabledLbl:    "Enabled",
+	SettingsUnseenLbl:     "Unseen failures",
+	SettingsPolicyTitle:   "Scheduling & Catch-up Policy",
+	SettingsPolicyDesc:    "Checks 5 seconds after launch and catches up missed enabled tasks once (no burst). Skips overlapping runs while the previous session is still active, and never holds keep-awake while idle.",
+	SettingsOpenPageBtn:   "Open Scheduled Tasks",
+	ToastAlreadyRunning:   "Previous run is still active; overlapping execution skipped.",
+	ToastRunStarted:       "Started scheduled task: ",
+	ToastRunFailed:        "Failed to start scheduled task: ",
+	ToastNoDueTasks:       "No scheduled tasks are currently due.",
+	ErrEmptyName:          "Task name is required.",
+	ErrEmptyPrompt:        "Prompt is required.",
+	ErrInvalidDailyTime:   "Daily time must use 24-hour HH:MM format (00:00..23:59).",
+	ErrInvalidInterval:    "Interval must be at least 1 minute.",
+	ErrGeneric:            "Failed to save task: ",
+	English:               true,
 }
 
 func isEnglishLocaleTag(tag string) bool {

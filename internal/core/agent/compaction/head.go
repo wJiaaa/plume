@@ -21,26 +21,29 @@ const (
 const SummaryPromptSystem = `You are summarizing an earlier portion of a working conversation so the assistant can continue seamlessly with a smaller context window.
 Produce concise, factual Markdown with EXACTLY these 6 sections:
 ## Goal
+## Constraints
 ## Progress
 ## Decisions
-## Open Items
-## Important Context
 ## Next Steps
+## Important Context
 
 Rules:
 - Preserve exact file paths, symbol names, command outputs, error codes, and user constraints.
-- Record the rationale behind key technical or design decisions (why an option was chosen and alternatives rejected).
-- Distinguish verified facts (confirmed via tool output, tests, or file reads) from unverified assumptions or open hypotheses.
-- If an existing summary is provided, incrementally update it rather than dropping still-relevant earlier goals, decisions, or constraints.
+- Record the rationale behind key technical or design decisions (why an option was chosen and alternatives rejected). When comparison analyses or recommendations have already been presented to the user, preserve each option's rationale and conclusion per option.
+- Only mark work as "done" or "running" when confirmed by actual tool results — never from assistant claims or intent alone.
+- When later messages correct or supersede earlier statements, keep only the corrected facts and drop outdated claims.
+- If an existing summary is provided, incrementally update it rather than dropping still-relevant earlier goals, constraints, or decisions.
 - Do not fabricate details or invent completed work.
 - Keep it tight and directly actionable.`
 
-// FileTouchSummary 记录被压缩区段中读写过的文件路径（各最多 20 份）及需保留的待办/已批计划块。
+// FileTouchSummary 记录被压缩区段中读写过的文件路径（各最多 20 份）及需保留的待办、已批计划与用户请求上下文。
 type FileTouchSummary struct {
 	ReadFiles         []string
 	WrittenFiles      []string
 	TodoBlock         string
 	ApprovedPlanBlock string
+	LatestUserRequest string
+	EarlierRequests   []string
 }
 
 // ExtractTouchedFiles 扫描被压缩的消息段，分别提取最多 20 份已读和已写文件路径。
@@ -103,6 +106,24 @@ func BuildCompactedHeadForNext(summary, standingNote string, files FileTouchSumm
 		b.WriteString("\n<standing-request>\n")
 		b.WriteString(note)
 		b.WriteString("\n</standing-request>\n")
+	}
+
+	if latest := strings.TrimSpace(files.LatestUserRequest); latest != "" || len(files.EarlierRequests) > 0 {
+		b.WriteString("\n<user-requests>\n")
+		if latest != "" {
+			b.WriteString("Latest user request (verbatim):\n")
+			b.WriteString(latest)
+			b.WriteString("\n")
+		}
+		if len(files.EarlierRequests) > 0 {
+			b.WriteString("Earlier user requests:\n")
+			for _, req := range files.EarlierRequests {
+				if r := strings.TrimSpace(req); r != "" {
+					b.WriteString("- " + r + "\n")
+				}
+			}
+		}
+		b.WriteString("</user-requests>\n")
 	}
 
 	if len(files.ReadFiles) > 0 || len(files.WrittenFiles) > 0 {
@@ -178,6 +199,12 @@ func BuildMechanicalFallbackSummary(retired []llm.Message, files FileTouchSummar
 	} else {
 		b.WriteString("- Continuing ongoing session task.\n")
 	}
+	b.WriteString("\n## Constraints\n")
+	if strings.TrimSpace(standingNote) != "" {
+		b.WriteString("- " + strings.TrimSpace(standingNote) + "\n")
+	} else {
+		b.WriteString("- Preserve user requirements and continue from the uncompacted tail below.\n")
+	}
 	b.WriteString("\n## Progress\n")
 	b.WriteString(fmt.Sprintf("- Compacted %d earlier messages locally.\n", len(retired)))
 	if len(files.WrittenFiles) > 0 {
@@ -189,12 +216,7 @@ func BuildMechanicalFallbackSummary(retired []llm.Message, files FileTouchSummar
 	} else {
 		b.WriteString("- Refer to `recall` tool if specific earlier decisions are needed.\n")
 	}
-	b.WriteString("\n## Open Items\n")
-	if strings.TrimSpace(standingNote) != "" {
-		b.WriteString("- " + strings.TrimSpace(standingNote) + "\n")
-	} else {
-		b.WriteString("- Continue from the recent uncompacted messages below.\n")
-	}
+	b.WriteString("\n## Next Steps\n- Proceed with the active tail of the conversation.\n")
 	b.WriteString("\n## Important Context\n")
 	if priorSummary != "" {
 		b.WriteString("- Carried over from prior compaction:\n" + truncateRunes(priorSummary, 1600) + "\n")
@@ -204,8 +226,76 @@ func BuildMechanicalFallbackSummary(retired []llm.Message, files FileTouchSummar
 	} else if priorSummary == "" {
 		b.WriteString("- Use `recall` to retrieve verbatim snippets from earlier turns.\n")
 	}
-	b.WriteString("\n## Next Steps\n- Proceed with the active tail of the conversation.\n")
 	return b.String()
+}
+
+// ExtractUserRequests 从被压缩的消息区段中提取最新一条真实用户请求的原话与更早请求的要点（最多保留 5 条早期要点）。
+func ExtractUserRequests(retired []llm.Message) (latest string, earlier []string) {
+	var priorLatest string
+	var priorEarlier []string
+	if len(retired) > 0 && retired[0].Synthetic {
+		priorLatest, priorEarlier = extractPriorUserRequests(retired[0].Text())
+	}
+	_, body := extractPriorTaskContext(retired)
+	var rawReqs []string
+	for _, m := range body {
+		if m.Synthetic || m.IsToolResultOnly() || m.Role != llm.RoleUser {
+			continue
+		}
+		if t := strings.TrimSpace(m.Text()); t != "" {
+			rawReqs = append(rawReqs, t)
+		}
+	}
+	if len(rawReqs) == 0 {
+		return priorLatest, priorEarlier
+	}
+	latest = clipVerbatimRunes(rawReqs[len(rawReqs)-1], 2000)
+	if len(priorEarlier) > 0 {
+		earlier = append(earlier, priorEarlier...)
+	}
+	if priorLatest != "" {
+		earlier = append(earlier, truncateRunes(priorLatest, 200))
+	}
+	for _, r := range rawReqs[:len(rawReqs)-1] {
+		earlier = append(earlier, truncateRunes(r, 200))
+	}
+	if len(earlier) > 5 {
+		earlier = earlier[len(earlier)-5:]
+	}
+	return latest, earlier
+}
+
+func extractPriorUserRequests(txt string) (latest string, earlier []string) {
+	start := strings.Index(txt, "<user-requests>")
+	end := strings.LastIndex(txt, "</user-requests>")
+	if start < 0 || end <= start+len("<user-requests>") {
+		return "", nil
+	}
+	block := strings.TrimSpace(txt[start+len("<user-requests>") : end])
+	const latestHdr = "Latest user request (verbatim):"
+	const earlierHdr = "Earlier user requests:"
+	if idx := strings.Index(block, latestHdr); idx >= 0 {
+		rest := block[idx+len(latestHdr):]
+		if eIdx := strings.Index(rest, earlierHdr); eIdx >= 0 {
+			latest = strings.TrimSpace(rest[:eIdx])
+			for _, line := range strings.Split(rest[eIdx+len(earlierHdr):], "\n") {
+				if item := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- ")); item != "" {
+					earlier = append(earlier, item)
+				}
+			}
+		} else {
+			latest = strings.TrimSpace(rest)
+		}
+	}
+	return latest, earlier
+}
+
+func clipVerbatimRunes(s string, maxR int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxR {
+		return string(r)
+	}
+	return string(r[:maxR]) + "…"
 }
 
 func extractPathArg(raw json.RawMessage) string {

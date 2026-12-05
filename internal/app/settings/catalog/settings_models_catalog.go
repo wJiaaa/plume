@@ -27,100 +27,91 @@ func (a *view) buildProviderModelsSection(c *ui.Context, prov llm.ProviderConfig
 	testingProvider := st.TestingProviders[prov.ID]
 
 	ui.Column(c.Key("provider-models-sec-" + prov.ID)).FillWidth().Gap(theme.Space10).Children(func() {
-		ui.Row(c.Key("provider-models-head-" + prov.ID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, m.ProviderModelsTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			if len(prov.Models) > 0 {
-				ui.Text(c, fmt.Sprintf("%d", len(prov.Models))).FontSize(theme.FontCaption).FontFeatures("tnum").
-					TextColor(p.InkFaint).Padding(0, 0, 0, theme.Space2)
-			}
-			ui.Spacer(c)
-
-			if !managed && st.SelectingModels {
-				pickedIDs := a.pickedProviderModelIDs(prov)
-				allPicked := len(prov.Models) > 0 && len(pickedIDs) == len(prov.Models)
-				selAllLbl := m.SettingsArchivedSelectAll()
-				if allPicked {
-					selAllLbl = m.SettingsArchivedDeselectAll()
+		ui.Row(c.Key("provider-models-head-" + prov.ID)).FillWidth().Wrap().Justify(ui.SpaceBetween).AlignItems(ui.Center).GapX(theme.Space6).GapY(theme.Space6).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Text(c, m.ProviderModelsTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+				if len(prov.Models) > 0 {
+					ui.Text(c, fmt.Sprintf("%d", len(prov.Models))).FontSize(theme.FontCaption).FontFeatures("tnum").
+						TextColor(p.InkFaint).Padding(0, 0, 0, theme.Space2)
 				}
-				action.Button(c, p, action.ButtonSpec{
-					Key:   "models-sel-all",
-					Label: selAllLbl,
-					Tone:  action.ToneGhost,
-					Size:  action.SizeSM,
-					OnClick: func() {
-						if allPicked {
-							st.SelectedModels = nil
-							return
-						}
-						if st.SelectedModels == nil {
-							st.SelectedModels = map[string]bool{}
-						}
-						for _, mod := range prov.Models {
-							st.SelectedModels[mod.ModelID] = true
-						}
-					},
-				})
-				action.Button(c, p, action.ButtonSpec{
-					Key:      "models-del-picked",
-					Label:    m.ProviderModelsDeleteSelected(len(pickedIDs)),
-					Icon:     icons.Trash2,
-					Tone:     action.ToneDangerOutline,
-					Size:     action.SizeSM,
-					Disabled: len(pickedIDs) == 0,
-					OnClick: func() {
-						st.DeleteModelsConf = &state.ModelDeleteConfirmState{
-							ProviderID: prov.ID,
-							ModelIDs:   pickedIDs,
-						}
-					},
-				})
-				action.Button(c, p, action.ButtonSpec{
-					Key:   "models-sel-done",
-					Label: m.SettingsArchivedBatchDone(),
-					Tone:  action.ToneGhost,
-					Size:  action.SizeSM,
-					OnClick: func() {
-						st.SelectingModels = false
-						st.SelectedModels = nil
-					},
-				})
-			} else if !managed {
-				if !prov.ReadOnlyConnection {
-					fetchLabel := m.ProviderModelsFetch()
-					fetchIcon := icons.Download
-					if fetching {
-						fetchLabel = m.ProviderModelsFetching()
-						fetchIcon = icons.RefreshCw
+			})
+
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).MaxWidthPercent(100).Children(func() {
+				if !managed && st.SelectingModels {
+					pickedIDs := a.pickedProviderModelIDs(prov)
+					allPicked := len(prov.Models) > 0 && len(pickedIDs) == len(prov.Models)
+					selAllLbl := m.SettingsArchivedSelectAll()
+					if allPicked {
+						selAllLbl = m.SettingsArchivedDeselectAll()
 					}
 					action.Button(c, p, action.ButtonSpec{
-						Key:      "provider-fetch-models-" + prov.ID,
-						Label:    fetchLabel,
-						Icon:     fetchIcon,
-						Tone:     action.ToneGhost,
-						Size:     action.SizeSM,
-						Disabled: fetching || testingProvider,
-						OnClick:  func() { setproviders.RunProviderFetchModels(a.App, prov.ID) },
+						Key:   "models-sel-all",
+						Label: selAllLbl,
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
+						OnClick: func() {
+							if allPicked {
+								st.SelectedModels = nil
+								return
+							}
+							if st.SelectedModels == nil {
+								st.SelectedModels = map[string]bool{}
+							}
+							for _, mod := range prov.Models {
+								st.SelectedModels[mod.ModelID] = true
+							}
+						},
 					})
-				}
-				action.Button(c, p, action.ButtonSpec{
-					Key:     "provider-add-model-" + prov.ID,
-					Label:   m.ProviderModelsAdd(),
-					Icon:    icons.Plus,
-					Tone:    action.ToneGhost,
-					Size:    action.SizeSM,
-					OnClick: func() { st.OpenModelModal(prov, nil) },
-				})
-				if len(prov.Models) > 1 {
 					action.Button(c, p, action.ButtonSpec{
-						Key:     "provider-select-models-" + prov.ID,
-						Label:   m.ProviderModelsSelect(),
-						Icon:    icons.CheckSquare,
+						Key:      "models-del-picked",
+						Label:    m.ProviderModelsDeleteSelected(len(pickedIDs)),
+						Icon:     icons.Trash2,
+						Tone:     action.ToneDangerOutline,
+						Size:     action.SizeSM,
+						Disabled: len(pickedIDs) == 0,
+						OnClick: func() {
+							st.DeleteModelsConf = &state.ModelDeleteConfirmState{
+								ProviderID: prov.ID,
+								ModelIDs:   pickedIDs,
+							}
+						},
+					})
+					action.Button(c, p, action.ButtonSpec{
+						Key:   "models-sel-done",
+						Label: m.SettingsArchivedBatchDone(),
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
+						OnClick: func() {
+							st.SelectingModels = false
+							st.SelectedModels = nil
+						},
+					})
+				} else if !managed {
+					if !prov.ReadOnlyConnection {
+						setproviders.BuildFetchModelsButton(a.App, c, "provider-fetch-models-"+prov.ID, fetching, testingProvider, p, m, func() {
+							setproviders.RunProviderFetchModels(a.App, prov.ID)
+						})
+					}
+					action.Button(c, p, action.ButtonSpec{
+						Key:     "provider-add-model-" + prov.ID,
+						Label:   m.ProviderModelsAdd(),
+						Icon:    icons.Plus,
 						Tone:    action.ToneGhost,
 						Size:    action.SizeSM,
-						OnClick: func() { st.SelectingModels = true; st.SelectedModels = map[string]bool{} },
+						OnClick: func() { st.OpenModelModal(prov, nil) },
 					})
+					if len(prov.Models) > 1 {
+						action.Button(c, p, action.ButtonSpec{
+							Key:     "provider-select-models-" + prov.ID,
+							Label:   m.ProviderModelsSelect(),
+							Icon:    icons.CheckSquare,
+							Tone:    action.ToneGhost,
+							Size:    action.SizeSM,
+							OnClick: func() { st.SelectingModels = true; st.SelectedModels = map[string]bool{} },
+						})
+					}
 				}
-			}
+			})
 		})
 
 		if !managed && st.FetchError != "" {
@@ -212,7 +203,7 @@ func (a *view) buildProviderModelRow(
 			} else {
 				rowLabel = m.SettingsModelsSelectRowLabel(mod.ModelID)
 			}
-			mainBtn := ui.ButtonBase(c.Key(rowKey+"-main")).Grow(1).MinWidth(0).Padding(theme.Space2, 0).
+			mainBtn := ui.ButtonBase(c.Key(rowKey+"-main")).Grow(1).MinWidth(0).Clip().Padding(theme.Space2, 0).
 				Gap(theme.Space10).AlignItems(ui.Center).Justify(ui.Start).
 				Label(rowLabel).Tooltip(mod.ModelID)
 			if managed && !prov.Enabled {
@@ -232,9 +223,9 @@ func (a *view) buildProviderModelRow(
 					kit.BuildModelBrandIcon(c, brand, 13, p)
 				})
 				ui.Text(c, mod.ModelID).Font("monospace").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-					TextColor(p.Ink).SingleLine().MinWidth(0)
+					TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 				if alias != "" {
-					ui.Text(c, alias).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().MinWidth(0)
+					ui.Text(c, alias).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
 				}
 				if isDefault {
 					display.Badge(c, p, display.BadgeSpec{
@@ -286,8 +277,14 @@ func (a *view) buildProviderModelRow(
 					})
 				}
 
-				// 固定宽能力标记列（最多 4 项：生图/视觉输入/思考/工具），保证上下文窗口上下对齐
-				ui.Row(c).Width(88).Shrink(0).Justify(ui.End).Gap(theme.Space4).AlignItems(ui.Center).Children(func() {
+				// 固定宽能力标记列（最多 4 项：生图/视觉输入/思考/工具），编辑栏偏窄时按实际标记收缩释放模型名空间
+				winW, _ := c.Size()
+				_, detailW, _ := kit.SettingsModelsLayoutWidths(winW)
+				capRow := ui.Row(c).Shrink(0).Justify(ui.End).Gap(theme.Space4).AlignItems(ui.Center)
+				if detailW >= 560 {
+					capRow.Width(88)
+				}
+				capRow.Children(func() {
 					if isImage {
 						buildCapabilityPip(c, icons.Image, m.ModelCapImageOutput(), p.Accent)
 					}
@@ -332,25 +329,7 @@ func (a *view) buildProviderModelRow(
 						})
 					} else {
 						ui.Row(c).Shrink(0).Gap(theme.Space2).AlignItems(ui.Center).Children(func() {
-							testIc := icons.Play
-							if testing {
-								testIc = icons.RefreshCw
-							}
-							testTip := m.ProviderModelsTestOne()
-							if isImage {
-								testTip = m.ProviderModelsTestImage()
-							}
-							action.IconButton(c, p, action.IconSpec{
-								Key:      rowKey + "-test",
-								Icon:     testIc,
-								Label:    m.ProviderModelsTestOne() + " " + mod.ModelID,
-								Tooltip:  testTip,
-								Size:     theme.HeightCompact,
-								IconSize: 12,
-								Tone:     action.IconToneGhost,
-								Disabled: testing,
-								OnClick:  func() { setproviders.RunProviderTest(a.App, prov.ID, modSnap.ModelID) },
-							})
+							setproviders.BuildModelTestButton(a.App, c, rowKey+"-test", prov.ID, modSnap.ModelID, isImage, testing, p, m)
 							menuOpen := st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID
 							moreBtn := action.IconButton(c, p, action.IconSpec{
 								Key:         rowKey + "-more",

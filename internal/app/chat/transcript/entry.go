@@ -7,8 +7,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -54,6 +56,25 @@ func BuildTranscriptFor(a *state.App, c *ui.Context, sv *state.SessionView, cp *
 // ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。
 func ObserveSelectionQuoteRootInput(a *state.App, ev ui.InputEvent) {
 	(&view{App: a}).observeSelectionQuoteRootInput(ev)
+}
+
+// ObserveSelectionQuotePopoutInput 将独立会话窗口的根指针事件分发到该窗口的划词引用状态机。
+func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindow, ev ui.InputEvent) {
+	(&view{App: a}).observeSelectionQuotePopoutInput(sw, ev)
+}
+
+// ApplyCompactionProgressToView 将压缩阶段进度事件实时合入 SessionView.CompactionRuns（经 transcript 转发，满足 shell 导入白名单）。
+func ApplyCompactionProgressToView(
+	sv *state.SessionView,
+	stage string,
+	manual bool,
+	via, reason string,
+	attempt int,
+	errText string,
+	beforeMsgs, afterMsgs int,
+	run *session.CompactionRun,
+) {
+	cards.ApplyCompactionProgressToView(sv, stage, manual, via, reason, attempt, errText, beforeMsgs, afterMsgs, run)
 }
 
 func paneID(cp *pane.ChatPane) string {
@@ -114,6 +135,9 @@ func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from s
 	})
 	if c != nil {
 		cp.Composer.InputHandle.Focus(c)
+	}
+	if cp.IsPopout() && cp.SessionID != "" && a.Bus.SyncSessionWindowDraft != nil {
+		a.Bus.SyncSessionWindowDraft(cp.SessionID)
 	}
 }
 

@@ -202,19 +202,15 @@ func TestCollabM3M4ReviewDynamicDelegateDiscoveryAndDegradation(t *testing.T) {
 		t.Fatalf("/review 不得误将控制工具 stop_subagent 识别为 delegate 主工具：\n%s", pEnabled)
 	}
 
-	// 2. 热停用 plume.subagents 后：/review 应优雅降级为单路审阅且不崩溃。
+	// 2. 热停用 plume.subagents 后：对齐 Electron 策略，/review 拒绝单会话自审并引导开启子智能体，不发送伪审阅提示词。
 	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.subagents", false); err != nil {
 		t.Fatalf("停用 plume.subagents 失败: %v", err)
 	}
 	draft = "/review HEAD~1 --effort high"
 	h.app.Input = draft
 	h.app.submitComposer(draft, false, func(next string) { draft = next })
-	if len(capturedPrompts) != 2 {
-		t.Fatalf("停用 subagents 后 /review 仍应正常投递单路审阅提示词，got=%d", len(capturedPrompts))
-	}
-	pDegraded := capturedPrompts[1]
-	if !strings.Contains(pDegraded, "Single-Session Fallback") || strings.Contains(pDegraded, "Delegated via `task`") {
-		t.Fatalf("停用 subagents 后 /review 应降级为 Single-Session Fallback，实际提示词：\n%s", pDegraded)
+	if len(capturedPrompts) != 1 {
+		t.Fatalf("停用 subagents 后 /review 不应单会话自审投递提示词，got=%d", len(capturedPrompts))
 	}
 
 	// 3. 重新启用 plume.subagents 后立即恢复 delegate 动态发现。
@@ -222,7 +218,7 @@ func TestCollabM3M4ReviewDynamicDelegateDiscoveryAndDegradation(t *testing.T) {
 		t.Fatalf("重启用 plume.subagents 失败: %v", err)
 	}
 	h.app.submitComposer("/review HEAD~1 --effort medium", false, nil)
-	if len(capturedPrompts) != 3 || !strings.Contains(capturedPrompts[2], "Delegated via `task`") {
+	if len(capturedPrompts) != 2 || !strings.Contains(capturedPrompts[1], "Delegated via `task`") {
 		t.Fatalf("重启用 subagents 后 /review 应重新发现 task 工具，got count=%d", len(capturedPrompts))
 	}
 }

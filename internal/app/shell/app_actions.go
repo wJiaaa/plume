@@ -246,7 +246,7 @@ func (a *app) buildStagePaneTitleControls(c *ui.Context, p theme.Palette, req st
 	if keySuffix == "" {
 		keySuffix = req.Side
 	}
-	a.buildChatTitleControlFor(c, p, req.SessionID, keySuffix, &cp.TitleMenuHandle)
+	a.buildChatTitleControlForPane(c, p, req.SessionID, cp)
 	ui.Spacer(c).MinWidth(4)
 	if req.SessionID != "" {
 		if req.Focused && cp.StageW > 0 {

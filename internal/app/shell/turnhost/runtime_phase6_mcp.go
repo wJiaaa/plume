@@ -11,8 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent"
@@ -199,6 +197,30 @@ func mutateMCPServerConfig(s *state.App, serverID string, mutate func(cfg *mcp.S
 			}
 		}
 	}
+	// 插件 .mcp.json 连接器允许用户独立切换启停，写入用户级 servers.json 的 plugins 段。
+	if srv, ok := findMCPServerConfig(s, serverID); ok && srv.ManagedBy == mcp.ManagedByPlugin {
+		if userPath == "" {
+			return errors.New("数据目录不可用，无法保存插件连接器开关")
+		}
+		cfg, err := readUserMCPConfig(s, userPath)
+		if err != nil {
+			return err
+		}
+		cp := srv.Clone()
+		mutate(&cp)
+		if cfg.Plugins == nil {
+			cfg.Plugins = map[string]store.PluginServerState{}
+		}
+		ps := cfg.Plugins[serverID]
+		en := cp.Enabled
+		ps.Enabled = &en
+		cfg.Plugins[serverID] = ps
+		if err := writeUserMCPConfig(s, userPath, cfg); err != nil {
+			return err
+		}
+		SyncMCPServersForApp(s, false)
+		return nil
+	}
 	return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
 }
 
@@ -366,8 +388,7 @@ func upsertMarketMCPServers(s *state.App, srvs []store.ServerConfig) error {
 		if idx, ok := byID[srv.ID]; ok {
 			cfg.Servers[idx] = srv
 		} else {
-			byID[srv.ID] = len(cfg.Servers)
-			cfg.Servers = append(cfg.Servers, srv)
+			byID[srv.ID], cfg.Servers = len(cfg.Servers), append(cfg.Servers, srv)
 		}
 	}
 	if err := writeUserMCPConfig(s, p, cfg); err != nil {
@@ -375,23 +396,4 @@ func upsertMarketMCPServers(s *state.App, srvs []store.ServerConfig) error {
 	}
 	SyncMCPServersForApp(s, false)
 	return nil
-}
-
-func commitDecodedMarketIcons(s *state.App, attempted []string, decoded map[string]*ui.Bitmap) {
-	if s == nil || s.Update == nil || len(attempted) == 0 {
-		return
-	}
-	postUI(s, func() {
-		mkt := &s.AgentRuntime.ExtensionsHub.Market
-		mkt.EnsureInit()
-		for _, k := range attempted {
-			delete(mkt.IconsLoading, k)
-			if bmp, ok := decoded[k]; ok && bmp != nil {
-				mkt.Icons[k] = bmp
-				delete(mkt.IconsFailed, k)
-			} else {
-				mkt.IconsFailed[k] = true
-			}
-		}
-	})
 }

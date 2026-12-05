@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/turnhost/marketops"
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
@@ -28,7 +29,7 @@ import (
 
 func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	b := s.AgentRuntime.ExtBundle
-	projects := collectHubProjectOptions(s)
+	projects := marketops.CollectProjectOptions(s)
 	chosenProj := s.AgentRuntime.ExtensionsHub.Market.ResolveProject(projects)
 	skillCWD := ""
 	if chosenProj != nil {
@@ -71,8 +72,10 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			SyncMCPServersForApp(s, false)
 			invalidateSkills()
 		},
-		OnSelectProject:       func(_ string) { invalidateHub() },
-		OnWriteSkillWithAgent: func() { startPromptInNewChat(s, "请帮我创建一个新的自定义技能（SKILL.md）：") },
+		OnSelectProject: func(_ string) { invalidateHub() },
+		OnWriteSkillWithAgent: func() {
+			marketops.StartPromptInNewChat(s, "请帮我创建一个新的自定义技能（SKILL.md）：")
+		},
 		OnOpenPersonalSkillsDir: func() {
 			if personalSkillsDir == "" {
 				return
@@ -91,22 +94,16 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
 			}
 		},
-		OnEnsureMarketCatalog:  func(force bool) { ensureMarketCatalogAsync(s, force) },
-		OnInstallMarketEntry:   func(entry coremarket.Entry) { installMarketEntryAsync(s, entry) },
-		OnUninstallMarketEntry: func(entry coremarket.Entry) { uninstallMarketEntry(s, entry) },
-		OnLoadMarketReadme:     func(entry coremarket.Entry) { loadMarketReadmeAsync(s, entry) },
-		OnTryMarketPrompt:      func(prompt string) { startPromptInNewChat(s, prompt) },
-		OnCreatePluginWithAI:   func() { startPromptInNewChat(s, "$plume-plugin ") },
-		OnUpdateAllMarket:      func() { runMarketUpdateAllAsync(s) },
+		OnEnsureMarketCatalog:  func(force bool) { marketops.EnsureCatalogAsync(s, force) },
+		OnInstallMarketEntry:   func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, marketOpsDeps(), entry) },
+		OnUninstallMarketEntry: func(entry coremarket.Entry) { marketops.UninstallEntry(s, marketOpsDeps(), entry) },
+		OnLoadMarketReadme:     func(entry coremarket.Entry) { marketops.LoadReadmeAsync(s, entry) },
+		OnTryMarketPrompt:      func(prompt string) { marketops.StartPromptInNewChat(s, prompt) },
+		OnCreatePluginWithAI:   func() { marketops.StartPromptInNewChat(s, "$plume-plugin ") },
+		OnUpdateAllMarket:      func() { marketops.RunUpdateAllAsync(s, marketOpsDeps()) },
 		PluginSources:          snap.pluginSources,
-		OnCopyText: func(text string) {
-			if c != nil {
-				c.WriteClipboard(text)
-			} else if s.WriteClipboardText != nil {
-				s.WriteClipboardText(text)
-			}
-		},
-		OnReadSkillFile: readSkillFileSafe,
+		OnCopyText:             func(text string) { copyTextToClipboard(s, c, text) },
+		OnReadSkillFile:        readSkillFileSafe,
 		OnSaveSkillFile: func(path, content string) error {
 			err := saveSkillFileSafe(path, content)
 			if err == nil {
@@ -219,8 +216,18 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 		h.OnOAuthLogin = func(serverID string) error {
 			return triggerMCPOAuthLogin(s, b, serverID, notify)
 		}
+		h.OnCancelOAuth = func(serverID string) error {
+			return cancelMCPOAuthLogin(s, serverID, notify)
+		}
 		h.OnOAuthLogout = func(serverID string) error {
 			return triggerMCPOAuthLogout(s, b, serverID, notify)
+		}
+		h.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
+			if err := savePluginMCPVars(s, serverID, vars); err != nil {
+				return err
+			}
+			invalidateHub()
+			return nil
 		}
 	}
 	return h
@@ -273,27 +280,23 @@ func BuildExtensionsOverlays(s *state.App, c *ui.Context, p theme.Palette) {
 			}
 		}
 		sidebarext.BuildHookRunsModal(c, p, &s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
-			Records: records,
-			OnCopyText: func(text string) {
-				if c != nil {
-					c.WriteClipboard(text)
-				} else if s.WriteClipboardText != nil {
-					s.WriteClipboardText(text)
-				}
-			},
+			Records:    records,
+			OnCopyText: func(text string) { copyTextToClipboard(s, c, text) },
 		})
 	}
 	if s.AgentRuntime.MemoryPreview.Open {
 		sidebarext.BuildMemoryFileModal(c, p, &s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
 			OnOpenPath: mygo.Shell.OpenPath,
-			OnCopyText: func(text string) {
-				if c != nil {
-					c.WriteClipboard(text)
-				} else if s.WriteClipboardText != nil {
-					s.WriteClipboardText(text)
-				}
-			},
+			OnCopyText: func(text string) { copyTextToClipboard(s, c, text) },
 		})
+	}
+}
+
+func copyTextToClipboard(s *state.App, c *ui.Context, text string) {
+	if c != nil {
+		c.WriteClipboard(text)
+	} else if s != nil && s.WriteClipboardText != nil {
+		s.WriteClipboardText(text)
 	}
 }
 

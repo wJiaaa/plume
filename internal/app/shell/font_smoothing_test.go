@@ -124,8 +124,8 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	}
 	waitPref(false, true)
 
-	// 先关掉再点恢复默认，验证恢复外观默认也会重置字体平滑并同步宿主回调。
-	h.app.setFontSmoothingPreference(false, "")
+	// 先开启再点恢复默认，验证恢复外观默认对齐 Electron 将字体平滑恢复为关闭并同步宿主回调。
+	h.app.setFontSmoothingPreference(true, "")
 	h.settle()
 	// 向下滚动外观设置页确保「恢复默认」按钮位于可视区域内。
 	h.tester.Scroll(700, 400, 0, 600)
@@ -134,11 +134,11 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 		t.Fatalf("点击恢复默认按钮失败：%v", err)
 	}
 	h.settle()
-	if h.app.Prefs.FontSmoothing != nil || !h.app.Prefs.FontSmoothingEnabled() {
-		t.Fatalf("恢复默认后应重置 FontSmoothing=nil（默认开启），实际 %+v", h.app.Prefs.FontSmoothing)
+	if h.app.Prefs.FontSmoothing == nil || h.app.Prefs.FontSmoothingEnabled() {
+		t.Fatalf("恢复默认后应将 FontSmoothing 重置为关闭（false），实际 %+v", h.app.Prefs.FontSmoothing)
 	}
-	if !slices.Equal(calls, []bool{false, true, false, true}) {
-		t.Fatalf("恢复默认后 setFontSmoothing 回调 = %v, want [false true false true]", calls)
+	if !slices.Equal(calls, []bool{false, true, false}) {
+		t.Fatalf("恢复默认后 setFontSmoothing 回调 = %v, want [false true false]", calls)
 	}
-	waitPref(true, true)
+	waitPref(false, false)
 }

@@ -27,6 +27,13 @@ type Budget struct {
 
 // ComputeBudget 按模型上下文窗口大小（128k 分档）计算安全输入预算与压缩阈值。
 func ComputeBudget(windowTokens int) Budget {
+	return ComputeBudgetWithTiers(windowTokens, nil)
+}
+
+// ComputeBudgetWithTiers 在 ComputeBudget 基础上感知模型阶梯定价分档：
+// 当存在不低于 128_000（LargeWindowBoundary）的定价分档线时，取最低分档线来收敛自动压缩触发线与尾部保留预算，
+// 避免长窗口模型在触发压缩前跨入高价阶梯计费区。
+func ComputeBudgetWithTiers(windowTokens int, tiers []llm.PricingTier) Budget {
 	if windowTokens <= 0 {
 		windowTokens = LargeWindowBoundary
 	}
@@ -39,6 +46,17 @@ func ComputeBudget(windowTokens int) Budget {
 	eff := max(4096, windowTokens-reserve)
 	trigger := int(float64(eff) * AutoCompactThresholdRatio)
 	keep := max(4096, int(float64(eff)*KeepTailRatio))
+
+	if tierCeiling := lowestEligiblePricingTier(tiers); tierCeiling > 0 && tierCeiling < windowTokens {
+		tierReserve := min(16_384, tierCeiling/8)
+		tierEff := max(4096, tierCeiling-tierReserve)
+		if tierTrigger := int(float64(tierEff) * AutoCompactThresholdRatio); tierTrigger < trigger {
+			trigger = tierTrigger
+		}
+		if tierKeep := max(4096, int(float64(tierEff)*KeepTailRatio)); tierKeep < keep {
+			keep = tierKeep
+		}
+	}
 	return Budget{
 		WindowTokens:     windowTokens,
 		ReserveOutput:    reserve,
@@ -46,6 +64,28 @@ func ComputeBudget(windowTokens int) Budget {
 		TriggerThreshold: trigger,
 		KeepTailBudget:   keep,
 	}
+}
+
+func lowestEligiblePricingTier(tiers []llm.PricingTier) int {
+	best := 0
+	for _, t := range tiers {
+		if t.AboveTokens < float64(LargeWindowBoundary) {
+			continue
+		}
+		n := int(t.AboveTokens)
+		if best == 0 || n < best {
+			best = n
+		}
+	}
+	return best
+}
+
+// PricingTiers 从可选模型定价中提取阶梯定价分档列表。
+func PricingTiers(p *llm.ModelPricing) []llm.PricingTier {
+	if p == nil {
+		return nil
+	}
+	return p.Tiers
 }
 
 // ShouldAutoCompact 判断当前已用 token 与消息条数是否达到自动压缩条件。

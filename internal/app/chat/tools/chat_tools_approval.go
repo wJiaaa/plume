@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -299,9 +300,7 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 						if req.ToolName == "bash" {
 							a.buildCommandCodeBox(c, paneScopedKey(cp, "approval-cmd-"+req.ID), req.Detail, &pa.CopiedUntil, p)
 						} else {
-							ui.Box(c).FillWidth().Padding(8, 10).Radius(p.RBtn).Border(1, p.LineSoft).Children(func() {
-								ui.Text(c, req.Detail).Font(a.ResolvedCodeFont()).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted).Selectable()
-							})
+							a.buildJSONCodeBox(c, paneScopedKey(cp, "approval-json-"+req.ID), json.RawMessage(req.Detail), p)
 						}
 					}
 				})

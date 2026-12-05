@@ -197,6 +197,55 @@ func (a *view) cancelGitRemoteSync(st *state.GitPanelState) {
 	}
 }
 
+// triggerSilentGitFetch 在面板打开或刷新后异步静默拉取远端跟踪计数，仅更新 ahead/behind，失败完全静默。
+func (a *view) triggerSilentGitFetch(st *state.GitPanelState, root string) {
+	if st == nil || strings.TrimSpace(root) == "" {
+		return
+	}
+	baseCtx := a.LifeCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	if baseCtx.Err() != nil {
+		return
+	}
+	cleanRoot := filepath.Clean(root)
+	update := a.Update
+	go func() {
+		dist, ok := gitutil.SilentFetch(baseCtx, cleanRoot)
+		if !ok || baseCtx.Err() != nil {
+			return
+		}
+		apply := func() {
+			if !st.Status.IsRepo || filepath.Clean(st.Status.Root) != cleanRoot {
+				return
+			}
+			if dist.Upstream != "" {
+				st.Status.Upstream = dist.Upstream
+				st.Status.Ahead = dist.Ahead
+				st.Status.Behind = dist.Behind
+				if st.Status.Unpushed != nil {
+					v := dist.Ahead
+					st.Status.Unpushed = &v
+				}
+				st.StatusRev++
+				if a.GitStatus != nil && filepath.Clean(a.GitStatus.Root) == cleanRoot {
+					cp := st.Status
+					a.GitStatus = &cp
+				}
+				if a.Bus.NotifyPopoutWindows != nil {
+					a.Bus.NotifyPopoutWindows()
+				}
+			}
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+
 func (a *view) initGitRepoInPanel(st *state.GitPanelState) {
 	if st == nil || st.Busy || strings.TrimSpace(st.Cwd) == "" {
 		return

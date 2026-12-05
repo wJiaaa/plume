@@ -101,6 +101,9 @@ func (t bashOutputTool) Execute(ctx context.Context, tc *agent.ToolContext, inpu
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "读取后台输出失败"}
 	}
 
+	if res.Killed || res.Snapshot.FinishedAt != nil {
+		releaseTrackedBackgroundMutation(res.Snapshot.ID)
+	}
 	return formatReadOutputResult(res)
 }
 

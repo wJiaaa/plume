@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -317,8 +318,12 @@ func (a *view) syncAfterEnvOrPanelGitMutation(cwd string) {
 	if st, ok := a.cachedGitStatusFor(cwd); ok && st != nil {
 		root = st.Root
 	}
-	a.Bus.RefreshGitStatusFor(cwd, true)
-	a.Bus.LoadBranchesFor(cwd)
+	if a.Bus.RefreshGitStatusFor != nil {
+		a.Bus.RefreshGitStatusFor(cwd, true)
+	}
+	if a.Bus.LoadBranchesFor != nil {
+		a.Bus.LoadBranchesFor(cwd)
+	}
 	for _, tab := range a.PanelTabs {
 		if tab != nil && tab.Kind == state.PanelGit && tab.Git != nil && sameGitScope(tab.Git.Cwd, tab.Git.Status.Root, cwd, root) {
 			a.refreshGitPanel(tab.Git)
@@ -334,5 +339,49 @@ func (a *view) syncAfterEnvOrPanelGitMutation(cwd string) {
 		sameGitScope(a.EnvCommitState.Cwd, a.EnvCommitState.Status.Root, cwd, root) {
 		a.refreshGitPanel(a.EnvCommitState)
 	}
-	a.Bus.NotifyPopoutWindows()
+	if a.Bus.NotifyPopoutWindows != nil {
+		a.Bus.NotifyPopoutWindows()
+	}
+}
+
+// commitLangChoice 表示提交说明 AI 生成的语言偏好：空串跟随界面，zh-Hans 为中文，en 为英文。
+type commitLangChoice string
+
+const (
+	commitLangAuto commitLangChoice = ""
+	commitLangZh   commitLangChoice = "zh-Hans"
+	commitLangEn   commitLangChoice = "en"
+)
+
+type commitDialogExtra struct {
+	lang         commitLangChoice
+	langMenuOpen bool
+	langAnchor   ui.Handle
+}
+
+var (
+	commitDialogExtrasMu sync.Mutex
+	commitDialogExtras   = map[*state.GitPanelState]*commitDialogExtra{}
+)
+
+func commitExtraFor(st *state.GitPanelState) *commitDialogExtra {
+	commitDialogExtrasMu.Lock()
+	defer commitDialogExtrasMu.Unlock()
+	ex := commitDialogExtras[st]
+	if ex == nil {
+		ex = &commitDialogExtra{}
+		commitDialogExtras[st] = ex
+	}
+	return ex
+}
+
+func commitLangLabel(lang commitLangChoice) string {
+	switch lang {
+	case commitLangZh:
+		return "中文"
+	case commitLangEn:
+		return "English"
+	default:
+		return "跟随界面"
+	}
 }

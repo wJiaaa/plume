@@ -60,6 +60,9 @@ type msgBundle struct {
 	ThinkingLow           string
 	ThinkingMedium        string
 	ThinkingHigh          string
+	ReconnectingLabel     string
+	IncompleteReportBadge string
+	CopyReportLabel       string
 }
 
 func isEnglishLocale(c *ui.Context, m locales.Messages) bool {
@@ -117,6 +120,9 @@ func bundleFor(c *ui.Context, m locales.Messages) msgBundle {
 			ThinkingLow:           "Low",
 			ThinkingMedium:        "Medium",
 			ThinkingHigh:          "High",
+			ReconnectingLabel:     "Reconnecting",
+			IncompleteReportBadge: "Incomplete report",
+			CopyReportLabel:       "Copy report",
 		}
 	}
 	return msgBundle{
@@ -163,6 +169,9 @@ func bundleFor(c *ui.Context, m locales.Messages) msgBundle {
 		ThinkingLow:           "低",
 		ThinkingMedium:        "中",
 		ThinkingHigh:          "高",
+		ReconnectingLabel:     "重连中",
+		IncompleteReportBadge: "未完成的回报",
+		CopyReportLabel:       "复制报告",
 	}
 }
 

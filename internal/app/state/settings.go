@@ -20,6 +20,7 @@ type SettingsUIState struct {
 	SettingsSection               SettingsSectionID
 	SettingsScroll                ui.ScrollState
 	SettingsGeneralActive         bool
+	SettingsGeneralTitleModel     any // 惰性持有 *state/kit/modelpicker.State，经 modelpicker.StateFor 访问
 	SettingsPersonalization       any // 惰性持有 *settings/dialog/personalization.State，经 StateFor 强类型访问
 	SettingsPersonalizationActive bool
 	SettingsCommands              any // 惰性持有 *settings/commands.State，经 settings/commands.StateFor 强类型访问
@@ -199,10 +200,9 @@ type SettingsModelsState struct {
 	ProviderTestResults map[string]llm.ProviderTestResult
 	TestingModels       map[string]bool
 	ModelTestResults    map[string]llm.ProviderTestResult
+	ActiveTests         any // 惰性持有 settings/providers 的运行态连接探测句柄与耗时信息
 	FetchingProviders   map[string]bool
 	FetchError          string
-
-	SetupExpanded bool
 
 	UpdatingCatalog bool
 	CatalogResult   *catalog.CatalogSyncResult

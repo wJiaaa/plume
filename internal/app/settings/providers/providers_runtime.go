@@ -29,7 +29,6 @@ func (a *view) loadProviders() error {
 	}
 	return err
 }
-
 func (a *view) persistProviders(list []llm.ProviderConfig) error {
 	if store := a.ensureProviderStore(); store != nil {
 		return store.Save(list)
@@ -43,7 +42,7 @@ func (a *view) allDisplayProviders() []llm.ProviderConfig {
 	out := make([]llm.ProviderConfig, 0, len(a.Providers)+len(chatgptList)+1)
 	out = append(out, a.Providers...)
 	out = append(out, chatgptList...)
-	if a.Gateway.Connected || a.GatewayError != "" || a.SettingsModels.SetupExpanded {
+	if a.Gateway.Connected || a.GatewayError != "" {
 		models := make([]llm.ProviderModel, 0, len(a.Gateway.Models))
 		for _, m := range a.Gateway.Models {
 			ctxWin := m.Context
@@ -218,16 +217,6 @@ func (a *view) findDisplayProvider(id string) *llm.ProviderConfig {
 	return nil
 }
 
-func (a *view) selectSettingsProvider(id string) {
-	if a.SettingsModels.SelectedID == id {
-		return
-	}
-	st := &a.SettingsModels
-	st.SelectedID, st.Renaming, st.SaveError, st.FetchError = id, false, "", ""
-	st.SelectingModels, st.SelectedModels, st.RowMenuModelID = false, nil, ""
-	st.SyncEditorDraft(a.findDisplayProvider(id))
-}
-
 func (a *view) addProvider(name, baseURL string, api llm.APIFormat, apiKey string, autoFetch bool) error {
 	takenNames := make([]string, 0, len(a.Providers))
 	for _, existing := range a.Providers {
@@ -268,7 +257,8 @@ func (a *view) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
 	if idx < 0 {
 		return
 	}
-	cand := a.Providers[idx]
+	prev := a.Providers[idx]
+	cand := prev
 	mutate(&cand)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
@@ -283,6 +273,9 @@ func (a *view) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
 	}
 	a.Providers = providers
 	a.SettingsModels.SaveError = ""
+	if clean.BaseURL != prev.BaseURL || clean.API != prev.API || clean.APIKey != prev.APIKey {
+		a.clearProviderTestResult(id)
+	}
 	a.rebuildModels()
 }
 
@@ -302,7 +295,7 @@ func (a *view) deleteProvider(id string) {
 		return
 	}
 	a.Providers = providers
-	delete(a.SettingsModels.ProviderTestResults, id)
+	a.clearProviderTestResult(id)
 	a.rebuildModels()
 	next := ""
 	if all := a.allDisplayProviders(); len(all) > 0 {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/mcp"
@@ -178,10 +179,11 @@ func TestHooksLifecycleEndToEndTurnIDOrderOverflowRetryAndLSPPostWriteUpdatedInp
 
 	var writeRes llm.Content
 	if _, err := a.SendTurn(ctx, mdl, agent.TurnRequest{
-		SessionID:  sid,
-		Text:       "write and verify",
-		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: agent.PermissionAuto,
+		SessionID:    sid,
+		Text:         "write and verify",
+		WindowTokens: 32000,
+		Scope:        workspace.Scope{CWD: wsDir, DataDir: dataDir},
+		Permission:   agent.PermissionAuto,
 	}, agent.TurnCallbacks{
 		OnToolDone: func(call llm.Content, res llm.Content) {
 			if call.ID == "w-upd" {
@@ -509,7 +511,14 @@ func (m *scriptedOverflowModel) Stream(ctx context.Context, history []llm.Messag
 	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
-func (m *scriptedOverflowModel) StreamWithOptions(_ context.Context, history []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+func (m *scriptedOverflowModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+	if opts.System == compaction.SummaryPromptSystem || strings.Contains(opts.System, "summarizing") {
+		return llm.Message{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "text", Text: "## Goal\nContinue session.\n## Constraints\nPreserve hooks.\n## Progress\nSeeded.\n## Decisions\nNone.\n## Next Steps\nWrite and verify.\n## Important Context\nNone."}},
+			StopReason: llm.StopDone,
+		}, nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.histories = append(m.histories, append([]llm.Message(nil), history...))

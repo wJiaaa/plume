@@ -96,42 +96,32 @@ func (p *Plugin) buildSpawnCard(c *ui.Context, pal theme.Palette, txt uiStrings,
 	}
 }
 
-func (p *Plugin) buildInheritedSpawnCard(c *ui.Context, pal theme.Palette, txt uiStrings, cardKey, title string) {
-	ui.Row(c.Key(cardKey)).FillWidth().MinHeight(34).Padding(theme.Space6, theme.Space10).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).AlignItems(ui.Center).Gap(theme.Space8).
-		Opacity(0.75).Children(func() {
-		ui.Icon(c, icons.GitFork).Size(13.5, 13.5).TextColor(pal.InkFaint).Shrink(0)
-		ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-			TextColor(pal.InkMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		display.Badge(c, pal, display.BadgeSpec{
-			Key:  cardKey + "-inherited",
-			Text: txt.cardInheritedNote,
-			Tone: display.BadgeNeutral,
-			Dot:  true,
-		})
-	})
-}
-
-func (p *Plugin) buildMutedSpawnRow(c *ui.Context, pal theme.Palette, cardKey, title, badge string, tone display.BadgeTone) {
-	ui.Row(c.Key(cardKey)).FillWidth().MinHeight(32).Padding(theme.Space6, theme.Space10).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).AlignItems(ui.Center).Gap(theme.Space8).
-		Opacity(0.70).Children(func() {
-		ui.Icon(c, icons.GitFork).Size(13, 13).TextColor(pal.InkFaint).Shrink(0)
-		ui.Text(c, title).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		display.Badge(c, pal, display.BadgeSpec{Key: cardKey + "-badge", Text: badge, Tone: tone})
-	})
-}
-
 func (p *Plugin) buildStartedSpawnRow(c *ui.Context, pal theme.Palette, txt uiStrings, cardKey, title string, prop domain.Proposal) {
 	targetID := strings.TrimSpace(prop.StartedSessionID)
-	statusText, statusTone := p.statusLabelAndTone(targetID, txt)
+	st := p.inspectStartedRowStatus(targetID, txt)
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
+
+	borderCol := pal.LineSoft
+	iconSVG := icons.GitFork
+	iconCol := pal.Accent
+	titleCol := pal.Ink
+	bg := pal.Card
+	if st.failed {
+		borderCol = pal.Danger.Alpha(0.50)
+		iconSVG = icons.TriangleAlert
+		iconCol = pal.Danger
+		titleCol = pal.Danger
+		bg = pal.Danger.Alpha(0.10)
+	} else if st.running {
+		borderCol = pal.Accent.Alpha(0.35)
+	}
+
 	row := ui.ButtonBase(c.Key(cardKey)).FillWidth().MinHeight(34).Padding(theme.Space6, theme.Space10).
-		Radius(pal.RCard).Border(1, pal.LineSoft).AlignItems(ui.Center).
+		Radius(pal.RCard).Border(1, borderCol).AlignItems(ui.Center).Clip().
 		Label(title).Disabled(targetID == "").DimDisabled(false)
 	if targetID != "" {
 		row.Cursor(ui.CursorPointer)
 	}
-	bg := pal.Card
 	if targetID != "" && row.Pressed() {
 		bg = pal.Elevated
 	} else if targetID != "" && (row.Hovered() || row.Focused()) {
@@ -139,13 +129,16 @@ func (p *Plugin) buildStartedSpawnRow(c *ui.Context, pal theme.Palette, txt uiSt
 	}
 	p.hoverWrap(pal, row, bg)
 	row.Children(func() {
+		if st.running {
+			buildSpawnRunningShimmer(c, pal, cardKey+"-shimmer", reduced)
+		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Icon(c, icons.GitFork).Size(13.5, 13.5).TextColor(pal.Accent).Shrink(0)
+			ui.Icon(c, iconSVG).Size(13.5, 13.5).TextColor(iconCol).Shrink(0)
 			ui.Text(c, txt.cardStartedPrefix).FontSize(theme.FontCaption).TextColor(pal.InkMuted).SingleLine().Shrink(0)
 			ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if statusText != "" {
-				display.Badge(c, pal, display.BadgeSpec{Key: cardKey + "-st", Text: statusText, Tone: statusTone, Dot: true})
+				TextColor(titleCol).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if st.label != "" {
+				display.Badge(c, pal, display.BadgeSpec{Key: cardKey + "-st", Text: st.label, Tone: st.tone, Dot: true})
 			}
 			if targetID != "" {
 				ui.Icon(c, icons.ArrowUpRight).Size(13, 13).TextColor(pal.InkMuted).Shrink(0)
@@ -159,6 +152,14 @@ func (p *Plugin) buildStartedSpawnRow(c *ui.Context, pal theme.Palette, txt uiSt
 
 func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiStrings, cardKey, sessionID string, prop domain.Proposal) {
 	draft := p.ensureCardDraft(sessionID+":"+prop.ToolCallID, sessionID, prop.UseWorktree)
+	p.uiMu.Lock()
+	collapsed := draft.collapsed
+	p.uiMu.Unlock()
+	if collapsed {
+		p.buildCollapsedSpawnCard(c, pal, txt, cardKey, prop, draft)
+		return
+	}
+
 	reduced := pal.Reduced
 	if p.app != nil {
 		reduced = reduced || p.app.ReduceMotion(c)
@@ -166,7 +167,7 @@ func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiS
 
 	ui.Column(c.Key(cardKey)).FillWidth().Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
 		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		// 1. 头部：图标 + 标题 + 上下文语义徽标。
+		// 1. 头部：图标 + 标题 + 上下文语义徽标 + 本地收起按钮（区别于忽略/撤回）。
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 			ui.Icon(c, icons.GitFork).Size(14, 14).TextColor(pal.Accent).Shrink(0)
 			ui.Text(c, prop.Title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
@@ -176,6 +177,19 @@ func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiS
 				ctxLabel = txt.cardContextFork
 			}
 			display.Badge(c, pal, display.BadgeSpec{Key: cardKey + "-ctx", Text: ctxLabel, Tone: display.BadgeNeutral})
+			action.Button(c, pal, action.ButtonSpec{
+				Key:   cardKey + "-collapse",
+				Label: txt.cardCollapseBtn,
+				Icon:  icons.ChevronUp,
+				Tone:  action.ToneGhost,
+				Size:  action.SizeXS,
+				OnClick: func() {
+					p.uiMu.Lock()
+					draft.collapsed = true
+					p.uiMu.Unlock()
+					c.Invalidate()
+				},
+			})
 		})
 
 		// 2. 摘要或背景说明。
@@ -359,32 +373,4 @@ func (p *Plugin) ensureCardDraft(key, sessionID string, defaultWT bool) *cardDra
 		p.cardOpts[key] = st
 	}
 	return st
-}
-
-func (p *Plugin) statusLabelAndTone(sessionID string, txt uiStrings) (string, display.BadgeTone) {
-	if p.app == nil || strings.TrimSpace(sessionID) == "" {
-		return "", display.BadgeNeutral
-	}
-	sum, ok := p.app.FindSession(sessionID)
-	if !ok {
-		return "", display.BadgeNeutral
-	}
-	if sum.Archived {
-		return txt.statusArchived, display.BadgeNeutral
-	}
-	st := p.inspectLinkedSession(sum, p.svc.Now())
-	switch {
-	case st.waiting:
-		return txt.statusWaiting, display.BadgeWarning
-	case st.running:
-		return txt.statusRunning, display.BadgeInfo
-	case st.failed:
-		return txt.statusFailed, display.BadgeDanger
-	default:
-		return txt.statusDone, display.BadgeSuccess
-	}
-}
-
-func (*Plugin) hoverWrap(pal theme.Palette, el ui.Element, bg ui.Color) {
-	pal.Hover(el.Background(bg))
 }

@@ -20,16 +20,23 @@ type appearanceColorPreset struct {
 	id      string
 	label   string
 	accent  string
-	darkBg  string
-	darkFg  string
+	bg      string
+	fg      string
 	preview ui.Color
 }
 
-var appearanceColorPresets = []appearanceColorPreset{
-	{id: "plume", label: "Plume", accent: "#339CFF", darkBg: "#191919", darkFg: "#EEEEEE", preview: ui.Hex("#339CFF")},
-	{id: "graphite", label: "Graphite", accent: "#8E8E93", darkBg: "#1C1C1E", darkFg: "#F2F2F7", preview: ui.Hex("#8E8E93")},
-	{id: "moss", label: "Moss", accent: "#3ECF8E", darkBg: "#121614", darkFg: "#E6F2EC", preview: ui.Hex("#3ECF8E")},
-	{id: "ember", label: "Ember", accent: "#FF8B3D", darkBg: "#1A1412", darkFg: "#F5E9E2", preview: ui.Hex("#FF8B3D")},
+var lightAppearancePresets = []appearanceColorPreset{
+	{id: "plume-light", label: "Plume", accent: "#007AFF", bg: "#FFFFFF", fg: "#262626", preview: ui.Hex("#007AFF")},
+	{id: "paper", label: "Paper", accent: "#6E6E73", bg: "#FAF9F6", fg: "#242424", preview: ui.Hex("#6E6E73")},
+	{id: "sage", label: "Sage", accent: "#1F9D6B", bg: "#F4F9F6", fg: "#1B2B23", preview: ui.Hex("#1F9D6B")},
+	{id: "apricot", label: "Apricot", accent: "#E06D2B", bg: "#FBF7F4", fg: "#2D211B", preview: ui.Hex("#E06D2B")},
+}
+
+var darkAppearancePresets = []appearanceColorPreset{
+	{id: "plume", label: "Plume", accent: "#339CFF", bg: "#191919", fg: "#EEEEEE", preview: ui.Hex("#339CFF")},
+	{id: "graphite", label: "Graphite", accent: "#8E8E93", bg: "#1C1C1E", fg: "#F2F2F7", preview: ui.Hex("#8E8E93")},
+	{id: "moss", label: "Moss", accent: "#3ECF8E", bg: "#121614", fg: "#E6F2EC", preview: ui.Hex("#3ECF8E")},
+	{id: "ember", label: "Ember", accent: "#FF8B3D", bg: "#1A1412", fg: "#F5E9E2", preview: ui.Hex("#FF8B3D")},
 }
 
 type activeColorPickerSpec struct {
@@ -59,7 +66,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 		}
 	}
 
-	previewAccent := a.Prefs.ResolvedAccentColor()
+	previewAccent := a.Prefs.ResolvedAccentColorFor(darkMode)
 	if hasSkin {
 		previewAccent = p.Accent
 	}
@@ -107,12 +114,14 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 		})
 	})
 
-	// 2. 当前浅色/深色主题配色卡片（预设 + 强调色/背景/前景 + UI 字体 + 对比度 + 毛玻璃）。
+	// 2. 当前浅色/深色主题独立配色卡片（独立预设 + 强调色/背景/前景 + UI 字体 + 对比度 + 毛玻璃）。
 	groupTitle := m.SettingsAppearanceLightThemeGroup()
+	presets := lightAppearancePresets
 	if darkMode {
 		groupTitle = m.SettingsAppearanceDarkThemeGroup()
+		presets = darkAppearancePresets
 	}
-	accentHex := a.Prefs.AccentHex()
+	accentHex := a.Prefs.AccentHexFor(darkMode)
 	bgHex, fgHex := a.Prefs.LightBgHex(), a.Prefs.LightFgHex()
 	if darkMode {
 		bgHex, fgHex = a.Prefs.DarkBgHex(), a.Prefs.DarkFgHex()
@@ -134,9 +143,9 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 				return
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				for _, preset := range appearanceColorPresets {
+				for _, preset := range presets {
 					pr := preset
-					active := a.Prefs.AccentHex() == pr.accent && a.Prefs.DarkBgHex() == pr.darkBg
+					active := accentHex == pr.accent && bgHex == pr.bg && fgHex == pr.fg
 					dot := ui.ButtonBase(c.Key("color-preset-"+pr.id)).Size(24, 24).Radius(p.RSM).Center().
 						Cursor(ui.CursorPointer).Label(pr.label).Tooltip(pr.label)
 					if active {
@@ -146,9 +155,15 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 						ui.Box(c).Size(16, 16).Radius(p.RXS).Background(pr.preview).Border(1, p.Ink.Alpha(0.15))
 					})
 					dot.OnClick(func() {
-						a.Prefs.AccentColor = pr.accent
-						a.Prefs.DarkBackground = pr.darkBg
-						a.Prefs.DarkForeground = pr.darkFg
+						if darkMode {
+							a.Prefs.DarkAccentColor = pr.accent
+							a.Prefs.DarkBackground = pr.bg
+							a.Prefs.DarkForeground = pr.fg
+						} else {
+							a.Prefs.LightAccentColor = pr.accent
+							a.Prefs.LightBackground = pr.bg
+							a.Prefs.LightForeground = pr.fg
+						}
 						a.SavePreferences()
 						a.Bus.NotifyPopoutWindows()
 					})
@@ -158,7 +173,11 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 
 		kit.SettingsRow(c, m.SettingsAccentTitle(), "", p, func() {
 			a.buildColorFieldWithPicker(c, p, "set-color-accent", m.SettingsAccentTitle(), accentHex, hasSkin, func(hex string) {
-				a.Prefs.AccentColor = hex
+				if darkMode {
+					a.Prefs.DarkAccentColor = hex
+				} else {
+					a.Prefs.LightAccentColor = hex
+				}
 				a.SavePreferences()
 				a.Bus.NotifyPopoutWindows()
 			})
@@ -188,10 +207,10 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 			})
 		})
 
-		a.buildUIFontRow(c, p, m)
+		a.buildUIFontRow(c, p, m, darkMode)
 
 		kit.SettingsRow(c, m.SettingsContrastTitle(), m.SettingsContrastDetail(), p, func() {
-			val := a.Prefs.ContrastValue()
+			val := a.Prefs.ContrastValueFor(darkMode)
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				if !hasSkin {
 					form.Slider(c, p, form.SliderSpec{
@@ -202,7 +221,11 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 						Max:   1,
 						OnChange: func(next float64) {
 							rounded := math.Round(next*100) / 100
-							a.Prefs.Contrast = &rounded
+							if darkMode {
+								a.Prefs.DarkContrast = &rounded
+							} else {
+								a.Prefs.LightContrast = &rounded
+							}
 							a.SavePreferences()
 							a.Bus.NotifyPopoutWindows()
 						},

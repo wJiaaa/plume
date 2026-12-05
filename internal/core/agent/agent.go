@@ -62,23 +62,27 @@ type TurnRequest struct {
 	RemoveQueueItem     func(itemID string)
 }
 
+// CompactionProgress 透出压缩阶段进度事件，便于上层直接订阅而无需额外引入 compaction 子包。
+type CompactionProgress = compaction.ProgressEvent
+
 // TurnCallbacks 接收一轮多步对话中的流式增量、工具起止、插话与上下文压缩通知。
 type TurnCallbacks struct {
-	OnStepStart       func(step int, replySeq int)
-	OnStepSaved       func(step int, replySeq int)
-	OnSteered         func(item session.QueueItem, seq int)
-	OnCompaction      func(run session.CompactionRun)
-	OnContextEstimate func(est session.ContextEstimate)
-	OnText            func(string)
-	OnThinking        func(string)
-	OnReset           func()
-	OnToolUseStart    func(id, name string)
-	OnToolUseDelta    func(id, partialJSON string)
-	OnToolUse         func(llm.Content)
-	OnToolStart       func(call llm.Content)
-	OnToolOutputDelta func(id, chunk string)
-	OnToolDone        func(call llm.Content, result llm.Content)
-	OnRetry           func(llm.RetryNotice)
+	OnStepStart          func(step int, replySeq int)
+	OnStepSaved          func(step int, replySeq int)
+	OnSteered            func(item session.QueueItem, seq int)
+	OnCompaction         func(run session.CompactionRun)
+	OnCompactionProgress func(ev compaction.ProgressEvent)
+	OnContextEstimate    func(est session.ContextEstimate)
+	OnText               func(string)
+	OnThinking           func(string)
+	OnReset              func()
+	OnToolUseStart       func(id, name string)
+	OnToolUseDelta       func(id, partialJSON string)
+	OnToolUse            func(llm.Content)
+	OnToolStart          func(call llm.Content)
+	OnToolOutputDelta    func(id, chunk string)
+	OnToolDone           func(call llm.Content, result llm.Content)
+	OnRetry              func(llm.RetryNotice)
 }
 
 // TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号、停下原因与最终回复。
@@ -189,7 +193,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	var nextSyntheticNote string
 	pendingContinue := req.Continue
 	steeredInTurn := false
-	overflowStage := 0 // 0=未触发, 1=已临时收起老工具输出, 2=已回退并执行紧急压缩
+	var overflow compaction.OverflowState
 	retryingStep := false
 	var lastReqAt time.Time
 
@@ -200,10 +204,10 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			return result, err
 		}
 		history, ctxRec := a.projectRequestMessages(ctx, req.SessionID, rawHistory)
-		budget := compaction.ComputeBudget(req.WindowTokens)
-		usageSnap := compaction.ComputeContextUsageAfter(estimatedSystemTokens(ctxRec), compaction.EstimateToolsTokens(toolDefs), history, latestCompactedAt(ctxRec))
-		if compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
-			if cRes, cErr := a.CompactSession(ctx, model, req.SessionID, req.WindowTokens, false, false, "", lastReqAt, cb.OnCompaction); cErr == nil && cRes.Compacted {
+		budget := compaction.ComputeBudgetWithTiers(req.WindowTokens, compaction.PricingTiers(req.Pricing))
+		usageSnap := compaction.ComputeContextUsageAfter(estimatedSystemTokens(ctxRec), compaction.EstimateToolsTokens(toolDefs), history, max(latestCompactedAt(ctxRec), ctxRec.ViewsAt))
+		if overflow.Stage == 0 && compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
+			if cRes, cErr := a.compactTurnSession(ctx, model, req, cb, lastReqAt, "auto"); cErr == nil && cRes.Compacted {
 				if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
 					cb.OnContextEstimate(*cRes.Record.Estimate)
 				}
@@ -240,9 +244,10 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			opts.System = prepared.System
 		}
 		head := session.DraftHead{Provider: req.ProviderID, Model: req.ModelID, Timestamp: startedAt}
-		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, cb)
-		a.observeModelStep(turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
-		if a.tryRecoverContextOverflow(ctx, model, req, cb, history, &ctxRec, lastReqAt, modelErr, &overflowStage) {
+		stepCB := a.wrapStepCallbacks(turn, step, cb)
+		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
+		a.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
+		if a.tryRecoverContextOverflow(ctx, model, req, cb, turn, step, history, &ctxRec, modelErr, &overflow) {
 			if lc.OnStepRetry != nil {
 				lc.OnStepRetry(req.SessionID)
 			}
@@ -252,7 +257,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		if modelErr == nil && ctx.Err() == nil {
 			lastReqAt = time.Now()
-			overflowStage = 0
+			overflow.Reset()
 		}
 		pendingContinue = false
 		nextSyntheticNote = ""

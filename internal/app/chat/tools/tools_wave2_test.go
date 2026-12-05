@@ -1,0 +1,209 @@
+package tools
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/infra/locales"
+)
+
+func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
+	m := locales.In("")
+
+	if got := ToolCategory(&state.ToolCallEntry{Name: "symbol"}); got != "explore" {
+		t.Fatalf("symbol 应归入 explore，got=%q", got)
+	}
+	for _, name := range []string{"mcp_search", "mcp_call", "mcp__github__list_issues"} {
+		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got != "mcp" {
+			t.Fatalf("%s 应归入 mcp，got=%q", name, got)
+		}
+	}
+	for _, name := range []string{"bash_output", "monitor", "bg_delivery"} {
+		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got != "terminal" {
+			t.Fatalf("%s 应归入 terminal，got=%q", name, got)
+		}
+	}
+
+	cases := []struct {
+		tc      *state.ToolCallEntry
+		running bool
+		wantSub string
+	}{
+		{
+			tc:      &state.ToolCallEntry{Name: "bash_output", Details: json.RawMessage(`{"mergedCount":3,"jobDescription":"运行测试"}`)},
+			wantSub: "查看「运行测试」的输出（3 次）",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "bg_delivery", Details: json.RawMessage(`{"count":2}`)},
+			wantSub: "2 个后台命令结束",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "read_main_chat", Input: json.RawMessage(`{"limit":10}`)},
+			wantSub: "翻看主会话",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "control_main", Input: json.RawMessage(`{"action":"pause"}`)},
+			wantSub: "暂停主会话",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "send_to_session", Input: json.RawMessage(`{"title":"重构分支"}`)},
+			wantSub: "发给其他会话",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "monitor", Input: json.RawMessage(`{"description":"服务日志"}`)},
+			running: true,
+			wantSub: "监视中",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "monitor", Input: json.RawMessage(`{"description":"服务日志"}`)},
+			running: false,
+			wantSub: "已开始监视",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "cron_create", Input: json.RawMessage(`{"cron":"*/5 * * * *"}`)},
+			wantSub: "创建定时任务",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "schedule_wakeup", Input: json.RawMessage(`{"delay_seconds":30,"reason":"检查构建"}`)},
+			wantSub: "安排定时唤醒",
+		},
+	}
+	for _, tc := range cases {
+		lbl := FormatToolCallLabelFor(m, tc.tc, tc.running, "")
+		if !strings.Contains(lbl.plainText(), tc.wantSub) {
+			t.Errorf("%s (running=%v) label=%q, want substring %q", tc.tc.Name, tc.running, lbl.plainText(), tc.wantSub)
+		}
+	}
+
+	// MCP 连续调用合组标题应计次数；symbol 归入探索组计数。
+	mcpHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+		{Name: "mcp_search"},
+		{Name: "mcp__github__list_issues"},
+	}, 0, false)
+	if !strings.Contains(mcpHead, "2") || !strings.Contains(mcpHead, "MCP") {
+		t.Fatalf("连续 MCP 工具合组标题应计次数，got=%q", mcpHead)
+	}
+	symHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+		{Name: "read"},
+		{Name: "symbol"},
+	}, 0, false)
+	if !strings.Contains(symHead, "查看符号") {
+		t.Fatalf("symbol 归入探索组应汇总符号查看次数，got=%q", symHead)
+	}
+}
+
+func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
+	m := locales.In("")
+	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+
+	// 1. ask_user 区分「已取消」(denied) 与「没人回答」(unanswered)，均非错误。
+	deniedSpans := toolMarkSpans(m, toolMarks{status: "denied"}, 12, p)
+	unansweredSpans := toolMarkSpans(m, toolMarks{status: "unanswered"}, 12, p)
+	stoppedSpans := toolMarkSpans(m, toolMarks{status: "stopped"}, 12, p)
+	joinSpans := func(sp []ui.Span) string {
+		var b strings.Builder
+		for _, s := range sp {
+			b.WriteString(s.Text)
+		}
+		return b.String()
+	}
+	if got := joinSpans(deniedSpans); !strings.Contains(got, m.ToolStatusCanceled()) {
+		t.Fatalf("denied 应显示「已取消」，got=%q", got)
+	}
+	if got := joinSpans(unansweredSpans); !strings.Contains(got, "没人回答") {
+		t.Fatalf("unanswered 应显示「没人回答」，got=%q", got)
+	}
+	if got := joinSpans(stoppedSpans); !strings.Contains(got, m.ToolStatusStopped()) {
+		t.Fatalf("stopped 应显示「已停止」，got=%q", got)
+	}
+
+	// 2. 已取消的定时唤醒与已停止后台任务返回 "stopped" 状态。
+	wm := wakeups.NewManager(nil, nil)
+	defer wm.Close()
+	if _, _, err := wm.ScheduleWakeup("s1", "call-w1", 60, "check", "测试唤醒"); err != nil {
+		t.Fatalf("schedule wakeup: %v", err)
+	}
+	wm.CancelSession("s1")
+	a := &state.App{
+		AgentRuntime: state.AgentRuntimeState{
+			Wakeups: wm,
+		},
+	}
+	v := &view{App: a}
+	if got := v.effectiveToolCallStatus("s1", &state.ToolCallEntry{Id: "call-w1", Name: "schedule_wakeup", Done: true}); got != "stopped" {
+		t.Fatalf("已取消定时唤醒应返回 stopped，got=%q", got)
+	}
+	if got := v.effectiveToolCallStatus("s1", &state.ToolCallEntry{Id: "call-m1", Name: "monitor", Done: true, Details: json.RawMessage(`{"cancelled":true}`)}); got != "stopped" {
+		t.Fatalf("details.cancelled 的 monitor 应返回 stopped，got=%q", got)
+	}
+
+	// 3. 详情渲染：后台任务终态文案（在后台跑完了 / 在后台失败 / 已停止）
+	mgr := bgjobs.NewManager(nil, nil, nil)
+	defer mgr.CloseAll()
+	a.AgentRuntime.BgJobs = mgr
+	snap, err := mgr.Launch(bgjobs.LaunchRequest{
+		SessionID:  "s1",
+		ToolCallID: "tc-bg",
+		Command:    "true",
+		Kind:       bgjobs.KindCommand,
+	})
+	if err != nil {
+		t.Fatalf("launch bg job: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur, ok := mgr.JobByToolCall("s1", "tc-bg"); ok && cur.Status != bgjobs.StatusRunning {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	notice, _ := v.bgJobTerminalStatusNotice("s1", &state.ToolCallEntry{
+		Id:      "tc-bg",
+		Name:    "bash",
+		Done:    true,
+		Details: json.RawMessage(`{"job_id":"` + snap.ID + `"}`),
+	}, p)
+	if !strings.Contains(notice, "在后台跑完了") {
+		t.Fatalf("已完成后台任务终态文案应包含「在后台跑完了」，got=%q", notice)
+	}
+}
+
+func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Approvals: []*state.PendingApproval{
+			{
+				Req: agent.ApprovalRequest{
+					ID:        "ap-mcp-1",
+					SessionID: "s1",
+					ToolName:  "mcp__github__create_issue",
+					Summary:   "创建 GitHub Issue",
+					Detail:    `{"repo":"plume","title":"修复渲染","labels":["ui","p1"]}`,
+				},
+				ExpiresAt: time.Now().Add(time.Minute),
+			},
+		},
+	}
+	v := &view{App: a}
+	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		v.buildApprovalBannerFor(c, p, cp)
+	}, 760, 420)
+	tt.Frame()
+	joined := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, `"repo": "plume"`) || !strings.Contains(joined, `"title": "修复渲染"`) {
+		t.Fatalf("非 bash/非 diff 审批卡应渲染格式化 JSON 语法高亮代码框，画面=%q", tt.Texts())
+	}
+}

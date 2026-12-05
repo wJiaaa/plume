@@ -3,7 +3,6 @@ package overlays
 
 import (
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -27,7 +26,13 @@ func (a *view) ensureEnvRegistry() *envreg.Registry {
 	return a.AgentRuntime.EnvRegistry
 }
 
-func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host envview.Host, includeDetails bool) envreg.ProviderContext {
+func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host envview.Host, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envreg.ProviderContext {
+	if envState == nil {
+		envState = &a.EnvCard
+	}
+	if envRt == nil {
+		envRt = &a.AgentRuntime.EnvRuntime
+	}
 	sid := host.SessionID
 	proj := a.ProjectForSession(sid)
 	projectID := ""
@@ -66,10 +71,12 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		runInfo = a.AgentRuntime.RunningScripts[sid]
 	}
 	compCount := 0
-	if a.Views != nil {
+	if sid != "" {
 		if sv := a.Views[sid]; sv != nil {
 			compCount = len(sv.CompactionRuns)
 		}
+	} else if sv := a.CurrentView(); sv != nil {
+		compCount = len(sv.CompactionRuns)
 	}
 	openExt := func(rawURL string) error {
 		err := mygo.Shell.OpenExternal(rawURL)
@@ -80,8 +87,8 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	}
 	ctx := envreg.ProviderContext{
 		Messages:          m,
-		EnvState:          &a.EnvCard,
-		Runtime:           &a.AgentRuntime.EnvRuntime,
+		EnvState:          envState,
+		Runtime:           envRt,
 		Host:              host,
 		ProjectID:         projectID,
 		Scripts:           scList,
@@ -100,6 +107,10 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	if !includeDetails {
 		return ctx
 	}
+	if len(jobs) > 0 && a.Bus.TriggerEndpointDiscovery != nil {
+		a.Bus.TriggerEndpointDiscovery(sid)
+	}
+	fromPopout := a.RenderPopout != nil
 	ctx.OnRunScript = func(sc corescripts.ProjectScript) {
 		if a.Bus.RunProjectScript != nil {
 			a.Bus.RunProjectScript(c, sid, projectID, host.CWD, sc.ID)
@@ -110,14 +121,21 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 			a.Bus.StopProjectScript(sid, info.JobID)
 		}
 	}
-	ctx.OnEditScript = func(_ corescripts.ProjectScript) {
+	ctx.OnEditScript = func(sc corescripts.ProjectScript) {
+		if a.Bus.OpenScriptEditor != nil {
+			a.Bus.OpenScriptEditor(projectID, sc.ID)
+			a.focusMainWindowIf(fromPopout)
+			return
+		}
 		if a.Bus.OpenScriptsSettings != nil {
 			a.Bus.OpenScriptsSettings(projectID)
+			a.focusMainWindowIf(fromPopout)
 		}
 	}
 	ctx.OnAddScript = func() {
 		if a.Bus.OpenScriptsSettings != nil {
 			a.Bus.OpenScriptsSettings(projectID)
+			a.focusMainWindowIf(fromPopout)
 		}
 	}
 	ctx.OnImportScript = func(cand corescripts.ProjectScript) {
@@ -141,6 +159,7 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		}
 		if a.Bus.OpenTasksPanel != nil {
 			a.Bus.OpenTasksPanel(c, jobID)
+			a.focusMainWindowIf(fromPopout)
 		}
 	}
 	ctx.OnStopJob = func(_, jobID string) {
@@ -164,55 +183,10 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	ctx.OnOpenTrace = func(targetSID string) {
 		if a.Bus.OpenTracePanel != nil {
 			a.Bus.OpenTracePanel(c, targetSID)
+			a.focusMainWindowIf(fromPopout)
 		}
 	}
 	return ctx
-}
-
-const repoScriptsCacheTTL = 10 * time.Second
-
-// loadCachedImportableScripts 异步只读缓存仓库根目录 .plume/scripts.json 中的可导入脚本，
-// 绝不每帧扫盘且绝不自动执行；已配置的脚本按名称去重过滤。
-func (a *view) loadCachedImportableScripts(projectRoot string, configured []corescripts.ProjectScript) []corescripts.ProjectScript {
-	root := strings.TrimSpace(projectRoot)
-	if root == "" {
-		return nil
-	}
-	cache := &a.AgentRuntime.RepoScriptsCache
-	fresh := cache.Root == root && !cache.At.IsZero() && time.Since(cache.At) < repoScriptsCacheTTL
-	if !fresh && (!cache.Loading || cache.Root != root) {
-		if cache.Root != root {
-			cache.Root = root
-			cache.Scripts = nil
-			cache.At = time.Time{}
-		}
-		cache.Gen++
-		gen := cache.Gen
-		if a.Update == nil {
-			res := corescripts.LoadRepoScripts(root)
-			cache.Scripts = res.Scripts
-			cache.At = time.Now()
-			cache.Loading = false
-		} else {
-			cache.Loading = true
-			update := a.Update
-			go func() {
-				res := corescripts.LoadRepoScripts(root)
-				update(func() {
-					if a.AgentRuntime.RepoScriptsCache.Gen != gen {
-						return
-					}
-					a.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
-					a.AgentRuntime.RepoScriptsCache.At = time.Now()
-					a.AgentRuntime.RepoScriptsCache.Loading = false
-				})
-			}()
-		}
-	}
-	if cache.Root != root || len(cache.Scripts) == 0 {
-		return nil
-	}
-	return corescripts.FilterImportableScripts(configured, cache.Scripts)
 }
 
 // isHiddenSubsessionSummary 判断会话是否为隐藏真子会话（兼容 M2 会话模型收敛前后），供环境卡与通知归并共用。
@@ -311,19 +285,36 @@ func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildEnvironmentToggleFor(c *ui.Context, p theme.Palette, sessionID, keyPrefix string, focused bool) {
+	a.buildEnvironmentToggleWithState(c, p, sessionID, keyPrefix, focused, &a.EnvCard, &a.AgentRuntime.EnvRuntime)
+}
+
+func (a *view) buildEnvironmentToggleForPane(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	if cp == nil || cp.SessionID == "" {
+		return
+	}
+	a.buildEnvironmentToggleWithState(c, p, cp.SessionID, cp.ID+"-", true, a.EnvCardStateFor(cp), a.EnvRuntimeStateFor(cp))
+}
+
+func (a *view) buildEnvironmentToggleWithState(c *ui.Context, p theme.Palette, sessionID, keyPrefix string, focused bool, envState *envview.State, envRt *envreg.RuntimeState) {
 	if sessionID == "" {
 		return
+	}
+	if envState == nil {
+		envState = &a.EnvCard
+	}
+	if envRt == nil {
+		envRt = &a.AgentRuntime.EnvRuntime
 	}
 	m := locales.In(c.Locale())
 	var sv *state.SessionView
 	if a.Views != nil {
 		sv = a.Views[sessionID]
 	}
-	host := a.environmentHostFor(c, m, sessionID, sv, false)
-	ctx := a.environmentProviderCtx(c, m, host, false)
+	host := a.environmentHostFor(c, m, sessionID, sv, envState, envRt, false)
+	ctx := a.environmentProviderCtx(c, m, host, envState, envRt, false)
 	reg := a.ensureEnvRegistry()
 	extra := a.pluginEnvironmentSections(m, host, ctx.ProjectID)
-	if len(extra) == 0 && keyPrefix == "" && focused {
+	if len(extra) == 0 && keyPrefix == "" && focused && envState == &a.EnvCard {
 		reg.BuildToggle(c, p, ctx)
 		return
 	}
@@ -339,7 +330,7 @@ func (a *view) buildEnvironmentToggleFor(c *ui.Context, p theme.Palette, session
 		})
 	}
 	snaps = mergeEnvironmentSections(snaps, extra)
-	envview.BuildToggleScoped(c, p, m, &a.EnvCard, host, snaps, keyPrefix, focused)
+	envview.BuildToggleScoped(c, p, m, envState, host, snaps, keyPrefix, focused)
 }
 
 func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
@@ -352,26 +343,28 @@ func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width 
 	if sid == "" || sv == nil {
 		return
 	}
-	a.EnvCard.SyncStageWidth(width)
+	envState := a.EnvCardStateFor(a.RenderPane)
+	envRt := a.EnvRuntimeStateFor(a.RenderPane)
+	envState.SyncStageWidth(width)
 	prefs := a.Prefs.EnvironmentCardPrefs()
-	mode := envview.ResolveCardMode(a.EnvCard.LastStageWidth)
-	if !a.EnvCard.DockedActive && !a.EnvCard.IsEffectiveOpen(mode, prefs) {
-		progress, moving, _ := a.EnvCard.Motion.Sample(c.Now())
+	mode := envview.ResolveCardMode(envState.LastStageWidth)
+	if !envState.DockedActive && !envState.IsEffectiveOpen(mode, prefs) {
+		progress, moving, _ := envState.Motion.Sample(c.Now())
 		if !moving && progress <= 0.001 {
-			a.EnvCard.ResetForSession(sid, a.SessionCWD(sid))
-			a.EnvCard.LastCardHeight = 0
-			a.EnvCard.OverlayVisible = false
-			a.AgentRuntime.EnvRuntime.CloseMenus()
+			envState.ResetForSession(sid, a.SessionCWD(sid))
+			envState.LastCardHeight = 0
+			envState.OverlayVisible = false
+			envRt.CloseMenus()
 			return
 		}
 	}
 	m := locales.In(c.Locale())
-	host := a.environmentHostFor(c, m, sid, sv, true)
+	host := a.environmentHostFor(c, m, sid, sv, envState, envRt, true)
 	host.Mode = mode
-	ctx := a.environmentProviderCtx(c, m, host, true)
+	ctx := a.environmentProviderCtx(c, m, host, envState, envRt, true)
 	reg := a.ensureEnvRegistry()
 	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
-	envview.BuildCard(c, p, m, &a.EnvCard, host, width, sections)
+	envview.BuildCard(c, p, m, envState, host, width, sections)
 }
 
 func (a *view) buildEnvironmentOverlays(c *ui.Context, p theme.Palette) {
@@ -380,9 +373,23 @@ func (a *view) buildEnvironmentOverlays(c *ui.Context, p theme.Palette) {
 		a.AgentRuntime.EnvRuntime.CloseMenus()
 		return
 	}
+	a.buildEnvironmentOverlaysFor(c, p, a.ActivePane())
+}
+
+func (a *view) buildEnvironmentOverlaysFor(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	sid := a.CurrentID
+	if cp != nil && cp.SessionID != "" {
+		sid = cp.SessionID
+	}
+	envState := a.EnvCardStateFor(cp)
+	envRt := a.EnvRuntimeStateFor(cp)
+	if sid == "" || envState == nil {
+		return
+	}
+	sv := a.Views[sid]
 	m := locales.In(c.Locale())
-	host := a.environmentHost(c, m, true)
-	ctx := a.environmentProviderCtx(c, m, host, true)
+	host := a.environmentHostFor(c, m, sid, sv, envState, envRt, true)
+	ctx := a.environmentProviderCtx(c, m, host, envState, envRt, true)
 	reg := a.ensureEnvRegistry()
 	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
 	reg.BuildOverlays(c, p, ctx, sections)

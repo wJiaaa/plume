@@ -4,6 +4,7 @@
 package memory
 
 import (
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -333,5 +334,205 @@ func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T)
 	tester.Frame()
 	if scanCount != 4 {
 		t.Fatalf("切换工作区目录后应立即重扫，got=%d", scanCount)
+	}
+}
+
+func TestMemoryPageSummarizeModelSelectorPersistsAndFollowsDefault(t *testing.T) {
+	store := corememory.NewStore(t.TempDir(), nil)
+	st := StateFor(nil)
+	var callbackModels []string
+	host := Host{
+		Store:   store,
+		Reduced: true,
+		Models: []ModelChoice{
+			{ID: "anthropic/claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic"},
+			{ID: "openai/gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI"},
+		},
+		OnSettingsChanged: func(cfg corememory.Settings) {
+			callbackModels = append(callbackModels, cfg.SummarizeModel)
+		},
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildMemoryPage(c, p, st, host)
+		BuildMemoryOverlays(c, p, st, host)
+	}, 920, 960)
+	tester.Frame()
+
+	// 初始为「跟随默认模型」。
+	if _, ok := tester.Find("记忆整理模型"); !ok {
+		t.Fatalf("记忆设置页应渲染「记忆整理模型」设置项，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("跟随默认模型"); !ok {
+		t.Fatalf("未设置整理模型时应展示「跟随默认模型」，texts=%v", tester.Texts())
+	}
+
+	// 打开选择器并选择 Claude Haiku 4.5，验证立即写回并持久化。
+	clickModelSelect := func() {
+		t.Helper()
+		for _, info := range tester.AccessAll() {
+			if info.Name == "记忆整理模型" && (info.Role == ui.RoleButton || info.Role == ui.RoleComboBox) {
+				tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				return
+			}
+		}
+		t.Fatalf("找不到可点击的「记忆整理模型」选择器控件，access=%+v", tester.AccessAll())
+	}
+	clickModelSelect()
+	tester.Frame()
+	if !st.ModelMenuOpen || !st.HasChildOverlay() {
+		t.Fatalf("点击选择器后应打开模型下拉浮层：open=%v", st.ModelMenuOpen)
+	}
+	if err := tester.Click("记忆整理模型 · Claude Haiku 4.5"); err != nil {
+		t.Fatalf("选择 Claude Haiku 4.5 失败：%v", err)
+	}
+	tester.Frame()
+	saved, err := store.Settings()
+	if err != nil || saved.SummarizeModel != "anthropic/claude-haiku-4-5" || st.Settings.SummarizeModel != "anthropic/claude-haiku-4-5" {
+		t.Fatalf("选择后应立即持久化 SummarizeModel：err=%v saved=%+v state=%+v", err, saved, st.Settings)
+	}
+
+	// 再次切回「跟随默认模型」，验证写回空串并持久化。
+	clickModelSelect()
+	tester.Frame()
+	if err := tester.Click("记忆整理模型 · 跟随默认模型"); err != nil {
+		t.Fatalf("切回跟随默认模型失败：%v", err)
+	}
+	tester.Frame()
+	saved, err = store.Settings()
+	if err != nil || saved.SummarizeModel != "" || len(callbackModels) != 2 || callbackModels[1] != "" {
+		t.Fatalf("切回跟随默认模型后应持久化空值：err=%v saved=%+v callbacks=%v", err, saved, callbackModels)
+	}
+}
+
+func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
+	store := corememory.NewStore(t.TempDir(), nil)
+	projA := filepath.Join(t.TempDir(), "Eim")
+	projB := filepath.Join(t.TempDir(), "Plume")
+	for _, dir := range []string{projA, projB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("创建项目目录失败：%v", err)
+		}
+	}
+	if _, err := store.AddUserEntry("回答始终简洁明了"); err != nil {
+		t.Fatalf("写入用户记忆失败：%v", err)
+	}
+	if _, err := store.Learn(corememory.LearnInput{ProjectCWD: projA, Entry: "Eim 使用 pnpm 构建"}); err != nil {
+		t.Fatalf("写入 Eim learned.md 失败：%v", err)
+	}
+	if _, err := store.Learn(corememory.LearnInput{ProjectCWD: projB, Entry: "Plume 所有 Go 命令需设 GOWORK=off"}); err != nil {
+		t.Fatalf("写入 Plume learned.md 失败：%v", err)
+	}
+
+	st := StateFor(nil)
+	host := Host{
+		Store:        store,
+		WorkspaceDir: projA,
+		Projects: []ProjectChoice{
+			{ID: "p-eim", Name: "Eim", RootPath: projA},
+			{ID: "p-plume", Name: "Plume", RootPath: projB},
+		},
+		Models: []ModelChoice{
+			{ID: "anthropic/claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic"},
+		},
+		Reduced: true,
+	}
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 24, 28).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
+				BuildMemoryPage(c, p, st, host)
+			})
+		})
+		BuildMemoryOverlays(c, p, st, host)
+	}, 800, 1080)
+	tester.Frame()
+
+	// 验证紧凑自适应项目切换按钮已嵌入项目记忆卡片顶栏，短项目名不再撑成 240px 空壳。
+	var wsBounds ui.Rect
+	foundWS := false
+	for _, info := range tester.AccessAll() {
+		if info.Name == "项目工作区" && (info.Role == ui.RoleButton || info.Role == ui.RoleComboBox) {
+			wsBounds = info.Bounds
+			foundWS = true
+			break
+		}
+	}
+	if !foundWS {
+		t.Fatalf("找不到项目工作区切换按钮，access=%+v", tester.AccessAll())
+	}
+	if wsBounds.W <= 0 || wsBounds.W >= 180 {
+		t.Fatalf("短项目名 Eim 的项目切换按钮应自适应紧凑宽度（<180px），got W=%.1f", wsBounds.W)
+	}
+
+	previewDir := strings.TrimSpace(os.Getenv("MEMORY_PREVIEW_DIR"))
+	savePNG := func(name string) {
+		if previewDir == "" {
+			return
+		}
+		if err := os.MkdirAll(previewDir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", previewDir, err)
+		}
+		f, err := os.Create(filepath.Join(previewDir, name))
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tester.Image()); err != nil {
+			t.Fatalf("encode %s: %v", name, err)
+		}
+	}
+	savePNG("memory_dark_closed.png")
+
+	// 打开项目切换浮层时应关闭模型菜单，并展示带路径副标题的项目选项。
+	st.ModelMenuOpen = true
+	tester.ClickAt(wsBounds.X+wsBounds.W/2, wsBounds.Y+wsBounds.H/2)
+	tester.Frame()
+	tester.Advance(250 * time.Millisecond)
+	tester.Frame()
+	if !st.ProjectMenuOpen || st.ModelMenuOpen {
+		t.Fatalf("点击项目切换按钮后应打开项目菜单并关闭模型菜单：proj=%v model=%v", st.ProjectMenuOpen, st.ModelMenuOpen)
+	}
+	savePNG("memory_dark_open.png")
+
+	if err := tester.Click("项目工作区 · Plume"); err != nil {
+		t.Fatalf("切换至 Plume 项目失败：%v", err)
+	}
+	tester.Frame()
+	if st.ProjectMenuOpen {
+		t.Fatal("选择项目后应关闭项目下拉浮层")
+	}
+	if !strings.Contains(st.Project.LearnedRaw, "GOWORK=off") {
+		t.Fatalf("切换到 Plume 后应加载 Plume 的 learned.md，got=%q", st.Project.LearnedRaw)
+	}
+
+	// 浅色主题独立渲染核验。
+	lightP := theme.Compute(false, theme.AccentBlue, 0.5)
+	lightP.Reduced = true
+	lightTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(lightP.Shell)
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 24, 28).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
+				BuildMemoryPage(c, lightP, st, host)
+			})
+		})
+		BuildMemoryOverlays(c, lightP, st, host)
+	}, 800, 1080)
+	lightTester.Frame()
+	if previewDir != "" {
+		f, err := os.Create(filepath.Join(previewDir, "memory_light_switched.png"))
+		if err != nil {
+			t.Fatalf("create light png: %v", err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, lightTester.Image()); err != nil {
+			t.Fatalf("encode light png: %v", err)
+		}
 	}
 }

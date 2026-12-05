@@ -262,18 +262,25 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 			}
 			caption, line := filelink.MarkdownFileLinkCaption(ref, label)
 			file := markdown.FileLink{Label: caption, Line: line, Tooltip: filelink.MarkdownFileRefTooltip(ref)}
+			popoutPaneID := ""
+			if a.IsPopoutPaneID(b.PaneID) {
+				popoutPaneID = b.PaneID
+			} else if a.RenderPopout != nil {
+				popoutPaneID = a.RenderPopout.EnsurePane().ID
+			}
+			fromPopout := popoutPaneID != ""
 			if len(ref.Choices) > 1 {
 				file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.Choices))
 				for _, choice := range ref.Choices {
 					choice := choice
 					file.Choices = append(file.Choices, markdown.FileLinkChoice{
 						Label:   markdownChoiceLabel(ref, choice),
-						OnClick: func() { a.openMarkdownFile(c, ref.WithChoice(choice)) },
+						OnClick: func() { a.openMarkdownFileFor(c, ref.WithChoice(choice), fromPopout) },
 					})
 				}
 				return file, true
 			}
-			file.OnClick = func() { a.openMarkdownFile(c, ref) }
+			file.OnClick = func() { a.openMarkdownFileFor(c, ref, fromPopout) }
 			if filelink.IsAppBundlePath(ref.AbsPath) {
 				file.Actions = []markdown.FileLinkAction{
 					{Label: b.Msgs.SettingsRevealInFinder(), Icon: icons.CornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.AbsPath) }},
@@ -295,6 +302,9 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 				title = info.Title
 			}
 			a.Bus.OpenMarkdownImageLightbox(b.Cwd, b.MsgID, info.URL, title)
+			if a.Lightbox != nil && a.IsPopoutPaneID(b.PaneID) {
+				a.Lightbox.PaneID = b.PaneID
+			}
 		}
 		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 			switch d.Block(i).Kind {
@@ -312,22 +322,19 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 		}
 	}
 
-	a.bindMarkdownLinkHandlers(c, opts, cwd, sessionID, b.Msgs, b.Svc)
+	a.bindMarkdownLinkHandlers(c, opts, cwd, sessionID, b.PaneID, b.Msgs, b.Svc)
 
-	opts.ImageScope = ""
-	// 统一复用加固后的 markdown.FileImages：禁止绝对路径/file://穿越与越界软链，且受常规文件与 20 MiB 上限保护。
+	opts.SetAllowRemoteImages(false)
+	opts.ImageScope = "local"
 	if cwd != "" {
-		if b.LoadImageFn == nil || b.LoadImageDir != cwd {
-			b.LoadImageDir = cwd
-			b.LoadImageFn = markdown.FileImages(cwd)
-		}
 		opts.ImageScope = filepath.Clean(cwd)
-		opts.LoadImage = b.LoadImageFn
-		opts.OpenImage = b.OpenImageFn
-		opts.OnImageClick = nil
-	} else {
-		opts.LoadImage = nil
-		opts.OpenImage = nil
-		opts.OnImageClick = nil
 	}
+	// 对话回复支持相对路径、本机绝对路径与本机软链（统一受 workspace.IsSafeLocalPreviewPath 校验），远程图维持链接胶囊。
+	if b.LoadImageFn == nil || b.LoadImageDir != cwd {
+		b.LoadImageDir = cwd
+		b.LoadImageFn = a.replyImageLoader(cwd)
+	}
+	opts.LoadImage = b.LoadImageFn
+	opts.OpenImage = b.OpenImageFn
+	opts.OnImageClick = nil
 }

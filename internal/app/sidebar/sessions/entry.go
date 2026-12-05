@@ -137,6 +137,11 @@ func SessionIsActivelyRunningOrWaiting(a *state.App, id string) bool {
 	return (&view{App: a}).sessionIsActivelyRunningOrWaiting(id)
 }
 
+// HasRunningSessionOrSubsessions 校验目标会话或其名下全部隐藏子会话（含子 Agent / 侧边聊天）是否有任意活跃轮次。
+func HasRunningSessionOrSubsessions(a *state.App, id string) bool {
+	return (&view{App: a}).hasRunningSessionOrSubsessions(id)
+}
+
 // SessionStatusRollup 返回指定会话及其隐藏子会话树的聚合状态（waiting > running > failed > done）。
 func SessionStatusRollup(a *state.App, id string) SessionRollupStatus {
 	return (&view{App: a}).sessionStatusRollup(id)

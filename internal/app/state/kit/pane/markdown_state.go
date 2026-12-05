@@ -195,6 +195,7 @@ func (c *WorkspaceFileRefCache) mirror(slot *fileRefSlot) {
 
 // FileCandidatesMenuState 保存同名模糊文件签被点击后的候选路径浮层状态。
 type FileCandidatesMenuState struct {
+	PaneID     string
 	Raw        string
 	Line       int
 	Candidates []string

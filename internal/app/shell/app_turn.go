@@ -376,3 +376,17 @@ func (a *app) scheduleIdleCompactionForView(view *state.SessionView) {
 func (a *app) recordTouchedFile(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string) {
 	sessionops.RecordTouchedFile(view, cwd, toolName, input, diffPath)
 }
+
+func (a *app) newMessage(mine bool, text string, at time.Time) *state.ChatMessage {
+	a.NextMsgID++
+	return &state.ChatMessage{Id: a.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
+}
+
+func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
+	return sessionops.StoredMessage(&a.App, rec)
+}
+
+// reloadSessions 重读侧栏的会话列表：新建会话、一轮结束后标题和顺序会变。
+func (a *app) reloadSessions() {
+	sessionops.ReloadSessions(&a.App)
+}

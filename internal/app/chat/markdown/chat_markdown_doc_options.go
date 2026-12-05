@@ -57,32 +57,33 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 		}
 		m.EditItems()
 	}
-	opts.ImageScope = ""
+	opts.SetAllowRemoteImages(true)
+	opts.ImageScope = "doc-local"
 	if docDir != "" {
-		opts.ImageScope = filepath.Clean(docDir)
-		opts.LoadImage = markdown.FileImages(docDir)
-		opts.OpenImage = func(info markdown.ImageInfo) {
-			resolved, err := markdown.FileImagePath(docDir, info.URL)
-			if err != nil {
-				return
-			}
-			title := info.Title
-			if title == "" {
-				title = info.Alt
-			}
-			a.Bus.OpenSingleMarkdownImageLightbox(docDir, resolved, title)
+		opts.ImageScope = "doc:" + filepath.Clean(docDir)
+	}
+	validate := localImagePathValidator(a.App, docDir)
+	opts.LoadImage = a.documentImageLoader(docDir)
+	openDocImg := func(rawURL, title string) {
+		if isHTTPSURL(rawURL) {
+			svc.OpenURL(rawURL)
+			return
 		}
-		opts.OnImageClick = func(dest, alt string) {
-			resolved, err := markdown.FileImagePath(docDir, dest)
-			if err != nil {
-				return
-			}
-			a.Bus.OpenSingleMarkdownImageLightbox(docDir, resolved, alt)
+		resolved, err := markdown.LocalFileImagePath(docDir, rawURL, validate)
+		if err != nil {
+			return
 		}
-	} else {
-		opts.LoadImage = nil
-		opts.OpenImage = nil
-		opts.OnImageClick = nil
+		a.Bus.OpenSingleMarkdownImageLightbox(docDir, resolved, title)
+	}
+	opts.OpenImage = func(info markdown.ImageInfo) {
+		title := info.Title
+		if title == "" {
+			title = info.Alt
+		}
+		openDocImg(info.URL, title)
+	}
+	opts.OnImageClick = func(dest, alt string) {
+		openDocImg(dest, alt)
 	}
 	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {

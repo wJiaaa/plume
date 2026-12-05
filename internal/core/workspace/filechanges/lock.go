@@ -19,18 +19,23 @@ var (
 	ErrMissingSnapshot = errors.New("部分文件变更快照缺失或已过期，无法自动退回")
 )
 
-// ChangeLock 是整个 Agent 实例共享的唯一互斥锁，按工作区目录跟踪在途回合，防止撤销期间并发写盘同时不误拦无关项目会话。
+// ChangeLock 是整个 Agent 实例共享的唯一互斥锁，按工作区目录跟踪在途回合与非只读后台命令，防止撤销期间并发写盘同时不误拦无关项目会话。
 type ChangeLock struct {
 	mu            sync.Mutex
 	undoing       bool
 	mutations     int
 	nextPromptID  uint64
 	activePrompts map[uint64]string
+	nextBgMutID   uint64
+	bgMutations   map[uint64]string
 }
 
 // NewChangeLock 创建全局文件变更并发控制锁。
 func NewChangeLock() *ChangeLock {
-	return &ChangeLock{activePrompts: map[uint64]string{}}
+	return &ChangeLock{
+		activePrompts: map[uint64]string{},
+		bgMutations:   map[uint64]string{},
+	}
 }
 
 // BeginMutation 在 write/edit 或非只读 bash 命令执行前占位；正在撤销时返回 ErrUndoBusy。
@@ -52,6 +57,34 @@ func (l *ChangeLock) BeginMutation() (func(), error) {
 			if l.mutations > 0 {
 				l.mutations--
 			}
+			l.mu.Unlock()
+		})
+	}, nil
+}
+
+// BeginBackgroundMutation 在启动非只读后台命令前按工作区目录占位：
+// 正在撤销时返回 ErrUndoBusy；运行期间仅拦截同项目/嵌套目录或全局撤销，不误拦无关项目，释放函数经 sync.Once 保证幂等。
+func (l *ChangeLock) BeginBackgroundMutation(cwd string) (func(), error) {
+	if l == nil {
+		return func() {}, nil
+	}
+	l.mu.Lock()
+	if l.undoing {
+		l.mu.Unlock()
+		return nil, ErrUndoBusy
+	}
+	if l.bgMutations == nil {
+		l.bgMutations = map[uint64]string{}
+	}
+	l.nextBgMutID++
+	id := l.nextBgMutID
+	l.bgMutations[id] = cwd
+	l.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			delete(l.bgMutations, id)
 			l.mu.Unlock()
 		})
 	}, nil
@@ -114,6 +147,16 @@ func (l *ChangeLock) BeginUndoFor(targetCWD string) (func(), error) {
 			activeCWDs = append(activeCWDs, c)
 		}
 		if HasOverlappingRunningSession(targetCWD, activeCWDs) {
+			l.mu.Unlock()
+			return nil, ErrUndoRunning
+		}
+	}
+	if len(l.bgMutations) > 0 {
+		bgCWDs := make([]string, 0, len(l.bgMutations))
+		for _, c := range l.bgMutations {
+			bgCWDs = append(bgCWDs, c)
+		}
+		if HasOverlappingRunningSession(targetCWD, bgCWDs) {
 			l.mu.Unlock()
 			return nil, ErrUndoRunning
 		}

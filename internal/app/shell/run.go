@@ -30,6 +30,7 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
 	setproviders "plume/internal/app/settings/providers"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/state"
@@ -74,6 +75,7 @@ func Run() {
 		os.Exit(1)
 	}
 	a := newApp(dataDir, store, prefs, update)
+	panelskinstudio.SyncNativeAppearance(&a.App)
 	if runtime.GOOS == "darwin" {
 		a.SetFontSmoothing = platform.ApplyMacFontSmoothing
 	}

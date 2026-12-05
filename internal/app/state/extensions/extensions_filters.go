@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/core/commands/skills"
 )
 
@@ -31,6 +32,31 @@ func (c ConnectorItem) ToolCount() int {
 // ReadOnlyManaged 报告该连接器是否由外部资源库或插件只读托管（禁止直接删除或改写命令行/URL）。
 func (c ConnectorItem) ReadOnlyManaged() bool {
 	return c.Config.ManagedBy == mcp.ManagedByExternal || c.Config.ManagedBy == mcp.ManagedByPlugin
+}
+
+// IsExternalManaged 报告该连接器是否由外部资源库（如 Magpie）完全只读托管。
+func (c ConnectorItem) IsExternalManaged() bool {
+	return c.Config.ManagedBy == mcp.ManagedByExternal
+}
+
+// IsPluginManaged 报告该连接器是否由插件 .mcp.json 声明托管。
+func (c ConnectorItem) IsPluginManaged() bool {
+	return c.Config.ManagedBy == mcp.ManagedByPlugin
+}
+
+// CanToggleEnabled 报告是否允许在 Plume 中启停该连接器（插件与自有允许，Magpie 外部托管锁定）。
+func (c ConnectorItem) CanToggleEnabled() bool {
+	return store.CanToggleEnabled(c.Config)
+}
+
+// CanFillVars 报告是否允许在 Plume 中填写/替换/清除 ${NAME} 变量（插件与自有允许，Magpie 外部托管锁定）。
+func (c ConnectorItem) CanFillVars() bool {
+	return store.CanFillVars(c.Config)
+}
+
+// CanEditConfig 报告是否允许编辑名称、启动命令/URL 与删除（仅用户/项目自有连接器允许）。
+func (c ConnectorItem) CanEditConfig() bool {
+	return store.CanEditConfig(c.Config)
 }
 
 // VisibleSkills 返回过滤掉内置技能（Builtin==true 常驻隐藏）并匹配查询词的技能列表。

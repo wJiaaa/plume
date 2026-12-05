@@ -38,9 +38,9 @@ func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
 	// 模拟独立窗打开时捕获了旧空文本，且用户并未在独立窗内编辑，随后主窗写了新草稿、独立窗关闭。
 	sw := &sessionPopoutWindow{
 		SessionID:  sid,
-		Input:      "",
 		InputDirty: false,
 	}
+	sw.EnsurePane().Composer.Input = ""
 	h.app.SessionWindows[sid] = sw
 	h.app.closeSessionWindow(sid)
 	if h.app.Input != "主窗口正在写的草稿" {
@@ -48,7 +48,7 @@ func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
 	}
 
 	// 一旦在独立窗确实编辑了文本，同步应保留主窗的附件与引用。
-	sw.Input = "独立窗修改后的草稿"
+	sw.EnsurePane().Composer.Input = "独立窗修改后的草稿"
 	sw.InputDirty = true
 	h.app.syncSessionWindowDraft(sw)
 	if h.app.Input != "独立窗修改后的草稿" {

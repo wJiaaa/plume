@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -113,7 +112,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 		kit.BuildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
 			ui.Text(c, llm.APIFormatLabel(prov.API)).FontSize(theme.FontControl).TextColor(p.InkMuted).SingleLine()
 		})
-		ui.Row(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
 			a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m, nil)
 			if prov.Route == llm.ProviderRouteChatGPTPlan {
 				switchLabel := m.ProviderChatGPTSwitchAccount()
@@ -139,16 +138,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				})
 			}
 		})
-		if hasTestRes && !testRes.OK && !testing {
-			ui.Box(c).FillWidth().Padding(0, theme.Space16, theme.Space12, theme.Space16).Children(func() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key:    "provider-ro-test-err-" + prov.ID,
-					Tone:   feedback.BannerDanger,
-					Icon:   icons.CircleAlert,
-					Detail: testRes.Message,
-				})
-			})
-		}
+		a.buildProviderTestFeedback(c, prov.ID, testing, hasTestRes, testRes, p, m)
 	})
 }
 
@@ -273,7 +263,7 @@ func (a *view) deleteChatGPTProvider() {
 			a.SettingsModels.SaveError = err.Error()
 			return
 		}
-		delete(a.SettingsModels.ProviderTestResults, providers.ChatGPTProviderID)
+		a.clearProviderTestResult(providers.ChatGPTProviderID)
 		a.ChatgptAccountLabel = ""
 		a.refreshChatGPTProviders()
 		a.rebuildModels()

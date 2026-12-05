@@ -46,13 +46,13 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 		}
 	}
 
-	// 点选 Moss 配色预设，应同时写入强调色与深色背景/前景色。
+	// 点选深色 Moss 配色预设，应独立写入深色强调色与深色背景/前景色，不污染浅色配置。
 	if err := h.tester.Click("Moss"); err != nil {
 		t.Fatalf("点击 Moss 预设失败：%v", err)
 	}
 	h.settle()
-	if h.app.Prefs.AccentColor != "#3ECF8E" || h.app.Prefs.DarkBackground != "#121614" || h.app.Prefs.DarkForeground != "#E6F2EC" {
-		t.Fatalf("Moss 预设写入不完整：accent=%q bg=%q fg=%q", h.app.Prefs.AccentColor, h.app.Prefs.DarkBackground, h.app.Prefs.DarkForeground)
+	if h.app.Prefs.AccentHexFor(true) != "#3ECF8E" || h.app.Prefs.DarkBackground != "#121614" || h.app.Prefs.DarkForeground != "#E6F2EC" {
+		t.Fatalf("Moss 预设写入不完整：darkAccent=%q bg=%q fg=%q", h.app.Prefs.AccentHexFor(true), h.app.Prefs.DarkBackground, h.app.Prefs.DarkForeground)
 	}
 
 	// 打开强调色 Popover 取色器后点击设置窗外侧暗幕，必须只关取色器、不能误关设置弹窗！
@@ -82,8 +82,8 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 		if !h.tester.HasText("当前皮肤") {
 			t.Fatal("皮肤激活时预设行应切换为「当前皮肤」只读展示")
 		}
-		if h.app.Prefs.AccentColor != "#3ECF8E" {
-			t.Fatalf("激活皮肤不应覆写用户原有自定义强调色，实际=%q", h.app.Prefs.AccentColor)
+		if h.app.Prefs.AccentHexFor(true) != "#3ECF8E" {
+			t.Fatalf("激活皮肤不应覆写用户原有自定义强调色，实际=%q", h.app.Prefs.AccentHexFor(true))
 		}
 		h.app.applySkinStudioID(nil)
 		h.settle()

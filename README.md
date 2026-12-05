@@ -95,14 +95,21 @@ make dev
 # 构建 macOS 原生应用包（build/darwin-arm64/Plume.app）
 make build
 
-# 运行全套双模块 CI 门禁与全量无头单测（提交前必跑）
-make check
+# L1 日常开发极速并发闭环（5–15s：静态门禁 + 全仓 mygo vet + 冒烟 + 改动子包单测）
+make check-fast
+make race-changed
 
-# 仅跑双模块单元测试 / 核心包竞态测试
+# L2 跨模块无头单元测试（并发且复用 Go 缓存）/ shell 分片并发全测
 make test
-make race
+make test-shell
 
-# 仅检查代码格式、依赖边界、主题过渡门禁与 400 行文件预算
+# L3 合并/推送前全量并发门禁（含 shell 多进程分片 + Windows 交叉编译）
+make check
+make check-full   # 强制无缓存 + 必跑离线 SDK 反例（与 CI 100% 一致）
+
+# 全仓竞态校验 / 离线 SDK 反例 / 静态门禁
+make race
+make check-sdk
 make fmt
 make vet
 make check-gates

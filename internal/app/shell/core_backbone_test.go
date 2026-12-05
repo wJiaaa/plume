@@ -336,8 +336,8 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		t.Fatalf("输入框工作区条应显示当前分支 main，画面上是 %q", h.tester.Texts())
 	}
 
-	// ⇧⌘G 打开 Git 面板，校验工具栏、改动列表与手风琴内联 editor.DiffView 加载。
-	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyG)
+	// ⇧⌘R 打开 Git 面板，校验工具栏、改动列表与手风琴内联 editor.DiffView 加载。
+	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.applyUntil("Git 面板状态加载完", func() bool {
 		tab := h.app.FindPanelTabByKind(panelGit)
 		return tab != nil && tab.Git != nil && !tab.Git.Loading && len(tab.Git.Status.Changes) == 2

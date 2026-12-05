@@ -1,22 +1,42 @@
-// task_strip.go 实现对齐 Electron TaskStrip 的轻量化无边框回执行，以及交办卡/设置页共用的模型下拉弹层。
+// task_strip.go 实现对齐 Electron TaskStrip 的轻量化无边框回执行（含排队态立即执行/撤回回填/移除与失败中断态重试/移除），以及交办卡/设置页共用的模型下拉弹层。
 package sidechat
 
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/session"
-	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
-	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 const recentCompletedTasksKept = 3
+
+func (p *Plugin) isTaskDismissed(taskID string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.dismissedTasks[taskID]
+}
+
+func (p *Plugin) dismissTask(taskID string) {
+	if strings.TrimSpace(taskID) == "" {
+		return
+	}
+	p.mu.Lock()
+	if p.dismissedTasks == nil {
+		p.dismissedTasks = map[string]bool{}
+	}
+	p.dismissedTasks[taskID] = true
+	p.mu.Unlock()
+}
+
+func isInterruptedCancel(tk delivery.ChildTask) bool {
+	return tk.Status == delivery.ChildTaskCancelled && (tk.CancelledBy == "stop" || tk.CancelledBy == "parent_stop")
+}
 
 // buildTaskStrip 在侧边聊天转录与输入框之间渲染无边框、无底色的极简回执行（对齐 Electron TaskStrip.tsx）：
 // 仅保留最近 3 条已收场（完成/失败/随主会话中断）+ 全部排队/运行中任务，操作按钮仅在悬停时显露。
@@ -32,13 +52,16 @@ func (p *Plugin) buildTaskStrip(c *ui.Context, pal theme.Palette, tr sideMessage
 	var recentDone []delivery.ChildTask
 	var active []delivery.ChildTask
 	for _, tk := range all {
+		if p.isTaskDismissed(tk.ID) {
+			continue
+		}
 		switch tk.Status {
 		case delivery.ChildTaskQueued, delivery.ChildTaskRunning:
 			active = append(active, tk)
 		case delivery.ChildTaskDone, delivery.ChildTaskFailed:
 			recentDone = append(recentDone, tk)
 		case delivery.ChildTaskCancelled:
-			if tk.CancelledBy == "stop" {
+			if isInterruptedCancel(tk) {
 				recentDone = append(recentDone, tk)
 			}
 		}
@@ -68,9 +91,12 @@ func (p *Plugin) buildTaskStripRow(c *ui.Context, pal theme.Palette, tr sideMess
 	}
 	ic, icCol, statusText := taskRowLook(tk.Status, pal, tr)
 	tip := title + "\n\n" + statusText
+	if strings.TrimSpace(tk.Error) != "" {
+		tip += ": " + strings.TrimSpace(tk.Error)
+	}
 
 	row := ui.Row(c.Key("sidechat-task-row-"+tk.ID)).FillWidth().AlignItems(ui.Center).
-		Padding(theme.Space4, theme.Space6).Gap(theme.Space8).Radius(pal.RSM).Tooltip(tip)
+		Padding(theme.Space4, theme.Space6).Gap(theme.Space6).Radius(pal.RSM).Tooltip(tip)
 	hovered := row.Hovered()
 	bg := ui.Transparent
 	if hovered {
@@ -82,28 +108,51 @@ func (p *Plugin) buildTaskStripRow(c *ui.Context, pal theme.Palette, tr sideMess
 		ui.Icon(c, ic).Size(12, 12).TextColor(icCol).Shrink(0)
 		ui.Text(c, title).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
 
-		if tk.Status == delivery.ChildTaskQueued {
-			btn := ui.ButtonBase(c.Key("sidechat-task-cancel-"+tk.ID)).Size(18, 18).Radius(pal.RXS).
-				Center().Cursor(ui.CursorPointer).Shrink(0).Label(tr.CancelTaskTooltip()).Tooltip(tr.CancelTaskTooltip())
-			btnHovered := btn.Hovered()
-			op := float32(0)
-			if hovered || btnHovered {
-				op = 1
-			}
-			btnBg := ui.Transparent
-			if btnHovered {
-				btnBg = pal.Elevated
-			}
-			pal.Hover(btn.Background(btnBg).Opacity(op))
-			btn.Children(func() {
-				ui.Icon(c, icons.Close).Size(11, 11).TextColor(pal.InkMuted)
+		switch {
+		case tk.Status == delivery.ChildTaskQueued:
+			buildTaskHoverIconBtn(c, pal, "sidechat-task-runnow-"+tk.ID, icons.Play, tr.RunNowTaskTooltip(), hovered, func() {
+				p.runDispatchedTaskNow(parentID, tk)
+				c.Invalidate()
 			})
-			btn.OnClick(func() {
+			buildTaskHoverIconBtn(c, pal, "sidechat-task-withdraw-"+tk.ID, icons.Undo, tr.CancelTaskTooltip(), hovered, func() {
+				p.withdrawDispatchedTask(c, parentID, tk)
+				c.Invalidate()
+			})
+			buildTaskHoverIconBtn(c, pal, "sidechat-task-remove-"+tk.ID, icons.Close, tr.RemoveTaskTooltip(), hovered, func() {
 				p.cancelDispatchedTask(parentID, tk.ID)
+				p.dismissTask(tk.ID)
+				c.Invalidate()
+			})
+		case tk.Status == delivery.ChildTaskFailed || isInterruptedCancel(tk):
+			buildTaskHoverIconBtn(c, pal, "sidechat-task-retry-"+tk.ID, icons.RotateCcw, tr.RetryTaskTooltip(), hovered, func() {
+				p.retryDispatchedTask(parentID, tk)
+				c.Invalidate()
+			})
+			buildTaskHoverIconBtn(c, pal, "sidechat-task-dismiss-"+tk.ID, icons.Close, tr.RemoveTaskTooltip(), hovered, func() {
+				p.dismissTask(tk.ID)
 				c.Invalidate()
 			})
 		}
 	})
+}
+
+func buildTaskHoverIconBtn(c *ui.Context, pal theme.Palette, key string, icon *ui.SVG, label string, rowHovered bool, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Size(18, 18).Radius(pal.RXS).
+		Center().Cursor(ui.CursorPointer).Shrink(0).Label(label).Tooltip(label)
+	btnHovered := btn.Hovered()
+	op := float32(0)
+	if rowHovered || btnHovered {
+		op = 1
+	}
+	btnBg := ui.Transparent
+	if btnHovered {
+		btnBg = pal.Elevated
+	}
+	pal.Hover(btn.Background(btnBg).Opacity(op))
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(11, 11).TextColor(pal.InkMuted)
+	})
+	btn.OnClick(onClick)
 }
 
 func (p *Plugin) cancelDispatchedTask(parentID, taskID string) {
@@ -113,11 +162,134 @@ func (p *Plugin) cancelDispatchedTask(parentID, taskID string) {
 	if p.app.AgentRuntime.ChildTasks != nil {
 		p.app.AgentRuntime.ChildTasks.Cancel(taskID, "user")
 	}
-	if p.app.Bus.RemoveQueueItem != nil {
-		if v := p.app.Views[parentID]; v != nil {
+	if p.app.Store != nil && strings.TrimSpace(parentID) != "" {
+		_ = p.app.Store.RemoveQueueItem(context.Background(), parentID, taskID)
+	}
+	if v := p.app.Views[parentID]; v != nil {
+		if p.app.Bus.RemoveQueueItem != nil {
 			p.app.Bus.RemoveQueueItem(v, taskID)
+		} else {
+			kept := v.Queue[:0]
+			for _, it := range v.Queue {
+				if it.ID != taskID {
+					kept = append(kept, it)
+				}
+			}
+			v.Queue = kept
 		}
 	}
+}
+
+func (p *Plugin) runDispatchedTaskNow(parentID string, tk delivery.ChildTask) {
+	if p.app == nil || strings.TrimSpace(parentID) == "" {
+		return
+	}
+	v := p.ensureSessionView(parentID)
+	if p.app.Bus.SendQueueItemNow != nil && v != nil {
+		p.app.Bus.SendQueueItemNow(v, tk.ID)
+		if p.app.AgentRuntime.ChildTasks != nil {
+			p.app.AgentRuntime.ChildTasks.MarkRunning(tk.ID)
+		}
+		return
+	}
+	if p.app.Store != nil {
+		_ = p.app.Store.RemoveQueueItem(context.Background(), parentID, tk.ID)
+	}
+	if v != nil {
+		kept := v.Queue[:0]
+		for _, it := range v.Queue {
+			if it.ID != tk.ID {
+				kept = append(kept, it)
+			}
+		}
+		v.Queue = kept
+	}
+	if p.app.AgentRuntime.ChildTasks != nil {
+		p.app.AgentRuntime.ChildTasks.MarkRunning(tk.ID)
+	}
+	text := strings.TrimSpace(tk.Instruction)
+	if text == "" {
+		text = strings.TrimSpace(tk.Title)
+	}
+	if text != "" {
+		p.sendToSessionView(parentID, text, nil, nil)
+	}
+}
+
+func (p *Plugin) withdrawDispatchedTask(c *ui.Context, parentID string, tk delivery.ChildTask) {
+	p.cancelDispatchedTask(parentID, tk.ID)
+	draft := strings.TrimSpace(tk.Instruction)
+	if draft == "" {
+		draft = strings.TrimSpace(tk.Title)
+	}
+	if draft == "" || strings.TrimSpace(tk.ChildID) == "" {
+		return
+	}
+	if paneID := p.paneIDForSideSession(tk.ChildID); paneID != "" {
+		if cp := p.childPane.Pane(paneID); cp != nil {
+			cp.SessionID = tk.ChildID
+			cp.Composer.Input = draft
+			cp.Composer.PendingDraft = draft
+			cp.Composer.PendingDraftSet = true
+			cp.Composer.PendingFocus = true
+			cp.Composer.PendingFocusEnd = true
+			if c != nil {
+				cp.Composer.InputHandle.Focus(c)
+			}
+		}
+	}
+}
+
+func (p *Plugin) paneIDForSideSession(sideID string) string {
+	sid := strings.TrimSpace(sideID)
+	if sid == "" {
+		return ""
+	}
+	p.mu.RLock()
+	bs := p.bindings
+	for panelTabID, bindingTabID := range p.panelTabBindings {
+		if bs != nil {
+			if b, ok := bs.Get(bindingTabID); ok && b.SideID() == sid {
+				p.mu.RUnlock()
+				return sideChatPaneID(panelTabID)
+			}
+		}
+	}
+	p.mu.RUnlock()
+	if p.app != nil {
+		if active := p.app.ActivePanelTab(); active != nil && p.sideIDForPanelTab(active.Id) == sid {
+			return sideChatPaneID(active.Id)
+		}
+	}
+	return ""
+}
+
+func (p *Plugin) retryDispatchedTask(parentID string, tk delivery.ChildTask) {
+	if p.app == nil || strings.TrimSpace(parentID) == "" {
+		return
+	}
+	p.dismissTask(tk.ID)
+	inst := strings.TrimSpace(tk.Instruction)
+	if inst == "" {
+		if p.app.Bus.ContinueSession != nil {
+			p.app.Bus.ContinueSession(parentID)
+		}
+		return
+	}
+	ctrl := &appParentController{plugin: p}
+	item, err := ctrl.EnqueueFromChild(context.Background(), parentID, tk.ChildID, tk.Title, inst)
+	if err != nil {
+		return
+	}
+	p.app.AgentRuntime.EnsureCollabRuntime()
+	p.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID:          item.ID,
+		ParentID:    parentID,
+		ChildID:     tk.ChildID,
+		Title:       tk.Title,
+		Instruction: inst,
+		Status:      delivery.ChildTaskQueued,
+	})
 }
 
 func taskRowLook(st delivery.ChildTaskStatus, pal theme.Palette, tr sideMessages) (*ui.SVG, ui.Color, string) {
@@ -161,155 +333,39 @@ func (p *Plugin) buildModelPickerPopover(
 	onPick func(modelID string),
 	onClose func(),
 ) {
-	overlay.Popover(c, pal, overlay.PopoverSpec{
-		Key:          key,
-		AnchorHandle: anchor,
-		Placement:    overlay.PlacementBottom,
-		Width:        overlay.PopoverWidthDefault,
-		MaxHeight:    240,
-		OnClose:      onClose,
-		Body: func(_ ui.Element) {
-			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key:      key + "-follow",
-				Title:    followLabel,
-				Selected: strings.TrimSpace(selectedID) == "",
-				OnClick:  func() { onPick("") },
+	var opts []modelpicker.Option
+	if p.app != nil {
+		opts = make([]modelpicker.Option, 0, len(p.app.Models))
+		for _, mdl := range p.app.Models {
+			id := strings.TrimSpace(mdl.Id)
+			if id == "" {
+				continue
+			}
+			opts = append(opts, modelpicker.Option{
+				ID:       id,
+				ModelID:  strings.TrimSpace(mdl.ModelID),
+				Name:     strings.TrimSpace(mdl.Name),
+				Provider: strings.TrimSpace(mdl.Provider),
+				Window:   strings.TrimSpace(mdl.Window),
 			})
-			if p.app == nil {
-				return
-			}
-			for _, m := range p.app.Models {
-				mdl := m
-				title := strings.TrimSpace(mdl.Name)
-				if title == "" {
-					title = mdl.Id
-				}
-				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-					Key:      key + "-m-" + mdl.Id,
-					Title:    title,
-					Selected: selectedID == mdl.Id,
-					OnClick:  func() { onPick(mdl.Id) },
-				})
-			}
-		},
+		}
+	}
+	mp := ui.Local(c.Root(), "sidechat-mp-"+key, func() modelpicker.State { return modelpicker.State{} })
+	if !mp.Open {
+		mp.Toggle()
+	}
+	modelpicker.BuildPopover(c, pal, mp, modelpicker.Spec{
+		Key:                key,
+		Label:              followLabel,
+		PlainRowLabel:      true,
+		AnchorOverride:     &anchor,
+		SelectedID:         selectedID,
+		Options:            opts,
+		FollowDefaultLabel: followLabel,
+		Placement:          kit.PopoverBottom,
+		Align:              kit.PopoverAlignEnd,
+		Reduced:            pal.Reduced,
+		OnSelect:           onPick,
+		OnClose:            onClose,
 	})
-}
-
-func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
-	ctrl := &appParentController{plugin: p}
-	item, err := ctrl.EnqueueFromChild(context.Background(), payload.ParentID, payload.ChildID, payload.Title, payload.Instruction)
-	if err != nil {
-		return
-	}
-	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
-		p.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
-			ID:          item.ID,
-			ParentID:    payload.ParentID,
-			ChildID:     payload.ChildID,
-			Title:       payload.Title,
-			Instruction: payload.Instruction,
-			Status:      delivery.ChildTaskQueued,
-		})
-	}
-	st.Destination = "main"
-	st.TargetSessionID = payload.ParentID
-	if sum, ok := p.lookupSessionSync(payload.ParentID); ok {
-		st.TargetTitle = sum.Title
-	}
-}
-
-func (p *Plugin) dispatchToExistingPeer(parent, target session.Summary, payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
-	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
-		if p.app.AgentRuntime.PeerPacer != nil {
-			if err := p.app.AgentRuntime.PeerPacer.Check(parent.ID, target.ID, payload.Instruction); err != nil {
-				return
-			}
-		}
-		letter := delivery.PeerLetter{
-			ID:            newUIID("ltr"),
-			FromSessionID: parent.ID,
-			FromLabel:     sidechatdomain.FormatSideChatSenderLabel(parent.Title, parent.ID),
-			ToSessionID:   target.ID,
-			Text:          payload.Instruction,
-			CWD:           parent.CWD,
-			SentAt:        time.Now(),
-		}
-		p.app.AgentRuntime.LetterLedger.Record(letter, delivery.LetterQueued)
-		p.app.AgentRuntime.CollabHub.EnqueueLetter(letter)
-		if p.app.AgentRuntime.PeerPacer != nil {
-			p.app.AgentRuntime.PeerPacer.Commit(parent.ID, target.ID, payload.Instruction)
-		}
-	}
-	st.Destination = "existing"
-	st.TargetSessionID = target.ID
-	st.TargetTitle = target.Title
-}
-
-func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
-	parent, _ := p.lookupSessionSync(payload.ParentID)
-	chosenModel := strings.TrimSpace(st.ModelID)
-	if chosenModel == "" {
-		chosenModel = p.resolvedDefaultModelFor(parent)
-	}
-	var created session.Summary
-	if p.app != nil && p.app.Store != nil {
-		var spawn *session.SpawnedFromInfo
-		if strings.TrimSpace(payload.ParentID) != "" {
-			spawn = &session.SpawnedFromInfo{
-				SessionID:  payload.ParentID,
-				ToolCallID: payload.CallID,
-				CallIn:     payload.ChildID,
-				ReportBack: st.ReportBack,
-			}
-		}
-		sum, err := p.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
-			ProjectID:                  parent.ProjectID,
-			CWD:                        parent.CWD,
-			SpawnedFrom:                spawn,
-			Title:                      payload.Title,
-			Model:                      chosenModel,
-			ThinkingEffort:             parent.ThinkingEffort,
-			AllowReportWithoutToolCall: payload.CallID == "",
-		})
-		if err != nil {
-			return
-		}
-		created = sum
-	} else {
-		now := time.Now().UnixMilli()
-		created = session.Summary{
-			ID:          newUIID("spawn"),
-			Title:       payload.Title,
-			ProjectID:   parent.ProjectID,
-			CWD:         parent.CWD,
-			SpawnedFrom: payload.ParentID,
-			SpawnedFromMeta: &session.SpawnedFromInfo{
-				SessionID:  payload.ParentID,
-				ToolCallID: payload.CallID,
-				CallIn:     payload.ChildID,
-				ReportBack: st.ReportBack,
-			},
-			Model:     chosenModel,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-	}
-	if p.app != nil {
-		p.app.Sessions = append(p.app.Sessions, created)
-		p.ensureSessionView(created.ID)
-	}
-	p.sendToSessionView(created.ID, payload.Instruction, nil, nil)
-	st.Destination = "new"
-	st.ModelMenuOpen = false
-	st.TargetSessionID = created.ID
-	st.TargetTitle = created.Title
-}
-
-func (p *Plugin) dispatchDoHere(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
-	if payload.ChildID != "" {
-		p.sendToSessionView(payload.ChildID, payload.Instruction, nil, nil)
-	}
-	st.Destination = "here"
 }

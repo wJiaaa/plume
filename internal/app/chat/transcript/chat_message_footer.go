@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatrun "plume/internal/app/chat/running"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -86,16 +87,24 @@ func computeTurnStats(turnMsgs []*state.ChatMessage) *state.TurnFooterStats {
 // buildTranscriptTailFor 在目标窗格转录最底部统一画运行行或停下/失败续写行（按会话 ID 派发续跑/重试）。
 func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, turnMsgs []*state.ChatMessage, last *state.ChatMessage, running, revealed bool, p theme.Palette) {
 	sid := paneSessionID(cp, view)
-	continueAction := func() {
-		if sid != "" && a.Bus.ContinueSession != nil {
-			a.Bus.ContinueSession(sid)
-		} else if a.Bus.ContinueCurrent != nil {
-			a.Bus.ContinueCurrent()
+	hasBgWork := cards.HasBlockingBackgroundWork(a.App, sid)
+	aborted := isTurnAbortedOrCanceled(view, last)
+	var continueAction func()
+	if !hasBgWork {
+		continueAction = func() {
+			if sid != "" && a.Bus.ContinueSession != nil {
+				a.Bus.ContinueSession(sid)
+			} else if a.Bus.ContinueCurrent != nil {
+				a.Bus.ContinueCurrent()
+			}
 		}
 	}
-	retryAction := func() {
-		a.SetConfirmTarget(paneID(cp), sid)
-		a.RetryConfirm = true
+	var retryAction func()
+	if !aborted {
+		retryAction = func() {
+			a.SetConfirmTarget(paneID(cp), sid)
+			a.RetryConfirm = true
+		}
 	}
 	if last == nil {
 		if running {
@@ -129,10 +138,22 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", last.Id)), icons.Settings, m.ChatGoToSettings(), tip, p, func() {
 						a.SettingsSection = state.SecModels
 						a.SettingsOpen = true
+						if cp != nil && cp.IsPopout() {
+							if a.Update != nil {
+								a.Update(func() {})
+							}
+							if a.FocusMainWindow != nil {
+								a.FocusMainWindow()
+							}
+						}
 					})
 				}
-				a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", last.Id)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
-				a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-retry-%d", last.Id)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
+				if continueAction != nil {
+					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", last.Id)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
+				}
+				if retryAction != nil {
+					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-retry-%d", last.Id)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
+				}
 			})
 		})
 		return
@@ -143,12 +164,24 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 	}
 }
 
-// resumeNoteForStoppedTurn 根据持久化的 TurnStop 与末尾消息状态映射安静的停机恢复文案（对齐 HowItStopped）。
+func isTurnAbortedOrCanceled(view *state.SessionView, last *state.ChatMessage) bool {
+	if view != nil && view.LastStop != nil && view.LastStop.Reason == session.StopReasonInterrupted {
+		return true
+	}
+	if last == nil || strings.TrimSpace(last.Failed) == "" {
+		return false
+	}
+	low := strings.ToLower(last.Failed)
+	return strings.Contains(low, "canceled") || strings.Contains(low, "cancelled") || strings.Contains(low, "aborted") ||
+		(view != nil && view.LastStop != nil && view.LastStop.Reason == session.StopReasonAborted)
+}
+
+// resumeNoteForStoppedTurn 根据持久化的 TurnStop、末尾消息状态与未完成待办映射安静的停机恢复文案（对齐 HowItStopped）。
 func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage) string {
 	if view != nil && view.LastStop != nil {
 		switch view.LastStop.Reason {
 		case session.StopReasonDone, "":
-			// 正常结束不画 ResumeRow
+			// 正常结束继续检查待办是否还有未勾项
 		case session.StopReasonAborted:
 			return m.ResumeStoppedUser()
 		case session.StopReasonError:
@@ -173,6 +206,9 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 	if last != nil && last.Stopped {
 		return m.ResumeStoppedUser()
 	}
+	if n := cards.CountIncompleteTodos(view); n > 0 {
+		return fmt.Sprintf("计划还有 %d 项未完成", n)
+	}
 	return ""
 }
 
@@ -181,9 +217,15 @@ func (a *view) buildResumeRowFor(c *ui.Context, cp *pane.ChatPane, note string, 
 	m := locales.In(c.Locale())
 	ui.Row(paneKey(cp, c, fmt.Sprintf("resume-%d", msgID))).FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, note).FontSize(13).TextColor(p.InkFaint).SingleLine().Shrink(1).MinWidth(0).Tooltip(note)
-		ui.Text(c, "·").FontSize(13).TextColor(p.Line).SingleLine().Shrink(0)
-		a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
-		a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
+		if continueAction != nil || retryAction != nil {
+			ui.Text(c, "·").FontSize(13).TextColor(p.Line).SingleLine().Shrink(0)
+		}
+		if continueAction != nil {
+			a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
+		}
+		if retryAction != nil {
+			a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
+		}
 	})
 }
 
@@ -243,14 +285,16 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 				}
 			})
 
-			// 分叉不动原会话，运行中也允许（对齐 ForkAction.tsx：Split 旋转 90°）。
-			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
-				if sid != "" && a.Bus.ForkAtMessageFor != nil {
-					a.Bus.ForkAtMessageFor(sid, m)
-				} else if a.Bus.ForkAtMessage != nil {
-					a.Bus.ForkAtMessage(m)
-				}
-			})
+			// 分叉不动原会话，运行中也允许（子会话隐藏分叉按钮，对齐 ForkAction.tsx）。
+			if cp == nil || !cp.IsChild() {
+				kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
+					if sid != "" && a.Bus.ForkAtMessageFor != nil {
+						a.Bus.ForkAtMessageFor(sid, m)
+					} else if a.Bus.ForkAtMessage != nil {
+						a.Bus.ForkAtMessage(m)
+					}
+				})
+			}
 		}
 	})
 }
@@ -285,9 +329,17 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 			a.AgentRuntime.ExtBundle.Hooks.Records() != nil && len(a.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, p, func() {
 				a.Bus.OpenHookRunsModal(hookSID)
+				if cp != nil && cp.IsPopout() {
+					if a.Update != nil {
+						a.Update(func() {})
+					}
+					if a.FocusMainWindow != nil {
+						a.FocusMainWindow()
+					}
+				}
 			})
 		}
-		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done {
+		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done && (cp == nil || !cp.IsChild()) {
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
 				if sid != "" && a.Bus.ForkAtMessageFor != nil {
 					a.Bus.ForkAtMessageFor(sid, m)

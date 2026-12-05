@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
+	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
@@ -291,6 +292,9 @@ func reindentReplacement(origMatched, oldStr, newStr string) string {
 		return newStr
 	}
 	newLines := strings.Split(newStr, "\n")
+	if !hasNonEmptyLine(newLines) || commonIndentPrefix(newLines) != oldIndent {
+		return newStr
+	}
 	for i, l := range newLines {
 		if strings.TrimSpace(l) == "" {
 			continue
@@ -298,6 +302,19 @@ func reindentReplacement(origMatched, oldStr, newStr string) string {
 		newLines[i] = origIndent + strings.TrimPrefix(l, oldIndent)
 	}
 	return strings.Join(newLines, "\n")
+}
+
+func hasNonEmptyLine(lines []string) bool {
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func unescapeReplacementBasic(oldStr, newStr string) string {
+	return toolsruntime.UnescapeReplacementBasic(oldStr, newStr, unescapeBasicLiterals)
 }
 
 func commonIndentPrefix(lines []string) string {

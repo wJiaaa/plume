@@ -10,7 +10,9 @@ import (
 
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent/runtime/mcp"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/theme"
@@ -157,6 +159,233 @@ func buildInstalledPluginSourceCard(c *ui.Context, p theme.Palette, st *stateext
 			if detail != "" {
 				ui.Text(c, detail).FontSize(theme.FontCaption).TextColor(p.InkFaint).MaxLines(2)
 			}
+		})
+	})
+}
+
+// buildConnectorInlineEditorPanel 渲染自定义连接器卡片内就地编辑区（名称、命令/URL、环境变量），支持失焦自动保存与确认保存。
+func buildConnectorInlineEditorPanel(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	item stateext.ConnectorItem, d *stateext.InlineConnectorDraft, lbl Labels, ic Icons,
+) {
+	cfg := item.Config
+	commitInline := func(closeAfter bool) {
+		if code := d.ValidateCode(); code != "" {
+			d.Error = serverDraftErrorText(code)
+			return
+		}
+		draft := d.BuildDraft()
+		if host.OnSaveServer != nil {
+			if err := host.OnSaveServer(d.Scope, d.ServerID, draft); err != nil {
+				d.Error = err.Error()
+				return
+			}
+		}
+		d.Dirty = false
+		d.Error = ""
+		st.ActionError = ""
+		st.ActionNotice = fmt.Sprintf("已保存连接器「%s」。", draft.Name)
+		if closeAfter {
+			st.CloseInlineEdit(cfg.ID)
+		}
+	}
+
+	ui.Column(c.Key("ext-conn-inline-"+cfg.ID)).FillWidth().
+		Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
+		Background(p.Input).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+			ui.Text(c, "卡片内编辑").FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+			ui.Spacer(c)
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-conn-inline-adv-" + cfg.ID, Label: "完整编辑弹窗",
+				Tone: action.ToneGhost, Size: action.SizeXS,
+				OnClick: func() {
+					st.CloseInlineEdit(cfg.ID)
+					st.ServerEditor.OpenEdit(cfg, item.Vars)
+				},
+			})
+		})
+
+		ui.Row(c).FillWidth().Gap(theme.Space8).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+				ui.Text(c, "名称").FontSize(theme.FontLabel).TextColor(p.InkMuted)
+				buildModalFocusInput(c, p, "ext-inl-name-"+cfg.ID, &d.Name, &d.NameHandle, &d.FocusField, "name", "连接器名称", "例如：GitHub", false, func() {
+					d.Dirty = true
+					d.Error = ""
+				})
+			})
+			ui.Column(c).Grow(2).MinWidth(0).Gap(theme.Space4).Children(func() {
+				if d.Transport == mcp.TransportStdio {
+					ui.Text(c, "启动命令").FontSize(theme.FontLabel).TextColor(p.InkMuted)
+					buildModalFocusInput(c, p, "ext-inl-cmd-"+cfg.ID, &d.Command, &d.CommandHandle, &d.FocusField, "command", "启动命令", "npx / uvx", true, func() {
+						d.Dirty = true
+						d.Error = ""
+					})
+				} else {
+					ui.Text(c, "端点 URL").FontSize(theme.FontLabel).TextColor(p.InkMuted)
+					buildModalFocusInput(c, p, "ext-inl-url-"+cfg.ID, &d.URL, &d.URLHandle, &d.FocusField, "url", "端点 URL", "https://mcp.example.com", true, func() {
+						d.Dirty = true
+						d.Error = ""
+					})
+				}
+			})
+		})
+
+		varTitle := "环境变量"
+		if d.Transport != mcp.TransportStdio {
+			varTitle = "HTTP 请求头"
+		}
+		ui.Column(c).FillWidth().Gap(theme.Space6).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, varTitle).FontSize(theme.FontLabel).TextColor(p.InkMuted)
+				ui.Spacer(c)
+				action.Button(c, p, action.ButtonSpec{
+					Key: "ext-inl-addvar-" + cfg.ID, Label: "添加变量", Icon: ic.Plus,
+					Tone: action.ToneGhost, Size: action.SizeXS,
+					OnClick: func() { d.AddVarRow() },
+				})
+			})
+			for i := range d.Vars {
+				idx := i
+				row := &d.Vars[idx]
+				holder := "值"
+				if row.Secret && row.Filled && !row.Changed {
+					holder = "••••••••（留空保持不变）"
+				}
+				ui.Row(c.Key(fmt.Sprintf("ext-inl-var-%s-%d", cfg.ID, idx))).FillWidth().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+						buildModalFocusInput(c, p, fmt.Sprintf("ext-inl-vn-%s-%d", cfg.ID, idx), &row.Name, &row.NameHandle, &d.FocusField, fmt.Sprintf("vn-%d", idx), "变量名", "KEY_NAME", true, func() {
+							d.MarkVarNameChanged(idx, row.Name)
+						})
+					})
+					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+						buildModalFocusInput(c, p, fmt.Sprintf("ext-inl-vv-%s-%d", cfg.ID, idx), &row.Value, &row.ValueHandle, &d.FocusField, fmt.Sprintf("vv-%d", idx), "变量值", holder, true, func() {
+							d.MarkVarValueChanged(idx, row.Value)
+						})
+					})
+					action.IconButton(c, p, action.IconSpec{
+						Key: fmt.Sprintf("ext-inl-vdel-%s-%d", cfg.ID, idx), Icon: ic.Trash, Label: "删除变量",
+						Tone: action.IconToneDangerHover, Size: theme.HeightSM, IconSize: 12,
+						OnClick: func() { d.RemoveVarRow(idx) },
+					})
+				})
+			}
+		})
+
+		if d.Error != "" {
+			ui.Text(c, d.Error).FontSize(theme.FontCaption).TextColor(p.Danger)
+		}
+
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.Space6).Children(func() {
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-inl-cancel-" + cfg.ID, Label: lbl.Cancel,
+				Tone: action.ToneGhost, Size: action.SizeSM,
+				OnClick: func() { st.CloseInlineEdit(cfg.ID) },
+			})
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-inl-save-" + cfg.ID, Label: lbl.Save,
+				Tone: action.TonePrimary, Size: action.SizeSM,
+				OnClick: func() { commitInline(true) },
+			})
+		})
+	})
+
+	anyFocused := inlineDraftHasFocus(c, d)
+	if d.WasFocused && !anyFocused && d.Dirty {
+		commitInline(false)
+	}
+	d.WasFocused = anyFocused
+}
+
+func inlineDraftHasFocus(c *ui.Context, d *stateext.InlineConnectorDraft) bool {
+	if d.NameHandle.Focused(c) || d.CommandHandle.Focused(c) || d.URLHandle.Focused(c) {
+		return true
+	}
+	for i := range d.Vars {
+		if d.Vars[i].NameHandle.Focused(c) || d.Vars[i].ValueHandle.Focused(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildPluginVarsPanel 渲染插件 .mcp.json 连接器的 ${NAME} 占位符变量填写、替换与清除面板。
+func buildPluginVarsPanel(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
+	item stateext.ConnectorItem, pv *stateext.PluginVarsDraft, lbl Labels, _ Icons,
+) {
+	cfg := item.Config
+	ui.Column(c.Key("ext-plugin-vars-"+cfg.ID)).FillWidth().
+		Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
+		Background(p.Input).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Text(c, "插件连接器变量（${NAME}）").FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+		if len(pv.Slots) == 0 {
+			ui.Text(c, "该插件连接器未声明需要填写的 ${NAME} 变量。").FontSize(theme.FontCaption).TextColor(p.InkFaint)
+		}
+		for i := range pv.Slots {
+			idx := i
+			sl := &pv.Slots[idx]
+			holder := "输入变量值"
+			if sl.Secret && sl.Filled && !sl.Changed {
+				holder = "••••••••（已填写，输入新值替换或点清除）"
+			}
+			ui.Row(c.Key(fmt.Sprintf("ext-pvar-%s-%s", cfg.ID, sl.Name))).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Width(160).Shrink(0).AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
+					ui.Text(c, sl.Name).Font("monospace").FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
+					if sl.Missing {
+						display.Badge(c, p, display.BadgeSpec{Text: "必填", Tone: display.BadgeWarning})
+					} else if sl.Filled {
+						display.Badge(c, p, display.BadgeSpec{Text: "已填", Tone: display.BadgeSuccess})
+					}
+				})
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					buildModalFocusInput(c, p, fmt.Sprintf("ext-pvar-in-%s-%d", cfg.ID, idx), &sl.Value, &sl.ValueHandle, &pv.FocusField, fmt.Sprintf("pv-%d", idx), sl.Name, holder, true, func() {
+						pv.SetSlotValue(idx, sl.Value)
+					})
+				})
+				action.Button(c, p, action.ButtonSpec{
+					Key: fmt.Sprintf("ext-pvar-clear-%s-%s", cfg.ID, sl.Name), Label: "清除 " + sl.Name,
+					Tone: action.ToneGhost, Size: action.SizeXS, Disabled: !sl.Filled && sl.Value == "",
+					OnClick: func() { pv.ClearSlot(idx) },
+				})
+			})
+		}
+		if pv.Error != "" {
+			ui.Text(c, pv.Error).FontSize(theme.FontCaption).TextColor(p.Danger)
+		}
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.Space6).Children(func() {
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-pvar-cancel-" + cfg.ID, Label: lbl.Cancel,
+				Tone: action.ToneGhost, Size: action.SizeSM,
+				OnClick: func() { st.ClosePluginVars(cfg.ID) },
+			})
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-pvar-save-" + cfg.ID, Label: "保存变量",
+				Tone: action.TonePrimary, Size: action.SizeSM,
+				OnClick: func() {
+					vars := pv.BuildVarDrafts()
+					var err error
+					if host.OnSavePluginVars != nil {
+						err = host.OnSavePluginVars(cfg.ID, vars)
+					} else if host.OnSaveServer != nil {
+						err = host.OnSaveServer(cfg.Scope, cfg.ID, mcp.ServerDraft{
+							Name:      cfg.Name,
+							Transport: cfg.Transport,
+							Command:   cfg.Command,
+							Args:      cfg.Args,
+							URL:       cfg.URL,
+							Vars:      vars,
+						})
+					}
+					if err != nil {
+						pv.Error = err.Error()
+						return
+					}
+					st.ActionError = ""
+					st.ActionNotice = fmt.Sprintf("已更新插件连接器「%s」变量。", cfg.Name)
+					st.ClosePluginVars(cfg.ID)
+				},
+			})
 		})
 	})
 }

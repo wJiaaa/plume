@@ -161,7 +161,7 @@ func (a *view) attachFileTreeContextMenu(c *ui.Context, st *state.FilesPanelStat
 	// 将 workspace.IsProtectedRoot（内含 EvalSymlinks 磁盘系统调用）延后到实际右键展开菜单时执行，
 	// 避免渲染帧对每个可见行发起同步磁盘 IO。
 	row.ContextMenu(func(menu *ui.Menu) {
-		isRoot := rowIsRoot || workspace.IsProtectedRoot(st.AllRoots(), nodePath)
+		isRoot := rowIsRoot || workspace.IsProtectedRoot(a.allowedFilesRoots(st), nodePath)
 		if menu.Item(m.FilesNewFileLabel()).Chosen() {
 			a.startFilesCreate(c, st, targetDir, false)
 		}

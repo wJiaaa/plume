@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 // windows.go 实现按会话保存/恢复面板标签页，以及基于 MyGo 原生多窗口（mygo.NewWindow）的会话独立窗口与面板独立窗口。
@@ -94,20 +93,23 @@ func (a *view) syncCurrentSessionPanelPersistence() {
 	}
 	st := a.SessionPanels[sid]
 	if st == nil {
-		st = &state.SessionPanelState{}
+		var savedW float32
+		if a.Prefs.PanelSessions != nil {
+			savedW = a.Prefs.PanelSessions[sid].Width
+		}
+		st = &state.SessionPanelState{Width: savedW}
 		a.SessionPanels[sid] = st
 	}
 	st.Open = a.PanelOpen
 	st.Maximized = a.PanelHeader.Maximized
-	st.Width = a.Prefs.PanelWidth
 	st.Tabs = a.PanelTabs
 	st.ActiveTabID = a.ActivePanelTabID
 	a.SessionUIEntryFor(sid).Panel = st
-	saved := a.panelStateForSave(a.PanelOpen, a.Prefs.PanelWidth, a.PanelTabs, a.ActivePanelTabID)
+	saved := a.panelStateForSave(a.PanelOpen, st.Width, a.PanelTabs, a.ActivePanelTabID)
 	if a.Prefs.PanelSessions == nil {
 		a.Prefs.PanelSessions = map[string]state.SavedPanelState{}
 	}
-	if !saved.Open && len(saved.Tabs) == 0 {
+	if !saved.Open && len(saved.Tabs) == 0 && saved.Width <= 0 {
 		delete(a.Prefs.PanelSessions, sid)
 	} else {
 		a.Prefs.PanelSessions[sid] = saved
@@ -141,9 +143,6 @@ func (a *view) restoreSessionPanelState(sessionID string) {
 			a.PanelHeader.Maximized = live.Maximized && live.Open
 			a.PanelTabs = live.Tabs
 			a.ActivePanelTabID = live.ActiveTabID
-			if live.Width >= kit.PanelMinWidth {
-				a.Prefs.PanelWidth = state.NormalizePanelWidth(live.Width)
-			}
 			return
 		}
 	}
@@ -156,9 +155,6 @@ func (a *view) restoreSessionPanelState(sessionID string) {
 	saved, ok := a.Prefs.PanelSessions[sessionID]
 	if !ok {
 		return
-	}
-	if saved.Width >= kit.PanelMinWidth {
-		a.Prefs.PanelWidth = state.NormalizePanelWidth(saved.Width)
 	}
 
 	var restored []*state.PanelTab
@@ -243,7 +239,7 @@ func (a *view) restoreSessionPanelState(sessionID string) {
 	}
 	st := &state.SessionPanelState{
 		Open:        a.PanelOpen,
-		Width:       a.Prefs.PanelWidth,
+		Width:       saved.Width,
 		Tabs:        a.PanelTabs,
 		ActiveTabID: a.ActivePanelTabID,
 	}

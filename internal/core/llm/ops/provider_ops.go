@@ -155,8 +155,33 @@ func parseModelListJSON(raw []byte) ([]string, error) {
 	return ids, nil
 }
 
+// ResolveProviderProbeModel 解析供应商连接探测将要使用的目标模型：
+// 指定 targetModelID 时精确匹配，否则优先选择首个可对话模型，全是生图模型时回退首个模型。
+func ResolveProviderProbeModel(p llm.ProviderConfig, targetModelID string) *llm.ProviderModel {
+	if targetModelID != "" {
+		for i := range p.Models {
+			if p.Models[i].ModelID == targetModelID {
+				m := p.Models[i]
+				return &m
+			}
+		}
+		return nil
+	}
+	if len(p.Models) == 0 {
+		return nil
+	}
+	for i := range p.Models {
+		if !llm.IsImageModel(p.Models[i]) {
+			m := p.Models[i]
+			return &m
+		}
+	}
+	m := p.Models[0]
+	return &m
+}
+
 // TestProviderConnection 向供应商发送与真实对话同构的探测请求：收到首个增量即取消并返回首字延迟。
-// 当未指定目标模型且供应商尚未配置模型时，回退用 `/v1/models` 判断连通性。
+// 仅在未指定目标模型且供应商尚未配置模型时，才回退请求 `/v1/models` 判断连通性，避免已有模型时额外串行等待 15s。
 func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetModelID string, client *http.Client) llm.ProviderTestResult {
 	started := time.Now()
 	if p.TokenSource != nil {
@@ -166,8 +191,14 @@ func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetMod
 		}
 		p.APIKey = strings.TrimSpace(tok)
 	}
+
+	model := ResolveProviderProbeModel(p, targetModelID)
+	if targetModelID != "" && model == nil {
+		return llm.ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: "model not found"}
+	}
+
 	var listedModels []string
-	if targetModelID == "" {
+	if model == nil {
 		if listed := FetchProviderModels(ctx, p, client); listed.OK && len(listed.Models) > 0 {
 			if len(listed.Models) > 200 {
 				listedModels = listed.Models[:200]
@@ -175,36 +206,6 @@ func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetMod
 				listedModels = listed.Models
 			}
 		}
-	}
-
-	var model *llm.ProviderModel
-	if targetModelID != "" {
-		for i := range p.Models {
-			if p.Models[i].ModelID == targetModelID {
-				model = &p.Models[i]
-				break
-			}
-		}
-		if model == nil {
-			return llm.ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: "model not found"}
-		}
-	} else if len(p.Models) > 0 {
-		// 供应商测试优先使用可对话模型；只有配置里全是生图模型时才进入试画路径。
-		for i := range p.Models {
-			if !llm.IsImageModel(p.Models[i]) {
-				model = &p.Models[i]
-				break
-			}
-		}
-		if model == nil {
-			model = &p.Models[0]
-		}
-	}
-
-	if model != nil && llm.IsImageModel(*model) {
-		return testImageProviderModel(ctx, p, model.ModelID, client)
-	}
-	if model == nil {
 		if len(listedModels) > 0 {
 			return llm.ProviderTestResult{
 				OK:        true,
@@ -218,6 +219,10 @@ func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetMod
 			LatencyMs: time.Since(started).Milliseconds(),
 			Message:   "add a model first or configure a reachable /v1/models endpoint",
 		}
+	}
+
+	if llm.IsImageModel(*model) {
+		return testImageProviderModel(ctx, p, model.ModelID, client)
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, providerAnswerTimeout)

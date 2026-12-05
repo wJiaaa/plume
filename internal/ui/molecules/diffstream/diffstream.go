@@ -243,6 +243,14 @@ func FileItem(c *ui.Context, p theme.Palette, spec FileItemSpec) {
 				toggle := ui.ButtonBase(c.Key(spec.Key + "-tg")).Grow(1).MinWidth(0).
 					FillHeight().AlignItems(ui.Center).Cursor(ui.CursorPointer).
 					Expanded(spec.Open).Label(spec.Path).Tooltip(spec.Path)
+				if spec.OnRightClick != nil && !head.RightClicked() && toggle.RightClicked() {
+					if px, py, ok := toggle.PointerPosition(); ok {
+						spec.OnRightClick(px, py)
+					} else {
+						b := toggle.Bounds()
+						spec.OnRightClick(b.X+16, b.Y+b.H)
+					}
+				}
 				toggle.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Icon(c, chev).Size(12, 12).TextColor(chevCol).Shrink(0)

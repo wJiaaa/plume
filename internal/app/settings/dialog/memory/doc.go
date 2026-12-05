@@ -24,6 +24,15 @@ type ProjectChoice struct {
 	RootPath string
 }
 
+// ModelChoice 描述可供后台记忆整理选择的可用模型选项。
+type ModelChoice struct {
+	ID       string
+	ModelID  string
+	Name     string
+	Provider string
+	Window   string
+}
+
 // ClearKind 标识等待二次确认的清空/删除记忆目标类型。
 type ClearKind uint8
 
@@ -72,6 +81,7 @@ type Icons struct {
 	Terminal     *ui.SVG
 	ExternalLink *ui.SVG
 	Lock         *ui.SVG
+	ChevronDown  *ui.SVG
 }
 
 // Resolve 补齐默认图标。
@@ -99,6 +109,7 @@ func (ic Icons) Resolve() Icons {
 		Terminal:     pick(ic.Terminal, icons.SquareTerminal),
 		ExternalLink: pick(ic.ExternalLink, icons.ExternalLink),
 		Lock:         pick(ic.Lock, icons.Lock),
+		ChevronDown:  pick(ic.ChevronDown, icons.ChevronDown),
 	}
 }
 
@@ -108,22 +119,28 @@ type Labels struct {
 	Subtitle string
 	Refresh  string
 
-	SwitchUserTitle        string
-	SwitchUserDetail       string
-	SwitchProjectTitle     string
-	SwitchProjectDetail    string
-	SwitchAutoSumTitle     string
-	SwitchAutoSumDetail    string
-	ProjectDisabledBanner  string
-	ProjectDisabledDetail  string
-	WorktreeMainRepoTitle  string
-	WorktreeMainRepoDetail func(canonicalPath string) string
-	WorktreeGeneralHint    string
-	WorkspaceLabel         string
-	NoWorkspaceHint        string
-	StoreUnavailable       string
+	SwitchUserTitle             string
+	SwitchUserDetail            string
+	SwitchProjectTitle          string
+	SwitchProjectDetail         string
+	SwitchAutoSumTitle          string
+	SwitchAutoSumDetail         string
+	SummarizeModelTitle         string
+	SummarizeModelDetail        string
+	SummarizeModelFollowDefault string
+	ProjectDisabledBanner       string
+	ProjectDisabledDetail       string
+	WorktreeMainRepoTitle       string
+	WorktreeMainRepoDetail      func(canonicalPath string) string
+	WorktreeGeneralHint         string
+	WorktreeSharedBadge         string
+	WorkspaceLabel              string
+	NoWorkspaceHint             string
+	StoreUnavailable            string
 
 	FilesSectionTitle     string
+	UserSectionTitle      string
+	ProjectSectionTitle   string
 	UserFileTitle         string
 	UserFileBadge         string
 	LearnedFileTitle      string
@@ -180,24 +197,30 @@ func DefaultLabels() Labels {
 		Subtitle: "管理随用户携带的个人记忆与按主仓归属的项目记忆；会话开启首轮冻结生效记忆，改动将在下一次请求生效。",
 		Refresh:  "刷新",
 
-		SwitchUserTitle:       "启用用户记忆",
-		SwitchUserDetail:      "将个人长期偏好与约定注入所有项目的新会话系统提示词。",
-		SwitchProjectTitle:    "启用项目记忆",
-		SwitchProjectDetail:   "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。",
-		SwitchAutoSumTitle:    "启用空闲 5 分钟自动总结",
-		SwitchAutoSumDetail:   "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md（脱敏且剔除工具结果，每日每项目最多 1 次）。",
-		ProjectDisabledBanner: "项目记忆已关闭：将隐藏 learn 工具",
-		ProjectDisabledDetail: "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMORY.md。",
-		WorktreeMainRepoTitle: "Git 工作树记忆已自动归属主仓库",
+		SwitchUserTitle:             "启用用户记忆",
+		SwitchUserDetail:            "将个人长期偏好与约定注入所有项目的新会话系统提示词。",
+		SwitchProjectTitle:          "启用项目记忆",
+		SwitchProjectDetail:         "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。",
+		SwitchAutoSumTitle:          "启用空闲 5 分钟自动总结",
+		SwitchAutoSumDetail:         "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md（脱敏且剔除工具结果，每日每项目最多 1 次）。",
+		SummarizeModelTitle:         "记忆整理模型",
+		SummarizeModelDetail:        "后台自动总结项目记忆时使用的模型；选「跟随默认模型」则复用默认对话模型。",
+		SummarizeModelFollowDefault: "跟随默认模型",
+		ProjectDisabledBanner:       "项目记忆已关闭：将隐藏 learn 工具",
+		ProjectDisabledDetail:       "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMORY.md。",
+		WorktreeMainRepoTitle:       "Git 工作树记忆已自动归属主仓库",
 		WorktreeMainRepoDetail: func(canonicalPath string) string {
 			return fmt.Sprintf("当前工作目录属于 Git 工作树，所有项目记忆读写自动归属主仓：%s", canonicalPath)
 		},
 		WorktreeGeneralHint: "提示：在同一仓库的任意 Git 工作树下工作时，项目记忆均自动归属并共享至主仓库。",
+		WorktreeSharedBadge: "主仓共享",
 		WorkspaceLabel:      "项目工作区",
 		NoWorkspaceHint:     "当前未选择项目工作区，仅展示用户全局记忆。",
 		StoreUnavailable:    "记忆存储尚未初始化。",
 
 		FilesSectionTitle:     "生效记忆文件",
+		UserSectionTitle:      "用户记忆",
+		ProjectSectionTitle:   "项目记忆",
 		UserFileTitle:         "用户记忆（USER_MEMORY.md）",
 		UserFileBadge:         "用户全局",
 		LearnedFileTitle:      "项目学习教训（learned.md）",
@@ -284,14 +307,33 @@ func (l Labels) Resolve() Labels {
 	if l.ClearProjectDetail == nil {
 		l.ClearProjectDetail = d.ClearProjectDetail
 	}
+	if l.SummarizeModelTitle == "" {
+		l.SummarizeModelTitle = d.SummarizeModelTitle
+	}
+	if l.SummarizeModelDetail == "" {
+		l.SummarizeModelDetail = d.SummarizeModelDetail
+	}
+	if l.SummarizeModelFollowDefault == "" {
+		l.SummarizeModelFollowDefault = d.SummarizeModelFollowDefault
+	}
+	if l.UserSectionTitle == "" {
+		l.UserSectionTitle = d.UserSectionTitle
+	}
+	if l.ProjectSectionTitle == "" {
+		l.ProjectSectionTitle = d.ProjectSectionTitle
+	}
+	if l.WorktreeSharedBadge == "" {
+		l.WorktreeSharedBadge = d.WorktreeSharedBadge
+	}
 	return l
 }
 
-// Host 注入记忆存储、项目工作区与外部动作回调（零 *state.App 耦合）。
+// Host 注入记忆存储、项目工作区、可用模型列表与外部动作回调（零 *state.App 耦合）。
 type Host struct {
 	Store             *corememory.Store
 	WorkspaceDir      string
 	Projects          []ProjectChoice
+	Models            []ModelChoice
 	Reduced           bool
 	Labels            Labels
 	Icons             Icons

@@ -20,23 +20,71 @@ const (
 	SelectionDoubleClickWait = 320 * time.Millisecond
 )
 
-// holdTranscript 在读者点开、收起转录里的一段时调用（对齐旧 Plume useFollowBottom hold）：接下来
-// transcriptHoldDuration 里不跟随底部，点中的那块留在原处，点开的内容往下长、不把整页往上顶。
-// shrinking 是这一下最多会收短多少（点开时为 0）：先全数垫进末尾空白，免得贴底收起时整页往下掉，
-// 按住结束后再修剪到位置真正用得着的那截（见 buildTranscript）。
+// RecordUnreadIfAway 在视口滚离底部超过 8px 时累加未读计数，供「回到底部」提示点展示。
+func (vp *TranscriptViewport) RecordUnreadIfAway() {
+	if vp == nil {
+		return
+	}
+	if !vp.ListState.AtEnd() && vp.ScrollState.MaxY-vp.ScrollState.Y > 8 {
+		vp.UnreadWhileAway++
+	}
+}
+
+// HoldTranscript 在读者点开、收起转录里的一段时调用：接下来 TranscriptHoldDuration 内暂停贴底跟随，
+// 并将可能缩减的高度暂垫至末尾空白 Slack，防止贴底收起时整页突然下掉。
+func (vp *TranscriptViewport) HoldTranscript(now time.Time, shrinking float32) {
+	if vp == nil {
+		return
+	}
+	vp.ListState.HoldPlace()
+	vp.HoldUntil = now.Add(TranscriptHoldDuration)
+	if shrinking <= 0 || vp.ScrollState.Y <= 0.5 {
+		return
+	}
+	vp.Slack += shrinking
+	if viewH := vp.SelQuote.ListRect.H; viewH > 0 && vp.Slack > viewH {
+		vp.Slack = viewH
+	}
+}
+
+// HoldTranscript 在主视口点开或收起内容时暂缓贴底跟随。
 func (v *SessionView) HoldTranscript(now time.Time, shrinking float32) {
 	if v == nil {
 		return
 	}
-	v.ListState.HoldPlace()
-	v.HoldUntil = now.Add(TranscriptHoldDuration)
-	if shrinking <= 0 || v.ScrollState.Y <= 0.5 {
+	v.TranscriptViewport.HoldTranscript(now, shrinking)
+}
+
+// TranscriptViewportFor 返回目标窗格渲染消息流应使用的视口状态：独立会话窗独占 sw.Viewport，其余使用 view.TranscriptViewport。
+func (a *App) TranscriptViewportFor(cp *ChatPane, view *SessionView) *TranscriptViewport {
+	if cp != nil && cp.IsPopout() && a != nil {
+		if sw := a.PopoutWindowForPane(cp.ID); sw != nil {
+			return &sw.Viewport
+		}
+	}
+	if view != nil {
+		return &view.TranscriptViewport
+	}
+	return nil
+}
+
+// HoldTranscriptFor 按目标窗格在对应视口上暂缓贴底跟随，避免双窗同开同一会话时相互干扰。
+func (a *App) HoldTranscriptFor(cp *ChatPane, view *SessionView, now time.Time, shrinking float32) {
+	if vp := a.TranscriptViewportFor(cp, view); vp != nil {
+		vp.HoldTranscript(now, shrinking)
+	}
+}
+
+// RecordUnreadIfAwayForSession 同时对主视口与正在展示该会话的独立会话窗视口记录离底未读计数。
+func (a *App) RecordUnreadIfAwayForSession(view *SessionView) {
+	if view == nil {
 		return
 	}
-	v.Slack += shrinking
-	// 视口内可见行收起后最多只需要一屏末尾空白即可稳住当前位置，避免连续折叠把空白无限累加。
-	if viewH := v.SelQuote.ListRect.H; viewH > 0 && v.Slack > viewH {
-		v.Slack = viewH
+	view.RecordUnreadIfAway()
+	if a != nil && view.Id != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[view.Id]; sw != nil {
+			sw.Viewport.RecordUnreadIfAway()
+		}
 	}
 }
 

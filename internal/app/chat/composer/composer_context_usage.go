@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -208,18 +209,66 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 	})
 }
 
-// userInputHistoryFor 收集指定会话视图中用户发过的历史文案（最新在前），供空输入框 ↑/↓ 翻阅。
-func (a *view) userInputHistoryFor(view *state.SessionView) []string {
+// composerHistoryEntry 承载空框 ↑/↓ 翻阅到的单条历史用户输入（正文 + 附件）。
+type composerHistoryEntry struct {
+	Text        string
+	Attachments []state.PendingAttachment
+}
+
+func historyAttachmentsFromMessage(msg *state.ChatMessage) []state.PendingAttachment {
+	if msg == nil || (len(msg.Images) == 0 && len(msg.FileRefs) == 0) {
+		return nil
+	}
+	atts := make([]state.PendingAttachment, 0, len(msg.Images)+len(msg.FileRefs))
+	for _, img := range msg.Images {
+		atts = append(atts, state.PendingAttachment{
+			Name:       img.Name,
+			Label:      img.Label,
+			Kind:       kit.AttachmentKindImage,
+			IsImage:    true,
+			MediaType:  img.MediaType,
+			MediaPath:  img.Path,
+			SourcePath: img.SourcePath,
+		})
+	}
+	for _, ref := range msg.FileRefs {
+		kind := kit.AttachmentKind(ref.Kind)
+		if kind == "" {
+			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
+		}
+		atts = append(atts, state.PendingAttachment{
+			Name:       ref.Name,
+			Label:      ref.Label,
+			Kind:       kind,
+			IsFolder:   kind == kit.AttachmentKindFolder,
+			MediaType:  ref.MediaType,
+			SourcePath: ref.Path,
+			Truncated:  ref.Truncated,
+			TotalChars: ref.TotalChars,
+			Bodiless:   ref.Bodiless,
+			ImageOnly:  ref.ImageOnly,
+		})
+	}
+	return atts
+}
+
+// userInputHistoryFor 收集指定会话视图中用户发过的历史文案与附件（最新在前），供空输入框 ↑/↓ 翻阅。
+func (a *view) userInputHistoryFor(view *state.SessionView) []composerHistoryEntry {
 	if view == nil {
 		return nil
 	}
-	var out []string
+	var out []composerHistoryEntry
 	for i := len(view.Messages) - 1; i >= 0; i-- {
-		if view.Messages[i].Mine {
-			if t := strings.TrimSpace(view.Messages[i].SpokenText()); t != "" {
-				out = append(out, t)
-			}
+		msg := view.Messages[i]
+		if !msg.Mine {
+			continue
 		}
+		t := strings.TrimSpace(msg.SpokenText())
+		atts := historyAttachmentsFromMessage(msg)
+		if t == "" && len(atts) == 0 {
+			continue
+		}
+		out = append(out, composerHistoryEntry{Text: t, Attachments: atts})
 	}
 	return out
 }
@@ -244,23 +293,33 @@ func (a *view) activeCommandArgHintFor(m locales.Messages, pc paneComposer) (str
 	return cmdName, argHint, true
 }
 
-// handleComposerHistoryKeyFor 处理空框 ↑/↓/Esc 翻阅历史用户消息，统一读写目标窗格 ComposerField 并同步到独立窗。
+// handleComposerHistoryKeyFor 处理空框 ↑/↓/Esc 翻阅历史用户消息（含附件还原），统一读写目标窗格 ComposerField 并同步到独立窗。
 func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.SessionView, key ui.Key, mods ui.Modifiers) bool {
 	curText := pc.draft.ComposerField.Markdown()
 	if *pc.histCursor >= 0 {
 		hist := a.userInputHistoryFor(targetView)
-		if *pc.histCursor >= len(hist) || curText != hist[*pc.histCursor] {
+		if *pc.histCursor >= len(hist) || curText != hist[*pc.histCursor].Text {
 			*pc.histCursor = -1
 			pc.draft.InputHistoryBackup = ""
 		}
 	}
-	setHistoryText := func(text string) {
-		pc.draft.ComposerField.SetMarkdown(text, &pc.draft.Input)
-		if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-			a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+	applyHistory := func(entry composerHistoryEntry) {
+		pc.draft.AttachmentChips.Reset()
+		if len(entry.Attachments) > 0 {
+			restored := make([]state.PendingAttachment, len(entry.Attachments))
+			for i, att := range entry.Attachments {
+				a.NextAttachmentID++
+				att.Id = fmt.Sprintf("att-%d", a.NextAttachmentID)
+				restored[i] = att
+			}
+			pc.draft.Attachments = restored
+		} else {
+			pc.draft.Attachments = nil
 		}
+		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
+		a.syncDraftCrossWindow(pc)
 	}
-	if key == ui.KeyUp && mods == 0 && len(pc.draft.Attachments) == 0 && (strings.TrimSpace(curText) == "" || *pc.histCursor >= 0) {
+	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && strings.TrimSpace(curText) == "")) {
 		hist := a.userInputHistoryFor(targetView)
 		if len(hist) > 0 {
 			if *pc.histCursor < 0 {
@@ -271,7 +330,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 			} else if *pc.histCursor >= len(hist) {
 				*pc.histCursor = len(hist) - 1
 			}
-			setHistoryText(hist[*pc.histCursor])
+			applyHistory(hist[*pc.histCursor])
 			return true
 		}
 		*pc.histCursor = -1
@@ -283,10 +342,10 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		}
 		*pc.histCursor--
 		if *pc.histCursor < 0 {
-			setHistoryText(pc.draft.InputHistoryBackup)
+			applyHistory(composerHistoryEntry{Text: pc.draft.InputHistoryBackup})
 			pc.draft.InputHistoryBackup = ""
 		} else {
-			setHistoryText(hist[*pc.histCursor])
+			applyHistory(hist[*pc.histCursor])
 		}
 		return true
 	}
@@ -294,7 +353,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		backup := pc.draft.InputHistoryBackup
 		*pc.histCursor = -1
 		pc.draft.InputHistoryBackup = ""
-		setHistoryText(backup)
+		applyHistory(composerHistoryEntry{Text: backup})
 		return true
 	}
 	return false

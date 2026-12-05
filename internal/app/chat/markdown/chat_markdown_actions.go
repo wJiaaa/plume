@@ -43,6 +43,10 @@ var markdownExecutableExtensions = map[string]map[string]bool{
 }
 
 func (a *view) openMarkdownFile(c *ui.Context, ref state.WorkspaceFileRef) {
+	a.openMarkdownFileFor(c, ref, false)
+}
+
+func (a *view) openMarkdownFileFor(c *ui.Context, ref state.WorkspaceFileRef, fromPopout bool) {
 	canon := workspace.Canonical(ref.AbsPath)
 	if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.DataDir, canon) {
 		return
@@ -57,6 +61,14 @@ func (a *view) openMarkdownFile(c *ui.Context, ref state.WorkspaceFileRef) {
 		return
 	}
 	a.Bus.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
+	if fromPopout {
+		if a.Update != nil {
+			a.Update(func() {})
+		}
+		if a.FocusMainWindow != nil {
+			a.FocusMainWindow()
+		}
+	}
 }
 
 func (a *view) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages, services ui.Services) {
@@ -220,10 +232,20 @@ func markdownPathRunsProgram(path string, info os.FileInfo, platform string) boo
 
 // bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/msgs/svc 挂接 OnLink 与 LinkMenu，
 // 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段。
-func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, cwd, sessionID string, msgs locales.Messages, svc ui.Services) {
+func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, cwd, sessionID, paneID string, msgs locales.Messages, svc ui.Services) {
+	popoutPaneID := ""
+	if a.IsPopoutPaneID(paneID) {
+		popoutPaneID = paneID
+	} else if a.RenderPopout != nil {
+		popoutPaneID = a.RenderPopout.EnsurePane().ID
+	}
+	fromPopout := popoutPaneID != ""
 	opts.OnLink = func(dest string) {
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
 			filelink.HandleMarkdownLinkClickFor(a.App, c, dest, cwd, sessionID)
+			if fromPopout && a.FileCandidatesMenu != nil {
+				a.FileCandidatesMenu.PaneID = popoutPaneID
+			}
 			return
 		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
@@ -240,6 +262,7 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 				if safe := filelink.FilterSafeCandidatePaths(a.App, cands); len(safe) > 0 {
 					a.CloseTransientPopovers()
 					a.FileCandidatesMenu = &state.FileCandidatesMenuState{
+						PaneID:     popoutPaneID,
 						Raw:        ref.Written,
 						Line:       ref.Line,
 						Candidates: safe,
@@ -249,7 +272,7 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 				a.PushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.Choices)), Type: "warning"})
 				return
 			}
-			a.openMarkdownFile(c, ref)
+			a.openMarkdownFileFor(c, ref, fromPopout)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {

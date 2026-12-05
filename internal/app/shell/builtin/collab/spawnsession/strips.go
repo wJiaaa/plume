@@ -9,6 +9,8 @@ import (
 
 	"plume/internal/app/chat/transcript/cards"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/spawnsession"
 	"plume/internal/ui/atoms/action"
@@ -182,6 +184,8 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 	starting := draft.starting
 	p.uiMu.Unlock()
 
+	mp := ui.Local(c.Root(), "spawn-mp-"+keyPrefix, func() modelpicker.State { return modelpicker.State{} })
+
 	ui.Column(c.Key(keyPrefix + "-opts")).FillWidth().Gap(theme.Space6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
@@ -200,12 +204,16 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 				Value:    modelName,
 				Height:   theme.HeightSM,
 				Open:     modelOpen,
+				Anchor:   &mp.Anchor,
 				Disabled: starting || (p.app != nil && len(p.app.Models) == 0),
 				OnClick: func() {
 					p.uiMu.Lock()
 					draft.modelPicker = !draft.modelPicker
 					draft.effortPicker = false
 					p.uiMu.Unlock()
+					if !modelOpen {
+						mp.Close()
+					}
 				},
 			})
 
@@ -221,37 +229,10 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 					draft.effortPicker = !draft.effortPicker
 					draft.modelPicker = false
 					p.uiMu.Unlock()
+					mp.Close()
 				},
 			})
 		})
-
-		if modelOpen && p.app != nil && len(p.app.Models) > 0 {
-			ui.Row(c.Key(keyPrefix + "-model-opts")).FillWidth().Gap(theme.Space4).Wrap().Children(func() {
-				for _, mdl := range p.app.Models {
-					mItem := mdl
-					tone := action.ToneOutline
-					if modelID == mItem.Id {
-						tone = action.ToneSecondary
-					}
-					label := strings.TrimSpace(mItem.Name)
-					if label == "" {
-						label = mItem.ModelID
-					}
-					action.Button(c, pal, action.ButtonSpec{
-						Key:   keyPrefix + "-m-" + mItem.Id,
-						Label: label,
-						Tone:  tone,
-						Size:  action.SizeXS,
-						OnClick: func() {
-							p.uiMu.Lock()
-							draft.modelID = mItem.Id
-							draft.modelPicker = false
-							p.uiMu.Unlock()
-						},
-					})
-				}
-			})
-		}
 
 		if effortOpen {
 			ui.Row(c.Key(keyPrefix + "-effort-opts")).FillWidth().Gap(theme.Space4).Wrap().Children(func() {
@@ -277,4 +258,45 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 			})
 		}
 	})
+
+	if modelOpen && p.app != nil && len(p.app.Models) > 0 {
+		opts := make([]modelpicker.Option, 0, len(p.app.Models))
+		for _, mdl := range p.app.Models {
+			id := strings.TrimSpace(mdl.Id)
+			if id == "" {
+				continue
+			}
+			opts = append(opts, modelpicker.Option{
+				ID:       id,
+				ModelID:  strings.TrimSpace(mdl.ModelID),
+				Name:     strings.TrimSpace(mdl.Name),
+				Provider: strings.TrimSpace(mdl.Provider),
+				Window:   strings.TrimSpace(mdl.Window),
+			})
+		}
+		if !mp.Open {
+			mp.Toggle()
+		}
+		modelpicker.BuildPopover(c, pal, mp, modelpicker.Spec{
+			Key:           keyPrefix + "-model-pop",
+			Label:         txt.cardModelLabel,
+			PlainRowLabel: true,
+			SelectedID:    modelID,
+			Options:       opts,
+			Placement:     kit.PopoverBottom,
+			Align:         kit.PopoverAlignStart,
+			Reduced:       reduced,
+			OnSelect: func(chosenID string) {
+				p.uiMu.Lock()
+				draft.modelID = strings.TrimSpace(chosenID)
+				draft.modelPicker = false
+				p.uiMu.Unlock()
+			},
+			OnClose: func() {
+				p.uiMu.Lock()
+				draft.modelPicker = false
+				p.uiMu.Unlock()
+			},
+		})
+	}
 }

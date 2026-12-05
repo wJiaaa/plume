@@ -64,6 +64,9 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	if trig.Kind == state.TriggerSlash && !pc.draft.ComposerField.CaretInPlainFirstPara() {
 		trig = state.ComposerTrigger{}
 	}
+	if isSub, isSide := a.composerSessionRole(pc); isSub && !isSide && (trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) {
+		trig = state.ComposerTrigger{}
+	}
 	if trig.Kind == state.TriggerNone {
 		ac.Open = false
 		ac.Items = nil
@@ -155,12 +158,19 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
 	ac := pc.ac
 	q := trig.Query
+	isSub, isSide := a.composerSessionRole(pc)
 	switch trig.Kind {
 	case state.TriggerSlash:
+		if isSub && !isSide {
+			return nil
+		}
 		all := a.slashCommandEntries(m, ac.Commands)
 		ranked := commands.RankEntries(all, q)
 		out := make([]state.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
+			if isSide && isSidechatBlockedSlashCommand(entry.Name, entry.Action) {
+				continue
+			}
 			switch entry.Action {
 			case commands.ActionClear:
 				out = append(out, state.AcItem{
@@ -247,6 +257,9 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		return a.appendMCPPromptAcItems(out, q)
 
 	case state.TriggerDollar:
+		if isSub && !isSide {
+			return nil
+		}
 		var out []state.AcItem
 		for _, sk := range ac.Skills {
 			sourceLabel := acSourceLabel(m, sk.SourceKind)
@@ -378,6 +391,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 				Icon:     icons.Paperclip,
 			})
 		}
+		out = appendAtCompactItem(out, m, q)
 		out = a.appendAtSkillAcItems(ac, out, m, q)
 		return out
 	}

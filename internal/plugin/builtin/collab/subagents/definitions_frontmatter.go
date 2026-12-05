@@ -345,3 +345,52 @@ func flowBalanced(s string) bool {
 	d, closed := scanUnquoted(s, nil)
 	return d <= 0 && closed
 }
+
+func resolveParsedTools(present bool, strVal string, listVal []string) (allTools bool, tools []string) {
+	if !present {
+		return true, nil
+	}
+	if listVal != nil {
+		return false, listVal
+	}
+	trimmed := strings.TrimSpace(strVal)
+	if trimmed == "" || trimmed == "*" {
+		return true, nil
+	}
+	items := make([]string, 0)
+	for _, part := range splitFlowTopLevel(trimmed, ',') {
+		if item := unquoteFrontmatter(part); item != "" {
+			items = append(items, item)
+		}
+	}
+	if len(items) == 0 {
+		return true, nil
+	}
+	return false, items
+}
+
+func resolveStringSliceField(strVal string, listVal []string) []string {
+	if len(listVal) > 0 {
+		return listVal
+	}
+	trimmed := strings.TrimSpace(strVal)
+	if trimmed == "" {
+		return nil
+	}
+	items := make([]string, 0)
+	for _, part := range splitFlowTopLevel(trimmed, ',') {
+		if item := unquoteFrontmatter(part); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+func parseBoolField(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "yes", "1", "on":
+		return true
+	default:
+		return false
+	}
+}

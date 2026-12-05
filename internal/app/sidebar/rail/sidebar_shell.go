@@ -19,22 +19,44 @@ import (
 
 // buildTopToolbar 画浮在 macOS 顶行红绿灯右侧的后退、前进和侧栏开关：位置固定，不随侧栏开合移动。
 func (a *view) buildTopToolbar(c *ui.Context, p theme.Palette, left, topBarH float32) {
+	a.buildTopToolbarForPage(c, p, left, topBarH, true, nil)
+}
+
+// buildTopToolbarForPage 画浮在 macOS 顶行红绿灯右侧的导航控制区；独立页隐藏侧栏开关但保留后退/前进，并在其后挂接 PageToolbar 扩展槽。
+func (a *view) buildTopToolbarForPage(c *ui.Context, p theme.Palette, left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
 	ui.Row(c.Key("top-toolbar")).Absolute().Left(left).Top((topBarH - 28) / 2).Height(28).ZIndex(30).
 		AlignItems(ui.Center).Gap(2).Children(func() {
-		a.buildTopToolbarControls(c, p)
+		a.buildTopToolbarControlsForPage(c, p, showSidebarToggle, pageToolbar)
 	})
 }
 
 // buildTopToolbarControls 画顶行左端并排的后退、前进和侧栏开关，供 macOS 浮层顶行与 Windows/Linux 顶带共用。
 func (a *view) buildTopToolbarControls(c *ui.Context, p theme.Palette) {
+	a.buildTopToolbarControlsForPage(c, p, true, nil)
+}
+
+// buildTopToolbarControlsForPage 画顶行左端的后退/前进、可选侧栏开关与独立页 PageToolbar 扩展槽。
+func (a *view) buildTopToolbarControlsForPage(c *ui.Context, p theme.Palette, showSidebarToggle bool, pageToolbar func()) {
 	m := locales.In(c.Locale())
 	canBack := sidebarsess.CanStepHistory(a.App, -1)
 	canForward := sidebarsess.CanStepHistory(a.App, 1)
+	stepNav := func(delta int) {
+		a.LeavePluginRailPage()
+		a.AgentRuntime.LeaveExtensions()
+		if a.Bus.StepHistory != nil {
+			a.Bus.StepHistory(delta)
+		}
+	}
 	ui.Row(c.Key("nav-buttons")).Height(28).AlignItems(ui.Center).Gap(6).Children(func() {
-		a.toolbarIconButton(c, "nav-back", m.ToolbarBack(), icons.ArrowLeft, !canBack, p, func() { a.Bus.StepHistory(-1) })
-		a.toolbarIconButton(c, "nav-forward", m.ToolbarForward(), icons.ArrowRight, !canForward, p, func() { a.Bus.StepHistory(1) })
+		a.toolbarIconButton(c, "nav-back", m.ToolbarBack(), icons.ArrowLeft, !canBack, p, func() { stepNav(-1) })
+		a.toolbarIconButton(c, "nav-forward", m.ToolbarForward(), icons.ArrowRight, !canForward, p, func() { stepNav(1) })
 	})
-	a.buildSidebarToggleButton(c, p)
+	if showSidebarToggle {
+		a.buildSidebarToggleButton(c, p)
+	}
+	if pageToolbar != nil {
+		ui.Row(c.Key("page-toolbar-slot")).Height(28).Padding(0, 0, 0, 4).AlignItems(ui.Center).Gap(4).Children(pageToolbar)
+	}
 }
 
 // buildSidebarToggleButton 画侧栏开关图标按钮，图标左侧那格随侧栏开合淡入淡出（对齐 window-controls.tsx 的 SidebarIcon）。

@@ -645,3 +645,40 @@ func TestStorePersistenceReconcileAndConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestComputeTaskMetricsAndStopTruncatedTasks(t *testing.T) {
+	now := time.UnixMilli(65_000)
+	rec := TaskRecord{
+		ID:         "sa-m1",
+		ParentID:   "p-1",
+		ToolCallID: "tc-1",
+		Agent:      "review",
+		State:      TaskStopped,
+		StopReason: StopInterrupted,
+		StartedAt:  10_000,
+		FinishedAt: 65_000,
+		Yielded:    json.RawMessage(`{"conclusion":"中断前已发现锁倒置","findings":[{"severity":"high","title":"锁顺序冲突","location":"a.go:12"}]}`),
+	}
+	m := ComputeTaskMetrics(rec, now, 4, true, "")
+	if m.Elapsed != 55*time.Second || m.ToolCalls != 4 || !m.Incomplete || m.Reconnecting {
+		t.Fatalf("unexpected terminal metrics: %+v", m)
+	}
+	if sum := FormatTaskMetricsSummary(m, false); !strings.Contains(sum, "55s") || !strings.Contains(sum, "4 次工具") {
+		t.Fatalf("unexpected metrics summary: %q", sum)
+	}
+	if !strings.Contains(m.ReportCopyText, "中断前已发现锁倒置") || !strings.Contains(m.ReportCopyText, "[HIGH] 锁顺序冲突") {
+		t.Fatalf("unexpected ReportCopyText: %q", m.ReportCopyText)
+	}
+
+	activeRec := rec
+	activeRec.State = TaskRunning
+	activeRec.StopReason = StopNone
+	activeRec.FinishedAt = 0
+	mRun := ComputeTaskMetrics(activeRec, now, 2, true, "重试 #2")
+	if !mRun.Reconnecting || mRun.Incomplete {
+		t.Fatalf("unexpected running metrics: %+v", mRun)
+	}
+	if sum := FormatTaskMetricsSummary(mRun, false); !strings.Contains(sum, "重试 #2") {
+		t.Fatalf("expected reconnect note in summary, got %q", sum)
+	}
+}

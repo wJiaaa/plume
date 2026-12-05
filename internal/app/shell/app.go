@@ -68,6 +68,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			OpenDirDialog:      mygo.Dialog.Open,
 			SaveFileDialog:     mygo.Dialog.Save,
 			ReadClipboardImage: mygo.Clipboard.ReadImage,
+			ReadClipboardFiles: mygo.Clipboard.ReadFiles,
 			WriteClipboardText: mygo.Clipboard.WriteText,
 			ProjectDone:        make(chan struct{}),
 			QueueDBDone:        make(chan struct{}),

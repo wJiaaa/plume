@@ -3,7 +3,6 @@ package turnhost
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,8 +13,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/turnhost/marketops"
 	"plume/internal/app/state"
-	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
@@ -23,6 +22,7 @@ import (
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
+	"plume/internal/core/llm"
 )
 
 func postUI(s *state.App, fn func()) {
@@ -105,6 +105,7 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 				log.Printf("plume: register phase 6 resources failed: %v", err)
 			}
 		}
+		registerSessionResourceProvider(s)
 		toolsext.BindAgentLifecycle(s.Agent, bundle)
 	}
 	if s.Store != nil {
@@ -291,109 +292,44 @@ func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResu
 	return res
 }
 
-func collectHubProjectOptions(s *state.App) []stateext.ProjectOption {
-	if s == nil || len(s.Projects) == 0 {
-		return nil
+func marketOpsDeps() marketops.Deps {
+	return marketops.Deps{
+		InvalidateCache:  InvalidateExtensionsHubCache,
+		UpsertMCPServers: upsertMarketMCPServers,
+		DeleteMCPServer: func(s *state.App, sid string) error {
+			return deleteMCPServerByID(s, s.AgentRuntime.ExtBundle, sid)
+		},
 	}
-	seen := make(map[string]bool, len(s.Projects))
-	out := make([]stateext.ProjectOption, 0, len(s.Projects))
-	for _, pr := range s.Projects {
-		if len(pr.Folders) == 0 {
-			continue
-		}
-		dir := filepath.Clean(strings.TrimSpace(pr.Folders[0]))
-		if dir == "" || seen[dir] {
-			continue
-		}
-		seen[dir] = true
-		name := strings.TrimSpace(pr.Name)
-		if name == "" {
-			name = filepath.Base(dir)
-		}
-		out = append(out, stateext.ProjectOption{ID: pr.ID, Name: name, Path: dir})
-	}
-	return out
-}
-
-func startPromptInNewChat(s *state.App, promptText string) {
-	if s == nil {
-		return
-	}
-	s.AgentRuntime.LeaveExtensions()
-	if s.Bus.OpenSession != nil {
-		s.Bus.OpenSession("")
-	}
-	s.PendingDraft = promptText
-	s.PendingDraftSet = true
-	s.PendingFocus = true
-	s.PendingFocusEnd = true
-}
-
-func lifeCtxOrBg(s *state.App) context.Context {
-	if s != nil && s.LifeCtx != nil {
-		return s.LifeCtx
-	}
-	return context.Background()
-}
-
-func refreshAfterMarketMutation(s *state.App, toast string) {
-	InvalidateExtensionsHubCache(s)
-	if s.Bus.InvalidateAutocompleteCaches != nil {
-		s.Bus.InvalidateAutocompleteCaches()
-	}
-	s.PushToast(ui.Toast{Title: toast, Type: "info"})
 }
 
 // SyncMarketAutoUpdateResult 在主线程同步后台/手动批量市场更新结果（包含连接器 MCP 配置同步与缓存失效）。
 func SyncMarketAutoUpdateResult(s *state.App, sum coremarket.UpdateAllSummary) {
-	if s == nil {
-		return
-	}
-	if s.AgentRuntime.MarketStore != nil {
-		s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
-	}
-	if len(sum.MCPServers) > 0 {
-		if err := upsertMarketMCPServers(s, sum.MCPServers); err != nil {
-			s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-		}
-	}
-	if len(sum.Updated) > 0 {
-		refreshAfterMarketMutation(s, fmt.Sprintf("已更新 %d 项扩展", len(sum.Updated)))
-	}
+	marketops.SyncAutoUpdateResult(s, marketOpsDeps(), sum)
 }
 
-func runMarketUpdateAllAsync(s *state.App) {
-	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil {
+func registerSessionResourceProvider(s *state.App) {
+	if s == nil || s.Agent == nil || s.Store == nil {
 		return
 	}
-	if s.AgentRuntime.MarketAutoUpdater == nil {
-		s.AgentRuntime.MarketAutoUpdater = coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{
-			Client: s.AgentRuntime.MarketClient,
-			Store:  s.AgentRuntime.MarketStore,
-		})
-	}
-	upd, pctx := s.AgentRuntime.MarketAutoUpdater, lifeCtxOrBg(s)
-	go func() {
-		sum := upd.RunOnce(pctx, true)
-		postUI(s, func() {
-			SyncMarketAutoUpdateResult(s, sum)
-		})
-	}()
-}
-
-func clearMarketIconNegativeCache(s *state.App, clearLocalFiles bool) {
-	if s == nil {
-		return
-	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
-	if mkt.IconsFailed != nil {
-		clear(mkt.IconsFailed)
-	}
-	if clearLocalFiles && mkt.Icons != nil {
-		for k := range mkt.Icons {
-			if strings.HasPrefix(k, "file:") {
-				delete(mkt.Icons, k)
-			}
+	store := s.Store
+	listFn := func(ctx context.Context) ([]toolsext.SessionResourceSummary, error) {
+		list, err := store.List(ctx)
+		if err != nil {
+			return nil, err
 		}
+		out := make([]toolsext.SessionResourceSummary, 0, len(list))
+		for _, item := range list {
+			out = append(out, toolsext.SessionResourceSummary{
+				ID: item.ID, Title: item.Title, ParentID: item.ParentID(),
+				Archived: item.Archived, UpdatedAt: item.UpdatedAt,
+			})
+		}
+		return out, nil
+	}
+	loadFn := func(ctx context.Context, sessionID string) ([]llm.Message, error) {
+		return store.Messages(ctx, sessionID)
+	}
+	if err := toolsext.RegisterSessionResources(s.Agent, listFn, loadFn); err != nil {
+		log.Printf("plume: register session:// resource failed: %v", err)
 	}
 }

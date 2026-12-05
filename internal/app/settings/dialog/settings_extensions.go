@@ -46,6 +46,8 @@ func (a *view) deactivateExtSettings() {
 
 func (a *view) hasExtSettingsChildOverlay() bool {
 	switch a.SettingsSection {
+	case state.SecGeneral:
+		return a.titleModelPickerState().Open
 	case state.SecHooks:
 		return a.hooksSettingsState().HasChildOverlay()
 	case state.SecWebSearch:
@@ -158,9 +160,24 @@ func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
 	for _, pr := range a.Projects {
 		projects = append(projects, memset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
+	models := make([]memset.ModelChoice, 0, len(a.Models))
+	for _, mdl := range a.Models {
+		id := strings.TrimSpace(mdl.Id)
+		if id == "" {
+			continue
+		}
+		models = append(models, memset.ModelChoice{
+			ID:       id,
+			ModelID:  strings.TrimSpace(mdl.ModelID),
+			Name:     strings.TrimSpace(mdl.Name),
+			Provider: strings.TrimSpace(mdl.Provider),
+			Window:   strings.TrimSpace(mdl.Window),
+		})
+	}
 	h := memset.Host{
 		WorkspaceDir: a.CurrentSessionCWD(),
 		Projects:     projects,
+		Models:       models,
 		Reduced:      a.ReduceMotion(c),
 		OnOpenPath: func(path string) {
 			if err := mygo.Shell.OpenPath(path); err != nil {
@@ -200,6 +217,8 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 		return
 	}
 	switch a.SettingsSection {
+	case state.SecGeneral:
+		a.buildGeneralSettingsOverlays(c, p)
 	case state.SecHooks:
 		if st := a.hooksSettingsState(); st.HasChildOverlay() {
 			hooksset.BuildOverlays(c, p, st, a.hooksSettingsHost(c))

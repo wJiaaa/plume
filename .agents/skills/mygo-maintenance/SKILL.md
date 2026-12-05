@@ -43,7 +43,9 @@ When editing Plume UI, overlays, terminals, drag lists, or desktop shell code, o
 ## Verification
 
 - Reproduce UI failures with `ui.NewTester`. Exercise extra frames while elements disappear and return, plus relevant focus, typing, and shortcut behavior.
-- Use the fast feedback loop while iterating (`make check-fast` runs in <15s: `gofmt`, static gates, `TestRegressionSmoke`, and changed subpackage tests) and `make merge-parity` before merging or pushing to audit existing test edits, default preference changes, and hot-file overlaps.
+- Follow the tiered concurrent verification policy in `AGENTS.md` (all gates/tests use isolated temp dirs and can run concurrently across sessions without queuing):
+  - **L1 default (5–15s per task)**: run `make check-fast` (parallel `gofmt`, single-pass `go tool mygo vet .`, static gates, conditional `TestRegressionSmoke`, and Go-cached changed subpackage tests). If touching concurrency primitives, `internal/plugin/`, `internal/core/agent/`, or `internal/app/state/`, add `make race-changed` (or `bash scripts/ci/check-fast.sh --race`) instead of full-repo `make race`.
+  - **L2 shared/cross-domain edits**: add `make test` (parallel + Go cache) and `make race-changed`; if touching `internal/app/shell`, use `make test-shell` (multi-process sharded, ~20–28s) when full shell coverage is needed.
+  - **L3 before merge/push**: run `make check`, `make merge-parity`, and `make build` when verifying macOS packaging (stop any existing single-instance `Plume.app` before launching the freshly built bundle). Leave full 135-package `make race` to major concurrent refactors or GitHub CI `macos-race`.
 - Use `make snapshots` when changing UI layout/themes to render an 8-screen headless overview PNG under `build/visual-snapshots/overview.png`.
-- Before pushing, run full `make check`, `make race`, and `make build` (stop any existing single-instance `Plume.app` before launching the freshly built bundle).
 - For upgrades, preview with `go tool mygo migrate-ui .`, apply with `-write`, and review persistent identity/services, separately assigned keys and derived bound values manually. Verify affected API/lifecycle assumptions against the new pinned source and rerun relevant UI tests. Report remaining platform-specific verification limits.

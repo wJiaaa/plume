@@ -38,6 +38,7 @@ type pluginPrefs struct {
 
 type cardDraftState struct {
 	initialized    bool
+	collapsed      bool
 	useWorktree    bool
 	modelID        string
 	thinkingEffort string

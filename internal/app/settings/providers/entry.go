@@ -44,8 +44,28 @@ func BuildProviderTestButton(a *state.App, c *ui.Context, providerID string, tes
 	(&view{App: a}).buildProviderTestButton(c, providerID, testing, hasRes, res, p, m, beforeTest)
 }
 
+func BuildProviderTestFeedback(a *state.App, c *ui.Context, providerID string, testing, hasRes bool, res llm.ProviderTestResult, p theme.Palette, m locales.Messages) {
+	(&view{App: a}).buildProviderTestFeedback(c, providerID, testing, hasRes, res, p, m)
+}
+
+func BuildFetchModelsButton(a *state.App, c *ui.Context, key string, fetching, disabled bool, p theme.Palette, m locales.Messages, onClick func()) {
+	(&view{App: a}).buildFetchModelsButton(c, key, fetching, disabled, p, m, onClick)
+}
+
+func BuildModelTestButton(a *state.App, c *ui.Context, key, providerID, modelID string, isImage, testing bool, p theme.Palette, m locales.Messages) {
+	(&view{App: a}).buildModelTestButton(c, key, providerID, modelID, isImage, testing, p, m)
+}
+
 func BuildReadOnlyProviderConnectionCard(a *state.App, c *ui.Context, prov llm.ProviderConfig, testing, hasTestRes bool, testRes llm.ProviderTestResult, p theme.Palette, m locales.Messages) {
 	(&view{App: a}).buildReadOnlyProviderConnectionCard(c, prov, testing, hasTestRes, testRes, p, m)
+}
+
+func CancelProviderTest(a *state.App, providerID, targetModelID string) {
+	(&view{App: a}).cancelProviderTest(providerID, targetModelID)
+}
+
+func ClearProviderTestResult(a *state.App, providerID string) {
+	(&view{App: a}).clearProviderTestResult(providerID)
 }
 
 func ChatGPTBusy(a *state.App) bool {

@@ -140,7 +140,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 
 	// 顶部搜索、项目筛选、全部展开/收起与批量工具栏
 	if allArchivedCount > 0 {
-		ui.Row(c.Key("arch-toolbar")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("arch-toolbar")).FillWidth().Wrap().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.SearchInputBox(c, p, kit.SearchInputSpec{
 				BoxKey:      "arch-search-box",
 				InputKey:    "arch-search-input",
@@ -153,7 +153,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				FontSize:    13,
 				IconSize:    13.5,
 				PadX:        10,
-			})
+			}).Basis(180).MaxWidthPercent(100)
 			filterLabel := m.SettingsArchivedFilterAll()
 			if a.ArchivedProjectFilter == archivedLooseGroupKey {
 				filterLabel = m.SettingsArchivedLooseGroup()
@@ -303,7 +303,7 @@ func (a *view) buildArchivedBatchBar(c *ui.Context, archived []session.Summary, 
 		}
 	}
 	allChecked := len(selectedIDs) == len(archived)
-	ui.Row(c.Key("arch-batch-bar")).FillWidth().Shrink(0).Padding(8, 12).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("arch-batch-bar")).FillWidth().Wrap().Shrink(0).Padding(8, 12).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Gap(8).AlignItems(ui.Center).Children(func() {
 		toggleAllLabel := m.SettingsArchivedSelectAll()
 		if allChecked {
 			toggleAllLabel = m.SettingsArchivedDeselectAll()
@@ -340,8 +340,7 @@ func (a *view) buildArchivedSessionRow(c *ui.Context, s session.Summary, now tim
 		title = m.TrayNewSessionFallback()
 	}
 	detail := m.SettingsArchivedItemDetail(s.MessageCount, kit.SessionAgeIfValid(m, s.UpdatedAt, now))
-	row := ui.Row(c.Key("arch-"+s.ID)).FillWidth().Padding(10, 16, 10, 32).Gap(12).AlignItems(ui.Center).
-		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+	row := ui.Row(c.Key("arch-"+s.ID)).FillWidth().Padding(10, 16, 10, 32).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 	row.Children(func() {
 		if a.ArchivedSelectMode {
 			checked := a.ArchivedSelected[s.ID]
@@ -361,7 +360,7 @@ func (a *view) buildArchivedSessionRow(c *ui.Context, s session.Summary, now tim
 			cb.Children(func() { ui.Icon(c, ic).Size(15, 15).TextColor(col) })
 			cb.OnClick(toggleSel)
 		}
-		openBtn := ui.ButtonBase(c.Key("arch-open-"+s.ID)).Grow(1).MinWidth(0).Radius(p.RSM).Padding(4, 6).
+		openBtn := ui.ButtonBase(c.Key("arch-open-"+s.ID)).Grow(1).MinWidth(0).Clip().Radius(p.RSM).Padding(4, 6).
 			Cursor(ui.CursorPointer).Label(m.SettingsArchivedOpenItemLabel(title))
 		if openBtn.Hovered() {
 			openBtn.Background(p.CardHover)

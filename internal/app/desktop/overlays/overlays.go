@@ -131,7 +131,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	}
 	if hasCWD {
 		add(CmdKEntry{
-			ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("G"), Icon: icons.GitBranch,
+			ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("R"), Icon: icons.GitBranch,
 			Run: func(c *ui.Context) { a.Bus.OpenGitPanel(c) },
 		}, "git", "diff", "commit")
 	}
@@ -139,6 +139,58 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		ID: "act-skin-studio", Group: m.CmdKGroupPanel(), Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
 		Run: func(c *ui.Context) { a.Bus.OpenSkinStudioPanel(c) },
 	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
+
+	// 去处：独立页面与设置总入口
+	placesGroup := "去处"
+	add(CmdKEntry{
+		ID: "place-extensions", Group: placesGroup, Title: "扩展", Subtitle: "技能、连接器与插件市场", Icon: icons.Puzzle,
+		Run: func(_ *ui.Context) {
+			a.SettingsOpen = false
+			a.LeavePluginRailPage()
+			a.CloseTransientPopovers()
+			// 使用无类型常量字面量 "extensions"，遵守 overlays 不导入 state/extensions 的分层白名单。
+			a.AgentRuntime.SidebarNav.SwitchTo("extensions")
+		},
+	}, "extensions", "plugins", "skills", "connectors", "mcp", "扩展", "插件市场")
+	if a.AgentRuntime.Plugins != nil {
+		seenPages := map[string]struct{}{}
+		for _, spec := range a.AgentRuntime.Plugins.RailPages(m) {
+			pageID := strings.TrimSpace(spec.ID)
+			if pageID == "" {
+				continue
+			}
+			if _, dup := seenPages[pageID]; dup {
+				continue
+			}
+			seenPages[pageID] = struct{}{}
+			title := strings.TrimSpace(spec.Title)
+			if title == "" {
+				title = pageID
+			}
+			sub := strings.TrimSpace(spec.Tooltip)
+			if sub == title {
+				sub = ""
+			}
+			ic := spec.Icon
+			if ic == nil {
+				ic = icons.Layers
+			}
+			pid := pageID
+			add(CmdKEntry{
+				ID: "place-rail-" + pid, Group: placesGroup, Title: title, Subtitle: sub, Icon: ic,
+				Run: func(_ *ui.Context) {
+					a.OpenPluginRailPage(pid)
+				},
+			}, "page", pid, title, sub)
+		}
+	}
+	add(CmdKEntry{
+		ID: "place-settings", Group: placesGroup, Title: m.SettingsTitle(), Subtitle: kit.ShortcutLabel(","), Icon: icons.Settings,
+		Run: func(_ *ui.Context) {
+			a.CloseTransientPopovers()
+			a.SettingsOpen = true
+		},
+	}, "settings", "preferences", "设置")
 	add(CmdKEntry{
 		ID: "act-add-project", Group: m.CmdKGroupProject(), Title: m.CmdKAddProject(), Icon: icons.FolderPlus,
 		Run: func(_ *ui.Context) { a.Bus.AddProjectFromDialog() },
@@ -182,17 +234,23 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		})
 	}
 
-	// 主题切换
-	themeLabels := kit.ThemeOptionLabels(m)
-	for i, src := range kit.ThemeSources {
-		source := src
-		label := themeLabels[i]
-		add(CmdKEntry{
-			ID: "theme-" + string(source), Group: m.CmdKGroupTheme(), Title: m.CmdKThemePrefix(label), Icon: icons.Palette,
-			Run: func(_ *ui.Context) {
-				a.Bus.ChooseSkinStudioSystemTheme(source)
-			},
-		}, "theme", string(source))
+	// 主题切换（工坊皮肤已接管配色时隐藏系统浅色/深色/跟随系统三项）
+	hasStudioSkin := false
+	if a.Bus.ActiveStudioSkin != nil {
+		_, hasStudioSkin = a.Bus.ActiveStudioSkin()
+	}
+	if !hasStudioSkin {
+		themeLabels := kit.ThemeOptionLabels(m)
+		for i, src := range kit.ThemeSources {
+			source := src
+			label := themeLabels[i]
+			add(CmdKEntry{
+				ID: "theme-" + string(source), Group: m.CmdKGroupTheme(), Title: m.CmdKThemePrefix(label), Icon: icons.Palette,
+				Run: func(_ *ui.Context) {
+					a.Bus.ChooseSkinStudioSystemTheme(source)
+				},
+			}, "theme", string(source))
+		}
 	}
 
 	// 设置直达

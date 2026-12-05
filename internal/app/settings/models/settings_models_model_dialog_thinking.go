@@ -19,7 +19,7 @@ func buildModelThinkingLevels(c *ui.Context, d *state.ModelEditorModalState, p t
 	}
 	ui.Column(c.Key("medit-thinking-levels")).FillWidth().Gap(theme.Space6).Padding(theme.Space4, theme.Space12).Children(func() {
 		ui.Text(c, m.ModelEditorThinkingLevels()).FontSize(theme.FontLabel).TextColor(p.Ink)
-		ui.Row(c).FillWidth().Gap(theme.Space4).Children(func() {
+		ui.Row(c).FillWidth().Wrap().GapX(theme.Space4).GapY(theme.Space4).Children(func() {
 			for _, level := range llm.StandardThinkingLevels {
 				checked := selected[level]
 				label := kit.ThinkingEffortOption(level).Label(m)

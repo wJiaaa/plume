@@ -1,12 +1,10 @@
-// collapse_alignment_test.go 回归校验对齐后的非虚拟化折叠容器（待办卡、文件交付卡更多文件、上下文记忆文件、Magpie 插件目录）的平滑展开收起、输入阻断与 ReduceMotion 行为。
+// collapse_alignment_test.go 回归校验对齐后的非虚拟化折叠容器（待办卡、文件交付卡更多文件、上下文记忆文件）的平滑展开收起、输入阻断与 ReduceMotion 行为。
 package shell
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"image"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,7 +14,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -300,61 +297,5 @@ func TestContextPopoverMemoryFilesSmoothCollapse(t *testing.T) {
 	spanClosed := spanY()
 	if math.Abs(float64(spanClosed-spanBefore)) > 1 {
 		t.Fatalf("收起落定后间距应回到初始值：got=%.1f want=%.1f", spanClosed, spanBefore)
-	}
-}
-
-func TestSettingsMagpieSetupDisclosureHoverAndSmoothCollapse(t *testing.T) {
-	h := newHarness(t)
-	h.tester.SetDark(false)
-	h.app.setGateway(testGateway)
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secModels
-	h.app.SettingsModels.SelectedID = state.MagpieVirtualProviderID
-	h.app.SettingsModels.SetupExpanded = false
-	h.settle()
-
-	m := locales.In("zh")
-	agentDir := magpie.AgentDir(h.app.DataDir)
-	dirRect, ok := h.tester.Find(agentDir)
-	if !ok {
-		t.Fatalf("找不到 Magpie 插件目录折叠行 %q，画面=%q", agentDir, h.tester.Texts())
-	}
-
-	// 悬停时不铺整行灰底、箭头平滑变深（对齐请求重试手风琴）。
-	bgX := int(dirRect.X + dirRect.W*0.55)
-	bgY := int(dirRect.Y - 4)
-	bgBefore := h.tester.Image().RGBAAt(bgX, bgY)
-	chevRect := image.Rect(int(dirRect.X+dirRect.W)+4, int(dirRect.Y+dirRect.H/2)-10, int(dirRect.X+dirRect.W)+26, int(dirRect.Y+dirRect.H/2)+10)
-	chevBefore := regionPix(h.tester.Image(), chevRect)
-
-	h.tester.Move(dirRect.X+dirRect.W*0.5, dirRect.Y+dirRect.H/2)
-	h.tester.Advance(220 * time.Millisecond)
-	h.tester.Frame()
-	bgHover := h.tester.Image().RGBAAt(bgX, bgY)
-	chevAfter := regionPix(h.tester.Image(), chevRect)
-	if bgHover != bgBefore {
-		t.Fatalf("Magpie 目录折叠行悬停不应铺底色：before=%v hover=%v", bgBefore, bgHover)
-	}
-	if bytes.Equal(chevBefore, chevAfter) {
-		t.Fatal("Magpie 目录折叠行悬停时右侧箭头应有可见的变深反馈")
-	}
-
-	// 点击平滑展开再收起。
-	h.tester.ClickAt(dirRect.X+dirRect.W*0.5, dirRect.Y+dirRect.H/2)
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
-	if !h.tester.HasText(m.SettingsModelsCopyPath()) {
-		t.Fatalf("展开后应露出复制路径按钮 %q，画面=%q", m.SettingsModelsCopyPath(), h.tester.Texts())
-	}
-	h.tester.ClickAt(dirRect.X+dirRect.W*0.5, dirRect.Y+dirRect.H/2)
-	h.tester.Advance(55 * time.Millisecond)
-	h.tester.Frame()
-	if !h.tester.HasText(m.SettingsModelsCopyPath()) {
-		t.Fatal("收起 55ms 途中目录内容不应瞬间消失")
-	}
-	h.tester.Advance(300 * time.Millisecond)
-	h.tester.Frame()
-	if h.tester.HasText(m.SettingsModelsCopyPath()) {
-		t.Fatal("收起落定后目录内容应彻底卸载")
 	}
 }

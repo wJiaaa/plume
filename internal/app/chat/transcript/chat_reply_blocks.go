@@ -46,8 +46,9 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 				}
 			}
 			var body ui.Element
+			vp := a.TranscriptViewportFor(cp, view)
 			// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
-			caughtUp := a.buildGrowingReply(c, view, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), !m.Done || paced, func() ui.Element {
+			caughtUp := a.buildGrowingReply(c, vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), !m.Done || paced, func() ui.Element {
 				// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
 				key := paneKey(cp, c, fmt.Sprintf("md-%d", m.Id))
 				if m.Done && !paced {
@@ -59,7 +60,7 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 			})
 			revealed = m.Done && !paced && markdown.Revealed(body) && caughtUp
 			if revealed && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes &&
-				(view.ListState.AtEnd() || view.ScrollState.Y <= 1) {
+				(vp.ListState.AtEnd() || vp.ScrollState.Y <= 1) {
 				m.ReplyRevealedOnce = true
 				c.AnimationFrame()
 			}
@@ -125,7 +126,7 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 			if !next {
 				shrinking = bodyShown
 			}
-			view.HoldTranscript(c.Now(), shrinking)
+			a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 			view.SetGroupOpen(stateKey, next)
 			m.ThinkingOpen = next
 			if next && live {
@@ -307,7 +308,7 @@ func (a *view) buildRetryRowFor(c *ui.Context, view *state.SessionView, cp *pane
 					if entry.Expanded {
 						shrinking = detailShown
 					}
-					view.HoldTranscript(c.Now(), shrinking)
+					a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 					entry.Expanded = !entry.Expanded
 					m.RetryExpanded = entry.Expanded
 				})

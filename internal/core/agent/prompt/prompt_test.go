@@ -339,3 +339,48 @@ func TestPresetStoreCorruptSelectedAndBuiltinOverrideReportProblems(t *testing.T
 		t.Fatalf("损坏内置覆盖时仍应安全回退内置默认身份，got=%+v", v2.Presets)
 	}
 }
+
+func TestBuildSectionsResourceSchemesDeterministicAndBackwardCompat(t *testing.T) {
+	// 1. 不传 ResourceSchemes 时保持既有段集合不变（无空 resources 段）。
+	baseSecs := BuildSections(SystemPromptInput{CWD: "/tmp/proj"})
+	for _, s := range baseSecs {
+		if s.ID == "resources" {
+			t.Fatalf("未传 ResourceSchemes 时不应注入 resources 段：%#v", s)
+		}
+	}
+
+	// 2. 传入无序/含后缀的 ResourceSchemes 时按字母序规范化并写入可用资源清单。
+	secs := BuildSections(SystemPromptInput{
+		CWD: "/tmp/proj",
+		ResourceSchemes: []ResourceSchemeInfo{
+			{Scheme: "session://", Description: "其它顶层会话转录"},
+			{Scheme: "SCRATCH", Writable: true},
+			{Scheme: "mcp", Description: "MCP 服务器资源"},
+		},
+	})
+	var resText string
+	for _, s := range secs {
+		if s.ID == "resources" {
+			resText = s.Text
+			break
+		}
+	}
+	if resText == "" {
+		t.Fatalf("传入 ResourceSchemes 时应注入 resources 系统段")
+	}
+	for _, want := range []string{
+		"`mcp://` (read-only): MCP 服务器资源",
+		"`scratch://` (read-write):",
+		"`session://` (read-only): 其它顶层会话转录",
+	} {
+		if !strings.Contains(resText, want) {
+			t.Fatalf("resources 段缺少期望内容 %q：\n%s", want, resText)
+		}
+	}
+	idxMCP := strings.Index(resText, "`mcp://`")
+	idxScratch := strings.Index(resText, "`scratch://`")
+	idxSession := strings.Index(resText, "`session://`")
+	if !(idxMCP < idxScratch && idxScratch < idxSession) {
+		t.Fatalf("resources 段应按协议名字母序稳定输出：\n%s", resText)
+	}
+}

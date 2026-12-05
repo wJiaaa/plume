@@ -144,7 +144,7 @@ func (a *view) selectWorkspaceProject(projectID string) {
 }
 
 func (a *view) moveSessionToProject(sessionID, projectID string) {
-	if a.IsRunning(sessionID) {
+	if sessions.HasRunningSessionOrSubsessions(a.App, sessionID) {
 		a.PushToast(ui.Toast{Title: locales.SessionMoveRunningDeniedToast(), Type: "error"})
 		return
 	}

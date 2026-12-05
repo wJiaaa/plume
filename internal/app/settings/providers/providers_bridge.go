@@ -84,6 +84,7 @@ func (a *view) clearProviderAPIKey(providerID string) {
 		a.SettingsModels.ShowAPIKey = false
 	}
 	a.SettingsModels.SaveError = ""
+	a.clearProviderTestResult(providerID)
 	a.rebuildModels()
 }
 
@@ -240,11 +241,20 @@ func (a *view) disconnectMagpie() {
 			return
 		}
 	}
-	a.SettingsModels.SetupExpanded = false
-	delete(a.SettingsModels.ProviderTestResults, MagpieVirtualProviderID)
+	a.clearProviderTestResult(MagpieVirtualProviderID)
 	a.GatewayError = ""
 	a.Bus.SetGateway(magpie.Gateway{})
 	a.Bus.NotifyPopoutWindows()
+}
+
+func (a *view) selectSettingsProvider(id string) {
+	if a.SettingsModels.SelectedID == id {
+		return
+	}
+	st := &a.SettingsModels
+	st.SelectedID, st.Renaming, st.SaveError, st.FetchError = id, false, "", ""
+	st.SelectingModels, st.SelectedModels, st.RowMenuModelID = false, nil, ""
+	st.SyncEditorDraft(a.findDisplayProvider(id))
 }
 
 func ParseModelRefString(fullID string) providers.ModelRef {

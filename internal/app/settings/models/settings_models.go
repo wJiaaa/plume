@@ -77,9 +77,9 @@ func (a *view) buildModelsPage(c *ui.Context, p theme.Palette, m locales.Message
 		}
 	}
 
-	// 主从分栏设置卡片（对齐 Electron ModelSettings.tsx：左侧供应商列表 + 右侧选中供应商编辑器）。
+	// 主从分栏设置卡片（按扣除弹窗外边距、导航栏与页内边距后的实际净宽判定，避免 760–1040px 下编辑器被压窄）。
 	winW, _ := c.Size()
-	narrow := winW < 780
+	_, _, narrow := kit.SettingsModelsLayoutWidths(winW)
 
 	var shell ui.Element
 	if narrow {
@@ -172,7 +172,7 @@ func (a *view) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConf
 				Title:    m.ModelSettingsNoProviders(),
 				Subtitle: m.ModelSettingsNoProvidersHint(),
 				Actions: func() {
-					ui.Row(c).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Wrap().Justify(ui.Center).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
 						action.Button(c, p, action.ButtonSpec{
 							Key:     "models-add-first",
 							Label:   m.ModelSettingsAddFirst(),
@@ -365,7 +365,7 @@ func (a *view) buildModelCatalogStatus(c *ui.Context, p theme.Palette, m locales
 	doc := catalog.ActiveCatalog()
 	ui.Row(c.Key("models-catalog-status")).Grow(1).MinWidth(0).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, m.ModelSettingsCatalogStatus(doc.Source.Name, doc.UpdatedTime().Local().Format("2006-01-02"), doc.ModelCount())).
-			FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine().MinWidth(0)
+			FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine().Shrink(1).MinWidth(0)
 		updateLabel := m.ModelSettingsCatalogUpdate()
 		if st.UpdatingCatalog {
 			updateLabel = m.ModelSettingsCatalogUpdating()
@@ -386,7 +386,7 @@ func (a *view) buildModelCatalogStatus(c *ui.Context, p theme.Palette, m locales
 			case catalog.CatalogUpdated:
 				text = m.ModelSettingsCatalogUpdated()
 			}
-			ui.Text(c, text).FontSize(theme.FontCaption).TextColor(col).SingleLine().MinWidth(0)
+			ui.Text(c, text).FontSize(theme.FontCaption).TextColor(col).SingleLine().Shrink(1).MinWidth(0)
 		}
 	})
 }

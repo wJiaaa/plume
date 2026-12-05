@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -93,9 +94,7 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	rep := completionInsertReplacement(plain, end, completionInsertText(item))
 	cur := start + utf8.RuneCountInString(rep)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, rep, cur, &pc.draft.Input)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 	nextPlain := pc.draft.ComposerField.PlainText()
 	if nextTrig := ParseComposerTrigger(nextPlain, cur); nextTrig.Kind != state.TriggerNone {
 		pc.ac.Dismissed = nextTrig
@@ -108,9 +107,7 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	start := min(max(trig.StartRune, 0), n)
 	end := min(max(trig.EndRune, start), n)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, "", start, &pc.draft.Input)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 }
 
 func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
@@ -125,9 +122,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	if key == ui.KeyTab {
 		if item.Kind == state.AcKindPickFile {
 			a.clearTriggerForPickFileFor(pc, trig)
-			if a.Bus.AddAttachmentsFromDialog != nil {
-				a.Bus.AddAttachmentsFromDialog()
-			}
+			a.openAttachmentsDialogFor(pc)
 			return
 		}
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
@@ -147,9 +142,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	case state.AcKindPickFile:
 		a.clearTriggerForPickFileFor(pc, trig)
-		if a.Bus.AddAttachmentsFromDialog != nil {
-			a.Bus.AddAttachmentsFromDialog()
-		}
+		a.openAttachmentsDialogFor(pc)
 	default:
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	}
@@ -198,9 +191,7 @@ func (a *view) applyAutocompleteFromClickFor(c *ui.Context, pc paneComposer, ite
 	case state.AcKindPickFile:
 		a.clearTriggerForPickFileFor(pc, trig)
 		pc.draft.PendingFocus = true
-		if a.Bus.AddAttachmentsFromDialog != nil {
-			a.Bus.AddAttachmentsFromDialog()
-		}
+		a.openAttachmentsDialogFor(pc)
 	default:
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 		pc.draft.PendingFocus = true
@@ -352,4 +343,54 @@ func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 	} else if bot > ac.Scroll.Y+viewH {
 		ac.Scroll.Y = max(float32(0), bot-viewH)
 	}
+}
+
+// composerSessionRole 判断当前输入框归属是否为子会话以及是否为侧边聊天，供补全触发器与候选项按角色过滤。
+func (a *view) composerSessionRole(pc paneComposer) (isSubsession, isSidechat bool) {
+	if pc.sid != "" {
+		if sum, ok := a.FindSession(pc.sid); ok {
+			isSidechat = sum.Owner == "plume.side-chat" || strings.EqualFold(strings.TrimSpace(sum.Kind), "sidechat")
+			isSubsession = sum.IsSubsession() || (pc.cp != nil && pc.cp.IsChild())
+			return isSubsession, isSidechat
+		}
+	}
+	if pc.cp != nil && pc.cp.IsChild() {
+		isSidechat = strings.HasPrefix(strings.ToLower(pc.cp.ID), "sidechat")
+		return true, isSidechat
+	}
+	return false, false
+}
+
+// isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/btw、/plan。
+func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) bool {
+	if action == commands.ActionClear || action == commands.ActionPlan {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "clear", "btw", "plan":
+		return true
+	}
+	return false
+}
+
+// appendAtCompactItem 向 @ 自动补全候选追加 @compact 快捷压缩项。
+func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+	lq := strings.ToLower(strings.TrimSpace(q))
+	if lq != "" {
+		if _, ok := acMatchScore(lq, "compact"); !ok && !strings.Contains("压缩上下文compact", lq) {
+			return out
+		}
+	}
+	return append(out, state.AcItem{
+		Id:          "at-compact",
+		GroupKey:    "action",
+		Group:       m.CmdKGroupAction(),
+		Kind:        state.AcKindCommand,
+		Title:       "@compact",
+		Subtitle:    "压缩当前会话上下文",
+		Badge:       m.AcBadgeBuiltin(),
+		Insert:      "@compact",
+		CommandName: "compact",
+		Icon:        icons.Minimize2,
+	})
 }

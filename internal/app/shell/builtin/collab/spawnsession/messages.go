@@ -24,6 +24,8 @@ type uiStrings struct {
 	cardStartBtn       string
 	cardStartingBtn    string
 	cardDismissBtn     string
+	cardCollapseBtn    string
+	cardExpandBtn      string
 	cardStartedPrefix  string
 	cardOpenTip        string
 	cardInheritedNote  string
@@ -121,6 +123,8 @@ var zhStrings = uiStrings{
 	cardStartBtn:       "开始",
 	cardStartingBtn:    "正在开启…",
 	cardDismissBtn:     "忽略",
+	cardCollapseBtn:    "收起",
+	cardExpandBtn:      "展开",
 	cardStartedPrefix:  "已开启新会话",
 	cardOpenTip:        "打开关联会话",
 	cardInheritedNote:  "在原对话里提的",
@@ -162,6 +166,8 @@ var enStrings = uiStrings{
 	cardStartBtn:       "Start",
 	cardStartingBtn:    "Starting…",
 	cardDismissBtn:     "Dismiss",
+	cardCollapseBtn:    "Collapse",
+	cardExpandBtn:      "Expand",
 	cardStartedPrefix:  "Opened session",
 	cardOpenTip:        "Open linked session",
 	cardInheritedNote:  "Proposed in original chat",

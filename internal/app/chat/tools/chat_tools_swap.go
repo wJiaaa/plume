@@ -36,7 +36,11 @@ func toolMarkSpans(m locales.Messages, marks toolMarks, fontSize float32, p them
 	case "denied":
 		spans = append(spans, ui.Span{Text: m.ToolStatusCanceled(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
 	case "unanswered":
-		spans = append(spans, ui.Span{Text: m.ToolStatusUnanswered(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
+		unansweredText := "没人回答"
+		if strings.EqualFold(strings.TrimSpace(m.ToolStatusUnanswered()), "unanswered") {
+			unansweredText = "No answer"
+		}
+		spans = append(spans, ui.Span{Text: unansweredText, Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
 	}
 	if marks.added > 0 {
 		spans = append(spans, ui.Span{Text: "+" + strconv.Itoa(marks.added), Size: fontSize, Color: p.Ok, Features: "tnum", PaddingStart: 6})
@@ -114,14 +118,59 @@ func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 }
 
 func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil || (tc.Name != "bash" && tc.Name != "monitor") {
-		return bgjobs.JobSnapshot{}, false
-	}
-	snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id)
+	snap, ok := a.bgJobSnapshotForCall(sessionID, tc)
 	if !ok || (snap.Status != bgjobs.StatusRunning && snap.Status != bgjobs.StatusStopping) {
 		return bgjobs.JobSnapshot{}, false
 	}
 	return snap, true
+}
+
+func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
+	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil {
+		return bgjobs.JobSnapshot{}, false
+	}
+	if tc.Name == "bash" || tc.Name == "monitor" {
+		if snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id); ok {
+			return snap, true
+		}
+	}
+	if tc.Name == "bash_output" {
+		jobID := strings.TrimSpace(ExtractToolJSONString(tc.Details, "jobId"))
+		if jobID == "" {
+			jobID = strings.TrimSpace(ExtractToolJSONString(tc.EffectiveInput(), "job_id"))
+		}
+		if jobID != "" {
+			for _, snap := range a.AgentRuntime.BgJobs.List(sessionID) {
+				if snap.ID == jobID {
+					return snap, true
+				}
+			}
+		}
+	}
+	return bgjobs.JobSnapshot{}, false
+}
+
+// effectiveToolCallStatus 计算工具调用最终展示状态标记（补齐 monitor / 后台命令 / 定时唤醒取消后的「已停止」标记）。
+func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry) string {
+	if tc == nil {
+		return ""
+	}
+	if tc.Status != "" {
+		return tc.Status
+	}
+	if tc.Done {
+		if extractToolJSONBool(tc.Details, "cancelled") {
+			return "stopped"
+		}
+		if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && snap.Status == bgjobs.StatusStopped {
+			return "stopped"
+		}
+		if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") &&
+			a.AgentRuntime.Wakeups != nil && a.AgentRuntime.Wakeups.IsCallDropped(sessionID, tc.Id) {
+			return "stopped"
+		}
+	}
+	return ""
 }
 
 func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
@@ -226,17 +275,18 @@ func buildApprovalSourceBadge(c *ui.Context, key, label string, p theme.Palette)
 // 并过滤已被 ChildPane 认领或已在其他可见分屏中展示的审批以避免误报「其他会话待审批」。
 func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
 	isChild := cp != nil && cp.IsChild()
+	isPopout := cp != nil && cp.IsPopout()
 	visibleIDs := a.Panes.VisibleSessionIDs()
 	for _, pa := range a.Approvals {
 		reqSID := pa.Req.SessionID
 		switch {
-		case reqSID == "" && (!a.Panes.IsSplit() || isActive):
+		case reqSID == "" && !isPopout && (!a.Panes.IsSplit() || isActive):
 			current = append(current, pa)
 		case reqSID != "" && reqSID == sid:
 			current = append(current, pa)
 		case !isChild && isUnclaimedDirectChildApproval(a, sid, reqSID):
 			current = append(current, pa)
-		case !isChild && other == nil && reqSID != "" && reqSID != sid &&
+		case !isChild && !isPopout && other == nil && reqSID != "" && reqSID != sid &&
 			!approvalClaimed(a, reqSID) &&
 			!slices.Contains(visibleIDs, reqSID) &&
 			!slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):
@@ -244,4 +294,56 @@ func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive
 		}
 	}
 	return current, other
+}
+
+func approvalExpiryText(c *ui.Context, m locales.Messages, expiresAt time.Time) string {
+	if expiresAt.IsZero() {
+		return ""
+	}
+	rem := expiresAt.Sub(c.Now())
+	if rem <= 0 {
+		return ""
+	}
+	secs := int(rem.Seconds())
+	wait := rem % time.Second
+	if wait <= 0 {
+		wait = time.Second
+	}
+	c.After(wait)
+	return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
+}
+
+func (a *view) hasAnyBlockingModalForAsk() bool {
+	return a.Bus.HasModalBackdropOpen != nil && a.Bus.HasModalBackdropOpen()
+}
+
+func (a *view) isHumanCardPaneActive(c *ui.Context, cp *state.ChatPane) bool {
+	if cp == nil {
+		return true
+	}
+	if cp.IsChild() {
+		return cp.PaneHandle.FocusWithin(c)
+	}
+	return a.IsActivePane(cp)
+}
+
+// canConsumeHumanCardShortcutForPane 焦点与激活窗格守卫：双分屏同时存在卡片时仅激活屏消费快捷键，
+// 同时避免模态、非模态 Popover、输入框或右侧面板/终端聚焦时抢键。
+func (a *view) canConsumeHumanCardShortcutForPane(c *ui.Context, cp *state.ChatPane) bool {
+	if !a.isHumanCardPaneActive(c, cp) {
+		return false
+	}
+	if a.hasAnyBlockingModalForAsk() {
+		return false
+	}
+	if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
+		return false
+	}
+	if a.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) {
+		return false
+	}
+	if a.Bus.PanelFocusWithin != nil && a.Bus.PanelFocusWithin(c) {
+		return false
+	}
+	return true
 }

@@ -93,18 +93,49 @@ func (p *Plugin) ExecuteSlashCommand(sessionID, name, args string) bool {
 	}
 
 	targetSID := p.resolveTargetSessionID(sessionID)
+	role := p.sessionRoleFor(targetSID)
 	metas := p.sessionToolMetas(targetSID)
 	scratchDir := p.sessionScratchDir(targetSID)
-	promptText := reviewdomain.BuildReviewPrompt(reviewdomain.PromptOptions{
-		Request:    req,
-		Tools:      metas,
-		ScratchDir: scratchDir,
+	plan := reviewdomain.PlanReview(reviewdomain.PromptOptions{
+		Request:     req,
+		Tools:       metas,
+		ScratchDir:  scratchDir,
+		SessionRole: role,
 	})
+	if plan.Blocked {
+		notice := plan.Notice
+		switch plan.Reason {
+		case reviewdomain.BlockReasonNoDelegate:
+			notice = t.DelegateRequiredNotice
+		case reviewdomain.BlockReasonSubagentSession:
+			notice = t.SubagentSessionRejected
+		}
+		p.notifyToast(notice, true)
+		return true
+	}
 
-	if !p.deliverReviewPrompt(targetSID, promptText) {
+	if !p.deliverReviewPrompt(targetSID, plan.Prompt) {
 		p.notifyToast(t.DispatchFailedText, true)
 	}
 	return true
+}
+
+func (p *Plugin) sessionRoleFor(sessionID string) reviewdomain.SessionRole {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || p.app == nil {
+		return reviewdomain.SessionRoleMain
+	}
+	s, ok := p.app.FindSession(sid)
+	if !ok {
+		return reviewdomain.SessionRoleMain
+	}
+	if !s.IsChild() && strings.TrimSpace(s.ParentSessionID) == "" {
+		return reviewdomain.SessionRoleMain
+	}
+	if s.Owner == "plume.side-chat" || strings.EqualFold(strings.TrimSpace(s.Kind), "sidechat") {
+		return reviewdomain.SessionRoleSideChat
+	}
+	return reviewdomain.SessionRoleSubagent
 }
 
 func (p *Plugin) resolveTargetSessionID(sessionID string) string {

@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
@@ -89,19 +90,53 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 			a.buildTitleModelRow(c, p, m)
 		}
 		kit.SettingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
-			selected := -1
 			cur := a.Prefs.ResolvedThinkingEffort()
+			curLabel := ""
+			matchedStandard := cur == ""
 			for i, v := range thinkingValues {
 				if v == cur {
-					selected = i
+					curLabel = thinkingLabels[i]
+					matchedStandard = true
+					break
 				}
 			}
-			if anim.PlumeSegmented(c, "set-thinking", &selected, thinkingLabels, false, reduced, p) {
-				a.Prefs.ThinkingEffort = string(thinkingValues[selected])
-				a.SavePreferences()
-				a.Bus.SyncSessionModelAndEffortOnSwitch()
-				a.Bus.NotifyPopoutWindows()
+			if !matchedStandard {
+				curLabel = string(cur)
 			}
+			sel := form.Select(c, p, form.SelectSpec{
+				Key:         "set-thinking",
+				Label:       m.SettingsThinkingEffortTitle(),
+				Value:       curLabel,
+				Placeholder: m.ProviderModelsDefaultBadge(),
+				Width:       156,
+			})
+			sel.Menu(func(menu *ui.Menu) {
+				if menu.Item(m.ProviderModelsDefaultBadge()).Checked(cur == "").Chosen() {
+					a.Prefs.ThinkingEffort = ""
+					a.SavePreferences()
+					a.Bus.SyncSessionModelAndEffortOnSwitch()
+					a.Bus.NotifyPopoutWindows()
+				}
+				menu.Separator()
+				for i, v := range thinkingValues {
+					effort := v
+					if menu.Item(thinkingLabels[i]).Checked(cur == effort).Chosen() {
+						a.Prefs.ThinkingEffort = string(effort)
+						a.SavePreferences()
+						a.Bus.SyncSessionModelAndEffortOnSwitch()
+						a.Bus.NotifyPopoutWindows()
+					}
+				}
+				if !matchedStandard {
+					menu.Separator()
+					if menu.Item(curLabel).Checked(true).Chosen() {
+						a.Prefs.ThinkingEffort = string(cur)
+						a.SavePreferences()
+						a.Bus.SyncSessionModelAndEffortOnSwitch()
+						a.Bus.NotifyPopoutWindows()
+					}
+				}
+			})
 		})
 		kit.SettingsRow(c, m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(), p, func() {
 			kit.SettingsSwitch(c, "set-show-thinking", m.SettingsShowThinkingTitle(), a.Prefs.ShowThinking, a.ReduceMotion(c), p, func(on bool) {
@@ -235,53 +270,64 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 	})
 }
 
+func (a *view) titleModelPickerState() *modelpicker.State {
+	return modelpicker.StateFor(&a.SettingsGeneralTitleModel)
+}
+
+func (a *view) deactivateGeneralSettings() {
+	if a.SettingsGeneralTitleModel != nil {
+		a.titleModelPickerState().Close()
+	}
+}
+
+func (a *view) composerModelPickerOptions() []modelpicker.Option {
+	opts := make([]modelpicker.Option, 0, len(a.Models))
+	for _, mdl := range a.Models {
+		id := strings.TrimSpace(mdl.Id)
+		if id == "" {
+			continue
+		}
+		opts = append(opts, modelpicker.Option{
+			ID:       id,
+			ModelID:  strings.TrimSpace(mdl.ModelID),
+			Name:     strings.TrimSpace(mdl.Name),
+			Provider: strings.TrimSpace(mdl.Provider),
+			Window:   strings.TrimSpace(mdl.Window),
+		})
+	}
+	return opts
+}
+
 func (a *view) buildTitleModelRow(c *ui.Context, p theme.Palette, m locales.Messages) {
 	chosen := strings.TrimSpace(a.Prefs.TitleModel)
-	curLabel := m.SettingsTitleModelFollow()
-	matched := chosen == ""
-	for _, mdl := range a.Models {
-		if mdl.Id == chosen {
-			curLabel = mdl.Name
-			matched = true
-			break
-		}
-	}
-	if !matched && chosen != "" {
-		curLabel = chosen
-	}
 	kit.SettingsRow(c, m.SettingsTitleModel(), m.SettingsTitleModelDesc(), p, func() {
-		sel := form.Select(c, p, form.SelectSpec{
-			Key:   "set-title-model",
-			Label: m.SettingsTitleModel(),
-			Value: curLabel,
-			Width: 220,
+		modelpicker.BuildTrigger(c, p, a.titleModelPickerState(), modelpicker.TriggerSpec{
+			Key:                "set-title-model",
+			Label:              m.SettingsTitleModel(),
+			SelectedID:         chosen,
+			Options:            a.composerModelPickerOptions(),
+			FollowDefaultLabel: m.SettingsTitleModelFollow(),
+			Width:              220,
 		})
-		sel.Menu(func(menu *ui.Menu) {
-			if menu.Item(m.SettingsTitleModelFollow()).Checked(chosen == "").Chosen() {
-				a.Prefs.TitleModel = ""
-				a.SavePreferences()
-			}
-			if len(a.Models) > 0 {
-				menu.Separator()
-			}
-			for _, mdl := range a.Models {
-				candidate := mdl
-				label := candidate.Name
-				if candidate.Provider != "" {
-					label = candidate.Provider + " · " + candidate.Name
-				}
-				if menu.Item(label).Checked(chosen == candidate.Id).Chosen() {
-					a.Prefs.TitleModel = candidate.Id
-					a.SavePreferences()
-				}
-			}
-			if !matched && chosen != "" {
-				menu.Separator()
-				if menu.Item(chosen).Checked(true).Chosen() {
-					a.Prefs.TitleModel = chosen
-					a.SavePreferences()
-				}
-			}
-		})
+	})
+}
+
+func (a *view) buildGeneralSettingsOverlays(c *ui.Context, p theme.Palette) {
+	st := a.titleModelPickerState()
+	if !st.Open {
+		return
+	}
+	m := locales.In(c.Locale())
+	modelpicker.BuildPopover(c, p, st, modelpicker.Spec{
+		Key:                "general-title-model-popover",
+		Label:              m.SettingsTitleModel(),
+		SelectedID:         strings.TrimSpace(a.Prefs.TitleModel),
+		Options:            a.composerModelPickerOptions(),
+		FollowDefaultLabel: m.SettingsTitleModelFollow(),
+		Reduced:            a.ReduceMotion(c),
+		OnSelect: func(modelID string) {
+			a.Prefs.TitleModel = strings.TrimSpace(modelID)
+			a.SavePreferences()
+		},
 	})
 }

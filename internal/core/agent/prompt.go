@@ -82,7 +82,8 @@ type preparedStepContext struct {
 	MemoryFiles []session.MemoryFileToken
 }
 
-// projectRequestMessages 按 sessions.context 投影有效窗口、清理空块、剪枝老工具输出并应用临时收起列表。
+// projectRequestMessages 按 sessions.context 投影有效窗口、清理空块并只读应用已持久化的剪枝视图与临时收起列表，
+// 避免每步请求前变动历史内容破坏模型前缀缓存（剪枝与落盘统一收敛在压缩阶段执行）。
 func (a *Agent) projectRequestMessages(ctx context.Context, sessionID string, raw []llm.Message) ([]llm.Message, session.ContextRecord) {
 	if a.store == nil || sessionID == "" {
 		return raw, session.ContextRecord{}
@@ -90,19 +91,9 @@ func (a *Agent) projectRequestMessages(ctx context.Context, sessionID string, ra
 	rec, _ := a.store.Context(ctx, sessionID)
 	eff := compaction.EffectiveMessages(raw, rec)
 	eff = compaction.DropUneventful(eff)
-	pruned, nextViews, changed := compaction.PruneOldResults(eff, a.artifactStore(), sessionID, rec.Views)
-	if changed {
-		nowMs := time.Now().UnixMilli()
-		rec.Views = nextViews
-		rec.ViewsAt = nowMs
-		// 视图映射属缓存优化，落盘失败仅导致下次重算，不阻断本步请求。
-		_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
-			cur.Views = nextViews
-			cur.ViewsAt = nowMs
-		})
-	}
-	pruned = compaction.ApplyWithheld(pruned, rec.Withheld)
-	return pruned, rec
+	eff = compaction.ApplyViews(eff, rec.Views)
+	eff = compaction.ApplyWithheld(eff, rec.Withheld)
+	return eff, rec
 }
 
 func (a *Agent) saveStepContextEstimate(ctx context.Context, sessionID string, prepared preparedStepContext, toolDefs []llm.ToolDefinition, reply llm.Message, cb TurnCallbacks) {
@@ -241,11 +232,20 @@ func (a *Agent) prepareStepContext(
 	if lc.MemoryFiles != nil {
 		memFiles = append(memFiles, lc.MemoryFiles(req.SessionID, req.Scope.CWD)...)
 	}
+	var resourceSchemes []prompt.ResourceSchemeInfo
+	if router := a.ResourceRouter(); router != nil {
+		for _, info := range router.Schemes() {
+			resourceSchemes = append(resourceSchemes, prompt.ResourceSchemeInfo{
+				Scheme: info.Scheme, Description: info.Description, Writable: info.Writable,
+			})
+		}
+	}
 	freshSections := prompt.BuildSections(prompt.SystemPromptInput{
 		CWD:                 req.Scope.CWD,
 		ProjectRoots:        req.Scope.ExtraRoots,
 		Shell:               sh,
 		Tools:               toolMetas,
+		ResourceSchemes:     resourceSchemes,
 		ModelName:           modelName,
 		PermissionMode:      string(perm),
 		ReadOnly:            req.Prompt.ReadOnly,

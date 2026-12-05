@@ -1,10 +1,8 @@
-// Package magpie 把 Magpie 的模型网关接给 Plume，做法照旧插件 plume.magpie（plume-plugins 的 `plugins/magpie`）：
+// Package magpie 把 Magpie 的模型网关与资源库接给 Plume，做法照旧插件 plume.magpie（plume-plugins 的 `plugins/magpie`）：
 //
-// 在数据目录里写一个 Magpie 用的 Agent 插件文件夹，人在 Magpie 的「设置 → 插件」里添加它，再在 Agent 页给 Plume 选模型；
-// Magpie 就把网关地址、key、模型列表和选中的模型写进旁边的 `credentials.json`。Plume 只读这份文件，不写。
-//
-// Agent 插件的格式没有文档，照旧插件 `magpie-agent.ts` 写的那份来；旧插件还给 Magpie 登记了资源库（全局指令、MCP、技能），
-// 这边还没有消费它们的地方，所以没登记。
+// 在数据目录里写一个 Magpie 用的 Agent 插件文件夹，登记全局指令、技能目录与 MCP 资源库路径；
+// 人在 Magpie 的「设置 → 插件」里添加它，或在 Plume 模型设置页直接双向编辑网关配置、密钥与模型列表，
+// 均以 0600 原子写回 `credentials.json` 并无损保留未知字段。
 package magpie
 
 import (
@@ -19,9 +17,12 @@ import (
 
 // 都在数据目录的 `magpie/` 下。
 const (
-	dirName         = "magpie"
-	agentDirName    = "plume-mygo"
-	credentialsName = "credentials.json"
+	dirName              = "magpie"
+	agentDirName         = "plume-mygo"
+	credentialsName      = "credentials.json"
+	instructionsFileName = "instructions.md"
+	skillsDirName        = "skills"
+	mcpConfigFileName    = "mcp.json"
 )
 
 // 模型引用 `magpie/<网关里的模型 id>` 的前缀，Magpie 写 defaultModel 时带着它。
@@ -152,11 +153,17 @@ func agentFiles(dir, credentials, home string) (map[string]string, error) {
 		"name": "Plume (mygo)",
 		"icon": agentIcon,
 		// Magpie 按这个目录判断装没装。
-		"dir":    tilde(dir),
-		"config": tilde(credentials),
-		"model":  "defaultModel",
-		"prefix": modelPrefix,
-		"notice": "Plume uses the new model from its next turn.",
+		"dir":          tilde(dir),
+		"config":       tilde(credentials),
+		"model":        "defaultModel",
+		"prefix":       modelPrefix,
+		"notice":       "Plume uses the new model from its next turn.",
+		"globalPrompt": tilde(filepath.Join(dir, instructionsFileName)),
+		"skills":       tilde(filepath.Join(dir, skillsDirName)),
+		"mcp": map[string]any{
+			"config": tilde(filepath.Join(dir, mcpConfigFileName)),
+			"key":    "mcpServers",
+		},
 	}
 	agentJSON, err := json.MarshalIndent(agent, "", "\t")
 	if err != nil {

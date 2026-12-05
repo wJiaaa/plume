@@ -120,6 +120,7 @@ type SystemPromptInput struct {
 	CustomInstructions  string
 	ScratchDir          string
 	Persona             Persona
+	ResourceSchemes     []ResourceSchemeInfo
 }
 
 var toneRules = map[Tone]string{
@@ -159,6 +160,9 @@ func BuildSections(in SystemPromptInput) []Section {
 	}
 	if projSec, ok := buildProjectInstructionsSection(in.ProjectInstructions); ok {
 		sections = append(sections, projSec)
+	}
+	if resText := buildResourcesSectionText(in.ResourceSchemes); resText != "" {
+		sections = append(sections, Section{ID: "resources", Text: resText})
 	}
 	sections = append(sections, Section{ID: "workspace", Text: buildWorkspaceSectionText(in, cwd)})
 	return sections

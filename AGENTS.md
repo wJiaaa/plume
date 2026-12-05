@@ -1,6 +1,6 @@
 # Plume 工程与协作规范（AGENTS.md）
 
-本文件是 Plume 仓库面向**人类开发者与 AI 编程助手**的权威工程规范单一事实源。所有新增代码、重构与评审均须以本规范为准，并接受 `bash scripts/ci/check.sh` 自动化验证。
+本文件是 Plume 仓库面向**人类开发者与 AI 编程助手**的权威工程规范单一事实源。所有新增代码、重构与评审均须遵守本规范红线：开发期走 L1/L2 极速并发增量闭环，合并推送与 CI 由 `bash scripts/ci/check.sh` 兜底全量门禁。
 
 ---
 
@@ -73,38 +73,58 @@
 1. **禁止静默吞掉关键错误**：文件读写、进程清理、桌面桥接与用户交互操作（打开文件/链接等）不得无故 `_ = fn(...)`；用户触发失败应反馈 Toast/提示，后台清理失败应记录诊断信息或向上传播；确属无害忽略的调用需附简短原因注释。
 2. **并发与时钟**：后台协程必须绑定 `context.Context` 或显式停止通道，确保进程退出可回收无泄漏；轮询优先使用 `time.Ticker` 配合 `select <-ctx.Done()`，避免裸 `time.Sleep`。
 3. **测试无 Magic Sleep**：测试同步等待异步状态时必须使用通道信号或有界条件轮询（`waitUntil` / `applyUntil`），禁止用固定 `time.Sleep` 猜测异步完成时间。
-4. **缺陷修复必须带先红后绿回归测试**：修复逻辑/并发/UI 视觉缺陷时，必须补充在旧代码上会失败、在新代码上稳定通过的自动化测试（并发修复需跑通 `-race -count=3`；涉及像素外观/重叠/浮层/暗黑渲染的 UI 缺陷必须补充真渲染回归测试，如 [regression_ui_smoke_test.go](file:///Users/kittors/Developer/opensource/plume/internal/app/shell/regression_ui_smoke_test.go)）。
+4. **缺陷修复必须带先红后绿回归测试**：修复逻辑/并发/UI 视觉缺陷时，必须补充在旧代码上会失败、在新代码上稳定通过的自动化测试（并发修复对**受影响子包**跑通 `go test -race -count=3 ./<pkg>`，不必动辄全仓 `make race`；涉及像素外观/重叠/浮层/暗黑渲染的 UI 缺陷必须补充真渲染回归测试，如 [regression_ui_smoke_test.go](internal/app/shell/regression_ui_smoke_test.go)）。
 5. **协作合并对齐纪律（Merge Parity Gate）**：
    - 合入远端/队友新提交前，必须先读完 `git log <base>..<theirs>` 逐条理解对方的功能变更与删除意图（例如对方刻意删除的分区、调整的默认偏好与新增防回归测试）。
    - **严禁为了解决合并冲突而反改、削弱或删除队友已有的防回归测试断言**；若双方产品意图存在真实冲突，必须先与用户明确拍板再落地。
-   - 合并完成后必须按模块核对 `git diff <theirs> HEAD`，验证未回退对方已修复的缺陷或破坏既有 UI/默认偏好，并通过 `make check && make race && make build` 真机冒烟后再推送。
+   - 合并完成后必须按模块核对 `git diff <theirs> HEAD`，验证未回退对方已修复的缺陷或破坏既有 UI/默认偏好，并通过 `make check && make race-changed && make build` 真机冒烟后再推送（若涉及跨大域并发重构再补全仓 `make race`）。
 
 ---
 
-## 5. 标准验证命令（开发期极速闭环 & 提交前全量门禁）
+## 5. 分级并发验证规范（提速去重 & 多代理零排队）
+
+所有校验脚本均已并发化并启用进程隔离临时目录（`mktemp -d`），默认复用 Go 构建与测试缓存，**禁止**本地强加 `-p 1`、`GOMAXPROCS=2` 或对只读测试加全局锁排队；多个 AI 代理或终端可同时并发执行 `check-fast`、`test`、`race-changed`、`check` 互不阻塞（仅 `make fmt` / `make build` / `make snapshots` 会写工作区文件）。
+
+### 按改动范围选择验证档位（禁止对小改动越级重复跑全量）
+
+| 档位 | 适用场景 | 必跑命令 | 目标耗时 | 说明 |
+|---|---|---|---|---|
+| **L1 日常任务收尾（AI 默认档）** | 单模块/单功能实现、UI 微调、常规 Bug 修复 | `make check-fast`<br>改并发/插件/状态时补 `make race-changed`（或 `bash scripts/ci/check-fast.sh --race`） | **5–15s** | 全部静态门禁（含 1 次全仓 `mygo vet .` 与 `i18n`）+ 按需真渲染冒烟 + 改动子包增量单测**全并行执行**，复用 Go 缓存 |
+| **L2 跨大域 / 改共享底座** | 改动 `pkg/`、`internal/infra/`、`internal/core/`、`internal/app/state/`、`internal/ui/tokens/` | `make check-fast` + `make test` + `make race-changed`<br>触及 `pkg/`、`internal/plugin/`、`scripts/ci/` 时补 `make check-sdk` | **10–30s** | `make test` 并发且启用 Go 缓存，未受影响包直接 `(cached)` 秒过 |
+| **L3 合并分支 / 推送 PR 前** | 最终合入、提 PR、发布前收口 | `make check` + `make merge-parity` | **25–40s** | `check.sh` 阶段 1 全部静态门禁并行，阶段 2 双模块测试 + `shell` 多进程分片 + 一次性 Windows 交叉编译并行；全仓 135 包 `make race` 仅大重构本地跑，常规交由 GitHub CI `macos-race` 兜底 |
+
+> **关键约束**：日常做完一个子任务时，**只跑 L1（必要时 L2）即可交付**，不要习惯性串联执行 `make check-fast` → `make check` → 全仓 `make race`；真正需要与 CI 100% 等价的无缓存严检时，使用 `make check-full`（或 `PLUME_NO_CACHE=1 make race`）。
+
+### 常用命令速查
 
 ```bash
-# 开发期 <15s 极速反馈（格式 + 5 项静态红线含 ADR-0005 原子目录门禁 + 8 项真渲染冒烟 + 本次改动子包单测）
+# L1：日常开发极速并发闭环（格式 + 全仓 mygo vet + 5 静态红线 + 按需冒烟 + 改动子包单测）
 make check-fast
 
-# 协作合并与推送前体检（检查既有测试删改、默认偏好变更、PR 规模与远端近期热改重叠）
+# L1/L2：仅对本次改动子包并发跑竞态检测（2-10s；支持传包参数如 bash scripts/ci/race-changed.sh ./internal/plugin/...）
+make race-changed
+
+# L2：双模块并发无头单测（默认启用 Go 缓存，未改包秒过）
+make test
+
+# 按需：仅跑 internal/app/shell 全部 405 测试（多进程分片并发，~20-28s）
+make test-shell
+
+# 按需：离线 Go module proxy 冷构建 + 12 项依赖反例并发门禁（~4s）
+make check-sdk
+
+# L3：合并/推送前全量并发门禁 + 无头单测 + Windows 一次性交叉编译
+make check
 make merge-parity
 
-# 按需一键 8 屏无头视觉快照总览拼图（输出到 build/visual-snapshots/overview.png，不污染 git）
-make snapshots
-
-# （可选）安装本地轻量 pre-push 钩子（推送前自动跑 check-fast + merge-parity）
-make install-hooks
-
-# 提交/推送前必跑：全量 10 步双模块 CI 门禁与无头单元测试
-make check
-# 等价于：bash scripts/ci/check.sh
-
-# 全仓基础设施、领域核心、插件、UI 四级原子包与应用垂直原子包竞态校验
+# CI 等价全量无缓存严检 / 全仓竞态校验 / 原生打包
+make check-full
 make race
-
-# 打包 macOS 原生应用包验证（确认干净 GOFLAGS=""）
 make build
+
+# 按需：8 屏无头视觉快照拼图 / 安装轻量 pre-push 钩子
+make snapshots
+make install-hooks
 ```
 
-任何改动合并或提交前，必须保证 `make check` 全部绿灯、`make merge-parity` 经复核无误且 `git status` 无未追踪临时产物。
+合并或推送前，必须保证 `make check` 全部绿灯、`make merge-parity` 经复核无误且 `git status` 无未追踪临时产物。

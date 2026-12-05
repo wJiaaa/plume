@@ -4,6 +4,7 @@ package git
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -114,6 +115,8 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 	st.BrokenRepo = false
 	st.Gen++
 	gen := st.Gen
+	prevSubRepos := append([]string(nil), st.SubRepos...)
+	baseCWD := strings.TrimSpace(a.CurrentSessionCWD())
 	update := a.Update
 	go func() {
 		res, err := gitutil.Inspect(context.Background(), cwd)
@@ -121,6 +124,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 		var subRepos []string
 		if err == nil && res.IsRepo && res.Root != "" {
 			worktrees, _ = gitutil.ListWorktrees(context.Background(), res.Root)
+			subRepos = resolveSiblingSubRepos(prevSubRepos, baseCWD, cwd, res.Root)
 		} else if err == nil && !res.IsRepo {
 			subRepos = gitutil.DiscoverSubRepos(cwd)
 		}
@@ -136,7 +140,9 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 					st.Status = res
 					st.StatusRev++
 				}
-				a.Bus.NotifyPopoutWindows()
+				if a.Bus.NotifyPopoutWindows != nil {
+					a.Bus.NotifyPopoutWindows()
+				}
 				return
 			}
 			st.Status = res
@@ -153,9 +159,36 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 			} else if st.View == state.GitViewBranches {
 				a.loadGitBranches(st, true)
 			}
-			a.Bus.NotifyPopoutWindows()
+			if res.IsRepo && res.Root != "" && res.RemoteState != gitutil.RemoteNone && res.RemoteState != "" {
+				a.triggerSilentGitFetch(st, res.Root)
+			}
+			if a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	}()
+}
+
+func resolveSiblingSubRepos(prev []string, baseCWD, cwd, root string) []string {
+	cleanRoot, cleanCWD := filepath.Clean(root), filepath.Clean(cwd)
+	contains := func(list []string) bool {
+		for _, p := range list {
+			cp := filepath.Clean(p)
+			if cp == cleanRoot || cp == cleanCWD {
+				return true
+			}
+		}
+		return false
+	}
+	if len(prev) > 1 && contains(prev) {
+		return prev
+	}
+	if baseCWD != "" && filepath.Clean(baseCWD) != cleanRoot {
+		if discovered := gitutil.DiscoverSubRepos(baseCWD); len(discovered) > 1 && contains(discovered) {
+			return discovered
+		}
+	}
+	return nil
 }
 
 // reconcileGitOpenDiffs 清理已消失文件的展开态，并对仍展开的改动文件重新拉取最新 Diff。

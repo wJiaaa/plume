@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
@@ -25,6 +26,10 @@ func BuildMemoryOverlays(c *ui.Context, p theme.Palette, st *State, host Host) {
 	if st.ProjectMenuOpen {
 		buildWorkspacePopover(c, p, st, host, lbl, ic)
 	}
+	if st.ModelPicker.Open || st.ModelMenuOpen {
+		st.ModelPicker.Open = true
+		buildSummarizeModelPopover(c, p, st, host, lbl)
+	}
 	if st.Preview != nil {
 		buildReadOnlyPreviewDialog(c, p, st, host, lbl, ic)
 	}
@@ -40,7 +45,7 @@ func buildWorkspacePopover(c *ui.Context, p theme.Palette, st *State, host Host,
 		AnchorHandle: st.ProjectAnchor,
 		Placement:    overlay.PlacementBottom,
 		Align:        overlay.AlignStart,
-		Width:        260,
+		Width:        300,
 		MaxHeight:    overlay.PopoverMaxHeight,
 		Surface:      overlay.SurfaceMenu,
 		Role:         ui.RoleMenu,
@@ -54,6 +59,7 @@ func buildWorkspacePopover(c *ui.Context, p theme.Palette, st *State, host Host,
 				overlay.MenuItem(c, p, overlay.MenuItemSpec{
 					Key:      "memory-ws-opt-" + pr.ID,
 					Title:    pr.Name,
+					Subtitle: compactDisplayPath(pr.RootPath),
 					Label:    lbl.WorkspaceLabel + " · " + pr.Name,
 					Icon:     ic.Folder,
 					IconSize: 14,
@@ -63,6 +69,23 @@ func buildWorkspacePopover(c *ui.Context, p theme.Palette, st *State, host Host,
 					},
 				})
 			}
+		},
+	})
+}
+
+func buildSummarizeModelPopover(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels) {
+	modelpicker.BuildPopover(c, p, &st.ModelPicker, modelpicker.Spec{
+		Key:                "memory-model-popover",
+		Label:              lbl.SummarizeModelTitle,
+		SelectedID:         st.Settings.SummarizeModel,
+		Options:            modelPickerOptions(host.Models),
+		FollowDefaultLabel: lbl.SummarizeModelFollowDefault,
+		Reduced:            host.Reduced || p.Reduced,
+		OnSelect: func(modelID string) {
+			_ = SelectSummarizeModel(st, host, modelID) // 错误写入 st.ActionError 横幅。
+		},
+		OnClose: func() {
+			st.ModelMenuOpen = false
 		},
 	})
 }

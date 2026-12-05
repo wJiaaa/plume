@@ -169,6 +169,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 			PaneID:         paneID,
 			SessionID:      sideID,
 			Width:          req.PanelW,
+			Popout:         req.Popout,
 			Placeholder:    tr.ComposerPlaceholder(),
 			ClaimApprovals: claimVisible,
 			EmptySlot: func(ec *ui.Context, ep theme.Palette) {

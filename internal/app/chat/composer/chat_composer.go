@@ -25,13 +25,14 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 	m := locales.In(c.Locale())
 	pc := a.composerBinding(cp)
 	isChild := pc.cp.Mode == pane.ModeChild
-	if isChild {
+	isPopout := pc.cp.IsPopout()
+	if isChild || isPopout {
 		centered = false
 	}
 	view := a.ViewForPane(pc.cp)
 	loading := view != nil && view.Loading
 	running := view != nil && view.Cancel != nil
-	_, hasModel := a.ActiveModel()
+	hasModel := a.hasModelForPane(pc)
 
 	stageW := pc.cp.StageW
 	if stageW <= 0 && pc.isLegacy {
@@ -41,7 +42,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 	maxW := a.ChatMaxWidth()
 	var cardW float32
 	switch {
-	case isChild:
+	case isChild, isPopout:
 		outerW := stageW
 		if outerW <= 0 {
 			outerW = outer.Bounds().W
@@ -49,9 +50,13 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 		if outerW <= 0 {
 			outerW = pc.paneHandle.Bounds(c).W
 		}
-		outer.Padding(0, 12, 12, 12)
+		padX, padB := float32(12), float32(12)
+		if isPopout {
+			padX, padB = 16, 14
+		}
+		outer.Padding(0, padX, padB, padX)
 		if outerW > 0 {
-			cardW = max(0, outerW-24)
+			cardW = max(0, outerW-2*padX)
 		}
 	case centered:
 		maxW = kit.WelcomeMaxWidth
@@ -86,7 +91,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 
 	outer.Children(func() {
 		stack := ui.Column(pc.key(c, "composer-stack")).Grow(1).MinWidth(0).Gap(8)
-		if !isChild {
+		if !isChild && !isPopout {
 			stack.MaxWidth(maxW)
 		}
 		stack.Children(func() {
@@ -107,7 +112,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 					IsChild:   isChild,
 				})
 			}
-			if !isChild && a.IsActivePane(pc.cp) {
+			if !isChild && !isPopout && a.IsActivePane(pc.cp) {
 				if a.Bus.BuildSetupStatusBar != nil {
 					a.Bus.BuildSetupStatusBar(c, p)
 				}
@@ -169,12 +174,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								a.buildAttachmentStripFor(c, pc, cardW, p)
 							}
 
-							placeholder := m.ChatComposerPlaceholder()
-							if running {
-								placeholder = m.ChatComposerPlaceholderBusy()
-							} else if pc.cp != nil && pc.cp.Composer.PlaceholderOverride != "" {
-								placeholder = pc.cp.Composer.PlaceholderOverride
-							}
+							placeholder := composerPlaceholderFor(m, running, pc.cp)
 							availW, fontSize, lineH := a.composerChipMetrics(cardW)
 							chips := a.buildInlineAttachmentChipsFor(pc.draft, m, p)
 							prevSynced := pc.draft.ComposerField.LastSyncedMD
@@ -188,23 +188,25 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							}
 							if pc.draft.PendingDraft != "" || pc.draft.PendingDraftSet {
 								appliedDraft := pc.draft.PendingDraft
-								fromPopout := pc.draft.PendingDraftFromPopout
+								fromPeer := pc.draft.PendingDraftFromPopout
+								if isPopout {
+									fromPeer = pc.draft.PendingDraftFromMain
+								}
 								pc.draft.PendingDraft = ""
 								pc.draft.PendingDraftSet = false
 								pc.draft.PendingDraftFromPopout = false
-								if fromPopout && userTypedThisFrame {
-									if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-										a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
-									}
+								pc.draft.PendingDraftFromMain = false
+								if fromPeer && userTypedThisFrame {
+									a.syncDraftCrossWindow(pc)
 								} else {
 									pc.draft.ComposerField.ReplaceMarkdownWithChips(appliedDraft, &pc.draft.Input, chips, availW, fontSize, lineH)
 									syncInsertedChipSetFor(pc.draft)
-									if !fromPopout && pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-										a.Bus.PushDraftToSessionWindow(pc.sid, appliedDraft)
+									if !fromPeer {
+										a.syncDraftCrossWindow(pc)
 									}
 								}
-							} else if userTypedThisFrame && pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-								a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+							} else if userTypedThisFrame {
+								a.syncDraftCrossWindow(pc)
 							}
 							if pc.ac.PendingCursor >= 0 {
 								pc.draft.ComposerField.SetCaret(pc.ac.PendingCursor)
@@ -262,7 +264,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
 									return kit.MatchComposerCommandTokens(m, pc.ac.Commands, skillNames, paraIndex, style, text)
 								},
-								OnPasteImage: a.Bus.TryPasteClipboardImage,
+								OnPasteImage: func() bool { return a.tryPasteClipboardImageFor(pc) },
 								OnSubmit: func(later bool) {
 									a.submitComposerForPane(pc, view, later)
 								},
@@ -290,8 +292,8 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							if editedAfterView {
 								a.reconcileAttachmentsFromEditorFor(c, pc, cardW, p)
 							}
-							if (editedAfterView || pc.draft.Input != prevAfterSync) && pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-								a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+							if editedAfterView || pc.draft.Input != prevAfterSync {
+								a.syncDraftCrossWindow(pc)
 							}
 							a.syncComposerAutocompleteFor(c, pc)
 
@@ -302,7 +304,8 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							trimmedInput := strings.TrimSpace(pc.draft.Input)
 							isBuiltinCmd := kit.IsOfflineExecutableCommand(trimmedInput)
 							hasPayload := trimmedInput != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
-							canSend := isBuiltinCmd || (!loading && hasModel && a.Agent != nil && hasPayload)
+							popoutReady := !isPopout || (view != nil && !view.Disposed && !view.Truncating)
+							canSend := isBuiltinCmd || (!loading && popoutReady && hasModel && a.Agent != nil && hasPayload)
 							submit := func() {
 								a.submitComposerForPane(pc, view, false)
 							}
@@ -325,6 +328,16 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 }
 
 // clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
+func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane) string {
+	if running {
+		return "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）"
+	}
+	if cp != nil && cp.Composer.PlaceholderOverride != "" {
+		return cp.Composer.PlaceholderOverride
+	}
+	return m.ChatComposerPlaceholder()
+}
+
 func (a *view) clearComposerTextOnly(setText func(string)) {
 	pc := a.composerBinding(a.ActivePane())
 	if setText != nil {
@@ -339,6 +352,10 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 	pc.ac.SlashWasActive = false
 	*pc.histCursor = -1
 	pc.draft.InputHistoryBackup = ""
+	draftKey := a.CurrentID
+	if draftKey == "" {
+		draftKey = "blank:" + a.Prefs.SelectedProjectID
+	}
 	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
 		if a.Drafts == nil {
 			a.Drafts = map[string]state.SessionDraft{}
@@ -348,11 +365,11 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 		qs := make([]state.DraftQuote, len(pc.draft.Quotes))
 		copy(qs, pc.draft.Quotes)
 		draft := state.SessionDraft{Attachments: atts, Quotes: qs}
-		a.Drafts[a.CurrentID] = draft
-		a.SessionUIEntryFor(a.CurrentID).Draft = draft
+		a.Drafts[draftKey] = draft
+		a.SessionUIEntryFor(draftKey).Draft = draft
 	} else {
-		delete(a.Drafts, a.CurrentID)
-		if entry := a.SessionUIStore[a.CurrentID]; entry != nil {
+		delete(a.Drafts, draftKey)
+		if entry := a.SessionUIStore[draftKey]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 	}

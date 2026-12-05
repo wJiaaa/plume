@@ -60,9 +60,10 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 		if !tc.Done {
 			runningCount++
 		}
-		if tc.Status == "stopped" {
+		st := a.effectiveToolCallStatus(sid, tc)
+		if st == "stopped" {
 			stoppedCount++
-		} else if tc.Status == "denied" {
+		} else if st == "denied" {
 			deniedCount++
 		} else if tc.IsRealFailure() {
 			failedCount++
@@ -103,7 +104,7 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 	if failedCount > 0 {
 		marks.status = "failed"
 	} else if current != nil {
-		marks.status = current.Status
+		marks.status = a.effectiveToolCallStatus(sid, current)
 	} else if stoppedCount > 0 && stoppedCount == len(calls) {
 		marks.status = "stopped"
 	} else if deniedCount > 0 && deniedCount == len(calls) {
@@ -186,7 +187,7 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 				if !next {
 					shrinking = cardShown
 				}
-				view.HoldTranscript(c.Now(), shrinking)
+				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 				view.SetGroupOpen(groupKey, next)
 				if single {
 					calls[0].Expanded = next
@@ -197,7 +198,7 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Radius(p.RCard).Border(1, p.Line).Clip()
 					card.Children(func() {
 						if single {
-							ui.Box(c).FillWidth().Padding(8).Children(func() { a.buildToolCallDetail(c, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
+							ui.Box(c).FillWidth().Padding(8).Children(func() { a.buildToolCallDetail(c, sid, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
 							return
 						}
 						a.buildToolGroupRows(c, view, cp, card, groupKey, members, open && isLive, cwd, p, reduced)
@@ -312,7 +313,7 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 				}
 				var marks []ui.Span
 				if !live {
-					statusMark := tc.Status
+					statusMark := a.effectiveToolCallStatus(view.Id, tc)
 					if tc.IsRealFailure() {
 						statusMark = "failed"
 					}
@@ -337,18 +338,26 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 			row.OnClick(func() {
 				if bgLiveJobID != "" && a.Bus.OpenTasksPanel != nil {
 					a.Bus.OpenTasksPanel(c, bgLiveJobID)
+					if cp != nil && cp.IsPopout() {
+						if a.Update != nil {
+							a.Update(func() {})
+						}
+						if a.FocusMainWindow != nil {
+							a.FocusMainWindow()
+						}
+					}
 					return
 				}
 				shrinking := float32(0)
 				if tc.Expanded {
 					shrinking = detailShown
 				}
-				view.HoldTranscript(c.Now(), shrinking)
+				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 				tc.Expanded = !tc.Expanded
 			})
 			detailShown = anim.PlumeCollapse(c, itemKey+"-body", tc.Expanded, reduced, func() {
 				ui.Box(c).FillWidth().Padding(0, 8, 8, 8).Children(func() {
-					a.buildToolCallDetail(c, itemKey, tc, cwd, p)
+					a.buildToolCallDetail(c, view.Id, itemKey, tc, cwd, p)
 				})
 			})
 		}

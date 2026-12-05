@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -196,8 +195,12 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 		mdOpts.WrapCode = true
 		mdOpts.ShareSelection = true
 		mdOpts.Reveal = nil
-		if a.Bus.ConfigureDocumentMarkdownOptions != nil && st.FilePath != "" {
-			a.Bus.ConfigureDocumentMarkdownOptions(c, mdOpts, p, filepath.Dir(st.FilePath))
+		if a.Bus.ConfigureDocumentMarkdownOptions != nil {
+			docDir := ""
+			if st.FilePath != "" {
+				docDir = filepath.Dir(st.FilePath)
+			}
+			a.Bus.ConfigureDocumentMarkdownOptions(c, mdOpts, p, docDir)
 		}
 
 		var docEl ui.Element
@@ -206,9 +209,12 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 			TopInset:    6,
 			BottomInset: 6,
 		}, func() {
-			docEl = ui.Box(c.Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id))).FillWidth().Padding(16, 20, 28, 20).Selectable()
-			docEl.Children(func() {
-				markdown.View(c.Key(fmt.Sprintf("plan-md-%d", tab.Id)), st.Markdown, mdOpts)
+			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+				docEl = ui.Box(c.Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id))).Grow(1).MinWidth(0).MaxWidth(896).
+					Padding(16, 20, 28, 20).Selectable()
+				docEl.Children(func() {
+					markdown.View(c.Key(fmt.Sprintf("plan-md-%d", tab.Id)), st.Markdown, mdOpts)
+				})
 			})
 		})
 
@@ -232,9 +238,12 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 }
 
 func (a *view) buildPlanToolbar(c *ui.Context, tabID int, st *statewf.PlanPanelState, totalChoices int, p theme.Palette, m locales.Messages) {
-	ui.Row(c.Key(fmt.Sprintf("plan-bar-%d", tabID))).Shrink(0).FillWidth().Height(36).
+	bar := ui.Row(c.Key(fmt.Sprintf("plan-bar-%d", tabID))).Shrink(0).FillWidth().Height(36).
 		Padding(0, 10, 0, 12).Gap(6).AlignItems(ui.Center).Background(p.Shell).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft)
+	extMenuOpen := ui.Local(bar, "plan-ext-menu-open", func() bool { return false })
+	extMenuHandle := ui.Local(bar, "plan-ext-menu-handle", func() ui.Handle { return ui.Handle{} })
+	bar.Children(func() {
 		ui.Icon(c, icons.FileText).Size(13, 13).TextColor(p.Accent).Shrink(0)
 		label := st.Title
 		if strings.TrimSpace(label) == "" {
@@ -266,20 +275,39 @@ func (a *view) buildPlanToolbar(c *ui.Context, tabID int, st *statewf.PlanPanelS
 			ui.Spacer(c).MinWidth(4)
 		}
 		if st.FilePath != "" {
-			action.IconButton(c, p, action.IconSpec{
-				Key:        fmt.Sprintf("plan-ext-%d", tabID),
-				Icon:       icons.ExternalLink,
-				Label:      m.PlanOpenExternalTip(),
-				Tooltip:    m.PlanOpenExternalTip(),
-				Size:       24,
-				IconSize:   12.5,
-				Radius:     p.RBtn,
-				ShrinkZero: true,
-				OnClick: func() {
-					if err := mygo.Shell.OpenPath(st.FilePath); err != nil {
-						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-					}
-				},
+			openTip := m.PlanOpenExternalTip()
+			if pref := strings.TrimSpace(a.Prefs.PreferredEditor); pref != kit.PreferredEditorReveal {
+				if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
+					openTip = m.MdContextOpenInEditor(ed.Name)
+				}
+			}
+			ui.Row(c.Key(fmt.Sprintf("plan-ext-grp-%d", tabID))).Shrink(0).AlignItems(ui.Center).Gap(1).Children(func() {
+				action.IconButton(c, p, action.IconSpec{
+					Key:        fmt.Sprintf("plan-ext-%d", tabID),
+					Icon:       icons.ExternalLink,
+					Label:      openTip,
+					Tooltip:    openTip,
+					Size:       24,
+					IconSize:   12.5,
+					Radius:     p.RBtn,
+					ShrinkZero: true,
+					OnClick:    func() { a.openPlanFileExternal(st.FilePath) },
+				})
+				kit.IconButton(c, p, kit.IconButtonSpec{
+					Key:         fmt.Sprintf("plan-ext-menu-%d", tabID),
+					Icon:        icons.ChevronDown,
+					Label:       "切换外部应用",
+					Tooltip:     "切换外部应用",
+					Size:        20,
+					IconSize:    11,
+					Radius:      p.RBtn,
+					Active:      *extMenuOpen,
+					Expanded:    *extMenuOpen,
+					HasExpanded: true,
+					NoTooltip:   *extMenuOpen,
+					Handle:      extMenuHandle,
+					OnClick:     func() { *extMenuOpen = !*extMenuOpen },
+				})
 			})
 		}
 		srcTip := m.PlanViewSourceTip()
@@ -299,4 +327,7 @@ func (a *view) buildPlanToolbar(c *ui.Context, tabID int, st *statewf.PlanPanelS
 			OnClick:    func() { st.ShowSource = !st.ShowSource },
 		})
 	})
+	if st.FilePath != "" && *extMenuOpen {
+		a.buildPlanExternalAppMenu(c, tabID, st.FilePath, *extMenuHandle, extMenuOpen, p, m)
+	}
 }

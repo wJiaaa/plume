@@ -2,7 +2,9 @@
 package markdown
 
 import (
+	"cmp"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,25 +20,18 @@ import (
 type ImageState uint8
 
 const (
-	// ImageUnavailable 表示没有配置图片加载器。
-	ImageUnavailable ImageState = iota
-	// ImageLoading 表示加载已经开始但尚未完成。
-	ImageLoading
-	// ImageReady 表示图片源已经解码完成。
-	ImageReady
-	// ImageFailed 表示加载器返回错误或没有返回可显示的源。
-	ImageFailed
+	ImageUnavailable ImageState = iota // 未配置图片加载器
+	ImageLoading                       // 异步加载中
+	ImageReady                         // 解码完成
+	ImageFailed                        // 加载失败
 )
 
-// ImageInfo 是图片渲染回调需要的只读信息。
-// Source 只在 State 为 ImageReady 时有效，Err 只用于诊断，不应直接展示给不可信内容。
+// ImageInfo 是图片渲染回调需要的只读信息（Source 仅在 ImageReady 时有效）。
 type ImageInfo struct {
-	URL    string
-	Alt    string
-	Title  string
-	Source ui.ImageSource
-	State  ImageState
-	Err    error
+	URL, Alt, Title string
+	Source          ui.ImageSource
+	State           ImageState
+	Err             error
 }
 
 type imageEntry struct {
@@ -47,13 +42,39 @@ type imageEntry struct {
 	lastUsed atomic.Int64
 }
 
-// maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
-const maxMarkdownImageBytes = 20 << 20
+const (
+	// maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
+	maxMarkdownImageBytes = 20 << 20
+	// maxCachedMarkdownImages 限制单个 Options 缓存的本地图片条目数，防止长会话内存无限增长。
+	maxCachedMarkdownImages = 64
+)
 
-// maxCachedMarkdownImages 限制单个 Options 缓存的本地图片条目数，防止长会话内存无限增长。
-const maxCachedMarkdownImages = 64
+// allowRemoteImagesKey 作为 Options.images 中的私有策略键，避免改动 view.go 即可按渲染场景区分远程图片策略。
+type allowRemoteImagesKey struct{}
 
-// ImageRevision 返回当前 Options 的图片就绪缓存版本号，供外部表格测量缓存感知图片异步解码完成。
+// SetAllowRemoteImages 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
+func (o *Options) SetAllowRemoteImages(allow bool) {
+	if o == nil {
+		return
+	}
+	if allow {
+		o.images.Store(allowRemoteImagesKey{}, true)
+		return
+	}
+	o.images.Delete(allowRemoteImagesKey{})
+}
+
+// AllowsRemoteImages 报告是否允许在文档预览模式安全拉取 HTTPS 远程图片。
+func (o *Options) AllowsRemoteImages() bool {
+	if o == nil {
+		return false
+	}
+	v, ok := o.images.Load(allowRemoteImagesKey{})
+	b, _ := v.(bool)
+	return ok && b
+}
+
+// ImageRevision 返回当前 Options 的图片就绪缓存版本号。
 func (o *Options) ImageRevision() uint64 {
 	if o == nil {
 		return 0
@@ -61,34 +82,7 @@ func (o *Options) ImageRevision() uint64 {
 	return o.imageRevision.Load()
 }
 
-// FileImagePath resolves a Markdown image URL inside dir and returns its
-// real path. It applies the same traversal, symlink, regular-file and size checks
-// as FileImages, so a lightbox can reuse the already-validated path instead of
-// opening a second unrestricted file-reading path.
-func FileImagePath(dir, url string) (string, error) {
-	if dir == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
-		return "", os.ErrNotExist
-	}
-	baseAbs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	if resolved, evalErr := filepath.EvalSymlinks(baseAbs); evalErr == nil {
-		baseAbs = resolved
-	}
-	raw := filepath.FromSlash(strings.TrimPrefix(url, "file:"))
-	if filepath.IsAbs(raw) {
-		return "", os.ErrPermission
-	}
-	joined := filepath.Clean(filepath.Join(baseAbs, raw))
-	resolved, err := filepath.EvalSymlinks(joined)
-	if err != nil {
-		return "", err
-	}
-	rel, err := filepath.Rel(baseAbs, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", os.ErrPermission
-	}
+func checkRegularImageFile(resolved string) (string, error) {
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return "", err
@@ -99,37 +93,123 @@ func FileImagePath(dir, url string) (string, error) {
 	return resolved, nil
 }
 
-// FileImages returns a LoadImage for the files of directory dir, which
-// paths without a scheme are relative to: PNG, JPEG, GIF, WebP, BMP and
-// SVG. Absolute paths, non-regular files, and paths escaping dir are rejected.
-func FileImages(dir string) func(url string) (ui.ImageSource, error) {
-	return func(url string) (ui.ImageSource, error) {
-		resolved, err := FileImagePath(dir, url)
+// FileImagePath resolves a Markdown image URL inside dir and returns its
+// real path. It applies the same traversal, symlink, regular-file and size checks
+// as FileImages, so a lightbox can reuse the already-validated path.
+func FileImagePath(dir, rawURL string) (string, error) {
+	if dir == "" || strings.Contains(rawURL, "://") || strings.HasPrefix(rawURL, "data:") {
+		return "", os.ErrNotExist
+	}
+	baseAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(baseAbs); evalErr == nil {
+		baseAbs = resolved
+	}
+	raw := filepath.FromSlash(strings.TrimPrefix(rawURL, "file:"))
+	if filepath.IsAbs(raw) {
+		return "", os.ErrPermission
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(filepath.Join(baseAbs, raw)))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(baseAbs, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", os.ErrPermission
+	}
+	return checkRegularImageFile(resolved)
+}
+
+func imageLoaderFromPath(resolve func(string) (string, error)) func(string) (ui.ImageSource, error) {
+	return func(rawURL string) (ui.ImageSource, error) {
+		resolved, err := resolve(rawURL)
 		if err != nil {
 			return nil, err
 		}
-		f, err := os.Open(resolved)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		data, err := io.ReadAll(io.LimitReader(f, maxMarkdownImageBytes+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > maxMarkdownImageBytes {
-			return nil, os.ErrPermission
-		}
-		if strings.EqualFold(filepath.Ext(resolved), ".svg") {
-			return ui.ParseSVG(data)
-		}
-		return ui.DecodeBitmap(data)
+		return decodeLocalImageFile(resolved)
 	}
 }
 
-// imageInfo returns a stable snapshot and starts one asynchronous load for url.
-// The loader and Services are captured before the goroutine starts; no frame element
-// or Context is retained by the worker.
+// FileImages returns a LoadImage for the files of directory dir.
+func FileImages(dir string) func(url string) (ui.ImageSource, error) {
+	return imageLoaderFromPath(func(rawURL string) (string, error) { return FileImagePath(dir, rawURL) })
+}
+
+// LocalFileImages 返回支持本机绝对路径与本机软链（受 validate 安全校验）的图片加载器。
+func LocalFileImages(dir string, validate func(path string) error) func(url string) (ui.ImageSource, error) {
+	return imageLoaderFromPath(func(rawURL string) (string, error) { return LocalFileImagePath(dir, rawURL, validate) })
+}
+
+// LocalFileImagePath 解析本机图片路径（相对路径、绝对路径、~/、file:// 与本机软链），
+// 经 validate 安全校验后确认其为 ≤20 MiB 常规文件。
+func LocalFileImagePath(dir, rawURL string, validate func(path string) error) (string, error) {
+	cand := strings.TrimSpace(rawURL)
+	if cand == "" || strings.HasPrefix(cand, "data:") || isRemoteImageURL(cand) {
+		return "", os.ErrNotExist
+	}
+	if strings.HasPrefix(strings.ToLower(cand), "file:") {
+		if u, err := url.Parse(cand); err == nil && u.Scheme == "file" {
+			cand = u.Path
+			if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+				cand = "//" + u.Host + u.Path
+			}
+		} else {
+			cand = strings.TrimPrefix(cand, "file:")
+		}
+	} else if strings.Contains(cand, "://") {
+		return "", os.ErrNotExist
+	}
+	if strings.HasPrefix(cand, "~/") || strings.HasPrefix(cand, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			cand = filepath.Join(home, cand[2:])
+		}
+	}
+	cand = filepath.FromSlash(cand)
+	if !filepath.IsAbs(cand) {
+		if dir == "" {
+			return "", os.ErrNotExist
+		}
+		baseAbs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", err
+		}
+		cand = filepath.Join(baseAbs, cand)
+	}
+	cand = filepath.Clean(cand)
+	if validate != nil && validate(cand) != nil {
+		return "", os.ErrPermission
+	}
+	resolved, err := filepath.EvalSymlinks(cand)
+	if err != nil {
+		return "", err
+	}
+	if validate != nil && validate(resolved) != nil {
+		return "", os.ErrPermission
+	}
+	return checkRegularImageFile(resolved)
+}
+
+func decodeLocalImageFile(resolved string) (ui.ImageSource, error) {
+	f, err := os.Open(resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxMarkdownImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxMarkdownImageBytes {
+		return nil, os.ErrPermission
+	}
+	if strings.EqualFold(filepath.Ext(resolved), ".svg") {
+		return ui.ParseSVG(data)
+	}
+	return ui.DecodeBitmap(data)
+}
+
 func (st *viewState) imageInfo(c *ui.Context, url, alt, title string, pending bool) ImageInfo {
 	return st.imageInfoWithServices(c.Services(), url, alt, title, pending)
 }
@@ -182,7 +262,6 @@ func (st *viewState) imageInfoWithServices(services ui.Services, url, alt, title
 	return info
 }
 
-// evictOldestImages 按最近使用序号驱逐最久未用的若干图片条目，避免满容时全量清空正在显示的视口图片。
 func (o *Options) evictOldestImages(count int) {
 	if count <= 0 {
 		return
@@ -201,24 +280,15 @@ func (o *Options) evictOldestImages(count int) {
 	if len(items) == 0 {
 		return
 	}
-	slices.SortFunc(items, func(a, b agedKey) int {
-		if a.used < b.used {
-			return -1
-		}
-		if a.used > b.used {
-			return 1
-		}
-		return 0
-	})
-	limit := min(count, len(items))
+	slices.SortFunc(items, func(a, b agedKey) int { return cmp.Compare(a.used, b.used) })
 	evicted := int32(0)
-	for i := 0; i < limit; i++ {
-		if _, existed := o.images.LoadAndDelete(items[i].key); existed {
+	for _, it := range items[:min(count, len(items))] {
+		if _, existed := o.images.LoadAndDelete(it.key); existed {
 			evicted++
 		}
 	}
 	if evicted > 0 {
-		if next := o.imageCount.Add(-evicted); next < 0 {
+		if o.imageCount.Add(-evicted) < 0 {
 			o.imageCount.Store(0)
 		}
 		o.imageRevision.Add(1)
@@ -239,13 +309,11 @@ func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, 
 		width *= maxHeight / height
 		height = maxHeight
 	}
-	return InlineObject{Width: width, Height: height, Depth: 0, Draw: func(p *ui.Painter, r ui.Rect) {
+	return InlineObject{Width: width, Height: height, Draw: func(p *ui.Painter, r ui.Rect) {
 		p.Image(info.Source, r, ui.Contain)
 	}}, true
 }
 
-// imagePlaceholder builds the same accessible placeholder for pending and failed images.
-// A failed image deliberately keeps its alt text rather than exposing an OS error.
 func (st *viewState) imagePlaceholder(c *ui.Context, info ImageInfo) ui.Element {
 	th := &st.th
 	label := info.Alt
@@ -254,15 +322,17 @@ func (st *viewState) imagePlaceholder(c *ui.Context, info ImageInfo) ui.Element 
 	}
 	ph := ui.Row(c).Padding(th.Em(0.5), th.Em(0.75)).Radius(th.Em(0.3)).Background(th.CodeBackground)
 	ph.Role(ui.RoleImage).Label(info.Alt)
-	ph.Children(func() {
-		ui.Text(c, label).TextColor(th.Muted).FontSize(th.Em(0.875))
-	})
+	ph.Children(func() { ui.Text(c, label).TextColor(th.Muted).FontSize(th.Em(0.875)) })
 	return ph
 }
 
 func isRemoteImageURL(dest string) bool {
 	lower := strings.ToLower(strings.TrimSpace(dest))
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func isHTTPSImageURL(dest string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(dest)), "https://")
 }
 
 // images builds a paragraph of images alone: each as large as it is, at
@@ -277,10 +347,9 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 			if n.Kind != parser.Image {
 				continue
 			}
-			alt := parser.PlainText(in[k+1 : n.Next])
-			dest := n.Dest
-			// 远程图默认不自动发外网请求，留可点击链接胶囊供用户主动在浏览器中查看。
-			if !n.Pending && isRemoteImageURL(dest) {
+			alt, dest := parser.PlainText(in[k+1:n.Next]), n.Dest
+			// 对话回复中的远程图（及文档预览中的非 HTTPS 远程图）不自动发外网请求，保留可点击链接胶囊。
+			if !n.Pending && isRemoteImageURL(dest) && !(st.o.AllowsRemoteImages() && isHTTPSImageURL(dest)) {
 				label := alt
 				if label == "" {
 					label = dest
@@ -299,29 +368,25 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				continue
 			}
 			w, h := ui.ImageSize(info.Source)
+			renderImg := func() ui.Element {
+				im := ui.Image(c, info.Source).Radius(th.Em(0.3)).MaxWidthPercent(100)
+				if w > 0 && h > 0 {
+					im.AspectRatio(w / h)
+				}
+				if n.Title != "" {
+					im.Tooltip(n.Title)
+				}
+				return im
+			}
 			if st.o.OpenImage != nil {
 				button := ui.ButtonBase(c.Key("md-image-" + itoa(i) + "-" + itoa(k))).Padding(0).Cursor(ui.CursorPointer).Role(ui.RoleImage).Label(alt).MaxWidthPercent(100)
-				button.Children(func() {
-					image := ui.Image(c, info.Source).Radius(th.Em(0.3)).MaxWidthPercent(100)
-					if w > 0 && h > 0 {
-						image.AspectRatio(w / h)
-					}
-					if n.Title != "" {
-						image.Tooltip(n.Title)
-					}
-				})
+				button.Children(func() { renderImg() })
 				if button.Clicked() {
 					st.o.OpenImage(info)
 				}
 				continue
 			}
-			img := ui.Image(c, info.Source).Radius(th.Em(0.3)).MaxWidthPercent(100).Label(alt)
-			if w > 0 && h > 0 {
-				img.AspectRatio(w / h)
-			}
-			if n.Title != "" {
-				img.Tooltip(n.Title)
-			}
+			img := renderImg().Label(alt)
 			if st.o.OnImageClick != nil {
 				img.Cursor(ui.CursorPointer)
 				if img.Clicked() {

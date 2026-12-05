@@ -13,10 +13,9 @@ type PendingWaiters interface {
 	PendingSummary(sessionID string) (count int, summary string)
 }
 
-// AwaitWatch 追踪存在后台等待者时模型的连续只读轮询步数。
+// AwaitWatch 追踪存在后台等待者时带工具请求的步数，每 4 步周期提醒一次仍在等待的后台任务/子智能体。
 type AwaitWatch struct {
-	pollSteps int
-	notified  bool
+	toolSteps int
 }
 
 // NewAwaitWatch 创建后台等待防空转观察器。
@@ -24,32 +23,32 @@ func NewAwaitWatch() *AwaitWatch {
 	return &AwaitWatch{}
 }
 
-// Observe 在每一步工具批次结束后检查是否存在后台等待者；若连续 4 步都是只读轮询，返回一次防空转提醒。
-func (w *AwaitWatch) Observe(sessionID string, allReadOnly bool, waiters PendingWaiters) string {
+// Observe 在每一步工具批次结束后检查是否存在后台等待者：
+// 无挂起等待者时清零步数；存在挂起等待者时每满 AwaitPollNudgeSteps（4）次带工具的请求周期提醒一次仍在等谁
+// （不因单次提醒后永久静默，也不因中间穿插非只读工具归零）。
+func (w *AwaitWatch) Observe(sessionID string, _ bool, waiters PendingWaiters) string {
 	if w == nil || waiters == nil {
 		return ""
 	}
 	count, summary := waiters.PendingSummary(sessionID)
-	if count <= 0 || !allReadOnly {
-		w.pollSteps = 0
-		w.notified = false
+	if count <= 0 {
+		w.toolSteps = 0
 		return ""
 	}
-	w.pollSteps++
-	if w.pollSteps >= AwaitPollNudgeSteps && !w.notified {
-		w.notified = true
-		if summary != "" {
-			return fmt.Sprintf(
-				"You still have %d background task(s) running (%s). Stop polling in a loop — conclude this turn so results can be delivered automatically when ready.",
-				count, summary,
-			)
-		}
+	w.toolSteps++
+	if w.toolSteps%AwaitPollNudgeSteps != 0 {
+		return ""
+	}
+	if summary != "" {
 		return fmt.Sprintf(
-			"You still have %d background task(s) running. Stop polling in a loop — conclude this turn so results can be delivered automatically when ready.",
-			count,
+			"Reminder: you are still waiting on %d background task(s) / subagent(s): %s. Stop polling in a loop — conclude this turn so results can be delivered automatically when ready.",
+			count, summary,
 		)
 	}
-	return ""
+	return fmt.Sprintf(
+		"Reminder: you are still waiting on %d background task(s) / subagent(s). Stop polling in a loop — conclude this turn so results can be delivered automatically when ready.",
+		count,
+	)
 }
 
 // EmptyReplyHint 当存在挂起后台任务且模型返回空回复时，返回更具体的内部引导文案。

@@ -58,6 +58,7 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		OnCancel: func() {
 			if !st.Submitting {
 				a.AgentRuntime.Workflow.RevertModal = nil
+				a.ClearConfirmTarget()
 			}
 		},
 		Body: func() {
@@ -72,6 +73,7 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.AlternateDisabled = st.Checking || st.Submitting
 		spec.OnAlternate = func() {
 			if !st.Submitting && a.Bus.ExecuteRevertWithFiles != nil {
+				a.ClearConfirmTarget()
 				a.Bus.ExecuteRevertWithFiles(c, false)
 			}
 		}
@@ -81,6 +83,7 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
 			if !st.Submitting && a.Bus.ExecuteRevertWithFiles != nil {
+				a.ClearConfirmTarget()
 				a.Bus.ExecuteRevertWithFiles(c, true)
 			}
 		}
@@ -91,6 +94,7 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
 			if !st.Checking && !st.Submitting && a.Bus.ExecuteRevertWithFiles != nil {
+				a.ClearConfirmTarget()
 				a.Bus.ExecuteRevertWithFiles(c, false)
 			}
 		}
@@ -173,8 +177,12 @@ func (a *view) buildDeliveryUndoConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "delivery-undo-ok",
 		ConfirmLabel: m.DeliveryUndoConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.AgentRuntime.Workflow.UndoConfirm = nil },
+		OnCancel: func() {
+			a.AgentRuntime.Workflow.UndoConfirm = nil
+			a.ClearConfirmTarget()
+		},
 		OnConfirm: func() {
+			a.ClearConfirmTarget()
 			if a.Bus.ExecuteDeliveryUndo != nil {
 				a.Bus.ExecuteDeliveryUndo(c)
 			}

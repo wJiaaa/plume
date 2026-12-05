@@ -177,20 +177,14 @@ func (a *app) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCr
 		return
 	}
 
-	// 会话正在跑时：声明 deliver: steer 且非 ⌘+Enter 时立即打断当前轮纠偏；
-	// 若已有 PendingSendNow 在等旧轮收尾，新 steer 插到队首（所有 followUp 之前）。
+	// 会话正在跑时：按 Enter（!later）且非显式 followUp 默认推入步骤边界插话队，不再 Cancel 打断当前步；
+	// 按 ⌘/Ctrl+Enter（later）或 followUp 才排入本轮之后的普通队列。
 	if view.Cancel != nil {
-		if deliver == commands.DeliverySteer && !later {
+		if !later && deliver != commands.DeliveryFollowUp {
 			if isHuman {
 				sessionops.MarkHumanSteer(&a.App, targetSessionID)
 			}
-			item := newQueueItem(outText, images, fileRefs...)
-			if view.PendingSendNow == nil {
-				view.PendingSendNow = &item
-				view.Cancel()
-				return
-			}
-			a.prependToQueue(view, item)
+			a.enqueueSteeredToView(view, outText, images, fileRefs...)
 			return
 		}
 		a.enqueueToView(view, outText, images, fileRefs...)
@@ -219,6 +213,17 @@ func (a *app) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCr
 
 func newQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachment) session.QueueItem {
 	return sessionops.NewQueueItem(text, images, fileRefs...)
+}
+
+func (a *app) enqueueSteeredToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
+	item := newQueueItem(text, images, fileRefs...)
+	item.Steered = true
+	view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
+	if a.Agent != nil && view.Id != "" {
+		a.Agent.DeliveryBus().PushSteered(view.Id, item)
+	}
+	a.persistQueueItem(view, item, 0)
+	a.notifyQueueChanged()
 }
 
 func (a *app) enqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
@@ -280,9 +285,7 @@ func (a *app) takeQueueItem(view *state.SessionView, itemID string) (session.Que
 	return session.QueueItem{}, false
 }
 
-func (a *app) removeQueueItem(view *state.SessionView, itemID string) {
-	a.takeQueueItem(view, itemID)
-}
+func (a *app) removeQueueItem(view *state.SessionView, itemID string) { a.takeQueueItem(view, itemID) }
 
 func (a *app) editQueueItem(c *ui.Context, view *state.SessionView, itemID string) {
 	picked, ok := a.takeQueueItem(view, itemID)
@@ -307,16 +310,9 @@ func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {
 	if target == idx {
 		return
 	}
-	// 与拖拽预览及 SQLite 保持一致：移出原位并顺移插入目标位，不做跨多格首尾 swap，且不越过 Steered 插话区。
 	moved := view.Queue[idx]
-	rest := make([]session.QueueItem, 0, len(view.Queue)-1)
-	rest = append(rest, view.Queue[:idx]...)
-	rest = append(rest, view.Queue[idx+1:]...)
-	next := make([]session.QueueItem, 0, len(view.Queue))
-	next = append(next, rest[:target]...)
-	next = append(next, moved)
-	next = append(next, rest[target:]...)
-	view.Queue = next
+	rest := append(append([]session.QueueItem(nil), view.Queue[:idx]...), view.Queue[idx+1:]...)
+	view.Queue = append(append(append([]session.QueueItem(nil), rest[:target]...), moved), rest[target:]...)
 	if view.Id != "" && a.Store != nil {
 		store, update, sid := a.Store, a.Update, view.Id
 		a.submitQueueDB(func() {
@@ -328,25 +324,37 @@ func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {
 	a.notifyQueueChanged()
 }
 
-// promoteQueueItemToSteer 将普通排队项提升为步骤边界插话（Steered），不取消当前步，而是在下一步边界无缝汇入本轮。
+// promoteQueueItemToSteer 将普通排队项提升为步骤边界插话；子会话或代管来源仅挪到插话段之后、普通项之前（steered=false）。
 func (a *app) promoteQueueItemToSteer(view *state.SessionView, itemID string) {
 	if view == nil || view.Cancel == nil || itemID == "" {
 		return
 	}
-	next, promoted, ok := delivery.PromoteInSlice(view.Queue, itemID, true)
+	allowSteer := true
+	for i := range view.Queue {
+		if view.Queue[i].ID == itemID {
+			orig := strings.ToLower(strings.TrimSpace(view.Queue[i].Origin))
+			if (orig != "" && orig != "user") || strings.TrimSpace(view.Queue[i].ChildID) != "" || strings.TrimSpace(view.Queue[i].FromPlugin) != "" {
+				allowSteer = false
+			}
+			break
+		}
+	}
+	next, promoted, ok := delivery.PromoteInSlice(view.Queue, itemID, allowSteer)
 	if !ok {
 		return
 	}
 	view.Queue = next
 	view.ListState.ScrollToEnd()
-	if a.Agent != nil && view.Id != "" {
-		a.Agent.DeliveryBus().PushSteered(view.Id, promoted)
+	if allowSteer {
+		if a.Agent != nil && view.Id != "" {
+			a.Agent.DeliveryBus().PushSteered(view.Id, promoted)
+		}
+		sessionops.MarkHumanSteer(&a.App, view.Id)
 	}
-	sessionops.MarkHumanSteer(&a.App, view.Id)
 	if view.Id != "" && a.Store != nil {
-		store, update, sid := a.Store, a.Update, view.Id
+		store, update, sid, steer := a.Store, a.Update, view.Id, allowSteer
 		a.submitQueueDB(func() {
-			if err := store.PromoteQueueItem(context.Background(), sid, itemID, true); err != nil && update != nil {
+			if err := store.PromoteQueueItem(context.Background(), sid, itemID, steer); err != nil && update != nil {
 				update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
 			}
 		})

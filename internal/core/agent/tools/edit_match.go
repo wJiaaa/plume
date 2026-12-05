@@ -64,17 +64,17 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 		effOld, effNew = strippedOld, strippedNew
 	}
 
-	// 4. 字面转义序列还原（仅用于定位 old_string，绝不篡改 new_string 中的合法转义字面量）。
+	// 4. 字面转义序列还原（old_string 经转义还原才命中时，同步还原 new_string 中的结构性转义，同时保护引号内源码字面量）。
 	if unescOld := unescapeBasicLiterals(effOld); unescOld != effOld {
 		if spans := findAllExactSpans(text, unescOld); len(spans) > 0 {
-			return commitSpans(text, spans, effNew, stratEscapeNormalized, replaceAll)
+			return commitSpans(text, spans, unescapeReplacementBasic(effOld, effNew), stratEscapeNormalized, replaceAll)
 		}
 	}
 
-	// 5. \uXXXX Unicode 转义还原（仅用于定位 old_string，保留原 new_string）。
+	// 5. \uXXXX Unicode 转义还原（old_string 命中时对 new_string 同步执行同规则还原）。
 	if uniOld := unescapeUnicodeLiterals(effOld); uniOld != effOld {
 		if spans := findAllExactSpans(text, uniOld); len(spans) > 0 {
-			return commitSpans(text, spans, effNew, stratUnicodeNormalized, replaceAll)
+			return commitSpans(text, spans, unescapeUnicodeLiterals(effNew), stratUnicodeNormalized, replaceAll)
 		}
 	}
 

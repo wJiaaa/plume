@@ -11,6 +11,7 @@ import (
 	"plume/internal/core/llm/transfer"
 	"strings"
 	"testing"
+	"time"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -152,6 +153,81 @@ func TestFetchProviderModelsAndTestConnection(t *testing.T) {
 	res := TestProviderConnection(context.Background(), p, "gpt-5.2-codex", client)
 	if !res.OK || res.LatencyMs <= 0 {
 		t.Fatalf("expected ok probe result, got %+v", res)
+	}
+}
+
+func TestProviderConnectionSkipsModelsListingWhenModelsConfiguredAndHonorsCancel(t *testing.T) {
+	// 1. 供应商已配置模型时，不得先发多余的 /v1/models 阻塞探测。
+	var paths []string
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/models":
+			return fakeResponse(http.StatusGatewayTimeout, "slow models endpoint"), nil
+		case "/v1/chat/completions":
+			return fakeResponse(http.StatusOK, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"), nil
+		default:
+			return fakeResponse(http.StatusNotFound, "not found"), nil
+		}
+	})}
+	p := llm.ProviderConfig{
+		ID:      "openai",
+		Name:    "OpenAI",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://api.example.com/v1",
+		APIKey:  "sk-123",
+		Enabled: true,
+		Models:  []llm.ProviderModel{catalog.DefaultProviderModel("https://api.openai.com/v1", "gpt-5.2-codex")},
+	}
+	res := TestProviderConnection(context.Background(), p, "", client)
+	if !res.OK {
+		t.Fatalf("已配置模型时供应商探测应成功，got=%+v", res)
+	}
+	for _, path := range paths {
+		if path == "/v1/models" {
+			t.Fatalf("已配置模型时不应再同步请求 /v1/models，实际请求路径=%v", paths)
+		}
+	}
+
+	// 2. 未配置模型时，仍应回退使用 /v1/models 判断连通性。
+	emptyProv := p
+	emptyProv.Models = nil
+	listClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/models" {
+			return fakeResponse(http.StatusOK, `{"data":[{"id":"gpt-5.2-codex"}]}`), nil
+		}
+		return fakeResponse(http.StatusNotFound, "not found"), nil
+	})}
+	emptyRes := TestProviderConnection(context.Background(), emptyProv, "", listClient)
+	if !emptyRes.OK || len(emptyRes.Models) != 1 {
+		t.Fatalf("无模型供应商应回退 /v1/models 成功，got=%+v", emptyRes)
+	}
+
+	// 3. 外部取消 context 时，必须立即中止阻塞中的探测请求而非等待超时。
+	reqStarted := make(chan struct{})
+	cancelClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		close(reqStarted)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan llm.ProviderTestResult, 1)
+	go func() {
+		done <- TestProviderConnection(ctx, p, "", cancelClient)
+	}()
+	select {
+	case <-reqStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("探测请求未按预期发出")
+	}
+	cancel()
+	select {
+	case canceledRes := <-done:
+		if canceledRes.OK {
+			t.Fatalf("被取消的探测不应报成功：%+v", canceledRes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消 context 后探测未能及时返回")
 	}
 }
 

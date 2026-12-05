@@ -63,6 +63,8 @@ type HubState struct {
 	ExpandedCollections map[string]bool
 	ExpandedServerTools map[string]bool
 	OAuthInFlight       map[string]bool
+	InlineEdits         map[string]*InlineConnectorDraft
+	PluginVarEditors    map[string]*PluginVarsDraft
 
 	DiffConflict       *SkillConflictDiffState
 	TrashTarget        *skills.Skill
@@ -91,6 +93,12 @@ func (s *HubState) EnsureInit() {
 	}
 	if s.OAuthInFlight == nil {
 		s.OAuthInFlight = map[string]bool{}
+	}
+	if s.InlineEdits == nil {
+		s.InlineEdits = map[string]*InlineConnectorDraft{}
+	}
+	if s.PluginVarEditors == nil {
+		s.PluginVarEditors = map[string]*PluginVarsDraft{}
 	}
 }
 

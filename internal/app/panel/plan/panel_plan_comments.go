@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -280,4 +281,77 @@ func extractSelectedPlanQuote(docEl ui.Element) string {
 		return string(r[:120]) + "…"
 	}
 	return joined
+}
+
+func (a *view) openPlanFileExternal(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+	if pref != kit.PreferredEditorReveal {
+		if ed, ok := kit.PreferredEditorFor(pref); ok {
+			if err := kit.OpenPathInEditor(ed, path, 0); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
+		}
+	}
+	if err := mygo.Shell.OpenPath(path); err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	}
+}
+
+func (a *view) buildPlanExternalAppMenu(c *ui.Context, tabID int, filePath string, anchor ui.Handle, open *bool, p theme.Palette, m locales.Messages) {
+	editors := kit.DetectInstalledEditors()
+	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+	kit.Popover(c, p, kit.PopoverSpec{
+		Key:          fmt.Sprintf("plan-ext-pop-%d", tabID),
+		AnchorHandle: anchor,
+		Placement:    kit.PopoverBottom,
+		Align:        kit.PopoverAlignEnd,
+		Width:        200,
+		Role:         ui.RoleMenu,
+		Label:        "切换外部应用",
+		OnClose:      func() { *open = false },
+		Body: func(_ ui.Element) {
+			for _, item := range editors {
+				ed := item
+				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+					Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
+					Icon:     icons.ExternalLink,
+					Label:    ed.Name,
+					Selected: pref == ed.ID,
+					OnClick: func() {
+						*open = false
+						a.Prefs.PreferredEditor = ed.ID
+						a.SavePreferences()
+						if err := kit.OpenPathInEditor(ed, filePath, 0); err != nil {
+							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+						}
+					},
+				})
+			}
+			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+				Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
+				Icon:     icons.FileText,
+				Label:    m.PreviewOpenDefault(),
+				Selected: pref == "",
+				OnClick: func() {
+					*open = false
+					if err := mygo.Shell.OpenPath(filePath); err != nil {
+						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+					}
+				},
+			})
+			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+				Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
+				Icon:  icons.FolderOpen,
+				Label: kit.PreferredEditorRevealLabel(m),
+				OnClick: func() {
+					*open = false
+					mygo.Shell.ShowItemInFolder(filePath)
+				},
+			})
+		},
+	})
 }

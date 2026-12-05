@@ -434,3 +434,29 @@ func diffBounds(img *image.RGBA, r image.Rectangle, before []byte) (minX, minY, 
 	}
 	return minX, minY, maxX, maxY, cnt
 }
+
+// TestSettingsOverlayDarkBorderUsesLineSoft 验证深色模式下设置大浮层使用 LineSoft 细边而非 LineFloat，
+// 避免外框比左侧导航底色更亮而泛出一圈明显灰边（对齐旧版 controls.css 的 plume-page-surface 覆写）。
+func TestSettingsOverlayDarkBorderUsesLineSoft(t *testing.T) {
+	h := newHarness(t)
+	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.tester.SetDark(true)
+	h.app.SettingsOpen = true
+	h.settle()
+
+	img := h.tester.Image()
+	b := img.Bounds()
+	// 1240x760 窗口下设置卡片为 x:[32,1208] y:[57,703]，按实际图像尺寸推算像素缩放比。
+	scaleX := float64(b.Dx()) / 1240.0
+	scaleY := float64(b.Dy()) / 760.0
+	borderX := int(math.Round(32 * scaleX))
+	sidebarX := int(math.Round(38 * scaleX))
+	midY := int(math.Round(380 * scaleY))
+
+	borderPx := img.RGBAAt(borderX, midY)
+	sidebarPx := img.RGBAAt(sidebarX, midY)
+	// 深色下 LineSoft 与 Sidebar 底色几乎齐平（差值 <= 3），而 LineFloat 会比 Sidebar 亮出 10+ 阶。
+	if int(borderPx.R)-int(sidebarPx.R) > 3 {
+		t.Fatalf("深色模式下设置弹窗外框不应明显亮于左侧栏底色（疑似误用 LineFloat）：border=%v sidebar=%v", borderPx, sidebarPx)
+	}
+}

@@ -4,18 +4,13 @@ package storage
 import (
 	"context"
 	"fmt"
-	"math"
-	"plume/internal/app/state/kit"
-	"runtime"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
-	"plume/internal/infra/assets"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
@@ -175,7 +170,7 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 	}
 	kit.SettingsSectionBlock(c, m.SettingsStorageRecordsGroup(), p, func() {
 		kit.SettingsRow(c, m.SettingsStorageDatabaseTitle(), stats.Path, p, func() {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Wrap().Gap(6).Children(func() {
 				kit.SettingsButton(c, "storage-refresh", m.SettingsStorageRefresh(), p, a.refreshStorageInfo)
 				if stats.Path != "" {
 					kit.SettingsButton(c, "storage-reveal", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(stats.Path) })
@@ -189,7 +184,7 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 
 	kit.SettingsSectionBlock(c, m.SettingsStoragePurgeGroup(), p, func() {
 		kit.SettingsRow(c, m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), p, func() {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Wrap().Gap(6).Children(func() {
 				kit.SettingsDangerButton(c, "purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.requestPurgeSessionsOlderThan(90) })
 				kit.SettingsDangerButton(c, "purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.requestPurgeSessionsOlderThan(30) })
 				kit.SettingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.requestPurgeSessionsOlderThan(7) })
@@ -249,150 +244,4 @@ func (a *view) purgeSessionsInDateRange() {
 			a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeRangeDone(len(ids)), Type: "success"})
 		})
 	}()
-}
-
-var (
-	aboutBrandLogoOnce sync.Once
-	aboutBrandLogo     *ui.Bitmap
-)
-
-func AboutBrandLogoBitmap() *ui.Bitmap {
-	aboutBrandLogoOnce.Do(func() {
-		if bmp, err := ui.DecodeBitmap(assets.BrandLogoPNG()); err == nil {
-			aboutBrandLogo = bmp
-		}
-	})
-	return aboutBrandLogo
-}
-
-func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	statusDesc := m.SettingsAboutVersionBase(a.Bus.AppVersionString())
-	switch a.Upd.Status {
-	case state.UpdateChecking:
-		statusDesc += " · " + m.SettingsAboutStatusChecking()
-	case state.UpdateUpToDate:
-		statusDesc += " · " + m.SettingsAboutStatusUpToDate()
-	case state.UpdateAvailable:
-		statusDesc += " · " + m.SettingsAboutStatusAvailable(a.Upd.Version)
-	case state.UpdateDownloading:
-		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
-		statusDesc += " · " + m.SettingsAboutStatusDownloading(a.Upd.Version, pct)
-	case state.UpdatePaused:
-		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
-		statusDesc += fmt.Sprintf(" · 已暂停下载 v%s（%d%%）", a.Upd.Version, pct)
-	case state.UpdateReady:
-		statusDesc += " · " + m.SettingsAboutStatusReady(a.Upd.Version)
-	case state.UpdateUnsupported:
-		statusDesc += " · " + m.SettingsAboutStatusUnsupported()
-	case state.UpdateError:
-		statusDesc += " · " + m.SettingsAboutStatusError()
-	}
-
-	kit.SettingsSectionBlock(c, "Plume", p, func() {
-		ui.Row(c.Key("about-brand-row")).FillWidth().Padding(14, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-			if logo := AboutBrandLogoBitmap(); logo != nil {
-				ui.Image(c.Key("about-brand-logo"), logo).Size(36, 36).Radius(p.RBtn).Fit(ui.Contain).Shrink(0)
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, "Plume").FontSize(14.5).FontWeight(600).TextColor(p.Ink)
-				ui.Text(c, m.SettingsAboutBrandTagline()).FontSize(12).TextColor(p.InkFaint)
-			})
-		})
-		kit.SettingsRow(c, m.SettingsAboutVersionTitle(), statusDesc, p, func() {
-			switch a.Upd.Status {
-			case state.UpdateChecking:
-				kit.SettingsButton(c, "update-checking", m.SettingsAboutButtonChecking(), p, func() {})
-			case state.UpdateAvailable:
-				kit.SettingsButton(c, "update-install", m.SettingsAboutButtonInstall(), p, a.Bus.InstallPendingUpdate)
-			case state.UpdateDownloading:
-				ui.Row(c).Gap(6).Children(func() {
-					if a.Bus.PausePendingUpdate != nil {
-						kit.SettingsButton(c, "update-pause", "暂停", p, a.Bus.PausePendingUpdate)
-					}
-					kit.SettingsButton(c, "update-cancel", m.SettingsAboutButtonCancel(), p, func() {
-						if a.Bus.CancelPendingUpdate != nil {
-							a.Bus.CancelPendingUpdate()
-						}
-					})
-				})
-			case state.UpdatePaused:
-				ui.Row(c).Gap(6).Children(func() {
-					if a.Bus.ResumePendingUpdate != nil {
-						kit.SettingsButton(c, "update-resume", "继续", p, a.Bus.ResumePendingUpdate)
-					}
-					kit.SettingsButton(c, "update-cancel-paused", m.SettingsAboutButtonCancel(), p, func() {
-						if a.Bus.CancelPendingUpdate != nil {
-							a.Bus.CancelPendingUpdate()
-						}
-					})
-				})
-			case state.UpdateReady:
-				kit.SettingsButton(c, "update-relaunch", m.SettingsAboutButtonRelaunch(), p, a.Bus.RelaunchForUpdate)
-			default:
-				kit.SettingsButton(c, "update-check", m.SettingsAboutButtonCheck(), p, func() { a.Bus.CheckForUpdates(true) })
-			}
-		})
-
-		if a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused {
-			ratio := a.Bus.UpdateProgressRatio()
-			barCol := p.Accent
-			if a.Upd.Status == state.UpdatePaused {
-				barCol = p.Warning
-			}
-			ui.Box(c.Key("update-progress-track")).FillWidth().Height(4).Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.Fill(r, p.LineSoft, 2)
-				if ratio > 0 {
-					painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, barCol, 2)
-				}
-			})
-		}
-		if a.Upd.Status == state.UpdateError && a.Upd.ErrText != "" {
-			ui.Text(c, a.Upd.ErrText).FontSize(12).TextColor(p.Danger)
-		}
-		if a.Upd.Notes != "" && (a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused || a.Upd.Status == state.UpdateReady) {
-			notesText := a.Upd.Notes
-			if a.Bus.LocalizedUpdateNotes != nil {
-				notesText = a.Bus.LocalizedUpdateNotes(a.Upd.Notes, c.Locale())
-			}
-			ui.Column(c.Key("update-notes")).FillWidth().Padding(10, 12).Gap(4).Radius(p.RBtn).
-				Background(p.Card).Border(1, p.LineSoft).Children(func() {
-				ui.Text(c, m.SettingsAboutNotesTitle(a.Upd.Version)).FontSize(12.5).FontWeight(600).TextColor(p.Ink)
-				ui.Text(c, notesText).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted)
-			})
-		}
-
-		freqHours := []int{0, 1, 4, 6, 8, 12, 24}
-		freqLabels := []string{
-			m.SettingsAboutUpdateFreqManual(), m.SettingsAboutUpdateFreqHours(1),
-			m.SettingsAboutUpdateFreqHours(4), m.SettingsAboutUpdateFreqHours(6),
-			m.SettingsAboutUpdateFreqHours(8), m.SettingsAboutUpdateFreqHours(12),
-			m.SettingsAboutUpdateFreqHours(24),
-		}
-		curHours, freqIdx := a.Prefs.ResolvedUpdateCheckHours(), 3
-		for i, h := range freqHours {
-			if h == curHours {
-				freqIdx = i
-				break
-			}
-		}
-		kit.SettingsRow(c, m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), p, func() {
-			if anim.PlumeSegmented(c, "set-update-freq", &freqIdx, freqLabels, false, a.ReduceMotion(c), p) {
-				a.Prefs.UpdateCheckHours = state.IntPtr(freqHours[freqIdx])
-				a.SavePreferences()
-			}
-		})
-
-		kit.SettingsRow(c, m.SettingsAboutReleasesTitle(), m.SettingsAboutReleasesDetail(), p, func() {
-			kit.SettingsButton(c, "open-releases", m.SettingsAboutReleasesButton(), p, func() {
-				if err := mygo.Shell.OpenExternal("https://github.com/wJiaaa/plume/releases"); err != nil {
-					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				}
-			})
-		})
-
-		kit.SettingsRow(c, m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, func() {})
-		kit.SettingsRow(c, m.SettingsAboutDataDirTitle(), a.DataDir, p, func() {
-			kit.SettingsButton(c, "show-data-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(a.DataDir) })
-		})
-	})
 }

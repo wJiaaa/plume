@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/diagnostics"
@@ -19,8 +19,6 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/redact"
 )
-
-const maxDiagSnippetRunes = 4096
 
 // TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表与 9 事件生命周期钩子。
 type TurnLifecycle struct {
@@ -137,23 +135,7 @@ func (a *Agent) Observer() diagnostics.Observer {
 
 // RecordBackgroundDelivery 将后台命令完工、monitor 批次或定时唤醒送达事件脱敏记入诊断轨迹。
 func (a *Agent) RecordBackgroundDelivery(sessionID, jobID, summary, detail string) {
-	obs := a.Observer()
-	if obs == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	sum := strings.TrimSpace(summary)
-	if sum == "" {
-		sum = "background delivery"
-	}
-	obs.RecordObservation(diagnostics.Observation{
-		SessionID: sessionID,
-		At:        time.Now().UnixMilli(),
-		Source:    diagnostics.SourceNotice,
-		Status:    diagnostics.StatusDone,
-		Summary:   redact.Text(clipDiagText(sum, 240)),
-		Detail:    redact.Text(clipDiagText(detail, maxDiagSnippetRunes)),
-		CallID:    strings.TrimSpace(jobID),
-	})
+	diagnostics.RecordNotice(a.Observer(), sessionID, jobID, summary, detail)
 }
 
 type turnTraceState struct {
@@ -162,6 +144,7 @@ type turnTraceState struct {
 	turnNo     int
 	isTopLevel bool
 	startedAt  int64
+	lastSystem string
 }
 
 func (a *Agent) isTopLevelSession(ctx context.Context, req TurnRequest) bool {
@@ -220,7 +203,7 @@ func (a *Agent) beginTurnObservation(ctx context.Context, req *TurnRequest) turn
 		obs.RecordObservation(diagnostics.Observation{
 			SessionID: req.SessionID, At: st.startedAt, Source: src,
 			Status: diagnostics.StatusDone, Turn: turnNo, Summary: sum,
-			Input: redact.Text(clipDiagText(req.Text, maxDiagSnippetRunes)),
+			Input: redact.Text(diagnostics.ClipText(req.Text, diagnostics.MaxSnippetRunes)),
 		})
 	}
 	return st
@@ -257,9 +240,39 @@ func (a *Agent) populateRuntimeToolContext(tc *ToolContext, req *TurnRequest, is
 	}
 }
 
-func (a *Agent) observeModelStep(turn turnTraceState, step int, startedAt int64, req TurnRequest, prepared preparedStepContext, reply llm.Message, modelErr, ctxErr error) {
+func (a *Agent) wrapStepCallbacks(turn turnTraceState, step int, cb TurnCallbacks) TurnCallbacks {
+	if a.Observer() == nil || strings.TrimSpace(turn.sessionID) == "" {
+		return cb
+	}
+	wrapped := cb
+	origOnRetry := cb.OnRetry
+	wrapped.OnRetry = func(n llm.RetryNotice) {
+		a.observeRetry(turn, step, n)
+		if origOnRetry != nil {
+			origOnRetry(n)
+		}
+	}
+	return wrapped
+}
+
+func (a *Agent) observeRetry(turn turnTraceState, step int, n llm.RetryNotice) {
+	reqID := fmt.Sprintf("%s-s%d", turn.turnID, step+1)
+	diagnostics.RecordRetry(
+		a.Observer(), turn.sessionID, turn.turnNo, time.Now().UnixMilli(),
+		reqID, string(n.Track), n.Attempt, n.MaxAttempts, n.Infinite, n.Delay.Milliseconds(), n.Reason, n.Detail,
+	)
+}
+
+func (a *Agent) observeCompaction(ev compaction.ProgressEvent) {
+	diagnostics.RecordCompaction(
+		a.Observer(), ev.SessionID, time.Now().UnixMilli(),
+		string(ev.Stage), ev.Via, ev.Reason, ev.Error, ev.Manual, ev.BeforeMsgs, ev.AfterMsgs,
+	)
+}
+
+func (a *Agent) observeModelStep(turn *turnTraceState, step int, startedAt int64, req TurnRequest, prepared preparedStepContext, reply llm.Message, modelErr, ctxErr error) {
 	obs := a.Observer()
-	if obs == nil || strings.TrimSpace(turn.sessionID) == "" {
+	if obs == nil || turn == nil || strings.TrimSpace(turn.sessionID) == "" {
 		return
 	}
 	finishedAt := reply.FinishedAt
@@ -287,75 +300,59 @@ func (a *Agent) observeModelStep(turn turnTraceState, step int, startedAt int64,
 			CacheRead: max(0, reply.Usage.CacheRead), CacheWrite: max(0, reply.Usage.CacheWrite), CostUSD: cost,
 		}
 	}
-	// 仅落轻量元数据摘要，绝不含原始大请求体与完整工具表定义。
+	reqID := fmt.Sprintf("%s-s%d", turn.turnID, step+1)
+	if strings.TrimSpace(prepared.System) != "" && prepared.System != turn.lastSystem {
+		turn.lastSystem = prepared.System
+		diagnostics.RecordSystem(obs, turn.sessionID, turn.turnNo, startedAt, reqID, prepared.System, len(prepared.Sections))
+	}
+	msgAnys := make([]any, len(prepared.Messages))
+	for i := range prepared.Messages {
+		msgAnys[i] = prepared.Messages[i]
+	}
 	summary := fmt.Sprintf("request step %d (%d msgs, %d tools) -> %s",
 		step+1, len(prepared.Messages), len(prepared.Tools), string(reply.StopReason))
-	obs.RecordObservation(diagnostics.Observation{
+	obsEntry := diagnostics.Observation{
 		SessionID: turn.sessionID, At: finishedAt, Source: diagnostics.SourceRequest, Status: status,
 		Turn: turn.turnNo, Summary: redact.Text(summary), Detail: detail,
-		RequestID: fmt.Sprintf("%s-s%d", turn.turnID, step+1), Provider: provider, Model: modelID,
+		RequestID: reqID, Provider: provider, Model: modelID,
 		StartedAt: startedAt, FinishedAt: finishedAt, DurationMs: max(int64(0), finishedAt-startedAt), Usage: usageSnap,
-	})
+	}
+	obs.RecordRequest(obsEntry, prepared.System, prepared.Tools, msgAnys)
+	if thinking := replyThinkingText(reply); thinking != "" {
+		diagnostics.RecordThinking(obs, turn.sessionID, turn.turnNo, startedAt, finishedAt, reqID, provider, modelID, thinking)
+	}
+	diagnostics.RecordAssistant(obs, turn.sessionID, turn.turnNo, startedAt, finishedAt, reqID, provider, modelID, string(reply.StopReason), reply.Text(), status, detail)
+}
+
+func replyThinkingText(reply llm.Message) string {
+	var parts []string
+	for _, c := range reply.Content {
+		if c.Type == "thinking" && strings.TrimSpace(c.Thinking) != "" {
+			parts = append(parts, c.Thinking)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func (a *Agent) observeToolStart(tc *ToolContext, call llm.Content, start time.Time) {
-	obs := a.Observer()
-	if obs == nil || tc == nil || strings.TrimSpace(tc.SessionID) == "" {
+	if tc == nil {
 		return
 	}
-	obs.RecordObservation(diagnostics.Observation{
-		SessionID: tc.SessionID, At: start.UnixMilli(), Source: diagnostics.SourceToolCall,
-		Status: diagnostics.StatusRunning, Summary: redact.Text("tool " + call.Name),
-		Input:    redact.Text(clipDiagText(string(call.Input), maxDiagSnippetRunes)),
-		ToolName: call.Name, CallID: call.ID, StartedAt: start.UnixMilli(),
-	})
+	diagnostics.RecordToolCall(a.Observer(), tc.SessionID, call.Name, call.ID, string(call.Input), start.UnixMilli())
 }
 
 func (a *Agent) observeToolDone(tc *ToolContext, call, res llm.Content, start time.Time) {
-	obs := a.Observer()
-	if obs == nil || tc == nil || strings.TrimSpace(tc.SessionID) == "" {
+	if tc == nil {
 		return
 	}
-	fin := time.Now().UnixMilli()
-	status := diagnostics.StatusDone
-	switch res.Status {
-	case "stopped":
-		status = diagnostics.StatusInterrupted
-	case "denied":
-		status = diagnostics.StatusCancelled
-	default:
-		if res.IsError {
-			status = diagnostics.StatusError
-		}
-	}
-	summary := strings.TrimSpace(res.Summary)
-	if summary == "" {
-		summary = fmt.Sprintf("%s %s", call.Name, status)
-	}
-	obs.RecordObservation(diagnostics.Observation{
-		SessionID: tc.SessionID, At: fin, Source: diagnostics.SourceToolResult, Status: status,
-		Summary:  redact.Text(clipDiagText(summary, 240)),
-		Input:    redact.Text(clipDiagText(string(call.Input), maxDiagSnippetRunes)),
-		Output:   redact.Text(clipDiagText(res.Result, maxDiagSnippetRunes)),
-		ToolName: call.Name, CallID: call.ID, StartedAt: start.UnixMilli(), FinishedAt: fin, DurationMs: res.DurationMs,
-	})
+	diagnostics.RecordToolResult(a.Observer(), tc.SessionID, call.Name, call.ID, res.Status, res.IsError, res.Summary, string(call.Input), res.Result, start.UnixMilli(), res.DurationMs)
 }
 
 func observeApproval(tc *ToolContext, req ApprovalRequest, granted bool, err error) {
-	if tc == nil || tc.observer == nil || strings.TrimSpace(tc.SessionID) == "" {
+	if tc == nil {
 		return
 	}
-	status, outcome := diagnostics.StatusDone, "approved"
-	if err != nil {
-		status, outcome = diagnostics.StatusInterrupted, "error: "+err.Error()
-	} else if !granted {
-		status, outcome = diagnostics.StatusCancelled, "denied"
-	}
-	tc.observer.RecordObservation(diagnostics.Observation{
-		SessionID: tc.SessionID, At: time.Now().UnixMilli(), Source: diagnostics.SourceApproval, Status: status,
-		Summary: redact.Text(fmt.Sprintf("approval %s: %s", req.ToolName, outcome)),
-		Detail:  redact.Text(clipDiagText(req.Summary, 400)), ToolName: req.ToolName, CallID: req.CallID,
-	})
+	diagnostics.RecordApproval(tc.observer, tc.SessionID, req.ToolName, req.CallID, req.Summary, granted, err)
 }
 
 func (a *Agent) observeTurnEnd(sessionID string, reason session.TurnStopReason, errMsg string) {
@@ -373,7 +370,7 @@ func (a *Agent) observeTurnEnd(sessionID string, reason session.TurnStopReason, 
 	obs.RecordObservation(diagnostics.Observation{
 		SessionID: sessionID, At: time.Now().UnixMilli(), Source: diagnostics.SourceLifecycle,
 		Status: status, Summary: redact.Text("turn end: " + string(reason)),
-		Detail: redact.Text(clipDiagText(errMsg, maxDiagSnippetRunes)),
+		Detail: redact.Text(diagnostics.ClipText(errMsg, diagnostics.MaxSnippetRunes)),
 	})
 }
 
@@ -381,13 +378,6 @@ func isBackgroundDeliveryPayload(text string) bool {
 	return strings.Contains(text, "<background_job ") ||
 		strings.Contains(text, "<background_monitor ") ||
 		strings.Contains(text, "<scheduled_wakeup ")
-}
-
-func clipDiagText(s string, maxRunes int) string {
-	if s == "" || maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	return string([]rune(s)[:maxRunes]) + "…"
 }
 
 func newTurnID() string {

@@ -6,21 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
-	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent"
-	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
-	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
 )
 
@@ -260,135 +253,4 @@ func readBoundedMemoryPreview(path string, maxBytes int64) (string, bool, error)
 	}
 	notice := fmt.Sprintf("\n\n[… 文件超过 %d KiB，预览已截断；请使用「在系统中打开」查看完整内容 …]", maxBytes/1024)
 	return string(cut) + notice, true, nil
-}
-
-func ensureMissingMarketIconsAsync(s *state.App, entries []coremarket.Entry) {
-	if s == nil || s.Update == nil || s.AgentRuntime.MarketClient == nil || len(entries) == 0 {
-		return
-	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
-	mkt.EnsureInit()
-	wantKind := coremarket.KindPlugin
-	switch s.AgentRuntime.ExtensionsHub.ActiveTab {
-	case stateext.TabSkills:
-		wantKind = coremarket.KindSkill
-	case stateext.TabConnectors:
-		wantKind = coremarket.KindConnector
-	}
-	var primary, rest []coremarket.Entry
-	for _, e := range entries {
-		u := strings.TrimSpace(e.IconURL)
-		if u == "" || mkt.Icons[u] != nil || mkt.IconsLoading[u] || mkt.IconsFailed[u] {
-			continue
-		}
-		mkt.IconsLoading[u] = true
-		if e.Kind == wantKind {
-			primary = append(primary, e)
-		} else {
-			rest = append(rest, e)
-		}
-	}
-	missing := append(primary, rest...)
-	if len(missing) == 0 {
-		return
-	}
-	client, pctx := s.AgentRuntime.MarketClient, lifeCtxOrBg(s)
-	go func() {
-		var mu sync.Mutex
-		batch := make(map[string]*ui.Bitmap, 8)
-		succeeded := make(map[string]bool, len(missing))
-		flush := func() {
-			mu.Lock()
-			if len(batch) == 0 {
-				mu.Unlock()
-				return
-			}
-			out := batch
-			batch = make(map[string]*ui.Bitmap, 8)
-			mu.Unlock()
-			keys := make([]string, 0, len(out))
-			for k := range out {
-				keys = append(keys, k)
-			}
-			commitDecodedMarketIcons(s, keys, out)
-		}
-		client.FetchIconsStream(pctx, missing, func(u string, raw []byte) {
-			bmp, err := ui.DecodeBitmap(raw)
-			if err != nil || bmp == nil {
-				return
-			}
-			mu.Lock()
-			batch[u] = bmp
-			succeeded[u] = true
-			needFlush := len(batch) >= 6
-			mu.Unlock()
-			if needFlush {
-				flush()
-			}
-		})
-		flush()
-		var failed []string
-		mu.Lock()
-		for _, e := range missing {
-			u := strings.TrimSpace(e.IconURL)
-			if !succeeded[u] {
-				failed = append(failed, u)
-			}
-		}
-		mu.Unlock()
-		commitDecodedMarketIcons(s, failed, nil)
-	}()
-}
-
-func loadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pluginSources []coremarket.ResolvedPluginSource) {
-	if s == nil || s.Update == nil {
-		return
-	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
-	mkt.EnsureInit()
-	var missing []string
-	seen := map[string]bool{}
-	collect := func(root string) {
-		if strings.TrimSpace(root) == "" {
-			return
-		}
-		clean := filepath.Clean(root)
-		key := "file:" + clean
-		if seen[clean] || mkt.Icons[key] != nil || mkt.IconsLoading[key] || mkt.IconsFailed[key] {
-			return
-		}
-		seen[clean] = true
-		mkt.IconsLoading[key] = true
-		missing = append(missing, clean)
-	}
-	for _, sk := range skillRes.Skills {
-		if sk.Plugin != nil {
-			collect(sk.Plugin.Root)
-		}
-		if strings.TrimSpace(sk.Path) != "" {
-			collect(filepath.Dir(sk.Path))
-		}
-	}
-	for _, src := range pluginSources {
-		collect(src.Dir)
-	}
-	if len(missing) == 0 {
-		return
-	}
-	go func() {
-		decoded := make(map[string]*ui.Bitmap, len(missing))
-		keys := make([]string, 0, len(missing))
-		for _, root := range missing {
-			key := "file:" + root
-			keys = append(keys, key)
-			raw, err := os.ReadFile(filepath.Join(root, "icon.png"))
-			if err != nil || len(raw) == 0 {
-				continue
-			}
-			if bmp, err := ui.DecodeBitmap(raw); err == nil && bmp != nil {
-				decoded[key] = bmp
-			}
-		}
-		commitDecodedMarketIcons(s, keys, decoded)
-	}()
 }

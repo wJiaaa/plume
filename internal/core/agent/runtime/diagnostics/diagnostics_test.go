@@ -113,3 +113,35 @@ func TestDiagnosticsStoreDedupRedactPruneAndExport(t *testing.T) {
 		t.Fatalf("KeepOnly 应清空孤儿会话数据，got=%d", len(deadList))
 	}
 }
+
+func TestEventHelpersRecordFiveSourcesWithRedaction(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "diag-events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	RecordSystem(st, "s2", 1, 1000, "r1", "sys Bearer sk-ant-api03-syssecret1234567890", 5)
+	RecordThinking(st, "s2", 1, 1000, 1100, "r1", "anthropic", "claude", "think Bearer sk-ant-api03-thinksecret12345")
+	RecordAssistant(st, "s2", 1, 1000, 1200, "r1", "anthropic", "claude", "stop", "reply Bearer sk-ant-api03-replysecret12345", StatusDone, "")
+	RecordRetry(st, "s2", 1, 1300, "r1", "upstream", 1, 3, false, 500, "429", "Bearer sk-ant-api03-retrysecret12345")
+	RecordCompaction(st, "s2", 1400, "done", "independent", "auto", "", false, 12, 5)
+
+	obsList, err := st.List("s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obsList) != 5 {
+		t.Fatalf("期望 5 条轻量诊断事件，实际=%d", len(obsList))
+	}
+	wantOrder := []Source{SourceSystem, SourceThinking, SourceAssistant, SourceRetry, SourceCompaction}
+	for i, want := range wantOrder {
+		if obsList[i].Source != want {
+			t.Fatalf("第 %d 条事件来源期望 %s，got=%s", i, want, obsList[i].Source)
+		}
+		joined := obsList[i].Summary + obsList[i].Detail + obsList[i].Input + obsList[i].Output
+		if strings.Contains(joined, "sk-ant-api03-") {
+			t.Fatalf("事件 %s 未脱敏：%s", want, joined)
+		}
+	}
+}

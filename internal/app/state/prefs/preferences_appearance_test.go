@@ -1,0 +1,81 @@
+// preferences_appearance_test.go 验证浅/深独立外观字段的向后兼容回退、代码字距范围归一化与 CodeStyle 派生。
+package prefs
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestPreferencesLightDarkIndependentAppearanceAndBackwardCompat(t *testing.T) {
+	// 1. 仅含旧字段的 preferences.json 必须无缝回退到浅/深两套访问器。
+	legacyJSON := `{"accentColor":"#FF5500","uiFont":"Inter, sans-serif","contrast":0.75}`
+	var legacy Preferences
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatalf("反序列化旧偏好失败：%v", err)
+	}
+	if legacy.AccentHexFor(false) != "#FF5500" || legacy.AccentHexFor(true) != "#FF5500" {
+		t.Fatalf("旧 AccentColor 应同时回退给浅/深模式：light=%q dark=%q", legacy.AccentHexFor(false), legacy.AccentHexFor(true))
+	}
+	if legacy.UiFontStackFor(false) != "Inter, sans-serif" || legacy.UiFontStackFor(true) != "Inter, sans-serif" {
+		t.Fatalf("旧 UIFont 应同时回退给浅/深模式：light=%q dark=%q", legacy.UiFontStackFor(false), legacy.UiFontStackFor(true))
+	}
+	if legacy.ContrastValueFor(false) != 0.75 || legacy.ContrastValueFor(true) != 0.75 {
+		t.Fatalf("旧 Contrast 应同时回退给浅/深模式：light=%v dark=%v", legacy.ContrastValueFor(false), legacy.ContrastValueFor(true))
+	}
+
+	// 2. 设置独立 Light* / Dark* 字段后，两套模式完全隔离互不干扰。
+	lc, dc := 0.35, 0.88
+	ind := Preferences{
+		AccentColor:      "#FF5500",
+		LightAccentColor: "#1F9D6B",
+		DarkAccentColor:  "#3ECF8E",
+		LightUIFont:      "SF Pro Text",
+		DarkUIFont:       "JetBrains Sans",
+		LightContrast:    &lc,
+		DarkContrast:     &dc,
+	}
+	if ind.ResolvedAccentColorFor(false) != ui.Hex("#1F9D6B") || ind.ResolvedAccentColorFor(true) != ui.Hex("#3ECF8E") {
+		t.Fatalf("独立浅/深强调色解析错误：light=%v dark=%v", ind.ResolvedAccentColorFor(false), ind.ResolvedAccentColorFor(true))
+	}
+	if ind.UiFontStackFor(false) != "SF Pro Text" || ind.UiFontStackFor(true) != "JetBrains Sans" {
+		t.Fatalf("独立浅/深 UI 字体解析错误：light=%q dark=%q", ind.UiFontStackFor(false), ind.UiFontStackFor(true))
+	}
+	if ind.ContrastValueFor(false) != 0.35 || ind.ContrastValueFor(true) != 0.88 {
+		t.Fatalf("独立浅/深对比度解析错误：light=%v dark=%v", ind.ContrastValueFor(false), ind.ContrastValueFor(true))
+	}
+}
+
+func TestPreferencesFineGrainedCodeStyleAndPointerCursor(t *testing.T) {
+	def := DefaultPreferences()
+	if def.UsePointerCursorEnabled() || def.InlineCodeBorderEnabled() || def.CodeLetterSpacingValue() != 0 {
+		t.Fatalf("默认细项偏好不符：cursor=%v border=%v spacing=%v",
+			def.UsePointerCursorEnabled(), def.InlineCodeBorderEnabled(), def.CodeLetterSpacingValue())
+	}
+
+	p := Preferences{
+		UsePointerCursor:  BoolPtr(true),
+		InlineCodeBorder:  BoolPtr(true),
+		CodeLetterSpacing: 0.08,
+	}
+	if !p.UsePointerCursorEnabled() || !p.InlineCodeBorderEnabled() {
+		t.Fatal("开启指针光标与行内代码描边后应返回 true")
+	}
+	style := p.CodeStyle()
+	if !style.InlineCodeBorder || math.Abs(float64(style.LetterSpacingEm-0.08)) > 1e-5 {
+		t.Fatalf("CodeStyle 应透出 InlineCodeBorder 与 CodeLetterSpacing：%+v", style)
+	}
+
+	// 越界与 NaN 应安全夹紧到 [-0.05, 0.20] / 0。
+	if v := (Preferences{CodeLetterSpacing: -0.5}).CodeLetterSpacingValue(); v != MinCodeLetterSpacingEm {
+		t.Fatalf("下限夹紧失败：got=%v", v)
+	}
+	if v := (Preferences{CodeLetterSpacing: 0.9}).CodeLetterSpacingValue(); v != MaxCodeLetterSpacingEm {
+		t.Fatalf("上限夹紧失败：got=%v", v)
+	}
+	if v := (Preferences{CodeLetterSpacing: float32(math.NaN())}).CodeLetterSpacingValue(); v != 0 {
+		t.Fatalf("NaN 应归零：got=%v", v)
+	}
+}

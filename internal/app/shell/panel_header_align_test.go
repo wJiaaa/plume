@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +13,7 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 )
 
 func openPreviewTabs(t *testing.T, h *harness, names ...string) []*panelTab {
@@ -333,4 +336,197 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	if _, ok := h.tester.Find("全屏"); !ok {
 		t.Fatal("恢复宽窗后应重新显示全屏按钮")
 	}
+}
+
+func maxColorDeltaInRect(img interface {
+	Bounds() image.Rectangle
+	At(x, y int) color.Color
+}, r ui.Rect, bg color.Color) int {
+	b := img.Bounds()
+	x0 := max(b.Min.X, int(r.X))
+	y0 := max(b.Min.Y, int(r.Y))
+	x1 := min(b.Max.X, int(r.X+r.W))
+	y1 := min(b.Max.Y, int(r.Y+r.H))
+	bgr, bgg, bgb, _ := bg.RGBA()
+	bgR, bgG, bgB := int(bgr>>8), int(bgg>>8), int(bgb>>8)
+	maxDelta := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			cr, cg, cb, _ := img.At(x, y).RGBA()
+			dr := int(cr>>8) - bgR
+			if dr < 0 {
+				dr = -dr
+			}
+			dg := int(cg>>8) - bgG
+			if dg < 0 {
+				dg = -dg
+			}
+			db := int(cb>>8) - bgB
+			if db < 0 {
+				db = -db
+			}
+			if d := max(dr, max(dg, db)); d > maxDelta {
+				maxDelta = d
+			}
+		}
+	}
+	return maxDelta
+}
+
+// TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount 复现小窗口下上下排面板开合的两类故障：
+// 1. 点击收起面板时，面板不得在关闭动画中途瞬间切回右侧并排、挤窄对话列或让顶栏标签与右上角开关重叠，而应在底部平滑向下收起；
+// 2. 窄窗开合面板时，对话/欢迎页不得因父容器切换被重挂载而重播首次入场动画（首帧芯片/副标题闪隐）；
+// 3. 窄窗全屏态下收起面板，同样不得切回右侧并排与右上角开关重叠。
+func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
+	newNarrowHarness := func(t *testing.T) (*harness, ui.Rect, color.Color) {
+		t.Helper()
+		h := newHarness(t)
+		h.app.setGateway(testGateway)
+		h.app.Prefs.ReduceMotion = "off"
+		h.app.SidebarOpen = false
+		h.app.PanelOpen = false
+		// 760x660：非 compact（全屏按钮可见），但可用宽 760-48-8=704 < 720 且高度充足，触发单屏上下排。
+		h.tester.SetSize(760, 660)
+		h.settle()
+		chatBefore := h.app.ActivePane().PaneRect
+		if chatBefore.W < 600 {
+			t.Fatalf("初始窄窗对话区应占满主卡片宽度，实际=%+v", chatBefore)
+		}
+		shellBg := h.tester.Image().At(int(chatBefore.X+12), int(chatBefore.Y+12))
+		return h, chatBefore, shellBg
+	}
+
+	t.Run("OpenStaysBottomWithoutRemountReplay", func(t *testing.T) {
+		h, chatBefore, shellBg := newNarrowHarness(t)
+		chipBefore, ok := h.tester.Find("理解代码")
+		if !ok {
+			t.Fatalf("初始欢迎页应可见「理解代码」快捷芯片，texts=%q", h.tester.Texts())
+		}
+		if delta := maxColorDeltaInRect(h.tester.Image(), chipBefore, shellBg); delta < 25 {
+			t.Fatalf("前置条件失败：静息欢迎页「理解代码」芯片应清晰可见，最大色差=%d", delta)
+		}
+
+		if err := h.tester.Click("打开面板"); err != nil {
+			t.Fatalf("点击打开面板失败：%v", err)
+		}
+		h.tester.Frame()
+		if chipNow, ok := h.tester.Find("理解代码"); ok {
+			if delta := maxColorDeltaInRect(h.tester.Image(), chipNow, shellBg); delta < 25 {
+				t.Fatalf("打开窄窗面板首帧「理解代码」芯片不应因重挂载回退到透明重播入场动画，最大色差=%d rect=%+v", delta, chipNow)
+			}
+		}
+		for step := 0; step < 25; step++ {
+			if step > 0 {
+				h.tester.Advance(16 * time.Millisecond)
+				h.tester.Frame()
+			}
+			chatR := h.app.ActivePane().PaneRect
+			if chatR.W < chatBefore.W-4 {
+				t.Fatalf("展开动画第 %d 帧对话列被横向挤窄：got=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.PanelRect)
+			}
+			if pr := h.app.PanelRect; pr.W > 0 && pr.H > 0 && pr.Y < chatR.Y+chatR.H-2 {
+				t.Fatalf("展开动画第 %d 帧面板应始终位于对话下方而非右侧：chat=%+v panel=%+v", step, chatR, pr)
+			}
+		}
+	})
+
+	t.Run("CloseSlidesDownWithoutRightTeleportOrHeaderOverlap", func(t *testing.T) {
+		h, chatBefore, shellBg := newNarrowHarness(t)
+		subLabel := locales.In("zh-Hans").WelcomeSubtitleDefault()
+		if err := h.tester.Click("打开面板"); err != nil {
+			t.Fatalf("点击打开面板失败：%v", err)
+		}
+		h.settle()
+		openPanelR := h.app.PanelRect
+		if openPanelR.H < 150 || openPanelR.W < chatBefore.W-4 {
+			t.Fatalf("展开落位后面板应占满底部区域：chat=%+v panel=%+v", chatBefore, openPanelR)
+		}
+		if subOpen, ok := h.tester.Find(subLabel); !ok || maxColorDeltaInRect(h.tester.Image(), subOpen, shellBg) < 25 {
+			t.Fatalf("前置条件失败：展开底部面板后上半区欢迎副标题 %q 应保持可见，ok=%v rect=%+v", subLabel, ok, subOpen)
+		}
+
+		if err := h.tester.Click("收起面板"); err != nil {
+			t.Fatalf("点击收起面板失败：%v", err)
+		}
+		sawMidBottomSlide := false
+		for step := 0; step < 30; step++ {
+			if step > 0 {
+				h.tester.Advance(16 * time.Millisecond)
+			}
+			h.tester.Frame()
+			chatR := h.app.ActivePane().PaneRect
+			pr := h.app.PanelRect
+			if step == 0 {
+				if subNow, ok := h.tester.Find(subLabel); !ok {
+					t.Fatalf("收起窄窗面板首帧找不到欢迎副标题 %q", subLabel)
+				} else if delta := maxColorDeltaInRect(h.tester.Image(), subNow, shellBg); delta < 25 {
+					t.Fatalf("收起窄窗面板首帧欢迎副标题不应因重挂载回退到透明重播入场动画，最大色差=%d rect=%+v", delta, subNow)
+				}
+			}
+			if chatR.W < chatBefore.W-4 {
+				t.Fatalf("收起动画第 %d 帧对话列被横向挤窄（面板瞬移到右侧）：chat=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, pr)
+			}
+			if pr.W > 0 && pr.H > 0 {
+				if pr.Y < chatR.Y+chatR.H-2 {
+					t.Fatalf("收起动画第 %d 帧面板瞬间跳到右侧并排：chat=%+v panel=%+v", step, chatR, pr)
+				}
+				if pr.W < chatBefore.W-4 {
+					t.Fatalf("收起动画第 %d 帧底部面板宽度缩窄为侧栏宽：got=%.1f want>=%.1f", step, pr.W, chatBefore.W-4)
+				}
+				if pr.H > 5 && pr.H < openPanelR.H-5 {
+					sawMidBottomSlide = true
+				}
+			}
+			toggleR, hasToggle := h.tester.Find("打开面板")
+			if tabR, ok := h.tester.Find("开始"); ok {
+				if tabR.Y < 50 {
+					t.Fatalf("收起动画第 %d 帧面板标签「开始」泄漏到窗口顶栏：tab=%+v toggle=%+v", step, tabR, toggleR)
+				}
+				if hasToggle && rectsOverlap(tabR, toggleR) {
+					t.Fatalf("收起动画第 %d 帧面板标签与右上角开关重叠：tab=%+v toggle=%+v", step, tabR, toggleR)
+				}
+			}
+		}
+		if !sawMidBottomSlide {
+			t.Fatal("收起动画期间应观察到底部面板平滑向下缩小的中间帧，而非单帧瞬消")
+		}
+		h.settle()
+		if h.app.PanelRect.H > 1 {
+			t.Fatalf("收起落位后应清空 PanelRect，实际=%+v", h.app.PanelRect)
+		}
+	})
+
+	t.Run("CloseMaximizedInNarrowWindowDoesNotOverlapToggle", func(t *testing.T) {
+		h, chatBefore, _ := newNarrowHarness(t)
+		if err := h.tester.Click("打开面板"); err != nil {
+			t.Fatalf("点击打开面板失败：%v", err)
+		}
+		h.settle()
+		if err := h.tester.Click("全屏"); err != nil {
+			t.Fatalf("点击全屏失败：%v", err)
+		}
+		h.settle()
+		if err := h.tester.Click("收起面板"); err != nil {
+			t.Fatalf("全屏态点击收起面板失败：%v", err)
+		}
+		for step := 0; step < 30; step++ {
+			if step > 0 {
+				h.tester.Advance(16 * time.Millisecond)
+			}
+			h.tester.Frame()
+			chatR := h.app.ActivePane().PaneRect
+			if chatR.W > 0 && chatR.W < chatBefore.W-4 {
+				t.Fatalf("窄窗全屏收起第 %d 帧对话列被挤窄：chat=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.PanelRect)
+			}
+			toggleR, hasToggle := h.tester.Find("打开面板")
+			if tabR, ok := h.tester.Find("开始"); ok {
+				if tabR.Y < 50 {
+					t.Fatalf("窄窗全屏收起第 %d 帧面板标签泄漏到顶栏：tab=%+v toggle=%+v", step, tabR, toggleR)
+				}
+				if hasToggle && rectsOverlap(tabR, toggleR) {
+					t.Fatalf("窄窗全屏收起第 %d 帧面板标签与开关重叠：tab=%+v toggle=%+v", step, tabR, toggleR)
+				}
+			}
+		}
+	})
 }

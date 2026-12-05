@@ -133,9 +133,11 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 		Sessions: []session.Summary{
 			{ID: "s1", Title: "Main Session"},
 			{ID: "s-child", ParentSessionID: "s1", Owner: "plume.subagents", Title: "Review Worker"},
+			{ID: "s-side", ParentSessionID: "s1", Owner: "plume.side-chat", Kind: "sidechat", Title: "Side Chat"},
 		},
 		Views: map[string]*state.SessionView{
-			"s1": {Id: "s1"},
+			"s1":     {Id: "s1"},
+			"s-side": {Id: "s-side"},
 		},
 		Drafts: map[string]state.SessionDraft{},
 		AgentRuntime: state.AgentRuntimeState{
@@ -206,26 +208,42 @@ func TestSlashReviewCmdKDelegateDiscoveryAndHotDisable(t *testing.T) {
 		t.Fatalf("unexpected zh Cmd+K entries: %+v", cmdkZH)
 	}
 
-	// 2. 触发 /review #55 --effort high --comment。
-	if !h.reg.ExecuteSlashCommand("s1", "review", "#55 --effort high --comment") {
+	// 2. 触发 /review #55 --comment（审 PR 自动默认 high 力度，且不再要求调用 review_brief）。
+	if !h.reg.ExecuteSlashCommand("s1", "review", "#55 --comment") {
 		t.Fatal("ExecuteSlashCommand should consume /review")
 	}
 	if len(h.sentPrompts) != 1 {
 		t.Fatalf("expected 1 sent prompt, got %d", len(h.sentPrompts))
 	}
 	got := h.sentPrompts[0]
-	if !strings.Contains(got, "`subagent_dispatch`") || !strings.Contains(got, "`#55`") || !strings.Contains(got, "Effort: `high`") || !strings.Contains(got, "Comment mode: enabled") {
-		t.Fatalf("unexpected delegated review prompt:\n%s", got)
+	if !strings.Contains(got, "`subagent_dispatch`") || !strings.Contains(got, "`#55`") || !strings.Contains(got, "Effort: `high`") || !strings.Contains(got, "Comment mode: enabled") || !strings.Contains(got, "CONFIRMED") {
+		t.Fatalf("unexpected delegated PR review prompt:\n%s", got)
 	}
-	if !strings.Contains(got, "/review/intent.md") {
-		t.Fatalf("prompt should reference session scratch review/intent.md:\n%s", got)
+	if strings.Contains(got, "`review_brief`") {
+		t.Fatalf("PR review prompt must NOT require review_brief:\n%s", got)
 	}
 
-	// 3. 停用子智能体插件后，再次触发 /review 应优雅降级为主会话单路审阅。
+	// 2b. 子智能体会话内敲 /review：拒绝审自身改动并提示回主对话（不发消息）。
+	if !h.reg.ExecuteSlashCommand("s-child", "review", "") {
+		t.Fatal("subagent /review should be consumed with rejection toast")
+	}
+	if len(h.sentPrompts) != 1 || len(h.app.PendingToasts) == 0 || !strings.Contains(h.app.PendingToasts[len(h.app.PendingToasts)-1].Title, "主对话") {
+		t.Fatalf("subagent /review must reject with return-to-main toast: prompts=%d toasts=%+v", len(h.sentPrompts), h.app.PendingToasts)
+	}
+
+	// 2c. 侧边聊天内敲 /review：审主对话改动、按 low 力度自读一遍且只报告不修。
+	if !h.reg.ExecuteSlashCommand("s-side", "review", "--effort high") {
+		t.Fatal("side-chat /review should be consumed")
+	}
+	if len(h.sentPrompts) != 2 || !strings.Contains(h.sentPrompts[1], "side-chat") || !strings.Contains(h.sentPrompts[1], "`low`") || !strings.Contains(h.sentPrompts[1], "report only") {
+		t.Fatalf("side-chat /review must deliver low-effort read-only prompt, got:\n%v", h.sentPrompts)
+	}
+
+	// 3. 停用子智能体插件后，再次触发 /review 不再单会话自审，而是弹明确提示引导去「设置 › 智能体」开启。
 	h.agentReg.SetPluginEnabled("plume.subagents", false)
 	cmdkZH[0].Run(nil)
-	if len(h.sentPrompts) != 2 || !strings.Contains(h.sentPrompts[1], "Single-Session Fallback") {
-		t.Fatalf("expected fallback prompt when delegate disabled, got:\n%v", h.sentPrompts)
+	if len(h.sentPrompts) != 2 || len(h.app.PendingToasts) == 0 || !strings.Contains(h.app.PendingToasts[len(h.app.PendingToasts)-1].Title, "设置 › 智能体") {
+		t.Fatalf("expected Settings › Agents guidance toast without sending prompt when delegate disabled, prompts=%d toasts=%+v", len(h.sentPrompts), h.app.PendingToasts)
 	}
 
 	// 4. 非法 effort 报错：弹错误 Toast 且不投递消息。

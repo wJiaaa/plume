@@ -102,6 +102,10 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		return
 	}
 	m := locales.In(c.Locale())
+	popoutPaneID := ""
+	if a.RenderPopout != nil {
+		popoutPaneID = a.RenderPopout.EnsurePane().ID
+	}
 
 	if menu.Mode != "" {
 		menu.OpenInSubmenu = false
@@ -135,7 +139,10 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 	case menu.BelowAnchor:
 		anchorHandle := a.ChatTitleMenuHandle
 		colHandle := a.ChatPaneHandle
-		if a.Panes.IsSplit() {
+		if cp := state.AnchorPane(a.App); cp != nil && cp.IsPopout() {
+			anchorHandle = cp.TitleMenuHandle
+			colHandle = cp.PaneHandle
+		} else if a.Panes.IsSplit() {
 			if cp := a.Panes.PaneForSession(menu.SessionID); cp != nil {
 				anchorHandle = cp.TitleMenuHandle
 				colHandle = cp.PaneHandle
@@ -166,7 +173,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 
 	var openInRowHovered bool
 	rowRadius := kit.PopoverRowRadius(p)
-	isRunning := a.IsRunning(summary.ID)
+	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	var mainPluginItems, openInPluginItems []stateplugins.SidebarMenuItem
 	if a.AgentRuntime.Plugins != nil {
 		req := SidebarSessionReq(a.App, summary, menu.BelowAnchor)
@@ -194,7 +201,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 			})
 		}
 		a.sessionMenuItem(c, "smenu-rename", icons.Pencil, m.SessionMenuRename(), false, rowRadius, p, func() {
-			a.openSessionRename(c, summary)
+			a.openSessionRenameFor(c, summary, popoutPaneID)
 		})
 		archiveIcon, archiveLabel := icons.Archive, m.SessionMenuArchive()
 		if summary.Archived {
@@ -288,6 +295,14 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 			a.CloseSessionMenu()
 			if a.Bus.OpenTracePanel != nil {
 				a.Bus.OpenTracePanel(c, summary.ID)
+				if popoutPaneID != "" {
+					if a.Update != nil {
+						a.Update(func() {})
+					}
+					if a.FocusMainWindow != nil {
+						a.FocusMainWindow()
+					}
+				}
 			}
 		})
 		a.sessionMenuItem(c, "smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, rowRadius, p, func() {
@@ -298,7 +313,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 
 		kit.PopoverMenuSeparator(c, p)
 		a.sessionMenuItem(c, "smenu-delete", icons.Trash2, m.CommonDelete(), true, rowRadius, p, func() {
-			a.openSessionDeleteConfirm(summary)
+			a.openSessionDeleteConfirmFor(summary, popoutPaneID)
 		})
 	}
 	kit.Popover(c, p, spec)

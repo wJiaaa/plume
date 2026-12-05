@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
@@ -24,10 +25,10 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 
 	if activeSkin, ok := a.Bus.ActiveStudioSkin(); ok {
 		skinName := a.Bus.SkinStudioDisplayName(m, activeSkin)
-		ui.Row(c.Key("settings-skin-banner")).FillWidth().Padding(10, 12).Gap(10).AlignItems(ui.Center).
+		ui.Row(c.Key("settings-skin-banner")).FillWidth().Wrap().Padding(10, 12).GapX(10).GapY(8).AlignItems(ui.Center).
 			Radius(p.RCard).Border(1, p.Accent.Alpha(0.35)).Background(p.AccentDim).Children(func() {
 			ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Accent).Shrink(0)
-			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.Ink).Grow(1).MinWidth(0)
+			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.Ink).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100)
 			kit.SettingsButton(c, "settings-skin-open", m.SkinStudioOpenPanel(), p, func() {
 				a.SettingsOpen = false
 				a.Bus.OpenSkinStudioPanel(c)
@@ -121,6 +122,13 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Bus.NotifyPopoutWindows()
 			}
 		})
+		kit.SettingsRow(c, "使用指针光标", "悬停按钮与可交互控件时显示手型指针光标。", p, func() {
+			kit.SettingsSwitch(c, "set-pointer-cursor", "使用指针光标", a.Prefs.UsePointerCursorEnabled(), reduced, p, func(on bool) {
+				a.Prefs.UsePointerCursor = state.BoolPtr(on)
+				a.SavePreferences()
+				a.Bus.NotifyPopoutWindows()
+			})
+		})
 		kit.SettingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
 			kit.SettingsButton(c, "reset-appearance", m.SettingsResetAppearanceButton(), p, func() {
 				a.Bus.ApplySkinStudioID(nil)
@@ -128,14 +136,21 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Prefs.Theme = string(mygo.ThemeSystem)
 				a.Prefs.Accent = 0
 				a.Prefs.AccentColor = ""
+				a.Prefs.LightAccentColor = ""
+				a.Prefs.DarkAccentColor = ""
 				a.Prefs.LightBackground = ""
 				a.Prefs.LightForeground = ""
 				a.Prefs.DarkBackground = ""
 				a.Prefs.DarkForeground = ""
 				a.Prefs.UIFont = ""
+				a.Prefs.LightUIFont = ""
+				a.Prefs.DarkUIFont = ""
 				a.AppearanceFonts.UiFontEditing = false
 				a.AppearanceFonts.UiFontDraft = ""
 				a.Prefs.Contrast = nil
+				a.Prefs.LightContrast = nil
+				a.Prefs.DarkContrast = nil
+				a.Prefs.UsePointerCursor = nil
 				a.Prefs.FontSize = 0
 				a.Prefs.WideChat = false
 				a.Prefs.DiffMarkers = ""
@@ -146,9 +161,9 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				if a.SetVibrancy != nil {
 					a.SetVibrancy(true)
 				}
-				a.Prefs.FontSmoothing = nil
+				a.Prefs.FontSmoothing = state.BoolPtr(false)
 				if a.SetFontSmoothing != nil {
-					a.SetFontSmoothing(true)
+					a.SetFontSmoothing(false)
 				}
 				a.Bus.SetThemeSource(mygo.ThemeSystem)
 				a.SavePreferences()

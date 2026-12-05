@@ -37,6 +37,15 @@ const (
 	DefaultEffort Effort = EffortMedium
 )
 
+// SessionRole 标识发起 /review 的会话角色类型（主会话、侧边聊天、子智能体）。
+type SessionRole string
+
+const (
+	SessionRoleMain     SessionRole = "main"
+	SessionRoleSideChat SessionRole = "sidechat"
+	SessionRoleSubagent SessionRole = "subagent"
+)
+
 // TargetKind 标识 /review 解析出的审阅目标类别。
 type TargetKind string
 
@@ -182,6 +191,9 @@ func ParseCommand(rawArgs string, defaultEffort Effort) (ReviewRequest, error) {
 	}
 	req.Target = strings.Join(targetTokens, " ")
 	req.TargetKind, req.Files = classifyTarget(targetTokens)
+	if req.TargetKind == TargetPR && !req.EffortExplicit {
+		req.Effort = EffortHigh
+	}
 	return req, nil
 }
 

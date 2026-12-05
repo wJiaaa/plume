@@ -36,6 +36,14 @@ func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
 	}
 }
 
+func (a *view) observeSelectionQuotePopoutInput(sw *state.SessionPopoutWindow, ev ui.InputEvent) {
+	if sw == nil {
+		return
+	}
+	lineH := a.Prefs.FontSizeValue() * 1.6
+	sw.Viewport.SelQuote.ObserveRootInput(ev, sw.Viewport.ScrollState.Y, lineH)
+}
+
 func (a *view) buildSelectionQuotePopoverFor(
 	c *ui.Context,
 	view *state.SessionView,
@@ -46,7 +54,8 @@ func (a *view) buildSelectionQuotePopoverFor(
 	now time.Time,
 	p theme.Palette,
 ) {
-	q := &view.SelQuote
+	vp := a.TranscriptViewportFor(cp, view)
+	q := &vp.SelQuote
 	if q.Pressing {
 		// 左键按下或拖选尚未松手时选区可能暂时为空，不能在这里 reset 清掉按压起点。
 		return
@@ -55,7 +64,11 @@ func (a *view) buildSelectionQuotePopoverFor(
 		q.Reset()
 		return
 	}
-	if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
+	if cp != nil && cp.IsPopout() {
+		if a.HasPopoutModalOpen(cp.ID) || a.AnchorPaneID == cp.ID {
+			return
+		}
+	} else if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
 		return
 	}
 	if !listEl.FocusWithin() {
@@ -72,7 +85,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 		if focusedRowRect.W > 0 && focusedRowRect.H > 0 && listRect.W > 0 && (!q.Dismissed || selectedQuote != q.LastQuote) {
 			lineH := a.Prefs.FontSizeValue() * 1.6
 			q.AnchorLocalX = min(max(focusedRowRect.X+focusedRowRect.W/2-listRect.X, 0), listRect.W)
-			q.AnchorTopDocY = max(float32(0), focusedRowRect.Y-listRect.Y+view.ScrollState.Y)
+			q.AnchorTopDocY = max(float32(0), focusedRowRect.Y-listRect.Y+vp.ScrollState.Y)
 			q.AnchorSpanH = min(focusedRowRect.H, lineH*1.1)
 			q.HasAnchor = true
 			q.Dismissed = false
@@ -89,7 +102,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 	if listRect.W <= 0 || listRect.H <= 0 {
 		return
 	}
-	viewTop := listRect.Y + q.AnchorTopDocY - view.ScrollState.Y
+	viewTop := listRect.Y + q.AnchorTopDocY - vp.ScrollState.Y
 	viewBot := viewTop + q.AnchorSpanH
 	if viewBot <= listRect.Y+2 || viewTop >= listRect.Y+listRect.H-2 {
 		return

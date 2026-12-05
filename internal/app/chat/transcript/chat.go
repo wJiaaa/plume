@@ -21,21 +21,14 @@ import (
 )
 
 const (
-	// backToLatestThreshold 对齐旧 Plume follow.ts 的 AWAY_THRESHOLD：距底超过 160px 才显按钮，避免贴底轻滚闪烁。
-	backToLatestThreshold float32 = 160
-	// transcriptBottomInset 对齐旧 Plume scroll.css 的 --plume-bottom-inset（32px 按钮 + 12px 底距），不压最后一行消息。
-	transcriptBottomInset float32 = 44
-	// timeSeparatorPause 对齐旧 Plume question-navigation.ts 的 PAUSE_MS（30 分钟）。
-	timeSeparatorPause = 30 * time.Minute
-	// questionNavLimit 对齐旧 Plume question-navigation.ts 的 QUESTION_LIMIT（最多同时排 15 道刻痕）。
-	questionNavLimit = 15
-	// bubbleFoldAt / bubbleFoldTo 对齐旧 Plume BubbleText.tsx：超过 14 行自动折成 10 行并化开最后 3 行。
-	bubbleFoldAt = 14
-	bubbleFoldTo = 10
-	// selectionDoubleClickWait 对齐旧 Plume QuoteMenu.tsx 的 DOUBLE_CLICK_WAIT：双击松开后等第三下，避免三击先闪再弹。
-	SelectionDoubleClickWait = 320 * time.Millisecond
-	// selectionQuoteGap 是划词「引用到输入框」浮条与选区上/下沿之间的呼吸缝。
-	selectionQuoteGap float32 = 6
+	backToLatestThreshold    float32 = 160 // 距底超过 160px 才显回到底部按钮
+	transcriptBottomInset    float32 = 44  // 32px 按钮 + 12px 底距
+	timeSeparatorPause               = 30 * time.Minute
+	questionNavLimit                 = 15
+	bubbleFoldAt                     = 14
+	bubbleFoldTo                     = 10
+	SelectionDoubleClickWait         = 320 * time.Millisecond
+	selectionQuoteGap        float32 = 6
 )
 
 const (
@@ -49,9 +42,9 @@ const (
 	FollowDurMax    = 440 * time.Millisecond
 )
 
-func updateSessionFollowAnimation(v *state.SessionView, now time.Time) *ui.Animation {
-	f := &v.FollowFlow
-	maxY := v.ScrollState.MaxY
+func updateSessionFollowAnimation(vp *state.TranscriptViewport, now time.Time) *ui.Animation {
+	f := &vp.FollowFlow
+	maxY := vp.ScrollState.MaxY
 	grew := float64(maxY - f.LastMaxY)
 	if f.At.IsZero() {
 		f.At = now
@@ -73,7 +66,7 @@ func updateSessionFollowAnimation(v *state.SessionView, now time.Time) *ui.Anima
 	elapsedMs := max(150.0, float64(now.Sub(f.Since))/float64(time.Millisecond))
 	windowMs := followFlowTauMs * (1 - math.Exp(-elapsedMs/followFlowTauMs))
 	rate := f.Amount / windowMs // px/ms
-	lag := max(0.0, float64(v.ScrollState.MaxY-v.ScrollState.Y))
+	lag := max(0.0, float64(vp.ScrollState.MaxY-vp.ScrollState.Y))
 
 	omega := min(1.0/followTauMinMs, max(1.0/followTauMaxMs, (3.0*rate)/followChaseLag, (lag-followChaseLag)/followBoost))
 	// Electron 为双级弹簧（omega + 2*omega），等效单级临界阻尼周期约为 2π * 1.15 / omega。
@@ -106,6 +99,7 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 	m := locales.In(c.Locale())
 	isLegacy := a.IsLegacyPrimaryPane(cp)
 	isChild := cp.Mode == pane.ModeChild
+	isPopout := cp.IsPopout()
 	sv := a.ViewForPane(cp)
 
 	paneEl := ui.Column(paneKey(cp, c, "chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Bind(&cp.PaneHandle)
@@ -113,15 +107,25 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 		paneEl.Bind(&a.ChatPaneHandle)
 	}
 	cp.PaneRect = paneEl.Bounds()
-	if files := paneEl.DroppedFiles(); len(files) > 0 {
-		if !isChild && a.Panes.PaneByID(cp.ID) != nil {
-			a.Panes.SetActive(cp.ID)
-		}
-		if a.Bus.AttachFilePaths != nil {
-			a.Bus.AttachFilePaths(files)
+	modalOpen := false
+	if isPopout {
+		modalOpen = a.HasPopoutModalOpen(cp.ID)
+	} else if a.Bus.HasModalBackdropOpen != nil {
+		modalOpen = a.Bus.HasModalBackdropOpen()
+	}
+	if !modalOpen {
+		if files := paneEl.DroppedFiles(); len(files) > 0 {
+			if !isChild && !cp.IsPopout() && a.Panes.PaneByID(cp.ID) != nil {
+				a.Panes.SetActive(cp.ID)
+			}
+			if a.Bus.AttachFilePathsFor != nil {
+				a.Bus.AttachFilePathsFor(cp, files)
+			} else if a.Bus.AttachFilePaths != nil {
+				a.Bus.AttachFilePaths(files)
+			}
 		}
 	}
-	dragOver := paneEl.FileDragOver()
+	dragOver := !modalOpen && paneEl.FileDragOver()
 
 	paneEl.Children(func() {
 		if a.ErrorText != "" && !isChild {
@@ -167,13 +171,25 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 			})
 		}
 		switch {
-		case sv != nil && sv.Loading:
+		case (sv != nil && sv.Loading) || (isPopout && sv == nil):
 			// 冷会话加载记录期间保留消息区占位与底部输入框，避免从欢迎页切入时整页空白闪一下。
-			ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+			ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				if isPopout {
+					ui.Box(c).Padding(16, 20).Children(func() {
+						ui.Text(c, m.WindowLoadingSession()).FontSize(13).TextColor(p.InkFaint)
+					})
+				}
+			})
 			composer.BuildComposerFor(a.App, c, p, cp)
 		case sv == nil || len(sv.Messages) == 0:
-			if isChild {
-				ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+			if isChild || isPopout {
+				ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+					if isPopout {
+						ui.Box(c).Padding(16, 20).Children(func() {
+							ui.Text(c, m.WindowNoMessages()).FontSize(13).TextColor(p.InkFaint)
+						})
+					}
+				})
 				composer.BuildComposerFor(a.App, c, p, cp)
 			} else {
 				chatrun.BuildWelcomeFor(a.App, c, p, cp, func() {
@@ -191,12 +207,12 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 			if rawPaneW <= 0 && isLegacy {
 				rawPaneW = a.ChatPaneHandle.Bounds(c).W
 			}
+			envState := a.EnvCardStateFor(cp)
 			activePane := a.ActivePane()
-			ownsEnvCard := !isChild && (!a.Panes.IsSplit() || activePane == nil || activePane.ID == cp.ID)
-			canDock := false
-			dockWant := false
+			ownsEnvCard := !isChild && envState != nil && (isPopout || !a.Panes.IsSplit() || activePane == nil || activePane.ID == cp.ID)
+			canDock, dockWant := false, false
 			if ownsEnvCard {
-				canDock = a.EnvCard.SyncStageWidth(rawPaneW)
+				canDock = envState.SyncStageWidth(rawPaneW)
 				dockWant = canDock && a.Prefs.EnvironmentCardPrefs().Open
 			}
 			// 始终保留稳定的 chat-stage-row -> chat-main-col 容器树，避免切换并排态时消息流与输入框重挂载丢焦点；
@@ -207,7 +223,7 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 				dockTarget = 1
 			}
 			// 窄屏下用户主动弹开悬浮卡片时立即收清右栏残余进度，避免悬浮卡与正在退场的右栏同帧重叠。
-			instantDock := a.ReduceMotion(c) || !ownsEnvCard || (!canDock && a.EnvCard.OverlayOpen)
+			instantDock := a.ReduceMotion(c) || !ownsEnvCard || (!canDock && envState != nil && envState.OverlayOpen)
 			dockSlideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}
 			dockProgress := anim.AnimateToOrJump(stageRow, "env-dock-open", dockTarget, dockSlideAnim, instantDock)
 			if dockWant && dockProgress > 0.995 {
@@ -215,11 +231,14 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 			} else if !dockWant && dockProgress < 0.005 {
 				dockProgress = 0
 			}
-			fullDockW := a.EnvCard.DockLaneWidth()
+			var fullDockW float32
+			if envState != nil {
+				fullDockW = envState.DockLaneWidth()
+			}
 			curDockW := kit.SplitShellWidth(fullDockW, dockProgress)
 			dockShown := ownsEnvCard && (dockWant || curDockW >= 0.5)
 			if ownsEnvCard {
-				a.EnvCard.DockedActive = dockShown
+				envState.DockedActive = dockShown
 			}
 			stageRow.Children(func() {
 				ui.Column(paneKey(cp, c, "chat-main-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
@@ -274,19 +293,25 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 
 		// 拖放文件悬停在整个对话区上时的柔和蒙版（对齐旧 Plume .plume-drop-overlay）。
 		if dragOver {
-			overlayBg := ui.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)
-			pillBg := p.Accent.Mix(ui.RGB(0, 0, 0), 0.28)
-			p.Motion(
-				ui.Box(paneKey(cp, c, "chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
-					Background(overlayBg).IgnoreInput(true),
-				motion.BackdropFade(),
-			).Children(func() {
-				ui.Box(c).Padding(7, 16).Radius(p.RBtn).Background(pillBg).
-					Border(1, p.Accent.Alpha(0.60)).Shadow(0, 8, 32, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
-					ui.Text(c, m.ChatDropToAttach()).FontSize(14).FontWeight(500).TextColor(ui.RGB(255, 255, 255))
-				})
-			})
+			BuildFileDropOverlay(c, paneKey(cp, c, "chat-drop-overlay"), p)
 		}
+	})
+}
+
+// BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
+func BuildFileDropOverlay(c, keyCtx *ui.Context, p theme.Palette) {
+	m := locales.In(c.Locale())
+	overlayBg := ui.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)
+	pillBg := p.Accent.Mix(ui.RGB(0, 0, 0), 0.28)
+	p.Motion(
+		ui.Box(keyCtx).Absolute().Fill().ZIndex(50).Center().
+			Background(overlayBg).IgnoreInput(true),
+		motion.BackdropFade(),
+	).Children(func() {
+		ui.Box(c).Padding(7, 16).Radius(p.RBtn).Background(pillBg).
+			Border(1, p.Accent.Alpha(0.60)).Shadow(0, 8, 32, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
+			ui.Text(c, m.ChatDropToAttach()).FontSize(14).FontWeight(500).TextColor(ui.RGB(255, 255, 255))
+		})
 	})
 }
 
@@ -295,45 +320,45 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 const TranscriptHoldDuration = 900 * time.Millisecond
 
 // returnToBottom 启动点「回到底部」后的 420ms 平滑滑行；减少动态效果或已在底部时一步到位。
-func (a *view) returnToBottom(view *state.SessionView, now time.Time, reduced bool) {
+func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduced bool) {
 	// 贴底收起留下的空白垫先撤掉：回去要落在真正的末尾，不然刚发的话停在视口中间、下面一块空。
-	view.Slack = 0
-	view.HoldUntil = time.Time{}
-	if reduced || view.ListState.AtEnd() || view.ScrollState.MaxY-view.ScrollState.Y <= 1 {
-		view.Returning = false
-		view.ListState.ScrollToEnd()
+	vp.Slack = 0
+	vp.HoldUntil = time.Time{}
+	if reduced || vp.ListState.AtEnd() || vp.ScrollState.MaxY-vp.ScrollState.Y <= 1 {
+		vp.Returning = false
+		vp.ListState.ScrollToEnd()
 		return
 	}
-	view.Returning = true
-	view.ReturnEndAt = now.Add(anim.ReturnGlideDuration)
-	view.ReturnGoal = view.ScrollState.MaxY
-	view.ScrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
+	vp.Returning = true
+	vp.ReturnEndAt = now.Add(anim.ReturnGlideDuration)
+	vp.ReturnGoal = vp.ScrollState.MaxY
+	vp.ScrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
 		Duration: anim.ReturnGlideDuration,
 		Ease:     anim.EaseOutCubic,
 	})
 }
 
 // syncReturnToBottom 在每帧构建列表前同步回底滑行。
-func (a *view) syncReturnToBottom(view *state.SessionView, now time.Time) {
-	if !view.Returning {
+func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
+	if !vp.Returning {
 		return
 	}
-	if !view.ScrollState.Scrolling() {
-		if !now.Before(view.ReturnEndAt) || view.ListState.AtEnd() {
-			view.ListState.ScrollToEnd()
+	if !vp.ScrollState.Scrolling() {
+		if !now.Before(vp.ReturnEndAt) || vp.ListState.AtEnd() {
+			vp.ListState.ScrollToEnd()
 		}
-		view.Returning = false
+		vp.Returning = false
 		return
 	}
-	if math.Abs(float64(view.ScrollState.MaxY-view.ReturnGoal)) <= 1 {
+	if math.Abs(float64(vp.ScrollState.MaxY-vp.ReturnGoal)) <= 1 {
 		return
 	}
-	remaining := view.ReturnEndAt.Sub(now)
+	remaining := vp.ReturnEndAt.Sub(now)
 	if remaining <= 16*time.Millisecond {
 		return
 	}
-	view.ReturnGoal = view.ScrollState.MaxY
-	view.ScrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
+	vp.ReturnGoal = vp.ScrollState.MaxY
+	vp.ScrollState.ScrollTo(0, math.MaxFloat32, ui.Animation{
 		Duration: remaining,
 		Ease:     anim.EaseOutCubic,
 	})

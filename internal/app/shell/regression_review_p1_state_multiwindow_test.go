@@ -97,18 +97,17 @@ func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 	}
 }
 
-// P1-14：断开 Magpie 后必须清零 setupExpanded 与旧测速结果。
+// P1-14：断开 Magpie 后必须退出连接态并清零旧测速结果。
 func TestDisconnectMagpieClearsSetupExpandedAndTestResult(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.SettingsModels.SetupExpanded = true
 	h.app.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{
 		state.MagpieVirtualProviderID: {OK: true},
 	}
 
 	h.app.disconnectMagpie()
-	if h.app.SettingsModels.SetupExpanded {
-		t.Fatal("disconnectMagpie 必须重置 setupExpanded，避免空列表永久粘滞")
+	if h.app.Gateway.Connected {
+		t.Fatal("disconnectMagpie 应将 Gateway.Connected 置为 false")
 	}
 	if _, exists := h.app.SettingsModels.ProviderTestResults[state.MagpieVirtualProviderID]; exists {
 		t.Fatal("disconnectMagpie 应清除残留的 magpie 测速结果")
@@ -193,23 +192,24 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 
 	// 1. 加载中强制保持 loading=true，在独立窗内输入并按回车不得吞字。
 	h.app.Views[s1.ID].Loading = true
-	sw.Input = "加载中输入的文字"
+	swDraft := &sw.EnsurePane().Composer
+	swDraft.Input = "加载中输入的文字"
 	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
 	swTester.Frame()
-	if err := swTester.Click(locales.In("zh-Hans").WindowInputLabel()); err != nil {
+	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v，画面上是 %q", err, swTester.Texts())
 	}
 	swTester.Frame()
 	swTester.Key(0, ui.KeyEnter)
 	swTester.Frame()
-	if sw.Input != "加载中输入的文字" {
-		t.Fatalf("会话仍在 loading 时按回车不应清空吞字：got=%q", sw.Input)
+	if swDraft.Input != "加载中输入的文字" {
+		t.Fatalf("会话仍在 loading 时按回车不应清空吞字：got=%q", swDraft.Input)
 	}
 
 	// 2. 主窗推送草稿变更到独立会话窗（双向同步）。
 	h.app.pushDraftToSessionWindow(s1.ID, "主窗编辑的新草稿")
-	if sw.Input != "主窗编辑的新草稿" || !sw.PendingDraftSet {
-		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", sw.Input, sw.PendingDraftSet)
+	if swDraft.Input != "主窗编辑的新草稿" || !swDraft.PendingDraftSet {
+		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", swDraft.Input, swDraft.PendingDraftSet)
 	}
 
 	// 3. 独立会话窗聚焦时 pushToast 路由到它；关闭独立窗时未消费 Toast 迁回主窗。

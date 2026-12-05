@@ -55,6 +55,47 @@ func DropUneventful(messages []llm.Message) []llm.Message {
 	return out
 }
 
+// ApplyViews 在发往模型的消息副本中仅应用已持久化的剪枝视图映射（views），
+// 不触发任何新的剪枝或磁盘 artifact:// 写入，以保证每步请求的 Prompt 前缀稳定命中缓存，同时完整保留图片块。
+func ApplyViews(messages []llm.Message, views map[string][]string) []llm.Message {
+	if len(messages) == 0 || len(views) == 0 {
+		return messages
+	}
+	var out []llm.Message
+	for i, msg := range messages {
+		if !msg.IsToolResultOnly() {
+			continue
+		}
+		var copied []llm.Content
+		for j, part := range msg.Content {
+			if part.Type != "tool_result" || part.ToolUseID == "" {
+				continue
+			}
+			repl := views[part.ToolUseID]
+			if len(repl) == 0 {
+				continue
+			}
+			if out == nil {
+				out = make([]llm.Message, len(messages))
+				copy(out, messages)
+			}
+			if copied == nil {
+				copied = make([]llm.Content, len(msg.Content))
+				copy(copied, msg.Content)
+			}
+			// 严禁抹除图片块：多模态上下文中保留 copied[j].Images。
+			copied[j].Result = repl[0]
+		}
+		if copied != nil {
+			out[i].Content = copied
+		}
+	}
+	if out == nil {
+		return messages
+	}
+	return out
+}
+
 // PruneOldResults 在发往模型的消息副本中，对远离尾部的超长（>8 KiB）历史工具结果做头尾摘要剪枝，
 // 同时保留所有图片块（image），并在提供 ArtifactStore 时把剪掉的原文懒落盘到 artifact:// 以便随时回读。
 func PruneOldResults(messages []llm.Message, store *scratch.ArtifactStore, sessionID string, views map[string][]string) ([]llm.Message, map[string][]string, bool) {

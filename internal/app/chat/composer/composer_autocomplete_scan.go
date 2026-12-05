@@ -78,6 +78,9 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 			ac.Files = entries
 			ac.FileCacheGen++
 			ac.CachedItemsValid = false
+			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	}()
 }
@@ -182,6 +185,9 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 			ac.Skills = skills
 			ac.ExtCacheGen++
 			ac.CachedItemsValid = false
+			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	}()
 }

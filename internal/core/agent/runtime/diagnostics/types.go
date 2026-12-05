@@ -3,7 +3,7 @@ package diagnostics
 
 import "encoding/json"
 
-// Source 标识一条调用轨迹条目的来源类别（对齐 Electron 14 种 Source）。
+// Source 标识一条调用轨迹条目的来源类别（含重试在内共 15 种 Source）。
 type Source string
 
 const (
@@ -17,17 +17,18 @@ const (
 	SourceSubagent   Source = "subagent"
 	SourceCompaction Source = "compaction"
 	SourceRequest    Source = "request"
+	SourceRetry      Source = "retry"
 	SourceLifecycle  Source = "lifecycle"
 	SourceNotice     Source = "notice"
 	SourceApproval   Source = "approval"
 	SourceHook       Source = "hook"
 )
 
-// AllSources 按展示顺序枚举全部 14 种轨迹来源。
+// AllSources 按展示顺序枚举全部轨迹来源。
 var AllSources = []Source{
 	SourceSystem, SourceContext, SourceUser, SourceThinking, SourceAssistant,
 	SourceToolCall, SourceToolResult, SourceSubagent, SourceCompaction,
-	SourceRequest, SourceLifecycle, SourceNotice, SourceApproval, SourceHook,
+	SourceRequest, SourceRetry, SourceLifecycle, SourceNotice, SourceApproval, SourceHook,
 }
 
 // Status 标识一条轨迹条目的终态或运行状态。

@@ -70,6 +70,11 @@ type dispatchCardUIState struct {
 	ModelID         string
 	ModelMenuOpen   bool
 	ModelBtnHandle  ui.Handle
+	ThinkingEffort  string
+	EffortMenuOpen  bool
+	EffortBtnHandle ui.Handle
+	LaunchError     string
+	DispatchedTask  string
 }
 
 // Plugin 是 plume.side-chat 侧边聊天内置插件的 L3 原生宿主适配器。
@@ -85,6 +90,8 @@ type Plugin struct {
 	prefs             PluginPrefs
 	panelTabBindings  map[int]string
 	unreadSideIDs     map[string]bool
+	dismissedTasks    map[string]bool
+	spawnedBySide     map[string][]string
 	tabSeq            uint64
 	closeConfirm      *closeTabConfirmState
 	dispatchCards     map[string]*dispatchCardUIState
@@ -106,6 +113,8 @@ func New(a *state.App) *Plugin {
 		childPane:        childchat.New(),
 		panelTabBindings: map[int]string{},
 		unreadSideIDs:    map[string]bool{},
+		dismissedTasks:   map[string]bool{},
+		spawnedBySide:    map[string][]string{},
 		dispatchCards:    map[string]*dispatchCardUIState{},
 	}
 }
@@ -258,6 +267,7 @@ func (p *Plugin) forgetSessionState(sessionID string) {
 	p.mu.Lock()
 	bs, ms, ch := p.bindings, p.marks, p.changes
 	delete(p.unreadSideIDs, sessionID)
+	delete(p.spawnedBySide, sessionID)
 	for panelTabID, bindingTabID := range p.panelTabBindings {
 		if bs != nil {
 			if b, ok := bs.Get(bindingTabID); ok && (b.Parent == sessionID || b.SideID() == sessionID) {

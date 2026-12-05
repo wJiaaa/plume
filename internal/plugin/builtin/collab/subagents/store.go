@@ -2,6 +2,8 @@
 package subagents
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -344,4 +346,27 @@ func (s *Store) SetDisabled(agent string, disabled bool) error {
 		delete(s.disabled, norm)
 	}
 	return s.flushLocked()
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func defaultRoleTag(name string) string {
+	upper := strings.ToUpper(strings.ReplaceAll(name, "-", ""))
+	if len(upper) > 3 {
+		return upper[:3]
+	}
+	return firstNonEmpty(upper, "AGT")
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

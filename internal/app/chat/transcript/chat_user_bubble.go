@@ -75,7 +75,7 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 					if idx < len(sentFiles) {
 						sentImg = sentFiles[idx]
 					}
-					previewImg := func() { a.OpenImageLightbox(lbImages, imgIdx) }
+					previewImg := func() { a.OpenImageLightboxFor(paneID(cp), lbImages, imgIdx) }
 					var bmp *ui.Bitmap
 					var imgLoading bool
 					if a.Bus.MediaThumbBitmapState != nil {
@@ -154,7 +154,7 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 							var previewFn func()
 							if file.IsImage && file.ImageIndex >= 0 && file.ImageIndex < len(lbImages) {
 								targetIdx := file.ImageIndex
-								previewFn = func() { a.OpenImageLightbox(lbImages, targetIdx) }
+								previewFn = func() { a.OpenImageLightboxFor(paneID(cp), lbImages, targetIdx) }
 							}
 							chipSegs = append(chipSegs, display.InlineChipSegment{
 								Chip: &display.InlineChipItem{
@@ -223,7 +223,7 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 						if m.BubbleExpanded {
 							shrinking = bodyBox.Bounds().H
 						}
-						view.HoldTranscript(c.Now(), shrinking)
+						a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 						m.BubbleExpanded = !m.BubbleExpanded
 					})
 				}
@@ -241,6 +241,7 @@ func (a *view) buildInlineMessageEditorFor(c *ui.Context, view *state.SessionVie
 	msgs := locales.In(c.Locale())
 	sid := paneSessionID(cp, view)
 	submitEdit := func() {
+		a.SetConfirmTarget(paneID(cp), sid)
 		if sid != "" && a.Bus.SubmitInlineEditFor != nil {
 			a.Bus.SubmitInlineEditFor(sid, m)
 		} else if a.Bus.SubmitInlineEdit != nil {

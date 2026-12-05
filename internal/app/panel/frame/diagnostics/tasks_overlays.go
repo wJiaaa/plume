@@ -2,6 +2,10 @@
 package diagnostics
 
 import (
+	"os"
+	"strings"
+
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -78,6 +82,18 @@ func buildFullLogModal(c *ui.Context, p theme.Palette, st *statediag.JobsPanelSt
 					ui.Icon(c, ic.Terminal).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
 					ui.Text(c, lbl.FullLogTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).
 						TextColor(p.Ink).Grow(1).MinWidth(0)
+					if st.FullLogPath != "" || st.FullLogText != "" {
+						action.Button(c, p, action.ButtonSpec{
+							Key:   "diag-fulllog-open-editor",
+							Label: "用编辑器打开",
+							Icon:  ic.OpenSystem,
+							Tone:  action.ToneOutline,
+							Size:  action.SizeSM,
+							OnClick: func() {
+								openFullLogInEditor(st, host)
+							},
+						})
+					}
 					if st.FullLogText != "" {
 						action.Button(c, p, action.ButtonSpec{
 							Key:   "diag-fulllog-copy",
@@ -143,4 +159,48 @@ func buildFullLogModal(c *ui.Context, p theme.Palette, st *statediag.JobsPanelSt
 			})
 		},
 	})
+}
+
+func openFullLogInEditor(st *statediag.JobsPanelState, host TasksHost) {
+	if st == nil {
+		return
+	}
+	target := strings.TrimSpace(st.FullLogPath)
+	if target != "" {
+		if info, err := os.Stat(target); err != nil || info.IsDir() {
+			target = ""
+		}
+	}
+	if target == "" {
+		if st.FullLogText == "" {
+			return
+		}
+		tmp, err := os.CreateTemp("", "plume-job-log-*.log")
+		if err != nil {
+			st.FullLogError = err.Error()
+			return
+		}
+		tmpPath := tmp.Name()
+		if _, werr := tmp.WriteString(st.FullLogText); werr != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			st.FullLogError = werr.Error()
+			return
+		}
+		if cerr := tmp.Close(); cerr != nil {
+			st.FullLogError = cerr.Error()
+			return
+		}
+		st.FullLogPath = tmpPath
+		target = tmpPath
+	}
+	openFn := host.OnOpenFile
+	if openFn == nil {
+		openFn = mygo.Shell.OpenPath
+	}
+	if err := openFn(target); err != nil {
+		st.FullLogError = err.Error()
+		return
+	}
+	st.FullLogError = ""
 }

@@ -330,7 +330,11 @@ func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme
 		slot.Tooltip(m.SidebarStatusApproval()).Children(func() { kit.StatusDot(c, 7, p.Warning, false) })
 	case rollup.RunningCount > 0:
 		reduced := a.ReduceMotion(c)
-		slot.Tooltip(m.SidebarStatusRunning()).Children(func() {
+		tip := m.SidebarStatusRunning()
+		if rollup.ActiveRunCount == 0 && rollup.BackgroundCount > 0 {
+			tip = "等待后台任务"
+		}
+		slot.Label(tip).Tooltip(tip).Children(func() {
 			if a.Prefs.RunningIndicatorStyle() == "spinner" {
 				anim.DrawActionSpinner(c, 12, p.Accent, reduced)
 				return

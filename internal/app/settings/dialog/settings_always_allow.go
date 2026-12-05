@@ -45,8 +45,8 @@ func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Mes
 	}
 
 	ui.Column(c.Key("set-always-allow")).FillWidth().Padding(14, 16).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+		ui.Row(c).FillWidth().Wrap().GapX(16).GapY(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
 				ui.Text(c, m.SettingsAlwaysAllowTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
 				ui.Text(c, detail).FontSize(11.5).TextColor(p.InkFaint).Selectable()
 			})
@@ -71,8 +71,8 @@ func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Mes
 					grant := item
 					owner := formatAlwaysAllowOwner(m, grant.Plugin)
 					what := formatAlwaysAllowSubject(m, grant)
-					ui.Row(c.Key(fmt.Sprintf("set-aa-item-%d", idx))).FillWidth().Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c.Key(fmt.Sprintf("set-aa-item-%d", idx))).FillWidth().Wrap().Padding(8, 0).GapX(12).GapY(6).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(2).Children(func() {
 							ui.Text(c, what).Font("monospace").FontSize(12).TextColor(p.Ink).Selectable()
 							ui.Text(c, owner).FontSize(11).TextColor(p.InkFaint)
 						})

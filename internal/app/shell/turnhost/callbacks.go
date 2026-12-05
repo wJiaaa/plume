@@ -168,7 +168,11 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			}
 			cur.ProgressAt = nowDelta
 			cur.Text += delta
-			d.View.RecordUnreadIfAway()
+			if d.App != nil {
+				d.App.RecordUnreadIfAwayForSession(d.View)
+			} else {
+				d.View.RecordUnreadIfAway()
+			}
 		})
 	}
 	cb.OnThinking = func(delta string) {
@@ -247,7 +251,11 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
 				Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started,
 			})
-			d.View.RecordUnreadIfAway()
+			if d.App != nil {
+				d.App.RecordUnreadIfAwayForSession(d.View)
+			} else {
+				d.View.RecordUnreadIfAway()
+			}
 		})
 	}
 	cb.OnToolOutputDelta = func(id, chunk string) {
@@ -320,6 +328,14 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	cb.OnCompaction = func(run session.CompactionRun) {
 		r := run
 		d.UpdateAndNotify(func() { upsertCompactionRun(d.View, r) })
+	}
+	cb.OnCompactionProgress = func(ev agent.CompactionProgress) {
+		e := ev
+		d.UpdateAndNotify(func() {
+			if d.App != nil && d.App.Bus.ApplyCompactionProgress != nil {
+				d.App.Bus.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
+			}
+		})
 	}
 	cb.OnContextEstimate = func(est session.ContextEstimate) {
 		cp := est

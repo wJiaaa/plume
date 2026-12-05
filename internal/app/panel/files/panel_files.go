@@ -299,3 +299,100 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 		})
 	}()
 }
+
+// allowedFilesRoots 返回文件树可操作白名单根目录：项目根、额外源目录与当前会话同脉 scratch 目录。
+func (a *view) allowedFilesRoots(st *state.FilesPanelState) []string {
+	var out []string
+	seen := map[string]bool{}
+	appendUnique := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		clean := filepath.Clean(raw)
+		if clean == "" || clean == "." || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	if st != nil {
+		for _, r := range st.AllRoots() {
+			appendUnique(r)
+		}
+	}
+	if a.Bus.CurrentScope != nil {
+		for _, dir := range a.Bus.CurrentScope().ScratchDirs {
+			appendUnique(dir)
+		}
+	}
+	for _, dir := range a.lineageScratchDirs() {
+		appendUnique(dir)
+	}
+	return out
+}
+
+// lineageScratchDirs 计算当前会话及其同脉会话（父子/分叉/派生连通分量）对应的 scratch 目录列表。
+func (a *view) lineageScratchDirs() []string {
+	mgr := a.AgentRuntime.ScratchMgr
+	sid := strings.TrimSpace(a.CurrentID)
+	if mgr == nil || sid == "" {
+		return nil
+	}
+	live := a.Sessions
+	if a.Store != nil {
+		if listed, err := a.Store.List(context.Background()); err == nil && len(listed) > 0 {
+			live = listed
+		}
+	}
+	alive := make(map[string]bool, len(live))
+	adj := make(map[string][]string, len(live))
+	for _, s := range live {
+		if id := strings.TrimSpace(s.ID); id != "" {
+			alive[id] = true
+		}
+	}
+	addEdge := func(u, v string) {
+		u, v = strings.TrimSpace(u), strings.TrimSpace(v)
+		if u == "" || v == "" || u == v || !alive[u] || !alive[v] {
+			return
+		}
+		adj[u] = append(adj[u], v)
+		adj[v] = append(adj[v], u)
+	}
+	if alive[sid] {
+		for _, s := range live {
+			id := strings.TrimSpace(s.ID)
+			if id == "" {
+				continue
+			}
+			addEdge(id, s.ParentSessionID)
+			addEdge(id, s.ParentID())
+			addEdge(id, s.ForkedFrom)
+			addEdge(id, s.SpawnedFrom)
+			addEdge(id, s.SpawnOriginID())
+		}
+	}
+	visited := map[string]bool{sid: true}
+	queue := []string{sid}
+	ids := []string{sid}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, next := range adj[cur] {
+			if visited[next] {
+				continue
+			}
+			visited[next] = true
+			queue = append(queue, next)
+			ids = append(ids, next)
+		}
+	}
+	dirs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if dir, err := mgr.SessionDir(id); err == nil && dir != "" {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
