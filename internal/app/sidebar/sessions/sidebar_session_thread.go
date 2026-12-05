@@ -2,12 +2,14 @@
 package sessions
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -175,4 +177,176 @@ func (a *view) buildThreadFoldButton(
 		})
 	})
 	return focusVisible, pressed
+}
+
+// collectDirectTreeIDs 返回 rootID 及其全部内存已知的直接真子会话 ID（根会话位于首位）。
+func (a *view) collectDirectTreeIDs(rootID string) []string {
+	if rootID == "" {
+		return nil
+	}
+	ids := []string{rootID}
+	seen := map[string]bool{rootID: true}
+	for _, s := range a.Sessions {
+		if s.ID == "" || seen[s.ID] {
+			continue
+		}
+		if s.ParentSessionID == rootID || (s.IsSubsession() && s.ParentID() == rootID) {
+			seen[s.ID] = true
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
+// cleanupDeletedSessionLocal 在 UI 线程同步停止视图、清空审批与协作运行态、修剪历史并广播删除事件。
+func (a *view) cleanupDeletedSessionLocal(cid string) {
+	if cid == "" {
+		return
+	}
+	if view := a.Views[cid]; view != nil {
+		if a.Bus.DisposeSessionView != nil {
+			a.Bus.DisposeSessionView(view)
+		} else if view.Cancel != nil {
+			view.Cancel()
+			view.Cancel = nil
+		}
+		delete(a.Views, cid)
+	}
+	a.DismissApprovalsForSession(cid)
+	a.AgentRuntime.Workflow.CleanupSession(cid, "")
+	a.AgentRuntime.OnSessionDeleted(cid)
+	delete(a.Drafts, cid)
+	delete(a.SessionUIStore, cid)
+	a.removeCollapsedThread(cid)
+	a.setSessionActivity(cid, state.ActivityNone)
+	if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
+		a.CloseSessionMenu()
+	}
+	if a.RevertConfirm != nil && a.RevertConfirm.SessionID == cid {
+		a.RevertConfirm = nil
+	}
+	a.notifySessionArchivedOrDeleted(cid, true, false)
+	a.pruneHistorySession(cid)
+}
+
+func (a *view) removeSessionsFromSlice(removed map[string]bool) {
+	if len(removed) == 0 {
+		return
+	}
+	filtered := a.Sessions[:0]
+	for _, s := range a.Sessions {
+		if !removed[s.ID] {
+			filtered = append(filtered, s)
+		}
+	}
+	a.Sessions = filtered
+}
+
+// applyArchivedLocalForIDs 对归档树中的每个会话结清协作投递/未读来信并广播归档事件，绝不取消活跃轮次。
+func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[string]bool {
+	notified := make(map[string]bool, len(ids))
+	for _, cid := range ids {
+		if cid == "" || notified[cid] {
+			continue
+		}
+		notified[cid] = true
+		a.setSessionActivity(cid, state.ActivityNone)
+		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
+			a.CloseSessionMenu()
+		}
+		if a.RevertConfirm != nil && a.RevertConfirm.SessionID == cid {
+			a.RevertConfirm = nil
+		}
+		if !wasArchived {
+			a.AgentRuntime.OnSessionArchived(cid)
+		}
+		a.notifySessionArchivedOrDeleted(cid, false, wasArchived)
+	}
+	return notified
+}
+
+// persistArchiveWithChildrenAsync 异步持久化归档状态，并补齐仅存在于数据库中的直接子会话来信结清与归档事件。
+func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived bool, notified map[string]bool) {
+	store, update := a.Store, a.Update
+	go func() {
+		var extraChildren []string
+		if archived && !wasArchived {
+			if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
+				for _, s := range listed {
+					if !notified[s.ID] {
+						a.AgentRuntime.OnSessionArchived(s.ID)
+						extraChildren = append(extraChildren, s.ID)
+					}
+				}
+			}
+		}
+		updated, err := store.SetArchived(context.Background(), id, archived)
+		apply := func() {
+			if err != nil {
+				a.ErrorText = err.Error()
+				if a.Bus.ReloadSessions != nil {
+					a.Bus.ReloadSessions()
+				}
+				return
+			}
+			a.replaceSessionSummary(updated)
+			for _, cid := range extraChildren {
+				a.notifySessionArchivedOrDeleted(cid, false, false)
+			}
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+
+// deleteSessionTreeAsync 异步查询全部直接子会话、先结清协作运行态再调用 Store.DeleteTree 并清理全部临时目录。
+func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned map[string]bool) {
+	store, update := a.Store, a.Update
+	go func() {
+		if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
+			for _, s := range listed {
+				if !cleaned[s.ID] {
+					a.AgentRuntime.OnSessionDeleted(s.ID)
+				}
+			}
+		}
+		deletedIDs, err := store.DeleteTree(context.Background(), id)
+		apply := func() {
+			if err != nil {
+				a.ErrorText = err.Error()
+				if a.Bus.ReloadSessions != nil {
+					a.Bus.ReloadSessions()
+				}
+				return
+			}
+			allIDs := append([]string(nil), initialIDs...)
+			extra := map[string]bool{}
+			for _, cid := range deletedIDs {
+				if !cleaned[cid] {
+					cleaned[cid] = true
+					extra[cid] = true
+					allIDs = append(allIDs, cid)
+					a.cleanupDeletedSessionLocal(cid)
+				}
+			}
+			if len(extra) > 0 {
+				a.removeSessionsFromSlice(extra)
+				a.SyncKeepAwake()
+			}
+			if a.Bus.ForgetSessionScratchAsync != nil {
+				a.Bus.ForgetSessionScratchAsync(allIDs...)
+			}
+			if a.Bus.GarbageCollectMediaAsync != nil {
+				a.Bus.GarbageCollectMediaAsync()
+			}
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}()
 }

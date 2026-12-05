@@ -131,6 +131,60 @@ func (r *AgentRuntimeState) EnsureCollabRuntime() {
 	}
 }
 
+// OnSessionStopped 在会话主动停止时切换 CollabHub 停止态（保信至 held）并取消该父会话的未终结子任务。
+func (r *AgentRuntimeState) OnSessionStopped(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	if r.CollabHub != nil {
+		r.CollabHub.SetStopped(sessionID, true)
+	}
+	if r.ChildTasks != nil {
+		r.ChildTasks.CancelByParentStop(sessionID)
+	}
+}
+
+// OnSessionArchived 在会话归档时结清协作中枢在途投递与未读来信（不杀活跃轮次）。
+func (r *AgentRuntimeState) OnSessionArchived(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	if r.CollabHub != nil {
+		r.CollabHub.CancelSession(sessionID, delivery.CancelClosed)
+	}
+	if r.LetterLedger != nil {
+		r.LetterLedger.CloseForSession(sessionID, "session_archived")
+	}
+}
+
+// OnSessionDeleted 在会话删除时彻底结清协作中枢、未读来信、子任务、互通限流器、审批认领与轮次来源状态。
+func (r *AgentRuntimeState) OnSessionDeleted(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	if r.CollabHub != nil {
+		r.CollabHub.CancelSession(sessionID, delivery.CancelClosed)
+	}
+	if r.LetterLedger != nil {
+		r.LetterLedger.CloseForSession(sessionID, "session_deleted")
+	}
+	if r.ChildTasks != nil {
+		r.ChildTasks.ForgetSession(sessionID)
+	}
+	if r.PeerPacer != nil {
+		r.PeerPacer.ForgetSession(sessionID)
+	}
+	if r.ApprovalClaims != nil {
+		r.ApprovalClaims.ForgetSession(sessionID)
+	}
+	if r.TurnCauses != nil {
+		r.TurnCauses.Clear(sessionID)
+	}
+	if r.SpawnedReports != nil {
+		r.SpawnedReports.ForgetSession(sessionID)
+	}
+}
+
 type approvalClaimEntry struct {
 	id       uint64
 	ownerKey string

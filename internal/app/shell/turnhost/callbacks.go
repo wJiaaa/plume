@@ -9,6 +9,7 @@ import (
 	"time"
 
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -98,6 +99,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
+		sessionops.MarkHumanSteer(d.App, d.SessionID)
 		copied := item
 		done := make(chan struct{})
 		d.UpdateAndNotify(func() {

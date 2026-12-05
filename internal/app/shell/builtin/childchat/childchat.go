@@ -153,8 +153,12 @@ func (cp *ChildPane) ReleaseAll() {
 	}
 }
 
-func (cp *ChildPane) syncClaim(entry *paneEntry, paneID string, opts Options) {
-	wantClaim := opts.ClaimApprovals && opts.SessionID != "" && opts.OnClaim != nil
+func (cp *ChildPane) syncClaim(a *state.App, entry *paneEntry, paneID string, opts Options) {
+	onClaim := opts.OnClaim
+	if onClaim == nil && a != nil && a.AgentRuntime.ApprovalClaims != nil {
+		onClaim = a.AgentRuntime.ApprovalClaims.Claim
+	}
+	wantClaim := opts.ClaimApprovals && opts.SessionID != "" && onClaim != nil
 
 	cp.mu.Lock()
 	curSID := entry.claimedSID
@@ -180,7 +184,7 @@ func (cp *ChildPane) syncClaim(entry *paneEntry, paneID string, opts Options) {
 	}
 
 	// 先认领新会话再释放旧句柄，避免审批认领引用计数在切换会话瞬间归零闪烁。
-	newRelease := opts.OnClaim(opts.SessionID, paneID)
+	newRelease := onClaim(opts.SessionID, paneID)
 	cp.mu.Lock()
 	oldRelease := entry.claimRelease
 	entry.claimedSID = opts.SessionID
@@ -204,7 +208,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 	if opts.Width > 0 {
 		chatPane.StageW = opts.Width
 	}
-	cp.syncClaim(entry, id, opts)
+	cp.syncClaim(a, entry, id, opts)
 
 	root := ui.Column(c.Key("childchat-root-" + id)).Background(p.Shell).Clip()
 	if opts.Width > 0 {

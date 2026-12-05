@@ -3,6 +3,7 @@ package tools
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -161,4 +162,79 @@ func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey
 			a.Bus.OpenTasksPanel(c, snap.ID)
 		}
 	})
+}
+
+func approvalClaimed(a *state.App, sessionID string) bool {
+	return a != nil && sessionID != "" && a.AgentRuntime.ApprovalClaims != nil && a.AgentRuntime.ApprovalClaims.IsClaimed(sessionID)
+}
+
+func isUnclaimedDirectChildApproval(a *state.App, parentSID, reqSID string) bool {
+	if a == nil || parentSID == "" || reqSID == "" || parentSID == reqSID || approvalClaimed(a, reqSID) {
+		return false
+	}
+	child, ok := a.FindSession(reqSID)
+	return ok && child.IsSubsession() && child.ParentID() == parentSID
+}
+
+func approvalJumpTarget(a *state.App, reqSID string) string {
+	if a == nil || reqSID == "" {
+		return reqSID
+	}
+	if s, ok := a.FindSession(reqSID); ok && s.IsSubsession() && s.ParentID() != "" {
+		return s.ParentID()
+	}
+	return reqSID
+}
+
+func approvalSourceLabel(a *state.App, paneSID, reqSID string) string {
+	if reqSID == "" || reqSID == paneSID {
+		return ""
+	}
+	if a != nil {
+		if s, ok := a.FindSession(reqSID); ok {
+			if title := strings.TrimSpace(s.Title); title != "" {
+				return title
+			}
+		}
+	}
+	return reqSID
+}
+
+func buildApprovalSourceBadge(c *ui.Context, key, label string, p theme.Palette) {
+	label = strings.TrimSpace(label)
+	if c == nil || label == "" {
+		return
+	}
+	prefix := "来自 "
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en") {
+		prefix = "From "
+	}
+	ui.Box(c.Key(key)).Height(18).Padding(0, 6).Radius(p.RSM).Shrink(0).Center().
+		Background(p.AccentDim).Children(func() {
+		ui.Text(c, prefix+label).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+	})
+}
+
+// collectPaneApprovals 按窗格归属收集当前应展示的审批请求（父窗格自动冒泡未被认领的直接子会话审批），
+// 并过滤已被 ChildPane 认领或已在其他可见分屏中展示的审批以避免误报「其他会话待审批」。
+func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
+	isChild := cp != nil && cp.IsChild()
+	visibleIDs := a.Panes.VisibleSessionIDs()
+	for _, pa := range a.Approvals {
+		reqSID := pa.Req.SessionID
+		switch {
+		case reqSID == "" && (!a.Panes.IsSplit() || isActive):
+			current = append(current, pa)
+		case reqSID != "" && reqSID == sid:
+			current = append(current, pa)
+		case !isChild && isUnclaimedDirectChildApproval(a, sid, reqSID):
+			current = append(current, pa)
+		case !isChild && other == nil && reqSID != "" && reqSID != sid &&
+			!approvalClaimed(a, reqSID) &&
+			!slices.Contains(visibleIDs, reqSID) &&
+			!slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):
+			other = pa
+		}
+	}
+	return current, other
 }

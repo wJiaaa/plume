@@ -127,7 +127,19 @@ func (a *app) sendMessageToView(view *state.SessionView, allowCreateDraft bool, 
 	a.sendMessageToViewWithDelivery(view, allowCreateDraft, rawText, atts, quotes, commands.DeliveryDefault, false)
 }
 
+func (a *app) deliverBackgroundMessageToView(view *state.SessionView, payload string) {
+	if view == nil {
+		return
+	}
+	sessionops.MarkBackgroundWakeCause(&a.App, view.Id)
+	a.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false)
+}
+
 func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool) {
+	a.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true)
+}
+
+func (a *app) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool, isHuman bool) {
 	outText, images := deskmedia.ComposeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
 		return
@@ -164,6 +176,9 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 	// 若已有 PendingSendNow 在等旧轮收尾，新 steer 插到队首（所有 followUp 之前）。
 	if view.Cancel != nil {
 		if deliver == commands.DeliverySteer && !later {
+			if isHuman {
+				sessionops.MarkHumanSteer(&a.App, targetSessionID)
+			}
 			item := newQueueItem(outText, images, fileRefs...)
 			if view.PendingSendNow == nil {
 				view.PendingSendNow = &item
@@ -175,6 +190,10 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 		}
 		a.enqueueToView(view, outText, images, fileRefs...)
 		return
+	}
+
+	if isHuman {
+		sessionops.MarkHumanTurnStart(&a.App, targetSessionID)
 	}
 
 	// 停机状态且队列非空时：非 steer（或 ⌘+Enter）必须先排到队尾并弹出队首启动，绝不越队抢发，并清 DeliveryBus 防重复投递。
@@ -318,6 +337,7 @@ func (a *app) promoteQueueItemToSteer(view *state.SessionView, itemID string) {
 	if a.Agent != nil && view.Id != "" {
 		a.Agent.DeliveryBus().PushSteered(view.Id, promoted)
 	}
+	sessionops.MarkHumanSteer(&a.App, view.Id)
 	if view.Id != "" && a.Store != nil {
 		store, update, sid := a.Store, a.Update, view.Id
 		a.submitQueueDB(func() {
@@ -355,10 +375,12 @@ func (a *app) sendQueueItemNow(view *state.SessionView, itemID string) {
 	}
 	a.removeQueueItemDB(view.Id, picked.ID)
 	if view.Cancel != nil {
+		sessionops.MarkHumanSteer(&a.App, view.Id)
 		cp := picked
 		view.PendingSendNow = &cp
 		view.Cancel()
 	} else {
+		sessionops.MarkHumanTurnStart(&a.App, view.Id)
 		a.startTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
 	}
 	a.notifyQueueChanged()

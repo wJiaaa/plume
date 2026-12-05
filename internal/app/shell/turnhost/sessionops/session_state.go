@@ -267,6 +267,11 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 		Done:           true,
 		Stopped:        msg.StopReason == llm.StopAborted,
 		Failed:         msg.ErrorMessage,
+		Origin:         rec.Origin,
+		FromPlugin:     rec.FromPlugin,
+		AnsweredBy:     rec.AnsweredBy,
+		Delivery:       rec.Delivery,
+		Peer:           rec.Peer,
 	}
 	if len(msg.Attachments) > 0 {
 		m.FileRefs = append([]llm.FileAttachment(nil), msg.Attachments...)

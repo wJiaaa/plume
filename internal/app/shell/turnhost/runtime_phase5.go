@@ -177,6 +177,7 @@ func StopSessionRuntime(s *state.App, sessionID string) int {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return 0
 	}
+	s.AgentRuntime.OnSessionStopped(sessionID)
 	if s.AgentRuntime.BgJobs != nil {
 		s.AgentRuntime.BgJobs.StopSession(sessionID)
 	}
