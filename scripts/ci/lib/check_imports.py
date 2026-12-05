@@ -1019,7 +1019,12 @@ ALLOWED_MATRIX = {
         f"{P}/pluginapi",
         f"{P}/uischema",
         "plume/internal/plugin/host",
+        "plume/internal/plugin/sandbox",
         "plume/internal/ui/engines/pluginsurface",
+    },
+    "plume/internal/plugin/sandbox": {
+        f"{P}/pluginapi",
+        "plume/internal/plugin/host",
     },
     "plume/internal/ui/atoms/action": {
         "plume/internal/ui/tokens/icons",
@@ -1141,6 +1146,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/plugin/host/transport",
     "plume/internal/plugin/host/trust",
     "plume/internal/plugin/host/uibatch",
+    "plume/internal/plugin/sandbox",
 }
 
 

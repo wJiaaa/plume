@@ -10,11 +10,13 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/plugin/host"
+	pluginsandbox "plume/internal/plugin/sandbox"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
 // Runtime 封装桌面端插件宿主、按帧 UI 合批器与动作回传桥接。
-// 生产装配固定注入拒绝型 DenySandboxLauncher，且绝不向 internal/ui/* 暴露 *pluginhost.Host。
+// 生产装配默认注入跨平台 OS 隔离启动器（无可用 OS 后端时 fail-closed 返回 isolation_unavailable）与正式发行 Ed25519 公钥表，
+// 且绝不向 internal/ui/* 暴露 *pluginhost.Host。
 type Runtime struct {
 	host       *pluginhost.Host
 	baseCtx    context.Context
@@ -25,12 +27,12 @@ type Runtime struct {
 	onError     func(error)
 }
 
-// New 构造默认拒绝型桌面插件运行时：在无 OS 隔离后端时拒绝启动任何外部二进制。
+// New 构造生产桌面插件运行时：接入跨平台 OS 沙箱后端与官方 Ed25519 发行公钥表，缺失隔离后端时严格拒绝启动。
 func New(dataDir string, update func(fn func())) *Runtime {
 	return NewWithConfig(pluginhost.Config{
 		DataDir:     dataDir,
-		Launcher:    pluginhost.DenySandboxLauncher{},
-		TrustPolicy: pluginhost.TrustPolicy{},
+		Launcher:    pluginsandbox.DefaultLauncher(),
+		TrustPolicy: pluginhost.ReleaseTrustPolicy(),
 		HostAPI:     pluginapi.V1Range,
 	}, update)
 }

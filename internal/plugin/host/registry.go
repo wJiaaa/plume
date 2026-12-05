@@ -45,10 +45,11 @@ const (
 )
 
 var (
-	NewUIBatch      = uibatch.NewUIBatch
-	CurrentPlatform = trust.CurrentPlatform
-	NewVerifier     = trust.NewVerifier
-	SignManifest    = trust.SignManifest
+	NewUIBatch         = uibatch.NewUIBatch
+	CurrentPlatform    = trust.CurrentPlatform
+	NewVerifier        = trust.NewVerifier
+	SignManifest       = trust.SignManifest
+	ReleaseTrustPolicy = trust.ReleasePolicy
 )
 
 // BuiltinAdapter 是受信内置插件接入统一注册表的适配器契约。
