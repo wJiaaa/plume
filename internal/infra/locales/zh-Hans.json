@@ -4912,11 +4912,14 @@
   "toolVerbTodoWrite": "更新待办",
   "toolVerbAskUser": "询问你",
   "toolVerbSubmitPlan": "提交计划",
+  "askUserCardTitle": "需要你的意见",
+  "askUserFullAccessNote": "这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。",
   "askUserRecommendedBadge": "推荐",
-  "askUserCustomPlaceholder": "输入其他回答…",
-  "askUserDismissButton": "暂不回答",
-  "askUserSkipButton": "跳过",
-  "askUserSkipWithDefault": "跳过（默认：{label}）",
+  "askUserOtherLabel": "其他",
+  "askUserCustomPlaceholder": "说说你的想法",
+  "askUserDismissButton": "取消",
+  "askUserSkipButton": "跳过此步",
+  "askUserSkipWithDefault": "跳过将采用：{label}",
   "@askUserSkipWithDefault": {
     "placeholders": {
       "label": {
@@ -4924,7 +4927,8 @@
       }
     }
   },
-  "askUserSubmitButton": "提交回答",
+  "askUserSubmitButton": "确认选择",
+  "askUserSendButton": "发送回答",
   "choiceCardPickedLabel": "已选择：{label}",
   "@choiceCardPickedLabel": {
     "placeholders": {

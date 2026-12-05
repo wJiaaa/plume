@@ -239,3 +239,55 @@ func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive
 	}
 	return current, other
 }
+
+func approvalExpiryText(c *ui.Context, m locales.Messages, expiresAt time.Time) string {
+	if expiresAt.IsZero() {
+		return ""
+	}
+	rem := expiresAt.Sub(c.Now())
+	if rem <= 0 {
+		return ""
+	}
+	secs := int(rem.Seconds())
+	wait := rem % time.Second
+	if wait <= 0 {
+		wait = time.Second
+	}
+	c.After(wait)
+	return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
+}
+
+func (a *view) hasAnyBlockingModalForAsk() bool {
+	return a.Bus.HasModalBackdropOpen != nil && a.Bus.HasModalBackdropOpen()
+}
+
+func (a *view) isHumanCardPaneActive(c *ui.Context, cp *state.ChatPane) bool {
+	if cp == nil {
+		return true
+	}
+	if cp.IsChild() {
+		return cp.PaneHandle.FocusWithin(c)
+	}
+	return a.IsActivePane(cp)
+}
+
+// canConsumeHumanCardShortcutForPane 焦点与激活窗格守卫：双分屏同时存在卡片时仅激活屏消费快捷键，
+// 同时避免模态、非模态 Popover、输入框或右侧面板/终端聚焦时抢键。
+func (a *view) canConsumeHumanCardShortcutForPane(c *ui.Context, cp *state.ChatPane) bool {
+	if !a.isHumanCardPaneActive(c, cp) {
+		return false
+	}
+	if a.hasAnyBlockingModalForAsk() {
+		return false
+	}
+	if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
+		return false
+	}
+	if a.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) {
+		return false
+	}
+	if a.Bus.PanelFocusWithin != nil && a.Bus.PanelFocusWithin(c) {
+		return false
+	}
+	return true
+}

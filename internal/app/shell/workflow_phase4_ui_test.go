@@ -461,3 +461,137 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		t.Fatalf("在修订输入框键入后立即回车应直接提交最新文本")
 	}
 }
+
+func TestAskUserCardElectronParity(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	sess, err := h.app.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	h.app.Sessions = []session.Summary{sess}
+	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
+	h.app.CurrentID = sess.ID
+
+	defIdx := 0
+	longQ := "这张截图是我上一条架构梳理回复的末尾片段（左右都被裁切，只剩每行中段）。可见部分的加粗、行内代码、分段都正常，你想让我基于这张图做什么？"
+	respCh := make(chan workflow.HumanResponse, 1)
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID:        "ask-parity-1",
+			SessionID: sess.ID,
+			Title:     longQ,
+			ToolName:  "ask_user",
+		},
+		HumanRespCh: respCh,
+		AskPayload: &statewf.AskUserPayload{
+			Question:           longQ,
+			SelectionMode:      "single",
+			AllowCustomInput:   true,
+			AllowSkip:          true,
+			DefaultOptionIndex: &defIdx,
+			Options: []statewf.AskUserOption{
+				{Label: "展开讲某段内容", Description: "指明具体段落深入展开", Recommended: true},
+				{Label: "聊天区渲染有问题", Description: "说明期望与实际表现"},
+			},
+		},
+		ExpiresAt: time.Now().Add(30 * time.Minute),
+	})
+	h.settle()
+
+	// 1. 固定顶栏标题、说明行、完整问题正文、推荐徽标、其他行与底栏按钮/默认提示均对齐 Electron。
+	for _, want := range []string{
+		"需要你的意见",
+		"这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。",
+		longQ,
+		"展开讲某段内容",
+		"推荐",
+		"其他",
+		"跳过此步",
+		"取消",
+		"确认选择",
+		"跳过将采用：展开讲某段内容",
+	} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("ask_user 卡片应渲染 Electron 对齐文案 %q，实际画面=%q", want, h.tester.Texts())
+		}
+	}
+	// 选项区与自定义行不再渲染左侧 1/2/0 序号方框。
+	for _, txt := range h.tester.Texts() {
+		if txt == "1" || txt == "2" || txt == "0" {
+			t.Fatalf("Electron 对齐后 ask_user 选项不应渲染独立序号方块 %q，画面=%q", txt, h.tester.Texts())
+		}
+	}
+
+	// 2. 底栏布局：「跳过此步」居左，「取消」与「确认选择」靠右成组。
+	skipRect, okSkip := h.tester.Find("跳过此步")
+	cancelRect, okCancel := h.tester.Find("取消")
+	submitRect, okSubmit := h.tester.Find("确认选择")
+	if !okSkip || !okCancel || !okSubmit {
+		t.Fatalf("未找到底栏三按钮：skip=%v cancel=%v submit=%v", okSkip, okCancel, okSubmit)
+	}
+	if !(skipRect.X < cancelRect.X && cancelRect.X < submitRect.X) {
+		t.Fatalf("底栏按钮顺序应为 跳过此步 < 取消 < 确认选择，实际 skip=%+v cancel=%+v submit=%+v", skipRect, cancelRect, submitRect)
+	}
+	if gapLeft, gapRight := cancelRect.X-(skipRect.X+skipRect.W), submitRect.X-(cancelRect.X+cancelRect.W); gapLeft <= gapRight*2 {
+		t.Fatalf("「取消」应紧邻「确认选择」靠右排布而非贴近「跳过此步」，gapLeft=%.1f gapRight=%.1f", gapLeft, gapRight)
+	}
+
+	// 3. 选中「其他」输入时，主按钮文案切换为「发送回答」，输入后点击提交可回传自定义答案。
+	if err := h.tester.Click("其他"); err != nil {
+		t.Fatalf("点击「其他」失败: %v", err)
+	}
+	h.settle()
+	if !h.tester.HasText("发送回答") || h.tester.HasText("确认选择") {
+		t.Fatalf("选中「其他」后主按钮应切换为「发送回答」，实际画面=%q", h.tester.Texts())
+	}
+	h.tester.Type("只看顶栏与选项区差异")
+	h.settle()
+	if err := h.tester.Click("发送回答"); err != nil {
+		t.Fatalf("点击「发送回答」失败: %v", err)
+	}
+	h.settle()
+	select {
+	case resp := <-respCh:
+		var ar statewf.AskUserReply
+		if err := json.Unmarshal(resp.Payload, &ar); err != nil {
+			t.Fatalf("解析 AskUserReply 失败: %v", err)
+		}
+		if ar.Answer != "只看顶栏与选项区差异" {
+			t.Fatalf("自定义回答提交结果不符：%+v", ar)
+		}
+	default:
+		t.Fatal("点击「发送回答」应提交自定义回答")
+	}
+
+	// 4. DefaultOptionIndex 预选：新挂一张卡不点任何选项，直接按 Enter 接受默认项（兼测深色模式渲染）。
+	h.app.Prefs.Theme = "dark"
+	respCh2 := make(chan workflow.HumanResponse, 1)
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		Req:         agent.ApprovalRequest{ID: "ask-parity-2", SessionID: sess.ID, Title: "默认预选测试", ToolName: "ask_user"},
+		HumanRespCh: respCh2,
+		AskPayload: &statewf.AskUserPayload{
+			Question:           "默认预选测试",
+			SelectionMode:      "single",
+			AllowSkip:          true,
+			DefaultOptionIndex: &defIdx,
+			Options:            []statewf.AskUserOption{{Label: "默认方案"}, {Label: "备选方案"}},
+		},
+		ExpiresAt: time.Now().Add(30 * time.Minute),
+	})
+	h.settle()
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
+	select {
+	case resp := <-respCh2:
+		var ar statewf.AskUserReply
+		_ = json.Unmarshal(resp.Payload, &ar)
+		if ar.Answer != "默认方案" {
+			t.Fatalf("DefaultOptionIndex 预选后按 Enter 应提交默认项，实际=%+v", ar)
+		}
+	default:
+		t.Fatal("DefaultOptionIndex 预选后直接按 Enter 应提交默认项")
+	}
+}
