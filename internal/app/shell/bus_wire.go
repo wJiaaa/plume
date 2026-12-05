@@ -2,6 +2,8 @@
 package shell
 
 import (
+	"errors"
+
 	"github.com/egoist/mygo/ui"
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
@@ -388,4 +390,6 @@ func (a *app) wireBus() {
 	a.Bus.OpenMemoryFilePreview = bind2(s, turnhost.OpenMemoryFilePreview)
 	a.Bus.HasExtensionsModalOpen = bind0R(s, turnhost.HasExtensionsModalOpen)
 	a.Bus.RefreshPendingHooks = bind1(s, turnhost.RefreshPendingHooksForWorkspace)
+	a.Bus.ClaimSteward = func(string) error { return errors.New("plugin runtime unavailable") }
+	a.Bus.StopSteward = func() { a.AgentRuntime.Steward = state.StewardBannerState{} }
 }
