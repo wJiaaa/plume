@@ -2398,5 +2398,17 @@
   "shotActionCancel": "Cancel",
   "shotHintPick": "Drag to select or click a window · ⌘C copy color · Esc cancel",
   "shotPinTooltip": "Drag to move · Esc to close",
-  "shotFailedToast": "Screenshot failed: {err}"
+  "shotFailedToast": "Screenshot failed: {err}",
+  "richUiPluginName": "Native UI Blocks & Follow-ups",
+  "richUiPluginDesc": "Render interactive ```ui native interface blocks (tables, charts, forms) in replies and show :followup next-step suggestions in the composer.",
+  "richUiSettingsSummary": "When enabled, models can call ui_help to render 22 native interactive UI components and suggest Tab-to-fill next steps; disabling falls back all ```ui blocks to source code and shows :followup lines verbatim.",
+  "richUiSettingsLimits": "Safety limits: zero script/HTML execution; Each <= 200 items, <= 4000 total nodes, Table <= 500x30, Chart <= 500 points x 6 series. Any overflow falls back to source without truncation.",
+  "richUiStreaming": "Building native interface…",
+  "richUiSent": "Sent",
+  "richUiSend": "Send",
+  "richUiEmptyTable": "No data",
+  "richUiSelectPlaceholder": "Select an option",
+  "richUiOn": "On",
+  "richUiOff": "Off",
+  "followupTabHint": "Tab"
 }

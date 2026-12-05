@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证默认注册的全部 16 个进程内原生内置插件均已激活就绪。
+	// 验证默认注册的全部 17 个进程内原生内置插件均已激活就绪。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -508,6 +508,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.scheduled",
 		"plume.worktree",
 		"plume.pull-requests",
+		"plume.native-ui",
 		"plume.ssh",
 		"plume.usage",
 		"plume.browser",

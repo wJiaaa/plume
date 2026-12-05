@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -256,7 +255,7 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 			ui.Text(c, kit.FormatSentAtFor(msgs, m.CreatedAt, c.Now())).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").
 				Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
 		}
-		a.copyMiniButtonFor(c, cp, m, p)
+		a.copyMiniButtonFor(c, view, cp, m, p)
 		if m.Seq >= 0 {
 			undoTip := msgs.ChatRevertEditLabel()
 			if sessionRunning {
@@ -320,7 +319,7 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 				t.Tooltip(badgeTip)
 			}
 		}
-		a.copyMiniButtonFor(c, cp, m, p)
+		a.copyMiniButtonFor(c, view, cp, m, p)
 		hookSID := sid
 		if hookSID == "" {
 			hookSID = a.CurrentID
@@ -378,12 +377,9 @@ func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (
 	return badge, strings.Join(lines, "\n")
 }
 
-func (a *view) copyMiniButtonFor(c *ui.Context, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
+func (a *view) copyMiniButtonFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
 	msgs := locales.In(c.Locale())
-	copyText := workflow.RenderChoicesForCopy(m.Text)
-	if m.Mine {
-		copyText = m.SpokenText()
-	}
+	copyText := a.formatMessageForCopy(view, cp, m)
 	kit.CopyIconButton(c, p, kit.CopyButtonSpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
 		Label:    msgs.CommonCopy(),

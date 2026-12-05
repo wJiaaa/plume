@@ -264,3 +264,45 @@ func appendDismissedChoiceKey(existing, key string) string {
 	}
 	return existing + "," + key
 }
+
+// SendNativeUIMessage 将 ```ui 原生界面块按钮触发的文本发送到目标会话：
+// 发给模型的 modelText 附带 <interface-values>，用户气泡展示由 startTurn / NewQueueItem 自动剥离为干净 displayText。
+func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displayText, modelText string) {
+	if a == nil {
+		return
+	}
+	payload := strings.TrimSpace(modelText)
+	if payload == "" {
+		payload = strings.TrimSpace(displayText)
+	}
+	if payload == "" {
+		return
+	}
+	view := sessionops.ResolveSessionView(a, sessionID)
+	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+		return
+	}
+	targetSID := strings.TrimSpace(sessionID)
+	if targetSID == "" {
+		targetSID = view.Id
+	}
+	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+		return
+	}
+	a.Bus.SendMessageToViewWithDelivery(view, false, payload, nil, nil, commands.DeliveryDefault, false)
+}
+
+// SaveNativeUIState 异步持久化指定会话中单个 ```ui 原生界面块的交互状态（SQLite 单会话自动裁剪至最新 200 块）。
+func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.RawMessage) {
+	if a == nil || a.Store == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
+		return
+	}
+	store := a.Store
+	sid := strings.TrimSpace(sessionID)
+	key := strings.TrimSpace(blockKey)
+	copied := append(json.RawMessage(nil), stateJSON...)
+	go func() {
+		// 后台落盘失败时保留内存状态，下次状态变更或重开会话自动重试。
+		_ = store.SaveNativeUIState(context.Background(), sid, key, copied)
+	}()
+}

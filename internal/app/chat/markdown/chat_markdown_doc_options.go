@@ -34,6 +34,7 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
 		a.buildCodeBlock(c, b, p, 0, "", "")
 	}
+	a.bindDocRichMarkdownOptions(opts, p)
 	opts.OnLink = func(dest string) {
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			if a.Bus.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") {

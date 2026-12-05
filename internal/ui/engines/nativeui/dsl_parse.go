@@ -1,0 +1,365 @@
+// dsl_parse.go 实现 ```ui 声明式 DSL 解析器（同时支持 JSX/XML 标签语法与 JSON 组件树），拒绝 HTML/脚本注入。
+package nativeui
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Parse 解析 ```ui 源码为 AST（尚未展开 Each 与校验动态门限），遇未知组件/脚本属性/语法破损立即返回错误。
+func Parse(src string) (*Block, error) {
+	if len(src) > MaxSourceBytes {
+		return nil, fmt.Errorf("source_too_large: ui block exceeds %d bytes", MaxSourceBytes)
+	}
+	trimmed := strings.TrimSpace(src)
+	if trimmed == "" {
+		return nil, errors.New("empty_block: empty ui block")
+	}
+	low := strings.ToLower(trimmed)
+	if strings.Contains(low, "<script") || strings.Contains(low, "javascript:") || strings.Contains(low, "vbscript:") {
+		return nil, errors.New("unsafe_payload: script or executable scheme is forbidden")
+	}
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return parseJSONBlock(trimmed)
+	}
+	return parseTagBlock(trimmed)
+}
+
+func parseJSONBlock(trimmed string) (*Block, error) {
+	var raw any
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+		return nil, fmt.Errorf("invalid_json: %w", err)
+	}
+	blk := &Block{Data: map[string]any{}}
+	switch v := raw.(type) {
+	case []any:
+		for _, item := range v {
+			n, err := jsonToNode(item, 0)
+			if err != nil {
+				return nil, err
+			}
+			blk.Roots = append(blk.Roots, n)
+		}
+	case map[string]any:
+		if data, ok := v["data"].(map[string]any); ok {
+			blk.Data = data
+		}
+		if children, ok := v["children"].([]any); ok && v["type"] == nil && v["component"] == nil {
+			for _, item := range children {
+				n, err := jsonToNode(item, 0)
+				if err != nil {
+					return nil, err
+				}
+				blk.Roots = append(blk.Roots, n)
+			}
+		} else {
+			n, err := jsonToNode(v, 0)
+			if err != nil {
+				return nil, err
+			}
+			blk.Roots = []*Node{n}
+		}
+	default:
+		return nil, errors.New("invalid_json: root must be object or array")
+	}
+	if len(blk.Roots) == 0 {
+		return nil, errors.New("empty_block: no root components")
+	}
+	return blk, nil
+}
+
+func jsonToNode(raw any, depth int) (*Node, error) {
+	if depth > MaxNestDepth {
+		return nil, fmt.Errorf("max_depth: nesting exceeds %d", MaxNestDepth)
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid_node: component must be an object")
+	}
+	typ, _ := m["type"].(string)
+	if typ == "" {
+		typ, _ = m["component"].(string)
+	}
+	if !AllowedComponents[typ] {
+		return nil, fmt.Errorf("unknown_component: %q is not in the 22 allowed components", typ)
+	}
+	n := &Node{Type: typ, Props: map[string]PropValue{}}
+	if txt, ok := m["text"].(string); ok {
+		n.Text = txt
+	}
+	if props, ok := m["props"].(map[string]any); ok {
+		for k, v := range props {
+			if err := setJSONProp(n, k, v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for k, v := range m {
+		if k == "type" || k == "component" || k == "props" || k == "children" || k == "data" {
+			continue
+		}
+		if k == "text" {
+			if s, ok := v.(string); ok {
+				n.Text = s
+			}
+			continue
+		}
+		if err := setJSONProp(n, k, v); err != nil {
+			return nil, err
+		}
+	}
+	if rawKids, ok := m["children"]; ok && rawKids != nil {
+		switch kids := rawKids.(type) {
+		case string:
+			if n.Text == "" {
+				n.Text = kids
+			}
+		case []any:
+			for _, item := range kids {
+				if s, ok := item.(string); ok {
+					n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s})
+					continue
+				}
+				child, err := jsonToNode(item, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				n.Children = append(n.Children, child)
+			}
+		default:
+			return nil, errors.New("invalid_children: children must be array or string")
+		}
+	}
+	return n, nil
+}
+
+func setJSONProp(n *Node, k string, v any) error {
+	if isForbiddenPropName(k) {
+		return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
+	}
+	if s, ok := v.(string); ok && len(s) >= 2 && s[0] == '{' && s[len(s)-1] == '}' && !strings.Contains(s[1:len(s)-1], ":") {
+		if expr := strings.TrimSpace(s[1 : len(s)-1]); expr != "" && !strings.ContainsAny(expr, "\n\r") {
+			n.Props[k] = PropValue{Expr: expr, IsEx: true}
+			return nil
+		}
+	}
+	n.Props[k] = PropValue{Raw: v}
+	return nil
+}
+
+func isForbiddenPropName(k string) bool {
+	if forbiddenProps[k] {
+		return true
+	}
+	low := strings.ToLower(k)
+	return strings.HasPrefix(low, "on") && len(low) > 2
+}
+
+type tagParser struct {
+	src string
+	pos int
+}
+
+func parseTagBlock(src string) (*Block, error) {
+	p := &tagParser{src: src}
+	blk := &Block{Data: map[string]any{}}
+	for {
+		p.skipWSAndComments()
+		if p.pos >= len(p.src) {
+			break
+		}
+		if p.src[p.pos] != '<' {
+			return nil, fmt.Errorf("syntax_error: expected '<' at offset %d", p.pos)
+		}
+		n, err := p.parseElement(0)
+		if err != nil {
+			return nil, err
+		}
+		blk.Roots = append(blk.Roots, n)
+	}
+	if len(blk.Roots) == 0 {
+		return nil, errors.New("empty_block: no root components")
+	}
+	return blk, nil
+}
+
+func (p *tagParser) skipWSAndComments() {
+	for p.pos < len(p.src) {
+		for p.pos < len(p.src) && unicode.IsSpace(rune(p.src[p.pos])) {
+			p.pos++
+		}
+		if strings.HasPrefix(p.src[p.pos:], "<!--") {
+			end := strings.Index(p.src[p.pos+4:], "-->")
+			if end < 0 {
+				p.pos = len(p.src)
+				return
+			}
+			p.pos += 4 + end + 3
+			continue
+		}
+		if strings.HasPrefix(p.src[p.pos:], "//") {
+			nl := strings.IndexByte(p.src[p.pos:], '\n')
+			if nl < 0 {
+				p.pos = len(p.src)
+				return
+			}
+			p.pos += nl + 1
+			continue
+		}
+		break
+	}
+}
+
+func (p *tagParser) parseElement(depth int) (*Node, error) {
+	if depth > MaxNestDepth {
+		return nil, fmt.Errorf("max_depth: nesting exceeds %d", MaxNestDepth)
+	}
+	p.pos++ // skip '<'
+	tag := p.readIdent()
+	if !AllowedComponents[tag] {
+		return nil, fmt.Errorf("unknown_component: <%s> is not in the 22 allowed components", tag)
+	}
+	node := &Node{Type: tag, Props: map[string]PropValue{}}
+	for {
+		p.skipWSAndComments()
+		if p.pos >= len(p.src) {
+			return nil, fmt.Errorf("unclosed_tag: <%s>", tag)
+		}
+		if strings.HasPrefix(p.src[p.pos:], "/>") {
+			p.pos += 2
+			return node, nil
+		}
+		if p.src[p.pos] == '>' {
+			p.pos++
+			break
+		}
+		key := p.readIdent()
+		if key == "" {
+			return nil, fmt.Errorf("invalid_attr: unexpected char %q in <%s>", p.src[p.pos], tag)
+		}
+		if isForbiddenPropName(key) {
+			return nil, fmt.Errorf("unsafe_prop: attribute %q is forbidden", key)
+		}
+		p.skipWSAndComments()
+		if p.pos < len(p.src) && p.src[p.pos] == '=' {
+			p.pos++
+			p.skipWSAndComments()
+			pv, err := p.parsePropValue()
+			if err != nil {
+				return nil, fmt.Errorf("invalid_attr %s on <%s>: %w", key, tag, err)
+			}
+			node.Props[key] = pv
+		} else {
+			node.Props[key] = PropValue{Raw: true}
+		}
+	}
+
+	var textBuf strings.Builder
+	for {
+		if p.pos >= len(p.src) {
+			return nil, fmt.Errorf("unclosed_tag: missing </%s>", tag)
+		}
+		if strings.HasPrefix(p.src[p.pos:], "</") {
+			p.pos += 2
+			closeTag := p.readIdent()
+			p.skipWSAndComments()
+			if closeTag != tag || p.pos >= len(p.src) || p.src[p.pos] != '>' {
+				return nil, fmt.Errorf("mismatched_tag: expected </%s>, got </%s>", tag, closeTag)
+			}
+			p.pos++
+			break
+		}
+		if strings.HasPrefix(p.src[p.pos:], "<!--") {
+			p.skipWSAndComments()
+			continue
+		}
+		if p.src[p.pos] == '<' {
+			child, err := p.parseElement(depth + 1)
+			if err != nil {
+				return nil, err
+			}
+			node.Children = append(node.Children, child)
+			continue
+		}
+		start := p.pos
+		for p.pos < len(p.src) && p.src[p.pos] != '<' {
+			p.pos++
+		}
+		seg := strings.TrimSpace(p.src[start:p.pos])
+		if seg != "" {
+			if textBuf.Len() > 0 {
+				textBuf.WriteByte(' ')
+			}
+			textBuf.WriteString(seg)
+		}
+	}
+	node.Text = textBuf.String()
+	return node, nil
+}
+
+func (p *tagParser) readIdent() string {
+	start := p.pos
+	for p.pos < len(p.src) {
+		ch := p.src[p.pos]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			p.pos++
+			continue
+		}
+		break
+	}
+	return p.src[start:p.pos]
+}
+
+func (p *tagParser) parsePropValue() (PropValue, error) {
+	if p.pos >= len(p.src) {
+		return PropValue{}, errors.New("unexpected end of attribute")
+	}
+	ch := p.src[p.pos]
+	if ch == '"' || ch == '\'' {
+		s, err := p.readQuoted(ch)
+		return PropValue{Raw: s}, err
+	}
+	if ch == '{' {
+		expr, err := p.readBalanced('{', '}')
+		if err != nil {
+			return PropValue{}, err
+		}
+		expr = strings.TrimSpace(expr)
+		// 优先尝试作为 JSON 字面量（数组/对象/数字/布尔）解析，否则作为安全表达式保留。
+		if strings.HasPrefix(expr, "[") || strings.HasPrefix(expr, "{") {
+			var decoded any
+			if err := json.Unmarshal([]byte(expr), &decoded); err == nil {
+				return PropValue{Raw: decoded}, nil
+			}
+		}
+		return PropValue{Expr: expr, IsEx: true}, nil
+	}
+	start := p.pos
+	for p.pos < len(p.src) && !unicode.IsSpace(rune(p.src[p.pos])) && p.src[p.pos] != '>' && p.src[p.pos] != '/' {
+		p.pos++
+	}
+	tok := p.src[start:p.pos]
+	if tok == "true" || tok == "false" {
+		return PropValue{Raw: tok == "true"}, nil
+	}
+	if f, err := strconv.ParseFloat(tok, 64); err == nil {
+		return PropValue{Raw: f}, nil
+	}
+	return PropValue{Raw: tok}, nil
+}
+
+func (p *tagParser) readQuoted(quote byte) (string, error) {
+	s, next, err := scanQuoted(p.src, p.pos, quote)
+	p.pos = next
+	return s, err
+}
+
+func (p *tagParser) readBalanced(openCh, closeCh byte) (string, error) {
+	s, next, err := scanBalanced(p.src, p.pos, openCh, closeCh)
+	p.pos = next
+	return s, err
+}

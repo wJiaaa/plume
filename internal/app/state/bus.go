@@ -3,6 +3,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -344,4 +345,7 @@ type Bus struct {
 	OpenLightboxAnnotate             func(srcPath string, fromBubble bool, sessionID string)
 	OpenGlobalScreenshot             func()
 	BuildBackdropLayer               func(c *ui.Context, p theme.Palette, scope string)
+	SendNativeUIMessage              func(c *ui.Context, sessionID, blockKey, displayText, modelText string)
+	SaveNativeUIState                func(sessionID, blockKey string, stateJSON json.RawMessage)
+	RecordNativeUIDiagnostic         func(sessionID, blockKey, message string)
 }

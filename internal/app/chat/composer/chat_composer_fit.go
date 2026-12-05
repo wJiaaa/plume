@@ -5,8 +5,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 
@@ -351,4 +353,32 @@ func (a *view) buildPlanModeChipFor(c *ui.Context, p theme.Palette, pc paneCompo
 			a.Bus.TogglePlanMode(c)
 		}
 	})
+}
+
+// activeFollowupSuggestionFor 提取当前顶层会话末条已完成且非工具调用助手回复的 :followup[…] 幽灵建议；
+// 子会话、插件停用、生成中或输入框已有草稿/附件/引文时返回空串。
+func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComposer, running bool) string {
+	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() || !a.IsNativeUIPluginEnabled() {
+		return ""
+	}
+	if pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
+		return ""
+	}
+	if pc.sid != "" {
+		if sum, ok := a.FindSession(pc.sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+			return ""
+		}
+	}
+	if len(view.Messages) == 0 {
+		return ""
+	}
+	last := view.Messages[len(view.Messages)-1]
+	if last == nil || last.Mine || !last.Done || last.Stopped || last.Failed != "" || len(last.ToolCalls) > 0 {
+		return ""
+	}
+	_, sug, ok := nativeui.ExtractFollowup(last.Text)
+	if !ok {
+		return ""
+	}
+	return sug
 }

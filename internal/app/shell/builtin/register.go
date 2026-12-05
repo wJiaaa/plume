@@ -14,6 +14,7 @@ import (
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
 	"plume/internal/app/shell/builtin/ops/dailyquote"
 	opsimage "plume/internal/app/shell/builtin/ops/image"
+	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
 	"plume/internal/app/shell/builtin/ops/screenshot"
 	opsssh "plume/internal/app/shell/builtin/ops/ssh"
 	opsusage "plume/internal/app/shell/builtin/ops/usage"
@@ -69,6 +70,7 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		scheduled.New(a),
 		vcsworktree.New(a),
 		vcspr.New(a),
+		opsnativeui.New(a),
 		opsssh.New(a),
 		opsusage.New(a),
 		webbrowser.New(a),

@@ -33,12 +33,26 @@ type SentTextSegment struct {
 }
 
 // UserSpokenText 返回用户消息用于气泡展示、复制、历史翻阅与编辑的纯正文：
-// 优先采用落盘的 DisplayText；缺失或为空时兜底剥离拼装进原始载荷的附件块与路径提示头。
+// 优先采用落盘的 DisplayText；缺失或为空时兜底剥离拼装进原始载荷的附件块、路径提示头与 <interface-values>。
 func UserSpokenText(rawText, displayText string) string {
 	if displayText != "" {
 		return displayText
 	}
-	return StripInlineAttachmentBlocks(rawText)
+	return StripTrailingInterfaceValues(StripInlineAttachmentBlocks(rawText))
+}
+
+// StripTrailingInterfaceValues 剥离原生界面块按钮回发附带在末尾的 <interface-values>…</interface-values> 结构化载荷。
+func StripTrailingInterfaceValues(text string) string {
+	const openTag, closeTag = "<interface-values>", "</interface-values>"
+	idx := strings.LastIndex(text, openTag)
+	if idx < 0 {
+		return text
+	}
+	closeIdx := strings.Index(text[idx:], closeTag)
+	if closeIdx < 0 || strings.TrimSpace(text[idx+closeIdx+len(closeTag):]) != "" {
+		return text
+	}
+	return strings.TrimRight(text[:idx], " \t\r\n")
 }
 
 // MessagePreviewFallback 返回问题导航与撤回确认摘要：优先用户正文，纯附件消息按文件名或图片占位回退。

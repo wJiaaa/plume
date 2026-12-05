@@ -46,6 +46,9 @@ type Options struct {
 	OnPasteImage      func() bool
 	OnSubmit          func(later bool)
 	Menu              func(m *ui.Menu)
+	GhostSuggestion   string
+	GhostHint         string
+	OnAcceptGhost     func(suggestion string)
 }
 
 type pointerModState struct {
@@ -245,15 +248,23 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		rtTheme.Padding = [2]float32{padX, padY}
 	}
 
+	showGhost := canShowGhostSuggestion(doc, value, opts)
+	effectivePlaceholder := opts.Placeholder
+	if showGhost {
+		effectivePlaceholder = ""
+	}
 	editorOpts := richtext.EditorOptions{
 		Label:       opts.Label,
-		Placeholder: opts.Placeholder,
+		Placeholder: effectivePlaceholder,
 		Font:        ui.Font{Size: fontSize, LineHeight: lineHeight},
 		Theme:       rtTheme,
 		Menu:        resolvedMenu,
 		OnKey: func(k ui.Key, mods ui.Modifiers) bool {
 			if opts.OnKey != nil && opts.OnKey(k, mods) {
 				return true
+			}
+			if k == ui.KeyTab && mods == 0 && canShowGhostSuggestion(doc, value, opts) {
+				return acceptGhostSuggestion(st, value, opts, availW, fontSize, lineHeight)
 			}
 			if (k == ui.KeyC || k == ui.KeyX) && mods == ui.Cmd && handleChipCopyOrCut(doc, svc, k == ui.KeyX) {
 				return true
@@ -319,6 +330,7 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 			}
 			tokens = append(tokens, FindMentionByteRanges(text)...)
 			tokens = append(tokens, FindURLByteRanges(text)...)
+			tokens = append(tokens, FindMarkdownSyntaxByteRanges(text)...)
 			if len(tokens) == 0 {
 				return spans
 			}
@@ -341,6 +353,13 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		}
 		if opts.Handle != nil {
 			ed.Bind(opts.Handle)
+		}
+		if showGhost {
+			buildGhostSuggestionOverlay(c, key, p, opts, fontSize, lineHeight)
+		} else if ed.Focused() {
+			if hint := ActiveMarkdownSyntaxHint(doc); hint != "" {
+				buildActiveSyntaxBadge(c, key, hint, p, opts.PadRight, opts.PadBottom)
+			}
 		}
 	})
 	if wrap.Pressed() && !ed.Focused() && opts.Handle != nil {

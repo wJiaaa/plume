@@ -15,6 +15,7 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -145,6 +146,9 @@ func NewQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachm
 		if stripped := deskmedia.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
 			display = stripped
 		}
+	}
+	if stripped := kit.StripTrailingInterfaceValues(text); display == "" && stripped != text {
+		display = stripped
 	}
 	return session.QueueItem{
 		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),

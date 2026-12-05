@@ -24962,3 +24962,123 @@ func ShotFailedToast(err string) string { return In(i18n.Locale()).ShotFailedToa
 func (msgs Messages) ShotFailedToast(err string) string {
 	return Catalog.Format(msgs.locale, "shotFailedToast", map[string]any{"err": err})
 }
+
+// RichUiPluginName says "原生界面块与下一步建议"
+// in the language the app shows.
+func RichUiPluginName() string { return In(i18n.Locale()).RichUiPluginName() }
+
+// RichUiPluginName says "原生界面块与下一步建议"
+// in the language of msgs.
+func (msgs Messages) RichUiPluginName() string {
+	return Catalog.Format(msgs.locale, "richUiPluginName", nil)
+}
+
+// RichUiPluginDesc says "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :follow…"
+// in the language the app shows.
+func RichUiPluginDesc() string { return In(i18n.Locale()).RichUiPluginDesc() }
+
+// RichUiPluginDesc says "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :follow…"
+// in the language of msgs.
+func (msgs Messages) RichUiPluginDesc() string {
+	return Catalog.Format(msgs.locale, "richUiPluginDesc", nil)
+}
+
+// RichUiSettingsSummary says "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab …"
+// in the language the app shows.
+func RichUiSettingsSummary() string { return In(i18n.Locale()).RichUiSettingsSummary() }
+
+// RichUiSettingsSummary says "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab …"
+// in the language of msgs.
+func (msgs Messages) RichUiSettingsSummary() string {
+	return Catalog.Format(msgs.locale, "richUiSettingsSummary", nil)
+}
+
+// RichUiSettingsLimits says "安全红线：零脚本/HTML 执行；Each ≤ 200 项、总节点 ≤ 4000、表格 ≤ 500×30、图表 ≤ 500 …"
+// in the language the app shows.
+func RichUiSettingsLimits() string { return In(i18n.Locale()).RichUiSettingsLimits() }
+
+// RichUiSettingsLimits says "安全红线：零脚本/HTML 执行；Each ≤ 200 项、总节点 ≤ 4000、表格 ≤ 500×30、图表 ≤ 500 …"
+// in the language of msgs.
+func (msgs Messages) RichUiSettingsLimits() string {
+	return Catalog.Format(msgs.locale, "richUiSettingsLimits", nil)
+}
+
+// RichUiStreaming says "正在构建原生界面…"
+// in the language the app shows.
+func RichUiStreaming() string { return In(i18n.Locale()).RichUiStreaming() }
+
+// RichUiStreaming says "正在构建原生界面…"
+// in the language of msgs.
+func (msgs Messages) RichUiStreaming() string {
+	return Catalog.Format(msgs.locale, "richUiStreaming", nil)
+}
+
+// RichUiSent says "已发送"
+// in the language the app shows.
+func RichUiSent() string { return In(i18n.Locale()).RichUiSent() }
+
+// RichUiSent says "已发送"
+// in the language of msgs.
+func (msgs Messages) RichUiSent() string {
+	return Catalog.Format(msgs.locale, "richUiSent", nil)
+}
+
+// RichUiSend says "发送"
+// in the language the app shows.
+func RichUiSend() string { return In(i18n.Locale()).RichUiSend() }
+
+// RichUiSend says "发送"
+// in the language of msgs.
+func (msgs Messages) RichUiSend() string {
+	return Catalog.Format(msgs.locale, "richUiSend", nil)
+}
+
+// RichUiEmptyTable says "暂无数据"
+// in the language the app shows.
+func RichUiEmptyTable() string { return In(i18n.Locale()).RichUiEmptyTable() }
+
+// RichUiEmptyTable says "暂无数据"
+// in the language of msgs.
+func (msgs Messages) RichUiEmptyTable() string {
+	return Catalog.Format(msgs.locale, "richUiEmptyTable", nil)
+}
+
+// RichUiSelectPlaceholder says "请选择"
+// in the language the app shows.
+func RichUiSelectPlaceholder() string { return In(i18n.Locale()).RichUiSelectPlaceholder() }
+
+// RichUiSelectPlaceholder says "请选择"
+// in the language of msgs.
+func (msgs Messages) RichUiSelectPlaceholder() string {
+	return Catalog.Format(msgs.locale, "richUiSelectPlaceholder", nil)
+}
+
+// RichUiOn says "开启"
+// in the language the app shows.
+func RichUiOn() string { return In(i18n.Locale()).RichUiOn() }
+
+// RichUiOn says "开启"
+// in the language of msgs.
+func (msgs Messages) RichUiOn() string {
+	return Catalog.Format(msgs.locale, "richUiOn", nil)
+}
+
+// RichUiOff says "关闭"
+// in the language the app shows.
+func RichUiOff() string { return In(i18n.Locale()).RichUiOff() }
+
+// RichUiOff says "关闭"
+// in the language of msgs.
+func (msgs Messages) RichUiOff() string {
+	return Catalog.Format(msgs.locale, "richUiOff", nil)
+}
+
+// FollowupTabHint says "Tab 填入"
+// in the language the app shows.
+func FollowupTabHint() string { return In(i18n.Locale()).FollowupTabHint() }
+
+// FollowupTabHint says "Tab 填入"
+// in the language of msgs.
+func (msgs Messages) FollowupTabHint() string {
+	return Catalog.Format(msgs.locale, "followupTabHint", nil)
+}

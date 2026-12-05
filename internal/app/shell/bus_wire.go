@@ -393,5 +393,9 @@ func (a *app) wireBus() {
 		TogglePlanModeFor:        bind2(s, turnhost.TogglePlanModeFor),
 		SendChoiceCardMessageFor: bind4(s, turnhost.SendChoiceCardMessageFor),
 	})
+	a.Bus.SendNativeUIMessage = func(c *ui.Context, sid, key, disp, model string) {
+		turnhost.SendNativeUIMessage(s, c, sid, key, disp, model)
+	}
+	a.Bus.SaveNativeUIState = bind3(s, turnhost.SaveNativeUIState)
 	shellbuiltin.WirePluginBus(s)
 }

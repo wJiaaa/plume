@@ -6176,5 +6176,17 @@
         "example": "permission denied"
       }
     }
-  }
+  },
+  "richUiPluginName": "原生界面块与下一步建议",
+  "richUiPluginDesc": "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :followup 下一步建议。",
+  "richUiSettingsSummary": "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab 一键填入的下一步建议；停用后所有 ```ui 块立即退回源码展示，:followup 指令原样显示。",
+  "richUiSettingsLimits": "安全红线：零脚本/HTML 执行；Each ≤ 200 项、总节点 ≤ 4000、表格 ≤ 500×30、图表 ≤ 500 点×6 系列，超限整块退源码不截断。",
+  "richUiStreaming": "正在构建原生界面…",
+  "richUiSent": "已发送",
+  "richUiSend": "发送",
+  "richUiEmptyTable": "暂无数据",
+  "richUiSelectPlaceholder": "请选择",
+  "richUiOn": "开启",
+  "richUiOff": "关闭",
+  "followupTabHint": "Tab 填入"
 }

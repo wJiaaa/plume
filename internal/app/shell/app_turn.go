@@ -22,6 +22,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -52,6 +53,9 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 	if !isContinue {
 		if len(fileRefs) > 0 {
 			displayText = deskmedia.StripInlineAttachmentBlocks(text)
+		}
+		if stripped := kit.StripTrailingInterfaceValues(text); displayText == "" && stripped != text {
+			displayText = stripped
 		}
 		user = a.newMessage(true, text, now)
 		user.DisplayText = displayText
