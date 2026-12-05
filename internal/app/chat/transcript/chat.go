@@ -10,8 +10,10 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chatrun "plume/internal/app/chat/running"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -150,8 +152,93 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 				})
 			}
 		default:
-			a.buildTranscriptFor(c, sv, cp, p)
-			composer.BuildComposerFor(a.App, c, p, cp)
+			rawPaneW := cp.StageW
+			if rawPaneW <= 0 && isLegacy {
+				rawPaneW = a.ChatSplit.StageW
+			}
+			if rawPaneW <= 0 {
+				rawPaneW = cp.PaneRect.W
+			}
+			if rawPaneW <= 0 && isLegacy {
+				rawPaneW = a.ChatPaneHandle.Bounds(c).W
+			}
+			canDock := false
+			dockWant := false
+			if !isChild {
+				canDock = a.EnvCard.SyncStageWidth(rawPaneW)
+				dockWant = canDock && a.Prefs.EnvironmentCardPrefs().Open
+			}
+			// 始终保留稳定的 chat-stage-row -> chat-main-col 容器树，避免切换并排态时消息流与输入框重挂载丢焦点；
+			// 通过与侧栏/面板一致的平滑弹簧驱动右栏宽度，让中间会话窗与输入框随右栏顺滑推开/舒展。
+			stageRow := ui.Row(paneKey(cp, c, "chat-stage-row")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch)
+			dockTarget := float32(0)
+			if dockWant {
+				dockTarget = 1
+			}
+			// 窄屏下用户主动弹开悬浮卡片时立即收清右栏残余进度，避免悬浮卡与正在退场的右栏同帧重叠。
+			instantDock := a.ReduceMotion(c) || (!canDock && a.EnvCard.OverlayOpen)
+			dockSlideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}
+			dockProgress := anim.AnimateToOrJump(stageRow, "env-dock-open", dockTarget, dockSlideAnim, instantDock)
+			if dockWant && dockProgress > 0.995 {
+				dockProgress = 1
+			} else if !dockWant && dockProgress < 0.005 {
+				dockProgress = 0
+			}
+			fullDockW := a.EnvCard.DockLaneWidth()
+			curDockW := kit.SplitShellWidth(fullDockW, dockProgress)
+			dockShown := !isChild && (dockWant || curDockW >= 0.5)
+			if !isChild {
+				a.EnvCard.DockedActive = dockShown
+			}
+			stageRow.Children(func() {
+				ui.Column(paneKey(cp, c, "chat-main-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
+					prevPaneW, prevSplitW := cp.StageW, a.ChatSplit.StageW
+					if curDockW > 0 && rawPaneW > 0 {
+						mainW := max(float32(240), rawPaneW-curDockW)
+						cp.StageW = mainW
+						if isLegacy {
+							a.ChatSplit.StageW = mainW
+						}
+					}
+					a.buildTranscriptFor(c, sv, cp, p)
+					composer.BuildComposerFor(a.App, c, p, cp)
+					cp.StageW = prevPaneW
+					a.ChatSplit.StageW = prevSplitW
+				})
+				if dockShown {
+					stageH := cp.PaneRect.H
+					if stageH <= 0 && isLegacy {
+						stageH = a.ChatPaneHandle.Bounds(c).H
+					}
+					dockShell := ui.Row(paneKey(cp, c, "env-dock-shell")).Width(curDockW).Shrink(0).FillHeight().AlignItems(ui.Stretch)
+					// 滑行过渡期裁切超出当前宽度的右半侧，完全落定稳态释放 Clip 让卡片柔和阴影完整铺展。
+					if dockProgress < 0.999 {
+						dockShell.Clip()
+					}
+					dockShell.Children(func() {
+						dockBody := ui.Column(paneKey(cp, c, "env-dock-col")).Width(fullDockW).Shrink(0).FillHeight().
+							Padding(12, 12, 12, 0).Gap(8)
+						if dockProgress < 0.999 {
+							scrim := p.Shell.Alpha(1 - dockProgress)
+							dockBody.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+								painter.Fill(r, scrim, 0)
+							})
+						}
+						if !dockWant {
+							dockBody.IgnoreInput(true)
+						}
+						dockBody.Children(func() {
+							if a.Bus.BuildEnvironmentCard != nil {
+								prev := a.RenderPane
+								a.RenderPane = cp
+								a.Bus.BuildEnvironmentCard(c, sv, rawPaneW, p)
+								a.RenderPane = prev
+							}
+							cards.BuildDockedTodoCard(a.App, c, sv, stageH, p)
+						})
+					})
+				}
+			})
 		}
 
 		// 拖放文件悬停在整个对话区上时的柔和蒙版（对齐旧 Plume .plume-drop-overlay）。

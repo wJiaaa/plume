@@ -346,17 +346,22 @@ func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width 
 	if sid == "" || sv == nil {
 		return
 	}
+	a.EnvCard.SyncStageWidth(width)
 	prefs := a.Prefs.EnvironmentCardPrefs()
-	if !prefs.Open {
+	mode := envview.ResolveCardMode(a.EnvCard.LastStageWidth)
+	if !a.EnvCard.DockedActive && !a.EnvCard.IsEffectiveOpen(mode, prefs) {
 		progress, moving, _ := a.EnvCard.Motion.Sample(c.Now())
 		if !moving && progress <= 0.001 {
 			a.EnvCard.ResetForSession(sid, a.SessionCWD(sid))
+			a.EnvCard.LastCardHeight = 0
+			a.EnvCard.OverlayVisible = false
 			a.AgentRuntime.EnvRuntime.CloseMenus()
 			return
 		}
 	}
 	m := locales.In(c.Locale())
 	host := a.environmentHostFor(c, m, sid, sv, true)
+	host.Mode = mode
 	ctx := a.environmentProviderCtx(c, m, host, true)
 	reg := a.ensureEnvRegistry()
 	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))

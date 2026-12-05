@@ -121,10 +121,10 @@ func decodeTodoToolCall(tc *state.ToolCallEntry) []workflow.TodoItem {
 	return nil
 }
 
-// BuildFloatingTodoCard 在对话列宽 >= 772px 时渲染右上角待办浮卡：
-// 环境卡展开且下方剩余高度充足时齐边排于正下方；若环境卡占高导致下方剩余不足则自动左移并列避让，并动态夹紧清单高度防底边裁切。
+// BuildFloatingTodoCard 在对话列宽 >= 772px 且环境卡片未并排停靠时渲染右上角待办浮卡：
+// 窄屏悬浮环境卡展开且下方剩余高度充足时齐边排于正下方；若环境卡占高导致下方剩余不足则自动左移并列避让，并动态夹紧清单高度防底边裁切。
 func BuildFloatingTodoCard(a *state.App, c *ui.Context, view *state.SessionView, colWidth, colHeight float32, p theme.Palette) {
-	if colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
+	if a.EnvCard.DockedActive || colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
 		return
 	}
 	todos := ExtractSessionTodosCached(a, view)
@@ -135,7 +135,7 @@ func BuildFloatingTodoCard(a *state.App, c *ui.Context, view *state.SessionView,
 	rightInset := float32(16)
 	topOffset := float32(52)
 	listMaxH := float32(240)
-	if a.Prefs.EnvironmentCardPrefs().Open {
+	if a.EnvCard.OverlayVisible {
 		envH := a.EnvCard.LastCardHeight
 		if envH <= 0 {
 			envH = 210
@@ -160,6 +160,21 @@ func BuildFloatingTodoCard(a *state.App, c *ui.Context, view *state.SessionView,
 		listMaxH = min(float32(240), max(float32(88), colHeight-topOffset-56))
 	}
 	ui.Box(c.Key("todo-float-anchor")).Absolute().Top(topOffset).Right(rightInset).Width(cardW).ZIndex(24).Children(func() {
+		buildTodoCardBody(a, c, view, todos, true, listMaxH, p)
+	})
+}
+
+// BuildDockedTodoCard 在宽屏并排环境卡片下方同栏流式渲染待办卡片，避免悬浮遮挡左栏消息流。
+func BuildDockedTodoCard(a *state.App, c *ui.Context, view *state.SessionView, stageHeight float32, p theme.Palette) {
+	todos := ExtractSessionTodosCached(a, view)
+	if !workflow.HasOpenTodos(todos) {
+		return
+	}
+	listMaxH := float32(200)
+	if stageHeight > 0 {
+		listMaxH = min(float32(220), max(float32(88), stageHeight*0.35-44))
+	}
+	ui.Box(c.Key("todo-dock-slot")).FillWidth().Shrink(0).Children(func() {
 		buildTodoCardBody(a, c, view, todos, true, listMaxH, p)
 	})
 }

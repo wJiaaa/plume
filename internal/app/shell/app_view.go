@@ -263,6 +263,7 @@ func (a *app) view(c *ui.Context) {
 							}
 							topRow.Children(func() {
 								if showTitle {
+									a.EnvCard.SyncStageWidth(a.ChatSplit.StageW)
 									a.buildChatTitleControl(c, p)
 									ui.Spacer(c).MinWidth(4)
 									deskoverlays.BuildEnvironmentToggle(&a.App, c, p)
@@ -314,6 +315,7 @@ func (a *app) view(c *ui.Context) {
 						inlineOpen = 0
 					}
 					curSidebarW := kit.SplitShellWidth(max(float32(0), sidebarW-1), inlineOpen)
+					curPanelW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
 					topStageW := a.computeStageWidth(winW, curSidebarW, 0)
 					topStage, hasTopStage := stage.(stateplugins.StageTopRowContributor)
 					showTitle := a.hasActiveChatTitle() && (stage == nil || hasTopStage)
@@ -328,6 +330,7 @@ func (a *app) view(c *ui.Context) {
 							ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
 								Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
 								if showTitle {
+									a.EnvCard.SyncStageWidth(a.computeStageWidth(winW, curSidebarW, curPanelW))
 									a.buildChatTitleControl(c, p)
 									ui.Spacer(c).MinWidth(4)
 									deskoverlays.BuildEnvironmentToggle(&a.App, c, p)

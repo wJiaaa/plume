@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
 	"plume/internal/core/llm"
@@ -126,9 +127,10 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	}
 }
 
-// TestEnvironmentCardRightClickMenuAndPersistence 验证右键菜单隐藏/恢复分区与 preferences.json 持久化往返。
+// TestEnvironmentCardRightClickMenuAndPersistence 验证宽屏并排态下右键菜单隐藏/恢复分区与 preferences.json 持久化往返。
 func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h := newHarness(t)
+	h.app.SidebarOpen = false
 	h.app.Prefs.AutoTitle = boolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = preferredEditorReveal
@@ -275,6 +277,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
+			h.app.SidebarOpen = false
 			h.app.Prefs.AutoTitle = boolPtr(false)
 			h.app.Prefs.PreferredEditor = preferredEditorReveal
 			h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: cardOpen}
@@ -341,5 +344,185 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 				over16, frames, over33, frames,
 				closedListW, settledOpenW)
 		})
+	}
+}
+
+// TestEnvironmentCardResponsiveDockOverlayAndShadow 验证响应式双态与阴影真渲染回归：
+// 1. 宽屏（stageW>=1000）打开环境卡片进入右侧独立并排栏，消息流与输入框自动让出右栏、点外部不关闭，且卡片底边带真渲染阴影；
+// 2. 展开侧栏跌破阈值后自动收起并保留 Prefs.Open=true；
+// 3. 窄屏下点顶栏开关弹出带阴影悬浮浮层（不挤压消息流），支持点外部/再点开关/Esc 关闭且不污染 Prefs.Open；
+// 4. 重新收起侧栏回到宽屏后，自动恢复右侧并排显示。
+func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
+	h := newHarness(t)
+	h.app.SidebarOpen = false
+	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.setGateway(testGateway)
+
+	cwd := t.TempDir()
+	now := time.Now().UnixMilli()
+	seedEnvironmentSession(t, h, "响应式环境卡片双态与阴影", cwd, []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查环境卡片宽屏并排与窄屏悬浮切换"}}, Timestamp: now - 4000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "这是一段正文，用来验证宽屏并排不遮挡、窄屏悬浮点外部自动关闭。"}}, StopReason: llm.StopDone, Timestamp: now - 2000},
+	})
+
+	m := locales.In("zh-Hans")
+	revealLabel := preferredEditorRevealLabel(m)
+	view := h.app.CurrentView()
+
+	// 1. 宽屏下点击顶栏开关：进入右侧并排栏，消息流与输入框同步让出右栏，且卡片底边外侧渲染出阴影。
+	wideListClosed := view.SelQuote.ListRect.W
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("宽屏点击环境开关失败: %v", err)
+	}
+	h.settle()
+	if !h.app.Prefs.EnvironmentCardPrefs().Open || !h.app.EnvCard.DockedActive {
+		t.Fatalf("宽屏打开后应持久化 Prefs.Open 且进入并排态: prefs=%+v docked=%v", h.app.Prefs.EnvironmentCardPrefs(), h.app.EnvCard.DockedActive)
+	}
+	dockedOpenIn, ok := h.tester.Find(revealLabel)
+	if !ok {
+		t.Fatalf("宽屏并排态应显示 %q，画面=%q", revealLabel, h.tester.Texts())
+	}
+	wideListDocked := view.SelQuote.ListRect.W
+	if diff := (wideListClosed - wideListDocked) - envview.DockLaneWidth; math.Abs(float64(diff)) > 2 {
+		t.Fatalf("宽屏并排态消息流应精确让出右栏宽度 %.1f: closed=%.1f docked=%.1f", envview.DockLaneWidth, wideListClosed, wideListDocked)
+	}
+	if view.SelQuote.ListRect.X+view.SelQuote.ListRect.W > dockedOpenIn.X {
+		t.Fatalf("宽屏并排态消息流不应与右侧卡片重叠: listRight=%.1f cardX=%.1f", view.SelQuote.ListRect.X+view.SelQuote.ListRect.W, dockedOpenIn.X)
+	}
+	assertCardBottomHasShadow(t, h, dockedOpenIn, "宽屏并排态")
+
+	// 宽屏并排态下点击左栏消息区不会关闭卡片。
+	msgRect, ok := h.tester.Find("检查环境卡片宽屏并排与窄屏悬浮切换")
+	if !ok {
+		t.Fatalf("找不到消息文本")
+	}
+	h.tester.ClickAt(msgRect.X+10, msgRect.Y+msgRect.H/2)
+	h.settle()
+	if !h.app.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
+		t.Fatalf("宽屏并排态点击左栏正文不应关闭环境卡片")
+	}
+
+	// 2. 展开左侧边栏（stageW 跌破 1000px）：自动收起且不覆写 Prefs.Open。
+	h.app.SidebarOpen = true
+	h.settle()
+	if h.tester.HasText(revealLabel) || h.app.EnvCard.DockedActive || h.app.EnvCard.OverlayOpen {
+		t.Fatalf("跌破并排阈值后应自动收起环境卡片: docked=%v overlay=%v", h.app.EnvCard.DockedActive, h.app.EnvCard.OverlayOpen)
+	}
+	if !h.app.Prefs.EnvironmentCardPrefs().Open {
+		t.Fatalf("跌破并排阈值自动收起不得改写宽屏持久化偏好 Prefs.Open")
+	}
+
+	// 3. 窄屏下点击顶栏开关：以带阴影浮层弹出且不挤压消息流宽度。
+	narrowListBefore := view.SelQuote.ListRect.W
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("窄屏点击环境开关失败: %v", err)
+	}
+	h.settle()
+	if !h.app.EnvCard.OverlayOpen || h.app.EnvCard.DockedActive {
+		t.Fatalf("窄屏点击开关应进入悬浮态: overlay=%v docked=%v", h.app.EnvCard.OverlayOpen, h.app.EnvCard.DockedActive)
+	}
+	overlayOpenIn, ok := h.tester.Find(revealLabel)
+	if !ok {
+		t.Fatalf("窄屏悬浮态应渲染 %q", revealLabel)
+	}
+	if math.Abs(float64(view.SelQuote.ListRect.W-narrowListBefore)) > 0.5 {
+		t.Fatalf("窄屏悬浮态不得挤压消息流宽度: before=%.1f after=%.1f", narrowListBefore, view.SelQuote.ListRect.W)
+	}
+	assertCardBottomHasShadow(t, h, overlayOpenIn, "窄屏悬浮态")
+
+	// 窄屏悬浮态点击卡片外部消息区自动关闭。
+	msgRect, ok = h.tester.Find("检查环境卡片宽屏并排与窄屏悬浮切换")
+	if !ok {
+		t.Fatalf("窄屏找不到消息文本")
+	}
+	h.tester.ClickAt(msgRect.X+10, msgRect.Y+msgRect.H/2)
+	h.settle()
+	if h.app.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
+		t.Fatalf("窄屏悬浮态点击卡片外部应自动关闭")
+	}
+
+	// 窄屏悬浮态再次点开后，再点顶栏开关应直接关闭（不被 PressedOutside 抢关重开）。
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("窄屏再次打开悬浮卡片失败: %v", err)
+	}
+	h.settle()
+	if !h.app.EnvCard.OverlayOpen {
+		t.Fatalf("窄屏再次点击开关应打开悬浮卡片")
+	}
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("窄屏再次点击开关关闭失败: %v", err)
+	}
+	h.settle()
+	if h.app.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
+		t.Fatalf("窄屏再次点击顶栏开关应直接关闭悬浮卡片，不得重开")
+	}
+
+	// 窄屏悬浮态按 Esc 关闭，且宽屏偏好 Prefs.Open 依然保留 true。
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("窄屏打开悬浮卡片测 Esc 失败: %v", err)
+	}
+	h.settle()
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
+		t.Fatalf("窄屏悬浮态按 Esc 应关闭悬浮卡片")
+	}
+	if !h.app.Prefs.EnvironmentCardPrefs().Open {
+		t.Fatalf("窄屏悬浮开关与关闭过程不得污染宽屏偏好 Prefs.Open")
+	}
+
+	// 4. 重新收起左侧边栏回到宽屏：自动恢复并排显示。
+	h.app.SidebarOpen = false
+	h.settle()
+	if !h.app.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
+		t.Fatalf("回到宽屏后应依据 Prefs.Open=true 自动恢复并排显示: docked=%v texts=%q", h.app.EnvCard.DockedActive, h.tester.Texts())
+	}
+
+	// 5. 关闭减弱动效验证宽屏开关时中间会话窗的平滑弹簧过渡（非单帧瞬跳）。
+	h.app.Prefs.ReduceMotion = "off"
+	h.settle()
+	openListW := view.SelQuote.ListRect.W
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("关闭宽屏环境卡片测平滑过渡失败: %v", err)
+	}
+	h.tester.Advance(90 * time.Millisecond)
+	h.tester.Frame()
+	midCloseW := view.SelQuote.ListRect.W
+	h.settle()
+	closedListW := view.SelQuote.ListRect.W
+	if !(midCloseW > openListW+20 && midCloseW < closedListW-20) {
+		t.Fatalf("宽屏关闭时消息流宽度应平滑舒展而非单帧瞬跳: open=%.1f mid90ms=%.1f closed=%.1f", openListW, midCloseW, closedListW)
+	}
+
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("重新打开宽屏环境卡片测平滑过渡失败: %v", err)
+	}
+	h.tester.Advance(90 * time.Millisecond)
+	h.tester.Frame()
+	midOpenW := view.SelQuote.ListRect.W
+	h.settle()
+	reopenedW := view.SelQuote.ListRect.W
+	if !(midOpenW < closedListW-20 && midOpenW > reopenedW+20) {
+		t.Fatalf("宽屏打开时消息流宽度应平滑让位而非单帧瞬跳: closed=%.1f mid90ms=%.1f open=%.1f", closedListW, midOpenW, reopenedW)
+	}
+}
+
+func assertCardBottomHasShadow(t *testing.T, h *harness, openInRect ui.Rect, label string) {
+	t.Helper()
+	img := h.tester.Image()
+	if img == nil || img.Bounds().Empty() {
+		t.Fatalf("%s 渲染图像为空", label)
+	}
+	cardBottomY := int(math.Round(float64(openInRect.Y + h.app.EnvCard.LastCardHeight - 6)))
+	sampleX0 := int(math.Round(float64(openInRect.X + 16)))
+	sampleX1 := int(math.Round(float64(openInRect.X + openInRect.W - 16)))
+	// 采样卡片底边下方 1..4px 的柔和阴影带，并与更下方 28..32px 的纯背景对比亮度。
+	shadowLuma := regionMeanLuma(img, sampleX0, cardBottomY+1, sampleX1, cardBottomY+5)
+	bgLuma := regionMeanLuma(img, sampleX0, cardBottomY+28, sampleX1, cardBottomY+34)
+	if shadowLuma >= bgLuma-0.8 {
+		t.Fatalf("%s 环境卡片底边应可见柔和阴影（shadowLuma < bgLuma-0.8）: shadowLuma=%.2f bgLuma=%.2f cardBottomY=%d",
+			label, shadowLuma, bgLuma, cardBottomY)
 	}
 }

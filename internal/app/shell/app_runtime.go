@@ -42,7 +42,7 @@ func (a *app) hasAnyOverlayOpen() bool {
 	return deskbridge.HasModalBackdropOpen(&a.App) || a.HasSessionOverlay() || a.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.ProjectPickerOpen || a.BranchMenuOpen || a.PermMenuOpen || a.ModelMenuOpen ||
 		a.NotifyMenuOpen || a.ContextMenuOpen || a.ThinkingMenuOpen || a.PanelAddMenuOpen ||
-		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.AgentRuntime.Workflow.HasOpenPopover() ||
+		a.QuotePreviewID != "" || a.Ac.Open || a.EnvCard.HasOpenMenu() || a.EnvCard.OverlayOpen || a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
 		(a.Bus.HasDiagnosticsPopoverOpen != nil && a.Bus.HasDiagnosticsPopoverOpen()) ||
 		(a.Bus.HasDiagnosticsModalOpen != nil && a.Bus.HasDiagnosticsModalOpen())

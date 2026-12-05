@@ -236,13 +236,16 @@ func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID s
 	cwd := a.SessionCWD(sessionID)
 	proj := a.ProjectForSession(sessionID)
 	host := envview.Host{
-		SessionID:   sessionID,
-		CWD:         cwd,
-		HasProject:  proj != nil,
-		Running:     a.IsRunning(sessionID),
-		Reduced:     a.ReduceMotion(c),
-		Prefs:       a.Prefs.EnvironmentCardPrefs(),
-		OnSavePrefs: a.saveEnvironmentCardPrefs,
+		SessionID:       sessionID,
+		CWD:             cwd,
+		HasProject:      proj != nil,
+		Running:         a.IsRunning(sessionID),
+		Reduced:         a.ReduceMotion(c),
+		Prefs:           a.Prefs.EnvironmentCardPrefs(),
+		OnSavePrefs:     a.saveEnvironmentCardPrefs,
+		Mode:            envview.ResolveCardMode(a.EnvCard.LastStageWidth),
+		HasOpenSubMenu:  a.AgentRuntime.EnvRuntime.ScriptsMenuOpen,
+		OnCloseSubMenus: func() { a.AgentRuntime.EnvRuntime.CloseMenus() },
 	}
 	if !includeDetails {
 		return host

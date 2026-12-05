@@ -255,10 +255,10 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 				BuildEnvironmentToggle(a, c, p)
 				return
 			}
-			BuildEnvironmentCard(a, c, a.Views["sess-1"], 960, p)
+			BuildEnvironmentCard(a, c, a.Views["sess-1"], 1040, p)
 			BuildEnvironmentOverlays(a, c, p)
 		})
-	}, 960, 640)
+	}, 1040, 640)
 	tester.SetLocale("zh-Hans")
 
 	// 1. 卡片展开：两个插件分区均被合并渲染且 Order=1 排在 Order=90 之前。

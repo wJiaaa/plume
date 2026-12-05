@@ -249,6 +249,9 @@ func (a *app) buildStagePaneTitleControls(c *ui.Context, p theme.Palette, req st
 	a.buildChatTitleControlFor(c, p, req.SessionID, keySuffix, &cp.TitleMenuHandle)
 	ui.Spacer(c).MinWidth(4)
 	if req.SessionID != "" {
+		if req.Focused && cp.StageW > 0 {
+			a.EnvCard.SyncStageWidth(cp.StageW)
+		}
 		deskoverlays.BuildEnvironmentToggleFor(&a.App, c, p, req.SessionID, "split-"+keySuffix+"-", req.Focused)
 	}
 	if req.Split && req.OnClose != nil {

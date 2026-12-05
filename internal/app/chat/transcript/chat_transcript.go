@@ -327,7 +327,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			})
 		})
 
-		if !isChild {
+		if !isChild && !a.EnvCard.DockedActive {
 			if a.Bus.BuildEnvironmentCard != nil {
 				prev := a.RenderPane
 				a.RenderPane = cp

@@ -30,8 +30,9 @@ func BuildToggleScoped(c *ui.Context, p theme.Palette, m locales.Messages, st *S
 	if st == nil {
 		return
 	}
+	effectiveOpen := st.IsEffectiveOpen(host.Mode, host.Prefs)
 	var noted []string
-	if !host.Prefs.Open {
+	if !effectiveOpen {
 		noted = CollectAttention(host.Prefs, sections)
 	}
 	label := buildToggleLabel(m.EnvToggleLabel(), noted)
@@ -40,7 +41,11 @@ func BuildToggleScoped(c *ui.Context, p theme.Palette, m locales.Messages, st *S
 	if bindHandle {
 		handle = &st.ToggleBtn
 	}
-	ui.Box(c.Key(keyPrefix+"env-toggle-wrap")).Size(theme.HeightMD, theme.HeightMD).Shrink(0).Children(func() {
+	wrap := ui.Box(c.Key(keyPrefix+"env-toggle-wrap")).Size(theme.HeightMD, theme.HeightMD).Shrink(0)
+	if bindHandle {
+		st.TogglePressedInside = wrap.PressedInside()
+	}
+	wrap.Children(func() {
 		action.IconButton(c, p, action.IconSpec{
 			Key:         keyPrefix + "env-toggle",
 			Icon:        icons.SquareMenu,
@@ -49,16 +54,29 @@ func BuildToggleScoped(c *ui.Context, p theme.Palette, m locales.Messages, st *S
 			Size:        theme.HeightMD,
 			IconSize:    toggleIconSize,
 			Radius:      p.RBtn,
-			Active:      host.Prefs.Open,
-			Expanded:    host.Prefs.Open,
+			Active:      effectiveOpen,
+			Expanded:    effectiveOpen,
 			HasExpanded: true,
 			ShrinkZero:  true,
 			Handle:      handle,
 			OnClick: func() {
+				if host.Mode == ModeOverlay {
+					st.OverlayOpen = !st.OverlayOpen
+					if !st.OverlayOpen {
+						st.CloseMenus()
+						if host.OnCloseSubMenus != nil {
+							host.OnCloseSubMenus()
+						}
+					}
+					return
+				}
 				next := host.Prefs.Normalized()
 				next.Open = !next.Open
 				if !next.Open {
 					st.CloseMenus()
+					if host.OnCloseSubMenus != nil {
+						host.OnCloseSubMenus()
+					}
 				}
 				if host.OnSavePrefs != nil {
 					host.OnSavePrefs(next)
