@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证默认注册的全部 9 个进程内原生内置插件均已激活就绪（含 Phase 9 SSH 运维台与使用统计）。
+	// 验证默认注册的全部 11 个进程内原生内置插件均已激活就绪。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -508,6 +508,8 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.scheduled",
 		"plume.ssh",
 		"plume.usage",
+		"plume.browser",
+		"plume.preview",
 	}
 	if got := len(reg.Catalog(locales.In("zh-Hans"))); got != len(wantIDs) {
 		t.Fatalf("expected %d default builtin plugins in catalog, got %d", len(wantIDs), got)
@@ -516,9 +518,23 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		if !reg.IsEnabled(id) {
 			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
 		}
-		if id != "plume.split-view" && reg.SettingsContributorFor(id) == nil {
+		if id != "plume.split-view" && id != "plume.preview" && reg.SettingsContributorFor(id) == nil {
 			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
 		}
+	}
+	// plume.browser 不可停用（CanDisable: false）。
+	if err := SetPluginEnabled(a, "plume.browser", false); err == nil {
+		t.Fatal("expected plume.browser to reject disabling (CanDisable=false)")
+	}
+	// plume.preview 可热停用并重新启用。
+	if err := SetPluginEnabled(a, "plume.preview", false); err != nil {
+		t.Fatalf("disable plume.preview failed: %v", err)
+	}
+	if reg.IsEnabled("plume.preview") {
+		t.Fatal("expected plume.preview disabled")
+	}
+	if err := SetPluginEnabled(a, "plume.preview", true); err != nil {
+		t.Fatalf("re-enable plume.preview failed: %v", err)
 	}
 	if len(reg.RailPageContributors()) != 2 {
 		t.Fatalf("expected 2 RailPageContributors (plume.scheduled + plume.ssh), got %d", len(reg.RailPageContributors()))

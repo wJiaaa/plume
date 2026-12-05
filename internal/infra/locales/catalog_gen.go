@@ -21188,3 +21188,817 @@ func UsageEmpty() string { return In(i18n.Locale()).UsageEmpty() }
 func (msgs Messages) UsageEmpty() string {
 	return Catalog.Format(msgs.locale, "usageEmpty", nil)
 }
+
+// BrowserPluginName says "内置浏览器"
+// in the language the app shows.
+func BrowserPluginName() string { return In(i18n.Locale()).BrowserPluginName() }
+
+// BrowserPluginName says "内置浏览器"
+// in the language of msgs.
+func (msgs Messages) BrowserPluginName() string {
+	return Catalog.Format(msgs.locale, "browserPluginName", nil)
+}
+
+// BrowserPluginDesc says "在右侧面板内直接浏览网页、调试元素，并为 Agent 提供受控网页交互工具。"
+// in the language the app shows.
+func BrowserPluginDesc() string { return In(i18n.Locale()).BrowserPluginDesc() }
+
+// BrowserPluginDesc says "在右侧面板内直接浏览网页、调试元素，并为 Agent 提供受控网页交互工具。"
+// in the language of msgs.
+func (msgs Messages) BrowserPluginDesc() string {
+	return Catalog.Format(msgs.locale, "browserPluginDesc", nil)
+}
+
+// BrowserPanelTitle says "浏览器"
+// in the language the app shows.
+func BrowserPanelTitle() string { return In(i18n.Locale()).BrowserPanelTitle() }
+
+// BrowserPanelTitle says "浏览器"
+// in the language of msgs.
+func (msgs Messages) BrowserPanelTitle() string {
+	return Catalog.Format(msgs.locale, "browserPanelTitle", nil)
+}
+
+// BrowserPanelDesc says "在工作区旁打开网页与本地 HTML 文档"
+// in the language the app shows.
+func BrowserPanelDesc() string { return In(i18n.Locale()).BrowserPanelDesc() }
+
+// BrowserPanelDesc says "在工作区旁打开网页与本地 HTML 文档"
+// in the language of msgs.
+func (msgs Messages) BrowserPanelDesc() string {
+	return Catalog.Format(msgs.locale, "browserPanelDesc", nil)
+}
+
+// BrowserNewTab says "新建标签页"
+// in the language the app shows.
+func BrowserNewTab() string { return In(i18n.Locale()).BrowserNewTab() }
+
+// BrowserNewTab says "新建标签页"
+// in the language of msgs.
+func (msgs Messages) BrowserNewTab() string {
+	return Catalog.Format(msgs.locale, "browserNewTab", nil)
+}
+
+// BrowserCloseTab says "关闭标签页"
+// in the language the app shows.
+func BrowserCloseTab() string { return In(i18n.Locale()).BrowserCloseTab() }
+
+// BrowserCloseTab says "关闭标签页"
+// in the language of msgs.
+func (msgs Messages) BrowserCloseTab() string {
+	return Catalog.Format(msgs.locale, "browserCloseTab", nil)
+}
+
+// BrowserBack says "后退"
+// in the language the app shows.
+func BrowserBack() string { return In(i18n.Locale()).BrowserBack() }
+
+// BrowserBack says "后退"
+// in the language of msgs.
+func (msgs Messages) BrowserBack() string {
+	return Catalog.Format(msgs.locale, "browserBack", nil)
+}
+
+// BrowserForward says "前进"
+// in the language the app shows.
+func BrowserForward() string { return In(i18n.Locale()).BrowserForward() }
+
+// BrowserForward says "前进"
+// in the language of msgs.
+func (msgs Messages) BrowserForward() string {
+	return Catalog.Format(msgs.locale, "browserForward", nil)
+}
+
+// BrowserReload says "刷新"
+// in the language the app shows.
+func BrowserReload() string { return In(i18n.Locale()).BrowserReload() }
+
+// BrowserReload says "刷新"
+// in the language of msgs.
+func (msgs Messages) BrowserReload() string {
+	return Catalog.Format(msgs.locale, "browserReload", nil)
+}
+
+// BrowserAddressPlaceholder says "输入网址、本地 .html 路径或搜索关键词…"
+// in the language the app shows.
+func BrowserAddressPlaceholder() string { return In(i18n.Locale()).BrowserAddressPlaceholder() }
+
+// BrowserAddressPlaceholder says "输入网址、本地 .html 路径或搜索关键词…"
+// in the language of msgs.
+func (msgs Messages) BrowserAddressPlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserAddressPlaceholder", nil)
+}
+
+// BrowserEmptyTitle says "内置浏览器"
+// in the language the app shows.
+func BrowserEmptyTitle() string { return In(i18n.Locale()).BrowserEmptyTitle() }
+
+// BrowserEmptyTitle says "内置浏览器"
+// in the language of msgs.
+func (msgs Messages) BrowserEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "browserEmptyTitle", nil)
+}
+
+// BrowserEmptySubtitle says "输入网址开始浏览，或点选下方已收藏书签"
+// in the language the app shows.
+func BrowserEmptySubtitle() string { return In(i18n.Locale()).BrowserEmptySubtitle() }
+
+// BrowserEmptySubtitle says "输入网址开始浏览，或点选下方已收藏书签"
+// in the language of msgs.
+func (msgs Messages) BrowserEmptySubtitle() string {
+	return Catalog.Format(msgs.locale, "browserEmptySubtitle", nil)
+}
+
+// BrowserBookmarksTitle says "书签"
+// in the language the app shows.
+func BrowserBookmarksTitle() string { return In(i18n.Locale()).BrowserBookmarksTitle() }
+
+// BrowserBookmarksTitle says "书签"
+// in the language of msgs.
+func (msgs Messages) BrowserBookmarksTitle() string {
+	return Catalog.Format(msgs.locale, "browserBookmarksTitle", nil)
+}
+
+// BrowserBookmarkAdd says "收藏当前页"
+// in the language the app shows.
+func BrowserBookmarkAdd() string { return In(i18n.Locale()).BrowserBookmarkAdd() }
+
+// BrowserBookmarkAdd says "收藏当前页"
+// in the language of msgs.
+func (msgs Messages) BrowserBookmarkAdd() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkAdd", nil)
+}
+
+// BrowserBookmarkRemove says "取消收藏"
+// in the language the app shows.
+func BrowserBookmarkRemove() string { return In(i18n.Locale()).BrowserBookmarkRemove() }
+
+// BrowserBookmarkRemove says "取消收藏"
+// in the language of msgs.
+func (msgs Messages) BrowserBookmarkRemove() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkRemove", nil)
+}
+
+// BrowserBookmarkEmpty says "尚未添加任何书签"
+// in the language the app shows.
+func BrowserBookmarkEmpty() string { return In(i18n.Locale()).BrowserBookmarkEmpty() }
+
+// BrowserBookmarkEmpty says "尚未添加任何书签"
+// in the language of msgs.
+func (msgs Messages) BrowserBookmarkEmpty() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkEmpty", nil)
+}
+
+// BrowserBookmarkTitlePlaceholder says "书签名称"
+// in the language the app shows.
+func BrowserBookmarkTitlePlaceholder() string {
+	return In(i18n.Locale()).BrowserBookmarkTitlePlaceholder()
+}
+
+// BrowserBookmarkTitlePlaceholder says "书签名称"
+// in the language of msgs.
+func (msgs Messages) BrowserBookmarkTitlePlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkTitlePlaceholder", nil)
+}
+
+// BrowserBookmarkUrlPlaceholder says "https://example.com"
+// in the language the app shows.
+func BrowserBookmarkUrlPlaceholder() string { return In(i18n.Locale()).BrowserBookmarkUrlPlaceholder() }
+
+// BrowserBookmarkUrlPlaceholder says "https://example.com"
+// in the language of msgs.
+func (msgs Messages) BrowserBookmarkUrlPlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkUrlPlaceholder", nil)
+}
+
+// BrowserViewportLabel says "视口与缩放"
+// in the language the app shows.
+func BrowserViewportLabel() string { return In(i18n.Locale()).BrowserViewportLabel() }
+
+// BrowserViewportLabel says "视口与缩放"
+// in the language of msgs.
+func (msgs Messages) BrowserViewportLabel() string {
+	return Catalog.Format(msgs.locale, "browserViewportLabel", nil)
+}
+
+// BrowserViewportResponsive says "自适应"
+// in the language the app shows.
+func BrowserViewportResponsive() string { return In(i18n.Locale()).BrowserViewportResponsive() }
+
+// BrowserViewportResponsive says "自适应"
+// in the language of msgs.
+func (msgs Messages) BrowserViewportResponsive() string {
+	return Catalog.Format(msgs.locale, "browserViewportResponsive", nil)
+}
+
+// BrowserViewportDesktop says "桌面 1280×800"
+// in the language the app shows.
+func BrowserViewportDesktop() string { return In(i18n.Locale()).BrowserViewportDesktop() }
+
+// BrowserViewportDesktop says "桌面 1280×800"
+// in the language of msgs.
+func (msgs Messages) BrowserViewportDesktop() string {
+	return Catalog.Format(msgs.locale, "browserViewportDesktop", nil)
+}
+
+// BrowserViewportTablet says "平板 768×1024"
+// in the language the app shows.
+func BrowserViewportTablet() string { return In(i18n.Locale()).BrowserViewportTablet() }
+
+// BrowserViewportTablet says "平板 768×1024"
+// in the language of msgs.
+func (msgs Messages) BrowserViewportTablet() string {
+	return Catalog.Format(msgs.locale, "browserViewportTablet", nil)
+}
+
+// BrowserViewportMobile says "手机 390×844"
+// in the language the app shows.
+func BrowserViewportMobile() string { return In(i18n.Locale()).BrowserViewportMobile() }
+
+// BrowserViewportMobile says "手机 390×844"
+// in the language of msgs.
+func (msgs Messages) BrowserViewportMobile() string {
+	return Catalog.Format(msgs.locale, "browserViewportMobile", nil)
+}
+
+// BrowserZoomLabel says "缩放"
+// in the language the app shows.
+func BrowserZoomLabel() string { return In(i18n.Locale()).BrowserZoomLabel() }
+
+// BrowserZoomLabel says "缩放"
+// in the language of msgs.
+func (msgs Messages) BrowserZoomLabel() string {
+	return Catalog.Format(msgs.locale, "browserZoomLabel", nil)
+}
+
+// BrowserDevTools says "开发者工具"
+// in the language the app shows.
+func BrowserDevTools() string { return In(i18n.Locale()).BrowserDevTools() }
+
+// BrowserDevTools says "开发者工具"
+// in the language of msgs.
+func (msgs Messages) BrowserDevTools() string {
+	return Catalog.Format(msgs.locale, "browserDevTools", nil)
+}
+
+// BrowserInspect says "检查元素"
+// in the language the app shows.
+func BrowserInspect() string { return In(i18n.Locale()).BrowserInspect() }
+
+// BrowserInspect says "检查元素"
+// in the language of msgs.
+func (msgs Messages) BrowserInspect() string {
+	return Catalog.Format(msgs.locale, "browserInspect", nil)
+}
+
+// BrowserInspectActive says "点击页面中的元素以捕获选择器与样式…"
+// in the language the app shows.
+func BrowserInspectActive() string { return In(i18n.Locale()).BrowserInspectActive() }
+
+// BrowserInspectActive says "点击页面中的元素以捕获选择器与样式…"
+// in the language of msgs.
+func (msgs Messages) BrowserInspectActive() string {
+	return Catalog.Format(msgs.locale, "browserInspectActive", nil)
+}
+
+// BrowserInspectTitle says "已选元素"
+// in the language the app shows.
+func BrowserInspectTitle() string { return In(i18n.Locale()).BrowserInspectTitle() }
+
+// BrowserInspectTitle says "已选元素"
+// in the language of msgs.
+func (msgs Messages) BrowserInspectTitle() string {
+	return Catalog.Format(msgs.locale, "browserInspectTitle", nil)
+}
+
+// BrowserInspectSendToAgent says "交给 Agent"
+// in the language the app shows.
+func BrowserInspectSendToAgent() string { return In(i18n.Locale()).BrowserInspectSendToAgent() }
+
+// BrowserInspectSendToAgent says "交给 Agent"
+// in the language of msgs.
+func (msgs Messages) BrowserInspectSendToAgent() string {
+	return Catalog.Format(msgs.locale, "browserInspectSendToAgent", nil)
+}
+
+// BrowserInspectSentToast says "已将元素上下文与截图填入输入框草稿"
+// in the language the app shows.
+func BrowserInspectSentToast() string { return In(i18n.Locale()).BrowserInspectSentToast() }
+
+// BrowserInspectSentToast says "已将元素上下文与截图填入输入框草稿"
+// in the language of msgs.
+func (msgs Messages) BrowserInspectSentToast() string {
+	return Catalog.Format(msgs.locale, "browserInspectSentToast", nil)
+}
+
+// BrowserInspectCancel says "取消检查"
+// in the language the app shows.
+func BrowserInspectCancel() string { return In(i18n.Locale()).BrowserInspectCancel() }
+
+// BrowserInspectCancel says "取消检查"
+// in the language of msgs.
+func (msgs Messages) BrowserInspectCancel() string {
+	return Catalog.Format(msgs.locale, "browserInspectCancel", nil)
+}
+
+// BrowserOpenExternal says "在系统浏览器中打开"
+// in the language the app shows.
+func BrowserOpenExternal() string { return In(i18n.Locale()).BrowserOpenExternal() }
+
+// BrowserOpenExternal says "在系统浏览器中打开"
+// in the language of msgs.
+func (msgs Messages) BrowserOpenExternal() string {
+	return Catalog.Format(msgs.locale, "browserOpenExternal", nil)
+}
+
+// BrowserSchemeBlocked says "该链接协议不受内置浏览器支持，请交由系统浏览器打开。"
+// in the language the app shows.
+func BrowserSchemeBlocked() string { return In(i18n.Locale()).BrowserSchemeBlocked() }
+
+// BrowserSchemeBlocked says "该链接协议不受内置浏览器支持，请交由系统浏览器打开。"
+// in the language of msgs.
+func (msgs Messages) BrowserSchemeBlocked() string {
+	return Catalog.Format(msgs.locale, "browserSchemeBlocked", nil)
+}
+
+// BrowserWebViewUnavailable says "当前运行环境未启用原生 WebView，浏览器视图已降级为只读状态。"
+// in the language the app shows.
+func BrowserWebViewUnavailable() string { return In(i18n.Locale()).BrowserWebViewUnavailable() }
+
+// BrowserWebViewUnavailable says "当前运行环境未启用原生 WebView，浏览器视图已降级为只读状态。"
+// in the language of msgs.
+func (msgs Messages) BrowserWebViewUnavailable() string {
+	return Catalog.Format(msgs.locale, "browserWebViewUnavailable", nil)
+}
+
+// BrowserCrashTitle says "页面渲染进程意外中断"
+// in the language the app shows.
+func BrowserCrashTitle() string { return In(i18n.Locale()).BrowserCrashTitle() }
+
+// BrowserCrashTitle says "页面渲染进程意外中断"
+// in the language of msgs.
+func (msgs Messages) BrowserCrashTitle() string {
+	return Catalog.Format(msgs.locale, "browserCrashTitle", nil)
+}
+
+// BrowserCrashReload says "重新加载页面"
+// in the language the app shows.
+func BrowserCrashReload() string { return In(i18n.Locale()).BrowserCrashReload() }
+
+// BrowserCrashReload says "重新加载页面"
+// in the language of msgs.
+func (msgs Messages) BrowserCrashReload() string {
+	return Catalog.Format(msgs.locale, "browserCrashReload", nil)
+}
+
+// BrowserCmdOpen says "打开内置浏览器"
+// in the language the app shows.
+func BrowserCmdOpen() string { return In(i18n.Locale()).BrowserCmdOpen() }
+
+// BrowserCmdOpen says "打开内置浏览器"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdOpen() string {
+	return Catalog.Format(msgs.locale, "browserCmdOpen", nil)
+}
+
+// BrowserCmdNewTab says "新建浏览器标签页"
+// in the language the app shows.
+func BrowserCmdNewTab() string { return In(i18n.Locale()).BrowserCmdNewTab() }
+
+// BrowserCmdNewTab says "新建浏览器标签页"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdNewTab() string {
+	return Catalog.Format(msgs.locale, "browserCmdNewTab", nil)
+}
+
+// BrowserCmdToggleDevTools says "切换浏览器开发者工具"
+// in the language the app shows.
+func BrowserCmdToggleDevTools() string { return In(i18n.Locale()).BrowserCmdToggleDevTools() }
+
+// BrowserCmdToggleDevTools says "切换浏览器开发者工具"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdToggleDevTools() string {
+	return Catalog.Format(msgs.locale, "browserCmdToggleDevTools", nil)
+}
+
+// BrowserCmdOpenSettings says "打开浏览器设置"
+// in the language the app shows.
+func BrowserCmdOpenSettings() string { return In(i18n.Locale()).BrowserCmdOpenSettings() }
+
+// BrowserCmdOpenSettings says "打开浏览器设置"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdOpenSettings() string {
+	return Catalog.Format(msgs.locale, "browserCmdOpenSettings", nil)
+}
+
+// BrowserSettingsDefaultOpenTitle says "默认在内置浏览器打开链接"
+// in the language the app shows.
+func BrowserSettingsDefaultOpenTitle() string {
+	return In(i18n.Locale()).BrowserSettingsDefaultOpenTitle()
+}
+
+// BrowserSettingsDefaultOpenTitle says "默认在内置浏览器打开链接"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsDefaultOpenTitle() string {
+	return Catalog.Format(msgs.locale, "browserSettingsDefaultOpenTitle", nil)
+}
+
+// BrowserSettingsDefaultOpenDesc says "开启后，应用内点击 http/https 链接将优先在内置浏览器打开；按住 Shift …"
+// in the language the app shows.
+func BrowserSettingsDefaultOpenDesc() string {
+	return In(i18n.Locale()).BrowserSettingsDefaultOpenDesc()
+}
+
+// BrowserSettingsDefaultOpenDesc says "开启后，应用内点击 http/https 链接将优先在内置浏览器打开；按住 Shift …"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsDefaultOpenDesc() string {
+	return Catalog.Format(msgs.locale, "browserSettingsDefaultOpenDesc", nil)
+}
+
+// BrowserSettingsSearchEngineTitle says "默认搜索引擎"
+// in the language the app shows.
+func BrowserSettingsSearchEngineTitle() string {
+	return In(i18n.Locale()).BrowserSettingsSearchEngineTitle()
+}
+
+// BrowserSettingsSearchEngineTitle says "默认搜索引擎"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsSearchEngineTitle() string {
+	return Catalog.Format(msgs.locale, "browserSettingsSearchEngineTitle", nil)
+}
+
+// BrowserSettingsSearchEngineDesc says "在地址栏输入普通关键词时使用的搜索引擎。"
+// in the language the app shows.
+func BrowserSettingsSearchEngineDesc() string {
+	return In(i18n.Locale()).BrowserSettingsSearchEngineDesc()
+}
+
+// BrowserSettingsSearchEngineDesc says "在地址栏输入普通关键词时使用的搜索引擎。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsSearchEngineDesc() string {
+	return Catalog.Format(msgs.locale, "browserSettingsSearchEngineDesc", nil)
+}
+
+// BrowserSettingsCustomSearchPlaceholder says "https://example.com/search?q=%s"
+// in the language the app shows.
+func BrowserSettingsCustomSearchPlaceholder() string {
+	return In(i18n.Locale()).BrowserSettingsCustomSearchPlaceholder()
+}
+
+// BrowserSettingsCustomSearchPlaceholder says "https://example.com/search?q=%s"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsCustomSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserSettingsCustomSearchPlaceholder", nil)
+}
+
+// BrowserSettingsBookmarksTitle says "书签管理"
+// in the language the app shows.
+func BrowserSettingsBookmarksTitle() string { return In(i18n.Locale()).BrowserSettingsBookmarksTitle() }
+
+// BrowserSettingsBookmarksTitle says "书签管理"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsBookmarksTitle() string {
+	return Catalog.Format(msgs.locale, "browserSettingsBookmarksTitle", nil)
+}
+
+// BrowserSettingsBookmarksDesc says "在地址栏联想与空标签页快速访问的常用网址。"
+// in the language the app shows.
+func BrowserSettingsBookmarksDesc() string { return In(i18n.Locale()).BrowserSettingsBookmarksDesc() }
+
+// BrowserSettingsBookmarksDesc says "在地址栏联想与空标签页快速访问的常用网址。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsBookmarksDesc() string {
+	return Catalog.Format(msgs.locale, "browserSettingsBookmarksDesc", nil)
+}
+
+// BrowserSettingsChromeSyncTitle says "同步 macOS Chrome 登录状态"
+// in the language the app shows.
+func BrowserSettingsChromeSyncTitle() string {
+	return In(i18n.Locale()).BrowserSettingsChromeSyncTitle()
+}
+
+// BrowserSettingsChromeSyncTitle says "同步 macOS Chrome 登录状态"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeSyncTitle() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeSyncTitle", nil)
+}
+
+// BrowserSettingsChromeSyncDesc says "每 15 秒单向同步未分区 Chrome Cookie 至内置浏览器（仅 macOS…"
+// in the language the app shows.
+func BrowserSettingsChromeSyncDesc() string { return In(i18n.Locale()).BrowserSettingsChromeSyncDesc() }
+
+// BrowserSettingsChromeSyncDesc says "每 15 秒单向同步未分区 Chrome Cookie 至内置浏览器（仅 macOS…"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeSyncDesc() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeSyncDesc", nil)
+}
+
+// BrowserSettingsChromeSyncUnsupported says "Chrome 登录态同步仅在 macOS 上可用。"
+// in the language the app shows.
+func BrowserSettingsChromeSyncUnsupported() string {
+	return In(i18n.Locale()).BrowserSettingsChromeSyncUnsupported()
+}
+
+// BrowserSettingsChromeSyncUnsupported says "Chrome 登录态同步仅在 macOS 上可用。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeSyncUnsupported() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeSyncUnsupported", nil)
+}
+
+// BrowserSettingsChromeFdaNeeded says "需要授予 macOS「完全磁盘访问权限」以读取 Chrome Cookies。"
+// in the language the app shows.
+func BrowserSettingsChromeFdaNeeded() string {
+	return In(i18n.Locale()).BrowserSettingsChromeFdaNeeded()
+}
+
+// BrowserSettingsChromeFdaNeeded says "需要授予 macOS「完全磁盘访问权限」以读取 Chrome Cookies。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeFdaNeeded() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeFdaNeeded", nil)
+}
+
+// BrowserSettingsChromeFdaGuide says "前往系统设置授权"
+// in the language the app shows.
+func BrowserSettingsChromeFdaGuide() string { return In(i18n.Locale()).BrowserSettingsChromeFdaGuide() }
+
+// BrowserSettingsChromeFdaGuide says "前往系统设置授权"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeFdaGuide() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeFdaGuide", nil)
+}
+
+// BrowserSettingsChromeSyncNow says "立即同步"
+// in the language the app shows.
+func BrowserSettingsChromeSyncNow() string { return In(i18n.Locale()).BrowserSettingsChromeSyncNow() }
+
+// BrowserSettingsChromeSyncNow says "立即同步"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeSyncNow() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeSyncNow", nil)
+}
+
+// BrowserSettingsClearDataBtn says "清除内置浏览器站点数据"
+// in the language the app shows.
+func BrowserSettingsClearDataBtn() string { return In(i18n.Locale()).BrowserSettingsClearDataBtn() }
+
+// BrowserSettingsClearDataBtn says "清除内置浏览器站点数据"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsClearDataBtn() string {
+	return Catalog.Format(msgs.locale, "browserSettingsClearDataBtn", nil)
+}
+
+// BrowserSettingsClearDataConfirmTitle says "清除内置浏览器数据？"
+// in the language the app shows.
+func BrowserSettingsClearDataConfirmTitle() string {
+	return In(i18n.Locale()).BrowserSettingsClearDataConfirmTitle()
+}
+
+// BrowserSettingsClearDataConfirmTitle says "清除内置浏览器数据？"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsClearDataConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "browserSettingsClearDataConfirmTitle", nil)
+}
+
+// BrowserSettingsClearDataConfirmBody says "将清除独立分区内的全部 Cookie、缓存与本地存储，不会影响系统浏览器。"
+// in the language the app shows.
+func BrowserSettingsClearDataConfirmBody() string {
+	return In(i18n.Locale()).BrowserSettingsClearDataConfirmBody()
+}
+
+// BrowserSettingsClearDataConfirmBody says "将清除独立分区内的全部 Cookie、缓存与本地存储，不会影响系统浏览器。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsClearDataConfirmBody() string {
+	return Catalog.Format(msgs.locale, "browserSettingsClearDataConfirmBody", nil)
+}
+
+// BrowserSettingsClearDataConfirmOk says "确认清除"
+// in the language the app shows.
+func BrowserSettingsClearDataConfirmOk() string {
+	return In(i18n.Locale()).BrowserSettingsClearDataConfirmOk()
+}
+
+// BrowserSettingsClearDataConfirmOk says "确认清除"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsClearDataConfirmOk() string {
+	return Catalog.Format(msgs.locale, "browserSettingsClearDataConfirmOk", nil)
+}
+
+// BrowserSettingsClearDataDone says "已清除内置浏览器站点数据"
+// in the language the app shows.
+func BrowserSettingsClearDataDone() string { return In(i18n.Locale()).BrowserSettingsClearDataDone() }
+
+// BrowserSettingsClearDataDone says "已清除内置浏览器站点数据"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsClearDataDone() string {
+	return Catalog.Format(msgs.locale, "browserSettingsClearDataDone", nil)
+}
+
+// PreviewWebPluginName says "交互网页预览"
+// in the language the app shows.
+func PreviewWebPluginName() string { return In(i18n.Locale()).PreviewWebPluginName() }
+
+// PreviewWebPluginName says "交互网页预览"
+// in the language of msgs.
+func (msgs Messages) PreviewWebPluginName() string {
+	return Catalog.Format(msgs.locale, "previewWebPluginName", nil)
+}
+
+// PreviewWebPluginDesc says "在回复内直接渲染沙箱隔离的交互式 HTML/JS/CSS 卡片、旋钮调参与整页截图。"
+// in the language the app shows.
+func PreviewWebPluginDesc() string { return In(i18n.Locale()).PreviewWebPluginDesc() }
+
+// PreviewWebPluginDesc says "在回复内直接渲染沙箱隔离的交互式 HTML/JS/CSS 卡片、旋钮调参与整页截图。"
+// in the language of msgs.
+func (msgs Messages) PreviewWebPluginDesc() string {
+	return Catalog.Format(msgs.locale, "previewWebPluginDesc", nil)
+}
+
+// PreviewWebPanelTitle says "交互预览"
+// in the language the app shows.
+func PreviewWebPanelTitle() string { return In(i18n.Locale()).PreviewWebPanelTitle() }
+
+// PreviewWebPanelTitle says "交互预览"
+// in the language of msgs.
+func (msgs Messages) PreviewWebPanelTitle() string {
+	return Catalog.Format(msgs.locale, "previewWebPanelTitle", nil)
+}
+
+// PreviewWebPanelDesc says "在右侧面板查看并交互式调试回复内的网页"
+// in the language the app shows.
+func PreviewWebPanelDesc() string { return In(i18n.Locale()).PreviewWebPanelDesc() }
+
+// PreviewWebPanelDesc says "在右侧面板查看并交互式调试回复内的网页"
+// in the language of msgs.
+func (msgs Messages) PreviewWebPanelDesc() string {
+	return Catalog.Format(msgs.locale, "previewWebPanelDesc", nil)
+}
+
+// PreviewWebDraftBadge says "正在生成无脚本草稿…"
+// in the language the app shows.
+func PreviewWebDraftBadge() string { return In(i18n.Locale()).PreviewWebDraftBadge() }
+
+// PreviewWebDraftBadge says "正在生成无脚本草稿…"
+// in the language of msgs.
+func (msgs Messages) PreviewWebDraftBadge() string {
+	return Catalog.Format(msgs.locale, "previewWebDraftBadge", nil)
+}
+
+// PreviewWebClickToActivate says "点击激活交互"
+// in the language the app shows.
+func PreviewWebClickToActivate() string { return In(i18n.Locale()).PreviewWebClickToActivate() }
+
+// PreviewWebClickToActivate says "点击激活交互"
+// in the language of msgs.
+func (msgs Messages) PreviewWebClickToActivate() string {
+	return Catalog.Format(msgs.locale, "previewWebClickToActivate", nil)
+}
+
+// PreviewWebMoveToPanel says "移入右侧面板"
+// in the language the app shows.
+func PreviewWebMoveToPanel() string { return In(i18n.Locale()).PreviewWebMoveToPanel() }
+
+// PreviewWebMoveToPanel says "移入右侧面板"
+// in the language of msgs.
+func (msgs Messages) PreviewWebMoveToPanel() string {
+	return Catalog.Format(msgs.locale, "previewWebMoveToPanel", nil)
+}
+
+// PreviewWebMovedToPanelNotice says "已在右侧面板打开实时交互视图"
+// in the language the app shows.
+func PreviewWebMovedToPanelNotice() string { return In(i18n.Locale()).PreviewWebMovedToPanelNotice() }
+
+// PreviewWebMovedToPanelNotice says "已在右侧面板打开实时交互视图"
+// in the language of msgs.
+func (msgs Messages) PreviewWebMovedToPanelNotice() string {
+	return Catalog.Format(msgs.locale, "previewWebMovedToPanelNotice", nil)
+}
+
+// PreviewWebReturnToChat says "切回对话流"
+// in the language the app shows.
+func PreviewWebReturnToChat() string { return In(i18n.Locale()).PreviewWebReturnToChat() }
+
+// PreviewWebReturnToChat says "切回对话流"
+// in the language of msgs.
+func (msgs Messages) PreviewWebReturnToChat() string {
+	return Catalog.Format(msgs.locale, "previewWebReturnToChat", nil)
+}
+
+// PreviewWebCopyFullPage says "复制整页"
+// in the language the app shows.
+func PreviewWebCopyFullPage() string { return In(i18n.Locale()).PreviewWebCopyFullPage() }
+
+// PreviewWebCopyFullPage says "复制整页"
+// in the language of msgs.
+func (msgs Messages) PreviewWebCopyFullPage() string {
+	return Catalog.Format(msgs.locale, "previewWebCopyFullPage", nil)
+}
+
+// PreviewWebCopySuccess says "已将整页截图复制到剪贴板"
+// in the language the app shows.
+func PreviewWebCopySuccess() string { return In(i18n.Locale()).PreviewWebCopySuccess() }
+
+// PreviewWebCopySuccess says "已将整页截图复制到剪贴板"
+// in the language of msgs.
+func (msgs Messages) PreviewWebCopySuccess() string {
+	return Catalog.Format(msgs.locale, "previewWebCopySuccess", nil)
+}
+
+// PreviewWebCopyTooTall says "页面高度超过 32767 px，无法拼接为单张 PNG"
+// in the language the app shows.
+func PreviewWebCopyTooTall() string { return In(i18n.Locale()).PreviewWebCopyTooTall() }
+
+// PreviewWebCopyTooTall says "页面高度超过 32767 px，无法拼接为单张 PNG"
+// in the language of msgs.
+func (msgs Messages) PreviewWebCopyTooTall() string {
+	return Catalog.Format(msgs.locale, "previewWebCopyTooTall", nil)
+}
+
+// PreviewWebReload says "重新加载"
+// in the language the app shows.
+func PreviewWebReload() string { return In(i18n.Locale()).PreviewWebReload() }
+
+// PreviewWebReload says "重新加载"
+// in the language of msgs.
+func (msgs Messages) PreviewWebReload() string {
+	return Catalog.Format(msgs.locale, "previewWebReload", nil)
+}
+
+// PreviewWebTweakToggle says "参数旋钮"
+// in the language the app shows.
+func PreviewWebTweakToggle() string { return In(i18n.Locale()).PreviewWebTweakToggle() }
+
+// PreviewWebTweakToggle says "参数旋钮"
+// in the language of msgs.
+func (msgs Messages) PreviewWebTweakToggle() string {
+	return Catalog.Format(msgs.locale, "previewWebTweakToggle", nil)
+}
+
+// PreviewWebTweakSend says "发送修改"
+// in the language the app shows.
+func PreviewWebTweakSend() string { return In(i18n.Locale()).PreviewWebTweakSend() }
+
+// PreviewWebTweakSend says "发送修改"
+// in the language of msgs.
+func (msgs Messages) PreviewWebTweakSend() string {
+	return Catalog.Format(msgs.locale, "previewWebTweakSend", nil)
+}
+
+// PreviewWebTweakSent says "已将参数修改发送给模型"
+// in the language the app shows.
+func PreviewWebTweakSent() string { return In(i18n.Locale()).PreviewWebTweakSent() }
+
+// PreviewWebTweakSent says "已将参数修改发送给模型"
+// in the language of msgs.
+func (msgs Messages) PreviewWebTweakSent() string {
+	return Catalog.Format(msgs.locale, "previewWebTweakSent", nil)
+}
+
+// PreviewWebTweakReset says "重置"
+// in the language the app shows.
+func PreviewWebTweakReset() string { return In(i18n.Locale()).PreviewWebTweakReset() }
+
+// PreviewWebTweakReset says "重置"
+// in the language of msgs.
+func (msgs Messages) PreviewWebTweakReset() string {
+	return Catalog.Format(msgs.locale, "previewWebTweakReset", nil)
+}
+
+// PreviewWebCheckPassed says "离屏预检通过"
+// in the language the app shows.
+func PreviewWebCheckPassed() string { return In(i18n.Locale()).PreviewWebCheckPassed() }
+
+// PreviewWebCheckPassed says "离屏预检通过"
+// in the language of msgs.
+func (msgs Messages) PreviewWebCheckPassed() string {
+	return Catalog.Format(msgs.locale, "previewWebCheckPassed", nil)
+}
+
+// PreviewWebCheckFailed says "离屏预检发现错误"
+// in the language the app shows.
+func PreviewWebCheckFailed() string { return In(i18n.Locale()).PreviewWebCheckFailed() }
+
+// PreviewWebCheckFailed says "离屏预检发现错误"
+// in the language of msgs.
+func (msgs Messages) PreviewWebCheckFailed() string {
+	return Catalog.Format(msgs.locale, "previewWebCheckFailed", nil)
+}
+
+// PreviewWebUnavailable says "当前运行环境未启用原生 WebView，已显示静态预览摘要。"
+// in the language the app shows.
+func PreviewWebUnavailable() string { return In(i18n.Locale()).PreviewWebUnavailable() }
+
+// PreviewWebUnavailable says "当前运行环境未启用原生 WebView，已显示静态预览摘要。"
+// in the language of msgs.
+func (msgs Messages) PreviewWebUnavailable() string {
+	return Catalog.Format(msgs.locale, "previewWebUnavailable", nil)
+}
+
+// PreviewWebPausedBlur says "窗口未聚焦，已暂停实时渲染"
+// in the language the app shows.
+func PreviewWebPausedBlur() string { return In(i18n.Locale()).PreviewWebPausedBlur() }
+
+// PreviewWebPausedBlur says "窗口未聚焦，已暂停实时渲染"
+// in the language of msgs.
+func (msgs Messages) PreviewWebPausedBlur() string {
+	return Catalog.Format(msgs.locale, "previewWebPausedBlur", nil)
+}

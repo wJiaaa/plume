@@ -1,0 +1,328 @@
+// tools_schema.go 定义 5 个内置浏览器 Agent 工具的 Schema、参数结构、批处理短路追踪与快照格式化。
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+)
+
+type openInput struct {
+	URL    string `json:"url"`
+	NewTab bool   `json:"newTab,omitempty"`
+}
+
+type actInput struct {
+	TabID    string `json:"tabId,omitempty"`
+	Action   string `json:"action"`
+	Selector string `json:"selector,omitempty"`
+	Text     string `json:"text,omitempty"`
+	X        int    `json:"x,omitempty"`
+	Y        int    `json:"y,omitempty"`
+	DX       int    `json:"dx,omitempty"`
+	DY       int    `json:"dy,omitempty"`
+	Key      string `json:"key,omitempty"`
+	Script   string `json:"script,omitempty"`
+	WaitMs   int    `json:"waitMs,omitempty"`
+	Read     bool   `json:"read,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
+	MaxChars int    `json:"maxChars,omitempty"`
+}
+
+type tabsInput struct {
+	Action string `json:"action"`
+	TabID  string `json:"tabId,omitempty"`
+}
+
+type viewportInput struct {
+	TabID  string  `json:"tabId,omitempty"`
+	Preset string  `json:"preset,omitempty"`
+	Width  int     `json:"width,omitempty"`
+	Height int     `json:"height,omitempty"`
+	Zoom   float64 `json:"zoom,omitempty"`
+}
+
+type screenshotInput struct {
+	TabID string `json:"tabId,omitempty"`
+}
+
+// BatchShortCircuit 追踪同一轮同一助手回复中非读浏览器调用的失败状态，遇错即短路同回复后续非读调用。
+type BatchShortCircuit struct {
+	mu     sync.Mutex
+	failed map[string]string
+}
+
+// NewBatchShortCircuit 创建新的批处理短路追踪器。
+func NewBatchShortCircuit() *BatchShortCircuit {
+	return &BatchShortCircuit{failed: map[string]string{}}
+}
+
+func (b *BatchShortCircuit) batchKey(tc *agent.ToolContext) string {
+	if tc == nil {
+		return ""
+	}
+	sid := normalizeSessionID(tc.SessionID)
+	return sid + "\x00" + strings.TrimSpace(tc.TurnID)
+}
+
+// ResetTurn 在新一轮或每步模型调用前清理旧的短路状态。
+func (b *BatchShortCircuit) ResetTurn(sessionID, turnID string) {
+	if b == nil {
+		return
+	}
+	sid := normalizeSessionID(sessionID)
+	b.mu.Lock()
+	if strings.TrimSpace(turnID) == "" {
+		prefix := sid + "\x00"
+		for k := range b.failed {
+			if strings.HasPrefix(k, prefix) {
+				delete(b.failed, k)
+			}
+		}
+	} else {
+		delete(b.failed, sid+"\x00"+strings.TrimSpace(turnID))
+	}
+	b.mu.Unlock()
+}
+
+// Check 返回当前同回复中是否已有前置非读浏览器调用失败。
+func (b *BatchShortCircuit) Check(tc *agent.ToolContext) (string, bool) {
+	if b == nil {
+		return "", false
+	}
+	key := b.batchKey(tc)
+	if key == "" {
+		return "", false
+	}
+	b.mu.Lock()
+	reason, ok := b.failed[key]
+	b.mu.Unlock()
+	return reason, ok
+}
+
+// RecordFailure 记录当前同回复中一次非读调用失败。
+func (b *BatchShortCircuit) RecordFailure(tc *agent.ToolContext, reason string) {
+	if b == nil {
+		return
+	}
+	key := b.batchKey(tc)
+	if key == "" {
+		return
+	}
+	b.mu.Lock()
+	if _, exists := b.failed[key]; !exists {
+		b.failed[key] = strings.TrimSpace(reason)
+	}
+	b.mu.Unlock()
+}
+
+// NewBatchResetHook 返回在每次模型请求前重置同回复短路态的钩子，确保下一模型步可以恢复操作。
+func NewBatchResetHook(sc *BatchShortCircuit) agent.Hook {
+	return agent.Hook{
+		Name: "plume.browser.batch-reset",
+		BeforeModel: func(_ context.Context, history []llm.Message) []llm.Message {
+			if sc != nil {
+				sc.mu.Lock()
+				clear(sc.failed)
+				sc.mu.Unlock()
+			}
+			return history
+		},
+	}
+}
+
+func openToolDef() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        ToolOpen,
+		Description: "Open an http/https URL or validated local single .html file in Plume's built-in browser (requires per-site/file approval), wait up to 5s for content stability, and return page text, up to 120 interactive elements, and sign-in/verification wall signals.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"url":    map[string]any{"type": "string", "description": "Target http/https URL or local .html file path."},
+				"newTab": map[string]any{"type": "boolean", "description": "Open in a new tab instead of reusing the current Agent tab."},
+			},
+			"required": []string{"url"},
+		},
+	}
+}
+
+func actToolDef() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        ToolAct,
+		Description: "Interact with or read a built-in browser tab. Supports read, click, type, hover, scroll, press, eval, wait, back, forward, and reload. Set read=true to return updated text and interactive elements after an action.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tabId":    map[string]any{"type": "string"},
+				"action":   map[string]any{"type": "string", "enum": []string{"read", "click", "type", "hover", "scroll", "press", "eval", "wait", "back", "forward", "reload"}},
+				"selector": map[string]any{"type": "string"},
+				"text":     map[string]any{"type": "string"},
+				"x":        map[string]any{"type": "integer"},
+				"y":        map[string]any{"type": "integer"},
+				"dx":       map[string]any{"type": "integer"},
+				"dy":       map[string]any{"type": "integer"},
+				"key":      map[string]any{"type": "string"},
+				"script":   map[string]any{"type": "string"},
+				"waitMs":   map[string]any{"type": "integer"},
+				"read":     map[string]any{"type": "boolean"},
+				"offset":   map[string]any{"type": "integer"},
+				"maxChars": map[string]any{"type": "integer"},
+			},
+			"required": []string{"action"},
+		},
+	}
+}
+
+func tabsToolDef() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        ToolTabs,
+		Description: "List, switch (Agent target only, without stealing user's active tab), or close built-in browser tabs in the current session.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action": map[string]any{"type": "string", "enum": []string{"list", "switch", "close"}},
+				"tabId":  map[string]any{"type": "string"},
+			},
+			"required": []string{"action"},
+		},
+	}
+}
+
+func viewportToolDef() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        ToolViewport,
+		Description: "Set browser tab zoom factor (0.25..3.0) and viewport preset (responsive, desktop, tablet, mobile) or custom width/height.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tabId":  map[string]any{"type": "string"},
+				"preset": map[string]any{"type": "string", "enum": []string{"responsive", "desktop", "tablet", "mobile"}},
+				"width":  map[string]any{"type": "integer"},
+				"height": map[string]any{"type": "integer"},
+				"zoom":   map[string]any{"type": "number"},
+			},
+		},
+	}
+}
+
+func screenshotToolDef() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        ToolScreenshot,
+		Description: "Capture a PNG screenshot of the active or specified built-in browser tab without requiring extra approval.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tabId": map[string]any{"type": "string"},
+			},
+		},
+	}
+}
+
+func browserToolMeta(name string, kind prompt.ToolKind) prompt.ToolMeta {
+	return prompt.ToolMeta{Name: name, Kind: kind, Plugin: PluginID}
+}
+
+func clampReadParams(offset, maxChars int) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if maxChars <= 0 {
+		maxChars = DefaultReadChars
+	}
+	if maxChars > MaxReadChars {
+		maxChars = MaxReadChars
+	}
+	return offset, maxChars
+}
+
+// PaginateText 按 Unicode rune 切片正文并计算 nextOffset。
+func PaginateText(full string, offset, maxChars int) (slice string, total int, nextOffset int) {
+	offset, maxChars = clampReadParams(offset, maxChars)
+	runes := []rune(full)
+	total = len(runes)
+	if offset >= total {
+		return "", total, 0
+	}
+	end := offset + maxChars
+	if end > total {
+		end = total
+	}
+	if end < total {
+		nextOffset = end
+	}
+	return string(runes[offset:end]), total, nextOffset
+}
+
+// CapInteractiveElements 把可操作元素列表严格截断到 MaxInteractiveElements（120）以内。
+func CapInteractiveElements(els []InteractiveElement) []InteractiveElement {
+	if len(els) <= MaxInteractiveElements {
+		return els
+	}
+	out := make([]InteractiveElement, MaxInteractiveElements)
+	copy(out, els[:MaxInteractiveElements])
+	return out
+}
+
+func formatPageSnapshotOutput(info TabInfo, snap PageSnapshot, outcome *ActOutcome, summary string) agent.ToolOutput {
+	els := CapInteractiveElements(snap.Elements)
+	wall := DetectWall(snap.WallSignals)
+	payload := map[string]any{
+		"tabId":      info.ID,
+		"url":        firstNonEmpty(snap.URL, info.URL),
+		"title":      firstNonEmpty(snap.Title, info.Title),
+		"text":       snap.Text,
+		"totalChars": snap.TotalChars,
+		"offset":     snap.Offset,
+		"elements":   els,
+	}
+	if snap.NextOffset > 0 {
+		payload["nextOffset"] = snap.NextOffset
+	}
+	if snap.FallbackFullPage {
+		payload["fallbackFullPage"] = true
+	}
+	if outcome != nil {
+		payload["actionOk"] = outcome.OK
+		if outcome.Message != "" {
+			payload["actionMessage"] = outcome.Message
+		}
+		if outcome.Value != nil {
+			payload["actionValue"] = outcome.Value
+		}
+	}
+	if wall.Wall != WallNone {
+		payload["wall"] = string(wall.Wall)
+		if wall.Provider != "" {
+			payload["wallProvider"] = wall.Provider
+		}
+		payload["wallReason"] = wall.Reason
+		payload["wallHint"] = wall.Hint
+	}
+	raw, _ := json.Marshal(payload)
+	return agent.ToolOutput{Content: string(raw), Details: raw, Summary: summary}
+}
+
+func shortCircuitOutput(op, reason string) agent.ToolOutput {
+	msg := fmt.Sprintf("已短路 %s：同回复前序浏览器操作已失败（%s），请先检查当前页面状态再继续。", op, reason)
+	return agent.ToolOutput{Content: msg, IsError: true, Summary: "已短路后续浏览器操作"}
+}
+
+func sessionIDFromTC(tc *agent.ToolContext) string {
+	if tc == nil {
+		return ""
+	}
+	return tc.SessionID
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}

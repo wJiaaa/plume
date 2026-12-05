@@ -1,0 +1,173 @@
+// commands.go 实现 plume.browser 的 CommandContributor（⌘T / Win Ctrl+T 新建浏览器标签页与 Cmd+K 快捷命令）
+// 以及展开或切换右侧内置浏览器面板的宿主辅助方法。
+package browser
+
+import (
+	"runtime"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/web/browser"
+	"plume/internal/ui/tokens/icons"
+)
+
+// CmdKEntries 向 Cmd+K 命令面板贡献内置浏览器相关快捷动作。
+func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
+	if !p.enabled.Load() {
+		return nil
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && p.app != nil {
+		sid = p.app.ActiveSessionID()
+	}
+	return []stateplugins.PluginCmdKEntry{
+		{
+			ID:       "browser.open",
+			Group:    m.BrowserPanelTitle(),
+			Title:    m.BrowserCmdOpen(),
+			Keywords: []string{"browser", "web", "url", "浏览器"},
+			Icon:     icons.Compass,
+			Run: func(c *ui.Context) {
+				p.ensurePanelOpen()
+				if c != nil {
+					c.Invalidate()
+				}
+			},
+		},
+		{
+			ID:       "browser.new-tab",
+			Group:    m.BrowserPanelTitle(),
+			Title:    m.BrowserCmdNewTab(),
+			Keywords: []string{"browser", "tab", "new tab", "标签页"},
+			Icon:     icons.Plus,
+			Run: func(c *ui.Context) {
+				p.startNewBlankTab(c, sid)
+			},
+		},
+		{
+			ID:       "browser.devtools",
+			Group:    m.BrowserPanelTitle(),
+			Title:    m.BrowserCmdToggleDevTools(),
+			Keywords: []string{"devtools", "inspector", "开发者工具"},
+			Icon:     icons.Code2,
+			Run: func(_ *ui.Context) {
+				p.toggleActiveDevTools(sid)
+			},
+		},
+		{
+			ID:       "browser.settings",
+			Group:    m.BrowserPanelTitle(),
+			Title:    m.BrowserCmdOpenSettings(),
+			Keywords: []string{"browser", "settings", "bookmarks", "cookies", "浏览器设置"},
+			Icon:     icons.Settings,
+			Run: func(c *ui.Context) {
+				if p.app != nil {
+					p.app.SettingsSection = state.SecBrowser
+					p.app.SettingsOpen = true
+					if c != nil {
+						c.Invalidate()
+					}
+				}
+			},
+		},
+	}
+}
+
+// SlashCommands 内置浏览器不注册斜杠命令。
+func (*Plugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
+
+// HandleGlobalShortcut 拦截 ⌘T（macOS）/ Ctrl+T（Windows/Linux）并在浏览器面板激活时新建空白标签页。
+func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
+	if !p.enabled.Load() || c == nil || p.app == nil {
+		return false
+	}
+	if !p.isBrowserPanelFocusedOrActive() {
+		return false
+	}
+	mod := ui.Cmd
+	if runtime.GOOS != "darwin" {
+		mod = ui.Ctrl
+	}
+	if c.Shortcut(mod, ui.KeyT) {
+		p.startNewBlankTab(c, activeSessionID)
+		return true
+	}
+	return false
+}
+
+func (p *Plugin) isBrowserPanelFocusedOrActive() bool {
+	if p.app == nil {
+		return false
+	}
+	if p.app.PanelOpen {
+		if active := p.app.ActivePanelTab(); active != nil && string(active.Kind) == domain.PanelKind {
+			return true
+		}
+	}
+	for _, pw := range p.app.PanelWindows {
+		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Plugin) startNewBlankTab(c *ui.Context, sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && p.app != nil {
+		sid = p.app.ActiveSessionID()
+	}
+	p.ensurePanelOpen()
+	p.uiMu.Lock()
+	p.addrDrafts[sid] = ""
+	p.addrFocused[sid] = true
+	p.uiMu.Unlock()
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (p *Plugin) toggleActiveDevTools(sessionID string) {
+	tabs := p.mgr.ListTabs(sessionID)
+	for _, t := range tabs {
+		if t.ActiveForUser {
+			if mp, ok := p.mgr.HandleByID(sessionID, t.ID).(*mygoPage); ok {
+				mp.ToggleDevTools()
+			}
+			return
+		}
+	}
+}
+
+func (p *Plugin) ensurePanelOpen() {
+	if p.app == nil {
+		return
+	}
+	a := p.app
+	kind := state.PanelTabKind(domain.PanelKind)
+	if existing := a.FindPanelTabByKind(kind); existing != nil {
+		a.DropActiveStartTab()
+		a.PanelOpen = true
+		a.ActivePanelTabID = existing.Id
+		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+			a.Bus.SyncCurrentSessionPanelPersistence()
+		}
+		return
+	}
+	a.NextPanelTabID++
+	tab := &state.PanelTab{
+		Id:    a.NextPanelTabID,
+		Kind:  kind,
+		Title: locales.In("").BrowserPanelTitle(),
+	}
+	a.PanelOpen = true
+	a.InsertPanelTab(tab)
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+		a.Bus.SyncCurrentSessionPanelPersistence()
+	}
+}

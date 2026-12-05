@@ -1,0 +1,58 @@
+// Package browser 实现 Plume 内置浏览器（plume.browser）的纯领域核心：配置存储、URL 与本地 HTML 安全策略、
+// 每会话 20 页与 3 会话 LRU 保活驱动管理、登录/验证墙检测、5 个 browser_* 原生工具以及 macOS Chrome Cookie 单向同步。
+// 本包零 GUI 依赖，隶属 DOMAIN_OR_BASE。
+// doc.go 定义插件常量、工具名称与 //go:embed 内置 browser 技能说明及提示词钩子。
+package browser
+
+import (
+	_ "embed"
+	"strings"
+
+	"plume/internal/core/agent"
+)
+
+const (
+	// PluginID 是内置浏览器的保留插件标识（不可停用）。
+	PluginID = "plume.browser"
+	// PanelKind 是内置浏览器在右侧多标签面板中的面板类型标识。
+	PanelKind = "browser"
+	// LocalScheme 是受控服务本机单 .html 文件的自定义 WebView 协议名。
+	LocalScheme = "plume-local"
+
+	ToolOpen       = "browser_open"
+	ToolAct        = "browser_act"
+	ToolTabs       = "browser_tabs"
+	ToolViewport   = "browser_viewport"
+	ToolScreenshot = "browser_screenshot"
+
+	// MaxTabsPerSession 限制单个会话内最多同时打开的标签页数量。
+	MaxTabsPerSession = 20
+	// MaxWarmSessions 限制后台保活的最近使用会话数量（不含当前轮正在使用浏览器的会话）。
+	MaxWarmSessions = 3
+	// DefaultReadChars 是单次读取正文默认返回字符上限。
+	DefaultReadChars = 8000
+	// MaxReadChars 是单次读取正文允许的最大字符上限。
+	MaxReadChars = 40000
+	// MaxInteractiveElements 是单次返回页面可操作元素的硬上限。
+	MaxInteractiveElements = 120
+	// DefaultStableWaitMs 是 browser_open 等待正文稳定的最大时长（5 秒）。
+	DefaultStableWaitMs = 5000
+)
+
+//go:embed skill_browser.md
+var builtinSkillMarkdown string
+
+// BuiltinSkillMarkdown 返回内置 browser 技能的 Markdown 正文，供模型与技能目录读取。
+func BuiltinSkillMarkdown() string {
+	return strings.TrimSpace(builtinSkillMarkdown)
+}
+
+// NewSkillPromptHook 返回把内置 browser 技能摘要注入系统提示词的钩子（仅含静态段落，前缀缓存安全）。
+func NewSkillPromptHook() agent.Hook {
+	return agent.Hook{
+		Name: "plume.browser.skill",
+		SystemPrompt: func(_ string, _ []string) string {
+			return BuiltinSkillMarkdown()
+		},
+	}
+}

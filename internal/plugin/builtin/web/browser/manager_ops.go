@@ -1,0 +1,253 @@
+// manager_ops.go 实现 Manager 的标签查询、不抢视角切换、关闭、视口更新、正文稳定等待与重载辅助操作。
+package browser
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// ListTabs 返回指定会话的所有标签页快照。
+func (m *Manager) ListTabs(sessionID string) []TabInfo {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		return nil
+	}
+	out := make([]TabInfo, 0, len(pool.tabs))
+	for _, t := range pool.tabs {
+		out = append(out, tabToInfo(pool, t))
+	}
+	return out
+}
+
+// TabInfoByID 返回单个标签页只读快照。
+func (m *Manager) TabInfoByID(sessionID, tabID string) (TabInfo, bool) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		return TabInfo{}, false
+	}
+	t := findTabLocked(pool, tabID)
+	if t == nil {
+		return TabInfo{}, false
+	}
+	return tabToInfo(pool, t), true
+}
+
+// HandleByID 返回指定标签页当前已加载的底层 PageHandle（不触发自动重载，供 UI 帧安全读取）。
+func (m *Manager) HandleByID(sessionID, tabID string) PageHandle {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		return nil
+	}
+	t := findTabLocked(pool, tabID)
+	if t == nil {
+		return nil
+	}
+	return t.handle
+}
+
+// ReloadTabHandle 关闭指定标签的旧句柄并按原地址重建 WebView（用于弹出独立窗或收回主面板时重载）。
+func (m *Manager) ReloadTabHandle(ctx context.Context, sessionID, tabID string) (TabInfo, PageHandle, error) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		m.mu.Unlock()
+		return TabInfo{}, nil, ErrTabNotFound
+	}
+	t := findTabLocked(pool, tabID)
+	if t == nil {
+		m.mu.Unlock()
+		return TabInfo{}, nil, ErrTabNotFound
+	}
+	old := t.handle
+	t.handle = nil
+	t.loaded = false
+	m.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	return m.ResolveHandle(ctx, sid, tabID, false)
+}
+
+// SwitchTab 切换目标页；forAgent == true 时仅切换 Agent 目标页，绝不抢占用户当前可见标签页。
+func (m *Manager) SwitchTab(sessionID, tabID string, forAgent bool) (TabInfo, error) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		m.mu.Unlock()
+		return TabInfo{}, ErrTabNotFound
+	}
+	t := findTabLocked(pool, tabID)
+	if t == nil {
+		m.mu.Unlock()
+		return TabInfo{}, ErrTabNotFound
+	}
+	pool.lastTouched = m.touchSeq.Add(1)
+	if forAgent {
+		pool.agentActiveID = t.id
+	} else {
+		pool.userActiveID = t.id
+	}
+	info := tabToInfo(pool, t)
+	cb := m.onChange
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return info, nil
+}
+
+// CloseTab 关闭并销毁单个标签页。
+func (m *Manager) CloseTab(sessionID, tabID string) error {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		m.mu.Unlock()
+		return ErrTabNotFound
+	}
+	idx := -1
+	for i, t := range pool.tabs {
+		if t.id == tabID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.mu.Unlock()
+		return ErrTabNotFound
+	}
+	removed := pool.tabs[idx]
+	pool.tabs = append(pool.tabs[:idx], pool.tabs[idx+1:]...)
+	if pool.userActiveID == removed.id {
+		pool.userActiveID = fallbackTabID(pool.tabs, idx)
+	}
+	if pool.agentActiveID == removed.id {
+		pool.agentActiveID = fallbackTabID(pool.tabs, idx)
+	}
+	handle := removed.handle
+	removed.handle = nil
+	removed.loaded = false
+	cb := m.onChange
+	m.mu.Unlock()
+	if handle != nil {
+		handle.Close()
+	}
+	if cb != nil {
+		cb()
+	}
+	return nil
+}
+
+// UpdateViewport 记录并应用标签页视口与缩放配置。
+func (m *Manager) UpdateViewport(ctx context.Context, sessionID, tabID string, vp ViewportSpec, forAgent bool) (TabInfo, error) {
+	norm := NormalizeViewport(vp)
+	info, handle, err := m.ResolveHandle(ctx, sessionID, tabID, forAgent)
+	if err != nil {
+		return TabInfo{}, err
+	}
+	if err := handle.SetViewport(ctx, norm); err != nil {
+		return TabInfo{}, err
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	if pool := m.sessions[sid]; pool != nil {
+		if t := findTabLocked(pool, info.ID); t != nil {
+			t.viewport = norm
+		}
+	}
+	cb := m.onChange
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	updated, _ := m.TabInfoByID(sid, info.ID)
+	return updated, nil
+}
+
+// WaitStable 在最长 maxWait（默认 5 秒）内等待页面正文稳定并返回最新快照。
+func (m *Manager) WaitStable(ctx context.Context, h PageHandle, maxWait time.Duration) (PageSnapshot, error) {
+	if h == nil {
+		return PageSnapshot{}, ErrDriverUnavailable
+	}
+	if maxWait <= 0 {
+		maxWait = time.Duration(DefaultStableWaitMs) * time.Millisecond
+	}
+	if m.stableWaitFn != nil {
+		return m.stableWaitFn(ctx, h, maxWait)
+	}
+	deadline := time.NewTimer(maxWait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(120 * time.Millisecond)
+	defer ticker.Stop()
+
+	var lastSnap PageSnapshot
+	var lastSig string
+	stableHits := 0
+	sample := func() (PageSnapshot, bool, error) {
+		snap, err := h.ReadSnapshot(ctx, PageReadRequest{MaxChars: DefaultReadChars})
+		if err != nil {
+			return PageSnapshot{}, false, err
+		}
+		lastSnap = snap
+		sig := fmt.Sprintf("%s|%d|%d", snap.Title, snap.TotalChars, len(snap.Elements))
+		if !h.IsLoading() && sig == lastSig && (snap.TotalChars > 0 || len(snap.Elements) > 0 || snap.Title != "") {
+			stableHits++
+			if stableHits >= 2 {
+				return snap, true, nil
+			}
+		} else {
+			lastSig = sig
+			stableHits = 0
+		}
+		return snap, false, nil
+	}
+	if snap, done, err := sample(); err != nil {
+		return PageSnapshot{}, err
+	} else if done {
+		return snap, nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return lastSnap, ctx.Err()
+		case <-deadline.C:
+			return lastSnap, nil
+		case <-ticker.C:
+			if snap, done, err := sample(); err != nil {
+				return lastSnap, err
+			} else if done {
+				return snap, nil
+			}
+		}
+	}
+}
+
+// WarmSessionIDs 返回当前至少有 1 个已加载 WebView 的会话 ID 列表（供 LRU 回归测试核验）。
+func (m *Manager) WarmSessionIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []string
+	for sid, pool := range m.sessions {
+		for _, t := range pool.tabs {
+			if t.loaded && t.handle != nil {
+				ids = append(ids, sid)
+				break
+			}
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}

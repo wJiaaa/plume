@@ -1,0 +1,229 @@
+// tweak_bar.go 实现 plume.tweak 的原生旋钮栏 UI（支持 slider/number/toggle/select/color/text），
+// 调节参数实时推送给预览页重绘，仅当用户主动点击「发送修改」按钮时才将改动摘要发送给模型。
+package preview
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/web/preview"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (p *Plugin) buildTweakBar(
+	c *ui.Context,
+	pal theme.Palette,
+	m locales.Messages,
+	keyPrefix string,
+	snap domain.Snapshot,
+) {
+	if snap.Tweak == nil || len(snap.Tweak.Groups) == 0 {
+		return
+	}
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
+	readOnly := p.isSessionReadOnly(snap.SessionID)
+
+	p.hostMgr.mu.Lock()
+	rt := p.hostMgr.ensureCardLocked(snap.ID)
+	vals := make(map[string]any, len(rt.tweakValues))
+	for k, v := range rt.tweakValues {
+		vals[k] = v
+	}
+	dirty := rt.tweakDirty
+	p.hostMgr.mu.Unlock()
+
+	updateValue := func(key string, val any) {
+		p.hostMgr.mu.Lock()
+		r := p.hostMgr.ensureCardLocked(snap.ID)
+		r.tweakValues[key] = val
+		r.tweakDirty = true
+		cp := make(map[string]any, len(r.tweakValues))
+		for k, v := range r.tweakValues {
+			cp[k] = v
+		}
+		p.hostMgr.mu.Unlock()
+		p.hostMgr.ApplyTweaksToLiveWebView(snap.ID, cp)
+		c.Invalidate()
+	}
+
+	ui.Column(c.Key(keyPrefix+"-tweak-bar")).FillWidth().Padding(theme.Space10, theme.Space12).Gap(theme.Space10).
+		Background(pal.Sidebar).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
+		for _, grp := range snap.Tweak.Groups {
+			g := grp
+			ui.Column(c.Key(keyPrefix + "-tg-" + g.ID)).FillWidth().Gap(theme.Space6).Children(func() {
+				ui.Text(c, g.Title).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).TextColor(pal.InkMuted)
+				for _, ctrl := range g.Controls {
+					ct := ctrl
+					curVal := vals[ct.Key]
+					if curVal == nil {
+						curVal = ct.Value
+					}
+					p.buildTweakControlRow(c, pal, keyPrefix+"-tc-"+ct.Key, ct, curVal, reduced, updateValue)
+				}
+			})
+		}
+
+		// 底部操作栏：重置 + 仅点击「发送修改」才把修改摘要发送给模型。
+		ui.Row(c.Key(keyPrefix + "-tweak-actions")).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			action.Button(c, pal, action.ButtonSpec{
+				Key: keyPrefix + "-tweak-reset", Label: m.PreviewWebTweakReset(),
+				Icon: icons.RotateCcw, Tone: action.ToneGhost, Size: action.SizeXS,
+				Disabled: !dirty,
+				OnClick: func() {
+					p.resetTweaks(snap)
+					c.Invalidate()
+				},
+			})
+			action.Button(c, pal, action.ButtonSpec{
+				Key: keyPrefix + "-tweak-send", Label: m.PreviewWebTweakSend(),
+				Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
+				Disabled: !dirty || readOnly,
+				OnClick: func() {
+					p.SendTweakChanges(snap, m)
+					c.Invalidate()
+				},
+			})
+		})
+	})
+}
+
+func (p *Plugin) buildTweakControlRow(
+	c *ui.Context,
+	pal theme.Palette,
+	key string,
+	ctrl domain.TweakControl,
+	curVal any,
+	reduced bool,
+	onChange func(string, any),
+) {
+	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+		ui.Text(c, ctrl.Label).FontSize(theme.FontCaption).TextColor(pal.Ink).Width(112).SingleLine().Ellipsis("…").Shrink(0)
+		switch ctrl.Type {
+		case domain.TweakToggle:
+			checked, _ := curVal.(bool)
+			form.Switch(c, pal, key+"-sw", ctrl.Label, checked, reduced, func(v bool) { onChange(ctrl.Key, v) })
+		case domain.TweakSlider:
+			fv := toFloat64(curVal, ctrl.Min)
+			form.Slider(c, pal, form.SliderSpec{
+				Key: key + "-sl", Label: ctrl.Label, Value: fv, Min: ctrl.Min, Max: ctrl.Max, Width: 148,
+				OnChange: func(v float64) { onChange(ctrl.Key, v) },
+			})
+			ui.Text(c, fmt.Sprintf("%.2g", fv)).FontSize(theme.FontLabel).TextColor(pal.InkMuted)
+		case domain.TweakNumber:
+			fv := toFloat64(curVal, ctrl.Min)
+			form.NumberField(c, pal, form.NumberFieldSpec{
+				Key: key + "-num", Label: ctrl.Label, Value: fv, Min: ctrl.Min, Max: ctrl.Max, Step: ctrl.Step,
+				OnChange: func(v float64) { onChange(ctrl.Key, v) },
+			})
+		case domain.TweakSelect:
+			curStr := fmt.Sprint(curVal)
+			ui.Row(c).Grow(1).Wrap().Gap(theme.Space4).Children(func() {
+				for _, opt := range ctrl.Options {
+					o := opt
+					action.Chip(c, pal, action.ChipSpec{
+						Key:      key + "-opt-" + o.Value,
+						Label:    o.Label,
+						Selected: curStr == o.Value,
+						OnClick:  func() { onChange(ctrl.Key, o.Value) },
+					})
+				}
+			})
+		case domain.TweakColor, domain.TweakText:
+			strVal := ""
+			if curVal != nil {
+				strVal = fmt.Sprint(curVal)
+			}
+			draft := strVal
+			ui.Row(c).Grow(1).MinWidth(100).Children(func() {
+				_, _ = form.TextField(c, pal, form.TextFieldSpec{
+					BoxKey: key + "-box", InputKey: key + "-in", Value: &draft, Label: ctrl.Label,
+					Height: theme.HeightSM, FontSize: theme.FontCaption,
+				})
+			})
+			if draft != strVal {
+				onChange(ctrl.Key, draft)
+			}
+		}
+	})
+}
+
+func (p *Plugin) resetTweaks(snap domain.Snapshot) {
+	if snap.Tweak == nil {
+		return
+	}
+	defaults := map[string]any{}
+	for _, g := range snap.Tweak.Groups {
+		for _, ct := range g.Controls {
+			defaults[ct.Key] = ct.Value
+		}
+	}
+	p.hostMgr.mu.Lock()
+	rt := p.hostMgr.ensureCardLocked(snap.ID)
+	rt.tweakValues = defaults
+	rt.tweakDirty = false
+	p.hostMgr.mu.Unlock()
+	p.hostMgr.ApplyTweaksToLiveWebView(snap.ID, defaults)
+}
+
+// SendTweakChanges 仅在用户点击「发送修改」时将旋钮栏改动摘要发送给当前会话模型。
+func (p *Plugin) SendTweakChanges(snap domain.Snapshot, m locales.Messages) {
+	p.hostMgr.mu.Lock()
+	rt := p.hostMgr.cards[snap.ID]
+	if rt == nil || !rt.tweakDirty {
+		p.hostMgr.mu.Unlock()
+		return
+	}
+	vals := make(map[string]any, len(rt.tweakValues))
+	for k, v := range rt.tweakValues {
+		vals[k] = v
+	}
+	p.hostMgr.mu.Unlock()
+
+	// 同步持久化最新旋钮值，并组装简洁可读的参数修改消息发给模型。
+	keys := make([]string, 0, len(vals))
+	for k := range vals {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var lines []string
+	for _, k := range keys {
+		lines = append(lines, fmt.Sprintf("- %s = %v", k, vals[k]))
+	}
+	msgText := fmt.Sprintf("我调整了交互预览「%s」(%s) 的参数，请按这些参数更新实现：\n%s", snap.Title, snap.ID, strings.Join(lines, "\n"))
+	if rawVals, err := json.Marshal(vals); err == nil {
+		_, _ = p.store.UpdateState(snap.ID, rawVals, false)
+	}
+	if err := p.sendMessageToSession(snap.SessionID, msgText); err != nil {
+		p.notifyToast(err.Error(), true)
+		return
+	}
+	p.hostMgr.mu.Lock()
+	if cur := p.hostMgr.cards[snap.ID]; cur != nil {
+		cur.tweakDirty = false
+	}
+	p.hostMgr.mu.Unlock()
+	p.notifyToast(m.PreviewWebTweakSent(), false)
+}
+
+func toFloat64(v any, fallback float64) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	default:
+		return fallback
+	}
+}

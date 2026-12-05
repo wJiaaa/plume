@@ -1,0 +1,334 @@
+// tools.go 实现内置浏览器全部 5 个原生工具（browser_open/act/tabs/viewport/screenshot）：
+// 按站点/文件审批、正文分页与元素上限、点击遮挡检测、登录/验证墙提示以及同回复遇错短路后续非读调用。
+package browser
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+)
+
+// ToolOptions 配置浏览器工具组的外部回调与数据目录。
+type ToolOptions struct {
+	DataDir      string
+	HomeDir      string
+	OnPageOpened func(sessionID, tabID string)
+}
+
+// NewTools 构建全套 5 个内置浏览器 Agent 工具及配套短路追踪器。
+func NewTools(mgr *Manager, opts ToolOptions) ([]agent.Tool, *BatchShortCircuit) {
+	sc := NewBatchShortCircuit()
+	tools := []agent.Tool{
+		&openTool{mgr: mgr, opts: opts, sc: sc},
+		&actTool{mgr: mgr, sc: sc},
+		&tabsTool{mgr: mgr, sc: sc},
+		&viewportTool{mgr: mgr, sc: sc},
+		&screenshotTool{mgr: mgr},
+	}
+	return tools, sc
+}
+
+// --- 1. browser_open ---
+
+type openTool struct {
+	mgr  *Manager
+	opts ToolOptions
+	sc   *BatchShortCircuit
+}
+
+func (t *openTool) Definition() llm.ToolDefinition { return openToolDef() }
+func (t *openTool) ReadOnly() bool                 { return false }
+func (t *openTool) Meta() prompt.ToolMeta          { return browserToolMeta(ToolOpen, prompt.ToolKindCommand) }
+
+func (t *openTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
+	if reason, tripped := t.sc.Check(tc); tripped {
+		return shortCircuitOutput(ToolOpen, reason)
+	}
+	var in openInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return agent.ToolOutput{Content: "invalid browser_open input: " + err.Error(), IsError: true, SkipRepetition: true}
+	}
+	polOpts := PolicyOptions{HomeDir: t.opts.HomeDir, DataDir: t.opts.DataDir}
+	if tc != nil {
+		polOpts.CWD = tc.Scope.CWD
+		polOpts.ExtraRoots = tc.Scope.ExtraRoots
+	}
+	target, err := ResolveTarget(in.URL, polOpts)
+	if err != nil {
+		t.sc.RecordFailure(tc, err.Error())
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "browser_open: 地址被策略拦截"}
+	}
+	if tc != nil {
+		ok, aErr := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:    ToolOpen,
+			Title:       fmt.Sprintf("在内置浏览器中打开 %s", target.DisplayLabel),
+			Summary:     target.URL,
+			Detail:      target.URL,
+			Subject:     target.ApprovalSubject,
+			Plugin:      PluginID,
+			AllowAlways: true,
+		})
+		if aErr != nil {
+			t.sc.RecordFailure(tc, aErr.Error())
+			return agent.ToolOutput{Content: "approval error: " + aErr.Error(), IsError: true, Status: "stopped"}
+		}
+		if !ok {
+			msg := fmt.Sprintf("用户拒绝在内置浏览器中打开 %s", target.DisplayLabel)
+			t.sc.RecordFailure(tc, msg)
+			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
+		}
+	}
+	sid := sessionIDFromTC(tc)
+	info, handle, err := t.mgr.OpenTab(ctx, sid, target, in.NewTab, true)
+	if err != nil {
+		t.sc.RecordFailure(tc, err.Error())
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "browser_open 失败"}
+	}
+	if t.opts.OnPageOpened != nil {
+		t.opts.OnPageOpened(sid, info.ID)
+	}
+	snap, err := t.mgr.WaitStable(ctx, handle, time.Duration(DefaultStableWaitMs)*time.Millisecond)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.sc.RecordFailure(tc, err.Error())
+		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	return formatPageSnapshotOutput(info, snap, nil, "已打开 "+target.DisplayLabel)
+}
+
+// --- 2. browser_act ---
+
+type actTool struct {
+	mgr *Manager
+	sc  *BatchShortCircuit
+}
+
+func (t *actTool) Definition() llm.ToolDefinition { return actToolDef() }
+func (t *actTool) ReadOnly() bool                 { return false }
+func (t *actTool) Meta() prompt.ToolMeta          { return browserToolMeta(ToolAct, prompt.ToolKindCommand) }
+
+func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
+	var in actInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return agent.ToolOutput{Content: "invalid browser_act input: " + err.Error(), IsError: true, SkipRepetition: true}
+	}
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	isReadOnlyAction := action == "read"
+	if !isReadOnlyAction {
+		if reason, tripped := t.sc.Check(tc); tripped {
+			return shortCircuitOutput(ToolAct+":"+action, reason)
+		}
+	}
+
+	sid := sessionIDFromTC(tc)
+	info, handle, err := t.mgr.ResolveHandle(ctx, sid, in.TabID, true)
+	if err != nil {
+		if !isReadOnlyAction {
+			t.sc.RecordFailure(tc, err.Error())
+		}
+		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	if isReadOnlyAction {
+		offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
+		snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{
+			Selector: strings.TrimSpace(in.Selector),
+			Offset:   offset,
+			MaxChars: maxChars,
+		})
+		if rErr != nil {
+			return agent.ToolOutput{Content: rErr.Error(), IsError: true}
+		}
+		return formatPageSnapshotOutput(info, snap, nil, "已读取页面内容")
+	}
+
+	waitMs := in.WaitMs
+	if waitMs > DefaultStableWaitMs {
+		waitMs = DefaultStableWaitMs
+	}
+	outcome, aErr := handle.Act(ctx, ActRequest{
+		Action:   action,
+		Selector: strings.TrimSpace(in.Selector),
+		Text:     in.Text,
+		X:        in.X,
+		Y:        in.Y,
+		DX:       in.DX,
+		DY:       in.DY,
+		Key:      strings.TrimSpace(in.Key),
+		Script:   in.Script,
+		WaitMs:   waitMs,
+	})
+	if aErr != nil {
+		t.sc.RecordFailure(tc, aErr.Error())
+		return agent.ToolOutput{Content: aErr.Error(), IsError: true, Summary: fmt.Sprintf("browser_act(%s) 失败", action)}
+	}
+	if !outcome.OK {
+		msg := outcome.Message
+		if outcome.Occluded {
+			msg = fmt.Sprintf("click blocked: target element is occluded by %s (%s). Dismiss the covering element or scroll before retrying.", outcome.OccludedBy, outcome.OccludedSelector)
+		}
+		if msg == "" {
+			msg = fmt.Sprintf("browser_act(%s) failed", action)
+		}
+		t.sc.RecordFailure(tc, msg)
+		payload, _ := json.Marshal(map[string]any{
+			"tabId": info.ID, "action": action, "ok": false,
+			"occluded": outcome.Occluded, "occludedBy": outcome.OccludedBy,
+			"occludedSelector": outcome.OccludedSelector, "error": msg,
+		})
+		return agent.ToolOutput{Content: string(payload), IsError: true, Summary: msg}
+	}
+	if in.Read {
+		offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
+		snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{Offset: offset, MaxChars: maxChars})
+		if rErr != nil {
+			return agent.ToolOutput{Content: rErr.Error(), IsError: true}
+		}
+		return formatPageSnapshotOutput(info, snap, &outcome, fmt.Sprintf("已执行 %s 并读取页面", action))
+	}
+	res := map[string]any{
+		"tabId": info.ID, "url": handle.URL(), "title": handle.Title(),
+		"action": action, "ok": true, "message": outcome.Message,
+	}
+	if outcome.Value != nil {
+		res["value"] = outcome.Value
+	}
+	rawOut, _ := json.Marshal(res)
+	return agent.ToolOutput{Content: string(rawOut), Summary: fmt.Sprintf("browser_act(%s)", action)}
+}
+
+// --- 3. browser_tabs ---
+
+type tabsTool struct {
+	mgr *Manager
+	sc  *BatchShortCircuit
+}
+
+func (t *tabsTool) Definition() llm.ToolDefinition { return tabsToolDef() }
+func (t *tabsTool) ReadOnly() bool                 { return false }
+func (t *tabsTool) Meta() prompt.ToolMeta          { return browserToolMeta(ToolTabs, prompt.ToolKindModify) }
+
+func (t *tabsTool) Execute(_ context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
+	var in tabsInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return agent.ToolOutput{Content: "invalid browser_tabs input: " + err.Error(), IsError: true, SkipRepetition: true}
+	}
+	sid := sessionIDFromTC(tc)
+	switch strings.ToLower(strings.TrimSpace(in.Action)) {
+	case "list":
+		tabs := t.mgr.ListTabs(sid)
+		body, _ := json.Marshal(map[string]any{"tabs": tabs, "count": len(tabs), "maxTabs": MaxTabsPerSession})
+		return agent.ToolOutput{Content: string(body), Summary: fmt.Sprintf("共 %d 个标签页", len(tabs))}
+	case "switch":
+		if reason, tripped := t.sc.Check(tc); tripped {
+			return shortCircuitOutput(ToolTabs+":switch", reason)
+		}
+		info, err := t.mgr.SwitchTab(sid, strings.TrimSpace(in.TabID), true)
+		if err != nil {
+			t.sc.RecordFailure(tc, err.Error())
+			return agent.ToolOutput{Content: err.Error(), IsError: true}
+		}
+		body, _ := json.Marshal(map[string]any{"tab": info, "stealUserFocus": false})
+		return agent.ToolOutput{Content: string(body), Summary: "已切换 Agent 目标页 " + info.ID}
+	case "close":
+		if reason, tripped := t.sc.Check(tc); tripped {
+			return shortCircuitOutput(ToolTabs+":close", reason)
+		}
+		if err := t.mgr.CloseTab(sid, strings.TrimSpace(in.TabID)); err != nil {
+			t.sc.RecordFailure(tc, err.Error())
+			return agent.ToolOutput{Content: err.Error(), IsError: true}
+		}
+		tabs := t.mgr.ListTabs(sid)
+		body, _ := json.Marshal(map[string]any{"closed": in.TabID, "remaining": len(tabs)})
+		return agent.ToolOutput{Content: string(body), Summary: "已关闭标签页 " + in.TabID}
+	default:
+		return agent.ToolOutput{Content: fmt.Sprintf("unknown browser_tabs action: %q", in.Action), IsError: true, SkipRepetition: true}
+	}
+}
+
+// --- 4. browser_viewport ---
+
+type viewportTool struct {
+	mgr *Manager
+	sc  *BatchShortCircuit
+}
+
+func (t *viewportTool) Definition() llm.ToolDefinition { return viewportToolDef() }
+func (t *viewportTool) ReadOnly() bool                 { return false }
+func (t *viewportTool) Meta() prompt.ToolMeta {
+	return browserToolMeta(ToolViewport, prompt.ToolKindModify)
+}
+
+func (t *viewportTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
+	if reason, tripped := t.sc.Check(tc); tripped {
+		return shortCircuitOutput(ToolViewport, reason)
+	}
+	var in viewportInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return agent.ToolOutput{Content: "invalid browser_viewport input: " + err.Error(), IsError: true, SkipRepetition: true}
+	}
+	info, err := t.mgr.UpdateViewport(ctx, sessionIDFromTC(tc), in.TabID, ViewportSpec{
+		Preset: ViewportPreset(in.Preset),
+		Width:  in.Width,
+		Height: in.Height,
+		Zoom:   in.Zoom,
+	}, true)
+	if err != nil {
+		t.sc.RecordFailure(tc, err.Error())
+		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	body, _ := json.Marshal(map[string]any{"tabId": info.ID, "viewport": info.Viewport})
+	return agent.ToolOutput{Content: string(body), Summary: fmt.Sprintf("视口 %s %.0f%%", info.Viewport.Preset, info.Viewport.Zoom*100)}
+}
+
+// --- 5. browser_screenshot（免审批） ---
+
+type screenshotTool struct {
+	mgr *Manager
+}
+
+func (t *screenshotTool) Definition() llm.ToolDefinition { return screenshotToolDef() }
+func (t *screenshotTool) ReadOnly() bool                 { return true }
+func (t *screenshotTool) Meta() prompt.ToolMeta {
+	return browserToolMeta(ToolScreenshot, prompt.ToolKindView)
+}
+
+func (t *screenshotTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
+	var in screenshotInput
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return agent.ToolOutput{Content: "invalid browser_screenshot input: " + err.Error(), IsError: true, SkipRepetition: true}
+		}
+	}
+	info, handle, err := t.mgr.ResolveHandle(ctx, sessionIDFromTC(tc), in.TabID, true)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	shot, err := handle.Screenshot(ctx)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	body, _ := json.Marshal(map[string]any{
+		"tabId": info.ID, "url": shot.URL, "title": shot.Title,
+		"width": shot.Width, "height": shot.Height, "bytes": len(shot.PNG),
+	})
+	var imgs []llm.Content
+	if len(shot.PNG) > 0 {
+		imgs = []llm.Content{{
+			Type:      "image",
+			MediaType: "image/png",
+			Data:      base64.StdEncoding.EncodeToString(shot.PNG),
+		}}
+	}
+	return agent.ToolOutput{
+		Content: string(body),
+		Images:  imgs,
+		Summary: fmt.Sprintf("页面截图 %dx%d", shot.Width, shot.Height),
+	}
+}

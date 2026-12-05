@@ -16,6 +16,8 @@ import (
 	opsusage "plume/internal/app/shell/builtin/ops/usage"
 	"plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/shell/builtin/splitview"
+	webbrowser "plume/internal/app/shell/builtin/web/browser"
+	webpreview "plume/internal/app/shell/builtin/web/preview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -62,6 +64,8 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		scheduled.New(a),
 		opsssh.New(a),
 		opsusage.New(a),
+		webbrowser.New(a),
+		webpreview.New(a),
 	}
 }
 
@@ -181,9 +185,12 @@ func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
 }
 
 // RegisterProtocols 在主窗口创建前注册所有内置插件所需的自定义 WebView 协议（如 plume-local / plume-preview）。
-func RegisterProtocols() {}
+func RegisterProtocols() {
+	webbrowser.RegisterProtocol()
+	webpreview.RegisterProtocol()
+}
 
-// WirePluginBus 预留给 M1/M3 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽已就绪。
+// WirePluginBus 预留给 M1/M3/Phase 9 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽与外链分流已就绪。
 func WirePluginBus(a *state.App) {
 	if a == nil {
 		return
@@ -191,6 +198,13 @@ func WirePluginBus(a *state.App) {
 	if a.AgentRuntime.PluginToggleFn == nil && a.AgentRuntime.Plugins != nil {
 		a.AgentRuntime.PluginToggleFn = func(pluginID string, enabled bool) error {
 			return SetPluginEnabled(a, pluginID, enabled)
+		}
+	}
+	if a.AgentRuntime.Plugins != nil {
+		if p, ok := a.AgentRuntime.Plugins.Plugin("plume.browser"); ok {
+			if bp, ok := p.(*webbrowser.Plugin); ok {
+				bp.WireOpenURL()
+			}
 		}
 	}
 }
