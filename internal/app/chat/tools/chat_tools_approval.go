@@ -3,7 +3,6 @@ package tools
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -186,25 +185,13 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 	m := locales.In(c.Locale())
 	sid := paneSessionID(a.App, cp)
 	isActive := a.IsActivePane(cp)
-	visibleIDs := a.Panes.VisibleSessionIDs()
-	var current []*state.PendingApproval
-	var other *state.PendingApproval
-	for _, pa := range a.Approvals {
-		switch {
-		case pa.Req.SessionID == "" && (!a.Panes.IsSplit() || isActive):
-			current = append(current, pa)
-		case pa.Req.SessionID != "" && pa.Req.SessionID == sid:
-			current = append(current, pa)
-		case other == nil && pa.Req.SessionID != "" && pa.Req.SessionID != sid && !slices.Contains(visibleIDs, pa.Req.SessionID):
-			other = pa
-		}
-	}
+	current, other := collectPaneApprovals(a.App, cp, sid, isActive)
 
 	if len(current) == 0 && other != nil && isActive && (cp == nil || !cp.IsChild()) {
-		otherSID := other.Req.SessionID
+		jumpSID := approvalJumpTarget(a.App, other.Req.SessionID)
 		title := ""
 		if a.Bus.SessionTitleByID != nil {
-			title = a.Bus.SessionTitleByID(otherSID)
+			title = a.Bus.SessionTitleByID(jumpSID)
 		}
 		p.Motion(
 			ui.Row(paneKey(cp, c, "approval-other-banner")).FillWidth().Padding(8, 12).Gap(8).Radius(p.RCard).
@@ -216,7 +203,7 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 				FontSize(13).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 			kit.SmallPillButton(c, paneScopedKey(cp, "approval-jump"), m.ApprovalJumpButton(), p, false, func() {
 				if a.Bus.OpenSession != nil {
-					a.Bus.OpenSession(otherSID)
+					a.Bus.OpenSession(jumpSID)
 				}
 			})
 		})
@@ -228,7 +215,15 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 
 	pa := current[0]
 	extraCount := len(current) - 1
+	srcLabel := approvalSourceLabel(a.App, sid, pa.Req.SessionID)
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
+		if srcLabel != "" {
+			ui.Column(paneKey(cp, c, "approval-ask-bubbled-"+pa.Req.ID)).FillWidth().Gap(4).Children(func() {
+				buildApprovalSourceBadge(c, paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
+				a.buildAskUserCardFor(c, cp, pa, extraCount, p)
+			})
+			return
+		}
 		a.buildAskUserCardFor(c, cp, pa, extraCount, p)
 		return
 	}
@@ -276,6 +271,9 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.TriangleAlert).Size(15, 15).TextColor(p.Accent).Shrink(0)
 				ui.Text(c, req.Title).FontSize(14).FontWeight(500).TextColor(p.Ink).MaxLines(2).Grow(1).MinWidth(0)
+				if srcLabel != "" {
+					buildApprovalSourceBadge(c, paneScopedKey(cp, "approval-src-"+req.ID), srcLabel, p)
+				}
 				if kindLabel != "" {
 					ui.Text(c, kindLabel).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
 				}

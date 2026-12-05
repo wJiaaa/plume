@@ -285,6 +285,49 @@ func TestLineageUndirectedConnectedComponentAndDisconnect(t *testing.T) {
 	}
 }
 
+func TestLineageCoversParentSessionIDAndSpawnedFromMetaDirs(t *testing.T) {
+	mgr := NewManager(t.TempDir())
+	sessions := []SessionLink{
+		{ID: "root"},
+		{ID: "child-true", ParentSessionID: "root"},
+		{ID: "fork-from-child", ForkedFrom: "child-true"},
+		{ID: "spawn-legacy", SpawnedFrom: "root"},
+		{ID: "spawn-meta", SpawnedFromMetaID: "root"},
+		{ID: "spawn-meta-child", ParentSessionID: "spawn-meta"},
+		{ID: "isolated"},
+	}
+
+	got := LineageIDs(sessions, "spawn-meta-child")
+	want := []string{"spawn-meta-child", "child-true", "fork-from-child", "root", "spawn-legacy", "spawn-meta"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("双向 BFS 应连通 ParentSessionID/ForkedFrom/SpawnedFrom/SpawnedFromMetaID：want=%v got=%v", want, got)
+	}
+
+	dirs, err := LineageDirs(mgr, sessions, "spawn-meta-child")
+	if err != nil {
+		t.Fatalf("LineageDirs 失败：%v", err)
+	}
+	if len(dirs) != len(want) {
+		t.Fatalf("LineageDirs 数量不符：want=%d got=%d (%v)", len(want), len(dirs), dirs)
+	}
+	for i, id := range want {
+		wantDir, err := mgr.SessionDir(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dirs[i] != wantDir {
+			t.Fatalf("LineageDirs[%d] 不符：want=%q got=%q", i, wantDir, dirs[i])
+		}
+	}
+
+	// 删除中间根会话后，spawn-meta 与其子会话保持连通，但与原树其余分支断开。
+	withoutRoot := sessions[1:]
+	gotDisconnected := LineageIDs(withoutRoot, "spawn-meta-child")
+	if !reflect.DeepEqual(gotDisconnected, []string{"spawn-meta-child", "spawn-meta"}) {
+		t.Fatalf("删根后 spawn-meta 分支应仅保留自身连通子图：got=%v", gotDisconnected)
+	}
+}
+
 func TestForgetSessionAndPruneOrphansSafeAgainstSymlinks(t *testing.T) {
 	dataDir := t.TempDir()
 	outside := t.TempDir()

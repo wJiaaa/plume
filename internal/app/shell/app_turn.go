@@ -147,11 +147,9 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			}
 		}
 	}
-	if sessionID != "" && a.AgentRuntime.ScratchMgr != nil {
-		if dir, err := a.AgentRuntime.ScratchMgr.SessionDir(sessionID); err == nil && dir != "" {
-			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, dir)
-		}
-	}
+	a.AgentRuntime.EnsureCollabRuntime()
+	waitersSnap := a.AgentRuntime.Waiters
+	sessionsSnap := append([]session.Summary(nil), a.Sessions...)
 	basePermSnap := sessionops.ResolveSessionBasePermission(&a.App, sessionID)
 	_, permTightenedSnap, _ := a.effectivePermissionFor(scopeSnap.CWD)
 	globalProjectSnap := a.GlobalProjectSnapshot()
@@ -221,9 +219,8 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		effPerm, projTightened, promptCfg, retrySrc := a.resolveTurnProjectConfigWithTightened(sessionID, parentIDSnap, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, basePermSnap)
 		promptCfg.ReadOnly = planModeSnap
 		promptCfg.IsSubsession = isSubsessionSnap
-		if promptCfg.ScratchDir != "" {
-			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, promptCfg.ScratchDir)
-		}
+		sessionops.PopulateLineageScratchDirs(a.AgentRuntime.ScratchMgr, store, sessionsSnap, &scopeSnap, sessionID, promptCfg.ScratchDir)
+		sessionops.EnsureTurnCauseForStart(&a.App, sessionID)
 		streamOpts.RetrySource = retrySrc
 		shellbuiltin.PublishTurnStarted(&a.App, sessionID, parentIDSnap, scopeSnap.CWD)
 		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
@@ -231,6 +228,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 		finishBusTurn := func() {
 			endOnce.Do(func() {
 				endTurn()
+				sessionops.MarkTurnFinishedCause(&a.App, sessionID)
 				if a.AgentRuntime.Wakeups != nil && sessionID != "" {
 					a.AgentRuntime.Wakeups.MarkTurnEnded(sessionID, "")
 				}
@@ -269,6 +267,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			PermissionTightened: permTightenedSnap || projTightened || effPerm != basePermSnap,
 			Prompt:              promptCfg,
 			WindowTokens:        modelSnap.ContextTokens,
+			Waiters:             waitersSnap,
 			Approver:            turnhost.WrapPhase6Approver(&a.App, sessionID, scopeSnap, effPerm, planModeSnap, turnhost.BuildApprover(deps)),
 			HumanRequester:      turnhost.BuildHumanRequester(&a.App, sessionID),
 			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(&a.App, a.startTurn),

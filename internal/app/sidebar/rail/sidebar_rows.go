@@ -318,19 +318,17 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 	p.Hover(shell.Background(background))
 }
 
-// sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽：
-// 在跑是 12px 呼吸点；跑完没看是 7px 绿点；出错没看是 7px 红点；手动未读是 7px 强调色点；空闲是 7px lineFloat 空心圈。
+// sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态：
+// 优先级 waiting(待批准) > running(在跑/后台任务) > failed(未看) > done(未看) > 手动未读 > 空闲空心圈。
 func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme.Palette) {
 	m := locales.In(c.Locale())
-	waitingApproval := a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(summary.ID)
-	running := a.IsRunning(summary.ID)
-	act := a.SessionActivity(summary.ID)
+	rollup := sidebarsess.SessionStatusRollup(a.App, summary.ID)
 	visible := a.isSessionHighlighted(summary.ID)
 	slot := ui.Box(c).Size(14, 14).Shrink(0).Center()
 	switch {
-	case waitingApproval:
+	case rollup.WaitingCount > 0:
 		slot.Tooltip(m.SidebarStatusApproval()).Children(func() { kit.StatusDot(c, 7, p.Warning, false) })
-	case running:
+	case rollup.RunningCount > 0:
 		reduced := a.ReduceMotion(c)
 		slot.Tooltip(m.SidebarStatusRunning()).Children(func() {
 			if a.Prefs.RunningIndicatorStyle() == "spinner" {
@@ -339,10 +337,10 @@ func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme
 			}
 			anim.DrawPlumeBreathe(c, 12, p.Accent, p.Violet, reduced)
 		})
-	case !visible && act == state.ActivityDone:
-		slot.Tooltip(m.SidebarStatusDoneUnread()).Children(func() { kit.StatusDot(c, 7, p.Ok, false) })
-	case !visible && act == state.ActivityFailed:
+	case !visible && rollup.HasFailed:
 		slot.Tooltip(m.SidebarStatusFailedUnread()).Children(func() { kit.StatusDot(c, 7, p.Danger, false) })
+	case !visible && rollup.HasDone:
+		slot.Tooltip(m.SidebarStatusDoneUnread()).Children(func() { kit.StatusDot(c, 7, p.Ok, false) })
 	case summary.Unread:
 		slot.Tooltip(m.SidebarStatusUnread()).Children(func() { kit.StatusDot(c, 7, p.Accent, false) })
 	default:

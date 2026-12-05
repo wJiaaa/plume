@@ -157,8 +157,10 @@ func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 		return m.PanelTasksTitle()
 	case state.PanelTrace:
 		return m.PanelTraceTitle()
-	default:
+	case state.PanelTerminal, "":
 		return terminal.TerminalTabDisplayLabel(tab, m)
+	default:
+		return fallbackPluginPanelLabel(tab)
 	}
 }
 
@@ -185,8 +187,10 @@ func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 		return icons.ListTodo
 	case state.PanelTrace:
 		return icons.History
-	default:
+	case state.PanelTerminal, "":
 		return icons.SquareTerminal
+	default:
+		return fallbackPluginPanelIcon(tab)
 	}
 }
 

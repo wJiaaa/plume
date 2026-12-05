@@ -9,8 +9,24 @@ import (
 
 	"github.com/egoist/mygo/plugins/sqlite"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
+
+// QueueItem 是某个会话待发送队列里的一条消息（同时承载普通排队与步骤边界插话元数据）。
+type QueueItem struct {
+	ID          string               `json:"id"`
+	Text        string               `json:"text"`
+	Preview     string               `json:"preview,omitempty"`
+	DisplayText string               `json:"displayText,omitempty"`
+	Steered     bool                 `json:"steered,omitempty"`
+	Origin      string               `json:"origin,omitempty"` // ""|"user"|"background"|"subagent"
+	ChildID     string               `json:"childId,omitempty"`
+	FromPlugin  string               `json:"fromPlugin,omitempty"`
+	Attachments []llm.Content        `json:"attachments,omitempty"`
+	FileRefs    []llm.FileAttachment `json:"fileRefs,omitempty"`
+	CreatedAt   int64                `json:"createdAt"`
+}
 
 // ListQueue 返回会话的待发送排队消息，按 seq 升序。
 func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueueItem, error) {

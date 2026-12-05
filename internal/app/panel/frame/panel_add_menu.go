@@ -21,7 +21,7 @@ func (a *view) buildPanelAddMenu(c *ui.Context, p theme.Palette) {
 		return
 	}
 	m := locales.In(c.Locale())
-	entries := listedPanelCatalog(m)
+	entries := a.listedPanelCatalog(m)
 	enabled := make([]bool, len(entries))
 	enabledIdx := make([]int, 0, len(entries))
 	for i, entry := range entries {

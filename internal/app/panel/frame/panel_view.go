@@ -23,6 +23,7 @@ import (
 // buildPanel 画合体圆角卡片右半边的侧边面板：常规模式下按动画进度裁宽度并画左侧 1px 分隔线，
 // 内部保持目标定宽以避免开合或拖拽期间终端反复重排；全屏模式下撑满工作区且隐藏左侧分隔线。
 func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProgress float32, inCardHeader, maximized, compact bool, toggleRightPad float32) {
+	a.pruneDisabledPluginTabs(c)
 	width := kit.SplitShellWidth(innerPanelW, panelProgress)
 	if !maximized && width < 0.5 && !a.PanelOpen {
 		a.PanelLastBodyW = 0
@@ -109,8 +110,10 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 		a.buildTasksPane(c, p)
 	case state.PanelTrace:
 		a.buildTracePane(c, p)
-	default:
+	case state.PanelTerminal, "":
 		terminal.BuildTerminalPane(a.App, c, tab, p, frozenTermW)
+	default:
+		a.buildPluginPanelTabContent(c, tab, p)
 	}
 }
 
@@ -118,7 +121,7 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 // 居中展示所有可用面板卡片，含主题浅底图标块、标题与说明、右侧键帽式快捷键；点击一项即在当前标签启动该面板。
 func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
 	m := locales.In(c.Locale())
-	entries := listedPanelCatalog(m)
+	entries := a.listedPanelCatalog(m)
 	key := "panel-start-scroll"
 	if tab != nil {
 		key = fmt.Sprintf("panel-start-scroll-%d", tab.Id)

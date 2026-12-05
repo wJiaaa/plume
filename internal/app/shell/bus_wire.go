@@ -142,8 +142,10 @@ func (a *app) wireBus() {
 	a.Bus.OnSessionArchivedOrDeleted = func(sid string, deleted, wasArchived bool) {
 		if deleted {
 			turnhost.OnSessionDeletedUI(s, sid)
+			s.AgentRuntime.OnSessionDeleted(sid)
 		} else if !wasArchived {
 			turnhost.OnSessionArchivedRuntime(s, sid)
+			s.AgentRuntime.OnSessionArchived(sid)
 		}
 		deskwin.OnSessionArchivedOrDeleted(s, sid, deleted, wasArchived)
 		shellbuiltin.PublishSessionArchiveOrDelete(s, sid, deleted, wasArchived)

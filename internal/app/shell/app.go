@@ -16,7 +16,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/tools"
-	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/ops"
@@ -118,6 +117,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a.AgentRuntime.ScratchMgr = scratch.NewManager(dataDir)
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.FileChanges = filechanges.NewManager(dataDir)
+	a.AgentRuntime.EnsureCollabRuntime()
 	a.wireBus()
 	panelskinstudio.InitSkinStudio(&a.App)
 	if store != nil {
@@ -133,7 +133,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			if a.Update != nil && sid != "" && payload != "" {
 				a.Update(func() {
 					if v := a.Views[sid]; v != nil && !v.Disposed {
-						a.sendMessageToViewWithDelivery(v, false, payload, nil, nil, commands.DeliveryFollowUp, false)
+						a.deliverBackgroundMessageToView(v, payload)
 					}
 				})
 			}
@@ -205,6 +205,9 @@ func (a *app) close() {
 			shutCancel()
 		}
 		deskwin.CloseAllSessionTerminals(&a.App)
+		if a.AgentRuntime.CollabHub != nil {
+			a.AgentRuntime.CollabHub.Close()
+		}
 		turnhost.ClosePhase5Runtime(&a.App)
 		turnhost.ClosePhase6Runtime(&a.App)
 		a.closeQueueDBWriter()

@@ -160,16 +160,10 @@ func (a *view) setSessionArchived(id string, archived bool) {
 			break
 		}
 	}
+	var archivedNotified map[string]bool
 	if archived {
-		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅清除侧栏未查看标记并收起关联菜单。
-		a.setSessionActivity(id, state.ActivityNone)
-		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == id {
-			a.CloseSessionMenu()
-		}
-		if a.RevertConfirm != nil && a.RevertConfirm.SessionID == id {
-			a.RevertConfirm = nil
-		}
-		a.notifySessionArchivedOrDeleted(id, false, wasArchived)
+		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅对父会话及直接子会话结清未读来信与广播归档事件。
+		archivedNotified = a.applyArchivedLocalForIDs(a.collectDirectTreeIDs(id), wasArchived)
 		if !wasArchived && projID != "" && a.Prefs.CollapseProjectOnArchive {
 			hasRemaining := false
 			for _, s := range a.Sessions {
@@ -207,18 +201,7 @@ func (a *view) setSessionArchived(id string, archived bool) {
 	if a.Store == nil {
 		return
 	}
-	store, update := a.Store, a.Update
-	go func() {
-		updated, err := store.SetArchived(context.Background(), id, archived)
-		update(func() {
-			if err != nil {
-				a.ErrorText = err.Error()
-				a.Bus.ReloadSessions()
-				return
-			}
-			a.replaceSessionSummary(updated)
-		})
-	}()
+	a.persistArchiveWithChildrenAsync(id, archived, wasArchived, archivedNotified)
 }
 
 func (a *view) submitSessionRename() {
@@ -267,36 +250,18 @@ func (a *view) submitSessionRename() {
 }
 
 func (a *view) deleteSession(id string) {
-	if view := a.Views[id]; view != nil {
-		a.Bus.DisposeSessionView(view)
-		delete(a.Views, id)
+	ids := a.collectDirectTreeIDs(id)
+	cleaned := make(map[string]bool, len(ids))
+	for _, cid := range ids {
+		cleaned[cid] = true
+		a.cleanupDeletedSessionLocal(cid)
 	}
-	a.DismissApprovalsForSession(id)
-	a.AgentRuntime.Workflow.CleanupSession(id, "")
-	delete(a.Drafts, id)
-	delete(a.SessionUIStore, id)
-	a.removeCollapsedThread(id)
+	a.removeSessionsFromSlice(cleaned)
 	a.SyncKeepAwake()
-	a.setSessionActivity(id, state.ActivityNone)
-	if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == id {
-		a.CloseSessionMenu()
-	}
-	if a.RevertConfirm != nil && a.RevertConfirm.SessionID == id {
-		a.RevertConfirm = nil
-	}
-
-	filtered := a.Sessions[:0]
-	for _, s := range a.Sessions {
-		if s.ID != id {
-			filtered = append(filtered, s)
-		}
-	}
-	a.Sessions = filtered
-	a.notifySessionArchivedOrDeleted(id, true, false)
-	a.pruneHistorySession(id)
-	if a.CurrentID == id {
+	if cleaned[a.CurrentID] {
+		curID := a.CurrentID
 		a.CurrentID = ""
-		a.clearActivePaneIfMatch(id)
+		a.clearActivePaneIfMatch(curID)
 		a.WelcomeShown++
 		a.EnvCard.ResetForSession("", "")
 		if len(a.History) == 0 || a.History[a.HistoryIdx] != "" {
@@ -306,32 +271,30 @@ func (a *view) deleteSession(id string) {
 			a.History = append(a.History, "")
 			a.HistoryIdx = len(a.History) - 1
 		}
-		a.Bus.RestoreDraft("")
-		a.Bus.RestoreSessionPanelState("")
-		a.Bus.OnWorkspaceChanged()
-		a.Bus.SyncSessionModelAndEffortOnSwitch()
+		if a.Bus.RestoreDraft != nil {
+			a.Bus.RestoreDraft("")
+		}
+		if a.Bus.RestoreSessionPanelState != nil {
+			a.Bus.RestoreSessionPanelState("")
+		}
+		if a.Bus.OnWorkspaceChanged != nil {
+			a.Bus.OnWorkspaceChanged()
+		}
+		if a.Bus.SyncSessionModelAndEffortOnSwitch != nil {
+			a.Bus.SyncSessionModelAndEffortOnSwitch()
+		}
 	}
 	if a.RefreshTray != nil {
 		a.RefreshTray()
 	}
 
 	if a.Store == nil {
-		a.Bus.ForgetSessionScratchAsync(id)
+		if a.Bus.ForgetSessionScratchAsync != nil {
+			a.Bus.ForgetSessionScratchAsync(ids...)
+		}
 		return
 	}
-	store, update := a.Store, a.Update
-	go func() {
-		err := store.Delete(context.Background(), id)
-		update(func() {
-			if err != nil {
-				a.ErrorText = err.Error()
-				a.Bus.ReloadSessions()
-				return
-			}
-			a.Bus.ForgetSessionScratchAsync(id)
-			a.Bus.GarbageCollectMediaAsync()
-		})
-	}()
+	a.deleteSessionTreeAsync(id, ids, cleaned)
 }
 
 func (a *view) pruneHistorySession(deletedID string) {

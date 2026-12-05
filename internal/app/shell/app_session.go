@@ -338,6 +338,9 @@ func (a *app) showSession(sessionID string) {
 							tc.Summary, tc.Result, tc.IsError, tc.Status = rb.Summary, rb.Result, rb.IsError, rb.Status
 							tc.DurationMs, tc.DiffPath, tc.DiffOld, tc.DiffNew = rb.DurationMs, rb.DiffPath, rb.DiffOld, rb.DiffNew
 							tc.Changes, tc.Details = rb.Changes, rb.Details
+							if records[i+1].AnsweredBy != "" {
+								tc.AnsweredBy = records[i+1].AnsweredBy
+							}
 							if rb.DiffPath != "" && (rb.DiffOld != "" || rb.DiffNew != "") {
 								tc.DiffAdded, tc.DiffRemoved = chattools.ComputeDiffCounts(rb.DiffOld, rb.DiffNew)
 							}

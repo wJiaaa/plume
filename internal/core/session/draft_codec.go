@@ -298,8 +298,8 @@ func (s *Store) recoverDrafts(ctx context.Context) error {
 				Args: []any{sid, nextSeq, string(msgJSON)},
 			},
 			{
-				SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
-				Args: []any{summary.UpdatedAt, string(summaryJSON), sid},
+				SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
+				Args: []any{summary.UpdatedAt, string(summaryJSON), storedParentID(summary), sid},
 			},
 			{
 				SQL:  "DELETE FROM drafts WHERE session_id = ?",
@@ -311,4 +311,43 @@ func (s *Store) recoverDrafts(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func asInt(v any) int {
+	switch n := v.(type) {
+	case int64:
+		return int(n)
+	case int:
+		return n
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+func asInt64(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	default:
+		return 0
+	}
+}
+
+func asFloat64(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int64:
+		return float64(n)
+	case int:
+		return float64(n)
+	default:
+		return 0
+	}
 }

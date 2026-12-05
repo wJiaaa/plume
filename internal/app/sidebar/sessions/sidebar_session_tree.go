@@ -37,6 +37,7 @@ func sidebarGroupsSignature(sessions []session.Summary, projects []project.Proje
 		h = kit.FnvMixString(h, s.ProjectID)
 		h = kit.FnvMixString(h, s.ForkedFrom)
 		h = kit.FnvMixString(h, s.SpawnedFrom)
+		h = kit.FnvMixString(h, s.Kind)
 		h = kit.FnvMixBool(h, s.Pinned)
 		h = kit.FnvMixBool(h, s.Archived)
 		h = kit.FnvMixBool(h, s.Unread)
@@ -245,31 +246,42 @@ func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
 	}
 	out := make([]state.SessionTreeNode, 0, len(roots))
 	for _, r := range roots {
+		children := childrenByRoot[r.ID]
+		if len(children) > 1 {
+			// 同分组内的分叉/顶层 SpawnedFrom 派生会话按创建时间升序嵌套展开。
+			sort.SliceStable(children, func(i, j int) bool {
+				if children[i].CreatedAt != children[j].CreatedAt {
+					return children[i].CreatedAt < children[j].CreatedAt
+				}
+				return children[i].ID < children[j].ID
+			})
+		}
 		out = append(out, state.SessionTreeNode{
 			Summary:  r,
-			Children: childrenByRoot[r.ID],
+			Children: children,
 		})
 	}
 	return out
 }
 
-// groupActivityOf 计算折叠分组标题右侧的状态摘要，次序对齐 activity.ts：等批准 > 在跑 > 失败 > 完成 > 无。
+// groupActivityOf 计算折叠分组标题右侧的状态摘要，汇聚会话及其隐藏子会话树，次序：waiting > running(含 background) > failed > done > none。
 func (a *view) groupActivityOf(sessions []session.Summary) (mark GroupActivityMark, activeCount int) {
 	approvalCount := 0
 	runningCount := 0
 	hasFailed := false
 	hasDone := false
 	for _, s := range sessions {
-		if a.Bus.HasPendingApprovalForSession(s.ID) {
+		st := a.sessionStatusRollup(s.ID)
+		if st.WaitingCount > 0 {
 			approvalCount++
 		}
-		if a.IsRunning(s.ID) {
+		if st.RunningCount > 0 {
 			runningCount++
 		}
-		switch a.SessionActivity(s.ID) {
-		case state.ActivityFailed:
+		if st.HasFailed {
 			hasFailed = true
-		case state.ActivityDone:
+		}
+		if st.HasDone {
 			hasDone = true
 		}
 	}

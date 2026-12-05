@@ -177,11 +177,17 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							if it.ShowTimeSep {
 								a.buildConversationTime(c, it.Msg.CreatedAt, now, p)
 							}
-							a.buildUserBubbleFor(c, view, cp, it.Msg, it.IsLastUser, running, freshMount, bubbleColMaxW, p, chipCopyMap)
+							if it.Msg != nil && it.Msg.Peer != nil {
+								a.buildPeerLetterMessageFor(c, cp, it.Msg, p)
+							} else if it.Msg != nil && it.Msg.Delivery != nil {
+								a.buildDeliveryMessageFor(c, view, cp, it.Msg, bubbleColMaxW, p)
+							} else {
+								a.buildUserBubbleFor(c, view, cp, it.Msg, it.IsLastUser, running, freshMount, bubbleColMaxW, p, chipCopyMap)
+							}
 						case state.ItemThinking:
 							a.buildThinkingBlockFor(c, view, cp, it.Msg, it.ThinkingLive, p)
 						case state.ItemToolGroup:
-							chattools.BuildToolGroupFor(a.App, c, view, cp, it.GroupKey, it.GroupMembers, it.SessionActive, p)
+							a.buildToolGroupOrPluginCardsFor(c, view, cp, it.GroupKey, it.GroupMembers, it.SessionActive, bubbleColMaxW, p)
 						case state.ItemCompaction:
 							a.buildCompactionRowFor(c, cp, it.Compaction, p)
 						case state.ItemModelSwitch:
@@ -189,7 +195,11 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 						case state.ItemRetry:
 							a.buildRetryRowFor(c, view, cp, it.Msg, p)
 						case state.ItemReply:
-							if it.ReplyDoc != nil {
+							if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Peer != nil {
+								a.buildPeerLetterMessageFor(c, cp, it.Msg, p)
+							} else if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil {
+								a.buildDeliveryMessageFor(c, view, cp, it.Msg, bubbleColMaxW, p)
+							} else if it.ReplyDoc != nil {
 								a.buildReplyChunkSegmentFor(c, view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, it.ShowActions, hoveredTurn == it.Turn, it.TurnStats, running, p)
 							} else {
 								revealed := a.buildReplySegmentFor(c, view, cp, mdOpts, it.Msg, it.ShowActions, it.TurnStats, running, p)
