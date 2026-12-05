@@ -315,8 +315,9 @@ func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
 	SendChoiceCardMessageFor(a, c, a.CurrentID, cardKey, text)
 }
 
-// SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送：
-// 1000ms 乐观锁防连点，严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，杜绝非激活分屏误发到激活分屏。
+// SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
+// 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
+// 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。
 func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, text string) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
@@ -326,11 +327,12 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 	if c != nil {
 		nowMs = c.Now().UnixMilli()
 	}
-	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && nowMs-prev < 1000 {
+	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && prev.StartedAt > 0 && nowMs-prev.StartedAt < 1000 && prev.Send == text {
 		return
 	}
 	view := sessionops.ResolveSessionView(a, sessionID)
-	if view == nil || view.Disposed || a.Agent == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
 		return
 	}
@@ -339,11 +341,20 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 		targetSID = view.Id
 	}
 	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
 		return
 	}
 	delete(a.AgentRuntime.Workflow.ChoiceError, cardKey)
-	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = nowMs
+	pick := a.AgentRuntime.Workflow.ChoicePicking[cardKey]
+	if pick.Label == "" {
+		pick.Label = strings.TrimSpace(text)
+	}
+	pick.Send = text
+	pick.StartedAt = nowMs
+	pick.SeenRun = view.Cancel != nil
+	pick.SettleAt = 0
+	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
 	a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
 }
 

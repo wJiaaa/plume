@@ -56,7 +56,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	}
 
 	// 点击第一张卡上的关闭按钮，第二张卡必须保持可见，且稳定键（seq:1:idx:...）持久化到 sessions.context。
-	if err := h.tester.Click("隐藏选择卡片"); err != nil {
+	if err := h.tester.Click("关闭"); err != nil {
 		t.Fatalf("应可点击第一张选择卡的关闭按钮: %v", err)
 	}
 	h.settle()
@@ -77,7 +77,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	}
 
 	// 再点击第二张卡上的关闭按钮，验证逗号集合累积而非覆写。
-	if err := h.tester.Click("隐藏选择卡片"); err != nil {
+	if err := h.tester.Click("关闭"); err != nil {
 		t.Fatalf("应可点击第二张选择卡的关闭按钮: %v", err)
 	}
 	h.settle()
@@ -93,14 +93,27 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 		t.Fatalf("多张关闭卡应以逗号集合持久累积，first=%q actual=%q", firstKey, ctxRec.DismissedChoiceCard)
 	}
 
-	// 验证会话正运行时点击选择卡报错并记录 ChoiceError（不盲目发重）。
-	view.Cancel = func() {}
+	// 验证会话正在加载等不可发送状态下点击选择卡报错并记录 ChoiceError。
+	view.Loading = true
 	cardKey := sess.ID + ":seq:1:idx:9"
 	turnhost.SendChoiceCardMessage(&h.app.App, nil, cardKey, "重试发送")
 	if h.app.AgentRuntime.Workflow.ChoiceError[cardKey] == "" {
-		t.Fatalf("会话运行中发送选择卡应写入 ChoiceError 提示")
+		t.Fatalf("会话加载中发送选择卡应写入 ChoiceError 提示")
+	}
+	view.Loading = false
+
+	// 对齐 Electron：会话运行中点击选择卡可正常排队发送（入队后不写入 ChoiceError）。
+	view.Cancel = func() {}
+	runCardKey := sess.ID + ":seq:1:idx:10"
+	turnhost.SendChoiceCardMessage(&h.app.App, nil, runCardKey, "排队发送")
+	if h.app.AgentRuntime.Workflow.ChoiceError[runCardKey] != "" {
+		t.Fatalf("会话运行中发送选择卡应允许入队而非报错，err=%q", h.app.AgentRuntime.Workflow.ChoiceError[runCardKey])
+	}
+	if len(view.Queue) != 1 || view.Queue[0].Text != "排队发送" {
+		t.Fatalf("会话运行中发送选择卡应排入队列，actual=%+v", view.Queue)
 	}
 	view.Cancel = nil
+	view.Queue = nil
 }
 
 func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {

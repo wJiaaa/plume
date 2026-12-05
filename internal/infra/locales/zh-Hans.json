@@ -4934,8 +4934,8 @@
     }
   },
   "choiceCardDefaultTitle": "选择下一步",
-  "choiceCardDismissTip": "隐藏选择卡片",
-  "choiceCardSendFailed": "发送失败，请重试或直接在输入框发送",
+  "choiceCardDismissTip": "关闭",
+  "choiceCardSendFailed": "没发出去，请再选一次",
   "choiceCardNoModel": "当前未配置可用模型，请先在设置中配置",
   "todoCardTitle": "待办清单 {done}/{total}",
   "@todoCardTitle": {

@@ -87,13 +87,13 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 		t.Fatalf("应渲染 ask_user 问答卡片，画面=%q", h.tester.Texts())
 	}
 
-	// 验证选择卡被用户发出的匹配消息后折叠为「已选择」态。
+	// 验证选择卡被用户发出的匹配消息后转为 Electron 已选态：保留问题并展示选中答案，隐藏其余选项按钮与关闭按钮。
 	view.Messages = append(view.Messages, &state.ChatMessage{
 		Id: 3, Seq: 2, Mine: true, Text: "开始实现", Done: true,
 	})
 	h.settle()
-	if !h.tester.HasText("已选择：立刻实现") {
-		t.Fatalf("后续消息匹配 send 后选择卡应转为已选态，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") || h.tester.HasText("先写单测") || h.tester.Click("关闭") == nil {
+		t.Fatalf("后续消息匹配 send 后选择卡应转为已选态（保留问题+答案、隐藏其余按钮与关闭），画面=%q", h.tester.Texts())
 	}
 
 	// 验证全部待办勾选完成后待办浮卡自动隐藏。

@@ -18197,21 +18197,21 @@ func (msgs Messages) ChoiceCardDefaultTitle() string {
 	return Catalog.Format(msgs.locale, "choiceCardDefaultTitle", nil)
 }
 
-// ChoiceCardDismissTip says "隐藏选择卡片"
+// ChoiceCardDismissTip says "关闭"
 // in the language the app shows.
 func ChoiceCardDismissTip() string { return In(i18n.Locale()).ChoiceCardDismissTip() }
 
-// ChoiceCardDismissTip says "隐藏选择卡片"
+// ChoiceCardDismissTip says "关闭"
 // in the language of msgs.
 func (msgs Messages) ChoiceCardDismissTip() string {
 	return Catalog.Format(msgs.locale, "choiceCardDismissTip", nil)
 }
 
-// ChoiceCardSendFailed says "发送失败，请重试或直接在输入框发送"
+// ChoiceCardSendFailed says "没发出去，请再选一次"
 // in the language the app shows.
 func ChoiceCardSendFailed() string { return In(i18n.Locale()).ChoiceCardSendFailed() }
 
-// ChoiceCardSendFailed says "发送失败，请重试或直接在输入框发送"
+// ChoiceCardSendFailed says "没发出去，请再选一次"
 // in the language of msgs.
 func (msgs Messages) ChoiceCardSendFailed() string {
 	return Catalog.Format(msgs.locale, "choiceCardSendFailed", nil)
