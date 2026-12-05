@@ -170,3 +170,92 @@ func MarkTurnFinishedCause(a *state.App, sessionID string) {
 	}
 	a.AgentRuntime.TurnCauses.FinishTurn(strings.TrimSpace(sessionID))
 }
+
+// IsHiddenSubsession 判断会话是否为不应在侧栏和主舞台单独打开的隐藏真子会话（sidechat / subagent）。
+func IsHiddenSubsession(s session.Summary) bool {
+	kind := strings.ToLower(strings.TrimSpace(s.Kind))
+	if kind == "subagent" || kind == "sidechat" {
+		return true
+	}
+	if !s.IsSubsession() {
+		return false
+	}
+	return strings.TrimSpace(s.SpawnedFrom) == ""
+}
+
+// resolveTopLevelAncestor 沿 ParentID 向上解析隐藏子会话归属的最近顶层会话（带环保护）。
+func resolveTopLevelAncestor(a *state.App, s session.Summary) (session.Summary, bool) {
+	cur := s
+	visited := map[string]bool{s.ID: true}
+	for {
+		pid := strings.TrimSpace(cur.ParentID())
+		if pid == "" || visited[pid] {
+			return session.Summary{}, false
+		}
+		visited[pid] = true
+		parent, ok := a.FindSession(pid)
+		if !ok {
+			return session.Summary{}, false
+		}
+		if !IsHiddenSubsession(parent) {
+			return parent, true
+		}
+		cur = parent
+	}
+}
+
+// ResolveMainStageSessionID 将主舞台待打开的会话 ID 规整为顶层会话：隐藏子会话自动折回父会话，无有效父会话时返回 false 阻止劫持主舞台。
+func ResolveMainStageSessionID(a *state.App, sessionID string) (string, bool) {
+	if sessionID == "" || a == nil {
+		return sessionID, true
+	}
+	s, ok := a.FindSession(sessionID)
+	if !ok || !IsHiddenSubsession(s) {
+		return sessionID, true
+	}
+	parent, ok := resolveTopLevelAncestor(a, s)
+	if !ok {
+		return "", false
+	}
+	return parent.ID, true
+}
+
+// ResolveDesktopNotifyTarget 解析系统桌面通知应归属的顶层会话：隐藏子会话折回未归档父会话，插件独立会话（Owner 非空）或无有效父会话时跳过。
+func ResolveDesktopNotifyTarget(a *state.App, sessionID string) (session.Summary, bool) {
+	if sessionID == "" || a == nil {
+		return session.Summary{}, false
+	}
+	s, ok := a.FindSession(sessionID)
+	if !ok {
+		return session.Summary{ID: sessionID}, true
+	}
+	target := s
+	if IsHiddenSubsession(s) {
+		parent, found := resolveTopLevelAncestor(a, s)
+		if !found {
+			return session.Summary{}, false
+		}
+		target = parent
+	}
+	if target.Archived || strings.TrimSpace(target.Owner) != "" {
+		return session.Summary{}, false
+	}
+	return target, true
+}
+
+// PrepareSessionSwitch 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层并清理跨会话确认框。
+func PrepareSessionSwitch(a *state.App, sessionID string) {
+	a.AgentRuntime.LeaveExtensions()
+	a.LeavePluginRailPage()
+	a.CloseTransientPopovers()
+	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
+	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {
+		a.RevertConfirm = nil
+	}
+	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID {
+		a.AgentRuntime.Workflow.RevertModal = nil
+	}
+	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID {
+		a.AgentRuntime.Workflow.UndoConfirm = nil
+	}
+}

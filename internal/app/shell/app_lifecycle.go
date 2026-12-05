@@ -292,12 +292,15 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		a.scheduleIdleCompactionForView(view)
 	}
 
-	// 人没看着的会话跑完或出错时在侧栏标上未查看结果，弹 Toast 并在窗口失焦时发系统通知。
+	// 人没看着的顶层会话跑完或出错时在侧栏标上未查看结果并弹 Toast；
+	// 隐藏子会话（sidechat / subagent）不弹应用内 Toast、不标侧栏未读结果，窗口失焦时的桌面通知折回顶层父会话。
 	if view.Id != "" && !reply.Stopped {
 		sessionID := view.Id
-		title := a.sessionTitleByID(sessionID)
 		failed := err != nil || stored.StopReason == llm.StopError
-		if !deskwin.IsSessionVisible(&a.App, sessionID) {
+		summary, found := a.FindSession(sessionID)
+		hiddenSub := found && sessionops.IsHiddenSubsession(summary)
+		if !hiddenSub && !deskwin.IsSessionVisible(&a.App, sessionID) {
+			title := a.sessionTitleByID(sessionID)
 			if failed {
 				sidebarsess.SetSessionActivity(&a.App, sessionID, state.ActivityFailed)
 				a.PushToast(ui.Toast{
@@ -319,11 +322,13 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 			}
 		}
 		if a.Prefs.NotificationsEnabled() && a.NotifyDesktop != nil {
-			body := locales.AppNotifyReplyDone()
-			if failed {
-				body = locales.NotifyStatusFailed()
+			if target, ok := sessionops.ResolveDesktopNotifyTarget(&a.App, sessionID); ok {
+				body := locales.AppNotifyReplyDone()
+				if failed {
+					body = locales.NotifyStatusFailed()
+				}
+				a.NotifyDesktop(target.ID, a.sessionTitleByID(target.ID), body)
 			}
-			a.NotifyDesktop(sessionID, title, body)
 		}
 	}
 	deskwin.NotifyPopoutWindows(&a.App)

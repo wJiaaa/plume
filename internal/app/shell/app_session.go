@@ -131,19 +131,7 @@ func (a *app) restoreDraft(sessionID string) {
 }
 
 func (a *app) prepareSessionSwitch(sessionID string) {
-	a.AgentRuntime.LeaveExtensions()
-	a.LeavePluginRailPage()
-	a.CloseTransientPopovers()
-	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
-	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {
-		a.RevertConfirm = nil
-	}
-	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID {
-		a.AgentRuntime.Workflow.RevertModal = nil
-	}
-	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID {
-		a.AgentRuntime.Workflow.UndoConfirm = nil
-	}
+	sessionops.PrepareSessionSwitch(&a.App, sessionID)
 }
 
 func (a *app) publishSessionMetaEvent(kind stateplugins.SessionEventKind, sessionID, paneID string) {
@@ -216,8 +204,12 @@ func (a *app) commitSessionSwitch(prevID, sessionID string, keepFocus bool) {
 	}
 }
 
-// openSession 换到 sessionID 这个会话，"" 是新对话；后退、前进、各会话草稿、双分屏焦点与面板状态跟着走。
+// openSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。
 func (a *app) openSession(sessionID string) {
+	sessionID, ok := sessionops.ResolveMainStageSessionID(&a.App, sessionID)
+	if !ok {
+		return
+	}
 	a.prepareSessionSwitch(sessionID)
 	if sessionID != "" {
 		sidebarsess.ExpandParentForSession(&a.App, sessionID)
