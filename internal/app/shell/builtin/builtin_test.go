@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证 M3+M4 默认注册的全部 6 个进程内原生内置插件均已激活就绪。
+	// 验证 M1+M3+M4+M5 默认注册的全部 7 个进程内原生内置插件均已激活就绪。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -505,6 +505,10 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.spawn-session",
 		"plume.sessions",
 		"plume.review",
+		"plume.scheduled",
+	}
+	if got := len(reg.Catalog(locales.In("zh-Hans"))); got != len(wantIDs) {
+		t.Fatalf("expected %d default builtin plugins in catalog, got %d", len(wantIDs), got)
 	}
 	for _, id := range wantIDs {
 		if !reg.IsEnabled(id) {
@@ -513,5 +517,8 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		if reg.SettingsContributorFor(id) == nil {
 			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
 		}
+	}
+	if len(reg.RailPageContributors()) != 1 {
+		t.Fatalf("expected 1 RailPageContributor (plume.scheduled), got %d", len(reg.RailPageContributors()))
 	}
 }

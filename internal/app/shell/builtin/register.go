@@ -12,6 +12,7 @@ import (
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/app/shell/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
+	"plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/shell/builtin/splitview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -47,7 +48,7 @@ func forgetSyncer(reg *stateplugins.Registry) {
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单。
-// 包含 M1 双会话分屏与 M3+M4 多会话协作五插件（子智能体、侧边聊天、派生会话、会话互通、代码审阅）。
+// 包含 M1 双会话分屏、M3+M4 多会话协作五插件（子智能体、侧边聊天、派生会话、会话互通、代码审阅）与 M5 定时任务。
 func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 	return []stateplugins.BuiltinPlugin{
 		splitview.New(a),
@@ -56,6 +57,7 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		collabspawnsession.New(a),
 		collabsessions.New(a),
 		collabreview.New(a),
+		scheduled.New(a),
 	}
 }
 

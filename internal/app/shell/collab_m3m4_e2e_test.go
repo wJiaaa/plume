@@ -26,7 +26,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	reg := h.app.AgentRuntime.Plugins
 	agentReg := h.app.Agent.Registry()
 
-	// 1. 校验 shellbuiltin.Init 默认注册并激活全部 6 个内置插件。
+	// 1. 校验 shellbuiltin.Init 默认注册并激活全部 7 个内置插件。
 	wantPlugins := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -34,8 +34,12 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.spawn-session",
 		"plume.sessions",
 		"plume.review",
+		"plume.scheduled",
 	}
 	cat := reg.Catalog(m)
+	if len(cat) != len(wantPlugins) {
+		t.Fatalf("默认内置插件目录应包含 %d 个插件，实际=%d (%+v)", len(wantPlugins), len(cat), cat)
+	}
 	catByID := make(map[string]string, len(cat))
 	for _, item := range cat {
 		catByID[item.ID] = item.Name
@@ -49,7 +53,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		}
 	}
 
-	// 2. 打开「设置 › 插件」，确认全部 6 个内置插件均渲染呈现且无崩溃。
+	// 2. 打开「设置 › 插件」，确认全部 7 个内置插件均渲染呈现且无崩溃。
 	h.app.SettingsOpen = true
 	h.app.SettingsSection = state.SecPlugins
 	h.settle()
