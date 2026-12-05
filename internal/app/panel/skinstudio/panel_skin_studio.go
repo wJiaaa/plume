@@ -87,7 +87,7 @@ func (a *view) buildSkinStudioPane(c *ui.Context, _ *state.PanelTab, p theme.Pal
 			scrollW = a.PanelRect.W
 		}
 		cols := SkinStudioGridCols(scrollW)
-		ui.Column(c.Key("skin-studio-content")).FillWidth().Padding(16, skinStudioContentPadX, 28, skinStudioContentPadX).Gap(20).Children(func() {
+		ui.Column(c.Key("skin-studio-content")).FillWidth().Padding(12, skinStudioContentPadX, 28, skinStudioContentPadX).Gap(12).Children(func() {
 			ui.Text(c, m.SkinStudioTitle()).FontSize(17).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 
 			// 顶部「首页背景与质感」独立卡片：全局背景图、7 滤镜、5 档浓度、位置开关与无偏色磨砂质感。

@@ -25,28 +25,15 @@ func (a *view) buildSkinStudioBackdropCard(c *ui.Context, p theme.Palette, m loc
 	_, skinBG := a.activeSkinBackground()
 	hasSkinBG := skinBG != nil
 
-	ui.Column(c.Key("skin-backdrop-card")).FillWidth().Padding(14).Gap(12).
+	ui.Column(c.Key("skin-backdrop-card")).FillWidth().Padding(8, 12).Gap(8).
 		Radius(p.RCard).Background(p.Card).Border(1, p.Line).Children(func() {
-		// 卡片标题行
-		ui.Row(c.Key("skin-backdrop-head")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, icons.FileImage).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, m.BackdropCardTitle()).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-		})
-
-		if hasSkinBG {
-			ui.Row(c.Key("skin-backdrop-override-hint")).FillWidth().Padding(8, 10).Gap(8).AlignItems(ui.Center).
-				Radius(p.RBtn).Background(p.AccentDim).Border(1, p.Accent.Alpha(0.28)).Children(func() {
-				ui.Icon(c, icons.Info).Size(14, 14).TextColor(p.Accent).Shrink(0)
-				ui.Text(c, m.BackdropSkinOverrideHint()).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Ink).Grow(1).MinWidth(0)
-			})
-		}
-
-		// 1. 背景图片上传 / 清除
-		ui.Row(c.Key("skin-backdrop-file-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, m.BackdropImageLabel()).FontSize(theme.FontControl).TextColor(p.InkMuted).SingleLine().Shrink(0)
+		// 卡片顶行：无全局图时与磨砂开关紧凑同排，有背景图时展开完整调节项，保持配色画廊首屏可见
+		ui.Row(c.Key("skin-backdrop-head")).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, icons.FileImage).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			ui.Text(c, m.BackdropCardTitle()).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink).Shrink(0)
 			ui.Spacer(c)
 			if hasGlobal {
-				ui.Text(c, filepath.Base(bg.File)).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine().MaxWidth(120)
+				ui.Text(c, filepath.Base(bg.File)).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine().MaxWidth(110)
 			}
 			kit.PanelActionButton(c, "skin-bg-upload", m.BackdropUpload(), p, func() {
 				a.pickGlobalBackgroundImage(m)
@@ -56,33 +43,49 @@ func (a *view) buildSkinStudioBackdropCard(c *ui.Context, p theme.Palette, m loc
 					a.clearGlobalBackground()
 					a.PushToast(ui.Toast{Title: m.BackdropClearedToast(), Type: "success"})
 				})
+			} else {
+				ui.Row(c.Key("skin-backdrop-grain-inline")).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, m.BackdropGrainLabel()).FontSize(theme.FontCaption).TextColor(p.InkMuted).Tooltip(m.BackdropGrainDetail()).Shrink(0)
+					kit.SettingsSwitch(c, "skin-bg-grain", m.BackdropGrainLabel(), a.Prefs.GrainEnabled(), reduced, p, func(on bool) {
+						if on {
+							a.Prefs.Grain = "grain"
+						} else {
+							a.Prefs.Grain = ""
+						}
+						a.SavePreferences()
+						a.Bus.NotifyPopoutWindows()
+					})
+				})
 			}
 		})
 
-		// 仅在存在全局背景图时展开详细调节项；但磨砂开关与背景图解耦，始终可见。
+		if hasSkinBG {
+			ui.Row(c.Key("skin-backdrop-override-hint")).FillWidth().Padding(6, 10).Gap(8).AlignItems(ui.Center).
+				Radius(p.RBtn).Background(p.AccentDim).Border(1, p.Accent.Alpha(0.28)).Children(func() {
+				ui.Icon(c, icons.Info).Size(14, 14).TextColor(p.Accent).Shrink(0)
+				ui.Text(c, m.BackdropSkinOverrideHint()).FontSize(theme.FontCaption).LineHeight(1.35).TextColor(p.Ink).Grow(1).MinWidth(0)
+			})
+		}
+
+		// 存在全局背景图时展开详细调节项与独立磨砂行。
 		if hasGlobal {
 			a.buildBackdropFitAndStrength(c, p, m, bg, reduced)
 			a.buildBackdropEffectChips(c, p, m, bg)
 			a.buildBackdropPlacementRow(c, p, m, reduced)
+			ui.Row(c.Key("skin-backdrop-grain-row")).FillWidth().AlignItems(ui.Center).Gap(8).
+				Padding(6, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+				ui.Text(c, m.BackdropGrainLabel()).FontSize(theme.FontControl).TextColor(p.Ink).Tooltip(m.BackdropGrainDetail()).Grow(1).MinWidth(0)
+				kit.SettingsSwitch(c, "skin-bg-grain", m.BackdropGrainLabel(), a.Prefs.GrainEnabled(), reduced, p, func(on bool) {
+					if on {
+						a.Prefs.Grain = "grain"
+					} else {
+						a.Prefs.Grain = ""
+					}
+					a.SavePreferences()
+					a.Bus.NotifyPopoutWindows()
+				})
+			})
 		}
-
-		// 磨砂质感开关（独立于背景图，随时可开关）
-		ui.Row(c.Key("skin-backdrop-grain-row")).FillWidth().AlignItems(ui.Center).Gap(10).
-			Padding(8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, m.BackdropGrainLabel()).FontSize(theme.FontControl).TextColor(p.Ink)
-				ui.Text(c, m.BackdropGrainDetail()).FontSize(theme.FontCaption).TextColor(p.InkFaint)
-			})
-			kit.SettingsSwitch(c, "skin-bg-grain", m.BackdropGrainLabel(), a.Prefs.GrainEnabled(), reduced, p, func(on bool) {
-				if on {
-					a.Prefs.Grain = "grain"
-				} else {
-					a.Prefs.Grain = ""
-				}
-				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
-			})
-		})
 	})
 }
 

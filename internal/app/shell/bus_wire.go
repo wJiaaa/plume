@@ -338,12 +338,24 @@ func (a *app) wireBus() {
 	a.Bus.OpenUpdateDialog = bind0(s, deskupdater.OpenUpdateDialog)
 	a.Bus.BuildUpdateDialog = func(c *ui.Context, p theme.Palette) { deskupdater.BuildUpdateDialog(s, c, p) }
 	a.Bus.IsUpdateDialogOpen = bind0R(s, deskupdater.IsUpdateDialogOpen)
+	a.Bus.MainWindow = func() *mygo.Window { return nil }
 	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
 		if a.OpenExternalURL != nil {
 			return a.OpenExternalURL(rawURL)
 		}
-		return mygo.Shell.OpenExternal(rawURL)
+		if a.Bus.MainWindow != nil && a.Bus.MainWindow() != nil {
+			return mygo.Shell.OpenExternal(rawURL)
+		}
+		return nil
 	}
+	a.Bus.SessionWorktreeMark = func(string) (string, bool, bool, bool) { return "", false, false, false }
+	a.Bus.WorktreeDeleteWarning = func(string) ([]string, int, string, bool) { return nil, 0, "", false }
+	a.Bus.PrepareSessionWorktreeBeforeSend = func(_, _, cwd string) (string, error) { return cwd, nil }
+	a.Bus.RestoreSessionWorktreeIfNeeded = func(string) (string, error) { return "", nil }
+	a.Bus.BuildWorktreeComposerBar = func(*ui.Context, theme.Palette) {}
+	a.Bus.SendDiffCommentsToAgent = func(string, string, bool) {}
+	a.Bus.OpenGlobalScreenshot = func() {}
+	a.Bus.RecordNativeUIDiagnostic = func(string, string, string) {}
 	a.Bus.OpenMemoryDocumentPreview = func(c *ui.Context, sessionID, docID, name string, data []byte) error {
 		return panelpreview.OpenMemoryDocumentPreview(s, c, sessionID, docID, name, data)
 	}
