@@ -375,6 +375,9 @@ func (a *app) wireBus() {
 		}
 		return mygo.Shell.OpenExternal(rawURL)
 	}
+	a.Bus.OpenMemoryDocumentPreview = func(c *ui.Context, sessionID, docID, name string, data []byte) error {
+		return panelpreview.OpenMemoryDocumentPreview(s, c, sessionID, docID, name, data)
+	}
 	sessionops.WireBus(s, sessionops.BusDeps{
 		StartTurn:              a.startTurn,
 		TruncateAndRun:         a.truncateAndRunTurn,

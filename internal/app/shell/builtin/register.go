@@ -16,6 +16,7 @@ import (
 	opsusage "plume/internal/app/shell/builtin/ops/usage"
 	"plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/shell/builtin/splitview"
+	vcspr "plume/internal/app/shell/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
 	webbrowser "plume/internal/app/shell/builtin/web/browser"
 	webpreview "plume/internal/app/shell/builtin/web/preview"
@@ -64,6 +65,7 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		collabreview.New(a),
 		scheduled.New(a),
 		vcsworktree.New(a),
+		vcspr.New(a),
 		opsssh.New(a),
 		opsusage.New(a),
 		webbrowser.New(a),

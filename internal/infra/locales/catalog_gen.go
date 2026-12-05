@@ -22904,3 +22904,931 @@ func WtSettingsDeleteFailedToast(err string) string {
 func (msgs Messages) WtSettingsDeleteFailedToast(err string) string {
 	return Catalog.Format(msgs.locale, "wtSettingsDeleteFailedToast", map[string]any{"err": err})
 }
+
+// DocPrevEmptySheet says "此工作表为空"
+// in the language the app shows.
+func DocPrevEmptySheet() string { return In(i18n.Locale()).DocPrevEmptySheet() }
+
+// DocPrevEmptySheet says "此工作表为空"
+// in the language of msgs.
+func (msgs Messages) DocPrevEmptySheet() string {
+	return Catalog.Format(msgs.locale, "docPrevEmptySheet", nil)
+}
+
+// DocPrevEmptyTable says "此表暂无数据"
+// in the language the app shows.
+func DocPrevEmptyTable() string { return In(i18n.Locale()).DocPrevEmptyTable() }
+
+// DocPrevEmptyTable says "此表暂无数据"
+// in the language of msgs.
+func (msgs Messages) DocPrevEmptyTable() string {
+	return Catalog.Format(msgs.locale, "docPrevEmptyTable", nil)
+}
+
+// DocPrevNoTables says "未找到可展示的工作表或数据表"
+// in the language the app shows.
+func DocPrevNoTables() string { return In(i18n.Locale()).DocPrevNoTables() }
+
+// DocPrevNoTables says "未找到可展示的工作表或数据表"
+// in the language of msgs.
+func (msgs Messages) DocPrevNoTables() string {
+	return Catalog.Format(msgs.locale, "docPrevNoTables", nil)
+}
+
+// DocPrevRowCount says "{count} 行"
+// in the language the app shows.
+//
+// Row count footer for document preview grid.
+func DocPrevRowCount(count int) string { return In(i18n.Locale()).DocPrevRowCount(count) }
+
+// DocPrevRowCount says "{count} 行"
+// in the language of msgs.
+//
+// Row count footer for document preview grid.
+func (msgs Messages) DocPrevRowCount(count int) string {
+	return Catalog.Format(msgs.locale, "docPrevRowCount", map[string]any{"count": count})
+}
+
+// DocPrevRowCountPartial says "显示 {shown} / {total} 行"
+// in the language the app shows.
+//
+// Truncated row count footer for document preview grid.
+func DocPrevRowCountPartial(shown int, total int) string {
+	return In(i18n.Locale()).DocPrevRowCountPartial(shown, total)
+}
+
+// DocPrevRowCountPartial says "显示 {shown} / {total} 行"
+// in the language of msgs.
+//
+// Truncated row count footer for document preview grid.
+func (msgs Messages) DocPrevRowCountPartial(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "docPrevRowCountPartial", map[string]any{"shown": shown, "total": total})
+}
+
+// DocPrevColTruncated says "仅展示前 {shown} 列（共 {total} 列）"
+// in the language the app shows.
+//
+// Notice when columns are truncated in document preview grid.
+func DocPrevColTruncated(shown int, total int) string {
+	return In(i18n.Locale()).DocPrevColTruncated(shown, total)
+}
+
+// DocPrevColTruncated says "仅展示前 {shown} 列（共 {total} 列）"
+// in the language of msgs.
+//
+// Notice when columns are truncated in document preview grid.
+func (msgs Messages) DocPrevColTruncated(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "docPrevColTruncated", map[string]any{"shown": shown, "total": total})
+}
+
+// DocPrevTableTruncated says "仅展示前 {shown} 个表（共 {total} 个）"
+// in the language the app shows.
+//
+// Notice when sheets or tables are truncated in document preview.
+func DocPrevTableTruncated(shown int, total int) string {
+	return In(i18n.Locale()).DocPrevTableTruncated(shown, total)
+}
+
+// DocPrevTableTruncated says "仅展示前 {shown} 个表（共 {total} 个）"
+// in the language of msgs.
+//
+// Notice when sheets or tables are truncated in document preview.
+func (msgs Messages) DocPrevTableTruncated(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "docPrevTableTruncated", map[string]any{"shown": shown, "total": total})
+}
+
+// DocPrevReadOnlyBadge says "只读预览"
+// in the language the app shows.
+func DocPrevReadOnlyBadge() string { return In(i18n.Locale()).DocPrevReadOnlyBadge() }
+
+// DocPrevReadOnlyBadge says "只读预览"
+// in the language of msgs.
+func (msgs Messages) DocPrevReadOnlyBadge() string {
+	return Catalog.Format(msgs.locale, "docPrevReadOnlyBadge", nil)
+}
+
+// DocPrevMemoryBadge says "只读内存文档"
+// in the language the app shows.
+func DocPrevMemoryBadge() string { return In(i18n.Locale()).DocPrevMemoryBadge() }
+
+// DocPrevMemoryBadge says "只读内存文档"
+// in the language of msgs.
+func (msgs Messages) DocPrevMemoryBadge() string {
+	return Catalog.Format(msgs.locale, "docPrevMemoryBadge", nil)
+}
+
+// DocPrevWebViewFallback says "当前环境无法加载内嵌文档视图，请使用系统默认应用查看。"
+// in the language the app shows.
+func DocPrevWebViewFallback() string { return In(i18n.Locale()).DocPrevWebViewFallback() }
+
+// DocPrevWebViewFallback says "当前环境无法加载内嵌文档视图，请使用系统默认应用查看。"
+// in the language of msgs.
+func (msgs Messages) DocPrevWebViewFallback() string {
+	return Catalog.Format(msgs.locale, "docPrevWebViewFallback", nil)
+}
+
+// DocPrevMemoryFallback says "当前环境无法加载内嵌文档视图。"
+// in the language the app shows.
+func DocPrevMemoryFallback() string { return In(i18n.Locale()).DocPrevMemoryFallback() }
+
+// DocPrevMemoryFallback says "当前环境无法加载内嵌文档视图。"
+// in the language of msgs.
+func (msgs Messages) DocPrevMemoryFallback() string {
+	return Catalog.Format(msgs.locale, "docPrevMemoryFallback", nil)
+}
+
+// DocPrevSlideCount says "{count} 页幻灯片"
+// in the language the app shows.
+//
+// Slide count label for presentation preview.
+func DocPrevSlideCount(count int) string { return In(i18n.Locale()).DocPrevSlideCount(count) }
+
+// DocPrevSlideCount says "{count} 页幻灯片"
+// in the language of msgs.
+//
+// Slide count label for presentation preview.
+func (msgs Messages) DocPrevSlideCount(count int) string {
+	return Catalog.Format(msgs.locale, "docPrevSlideCount", map[string]any{"count": count})
+}
+
+// PrPluginName says "拉取请求"
+// in the language the app shows.
+func PrPluginName() string { return In(i18n.Locale()).PrPluginName() }
+
+// PrPluginName says "拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrPluginName() string {
+	return Catalog.Format(msgs.locale, "prPluginName", nil)
+}
+
+// PrPluginDesc says "连接 GitHub、GitLab、Gitee 与 Gitea/Forgejo，聚合浏览、代码审查并与 Agent 协作处理拉取请求。"
+// in the language the app shows.
+func PrPluginDesc() string { return In(i18n.Locale()).PrPluginDesc() }
+
+// PrPluginDesc says "连接 GitHub、GitLab、Gitee 与 Gitea/Forgejo，聚合浏览、代码审查并与 Agent 协作处理拉取请求。"
+// in the language of msgs.
+func (msgs Messages) PrPluginDesc() string {
+	return Catalog.Format(msgs.locale, "prPluginDesc", nil)
+}
+
+// PrPageTitle says "拉取请求"
+// in the language the app shows.
+func PrPageTitle() string { return In(i18n.Locale()).PrPageTitle() }
+
+// PrPageTitle says "拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrPageTitle() string {
+	return Catalog.Format(msgs.locale, "prPageTitle", nil)
+}
+
+// PrRefresh says "刷新"
+// in the language the app shows.
+func PrRefresh() string { return In(i18n.Locale()).PrRefresh() }
+
+// PrRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) PrRefresh() string {
+	return Catalog.Format(msgs.locale, "prRefresh", nil)
+}
+
+// PrRefreshing says "刷新中…"
+// in the language the app shows.
+func PrRefreshing() string { return In(i18n.Locale()).PrRefreshing() }
+
+// PrRefreshing says "刷新中…"
+// in the language of msgs.
+func (msgs Messages) PrRefreshing() string {
+	return Catalog.Format(msgs.locale, "prRefreshing", nil)
+}
+
+// PrBack says "返回列表"
+// in the language the app shows.
+func PrBack() string { return In(i18n.Locale()).PrBack() }
+
+// PrBack says "返回列表"
+// in the language of msgs.
+func (msgs Messages) PrBack() string {
+	return Catalog.Format(msgs.locale, "prBack", nil)
+}
+
+// PrAllAccounts says "全部账号"
+// in the language the app shows.
+func PrAllAccounts() string { return In(i18n.Locale()).PrAllAccounts() }
+
+// PrAllAccounts says "全部账号"
+// in the language of msgs.
+func (msgs Messages) PrAllAccounts() string {
+	return Catalog.Format(msgs.locale, "prAllAccounts", nil)
+}
+
+// PrSearchPlaceholder says "筛选标题、仓库、分支或 #编号…"
+// in the language the app shows.
+func PrSearchPlaceholder() string { return In(i18n.Locale()).PrSearchPlaceholder() }
+
+// PrSearchPlaceholder says "筛选标题、仓库、分支或 #编号…"
+// in the language of msgs.
+func (msgs Messages) PrSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "prSearchPlaceholder", nil)
+}
+
+// PrGroupWaitingReview says "等你审查"
+// in the language the app shows.
+func PrGroupWaitingReview() string { return In(i18n.Locale()).PrGroupWaitingReview() }
+
+// PrGroupWaitingReview says "等你审查"
+// in the language of msgs.
+func (msgs Messages) PrGroupWaitingReview() string {
+	return Catalog.Format(msgs.locale, "prGroupWaitingReview", nil)
+}
+
+// PrGroupAuthored says "由我创建"
+// in the language the app shows.
+func PrGroupAuthored() string { return In(i18n.Locale()).PrGroupAuthored() }
+
+// PrGroupAuthored says "由我创建"
+// in the language of msgs.
+func (msgs Messages) PrGroupAuthored() string {
+	return Catalog.Format(msgs.locale, "prGroupAuthored", nil)
+}
+
+// PrGroupReviewed says "之前已审查"
+// in the language the app shows.
+func PrGroupReviewed() string { return In(i18n.Locale()).PrGroupReviewed() }
+
+// PrGroupReviewed says "之前已审查"
+// in the language of msgs.
+func (msgs Messages) PrGroupReviewed() string {
+	return Catalog.Format(msgs.locale, "prGroupReviewed", nil)
+}
+
+// PrEmptyNoAccountsTitle says "尚未连接代码托管账号"
+// in the language the app shows.
+func PrEmptyNoAccountsTitle() string { return In(i18n.Locale()).PrEmptyNoAccountsTitle() }
+
+// PrEmptyNoAccountsTitle says "尚未连接代码托管账号"
+// in the language of msgs.
+func (msgs Messages) PrEmptyNoAccountsTitle() string {
+	return Catalog.Format(msgs.locale, "prEmptyNoAccountsTitle", nil)
+}
+
+// PrEmptyNoAccountsSub says "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号即可在此查看与审查拉取请求。"
+// in the language the app shows.
+func PrEmptyNoAccountsSub() string { return In(i18n.Locale()).PrEmptyNoAccountsSub() }
+
+// PrEmptyNoAccountsSub says "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号即可在此查看与审查拉取请求。"
+// in the language of msgs.
+func (msgs Messages) PrEmptyNoAccountsSub() string {
+	return Catalog.Format(msgs.locale, "prEmptyNoAccountsSub", nil)
+}
+
+// PrOpenHostingSettings says "前往代码托管设置"
+// in the language the app shows.
+func PrOpenHostingSettings() string { return In(i18n.Locale()).PrOpenHostingSettings() }
+
+// PrOpenHostingSettings says "前往代码托管设置"
+// in the language of msgs.
+func (msgs Messages) PrOpenHostingSettings() string {
+	return Catalog.Format(msgs.locale, "prOpenHostingSettings", nil)
+}
+
+// PrEmptyListTitle says "暂无匹配的拉取请求"
+// in the language the app shows.
+func PrEmptyListTitle() string { return In(i18n.Locale()).PrEmptyListTitle() }
+
+// PrEmptyListTitle says "暂无匹配的拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrEmptyListTitle() string {
+	return Catalog.Format(msgs.locale, "prEmptyListTitle", nil)
+}
+
+// PrEmptyListSub says "当前筛选条件下没有打开中的拉取请求，可切换账号筛选或点击刷新。"
+// in the language the app shows.
+func PrEmptyListSub() string { return In(i18n.Locale()).PrEmptyListSub() }
+
+// PrEmptyListSub says "当前筛选条件下没有打开中的拉取请求，可切换账号筛选或点击刷新。"
+// in the language of msgs.
+func (msgs Messages) PrEmptyListSub() string {
+	return Catalog.Format(msgs.locale, "prEmptyListSub", nil)
+}
+
+// PrSelectHintTitle says "选择一个拉取请求"
+// in the language the app shows.
+func PrSelectHintTitle() string { return In(i18n.Locale()).PrSelectHintTitle() }
+
+// PrSelectHintTitle says "选择一个拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrSelectHintTitle() string {
+	return Catalog.Format(msgs.locale, "prSelectHintTitle", nil)
+}
+
+// PrSelectHintSub says "从左侧列表点击任意条目查看摘要、检查状态、活动与代码变更。"
+// in the language the app shows.
+func PrSelectHintSub() string { return In(i18n.Locale()).PrSelectHintSub() }
+
+// PrSelectHintSub says "从左侧列表点击任意条目查看摘要、检查状态、活动与代码变更。"
+// in the language of msgs.
+func (msgs Messages) PrSelectHintSub() string {
+	return Catalog.Format(msgs.locale, "prSelectHintSub", nil)
+}
+
+// PrSectionSummary says "摘要"
+// in the language the app shows.
+func PrSectionSummary() string { return In(i18n.Locale()).PrSectionSummary() }
+
+// PrSectionSummary says "摘要"
+// in the language of msgs.
+func (msgs Messages) PrSectionSummary() string {
+	return Catalog.Format(msgs.locale, "prSectionSummary", nil)
+}
+
+// PrSectionChecks says "检查"
+// in the language the app shows.
+func PrSectionChecks() string { return In(i18n.Locale()).PrSectionChecks() }
+
+// PrSectionChecks says "检查"
+// in the language of msgs.
+func (msgs Messages) PrSectionChecks() string {
+	return Catalog.Format(msgs.locale, "prSectionChecks", nil)
+}
+
+// PrSectionActivity says "活动"
+// in the language the app shows.
+func PrSectionActivity() string { return In(i18n.Locale()).PrSectionActivity() }
+
+// PrSectionActivity says "活动"
+// in the language of msgs.
+func (msgs Messages) PrSectionActivity() string {
+	return Catalog.Format(msgs.locale, "prSectionActivity", nil)
+}
+
+// PrSectionDiff says "文件变更"
+// in the language the app shows.
+func PrSectionDiff() string { return In(i18n.Locale()).PrSectionDiff() }
+
+// PrSectionDiff says "文件变更"
+// in the language of msgs.
+func (msgs Messages) PrSectionDiff() string {
+	return Catalog.Format(msgs.locale, "prSectionDiff", nil)
+}
+
+// PrNoDescription says "作者未填写描述。"
+// in the language the app shows.
+func PrNoDescription() string { return In(i18n.Locale()).PrNoDescription() }
+
+// PrNoDescription says "作者未填写描述。"
+// in the language of msgs.
+func (msgs Messages) PrNoDescription() string {
+	return Catalog.Format(msgs.locale, "prNoDescription", nil)
+}
+
+// PrNoChecks says "暂无状态检查记录。"
+// in the language the app shows.
+func PrNoChecks() string { return In(i18n.Locale()).PrNoChecks() }
+
+// PrNoChecks says "暂无状态检查记录。"
+// in the language of msgs.
+func (msgs Messages) PrNoChecks() string {
+	return Catalog.Format(msgs.locale, "prNoChecks", nil)
+}
+
+// PrNoActivity says "暂无评论或审查活动。"
+// in the language the app shows.
+func PrNoActivity() string { return In(i18n.Locale()).PrNoActivity() }
+
+// PrNoActivity says "暂无评论或审查活动。"
+// in the language of msgs.
+func (msgs Messages) PrNoActivity() string {
+	return Catalog.Format(msgs.locale, "prNoActivity", nil)
+}
+
+// PrNoDiff says "暂无可展示的代码变更。"
+// in the language the app shows.
+func PrNoDiff() string { return In(i18n.Locale()).PrNoDiff() }
+
+// PrNoDiff says "暂无可展示的代码变更。"
+// in the language of msgs.
+func (msgs Messages) PrNoDiff() string {
+	return Catalog.Format(msgs.locale, "prNoDiff", nil)
+}
+
+// PrDiffTruncatedFiles says "变更文件数过多，仅展示前 {shown} 个（共 {total} 个）。"
+// in the language the app shows.
+//
+// Notice when PR diff file list exceeds the 300-file limit.
+func PrDiffTruncatedFiles(shown int, total int) string {
+	return In(i18n.Locale()).PrDiffTruncatedFiles(shown, total)
+}
+
+// PrDiffTruncatedFiles says "变更文件数过多，仅展示前 {shown} 个（共 {total} 个）。"
+// in the language of msgs.
+//
+// Notice when PR diff file list exceeds the 300-file limit.
+func (msgs Messages) PrDiffTruncatedFiles(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "prDiffTruncatedFiles", map[string]any{"shown": shown, "total": total})
+}
+
+// PrDiffTruncatedLines says "该文件 Diff 过长，已截断至前 4000 行。"
+// in the language the app shows.
+func PrDiffTruncatedLines() string { return In(i18n.Locale()).PrDiffTruncatedLines() }
+
+// PrDiffTruncatedLines says "该文件 Diff 过长，已截断至前 4000 行。"
+// in the language of msgs.
+func (msgs Messages) PrDiffTruncatedLines() string {
+	return Catalog.Format(msgs.locale, "prDiffTruncatedLines", nil)
+}
+
+// PrOpenExternal says "在浏览器中打开"
+// in the language the app shows.
+func PrOpenExternal() string { return In(i18n.Locale()).PrOpenExternal() }
+
+// PrOpenExternal says "在浏览器中打开"
+// in the language of msgs.
+func (msgs Messages) PrOpenExternal() string {
+	return Catalog.Format(msgs.locale, "prOpenExternal", nil)
+}
+
+// PrAskAgent says "询问 Agent"
+// in the language the app shows.
+func PrAskAgent() string { return In(i18n.Locale()).PrAskAgent() }
+
+// PrAskAgent says "询问 Agent"
+// in the language of msgs.
+func (msgs Messages) PrAskAgent() string {
+	return Catalog.Format(msgs.locale, "prAskAgent", nil)
+}
+
+// PrReviewWithAgent says "让 Agent 审查"
+// in the language the app shows.
+func PrReviewWithAgent() string { return In(i18n.Locale()).PrReviewWithAgent() }
+
+// PrReviewWithAgent says "让 Agent 审查"
+// in the language of msgs.
+func (msgs Messages) PrReviewWithAgent() string {
+	return Catalog.Format(msgs.locale, "prReviewWithAgent", nil)
+}
+
+// PrActionComment says "评论"
+// in the language the app shows.
+func PrActionComment() string { return In(i18n.Locale()).PrActionComment() }
+
+// PrActionComment says "评论"
+// in the language of msgs.
+func (msgs Messages) PrActionComment() string {
+	return Catalog.Format(msgs.locale, "prActionComment", nil)
+}
+
+// PrActionApprove says "批准"
+// in the language the app shows.
+func PrActionApprove() string { return In(i18n.Locale()).PrActionApprove() }
+
+// PrActionApprove says "批准"
+// in the language of msgs.
+func (msgs Messages) PrActionApprove() string {
+	return Catalog.Format(msgs.locale, "prActionApprove", nil)
+}
+
+// PrActionRequestChanges says "请求修改"
+// in the language the app shows.
+func PrActionRequestChanges() string { return In(i18n.Locale()).PrActionRequestChanges() }
+
+// PrActionRequestChanges says "请求修改"
+// in the language of msgs.
+func (msgs Messages) PrActionRequestChanges() string {
+	return Catalog.Format(msgs.locale, "prActionRequestChanges", nil)
+}
+
+// PrReviewPlaceholder says "输入评论或审查意见…"
+// in the language the app shows.
+func PrReviewPlaceholder() string { return In(i18n.Locale()).PrReviewPlaceholder() }
+
+// PrReviewPlaceholder says "输入评论或审查意见…"
+// in the language of msgs.
+func (msgs Messages) PrReviewPlaceholder() string {
+	return Catalog.Format(msgs.locale, "prReviewPlaceholder", nil)
+}
+
+// PrReviewReasonRequired says "请求修改时必须填写具体修改理由。"
+// in the language the app shows.
+func PrReviewReasonRequired() string { return In(i18n.Locale()).PrReviewReasonRequired() }
+
+// PrReviewReasonRequired says "请求修改时必须填写具体修改理由。"
+// in the language of msgs.
+func (msgs Messages) PrReviewReasonRequired() string {
+	return Catalog.Format(msgs.locale, "prReviewReasonRequired", nil)
+}
+
+// PrReviewCommentRequired says "请输入评论正文后再提交。"
+// in the language the app shows.
+func PrReviewCommentRequired() string { return In(i18n.Locale()).PrReviewCommentRequired() }
+
+// PrReviewCommentRequired says "请输入评论正文后再提交。"
+// in the language of msgs.
+func (msgs Messages) PrReviewCommentRequired() string {
+	return Catalog.Format(msgs.locale, "prReviewCommentRequired", nil)
+}
+
+// PrConfirmTitleComment says "确认提交评论"
+// in the language the app shows.
+func PrConfirmTitleComment() string { return In(i18n.Locale()).PrConfirmTitleComment() }
+
+// PrConfirmTitleComment says "确认提交评论"
+// in the language of msgs.
+func (msgs Messages) PrConfirmTitleComment() string {
+	return Catalog.Format(msgs.locale, "prConfirmTitleComment", nil)
+}
+
+// PrConfirmTitleApprove says "确认批准拉取请求"
+// in the language the app shows.
+func PrConfirmTitleApprove() string { return In(i18n.Locale()).PrConfirmTitleApprove() }
+
+// PrConfirmTitleApprove says "确认批准拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrConfirmTitleApprove() string {
+	return Catalog.Format(msgs.locale, "prConfirmTitleApprove", nil)
+}
+
+// PrConfirmTitleRequestChanges says "确认请求修改"
+// in the language the app shows.
+func PrConfirmTitleRequestChanges() string { return In(i18n.Locale()).PrConfirmTitleRequestChanges() }
+
+// PrConfirmTitleRequestChanges says "确认请求修改"
+// in the language of msgs.
+func (msgs Messages) PrConfirmTitleRequestChanges() string {
+	return Catalog.Format(msgs.locale, "prConfirmTitleRequestChanges", nil)
+}
+
+// PrConfirmSubmit says "确认提交"
+// in the language the app shows.
+func PrConfirmSubmit() string { return In(i18n.Locale()).PrConfirmSubmit() }
+
+// PrConfirmSubmit says "确认提交"
+// in the language of msgs.
+func (msgs Messages) PrConfirmSubmit() string {
+	return Catalog.Format(msgs.locale, "prConfirmSubmit", nil)
+}
+
+// PrConfirmCancel says "取消"
+// in the language the app shows.
+func PrConfirmCancel() string { return In(i18n.Locale()).PrConfirmCancel() }
+
+// PrConfirmCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) PrConfirmCancel() string {
+	return Catalog.Format(msgs.locale, "prConfirmCancel", nil)
+}
+
+// PrConfirmMeta says "账号：{account} · 仓库：{repo} · 编号：#{number}"
+// in the language the app shows.
+//
+// Target summary shown inside PR review confirmation dialog.
+func PrConfirmMeta(account string, repo string, number int) string {
+	return In(i18n.Locale()).PrConfirmMeta(account, repo, number)
+}
+
+// PrConfirmMeta says "账号：{account} · 仓库：{repo} · 编号：#{number}"
+// in the language of msgs.
+//
+// Target summary shown inside PR review confirmation dialog.
+func (msgs Messages) PrConfirmMeta(account string, repo string, number int) string {
+	return Catalog.Format(msgs.locale, "prConfirmMeta", map[string]any{"account": account, "repo": repo, "number": number})
+}
+
+// PrConfirmBodyEmpty says "（无附加正文）"
+// in the language the app shows.
+func PrConfirmBodyEmpty() string { return In(i18n.Locale()).PrConfirmBodyEmpty() }
+
+// PrConfirmBodyEmpty says "（无附加正文）"
+// in the language of msgs.
+func (msgs Messages) PrConfirmBodyEmpty() string {
+	return Catalog.Format(msgs.locale, "prConfirmBodyEmpty", nil)
+}
+
+// PrSubmitSuccess says "已提交至 #{number}"
+// in the language the app shows.
+//
+// Toast shown after PR review submission succeeds.
+func PrSubmitSuccess(number int) string { return In(i18n.Locale()).PrSubmitSuccess(number) }
+
+// PrSubmitSuccess says "已提交至 #{number}"
+// in the language of msgs.
+//
+// Toast shown after PR review submission succeeds.
+func (msgs Messages) PrSubmitSuccess(number int) string {
+	return Catalog.Format(msgs.locale, "prSubmitSuccess", map[string]any{"number": number})
+}
+
+// PrSubmitFailed says "提交失败：{reason}"
+// in the language the app shows.
+//
+// Error shown when PR review submission fails.
+func PrSubmitFailed(reason string) string { return In(i18n.Locale()).PrSubmitFailed(reason) }
+
+// PrSubmitFailed says "提交失败：{reason}"
+// in the language of msgs.
+//
+// Error shown when PR review submission fails.
+func (msgs Messages) PrSubmitFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "prSubmitFailed", map[string]any{"reason": reason})
+}
+
+// PrDraftFilledToast says "已将拉取请求上下文填入对话输入框，请确认后发送。"
+// in the language the app shows.
+func PrDraftFilledToast() string { return In(i18n.Locale()).PrDraftFilledToast() }
+
+// PrDraftFilledToast says "已将拉取请求上下文填入对话输入框，请确认后发送。"
+// in the language of msgs.
+func (msgs Messages) PrDraftFilledToast() string {
+	return Catalog.Format(msgs.locale, "prDraftFilledToast", nil)
+}
+
+// PrEnvSectionTitle says "拉取请求"
+// in the language the app shows.
+func PrEnvSectionTitle() string { return In(i18n.Locale()).PrEnvSectionTitle() }
+
+// PrEnvSectionTitle says "拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrEnvSectionTitle() string {
+	return Catalog.Format(msgs.locale, "prEnvSectionTitle", nil)
+}
+
+// PrEnvCheckSuccess says "检查通过"
+// in the language the app shows.
+func PrEnvCheckSuccess() string { return In(i18n.Locale()).PrEnvCheckSuccess() }
+
+// PrEnvCheckSuccess says "检查通过"
+// in the language of msgs.
+func (msgs Messages) PrEnvCheckSuccess() string {
+	return Catalog.Format(msgs.locale, "prEnvCheckSuccess", nil)
+}
+
+// PrEnvCheckFailure says "检查失败"
+// in the language the app shows.
+func PrEnvCheckFailure() string { return In(i18n.Locale()).PrEnvCheckFailure() }
+
+// PrEnvCheckFailure says "检查失败"
+// in the language of msgs.
+func (msgs Messages) PrEnvCheckFailure() string {
+	return Catalog.Format(msgs.locale, "prEnvCheckFailure", nil)
+}
+
+// PrEnvCheckPending says "检查进行中"
+// in the language the app shows.
+func PrEnvCheckPending() string { return In(i18n.Locale()).PrEnvCheckPending() }
+
+// PrEnvCheckPending says "检查进行中"
+// in the language of msgs.
+func (msgs Messages) PrEnvCheckPending() string {
+	return Catalog.Format(msgs.locale, "prEnvCheckPending", nil)
+}
+
+// PrEnvCheckNone says "无检查"
+// in the language the app shows.
+func PrEnvCheckNone() string { return In(i18n.Locale()).PrEnvCheckNone() }
+
+// PrEnvCheckNone says "无检查"
+// in the language of msgs.
+func (msgs Messages) PrEnvCheckNone() string {
+	return Catalog.Format(msgs.locale, "prEnvCheckNone", nil)
+}
+
+// PrSettingsAddAccount says "添加托管账号"
+// in the language the app shows.
+func PrSettingsAddAccount() string { return In(i18n.Locale()).PrSettingsAddAccount() }
+
+// PrSettingsAddAccount says "添加托管账号"
+// in the language of msgs.
+func (msgs Messages) PrSettingsAddAccount() string {
+	return Catalog.Format(msgs.locale, "prSettingsAddAccount", nil)
+}
+
+// PrSettingsEditAccount says "编辑账号"
+// in the language the app shows.
+func PrSettingsEditAccount() string { return In(i18n.Locale()).PrSettingsEditAccount() }
+
+// PrSettingsEditAccount says "编辑账号"
+// in the language of msgs.
+func (msgs Messages) PrSettingsEditAccount() string {
+	return Catalog.Format(msgs.locale, "prSettingsEditAccount", nil)
+}
+
+// PrSettingsNoAccounts says "暂未添加任何代码托管账号。点击上方「添加托管账号」开始配置。"
+// in the language the app shows.
+func PrSettingsNoAccounts() string { return In(i18n.Locale()).PrSettingsNoAccounts() }
+
+// PrSettingsNoAccounts says "暂未添加任何代码托管账号。点击上方「添加托管账号」开始配置。"
+// in the language of msgs.
+func (msgs Messages) PrSettingsNoAccounts() string {
+	return Catalog.Format(msgs.locale, "prSettingsNoAccounts", nil)
+}
+
+// PrSettingsPlatform says "托管平台"
+// in the language the app shows.
+func PrSettingsPlatform() string { return In(i18n.Locale()).PrSettingsPlatform() }
+
+// PrSettingsPlatform says "托管平台"
+// in the language of msgs.
+func (msgs Messages) PrSettingsPlatform() string {
+	return Catalog.Format(msgs.locale, "prSettingsPlatform", nil)
+}
+
+// PrSettingsBaseURL says "实例地址"
+// in the language the app shows.
+func PrSettingsBaseURL() string { return In(i18n.Locale()).PrSettingsBaseURL() }
+
+// PrSettingsBaseURL says "实例地址"
+// in the language of msgs.
+func (msgs Messages) PrSettingsBaseURL() string {
+	return Catalog.Format(msgs.locale, "prSettingsBaseURL", nil)
+}
+
+// PrSettingsToken says "个人访问令牌（PAT）"
+// in the language the app shows.
+func PrSettingsToken() string { return In(i18n.Locale()).PrSettingsToken() }
+
+// PrSettingsToken says "个人访问令牌（PAT）"
+// in the language of msgs.
+func (msgs Messages) PrSettingsToken() string {
+	return Catalog.Format(msgs.locale, "prSettingsToken", nil)
+}
+
+// PrSettingsTokenHint says "令牌使用本地 Vault 加密保存，保存后不再回显明文。"
+// in the language the app shows.
+func PrSettingsTokenHint() string { return In(i18n.Locale()).PrSettingsTokenHint() }
+
+// PrSettingsTokenHint says "令牌使用本地 Vault 加密保存，保存后不再回显明文。"
+// in the language of msgs.
+func (msgs Messages) PrSettingsTokenHint() string {
+	return Catalog.Format(msgs.locale, "prSettingsTokenHint", nil)
+}
+
+// PrSettingsTokenSaved says "已加密存储"
+// in the language the app shows.
+func PrSettingsTokenSaved() string { return In(i18n.Locale()).PrSettingsTokenSaved() }
+
+// PrSettingsTokenSaved says "已加密存储"
+// in the language of msgs.
+func (msgs Messages) PrSettingsTokenSaved() string {
+	return Catalog.Format(msgs.locale, "prSettingsTokenSaved", nil)
+}
+
+// PrSettingsTokenMissing says "未检测到可用令牌"
+// in the language the app shows.
+func PrSettingsTokenMissing() string { return In(i18n.Locale()).PrSettingsTokenMissing() }
+
+// PrSettingsTokenMissing says "未检测到可用令牌"
+// in the language of msgs.
+func (msgs Messages) PrSettingsTokenMissing() string {
+	return Catalog.Format(msgs.locale, "prSettingsTokenMissing", nil)
+}
+
+// PrSettingsLabel says "账号标签（可选）"
+// in the language the app shows.
+func PrSettingsLabel() string { return In(i18n.Locale()).PrSettingsLabel() }
+
+// PrSettingsLabel says "账号标签（可选）"
+// in the language of msgs.
+func (msgs Messages) PrSettingsLabel() string {
+	return Catalog.Format(msgs.locale, "prSettingsLabel", nil)
+}
+
+// PrSettingsScopesLabel says "所需令牌权限"
+// in the language the app shows.
+func PrSettingsScopesLabel() string { return In(i18n.Locale()).PrSettingsScopesLabel() }
+
+// PrSettingsScopesLabel says "所需令牌权限"
+// in the language of msgs.
+func (msgs Messages) PrSettingsScopesLabel() string {
+	return Catalog.Format(msgs.locale, "prSettingsScopesLabel", nil)
+}
+
+// PrSettingsCreateTokenLink says "前往创建令牌"
+// in the language the app shows.
+func PrSettingsCreateTokenLink() string { return In(i18n.Locale()).PrSettingsCreateTokenLink() }
+
+// PrSettingsCreateTokenLink says "前往创建令牌"
+// in the language of msgs.
+func (msgs Messages) PrSettingsCreateTokenLink() string {
+	return Catalog.Format(msgs.locale, "prSettingsCreateTokenLink", nil)
+}
+
+// PrSettingsVerifyAndSave says "验证并保存"
+// in the language the app shows.
+func PrSettingsVerifyAndSave() string { return In(i18n.Locale()).PrSettingsVerifyAndSave() }
+
+// PrSettingsVerifyAndSave says "验证并保存"
+// in the language of msgs.
+func (msgs Messages) PrSettingsVerifyAndSave() string {
+	return Catalog.Format(msgs.locale, "prSettingsVerifyAndSave", nil)
+}
+
+// PrSettingsVerifying says "正在验证凭据…"
+// in the language the app shows.
+func PrSettingsVerifying() string { return In(i18n.Locale()).PrSettingsVerifying() }
+
+// PrSettingsVerifying says "正在验证凭据…"
+// in the language of msgs.
+func (msgs Messages) PrSettingsVerifying() string {
+	return Catalog.Format(msgs.locale, "prSettingsVerifying", nil)
+}
+
+// PrSettingsVerifiedSaved says "已验证并保存账号：{name}"
+// in the language the app shows.
+//
+// Toast shown after hosting account is verified and saved.
+func PrSettingsVerifiedSaved(name string) string {
+	return In(i18n.Locale()).PrSettingsVerifiedSaved(name)
+}
+
+// PrSettingsVerifiedSaved says "已验证并保存账号：{name}"
+// in the language of msgs.
+//
+// Toast shown after hosting account is verified and saved.
+func (msgs Messages) PrSettingsVerifiedSaved(name string) string {
+	return Catalog.Format(msgs.locale, "prSettingsVerifiedSaved", map[string]any{"name": name})
+}
+
+// PrSettingsDeleteTitle says "删除托管账号"
+// in the language the app shows.
+func PrSettingsDeleteTitle() string { return In(i18n.Locale()).PrSettingsDeleteTitle() }
+
+// PrSettingsDeleteTitle says "删除托管账号"
+// in the language of msgs.
+func (msgs Messages) PrSettingsDeleteTitle() string {
+	return Catalog.Format(msgs.locale, "prSettingsDeleteTitle", nil)
+}
+
+// PrSettingsDeleteDetail says "将移除「{name}」并同步清除 Vault 中加密保存的访问令牌。"
+// in the language the app shows.
+//
+// Confirmation detail when deleting a code hosting account.
+func PrSettingsDeleteDetail(name string) string {
+	return In(i18n.Locale()).PrSettingsDeleteDetail(name)
+}
+
+// PrSettingsDeleteDetail says "将移除「{name}」并同步清除 Vault 中加密保存的访问令牌。"
+// in the language of msgs.
+//
+// Confirmation detail when deleting a code hosting account.
+func (msgs Messages) PrSettingsDeleteDetail(name string) string {
+	return Catalog.Format(msgs.locale, "prSettingsDeleteDetail", map[string]any{"name": name})
+}
+
+// PrSettingsDeleteBtn says "删除"
+// in the language the app shows.
+func PrSettingsDeleteBtn() string { return In(i18n.Locale()).PrSettingsDeleteBtn() }
+
+// PrSettingsDeleteBtn says "删除"
+// in the language of msgs.
+func (msgs Messages) PrSettingsDeleteBtn() string {
+	return Catalog.Format(msgs.locale, "prSettingsDeleteBtn", nil)
+}
+
+// PrSettingsEnabled says "已启用"
+// in the language the app shows.
+func PrSettingsEnabled() string { return In(i18n.Locale()).PrSettingsEnabled() }
+
+// PrSettingsEnabled says "已启用"
+// in the language of msgs.
+func (msgs Messages) PrSettingsEnabled() string {
+	return Catalog.Format(msgs.locale, "prSettingsEnabled", nil)
+}
+
+// PrSettingsDisabled says "已停用"
+// in the language the app shows.
+func PrSettingsDisabled() string { return In(i18n.Locale()).PrSettingsDisabled() }
+
+// PrSettingsDisabled says "已停用"
+// in the language of msgs.
+func (msgs Messages) PrSettingsDisabled() string {
+	return Catalog.Format(msgs.locale, "prSettingsDisabled", nil)
+}
+
+// PrSettingsVaultWarning says "当前 Vault 密钥不可读，已保护已有密文不被清空；修复后刷新即可恢复。"
+// in the language the app shows.
+func PrSettingsVaultWarning() string { return In(i18n.Locale()).PrSettingsVaultWarning() }
+
+// PrSettingsVaultWarning says "当前 Vault 密钥不可读，已保护已有密文不被清空；修复后刷新即可恢复。"
+// in the language of msgs.
+func (msgs Messages) PrSettingsVaultWarning() string {
+	return Catalog.Format(msgs.locale, "prSettingsVaultWarning", nil)
+}
+
+// PrCmdOpenTitle says "打开拉取请求"
+// in the language the app shows.
+func PrCmdOpenTitle() string { return In(i18n.Locale()).PrCmdOpenTitle() }
+
+// PrCmdOpenTitle says "打开拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrCmdOpenTitle() string {
+	return Catalog.Format(msgs.locale, "prCmdOpenTitle", nil)
+}
+
+// PrCmdOpenSub says "浏览与审查已连接代码托管平台的拉取请求"
+// in the language the app shows.
+func PrCmdOpenSub() string { return In(i18n.Locale()).PrCmdOpenSub() }
+
+// PrCmdOpenSub says "浏览与审查已连接代码托管平台的拉取请求"
+// in the language of msgs.
+func (msgs Messages) PrCmdOpenSub() string {
+	return Catalog.Format(msgs.locale, "prCmdOpenSub", nil)
+}

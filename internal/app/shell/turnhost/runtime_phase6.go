@@ -57,6 +57,9 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 		ElicitHandler: func(ctx context.Context, req mcp.ElicitContext) (mcp.ElicitAnswer, error) {
 			return handleMCPElicitation(s, ctx, req)
 		},
+		DocumentOpener: mcp.DocumentPreviewFunc(func(ctx context.Context, req mcp.DocumentPreviewRequest) error {
+			return handleMCPDocumentPreview(s, ctx, req)
+		}),
 		OnMemoryUpdated: func(n memory.UpdateNotice) {
 			if s.Update != nil && strings.TrimSpace(n.SummaryPath) != "" {
 				name := filepath.Base(n.SummaryPath)
@@ -265,6 +268,26 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 			}
 		})
 		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, ctx.Err()
+	}
+}
+
+func handleMCPDocumentPreview(s *state.App, ctx context.Context, req mcp.DocumentPreviewRequest) error {
+	if s == nil || s.Bus.OpenMemoryDocumentPreview == nil || req.ReadBytes == nil {
+		return nil
+	}
+	raw, err := req.ReadBytes(ctx)
+	if err != nil {
+		return err
+	}
+	errCh := make(chan error, 1)
+	postUI(s, func() {
+		errCh <- s.Bus.OpenMemoryDocumentPreview(nil, req.SessionID, req.Document.ID, req.Document.Name, raw)
+	})
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

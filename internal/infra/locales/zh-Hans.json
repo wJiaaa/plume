@@ -5773,5 +5773,215 @@
         "example": "permission denied"
       }
     }
-  }
+  },
+  "docPrevEmptySheet": "此工作表为空",
+  "docPrevEmptyTable": "此表暂无数据",
+  "docPrevNoTables": "未找到可展示的工作表或数据表",
+  "docPrevRowCount": "{count} 行",
+  "@docPrevRowCount": {
+    "description": "Row count footer for document preview grid.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "docPrevRowCountPartial": "显示 {shown} / {total} 行",
+  "@docPrevRowCountPartial": {
+    "description": "Truncated row count footer for document preview grid.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "2000"
+      },
+      "total": {
+        "type": "int",
+        "example": "5400"
+      }
+    }
+  },
+  "docPrevColTruncated": "仅展示前 {shown} 列（共 {total} 列）",
+  "@docPrevColTruncated": {
+    "description": "Notice when columns are truncated in document preview grid.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "64"
+      },
+      "total": {
+        "type": "int",
+        "example": "80"
+      }
+    }
+  },
+  "docPrevTableTruncated": "仅展示前 {shown} 个表（共 {total} 个）",
+  "@docPrevTableTruncated": {
+    "description": "Notice when sheets or tables are truncated in document preview.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "32"
+      },
+      "total": {
+        "type": "int",
+        "example": "48"
+      }
+    }
+  },
+  "docPrevReadOnlyBadge": "只读预览",
+  "docPrevMemoryBadge": "只读内存文档",
+  "docPrevWebViewFallback": "当前环境无法加载内嵌文档视图，请使用系统默认应用查看。",
+  "docPrevMemoryFallback": "当前环境无法加载内嵌文档视图。",
+  "docPrevSlideCount": "{count} 页幻灯片",
+  "@docPrevSlideCount": {
+    "description": "Slide count label for presentation preview.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "prPluginName": "拉取请求",
+  "prPluginDesc": "连接 GitHub、GitLab、Gitee 与 Gitea/Forgejo，聚合浏览、代码审查并与 Agent 协作处理拉取请求。",
+  "prPageTitle": "拉取请求",
+  "prRefresh": "刷新",
+  "prRefreshing": "刷新中…",
+  "prBack": "返回列表",
+  "prAllAccounts": "全部账号",
+  "prSearchPlaceholder": "筛选标题、仓库、分支或 #编号…",
+  "prGroupWaitingReview": "等你审查",
+  "prGroupAuthored": "由我创建",
+  "prGroupReviewed": "之前已审查",
+  "prEmptyNoAccountsTitle": "尚未连接代码托管账号",
+  "prEmptyNoAccountsSub": "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号即可在此查看与审查拉取请求。",
+  "prOpenHostingSettings": "前往代码托管设置",
+  "prEmptyListTitle": "暂无匹配的拉取请求",
+  "prEmptyListSub": "当前筛选条件下没有打开中的拉取请求，可切换账号筛选或点击刷新。",
+  "prSelectHintTitle": "选择一个拉取请求",
+  "prSelectHintSub": "从左侧列表点击任意条目查看摘要、检查状态、活动与代码变更。",
+  "prSectionSummary": "摘要",
+  "prSectionChecks": "检查",
+  "prSectionActivity": "活动",
+  "prSectionDiff": "文件变更",
+  "prNoDescription": "作者未填写描述。",
+  "prNoChecks": "暂无状态检查记录。",
+  "prNoActivity": "暂无评论或审查活动。",
+  "prNoDiff": "暂无可展示的代码变更。",
+  "prDiffTruncatedFiles": "变更文件数过多，仅展示前 {shown} 个（共 {total} 个）。",
+  "@prDiffTruncatedFiles": {
+    "description": "Notice when PR diff file list exceeds the 300-file limit.",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "300"
+      },
+      "total": {
+        "type": "int",
+        "example": "420"
+      }
+    }
+  },
+  "prDiffTruncatedLines": "该文件 Diff 过长，已截断至前 4000 行。",
+  "prOpenExternal": "在浏览器中打开",
+  "prAskAgent": "询问 Agent",
+  "prReviewWithAgent": "让 Agent 审查",
+  "prActionComment": "评论",
+  "prActionApprove": "批准",
+  "prActionRequestChanges": "请求修改",
+  "prReviewPlaceholder": "输入评论或审查意见…",
+  "prReviewReasonRequired": "请求修改时必须填写具体修改理由。",
+  "prReviewCommentRequired": "请输入评论正文后再提交。",
+  "prConfirmTitleComment": "确认提交评论",
+  "prConfirmTitleApprove": "确认批准拉取请求",
+  "prConfirmTitleRequestChanges": "确认请求修改",
+  "prConfirmSubmit": "确认提交",
+  "prConfirmCancel": "取消",
+  "prConfirmMeta": "账号：{account} · 仓库：{repo} · 编号：#{number}",
+  "@prConfirmMeta": {
+    "description": "Target summary shown inside PR review confirmation dialog.",
+    "placeholders": {
+      "account": {
+        "type": "String",
+        "example": "GitHub"
+      },
+      "repo": {
+        "type": "String",
+        "example": "org/repo"
+      },
+      "number": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "prConfirmBodyEmpty": "（无附加正文）",
+  "prSubmitSuccess": "已提交至 #{number}",
+  "@prSubmitSuccess": {
+    "description": "Toast shown after PR review submission succeeds.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "prSubmitFailed": "提交失败：{reason}",
+  "@prSubmitFailed": {
+    "description": "Error shown when PR review submission fails.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "403 Forbidden"
+      }
+    }
+  },
+  "prDraftFilledToast": "已将拉取请求上下文填入对话输入框，请确认后发送。",
+  "prEnvSectionTitle": "拉取请求",
+  "prEnvCheckSuccess": "检查通过",
+  "prEnvCheckFailure": "检查失败",
+  "prEnvCheckPending": "检查进行中",
+  "prEnvCheckNone": "无检查",
+  "prSettingsAddAccount": "添加托管账号",
+  "prSettingsEditAccount": "编辑账号",
+  "prSettingsNoAccounts": "暂未添加任何代码托管账号。点击上方「添加托管账号」开始配置。",
+  "prSettingsPlatform": "托管平台",
+  "prSettingsBaseURL": "实例地址",
+  "prSettingsToken": "个人访问令牌（PAT）",
+  "prSettingsTokenHint": "令牌使用本地 Vault 加密保存，保存后不再回显明文。",
+  "prSettingsTokenSaved": "已加密存储",
+  "prSettingsTokenMissing": "未检测到可用令牌",
+  "prSettingsLabel": "账号标签（可选）",
+  "prSettingsScopesLabel": "所需令牌权限",
+  "prSettingsCreateTokenLink": "前往创建令牌",
+  "prSettingsVerifyAndSave": "验证并保存",
+  "prSettingsVerifying": "正在验证凭据…",
+  "prSettingsVerifiedSaved": "已验证并保存账号：{name}",
+  "@prSettingsVerifiedSaved": {
+    "description": "Toast shown after hosting account is verified and saved.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "octocat"
+      }
+    }
+  },
+  "prSettingsDeleteTitle": "删除托管账号",
+  "prSettingsDeleteDetail": "将移除「{name}」并同步清除 Vault 中加密保存的访问令牌。",
+  "@prSettingsDeleteDetail": {
+    "description": "Confirmation detail when deleting a code hosting account.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "GitHub"
+      }
+    }
+  },
+  "prSettingsDeleteBtn": "删除",
+  "prSettingsEnabled": "已启用",
+  "prSettingsDisabled": "已停用",
+  "prSettingsVaultWarning": "当前 Vault 密钥不可读，已保护已有密文不被清空；修复后刷新即可恢复。",
+  "prCmdOpenTitle": "打开拉取请求",
+  "prCmdOpenSub": "浏览与审查已连接代码托管平台的拉取请求"
 }

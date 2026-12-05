@@ -1,0 +1,255 @@
+// contributors.go 实现 AgentContributor（read_pull_request）、EnvironmentSectionContributor（当前分支命中 PR 检查状态）与 CommandContributor。
+package pullrequests
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/environment"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/vcs/pullrequests"
+	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
+	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	envPRSectionID  environment.SectionID = "vcs/pull-requests"
+	envRepoCacheTTL                       = 15 * time.Second
+)
+
+// OpenPullRequestsPage 导航至活动栏「拉取请求」页面，并可选直接定位选中指定 PR 键。
+func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
+	if p == nil || !p.enabled.Load() {
+		return
+	}
+	if k := strings.TrimSpace(selectPRKey); k != "" {
+		p.uiMu.Lock()
+		p.selectedKey = k
+		p.narrowInDetail = true
+		p.uiMu.Unlock()
+		if svc := p.Service(); svc != nil {
+			for _, item := range svc.Snapshot().Items {
+				if item.Key() == k {
+					p.loadPRDetailAsync(item, false)
+					break
+				}
+			}
+		}
+	}
+	if p.app != nil {
+		p.app.OpenPluginRailPage(domain.RailPageID)
+	}
+	p.requestRepaint()
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+// --- AgentContributor ---
+
+// AgentTools 贡献只读拉取请求工具 read_pull_request。
+func (p *Plugin) AgentTools() []agent.Tool {
+	_ = p.Service()
+	p.mu.RLock()
+	tool := p.readTool
+	p.mu.RUnlock()
+	if tool == nil {
+		return nil
+	}
+	return []agent.Tool{tool}
+}
+
+// AgentHooks 拉取请求插件不注册常驻循环钩子。
+func (p *Plugin) AgentHooks() []agent.Hook { return nil }
+
+// AllowToolForSession 仅在插件启用时放行 read_pull_request，绝不干扰其他工具。
+func (p *Plugin) AllowToolForSession(_ string, toolName string) bool {
+	if toolName != domain.ToolReadPullRequest {
+		return true
+	}
+	return p.enabled.Load()
+}
+
+// --- CommandContributor ---
+
+// CmdKEntries 向 Cmd+K 命令面板注册打开拉取请求页面的快捷动作。
+func (p *Plugin) CmdKEntries(_ string, m locales.Messages) []stateplugins.PluginCmdKEntry {
+	if !p.enabled.Load() {
+		return nil
+	}
+	group := strings.TrimSpace(m.CmdKGroupAction())
+	if group == "" {
+		group = "Action"
+	}
+	return []stateplugins.PluginCmdKEntry{
+		{
+			ID:       "pr-open-page",
+			Group:    group,
+			Title:    m.PrCmdOpenTitle(),
+			Subtitle: m.PrCmdOpenSub(),
+			Keywords: []string{"pr", "pull request", "mr", "merge request", "review", "拉取请求", "代码审查", "托管"},
+			Icon:     icons.GitPullRequestArrow,
+			Run: func(c *ui.Context) {
+				p.OpenPullRequestsPage(c, "")
+			},
+		},
+	}
+}
+
+// SlashCommands 拉取请求插件不注册斜杠命令。
+func (p *Plugin) SlashCommands(_ locales.Messages) []commands.Entry { return nil }
+
+// HandleGlobalShortcut 拉取请求插件不抢占全局快捷键。
+func (p *Plugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
+
+// --- EnvironmentSectionContributor ---
+
+// EnvironmentSections 当当前工作区分支命中 origin 且存在于「由我创建」的 PR 列表中时，
+// 在环境卡片 VCS 分区展示对应 PR 与检查状态，点击直达拉取请求页并自动选中。
+func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m locales.Messages) []environment.SectionSnapshot {
+	if !p.enabled.Load() || strings.TrimSpace(req.CWD) == "" {
+		return nil
+	}
+	svc := p.Service()
+	if svc == nil {
+		return nil
+	}
+	snap := svc.Snapshot()
+	if len(snap.Items) == 0 {
+		return nil
+	}
+	headInfo, ok := p.cachedRepoHeadInfo(req.CWD)
+	if !ok {
+		return nil
+	}
+	pr, matched := domain.MatchAuthoredPRForRepo(snap.Items, headInfo.OriginURL, headInfo.Branch)
+	if !matched {
+		return nil
+	}
+
+	checkLabel := envCheckLabel(m, pr.Checks)
+	attention := ""
+	if pr.Checks == forge.CheckFailure {
+		attention = fmt.Sprintf("PR #%d %s", pr.Number, checkLabel)
+	}
+	targetPR := pr
+	return []environment.SectionSnapshot{
+		{
+			ID:         envPRSectionID,
+			Place:      environment.PlaceVCS,
+			Order:      25,
+			Label:      m.PrEnvSectionTitle(),
+			HasContent: true,
+			Running:    targetPR.Checks == forge.CheckPending,
+			Attention:  attention,
+			Render: func(c *ui.Context, pal theme.Palette) {
+				row := ui.ButtonBase(c.Key("env-pr-row-"+targetPR.Key())).FillWidth().
+					Padding(theme.Space6, theme.Space8).Radius(pal.RSM).Cursor(ui.CursorPointer).
+					Label(fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title))
+				bg := ui.Transparent
+				if row.Hovered() {
+					bg = pal.CardHover
+				}
+				pal.Hover(row.Background(bg))
+				row.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+						ui.Icon(c, icons.GitPullRequestArrow).Size(13, 13).TextColor(pal.Accent).Shrink(0)
+						ui.Text(c, fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title)).
+							FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
+							TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
+						feedback.StatusDot(c, 6, checkStateColor(pal, targetPR.Checks), targetPR.Checks == forge.CheckNone)
+						ui.Text(c, checkLabel).FontSize(11).TextColor(checkStateColor(pal, targetPR.Checks)).
+							SingleLine().Shrink(0)
+					})
+				})
+				row.OnClick(func() {
+					p.OpenPullRequestsPage(c, targetPR.Key())
+				})
+			},
+		},
+	}
+}
+
+func (p *Plugin) cachedRepoHeadInfo(cwd string) (domain.RepoHeadInfo, bool) {
+	now := p.now()
+	p.uiMu.Lock()
+	ent := p.envRepoCache[cwd]
+	if ent != nil && now.Sub(ent.checkedAt) < envRepoCacheTTL {
+		info, ok := ent.info, ent.ok
+		p.uiMu.Unlock()
+		return info, ok
+	}
+	if ent != nil && ent.loading {
+		info, ok := ent.info, ent.ok
+		p.uiMu.Unlock()
+		return info, ok
+	}
+	if ent == nil {
+		ent = &envRepoCacheEntry{}
+		p.envRepoCache[cwd] = ent
+	}
+	ent.loading = true
+	p.uiMu.Unlock()
+
+	probe := func() {
+		info, ok := domain.ReadRepoHeadInfo(p.activeCtx(), cwd)
+		p.uiMu.Lock()
+		p.envRepoCache[cwd] = &envRepoCacheEntry{
+			info:      info,
+			ok:        ok,
+			checkedAt: p.now(),
+			loading:   false,
+		}
+		p.uiMu.Unlock()
+		if ok {
+			p.requestRepaint()
+		}
+	}
+	// 无头测试同步探测以保证首帧可测；真实窗口异步探测防主线程阻塞。
+	if p.app != nil && p.app.Update != nil {
+		go probe()
+		return ent.info, ent.ok
+	}
+	probe()
+	p.uiMu.Lock()
+	got := p.envRepoCache[cwd]
+	p.uiMu.Unlock()
+	if got == nil {
+		return domain.RepoHeadInfo{}, false
+	}
+	return got.info, got.ok
+}
+
+func envCheckLabel(m locales.Messages, st forge.CheckState) string {
+	switch st {
+	case forge.CheckSuccess:
+		return m.PrEnvCheckSuccess()
+	case forge.CheckFailure:
+		return m.PrEnvCheckFailure()
+	case forge.CheckPending:
+		return m.PrEnvCheckPending()
+	default:
+		return m.PrEnvCheckNone()
+	}
+}
+
+func checkStateColor(pal theme.Palette, st forge.CheckState) ui.Color {
+	switch st {
+	case forge.CheckSuccess:
+		return pal.Ok
+	case forge.CheckFailure:
+		return pal.Danger
+	case forge.CheckPending:
+		return pal.Warning
+	default:
+		return pal.InkFaint
+	}
+}

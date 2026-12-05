@@ -272,6 +272,8 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 			a.buildAudioPreviewPane(c, tab, st, p)
 		case state.PreviewPDF:
 			a.buildPDFPreviewPane(c, tab, st, p)
+		case state.PreviewDocument:
+			a.buildDocumentPreviewPane(c, tab, st, p)
 		default: // previewBinary
 			fallbackIcon, fallbackSubtitle := previewFallbackPresentation(m, st)
 			kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
