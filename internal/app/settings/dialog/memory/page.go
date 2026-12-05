@@ -1,5 +1,5 @@
-// page.go 渲染「设置 › 个性化 › 记忆」页面壳层：标题栏、3 个独立开关（含关闭项目记忆隐藏 learn 提示）、
-// 工作树自动归属主仓提示与用户记忆新增输入条，并组合生效记忆文件列表。
+// page.go 渲染「设置 › 个性化 › 记忆」页面壳层：标题栏、全局开关与记忆整理模型卡片、
+// 用户全局记忆区（含新增输入条与 USER_MEMORY.md），并组合按主仓归属的项目记忆区。
 package memory
 
 import (
@@ -9,6 +9,7 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
@@ -25,7 +26,7 @@ func BuildMemoryPage(c *ui.Context, p theme.Palette, st *State, host Host) {
 	reduced := host.Reduced || p.Reduced
 	wsRoot, wsName := activeWorkspace(st, host)
 
-	ui.Column(c.Key("memory-settings-page")).FillWidth().Gap(theme.Space16).Children(func() {
+	ui.Column(c.Key("memory-settings-page")).FillWidth().Gap(theme.Space20).Children(func() {
 		ui.Row(c.Key("memory-header")).FillWidth().AlignItems(ui.Start).Gap(theme.Space12).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
@@ -78,9 +79,8 @@ func BuildMemoryPage(c *ui.Context, p theme.Palette, st *State, host Host) {
 			})
 		}
 
-		buildWorkspaceHeader(c, p, st, host, wsRoot, wsName, lbl, ic)
-		buildAddUserMemoryBar(c, p, st, host, lbl, ic)
-		buildMemoryFilesSection(c, p, st, host, wsRoot, lbl, ic)
+		buildUserMemorySection(c, p, st, host, lbl, ic)
+		buildProjectMemorySection(c, p, st, host, wsRoot, wsName, lbl, ic, reduced)
 	})
 }
 
@@ -102,6 +102,31 @@ func buildSwitchesCard(c *ui.Context, p theme.Palette, st *State, host Host, lbl
 			next.AutoSummarizeEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
+		buildSummarizeModelRow(c, p, st, host, lbl)
+	})
+}
+
+func buildSummarizeModelRow(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels) {
+	ui.Row(c.Key("memory-summarize-model-row")).FillWidth().Padding(theme.Space12, theme.Space16).
+		AlignItems(ui.Center).Gap(theme.Space12).
+		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+			ui.Text(c, lbl.SummarizeModelTitle).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			ui.Text(c, lbl.SummarizeModelDetail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
+		})
+		curLabel := summarizeModelDisplayLabel(st.Settings.SummarizeModel, host.Models, lbl.SummarizeModelFollowDefault)
+		form.Select(c, p, form.SelectSpec{
+			Key:    "memory-summarize-model-select",
+			Label:  lbl.SummarizeModelTitle,
+			Value:  curLabel,
+			Width:  220,
+			Open:   st.ModelMenuOpen,
+			Anchor: &st.ModelAnchor,
+			OnClick: func() {
+				st.ProjectMenuOpen = false
+				st.ModelMenuOpen = !st.ModelMenuOpen
+			},
+		})
 	})
 }
 
@@ -120,51 +145,58 @@ func buildSwitchRow(c *ui.Context, p theme.Palette, key, title, detail string, c
 	})
 }
 
-func buildWorkspaceHeader(c *ui.Context, p theme.Palette, st *State, host Host, wsRoot, wsName string, lbl Labels, ic Icons) {
-	if len(host.Projects) > 1 {
-		ui.Row(c.Key("memory-ws-bar")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			form.Select(c, p, form.SelectSpec{
-				Key:    "memory-ws-select",
-				Label:  lbl.WorkspaceLabel,
-				Value:  wsName,
-				Width:  240,
-				Open:   st.ProjectMenuOpen,
-				Anchor: &st.ProjectAnchor,
-				OnClick: func() {
-					st.ProjectMenuOpen = !st.ProjectMenuOpen
+func buildUserMemorySection(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+	userPath := ""
+	if host.Store != nil {
+		userPath = host.Store.UserMemoryFilePath()
+	}
+	userPrompted := userLatestPromptedAt(st.UserEntries)
+
+	ui.Column(c.Key("memory-user-section")).FillWidth().Gap(theme.Space8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+			ui.Text(c, lbl.UserSectionTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+		})
+
+		ui.Column(c.Key("memory-user-card")).FillWidth().Radius(p.RCard).Background(p.Card).
+			Border(1, p.LineSoft).Clip().Children(func() {
+			buildAddUserMemoryBar(c, p, st, host, lbl, ic)
+			buildMemoryFileRow(c, p, memoryRowSpec{
+				Key:            "memory-file-user",
+				Icon:           ic.Book,
+				Title:          lbl.UserFileTitle,
+				Badge:          lbl.UserFileBadge,
+				BadgeTone:      display.BadgeInfo,
+				StatusText:     lbl.EntriesCount(len(st.UserEntries)),
+				Path:           userPath,
+				LastPromptedAt: userPrompted,
+				ClearDisabled:  len(st.UserEntries) == 0,
+				TopDivider:     true,
+				OnView: func() {
+					st.Preview = &PreviewFile{
+						Kind:           "user",
+						Title:          lbl.UserFileTitle,
+						Badge:          lbl.UserFileBadge,
+						Path:           userPath,
+						Content:        formatUserMemoryContent(st.UserEntries),
+						LastPromptedAt: userPrompted,
+					}
 				},
-			})
+				OnClear: func() {
+					st.ClearTarget = &ClearTarget{
+						Kind:        ClearKindUserAll,
+						Title:       lbl.ClearUserTitle,
+						Detail:      lbl.ClearUserDetail(len(st.UserEntries)),
+						ConfirmText: lbl.ConfirmDelete,
+					}
+				},
+			}, lbl, ic)
 		})
-	}
-
-	if wsRoot == "" {
-		feedback.Banner(c, p, feedback.BannerSpec{
-			Key:    "memory-no-ws-banner",
-			Tone:   feedback.BannerInfo,
-			Icon:   ic.Folder,
-			Detail: lbl.NoWorkspaceHint,
-		})
-		return
-	}
-
-	if st.IsWorktree {
-		feedback.Banner(c, p, feedback.BannerSpec{
-			Key:    "memory-worktree-banner",
-			Tone:   feedback.BannerInfo,
-			Icon:   ic.GitBranch,
-			Title:  lbl.WorktreeMainRepoTitle,
-			Detail: lbl.WorktreeMainRepoDetail(st.Project.CanonicalPath),
-		})
-	} else {
-		ui.Row(c.Key("memory-worktree-hint")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Icon(c, ic.GitBranch).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, lbl.WorktreeGeneralHint).FontSize(theme.FontLabel).TextColor(p.InkFaint)
-		})
-	}
+	})
 }
 
 func buildAddUserMemoryBar(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
-	ui.Row(c.Key("memory-add-user-bar")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+	ui.Row(c.Key("memory-add-user-bar")).FillWidth().Padding(theme.Space12, theme.Space16).
+		AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 		box := ui.Row(c.Key("memory-add-user-box")).Grow(1).MinWidth(0).Height(theme.HeightForm).
 			Padding(0, theme.Space10).Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
 		focused := st.NewUserHandle.Focused(c)

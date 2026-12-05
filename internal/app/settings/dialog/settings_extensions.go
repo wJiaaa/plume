@@ -158,9 +158,22 @@ func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
 	for _, pr := range a.Projects {
 		projects = append(projects, memset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
+	models := make([]memset.ModelChoice, 0, len(a.Models))
+	for _, mdl := range a.Models {
+		id := strings.TrimSpace(mdl.Id)
+		if id == "" {
+			continue
+		}
+		models = append(models, memset.ModelChoice{
+			ID:       id,
+			Name:     strings.TrimSpace(mdl.Name),
+			Provider: strings.TrimSpace(mdl.Provider),
+		})
+	}
 	h := memset.Host{
 		WorkspaceDir: a.CurrentSessionCWD(),
 		Projects:     projects,
+		Models:       models,
 		Reduced:      a.ReduceMotion(c),
 		OnOpenPath: func(path string) {
 			if err := mygo.Shell.OpenPath(path); err != nil {

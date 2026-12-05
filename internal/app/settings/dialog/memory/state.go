@@ -3,9 +3,11 @@ package memory
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -18,6 +20,8 @@ type State struct {
 	SelectedWorkspace string
 	ProjectMenuOpen   bool
 	ProjectAnchor     ui.Handle
+	ModelMenuOpen     bool
+	ModelAnchor       ui.Handle
 
 	LoadedKey   string
 	Settings    corememory.Settings
@@ -68,12 +72,12 @@ func (s *State) Invalidate() {
 	}
 }
 
-// HasChildOverlay 报告当前是否打开了项目下拉、只读查看弹窗或删除二次确认弹窗。
+// HasChildOverlay 报告当前是否打开了项目下拉、整理模型下拉、只读查看弹窗或删除二次确认弹窗。
 func (s *State) HasChildOverlay() bool {
 	if s == nil {
 		return false
 	}
-	return s.ProjectMenuOpen || s.Preview != nil || s.ClearTarget != nil
+	return s.ProjectMenuOpen || s.ModelMenuOpen || s.Preview != nil || s.ClearTarget != nil
 }
 
 // ResetOverlays 清理全部子浮层与输入框焦点。
@@ -82,6 +86,7 @@ func (s *State) ResetOverlays() {
 		return
 	}
 	s.ProjectMenuOpen = false
+	s.ModelMenuOpen = false
 	s.Preview = nil
 	s.ClearTarget = nil
 	s.FocusField = ""
@@ -214,6 +219,33 @@ func SaveSettings(st *State, host Host, next corememory.Settings) error {
 	return nil
 }
 
+// SelectSummarizeModel 更新记忆整理模型（空串表示跟随默认模型）并立即持久化到 memory.Settings。
+func SelectSummarizeModel(st *State, host Host, modelID string) error {
+	if st == nil {
+		return nil
+	}
+	st.ModelMenuOpen = false
+	next := st.Settings
+	next.SummarizeModel = strings.TrimSpace(modelID)
+	return SaveSettings(st, host, next)
+}
+
+func summarizeModelDisplayLabel(modelID string, models []ModelChoice, defaultLabel string) string {
+	id := strings.TrimSpace(modelID)
+	if id == "" {
+		return defaultLabel
+	}
+	for _, m := range models {
+		if m.ID == id {
+			if name := strings.TrimSpace(m.Name); name != "" {
+				return name
+			}
+			return id
+		}
+	}
+	return id
+}
+
 // AddUserMemory 添加一条全局用户记忆（自动脱敏防重）并刷新列表。
 func AddUserMemory(st *State, host Host) error {
 	if st == nil {
@@ -325,4 +357,32 @@ func formatTimestamp(ms int64, emptyText string) string {
 		return emptyText
 	}
 	return time.UnixMilli(ms).Local().Format("2006-01-02 15:04")
+}
+
+var (
+	cachedHomeOnce sync.Once
+	cachedHomeDir  string
+)
+
+func compactDisplayPath(raw string) string {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return ""
+	}
+	cachedHomeOnce.Do(func() {
+		if h, err := os.UserHomeDir(); err == nil {
+			cachedHomeDir = filepath.Clean(h)
+		}
+	})
+	clean = filepath.Clean(clean)
+	if cachedHomeDir != "" {
+		if clean == cachedHomeDir {
+			return "~"
+		}
+		prefix := cachedHomeDir + string(filepath.Separator)
+		if strings.HasPrefix(clean, prefix) {
+			return "~" + string(filepath.Separator) + strings.TrimPrefix(clean, prefix)
+		}
+	}
+	return clean
 }

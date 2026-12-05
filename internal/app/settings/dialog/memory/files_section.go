@@ -1,27 +1,34 @@
-// files_section.go 渲染生效记忆文件列表（用户记忆、项目 learned.md、项目 MEMORY.md）与单行查看/清空动作。
+// files_section.go 渲染按主仓归属的项目记忆区（含嵌入式项目选择顶栏、learned.md 与 MEMORY.md）
+// 及可复用的单行记忆文件查看/清空条目组件。
 package memory
 
 import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildMemoryFilesSection(c *ui.Context, p theme.Palette, st *State, host Host, wsRoot string, lbl Labels, ic Icons) {
-	userPath := ""
-	if host.Store != nil {
-		userPath = host.Store.UserMemoryFilePath()
-	}
-	userPrompted := userLatestPromptedAt(st.UserEntries)
+func buildProjectMemorySection(
+	c *ui.Context,
+	p theme.Palette,
+	st *State,
+	host Host,
+	wsRoot, wsName string,
+	lbl Labels,
+	ic Icons,
+	reduced bool,
+) {
 	hasProjectData := st.HasProject && (len(st.Project.LearnedEntries) > 0 || strings.TrimSpace(st.Project.SummaryRaw) != "")
 
 	ui.Column(c.Key("memory-files-section")).FillWidth().Gap(theme.Space8).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, lbl.FilesSectionTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+			ui.Text(c, lbl.ProjectSectionTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 			ui.Spacer(c)
 			if st.HasProject {
 				action.Button(c, p, action.ButtonSpec{
@@ -44,45 +51,35 @@ func buildMemoryFilesSection(c *ui.Context, p theme.Palette, st *State, host Hos
 			}
 		})
 
+		if wsRoot == "" {
+			feedback.Banner(c, p, feedback.BannerSpec{
+				Key:    "memory-no-ws-banner",
+				Tone:   feedback.BannerInfo,
+				Icon:   ic.Folder,
+				Detail: lbl.NoWorkspaceHint,
+			})
+			return
+		}
+
+		if st.IsWorktree {
+			feedback.Banner(c, p, feedback.BannerSpec{
+				Key:    "memory-worktree-banner",
+				Tone:   feedback.BannerInfo,
+				Icon:   ic.GitBranch,
+				Title:  lbl.WorktreeMainRepoTitle,
+				Detail: lbl.WorktreeMainRepoDetail(st.Project.CanonicalPath),
+			})
+		}
+
+		if !st.HasProject {
+			return
+		}
+
 		ui.Column(c.Key("memory-files-card")).FillWidth().Radius(p.RCard).Background(p.Card).
 			Border(1, p.LineSoft).Clip().Children(func() {
-			// 1. 用户记忆文件行
-			buildMemoryFileRow(c, p, memoryRowSpec{
-				Key:            "memory-file-user",
-				Icon:           ic.Book,
-				Title:          lbl.UserFileTitle,
-				Badge:          lbl.UserFileBadge,
-				BadgeTone:      display.BadgeInfo,
-				StatusText:     lbl.EntriesCount(len(st.UserEntries)),
-				Path:           userPath,
-				LastPromptedAt: userPrompted,
-				ClearDisabled:  len(st.UserEntries) == 0,
-				TopDivider:     false,
-				OnView: func() {
-					st.Preview = &PreviewFile{
-						Kind:           "user",
-						Title:          lbl.UserFileTitle,
-						Badge:          lbl.UserFileBadge,
-						Path:           userPath,
-						Content:        formatUserMemoryContent(st.UserEntries),
-						LastPromptedAt: userPrompted,
-					}
-				},
-				OnClear: func() {
-					st.ClearTarget = &ClearTarget{
-						Kind:        ClearKindUserAll,
-						Title:       lbl.ClearUserTitle,
-						Detail:      lbl.ClearUserDetail(len(st.UserEntries)),
-						ConfirmText: lbl.ConfirmDelete,
-					}
-				},
-			}, lbl, ic)
+			buildProjectContextBar(c, p, st, host, wsRoot, wsName, lbl, ic, reduced)
 
-			if !st.HasProject {
-				return
-			}
-
-			// 2. 项目 learned.md 文件行
+			// 1. 项目 learned.md 文件行
 			buildMemoryFileRow(c, p, memoryRowSpec{
 				Key:            "memory-file-learned",
 				Icon:           ic.FileText,
@@ -93,7 +90,7 @@ func buildMemoryFilesSection(c *ui.Context, p theme.Palette, st *State, host Hos
 				Path:           st.Project.LearnedPath,
 				LastPromptedAt: st.Project.LearnedLastPromptedAt,
 				ClearDisabled:  len(st.Project.LearnedEntries) == 0,
-				TopDivider:     true,
+				TopDivider:     false,
 				OnView: func() {
 					st.Preview = &PreviewFile{
 						Kind:           "learned",
@@ -115,7 +112,7 @@ func buildMemoryFilesSection(c *ui.Context, p theme.Palette, st *State, host Hos
 				},
 			}, lbl, ic)
 
-			// 3. 项目 MEMORY.md 文件行
+			// 2. 项目 MEMORY.md 文件行
 			hasSum := strings.TrimSpace(st.Project.SummaryRaw) != ""
 			sumStatus := lbl.SummaryEmpty
 			if hasSum {
@@ -156,6 +153,94 @@ func buildMemoryFilesSection(c *ui.Context, p theme.Palette, st *State, host Hos
 				},
 			}, lbl, ic)
 		})
+
+		if !st.IsWorktree {
+			ui.Row(c.Key("memory-worktree-hint")).FillWidth().Padding(0, theme.Space4).
+				AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Icon(c, ic.GitBranch).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
+				ui.Text(c, lbl.WorktreeGeneralHint).FontSize(theme.FontLabel).TextColor(p.InkFaint)
+			})
+		}
+	})
+}
+
+func buildProjectContextBar(
+	c *ui.Context,
+	p theme.Palette,
+	st *State,
+	host Host,
+	wsRoot, wsName string,
+	lbl Labels,
+	ic Icons,
+	reduced bool,
+) {
+	ctxIcon := ic.Folder
+	if st.IsWorktree {
+		ctxIcon = ic.GitBranch
+	}
+	displayPath := st.Project.CanonicalPath
+	if strings.TrimSpace(displayPath) == "" {
+		displayPath = wsRoot
+	}
+	barBg := p.Input.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
+
+	ui.Row(c.Key("memory-ws-bar")).FillWidth().Padding(theme.Space10, theme.Space16).
+		Background(barBg).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).
+		AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
+		if len(host.Projects) > 1 {
+			btn := ui.ButtonBase(c.Key("memory-ws-select")).
+				Height(theme.HeightMD).MaxWidth(240).
+				Padding(0, theme.Space8, 0, theme.Space10).
+				Radius(p.RBtn).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Label(lbl.WorkspaceLabel).
+				Expanded(st.ProjectMenuOpen).Bind(&st.ProjectAnchor)
+
+			bg := p.Card
+			borderCol := p.Line
+			iconCol := p.InkMuted
+			if st.ProjectMenuOpen {
+				bg = p.CardHover
+				borderCol = p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
+				iconCol = p.Accent
+			} else if btn.Hovered() {
+				bg = p.CardHover
+			}
+			p.Hover(btn.Background(bg).Border(1, borderCol))
+
+			btn.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).MinWidth(0).Children(func() {
+					ui.Icon(c, ctxIcon).Size(13.5, 13.5).TextColor(iconCol).Shrink(0)
+					ui.Text(c, wsName).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+						TextColor(p.Ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					pose := ui.Pose{}
+					if st.ProjectMenuOpen {
+						pose.Rotate = 180
+					}
+					caret := ui.Icon(c, ic.ChevronDown).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
+					theme.AnimatePoseOrInstant(caret, pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced)
+				})
+			})
+			btn.OnClick(func() {
+				st.ModelMenuOpen = false
+				st.ProjectMenuOpen = !st.ProjectMenuOpen
+			})
+		} else {
+			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
+				ui.Icon(c, ctxIcon).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+				ui.Text(c, wsName).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			})
+		}
+
+		if compact := compactDisplayPath(displayPath); compact != "" {
+			ui.Text(c, compact).Font("monospace").FontSize(theme.FontMicro).
+				TextColor(p.InkFaint).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		} else {
+			ui.Spacer(c)
+		}
+
+		if st.IsWorktree {
+			display.Badge(c, p, display.BadgeSpec{Text: lbl.WorktreeSharedBadge, Tone: display.BadgeInfo})
+		}
 	})
 }
 
