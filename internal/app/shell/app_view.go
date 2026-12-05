@@ -182,23 +182,17 @@ func (a *app) view(c *ui.Context) {
 				return
 			}
 			sidebarrail.BuildSidebar(&a.App, c, p, innerSidebarW, inlineOpen)
-			if singleStacked {
-				panelframe.BuildSingleStackedLayout(&a.App, c, p, stageH, panelProgress, narrowDrawer, func() {
-					a.ChatSplit.StageW = stageW
-					chatContent()
-					a.ChatSplit.StageW = 0
-				})
-			} else {
-				if !effPanelFull {
+			if !effPanelFull {
+				panelframe.BuildMainStageLayout(&a.App, c, p, stageH, panelProgress, singleStacked, narrowDrawer, func() {
 					a.ChatSplit.StageW = stageW
 					if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, narrowDrawer)) {
 						chatContent()
 					}
 					a.ChatSplit.StageW = 0
-				}
-				if !splitOwnsPanels {
-					panelframe.BuildPanel(&a.App, c, p, innerPanelW, panelProgress, hasHeaderBar, effPanelFull, narrowDrawer, panelTogglePad)
-				}
+				})
+			}
+			if !splitOwnsPanels && !singleStacked {
+				panelframe.BuildPanel(&a.App, c, p, innerPanelW, panelProgress, hasHeaderBar, effPanelFull, narrowDrawer, panelTogglePad)
 			}
 			a.buildPluginSurfaces(c, p)
 		})

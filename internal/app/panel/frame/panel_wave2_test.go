@@ -4,10 +4,12 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
@@ -132,5 +134,127 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	gap := panelRect.Y - (chatRect.Y + chatRect.H)
 	if gap < 3 || gap > 5 {
 		t.Fatalf("对话与面板之间纵向间距应为 4px，实际=%v", gap)
+	}
+}
+
+func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
+	a := &state.App{
+		CurrentID:        "sess-closing",
+		PanelOpen:        false, // 刚点击收起面板，动画仍在 1->0 途中
+		ActivePanelTabID: 1,
+		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+	}
+	a.Bus.SyncCurrentSessionPanelPersistence = func() {}
+
+	if !ShouldStackSinglePanel(a, 640, 680, false) {
+		t.Fatal("窄窗关闭面板动画途中（PanelOpen=false）仍应维持上下排布局，防止面板瞬间跳回右侧并排")
+	}
+	if ShouldStackSinglePanel(a, 760, 680, false) {
+		t.Fatal("宽窗关闭面板时不应触发上下排布局")
+	}
+	if ShouldStackSinglePanel(a, 640, 680, true) {
+		t.Fatal("全屏最大化态不应触发上下排布局")
+	}
+
+	// 验证 BuildMainStageLayout 在横排/上下排切换与面板开合期间：
+	// 1. 对话子树不被重挂载（AnimateFrom 不重播、聚焦输入框不丢焦）；
+	// 2. 面板在底部以中间高度平滑收起，落位后清空 PanelRect 与 PanelLastBodyW。
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	stacked := false
+	progress := float32(0)
+	a.PanelOpen = false
+	a.PanelLastBodyW = 360
+	var inputH ui.Handle
+	var inputFocused bool
+	var draft string
+	var chipRect ui.Rect
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Width(640).Height(680).Children(func() {
+			BuildMainStageLayout(a, c, p, 680, progress, stacked, false, func() {
+				ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
+					chip := ui.Box(c.Key("welcome-chip")).Size(80, 28).Background(p.Accent)
+					chipRect = chip.Bounds()
+					anim.AnimateFrom(c, chip, ui.Pose{Y: -12, Fade: 1}, ui.Pose{}, ui.Animation{
+						Duration: 300 * time.Millisecond,
+						Ease:     anim.EasePlumeOut,
+					})
+					ui.TextInput(c.Key("chat-input"), &draft).Height(32).Bind(&inputH)
+				})
+			})
+		})
+		inputFocused = inputH.Focused(c)
+	}, 660, 700)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.ClickAt(40, 44)
+	for range 25 {
+		tester.Advance(20 * time.Millisecond)
+		tester.Frame()
+	}
+	if !inputFocused {
+		t.Fatal("前置条件失败：点击后输入框应已获得焦点")
+	}
+	chipPixelDiff := func() int {
+		img := tester.Image()
+		cx, cy := int(chipRect.X+chipRect.W/2), int(chipRect.Y+chipRect.H/2)
+		cr, cg, cb, _ := img.At(cx, cy).RGBA()
+		dr := int(cr>>8) - int(p.Shell.R)
+		if dr < 0 {
+			dr = -dr
+		}
+		dg := int(cg>>8) - int(p.Shell.G)
+		if dg < 0 {
+			dg = -dg
+		}
+		db := int(cb>>8) - int(p.Shell.B)
+		if db < 0 {
+			db = -db
+		}
+		return max(dr, max(dg, db))
+	}
+	if d := chipPixelDiff(); d < 40 {
+		t.Fatalf("前置条件失败：入场完成后 welcome-chip 应完全显色，色差=%d rect=%+v", d, chipRect)
+	}
+
+	// 切到窄窗堆叠并打开面板：首帧 welcome-chip 不得闪回透明、输入框不丢焦、PanelLastBodyW 归零。
+	stacked = true
+	a.PanelOpen = true
+	progress = 1
+	tester.Frame()
+	if !inputFocused {
+		t.Fatal("切换至上下排并打开面板后输入框不应丢失焦点")
+	}
+	if d := chipPixelDiff(); d < 40 {
+		t.Fatalf("切换至上下排首帧 welcome-chip 不应因重挂载重播淡入动画，色差=%d", d)
+	}
+	tester.Frame()
+	if a.PanelLastBodyW != 0 {
+		t.Fatalf("进入上下排模式后应清零历史横排 PanelLastBodyW，实际=%v", a.PanelLastBodyW)
+	}
+	openH := a.PanelRect.H
+	if openH < 200 {
+		t.Fatalf("展开后底部面板应具正常高度：panel=%+v", a.PanelRect)
+	}
+
+	// 关闭动画中段（PanelOpen=false, progress=0.5）：仍在底部渲染且高度约减半，输入框焦点保持。
+	a.PanelOpen = false
+	progress = 0.5
+	tester.Frame()
+	tester.Frame()
+	if !inputFocused {
+		t.Fatal("关闭底部面板途中输入框不应丢失焦点")
+	}
+	if a.PanelRect.H <= 10 || a.PanelRect.H >= openH-20 {
+		t.Fatalf("关闭中段面板高度应在 0 与展开高度之间平滑缩小：mid=%v open=%v", a.PanelRect.H, openH)
+	}
+
+	// 关闭落位（progress=0）：清空 PanelRect，首帧不重挂载。
+	progress = 0
+	tester.Frame()
+	if a.PanelRect.H != 0 || a.PanelRect.W != 0 {
+		t.Fatalf("关闭落位后应清空 PanelRect，实际=%+v", a.PanelRect)
+	}
+	if !inputFocused || chipPixelDiff() < 40 {
+		t.Fatalf("关闭落位后对话区不应重挂载：focused=%v chipDiff=%d", inputFocused, chipPixelDiff())
 	}
 }

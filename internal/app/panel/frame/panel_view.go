@@ -122,9 +122,10 @@ func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState 
 	return st
 }
 
-// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列时，是否应切换为对话在上、面板在下的上下排布局。
+// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列时，是否应采用对话在上、面板在下的上下排轴向。
+// 判定仅依赖几何尺寸与非全屏态，不绑定 PanelOpen，确保面板在窄窗执行关闭动画期间仍留在底部平滑收起，不会中途跳回右侧并排。
 func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool) bool {
-	if a == nil || !a.PanelOpen || maximized {
+	if a == nil || maximized {
 		return false
 	}
 	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth {
@@ -148,19 +149,38 @@ func SingleStackedPanelHeight(a *state.App, stageH float32) float32 {
 	return min(maxH, max(paneStackedPanelMin, float32(math.Round(float64(stageH*share)))))
 }
 
-// BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
-func BuildSingleStackedLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
+// BuildMainStageLayout 在主卡片内维护稳定的「对话舞台 + 可选底部堆叠面板」槽位树：
+// 无论横排与上下排切换还是面板开合，chatContent 始终留在同一父节点路径下，避免重挂载导致欢迎页入场动效重播或输入框丢焦。
+func BuildMainStageLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, panelProgress float32, stacked, compact bool, chatContent func()) {
 	v := &view{App: a}
-	v.pruneDisabledPluginTabs(c)
-	panelH := SingleStackedPanelHeight(a, stageH)
-	shownH := kit.SplitShellWidth(panelH, panelProgress)
-	st := v.ensureSessionPanelWidthSlot(a.CurrentID)
+	var panelH, shownH float32
+	if stacked {
+		v.pruneDisabledPluginTabs(c)
+		panelH = SingleStackedPanelHeight(a, stageH)
+		shownH = kit.SplitShellWidth(panelH, panelProgress)
+		a.PanelLastBodyW = 0
+	}
+	showPanel := stacked && shownH >= 1
+	if stacked && !showPanel && !a.PanelOpen {
+		a.PanelRect = ui.Rect{}
+	}
+	canVertResize := stacked && a.PanelOpen && panelProgress >= 0.99 && stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
+	if !canVertResize && a.SessionPanels != nil {
+		if st := a.SessionPanels[a.CurrentID]; st != nil {
+			st.VertDragActive, st.VertDragDeltaY = false, 0
+		}
+	}
 
 	host := ui.Box(c.Key("single-stacked-host")).Grow(1).MinWidth(0).FillHeight()
 	host.Children(func() {
-		ui.Column(c.Key("single-stacked-col")).Fill().Gap(paneStackedGap).Children(func() {
-			ui.Box(c.Key("single-stacked-chat")).Grow(1).MinHeight(0).FillWidth().Children(chatContent)
-			if shownH >= 1 {
+		col := ui.Column(c.Key("single-stacked-col")).Fill()
+		if showPanel {
+			col.Gap(paneStackedGap)
+		}
+		col.Children(func() {
+			ui.Row(c.Key("single-stacked-chat")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(chatContent)
+			if showPanel {
+				bodyH := max(float32(0), panelH-1)
 				shell := ui.Column(c.Key("panel-shell")).Height(shownH).Shrink(0).FillWidth().
 					Background(p.Shell).BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat).Clip().Bind(&a.PanelHandle)
 				if !a.PanelOpen {
@@ -168,18 +188,32 @@ func BuildSingleStackedLayout(a *state.App, c *ui.Context, p theme.Palette, stag
 				}
 				a.PanelRect = shell.Bounds()
 				shell.Children(func() {
-					ui.Row(c.Key("panel-stacked-header")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().
-						AlignItems(ui.Center).Padding(0, 8, 0, 10).
-						BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
-						v.buildPanelHeaderControls(c, p, compact, p.Shell)
+					// 内部保持目标定高并由外层按 shownH 裁切，避免开合滑行期间开始页居中抖动或终端逐帧触发 SIGWINCH。
+					body := ui.Column(c.Key("panel-body")).Height(bodyH).Shrink(0).FillWidth().Background(p.Shell)
+					if panelProgress < 0.999 {
+						scrim := p.Shell.Alpha(1 - panelProgress)
+						body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+							painter.Fill(r, scrim, 0)
+						})
+					}
+					if !a.PanelOpen {
+						body.IgnoreInput(true)
+					}
+					body.Children(func() {
+						ui.Row(c.Key("panel-stacked-header")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().
+							AlignItems(ui.Center).Padding(0, 8, 0, 10).
+							BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
+							v.buildPanelHeaderControls(c, p, compact, p.Shell)
+						})
+						v.buildPanelPane(c, p, 0)
 					})
-					v.buildPanelPane(c, p, 0)
 				})
 			}
 		})
 
 		// 纵向拖拽调高热区：严格遵守 MyGo !held 与 PressCanceled 双路径清态。
-		if a.PanelOpen && panelProgress >= 0.99 && stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap {
+		if canVertResize {
+			st := v.ensureSessionPanelWidthSlot(a.CurrentID)
 			m := locales.In(c.Locale())
 			chatH := max(float32(0), stageH-panelH-paneStackedGap)
 			hit := ui.Box(c.Key("single-panel-vert-resizer")).Absolute().
@@ -211,6 +245,11 @@ func BuildSingleStackedLayout(a *state.App, c *ui.Context, p theme.Palette, stag
 			}
 		}
 	})
+}
+
+// BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
+func BuildSingleStackedLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
+	BuildMainStageLayout(a, c, p, stageH, panelProgress, true, compact, chatContent)
 }
 
 func (a *view) buildPanelPane(c *ui.Context, p theme.Palette, frozenTermW float32) {
