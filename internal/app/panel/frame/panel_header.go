@@ -89,7 +89,7 @@ func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelPro
 }
 
 func (a *view) hasAddablePanel(m locales.Messages) bool {
-	for _, entry := range listedPanelCatalog(m) {
+	for _, entry := range a.listedPanelCatalog(m) {
 		if entry.multiple || a.FindPanelTabByKind(entry.kind) == nil {
 			return true
 		}
@@ -106,7 +106,7 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 	activeLabel := ""
 	if active != nil {
 		activeID = active.Id
-		activeLabel = PanelTabLabelFor(active, m)
+		activeLabel = a.panelTabLabelFor(active, m)
 	}
 	needReveal := a.PanelHeader.RevealActiveTab ||
 		activeID != a.PanelHeader.LastActiveTabID ||
@@ -288,7 +288,7 @@ func (a *view) applyPanelTabFadeEdge(c *ui.Context, scroll ui.Element, fadeBg ui
 // buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（最多 160px）+ 仅当前/悬停显露的关闭按钮 + 中键关闭标签。
 func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, reveal bool, p theme.Palette) {
 	m := locales.In(c.Locale())
-	label := PanelTabLabelFor(tab, m)
+	label := a.panelTabLabelFor(tab, m)
 	chip := ui.Row(c.Key(fmt.Sprintf("panel-tab-%d", tab.Id))).Height(26).Shrink(0).AlignItems(ui.Center).
 		Padding(0, 2, 0, 0).Radius(p.RBtn)
 	if reveal {
@@ -338,12 +338,12 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 		sel := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-sel-%d", tabID))).FillHeight().
 			Padding(0, 4, 0, 8).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Role(ui.RoleTab).AccessSelected(current).Label(label)
-		if tip := panelTabTooltip(tab, m); tip != "" {
+		if tip := a.panelTabTooltipFor(tab, m); tip != "" {
 			sel.Tooltip(tip)
 		}
 		sel.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, PanelTabIcon(tab)).Size(13, 13).TextColor(fg)
+				ui.Icon(c, a.panelTabIcon(tab)).Size(13, 13).TextColor(fg)
 				ui.Text(c, label).FontSize(13).TextColor(fg).MaxWidth(160).SingleLine()
 			})
 		})

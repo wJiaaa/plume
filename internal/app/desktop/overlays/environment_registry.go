@@ -11,8 +11,10 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	envreg "plume/internal/app/state/environment/registry"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/core/session"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -207,6 +209,97 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 	return corescripts.FilterImportableScripts(configured, cache.Scripts)
 }
 
+// isHiddenSubsessionSummary 判断会话是否为隐藏真子会话（兼容 M2 会话模型收敛前后），供环境卡与通知归并共用。
+func isHiddenSubsessionSummary(s session.Summary) bool {
+	kind := strings.ToLower(strings.TrimSpace(s.Kind))
+	if kind == "subagent" || kind == "sidechat" {
+		return true
+	}
+	if !s.IsSubsession() {
+		return false
+	}
+	return strings.TrimSpace(s.SpawnedFrom) == ""
+}
+
+// resolveNotificationTarget 将隐藏子会话通知自动归并至其未归档的父顶层会话，绝不把隐藏子会话打开到主聊天舞台。
+func (a *view) resolveNotificationTarget(s session.Summary) (session.Summary, bool) {
+	if s.Archived {
+		return session.Summary{}, false
+	}
+	if !isHiddenSubsessionSummary(s) {
+		return s, true
+	}
+	cur := s
+	visited := map[string]bool{s.ID: true}
+	for {
+		pid := strings.TrimSpace(cur.ParentID())
+		if pid == "" || visited[pid] {
+			return session.Summary{}, false
+		}
+		visited[pid] = true
+		parent, ok := a.FindSession(pid)
+		if !ok || parent.Archived {
+			return session.Summary{}, false
+		}
+		if !isHiddenSubsessionSummary(parent) {
+			return parent, true
+		}
+		cur = parent
+	}
+}
+
+func (a *view) pluginEnvironmentSections(m locales.Messages, host envview.Host, projectID string) []envview.SectionSnapshot {
+	if a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+		return nil
+	}
+	isChild := false
+	if s, ok := a.FindSession(host.SessionID); ok {
+		isChild = isHiddenSubsessionSummary(s)
+	}
+	raw := a.AgentRuntime.Plugins.EnvironmentSections(stateplugins.EnvironmentSectionReq{
+		SessionID: host.SessionID,
+		CWD:       host.CWD,
+		ProjectID: projectID,
+		IsChild:   isChild,
+	}, m)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]envview.SectionSnapshot, 0, len(raw))
+	for _, sec := range raw {
+		if sec.ID == "" {
+			continue
+		}
+		if sec.Place == "" {
+			sec.Place = envview.PlaceBackground
+		}
+		out = append(out, sec)
+	}
+	return out
+}
+
+func mergeEnvironmentSections(base, extra []envview.SectionSnapshot) []envview.SectionSnapshot {
+	if len(extra) == 0 {
+		return base
+	}
+	merged := make([]envview.SectionSnapshot, len(base), len(base)+len(extra))
+	copy(merged, base)
+	for _, sec := range extra {
+		replaced := false
+		for i := range merged {
+			if merged[i].ID == sec.ID {
+				merged[i] = sec
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			merged = append(merged, sec)
+		}
+	}
+	return envview.SortSections(merged)
+}
+
 func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
 	if a.CurrentID == "" {
 		return
@@ -214,7 +307,25 @@ func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	host := a.environmentHost(c, m, false)
 	ctx := a.environmentProviderCtx(c, m, host, false)
-	a.ensureEnvRegistry().BuildToggle(c, p, ctx)
+	reg := a.ensureEnvRegistry()
+	extra := a.pluginEnvironmentSections(m, host, ctx.ProjectID)
+	if len(extra) == 0 {
+		reg.BuildToggle(c, p, ctx)
+		return
+	}
+	ordered := reg.Providers()
+	snaps := make([]envview.SectionSnapshot, 0, len(ordered)+len(extra))
+	for _, prov := range ordered {
+		snaps = append(snaps, envview.SectionSnapshot{
+			ID:        prov.ID(),
+			Place:     prov.Place(),
+			Order:     prov.Order(),
+			Label:     prov.Title(ctx),
+			Attention: strings.TrimSpace(prov.Attention(ctx)),
+		})
+	}
+	snaps = mergeEnvironmentSections(snaps, extra)
+	envview.BuildToggle(c, p, m, &a.EnvCard, host, snaps)
 }
 
 func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
@@ -239,7 +350,9 @@ func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width 
 	m := locales.In(c.Locale())
 	host := a.environmentHostFor(c, m, sid, sv, true)
 	ctx := a.environmentProviderCtx(c, m, host, true)
-	a.ensureEnvRegistry().BuildCard(c, p, ctx, width)
+	reg := a.ensureEnvRegistry()
+	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+	envview.BuildCard(c, p, m, &a.EnvCard, host, width, sections)
 }
 
 func (a *view) buildEnvironmentOverlays(c *ui.Context, p theme.Palette) {
@@ -251,5 +364,7 @@ func (a *view) buildEnvironmentOverlays(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	host := a.environmentHost(c, m, true)
 	ctx := a.environmentProviderCtx(c, m, host, true)
-	a.ensureEnvRegistry().BuildOverlays(c, p, ctx, nil)
+	reg := a.ensureEnvRegistry()
+	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+	reg.BuildOverlays(c, p, ctx, sections)
 }

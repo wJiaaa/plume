@@ -137,6 +137,11 @@ func SessionIsActivelyRunningOrWaiting(a *state.App, id string) bool {
 	return (&view{App: a}).sessionIsActivelyRunningOrWaiting(id)
 }
 
+// SessionStatusRollup 返回指定会话及其隐藏子会话树的聚合状态（waiting > running > failed > done）。
+func SessionStatusRollup(a *state.App, id string) SessionRollupStatus {
+	return (&view{App: a}).sessionStatusRollup(id)
+}
+
 func SessionMenuItem(a *state.App, c *ui.Context, key string, icon *ui.SVG, label string, danger bool, arg0 float32, p theme.Palette, onClick func()) {
 	(&view{App: a}).sessionMenuItem(c, key, icon, label, danger, arg0, p, onClick)
 }

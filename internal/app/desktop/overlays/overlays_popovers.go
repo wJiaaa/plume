@@ -2,8 +2,10 @@
 package overlays
 
 import (
+	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,11 +17,14 @@ import (
 )
 
 type NotificationEntry struct {
+	ID        string
 	SessionID string
 	Title     string
 	Status    string
 	Color     ui.Color
 	Priority  int
+	Unread    bool
+	OnClick   func(c *ui.Context)
 }
 
 // isSessionVisibleOnScreen 判断会话是否正在主窗单屏、双分屏或独立会话窗中可见，避免对当前可见会话误报未读结果。
@@ -43,24 +48,74 @@ func (a *view) isSessionVisibleOnScreen(sid string) bool {
 
 func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []NotificationEntry {
 	var out []NotificationEntry
+	bySession := map[string]int{}
 	for _, s := range a.Sessions {
 		if s.Archived {
 			continue
 		}
-		title := s.Title
+		target, ok := a.resolveNotificationTarget(s)
+		if !ok {
+			continue
+		}
+		title := target.Title
 		if title == "" {
 			title = m.TrayNewSessionFallback()
 		}
-		visible := a.isSessionVisibleOnScreen(s.ID)
+		visible := a.isSessionVisibleOnScreen(target.ID)
+		var cand NotificationEntry
+		hasCand := false
 		switch {
 		case a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID):
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1})
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1, Unread: true}
+			hasCand = true
 		case !visible && a.SessionActivity(s.ID) == state.ActivityFailed:
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0})
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0, Unread: true}
+			hasCand = true
 		case !visible && a.SessionActivity(s.ID) == state.ActivityDone:
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1})
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1, Unread: true}
+			hasCand = true
 		case a.IsRunning(s.ID):
-			out = append(out, NotificationEntry{SessionID: s.ID, Title: title, Status: m.NotifyStatusRunning(), Color: p.Accent, Priority: 2})
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusRunning(), Color: p.Accent, Priority: 2}
+			hasCand = true
+		}
+		if !hasCand {
+			continue
+		}
+		if idx, exists := bySession[target.ID]; exists {
+			if cand.Priority < out[idx].Priority {
+				out[idx] = cand
+			}
+		} else {
+			bySession[target.ID] = len(out)
+			out = append(out, cand)
+		}
+	}
+	if a.AgentRuntime.Plugins != nil {
+		for _, item := range a.AgentRuntime.Plugins.NotificationItems(p, m) {
+			targetSID := strings.TrimSpace(item.SessionID)
+			if targetSID != "" {
+				if sum, ok := a.FindSession(targetSID); ok && isHiddenSubsessionSummary(sum) {
+					if parent, ok := a.resolveNotificationTarget(sum); ok {
+						targetSID = parent.ID
+					} else if item.OnClick == nil {
+						targetSID = ""
+					}
+				}
+			}
+			col := item.Color
+			if col == (ui.Color{}) {
+				col = p.Accent
+			}
+			out = append(out, NotificationEntry{
+				ID:        item.ID,
+				SessionID: targetSID,
+				Title:     item.Title,
+				Status:    item.Status,
+				Color:     col,
+				Priority:  item.Priority,
+				Unread:    item.Unread,
+				OnClick:   item.OnClick,
+			})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Priority < out[j].Priority })
@@ -68,20 +123,45 @@ func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []Notifi
 }
 
 func (a *view) unreadNotificationCount() int {
-	n := 0
+	seenSessions := map[string]bool{}
 	for _, s := range a.Sessions {
 		if s.Archived {
 			continue
 		}
-		if a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID) {
-			n++
+		target, ok := a.resolveNotificationTarget(s)
+		if !ok || seenSessions[target.ID] {
 			continue
 		}
-		if a.isSessionVisibleOnScreen(s.ID) {
+		if a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID) {
+			seenSessions[target.ID] = true
+			continue
+		}
+		if a.isSessionVisibleOnScreen(target.ID) {
 			continue
 		}
 		if act := a.SessionActivity(s.ID); act == state.ActivityDone || act == state.ActivityFailed {
-			n++
+			seenSessions[target.ID] = true
+		}
+	}
+	n := len(seenSessions)
+	if a.AgentRuntime.Plugins != nil {
+		loc := ""
+		if a.ChosenLocale != nil {
+			loc = a.ChosenLocale()
+		}
+		seenPlugin := map[string]bool{}
+		for i, item := range a.AgentRuntime.Plugins.NotificationItems(theme.Palette{}, locales.In(loc)) {
+			if !item.Unread {
+				continue
+			}
+			key := item.ID
+			if key == "" {
+				key = fmt.Sprintf("idx:%d", i)
+			}
+			if !seenPlugin[key] {
+				seenPlugin[key] = true
+				n++
+			}
 		}
 	}
 	return n
@@ -118,9 +198,10 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 					kit.PopoverMenuEmpty(c, m.NotifyEmpty(), p)
 					return
 				}
-				for _, item := range entries {
+				for idx, item := range entries {
 					e := item
-					row := ui.ButtonBase(c.Key("notif-"+e.SessionID)).FillWidth().Padding(8, 8).Radius(rowRadius).
+					rowKey := fmt.Sprintf("notif-%d-%s-%s", idx, e.ID, e.SessionID)
+					row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(rowRadius).
 						Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(e.Title + " · " + e.Status)
 					if row.Hovered() {
 						row.Background(p.CardHover)
@@ -137,7 +218,13 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 					})
 					row.OnClick(func() {
 						a.NotifyMenuOpen = false
-						a.Bus.OpenSession(e.SessionID)
+						if e.OnClick != nil {
+							e.OnClick(c)
+							return
+						}
+						if e.SessionID != "" && a.Bus.OpenSession != nil {
+							a.Bus.OpenSession(e.SessionID)
+						}
 					})
 				}
 			})

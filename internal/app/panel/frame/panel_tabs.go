@@ -11,6 +11,7 @@ import (
 )
 
 func (a *view) flushPendingPanelHeaderActions(c *ui.Context) {
+	a.pruneDisabledPluginTabs(c)
 	if id := a.PanelHeader.PendingCloseTabID; id != 0 {
 		a.PanelHeader.PendingCloseTabID = 0
 		a.closePanelTab(c, id)
@@ -80,6 +81,10 @@ func (a *view) panelConsumesEscape(c *ui.Context) bool {
 		if a.AgentRuntime.TracePanel.SearchHandle.Focused(c) || a.AgentRuntime.TracePanel.SelectedEntryID != "" {
 			return true
 		}
+	default:
+		if !isBuiltinPanelKind(tab.Kind) && a.AgentRuntime.Plugins != nil {
+			return a.AgentRuntime.Plugins.PanelConsumesEscape(c, tab.Id, string(tab.Kind))
+		}
 	}
 	return false
 }
@@ -101,7 +106,7 @@ func (a *view) openPanel(c *ui.Context) {
 	if tab == nil {
 		tab = a.newStartTab()
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.syncPanelPersistence()
 	if c != nil {
 		if tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
 			tab.Handle.Focus(c)
@@ -137,7 +142,7 @@ func (a *view) closePanel(c *ui.Context) {
 	}
 	a.PanelOpen = false
 	a.PanelHeader.Maximized = false
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.syncPanelPersistence()
 	if c != nil {
 		if wasFocused && !a.SettingsOpen && !a.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
 			a.focusActivePaneComposer(c)
@@ -171,7 +176,7 @@ func (a *view) addTerminalTab(c *ui.Context) {
 	a.ClosePanelAddMenu()
 	a.PanelOpen = true
 	tab := a.newTerminalTab()
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.syncPanelPersistence()
 	if c != nil {
 		if tab.Term != nil {
 			tab.Handle.Focus(c)
@@ -197,6 +202,10 @@ func (a *view) launchPanelKind(c *ui.Context, kind state.PanelTabKind) {
 		a.openTasksPanel(c, "")
 	case state.PanelTrace:
 		a.openTracePanel(c, a.CurrentID)
+	default:
+		if !isBuiltinPanelKind(kind) {
+			a.launchPluginPanelKind(c, kind)
+		}
 	}
 }
 
@@ -244,6 +253,10 @@ func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 			}
 		}
 		a.addTerminalTab(c)
+	default:
+		if !isBuiltinPanelKind(kind) {
+			a.launchPluginPanelKind(c, kind)
+		}
 	}
 }
 
@@ -316,7 +329,9 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 		a.ActivePanelTabID = 0
 		a.PanelOpen = false
 		a.PanelHeader.Maximized = false
-		a.Bus.SyncCurrentSessionPanelPersistence()
+		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+			a.Bus.SyncCurrentSessionPanelPersistence()
+		}
 		if c != nil {
 			if wasFocused && !a.SettingsOpen && !a.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
 				a.focusActivePaneComposer(c)
@@ -333,7 +348,7 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 			next.Handle.Focus(c)
 		}
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.syncPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -366,6 +381,10 @@ func (a *view) cleanupPanelTab(tab *state.PanelTab) {
 		if tab.Preview != nil {
 			tab.Preview.StopLoad()
 			tab.Preview.CleanupMedia()
+		}
+	default:
+		if !isBuiltinPanelKind(tab.Kind) && a.AgentRuntime.Plugins != nil {
+			a.AgentRuntime.Plugins.CleanupPanelTab(tab.Id, string(tab.Kind))
 		}
 	}
 }

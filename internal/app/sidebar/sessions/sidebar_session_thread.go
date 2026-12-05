@@ -94,22 +94,28 @@ func DrawThreadBranchConnector(c *ui.Context, col ui.Color) {
 	})
 }
 
-// buildThreadFoldedBadge 画后续会话折起时的条数胶囊（或有子会话在跑时的 14px 强调色转圈，不带底）。
+// buildThreadFoldedBadge 画后续会话折起时的状态摘要徽章（waiting > running > failed > done）或条数胶囊。
 func (a *view) buildThreadFoldedBadge(c *ui.Context, children []session.Summary, p theme.Palette, reduced bool) {
 	if len(children) == 0 {
 		return
 	}
-	anyRunning := false
-	for _, child := range children {
-		if a.IsRunning(child.ID) {
-			anyRunning = true
-			break
-		}
-	}
-	if anyRunning {
-		ui.Box(c).Size(14, 16).Shrink(0).Center().Children(func() {
+	m := locales.In(c.Locale())
+	mark, activeCount := a.groupActivityOf(children)
+	switch mark {
+	case GroupMarkApproval:
+		a.groupActivityDot(c, m.SidebarGroupApproval(activeCount), p.Warning)
+		return
+	case GroupMarkRunning:
+		tip := m.SidebarGroupRunning(activeCount)
+		ui.Box(c).Size(14, 16).Shrink(0).Center().Label(tip).Tooltip(tip).Children(func() {
 			anim.DrawActionSpinner(c, 14, p.Accent, reduced)
 		})
+		return
+	case GroupMarkFailed:
+		a.groupActivityDot(c, m.SidebarStatusFailedUnread(), p.Danger)
+		return
+	case GroupMarkDone:
+		a.groupActivityDot(c, m.SidebarStatusDoneUnread(), p.Ok)
 		return
 	}
 	ui.Box(c).Height(16).MinWidth(18).Padding(0, 6).Radius(8).Shrink(0).Center().

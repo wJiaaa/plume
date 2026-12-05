@@ -67,6 +67,11 @@ func HandlePanelTabScrollInput(a *state.App, ev ui.InputEvent, reduced bool) boo
 	return (&view{App: a}).handlePanelTabScrollInput(ev, reduced)
 }
 
+// LaunchPanelKind 启动内建或已启用插件声明的右侧面板类型。
+func LaunchPanelKind(a *state.App, c *ui.Context, kind state.PanelTabKind) {
+	(&view{App: a}).launchPanelKind(c, kind)
+}
+
 func NewTerminalTab(a *state.App) *state.PanelTab {
 	return (&view{App: a}).newTerminalTab()
 }

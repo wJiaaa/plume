@@ -1,0 +1,241 @@
+package childchat
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func newChildChatTestApp() *state.App {
+	a := &state.App{
+		Prefs: state.DefaultPreferences(),
+		Views: map[string]*state.SessionView{},
+		Models: []state.ComposerModel{
+			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
+		},
+	}
+	a.Panes.EnsureInit()
+	return a
+}
+
+func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
+	a := newChildChatTestApp()
+	a.Sessions = []session.Summary{
+		{ID: "child-s1", Title: "代码评审子会话", CWD: "/tmp/proj", Kind: "subagent"},
+		{ID: "child-empty", Title: "空白子会话", CWD: "/tmp/proj", Kind: "sidechat"},
+	}
+	a.Views["child-s1"] = &state.SessionView{
+		Id: "child-s1",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "请核查并发锁边界", Done: true},
+			{
+				Id:       2,
+				Seq:      1,
+				Mine:     false,
+				Thinking: "先检查互斥锁和通道关闭顺序。",
+				Text:     "已检查锁边界，建议缩短临界区。",
+				Done:     true,
+				ToolCalls: []*state.ToolCallEntry{
+					{Id: "tc-1", Name: "edit_file", Done: true, DiffAdded: 4, DiffRemoved: 2},
+				},
+			},
+			{Id: 3, Seq: 2, Mine: true, Text: "顺便看看边界用例", Done: true},
+			{Id: 4, Seq: 3, Mine: false, Text: "边界用例已覆盖完毕。", Done: true},
+			{Id: 5, Seq: 4, Mine: true, Text: "输出总结即可", Done: true},
+			{Id: 6, Seq: 5, Mine: false, Text: "总结：零竞态风险。", Done: true},
+		},
+		Queue: []session.QueueItem{{ID: "q-1", Text: "后续再补一轮压测"}},
+	}
+	a.Views["child-empty"] = &state.SessionView{Id: "child-empty"}
+
+	cp := New()
+	dark := false
+	readOnly := false
+	currentSID := "child-s1"
+	withAboveSlot := true
+	headerClicks := 0
+	aboveClicks := 0
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
+		opts := Options{
+			PaneID:    "subagent-detail",
+			SessionID: currentSID,
+			Width:     340,
+			Height:    640,
+			ReadOnly:  readOnly,
+			HeaderSlot: func(c *ui.Context, p theme.Palette) {
+				btn := ui.ButtonBase(c.Key("hdr-slot-btn")).FillWidth().Height(28).Padding(0, 8).
+					Background(p.Card).Label("子智能体头部槽")
+				btn.Children(func() {
+					ui.Text(c, "子智能体头部槽").FontSize(12).TextColor(p.Ink).SingleLine()
+				})
+				btn.OnClick(func() { headerClicks++ })
+			},
+		}
+		if withAboveSlot {
+			opts.AboveComposerSlot = func(c *ui.Context, p theme.Palette) {
+				btn := ui.ButtonBase(c.Key("above-slot-btn")).FillWidth().Height(26).Padding(0, 8).
+					Background(p.Card).Label("输入框上方协作槽")
+				btn.Children(func() {
+					ui.Text(c, "输入框上方协作槽").FontSize(12).TextColor(p.InkMuted).SingleLine()
+				})
+				btn.OnClick(func() { aboveClicks++ })
+			}
+		}
+		cp.Build(a, c, p, opts)
+	}, 340, 640)
+	tester.SetLocale("zh-Hans")
+
+	// 1. 浅色模式 + HeaderSlot + AboveComposerSlot：完整渲染消息流、队列条与插槽，无 QuestionNav。
+	tester.Frame()
+	tester.Frame()
+	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "请核查并发锁边界", "后续再补一轮压测"} {
+		if !tester.HasText(want) {
+			t.Fatalf("340x640 浅色子窗格应渲染 %q，实际画面=%q", want, tester.Texts())
+		}
+	}
+	if _, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel()); ok {
+		t.Fatal("子会话窗格不应渲染左侧 QuestionNav")
+	}
+	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); !ok {
+		t.Fatalf("非只读模式应渲染富文本输入框，实际画面=%q", tester.Texts())
+	}
+	if got := cp.Lookup("subagent-detail"); got == nil || got.Mode != pane.ModeChild || got.StageW != 340 || got.SessionID != "child-s1" {
+		t.Fatalf("ChatPane 元数据不符：%+v", got)
+	}
+	if err := tester.Click("子智能体头部槽"); err != nil {
+		t.Fatalf("点击 HeaderSlot 失败: %v", err)
+	}
+	if err := tester.Click("输入框上方协作槽"); err != nil {
+		t.Fatalf("点击 AboveComposerSlot 失败: %v", err)
+	}
+	if headerClicks != 1 || aboveClicks != 1 {
+		t.Fatalf("插槽点击计数不符：header=%d above=%d", headerClicks, aboveClicks)
+	}
+
+	// 2. 深色模式 + 默认 BuildChatPaneFor 路径（无 AboveComposerSlot）：零 panic、平滑渲染。
+	dark = true
+	withAboveSlot = false
+	tester.Frame()
+	tester.Frame()
+	if !tester.HasText("子智能体头部槽") || !tester.HasText("请核查并发锁边界") {
+		t.Fatalf("深色模式下子窗格渲染异常，画面=%q", tester.Texts())
+	}
+
+	// 3. 空白子会话：跳过欢迎大卡片，直接呈现输入框与头部槽。
+	currentSID = "child-empty"
+	tester.Frame()
+	tester.Frame()
+	if tester.HasText(locales.In("zh-Hans").WelcomePromptUnderstandLabel()) {
+		t.Fatalf("空白子会话不应渲染主舞台欢迎大卡，画面=%q", tester.Texts())
+	}
+	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); !ok {
+		t.Fatalf("空白子会话仍应渲染输入框，画面=%q", tester.Texts())
+	}
+
+	// 4. ReadOnly 模式：仅渲染消息流，不渲染输入框。
+	currentSID = "child-s1"
+	readOnly = true
+	tester.Frame()
+	tester.Frame()
+	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); ok {
+		t.Fatal("ReadOnly 模式不应渲染输入框")
+	}
+	if !tester.HasText("请核查并发锁边界") {
+		t.Fatalf("ReadOnly 模式应继续展示消息正文，画面=%q", tester.Texts())
+	}
+}
+
+func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
+	a := newChildChatTestApp()
+	a.Views["s-a"] = &state.SessionView{
+		Id:       "s-a",
+		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "子面板A消息", Done: true}},
+	}
+	a.Views["s-b"] = &state.SessionView{
+		Id:       "s-b",
+		Messages: []*state.ChatMessage{{Id: 2, Mine: true, Text: "子面板B消息", Done: true}},
+	}
+	a.Views["s-c"] = &state.SessionView{
+		Id:       "s-c",
+		Messages: []*state.ChatMessage{{Id: 3, Mine: true, Text: "子面板C消息", Done: true}},
+	}
+
+	cp := New()
+	var events []string
+	claimFn := func(sid, owner string) func() {
+		events = append(events, "claim:"+owner+":"+sid)
+		released := false
+		return func() {
+			if released {
+				return
+			}
+			released = true
+			events = append(events, "release:"+owner+":"+sid)
+		}
+	}
+
+	sidA := "s-a"
+	claimA := true
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Fill().Children(func() {
+			cp.Build(a, c, p, Options{
+				PaneID:         "side-1",
+				SessionID:      sidA,
+				Width:          340,
+				Height:         520,
+				ClaimApprovals: claimA,
+				OnClaim:        claimFn,
+			})
+			cp.Build(a, c, p, Options{
+				PaneID:         "side-2",
+				SessionID:      "s-b",
+				Width:          340,
+				Height:         520,
+				ClaimApprovals: true,
+				OnClaim:        claimFn,
+			})
+		})
+	}, 700, 560)
+
+	// 首帧同屏两个独立 PaneID 均成功认领且零键冲突。
+	tester.Frame()
+	tester.Frame()
+	if !tester.HasText("子面板A消息") || !tester.HasText("子面板B消息") {
+		t.Fatalf("同帧双子窗格应各自隔离渲染，画面=%q", tester.Texts())
+	}
+	if len(events) != 2 || events[0] != "claim:side-1:s-a" || events[1] != "claim:side-2:s-b" {
+		t.Fatalf("首帧认领事件不符：%v", events)
+	}
+
+	// side-1 切换会话至 s-c：应先认领新会话再释放旧会话，防引用计数归零闪烁。
+	sidA = "s-c"
+	tester.Frame()
+	if len(events) != 4 || events[2] != "claim:side-1:s-c" || events[3] != "release:side-1:s-a" {
+		t.Fatalf("切换会话应先 claim 新再 release 旧：%v", events)
+	}
+
+	// 关闭 ClaimApprovals 立即释放 side-1 认领。
+	claimA = false
+	tester.Frame()
+	if len(events) != 5 || events[4] != "release:side-1:s-c" {
+		t.Fatalf("关闭 ClaimApprovals 应释放认领：%v", events)
+	}
+
+	// ReleaseAll 释放剩余全部窗格与认领。
+	cp.ReleaseAll()
+	if len(events) != 6 || events[5] != "release:side-2:s-b" {
+		t.Fatalf("ReleaseAll 应释放剩余认领：%v", events)
+	}
+	if cp.Lookup("side-1") != nil || cp.Lookup("side-2") != nil {
+		t.Fatal("ReleaseAll 后应清空已缓存的 ChatPane")
+	}
+}
